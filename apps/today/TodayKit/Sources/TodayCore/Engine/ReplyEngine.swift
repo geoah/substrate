@@ -171,9 +171,16 @@ public extension DayEngine {
     }
 
     /// Where a task is done, outside the app: the page of what it was made
-    /// from, else the first pull request its description names.
+    /// from, else the first hydrated artifact, else `task.url`, else the
+    /// first pull request its description names.
     func place(of task: TaskItem) -> TaskPlace? {
         if let page = task.origin.flatMap({ day.sources[$0] }) { return TaskPlace(name: page.name, url: page.url) }
+        if let page = task.artifacts.lazy.compactMap({ day.sources[$0] }).first {
+            return TaskPlace(name: page.name, url: page.url)
+        }
+        if let rawURL = task.url?.trimmingCharacters(in: .whitespacesAndNewlines), !rawURL.isEmpty, let url = URL(string: rawURL) {
+            return TaskPlace(name: SourcePages.name(of: url), url: rawURL)
+        }
         guard let address = task.details.map(DayEngine.pullRequests)?.first, let url = URL(string: address) else { return nil }
         return TaskPlace(name: SourcePages.name(of: url), url: address)
     }
@@ -183,6 +190,10 @@ public extension DayEngine {
     internal func placeKeys(_ task: TaskItem) -> Set<String> {
         var out: Set<String> = []
         if let page = task.origin.flatMap({ day.sources[$0] }), let key = DayEngine.placeKey(page.url) { out.insert(key) }
+        for path in task.artifacts {
+            if let page = day.sources[path], let key = DayEngine.placeKey(page.url) { out.insert(key) }
+        }
+        if let rawURL = task.url, let key = DayEngine.placeKey(rawURL) { out.insert(key) }
         for address in task.details.map(DayEngine.pullRequests) ?? [] {
             if let key = DayEngine.placeKey(address) { out.insert(key) }
         }
@@ -644,21 +655,6 @@ public extension DayEngine {
 
     // MARK: Start a session
 
-    /// The address that opens a new session at the owner's agent host with
-    /// a prompt in it: the template with `{prompt}` filled in, or with the
-    /// prompt after it where it names no such place. The prompt is
-    /// percent-encoded whole, so no character of it reads as part of the
-    /// address.
-    static func sessionAddress(_ template: String?, prompt: String) -> String? {
-        guard let template = template?.trimmingCharacters(in: .whitespacesAndNewlines), !template.isEmpty else { return nil }
-        let encoded = prompt.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
-        let address = template.contains("{prompt}") ? template.replacingOccurrences(of: "{prompt}", with: encoded) : template + encoded
-        guard let url = URL(string: address), url.scheme != nil else { return nil }
-        return address
-    }
-
-    private static let unreserved = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
-
     /// What a task was made from, as its brief says it. A brief never says
     /// more than the records do: that someone asked only where a record
     /// names who, that the words are the owner's only where a record says
@@ -885,13 +881,16 @@ public extension DayEngine {
 
         let recipe = day.preference.recipe
         let prompt = recipe.isEmpty ? brief : brief + "\n\n" + recipe
-        let address = DayEngine.sessionAddress(day.preference.sessionStart, prompt: prompt)
+        let investigate = ButtonPresentation(
+            FirstStep.session.title, glyph: .moss, role: first ? .primary : .secondary, enabled: day.reachable,
+            command: .runAgent(
+                agent: TodayKinds.assistant, agentName: "Moss", title: task.name, actionTitle: FirstStep.session.title,
+                subject: .task(task.id), prompt: prompt, context: [task.path]))
         return SessionBrief(
             id: task.id, first: first, brief: brief, opening: opening, over: named ? over.filter { $0 != DayEngine.briefWritten } : over,
             quote: named ? nil : Words.unmarked(words), links: links, recipe: recipe.isEmpty ? nil : SessionBrief.Recipe(text: recipe),
             prompt: prompt,
-            start: address.map { ButtonPresentation("Start a session", glyph: .link, role: first ? .primary : .secondary, url: $0) },
-            note: address == nil ? "Copy it into a new session at your agent host." : "Nothing runs until you send it there.")
+            start: investigate, note: "Follow the investigation in Updates.")
     }
 
     /// The line over a brief's quotation where the words quoted are the

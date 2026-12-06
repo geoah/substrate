@@ -23,7 +23,7 @@ public extension TodayApp {
 
         /// A write goes to the outbox only where the repository holds its kind.
         func wrote(_ write: LocalWrite) {
-            let entries = write.entries.filter { $0.kind == TodayKinds.patchRequest || day.discovery.holds($0.kind) }
+            let entries = write.entries.filter { $0.kind == TodayKinds.patchRequest || $0.kind == TodayKinds.approval || day.discovery.holds($0.kind) }
             guard !entries.isEmpty else { return }
             out.append(.records(.wrote(LocalWrite(entries: entries, replacing: write.replacing))))
         }
@@ -46,12 +46,12 @@ public extension TodayApp {
 
         /// Words as a task at once: one name on one line, where the
         /// assistant would have kept their lines.
-        func add(_ text: String) {
+        func add(_ text: String, in list: String? = nil) {
             let typed = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                 .joined(separator: " ")
             guard !typed.isEmpty else { return }
             let id = writes.writes.newID()
-            wrote(writes.add(Words.cap(typed), id: id))
+            wrote(list == nil ? writes.add(Words.cap(typed), id: id) : writes.add(Words.cap(typed), in: list, id: id))
             notes.added.append(id)
         }
 
@@ -230,6 +230,11 @@ public extension TodayApp {
         case let .suggest(id, answer):
             // The answer picked again takes the pick back: nothing is chosen for the owner.
             drafts.suggested[id] = drafts.suggested[id] == answer ? nil : answer
+        case let .decideTaskClosure(id, request, version, accept):
+            if let task = day.task(id), let pending = engine.closureRequest(for: task), pending.id == request, pending.version == version {
+                settle(pending, accept: accept)
+            }
+
         case let .suggestAdvised(ids):
             // Moss's answer becomes the pick of each that has none. A draft: nothing is written until Save.
             for task in engine.proposed where ids.contains(task.id) && engine.pick(task) == nil {
@@ -518,17 +523,52 @@ public extension TodayApp {
             out.append(.kept(id))
         case let .ask(subject, text):
             ask(subject, text)
+        case let .runAgent(agent, agentName, title, actionTitle, subject, prompt, extraContext):
+            let question = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !question.isEmpty else { break }
+            let runID = context.mint().uuidString.lowercased()
+            let scope = subject.scope(on: day.today) + ":run:" + runID
+            var exchange = Exchange(
+                id: runID, subject: subject, scope: scope, question: question, at: now, agent: agent,
+                agentName: agentName, title: title, actionTitle: actionTitle)
+            exchange.origin = engine.runOrigin(subject, title: title)
+            let records = Array(Set(Assistant.context(subject, day: day) + extraContext)).sorted()
+            out.append(.asked(exchange, message: Assistant.message(subject, question, day: day), context: records))
         case let .chatThread(scope, thread):
             guard !scope.isEmpty, !thread.isEmpty, state.threads[scope]?.thread != thread else { break }
             out.append(.threadKept(scope: scope, thread: thread, at: now))
         case let .closeAnswer(id):
             out.append(.answerClosed(id))
+        case let .stopRun(id):
+            if let exchange = day.exchanges.first(where: { $0.id == id && ($0.state == .waiting || $0.state == .writing) }), let thread = exchange.thread {
+                out.append(.stopRequested(id, thread: thread))
+            }
         case .stopAnswer:
             out.append(.stopped)
         case let .send(id):
             notes.sent[id] = now
 
         // MARK: Settings
+        case let .decideApproval(id, approve):
+            guard let approval = day.approvals.first(where: { $0.id == id }), approval.isPending else { break }
+            wrote(writes.decide(approval, approve: approve))
+            out.append(.approvalsDecided([approval.id]))
+        case let .decideRequest(id, version, accept):
+            if let request = day.suggestions.first(where: { $0.id == id && $0.version == version }) { settle(request, accept: accept) }
+        case let .toggleRule(id):
+            guard let rule = day.rules.first(where: { $0.id == id }) else { break }
+            wrote(writes.rule(rule, enabled: !rule.enabled))
+        case let .toggleMemory(id):
+            guard let memory = day.memories.first(where: { $0.id == id }) else { break }
+            wrote(writes.memory(memory, active: !memory.active))
+        case let .settleSession(id):
+            guard let session = day.starts.sessions.first(where: { $0.id == id }), !session.putAway else { break }
+            wrote(writes.settleSession(session))
+        case let .setSessionProject(id, project):
+            guard let session = day.starts.sessions.first(where: { $0.id == id }) else { break }
+            wrote(writes.sessionProject(session, project))
+        case let .addTaskInProject(title, listID):
+            add(title, in: listID)
         case let .instruction(id, on):
             guard let instruction = day.instructions.first(where: { $0.id == id }), instruction.active != on else { break }
             wrote(writes.instruction(instruction, ["active": .bool(on)]))
@@ -560,6 +600,12 @@ public extension TodayApp {
         case .leftFront:
             // Said only where a send can still be taken back: leaving with nothing on its way changes nothing.
             if state.starts.replies.values.contains(where: { $0.phase.withdrawable != nil }) { out.append(.start(.leftFront)) }
+            if state.prepRuns.values.contains(where: {
+                if case .counting = $0.phase { return true }
+                return false
+            }) {
+                out.append(.prepLeftFront)
+            }
         case let .opened(route):
             // The suggested tasks' page is on the screen: a narrowing lasts the visit it was made for.
             if route == .suggested { drafts.filters.arrive() }
@@ -578,6 +624,27 @@ public extension TodayApp {
         // MARK: Where each thing starts
         case let .start(command):
             out += events(for: command, state: state, day: day, engine: engine, writes: writes, now: now)
+
+        // MARK: Chief of Staff Prep
+        case let .requestPrep(taskID):
+            guard let prepKind = day.discovery.prepBriefKind, !prepKind.isEmpty, let task = day.task(taskID) else { break }
+            wrote(writes.requestPrep(kind: prepKind, task: task))
+        case let .executePrepAction(taskID, prepID, actionID, editedText, reviewEvent):
+            var edits: [String: String] = [:]
+            if let editedText { edits[actionID] = editedText }
+            startPrepExecution(
+                taskID: taskID, prepID: prepID, onlyActionID: actionID, edits: edits, reviewEvent: reviewEvent,
+                day: day, state: state, writes: writes, now: now, out: &out)
+        case let .executeAllPrepActions(taskID, prepID, edits, reviewEvent):
+            startPrepExecution(
+                taskID: taskID, prepID: prepID, onlyActionID: nil, edits: edits, reviewEvent: reviewEvent,
+                day: day, state: state, writes: writes, now: now, out: &out)
+        case let .cancelPrepAction(taskID):
+            if state.prepRuns[taskID] != nil { out.append(.prepCancelled(task: taskID)) }
+        case let .dismissPrep(taskID, prepID):
+            guard let task = day.task(taskID), let brief = day.preps[task.path], brief.id == prepID else { break }
+            out.append(.prepCancelled(task: taskID))
+            wrote(writes.dismissPrep(brief, at: now))
         }
 
         if drafts != state.drafts { out.append(.drafted(drafts)) }
@@ -585,5 +652,96 @@ public extension TodayApp {
             out.append(.noted(notes))
         }
         return out
+    }
+
+    private func startPrepExecution(
+        taskID: String, prepID: String, onlyActionID: String?, edits: [String: String], reviewEvent: String?,
+        day: Day, state: State, writes: TodayWrites, now: Date, out: inout [Event]
+    ) {
+        let signedIn = state.linked.link?.signedIn == true
+        let online = state.linked.link?.online != false
+        guard let task = day.task(taskID), let brief = day.preps[task.path], brief.id == prepID else { return }
+        if let active = state.prepRuns[taskID] {
+            if case .counting = active.phase { return }
+            if case .executing = active.phase { return }
+        }
+        let selected = onlyActionID.map { id in brief.actions.filter { $0.id == id } } ?? brief.actions
+        guard !selected.isEmpty else { return }
+
+        let runID = writes.writes.newID()
+        func fail(_ message: String) {
+            let run = PrepRunDraft(
+                runID: runID, prepID: brief.id, prepKind: brief.kind, prepVersion: brief.version,
+                taskID: taskID, actionID: onlyActionID, phase: .failed(message), steps: [], edits: edits, reviewEvent: reviewEvent)
+            out.append(.prepStarting(run))
+        }
+
+        guard signedIn else {
+            fail("You are signed out. Nothing was sent.")
+            return
+        }
+        guard online else {
+            fail("You are offline. Nothing was sent.")
+            return
+        }
+
+        var steps: [PrepExecutionStep] = []
+        var needsCountdown = false
+        for action in selected {
+            var payload = action.payload
+            switch action.callable {
+            case TodayKinds.githubSubmitReview:
+                guard day.discovery.githubSubmitReview == true else {
+                    fail("GitHub review tool is not installed in this repository.")
+                    return
+                }
+                let chosenEvent = reviewEvent ?? action.payload["event"]?.text ?? "approve"
+                payload["event"] = .string(chosenEvent)
+                if let body = edits[action.id] ?? action.payload["body"]?.text, !body.isEmpty {
+                    payload["body"] = .string(body)
+                }
+            case TodayKinds.slackPostMessage:
+                guard day.discovery.functions?.contains(TodayKinds.slackPostMessage) == true else {
+                    fail("Slack messaging tool is not installed in this repository.")
+                    return
+                }
+                let text = (edits[action.id] ?? action.payload["text"]?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else {
+                    fail("Reply text cannot be empty.")
+                    return
+                }
+                payload["text"] = .string(text)
+                needsCountdown = true
+            default:
+                guard day.discovery.functions?.contains(action.callable) == true else {
+                    fail("Required provider action is not installed in this repository.")
+                    return
+                }
+                if let edited = edits[action.id] {
+                    if payload["text"] != nil {
+                        payload["text"] = .string(edited)
+                    } else if payload["body"] != nil {
+                        payload["body"] = .string(edited)
+                    }
+                }
+            }
+            steps.append(
+                PrepExecutionStep(
+                    actionID: action.id, label: action.label, callable: action.callable, payload: payload, idempotencyKey: writes.writes.newID()))
+        }
+
+        if needsCountdown {
+            let run = PrepRunDraft(
+                runID: runID, prepID: brief.id, prepKind: brief.kind, prepVersion: brief.version,
+                taskID: taskID, actionID: onlyActionID, phase: .counting(until: now.addingTimeInterval(ReplyDraft.countdown)),
+                steps: steps, edits: edits, reviewEvent: reviewEvent)
+            out.append(.prepCounting(run))
+        } else {
+            let run = PrepRunDraft(
+                runID: runID, prepID: brief.id, prepKind: brief.kind, prepVersion: brief.version,
+                taskID: taskID, actionID: onlyActionID, phase: .executing,
+                steps: steps, edits: edits, reviewEvent: reviewEvent)
+            out.append(.prepStarting(run))
+        }
     }
 }

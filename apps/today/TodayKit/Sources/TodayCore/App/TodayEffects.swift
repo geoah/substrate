@@ -81,10 +81,14 @@ public extension TodayApp {
             // an answer hours old, asks the repository again: a package may
             // have been added since.
             if signedIn, state.linked.link?.online != false, let discovery = state.discovery, discovery.stale(at: at) { out.append(.discover) }
-        case let .windowsRead(windows, _, _):
+        case let .windowsRead(windows, _, _, _, _):
             out.append(.saveWindows(windows))
         case let .sourcesRead(found, _, _):
             if !found.isEmpty { out.append(.saveSources(state.sources)) }
+        case let .answer(id, .done):
+            if signedIn, let discovery = state.discovery, let exchange = state.exchanges.first(where: { $0.id == id }), case .task = exchange.subject {
+                out.append(.readWindows(discovery))
+            }
         case let .asked(exchange, message, context):
             let kept = state.threads[exchange.scope]?.thread
             // With no thread kept, what was last asked in the conversation finds it: its message names its thread.
@@ -92,8 +96,13 @@ public extension TodayApp {
             // answer, does not open a second conversation.
             let before = kept == nil && !exchange.scope.isEmpty ? previous.exchanges.last { $0.scope == exchange.scope }?.id : nil
             out.append(.ask(exchange, message: message, context: context, thread: kept, after: before))
+        case let .stopRequested(id, thread): out.append(.stopRun(id, thread: thread))
+        case let .runStopped(id):
+            if let exchange = previous.exchanges.first(where: { $0.id == id }) {
+                out.append(.stopAsking(exchange.scope))
+            }
         case .stopped:
-            let asking = previous.exchanges.filter { $0.state == .waiting || $0.state == .writing }.map(\.scope)
+            let asking = previous.exchanges.filter { $0.actionTitle.isEmpty && ($0.state == .waiting || $0.state == .writing) }.map(\.scope)
             for scope in Set(asking).sorted() { out.append(.stopAsking(scope)) }
         case let .later(plan):
             out.append(.remind(plan))
@@ -103,6 +112,37 @@ public extension TodayApp {
             // The meetings are read again every quarter of an hour.
             if signedIn, let discovery = state.discovery, at.timeIntervalSince(state.windows.readAt ?? .distantPast) > 15 * 60 {
                 out.append(.readWindows(discovery))
+            }
+        case let .prepCounting(run):
+            if case let .counting(until) = run.phase {
+                out.append(.prepCount(task: run.taskID, runID: run.runID, until: until))
+            }
+        case let .prepStarting(run):
+            if case .executing = run.phase {
+                out.append(.prepExecute(run))
+            }
+        case let .prepDue(task, runID):
+            if let run = state.prepRuns[task], run.runID == runID, case .executing = run.phase {
+                out.append(.prepExecute(run))
+            }
+        case let .prepCancelled(task):
+            if let prev = previous.prepRuns[task], case .counting = prev.phase {
+                out.append(.stopPrepCount(task: task))
+            }
+        case .prepLeftFront:
+            for (task, prev) in previous.prepRuns {
+                if case .counting = prev.phase, state.prepRuns[task] == nil {
+                    out.append(.stopPrepCount(task: task))
+                }
+            }
+        case let .prepExecuted(task, runID, nil, at):
+            if let prev = previous.prepRuns[task], prev.runID == runID {
+                let tz = state.zone.flatMap(TimeZone.init(identifier:)) ?? .current
+                let writes = TodayWrites(day: Day(now: at ?? Date(), calendar: Self.calendar(tz)), mint: { UUID() })
+                let approve = writes.approvePrep(
+                    kind: prev.prepKind, id: prev.prepID, version: prev.prepVersion,
+                    edits: prev.edits, reviewEvent: prev.reviewEvent, at: at ?? Date())
+                out.append(.prepWrite(approve))
             }
         default:
             break
@@ -180,6 +220,7 @@ public extension TodayApp {
         case .saveMoss: "moss.save"
         // One answer is read at a time in a conversation, and the conversations do not wait on each other.
         case let .ask(exchange, _, _, _, _): "ask:" + exchange.scope
+        case let .stopRun(id, _): "stop:" + id
         case let .stopAsking(scope): "ask:" + scope
         case .readUsage: "usage"
         case .readPermission, .askPermission: "permission"
@@ -189,6 +230,9 @@ public extension TodayApp {
         // A newer day takes the place of one still being made.
         case .writeGlance: "glance"
         case let .start(effect): startKey(of: effect)
+        case let .prepCount(task, _, _), let .stopPrepCount(task): "prep.count:" + task
+        case let .prepExecute(run): "prep.exec:" + run.runID
+        case .prepWrite: nil
         }
     }
 
@@ -231,7 +275,8 @@ public extension TodayApp {
                     let windows = try await TodayReads.windows(client, discovery: discovery, now: clock.now, calendar: Self.calendar(timeZone))
                     async let requests = TodayReads.requests(client)
                     async let stale = TodayReads.stale(client)
-                    return .windowsRead(windows, requests: await requests, stale: await stale)
+                    async let approvals = TodayReads.approvals(client)
+                    return .windowsRead(windows, requests: await requests, stale: await stale, approvals: await approvals, recent: [])
                 } catch {
                     return .windowsFailed(explain(error, app: Self.appName, server: client.server))
                 }
@@ -279,9 +324,19 @@ public extension TodayApp {
                 }
                 for await event in Assistant.ask(
                     client, message: message, context: context, timezone: timeZone.identifier, messageID: exchange.id, thread: thread, after: after,
-                    opening: ChatDoor.opening(exchange.scope), app: Self.appName)
+                    opening: ChatDoor.opening(exchange.scope), agent: exchange.agent, app: Self.appName)
                 {
                     continuation.yield(.answer(exchange.id, event))
+                }
+            }
+        case let .stopRun(id, thread):
+            return .once {
+                guard let client = await source.current() else { return .stopFailed("Sign in to stop the run.") }
+                do {
+                    try await client.send("POST", "api/v1/\(TodayKinds.thread)/\(segment(thread))/stop", timeout: 45)
+                    return .runStopped(id)
+                } catch {
+                    return .stopFailed("Could not stop the run. " + error.localizedDescription)
                 }
             }
         case .stopAsking:
@@ -330,6 +385,33 @@ public extension TodayApp {
             }
         case let .start(effect):
             return perform(effect, in: environment)
+        case let .prepCount(task, runID, until):
+            return .once {
+                guard (try? await clock.sleep(until: until)) != nil, !Task.isCancelled else { return nil }
+                return .prepDue(task: task, runID: runID)
+            }
+        case .stopPrepCount:
+            return .cancel
+        case let .prepExecute(run):
+            return .once {
+                guard let client = await source.current() else {
+                    return .prepExecuted(task: run.taskID, runID: run.runID, error: "You are signed out.", at: clock.now)
+                }
+                for step in run.steps {
+                    let result = await Functions.call(
+                        client, step.callable, input: step.payload, key: step.idempotencyKey, timeout: Functions.postTimeout, app: Self.appName)
+                    if case let .failure(failure) = result {
+                        return .prepExecuted(task: run.taskID, runID: run.runID, error: "\(step.label): \(failure.words)", at: clock.now)
+                    }
+                }
+                return .prepExecuted(task: run.taskID, runID: run.runID, error: nil, at: clock.now)
+            }
+        case let .prepWrite(write):
+            let ids = environment.ids
+            return .once {
+                guard !write.entries.isEmpty else { return nil }
+                return .records(.wrote(StartWrites.minted(write) { ids.next() }))
+            }
         }
     }
 }

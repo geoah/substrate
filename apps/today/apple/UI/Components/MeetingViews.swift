@@ -10,12 +10,7 @@ import TodayCore
 /// (`PanelSurface`): one fades as the other comes, and the surface grows
 /// from the list's to a card's.
 ///
-/// Meetings that share time, two or a chain of more, are such lines, tied
-/// (`MeetingTie`): nothing is drawn between them. While no choice is made
-/// one band marks them all and the last asks for one; a tap on any opens
-/// the options under them, and they close by themselves once one is
-/// chosen. The ones the owner does not go to are then struck through, and
-/// a tap on one of those opens the options again.
+/// Meetings that share time are marked individually and each opens its own dossier.
 struct MeetingRowView: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.words) private var words
@@ -27,27 +22,16 @@ struct MeetingRowView: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     private var openID: String { "meeting:" + meeting.id }
-    var isCard: Bool { !meeting.off && (meeting.leads || state.isOpen(openID)) }
+    var isCard: Bool { meeting.leads || state.isOpen(openID) }
 
     private var tie: MeetingTie? { meeting.tie }
-    private var choiceID: String? { tie.map { "overlap:" + $0.id } }
-    /// The tied meetings are all lines: the choice between them opens
-    /// under them. Where one of them is drawn in full, that card has the
-    /// options.
-    private var paired: Bool {
-        guard let tie else { return false }
-        return !tie.otherLeads && !meeting.leads && !tie.others.contains { state.isOpen("meeting:" + $0) } && !state.isOpen(openID)
-    }
-    /// A tap opens the choice, not the meeting: while none is made, and on
-    /// the one the owner does not go to.
-    private var opensChoice: Bool { paired && (tie?.toChoose == true || meeting.off) }
-    private var choosing: Bool { paired && choiceID.map(state.isOpen) == true }
+    private var purpose: String? { meeting.hasOverlap ? (meeting.line ?? meeting.card.purpose) : meeting.line }
 
     var body: some View {
         // No stack of their own around the two faces: a ZStack around a tall one lays out what it holds a line short.
         Group {
             if isCard {
-                card.padding(sizes.inset).transition(.face)
+                card.padding(sizes.inset).meetingOverlapHighlight(meeting.hasOverlap).transition(.face)
             } else {
                 line.transition(.face)
             }
@@ -59,14 +43,6 @@ struct MeetingRowView: View {
         // Nothing parts two lines that are tied.
         .rowLine(!isCard && joins.above && tie?.second != true)
         .panel(isCard ? .card() : .line(joins))
-        .onChange(of: meeting.card.overlap?.options.selected?.id) { _, chosen in
-            // One was chosen: it is seen filled, then the options close.
-            guard tie?.last == true, chosen != nil, let choiceID, state.isOpen(choiceID) else { return }
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(550))
-                if state.isOpen(choiceID) { state.toggle(choiceID) }
-            }
-        }
     }
 
     /// The first step the line ends with: Join, on a meeting the owner
@@ -76,74 +52,26 @@ struct MeetingRowView: View {
     /// The button of the first step, at the middle of the line's first row
     /// as a tick is on a row of the day.
     private func stepControl(_ step: FirstStep) -> some View {
-        FirstLineControl(minHeight: sizes.leadBox) { StepButton(step: step) { state.toggle(openID, closing: choiceID) } }
+        FirstLineControl(minHeight: sizes.leadBox) { StepButton(step: step) { state.toggle(openID) } }
     }
 
     private var line: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Group {
-                if meeting.off, !opensChoice {
-                    lineBody
-                } else {
-                    // The label holds the line's own room above and below, so the whole line is its target.
-                    Button(action: tap) {
-                        lineBody.contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint(
-                        opensChoice ? (choosing ? "Closes the choice between them" : "Opens the choice between them") : "Opens in place")
-                }
-            }
-            // A meeting that ended is a dimmed row of what is done; it still opens.
-            .opacity(meeting.ended ? 0.6 : 1)
-            // The first step is a button of its own, laid over the room the first row keeps for it and not
-            // inside the line's button, so what the line says under its first row has its whole width.
-            .overlay(alignment: .topTrailing) {
-                if let step {
-                    stepControl(step)
-                        .padding(.top, tie?.second == true ? sizes.row.tieGap : sizes.gap)
-                        .padding(.trailing, sizes.row.trailing)
-                        .transition(.face)
-                }
-            }
-            if choosing, tie?.last == true, let overlap = meeting.card.overlap {
-                VStack(alignment: .leading, spacing: 8) {
-                    OptionListView(overlap.options)
-                    if let chosen = overlap.chosen { SavedLine(chosen) }
-                    if let ready = overlap.ready { ReadyMessageView(message: ready) }
-                }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 14)
-                .transition(.unfold)
+        Button(action: { state.toggle(openID) }) {
+            lineBody.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens in place")
+        .opacity(meeting.ended ? 0.6 : 1)
+        // Join has its own target beside the row button.
+        .overlay(alignment: .topTrailing) {
+            if let step {
+                stepControl(step)
+                    .padding(.top, tie?.second == true ? sizes.row.tieGap : sizes.gap)
+                    .padding(.trailing, sizes.row.trailing)
+                    .transition(.face)
             }
         }
-        .background { band }
-    }
-
-    /// What marks tied lines while no choice is made: one band behind all
-    /// of them, and behind the options once they are open. Its corners are
-    /// round on the first line and on the last.
-    @ViewBuilder private var band: some View {
-        if let tie {
-            let (top, bottom): (CGFloat, CGFloat) = (tie.second ? 0 : 16, tie.last ? 16 : 0)
-            UnevenRoundedRectangle(
-                topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous
-            )
-            .fill(.cautionFill)
-            .padding(.horizontal, 6)
-            .padding(.top, tie.second ? 0 : 5)
-            .padding(.bottom, tie.last ? 5 : 0)
-            .opacity(tie.toChoose && paired ? 1 : 0)
-        }
-    }
-
-    private func tap() {
-        if opensChoice, let choiceID {
-            state.toggle(choiceID)
-        } else {
-            // Opened in full, it holds the options itself: the ones under the two close.
-            state.toggle(openID, closing: choiceID)
-        }
+        .meetingOverlapHighlight(meeting.hasOverlap)
     }
 
     /// The closed line, on the grid every line of the day stands on
@@ -191,21 +119,19 @@ struct MeetingRowView: View {
                     }
                 }
             }
-            if let ask = tie?.ask, paired {
+            if meeting.hasOverlap {
                 indented {
-                    Text(ask).font(sizes.text.second.weight(.medium)).foregroundStyle(.cautionWords)
+                    Text(meeting.overlapNote ?? "Overlaps another meeting")
+                        .font(sizes.text.footnote.weight(.medium))
+                        .foregroundStyle(.cautionWords)
                 }
             }
-            if !meeting.off {
-                if let line = meeting.line {
-                    indented {
-                        Text(line).font(sizes.text.second).foregroundStyle(.inkSecond)
-                    }
-                }
-                if let project = meeting.project {
-                    indented(gap: sizes.row.controlGap) {
-                        ProjectChipView(chip: project).allowsHitTesting(false)
-                    }
+            if let purpose, meeting.hasOverlap || !meeting.off {
+                indented { Text(purpose).font(sizes.text.second).foregroundStyle(.inkSecond) }
+            }
+            if let project = meeting.project, !meeting.off {
+                indented(gap: sizes.row.controlGap) {
+                    ProjectChipView(chip: project).allowsHitTesting(false)
                 }
             }
         }
@@ -215,8 +141,7 @@ struct MeetingRowView: View {
         .padding(.trailing, sizes.row.trailing)
         // Tied lines stand closer to each other than to the lines around them.
         .padding(.top, tie?.second == true ? sizes.row.tieGap : sizes.gap)
-        // The line that asks stands clear of the band's lower edge.
-        .padding(.bottom, bottomInset)
+        .padding(.bottom, tie?.last == false ? sizes.row.tieGap : sizes.gap)
         // In the middle of the least height: a line of one row of words has as much room above it as below.
         .frame(minHeight: tie == nil ? sizes.row.minimumHeight : sizes.target)
         // Said as one thing, whichever way it is laid out and whether or not it opens: on the line itself,
@@ -231,15 +156,10 @@ struct MeetingRowView: View {
     private var spoken: String {
         let people = meeting.people.prefix(3).map(\.initials).joined(separator: ", ")
         let parts: [String?] = [
-            meeting.start, meeting.title, people.isEmpty ? nil : "With " + people, remaining, paired ? tie?.ask : nil,
-            meeting.off ? nil : meeting.line, meeting.off ? nil : meeting.project?.name, meeting.attendance,
+            meeting.start, meeting.title, people.isEmpty ? nil : "With " + people, remaining,
+            meeting.hasOverlap ? meeting.overlapNote ?? "Overlap" : nil, purpose, meeting.off ? nil : meeting.project?.name, meeting.attendance,
         ]
         return parts.compactMap { $0 }.joined(separator: ". ")
-    }
-
-    private var bottomInset: CGFloat {
-        if let tie, !tie.last { return sizes.row.tieGap }
-        return sizes.gap + (tie?.ask != nil && paired ? sizes.row.askClearance : 0)
     }
 
     /// The first line: the glyph, what `content` says, and the chevron's
@@ -261,11 +181,7 @@ struct MeetingRowView: View {
                 stepControl(step).hidden().accessibilityHidden(true).padding(.leading, sizes.row.controlGap)
             } else {
                 FirstLineMark(width: sizes.row.chevron, font: font) {
-                    // The lines that wait for a choice open as one thing, with one chevron: at the top right of
-                    // their band, where every row's is.
-                    if opensChoice ? (tie?.second != true || !(tie?.toChoose ?? false)) : !meeting.off {
-                        RowChevron(turn: choosing && opensChoice ? .open : .closed)
-                    }
+                    RowChevron(turn: .closed)
                 }
                 .padding(.leading, sizes.row.controlGap)
                 .padding(.trailing, sizes.row.chevronInset)
@@ -361,7 +277,7 @@ struct MeetingRowView: View {
                     }
                 }
             }
-            MeetingCardView(card: meeting.card, scope: meeting.id)
+            MeetingCardView(card: meeting.card, scope: meeting.id, overlapsWith: meeting.overlapsWith)
         }
     }
 
@@ -393,6 +309,9 @@ struct MeetingCardView: View {
     var card: MeetingCard
     /// What keeps this card's ticked points and open lines apart from another's.
     var scope: String
+    var runs: [AgentRunPresentation] = []
+    var overlapsWith: [String] = []
+    @State private var showsAttendance = false
 
     @Environment(PaneViewState.self) private var state
 
@@ -404,7 +323,7 @@ struct MeetingCardView: View {
             if let purpose = card.purpose {
                 Text(purpose).font(sizes.font(.callout)).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
             }
-            if let overlap = card.overlap { OverlapCardView(card: overlap) }
+            if let overlap = card.overlap { overlapBanner(overlap) }
             if !card.related.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(card.related.enumerated()), id: \.element.id) { index, link in
@@ -439,17 +358,42 @@ struct MeetingCardView: View {
                 }
             }
             if !card.invite.isEmpty {
-                section(card.labels.invite) { LinkButtons(links: card.invite) }
+                section(card.labels.invite) { SourceLinksView(links: card.invite) }
             }
             if !card.between.isEmpty {
                 section(card.betweenTitle) { TaskLines(lines: card.between) }
             }
             if let held = card.held { heldLine(held) }
             if let join = card.join { PaneButton(join) }
-            if !card.links.isEmpty { SourceLinksView(links: card.links) }
+            RelatedRecordsView(heading: "Linked to this meeting", records: card.liveRelated)
+            InlineAgentRunsView(runs: runs)
+            RecordActionBar(actions: card.actions, links: card.links)
             if let checked = card.checked { NoteText(checked) }
-            if let moss = card.moss { MossBoxView(box: moss) }
+            if card.actions.isEmpty, let moss = card.moss { MossBoxView(box: moss) }
         }
+    }
+
+    private func overlapBanner(_ overlap: OverlapCard) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(
+                overlapsWith.isEmpty ? overlap.text : "Overlaps with " + overlapsWith.joined(separator: ", "),
+                systemImage: "rectangle.on.rectangle"
+            )
+            .font(sizes.text.footnote)
+            .foregroundStyle(.cautionWords)
+            .fixedSize(horizontal: false, vertical: true)
+            if !overlap.options.rows.isEmpty {
+                DisclosureGroup("Attendance options", isExpanded: $showsAttendance) {
+                    OverlapCardView(card: overlap, titled: false)
+                        .padding(.top, 6)
+                }
+                .font(sizes.text.footnote)
+                .foregroundStyle(.inkSecond)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.cautionFill.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
     }
 
     /// What only names someone in the meeting: one line that says how
@@ -652,29 +596,17 @@ struct Hairline: View {
     }
 }
 
-/// Links that leave the app, one button each, wrapping where the width
-/// runs out: what an invitation links, by the name it gives each. A name
-/// longer than the row breaks inside its button and is never cut.
-struct LinkButtons: View {
-    @Environment(\.sizes) private var sizes
-    var links: [SourceLink]
+extension MeetingRow {
+    var hasOverlap: Bool { tie != nil || !overlapsWith.isEmpty }
 
-    @Environment(\.pane) private var pane
+    var overlapNote: String? {
+        overlapsWith.isEmpty ? nil : "Overlaps with " + overlapsWith.joined(separator: ", ")
+    }
+}
 
-    var body: some View {
-        WrapLayout(spacing: sizes.betweenChips) {
-            ForEach(links) { link in
-                Button {
-                    pane.openURL(link.url)
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(link.title).multilineTextAlignment(.leading)
-                        Image(systemName: Symbol.leaves.systemName).font(sizes.font(.caption, weight: .bold))
-                    }
-                }
-                .buttonStyle(.today(.small))
-                .accessibilityLabel(link.label)
-            }
-        }
+extension View {
+    @ViewBuilder
+    func meetingOverlapHighlight(_ overlaps: Bool) -> some View {
+        self
     }
 }

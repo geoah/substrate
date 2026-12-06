@@ -52,22 +52,29 @@ struct OpenTasksGroupView: View {
     @Environment(\.sizes) private var sizes
     var group: OpenTasksPage.Group
     @Environment(\.pane) private var pane
+    @Environment(PaneViewState.self) private var state
+
+    /// What keeps a project's tasks folded: a project's group is open until its head is tapped.
+    static func foldID(_ id: String) -> String { "opentasks:fold:" + id }
+    private var folded: Bool { state.isOpen(Self.foldID(group.id)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let route = group.opens {
-                Button {
-                    pane.open(route)
-                } label: {
-                    head.contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(group.stripe.spoken)
-                .accessibilityHint("Opens its page")
-            } else {
-                head.accessibilityAddTraits(.isHeader)
+            // The head folds the project's tasks in place; its page is in the head's menu.
+            Button {
+                state.toggle(Self.foldID(group.id))
+            } label: {
+                head.contentShape(Rectangle())
             }
-            ForEach(group.rows) { OpenTaskRowView(row: $0) }
+            .buttonStyle(.plain)
+            .accessibilityValue(group.stripe.spoken)
+            .accessibilityHint(folded ? "Shows its tasks" : "Hides its tasks")
+            .contextMenu {
+                if let route = group.opens { Button("Open the project") { pane.open(route) } }
+            }
+            if !folded {
+                ForEach(group.rows) { OpenTaskRowView(row: $0) }.transition(.opacity)
+            }
         }
     }
 
@@ -82,9 +89,10 @@ struct OpenTasksGroupView: View {
             Text(group.name).font(sizes.text.rowTitle).foregroundStyle(.ink).multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
             if let pill = group.pill { PillView(pill).padding(.leading, 8) }
+            if folded { Text("\(group.rows.count)").font(sizes.text.rowTitle).foregroundStyle(.inkSecond).padding(.leading, 8) }
             Spacer(minLength: 4)
-            // It opens a page: the arrow right, in the column a task's tick is in.
-            if group.opens != nil { RowChevron(turn: .page).frame(width: sizes.target) }
+            // It folds in place: down while folded, up while open, in the column a task's tick is in.
+            RowChevron(turn: folded ? .closed : .open).frame(width: sizes.target)
         }
         .stripe(group.stripe, inset: 4, room: sizes.list.stripeRoom)
         .padding(.leading, group.stripe.flag == nil ? sizes.list.stripeRoom : 0)

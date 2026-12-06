@@ -100,8 +100,16 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		return errRefused(err)
 	},
 	// Reads.
-	"agentloop.go:dispatchQuery": func(t *testing.T, r *runsRepository) (bool, string) {
+	"agentloop.go:dispatchReadBuiltin": func(t *testing.T, r *runsRepository) (bool, string) {
 		return r.toolRefused(t, "scribe", fakeCall{"query", toolArgs(t, map[string]any{"kind": r.note})})
+	},
+	"neighborhood.go:Neighborhood": func(t *testing.T, r *runsRepository) (bool, string) {
+		r.fail("roles")
+		defer r.heal()
+		_, err := r.ds.Neighborhood(r.adaCtx(), substrate.NeighborhoodInput{
+			Seeds: []string{vocabulary.RecordPath(r.note, fid("n1"))},
+		})
+		return errRefused(err)
 	},
 	"agentloop.go:dispatchPropose": func(t *testing.T, r *runsRepository) (bool, string) {
 		return r.toolRefused(t, "proposer", fakeCall{"propose", toolArgs(t, map[string]any{

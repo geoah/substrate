@@ -2,8 +2,9 @@
 import SwiftUI
 import SubstrateAPI
 import SubstrateCore
+import SubstrateChatCore
 
-/// Prose a record holds, as Markdown: inline Markdown in paragraphs, each
+/// Prose a record holds, as Markdown blocks with inline formatting. Each
 /// record it links, or names by a bare path, as the record's pill
 /// (`RecordPillText`), named by its title once read. A tap on a pill opens
 /// the record where a `recordViewer` is above; any other link opens where
@@ -19,36 +20,20 @@ public struct RecordMarkdownText: View {
 
     public var body: some View {
         let named = RecordPaths.bare(in: markdown)
-        let text = named.isEmpty ? markdown : RecordPaths.linking(markdown) { directory?.title(for: $0) ?? fallbackName($0) }
-        let paragraphs = Self.paragraphs(text)
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, paragraph in
-                Self.line(paragraph)
-                    .recordPillText()
-                    .fixedSize(horizontal: false, vertical: true)
+        RecordMarkdownBlocks(blocks: Markdown.parse(markdown))
+            .environment(
+                \.openURL,
+                OpenURLAction { url in
+                    guard let reference = RecordReference(link: url) else { return .systemAction }
+                    openRecord?(reference, title: directory?.title(for: reference))
+                    return .handled
+                }
+            )
+            .task(id: named) {
+                for reference in named where directory?.title(for: reference) == nil {
+                    await directory?.resolve(reference)
+                }
             }
-        }
-        .environment(
-            \.openURL,
-            OpenURLAction { url in
-                guard let reference = RecordReference(link: url) else { return .systemAction }
-                openRecord?(reference, title: directory?.title(for: reference))
-                return .handled
-            }
-        )
-        .task(id: named) {
-            for reference in named where directory?.title(for: reference) == nil {
-                await directory?.resolve(reference)
-            }
-        }
-    }
-
-    /// The paragraphs of a text: what blank lines part.
-    static func paragraphs(_ text: String) -> [String] {
-        text.replacingOccurrences(of: "\r\n", with: "\n")
-            .components(separatedBy: "\n\n")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
     }
 
     /// One paragraph as text: each record link its pill, any other link
@@ -95,6 +80,64 @@ public struct RecordMarkdownText: View {
         flushRecord()
         if !pending.characters.isEmpty { out = Text("\(out)\(pending)") }
         return out
+    }
+}
+
+private struct RecordMarkdownBlocks: View {
+    @Environment(\.recordDirectory) private var directory
+    var blocks: [MarkdownBlock]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                content(block)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func inline(_ text: String) -> some View {
+        let linked = RecordPaths.linking(text) { directory?.title(for: $0) ?? fallbackName($0) }
+        return RecordMarkdownText.line(linked).recordPillText().fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private func content(_ block: MarkdownBlock) -> some View {
+        switch block {
+        case let .paragraph(text): inline(text)
+        case let .heading(level, text):
+            inline(text).font(level <= 2 ? .headline : .subheadline).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+        case let .code(_, text, _):
+            ScrollView(.horizontal) { Text(verbatim: text).font(.system(.body, design: .monospaced)).textSelection(.enabled).padding(8) }
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+        case let .quote(children):
+            HStack(alignment: .top, spacing: 8) {
+                RoundedRectangle(cornerRadius: 2).fill(.secondary).frame(width: 3)
+                RecordMarkdownBlocks(blocks: children)
+            }
+        case let .list(ordered, start, items):
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if let checked = item.checked {
+                            Image(systemName: checked ? "checkmark.square" : "square").accessibilityLabel(checked ? "Checked" : "Unchecked")
+                        } else {
+                            Text(verbatim: ordered ? "\(start + index)." : "•")
+                        }
+                        RecordMarkdownBlocks(blocks: item.blocks)
+                    }
+                }
+            }
+        case let .table(header, _, rows):
+            ScrollView(.horizontal) {
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                    GridRow { ForEach(Array(header.enumerated()), id: \.offset) { _, cell in inline(cell).fontWeight(.semibold) } }
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, cells in
+                        GridRow { ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in inline(cell) } }
+                    }
+                }
+            }
+        case .rule: Divider()
+        }
     }
 }
 #endif

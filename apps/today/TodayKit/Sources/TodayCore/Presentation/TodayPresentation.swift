@@ -36,6 +36,12 @@ public struct TodayPresentation: Codable, Equatable, Sendable {
     /// view moves what changes in the day, and not what changes with every
     /// word: while this is true it draws each change at once.
     public var writing = false
+    /// Active and recent background agent runs, shown both inline on their
+    /// originating record cards and in the Updates feed.
+    public var runs: [AgentRunPresentation] = []
+    /// What the island draws beside the pane: its tabs, the Moss page, the
+    /// palette's items.
+    public var island = IslandPresentation()
 
     public init(
         pane: PanePresentation, pages: PageSource = PageSource(), notices: [NoticeLine] = [], problem: ProblemPresentation? = nil,
@@ -51,6 +57,26 @@ public struct TodayPresentation: Codable, Equatable, Sendable {
         self.storage = storage
         self.about = about
         self.reminders = reminders
+    }
+
+    /// What an earlier build encoded decodes: a part it did not have is empty.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        pane = try values.decode(PanePresentation.self, forKey: .pane)
+        pages = try values.decodeIfPresent(PageSource.self, forKey: .pages) ?? PageSource()
+        notices = try values.decodeIfPresent([NoticeLine].self, forKey: .notices) ?? []
+        problem = try values.decodeIfPresent(ProblemPresentation.self, forKey: .problem)
+        settings = try values.decodeIfPresent([SettingsSection].self, forKey: .settings) ?? []
+        storage = try values.decode(SettingsSection.self, forKey: .storage)
+        about = try values.decode(AboutPresentation.self, forKey: .about)
+        reminders = try values.decodeIfPresent([ReminderPlan].self, forKey: .reminders) ?? []
+        nextChange = try values.decodeIfPresent(Date.self, forKey: .nextChange)
+        words = try values.decodeIfPresent(ControlWords.self, forKey: .words) ?? ControlWords()
+        moss = try values.decodeIfPresent(MossSettings.self, forKey: .moss) ?? MossSettings()
+        briefs = try values.decodeIfPresent(BriefSettings.self, forKey: .briefs)
+        writing = try values.decodeIfPresent(Bool.self, forKey: .writing) ?? false
+        runs = try values.decodeIfPresent([AgentRunPresentation].self, forKey: .runs) ?? []
+        island = try values.decodeIfPresent(IslandPresentation.self, forKey: .island) ?? IslandPresentation()
     }
 
     /// The page a route names, as it stands now. Cheap and pure: a view

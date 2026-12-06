@@ -545,12 +545,10 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 			}
 		}
 	}
-	// Version 9 adds no property to any kind: what it changes is what the
-	// functions read and keep (a room is not a person, and a meeting's time
-	// is the meeting's), which the bodies' own cases hold. So every shape
-	// this test names is as version 8 left it.
-	if version != 9 {
-		t.Errorf("the today package is at version %v, want 9", version)
+	// Version 9 kept version 8's shapes; version 10 added optional `session.list`;
+	// version 11 enables `embed: true` on `dossier.purpose` and `advice.reason`.
+	if version != 11 {
+		t.Errorf("the today package is at version %v, want 11", version)
 	}
 	property := func(kind, name string) map[string]any {
 		t.Helper()
@@ -633,6 +631,10 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	}
 	for _, name := range []string{"tool", "host", "project", "startedAt", "visitedAt", "settledAt", "url"} {
 		property("session", name)
+	}
+	list := property("session", "list")
+	if list["type"] != "reference" || list["trait"] != "substrate.reamde.dev/core/lifecycle" || list["required"] == true || list["mustExist"] != true || list["onDelete"] != nil {
+		t.Errorf("session.list: %v; want optional lifecycle reference with mustExist and no onDelete", list)
 	}
 	task := property("receipt", "task")
 	if task["trait"] != "substrate.reamde.dev/core/lifecycle" || task["required"] == true || task["onDelete"] != nil || task["mustExist"] == true {

@@ -2424,6 +2424,9 @@ func (l *agentLoop) buildTools(ctx context.Context) error {
 				l.catalogue = kindsCatalogue(l.ds.registry().Kinds(), l.ag.Reads.Kinds)
 			}
 		}
+		if t.Builtin == vocabulary.AgentToolNeighborhood && l.ag.Reads != nil && l.catalogue == "" {
+			l.catalogue = kindsCatalogue(l.ds.registry().Kinds(), l.ag.Reads.Kinds)
+		}
 		tool := agentTool{fn: fn, builtin: t.Builtin, background: t.Background}
 		add(t.Name, description, params, tool)
 	}
@@ -2649,6 +2652,8 @@ func (l *agentLoop) dispatch(ctx context.Context, c *toolRun) (string, bool) {
 	switch {
 	case tool.builtin == vocabulary.AgentToolQuery:
 		return l.dispatchQuery(ctx, c, args)
+	case tool.builtin == vocabulary.AgentToolNeighborhood:
+		return l.dispatchNeighborhood(ctx, c, args)
 	case tool.builtin == vocabulary.AgentToolPropose:
 		return l.dispatchPropose(ctx, c, args)
 	case tool.builtin == vocabulary.AgentToolWrite:
@@ -2689,13 +2694,25 @@ func (l *agentLoop) dispatch(ctx context.Context, c *toolRun) (string, bool) {
 // account against. The calls and the rows this call may spend were taken
 // before it launched (prepareCall).
 func (l *agentLoop) dispatchQuery(ctx context.Context, c *toolRun, args map[string]any) (string, bool) {
+	return l.dispatchReadBuiltin(ctx, c, func(qctx context.Context, scope queryScope) (string, bool, int) {
+		return l.ds.runQueryTool(qctx, scope, args)
+	})
+}
+
+func (l *agentLoop) dispatchNeighborhood(ctx context.Context, c *toolRun, args map[string]any) (string, bool) {
+	return l.dispatchReadBuiltin(ctx, c, func(qctx context.Context, scope queryScope) (string, bool, int) {
+		return l.ds.runNeighborhoodTool(qctx, scope, args)
+	})
+}
+
+func (l *agentLoop) dispatchReadBuiltin(ctx context.Context, c *toolRun, run func(context.Context, queryScope) (string, bool, int)) (string, bool) {
 	qctx, cancel, bound := l.toolContext(ctx, nil)
 	defer cancel()
 	scope, err := l.ds.heldScope(qctx, queryScope{kinds: l.ag.Reads.Kinds, rows: c.readShare, requireKinds: true})
 	if err != nil {
 		return toolError(err.Error()), false
 	}
-	out, ok, rows := l.ds.runQueryTool(qctx, scope, args)
+	out, ok, rows := run(qctx, scope)
 	l.settleRead(c, rows)
 	if late, timedOut := toolTimedOut(ctx, qctx, bound); timedOut {
 		// A read the timeout cut may still answer ok: a search whose rows

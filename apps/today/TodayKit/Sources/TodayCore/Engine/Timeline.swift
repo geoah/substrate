@@ -379,6 +379,11 @@ extension DayEngine {
             let name = SourcePages.name(of: url)
             card.links = [SourceLink(id: "source", title: name, label: "Open in \(name)", url: page)]
         }
+        let enriched = meetingEnrichment(meeting, who: who, dossier: dossier, moss: card.moss)
+        card.subtype = enriched.subtype
+        card.attendeeNames = enriched.attendeeNames
+        card.liveRelated = enriched.liveRelated
+        card.actions = enriched.actions
         guard let dossier else { return card }
         // What the owner said is not related has left the card, and what was to be raised from it with it.
         let gone = day.unrelated[dossier.path] ?? []
@@ -432,6 +437,8 @@ extension DayEngine {
             until: isNext ? Words.until(meeting.start, now: now) : nil, live: meeting.start <= now && meeting.end > now, leads: leads,
             off: attends == false, card: meetingCard(meeting))
         row.tie = tie
+        // The titles of the others it shares time with, for the line that says what it overlaps.
+        row.overlapsWith = overlap(of: meeting)?.meetings.filter { $0.id != meeting.id }.map(\.title) ?? []
         return row
     }
 

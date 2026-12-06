@@ -119,7 +119,11 @@ data:
   #    longer has, which nothing can fetch again. The header states no
   #    retention, and `config` and `account` no longer state the `all` that
   #    absence reads as (decision record 0333).
-  version: 39
+  # 40: offer `submitreview` to agents with approval required.
+  # 41: add `githubfetchurl` to fetch and hydrate one GitHub PR or issue URL on demand
+  # with exact `githubsync` IDs, and enable `embed: true` on review/comment bodies.
+  # 42: keep githubfetchurl callable by functions rather than offered to agents.
+  version: 42
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members. No mapping: this
@@ -195,6 +199,7 @@ data:
     - providers.substrate.reamde.dev/github/review
     - providers.substrate.reamde.dev/github/githubsync
     - providers.substrate.reamde.dev/github/submitreview
+    - providers.substrate.reamde.dev/github/githubfetchurl
 ---
 # ---- the config type: the `client` input's kind ----------------------------
 # oauth2 (the OAuth CLIENT credentials the facility uses to exchange codes):
@@ -2647,6 +2652,7 @@ data:
     # ---- the review's own fields -----------------------------------------
     body:
       type: markdown
+      embed: true
       displayName: Body
       description: the review's summary comment, GitHub-flavoured markdown;
         empty on a bare approval
@@ -6260,6 +6266,7 @@ data:
       description: GitHub's `node_id`, the GraphQL global node id
     body:
       type: markdown
+      embed: true
       displayName: Body
       description: the comment text, GitHub-flavoured markdown
     authorAssociation:
@@ -6359,6 +6366,11 @@ data:
     GitHub refuses an approval of your own pull request.
   runtime: python
   timeout: PT30S
+  effect: external
+  approval: required
+  offer:
+    agents: true
+    name: github_submit_review
   arguments:
     - name: repository
       type: string
@@ -6572,4 +6584,596 @@ data:
         out = {"id": body["id"], "state": str(body.get("state") or "")}
         if body.get("html_url"):
             out["url"] = body["html_url"]
+        return {"output": out}
+---
+# ---- function: githubfetchurl ----------------------------------------------
+# Read-only against GitHub (GETs only), writing/updating the matching mirror
+# records (`pullrequest` or `issue`, its `repository`, `user`s, `label`s,
+# `milestone`, `review`s) with the exact deterministic IDs used by `githubsync`.
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: providers.substrate.reamde.dev/github/githubfetchurl
+data:
+  authority: providers.substrate.reamde.dev
+  package: github
+  description: >-
+    Fetch and mirror one GitHub pull request or issue by URL using the connected
+    GitHub account's token, returning its mirror reference, body, state, review
+    summary, and check-run status summary.
+  runtime: python
+  timeout: PT30S
+  effect: write
+  arguments:
+    - name: url
+      type: string
+      required: true
+      description: >-
+        the GitHub pull request or issue URL, such as https://github.com/owner/repo/pull/123
+    - name: account
+      type: string
+      description: >-
+        the id of the github/account whose token to use; leave it out when
+        one account is connected
+  returns:
+    - name: ref
+      type: string
+      required: true
+      description: the full record reference (<kind>/<id>) in the GitHub mirror
+    - name: kind
+      type: string
+      required: true
+    - name: id
+      type: string
+      required: true
+    - name: number
+      type: int
+      required: true
+    - name: repository
+      type: string
+      required: true
+    - name: title
+      type: string
+      required: true
+    - name: state
+      type: string
+      required: true
+    - name: url
+      type: string
+      required: true
+    - name: body
+      type: string
+    - name: author
+      type: string
+    - name: draft
+      type: bool
+    - name: merged
+      type: bool
+    - name: additions
+      type: int
+    - name: deletions
+      type: int
+    - name: changedFiles
+      type: int
+    - name: reviewsSummary
+      type: string
+    - name: checksSummary
+      type: string
+  permissions:
+    writes:
+      - providers.substrate.reamde.dev/github/user
+      - providers.substrate.reamde.dev/github/repository
+      - providers.substrate.reamde.dev/github/license
+      - providers.substrate.reamde.dev/github/codeofconduct
+      - providers.substrate.reamde.dev/github/issuetype
+      - providers.substrate.reamde.dev/github/app
+      - providers.substrate.reamde.dev/github/comment
+      - providers.substrate.reamde.dev/github/team
+      - providers.substrate.reamde.dev/github/milestone
+      - providers.substrate.reamde.dev/github/label
+      - providers.substrate.reamde.dev/github/issue
+      - providers.substrate.reamde.dev/github/pullrequest
+      - providers.substrate.reamde.dev/github/review
+    network:
+      - "api.github.com"
+      - "127.0.0.1"
+      - "localhost"
+  source: |
+    """Hydrate one GitHub pull request or issue URL using the account's token.
+
+    Computes the exact same deterministic record IDs as `githubsync`
+    (`host.ids.external("github", aid, ...)`), staging referents before the
+    PR/issue with put(if_absent=True) + patch(...) so later sync passes converge
+    cleanly onto the same record without duplicates.
+    """
+    import json
+    import re
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    AUTHORITY = "providers.substrate.reamde.dev/github"
+    USER_TYPE = AUTHORITY + "/user"
+    REPO_TYPE = AUTHORITY + "/repository"
+    TEAM_TYPE = AUTHORITY + "/team"
+    MILESTONE_TYPE = AUTHORITY + "/milestone"
+    LABEL_TYPE = AUTHORITY + "/label"
+    ISSUE_TYPE = AUTHORITY + "/issue"
+    PULL_TYPE = AUTHORITY + "/pullrequest"
+    REVIEW_TYPE = AUTHORITY + "/review"
+    LICENSE_TYPE = AUTHORITY + "/license"
+    COC_TYPE = AUTHORITY + "/codeofconduct"
+    ISSUETYPE_TYPE = AUTHORITY + "/issuetype"
+    APP_TYPE = AUTHORITY + "/app"
+    COMMENT_TYPE = AUTHORITY + "/comment"
+
+    DEFAULT_API = "https://api.github.com"
+    API_HOST = "api.github.com"
+    LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+    HTTP_TIMEOUT = 20
+
+    PATH_RE = re.compile(r"^/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/(pull|pulls|issues)/(\d+)(?:/.*)?$")
+    LOCK_REASONS = {"off-topic": "offtopic", "too heated": "tooheated",
+                    "resolved": "resolved", "spam": "spam"}
+    USER_TYPES = {"User": "user", "Organization": "organization", "Bot": "bot",
+                  "Mannequin": "mannequin"}
+    TEAM_PRIVACY = {"closed": "closed", "secret": "secret"}
+    TEAM_NOTIFICATION = {"notifications_enabled": "notificationsenabled",
+                         "notifications_disabled": "notificationsdisabled"}
+    ISSUETYPE_COLORS = {c: c for c in ("gray", "blue", "green", "yellow",
+                                       "orange", "red", "pink", "purple")}
+    REACTION_FIELDS = (("total_count", "totalCount"), ("+1", "plusOne"),
+                       ("-1", "minusOne"), ("laugh", "laugh"),
+                       ("hooray", "hooray"), ("confused", "confused"),
+                       ("heart", "heart"), ("rocket", "rocket"), ("eyes", "eyes"))
+
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+
+
+    def _check_origin(url):
+        u = urllib.parse.urlsplit(url)
+        host = (u.hostname or "").lower()
+        if u.password or u.username:
+            raise RuntimeError("The GitHub client API base carries credentials; remove them.")
+        if host in LOOPBACK_HOSTS:
+            return
+        if u.scheme == "https" and host == API_HOST and u.port in (None, 443):
+            return
+        raise RuntimeError(
+            "The GitHub sign-in is only ever sent to GitHub's own API, and "
+            "this provider's API base points somewhere else.\nrefused origin %s://%s:%s"
+            % (u.scheme, host or "?", u.port or "-"))
+
+
+    def _account(cfg, want):
+        accounts = [a for a in (cfg.get("accounts") or []) if isinstance(a, dict)]
+        if want:
+            for a in accounts:
+                if a.get("id") == want:
+                    return a
+            raise ValueError("No GitHub account %r is connected." % want)
+        live = [a for a in accounts if a.get("token")]
+        if len(live) == 1:
+            return live[0]
+        if len(live) > 1:
+            preferred = [a for a in live
+                         if (a.get("properties") or {}).get("enabledPullRequests")
+                         or (a.get("properties") or {}).get("enabledIssues")]
+            if len(preferred) == 1:
+                return preferred[0]
+            raise ValueError(
+                "%d GitHub accounts are connected; specify `account`: %s."
+                % (len(live), sorted(str(a.get("id")) for a in live)))
+        raise RuntimeError("No GitHub account is connected with a working sign-in.")
+
+
+    def _parse_github_url(raw_url):
+        u = urllib.parse.urlsplit(str(raw_url or "").strip())
+        host = (u.hostname or "").lower()
+        if u.scheme not in ("https", "http") or host not in ("github.com", "www.github.com"):
+            raise ValueError("Not a github.com URL: %r" % raw_url)
+        m = PATH_RE.match(u.path or "")
+        if not m:
+            raise ValueError("URL must name /<owner>/<repo>/pull/<n> or /issues/<n>: %r" % raw_url)
+        owner, repo, kind_seg, num = m.group(1), m.group(2), m.group(3), int(m.group(4))
+        return owner + "/" + repo, kind_seg in ("pull", "pulls"), num
+
+
+    def _get_json(opener, token, url, allow_404=False, allow_403=False):
+        _check_origin(url)
+        req = urllib.request.Request(
+            url, method="GET",
+            headers={"Authorization": "Bearer " + token,
+                     "Accept": "application/vnd.github+json",
+                     "X-GitHub-Api-Version": "2022-11-28"})
+        try:
+            with opener.open(req, timeout=HTTP_TIMEOUT) as resp:
+                return json.loads(resp.read().decode("utf-8") or "{}")
+        except urllib.error.HTTPError as e:
+            if allow_404 and e.code == 404:
+                return None
+            if allow_403 and e.code == 403:
+                return None
+            raw = e.read()[:400].decode("utf-8", "replace")
+            raise RuntimeError("GitHub HTTP %d on %s: %s" % (e.code, url, " ".join(raw.split()))) from e
+        except urllib.error.URLError as e:
+            raise RuntimeError("GitHub unreachable on %s: %s" % (url, e.reason)) from e
+
+
+    def _enum(value):
+        if value is None:
+            return None
+        out = str(value).lower().replace("_", "").replace("-", "")
+        return out if out and out.isalnum() and out[0].isalpha() else None
+
+
+    def _enum_of(table):
+        def cast(value):
+            if value is None:
+                return None
+            return table.get(str(value)) or table.get(str(value).lower())
+        return cast
+
+
+    def _email(value):
+        v = str(value or "").strip()
+        if v.count("@") != 1:
+            return None
+        local, _, domain = v.partition("@")
+        if not local or not domain or "." not in domain or " " in v:
+            return None
+        return v
+
+
+    def _take(props, payload, api_key, name, cast=None):
+        if not isinstance(payload, dict) or api_key not in payload:
+            return
+        val = payload.get(api_key)
+        if val is None:
+            props[name] = None
+            return
+        if cast is None:
+            props[name] = val
+            return
+        out = cast(val)
+        if out is not None:
+            props[name] = out
+
+
+    def _mint(props):
+        return {k: v for k, v in props.items() if v is not None}
+
+
+    def _user_id(host, aid, uid):
+        return host.ids.external("github", aid, "user/" + str(uid))
+
+
+    def _repo_id(host, aid, rid):
+        return host.ids.external("github", aid, "repo/" + str(rid))
+
+
+    def _simple_id(host, aid, prefix, ident):
+        return host.ids.external("github", aid, prefix + "/" + str(ident))
+
+
+    def _item_id(host, aid, pull, item_id):
+        return host.ids.external("github", aid, ("pull/" if pull else "issue/") + str(item_id))
+
+
+    USER_SCALARS = [
+        ("id", "userId", None), ("node_id", "nodeId", None),
+        ("login", "login", None), ("name", "name", None),
+        ("email", "email", _email), ("type", "type", _enum_of(USER_TYPES)),
+        ("avatar_url", "avatarUrl", None), ("html_url", "htmlUrl", None),
+        ("url", "url", None), ("updated_at", "updatedAt", None),
+        ("created_at", "at", None),
+    ]
+    REPO_SCALARS = [
+        ("id", "repositoryId", None), ("node_id", "nodeId", None),
+        ("full_name", "fullName", None), ("name", "name", None),
+        ("private", "private", bool), ("description", "description", None),
+        ("default_branch", "defaultBranch", None),
+        ("visibility", "visibility", _enum),
+        ("html_url", "htmlUrl", None), ("url", "url", None),
+        ("updated_at", "updatedAt", None), ("created_at", "at", None),
+    ]
+    ISSUE_SCALARS = [
+        ("id", "issueId", None), ("node_id", "nodeId", None),
+        ("number", "number", None), ("title", "issueTitle", None),
+        ("body", "body", None), ("state", "state", _enum),
+        ("state_reason", "stateReason", _enum), ("locked", "locked", bool),
+        ("active_lock_reason", "activeLockReason", _enum_of(LOCK_REASONS)),
+        ("comments", "comments", None),
+        ("author_association", "authorAssociation", _enum),
+        ("draft", "draft", bool),
+        ("html_url", "htmlUrl", None), ("url", "url", None),
+        ("updated_at", "updatedAt", None), ("closed_at", "closedAt", None),
+        ("created_at", "at", None),
+    ]
+    PULL_SCALARS = [
+        ("id", "pullRequestId", None), ("node_id", "nodeId", None),
+        ("number", "number", None), ("title", "pullRequestTitle", None),
+        ("body", "body", None), ("state", "state", _enum),
+        ("locked", "locked", bool),
+        ("active_lock_reason", "activeLockReason", _enum_of(LOCK_REASONS)),
+        ("draft", "draft", bool), ("merged", "merged", bool),
+        ("mergeable", "mergeable", bool), ("rebaseable", "rebaseable", bool),
+        ("mergeable_state", "mergeableState", None),
+        ("merge_commit_sha", "mergeCommitSha", None),
+        ("comments", "comments", None), ("review_comments", "reviewComments", None),
+        ("commits", "commits", None), ("additions", "additions", None),
+        ("deletions", "deletions", None), ("changed_files", "changedFiles", None),
+        ("author_association", "authorAssociation", _enum),
+        ("html_url", "htmlUrl", None), ("url", "url", None),
+        ("updated_at", "updatedAt", None), ("closed_at", "closedAt", None),
+        ("merged_at", "mergedAt", None), ("created_at", "at", None),
+    ]
+    REVIEW_SCALARS = [
+        ("id", "reviewId", None), ("node_id", "nodeId", None),
+        ("body", "body", None), ("state", "state", _enum),
+        ("commit_id", "commitId", None),
+        ("author_association", "authorAssociation", _enum),
+        ("html_url", "htmlUrl", None), ("submitted_at", "at", None),
+    ]
+
+
+    class _Sink:
+        def __init__(self, host, aid):
+            self.host = host
+            self.aid = aid
+            self.seen = {}
+
+        def _write(self, kind, rid, props, thin=False):
+            known = self.seen.get(rid)
+            if known is None:
+                self.seen[rid] = dict(props)
+                self.host.effects.put(kind, rid, properties=_mint(props), if_absent=True)
+                if not thin:
+                    self.host.effects.patch(kind, rid, properties=props)
+                return rid
+            delta = {k: v for k, v in props.items() if k not in known or known[k] != v}
+            delta.pop("account", None)
+            if delta:
+                known.update(props)
+                self.host.effects.patch(kind, rid, properties=delta)
+            return rid
+
+        def user_ref(self, u):
+            if not isinstance(u, dict) or u.get("id") is None:
+                return None
+            rid = _user_id(self.host, self.aid, u["id"])
+            props = {"account": self.aid}
+            for ak, pn, cast in USER_SCALARS:
+                _take(props, u, ak, pn, cast)
+            return self._write(USER_TYPE, rid, props, thin=True)
+
+        def user_refs(self, objs):
+            out = []
+            for u in objs or []:
+                r = self.user_ref(u)
+                if r and r not in out:
+                    out.append(r)
+            return out
+
+        def repo_ref(self, payload):
+            if not isinstance(payload, dict) or payload.get("id") is None:
+                return None
+            rid = _repo_id(self.host, self.aid, payload["id"])
+            props = {"account": self.aid}
+            for ak, pn, cast in REPO_SCALARS:
+                _take(props, payload, ak, pn, cast)
+            if isinstance(payload.get("owner"), dict):
+                props["owner"] = self.user_ref(payload["owner"])
+            return self._write(REPO_TYPE, rid, props)
+
+        def label_refs(self, labels, repo_ref):
+            out = []
+            for lab in labels or []:
+                if not isinstance(lab, dict) or lab.get("id") is None:
+                    continue
+                rid = _simple_id(self.host, self.aid, "label", lab["id"])
+                props = {"account": self.aid}
+                for ak, pn in (("id", "labelId"), ("node_id", "nodeId"), ("name", "name"),
+                               ("description", "description"), ("color", "color"),
+                               ("default", "default"), ("url", "url")):
+                    _take(props, lab, ak, pn)
+                if repo_ref:
+                    props["repository"] = repo_ref
+                self._write(LABEL_TYPE, rid, props)
+                if rid not in out:
+                    out.append(rid)
+            return out
+
+        def milestone_ref(self, m, repo_ref):
+            if not isinstance(m, dict) or m.get("id") is None:
+                return None
+            rid = _simple_id(self.host, self.aid, "milestone", m["id"])
+            props = {"account": self.aid}
+            for ak, pn, cast in (("id", "milestoneId", None), ("node_id", "nodeId", None),
+                                 ("number", "number", None), ("title", "milestoneTitle", None),
+                                 ("description", "description", None), ("state", "state", _enum),
+                                 ("html_url", "htmlUrl", None), ("url", "url", None),
+                                 ("updated_at", "updatedAt", None), ("created_at", "at", None)):
+                _take(props, m, ak, pn, cast)
+            if isinstance(m.get("creator"), dict):
+                props["creator"] = self.user_ref(m["creator"])
+            if repo_ref:
+                props["repository"] = repo_ref
+            return self._write(MILESTONE_TYPE, rid, props)
+
+        def team_refs(self, teams):
+            out = []
+            for t in teams or []:
+                if not isinstance(t, dict) or t.get("id") is None:
+                    continue
+                rid = _simple_id(self.host, self.aid, "team", t["id"])
+                props = {"account": self.aid}
+                for ak, pn, cast in (("id", "teamId", None), ("node_id", "nodeId", None),
+                                     ("slug", "slug", None), ("name", "name", None),
+                                     ("description", "description", None),
+                                     ("privacy", "privacy", _enum_of(TEAM_PRIVACY)),
+                                     ("html_url", "htmlUrl", None), ("url", "url", None)):
+                    _take(props, t, ak, pn, cast)
+                self._write(TEAM_TYPE, rid, props)
+                if rid not in out:
+                    out.append(rid)
+            return out
+
+
+    def _reviews_summary(reviews):
+        if not reviews:
+            return ""
+        latest = {}
+        for r in reviews:
+            if not isinstance(r, dict):
+                continue
+            login = ((r.get("user") or {}).get("login") or "").strip()
+            state = str(r.get("state") or "").upper()
+            if login and state:
+                latest[login] = state
+        if not latest:
+            return ""
+        return ", ".join("%s: %s" % (k, v) for k, v in sorted(latest.items())[:10])
+
+
+    def _checks_summary(checks_doc):
+        if not isinstance(checks_doc, dict):
+            return ""
+        runs = [r for r in (checks_doc.get("check_runs") or []) if isinstance(r, dict)]
+        if not runs:
+            return ""
+        failed = [r.get("name") for r in runs if r.get("conclusion") in ("failure", "timed_out", "action_required")]
+        pending = [r.get("name") for r in runs if r.get("status") != "completed"]
+        passed = [r.get("name") for r in runs if r.get("conclusion") in ("success", "neutral", "skipped")]
+        if failed:
+            return "%d/%d failing (%s)" % (len(failed), len(runs), ", ".join(str(x) for x in failed[:4]))
+        if pending:
+            return "%d/%d pending (%d passed)" % (len(pending), len(runs), len(passed))
+        return "all %d check(s) passed" % len(runs)
+
+
+    def main(input, host):
+        args = input.get("args") or {}
+        raw_url = str(args.get("url") or "").strip()
+        full, is_pull, number = _parse_github_url(raw_url)
+        cfg = input.get("config") or {}
+        acct = _account(cfg, str(args.get("account") or "").strip())
+        aid = acct.get("id")
+        token = acct.get("token") or ""
+        if not token:
+            raise RuntimeError("The GitHub sign-in of account %s is not working." % aid)
+        client = ((cfg.get("inputs") or {}).get("client") or {})
+        base = (((client.get("properties") or {}).get("apiBase") or "").strip() or DEFAULT_API).rstrip("/")
+        opener = urllib.request.build_opener(_NoRedirect)
+
+        repo_payload = _get_json(opener, token, "%s/repos/%s" % (base, full), allow_404=True)
+        endpoint = "%s/repos/%s/%s/%d" % (base, full, "pulls" if is_pull else "issues", number)
+        item = _get_json(opener, token, endpoint)
+        if not isinstance(item, dict) or item.get("id") is None:
+            raise RuntimeError("GitHub returned no item for %s#%d." % (full, number))
+
+        sink = _Sink(host, aid)
+        if isinstance(repo_payload, dict) and repo_payload.get("id") is not None:
+            repo_ref = sink.repo_ref(repo_payload)
+        else:
+            base_repo = (item.get("base") or {}).get("repo")
+            repo_ref = sink.repo_ref(base_repo) if isinstance(base_repo, dict) else None
+        if not repo_ref:
+            raise RuntimeError("Could not resolve repository %s for %s#%d." % (full, full, number))
+
+        props = {"account": aid}
+        scalars = PULL_SCALARS if is_pull else ISSUE_SCALARS
+        for ak, pn, cast in scalars:
+            _take(props, item, ak, pn, cast)
+        props["repository"] = repo_ref
+        if isinstance(item.get("user"), dict):
+            props["user"] = sink.user_ref(item["user"])
+        if "assignee" in item:
+            props["assignee"] = sink.user_ref(item.get("assignee"))
+        if "assignees" in item:
+            props["assignees"] = sink.user_refs(item.get("assignees")) or None
+        if "labels" in item:
+            props["labels"] = sink.label_refs(item.get("labels"), repo_ref) or None
+        if "milestone" in item:
+            props["milestone"] = sink.milestone_ref(item.get("milestone"), repo_ref)
+
+        reviews_summary = ""
+        checks_summary = ""
+        if is_pull:
+            if "requested_reviewers" in item:
+                props["requestedReviewers"] = sink.user_refs(item.get("requested_reviewers")) or None
+            if "requested_teams" in item:
+                props["requestedTeams"] = sink.team_refs(item.get("requested_teams")) or None
+            if "merged_by" in item:
+                props["mergedBy"] = sink.user_ref(item.get("merged_by"))
+            for side in ("head", "base"):
+                b = item.get(side)
+                if isinstance(b, dict):
+                    bout = {}
+                    for ak, pn in (("label", "label"), ("ref", "ref"), ("sha", "sha")):
+                        _take(bout, b, ak, pn)
+                    if isinstance(b.get("user"), dict):
+                        bout["user"] = sink.user_ref(b["user"])
+                    if isinstance(b.get("repo"), dict):
+                        bout["repo"] = sink.repo_ref(b["repo"])
+                    props[side] = _mint(bout) or None
+            rid = _item_id(host, aid, True, item["id"])
+            sink._write(PULL_TYPE, rid, props)
+            reviews = _get_json(opener, token,
+                                "%s/repos/%s/pulls/%d/reviews?per_page=30" % (base, full, number),
+                                allow_404=True, allow_403=True)
+            if isinstance(reviews, list):
+                reviews_summary = _reviews_summary(reviews)
+                for r in reviews:
+                    if not isinstance(r, dict) or r.get("id") is None:
+                        continue
+                    rprops = {"account": aid, "pullRequest": rid}
+                    for ak, pn, cast in REVIEW_SCALARS:
+                        _take(rprops, r, ak, pn, cast)
+                    if isinstance(r.get("user"), dict):
+                        rprops["user"] = sink.user_ref(r["user"])
+                    sink._write(REVIEW_TYPE, _simple_id(host, aid, "review", r["id"]), rprops)
+            head_sha = ((item.get("head") or {}).get("sha") or "").strip()
+            if head_sha:
+                checks = _get_json(opener, token,
+                                   "%s/repos/%s/commits/%s/check-runs?per_page=30" % (base, full, head_sha),
+                                   allow_404=True, allow_403=True)
+                checks_summary = _checks_summary(checks)
+            kind = PULL_TYPE
+        else:
+            if "closed_by" in item:
+                props["closedBy"] = sink.user_ref(item.get("closed_by"))
+            rid = _item_id(host, aid, False, item["id"])
+            sink._write(ISSUE_TYPE, rid, props)
+            kind = ISSUE_TYPE
+
+        out = {
+            "ref": kind + "/" + rid,
+            "kind": kind,
+            "id": rid,
+            "number": int(item.get("number") or number),
+            "repository": full,
+            "title": str(item.get("title") or ""),
+            "state": str(item.get("state") or "").lower(),
+            "url": str(item.get("html_url") or raw_url),
+        }
+        if item.get("body"):
+            out["body"] = str(item["body"])[:8000]
+        author_login = ((item.get("user") or {}).get("login") or "").strip()
+        if author_login:
+            out["author"] = author_login
+        if is_pull:
+            if "draft" in item:
+                out["draft"] = bool(item["draft"])
+            if "merged" in item:
+                out["merged"] = bool(item["merged"])
+            for ak, pn in (("additions", "additions"), ("deletions", "deletions"), ("changed_files", "changedFiles")):
+                if isinstance(item.get(ak), int):
+                    out[pn] = item[ak]
+            if reviews_summary:
+                out["reviewsSummary"] = reviews_summary
+            if checks_summary:
+                out["checksSummary"] = checks_summary
         return {"output": out}

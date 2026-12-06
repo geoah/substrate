@@ -375,15 +375,21 @@ public struct LinkController<App: LinkedApp>: Controller {
             guard keepsOutbox else { return .none }
             return .once {
                 guard let outbox = await current() else { return nil }
-                try? await outbox.retry(id)
+                let isConflict = await outbox.parked.first(where: { $0.id == id })?.conflict == true
+                if isConflict {
+                    try? await outbox.resolve(id, keepMine: true)
+                } else {
+                    try? await outbox.retry(id)
+                }
                 if let session = await sessions.load() { await outbox.flush(client(session)) }
                 return .outboxChanged(OutboxFacts(await outbox.summary))
             }
         case let .discard(id):
             guard keepsOutbox else { return .none }
             return .once {
-                try? await current()?.discard(id)
-                return nil
+                guard let outbox = await current() else { return nil }
+                try? await outbox.discard(id)
+                return .outboxChanged(OutboxFacts(await outbox.summary))
             }
         case .signOut:
             return .once {

@@ -58,6 +58,11 @@ data:
     project:
       type: string
       description: the project it works in, as its host names it
+    list:
+      type: reference
+      trait: substrate.reamde.dev/core/lifecycle
+      mustExist: true
+      description: the project (task list) this session works on, where linked
     state:
       type: enum
       description: whether it runs, waits for you, or has ended

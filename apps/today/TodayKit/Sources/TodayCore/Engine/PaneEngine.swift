@@ -136,11 +136,6 @@ extension DayEngine {
         var out = sorted.map(\.element.item)
         // The line that says now, before the first thing that comes after it.
         if let line = nowLine(open: open), let at = sorted.firstIndex(where: { $0.element.at >= minute }) { out.insert(.now(line), at: at) }
-        if !interrupted, let asked = unfinished(of: next) {
-            // What it asks stands with the meeting it names, wherever the routines before that meeting stand.
-            let at = out.firstIndex { $0.id == "meeting:" + asked.before } ?? 0
-            out.insert(contentsOf: asked.cards.map(PaneItem.unfinished), at: at)
-        }
         if let wrap = wrapRow(after: !out.isEmpty) { out.append(.row(wrap)) }
         return out
     }

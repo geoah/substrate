@@ -260,6 +260,31 @@ data:
       path: email
       merge: union
 ---
+kind: substrate.reamde.dev/core/recordmapping
+metadata:
+  id: substrate.reamde.dev/core/notionuser
+data:
+  authority: substrate.reamde.dev
+  package: core
+  description: >-
+    Links a person in a Notion workspace to their contact by email address
+    and copies their name and email address.
+  from: providers.substrate.reamde.dev/notion/user
+  to: substrate.reamde.dev/core/contact
+  property: contact
+  where:
+    type:
+      eq: person
+  match:
+    - from: person.email
+      to: emails
+  map:
+    name:
+      path: name
+    emails:
+      path: person.email
+      merge: union
+---
 # The number first: a person reached through WhatsApp and through SMS has two
 # Beeper rows and two numbers, and both are theirs.
 kind: substrate.reamde.dev/core/recordmapping

@@ -72,11 +72,7 @@ public enum TodaySettings {
             recipe: BriefSettings.Field(
                 id: .recipe, label: "Added to every brief", text: day.preference.recipe,
                 placeholder: "Work in a new worktree. Open a pull request, and do not merge it.",
-                hint: "Your own words, added under the brief of every agent session you start from Today.", long: true),
-            sessionStart: BriefSettings.Field(
-                id: .sessionStart, label: "Where a session starts", text: day.preference.sessionStart ?? "",
-                placeholder: "https://agents.example.com/new?prompt={prompt}",
-                hint: "The address that opens a new session at your agent host. It holds {prompt}, where the brief goes."))
+                hint: "Included when you ask Moss to investigate a task.", long: true))
     }
 
     /// What a field about a session's brief writes to the preference, or
@@ -84,11 +80,7 @@ public enum TodaySettings {
     /// the property.
     static func change(_ setting: BriefSetting, _ text: String, in day: Day) -> JSONObject? {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let held =
-            switch setting {
-            case .recipe: day.preference.recipe
-            case .sessionStart: day.preference.sessionStart ?? ""
-            }
+        let held = day.preference.recipe
         guard words != held else { return nil }
         return [setting.rawValue: words.isEmpty ? .null : .string(words)]
     }

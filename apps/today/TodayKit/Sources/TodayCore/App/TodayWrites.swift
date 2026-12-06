@@ -168,14 +168,85 @@ struct TodayWrites {
 
     // MARK: What the assistant suggests on a record that exists
 
+    private func currentTargetVersion(of suggestion: Suggestion) -> Int? {
+        if let reference = RecordReference(path: suggestion.target) {
+            switch reference.kind {
+            case TodayKinds.task:
+                if let version = day.task(reference.recordID)?.version { return version }
+            case TodayKinds.list:
+                if let version = day.list(reference.recordID)?.version { return version }
+            default:
+                break
+            }
+        }
+        return day.versions[suggestion.target]
+    }
+
     /// Accepting or rejecting a request, on the version the owner saw. An
-    /// accepted flag is taken as the owner's: the adjusted diff says so.
+    /// accepted flag is taken as the owner's: the adjusted diff says so, and a
+    /// target that moved since propose gets its current `ifVersion`.
     func decide(_ suggestion: Suggestion, accept: Bool) -> LocalWrite {
         var out: JSONObject = ["decision": .string(accept ? "accepted" : "rejected")]
-        if accept, let flag = suggestion.flag, suggestion.target.hasPrefix(TodayKinds.task + "/") {
-            out["adjustedDiff"] = .object(["properties": .object(flagProperties(flag))])
+        if accept {
+            let targetVersion = currentTargetVersion(of: suggestion)
+            let isTaskFlag = suggestion.flag != nil && suggestion.target.hasPrefix(TodayKinds.task + "/")
+            let staleTarget = targetVersion != nil && suggestion.targetVersion != nil && targetVersion != suggestion.targetVersion
+            if isTaskFlag || staleTarget {
+                var properties = suggestion.properties
+                if isTaskFlag, let flag = suggestion.flag {
+                    for (key, value) in flagProperties(flag) { properties[key] = value }
+                }
+                var adjusted: JSONObject = ["properties": .object(properties)]
+                if let targetVersion, staleTarget {
+                    adjusted["ifVersion"] = .number(JSONNumber(targetVersion))
+                }
+                out["adjustedDiff"] = .object(adjusted)
+            }
         }
         return writes.edit(TodayKinds.patchRequest, suggestion.id, properties: out, seen: suggestion.version)
+    }
+
+    /// A tool call allowed or refused, on the version the owner saw. The
+    /// owner's two transitions are `approved` and `denied`; running, done
+    /// and failed are the engine's.
+    func decide(_ approval: ApprovalItem, approve: Bool) -> LocalWrite {
+        writes.edit(TodayKinds.approval, approval.id, properties: ["state": .string(approve ? "approved" : "denied")], seen: approval.version)
+    }
+
+    /// An attention rule turned on or off, on the version the owner saw.
+    func rule(_ rule: RuleItem, enabled: Bool) -> LocalWrite {
+        writes.edit(TodayKinds.rule, rule.id, properties: ["enabled": .bool(enabled)], seen: rule.version)
+    }
+
+    /// A remembered fact turned on or off, on the version the owner saw.
+    func memory(_ memory: MemoryItem, active: Bool) -> LocalWrite {
+        writes.edit(TodayKinds.memory, memory.id, properties: ["active": .bool(active)], seen: memory.version)
+    }
+
+    /// A task typed into a project's field: a task at once, with no flag, in
+    /// the project where one is named.
+    func add(_ name: String, in list: String?, id: String) -> LocalWrite {
+        var properties: JSONObject = ["name": .string(name)]
+        if let list, !list.isEmpty, list != OpenTasksPage.noProject, list != TodayKinds.unfiled {
+            properties["list"] = Self.reference("\(TodayKinds.list)/\(list)")
+        }
+        return writes.create(TodayKinds.task, id, properties: properties)
+    }
+
+    /// Marks an agent/coding session settled from Today so it leaves Needs You
+    /// and stays put away across reloads.
+    func settleSession(_ session: AgentSession) -> LocalWrite {
+        let stamp = Self.stamp(day.now)
+        return writes.change(
+            TodayKinds.session, session.id, properties: ["settledAt": stamp, "visitedAt": stamp], version: version(TodayKinds.session, session.id))
+    }
+
+    /// Links or clears the explicit project (`list` reference) on an agent session.
+    func sessionProject(_ session: AgentSession, _ list: String?) -> LocalWrite {
+        guard day.discovery.sessionList ?? false else { return LocalWrite(entries: []) }
+        let value: JSONValue = list.map { Self.reference("\(TodayKinds.list)/\($0)") } ?? .null
+        return writes.change(
+            TodayKinds.session, session.id, properties: ["list": value], version: version(TodayKinds.session, session.id))
     }
 
     // MARK: The plan, the marks and the preference
@@ -229,5 +300,40 @@ struct TodayWrites {
 
     func preference(_ change: JSONObject) -> LocalWrite {
         upsert(TodayKinds.preference, TodayKinds.preferenceID, created: [:], change: change)
+    }
+
+    // MARK: Chief of Staff Prep (proposal 113 L3.3)
+
+    func requestPrep(kind: String, task: TaskItem) -> LocalWrite {
+        upsert(
+            kind,
+            "prep-\(task.id)",
+            created: [
+                "task": Self.reference(task.path),
+                "mode": "ondemand",
+                "status": "requested",
+            ],
+            change: [
+                "status": "requested",
+                "mode": "ondemand",
+                "error": .null,
+                "decidedAt": .null,
+            ])
+    }
+
+    func approvePrep(kind: String, id: String, version: Int, edits: [String: String], reviewEvent: String?, at: Date) -> LocalWrite {
+        var change: JSONObject = [
+            "status": "approved",
+            "decidedAt": Self.stamp(at),
+        ]
+        var ownerEdits: JSONObject = [:]
+        for (key, value) in edits { ownerEdits[key] = .string(value) }
+        if let reviewEvent, !reviewEvent.isEmpty { ownerEdits["reviewEvent"] = .string(reviewEvent) }
+        if !ownerEdits.isEmpty { change["ownerEdits"] = .object(ownerEdits) }
+        return writes.change(kind, id, properties: change, version: version)
+    }
+
+    func dismissPrep(_ brief: PrepBrief, at: Date) -> LocalWrite {
+        writes.change(brief.kind, brief.id, properties: ["status": "dismissed", "decidedAt": Self.stamp(at)], version: brief.version)
     }
 }

@@ -40,6 +40,8 @@ struct PaneView<Header: View>: View {
     @ViewBuilder var header: () -> Header
 
     @Environment(PaneViewState.self) private var state
+    @Environment(\.islandOpenSettings) private var islandOpenSettings
+    @AppStorage(Island.key) private var island = true
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -49,7 +51,17 @@ struct PaneView<Header: View>: View {
                         // One block, so its height can be told: laid out as the same lines would be in the column itself.
                         VStack(alignment: .leading, spacing: sizes.gap) {
                             header()
-                            BarView(bar: pane.bar, openSettings: openSettings)
+                            if island {
+                                // The island's Now head when legacy PaneView is drawn in island mode.
+                                IslandHeader(title: "Now", line: pane.bar.date) {
+                                    PaneButton(pane.bar.projects, small: true).fixedSize()
+                                    if let open = openSettings ?? islandOpenSettings {
+                                        IconButton(Symbol.settings, label: "Settings", small: true, action: open)
+                                    }
+                                }
+                            } else {
+                                BarView(bar: pane.bar, openSettings: openSettings)
+                            }
                             if let empty = pane.empty {
                                 Text(empty).font(sizes.text.body).foregroundStyle(.inkSecond)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -71,6 +83,7 @@ struct PaneView<Header: View>: View {
                 .padding(.bottom, 16)
             }
             .scrollDismissesKeyboard(.interactively)
+            .contentMargins(.bottom, island ? Island.room : 0, for: .scrollContent)
             // A reply written in an opened row stays in view over the keyboard (`ScrollPlace`).
             .scrollPlace(proxy)
             .onChange(of: pane.composer.added) { _, added in

@@ -12,7 +12,7 @@ enum ComponentSheets {
     /// Each component's id in the guide, and the height its sheet needs.
     static let all: [(String, CGFloat)] = [
         ("tile", 420), ("badge", 380), ("glyph", 420), ("stripe", 520), ("pill", 420), ("button", 1060), ("options", 2100), ("row", 2600),
-        ("card", 2500), ("priorities", 560), ("updates", 3500), ("urgent", 2100), ("save", 2500), ("bar", 760), ("moss", 760), ("page", 1500),
+        ("card", 2500), ("priorities", 560), ("updates", 5400), ("urgent", 2100), ("save", 2500), ("bar", 760), ("moss", 760), ("page", 1500),
         ("ground", 900), ("finish", 2300), ("relevance", 4500),
     ]
 
@@ -131,7 +131,7 @@ enum ComponentSheets {
                 Finishes([.notRelated(meeting: "tomas", link: "l-arranged")], after: 4) { RelatedLinkView(link: links[0]) }
             }
             Case(caption: "What the invitation links: one button a link") {
-                LinkButtons(links: h.meeting("tomas", "", "", "Tomas", people: ["TV"], line: nil).card.invite)
+                SourceLinksView(links: h.meeting("tomas", "", "", "Tomas", people: ["TV"], line: nil).card.invite)
             }
             Case(caption: "What only names someone here: one closed line") { MeetingCardView(card: held, scope: "sheet") }
             Case(caption: "Opened in place") { MeetingCardView(card: held, scope: "sheet").environment(opened("held:sheet")) }
@@ -513,6 +513,12 @@ enum ComponentSheets {
             }
             Case(caption: "Where the question is one of its items: the options under that item, listed last and dimmed though it is read", carded: false) {
                 UpdateRowView(row: h.northfieldUpdates()).environment(opened("update:northfield"))
+            }
+            Case(caption: "A busy row opened: three of nine, and one line for the six before them, over the buttons", carded: false) {
+                UpdateRowView(row: h.busyUpdates()).environment(opened("update:api"))
+            }
+            Case(caption: "The line tapped: the earlier ones where it stood, and the line gone until the row is closed", carded: false) {
+                UpdateRowView(row: h.busyUpdates()).environment(opened("update:api", UpdateRowView.earlierID("update:api")))
             }
             Case(caption: "Something marked urgent that waits: the first item of its project's row, closed and opened", carded: false) {
                 VStack(spacing: 8) {

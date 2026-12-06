@@ -622,6 +622,20 @@ struct StepWriteTests {
         // Nor whether one can say the owner is waiting on someone (today 8).
         #expect(fresh.stale(at: Date()) && fresh.correctionWaiting == nil)
         fresh.correctionWaiting = false
+        // Nor whether the repository holds the device calendar's events.
+        #expect(fresh.stale(at: Date()) && fresh.appleEvents == nil)
+        fresh.appleEvents = false
+        // Nor whether sessions can store an explicit project (`list` ref, today 10).
+        #expect(fresh.stale(at: Date()) && fresh.sessionList == nil)
+        fresh.sessionList = false
+        // Nor whether the optional mneme knowledge-graph relation kind is declared.
+        #expect(fresh.stale(at: Date()) && fresh.memoryRelations == nil)
+        fresh.memoryRelations = false
+        // Nor whether Chief of Staff prep brief or GitHub review function were probed.
+        #expect(fresh.stale(at: Date()) && fresh.prepBriefKind == nil)
+        fresh.prepBriefKind = ""
+        #expect(fresh.stale(at: Date()) && fresh.githubSubmitReview == nil)
+        fresh.githubSubmitReview = false
         #expect(!fresh.stale(at: Date()) && fresh.steps)
     }
 }

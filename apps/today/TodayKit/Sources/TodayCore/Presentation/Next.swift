@@ -84,7 +84,7 @@ public struct FirstStep: Codable, Equatable, Hashable, Sendable {
     }
 
     public static let answer = FirstStep(.answer, title: "Answer")
-    public static let session = FirstStep(.session, title: "Start a session")
+    public static let session = FirstStep(.session, title: "Investigate with Moss")
 
     /// Open, at the page of what the thing was made from.
     public static func open(_ link: SourceLink) -> FirstStep { FirstStep(.open, title: "Open", label: link.label, url: link.url) }

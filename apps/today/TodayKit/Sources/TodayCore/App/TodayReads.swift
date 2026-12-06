@@ -11,6 +11,8 @@ public struct Windows: Codable, Equatable, Sendable {
     public var meetings: [Record] = []
     /// Every record of the kinds the meetings' `calendar` references name.
     public var calendars: [Record] = []
+    /// The connected account's own address reference, keyed by account path.
+    public var accountAddresses: [String: String] = [:]
     public var readAt: Date?
 
     public init() {}
@@ -21,13 +23,14 @@ public struct Windows: Codable, Equatable, Sendable {
         occurrences = try container.decodeIfPresent([Record].self, forKey: .occurrences) ?? []
         meetings = try container.decodeIfPresent([Record].self, forKey: .meetings) ?? []
         calendars = try container.decodeIfPresent([Record].self, forKey: .calendars) ?? []
+        accountAddresses = try container.decodeIfPresent([String: String].self, forKey: .accountAddresses) ?? [:]
         readAt = try container.decodeIfPresent(Date.self, forKey: .readAt)
     }
 
     /// The meetings on the owner's own calendars: the only ones drawn.
     public var ownMeetings: [Record] {
         let byPath = Dictionary(calendars.map { ("\($0.kind)/\($0.id)", $0) }, uniquingKeysWith: { first, _ in first })
-        return meetings.filter { Meeting.isOwn($0, calendars: byPath) }
+        return meetings.filter { Meeting.isOwn($0, calendars: byPath, accountAddresses: accountAddresses) }
     }
 }
 
@@ -64,15 +67,54 @@ enum TodayReads {
                     found.correctionWithMe = reasons.contains(Correction.withMe)
                     found.correctionWaiting = reasons.contains(Correction.waiting)
                 }
+                if kind == TodayKinds.session { found.sessionList = properties["list"] != nil }
             }
         }
         found.present.sort()
+        // The device calendar's events: few repositories hold the kind.
+        // Only the server's own not-found, or a refusal to read it, says the repository does not hold it.
+        do {
+            found.appleEvents = try await declaration(client, TodayKinds.appleEvent) != nil
+        } catch is InsufficientScope {
+            found.appleEvents = false
+        } catch let error as ServerError where error.status == 403 {
+            found.appleEvents = false
+        }
+        do {
+            found.memoryRelations = try await declaration(client, TodayKinds.memoryRelation) != nil
+        } catch is InsufficientScope {
+            found.memoryRelations = false
+        } catch let error as ServerError where error.status == 403 {
+            found.memoryRelations = false
+        }
+        var prepBriefKind = ""
+        for candidate in TodayKinds.prepBriefCandidates {
+            do {
+                if try await declaration(client, candidate) != nil {
+                    prepBriefKind = candidate
+                    break
+                }
+            } catch is InsufficientScope {
+                continue
+            } catch let error as ServerError where error.status == 403 {
+                continue
+            }
+        }
+        found.prepBriefKind = prepBriefKind
+        do {
+            found.githubSubmitReview = try await client.record(TodayKinds.function, TodayKinds.githubSubmitReview) != nil
+        } catch is InsufficientScope {
+            found.githubSubmitReview = false
+        } catch let error as ServerError where error.status == 403 {
+            found.githubSubmitReview = false
+        }
         if !found.present.contains(TodayKinds.task) {
             found.taskMoves = false
             found.taskParent = false
         }
         if !found.present.contains(TodayKinds.list) { found.listPriority = false }
         if !found.present.contains(TodayKinds.correction) { found.correctionReason = false }
+        if !found.present.contains(TodayKinds.session) { found.sessionList = false }
         // A trait the repository does not hold answers 404: no series then.
         found.series = ((try? await client.implementors(of: TodayKinds.series)) ?? []).map(\.identity).sorted()
         var calendars: Set<String> = []
@@ -91,13 +133,15 @@ enum TodayReads {
     }
 
     /// A window read: `at` bounded on both ends, ordered by it, every page.
-    static func window(_ client: SubstrateClient, filter: JSONObject, from: Date, to: Date, limit: Int = 2000) async throws -> [Record] {
+    static func window(
+        _ client: SubstrateClient, filter: JSONObject, from: Date, to: Date, limit: Int = 2000, property: String = "at"
+    ) async throws -> [Record] {
         var filter = filter
-        filter["properties"] = .object(["at": .object(["gte": TodayWrites.stamp(from), "lt": TodayWrites.stamp(to)])])
+        filter["properties"] = .object([property: .object(["gte": TodayWrites.stamp(from), "lt": TodayWrites.stamp(to)])])
         var out: [Record] = []
         var after: String?
         repeat {
-            var query = [("first", "500"), ("filter", JSONValue.object(filter).jsonText), ("orderBy", "at")]
+            var query = [("first", "500"), ("filter", JSONValue.object(filter).jsonText), ("orderBy", property)]
             if let after { query.append(("after", after)) }
             let page = try await client.send("GET", "api/v1/records", query: query).decode(RecordPage.self)
             out += page.records
@@ -115,7 +159,34 @@ enum TodayReads {
         }
         if !discovery.calendars.isEmpty {
             out.meetings = try await window(client, filter: ["kinds": .array(discovery.calendars.map(JSONValue.string))], from: day(0), to: day(3))
+        }
+        // The device calendar's events (EventKit), where the repository holds them: read beside the others and
+        // kept with them. A repository that refuses the read says no events, and the others stand.
+        if discovery.appleEvents == true {
+            do {
+                out.meetings += try await window(
+                    client, filter: ["kinds": .array([.string(TodayKinds.appleEvent)])], from: day(0), to: day(3), property: "startDate")
+            } catch is InsufficientScope {
+            } catch let error as ServerError where error.status == 403 || error.status == 404 {
+            }
+        }
+        if !out.meetings.isEmpty {
             out.calendars = try await calendars(client, of: out.meetings)
+            let accounts = Set(
+                out.calendars.compactMap { calendar in
+                    calendar["dataOwner"]?.referencePath == nil ? nil : calendar["account"]?.referencePath
+                })
+            for path in accounts {
+                guard let account = RecordReference(path: path) else { continue }
+                do {
+                    let record = try await client.record(account.kind, account.recordID)
+                    out.accountAddresses[path] = record?["address"]?.referencePath
+                } catch is InsufficientScope {
+                    continue
+                } catch let error as ServerError where error.status == 403 {
+                    continue
+                }
+            }
         }
         out.readAt = now
         return out
@@ -137,6 +208,41 @@ enum TodayReads {
         return (try? await client.list(query).records) ?? []
     }
 
+    /// The tool calls that wait for the owner (`llm/approval`, pending): read
+    /// tolerantly, since a repository may not hold the kind or the app may not
+    /// read it (403, 404), which says nothing waits.
+    static func approvals(_ client: SubstrateClient) async -> [Record] {
+        let query = ListQuery(kinds: [TodayKinds.approval], properties: ["state": ["eq": "pending"]], first: 100)
+        return (try? await client.list(query).records) ?? []
+    }
+
+    /// What the connected sources delivered in the last 72 hours, newest
+    /// first and at most 25 in all, read best-effort from whichever of the
+    /// raw source kinds the repository holds: a kind that is missing or that
+    /// the app may not read (403, 404) adds nothing.
+    static func recentSourceRecords(_ client: SubstrateClient, now: Date) async -> [Record] {
+        let limit = 25
+        let since = now.addingTimeInterval(-72 * 3600)
+        let found = await withTaskGroup(of: [Record].self) { group in
+            for kind in TodayKinds.sourceKinds {
+                group.addTask {
+                    let query = ListQuery(kinds: [kind], first: limit, orderBy: "updatedAt:desc")
+                    return ((try? await client.list(query).records) ?? []).filter { $0.deletedAt == nil && $0.updatedDate >= since }
+                }
+            }
+            var seen: Set<String> = []
+            var all: [Record] = []
+            for await records in group {
+                for record in records where seen.insert("\(record.kind)/\(record.id)").inserted {
+                    all.append(record)
+                }
+            }
+            return all
+        }
+        let sorted = found.sorted { ($0.updatedDate, $1.id) > ($1.updatedDate, $0.id) }
+        return Array(sorted.prefix(limit))
+    }
+
     /// The sources that have not synced, read tolerantly: a status this
     /// build cannot read says nothing is stale.
     static func stale(_ client: SubstrateClient) async -> [StaleSource] {
@@ -144,8 +250,12 @@ enum TodayReads {
         let items = value["items"]?.array ?? value["records"]?.array ?? value.array ?? []
         return items.compactMap { item -> StaleSource? in
             let properties = item["properties"] ?? item
-            let status = (properties["status"]?.text ?? properties["state"]?.text ?? item["status"]?.text ?? "").lowercased()
-            guard ["failed", "error", "refused", "stopped", "unreachable", "stale"].contains(status) else { return nil }
+            // Any of the fields a status may be spelled in: a source that is failing says so in one of them.
+            let states = [
+                properties["status"], properties["state"], item["status"], properties["health"], item["health"], properties["tokenStatus"], item["tokenStatus"],
+            ]
+            .compactMap { $0?.text?.lowercased() }
+            guard states.contains(where: StaleSource.broken.contains) else { return nil }
             let kind = item["kind"]?.text ?? properties["kind"]?.text ?? ""
             let name = properties["name"]?.text ?? properties["label"]?.text ?? kindDisplayName(kind)
             let since = (properties["lastSyncedAt"]?.text ?? properties["syncedAt"]?.text ?? properties["lastSuccessAt"]?.text).flatMap(Timestamp.parse)

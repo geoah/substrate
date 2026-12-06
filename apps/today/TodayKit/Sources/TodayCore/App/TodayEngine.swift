@@ -17,6 +17,9 @@ public extension TodayApp {
             case .cleared:
                 next.windows = Windows()
                 next.requests = []
+                next.approvals = []
+                next.decidedApprovals = []
+                next.recentRecords = []
                 next.contacts = [:]
                 next.contactsAsked = []
                 next.sources = [:]
@@ -58,9 +61,12 @@ public extension TodayApp {
             next.zone = zone
             next.notes = Self.rolled(notes, at: at, today: today)
             if let windows, next.windows.readAt == nil { next.windows = windows }
-        case let .windowsRead(windows, requests, stale):
+        case let .windowsRead(windows, requests, stale, approvals, recent):
             next.windows = windows
             next.requests = requests
+            next.approvals = approvals
+            next.decidedApprovals = []
+            next.recentRecords = recent
             next.stale = stale
             next.windowsProblem = nil
         case let .windowsFailed(words):
@@ -89,6 +95,8 @@ public extension TodayApp {
             next.notes = notes
         case let .decided(ids):
             next.requests.removeAll { ids.contains($0.id) }
+        case let .approvalsDecided(ids):
+            for id in ids where !next.decidedApprovals.contains(id) { next.decidedApprovals.append(id) }
         case let .asked(exchange, _, _):
             // A conversation takes one question at a time. What was still being answered in it is closed where it
             // stands: the server takes the new message into the same turn, and its answer covers both.
@@ -103,6 +111,7 @@ public extension TodayApp {
             next.threads[scope] = MossThread(thread: thread, at: at)
         case let .answer(id, part):
             guard let index = next.exchanges.firstIndex(where: { $0.id == id }) else { break }
+            guard next.exchanges[index].stoppedByOwner != true else { break }
             switch part {
             case let .thread(thread):
                 // The thread the question went into is the conversation's from here on: the next one continues it.
@@ -116,6 +125,28 @@ public extension TodayApp {
             case .step:
                 let said = next.exchanges[index].text
                 if !said.isEmpty, !said.hasSuffix("\n") { next.exchanges[index].text += "\n\n" }
+            case let .toolStarted(id, tool, callable, argsSummary, startedAt):
+                let said = next.exchanges[index].text
+                if !said.isEmpty, !said.hasSuffix("\n") { next.exchanges[index].text += "\n\n" }
+                let step = AgentRunStep(id: id, tool: tool, callable: callable, argsSummary: argsSummary, startedAt: startedAt)
+                // A replay may deliver the same call twice: it is one step.
+                if let at = next.exchanges[index].steps.firstIndex(where: { $0.id == id }) {
+                    next.exchanges[index].steps[at].callable = next.exchanges[index].steps[at].callable ?? callable
+                    next.exchanges[index].steps[at].argsSummary = next.exchanges[index].steps[at].argsSummary ?? argsSummary
+                    next.exchanges[index].steps[at].startedAt = next.exchanges[index].steps[at].startedAt ?? startedAt
+                } else {
+                    next.exchanges[index].steps.append(step)
+                }
+            case let .toolFinished(id, tool, ok, outputPreview, finishedAt):
+                if let at = next.exchanges[index].steps.firstIndex(where: { $0.id == id }) {
+                    next.exchanges[index].steps[at].ok = ok
+                    next.exchanges[index].steps[at].outputPreview = outputPreview
+                    next.exchanges[index].steps[at].finishedAt = finishedAt
+                } else {
+                    // Its start was missed: the step is known by its end.
+                    next.exchanges[index].steps.append(
+                        AgentRunStep(id: id, tool: tool, ok: ok, outputPreview: outputPreview, startedAt: nil, finishedAt: finishedAt))
+                }
             case let .done(reply):
                 if let reply, !reply.isEmpty { next.exchanges[index].text = reply }
                 next.exchanges[index].state = .done
@@ -131,8 +162,16 @@ public extension TodayApp {
             guard let index = next.exchanges.firstIndex(where: { $0.id == id }) else { break }
             next.exchanges[index].text = "Added as a task. Moss did not see it."
             next.exchanges[index].state = .done
+        case .stopRequested: break
+        case let .stopFailed(words): next.problem = words
+        case let .runStopped(id):
+            if let index = next.exchanges.firstIndex(where: { $0.id == id }) {
+                next.exchanges[index].state = .done
+                next.exchanges[index].stoppedByOwner = true
+            }
         case .stopped:
-            for index in next.exchanges.indices where next.exchanges[index].state == .waiting || next.exchanges[index].state == .writing {
+            for index in next.exchanges.indices
+            where next.exchanges[index].actionTitle.isEmpty && (next.exchanges[index].state == .waiting || next.exchanges[index].state == .writing) {
                 next.exchanges[index].state = .done
                 if next.exchanges[index].text.isEmpty { next.exchanges[index].text = "Stopped." }
             }
@@ -158,6 +197,30 @@ public extension TodayApp {
             }
         case let .start(event):
             applyStart(event, to: &next, from: previous)
+        case let .prepCounting(run):
+            next.prepRuns[run.taskID] = run
+        case let .prepStarting(run):
+            next.prepRuns[run.taskID] = run
+        case let .prepDue(task, runID):
+            if var run = next.prepRuns[task], run.runID == runID, case .counting = run.phase {
+                run.phase = .executing
+                next.prepRuns[task] = run
+            }
+        case let .prepCancelled(task):
+            next.prepRuns.removeValue(forKey: task)
+        case .prepLeftFront:
+            for (task, run) in next.prepRuns {
+                if case .counting = run.phase { next.prepRuns.removeValue(forKey: task) }
+            }
+        case let .prepExecuted(task, runID, error, _):
+            if let error {
+                if var run = next.prepRuns[task], run.runID == runID {
+                    run.phase = .failed(error)
+                    next.prepRuns[task] = run
+                }
+            } else if next.prepRuns[task]?.runID == runID {
+                next.prepRuns.removeValue(forKey: task)
+            }
         }
         followStart(event, to: &next, from: previous)
         remember(event, in: &next, from: previous)
@@ -222,7 +285,10 @@ public extension TodayApp {
             switch record.kind {
             case TodayKinds.task:
                 let status = record["status"]?.text ?? "open"
-                if status == "open" || status == "proposed", let path = record["origin"]?.referencePath { origins.insert(path) }
+                if status == "open" || status == "proposed" {
+                    if let path = record["origin"]?.referencePath { origins.insert(path) }
+                    for path in (record["artifacts"]?.array ?? []).compactMap(\.referencePath) { origins.insert(path) }
+                }
                 if status == "proposed" { proposed.insert(record.id) }
                 if status == "open" { open.insert(record.id) }
             case TodayKinds.dossier:

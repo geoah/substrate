@@ -39,6 +39,7 @@ public enum MossSubject: Codable, Hashable, Sendable {
     case project(String)
     case person(String)
     case meeting(String)
+    case update(String)
     /// The day itself: a question typed into "Add or ask".
     case day
 }
@@ -54,6 +55,7 @@ public extension MossSubject {
         case let .project(id): "project:" + id
         case let .person(path): "person:" + path
         case let .meeting(id): "meeting:" + id
+        case let .update(id): "update:" + id
         case .day: "day:" + day.description
         }
     }
@@ -185,6 +187,7 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// for each of these that has no pick yet. A draft like any pick:
     /// nothing is written.
     case suggestAdvised([String])
+    case decideTaskClosure(task: String, request: String, version: Int, accept: Bool)
     /// Save: the bar at the bottom of the suggested tasks' page, which
     /// names exactly the ones an answer was chosen for, or the button
     /// under one drawn alone. Nothing it does not name is answered.
@@ -275,12 +278,18 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// assistant, which adds a task where the words are one and answers
     /// where they ask.
     case addOrAsk(String)
+    /// A task typed into a project's field in Tasks: a task at once, in that
+    /// project (the list's id) where one is named.
+    case addTaskInProject(title: String, listID: String?)
     /// The words of an exchange about the day that the assistant could not
     /// take become a task at once, so they are not lost: by the exchange's
     /// id. Its card says so.
     case addUnanswered(String)
     /// A question or an instruction about one thing, from its box.
     case ask(MossSubject, String)
+    /// Dispatch a contextual background agent run (Moss or a specialized
+    /// subagent like Architect, Librarian, Secretary) on a record.
+    indirect case runAgent(agent: String, agentName: String, title: String, actionTitle: String, subject: MossSubject, prompt: String, context: [String])
     /// The chat's screen says the thread a conversation is in (`ChatDoor`):
     /// kept under its scope, so whatever is asked there next, from that
     /// screen or from a box, continues it.
@@ -289,6 +298,7 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     case closeAnswer(String)
     /// The answer still being written is stopped.
     case stopAnswer
+    case stopRun(String)
 
     // MARK: Messages
 
@@ -297,6 +307,22 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
 
     // MARK: Settings (choices, at once)
 
+    /// A tool call waiting for the owner is allowed or refused (an
+    /// `llm/approval`, by its id), at once.
+    case decideApproval(id: String, approve: Bool)
+    /// A change the assistant suggests on a record that exists is accepted
+    /// or turned down, on the version the owner saw: the request's id.
+    case decideRequest(id: String, version: Int, accept: Bool)
+    /// An attention rule (`today/rule`, by its id) is turned on or off.
+    case toggleRule(String)
+    /// A fact the assistant remembers (`llm/memory`, by its id) is turned on
+    /// or off.
+    case toggleMemory(String)
+    /// Marks an agent/coding session (`today/session`) settled from Today so
+    /// it leaves Needs You.
+    case settleSession(id: String)
+    /// Links or clears the explicit project (`list` ref) on a `today/session`.
+    case setSessionProject(session: String, project: String?)
     /// One of the assistant's standing instructions is turned on or off.
     case instruction(String, on: Bool)
     /// Its text is rewritten.
@@ -347,4 +373,17 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// A reply and its send, a place opened, a task taken back: each thing
     /// a person can do there is a `StartCommand` (Presentation/StartCards.swift).
     case start(StartCommand)
+
+    // MARK: Chief of Staff Prep (proposal 113 L3.3)
+
+    /// Request an on-demand Chief of Staff preparation brief for an open task.
+    case requestPrep(task: String)
+    /// Execute one human-approved action drafted on a preparation brief.
+    case executePrepAction(task: String, prepID: String, actionID: String, editedText: String?, reviewEvent: String?)
+    /// Execute all supported actions drafted on a preparation brief (`Approve Both`).
+    case executeAllPrepActions(task: String, prepID: String, edits: [String: String], reviewEvent: String?)
+    /// Cancel a pending 10-second countdown for a Chief of Staff action execution.
+    case cancelPrepAction(task: String)
+    /// Dismiss a preparation brief without executing any external writes.
+    case dismissPrep(task: String, prepID: String)
 }

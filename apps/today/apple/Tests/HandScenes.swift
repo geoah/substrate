@@ -73,12 +73,17 @@ enum HandScenes {
     /// One project's updates as a row: its first item is what the closed row shows.
     static func updateRow(
         _ id: String, _ initials: String?, _ name: String, flag: Flag? = nil, end: UpdateRow.End? = nil, when: String? = nil, read: Bool = false,
-        items: [UpdateItem], decision: UpdateDecision? = nil
+        items all: [UpdateItem], decision: UpdateDecision? = nil
     ) -> UpdateRow {
-        UpdateRow(
-            id: id, tile: initials.map { tile($0) }, name: name, stripe: Stripe(flag), end: end, when: when ?? items[0].time, read: read,
-            items: items, decision: decision,
-            gotIt: read || items.allSatisfy({ $0.pill != nil }) ? nil : ButtonPresentation("Got it", role: .primary, command: .gotIt(project: id)),
+        // As the core lists them: three, then the item a decision stands under where it is not one of them, and
+        // the rest earlier.
+        var items = Array(all.prefix(3))
+        var earlier = Array(all.dropFirst(3))
+        if let under = decision?.under, let index = earlier.firstIndex(where: { $0.id == under }) { items.append(earlier.remove(at: index)) }
+        return UpdateRow(
+            id: id, tile: initials.map { tile($0) }, name: name, stripe: Stripe(flag), end: end, when: when ?? all[0].time, read: read,
+            items: items, earlier: earlier, decision: decision,
+            gotIt: read || all.allSatisfy({ $0.pill != nil }) ? nil : ButtonPresentation("Got it", role: .primary, command: .gotIt(project: id)),
             open: initials == nil ? nil : ButtonPresentation("Open the project", role: .quiet, opens: .project(id)))
     }
 
@@ -142,6 +147,27 @@ enum HandScenes {
             // Not read yet: the place alone, and the record as its one link.
             update("a1", "02:50", "A release went out.", source: "GitHub.", links: [links[1]]),
         ])
+
+    /// External API reliability on a busy day: nine things, of which an opened row lists three and says
+    /// "6 earlier". New, or read as the page lists it. With a question it is the fifth of them the question
+    /// is about: that one is listed after the three with its options, and five are earlier.
+    static func busyUpdates(read: Bool = false, asked: Bool = false) -> UpdateRow {
+        let said: [(String, String, String, String)] = [
+            ("b9", "11:20", "Wes posted the cause of both incidents: one config flag.", "Slack, #api-reliability."),
+            ("b8", "10:45", "The write-up for last night's incident is posted.", "Slack, #api-reliability."),
+            ("b7", "09:30", "The safety vendor published its endpoint claims.", "Slack, #api-reliability."),
+            ("b6", "08:15", "A ticket asks for a second alert on the error rate.", "Linear."),
+            ("b5", "07:40", "The vendor review was booked for Thursday 26 November.", "Google Calendar."),
+            ("b4", "04:05", "The on-call posted a first note: the cause is not known yet. Write-up by noon.", "Slack, #api-reliability."),
+            ("b3", "03:47", "Rolled back. Errors back to normal.", "Slack, #api-alerts."),
+            ("b2", "03:12", "The error rate rose to about one request in five. The alert fired.", "Slack, #api-alerts."),
+            ("b1", "02:50", "A release went out.", "GitHub."),
+        ]
+        return updateRow(
+            "api", "EA", "External API reliability", flag: .high, end: read ? nil : asked ? .pill(Pill(.caution, "Yours?")) : .count("9 new"),
+            read: read, items: said.map { update($0.0, $0.1, $0.2, source: $0.3, read: read, links: $0.3.hasPrefix("Slack") ? links : [links[1]]) },
+            decision: asked ? whose("b5", project: "api", on: "External API reliability", taking: said[4].2) : nil)
+    }
 
     /// What is on no project: one new thing, written from no record.
     static let unfiledUpdates = updateRow(

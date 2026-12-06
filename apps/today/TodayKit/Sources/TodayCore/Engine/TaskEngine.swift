@@ -94,11 +94,10 @@ extension DayEngine {
             id: "flag", label: "Flag", value: value, stripe: task.urgent ? nil : control.stripe, pills: pills, options: control.options, notes: control.notes)
     }
 
-    /// The project door: on a task with no project, or one typed today.
-    /// The projects stand as a tree, each named with the projects it is
-    /// inside: "Home › Kitchen".
+    /// The project door: available on every open task so the owner can
+    /// link or reassign a project directly from the task detail panel.
     func projectDoor(_ task: TaskItem) -> Door? {
-        guard task.list == nil || day.notes.added.contains(task.id) else { return nil }
+        guard task.isOpen else { return nil }
         let suggestion = listSuggestion(task.path)
         let lists = projects.roots.flatMap { projects.branch($0).map(\.id) }.compactMap(day.list)
         guard !lists.isEmpty else { return nil }
@@ -132,12 +131,13 @@ extension DayEngine {
             case .project: "Ask Moss about this project"
             case .meeting: "Ask Moss about this meeting"
             case .person: "Ask Moss about \(label)"
+            case .update: "Ask Moss about this update"
             case .day: "Ask Moss"
             }
         return MossBox(
             subject: subject, title: line,
             asks: day.reachable ? asks.map { ButtonPresentation($0, glyph: .moss, role: .secondary, command: .ask(subject, $0)) } : [],
-            exchanges: day.exchanges.filter { $0.subject == subject }.map(answerCard), placeholder: "Ask or tell Moss about \(label)",
+            exchanges: day.exchanges.filter { $0.subject == subject && $0.actionTitle.isEmpty }.map(answerCard), placeholder: "Ask or tell Moss about \(label)",
             unreachable: day.reachable ? nil : "Moss cannot be reached right now.",
             chat: ChatDoor(
                 scope: scope, agent: TodayKinds.assistant, thread: day.threads[scope]?.thread, name: name, sends: day.reachable,
@@ -258,9 +258,171 @@ extension DayEngine {
             moss: mossBox(.task(task.id), about: "this task", named: task.name, asks: ["Break it into steps", "Who else could take this?"]))
         card.links = day.links(for: task.origin)
         card.steps = stepList(task)
+        let enriched = taskEnrichment(task, moss: card.moss)
+        card.originKind = enriched.originKind
+        card.related = enriched.related
+        card.provenance = provenanceChips(for: task)
+        card.actions = enriched.actions
+        card.closure = closureProposal(for: task)
+        card.prep = prepCard(for: task)
         // Where it starts (proposal 111). A suggestion's are its own item's: its card is not what its row draws.
         if !task.isProposed { start(&card, task) }
         return card
+    }
+
+    /// Chief of Staff preparation brief card and pull-first request CTA (`~/prep/prep`).
+    func prepCard(for task: TaskItem) -> TaskCard.PrepCard? {
+        let hasAddon = !(day.discovery.prepBriefKind ?? "").isEmpty
+        guard let brief = day.preps[task.path] else {
+            guard hasAddon, task.isOpen || task.isProposed else { return nil }
+            return TaskCard.PrepCard(taskID: task.id, state: .none)
+        }
+
+        let activeRun = day.prepRuns[task.id]
+        let state: TaskCard.PrepCard.State
+        var countdownUntil: Date?
+        var pendingActionID: String?
+        var error = brief.error
+
+        if let activeRun {
+            switch activeRun.phase {
+            case let .counting(until):
+                state = .countdown
+                countdownUntil = until
+                pendingActionID = activeRun.actionID
+            case .executing:
+                state = .executing
+                pendingActionID = activeRun.actionID
+            case let .failed(words):
+                state = .failed
+                error = words
+                pendingActionID = activeRun.actionID
+            }
+        } else {
+            switch brief.status {
+            case .requested: state = .requested
+            case .ready: state = .ready
+            case .approved: state = .approved
+            case .dismissed: state = .dismissed
+            case .failed: state = .failed
+            }
+        }
+
+        var sourceLinks: [SourceLink] = []
+        var seenURLs = Set<String>()
+        for path in brief.sources {
+            for link in day.links(for: path) where seenURLs.insert(link.url).inserted {
+                sourceLinks.append(link)
+            }
+        }
+
+        let actionCards: [TaskCard.PrepActionCard] = brief.actions.map { action in
+            let editableText: String
+            let reviewEvent: String?
+            let targetLabel: String?
+            let supported: Bool
+            let unsupportedReason: String?
+            let requiresCountdown: Bool
+
+            switch action.callable {
+            case TodayKinds.githubSubmitReview:
+                editableText = activeRun?.edits[action.id] ?? action.payload["body"]?.text ?? ""
+                reviewEvent = activeRun?.reviewEvent ?? action.payload["event"]?.text ?? "approve"
+                let repo = action.payload["repository"]?.text ?? ""
+                let number = action.payload["number"]?.int.map { "#\($0)" } ?? ""
+                targetLabel = [repo, number].filter { !$0.isEmpty }.joined(separator: " ")
+                supported = day.discovery.githubSubmitReview ?? false
+                unsupportedReason = supported ? nil : "GitHub review tool is not installed in this repository."
+                requiresCountdown = false
+            case TodayKinds.slackPostMessage:
+                editableText = activeRun?.edits[action.id] ?? action.payload["text"]?.text ?? ""
+                reviewEvent = nil
+                let channel = action.payload["channel"]?.text ?? ""
+                targetLabel = channel.isEmpty ? nil : "Channel \(channel)"
+                supported = day.discovery.functions?.contains(TodayKinds.slackPostMessage) ?? false
+                unsupportedReason = supported ? nil : "Slack messaging tool is not installed in this repository."
+                requiresCountdown = true
+            default:
+                editableText = activeRun?.edits[action.id] ?? action.payload["text"]?.text ?? action.payload["body"]?.text ?? ""
+                reviewEvent = nil
+                targetLabel = nil
+                supported = day.discovery.functions?.contains(action.callable) ?? false
+                unsupportedReason = supported ? nil : "Provider action is not installed in this repository."
+                requiresCountdown = false
+            }
+
+            return TaskCard.PrepActionCard(
+                id: action.id,
+                kind: action.kind,
+                callable: action.callable,
+                label: action.label,
+                summary: action.summary,
+                editableText: editableText,
+                reviewEvent: reviewEvent,
+                targetLabel: targetLabel,
+                supported: supported,
+                unsupportedReason: unsupportedReason,
+                requiresCountdown: requiresCountdown
+            )
+        }
+
+        return TaskCard.PrepCard(
+            taskID: task.id,
+            prepID: brief.id,
+            state: state,
+            summary: brief.summary.isEmpty ? nil : brief.summary,
+            riskLevel: brief.riskLevel,
+            confidence: brief.confidence,
+            missingChecks: brief.missingChecks,
+            sources: sourceLinks,
+            actions: actionCards,
+            countdownUntil: countdownUntil,
+            pendingActionID: pendingActionID,
+            error: error
+        )
+    }
+
+    /// Up to three provenance chips from active `memory/relation` records matching the task or its origin.
+    func provenanceChips(for task: TaskItem) -> [TaskCard.ProvenanceChip] {
+        guard !day.relations.isEmpty else { return [] }
+        let matchedPaths = [task.path] + (task.origin.map { [$0] } ?? [])
+        var seenIDs = Set<String>()
+        var picked: [MemoryRelation] = []
+        for path in matchedPaths {
+            for rel in day.activeRelations(for: path) where seenIDs.insert(rel.id).inserted {
+                picked.append(rel)
+                if picked.count >= 3 { break }
+            }
+            if picked.count >= 3 { break }
+        }
+        return picked.map { rel in
+            let outgoing = matchedPaths.contains(rel.subject)
+            let otherPath = outgoing ? rel.object : rel.subject
+            let otherLabel = entityLabel(for: otherPath)
+            let label: String
+            if otherLabel.isEmpty {
+                label = rel.predicateLabel
+            } else if outgoing {
+                label = "\(rel.predicateLabel) \(otherLabel)"
+            } else {
+                label = "\(otherLabel) \(rel.predicateLabel.lowercased())"
+            }
+            return TaskCard.ProvenanceChip(
+                id: rel.id,
+                label: label,
+                rationale: rel.rationale,
+                sourceLabel: "\(rel.sourceLabel) (\(rel.confidence)%)",
+                confidence: rel.confidence,
+                sources: rel.sources
+            )
+        }
+    }
+
+    private func entityLabel(for path: String) -> String {
+        if let list = day.lists.first(where: { $0.path == path }) { return list.name }
+        if let person = day.people[path] { return person.name }
+        if let linkedTask = day.tasks.first(where: { $0.path == path }) { return linkedTask.name }
+        return path.split(separator: "/").last.map(String.init) ?? ""
     }
 
     /// Whether two texts say the same words, whatever their marks and case.

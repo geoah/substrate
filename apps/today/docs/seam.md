@@ -23,7 +23,8 @@ own against the kit.
   what the assistant would drop (the `SuggestedPage.Group` that is `closed`, by its `id`) and a meeting's
   line of what only names someone in it (`held:<scope>`) among them, both closed until they are opened. So
   are a row of updates (`update:<project>` in the day, `updates:row:<project>` on the page of every update,
-  so a row opened in the day is not opened on the page beside it), the line of what looks done
+  so a row opened in the day is not opened on the page beside it) and whether its earlier items are listed
+  (the row's id and `:earlier`, which closing the row forgets), the line of what looks done
   (`line:<DayLine.id>`) and each of its rows (`looksdone:<task>`),
   what a direct message's "Since then" folds away (`since:<task>`), a
   suggestion's row (`suggested:row:<id>`), a page's filter (`door:opentasks:show`, `door:projects:show`,
@@ -229,7 +230,7 @@ every project again, as the day counts them, unless a project's page asked for t
 | `NextPresentation`, `NextRow`, `NextRule`                    | Next: its `title` and its `door` (`head`: "All tasks, 80", which opens the page of every open task and counts what that page lists; nil where it would hold nothing), `plan` ("Plan the day", Next's first row while today's plan is not saved, which opens the plan's page; `listed` is it and then the rows), at most seven `rows`, each a `Row` of the day (an open task's, a suggestion's, or an agent session's) with the rule that put it there; `empty`, said in the rows' place ("Nothing needs you now", or "Reading…" before the records are read); its `lines`; and `more` (`NextMore`), what else has a reason to be in Next and no row there: a `title` that counts them ("More that needs you, 3") and their `rows`, in Next's order, twenty at most, each the row Next would hold. A session that asked something always has a row. A task the saved plan picked takes one too where the plan picked seven tasks or fewer, a suggested task's first and then the last unclaimed thing's; no claim takes another's, so beside a session that asked a plan of seven has its seventh task behind the line. Where the plan picked more, its tasks take a suggested task's row only (`DayEngine.rowClaim`, `split`); what is owed at a meeting about to start is taken out before the rows are counted (`nextParts`), so it is in neither list and costs Next no row. A rule is a case of `NextRule`, in the order they run. A row's `line` is the rule's reason: for someone waiting, who asked and when where the task's advice says both ("Lena asked Tue 1 Dec 18:55"), which a suggestion's row says from the same reading (`SuggestedItem.asked`) |
 | `FirstStep`                                                  | The first step of a thing (`Row.step`, `MeetingRow.step`): its `kind` (`answer`, `session`, `open`, `join`), its word (`title`), what VoiceOver is told (`label`: the step with its task, and Answer with who is answered, "Answer Lena: Tell Lena which build goes to the pilot", "Open in Slack: Review the rollout"), and the address `open` and `join` open. `leaves` says it is taken outside the app, at that address; `opensRow` that it is taken in the opened row. A closed row of Next draws no button for it: the opened row holds the step, and the row's menu offers it first ([below](#a-tasks-row-its-tick-and-its-menu)). A meeting's Join is the button its line ends with, and a session's Open ends its line on the page of what is not with the owner |
 | `DayLine`, `LooksDone`                                       | One line that stands for more, in the day or at the head of a page: its mark, its words, which say what and then how many once, in digits ("Tasks that look done, 3", "Not with you now, 2", "Suggested tasks, 4", "Priorities, 4"), and what a tap does (`opens`): a page, or in place the open tasks that look done. In the day there is one, what looks done, under Next's rows; the ones that open a page stand at the head of a page (`OpenTasksPage.lines`, `ProjectsPage.priorities`), where a view draws them with `PageLines`. The suggested tasks' line counts the ones to answer, and says "Moss would drop 3 suggestions" where only such wait; its `hint` is what a tap does as a screen reader says it, where the eye has the arrow ("They open as a page, one row each. Nothing changes until you save."). A `LooksDone` is a task's row: its title, the `project` it is on, why it looks done (`reason`), an empty tick, `still`, "Still open", a button that says it is not done (nil where the repository cannot keep the word) and ends the project's line, and a task's `menu`. It opens in place (`looksdone:<task>`) to the line the check quotes and what the check rests on (`evidence`, as a suggestion's: the record's page at its source, which the root reads for it, and the record) |
-| `UpdatesPresentation`, `UpdateRow`, `UpdateItem`, `UpdateDecision` | Updates, the part of the day for everything that came in since the owner stopped: its `head` (a `PartHead`: "Updates", and the `door` that counts the new items and opens their page) and at most three `rows`, each one project's updates, which opens in place to its `items`, the newest first ([below](#updates)) |
+| `UpdatesPresentation`, `UpdateRow`, `UpdateItem`, `UpdateDecision` | Updates, the part of the day for everything that came in since the owner stopped: its `head` (a `PartHead`: "Updates", and the `door` that counts the new items and opens their page) and at most three `rows`, each one project's updates, which opens in place to its `items`, the newest first, three at most, with the rest as its `earlier` ones behind one line ([below](#updates)) |
 | `EarlierPresentation`                                        | "Earlier today": a line of `today`, after what yesterday left and before the timeline. Its title and its count, which a view says as one line ("Earlier today, 13 tasks and 4 routines done": what was finished, named and counted, a meeting that ended and a skipped routine listed and not counted), and its `entries` in one order by when they happened: a `row` for what was finished (`Row.State.done`: crossed out, its filled tick takes it back), a `meeting` that ended (`MeetingRow.ended`: dimmed), a `line` for bookkeeping |
 | `TimelineLine`                                               | One line of a project's timeline: a clock time (`time`, "08:23", never a day), who, what happened, and the `links` to what it was written from. On a project's page the first line of each day also says the day (`day`, "Thu 19 Nov") |
 | `MarkedBlock`                                                | Something marked urgent and held back: who marked it and its options                                    |
@@ -270,7 +271,7 @@ every project again, as the day counts them, unless a project's page asked for t
 | `ReplyCard.Countdown`, `.CopyAndOpen`, `.Doubt`              | The ten seconds and their Stop, with how much is left at an instant (`left(at:)`) and the line that counts them (`line(at:)`, "Sending in 7 seconds"); the words for the clipboard and the place to open; a reply that may have gone, with "Look again" (it reads the thread again and opens nothing), "Open the thread", what the owner wrote there that a look could not tell from it, and the answers "It went" and "It did not go" |
 | `ReplyCard.Answers`, `ReplyAnswer`                           | The other answers under the field (Not now, Not mine, Wrong and why): one `OptionList` of round rows, the field "Wrong, and why" opens to, and their Save |
 | `SendLine`                                                   | A reply on its way, or one that did not go, for wherever the owner is (`PanePresentation.sends`, in the order the sends began): the task's id and name, where it goes (`goes`), and by `state` the reply's own `countdown` with its Stop (`counting`), `sending` ("Sending…"), or the `notice` with `open` ("Open the reply", the task's page) and `close` (`notSent`). `said` names it to a screen reader |
-| `SessionBrief`                                               | The brief for an agent session, composed by the core from records: its text (`brief`, what is copied and handed over), the same in parts for a view to draw on the card (`opening`, the lines `over` the quotation, `quote`, `links`), the owner's `recipe` under "Added to every brief", "Start a session", "Copy the brief" and what is said once it was copied. `first` says it is the task's first step, drawn in full; else it stands behind its `title`, "Brief for a session", one line that opens in place |
+| `SessionBrief`                                               | The brief for an agent session, composed by the core from records: its text (`brief`, what is copied and handed over), the same in parts for a view to draw on the card (`opening`, the lines `over` the quotation, `quote`, `links`), the owner's `recipe` under "Added to every brief", "Investigate with Moss", "Copy the brief" and what is said once it was copied. `first` says it is the task's first step, drawn in full; else it stands behind its `title`, "Brief for a session", one line that opens in place |
 | `OpenedMark`                                                 | "You opened this at 11:42", and whether it is the place opened last from this device                    |
 | `Holding`                                                    | Who has an open task, on its opened row and page: `line` ("Waiting on Dana since Thu 3 Dec", "In a session: …"), `give` ("Give it to me") beside it, and `door`, "Waiting on…", one round `OptionList` of people with nobody selected for the owner; its `value` is who it stands at (who the owner chose, else who is suggested, with the pill, else "Nobody") |
 | `SessionRow`, `WaitingRow`, `NotWithYouPage`                 | An agent session wherever it is drawn; a task the owner is waiting on someone for, as a task's row (its `project`, who has it, who waits on the owner for it, `give`, its `tick` and its `menu`); the page of what is not with the owner, with its two groups |
@@ -375,6 +376,17 @@ find it in. They are one part now, under one name, and a row of it is one projec
   where it names none; then `gotIt` and `open`.
   "Got it" sends its command and closes the row, which then leaves the day. Something marked urgent that
   the assistant holds back is an item too, the first, with `pill` and `marked`.
+- **An opened row is short.** The core decides what is listed first and what is earlier: `items` is the
+  first three of what the row holds (`DayEngine.updatesListed`; something marked urgent that waits is one
+  of them, and where more than three such things wait all of them are listed), and `earlier` is the rest,
+  the newest first, none of them in `items`. The item a decision stands under is always in `items`: after
+  the three where it is not one of them. A view draws `items`, then one line for the earlier ones
+  (`earlierLine`, "9 earlier", a screen reader hearing `earlierSpoken`, "9 earlier updates") with the arrow
+  of what opens in place, then the decision that is the project's, then `gotIt` and `open`. A tap on the
+  line lists `earlier` where the line stood and the line is gone. The view keeps that under the row's id
+  and `:earlier` (`UpdateRowView.earlierID`), and whatever opens or closes the row forgets it
+  (`UpdateRowView.flip`), so a row opens short every time; the day's row and the page's keep their own.
+  `end` and the door count all that is new, listed or earlier.
 - **What a row holds.** In the day, the project's new items and nothing else, but for the one item a
   decision is about: where that item is read, or older than what the row holds, it is listed all the
   same, last and `read`, so the options have their item over them. On the page a row with nothing new is
@@ -787,13 +799,13 @@ long press and mark as bad suggestion/done/won't do or something".
   as every tick does, and the same control takes it back.
 - **A row has no button for its first step: its menu offers it first.** The owner, 3 December, of Next's
   rows: under the task's name the project's name "takes up way too much space". The step's button and
-  the project's name were what cost every row a line, and Answer and Start a session only opened the row,
+  the project's name were what cost every row a line, and Answer and Investigate with Moss only opened the row,
   which a tap on the row does. So the closed row draws none. The step stays the row's (`Row.step`), the
   opened row is where it is taken, and the first entry of `Row.menu` is the step in its own words
-  (`DayEngine.stepEntry`: "Answer Lena", "Start a session", "Open in Slack", told to a screen reader as the
+  (`DayEngine.stepEntry`: "Answer Lena", "Investigate with Moss", "Open in Slack", told to a screen reader as the
   step is, `FirstStep.label`). `Row.stepEntry` is that entry. A view acts on it as the step's button did
   (`RowView.perform`): Open is all in its entry, which sends the step's command and opens its address, as
-  any button does; Answer and Start a session carry neither, and the view opens the row
+  any button does; Answer and Investigate with Moss carry neither, and the view opens the row
   (`PaneViewState.take`), or, on a row that stands open already, brings the reply or the brief into view
   (`seek`). A session's row, which is no task, offers its step alone ("Open the session").
 - **The opened row's way to its place is the step.** A step that leaves the app (Open) was a button of the
@@ -817,7 +829,7 @@ long press and mark as bad suggestion/done/won't do or something".
 
 | Entry          | On                               | Command                 | What it does                                                         |
 | -------------- | -------------------------------- | ----------------------- | -------------------------------------------------------------------- |
-| The first step | a row of Next that has one       | the step's own, if any  | First in the menu, in the step's own words. Open: `start(.open(task:))` and the place's address. Answer, Start a session: nothing is sent, and the view opens the row to the reply or the brief |
+| The first step | a row of Next that has one       | the step's own, if any  | First in the menu, in the step's own words. Open: `start(.open(task:))` and the place's address. Answer, Investigate with Moss: nothing is sent, and the view opens the row to the reply or the brief |
 | Keep as a task | a suggested task                 | `row(task:_:)`, `keep`  | At once: an open task, as the same answer of its opened list makes one. It fades no more |
 | Done           | an open task, a suggested task   | `done(_:)`              | The tick's own command                                               |
 | Won't do       | an open task, a suggested task   | `row(task:_:)`, `wontDo` | An open task is dropped, as the plan's "Won't do" drops one; a suggested task is dismissed |
@@ -1080,7 +1092,7 @@ chosen.
 - **A row of Next is selected, not opened in place.** Its tap comes through `PaneViewState.toggle` as every
   row's does. Where the screen says the row is one a tap selects (`selecting`, the rows of
   `PageColumn.entries`), the state selects it (`select`) and empties the path, so its page stands in the
-  page column. A step that is taken in its row (Answer, Start a session), chosen from the row's menu,
+  page column. A step that is taken in its row (Answer, Investigate with Moss), chosen from the row's menu,
   selects it the same way and asks
   its page for the part the step is taken in (`PaneViewState.take(_:in:)`, with `Row.part(of:)`): the page
   brings the reply's field with its Send, or the brief, into view (`StartPlace`), all of it where the

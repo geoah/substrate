@@ -34,6 +34,7 @@ struct PageScaffold<Content: View, Bottom: View>: View {
     /// What stands over whatever the page fixes at its bottom, where the
     /// page is what the window's first column shows: the replies on their
     /// way.
+    @AppStorage(Island.key) private var island = true
     @Environment(\.overField) private var overField
     /// The room the day's bar takes above the day's first card, where the
     /// page stands in a column of a window that has more than one. Nil
@@ -67,6 +68,8 @@ struct PageScaffold<Content: View, Bottom: View>: View {
                 .id(Self.top)
             }
             .scrollDismissesKeyboard(.interactively)
+            // Under the island the page scrolls on: room at its end, and no fade.
+            .contentMargins(.bottom, island ? Island.room : 0, for: .scrollContent)
             // What a first step is taken in comes into view when asked for, and a reply stays in view over the
             // keyboard while it is written (`ScrollPlace`).
             .scrollPlace(proxy)
@@ -102,7 +105,18 @@ struct PageScaffold<Content: View, Bottom: View>: View {
     /// through its buttons.
     private func bar(top: @escaping () -> Void) -> some View {
         HStack {
-            if let back { IconButton(Symbol.back, label: words.back, action: back) }
+            if island, let back {
+                // One labelled way back, on glass, on the edge the page's words start on.
+                Button(action: back) {
+                    Label(words.back, systemImage: Symbol.back.systemName).font(sizes.text.body.weight(.semibold)).foregroundStyle(.ink)
+                        .padding(.horizontal, 12).padding(.vertical, 7).contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .padding(.leading, sizes.side - 10)
+            } else if let back {
+                IconButton(Symbol.back, label: words.back, action: back)
+            }
             Spacer()
             if let trailing { PaneButton(trailing) }
             if let control { control(top) }

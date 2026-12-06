@@ -45,16 +45,48 @@ public enum TodayKinds {
     public static let instruction = "\(authority)/llm/instruction"
     /// One message of a thread with the assistant: the row a question the
     /// app sent is written under, which names its thread.
+    public static let thread = "\(authority)/llm/thread"
     public static let message = "\(authority)/llm/message"
+    /// A tool call that waits for the owner to allow or refuse it.
+    public static let approval = "\(authority)/llm/approval"
+    /// A fact the assistant remembers about the owner.
+    public static let memory = "\(authority)/llm/memory"
+    /// An event pushed from the owner's device calendar (EventKit).
+    public static let appleEvent = "providers.\(authority)/apple/event"
 
-    /// The assistant.
+    /// The raw source kinds a read of what just arrived may find: a
+    /// repository holds any part of this list. Raw chat firehoses
+    /// (Slack, Beeper) belong in digests, never uncurated into Updates.
+    public static let sourceKinds = [
+        "providers.\(authority)/github/pullrequest", "providers.\(authority)/google/gmailmessage",
+        "providers.\(authority)/linear/issue", "providers.\(authority)/notion/page",
+    ]
+
+    /// A grounded semantic relationship in the owner's personal knowledge graph (`mneme.rxtx.dev/memory/relation`).
+    public static let memoryRelation = "mneme.rxtx.dev/memory/relation"
+    /// Chief of Staff preparation brief candidates (`~/prep/prep` or published `prep/prep`).
+    public static let prepBriefCandidates = [
+        "~/prep/prep",
+        "mnemosyne.reamde.dev/prep/prep",
+        "mneme.rxtx.dev/prep/prep",
+    ]
+    /// Provider function that submits a GitHub pull request review.
+    public static let githubSubmitReview = "providers.\(authority)/github/submitreview"
+    /// Provider function that posts a Slack message.
+    public static let slackPostMessage = "providers.\(authority)/slack/postmessage"
+
+    /// The assistants and specialized subagents.
     public static let assistant = "\(authority)/assistant/moss"
+    public static let architect = "\(authority)/assistant/architect"
+    public static let librarian = "\(authority)/assistant/librarian"
+    public static let secretary = "\(authority)/assistant/secretary"
+    public static let designer = "\(authority)/assistant/designer"
 
     /// The kinds read whole and followed through the watch, where the
     /// repository holds them; the series kinds join them once discovered.
     public static let linkable = [
         list, task, log, medication, preference, plan, advice, digest, reviewmark, dossier, returnpoint, instruction, correction, session,
-        receipt,
+        receipt, rule, memory,
     ]
 
     /// The one preference record, and the digest and review mark that

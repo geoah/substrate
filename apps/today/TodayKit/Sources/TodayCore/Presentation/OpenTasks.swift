@@ -39,10 +39,23 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
         /// What a long press on it offers, as a row of the day's does
         /// (`Row.menu`).
         public var menu: [ButtonPresentation]
+        /// Classified origin record kind (GitHub PR, Slack, Email, Linear, etc.).
+        public var closure: TaskClosureProposal?
+        public var originKind: RecordKind? = nil
+        /// Short details preview shown when expanded inline.
+        public var details: String? = nil
+        /// External source links for this task.
+        public var links: [SourceLink] = []
+        /// Related records (source record, sub-steps) shown when expanded inline.
+        public var related: [RelatedRecord] = []
+        /// Contextual action buttons for this task.
+        public var actions: [RecordAction] = []
 
         public init(
             id: String, title: String, line: String? = nil, context: String? = nil, pill: Pill? = nil, stripe: Stripe = .none,
-            tick: ButtonPresentation, suggested: Bool = false, menu: [ButtonPresentation] = []
+            tick: ButtonPresentation, suggested: Bool = false, closure: TaskClosureProposal? = nil, menu: [ButtonPresentation] = [],
+            originKind: RecordKind? = nil,
+            details: String? = nil, links: [SourceLink] = [], related: [RelatedRecord] = [], actions: [RecordAction] = []
         ) {
             self.id = id
             self.title = title
@@ -53,7 +66,13 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
             self.tick = tick
             opens = .task(id)
             self.suggested = suggested
+            self.closure = closure
             self.menu = menu
+            self.originKind = originKind
+            self.details = details
+            self.links = links
+            self.related = related
+            self.actions = actions
         }
     }
 

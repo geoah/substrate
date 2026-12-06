@@ -602,6 +602,10 @@ struct TaskCardView: View {
     var chips: Chips = .none
     /// What keeps this card's open lines apart from another's.
     var scope: String
+    /// The agent runs on this task, drawn in place under the card's parts.
+    var runs: [AgentRunPresentation] = []
+    /// The records it relates to (the one it was made from, its sub-steps).
+    var related: [RelatedRecord] = []
 
     @Environment(PaneViewState.self) private var state
     @Environment(\.colorScheme) private var scheme
@@ -624,6 +628,7 @@ struct TaskCardView: View {
             if let why = card.why {
                 Text(why).font(sizes.text.body).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
             }
+            if let closure = card.closure { TaskClosureView(proposal: closure) }
             ChipsView(chips: card.chips.isEmpty ? chips : card.chips)
             // Where it stands now: that the owner went to its place, and who has it.
             if let opened = card.opened { OpenedMarkView(mark: opened) }
@@ -669,7 +674,14 @@ struct TaskCardView: View {
                 SourceLinksView(links: card.links)
             }
             if let said = card.said { SavedLine(said) }
-            if let moss = card.moss { MossBoxView(box: moss) }
+            if !related.isEmpty { RelatedRecordsView(records: related) }
+            if !runs.isEmpty { InlineAgentRunsView(runs: runs) }
+            // One box of the assistant's: its actions where the card has them, else its Moss box, never both.
+            if !card.actions.isEmpty {
+                RecordActionBar(actions: card.actions)
+            } else if let moss = card.moss {
+                MossBoxView(box: moss)
+            }
         }
         // The flag is changed here, in the opened row. The order of the
         // day follows it once its list is closed, or the card is.

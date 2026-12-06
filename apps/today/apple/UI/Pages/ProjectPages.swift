@@ -274,6 +274,8 @@ struct ProjectFlagButton: View {
 /// own: each stands on the page's card.
 struct ProjectPageView: View {
     var page: ProjectPage
+    var head = true
+    var showMoss = true
 
     @Environment(PaneViewState.self) private var state
     @Environment(\.sizes) private var sizes
@@ -285,10 +287,14 @@ struct ProjectPageView: View {
     private var happenedID: String { "project:happened:" + page.id }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // The projects it is inside, above its name, and the way to the nearest.
-            if let within = page.within { WithinLink(button: within) }
-            PageTitle(icon: .tile(page.tile), title: page.name, stripe: page.flag.stripe)
+        if head {
+            VStack(alignment: .leading, spacing: 0) {
+                // The projects it is inside, above its name, and the way to the nearest.
+                if let within = page.within { WithinLink(button: within) }
+                PageTitle(icon: .tile(page.tile), title: page.name, stripe: page.flag.stripe)
+            }
+        } else if let within = page.within {
+            WithinLink(button: within)
         }
         if state.isOpen(Self.flagID(page.id)) || page.flag.open { FlagOptionsView(control: page.flag).transition(.unfold) }
         if let summary = page.summary {
@@ -317,7 +323,7 @@ struct ProjectPageView: View {
             }
             .overlay(alignment: .bottom) { PageHairline() }
         }
-        if let moss = page.moss { MossBoxView(box: moss) }
+        if showMoss, let moss = page.moss { MossBoxView(box: moss) }
     }
 
     private var hasLines: Bool {

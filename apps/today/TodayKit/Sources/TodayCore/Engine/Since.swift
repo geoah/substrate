@@ -169,11 +169,18 @@ extension DayEngine {
     /// earlier day.
     func when(_ at: Date) -> String { isToday(at) ? clock(at) : dateTime(at) }
 
-    /// One project's updates as a row. It opens to what is marked urgent
-    /// on the project and waits, and then to the project's new items and
-    /// nothing else, but for the one item a decision is about (`asked`):
-    /// that is listed with its options though it is read, or older than
-    /// what the row holds, last and read.
+    /// How many things an opened row of updates lists: the rest of what it
+    /// holds is behind one line, "9 earlier".
+    static let updatesListed = 3
+
+    /// One project's updates as a row. It holds what is marked urgent on
+    /// the project and waits, and then the project's new items and nothing
+    /// else. Opened, it lists the first three of them (`updatesListed`;
+    /// every urgent thing that waits, where those are more), and the rest
+    /// are its `earlier` ones. The one item a decision is about (`asked`)
+    /// is listed with its options whatever its place: after the three
+    /// where it is not one of them, read where it is read or older than
+    /// what the row holds, and never a second time among the earlier ones.
     /// - Parameter whole: on the page, where a row with nothing new is
     ///   listed too: it opens to all that came in on it since the owner
     ///   stopped, read. The day draws no such row, and one that stands
@@ -190,7 +197,7 @@ extension DayEngine {
                     UpdateItem(
                         id: "urgent-" + task.id, time: clock(heldSince(task)), text: task.name + ".",
                         source: task.heldReason.map { "Moss thinks it can wait. \($0)" } ?? "Nobody has checked it yet.", pill: .urgent,
-                        marked: markedBlock(task, reasonSaid: task.heldReason != nil))
+                        marked: markedBlock(task, reasonSaid: task.heldReason != nil), at: heldSince(task))
                 ))
         }
         // An item is named by when it happened, so one that arrives moves the others and none changes its name.
@@ -198,12 +205,17 @@ extension DayEngine {
         func entry(_ item: Digest.Item, read: Bool) -> (at: Date, item: UpdateItem) {
             var id = "\(project.key)-\(Int(item.at.timeIntervalSince1970))"
             while !named.insert(id).inserted { id += "+" }
+            let originPath = origin(item)
+            let sourceText = day.source(of: originPath).map { $0 + "." }
+            let links = day.links(for: originPath)
+            let enriched = updateEnrichment(
+                item, id: id, projectName: name(of: project.key), originPath: originPath, source: sourceText, links: links)
             return (
                 item.at,
                 UpdateItem(
-                    id: id, time: clock(item.at), text: item.text, source: day.source(of: origin(item)).map { $0 + "." },
+                    id: id, time: clock(item.at), text: item.text, source: sourceText,
                     // The button under it is named for where it goes, as every link is.
-                    read: read, links: day.links(for: origin(item)))
+                    read: read, links: links, recordPath: originPath, recordKind: enriched.kind, actions: enriched.actions, at: item.at)
             )
         }
         // Whose they are is asked where the row lists something that came in, and of the item the digest's reason names.
@@ -215,22 +227,35 @@ extension DayEngine {
             if item == about { under = under ?? made.item.id }
             entries.append(made)
         }
-        // That item is listed with its options though it is read, or older than what the row holds: last and
-        // dimmed, so the options have their item over them.
-        if let about, under == nil {
-            let made = entry(about, read: true)
-            under = made.item.id
-            entries.append(made)
+        // An opened row is short: it lists three, what is marked urgent and waits among them, and the rest are
+        // earlier. Something marked urgent is never one of the earlier ones.
+        let limit = max(DayEngine.updatesListed, project.urgent.count)
+        var listed = Array(entries.prefix(limit))
+        var earlier = Array(entries.dropFirst(limit))
+        // The item a decision is about is listed with its options whatever its place, so the options have their
+        // item over them: after the three where it is not one of them, and then no longer among the earlier
+        // ones. Where it is read, or older than what the row holds, it is dimmed.
+        if let about {
+            if let index = earlier.firstIndex(where: { $0.item.id == under }) {
+                listed.append(earlier.remove(at: index))
+            } else if under == nil {
+                let made = entry(about, read: true)
+                under = made.item.id
+                listed.append(made)
+            }
         }
-        // The day is said wherever it changes down the list, which starts at today.
+        // The day is said wherever it changes down the list, which starts at today: the earlier ones follow
+        // what is listed.
         var last = day.startOfToday
-        let items = entries.map { entry -> UpdateItem in
+        func said(_ entry: (at: Date, item: UpdateItem)) -> UpdateItem {
             var item = entry.item
             let start = calendar.startOfDay(for: entry.at)
             if start != last { item.day = dated(entry.at) }
             last = start
             return item
         }
+        let items = listed.map(said)
+        let before = earlier.map(said)
         var decision: UpdateDecision?
         if let digest = asks, let lead = shown.first {
             let chosen = day.notes.night[project.key]
@@ -266,7 +291,7 @@ extension DayEngine {
             }
         return UpdateRow(
             id: project.key, tile: list.map { tile($0) }, name: name(of: project.key), stripe: Stripe(list?.flag), end: end,
-            when: when(entries.first?.at ?? now), read: !project.stands, items: items, decision: decision,
+            when: when(entries.first?.at ?? now), read: !project.stands, items: items, earlier: before, decision: decision,
             gotIt: project.fresh.isEmpty ? nil : ButtonPresentation("Got it", role: .primary, command: .gotIt(project: project.key)),
             open: list.map { ButtonPresentation("Open the project", role: .quiet, opens: .project($0.id)) })
     }

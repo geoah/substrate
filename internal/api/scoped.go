@@ -1079,6 +1079,74 @@ func (s *scopedDataset) Search(ctx context.Context, in substrate.SearchInput) (s
 	return res, nil
 }
 
+func (s *scopedDataset) Neighborhood(ctx context.Context, in substrate.NeighborhoodInput) (substrate.NeighborhoodResult, error) {
+	empty := substrate.NeighborhoodResult{Nodes: []substrate.NeighborhoodNode{}, Edges: []substrate.NeighborhoodEdge{}}
+	for _, seed := range in.Seeds {
+		if kind, _, ok := vocabulary.SplitRecordPath(seed); ok {
+			okRead, err := s.reaches(ctx, kind)
+			if err != nil {
+				return empty, err
+			}
+			if !okRead {
+				return empty, fmt.Errorf("%w: %s", substrate.ErrNotFound, seed)
+			}
+		}
+	}
+	if len(in.Kinds) > 0 {
+		kinds, any, err := s.narrow(ctx, in.Kinds)
+		if err != nil {
+			return empty, err
+		}
+		if !any && len(in.Seeds) == 0 {
+			return empty, nil
+		}
+		in.Kinds = kinds
+	} else if len(in.Seeds) == 0 {
+		readable, err := s.readable(ctx)
+		if err != nil {
+			return empty, err
+		}
+		if len(readable) == 0 {
+			return empty, nil
+		}
+		in.Kinds = readable
+	}
+	res, err := s.inner.Neighborhood(ctx, in)
+	if err != nil {
+		return res, err
+	}
+	kept := make([]substrate.NeighborhoodNode, 0, len(res.Nodes))
+	type nodeKey struct{ kind, id string }
+	keptRefs := make(map[nodeKey]bool, len(res.Nodes))
+	for _, n := range res.Nodes {
+		if n.Record == nil {
+			continue
+		}
+		vis, err := s.visible(ctx, n.Record)
+		if err != nil {
+			return empty, err
+		}
+		if !vis {
+			continue
+		}
+		cut, err := s.cut(ctx, n.Record)
+		if err != nil {
+			return empty, err
+		}
+		kept = append(kept, substrate.NeighborhoodNode{Hop: n.Hop, Record: cut})
+		keptRefs[nodeKey{kind: cut.Kind, id: cut.ID}] = true
+	}
+	edges := make([]substrate.NeighborhoodEdge, 0, len(res.Edges))
+	for _, e := range res.Edges {
+		if keptRefs[nodeKey{kind: e.SrcKind, id: e.SrcID}] && keptRefs[nodeKey{kind: e.DstKind, id: e.DstID}] {
+			edges = append(edges, e)
+		}
+	}
+	res.Nodes = kept
+	res.Edges = edges
+	return res, nil
+}
+
 func (s *scopedDataset) Put(ctx context.Context, actor substrate.Actor, in substrate.PutInput) (*substrate.Record, error) {
 	// Every check below reads the registry, which keys an own kind by `~`.
 	in.Kind = s.local(in.Kind)

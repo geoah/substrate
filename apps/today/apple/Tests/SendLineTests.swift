@@ -433,7 +433,7 @@ import TodayCore
 
         init(_ app: TodayPresentation, _ arrangement: Arrangement, size: CGSize, _ set: (PaneViewState) -> Void) {
             set(state)
-            let view = DayScreen(app: app, screen: state)
+            let view = DayScreen(app: app, screen: state).testingColumnLayout()
                 .environment(\.chatScreen, GalleryTests.conversationOverAColumn)
                 .environment(\.chatColumn, true)
                 .environment(\.arrangement, arrangement)
@@ -661,7 +661,7 @@ import TodayCore
         let state = PaneViewState(showsDone: false)
         set(state)
         let told = Told()
-        let view = DayScreen(app: app, asking: asking, screen: state)
+        let view = DayScreen(app: app, asking: asking, screen: state).testingColumnLayout()
             .background { Reads(state: state, told: told) }
             .environment(\.chatScreen, GalleryTests.conversationOverAColumn)
             .environment(\.chatColumn, true)
@@ -758,7 +758,7 @@ import TodayCore
         func draw(_ set: (PaneViewState) -> Void) async throws -> PaneViewState {
             let state = PaneViewState(showsDone: false)
             set(state)
-            _ = try await OffscreenDrawing.png(DayScreen(app: app, screen: state).environment(\.drawsGlass, false), size: Self.phone)
+            _ = try await OffscreenDrawing.png(DayScreen(app: app, screen: state).testingColumnLayout().environment(\.drawsGlass, false), size: Self.phone)
             return state
         }
         // The row is open: the card says why the send did not go, and the line does not say it too.

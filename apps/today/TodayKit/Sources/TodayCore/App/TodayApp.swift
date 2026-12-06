@@ -32,7 +32,9 @@ public struct TodayApp: LinkedRecordsApp {
         /// with the instant, the owner's day and time zone as the device
         /// has them.
         case localRead(notes: DayNotes?, windows: Windows?, sources: [String: SourcePage]?, moss: MossKept?, at: Date, today: CivilDay, zone: String)
-        case windowsRead(Windows, requests: [Record], stale: [StaleSource])
+        /// What the window reads returned, and beside them the open requests, the sources that have not synced, the tool
+        /// calls waiting for the owner and what the sources delivered in the last three days.
+        case windowsRead(Windows, requests: [Record], stale: [StaleSource], approvals: [Record] = [], recent: [Record] = [])
         case windowsFailed(String)
         case contactsRead([Record], asked: [String])
         /// The pages of the records asked for: the ones found, the ones
@@ -46,6 +48,8 @@ public struct TodayApp: LinkedRecordsApp {
         case noted(DayNotes)
         /// Requests decided here: hidden until they are read again.
         case decided([String])
+        /// Tool calls the owner allowed or refused here: hidden until they are read again.
+        case approvalsDecided([String])
         case asked(Exchange, message: String, context: [String])
         /// The chat's screen opened a conversation's thread, or found it.
         case threadKept(scope: String, thread: String, at: Date)
@@ -55,6 +59,9 @@ public struct TodayApp: LinkedRecordsApp {
         /// card says so in place.
         case kept(String)
         case stopped
+        case stopRequested(String, thread: String)
+        case stopFailed(String)
+        case runStopped(String)
         case later(ReminderPlan)
         case usage([AreaUsage])
         case offered(String?)
@@ -66,6 +73,13 @@ public struct TodayApp: LinkedRecordsApp {
         /// A reply and its send, where replies go, a place opened
         /// (proposal 111; App/StartEngine.swift).
         case start(StartEvent)
+        /// Chief of Staff preparation action execution lifecycle (proposal 113 L3.3).
+        case prepCounting(PrepRunDraft)
+        case prepStarting(PrepRunDraft)
+        case prepDue(task: String, runID: String)
+        case prepCancelled(task: String)
+        case prepLeftFront
+        case prepExecuted(task: String, runID: String, error: String?, at: Date?)
 
         public var recordsEvent: LinkedRecords.Event? {
             if case let .records(event) = self { event } else { nil }
@@ -88,6 +102,7 @@ public struct TodayApp: LinkedRecordsApp {
         case ask(Exchange, message: String, context: [String], thread: String?, after: String?)
         /// Stops reading the answer in one conversation, by its scope.
         case stopAsking(String)
+        case stopRun(String, thread: String)
         case saveMoss(MossKept)
         case readUsage
         case readPermission
@@ -101,6 +116,11 @@ public struct TodayApp: LinkedRecordsApp {
         /// A thread read live, a send and its receipt (proposal 111;
         /// App/StartEffects.swift).
         case start(StartEffect)
+        /// Chief of Staff preparation action execution & brief approval writes.
+        case prepCount(task: String, runID: String, until: Date)
+        case stopPrepCount(task: String)
+        case prepExecute(PrepRunDraft)
+        case prepWrite(LocalWrite)
 
         public var recordsEffect: LinkedRecords.Effect? {
             if case let .records(effect) = self { effect } else { nil }
@@ -115,6 +135,11 @@ public struct TodayApp: LinkedRecordsApp {
         public var windowsProblem: String?
         /// The open requests, as last read.
         public var requests: [Record] = []
+        /// The tool calls waiting for the owner, as last read, and the ones decided here since (hidden at once).
+        public var approvals: [Record] = []
+        public var decidedApprovals: [String] = []
+        /// What the connected sources delivered in the last three days, newest first, as last read.
+        public var recentRecords: [Record] = []
         /// The contacts the rows name, by path, and the paths asked for.
         public var contacts: [String: Record] = [:]
         public var contactsAsked: Set<String> = []
@@ -163,6 +188,8 @@ public struct TodayApp: LinkedRecordsApp {
         /// Where replies go, the replies being written and sent, and the
         /// place opened last (proposal 111; Model/Starts.swift).
         public var starts = StartsState()
+        /// Pending Chief of Staff prep action countdown / execution runs by task id.
+        public var prepRuns: [String: PrepRunDraft] = [:]
 
         public init() {}
     }

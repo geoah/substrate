@@ -54,6 +54,7 @@ data:
       description: when this occurrence starts
     purpose:
       type: string
+      embed: true
       description: what the meeting is for, in one or two sentences
     since:
       type: markdown

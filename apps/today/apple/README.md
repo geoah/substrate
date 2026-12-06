@@ -40,16 +40,16 @@ second app draws them.
 | Where a thing starts | `StartViews`: `ReplyCardView` (the ask, `ReplySinceView`, which folds what follows the owner's own reply in a conversation behind one line, `ReplyFoundView`, `ReplyFieldView` with dictation, `ReplySendView` whose Send becomes `SendCountdownView`, `ReplyAnswersView`, `ReplyDoubtView`, `ReplySentView`); `SessionBriefView`, which draws the brief's parts as the card's own content and in no box, and `SessionBriefDoor` where the brief is not the first step; `OpenedMarkView`; `HoldingLineView`; `SessionCardView` and `HeldTasksView`; `SentSectionView` in the close. The part a step is taken in is named for the scroll view around it (`startPlace`, over `ScrollPlace`), which brings it into view and keeps it there while its field has the keyboard; what is typed under "Bad suggestion" is kept in view with its Save the same way (`keptInView`) |
 | A send, wherever the owner is | `SendLines`: `SendLinesView` (the lines on one surface at the bottom of the window, a hairline between two) over `SendLineView` (where it goes with `SendCountdownView`, "Sending…", or why it did not go with "Open the reply" and "Close"); `SendLinesOver` is the same as a bar at the bottom of a sheet; a card says it shows its send with `showsSend(of:notice:)`, and what covers a card says so with `covered(_:)` |
 | What is not with the owner | `NotWithYouPageView`: `WaitingRowView` and `SessionLineView`, each a `TaskRowLine`: a task's row with "Give it to me" (a `LineEndButton`) at the end of its project's line and its tick, and a session's with Open (a `StepButton`) at the end of the line that says what runs it |
-| A meeting in full   | `MeetingCardView`: each link of its dossier is a `RelatedLinkView` (a quotation is `QuotationView`), what the invitation links are `LinkButtons`, and what only names someone is a line that opens to a list (`OpensToList`) |
+| A meeting in full   | `MeetingCardView`: each link of its dossier is a `RelatedLinkView` (a quotation is `QuotationView`), what the invitation links are `SourceLinksView`, and what only names someone is a line that opens to a list (`OpensToList`) |
 | A tree's rows       | `Indented`, `FoldArrow`, `StepsCount`, `StepsView`, `StepLineView`, `StepFieldView` |
 | A row opened        | `RowView` with its body from `DayCards`: opened in place, or drawn in full where it cannot wait |
 | The bar             | `BarView`: the date, "Projects", and Settings where the system has no menu for it |
-| Updates             | `UpdateRowView`, one project's updates: a line of its list that opens in place as its own card, with `UpdateItemView` for each thing that came in (its links under its words, `SourceLinksView`) and `UpdateDecisionView`, the options of whose they are, under the item they are about, or after the items with the reason said over them where they are about the project. The part is headed by `PartHeadView`, as every named part is. `UpdatesPageView` over `UpdatesGroupView` is the page of every update |
+| Updates             | `UpdateRowView`, one project's updates: a line of its list that opens in place as its own card, with `UpdateItemView` for each thing that came in (its links under its words, `SourceLinksView`) and `UpdateDecisionView`, the options of whose they are, under the item they are about, or after the items with the reason said over them where they are about the project. It lists three things at most, and one line (`OpensToList`, "9 earlier") lists the earlier ones where it stood until the row is closed. The part is headed by `PartHeadView`, as every named part is. `UpdatesPageView` over `UpdatesGroupView` is the page of every update |
 | The urgent card     | `UrgentCardView`, on `.card(urgent: true)`                              |
 | The save card       | `SuggestedItemView` (one suggestion, with `SuggestedProofView`, `SuggestedEvidenceView`, `SuggestedOtherField` and `SuggestedToldView`), `WrapCardView`, `PlanPageView` (with `PlanLeftView`), with `SaveRowView` |
 | The suggested tasks | `SuggestedPageView`: `SuggestedGroupView` (a group's head, the button that takes the assistant's answer, its rows; closed until opened where the group is), `SuggestedRowView` (one suggestion as a suggested task's row, drawn by `RowView`: the assistant's mark, its project, its tick and its menu, opening in place to its `SuggestedItemView`), and `SaveBarView`, the page's one Save |
 | Add or ask          | `ComposerBar`                                                           |
-| Moss's line         | `MossBoxView`, one line of its card that opens the conversation, its words in ink with the arrow right; `AnswerCardView` |
+| Moss's line         | `MossBoxView` opens the record’s conversation. `RecordActionBar` groups contextual actions and source links. `AgentRunCard` renders each run in the activity list and on the originating record. |
 | A page              | `PageScaffold`, `PageTitle`, `PageView`; a line of a page that opens in place is `PageFold`, one that opens a page `PageDoor`, which ends with the arrow right |
 | Projects            | `ProjectsPageView` (the line that opens the priorities, a `PageLines` of one `PageLineView`: a line that stands for more, drawn on the page's card and on its list's grid; its field, its filter, `ProjectLines`), `ProjectPageView` (`ProjectDescription`, `ProjectFlagButton` in the bar, `TaskLines`, `MeetingLines` behind "2 meetings today", `HappenedView` over `TimelineLineView`) |
 | Every open task     | `OpenTasksPageView` (its first lines, `PageLines`, which open what is not with the owner and the suggested tasks; its field, its filter, `OpenTasksGroupView` over `OpenTaskRowView`, a `TaskRowLine` with the task's mark, the assistant's on a suggested one) |
@@ -68,8 +68,7 @@ The rules the guide gives hold in the views, not in each screen:
 - A button is one of three (`TodayButtonStyle`): primary, filled in ink, one on a card at most; secondary,
   tinted; and a link, tinted and low with the arrow of a link that opens elsewhere, in one size wherever one
   is drawn (`SourceLinksView`). A face is a whole target tall where it stands by itself and low (28 points)
-  where it ends a line of words, with the same target around it. Nothing is outlined, and the assistant's
-  line is no pill.
+  where it ends a line of words, with the same target around it. Nothing is outlined, and the assistant’s action uses the small secondary style.
 - Anything that acts is a `Button` in a `TodayButtonStyle` or an `IconButton`, with a 44 point target.
 - `RowChevron` is the only arrow, at the trailing edge of its line, in the second ink, and it says what a tap
   does, the same on the day, on a page and in Settings: down for what opens or folds in place, turned up while
@@ -282,7 +281,10 @@ things, one on no project), with a project's name too long for its line, with so
 that waits, and with nothing new, its head alone (`updates-part-…`); a row opened in place as its own
 card, with its new items and their links, the question that is about the project after them, the options
 under their own item where the question is one of the items (`updates-row-open-its-item`), answered, and
-holding something marked urgent (`updates-row-open-…`); the page of every update with its three groups,
+holding something marked urgent (`updates-row-open-…`); a busy row opened, three of nine things listed over
+the line "6 earlier" and the buttons, and the same with the line tapped, with a question about the fifth,
+and on the page for a row that is new and for one that is read (`updates-row-open-many-…`,
+`updates-page-open-many-…`); the page of every update with its three groups,
 rows opened, one of them read, and the page once all of it is read (`updates-page-…`); and the part in the
 first column of three, with a row opened there and the page in the page column, in two columns and in the
 other arrangement (`updates-columns-…`). The component sheet `guide-updates` has each state of a row.

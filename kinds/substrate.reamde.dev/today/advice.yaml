@@ -109,6 +109,7 @@ data:
           label: Dismiss
     reason:
       type: string
+      embed: true
       description: why, in one sentence written to you
     evidence:
       type: reference

@@ -172,6 +172,17 @@ and "Open the project". The opened row is the row's own card, as a task's
 row opens: no second panel stands under the line, and nothing is nested in
 it.
 
+**An opened row is short: it lists three things at most**, the newest three
+of what it holds, so "Got it" and "Open the project" are on the screen when
+it opens. Where it holds more, one line under the three says how many came
+in before them, in digits as the row's end counts ("9 earlier"), with the
+arrow of what opens in place. A tap lists them where the line stood, and
+the line is gone: there is no "show less", and closing the row puts it
+back, so a row opens short every time. Something marked urgent that waits
+is still first, and is one of the three. What the row's end and the door
+count does not change: they count all that is new. The page of every
+update lists a row the same way, a read one too.
+
 **Where the updates may be the owner's, the row holds one list of two
 options, "Take it" and "Not mine".** What asks gives its reason in one of
 two ways. Where the reason is one of the project's items, in that item's
@@ -179,7 +190,8 @@ own sentence, the options stand directly under that item, wherever it stands
 in the list, and no question is said: the item's words are it. "Take it"
 makes a task of that item, on the project. An item that is read, or older
 than what the row holds, is listed for its options all the same, last and
-dimmed. Where the reason is a sentence of its own ("Nobody has these in the
+dimmed; and one that is not among the three a row lists is listed after
+them with its options, and not a second time among the earlier ones. Where the reason is a sentence of its own ("Nobody has these in the
 sources checked. Are they yours?"), it is about the project: it is said over
 the options after the row's items, before "Got it", so it is read after the
 things it is about and not under one of them, and "Take it" makes a task of
@@ -300,7 +312,7 @@ written. A sentence that stands by itself in an opened card keeps its stop:
 A closed row has no button for its first step (the owner, 3 December: under
 the task's name the project's name "takes up way too much space"; the
 button and the project's name were what cost every row a line, and Answer
-and Start a session only opened the row, which a tap on the row does). The
+and Investigate with Moss only opened the row, which a tap on the row does). The
 opened row holds the step, and the row's long press offers it first
 ([Where a thing starts](#where-a-thing-starts)). And the project's name has
 no line of its own: it leads the reason's, so a row is its name and one line
@@ -344,7 +356,7 @@ opens on a Mac and a screen reader offers as the row's actions:
 | A suggested task | Keep as a task, Done, Won't do, Bad suggestion, Not mine |
 
 A row of Next offers its first step before these, in the step's own words:
-"Answer Lena", "Start a session", "Open in Slack". It does what the step
+"Answer Lena", "Investigate with Moss", "Open in Slack". It does what the step
 does ([Where a thing starts](#where-a-thing-starts)). A session's row, which
 is no task, offers its step alone: "Open the session".
 
@@ -453,7 +465,7 @@ meeting's Join is no row's step, and stays the button its line ends with.
 | Step                | When                                                                                                                 | Where it is taken                                              | Its entry of the row's menu |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | --------------------------- |
 | **Answer**          | The task was made from a chat message whose provider can post and read a thread now, and the check judged no other   | In the opened row: the reply, its field and Send               | "Answer Lena", which opens the row |
-| **Start a session** | The check judged that something must be looked up first                                                              | In the opened row: the brief, and "Start a session"            | "Start a session", which opens the row |
+| **Investigate with Moss** | The check judged that something must be looked up first                                                              | In the opened row: the brief, and "Investigate with Moss"            | "Investigate with Moss", which opens the row |
 | **Open**            | Anything else with a place: a pull request, a document, a mail, a session                                            | At its place: the opened row has the links there, and a session's its "Open the session" | "Open in Slack", "Open the session": opens the place, and remembers the owner went |
 | **Join**            | A meeting that is on, or starts within ten minutes, with a link                                                      | The button its line ends with opens the link                   | none: a meeting has no menu |
 | none                | Nothing above                                                                                                        | The row opens to the task                                      | none                        |
@@ -572,8 +584,9 @@ task was made from as the app's quotation under the line that says whose
 words they are, its links as the buttons every link is, and what the owner
 adds to every brief under its label. The task's name, which the card's title
 says, is not said again there. What is handed over is the text, unchanged:
-"Start a session" opens a draft at the owner's agent host with it, and "Copy
-the brief" copies it. Nothing runs until the owner sends it there. It is the first step where the check judged so, and stands behind one
+"Investigate with Moss" sends it to the assistant with the task as context.
+"Copy the brief" puts the same text on the clipboard. Substrate controls which
+tools Moss can use and which calls need the owner's approval. It is the first step where the check judged so, and stands behind one
 line, "Brief for a session", on every other task that has a place.
 
 **Coming back.** "Open in Slack", from the row's menu, opens the place and
@@ -947,7 +960,7 @@ Where the day leads with Next:
   says why, and "Open the thread" and "Copy and open" open their place.
 - **The row's own controls act where they are.** Its tick ticks and its long
   press opens its menu. From that menu, Open leaves the app for its place,
-  and Answer and Start a session select the row and bring the reply's field
+  and Answer and Investigate with Moss select the row and bring the reply's field
   or the brief into view on its page. A meeting's Join opens its link. None
   selects by accident, and no two targets meet.
 - **A session's row has no page**, so it opens in place, in columns too.
@@ -1090,11 +1103,8 @@ own part is **How Moss behaves** (the assistant's standing instructions
 behind one line, "Moss's instructions, 14", which opens in place to each of
 them with all of its words, its switch and Edit, written as guarded
 patches) and **Preparing the day** (whether and
-when the assistant prepares, and how long an urgent mark nobody checked
-waits, and the two fields about an agent session: "Added to every brief",
-the owner's own words, several lines, and "Where a session starts", the
-address that opens a new session at their agent host, which holds `{prompt}`
-where the brief goes), from the one `today/preference`. What is this
+when the assistant prepares, how long an urgent mark nobody checked
+waits, and the owner's instructions under "Added to every brief"), from the one `today/preference`. What is this
 device's alone is a Mac's text size and **Columns**, what a wide window
 draws beside the day ([A wide window](#a-wide-window)). Each is one section
 of the form whose options are its own rows, with the round mark of a choice

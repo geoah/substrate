@@ -62,6 +62,10 @@ public struct TaskItem: Equatable, Sendable {
     public var completedAt: Date?
     /// The path of the record it was made from.
     public var origin: String?
+    /// External URL for the task's primary artifact or page, when any.
+    public var url: String?
+    /// Mirrored artifact record paths attached to the task (tasks v7+).
+    public var artifacts: [String]
     /// When what it was made from was said or happened (`originAt`, tasks
     /// 5). Absent on a record written before that was kept: then only when
     /// the record itself was written is known.
@@ -101,6 +105,8 @@ public struct TaskItem: Equatable, Sendable {
         status = record["status"]?.text.flatMap(Status.init(rawValue:)) ?? .open
         completedAt = record["completedAt"]?.text.flatMap(Timestamp.parse)
         origin = record["origin"]?.referencePath
+        url = record["url"]?.text
+        artifacts = (record["artifacts"]?.array ?? []).compactMap(\.referencePath)
         originAt = record["originAt"]?.text.flatMap(Timestamp.parse)
         people = (record["people"]?.array ?? []).compactMap(\.referencePath)
         notBefore = record["notBefore"]?.text.flatMap(Timestamp.parse)
@@ -443,6 +449,7 @@ public struct Meeting: Equatable, Sendable {
     public var join: String?
     /// The event's own page in its calendar.
     public var page: String?
+    public var external = false
     public var count: Int
     /// The ids of the same event as other calendars hold it, and of a
     /// "Busy" block that only shadows it: a page, a dossier or a choice
@@ -455,25 +462,50 @@ public struct Meeting: Equatable, Sendable {
     /// event, a day-long one, a working location, focus time, time out of
     /// office.
     init?(_ record: Record) {
-        guard let start = record["at"]?.text.flatMap(Timestamp.parse) else { return nil }
-        let end = record["endsAt"]?.text.flatMap(Timestamp.parse) ?? start
+        guard let start = (record["at"]?.text ?? record["startDate"]?.text).flatMap(Timestamp.parse) else { return nil }
+        let end = (record["endsAt"]?.text ?? record["endDate"]?.text).flatMap(Timestamp.parse) ?? start
         guard end > start, end.timeIntervalSince(start) < 20 * 3600 else { return nil }
-        if record["status"]?.text == "cancelled" { return nil }
+        if record["isAllDay"]?.bool == true { return nil }
+        if record["status"]?.text == "cancelled" || record["status"]?.text == "canceled" { return nil }
         if let type = record["eventType"]?.text, type != "default" { return nil }
         let attendees = record["attendees"]?.array ?? []
-        if attendees.contains(where: { $0["self"]?.bool == true && $0["responseStatus"]?.text == "declined" }) { return nil }
+        /// The owner's own entry, in either provider's words.
+        func isSelf(_ value: JSONValue) -> Bool { value["self"]?.bool == true || value["isCurrentUser"]?.bool == true }
+        func answer(_ value: JSONValue) -> String? { value["responseStatus"]?.text ?? value["participantStatus"]?.text }
+        if attendees.contains(where: { isSelf($0) && answer($0) == "declined" }) { return nil }
         id = record.id
         kind = record.kind
-        title = record.title ?? "Untitled event"
+        title = record.title ?? record["eventTitle"]?.text ?? "Untitled event"
         self.start = start
         self.end = end
-        people = attendees.filter { $0["self"]?.bool != true && $0["resource"]?.bool != true }.compactMap { value in
+        /// An Apple attendee's address is the `mailto:` of its url.
+        func address(_ value: JSONValue) -> String? {
+            if let email = value["value"]?.text ?? value["email"]?.text { return email }
+            guard let url = value["url"]?.text, url.lowercased().hasPrefix("mailto:") else { return nil }
+            let email = String(url.dropFirst("mailto:".count))
+            return email.isEmpty ? nil : email
+        }
+        func isResource(_ value: JSONValue) -> Bool {
+            if value["resource"]?.bool == true { return true }
+            let type = value["participantType"]?.text
+            return type == "room" || type == "resource"
+        }
+        people = attendees.filter { !isSelf($0) && !isResource($0) }.compactMap { value in
             if let path = value.referencePath, RecordReference(path: path) != nil { return Person(name: "", email: nil, contact: path) }
-            let email = value["value"]?.text ?? value["email"]?.text
+            let email = address(value)
             // An attendee with no name written out is named by the handle of the address.
             let written = Words.personName(name: value["displayName"]?.text ?? value["name"]?.text, given: nil, family: nil, title: nil, nickname: nil)
             guard let name = written ?? email.map(Words.handleName) else { return nil }
             return Person(name: name, email: email, contact: value["contact"]?.referencePath)
+        }
+        func domain(_ email: String?) -> String? {
+            guard let email, let separator = email.lastIndex(of: "@") else { return nil }
+            let domain = email[email.index(after: separator)...].lowercased()
+            return domain.isEmpty ? nil : domain
+        }
+        let owner = attendees.first { isSelf($0) }
+        if let ownerDomain = domain(owner.flatMap(address)) {
+            external = people.compactMap { domain($0.email) }.contains { $0 != ownerDomain }
         }
         count = attendees.count
         join = record["hangoutLink"]?.text ?? record["url"]?.text
@@ -486,23 +518,26 @@ public struct Meeting: Equatable, Sendable {
     /// shared one among them, and an event there is not the owner's to go
     /// to. An event that names no calendar is drawn; one whose calendar is
     /// not among the records read is not.
-    static func isOwn(_ event: Record, calendars: [String: Record]) -> Bool {
+    static func isOwn(_ event: Record, calendars: [String: Record], accountAddresses: [String: String]) -> Bool {
         guard let path = event["calendar"]?.referencePath else { return true }
         guard let calendar = calendars[path] else { return false }
-        return isOwn(calendar: calendar)
+        return isOwn(calendar: calendar, accountAddresses: accountAddresses)
     }
 
     /// Whether a calendar is the owner's own, by what its record says, in
     /// the Google provider's words: never one they hid (`hidden`); the
     /// account's own (`primary`); or a second calendar the account owns
-    /// (`accessRole` is `owner` and it names its `dataOwner`). Another
+    /// (`accessRole` is `owner` and its `dataOwner` matches the connected account). Another
     /// person's calendar the owner may read or even edit is neither. A
     /// calendar that states no `accessRole` (another provider's) is the
     /// owner's unless it is one they subscribed to (`isSubscribed`).
-    static func isOwn(calendar: Record) -> Bool {
+    static func isOwn(calendar: Record, accountAddresses: [String: String] = [:]) -> Bool {
         if calendar["hidden"]?.bool == true { return false }
         if calendar["primary"]?.bool == true { return true }
-        if let role = calendar["accessRole"]?.text { return role == "owner" && (calendar["dataOwner"] ?? .null) != .null }
+        if let role = calendar["accessRole"]?.text {
+            guard role == "owner", let account = calendar["account"]?.referencePath, let owner = calendar["dataOwner"]?.referencePath else { return false }
+            return accountAddresses[account] == owner
+        }
         return calendar["isSubscribed"]?.bool != true
     }
 
@@ -683,16 +718,12 @@ public struct Preference: Equatable, Sendable {
         assistantPrepares = record["assistantPrepares"]?.bool ?? true
         version = record.version
         recipe = record["recipe"]?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        sessionStart = record["sessionStart"]?.text.flatMap(Advice.kept)
     }
 
     /// What the owner adds to every brief for an agent session (`recipe`,
     /// today 8); empty for nothing.
     public var recipe = ""
-    /// The address that opens a new session at the owner's agent host,
-    /// with `{prompt}` where the brief goes (`sessionStart`). Nil where the
-    /// owner keeps none: a brief is then copied and not opened.
-    public var sessionStart: String?
+
 }
 
 /// What the assistant suggests on a record that exists: an open
@@ -701,11 +732,14 @@ public struct Suggestion: Equatable, Sendable {
     public var id: String
     /// The target's path.
     public var target: String
+    public var closingStatus: String?
     public var flag: Flag?
     /// A list's id.
     public var list: String?
     public var reason: String?
     public var version: Int
+    public var targetVersion: Int?
+    public var properties: JSONObject
 
     init?(_ record: Record) {
         guard record.kind == TodayKinds.patchRequest, (record["decision"]?.text ?? "proposed") == "proposed" else { return nil }
@@ -713,11 +747,19 @@ public struct Suggestion: Equatable, Sendable {
         let diff = record["diff"]?["properties"]
         flag = diff?["priority"]?.text.flatMap(Flag.init(rawValue:))
         list = diff?["list"]?.referenceID
-        guard flag != nil || list != nil else { return nil }
+        // The close button displays a single state change. A request that also
+        // changes other fields must be reviewed in the full conversation.
+        let status = diff?["status"]?.text
+        if record["diff"]?.object?.count == 1, diff?.object?.count == 1, status == "done" || status == "abandoned" {
+            closingStatus = status
+        }
+        guard flag != nil || list != nil || closingStatus != nil else { return nil }
         id = record.id
         self.target = target
         reason = record["rationale"]?.text
         version = record.version
+        targetVersion = record["targetVersion"]?.int
+        properties = diff?.objectValue ?? JSONObject()
     }
 }
 
@@ -863,6 +905,96 @@ public struct StaleSource: Codable, Equatable, Sendable {
         self.name = name
         self.since = since
     }
+
+    /// The words (lowercased) a sync status, state, health or token status
+    /// takes when the source is not syncing.
+    static let broken: Set<String> = ["failed", "error", "erroring", "failing", "throttled", "refused", "stopped", "unreachable", "stale"]
+}
+
+/// A tool call that waits for the owner: an `llm/approval`. What the owner
+/// reads is what runs, so its arguments are kept as they came.
+public struct ApprovalItem: Equatable, Sendable, Identifiable {
+    public var id: String
+    /// The conversation's thread (id), where the call was asked.
+    public var thread: String?
+    /// The agent's path (`.../core/agent/<id>` or the assistant's kind path).
+    public var agent: String?
+    /// The function's path the call would run.
+    public var function: String?
+    /// The name the agent called it by.
+    public var tool: String
+    public var arguments: JSONValue?
+    /// The kinds the call may write.
+    public var writes: [String]
+    /// `pending`, `approved`, `denied`, then the engine's own.
+    public var state: String
+    public var createdAt: Date
+    public var version: Int
+
+    public var path: String { "\(TodayKinds.approval)/\(id)" }
+    public var isPending: Bool { state == "pending" }
+
+    init?(_ record: Record) {
+        guard record.kind == TodayKinds.approval, let tool = record["tool"]?.text, !tool.isEmpty else { return nil }
+        id = record.id
+        self.tool = tool
+        thread = record["thread"]?.referenceID
+        agent = record["agent"]?.referencePath
+        function = record["function"]?.referencePath
+        arguments = record["arguments"]
+        writes = (record["writes"]?.array ?? [record["writes"]].compactMap { $0 }).compactMap(\.text)
+        state = record["state"]?.text ?? "pending"
+        createdAt = record.createdDate
+        version = record.version
+    }
+}
+
+/// An attention rule: a `today/rule`, which says what the assistant holds
+/// back, raises or skips.
+public struct RuleItem: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var text: String
+    /// `source`, `person`, `channel`, `kind` or `sender`.
+    public var scope: String
+    public var match: String?
+    /// `hold`, `raise`, `briefing`, `skip`, `include` or `urgent`.
+    public var effect: String
+    public var enabled: Bool
+    public var version: Int
+
+    public var path: String { "\(TodayKinds.rule)/\(id)" }
+
+    init?(_ record: Record) {
+        guard record.kind == TodayKinds.rule else { return nil }
+        id = record.id
+        match = record["match"]?.text
+        scope = record["scope"]?.text ?? "source"
+        effect = record["effect"]?.text ?? "hold"
+        text = record["text"]?.text ?? [effect, match].compactMap { $0 }.joined(separator: " ")
+        enabled = record["enabled"]?.bool ?? true
+        version = record.version
+    }
+}
+
+/// A fact the assistant remembers: an `llm/memory`.
+public struct MemoryItem: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var text: String
+    public var active: Bool
+    /// `owner`, `agent` or `import`.
+    public var source: String
+    public var version: Int
+
+    public var path: String { "\(TodayKinds.memory)/\(id)" }
+
+    init?(_ record: Record) {
+        guard record.kind == TodayKinds.memory, let text = record["text"]?.text else { return nil }
+        id = record.id
+        self.text = text
+        active = record["active"]?.bool ?? true
+        source = record["source"]?.text ?? "owner"
+        version = record.version
+    }
 }
 
 /// A contact, as much of it as a badge and a name need.
@@ -895,5 +1027,193 @@ public struct Person: Equatable, Sendable {
             Words.personName(
                 name: record["name"]?.text ?? record["displayName"]?.text, given: record["givenName"]?.text, family: record["familyName"]?.text,
                 title: record["title"]?.text, nickname: record["nickname"]?.text) ?? "Someone"
+    }
+}
+
+/// A grounded semantic relationship from the personal knowledge graph (`mneme.rxtx.dev/memory/relation`).
+public struct MemoryRelation: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var subject: String
+    public var predicate: String
+    public var object: String
+    public var confidence: Int
+    public var rationale: String
+    public var sources: [String]
+    public var status: String
+    public var source: String
+
+    public var isActive: Bool { status == "active" }
+
+    public var predicateLabel: String {
+        switch predicate {
+        case "owns": "Owns"
+        case "workson": "Works on"
+        case "belongsto": "Belongs to"
+        case "blockedby": "Blocked by"
+        case "supersedes": "Supersedes"
+        case "relatedto": "Related to"
+        case "prefers": "Prefers"
+        case "delegatesto": "Delegates to"
+        default: predicate.capitalized
+        }
+    }
+
+    public var sourceLabel: String {
+        switch source {
+        case "owner": "You"
+        case "editfeedback": "Your edit"
+        case "reflection": "Reflection"
+        case "hygiene": "Hygiene"
+        case "backfill": "Synced link"
+        default: source.capitalized
+        }
+    }
+
+    init?(_ record: Record) {
+        guard record.kind == TodayKinds.memoryRelation,
+            let subject = record["subject"]?.referencePath,
+            let predicate = record["predicate"]?.text,
+            let object = record["object"]?.referencePath
+        else { return nil }
+        id = record.id
+        self.subject = subject
+        self.predicate = predicate
+        self.object = object
+        confidence = record["confidence"]?.int ?? 70
+        rationale = record["rationale"]?.text ?? ""
+        sources = (record["sources"]?.array ?? []).compactMap(\.referencePath)
+        status = record["status"]?.text ?? "active"
+        source = record["source"]?.text ?? "reflection"
+    }
+}
+
+/// One structured, human-approved action drafted on a preparation brief (`proposedActions` item).
+public struct PrepAction: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var kind: String
+    public var label: String
+    public var callable: String
+    public var summary: String
+    public var payload: JSONObject
+
+    public init(id: String, kind: String, label: String, callable: String, summary: String = "", payload: JSONObject = [:]) {
+        self.id = id
+        self.kind = kind
+        self.label = label
+        self.callable = callable
+        self.summary = summary
+        self.payload = payload
+    }
+
+    init?(_ value: JSONValue, index: Int) {
+        guard let callable = value["callable"]?.text, !callable.isEmpty else { return nil }
+        let kind = value["kind"]?.text ?? ""
+        self.id = value["id"]?.text.flatMap { $0.isEmpty ? nil : $0 } ?? (kind.isEmpty ? "action-\(index)" : kind)
+        self.kind = kind
+        self.label = value["label"]?.text.flatMap { $0.isEmpty ? nil : $0 } ?? (callable.split(separator: "/").last.map(String.init) ?? "Run")
+        self.callable = callable
+        self.summary = value["summary"]?.text ?? ""
+        self.payload = value["payload"]?.objectValue ?? JSONObject()
+    }
+}
+
+/// Chief of Staff preparation brief and draft actions for a task (`~/prep/prep`).
+public struct PrepBrief: Codable, Equatable, Sendable, Identifiable {
+    public enum Status: String, Codable, Hashable, Sendable {
+        case requested
+        case ready
+        case approved
+        case dismissed
+        case failed
+    }
+
+    public var id: String
+    public var kind: String
+    public var task: String
+    public var status: Status
+    public var mode: String
+    public var summary: String
+    public var riskLevel: String
+    public var confidence: Int?
+    public var missingChecks: [String]
+    public var sources: [String]
+    public var actions: [PrepAction]
+    public var preparedAt: Date?
+    public var decidedAt: Date?
+    public var error: String?
+    public var version: Int
+
+    public init?(_ record: Record) {
+        guard TodayKinds.prepBriefCandidates.contains(record.kind),
+            let task = record["task"]?.referencePath
+        else { return nil }
+        id = record.id
+        kind = record.kind
+        self.task = task
+        status = record["status"]?.text.flatMap(Status.init(rawValue:)) ?? .requested
+        mode = record["mode"]?.text ?? "ondemand"
+        summary = record["summary"]?.text ?? ""
+        riskLevel = record["riskLevel"]?.text ?? "low"
+        confidence = record["confidence"]?.int
+        missingChecks = (record["missingChecks"]?.array ?? []).compactMap(\.text)
+        sources = (record["sources"]?.array ?? []).compactMap(\.referencePath)
+        actions = (record["proposedActions"]?.array ?? []).enumerated().compactMap { PrepAction($0.element, index: $0.offset) }
+        preparedAt = record["preparedAt"]?.text.flatMap(Timestamp.parse)
+        decidedAt = record["decidedAt"]?.text.flatMap(Timestamp.parse)
+        error = record["error"]?.text
+        version = record.version
+    }
+}
+
+/// One resolved function call step in a Chief of Staff preparation action execution.
+public struct PrepExecutionStep: Codable, Equatable, Hashable, Sendable {
+    public var actionID: String
+    public var label: String
+    public var callable: String
+    public var payload: JSONObject
+    public var idempotencyKey: String
+
+    public init(actionID: String, label: String, callable: String, payload: JSONObject, idempotencyKey: String) {
+        self.actionID = actionID
+        self.label = label
+        self.callable = callable
+        self.payload = payload
+        self.idempotencyKey = idempotencyKey
+    }
+}
+
+/// Device-local countdown / execution state for one task's Chief of Staff prep actions.
+public struct PrepRunDraft: Codable, Equatable, Sendable {
+    public enum Phase: Codable, Equatable, Sendable {
+        case counting(until: Date)
+        case executing
+        case failed(String)
+    }
+
+    public var runID: String
+    public var prepID: String
+    public var prepKind: String
+    public var prepVersion: Int
+    public var taskID: String
+    public var actionID: String?
+    public var phase: Phase
+    public var steps: [PrepExecutionStep]
+    public var edits: [String: String]
+    public var reviewEvent: String?
+
+    public init(
+        runID: String, prepID: String, prepKind: String, prepVersion: Int, taskID: String, actionID: String? = nil,
+        phase: Phase, steps: [PrepExecutionStep], edits: [String: String] = [:], reviewEvent: String? = nil
+    ) {
+        self.runID = runID
+        self.prepID = prepID
+        self.prepKind = prepKind
+        self.prepVersion = prepVersion
+        self.taskID = taskID
+        self.actionID = actionID
+        self.phase = phase
+        self.steps = steps
+        self.edits = edits
+        self.reviewEvent = reviewEvent
     }
 }

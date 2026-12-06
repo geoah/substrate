@@ -57,8 +57,6 @@ struct TodaySettingsScreen: View {
     @Environment(TodayShell.self) private var shell
     @Environment(\.checkForUpdates) private var checkForUpdates
     @Environment(\.openURL) private var openURL
-    /// Whether the window Settings stands over can have two columns.
-    @Environment(\.columnsApply) private var columnsApply
     @State private var editing: MossSettings.Row?
 
     var body: some View {
@@ -68,7 +66,9 @@ struct TodaySettingsScreen: View {
                 screen: screen, moss: shell.presentation.app?.moss, briefs: shell.presentation.app?.briefs,
                 words: shell.presentation.app?.words ?? ControlWords(),
                 perform: { shell.perform($0, checkForUpdates: checkForUpdates, openURL: { openURL($0) }) }, send: { shell.send($0) },
-                edit: { editing = $0 }, columns: columnsApply
+                edit: { editing = $0 }, columns: false,
+                rules: shell.presentation.app?.island.moss.rules ?? [],
+                memories: shell.presentation.app?.island.moss.memories ?? []
             ) {
                 SpeechSettingsSections(store: SpeechSettingsStore(), keys: .app(), substrate: Today.speech.substrate)
             }
@@ -104,8 +104,42 @@ struct TodaySettingsForm<Speech: View>: View {
     /// Where this device's own choices are kept: its defaults, but for a
     /// drawing, which has a store of its own.
     var device: UserDefaults = .standard
+    /// Attention rules surfaced under Moss settings.
+    var rules: [RulePresentation] = []
+    /// Memories surfaced under Moss settings.
+    var memories: [MemoryPresentation] = []
     /// How speech becomes text: the kit's sections, which keep a store of their own.
     @ViewBuilder var speech: () -> Speech
+
+    init(
+        screen: SettingsPresentation,
+        moss: MossSettings? = nil,
+        briefs: BriefSettings? = nil,
+        words: ControlWords,
+        perform: @escaping (SettingsCommand) -> Void,
+        send: @escaping (TodayCommand) -> Void,
+        edit: @escaping (MossSettings.Row) -> Void,
+        opened: Bool = false,
+        columns: Bool = true,
+        device: UserDefaults = .standard,
+        rules: [RulePresentation] = [],
+        memories: [MemoryPresentation] = [],
+        @ViewBuilder speech: @escaping () -> Speech
+    ) {
+        self.screen = screen
+        self.moss = moss
+        self.briefs = briefs
+        self.words = words
+        self.perform = perform
+        self.send = send
+        self.edit = edit
+        self.opened = opened
+        self.columns = columns
+        self.device = device
+        self.rules = rules
+        self.memories = memories
+        self.speech = speech
+    }
 
     var body: some View {
         Form {
@@ -132,6 +166,12 @@ struct TodaySettingsForm<Speech: View>: View {
             if let moss, !moss.rows.isEmpty || moss.empty != nil {
                 MossSettingsSection(moss: moss, opened: opened, send: send, edit: edit)
             }
+            if !rules.isEmpty {
+                MossRulesSettingsSection(rules: rules, opened: opened, send: send)
+            }
+            if !memories.isEmpty {
+                MossMemoriesSettingsSection(memories: memories, opened: opened, send: send)
+            }
         case .speech:
             speech()
         case .device:
@@ -143,7 +183,24 @@ struct TodaySettingsForm<Speech: View>: View {
     }
 
     private func kit(_ sections: [SettingsSection]) -> some View {
-        ForEach(sections) { SettingsSectionView($0, send: perform) }
+        ForEach(sections) { section in
+            if section.id == .refused {
+                let discardIDs: [UUID] = section.rows.compactMap { row in
+                    if case let .status(.action(.discard(id))) = row.id { id } else { nil }
+                }
+                SettingsSectionView(section, send: perform) {
+                    if discardIDs.count > 1 {
+                        Button("Discard All (\(discardIDs.count))", role: .destructive) {
+                            for id in discardIDs {
+                                perform(.perform(row: .status(.action(.discard(id)))))
+                            }
+                        }
+                    }
+                }
+            } else {
+                SettingsSectionView(section, send: perform)
+            }
+        }
     }
 }
 
@@ -457,6 +514,101 @@ struct MossSettingsSection: View {
             Text(moss.title)
         } footer: {
             if let footer = moss.footer { Text(footer) }
+        }
+    }
+}
+
+/// Moss attention rules, folded behind a single toggle line inside Settings.
+struct MossRulesSettingsSection: View {
+    var rules: [RulePresentation]
+    var send: (TodayCommand) -> Void
+    @State private var opened: Bool
+
+    init(rules: [RulePresentation], opened: Bool = false, send: @escaping (TodayCommand) -> Void) {
+        self.rules = rules
+        self.send = send
+        _opened = State(initialValue: opened)
+    }
+
+    var body: some View {
+        let activeCount = rules.count(where: \.enabled)
+        let summary = "\(activeCount) of \(rules.count) active"
+        Section {
+            Button {
+                withAnimation { opened.toggle() }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(summary).foregroundStyle(Color.primary).frame(maxWidth: .infinity, alignment: .leading)
+                    RowChevron(turn: opened ? .open : .closed)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(opened ? "Hides them" : "Shows them in place")
+            if opened {
+                ForEach(rules) { rule in
+                    let meta = [rule.effect, rule.scope, rule.match].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                    Toggle(isOn: Binding(get: { rule.enabled }, set: { _ in send(.toggleRule(rule.id)) })) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(rule.text)
+                                .foregroundStyle(rule.enabled ? Color.primary : Color.secondary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if !meta.isEmpty {
+                                Text(meta).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("Attention rules")
+        }
+    }
+}
+
+/// Moss memories, folded behind a single line inside Settings so any item can be toggled on or off.
+struct MossMemoriesSettingsSection: View {
+    var memories: [MemoryPresentation]
+    var send: (TodayCommand) -> Void
+    @State private var opened: Bool
+
+    init(memories: [MemoryPresentation], opened: Bool = false, send: @escaping (TodayCommand) -> Void) {
+        self.memories = memories
+        self.send = send
+        _opened = State(initialValue: opened)
+    }
+
+    var body: some View {
+        let activeCount = memories.count(where: \.active)
+        let summary = "\(activeCount) of \(memories.count) remembered"
+        Section {
+            Button {
+                withAnimation { opened.toggle() }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(summary).foregroundStyle(Color.primary).frame(maxWidth: .infinity, alignment: .leading)
+                    RowChevron(turn: opened ? .open : .closed)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(opened ? "Hides them" : "Shows them in place")
+            if opened {
+                ForEach(memories) { memory in
+                    Toggle(isOn: Binding(get: { memory.active }, set: { _ in send(.toggleMemory(memory.id)) })) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(memory.text)
+                                .foregroundStyle(memory.active ? Color.primary : Color.secondary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(memory.source).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("Memory")
         }
     }
 }

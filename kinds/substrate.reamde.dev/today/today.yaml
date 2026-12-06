@@ -259,7 +259,14 @@ data:
   # 300 calls and 1200 rows, from 4 and 4, and its timeout sixty seconds,
   # from ten).
   # `evidence` and `gather` say the meeting's start the same way.
-  version: 9
+  #
+  # 10 (2026-12-04): `today/session` gains the optional `list` reference to
+  # `core/lifecycle` (a task list / project), so agent sessions can be linked
+  # explicitly to projects without disturbing the host reader's `project` field.
+  #
+  # 11 (2026-12-06): `dossier.purpose` and `advice.reason` declare `embed: true`
+  # for semantic indexing; repositories without an embed model skip it.
+  version: 11
 ---
 # ---- the bundle document: the install unit ------------------------------------
 # Thirteen kinds, eight functions and three agents. The triggers (triggers.yaml)

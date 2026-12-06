@@ -30,12 +30,14 @@ from __future__ import annotations
 import http.server
 import json
 import threading
+import time
 import urllib.parse
 
 from e2e import API
 
 CALL = "/api/v1/substrate.reamde.dev/core/function/%s/call"
 AGENT_CALL = "/api/v1/substrate.reamde.dev/core/agent/%s/call"
+APPROVAL = "/api/v1/substrate.reamde.dev/llm/approval/%s"
 LLM_PROVIDER = "substrate.reamde.dev/llm/provider"
 # The package the scenario's agent lives in: its own, so it never touches the
 # provider's closure.
@@ -63,6 +65,7 @@ class Writes:
         request the scripted model saw (`requests`)."""
         tool = function.rsplit("/", 1)[-1]
         llm = ScriptedLLM(tool, args)
+        tr = None
         try:
             st, body, _ = self.api.call(
                 "PUT", "/api/v1/%s/e2e-%s" % (LLM_PROVIDER, name),
@@ -92,10 +95,41 @@ class Writes:
                 "POST", AGENT_CALL % urllib.parse.quote(AGENT_PACKAGE + "/" + name,
                                                         safe=""),
                 {"input": "go"}, timeout=120)
+            tr = llm.tool_result()
+            if st == 200 and isinstance(tr, dict) and tr.get("approval"):
+                tr = self._approve_and_wait(str(tr["approval"]), llm)
         finally:
             llm.close()
-        return {"status": st, "result": result, "toolResult": llm.tool_result(),
+        return {"status": st, "result": result, "toolResult": tr,
                 "tools": llm.tools_offered(), "requests": llm.requests}
+
+    def _approve_and_wait(self, approval_id: str, llm: ScriptedLLM) -> dict:
+        path = APPROVAL % urllib.parse.quote(approval_id, safe="")
+        st, row, _ = self.api.call("GET", path)
+        if st >= 400 or not isinstance(row, dict):
+            raise RuntimeError("approval %s read failed: %s %s" % (approval_id, st, row))
+        ver = (row.get("status") or {}).get("version")
+        st, body, _ = self.api.call(
+            "PATCH", path, {"properties": {"state": "approved"}, "ifVersion": ver})
+        if st >= 400:
+            raise RuntimeError("approval %s patch failed: %s %s" % (approval_id, st, body))
+        deadline = time.monotonic() + 60.0
+        props: dict = {}
+        while time.monotonic() < deadline:
+            st, row, _ = self.api.call("GET", path)
+            if st == 200 and isinstance(row, dict):
+                props = (row.get("data") or {}).get("properties") or {}
+                if props.get("reportedAt"):
+                    break
+            time.sleep(0.1)
+        if not props.get("reportedAt"):
+            raise RuntimeError("approval %s did not finish in 60s: %r" % (approval_id, props))
+        resume_deadline = time.monotonic() + 10.0
+        while len(llm.requests) < 3 and time.monotonic() < resume_deadline:
+            time.sleep(0.05)
+        if props.get("error"):
+            return {"error": props["error"]}
+        return {"output": props.get("output"), "effects": 0}
 
     def reset(self) -> None:
         self.api.call("DELETE", self.mock + "/__mock/requests")

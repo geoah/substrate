@@ -309,7 +309,7 @@ extension GalleryTests {
         try await gallery.both("start-brief-own-words", size: CGSize(width: 393, height: 1900)) {
             DayScreen(app: own, path: [.task("s-numbers")], opened: ["door:page:s-numbers:brief"])
         }
-        // The owner keeps no address for a new session, and no words of their own: the brief is copied.
+        // A brief without extra instructions can still be copied or sent to Moss.
         let bare = Self.startDay { state in
             TodayFixtures.starts(&state)
             let key = RecordFold.key(TodayKinds.preference, TodayKinds.preferenceID)
@@ -431,12 +431,61 @@ extension GalleryTests {
         try await everySize("start-close-sent", height: 3000, wide: 1900) { DayScreen(app: evening, opened: ["row:wrap"]) }
     }
 
+    @Test func updatesShowTheSourceAndItsAgentResultTogether() async throws {
+        var state = TodayFixtures.state(at: "11:30")
+        state.exchanges = [
+            Exchange(
+                id: "review-check", subject: .task("t-keys"), scope: "task:t-keys:run:review-check",
+                question: "Check the order", text: "The supplier confirmed the order. **No further review is needed.**",
+                state: .done, at: TodayFixtures.at("11:28"), title: "Check the order", actionTitle: "Summarize thread")
+        ]
+        let app = TodayFixtures.present(state, at: "11:30")
+        guard case let .updates(page) = app.page(.updates), case let .openTasks(tasks) = app.page(.openTasks) else {
+            Issue.record("Missing pages")
+            return
+        }
+        let feed = IslandUpdateFeed(page: page, runs: app.runs)
+        let group = try #require(feed.groups.first { $0.entries.contains { !$0.runs.isEmpty } })
+        let nav = IslandNav()
+        nav.selectedProject = group.id
+        nav.opened.insert("island:update:agent:task:t-keys")
+        let projects = IslandProjectOption.options(tasks: tasks, updates: page, tab: .updates, feed: feed)
+        try await gallery.write(
+            "updates-agent-result",
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    IslandUpdatesTab(page: page, feed: feed, projects: projects, scope: .constant(.all))
+                }.padding()
+            }.environment(PaneViewState(showsDone: false)).environment(nav), size: CGSize(width: 560, height: 1200))
+    }
+
+    @Test func taskPageDrawsMarkdownAndAnActionableClosure() async throws {
+        let state = TodayFixtures.state(at: "08:40") { state in
+            state.requests.append(
+                Record(
+                    id: "gallery-closure", kind: TodayKinds.patchRequest,
+                    properties: [
+                        "target": .string("\(TodayKinds.task)/t-keys"), "decision": "proposed",
+                        "diff": ["properties": ["status": "done"]], "rationale": "The linked review is complete.",
+                    ]))
+        }
+        guard case var .task(page) = TodayFixtures.present(state, at: "08:40").page(.task("t-keys")) else {
+            Issue.record("Missing task page")
+            return
+        }
+        page.card.originKind = .githubPR
+        page.card.details = "## Review notes\n\n- Read the **change**.\n- Check the [review](https://example.org/review).\n\n```swift\nlet complete = true\n```"
+        #expect(page.card.closure != nil)
+        try await gallery.write(
+            "task-page-markdown-closure",
+            VStack(alignment: .leading, spacing: 8) {
+                IslandTaskPage(page: page)
+            }.padding().environment(PaneViewState(showsDone: false)), size: CGSize(width: 500, height: 1180))
+    }
+
     // MARK: Settings
 
-    /// "Preparing the day" with the two fields about a session's brief:
-    /// what the owner adds to every brief, several lines, and where a
-    /// session starts, one line that says it holds `{prompt}`. Filled, and
-    /// with nothing kept.
+    /// The optional instructions in "Preparing the day", filled and empty.
     @Test func settingsHoldWhatGoesWithASessionsBrief() async throws {
         let screen = SettingsPresentation(sections: [
             SettingsSection(
@@ -462,7 +511,7 @@ extension GalleryTests {
         }
         let kept = TodayFixtures.state(at: "11:30") { TodayFixtures.starts(&$0) }
         let none = TodayFixtures.state(at: "11:30")
-        #expect(TodayFixtures.present(kept, at: "11:30").briefs?.fields.map(\.label) == ["Added to every brief", "Where a session starts"])
+        #expect(TodayFixtures.present(kept, at: "11:30").briefs?.fields.map(\.label) == ["Added to every brief"])
         for (name, size) in [("phone", CGSize(width: 393, height: 900)), ("ipad", CGSize(width: 820, height: 900)), ("mac", CGSize(width: 620, height: 800))] {
             try await gallery.both("settings-brief-fields-\(name)", size: size) { form(kept) }
             try await gallery.both("settings-brief-fields-empty-\(name)", size: size) { form(none) }

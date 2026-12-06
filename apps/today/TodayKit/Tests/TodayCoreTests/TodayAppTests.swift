@@ -287,9 +287,14 @@ struct OrderTests {
         }
         // Whose a calendar is, by what its record says.
         let mine = calendar("mine", ["primary": true, "accessRole": "owner"])
-        let second = calendar("second", ["accessRole": "owner", "dataOwner": .object(["ref": "providers.substrate.reamde.dev/google/emailaddress/me"])])
+        let account = "providers.substrate.reamde.dev/google/account/one"
+        let addresses = [account: "providers.substrate.reamde.dev/google/emailaddress/me"]
+        let second = calendar(
+            "second",
+            ["account": .string(account), "accessRole": "owner", "dataOwner": .object(["ref": "providers.substrate.reamde.dev/google/emailaddress/me"])])
         let colleague = calendar("colleague", ["accessRole": "reader"])
-        #expect(Meeting.isOwn(calendar: mine) && Meeting.isOwn(calendar: second))
+        #expect(Meeting.isOwn(calendar: mine) && Meeting.isOwn(calendar: second, accountAddresses: addresses))
+        #expect(!Meeting.isOwn(calendar: second) && !Meeting.isOwn(calendar: second, accountAddresses: [account: "other"]))
         #expect(!Meeting.isOwn(calendar: colleague) && !Meeting.isOwn(calendar: calendar("team", ["accessRole": "writer"])))
         #expect(!Meeting.isOwn(calendar: calendar("partner", ["accessRole": "owner"])), "another person's calendar, with an owner's rights on it")
         #expect(!Meeting.isOwn(calendar: calendar("put-away", ["primary": true, "accessRole": "owner", "hidden": true])))
@@ -299,6 +304,7 @@ struct OrderTests {
         func state(at clock: String) -> TodayApp.State {
             TodayFixtures.state(at: clock) { state in
                 state.windows.calendars = [mine, second, colleague]
+                state.windows.accountAddresses = addresses
                 state.windows.meetings = state.windows.meetings.map { on("mine", $0) }
                 state.windows.meetings += [
                     on("colleague", TodayFixtures.event("x-early", "09:00", "09:30", "Their standup", people: ["Stefan"])),
@@ -1194,6 +1200,29 @@ struct SaveCardTests {
         #expect(writes(harness).flatMap(\.entries).first { $0.recordID == "m-caddies" }?.properties == ["notBefore": .null])
     }
 
+    @Test(arguments: [false, true]) func aClosureProposalIsReviewedOnTheTaskAndDecidesOnlyTheVersionShown(accept: Bool) async throws {
+        let request = Record(
+            id: "close-review", kind: TodayKinds.patchRequest,
+            properties: [
+                "target": .string("\(TodayKinds.task)/t-keys"), "decision": "proposed",
+                "diff": ["properties": ["status": "done"]], "rationale": "The linked review was completed.",
+            ], version: 3)
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("08:40"), performsEffects: false)
+        await load(harness, "08:40") { $0.requests.append(request) }
+        guard case let .task(page) = await harness.presentation.page(.task("t-keys")) else { return #expect(Bool(false)) }
+        let proposal = try #require(page.card.closure)
+        #expect(proposal.reason == "The linked review was completed." && proposal.accept.title == "Mark done")
+        await harness.send(.decideTaskClosure(task: "t-keys", request: request.id, version: 2, accept: true))
+        #expect(writes(harness).flatMap(\.entries).isEmpty)
+        let choice = try #require((accept ? proposal.accept : proposal.reject).command)
+        await harness.send(choice)
+        let entry = try #require(writes(harness).flatMap(\.entries).first)
+        #expect(entry.kind == TodayKinds.patchRequest && entry.properties?["decision"]?.text == (accept ? "accepted" : "rejected") && entry.baseVersion == 3)
+        var mixed = request
+        mixed.properties["diff"] = ["properties": ["status": "done", "name": "Other change"]]
+        #expect(Suggestion(mixed)?.closingStatus == nil)
+    }
+
     @Test func aFlagSuggestedOnATaskStartsSelectedInThePlanAndIsTakenOnSave() async throws {
         let request = Record(
             id: "req-keys", kind: TodayKinds.patchRequest,
@@ -1927,6 +1956,48 @@ struct ConversationTests {
         #expect(kept.exchanges.contains { $0.id == first.exchange.id && $0.text == "Three steps." && $0.thread == "t-vendor" })
     }
 
+    @Test func backgroundActionsOnOneRecordHaveIndependentThreadsAndStops() async throws {
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(harness, "11:30")
+        for action in ["Review PR", "Check CI"] {
+            await harness.send(
+                .runAgent(
+                    agent: TodayKinds.architect, agentName: "Architect", title: "Vendor",
+                    actionTitle: action, subject: .task("p-vendor"), prompt: action, context: []))
+        }
+        let runs = await harness.presentation.runs
+        #expect(runs.count == 2 && Set(runs.map(\.scope)).count == 2)
+        let run = try #require(runs.first)
+        let source = try #require(run.origin)
+        #expect(source.path == TodayKinds.task + "/p-vendor" && source.opens == .task("p-vendor"))
+        #expect(!source.title.isEmpty && source.title != "Vendor")
+        let saved = try #require(await harness.state.exchanges.first { $0.id == run.id })
+        #expect(try JSONDecoder().decode(Exchange.self, from: JSONEncoder().encode(saved)).origin == source)
+        await harness.deliver(.answer(run.id, .thread("thread-a")))
+        await harness.send(.stopRun(run.id))
+        #expect(harness.effects.contains(.stopRun(run.id, thread: "thread-a")))
+        await harness.deliver(.runStopped(run.id))
+        let active = await harness.presentation.runs.filter(\.isRunning)
+        #expect(active.count == 1 && active.first?.id != run.id)
+    }
+
+    @Test func aRunKeepsItsOriginalUpdateAfterTheDigestLeaves() async throws {
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(harness, "11:30")
+        guard case let .updates(page) = await harness.presentation.page(.updates) else { return #expect(Bool(false)) }
+        let row = try #require(page.groups.flatMap(\.rows).first { $0.items.contains { !$0.actions.isEmpty } })
+        let item = try #require(row.items.first { !$0.actions.isEmpty })
+        await harness.send(
+            .runAgent(
+                agent: TodayKinds.assistant, agentName: "Moss", title: "Short label", actionTitle: "Summarize",
+                subject: .update(item.id), prompt: "Summarize", context: []))
+        var state = await harness.state
+        let source = try #require(state.exchanges.last?.origin)
+        #expect(source.title == item.text && source.projectID == row.id && source.path == item.recordPath && source.links == item.links)
+        state.linked.records = state.linked.records.filter { $0.value.kind != TodayKinds.digest }
+        #expect(TodayFixtures.present(state, at: "11:30").runs.first?.origin == source)
+    }
+
     @Test func aQuestionAskedBeforeTheFirstIsAnsweredJoinsItAndFindsItsThreadByItsMessage() async throws {
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
         await load(harness, "11:30")
@@ -2485,17 +2556,13 @@ struct ReadTests {
         // session starts, one line that says it holds the place the brief goes.
         let kept: (inout TodayApp.State) -> Void = { TodayFixtures.starts(&$0) }
         let shown = try #require(TodayFixtures.present(TodayFixtures.state(at: "11:30", edit: kept), at: "11:30").briefs)
-        #expect(shown.fields.map(\.id) == [.recipe, .sessionStart])
+        #expect(shown.fields.map(\.id) == [.recipe])
         #expect(shown.recipe.label == "Added to every brief" && shown.recipe.long)
         #expect(shown.recipe.text == "Work in a new worktree. Open a pull request, and do not merge it.")
-        #expect(shown.sessionStart.label == "Where a session starts" && !shown.sessionStart.long)
-        #expect(shown.sessionStart.text == "https://agents.example.com/new?prompt={prompt}" && shown.sessionStart.hint.contains("{prompt}"))
         // No model writes a brief: the recipe's line does not say one does.
-        #expect(!shown.recipe.hint.contains("Moss"))
         // With nothing kept both are empty, and say what would go there.
         let none = try #require(TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30").briefs)
-        #expect(none.recipe.text.isEmpty && none.sessionStart.text.isEmpty && !none.recipe.placeholder.isEmpty)
-        #expect(none.sessionStart.placeholder.contains("{prompt}"))
+        #expect(none.recipe.text.isEmpty && !none.recipe.placeholder.isEmpty)
         // A repository without the preference has nowhere to keep them: they are not drawn.
         let without = TodayFixtures.state(at: "11:30") { $0.discovery?.present.removeAll { $0 == TodayKinds.preference } }
         #expect(TodayFixtures.present(without, at: "11:30").briefs == nil)
@@ -2504,20 +2571,17 @@ struct ReadTests {
         await load(harness, "11:30", edit: kept)
         // A field left with other words patches its one property, trimmed; emptied, it clears it.
         await harness.send(.setBrief(.recipe, "  Work in a new worktree.\nSay what you changed.  "))
-        await harness.send(.setBrief(.sessionStart, "   "))
         let entries = writes(harness).flatMap(\.entries)
-        #expect(entries.count == 2 && entries.allSatisfy { $0.method == .patch && $0.kind == TodayKinds.preference })
+        #expect(entries.count == 1 && entries.allSatisfy { $0.method == .patch && $0.kind == TodayKinds.preference })
         #expect(entries[0].properties == ["recipe": "Work in a new worktree.\nSay what you changed."])
-        #expect(entries[1].properties == ["sessionStart": .null])
         // At once on the device: the brief of a task is made with the new words, and has no address to start at.
         let now = await harness.presentation
-        #expect(now.briefs?.recipe.text == "Work in a new worktree.\nSay what you changed." && now.briefs?.sessionStart.text == "")
+        #expect(now.briefs?.recipe.text == "Work in a new worktree.\nSay what you changed.")
         guard case let .task(page) = now.page(.task("s-export")) else { return #expect(Bool(false), "the task's page") }
-        #expect(page.card.brief?.recipe?.text == "Work in a new worktree.\nSay what you changed." && page.card.brief?.start == nil)
+        #expect(page.card.brief?.recipe?.text == "Work in a new worktree.\nSay what you changed." && page.card.brief?.start?.command != nil)
         // Left with the words it holds already, a field writes nothing.
         harness.clearTrace()
         await harness.send(.setBrief(.recipe, "Work in a new worktree.\nSay what you changed."))
-        await harness.send(.setBrief(.sessionStart, ""))
         #expect(writes(harness).isEmpty)
     }
 
@@ -2739,7 +2803,8 @@ struct SourceTests {
     }
 
     @Test func pagesAreReadABatchAtATimeAndKept() async {
-        let harness = ControllerHarness(TodayFixtures.app)
+        // This test delivers the cache and each batch completion explicitly.
+        let harness = ControllerHarness(TodayFixtures.app, performsEffects: false)
         var state = TodayFixtures.state(at: "08:30")
         let known = state.sources
         state.sources = [:]
@@ -2926,9 +2991,13 @@ struct DigestSourceTests {
     @Test func whatCameInBeforeTheFirstLookLinksToWhatItWasWrittenFrom() throws {
         guard case let .updates(page) = page("07:05", .updates) else { return #expect(Bool(false)) }
         let api = try #require(page.rows.first { $0.id == "extapi" })
-        // The newest first, the first being the one the closed row shows.
-        #expect(api.items.map(\.time) == ["04:05", "03:47", "03:12", "02:50"] && api.when == "04:05" && api.end == .count("4 new"))
-        #expect(api.items.map { $0.links.map(\.title) } == [["Slack", "Record"], ["Slack", "Record"], ["Slack", "Record"], ["GitHub", "Record"]])
+        // The newest first, the first being the one the closed row shows: three are listed, and one is earlier.
+        #expect(api.items.map(\.time) == ["04:05", "03:47", "03:12"] && api.earlier.map(\.time) == ["02:50"] && api.earlierLine == "1 earlier")
+        #expect(api.when == "04:05" && api.end == .count("4 new"))
+        #expect(
+            (api.items + api.earlier).map { $0.links.map(\.title) } == [
+                ["Slack", "Record"], ["Slack", "Record"], ["Slack", "Record"], ["GitHub", "Record"],
+            ])
         let unfiled = try #require(page.rows.first { $0.name == "On no project" })
         #expect(unfiled.items.first?.links.map(\.title) == ["Slack", "Record"])
     }

@@ -11,7 +11,30 @@ struct PageView<Bottom: View>: View {
     /// place.
     @ViewBuilder var field: () -> Bottom
 
+    /// The island prototype: Tasks and Updates are tabs, drawn to one pattern (IslandScreen.swift).
+    @AppStorage(Island.key) private var island = true
+
     var body: some View {
+        if island, case let .task(task) = page {
+            PageScaffold(back: nil, carded: false) {
+                IslandTaskPage(page: task, back: back)
+            } bottom: {
+                field()
+            }
+            .safeAreaInset(edge: .top, spacing: 0) { WindowControlsRoom() }
+        } else if island, case let .meeting(meeting) = page {
+            PageScaffold(back: nil, carded: false) {
+                IslandMeetingPage(page: meeting, back: back)
+            } bottom: {
+                field()
+            }
+            .safeAreaInset(edge: .top, spacing: 0) { WindowControlsRoom() }
+        } else {
+            pages
+        }
+    }
+
+    @ViewBuilder private var pages: some View {
         switch page {
         case let .plan(plan):
             PageScaffold(back: back) {
@@ -217,10 +240,14 @@ struct MeetingLines: View {
 /// and when the owner sees the person. A person has no flag.
 struct PersonPageView: View {
     var page: PersonPage
+    var head = true
+    var showMoss = true
 
     var body: some View {
-        PageTitle(icon: .badge(page.badge), title: page.name)
-        if let sees = page.sees { PageText(sees, quiet: true) }
+        if head {
+            PageTitle(icon: .badge(page.badge), title: page.name)
+            if let sees = page.sees { PageText(sees, quiet: true) }
+        }
         // No heading over nothing: with no task open, one sentence says so.
         if page.tasks.isEmpty {
             if let empty = page.tasksEmpty { PageText(empty, quiet: true) }
@@ -237,7 +264,7 @@ struct PersonPageView: View {
         if !page.meetings.isEmpty {
             PageSection(label: page.labels.meetings) { MeetingLines(lines: page.meetings) }
         }
-        if let moss = page.moss { MossBoxView(box: moss) }
+        if showMoss, let moss = page.moss { MossBoxView(box: moss) }
     }
 }
 
@@ -254,17 +281,22 @@ struct MeetingPageView: View {
 struct TaskPageView: View {
     @Environment(\.sizes) private var sizes
     var page: TaskPage
+    /// False under the island's own head (IslandTaskPage).
+    var head = true
 
     var body: some View {
-        // The task it is a step of, above its title, and the way to it.
-        if let within = page.within { WithinLink(button: within) }
-        PageTitle(eyebrow: page.eyebrow, icon: .glyph(page.glyph), title: page.title, stripe: page.stripe) {
-            // Its tick ends its title, at the middle of the title's first line, as it ends its row: empty on an
-            // open task, which it finishes after the countdown every tick has; filled on a finished one, which it
-            // opens again.
-            if let tick = page.tick { EndRoom(font: sizes.text.pageTitle) { PaneButton(tick, small: true) } }
+        if head {
+            // The task it is a step of, above its title, and the way to it.
+            if let within = page.within { WithinLink(button: within) }
+            PageTitle(eyebrow: page.eyebrow, icon: .glyph(page.glyph), title: page.title, stripe: page.stripe) {
+                // Its tick ends its title, at the middle of the title's first line, as it ends its row: empty on an
+                // open task, which it finishes after the countdown every tick has; filled on a finished one, which
+                // it opens again.
+                if let tick = page.tick { EndRoom(font: sizes.text.pageTitle) { PaneButton(tick, small: true) } }
+            }
+            if let line = page.line { PageText(line, quiet: true) }
         }
-        if let line = page.line { PageText(line, quiet: true) }
+        if page.suggestion != nil, let closure = page.card.closure { TaskClosureView(proposal: closure) }
         if let suggestion = page.suggestion {
             // Not drawn where the line over its quoted ask says the same.
             if !suggestion.origin.isEmpty {

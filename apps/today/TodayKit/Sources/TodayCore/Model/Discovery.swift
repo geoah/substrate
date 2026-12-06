@@ -48,10 +48,26 @@ public struct Discovery: Codable, Equatable, Sendable {
     /// (`ReplyPlaces.functions`), the ones the repository holds. Absent in
     /// what an earlier build kept.
     public var functions: [String]?
+    /// The repository holds the device calendar's event kind
+    /// (`TodayKinds.appleEvent`): its events are meetings too. Absent in
+    /// what an earlier build kept, which is then asked again.
+    public var appleEvents: Bool?
+    /// The `today/session` kind declares `list` (today 10): where it does not,
+    /// sessions cannot persist explicit project links yet. Absent in what an
+    /// earlier build kept, which is then asked again.
+    public var sessionList: Bool?
+    /// The repository declares `mneme.rxtx.dev/memory/relation`: grounded semantic
+    /// relationships that supply task provenance chips.
+    public var memoryRelations: Bool?
+    /// Declared Chief of Staff prep brief kind identity (`~/prep/prep`, etc.), empty when absent.
+    public var prepBriefKind: String?
+    /// Whether `providers.substrate.reamde.dev/github/submitreview` is available.
+    public var githubSubmitReview: Bool?
 
     public init(
         present: [String] = [], series: [String] = [], calendars: [String] = [], taskMoves: Bool = true, listPriority: Bool = true,
-        taskParent: Bool = true, correctionReason: Bool = true
+        taskParent: Bool = true, correctionReason: Bool = true, sessionList: Bool = true, memoryRelations: Bool = false,
+        prepBriefKind: String = "", githubSubmitReview: Bool = false
     ) {
         self.present = present
         self.series = series
@@ -60,6 +76,10 @@ public struct Discovery: Codable, Equatable, Sendable {
         self.listPriority = listPriority
         self.taskParent = taskParent
         self.correctionReason = correctionReason
+        self.sessionList = sessionList
+        self.memoryRelations = memoryRelations
+        self.prepBriefKind = prepBriefKind
+        self.githubSubmitReview = githubSubmitReview
     }
 
     /// Whether a step can be added to a task.
@@ -73,18 +93,24 @@ public struct Discovery: Codable, Equatable, Sendable {
     public var linked: [String] {
         var out = TodayKinds.linkable.filter(present.contains)
         for kind in series.sorted() where !out.contains(kind) { out.append(kind) }
+        if memoryRelations == true && !out.contains(TodayKinds.memoryRelation) { out.append(TodayKinds.memoryRelation) }
+        if let prep = prepBriefKind, !prep.isEmpty, !out.contains(prep) { out.append(prep) }
         return out
     }
 
-    public func holds(_ kind: String) -> Bool { present.contains(kind) || series.contains(kind) }
+    public func holds(_ kind: String) -> Bool {
+        present.contains(kind) || series.contains(kind) || (prepBriefKind.map { !$0.isEmpty && $0 == kind } ?? false)
+    }
 
     /// Whether to ask the repository again: this build reads kinds the
     /// answer did not cover or a property it did not look for, or the
     /// answer is more than six hours old (a package may have been added
     /// since).
     public func stale(at now: Date) -> Bool {
-        known != TodayKinds.linkable || taskParent == nil || correctionReason == nil || correctionWaiting == nil
-            || now.timeIntervalSince(at ?? .distantPast) > 6 * 3600
+        let maxAge: TimeInterval = (holds(TodayKinds.session) && sessionList != true) ? 60 : 6 * 3600
+        return known != TodayKinds.linkable || taskParent == nil || correctionReason == nil || correctionWaiting == nil || appleEvents == nil
+            || sessionList == nil || memoryRelations == nil || prepBriefKind == nil || githubSubmitReview == nil
+            || now.timeIntervalSince(at ?? .distantPast) > maxAge
     }
 
     /// The values an enum property of a kind's declaration takes, however

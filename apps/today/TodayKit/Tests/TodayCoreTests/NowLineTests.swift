@@ -84,15 +84,16 @@ struct NowLineTests {
         #expect(Array(said(pane).prefix(4)) == ["earlier", "Meditate", "now", "meeting:viktor"])
     }
 
-    @Test func aCardThatAsksWhereSomethingGoesStaysDirectlyAboveItsMeeting() throws {
-        // 14:00: the next meeting is twenty minutes away, and the assistant asks where what it cuts short goes.
-        // Its cards stand directly above that meeting, and the line that says now above them.
+    @Test func aCardThatAsksWhereSomethingGoesIsNoLongerEmittedAboveMeetings() throws {
+        // 14:00: twenty minutes before Tomas's meeting, the timeline shows the routine before `now` and the
+        // meeting directly after it without emitting any "will not be finished before" unfinished cards.
         let pane = pane("14:00", unlogged: ["meditate"])
         let order = said(pane)
         let at = try #require(order.firstIndex(of: "now"))
         let meeting = try #require(order.firstIndex(of: "meeting:tomas"))
-        let cards = order[(at + 1) ..< meeting]
-        #expect(order[at - 1] == "Meditate" && !cards.isEmpty && cards.allSatisfy { $0.hasPrefix("unfinished:") })
+        #expect(order[at - 1] == "Meditate")
+        #expect(at + 1 == meeting)
+        #expect(!order.contains { $0.hasPrefix("unfinished:") })
     }
 
     @Test func itMovesDownTheListAsARoutinesTimePasses() throws {

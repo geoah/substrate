@@ -144,10 +144,12 @@ public struct UpdatesPresentation: Codable, Equatable, Sendable {
 /// its own name, the one small thing that ends the name's line (`end`),
 /// and under the name the first of `items` with when it happened before
 /// its words (`when`), two lines at most: the closed row shows the thing
-/// the opened row starts with. Opened in place it is the row's own card:
-/// `items`, each in full; `decision` directly under the item it is about,
-/// or after them all where it is about the project; then `gotIt` and
-/// `open`.
+/// the opened row starts with. Opened in place it is the row's own card,
+/// and a short one: `items`, three at most, each in full; `decision`
+/// directly under the item it is about, or after them all where it is
+/// about the project; one line for what came in before them, where there
+/// is more (`earlier`, `earlierLine`); then `gotIt` and `open`, which are
+/// so on the screen when the row opens.
 public struct UpdateRow: Codable, Equatable, Sendable, Identifiable {
     /// The one small thing a closed row ends its name's line with.
     public enum End: Codable, Equatable, Hashable, Sendable {
@@ -175,14 +177,24 @@ public struct UpdateRow: Codable, Equatable, Sendable, Identifiable {
     /// Nothing in it is new and nothing marked urgent waits in it: a view
     /// draws the closed row quiet. Only the page lists such a row.
     public var read: Bool
-    /// What the row opens to, the newest first: its new items and nothing
-    /// else, and all of its items since the owner stopped where none is
-    /// new (each then `read`). Something marked urgent that the assistant
-    /// holds back is first among them, with its pill and its options.
-    /// The one item a `decision` is about is listed with it though it is
-    /// read, or older than what the row holds: last, and `read`. Never
+    /// What the opened row lists, the newest first: the first three of
+    /// what it holds, which is its new items and nothing else, and all of
+    /// its items since the owner stopped where none is new (each then
+    /// `read`). Something marked urgent that the assistant holds back is
+    /// first among them, with its pill and its options, and counts as one
+    /// of the three; where more than three such things wait, all of them
+    /// are listed. The one item a `decision` is about is listed with it
+    /// whatever its place: after the three where it is not one of them,
+    /// `read` where it is read or older than what the row holds. Never
     /// empty.
     public var items: [UpdateItem]
+    /// What the row holds besides `items`, the newest first: what came in
+    /// before the three it lists. A view lists them under `items`, in
+    /// place, once the line that stands for them is tapped
+    /// (`earlierLine`), and puts the line back when the row closes. None
+    /// of them is in `items`: nothing is listed twice. Empty where the row
+    /// lists all it holds.
+    public var earlier: [UpdateItem]
     /// Where the project's updates may be the owner's: its two options,
     /// drawn directly under the item it is about (`UpdateDecision.under`),
     /// and after the last of `items`, with its reason said, where it is
@@ -195,7 +207,7 @@ public struct UpdateRow: Codable, Equatable, Sendable, Identifiable {
 
     public init(
         id: String, tile: Tile?, name: String, stripe: Stripe = .none, end: End? = nil, when: String, read: Bool = false, items: [UpdateItem],
-        decision: UpdateDecision? = nil, gotIt: ButtonPresentation? = nil, open: ButtonPresentation? = nil
+        earlier: [UpdateItem] = [], decision: UpdateDecision? = nil, gotIt: ButtonPresentation? = nil, open: ButtonPresentation? = nil
     ) {
         self.id = id
         self.tile = tile
@@ -205,10 +217,19 @@ public struct UpdateRow: Codable, Equatable, Sendable, Identifiable {
         self.when = when
         self.read = read
         self.items = items
+        self.earlier = earlier
         self.decision = decision
         self.gotIt = gotIt
         self.open = open
     }
+
+    /// The line that stands for `earlier` under what the row lists, until
+    /// it is tapped: how many they are, in digits as the row's end counts
+    /// ("9 earlier"). Nil where the row lists all it holds.
+    public var earlierLine: String? { earlier.isEmpty ? nil : "\(earlier.count) earlier" }
+
+    /// The same line as a screen reader hears it: "9 earlier updates".
+    public var earlierSpoken: String? { earlier.isEmpty ? nil : earlier.count == 1 ? "1 earlier update" : "\(earlier.count) earlier updates" }
 }
 
 /// One thing that came in, in an opened row of updates: its time, all of
@@ -239,11 +260,21 @@ public struct UpdateItem: Codable, Equatable, Sendable, Identifiable {
     /// What it was written from, as buttons that leave the app: its page at
     /// the source once that is read, and the record itself.
     public var links: [SourceLink]
+    /// The underlying Substrate record path when known.
+    public var recordPath: String? = nil
+    /// The classified record kind (Episode, Summary, Slack, Email, GitHub PR, etc.).
+    public var recordKind: RecordKind = .summary
+    /// Contextual action buttons for this update record.
+    public var actions: [RecordAction] = []
+    /// When it happened, for a list in time order; nil where only `time` is known.
+    public var at: Date? = nil
 
     public init(
         id: String, time: String, day: String? = nil, text: String, source: String? = nil, read: Bool = false, pill: Pill? = nil,
-        marked: MarkedBlock? = nil, links: [SourceLink] = []
+        marked: MarkedBlock? = nil, links: [SourceLink] = [], recordPath: String? = nil, recordKind: RecordKind = .summary,
+        actions: [RecordAction] = [], at: Date? = nil
     ) {
+        self.at = at
         self.id = id
         self.time = time
         self.day = day
@@ -253,6 +284,9 @@ public struct UpdateItem: Codable, Equatable, Sendable, Identifiable {
         self.pill = pill
         self.marked = marked
         self.links = links
+        self.recordPath = recordPath
+        self.recordKind = recordKind
+        self.actions = actions
     }
 }
 
@@ -732,6 +766,10 @@ public struct MeetingRow: Codable, Equatable, Sendable, Identifiable {
     /// one that is on now or starts within ten minutes.
     public var step: FirstStep?
     public var card: MeetingCard
+    /// The titles of the other meetings it shares time with, in the order
+    /// drawn; empty for one that overlaps nothing. `tie` keeps the ids and
+    /// what the lines of an overlap do together.
+    public var overlapsWith: [String] = []
 
     public init(
         id: String, start: String, end: String, title: String, people: [Badge] = [], attendance: String? = nil, line: String? = nil,
@@ -753,6 +791,29 @@ public struct MeetingRow: Codable, Equatable, Sendable, Identifiable {
         self.ended = ended
         self.project = project
         self.card = card
+    }
+
+    /// What an earlier build kept holds no overlaps.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        tie = try values.decodeIfPresent(MeetingTie.self, forKey: .tie)
+        id = try values.decode(String.self, forKey: .id)
+        start = try values.decode(String.self, forKey: .start)
+        end = try values.decode(String.self, forKey: .end)
+        title = try values.decode(String.self, forKey: .title)
+        people = try values.decode([Badge].self, forKey: .people)
+        attendance = try values.decodeIfPresent(String.self, forKey: .attendance)
+        line = try values.decodeIfPresent(String.self, forKey: .line)
+        until = try values.decodeIfPresent(String.self, forKey: .until)
+        detail = try values.decodeIfPresent(String.self, forKey: .detail)
+        live = try values.decode(Bool.self, forKey: .live)
+        leads = try values.decode(Bool.self, forKey: .leads)
+        off = try values.decode(Bool.self, forKey: .off)
+        ended = try values.decode(Bool.self, forKey: .ended)
+        project = try values.decodeIfPresent(ProjectChip.self, forKey: .project)
+        step = try values.decodeIfPresent(FirstStep.self, forKey: .step)
+        card = try values.decode(MeetingCard.self, forKey: .card)
+        overlapsWith = try values.decodeIfPresent([String].self, forKey: .overlapsWith) ?? []
     }
 }
 
@@ -845,6 +906,14 @@ public struct MeetingCard: Codable, Equatable, Sendable {
     public var moss: MossBox?
     /// The event's own page in its calendar, as a button that leaves the app.
     public var links: [SourceLink] = []
+    /// Detected meeting subtype (1:1, Interview, External, Standup, etc.).
+    public var subtype: MeetingSubtype? = nil
+    /// Full attendee names for display when expanded.
+    public var attendeeNames: [String] = []
+    /// Live fallback related records when a dossier is absent or sparse.
+    public var liveRelated: [RelatedRecord] = []
+    /// Contextual action buttons tailored to the meeting subtype.
+    public var actions: [RecordAction] = []
     /// The label over each part.
     public var labels = MeetingLabels()
 
@@ -936,6 +1005,106 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
+    /// A lightweight knowledge-graph provenance chip explaining why a task or origin was linked.
+    public struct ProvenanceChip: Codable, Equatable, Hashable, Sendable, Identifiable {
+        public var id: String
+        public var label: String
+        public var rationale: String
+        public var sourceLabel: String
+        public var confidence: Int
+        public var sources: [String]
+
+        public init(
+            id: String, label: String, rationale: String, sourceLabel: String, confidence: Int, sources: [String] = []
+        ) {
+            self.id = id
+            self.label = label
+            self.rationale = rationale
+            self.sourceLabel = sourceLabel
+            self.confidence = confidence
+            self.sources = sources
+        }
+    }
+
+    /// Editable, human-approved provider action rendered on a Chief of Staff preparation brief.
+    public struct PrepActionCard: Codable, Equatable, Hashable, Sendable, Identifiable {
+        public var id: String
+        public var kind: String
+        public var callable: String
+        public var label: String
+        public var summary: String
+        public var editableText: String
+        public var reviewEvent: String?
+        public var targetLabel: String?
+        public var supported: Bool
+        public var unsupportedReason: String?
+        public var requiresCountdown: Bool
+
+        public init(
+            id: String, kind: String, callable: String, label: String, summary: String = "", editableText: String = "",
+            reviewEvent: String? = nil, targetLabel: String? = nil, supported: Bool = true, unsupportedReason: String? = nil,
+            requiresCountdown: Bool = false
+        ) {
+            self.id = id
+            self.kind = kind
+            self.callable = callable
+            self.label = label
+            self.summary = summary
+            self.editableText = editableText
+            self.reviewEvent = reviewEvent
+            self.targetLabel = targetLabel
+            self.supported = supported
+            self.unsupportedReason = unsupportedReason
+            self.requiresCountdown = requiresCountdown
+        }
+    }
+
+    /// Chief of Staff preparation brief card (`✨ Chief of Staff Prep`).
+    public struct PrepCard: Codable, Equatable, Sendable {
+        public enum State: String, Codable, Hashable, Sendable {
+            case none
+            case requested
+            case ready
+            case countdown
+            case executing
+            case approved
+            case dismissed
+            case failed
+        }
+
+        public var taskID: String
+        public var prepID: String?
+        public var state: State
+        public var summary: String?
+        public var riskLevel: String?
+        public var confidence: Int?
+        public var missingChecks: [String] = []
+        public var sources: [SourceLink] = []
+        public var actions: [PrepActionCard] = []
+        public var countdownUntil: Date?
+        public var pendingActionID: String?
+        public var error: String?
+
+        public init(
+            taskID: String, prepID: String? = nil, state: State, summary: String? = nil, riskLevel: String? = nil,
+            confidence: Int? = nil, missingChecks: [String] = [], sources: [SourceLink] = [], actions: [PrepActionCard] = [],
+            countdownUntil: Date? = nil, pendingActionID: String? = nil, error: String? = nil
+        ) {
+            self.taskID = taskID
+            self.prepID = prepID
+            self.state = state
+            self.summary = summary
+            self.riskLevel = riskLevel
+            self.confidence = confidence
+            self.missingChecks = missingChecks
+            self.sources = sources
+            self.actions = actions
+            self.countdownUntil = countdownUntil
+            self.pendingActionID = pendingActionID
+            self.error = error
+        }
+    }
+
     public var id: String
     public var chips: Chips
     /// Why it matters, where a record says so and the row's own line says
@@ -961,6 +1130,17 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
     /// from nothing (the owner typed it), and where its reply or its brief,
     /// drawn in full, carries the same links.
     public var links: [SourceLink] = []
+    /// Related records composed from the task's origin, artifacts, URL, and open steps.
+    public var related: [RelatedRecord] = []
+    /// Grounded knowledge-graph provenance chips explaining links (`mneme.rxtx.dev/memory/relation`).
+    public var provenance: [ProvenanceChip] = []
+    /// Classified origin record kind when the task came from a PR, Slack, Email, Linear, etc.
+    public var closure: TaskClosureProposal?
+    public var originKind: RecordKind? = nil
+    /// Contextual action buttons for this task.
+    public var actions: [RecordAction] = []
+    /// Chief of Staff preparation brief and human-approved actions (`~/prep/prep`).
+    public var prep: PrepCard? = nil
     /// Its steps, under the label `stepsLabel`; nil where it has none.
     public var steps: Steps?
     /// "Steps".
