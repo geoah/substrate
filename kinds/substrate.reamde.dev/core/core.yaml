@@ -134,7 +134,8 @@ data:
   # by the token it signed in with and deleted with it.
   # version 66: map Notion people to contacts by email address.
   # version 67: add `substrate.reamde.dev/core/neighborhood` host function.
-  version: 67
+  # version 68: the neighborhood host function's descriptions say references where they said edges.
+  version: 68
   # `run` became `triggerrun` (2026-09-12). The old name is NOT retired here:
   # the boot upgrade never prunes, so a header retiring a kind an existing
   # repository still declares is refused whole and `triggerrun` never lands

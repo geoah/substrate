@@ -378,9 +378,9 @@ data:
   package: core
   description: >-
     Traverse 1 or 2 reference hops around explicit seed records or a bounded
-    search query, returning active connected nodes and edges within the read
-    allowlist. Inactive relations (superseded or rejected or past validTo)
-    are filtered out unless includeInactive is true.
+    search query, returning active connected records and references within
+    the read allowlist. Inactive relations (superseded or rejected or past
+    validTo) are filtered out unless includeInactive is true.
   runtime: host
   arguments:
     - name: seeds
@@ -411,10 +411,10 @@ data:
     - name: relations
       type: string
       repeated: true
-      description: filter traversed edges by reference property name
+      description: filter traversed references by reference property name
     - name: limit
       type: int
-      description: max returned nodes across all hops (default 50, max 200)
+      description: max returned records across all hops (default 50, max 200)
     - name: includeInactive
       type: bool
       description: include superseded, rejected, or expired temporal records
