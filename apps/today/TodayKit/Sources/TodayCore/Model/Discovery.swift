@@ -56,10 +56,13 @@ public struct Discovery: Codable, Equatable, Sendable {
     /// sessions cannot persist explicit project links yet. Absent in what an
     /// earlier build kept, which is then asked again.
     public var sessionList: Bool?
+    /// The repository declares `mneme.rxtx.dev/memory/relation`: grounded semantic
+    /// relationships that supply task provenance chips.
+    public var memoryRelations: Bool?
 
     public init(
         present: [String] = [], series: [String] = [], calendars: [String] = [], taskMoves: Bool = true, listPriority: Bool = true,
-        taskParent: Bool = true, correctionReason: Bool = true, sessionList: Bool = true
+        taskParent: Bool = true, correctionReason: Bool = true, sessionList: Bool = true, memoryRelations: Bool = false
     ) {
         self.present = present
         self.series = series
@@ -69,6 +72,7 @@ public struct Discovery: Codable, Equatable, Sendable {
         self.taskParent = taskParent
         self.correctionReason = correctionReason
         self.sessionList = sessionList
+        self.memoryRelations = memoryRelations
     }
 
     /// Whether a step can be added to a task.
@@ -82,6 +86,7 @@ public struct Discovery: Codable, Equatable, Sendable {
     public var linked: [String] {
         var out = TodayKinds.linkable.filter(present.contains)
         for kind in series.sorted() where !out.contains(kind) { out.append(kind) }
+        if memoryRelations == true && !out.contains(TodayKinds.memoryRelation) { out.append(TodayKinds.memoryRelation) }
         return out
     }
 
@@ -94,7 +99,7 @@ public struct Discovery: Codable, Equatable, Sendable {
     public func stale(at now: Date) -> Bool {
         let maxAge: TimeInterval = (holds(TodayKinds.session) && sessionList != true) ? 60 : 6 * 3600
         return known != TodayKinds.linkable || taskParent == nil || correctionReason == nil || correctionWaiting == nil || appleEvents == nil
-            || sessionList == nil || now.timeIntervalSince(at ?? .distantPast) > maxAge
+            || sessionList == nil || memoryRelations == nil || now.timeIntervalSince(at ?? .distantPast) > maxAge
     }
 
     /// The values an enum property of a kind's declaration takes, however

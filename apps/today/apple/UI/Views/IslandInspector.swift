@@ -660,6 +660,13 @@ struct IslandDetailPanel: View {
                 }
             }
 
+            if !card.provenance.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionHeading("Why linked")
+                    provenanceList(card.provenance)
+                }
+            }
+
             if !runs.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     sectionHeading("✨ Agent activity")
@@ -1249,6 +1256,45 @@ struct IslandDetailPanel: View {
     }
 
     // MARK: - Unified Related Record List
+
+    private func provenanceList(_ chips: [TaskCard.ProvenanceChip]) -> some View {
+        let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(chips.enumerated()), id: \.element.id) { index, chip in
+                if index > 0 {
+                    Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(chip.label)
+                            .font(sizes.text.footnote.weight(.semibold))
+                            .foregroundStyle(.ink)
+                            .lineLimit(2)
+                        Spacer(minLength: 4)
+                        Text(chip.sourceLabel)
+                            .font(sizes.font(.caption2, weight: .semibold))
+                            .foregroundStyle(.inkSecond)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(TodayLook.fillQuiet.color, in: Capsule())
+                    }
+                    if !chip.rationale.isEmpty {
+                        Text(chip.rationale)
+                            .font(sizes.font(.caption))
+                            .foregroundStyle(.inkSecond)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.72 : 0.75), in: shape)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+    }
 
     private struct DetailRecordRow: Identifiable {
         var id: String

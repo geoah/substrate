@@ -489,6 +489,7 @@ struct IslandSourceTests {
         #expect(fresh.stale(at: Date()))
         fresh.appleEvents = true
         fresh.sessionList = true
+        fresh.memoryRelations = false
         #expect(!fresh.stale(at: Date()))
         var upgrading = fresh
         upgrading.present = [TodayKinds.session]

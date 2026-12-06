@@ -1029,3 +1029,60 @@ public struct Person: Equatable, Sendable {
                 title: record["title"]?.text, nickname: record["nickname"]?.text) ?? "Someone"
     }
 }
+
+/// A grounded semantic relationship from the personal knowledge graph (`mneme.rxtx.dev/memory/relation`).
+public struct MemoryRelation: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var subject: String
+    public var predicate: String
+    public var object: String
+    public var confidence: Int
+    public var rationale: String
+    public var sources: [String]
+    public var status: String
+    public var source: String
+
+    public var isActive: Bool { status == "active" }
+
+    public var predicateLabel: String {
+        switch predicate {
+        case "owns": "Owns"
+        case "workson": "Works on"
+        case "belongsto": "Belongs to"
+        case "blockedby": "Blocked by"
+        case "supersedes": "Supersedes"
+        case "relatedto": "Related to"
+        case "prefers": "Prefers"
+        case "delegatesto": "Delegates to"
+        default: predicate.capitalized
+        }
+    }
+
+    public var sourceLabel: String {
+        switch source {
+        case "owner": "You"
+        case "editfeedback": "Your edit"
+        case "reflection": "Reflection"
+        case "hygiene": "Hygiene"
+        case "backfill": "Synced link"
+        default: source.capitalized
+        }
+    }
+
+    init?(_ record: Record) {
+        guard record.kind == TodayKinds.memoryRelation,
+            let subject = record["subject"]?.referencePath,
+            let predicate = record["predicate"]?.text,
+            let object = record["object"]?.referencePath
+        else { return nil }
+        id = record.id
+        self.subject = subject
+        self.predicate = predicate
+        self.object = object
+        confidence = record["confidence"]?.int ?? 70
+        rationale = record["rationale"]?.text ?? ""
+        sources = (record["sources"]?.array ?? []).compactMap(\.referencePath)
+        status = record["status"]?.text ?? "active"
+        source = record["source"]?.text ?? "reflection"
+    }
+}

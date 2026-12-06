@@ -256,6 +256,8 @@ public struct Day: Sendable {
     /// The attention rules, and what the assistant remembers, by their id.
     public var rules: [RuleItem] = []
     public var memories: [MemoryItem] = []
+    /// Active knowledge-graph relations (`mneme.rxtx.dev/memory/relation`), confidence descending.
+    public var relations: [MemoryRelation] = []
     /// What the connected sources delivered in the last three days, newest first.
     public var recentSources: [Record] = []
     public var occurrences: [Occurrence] = []
@@ -382,6 +384,7 @@ public struct Day: Sendable {
             case TodayKinds.approval: if let item = ApprovalItem(record) { approvals.append(item) }
             case TodayKinds.rule: if let item = RuleItem(record) { rules.append(item) }
             case TodayKinds.memory: if let item = MemoryItem(record) { memories.append(item) }
+            case TodayKinds.memoryRelation: if let item = MemoryRelation(record), item.isActive { relations.append(item) }
             case TodayKinds.digest: if let item = Digest(record) { digests.append(item) }
             case TodayKinds.reviewmark:
                 if let through = record["through"]?.text.flatMap(Timestamp.parse) { marks[record["project"]?.referenceID ?? record.id] = through }
@@ -409,5 +412,14 @@ public struct Day: Sendable {
         approvals.sort { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
         rules.sort { ($0.text.lowercased(), $0.id) < ($1.text.lowercased(), $1.id) }
         memories.sort { ($0.text.lowercased(), $0.id) < ($1.text.lowercased(), $1.id) }
+        relations.sort {
+            if $0.confidence != $1.confidence { return $0.confidence > $1.confidence }
+            return $0.id < $1.id
+        }
+    }
+
+    /// Active knowledge-graph relations touching `path` as subject or object.
+    public func activeRelations(for path: String) -> [MemoryRelation] {
+        relations.filter { $0.subject == path || $0.object == path }
     }
 }
