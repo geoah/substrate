@@ -548,6 +548,16 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
             || !nav.tasksFlagFilters.isEmpty
     }
 
+    var hasPrioritySuggestions: Bool {
+        if app.island.tasksPage != nil || app.island.hasPrioritySuggestions {
+            return app.island.hasPrioritySuggestions
+        }
+        if case let .priorities(p) = app.page(.priorities) {
+            return !p.suggested.isEmpty || p.entries.contains { $0.flag.open }
+        }
+        return false
+    }
+
     func matchesProjectScope(projectID: String?) -> Bool {
         if nav.selectedProjects.isEmpty && scope == .all { return true }
         return islandProjectShown(projectID ?? TodayKinds.unfiled, byID: treeByID, picked: nav.selectedProjects, scope: scope)
@@ -800,6 +810,7 @@ struct IslandFiltersSheet: View {
                 tree: model.tree,
                 compactProjects: model.compactProjects,
                 itemTitle: "All items",
+                hasPrioritySuggestions: model.hasPrioritySuggestions,
                 countForOption: nil
             )
 
@@ -965,6 +976,7 @@ struct IslandFiltersSheet: View {
         tree: [IslandProjectOption],
         compactProjects: [IslandCompactProjectChip],
         itemTitle: String,
+        hasPrioritySuggestions: Bool,
         countForOption: (@MainActor (IslandProjectOption, [String: IslandProjectOption], [String: [String]]) -> Int)?
     ) -> some View {
         let hasClosed = tree.contains { !$0.active && $0.id != TodayKinds.unfiled }
@@ -980,7 +992,23 @@ struct IslandFiltersSheet: View {
             }
 
         VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("Projects")
+            HStack {
+                sectionTitle("Projects")
+                Spacer()
+                Button {
+                    nav.pushSheet(.detail(.route(.priorities)))
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: hasPrioritySuggestions ? "flag.badge.ellipsis" : "flag")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("Priorities")
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(sizes.font(.caption, weight: .semibold))
+                .foregroundStyle(hasPrioritySuggestions ? TodayLook.action.color : .inkSecond)
+                .accessibilityLabel("Project priorities")
+            }
             WrapLayout(spacing: 6) {
                 ForEach(presets, id: \.self) { preset in
                     let active = nav.selectedProjects.isEmpty && scope == preset
@@ -1072,9 +1100,8 @@ struct IslandFiltersSheet: View {
 
 // MARK: - Tasks
 
-/// Every open task: a head with `+` Add Task and single `⚑` Project Priorities trigger,
-/// a compact solid `Filters` bar opening `.filters(.tasks)` inside `IslandSheetFrame`,
-/// and tasks grouped on `IslandGroupedList` with `FlagStripe`.
+/// Every open task: a unified head with `+` Add Task, global filters managed from the bar,
+/// and collapsible `IslandSection` task groups on `IslandGroupedList` with `FlagStripe`.
 struct IslandTasksTab: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
@@ -1096,20 +1123,10 @@ struct IslandTasksTab: View {
             line: model.subtitle(counts: counts),
             isSyncing: isSyncing
         ) {
-            HStack(spacing: 6) {
-                IslandIconButton(symbol: "plus", label: "Add a task", on: nav.sheet == .command(.add)) {
-                    nav.openCommand(mode: .add, projectID: model.filterProjectID)
-                }
-                .help("Add task (⌘N)")
-                IslandIconButton(
-                    symbol: model.hasPrioritySuggestions ? "flag.badge.ellipsis" : "flag",
-                    label: "Project priorities",
-                    on: model.hasPrioritySuggestions || nav.detail == .route(.priorities)
-                ) {
-                    nav.openDetail(.route(.priorities), from: .tasks)
-                }
-                .help("Project priorities")
+            IslandIconButton(symbol: "plus", label: "Add a task", on: nav.sheet == .command(.add)) {
+                nav.openCommand(mode: .add, projectID: model.filterProjectID)
             }
+            .help("Add task (⌘N)")
         }
 
         taskGroups(counts.groups, tree: model.tree, waiting: model.waitingIDs)
@@ -1217,19 +1234,22 @@ struct IslandTasksTab: View {
             }
             let closedIDs = Set(sortedGroups.filter { $0.pill != nil }.map { IslandProjectOption.key($0.id) })
             if !projectGroups.isEmpty {
-                IslandGroupedList(groups: projectGroups) { group in
-                    if closedIDs.contains(group.id) {
-                        Text("Closed")
-                            .font(sizes.font(.caption2, weight: .semibold))
-                            .foregroundStyle(.inkSecond)
+                let rowCount = groups.reduce(0) { $0 + $1.rows.count }
+                IslandSection(id: "tasks:list:\(nav.tasksMode.rawValue)", title: nav.tasksMode.title, count: "\(rowCount)") {
+                    IslandGroupedList(groups: projectGroups) { group in
+                        if closedIDs.contains(group.id) {
+                            Text("Closed")
+                                .font(sizes.font(.caption2, weight: .semibold))
+                                .foregroundStyle(.inkSecond)
+                        }
+                    } row: { row in
+                        taskRow(
+                            row,
+                            project: taskProjectByID[row.id],
+                            showProjectInSubtitle: false,
+                            isWaiting: waiting.contains(row.id)
+                        )
                     }
-                } row: { row in
-                    taskRow(
-                        row,
-                        project: taskProjectByID[row.id],
-                        showProjectInSubtitle: false,
-                        isWaiting: waiting.contains(row.id)
-                    )
                 }
             }
         case .priority:
@@ -1249,13 +1269,15 @@ struct IslandTasksTab: View {
         case .flat:
             let rows = groups.flatMap(\.rows)
             if !rows.isEmpty {
-                IslandList(items: rows) { row in
-                    taskRow(
-                        row,
-                        project: taskProjectByID[row.id],
-                        showProjectInSubtitle: true,
-                        isWaiting: waiting.contains(row.id)
-                    )
+                IslandSection(id: "tasks:list:\(nav.tasksMode.rawValue)", title: nav.tasksMode.title, count: "\(rows.count)") {
+                    IslandList(items: rows) { row in
+                        taskRow(
+                            row,
+                            project: taskProjectByID[row.id],
+                            showProjectInSubtitle: true,
+                            isWaiting: waiting.contains(row.id)
+                        )
+                    }
                 }
             }
         }
@@ -1495,14 +1517,16 @@ struct IslandUpdatesTab: View {
             isSyncing: isSyncing
         ) {
             if let gotIt = page.gotIt {
-                Button("Mark all read") { pane.perform(gotIt) }
-                    .buttonStyle(.today(.small))
-                    .disabled(!gotIt.enabled)
+                IslandIconButton(
+                    symbol: "checkmark",
+                    label: "Mark all read",
+                    disabled: !gotIt.enabled
+                ) {
+                    pane.perform(gotIt)
+                }
+                .help("Mark all read")
             }
         }
-
-        if let stale = page.stale { StaleNoteView(note: stale).padding(.horizontal, 12) }
-        hiddenActivity(byID: model.treeByID)
 
         switch nav.updatesGroupBy {
         case .project:
@@ -1536,6 +1560,9 @@ struct IslandUpdatesTab: View {
                 emptyState(activeCount: model.activeCount)
             }
         }
+
+        if let stale = page.stale { StaleNoteView(note: stale).padding(.horizontal, 12) }
+        hiddenActivity(byID: model.treeByID)
 
         if nav.selectedProjects.isEmpty, scope == .all, nav.sourceFilter == nil, let quiet = page.quiet {
             Text(quiet).font(sizes.text.footnote).foregroundStyle(.inkSecond).padding(.horizontal, 12)
