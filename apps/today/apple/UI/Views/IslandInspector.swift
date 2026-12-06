@@ -1001,9 +1001,7 @@ struct IslandDetailPanel: View {
             WrapLayout(spacing: 6) {
                 ForEach(prep.sources) { source in
                     Button(source.title) {
-                        if let url = URL(string: source.url) {
-                            pane.openURL(url)
-                        }
+                        pane.openURL(source.url)
                     }
                     .buttonStyle(.today(.secondary))
                 }
