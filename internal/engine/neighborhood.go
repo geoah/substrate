@@ -18,6 +18,7 @@ import (
 const (
 	neighborhoodDefaultSeedK = 5
 	neighborhoodMaxSeedK     = 25
+	neighborhoodMaxSeeds     = 100
 	neighborhoodDefaultHops  = 1
 	neighborhoodMaxHops      = 2
 	neighborhoodDefaultLimit = 50
@@ -238,6 +239,9 @@ func (ds *dataset) normalizeNeighborhood(ctx context.Context, in substrate.Neigh
 	if len(in.Seeds) == 0 && q == "" {
 		return normalizedNeighborhood{}, fmt.Errorf("%w: neighborhood needs seeds or q", substrate.ErrValidation)
 	}
+	if len(in.Seeds) > neighborhoodMaxSeeds {
+		return normalizedNeighborhood{}, fmt.Errorf("%w: at most %d explicit seeds are allowed", substrate.ErrValidation, neighborhoodMaxSeeds)
+	}
 	if in.SeedK < 0 {
 		return normalizedNeighborhood{}, fmt.Errorf("%w: seedK must be positive", substrate.ErrValidation)
 	}
@@ -343,9 +347,11 @@ func (ds *dataset) normalizeNeighborhood(ctx context.Context, in substrate.Neigh
 }
 
 func (ds *dataset) collectNeighborhoodSeeds(ctx context.Context, norm normalizedNeighborhood, held func(string) bool) ([]eref, map[eref]bool, error) {
-	isExplicit := make(map[eref]bool, len(norm.explicitSeeds))
-	seen := make(map[eref]bool, len(norm.explicitSeeds)+norm.seedK)
-	out := make([]eref, 0, len(norm.explicitSeeds)+norm.seedK)
+	explicitCap := min(max(len(norm.explicitSeeds), 0), neighborhoodMaxSeeds)
+	seedCap := explicitCap + min(max(norm.seedK, 0), neighborhoodMaxSeedK)
+	isExplicit := make(map[eref]bool, explicitCap)
+	seen := make(map[eref]bool, seedCap)
+	out := make([]eref, 0, seedCap)
 	for _, ref := range norm.explicitSeeds {
 		isExplicit[ref] = true
 		if !seen[ref] {

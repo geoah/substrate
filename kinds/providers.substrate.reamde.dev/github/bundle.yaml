@@ -122,7 +122,8 @@ data:
   # 40: offer `submitreview` to agents with approval required.
   # 41: add `githubfetchurl` to fetch and hydrate one GitHub PR or issue URL on demand
   # with exact `githubsync` IDs, and enable `embed: true` on review/comment bodies.
-  version: 41
+  # 42: keep githubfetchurl callable by functions rather than offered to agents.
+  version: 42
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members. No mapping: this
@@ -6602,9 +6603,6 @@ data:
   runtime: python
   timeout: PT30S
   effect: write
-  offer:
-    agents: true
-    name: github_fetch_url
   arguments:
     - name: url
       type: string

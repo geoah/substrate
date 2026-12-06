@@ -359,7 +359,8 @@ data:
   #    seconds after its tick does not skip the next one.
   # 58: add `googlefetchurl` to resolve one Google Docs/Sheets/Slides/Drive URL,
   #    upsert its `google/drivefile` with exact `syncdrive` IDs, and return text.
-  version: 58
+  # 59: keep googlefetchurl callable by functions rather than offered to agents.
+  version: 59
 ---
 kind: substrate.reamde.dev/core/bundle
 metadata:
@@ -21570,9 +21571,6 @@ data:
   runtime: python
   timeout: PT30S
   effect: write
-  offer:
-    agents: true
-    name: google_fetch_url
   arguments:
     - name: url
       type: string

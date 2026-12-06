@@ -112,7 +112,8 @@ data:
   #    absence reads as (decision record 0333).
   # 28: add `linearfetchurl` to fetch and hydrate one Linear issue URL on demand
   #    with exact `linearsync` deterministic IDs.
-  version: 28
+  # 29: keep linearfetchurl callable by functions rather than offered to agents.
+  version: 29
 ---
 # ---- the bundle document: the install unit -----------------------------------
 # `installs:` names EXACTLY the package's schema members. No mapping: this
@@ -5635,9 +5636,6 @@ data:
   runtime: python
   timeout: PT30S
   effect: write
-  offer:
-    agents: true
-    name: linear_fetch_url
   arguments:
     - name: url
       type: string
