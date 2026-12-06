@@ -105,20 +105,25 @@ private struct TestProjectPickerHarness: View {
     }
 
     @Test func islandBarThreeTabsAndChatFitNarrowIPhoneWidth() {
-        let bar = IslandBar(
-            tab: .now,
-            tabs: IslandTab.allCases,
-            chatOpen: false,
-            paletteOpen: false,
-            pick: { _ in },
-            openPalette: {},
-            openChat: {}
-        )
-        .environment(\.horizontalSizeClass, .compact)
+        for count in [0, 3] {
+            let bar = IslandBar(
+                tab: .now,
+                tabs: IslandTab.allCases,
+                chatOpen: false,
+                paletteOpen: false,
+                filtersOpen: count > 0,
+                activeFilterCount: count,
+                pick: { _ in },
+                openPalette: {},
+                openFilters: {},
+                openChat: {}
+            )
+            .environment(\.horizontalSizeClass, .compact)
 
-        let measured = Self.size(bar)
-        #expect(measured.width <= 375, "IslandBar width \(measured.width) exceeded 375pt iPhone width")
-        #expect(measured.height > 40)
+            let measured = Self.size(bar)
+            #expect(measured.width <= 375, "IslandBar width \(measured.width) (count \(count)) exceeded 375pt iPhone width")
+            #expect(measured.height > 40)
+        }
     }
 
     @Test func allThreeTabsPaletteAndInspectorLayoutWithApprovalsStepsAndSessions() {
@@ -454,7 +459,7 @@ private struct TestProjectPickerHarness: View {
         let multiSize = Self.size(multiView, width: 402)
         #expect(multiSize.width <= 402 && multiSize.height > 0)
 
-        let tasksFiltersSheet = IslandFiltersSheet(app: app, tab: .tasks, scope: .constant(.all), close: {})
+        let tasksFiltersSheet = IslandFiltersSheet(app: app, scope: .constant(.all), close: {})
             .environment(paneState)
             .environment(nav)
         let filtersSheetSize = Self.size(tasksFiltersSheet, width: 540)
@@ -564,7 +569,7 @@ private struct TestProjectPickerHarness: View {
                 nav.updatesGroupBy = grouping
                 nav.updatesUnreadOnly = filtered
                 nav.selectedProjects = filtered ? Set(app.island.updateProjectTree.prefix(2).map(\.id)) : []
-                nav.updatesSourceFilter = filtered ? app.island.updates.entries.compactMap(\.originKind).first : nil
+                nav.sourceFilter = filtered ? app.island.updates.entries.compactMap(\.originKind).first : nil
                 let view = VStack(alignment: .leading, spacing: 14) {
                     IslandUpdatesTab(
                         page: page,
@@ -585,7 +590,7 @@ private struct TestProjectPickerHarness: View {
             }
         }
 
-        let updatesFiltersSheet = IslandFiltersSheet(app: app, tab: .updates, scope: .constant(.all), close: {})
+        let updatesFiltersSheet = IslandFiltersSheet(app: app, scope: .constant(.all), close: {})
             .environment(paneState)
             .environment(nav)
         let updatesFilterSize = Self.size(updatesFiltersSheet, width: 540)
@@ -926,6 +931,7 @@ private struct TestProjectPickerHarness: View {
                 paletteOpen: false,
                 pick: { _ in },
                 openPalette: {},
+                openFilters: {},
                 openChat: {}
             )
             .environment(\.horizontalSizeClass, .compact)
@@ -941,6 +947,7 @@ private struct TestProjectPickerHarness: View {
                 compactPalette: true,
                 pick: { _ in },
                 openPalette: {},
+                openFilters: {},
                 openChat: {}
             )
             let barSize = Self.size(compactBar)
@@ -1118,6 +1125,16 @@ private struct TestProjectPickerHarness: View {
         #expect(nav.sheet?.dismissal == .transient)
         #expect(nav.sheet?.prefersLargeDetent == true)
 
+        // All 5 sheet routes dismiss on outside tap.
+        let allRoutes: [IslandSheetRoute] = [
+            .detail(.route(.task("t-keys"))),
+            .chat(id: UUID()),
+            .command(.search),
+            .filters,
+            .projectPicker(pickerReq),
+        ]
+        #expect(allRoutes.allSatisfy { $0.dismissal == .transient })
+
         // Esc step 1: clears non-empty search query before popping.
         #expect(nav.handleEscape() == true)
         #expect(nav.projectSearchQuery.isEmpty && nav.sheetStack.count == 2)
@@ -1131,8 +1148,25 @@ private struct TestProjectPickerHarness: View {
         #expect(nav.sheet == nil && nav.sheetStack.isEmpty)
         #expect(nav.handleEscape() == false)
 
-        // 5. Shared FilterModels compute live subtitles and reset cleanly.
-        let app = TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30")
+        // 5. Shared FilterModels & IslandGlobalFilterModel filter Now/Tasks/Updates consistently and reset cleanly.
+        var filterState = TodayFixtures.state(at: "11:30")
+        filterState.approvals = [
+            Record(
+                id: "ap-global",
+                kind: TodayKinds.approval,
+                properties: [
+                    "thread": .string("\(TodayKinds.thread)/t1"),
+                    "agent": .string("core/agent/\(TodayKinds.assistant)"),
+                    "function": .string("substrate.reamde.dev/core/function/providers.substrate.reamde.dev%2Fslack%2Fpostmessage"),
+                    "tool": "slack_post_message",
+                    "arguments": ["channel": "#eng", "text": "Ready"],
+                    "writes": ["substrate.reamde.dev/tasks/task"],
+                    "state": "pending",
+                ],
+                version: 1
+            )
+        ]
+        let app = TodayFixtures.present(filterState, at: "11:30")
         let tasksPage = try #require(
             {
                 if case let .openTasks(p) = app.page(.openTasks) { p } else { nil }
@@ -1145,9 +1179,46 @@ private struct TestProjectPickerHarness: View {
         #expect(tasksModel.activeCount > 0)
         #expect(!tasksModel.subtitle(counts: taskCounts).isEmpty)
 
+        // Global model filters Needs you by source and project, and resets all shared fields.
+        nav.sourceFilter = .agentRun
+        nav.tasksFlagFilters.removeAll()
+        let agentFiltered = IslandGlobalFilterModel(app: app, nav: nav, scope: .all)
+        let agentMatches = app.island.now.needsYou.filter { agentFiltered.matchesNeedsYou($0) }
+        #expect(!agentMatches.isEmpty && agentMatches.allSatisfy { $0.originKind == .agentRun })
+
+        if let firstProject = app.island.now.needsYou.compactMap(\.project).first {
+            nav.sourceFilter = nil
+            nav.selectedProjects = [firstProject.id]
+            let projFiltered = IslandGlobalFilterModel(app: app, nav: nav, scope: .all)
+            let projMatches = app.island.now.needsYou.filter { projFiltered.matchesNeedsYou($0) }
+            #expect(!projMatches.isEmpty && projMatches.allSatisfy { $0.project?.id == firstProject.id })
+        }
+
+        nav.updatesUnreadOnly = true
+        nav.updatesGroupBy = .time
+        nav.tasksGroupBy = .flat
+        nav.sourceFilter = .slack
         var scopeState = IslandScope.important
-        IslandTasksFilterModel.reset(nav: nav, scope: Binding(get: { scopeState }, set: { scopeState = $0 }))
-        #expect(nav.tasksMode == .open && nav.tasksFlagFilters.isEmpty && scopeState == .all)
+        IslandGlobalFilterModel.reset(nav: nav, scope: Binding(get: { scopeState }, set: { scopeState = $0 }))
+        #expect(
+            nav.tasksMode == .open
+                && nav.tasksFlagFilters.isEmpty
+                && nav.tasksGroupBy == .project
+                && nav.updatesGroupBy == .project
+                && !nav.updatesUnreadOnly
+                && nav.sourceFilter == nil
+                && nav.selectedProjects.isEmpty
+                && scopeState == .all
+        )
+
+        // 6. Panel blur setting defaults to true and renders cleanly in Settings.
+        let suiteName = "today.test.panels.\(UUID().uuidString)"
+        let testDefaults = try #require(UserDefaults(suiteName: suiteName))
+        testDefaults.removePersistentDomain(forName: suiteName)
+        let sectionSize = Self.size(Form { IslandPanelSettingsSection(store: testDefaults) }.formStyle(.grouped), width: 420)
+        #expect(sectionSize.width <= 420 && sectionSize.height > 30)
+        #expect((testDefaults.object(forKey: Island.blurBackdropKey) as? Bool) ?? true == true)
+        testDefaults.removePersistentDomain(forName: suiteName)
     }
 }
 #endif

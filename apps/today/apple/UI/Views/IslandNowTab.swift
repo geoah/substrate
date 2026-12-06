@@ -18,33 +18,61 @@ struct IslandNowTab: View {
     @State private var fallbackNav = IslandNav()
 
     var app: TodayPresentation
+    @Binding var scope: IslandScope
     var isSyncing = false
+
+    init(app: TodayPresentation, scope: Binding<IslandScope> = .constant(.all), isSyncing: Bool = false) {
+        self.app = app
+        self._scope = scope
+        self.isSyncing = isSyncing
+    }
 
     private var nav: IslandNav { envNav ?? fallbackNav }
     private var now: IslandNowPresentation { app.island.now }
+    private var globalFilter: IslandGlobalFilterModel { IslandGlobalFilterModel(app: app, nav: nav, scope: scope) }
 
     var body: some View {
-        IslandHeader(title: "Now", line: app.pane.bar.date, isSyncing: isSyncing) {
+        let model = globalFilter
+        let filteredNeedsYou = now.needsYou.filter { model.matchesNeedsYou($0) }
+        let headerLine = model.hasNowFilters ? "\(app.pane.bar.date) · \(filteredNeedsYou.count) matching" : app.pane.bar.date
+        IslandHeader(title: "Now", line: headerLine, isSyncing: isSyncing) {
             #if !os(macOS)
             if let openSettings {
                 IslandIconButton(symbol: Symbol.settings.systemName, label: "Settings", action: openSettings)
             }
             #endif
         }
-        needsYou
-        inProgress
-        schedule
+        needsYou(items: filteredNeedsYou, model: model)
+        inProgress(model: model)
+        schedule(model: model)
     }
 
     // MARK: - Needs you
 
-    @ViewBuilder private var needsYou: some View {
-        if !now.needsYou.isEmpty {
-            let groups = IslandProjectGroup.group(now.needsYou, preserveItemOrder: true) { $0.project }
-            IslandSection(id: "now:needs-you", title: "Needs you", count: "\(now.needsYou.count)") {
+    @ViewBuilder private func needsYou(items: [IslandNeedsYouItem], model: IslandGlobalFilterModel) -> some View {
+        if !items.isEmpty {
+            let groups = IslandProjectGroup.group(items, preserveItemOrder: true) { $0.project }
+            IslandSection(id: "now:needs-you", title: "Needs you", count: "\(items.count)") {
                 IslandGroupedList(groups: groups) { item in
                     needsYouRow(item)
                 }
+            }
+        } else if !now.needsYou.isEmpty, model.hasNowFilters {
+            IslandSection(id: "now:needs-you", title: "Needs you", count: "0") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("No items match your filters.")
+                        .font(sizes.text.body)
+                        .foregroundStyle(.inkSecond)
+                    Button("Clear filters") {
+                        withAnimation(Island.motion) {
+                            IslandGlobalFilterModel.reset(nav: nav, scope: $scope)
+                        }
+                    }
+                    .buttonStyle(.today(.small))
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .islandCard()
             }
         }
     }
@@ -152,17 +180,22 @@ struct IslandNowTab: View {
 
     // MARK: - In progress
 
-    @ViewBuilder private var inProgress: some View {
-        let total = now.runningSessions.count + now.runningRuns.count
+    @ViewBuilder private func inProgress(model: IslandGlobalFilterModel) -> some View {
+        let filteredSessions = now.runningSessions.filter { model.matchesRunningSession($0) }
+        let includeRuns =
+            nav.selectedProjects.isEmpty && scope == .all && nav.tasksFlagFilters.isEmpty
+            && (nav.sourceFilter == nil || nav.sourceFilter == .agentRun)
+        let filteredRuns = includeRuns ? now.runningRuns : []
+        let total = filteredSessions.count + filteredRuns.count
         if total > 0 {
             IslandSection(id: "now:in-progress", title: "In progress", count: "\(total)") {
                 VStack(spacing: sizes.gap) {
-                    if !now.runningSessions.isEmpty {
-                        let groups = IslandProjectGroup.group(now.runningSessions, preserveItemOrder: true) { app.island.sessionProjects[$0.id] }
+                    if !filteredSessions.isEmpty {
+                        let groups = IslandProjectGroup.group(filteredSessions, preserveItemOrder: true) { app.island.sessionProjects[$0.id] }
                         IslandGroupedList(groups: groups) { runningSessionRow($0) }
                     }
-                    if !now.runningRuns.isEmpty {
-                        IslandList(items: now.runningRuns) { runningRunRow($0) }
+                    if !filteredRuns.isEmpty {
+                        IslandList(items: filteredRuns) { runningRunRow($0) }
                     }
                 }
             }
@@ -234,8 +267,16 @@ struct IslandNowTab: View {
 
     // MARK: - Schedule & Earlier today
 
-    @ViewBuilder private var schedule: some View {
-        let earlier = earlierEntries
+    @ViewBuilder private func schedule(model: IslandGlobalFilterModel) -> some View {
+        let projectFiltered = !nav.selectedProjects.isEmpty || scope != .all
+        let earlier = earlierEntries.filter { entry in
+            guard projectFiltered else { return true }
+            switch entry {
+            case let .meeting(meeting): return model.matchesProjectScope(projectID: meeting.project?.id)
+            case let .row(row): return model.matchesProjectScope(projectID: row.project?.id)
+            case .line: return false
+            }
+        }
         if !earlier.isEmpty {
             IslandSection(id: "now:earlier", title: "Earlier today", count: "\(earlier.count)", startsFolded: true) {
                 IslandList(items: earlier) { entry in
@@ -247,7 +288,22 @@ struct IslandNowTab: View {
                 }
             }
         }
-        let timeline = now.timeline.filter(Self.showsInSchedule)
+        let rawTimeline = now.timeline.filter(Self.showsInSchedule)
+        let matchingTimeline: [PaneItem] =
+            if !projectFiltered {
+                rawTimeline
+            } else {
+                rawTimeline.filter { item in
+                    switch item {
+                    case let .meeting(meeting): model.matchesProjectScope(projectID: meeting.project?.id)
+                    case let .row(row): model.matchesProjectScope(projectID: row.project?.id)
+                    case .now, .note: true
+                    default: false
+                    }
+                }
+            }
+        let hasScheduledRow = matchingTimeline.contains(where: Self.isScheduledRow)
+        let timeline = hasScheduledRow ? matchingTimeline : matchingTimeline.filter { if case .now = $0 { false } else { true } }
         let count = timeline.count(where: Self.isScheduledRow)
         IslandSection(id: "now:schedule", title: "Schedule", count: count == 0 ? nil : "\(count)") {
             if timeline.isEmpty {
@@ -261,7 +317,7 @@ struct IslandNowTab: View {
                     .padding(12)
                     .islandCard()
                 } else {
-                    Text("Nothing else today.")
+                    Text(projectFiltered ? "Nothing scheduled in this filter." : "Nothing else today.")
                         .font(sizes.text.body)
                         .foregroundStyle(.inkSecond)
                         .padding(12)

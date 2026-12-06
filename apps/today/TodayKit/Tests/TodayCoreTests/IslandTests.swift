@@ -910,11 +910,13 @@ struct IslandFeedTests {
 
         let prRow = try #require(app.island.now.needsYou.first { $0.recordPath == "\(TodayKinds.task)/t-pr" })
         #expect(prRow.recordSymbol == RecordKind.githubPR.symbol)
+        #expect(prRow.originKind == .githubPR)
         #expect(prRow.suggestedChanges.count == 1)
         #expect(prRow.target == .route(.task("t-pr")))
 
         let projectRow = try #require(app.island.now.needsYou.first { $0.recordPath == "\(TodayKinds.list)/lantern" })
         #expect(projectRow.recordSymbol == "folder.fill")
+        #expect(projectRow.project?.id == "lantern")
         #expect(projectRow.suggestedChanges.count == 1)
         #expect(projectRow.target == .route(.project("lantern")))
 

@@ -15,6 +15,7 @@ import UIKit
 /// Whether the island stands in place of the day's field.
 enum Island {
     static let key = "today.island"
+    static let blurBackdropKey = "today.island.blurBackdrop"
     static let room: CGFloat = 96
 }
 
@@ -219,7 +220,7 @@ enum IslandSheetRoute: Identifiable, Equatable {
     case detail(IslandDetail)
     case chat(id: UUID)
     case command(IslandCommandMode)
-    case filters(IslandTab)
+    case filters
     case projectPicker(IslandProjectPickerRequest)
 
     var id: String {
@@ -227,7 +228,7 @@ enum IslandSheetRoute: Identifiable, Equatable {
         case let .detail(detail): "detail:\(detail.id)"
         case let .chat(id): "chat:\(id.uuidString)"
         case let .command(mode): "command:\(mode.rawValue)"
-        case let .filters(tab): "filters:\(tab.rawValue)"
+        case .filters: "filters"
         case let .projectPicker(request): "picker:\(request.id.uuidString)"
         }
     }
@@ -237,10 +238,7 @@ enum IslandSheetRoute: Identifiable, Equatable {
     }
 
     var dismissal: IslandSheetDismissal {
-        switch self {
-        case .command, .projectPicker: .transient
-        case .detail, .chat, .filters: .persistent
-        }
+        .transient
     }
 
     var prefersLargeDetent: Bool {
@@ -330,21 +328,21 @@ enum IslandTaskFlagFilter: String, CaseIterable, Hashable, Identifiable {
             if case .chat = $0 { true } else { false }
         }
     }
-    func isFiltersOpen(for tab: IslandTab) -> Bool { sheet == .filters(tab) }
+    var isFiltersOpen: Bool { sheet == .filters }
 
-    /// Multi-select project filter shared by Tasks and Updates; empty means follow `scope`.
+    /// Multi-select project filter shared across Now, Tasks, and Updates; empty means follow `scope`.
     var selectedProjects: Set<String> = []
     /// Single-project convenience accessor preserved for row shortcuts and tests.
     var selectedProject: String? {
         get { selectedProjects.count == 1 ? selectedProjects.first : nil }
         set { selectedProjects = newValue.map { [IslandProjectOption.key($0)] } ?? [] }
     }
+    /// Global record-origin source filter shared across Now, Tasks, and Updates.
+    var sourceFilter: RecordKind?
     var tasksMode: IslandTasksMode = .open
     var tasksGroupBy: IslandTasksGrouping = .project
-    var tasksSourceFilter: RecordKind?
     var tasksFlagFilters: Set<IslandTaskFlagFilter> = []
     var updatesGroupBy: IslandUpdatesGrouping = .project
-    var updatesSourceFilter: RecordKind?
     var updatesUnreadOnly = false
 
     init() {
@@ -412,11 +410,11 @@ enum IslandTaskFlagFilter: String, CaseIterable, Hashable, Identifiable {
         }
     }
 
-    func openFilters(for tab: IslandTab) {
-        if sheet == .filters(tab) {
+    func openFilters() {
+        if sheet == .filters {
             closeSheet()
         } else {
-            openSheet(.filters(tab))
+            openSheet(.filters)
         }
     }
 
@@ -528,8 +526,8 @@ extension Island {
     }
 }
 
-/// The island: the tabs in one capsule of glass with the ⌘K search pill and the
-/// floating Moss chat button beside it. When multiple pages are visible in the
+/// The island: the tabs in one capsule of glass with global filters, the ⌘K search pill,
+/// and the floating Moss chat button beside it. When multiple pages are visible in the
 /// horizontal strip, a single sliding capsule spans the active page range.
 struct IslandBar: View {
     @Environment(\.sizes) private var sizes
@@ -542,23 +540,28 @@ struct IslandBar: View {
     var tabs: [IslandTab] = IslandTab.allCases
     var chatOpen = false
     var paletteOpen = false
+    var filtersOpen = false
+    var activeFilterCount = 0
     var compactPalette = false
     let pick: (IslandTab) -> Void
     let openPalette: () -> Void
+    var openFilters: (() -> Void)? = nil
     var openChat: (() -> Void)? = nil
 
     /// A fixed size drawn at the text size's scale, but never past what an iPhone has room for.
     private var scale: CGFloat { min(sizes.scale, 1.15) }
     private var roomy: Bool {
         #if os(macOS)
-        true
+        sizeClass != .compact
         #else
         sizeClass == .regular
         #endif
     }
 
+    private var compactChrome: Bool { (!roomy || compactPalette) && openFilters != nil }
+
     private var tabButtonWidth: CGFloat {
-        (roomy && !compactPalette ? 62 : 54) * scale
+        (roomy && !compactPalette ? 62 : (openFilters != nil ? 48 : 54)) * scale
     }
 
     private var resolvedRange: ClosedRange<Int>? {
@@ -568,8 +571,8 @@ struct IslandBar: View {
     }
 
     var body: some View {
-        GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 8) {
+        GlassEffectContainer(spacing: compactChrome ? 6 : 8) {
+            HStack(spacing: compactChrome ? 6 : 8) {
                 if tabs.count > 1 {
                     let buttonWidth = tabButtonWidth
                     HStack(spacing: 0) {
@@ -590,6 +593,9 @@ struct IslandBar: View {
                     .glassEffect(.regular.interactive(), in: Capsule())
                     .animation(.spring(response: 0.35, dampingFraction: 0.82), value: resolvedRange)
                     .layoutPriority(1)
+                }
+                if let openFilters {
+                    filtersButton(openFilters)
                 }
                 paletteButton
                 if let openChat {
@@ -633,9 +639,38 @@ struct IslandBar: View {
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
+    /// Global filter drawer toggle (`⌘F`) with active filter count badge.
+    private func filtersButton(_ action: @escaping () -> Void) -> some View {
+        let active = filtersOpen || activeFilterCount > 0
+        let buttonWidth: CGFloat = compactChrome ? 44 * scale : 48 * scale
+        return Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "line.3.horizontal.decrease")
+                    .font(.system(size: 15.5 * scale, weight: .semibold))
+                if activeFilterCount > 0 {
+                    Text("\(activeFilterCount)")
+                        .font(.system(size: 12 * scale, weight: .bold).monospacedDigit())
+                }
+            }
+            .foregroundStyle(active ? .ink : .inkSecond)
+            .padding(.horizontal, activeFilterCount > 0 ? 11 * scale : 0)
+            .frame(minWidth: buttonWidth, minHeight: 48 * scale)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(
+            active ? .regular.tint(TodayLook.ink.color.opacity(0.25)).interactive() : .regular.interactive(),
+            in: Capsule()
+        )
+        .help("Filters (⌘F)")
+        .accessibilityLabel("Filters")
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
     /// Search and capture: "⌘K" where there is a keyboard and room, a magnifier otherwise.
     private var paletteButton: some View {
         let showsShortcut = roomy && !compactPalette
+        let minWidth: CGFloat = compactChrome ? 44 * scale : 48 * scale
         return Button(action: openPalette) {
             HStack(spacing: 5) {
                 Image(systemName: "magnifyingglass").font(.system(size: 16 * scale, weight: .medium))
@@ -643,7 +678,7 @@ struct IslandBar: View {
             }
             .foregroundStyle(.ink)
             .padding(.horizontal, showsShortcut ? 14 : 0)
-            .frame(minWidth: 48, minHeight: 48 * scale)
+            .frame(minWidth: minWidth, minHeight: 48 * scale)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -655,11 +690,12 @@ struct IslandBar: View {
 
     /// Always-present floating Moss button (tap or swipe up on the bar) for Today's persistent chat.
     private func chatButton(_ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let minWidth: CGFloat = compactChrome ? 44 * scale : 48 * scale
+        return Button(action: action) {
             Image(systemName: "sparkles")
                 .font(.system(size: 16 * scale, weight: .semibold))
                 .foregroundStyle(chatOpen ? AnyShapeStyle(.ink) : AnyShapeStyle(.mossWords))
-                .frame(minWidth: 48, minHeight: 48 * scale)
+                .frame(minWidth: minWidth, minHeight: 48 * scale)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
