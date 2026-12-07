@@ -45,8 +45,7 @@ import TodayCore
         let to = across.map { min(Int($0.upperBound * scale), rep.pixelsWide) } ?? rep.pixelsWide
         var rows: [Int] = []
         for y in 0 ..< rep.pixelsHigh {
-            // Every third pixel across: a letter's stroke is wider than that at two pixels a point.
-            let inked = stride(from: from, to: to, by: 3).contains { x in zip(shade(x, y), plain).contains { abs($0 - $1) > 24.0 / 255 } }
+            let inked = stride(from: from, to: to, by: 1).contains { x in zip(shade(x, y), plain).contains { abs($0 - $1) > 24.0 / 255 } }
             if inked { rows.append(y) }
         }
         guard let first = rows.first, let last = rows.last else { throw Unreadable() }

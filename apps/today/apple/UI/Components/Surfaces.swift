@@ -279,8 +279,8 @@ struct PanelSurface: ViewModifier {
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .background {
                 shape.fill(fill)
-                    .overlay(shape.strokeBorder(Color.urgent.opacity(kind == .card(urgent: true) ? 1 : 0), lineWidth: 1.5))
                     .cardShadow(shown: isCard)
+                    .overlay(shape.strokeBorder(Color.urgent.opacity(kind == .card(urgent: true) ? 1 : 0), lineWidth: 1.5))
             }
     }
 

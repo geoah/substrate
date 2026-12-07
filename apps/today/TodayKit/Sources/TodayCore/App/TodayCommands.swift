@@ -629,15 +629,13 @@ public extension TodayApp {
         case let .requestPrep(taskID):
             guard let prepKind = day.discovery.prepBriefKind, !prepKind.isEmpty, let task = day.task(taskID) else { break }
             wrote(writes.requestPrep(kind: prepKind, task: task))
-        case let .executePrepAction(taskID, prepID, actionID, editedText, reviewEvent):
-            var edits: [String: String] = [:]
-            if let editedText { edits[actionID] = editedText }
+        case let .executePrepAction(taskID, prepID, actionID, payload):
             startPrepExecution(
-                taskID: taskID, prepID: prepID, onlyActionID: actionID, edits: edits, reviewEvent: reviewEvent,
+                taskID: taskID, prepID: prepID, onlyActionID: actionID, payloads: [actionID: payload],
                 day: day, state: state, writes: writes, now: now, out: &out)
-        case let .executeAllPrepActions(taskID, prepID, edits, reviewEvent):
+        case let .executeAllPrepActions(taskID, prepID, payloads):
             startPrepExecution(
-                taskID: taskID, prepID: prepID, onlyActionID: nil, edits: edits, reviewEvent: reviewEvent,
+                taskID: taskID, prepID: prepID, onlyActionID: nil, payloads: payloads,
                 day: day, state: state, writes: writes, now: now, out: &out)
         case let .cancelPrepAction(taskID):
             if state.prepRuns[taskID] != nil { out.append(.prepCancelled(task: taskID)) }
@@ -655,7 +653,7 @@ public extension TodayApp {
     }
 
     private func startPrepExecution(
-        taskID: String, prepID: String, onlyActionID: String?, edits: [String: String], reviewEvent: String?,
+        taskID: String, prepID: String, onlyActionID: String?, payloads: [String: JSONObject],
         day: Day, state: State, writes: TodayWrites, now: Date, out: inout [Event]
     ) {
         let signedIn = state.linked.link?.signedIn == true
@@ -669,10 +667,10 @@ public extension TodayApp {
         guard !selected.isEmpty else { return }
 
         let runID = writes.writes.newID()
-        func fail(_ message: String) {
+        func fail(_ message: String, edits: [String: JSONObject] = [:]) {
             let run = PrepRunDraft(
                 runID: runID, prepID: brief.id, prepKind: brief.kind, prepVersion: brief.version,
-                taskID: taskID, actionID: onlyActionID, phase: .failed(message), steps: [], edits: edits, reviewEvent: reviewEvent)
+                taskID: taskID, actionID: onlyActionID, phase: .failed(message), steps: [], edits: edits)
             out.append(.prepStarting(run))
         }
 
@@ -686,62 +684,82 @@ public extension TodayApp {
         }
 
         var steps: [PrepExecutionStep] = []
+        var diffByAction: [String: JSONObject] = [:]
         var needsCountdown = false
+
         for action in selected {
-            var payload = action.payload
-            switch action.callable {
-            case TodayKinds.githubSubmitReview:
-                guard day.discovery.githubSubmitReview == true else {
-                    fail("GitHub review tool is not installed in this repository.")
-                    return
-                }
-                let chosenEvent = reviewEvent ?? action.payload["event"]?.text ?? "approve"
-                payload["event"] = .string(chosenEvent)
-                if let body = edits[action.id] ?? action.payload["body"]?.text, !body.isEmpty {
-                    payload["body"] = .string(body)
-                }
-            case TodayKinds.slackPostMessage:
-                guard day.discovery.functions?.contains(TodayKinds.slackPostMessage) == true else {
-                    fail("Slack messaging tool is not installed in this repository.")
-                    return
-                }
-                let text = (edits[action.id] ?? action.payload["text"]?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else {
-                    fail("Reply text cannot be empty.")
-                    return
-                }
-                payload["text"] = .string(text)
-                needsCountdown = true
-            default:
-                guard day.discovery.functions?.contains(action.callable) == true else {
-                    fail("Required provider action is not installed in this repository.")
-                    return
-                }
-                if let edited = edits[action.id] {
-                    if payload["text"] != nil {
-                        payload["text"] = .string(edited)
-                    } else if payload["body"] != nil {
-                        payload["body"] = .string(edited)
+            guard let descriptor = day.discovery.actionFunctions?[action.callable] else {
+                fail("Function \(action.callable) is not installed in this repository.")
+                return
+            }
+            var merged = action.payload
+            if let override = payloads[action.id] {
+                for (key, value) in override {
+                    if case let .string(text) = value,
+                       text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       descriptor.arguments.first(where: { $0.name == key })?.required != true
+                    {
+                        merged[key] = nil
+                    } else if case .null = value {
+                        merged[key] = nil
+                    } else {
+                        merged[key] = value
                     }
                 }
             }
+
+            if let validationError = Self.validatePrepPayload(merged, against: descriptor) {
+                fail(validationError)
+                return
+            }
+
+            var diff = JSONObject()
+            for (key, value) in merged {
+                if action.payload[key] != value { diff[key] = value }
+            }
+            for (key, oldValue) in action.payload where merged[key] == nil && oldValue != .null {
+                diff[key] = .null
+            }
+            if !diff.isEmpty { diffByAction[action.id] = diff }
+
+            if descriptor.requiresCountdown { needsCountdown = true }
             steps.append(
                 PrepExecutionStep(
-                    actionID: action.id, label: action.label, callable: action.callable, payload: payload, idempotencyKey: writes.writes.newID()))
+                    actionID: action.id, label: action.label, callable: action.callable, payload: merged, idempotencyKey: writes.writes.newID()))
         }
 
         if needsCountdown {
             let run = PrepRunDraft(
                 runID: runID, prepID: brief.id, prepKind: brief.kind, prepVersion: brief.version,
                 taskID: taskID, actionID: onlyActionID, phase: .counting(until: now.addingTimeInterval(ReplyDraft.countdown)),
-                steps: steps, edits: edits, reviewEvent: reviewEvent)
+                steps: steps, edits: diffByAction)
             out.append(.prepCounting(run))
         } else {
             let run = PrepRunDraft(
                 runID: runID, prepID: brief.id, prepKind: brief.kind, prepVersion: brief.version,
                 taskID: taskID, actionID: onlyActionID, phase: .executing,
-                steps: steps, edits: edits, reviewEvent: reviewEvent)
+                steps: steps, edits: diffByAction)
             out.append(.prepStarting(run))
         }
+    }
+
+    private static func validatePrepPayload(_ payload: JSONObject, against descriptor: FunctionDescriptor) -> String? {
+        for arg in descriptor.arguments {
+            let val = payload[arg.name]
+            let present: Bool = switch val {
+            case nil, .some(.null): false
+            case let .some(.string(text)): !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            case let .some(.array(items)): !items.isEmpty
+            default: true
+            }
+            if arg.required && !present { return "\(arg.name) is required." }
+            if !arg.enumValues.isEmpty, case let .some(.string(text)) = val,
+               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               !arg.enumValues.contains(text)
+            {
+                return "Invalid choice '\(text)' for \(arg.name)."
+            }
+        }
+        return nil
     }
 }

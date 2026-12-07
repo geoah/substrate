@@ -636,6 +636,8 @@ struct StepWriteTests {
         fresh.prepBriefKind = ""
         #expect(fresh.stale(at: Date()) && fresh.githubSubmitReview == nil)
         fresh.githubSubmitReview = false
+        #expect(fresh.stale(at: Date()) && fresh.actionFunctions == nil)
+        fresh.actionFunctions = [:]
         #expect(!fresh.stale(at: Date()) && fresh.steps)
     }
 }

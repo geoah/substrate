@@ -321,14 +321,15 @@ struct TodayWrites {
             ])
     }
 
-    func approvePrep(kind: String, id: String, version: Int, edits: [String: String], reviewEvent: String?, at: Date) -> LocalWrite {
+    func approvePrep(kind: String, id: String, version: Int, edits: [String: JSONObject], at: Date) -> LocalWrite {
         var change: JSONObject = [
             "status": "approved",
             "decidedAt": Self.stamp(at),
         ]
         var ownerEdits: JSONObject = [:]
-        for (key, value) in edits { ownerEdits[key] = .string(value) }
-        if let reviewEvent, !reviewEvent.isEmpty { ownerEdits["reviewEvent"] = .string(reviewEvent) }
+        for (actionID, diff) in edits where !diff.isEmpty {
+            ownerEdits[actionID] = .object(diff)
+        }
         if !ownerEdits.isEmpty { change["ownerEdits"] = .object(ownerEdits) }
         return writes.change(kind, id, properties: change, version: version)
     }

@@ -29,8 +29,8 @@ struct IslandDetailPanel: View {
 
     @State private var showsOverlapOptions = false
     @State private var fallbackState = PaneViewState()
-    @State private var prepEdits: [String: String] = [:]
-    @State private var prepReviewEvents: [String: String] = [:]
+    @State private var prepPayloads: [String: JSONObject] = [:]
+    @State private var prepRawInputs: [String: String] = [:]
 
     private var state: PaneViewState { envState ?? fallbackState }
 
@@ -63,8 +63,8 @@ struct IslandDetailPanel: View {
         .environment(state)
         .onChange(of: detail.id) { _, _ in
             showsOverlapOptions = false
-            prepEdits = [:]
-            prepReviewEvents = [:]
+            prepPayloads = [:]
+            prepRawInputs = [:]
         }
     }
 
@@ -1062,25 +1062,18 @@ struct IslandDetailPanel: View {
 
         let busy = prep.state == .countdown || prep.state == .executing
         if !prep.actions.isEmpty {
-            let currentEdits = Dictionary(uniqueKeysWithValues: prep.actions.map { ($0.id, prepEdits[$0.id] ?? $0.editableText) })
-            let ghReview = prep.actions.first { $0.callable == TodayKinds.githubSubmitReview }
-            let activeReviewEvent = ghReview.flatMap { prepReviewEvents[$0.id] ?? $0.reviewEvent }
+            let currentPayloads = Dictionary(uniqueKeysWithValues: prep.actions.map { ($0.id, mergedPayload(for: $0)) })
 
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(prep.actions) { action in
-                    prepActionEditor(
-                        action,
-                        prep: prep,
-                        busy: busy,
-                        edits: currentEdits,
-                        reviewEvent: prepReviewEvents[action.id] ?? action.reviewEvent)
+                    prepActionEditor(action, prep: prep, busy: busy)
                 }
 
                 let supportedCount = prep.actions.filter(\.supported).count
                 HStack(spacing: 8) {
                     if supportedCount >= 2, let prepID = prep.prepID {
-                        Button("Approve Both") {
-                            pane.send(.executeAllPrepActions(task: prep.taskID, prepID: prepID, edits: currentEdits, reviewEvent: activeReviewEvent))
+                        Button(supportedCount == 2 ? "Approve Both" : "Approve All") {
+                            pane.send(.executeAllPrepActions(task: prep.taskID, prepID: prepID, payloads: currentPayloads))
                         }
                         .buttonStyle(.today(.primary))
                         .disabled(busy)
@@ -1103,18 +1096,26 @@ struct IslandDetailPanel: View {
         }
     }
 
+    private func mergedPayload(for action: TaskCard.PrepActionCard) -> JSONObject {
+        var out = action.payload
+        for field in action.fields where out[field.id] == nil && field.value != .null {
+            out[field.id] = field.value
+        }
+        if let edits = prepPayloads[action.id] {
+            for (key, value) in edits { out[key] = value }
+        }
+        return out
+    }
+
+    private func updatePayloadField(action: TaskCard.PrepActionCard, fieldID: String, value: JSONValue) {
+        var obj = mergedPayload(for: action)
+        obj[fieldID] = value
+        prepPayloads[action.id] = obj
+    }
+
     @ViewBuilder
-    private func prepActionEditor(
-        _ action: TaskCard.PrepActionCard, prep: TaskCard.PrepCard, busy: Bool, edits: [String: String], reviewEvent: String?
-    ) -> some View {
-        let textBinding = Binding(
-            get: { edits[action.id] ?? action.editableText },
-            set: { prepEdits[action.id] = $0 }
-        )
-        let eventBinding = Binding(
-            get: { reviewEvent ?? "approve" },
-            set: { prepReviewEvents[action.id] = $0 }
-        )
+    private func prepActionEditor(_ action: TaskCard.PrepActionCard, prep: TaskCard.PrepCard, busy: Bool) -> some View {
+        let payload = mergedPayload(for: action)
 
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -1133,44 +1134,18 @@ struct IslandDetailPanel: View {
                     .foregroundStyle(.inkSecond)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if action.callable == TodayKinds.githubSubmitReview {
-                Picker("Verdict", selection: eventBinding) {
-                    Text("Approve").tag("approve")
-                    Text("Comment").tag("comment")
-                }
-                .pickerStyle(.segmented)
-                .disabled(busy)
+
+            ForEach(action.fields) { field in
+                prepFieldEditor(field, action: action, value: payload[field.id] ?? field.value, busy: busy)
             }
-            TextField(
-                action.callable == TodayKinds.githubSubmitReview ? "Review comment" : "Draft reply",
-                text: textBinding,
-                axis: .vertical
-            )
-            .textFieldStyle(.plain)
-            .font(sizes.text.footnote)
-            .padding(8)
-            .background(TodayLook.fillQuiet.color, in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous))
-            .disabled(busy)
 
             if let reason = action.unsupportedReason, !action.supported {
                 Text(reason)
                     .font(sizes.font(.caption))
                     .foregroundStyle(.cautionWords)
             } else if let prepID = prep.prepID {
-                let buttonTitle: String =
-                    if action.callable == TodayKinds.githubSubmitReview {
-                        (reviewEvent ?? "approve") == "comment" ? "Post Comment" : "Approve PR"
-                    } else if action.callable == TodayKinds.slackPostMessage {
-                        "Send Reply"
-                    } else {
-                        action.label
-                    }
-                Button(buttonTitle) {
-                    pane.send(
-                        .executePrepAction(
-                            task: prep.taskID, prepID: prepID, actionID: action.id,
-                            editedText: textBinding.wrappedValue,
-                            reviewEvent: action.callable == TodayKinds.githubSubmitReview ? eventBinding.wrappedValue : nil))
+                Button(action.label) {
+                    pane.send(.executePrepAction(task: prep.taskID, prepID: prepID, actionID: action.id, payload: payload))
                 }
                 .buttonStyle(.today(.secondary))
                 .disabled(busy)
@@ -1179,6 +1154,135 @@ struct IslandDetailPanel: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(TodayLook.fillQuiet.color.opacity(0.45), in: RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func prepFieldEditor(
+        _ field: TaskCard.PrepActionField, action: TaskCard.PrepActionCard, value: JSONValue, busy: Bool
+    ) -> some View {
+        let rawKey = "\(action.id):\(field.id)"
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Text(field.required ? "\(field.label) *" : field.label)
+                    .font(sizes.font(.caption).weight(.medium))
+                    .foregroundStyle(.inkSecond)
+                if !field.description.isEmpty {
+                    Text("— \(field.description)")
+                        .font(sizes.font(.caption))
+                        .foregroundStyle(.inkQuiet)
+                        .lineLimit(1)
+                }
+            }
+
+            switch field.kind {
+            case let .choice(options):
+                let selection = Binding<String>(
+                    get: { value.stringValue ?? (field.required ? (options.first ?? "") : "") },
+                    set: { next in
+                        updatePayloadField(action: action, fieldID: field.id, value: next.isEmpty ? .null : .string(next))
+                    }
+                )
+                if options.count <= 3 && field.required {
+                    Picker(field.label, selection: selection) {
+                        ForEach(options, id: \.self) { opt in Text(opt.capitalized).tag(opt) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .disabled(busy)
+                } else {
+                    Picker(field.label, selection: selection) {
+                        if !field.required { Text("Unset").tag("") }
+                        ForEach(options, id: \.self) { opt in Text(opt).tag(opt) }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .disabled(busy)
+                }
+
+            case .toggle:
+                let toggle = Binding<Bool>(
+                    get: { value.bool ?? false },
+                    set: { updatePayloadField(action: action, fieldID: field.id, value: .bool($0)) }
+                )
+                Toggle(field.label, isOn: toggle)
+                    .font(sizes.text.footnote)
+                    .disabled(busy)
+
+            case let .text(multiline):
+                let textBinding = Binding<String>(
+                    get: { value.stringValue ?? "" },
+                    set: { updatePayloadField(action: action, fieldID: field.id, value: .string($0)) }
+                )
+                TextField(field.label, text: textBinding, axis: multiline ? .vertical : .horizontal)
+                    .textFieldStyle(.plain)
+                    .font(sizes.text.footnote)
+                    .padding(8)
+                    .background(TodayLook.fillQuiet.color, in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous))
+                    .disabled(busy)
+
+            case .integer:
+                let intBinding = Binding<String>(
+                    get: { prepRawInputs[rawKey] ?? value.int.map(String.init) ?? "" },
+                    set: { next in
+                        prepRawInputs[rawKey] = next
+                        let trimmed = next.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if trimmed.isEmpty {
+                            updatePayloadField(action: action, fieldID: field.id, value: .null)
+                        } else if let n = Int(trimmed) {
+                            updatePayloadField(action: action, fieldID: field.id, value: .number(Decimal(n)))
+                        }
+                    }
+                )
+                TextField(field.label, text: intBinding)
+                    .textFieldStyle(.plain)
+                    .font(sizes.text.footnote.monospacedDigit())
+                    .padding(8)
+                    .background(TodayLook.fillQuiet.color, in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous))
+                    .disabled(busy)
+
+            case .number:
+                let decBinding = Binding<String>(
+                    get: { prepRawInputs[rawKey] ?? value.decimal.map { "\($0)" } ?? "" },
+                    set: { next in
+                        prepRawInputs[rawKey] = next
+                        let trimmed = next.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if trimmed.isEmpty {
+                            updatePayloadField(action: action, fieldID: field.id, value: .null)
+                        } else if let d = Decimal(string: trimmed) {
+                            updatePayloadField(action: action, fieldID: field.id, value: .number(d))
+                        }
+                    }
+                )
+                TextField(field.label, text: decBinding)
+                    .textFieldStyle(.plain)
+                    .font(sizes.text.footnote.monospacedDigit())
+                    .padding(8)
+                    .background(TodayLook.fillQuiet.color, in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous))
+                    .disabled(busy)
+
+            case .json:
+                let jsonBinding = Binding<String>(
+                    get: {
+                        prepRawInputs[rawKey] ?? (value == .null ? "" : value.jsonText)
+                    },
+                    set: { next in
+                        prepRawInputs[rawKey] = next
+                        let trimmed = next.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if trimmed.isEmpty {
+                            updatePayloadField(action: action, fieldID: field.id, value: .null)
+                        } else if let data = trimmed.data(using: .utf8), let parsed = try? JSONValue(data: data) {
+                            updatePayloadField(action: action, fieldID: field.id, value: parsed)
+                        }
+                    }
+                )
+                TextField(field.label, text: jsonBinding, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(sizes.font(.caption).monospaced())
+                    .padding(8)
+                    .background(TodayLook.fillQuiet.color, in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous))
+                    .disabled(busy)
+            }
+        }
     }
 
     // MARK: - Session Detail (1. Info, 2. Related records, 3. Actions)

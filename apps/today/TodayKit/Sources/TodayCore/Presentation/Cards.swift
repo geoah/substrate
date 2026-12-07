@@ -1,4 +1,5 @@
 import Foundation
+import SubstrateCore
 
 // What an open row, a meeting and a row of updates hold: one type per card
 // the design guide draws.
@@ -1026,6 +1027,37 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
+    /// One schema-driven editable field rendered on a Chief of Staff preparation action card.
+    public struct PrepActionField: Codable, Equatable, Hashable, Sendable, Identifiable {
+        public enum Kind: Codable, Equatable, Hashable, Sendable {
+            case text(multiline: Bool)
+            case choice([String])
+            case toggle
+            case integer
+            case number
+            case json
+        }
+
+        public var id: String
+        public var label: String
+        public var description: String
+        public var kind: Kind
+        public var required: Bool
+        public var value: JSONValue
+
+        public init(
+            id: String, label: String, description: String = "", kind: Kind = .text(multiline: false),
+            required: Bool = false, value: JSONValue = .null
+        ) {
+            self.id = id
+            self.label = label
+            self.description = description
+            self.kind = kind
+            self.required = required
+            self.value = value
+        }
+    }
+
     /// Editable, human-approved provider action rendered on a Chief of Staff preparation brief.
     public struct PrepActionCard: Codable, Equatable, Hashable, Sendable, Identifiable {
         public var id: String
@@ -1033,25 +1065,30 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
         public var callable: String
         public var label: String
         public var summary: String
-        public var editableText: String
-        public var reviewEvent: String?
+        public var fields: [PrepActionField]
+        public var payload: JSONObject
+        public var effect: String
+        public var approval: String
         public var targetLabel: String?
         public var supported: Bool
         public var unsupportedReason: String?
         public var requiresCountdown: Bool
 
         public init(
-            id: String, kind: String, callable: String, label: String, summary: String = "", editableText: String = "",
-            reviewEvent: String? = nil, targetLabel: String? = nil, supported: Bool = true, unsupportedReason: String? = nil,
-            requiresCountdown: Bool = false
+            id: String, kind: String, callable: String, label: String, summary: String = "",
+            fields: [PrepActionField] = [], payload: JSONObject = [:], effect: String = "none",
+            approval: String = "none", targetLabel: String? = nil, supported: Bool = true,
+            unsupportedReason: String? = nil, requiresCountdown: Bool = false
         ) {
             self.id = id
             self.kind = kind
             self.callable = callable
             self.label = label
             self.summary = summary
-            self.editableText = editableText
-            self.reviewEvent = reviewEvent
+            self.fields = fields
+            self.payload = payload
+            self.effect = effect
+            self.approval = approval
             self.targetLabel = targetLabel
             self.supported = supported
             self.unsupportedReason = unsupportedReason

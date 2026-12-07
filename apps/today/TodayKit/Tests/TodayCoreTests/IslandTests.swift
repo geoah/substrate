@@ -492,6 +492,7 @@ struct IslandSourceTests {
         fresh.memoryRelations = false
         fresh.prepBriefKind = ""
         fresh.githubSubmitReview = false
+        fresh.actionFunctions = [:]
         #expect(!fresh.stale(at: Date()))
         var upgrading = fresh
         upgrading.present = [TodayKinds.session]

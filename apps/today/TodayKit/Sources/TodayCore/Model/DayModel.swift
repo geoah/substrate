@@ -1198,12 +1198,11 @@ public struct PrepRunDraft: Codable, Equatable, Sendable {
     public var actionID: String?
     public var phase: Phase
     public var steps: [PrepExecutionStep]
-    public var edits: [String: String]
-    public var reviewEvent: String?
+    public var edits: [String: JSONObject]
 
     public init(
         runID: String, prepID: String, prepKind: String, prepVersion: Int, taskID: String, actionID: String? = nil,
-        phase: Phase, steps: [PrepExecutionStep], edits: [String: String] = [:], reviewEvent: String? = nil
+        phase: Phase, steps: [PrepExecutionStep], edits: [String: JSONObject] = [:]
     ) {
         self.runID = runID
         self.prepID = prepID
@@ -1214,6 +1213,5 @@ public struct PrepRunDraft: Codable, Equatable, Sendable {
         self.phase = phase
         self.steps = steps
         self.edits = edits
-        self.reviewEvent = reviewEvent
     }
 }
