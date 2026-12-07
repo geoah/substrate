@@ -128,6 +128,10 @@ extension DayEngine {
         switch rule {
         case .due:
             // Due today, or was due: one that is due on a later day is not here for that.
+            // A suggestion stands here only once a check has confirmed it is the owner's and still open.
+            if task.isProposed {
+                guard let advice = advice(task), advice.checkedAt != nil, advice.verdict == .show else { return nil }
+            }
             let reached = (task.dueAt.map { $0 < day.startOfTomorrow } ?? false) || (task.dueDay.map { $0 <= day.today } ?? false)
             return reached ? dueWords(task) : nil
         case .waiting:
@@ -223,9 +227,9 @@ extension DayEngine {
     /// The rules a thing may stand in Next under. An open task: any. A
     /// step stands as itself only when it is due or was put on today
     /// itself; otherwise it is reached through its task. A suggestion: only
-    /// where someone is waiting.
+    /// when a check confirmed it is due or someone is waiting.
     func nextRules(for task: TaskItem) -> [NextRule] {
-        if task.isProposed { return [.waiting] }
+        if task.isProposed { return [.due, .waiting] }
         if isStep(task) { return [.due, .planned] }
         return NextRule.allCases
     }
@@ -281,8 +285,9 @@ extension DayEngine {
     // MARK: The order
 
     /// Where a thing stands in Next, least first: the owner's High flag,
-    /// then its rule, then a flagged project's before the rest, then its
-    /// own flag (Medium before Low before none), then the most recent.
+    /// then its rule, then the tasks the owner took on before the ones only
+    /// suggested, then a flagged project's before the rest, then its own
+    /// flag (Medium before Low before none), then the most recent.
     ///
     /// Where someone is waiting (rule 2) the order is theirs and not the
     /// flags': the tasks the owner took on before the ones only suggested,
@@ -293,7 +298,8 @@ extension DayEngine {
             return (ownHigh(task) ? 0 : 1, entry.rule.rawValue, task.isProposed ? 1 : 0, 0, waitingSince(task).timeIntervalSince1970, task.id)
         }
         return (
-            ownHigh(task) ? 0 : 1, entry.rule.rawValue, task.list.map(facts.flagged.contains) == true ? 0 : 1,
+            ownHigh(task) ? 0 : 1, entry.rule.rawValue,
+            (task.isProposed ? 2 : 0) + (task.list.map(facts.flagged.contains) == true ? 0 : 1),
             // A suggestion's flag is what the assistant suggests, not a flag of the owner's.
             task.isProposed ? 3 : rank(orderFlag(task)), -heard(task).timeIntervalSince1970, task.id
         )

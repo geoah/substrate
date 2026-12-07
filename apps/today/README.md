@@ -678,10 +678,10 @@ The rules are the engine's, and a test pins each:
 - **A reminder asks for the permission.** The app asks to send notifications
   when there is a reminder to plan, not when something is ticked.
 - **Tasks and suggested tasks, nothing else.** A suggested task is a task in
-  `proposed`. The day draws one only where someone is waiting for it, as a
-  row of Next, three at most. The ones that wait for an answer are listed
-  with the open tasks on their page, and every one is answered on the
-  suggested tasks' page ([below](#the-pages)).
+  `proposed`. The day draws one only where a check confirmed it is due or someone
+  is waiting for it, as a row of Next, three at most. The ones that wait for an
+  answer are listed with the open tasks on their page, and every one is answered
+  on the suggested tasks' page ([below](#the-pages)).
 - **Nothing is joined to a meeting.** A meeting's line is its purpose or
   nothing, and its card holds what its dossier holds: the records that bear
   on it, each with the line that proves it and why, what to raise, what the
