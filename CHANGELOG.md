@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.129.0](https://github.com/geoah/substrate/compare/v0.128.0...v0.129.0) (2026-12-07)
+
+
+### Added
+
+* **today:** add global filters, panel focus blur setting, and dismiss on outside click or Esc ([#1579](https://github.com/geoah/substrate/issues/1579)) ([20f16eb](https://github.com/geoah/substrate/commit/20f16eb9f0f8d11cb1a57b8c54298c2b5d6fb265))
+* **today:** island UI, provider URL hydrators, and temporal neighborhood query ([#1576](https://github.com/geoah/substrate/issues/1576)) ([ea8adc0](https://github.com/geoah/substrate/commit/ea8adc04465025d1f8fe32d43e0c14c2d8f2cde7))
+* **today:** keep Schedule unfiltered, rename Filters to Focus, and persist Focus state ([#1582](https://github.com/geoah/substrate/issues/1582)) ([9b8e935](https://github.com/geoah/substrate/commit/9b8e935c090fc794f461148ef3caf07b962914a3))
+* **today:** one row for a task on every list, and next says when it holds more ([c04a23b](https://github.com/geoah/substrate/commit/c04a23bb4fa9de10f4327df8820fec2f8fb4c342))
+* **today:** schema-driven prep actions & macOS layout test fixes ([#1587](https://github.com/geoah/substrate/issues/1587)) ([501e8f5](https://github.com/geoah/substrate/commit/501e8f5b26f043f18a77f8bfc73a0494d629b8af))
+* **today:** schema-driven prep actions and macOS layout test fixes ([501e8f5](https://github.com/geoah/substrate/commit/501e8f5b26f043f18a77f8bfc73a0494d629b8af))
+* **today:** the day is three named parts, updates, next and today ([66f6324](https://github.com/geoah/substrate/commit/66f6324e5e33b62e5c0f155121b75b54de2d4f43))
+* **today:** unify column headers and move priorities into global filters ([#1580](https://github.com/geoah/substrate/issues/1580)) ([85c8ebc](https://github.com/geoah/substrate/commit/85c8ebce508bb566d7eb87ffc194910d7186edb6))
+* **today:** unify project flags into priorities and support additive project+priority filters ([#1581](https://github.com/geoah/substrate/issues/1581)) ([dca32bc](https://github.com/geoah/substrate/commit/dca32bcbcbd0ef6f0f195298d49660c8d599a95d))
+
+
+### Fixed
+
+* **today,ci:** coalesce routine suggestion re-checks and fix audit + providers e2e ([#1583](https://github.com/geoah/substrate/issues/1583)) ([5d27573](https://github.com/geoah/substrate/commit/5d27573438fe78216736892c0ddc543b9de2f34e))
+* **today:** every example in the tests, comments and documents takes a fixture's invented name ([#1572](https://github.com/geoah/substrate/issues/1572)) ([ecb557d](https://github.com/geoah/substrate/commit/ecb557d8e7a3b1334c59be77dcad59f29ea50035))
+* **today:** pass source.url string to pane.openURL in IslandInspector ([#1577](https://github.com/geoah/substrate/issues/1577)) ([d30d21a](https://github.com/geoah/substrate/commit/d30d21abf78733d488c29ca92c6d3a09849da6b1))
+
 ## [0.128.0](https://github.com/geoah/substrate/compare/v0.127.0...v0.128.0) (2026-12-03)
 
 
