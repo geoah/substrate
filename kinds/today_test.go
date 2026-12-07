@@ -547,9 +547,10 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	}
 	// Version 9 kept version 8's shapes; version 10 added optional `session.list`;
 	// version 11 enables `embed: true` on `dossier.purpose` and `advice.reason`;
-	// version 12 coalesces fewer than six routine unchanged 20h-24h suggestion re-checks.
-	if version != 12 {
-		t.Errorf("the today package is at version %v, want 12", version)
+	// version 12 coalesces fewer than six routine unchanged 20h-24h suggestion re-checks;
+	// version 13 resolves the owner's `@you` tags unconditionally past MAX_TAGS and clarifies direct `@you` group asks in checker.prompt.txt.
+	if version != 13 {
+		t.Errorf("the today package is at version %v, want 13", version)
 	}
 	property := func(kind, name string) map[string]any {
 		t.Helper()
@@ -2015,6 +2016,15 @@ text = gather._mentions(host, " ".join("<@U%d>" % i for i in range(9)) + " <@UBE
 assert len([r for r in host.records.reads if r[0] == (SLACK_USER,)]) == gather.MAX_TAGS == 6 and text.count("@someone") == 10, (text, host.records.reads)
 host = Host(world)
 assert gather._mentions(host, "<@UBEN> and <@UADA>", {}, {SLACK_USER + "/u-ada"}) == "@Ben Ortiz and @you"
+# The owner's own tag still resolves to "@you" past MAX_TAGS while keeping lookups bounded.
+host = Host(world)
+many_text = gather._mentions(host, " ".join("<@U%d>" % i for i in range(9)) + " <@UADA>", {}, set(), {"UADA"})
+assert len([r for r in host.records.reads if r[0] == (SLACK_USER,)]) == gather.MAX_TAGS == 6 and many_text.endswith(" @you"), (many_text, host.records.reads)
+group_msg = said("group1", "2026-11-18T09:00:00Z", "u-ben", "Reminder: " + " ".join("<@U%d>" % i for i in range(9)) + " <@UADA> please update the sheet.", "c-launch")
+host = Host(world)
+owner_rec = gather.owner_of(host, {})
+gather.chat_identities(host, owner_rec, [])
+assert gather._message(host, group_msg, {}, {"_owner": set(owner_rec["users"]), "_owner_ids": set(owner_rec["slack_user_ids"])})["text"].endswith("@you please update the sheet.")
 # The text is cut to its cap before its tags are read: a tag past the cut costs nothing.
 long_ = said("big", "2026-11-18T09:00:00Z", "u-ben", "x" * 1500 + " <@UCLEO>", "c-launch")
 host = Host(world)
@@ -2661,10 +2671,18 @@ assert not found and text.startswith("Cleo: Nothing of note."), text
 lost = copy.deepcopy(desk)
 lost[TRANSCRIPT]["x1"]["properties"]["text"] = "Cleo: " + "Nothing of note. " * 400
 assert packet_of("p4", lost)[0]["incomplete"] == ["meeting: the part the task came from was not found in the transcript, and its opening is shown"]
-# Tags are read as names for six people a message, after the cut; a list whose cursor never moves ends.
+# Tags are read as names for six people a message, after the cut; owner tags still resolve past MAX_TAGS; a list whose cursor never moves ends.
 host = Host(desk)
 evidence._mentions(host, " ".join("<@U%d>" % i for i in range(9)), {}, set())
 assert len([r for r in host.records.reads if r[0] == (SLACK_USER,)]) == evidence.MAX_TAGS == 6, host.records.reads
+host = Host(desk)
+many_ev = evidence._mentions(host, " ".join("<@U%d>" % i for i in range(9)) + " <@UADA>", {}, set(), owner_user_ids={"UADA"})
+assert len([r for r in host.records.reads if r[0] == (SLACK_USER,)]) == evidence.MAX_TAGS == 6 and many_ev.endswith(" @you"), (many_ev, host.records.reads)
+crowd_store = copy.deepcopy(desk)
+crowd_store[SLACK]["p1_crowd"] = said("p1_crowd", "2026-11-18T10:15:00Z", "u-cleo", "Ping " + " ".join("<@U%d>" % i for i in range(9)) + " <@UADA> please fill in the sheet.", "c-launch", parent=ref(SLACK, "s1"))
+crowd_store[TASK]["p_crowd"] = task("p_crowd", "2026-11-18T10:20:00Z", "Fill in the sheet", "proposed", origin=ref(SLACK, "s1"), originAt="2026-11-18T10:00:00Z")
+crowd_pkt, _ = packet_of("p_crowd", crowd_store)
+assert any(m["path"] == SLACK + "/p1_crowd" and "@you please fill in the sheet." in m["text"] for m in crowd_pkt["source"]["messages"]), crowd_pkt["source"]["messages"]
 host = Host(desk)
 host.records = Stuck([desk[TASK]["p1"]])
 assert len(evidence._list(host, [TASK], limit=1000)) == 2 and host.records.calls == 2, host.records.calls

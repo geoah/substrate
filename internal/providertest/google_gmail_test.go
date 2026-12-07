@@ -516,3 +516,48 @@ func message(t *testing.T, ds substrate.Dataset, id string) string {
 	t.Fatalf("message %s is not mirrored", id)
 	return ""
 }
+
+// TestGoogleGmailFifteenMinuteCadence verifies syncFrequency: "every15m" is skipped
+// 5 minutes after syncing and due 15 minutes after syncing.
+func TestGoogleGmailFifteenMinuteCadence(t *testing.T) {
+	requirePython(t)
+	t.Parallel()
+	_, ds := newCoreDataset(t)
+	install(t, ds, googleDir, nil)
+	fake := &fakeGmailBoxes{boxes: map[string]*gmailBox{
+		fakeToken: {historyID: "9000", prefix: "m"},
+	}}
+	fake.start(t)
+	mustPut(t, ds, substrate.PutInput{
+		Kind: googleAccountKind, ID: "acct-15m", Properties: map[string]any{"enabledGmail": true},
+	})
+	config := func(props map[string]any) map[string]any {
+		cfg := stepConfig(googleAccountKind, "acct-15m", props)
+		cfg["inputs"] = map[string]any{"client": map[string]any{
+			"properties": map[string]any{"apiBase": fake.ts.URL},
+		}}
+		return cfg
+	}
+
+	// 5 minutes since last sync: not due yet, makes zero API calls.
+	baseRecent := syncProps(map[string]any{
+		"enabledGmail": true, "syncFrequency": "every15m", "backfillDepth": "all",
+		"gmailLastSyncedAt": ago(5 * time.Minute), "gmailBackfillAnchorAt": ago(48 * time.Hour),
+		"gmailHistoryId": "9000",
+	})
+	newStepper(t, ds, googleGmailSyncFn, config(baseRecent)).drain(nil)
+	if len(fake.callsOf(fakeToken)) != 0 {
+		t.Fatalf("calls after 5m = %v, want none", fake.callsOf(fakeToken))
+	}
+
+	// 15 minutes since last sync: due and syncs cleanly.
+	baseDue := syncProps(map[string]any{
+		"enabledGmail": true, "syncFrequency": "every15m", "backfillDepth": "all",
+		"gmailLastSyncedAt": ago(15 * time.Minute), "gmailBackfillAnchorAt": ago(48 * time.Hour),
+		"gmailHistoryId": "9000",
+	})
+	newStepper(t, ds, googleGmailSyncFn, config(baseDue)).drain(nil)
+	if len(fake.callsOf(fakeToken)) == 0 {
+		t.Fatal("calls after 15m = none, want scheduled sync to run")
+	}
+}

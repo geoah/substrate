@@ -108,8 +108,8 @@ data:
           && change.actorType == "function")
     callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/google/syncgmail
 ---
-# Gmail's steady-state re-sync: hourly, honoring each account's syncFrequency.
-# Hourly is also what keeps a historyId inside Google's retention window.
+# Gmail's steady-state re-sync: every 15 minutes, honoring each account's
+# syncFrequency (hourly/daily accounts skip without calling Gmail).
 kind: substrate.reamde.dev/core/trigger
 metadata:
   id: google-gmail-scheduled
@@ -119,7 +119,7 @@ data:
     label: Gmail scheduled sync
     source:
       schedule:
-        recurrence: "FREQ=HOURLY"
+        recurrence: "FREQ=MINUTELY;INTERVAL=15"
         timezone: Europe/London
         startsAt: "2025-01-06T09:00:00Z"
     callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/google/syncgmail
@@ -144,7 +144,7 @@ data:
           && change.actorType == "function")
     callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/google/synccalendar
 ---
-# Calendar's steady-state re-sync.
+# Calendar's steady-state re-sync: every 15 minutes, honoring syncFrequency.
 kind: substrate.reamde.dev/core/trigger
 metadata:
   id: google-calendar-scheduled
@@ -154,7 +154,7 @@ data:
     label: Google Calendar scheduled sync
     source:
       schedule:
-        recurrence: "FREQ=HOURLY"
+        recurrence: "FREQ=MINUTELY;INTERVAL=15"
         timezone: Europe/London
         startsAt: "2025-01-06T09:00:00Z"
     callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/google/synccalendar
@@ -284,9 +284,8 @@ data:
           && change.actorType == "function")
     callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/google/syncdrive
 ---
-# Drive's steady-state re-sync: hourly, honoring each account's syncFrequency.
-# Hourly is also what keeps a changes start page token inside Google's
-# retention window.
+# Drive's steady-state re-sync: every 15 minutes, honoring each account's
+# syncFrequency and keeping changes start page tokens inside retention.
 kind: substrate.reamde.dev/core/trigger
 metadata:
   id: google-drive-scheduled
@@ -296,7 +295,7 @@ data:
     label: Google Drive scheduled sync
     source:
       schedule:
-        recurrence: "FREQ=HOURLY"
+        recurrence: "FREQ=MINUTELY;INTERVAL=15"
         timezone: Europe/London
         startsAt: "2025-01-06T09:00:00Z"
     callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/google/syncdrive

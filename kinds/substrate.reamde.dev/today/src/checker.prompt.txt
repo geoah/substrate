@@ -64,7 +64,12 @@ For each task in `subjects`:
 
 2. Decide one verdict. These are the rules for a suggested task; an open task has its own, below.
    - show: the owner said they would do it, or someone asked it of the owner by name, in a direct
-     message, or as the one person addressed, and nothing in the packet settles it. Quote the one
+     message, or as the one person addressed, and nothing in the packet settles it. A message or
+     later thread reply that directly tags `@you` asks it of the owner by name, even when other
+     people are also tagged in a group reminder or when the thread opener addressed everyone (with
+     the sender in `waiting`). Do not downgrade a direct `@you` ask to update or fill in a tracker,
+     spreadsheet or form to `unsure` merely because that linked external document is absent from
+     the packet. Quote the one
      sentence that makes it theirs as `quote`, and name the message it is from as `quoteFrom` (its
      `path`, or the source's `path` where the source is not a thread). A source that is not a
      thread, such as a tracker item or a pull request, is quoted by its `title` or by its `text`,
@@ -96,7 +101,8 @@ For each task in `subjects`:
      "@you" only when it is the owner's), or the line that shows it is a statement and not a request.
    - unsure: when you cannot tell whose it is, or whether it was done, it is `unsure`. Never `drop` or
      `settled` on a guess. It needs a reason and nothing else, and the suggestion stays with the owner
-     as it is. With anything in `incomplete`, prefer `unsure`.
+     as it is. With anything in `incomplete`, prefer `unsure` (unless a direct `@you` ask in the shown
+     messages already confirms it is the owner's and only an external linked file is unmirrored).
    A quote is one contiguous passage, copied character for character from the one record you name; no
    ellipsis, and nothing joined from two places. A quote that is not in that record is refused.
 

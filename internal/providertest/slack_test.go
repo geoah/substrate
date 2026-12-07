@@ -735,3 +735,76 @@ func TestSlackParentCarriesLatestReplyAt(t *testing.T) {
 		t.Fatal("a message with no replies carries latestReplyAt")
 	}
 }
+
+// TestSlackWatchedThreadsDrainNewestFirst: a multi-day `replies` backlog
+// drains newest watched threads ahead of older ones, while keeping any
+// in-flight thread pagination first.
+func TestSlackWatchedThreadsDrainNewestFirst(t *testing.T) {
+	requireUV(t)
+	t.Parallel()
+	ds, _ := slackDataset(t)
+	f := newFakeSlack(t)
+	f.channels = []map[string]any{slackChannel("C1")}
+	f.history["C1"] = []map[string]any{slackMessage("1700000000.000100", slackOwner)}
+	slackSetup(t, ds, f)
+	slackRun(t, ds, f, nil)
+
+	const older, middle, newest = "1680000000.000100", "1690000000.000100", "1700500000.000100"
+	before := len(f.threadOrder())
+	slackRun(t, ds, f, map[string]any{"streamCursors": map[string]any{
+		"phase": "replies", "cursor": "", "convs": []any{}, "fresh": []any{}, "cold": false,
+		"threads": []any{[]any{"C1", older}, []any{"C1", newest}, []any{"C1", middle}},
+	}})
+	calls := f.threadOrder()[before:]
+	want := []string{"C1 " + newest, "C1 " + middle, "C1 " + older}
+	if !slices.Equal(calls, want) {
+		t.Fatalf("watched thread order = %v, want newest-first %v", calls, want)
+	}
+}
+
+// TestSlackFreshPassRediscoversNewConversation: a resumed walk past `history`
+// whose `freshListedAt` is stale re-lists conversations, mirrors a newly
+// created conversation, and pulls its recent history without resetting the
+// backlog.
+func TestSlackFreshPassRediscoversNewConversation(t *testing.T) {
+	requireUV(t)
+	t.Parallel()
+	ds, _ := slackDataset(t)
+	f := newFakeSlack(t)
+	f.channels = []map[string]any{slackChannel("C1")}
+	f.history["C1"] = []map[string]any{slackMessage("1700000000.000100", slackOwner)}
+	slackSetup(t, ds, f, [2]string{"DRAIN_CALLS = 300", "DRAIN_CALLS = 16"})
+	slackRun(t, ds, f, nil)
+
+	const recentReply = "recent dm reply"
+	newDM := slackChannel("D2")
+	newDM["is_channel"] = false
+	newDM["is_im"] = true
+	f.channels = append(f.channels, newDM)
+	msg := slackMessage(fmt.Sprintf("%d.000100", time.Now().UTC().Add(-2*time.Minute).Unix()), slackOwner)
+	msg["text"] = recentReply
+	f.history["D2"] = []map[string]any{msg}
+
+	files := make([]any, 0, 20)
+	for i := range 20 {
+		files = append(files, fmt.Sprintf("F%04d", i))
+	}
+	slackRun(t, ds, f, map[string]any{"streamCursors": map[string]any{
+		"phase": "files", "cursor": "", "files": files, "convs": []any{"C1"},
+		"fresh": []any{}, "freshListedAt": time.Now().UTC().Add(-2 * time.Hour).Unix(), "cold": false,
+	}})
+
+	if n := f.callsTo("conversations.history D2"); n != 1 {
+		t.Fatalf("conversations.history D2 calls = %d, want 1", n)
+	}
+	var found bool
+	for _, r := range listLive(t, ds, slackPackage+"/message") {
+		if r.Properties["text"] == recentReply {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("newly created DM message was not mirrored during fresh pass")
+	}
+}

@@ -1135,7 +1135,8 @@ struct IslandFeedTests {
         #expect(app.island.now.topNext.first?.row.line == "Due today")
         let topNeedsYou = try #require(app.island.now.needsYou.first)
         #expect(topNeedsYou.id == "next:s-today" && topNeedsYou.title == "Call British Airways" && topNeedsYou.subtitle.contains("Due today"))
-        #expect(app.island.now.needsYou.prefix(5).map(\.id) == ["next:s-today", "next:w1", "next:w2", "next:w3", "next:w4"])
+        // `w5` and `w6` are within the 7-day fresh window; `w4` and `w3` are demoted stale waiting tasks sorted newest-first.
+        #expect(app.island.now.needsYou.prefix(5).map(\.id) == ["next:s-today", "next:w5", "next:w6", "next:w4", "next:w3"])
     }
 }
 

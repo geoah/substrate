@@ -396,13 +396,75 @@ struct NextTests {
                 TodayFixtures.advice("p3", "task", "Checked.", check: ["verdict": "show"]),
                 task("p4", status: "proposed", day: -4, ["dueDay": "2026-11-19"]),
                 TodayFixtures.advice("p4", "task", "Checked.", check: ["verdict": "show"]),
-                task("w1", day: -8), waiting("w1"),
-                task("w2", day: -7), waiting("w2"),
-                task("w3", day: -6), waiting("w3"),
-                task("w4", day: -5), waiting("w4"),
+                task("w1", day: -6), waiting("w1"),
+                task("w2", day: -5), waiting("w2"),
+                task("w3", day: -4), waiting("w3"),
+                task("w4", day: -3), waiting("w4"),
             ]))
         #expect(ids(capped.nextSplit.rows) == ["p1", "p2", "p3", "w1", "w2", "w3", "w4"])
         #expect(ids(capped.nextSplit.more) == ["p4"])
+    }
+
+    @Test func olderUnflaggedTasksAreDemotedBehindFreshAndPriorityFlaggedItems() {
+        // 1. Unflagged .waiting task older than 7 days is demoted behind fresh .waiting (open & proposed),
+        //    .owed, .planned, .putOff, and active Rule 4 sessions.
+        let asked = session("asked", "waiting", at: "10:45")
+        let demoted = engine(
+            "11:30",
+            edit: only([
+                task("stale-wait", day: -20), waiting("stale-wait"),
+                task("fresh-open", day: -2), waiting("fresh-open"),
+                task("fresh-prop", status: "proposed", day: -1), waiting("fresh-prop", open: false),
+                task("p-tomas"),
+                task("t-lin"),
+                task("put-off", day: -2, ["deferrals": 2]),
+                asked,
+            ]))
+        #expect(
+            ids(demoted.nextOrdered(with: demoted.nextFacts)) == [
+                "fresh-open", "fresh-prop", "p-tomas", "session asked", "t-lin", "put-off", "stale-wait",
+            ])
+
+        // 2. Same > 7d .waiting task WITH an owner priority flag (medium, low, high) is NOT demoted.
+        let flagged = engine(
+            "11:30",
+            edit: only([
+                task("stale-medium", flag: "medium", day: -20), waiting("stale-medium"),
+                task("stale-low", flag: "low", day: -25), waiting("stale-low"),
+                task("stale-high", flag: "high", day: -30), waiting("stale-high"),
+                task("fresh-open", day: -2), waiting("fresh-open"),
+                task("p-tomas"),
+            ]))
+        #expect(
+            ids(flagged.nextOrdered(with: flagged.nextFacts)) == [
+                "stale-high", "stale-low", "stale-medium", "fresh-open", "p-tomas",
+            ])
+
+        // 3. Unflagged .due task overdue > 7 days is demoted behind fresh due/waiting/planned tasks,
+        //    whereas a task created 30 days ago that is due today or 3 days overdue is NOT demoted.
+        let dueOrder = engine(
+            "11:30",
+            edit: only([
+                task("very-overdue", day: -20, ["dueDay": "2026-11-10"]),
+                task("old-due-today", day: -30, ["dueDay": "2026-11-19"]),
+                task("few-days-late", day: -10, ["dueDay": "2026-11-16"]),
+                task("fresh-wait", day: -2), waiting("fresh-wait"),
+                task("t-lin"),
+            ]))
+        #expect(
+            ids(dueOrder.nextOrdered(with: dueOrder.nextFacts)) == [
+                "few-days-late", "old-due-today", "fresh-wait", "t-lin", "very-overdue",
+            ])
+
+        // 4. Multiple stale unflagged .waiting tasks sort newest-first (9d before 60d).
+        let multiStale = engine(
+            "11:30",
+            edit: only([
+                task("old-60", day: -60), waiting("old-60"),
+                task("old-9", day: -9), waiting("old-9"),
+                task("old-30", day: -30), waiting("old-30"),
+            ]))
+        #expect(multiStale.nextEntries.map(\.task.id) == ["old-9", "old-30", "old-60"])
     }
 
     // MARK: When Next holds more
@@ -461,7 +523,7 @@ struct NextTests {
         // Four tasks someone waits for, three suggested ones someone waits for, a session that asked something
         // (rule 4) and the task the saved plan picked (rule 5): nine, in that order.
         var records: [Record] = []
-        for index in 1 ... 4 { records += [task("w\(index)", day: index - 9), waiting("w\(index)")] }
+        for index in 1 ... 4 { records += [task("w\(index)", day: index - 7), waiting("w\(index)")] }
         for index in 1 ... 3 { records += [task("s\(index)", status: "proposed", day: index - 5), waiting("s\(index)", open: false)] }
         let asked = session("asked", "waiting", at: "10:45")
         let day = engine("11:30", edit: only(records + [task("t-lin"), asked]))
@@ -522,7 +584,7 @@ struct NextTests {
         // take the suggested tasks' rows and no others, and the rest of them are behind the line.
         let picks = (1 ... 8).map { task("p\($0)", day: -$0) }
         var mixed: [Record] = picks + [asked]
-        for index in 1 ... 5 { mixed += [task("w\(index)", day: index - 9), waiting("w\(index)")] }
+        for index in 1 ... 5 { mixed += [task("w\(index)", day: index - 7), waiting("w\(index)")] }
         for index in 1 ... 3 { mixed += [task("s\(index)", status: "proposed", day: index - 5), waiting("s\(index)", open: false)] }
         let planned = engine("11:30") { state in
             only(mixed)(&state)
@@ -933,7 +995,7 @@ struct NextTests {
         #expect(DayEngine.word(in: "Open the session", of: "") == "Open the session" && DayEngine.word(in: "Join Tomas", of: "Tomas") == "Join Tomas")
         // The menu behind a long press: each entry with its task, in the menu's own words.
         let morning = TodayCoreTests.pane("08:20")
-        let wei = try #require(morning.next.rows.first { $0.id == "heard:p-marcus" }).row
+        let wei = try #require(morning.next.rows.first { $0.id == "heard:t-wei" }).row
         #expect(wei.menu.map(\.said) == wei.menu.map { "\($0.title): \(wei.title)" })
         #expect(wei.menu.first { $0.title == "Won't do" }?.spoken == "Won't do: " + wei.title)
         let vendor = try #require(morning.next.rows.first { $0.id == "task:p-vendor" }).row

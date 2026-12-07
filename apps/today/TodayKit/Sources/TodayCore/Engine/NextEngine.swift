@@ -19,6 +19,9 @@ extension DayEngine {
     static let moreTitle = "More that needs you"
     /// From how many times a task was put off Next says so.
     static let putOffFrom = 2
+    /// How old an unflagged waiting, overdue, put-off or quiet task may be before
+    /// it is demoted behind fresh and flagged items in Next.
+    static let staleAfter: TimeInterval = 7 * 24 * 60 * 60
 
     /// One thing in Next: a task, open or suggested, the first rule that
     /// holds for it, and what that rule says as the row's reason. Nil for
@@ -284,21 +287,48 @@ extension DayEngine {
 
     // MARK: The order
 
-    /// Where a thing stands in Next, least first: the owner's High flag,
-    /// then its rule, then the tasks the owner took on before the ones only
-    /// suggested, then a flagged project's before the rest, then its own
-    /// flag (Medium before Low before none), then the most recent.
+    /// Whether an entry holds an older task with no priority flag of the
+    /// owner's: after `staleAfter` days such a task is demoted behind fresh
+    /// and flagged items so old waiting/overdue tasks cannot crowd out today's.
+    func isStaleUnflagged(_ entry: NextEntry) -> Bool {
+        let task = entry.task
+        if task.isOpen && orderFlag(task) != nil { return false }
+        switch entry.rule {
+        case .waiting:
+            return now.timeIntervalSince(waitingSince(task)) > Self.staleAfter
+        case .due:
+            if let at = task.dueAt { return now.timeIntervalSince(at) > Self.staleAfter }
+            if let due = task.dueDay { return due < day.today.adding(days: -7, in: calendar) }
+            return false
+        case .putOff, .quiet:
+            return now.timeIntervalSince(heard(task)) > Self.staleAfter
+        case .owed, .planned, .flagged, .session:
+            return false
+        }
+    }
+
+    /// Where a thing stands in Next, least first: fresh or priority-flagged
+    /// items before stale unflagged ones, then the owner's High flag, then its
+    /// rule, then the tasks the owner took on before the ones only suggested,
+    /// then a flagged project's before the rest, then its own flag (Medium
+    /// before Low before none), then the most recent.
     ///
     /// Where someone is waiting (rule 2) the order is theirs and not the
     /// flags': the tasks the owner took on before the ones only suggested,
-    /// and of each, whoever has waited longest first (`waitingSince`).
+    /// and of fresh ones, whoever has waited longest first (`waitingSince`);
+    /// demoted stale unflagged ones sort most recent first so newer asks
+    /// surface ahead of multi-month leftovers.
     func nextOrder(_ entry: NextEntry, with facts: NextFacts) -> (Int, Int, Int, Int, Double, String) {
         let task = entry.task
+        let stale = isStaleUnflagged(entry)
+        // Own High flag is always fresh (`!stale`): 0 = own High, 1 = fresh/flagged, 2 = stale unflagged.
+        let lead = stale ? 2 : (ownHigh(task) ? 0 : 1)
         if entry.rule == .waiting {
-            return (ownHigh(task) ? 0 : 1, entry.rule.rawValue, task.isProposed ? 1 : 0, 0, waitingSince(task).timeIntervalSince1970, task.id)
+            let since = waitingSince(task).timeIntervalSince1970
+            return (lead, entry.rule.rawValue, task.isProposed ? 1 : 0, 0, stale ? -since : since, task.id)
         }
         return (
-            ownHigh(task) ? 0 : 1, entry.rule.rawValue,
+            lead, entry.rule.rawValue,
             (task.isProposed ? 2 : 0) + (task.list.map(facts.flagged.contains) == true ? 0 : 1),
             // A suggestion's flag is what the assistant suggests, not a flag of the owner's.
             task.isProposed ? 3 : rank(orderFlag(task)), -heard(task).timeIntervalSince1970, task.id

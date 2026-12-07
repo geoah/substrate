@@ -298,15 +298,18 @@ def _sender(host, sender, cache):
 MENTION = re.compile(r"<@([A-Z0-9]+)(?:\|[^>]*)?>")
 
 
-def _mentions(host, text, cache, owner_users, names=None):
+def _mentions(host, text, cache, owner_users, names=None, owner_user_ids=None):
     """A chat tag as a name: "@Ana Lima", and "@you" for the owner, so a reader can tell who was asked.
-    The first MAX_TAGS people tagged in one text are looked up, and MAX_TAGS_IN_ALL in one packet; a tag
-    past either reads "@someone". The names of the people tagged, the owner apart, are added to
-    `names` where one is handed."""
+    The owner's own tags always resolve to "@you" first; of the remaining people tagged, the first
+    MAX_TAGS in one text are looked up, and MAX_TAGS_IN_ALL in one packet; a tag past either reads
+    "@someone". The names of the people tagged, the owner apart, are added to `names` where one is
+    handed."""
     tagged = []
 
     def name(match):
         tag = match.group(1)
+        if owner_user_ids and tag in owner_user_ids:
+            return "@you"
         key = "tag:" + tag
         if tag not in tagged:
             tagged.append(tag)
@@ -332,7 +335,7 @@ def _mentions(host, text, cache, owner_users, names=None):
 def owner_of(host, cache):
     """The owner's addresses, contacts and chat identities, read off their connected accounts. An
     attendee marked `self` is not trusted for this: on a calendar someone shared, it is that person."""
-    owner = {"contacts": set(), "users": set(), "emails": set(), "name": None}
+    owner = {"contacts": set(), "users": set(), "slack_user_ids": set(), "emails": set(), "name": None}
     for account in _list(host, [GOOGLE_ACCOUNT], limit=10):
         email = ((account.get("properties") or {}).get("email") or "").lower()
         if not email:
@@ -346,7 +349,11 @@ def owner_of(host, cache):
         user = _ref((account.get("properties") or {}).get("user"))
         if user:
             owner["users"].add(user)
-            contact = _ref(((_get(host, user, cache) or {}).get("properties") or {}).get("contact"))
+            row = _get(host, user, cache) or {}
+            uid = (row.get("properties") or {}).get("userId")
+            if isinstance(uid, str) and uid:
+                owner["slack_user_ids"].add(uid)
+            contact = _ref((row.get("properties") or {}).get("contact"))
             if contact:
                 owner["contacts"].add(contact)
     for contact in sorted(owner["contacts"]):
@@ -355,6 +362,9 @@ def owner_of(host, cache):
             owner["name"] = name
         for user in _list(host, [SLACK_USER], {"contact": {"eq": contact}}, limit=5):
             owner["users"].add(SLACK_USER + "/" + user["id"])
+            uid = (user.get("properties") or {}).get("userId")
+            if isinstance(uid, str) and uid:
+                owner["slack_user_ids"].add(uid)
     return owner
 
 
@@ -389,12 +399,12 @@ def _message(host, row, cache, owner):
     # A post with no author (a webhook's) carries the only name it has.
     by = _person(host, writer, cache) or (props.get("username") or "").strip() or "someone"
     out = {"at": props.get("at"), "by": "the owner" if mine else by, "mine": mine,
-           "text": _mentions(host, _clean(whole), cache, owner["users"], tagged), "path": row["kind"] + "/" + row["id"], "url": props.get("permalink"),
+           "text": _mentions(host, _clean(whole), cache, owner["users"], tagged, owner.get("slack_user_ids")), "path": row["kind"] + "/" + row["id"], "url": props.get("permalink"),
            "reactions": [r.get("name") for r in props.get("reactions") or [] if any(_ref(u) in owner["users"] for u in r.get("users") or [])]}
     if len(whole) > TEXT:
         out["cut"] = True
     if quoted.strip():
-        out["quoted"] = _mentions(host, _clean(quoted, QUOTED_TEXT), cache, owner["users"])
+        out["quoted"] = _mentions(host, _clean(quoted, QUOTED_TEXT), cache, owner["users"], owner_user_ids=owner.get("slack_user_ids"))
     # A bot or an app wrote it: the row names a bot or an app, is of a bot's subtype, has no author,
     # or its author is a bot. Said of other people's messages; an app that posts in the owner's
     # name is below.

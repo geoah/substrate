@@ -249,7 +249,7 @@ def stored_path(event):
 def owner_of(host, cache):
     """The owner's addresses, contacts and chat identities, read off their connected accounts. An
     attendee marked `self` is not trusted for this: on a calendar someone shared, it is that person."""
-    owner = {"contacts": set(), "users": set(), "emails": set()}
+    owner = {"contacts": set(), "users": set(), "slack_user_ids": set(), "emails": set()}
     for account in _list(host, [GOOGLE_ACCOUNT], limit=10):
         email = ((account.get("properties") or {}).get("email") or "").lower()
         if "@" not in email:
@@ -263,7 +263,11 @@ def owner_of(host, cache):
         user = _ref((account.get("properties") or {}).get("user"))
         if user:
             owner["users"].add(user)
-            contact = _ref(((_get(host, user, cache) or {}).get("properties") or {}).get("contact"))
+            row = _get(host, user, cache) or {}
+            uid = (row.get("properties") or {}).get("userId")
+            if isinstance(uid, str) and uid:
+                owner["slack_user_ids"].add(uid)
+            contact = _ref((row.get("properties") or {}).get("contact"))
             if contact:
                 owner["contacts"].add(contact)
     for contact in sorted(owner["contacts"]):
@@ -333,19 +337,26 @@ def chat_identities(host, owner, others):
         for contact in contacts:
             for user in _list(host, [SLACK_USER], {"contact": {"eq": contact}}, limit=5):
                 person["users"].add(SLACK_USER + "/" + user["id"])
+                if "slack_user_ids" in person:
+                    uid = (user.get("properties") or {}).get("userId")
+                    if isinstance(uid, str) and uid:
+                        person["slack_user_ids"].add(uid)
 
 
 MENTION = re.compile(r"<@([A-Z0-9]+)(?:\|[^>]*)?>")
 
 
-def _mentions(host, text, cache, owner_users):
+def _mentions(host, text, cache, owner_users, owner_user_ids=None):
     """A chat tag as a name: "@Ana Lima", and "@you" for the owner, so a reader can tell who was asked.
-    The first MAX_TAGS people tagged in one text are looked up, and MAX_TAGS_IN_ALL in one packet; a tag
-    past either reads "@someone"."""
+    The owner's own tags always resolve to "@you" first; of the remaining people tagged, the first
+    MAX_TAGS in one text are looked up, and MAX_TAGS_IN_ALL in one packet; a tag past either reads
+    "@someone"."""
     tagged = []
 
     def name(match):
         tag = match.group(1)
+        if owner_user_ids and tag in owner_user_ids:
+            return "@you"
         key = "tag:" + tag
         if tag not in tagged:
             tagged.append(tag)
@@ -370,7 +381,7 @@ def _message(host, row, cache, names):
     author = _ref(props.get("user"))
     # The text is cut to its cap first, so the tags that are looked up are the ones that are shown.
     return {"at": props.get("at"), "by": names.get(author) or _name(_get(host, author, cache)) or "someone",
-            "text": _mentions(host, _clean(props.get("text") or props.get("title")), cache, names.get("_owner") or ()), "path": row["kind"] + "/" + row["id"],
+            "text": _mentions(host, _clean(props.get("text") or props.get("title")), cache, names.get("_owner") or (), names.get("_owner_ids")), "path": row["kind"] + "/" + row["id"],
             "url": props.get("permalink")}
 
 
@@ -751,6 +762,7 @@ def main(input, host):
     for user in owner["users"]:
         names[user] = "the owner"
     names["_owner"] = set(owner["users"])
+    names["_owner_ids"] = set(owner["slack_user_ids"])
     title = (props.get("title") or "").strip()
     everyone = [p["name"] for p in others] + [p["email"].split("@")[0].replace(".", " ") for p in others] + [owner.get("name") or ""] + [e.split("@")[0].replace(".", " ") for e in owner["emails"]]
     for email in owner["emails"]:

@@ -434,15 +434,18 @@ is its name and its project, with no line of why: the stripe says it, to a
 screen reader too ("High flag"). One that is flagged and has another reason
 (it is due, someone waits, it was put off) says that reason.
 
-The order is the owner's High flag first, then the rule, then within a rule a
-flagged project's task first, Medium before Low before none, and the most
-recent. His flags are his words and a rule is the assistant's reading, so the
-flag wins. Where someone is waiting (rule 2) the order inside the rule is
-theirs and no flag's: the tasks the owner took on before the suggested ones,
-and of each whoever has waited longest first. A task someone waits for that
-is due within a day says both, the day first: "Due Fri 20 Nov, Tomas is
-waiting". A thing is listed once, under its first rule. Suggestions take at
-most three rows and only by rule 2: the three that have waited longest.
+The order is fresh and priority-flagged items first (older tasks over seven days
+without a priority flag are demoted behind them), then the owner's High flag
+first, then the rule, then within a rule a flagged project's task first, Medium
+before Low before none, and the most recent. His flags are his words and a rule
+is the assistant's reading, so the flag wins. Where someone is waiting (rule 2)
+the order inside the rule is theirs and no flag's: the tasks the owner took on
+before the suggested ones, and of fresh ones whoever has waited longest first
+(demoted stale ones sort most recent first). A task someone waits for that is
+due within a day says both, the day first: "Due Fri 20 Nov, Tomas is waiting". A
+thing is listed once, under its first rule. Suggestions take at most three rows
+and only by rule 1 (checked `.due` suggestions, ranked after open due tasks) or
+rule 2: the three that lead.
 
 A step and its task are one thing in Next. A step has a reason of its own
 only by rule 1 or 5; otherwise it is reached through its task. Where its task

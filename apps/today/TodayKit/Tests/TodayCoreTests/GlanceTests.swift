@@ -315,26 +315,26 @@ struct GlanceTests {
         let harness = root(app(), at: "08:20")
         await load(harness, "08:20")
         let before = await stands(harness)
-        // A suggestion that waits for an answer and is no row of Next this morning (the three that have waited
-        // longest are): its tick is the one its row has in "All open tasks".
-        let waits = await harness.state.linked.records[RecordFold.key(TodayKinds.task, "t-wei")]?["status"]?.text
+        // A suggestion that is no row of Next this morning: its tick is the one its row has in "All open tasks",
+        // and keeping it with a non-High flag still leaves it outside Next until it is done.
+        let waits = await harness.state.linked.records[RecordFold.key(TodayKinds.task, "p-ticket")]?["status"]?.text
         #expect(waits == "proposed", "the suggestion waits for an answer")
-        #expect(before.left?.contains("tasks") == true && before.standing != nil && !before.done.contains("task:t-wei"))
+        #expect(before.left?.contains("tasks") == true && before.standing != nil && !before.done.contains("task:p-ticket"))
 
         // Its tick, which answers it "Done": a row of what is done, and no task done.
-        await harness.send(.done("t-wei"))
+        await harness.send(.done("p-ticket"))
         var after = await stands(harness)
-        #expect(after.done.contains("task:t-wei"))
+        #expect(after.done.contains("task:p-ticket"))
         #expect(after.left == before.left && after.standing == before.standing, "\(after.standing ?? "-") after \(before.standing ?? "-")")
-        #expect(await harness.state.notes?.suggestedTicked == ["t-wei"])
+        #expect(await harness.state.notes?.suggestedTicked == ["p-ticket"])
 
         // Its filled tick takes that back: it is an open task from here, one that is not on today.
-        await harness.send(.reopen("t-wei"))
+        await harness.send(.reopen("p-ticket"))
         after = await stands(harness)
-        #expect(after.left == before.left && after.standing == before.standing && !after.done.contains("task:t-wei"))
-        #expect(await harness.state.notes?.suggestedTicked?.contains("t-wei") != true)
+        #expect(after.left == before.left && after.standing == before.standing && !after.done.contains("task:p-ticket"))
+        #expect(await harness.state.notes?.suggestedTicked?.contains("p-ticket") != true)
         // Done as the task it became, it is one more task done.
-        await harness.send(.done("t-wei"))
+        await harness.send(.done("p-ticket"))
         after = await stands(harness)
         let counts = try #require(before.standing?.split(separator: " ").compactMap { Int($0) })
         #expect(counts.count == 2 && after.standing == "\(counts[0] + 1) of \(counts[1] + 1) tasks done" && after.left == before.left)
@@ -342,9 +342,9 @@ struct GlanceTests {
         // "Keep as a task", then its tick: counted as done likewise, since it became a task first.
         let kept = root(app(), at: "08:20")
         await load(kept, "08:20")
-        await kept.send(.row(task: "t-wei", .keep))
+        await kept.send(.row(task: "p-ticket", .keep))
         #expect(await stands(kept).standing == before.standing)
-        await kept.send(.done("t-wei"))
+        await kept.send(.done("p-ticket"))
         #expect(await stands(kept).standing == after.standing)
         #expect(await kept.state.notes?.suggestedTicked == nil)
     }
