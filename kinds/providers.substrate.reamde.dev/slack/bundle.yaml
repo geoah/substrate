@@ -199,7 +199,11 @@ data:
   #    that it gains a read of `slack/team`.
   # 29: offer `readmessages` and `postmessage` to agents, with approval
   #    required to post.
-  version: 29
+  # 30: sort watched threads newest-first so recent threads drain ahead of
+  #    multi-month backlogs, and periodically re-list conversations during
+  #    resumed backlog drains so newly created channels/DMs are discovered and
+  #    walked without waiting for thousands of queued replies/files.
+  version: 30
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -3061,6 +3065,7 @@ data:
     # turn. What the pass does not reach is carried and reached first next run.
     FRESH_SECONDS = 25
     FRESH_CALLS = 100
+    FRESH_LIST_SECONDS = 3600
     # What "come back later" means when Slack does not say. Slack's own guidance
     # is one second per tier-3 call; a minute is the conservative read, and the
     # cap stops a hostile or mistyped header from parking the account for a week.
@@ -5366,7 +5371,8 @@ data:
         # `convs` is what the history-first pass of a later resumed run walks:
         # every conversation this walk reads history for.
         return dict(resume, phase="info", cursor="", queue=queue, info=info,
-                    rosters=rosters, convs=list(dict.fromkeys(queue)))
+                    rosters=rosters, convs=list(dict.fromkeys(queue)),
+                    freshListedAt=int(time.time()))
 
 
     def _walkable(resume, c):
@@ -5556,9 +5562,30 @@ data:
                 if ts not in queued:
                     queued.add(ts)
                     threads.append([cid, ts])
+        threads = _sort_threads(threads, walking)
         _ = is_im
         return dict(resume, queue=queue[1:], work=None, threads=threads,
                     newReplies=known)
+
+
+    def _sort_threads(threads, inflight=None):
+        """Sort queued watch threads newest-first (`ts` descending), keeping any
+        in-flight thread at the front so its pagination completes undisturbed."""
+        head, rest = [], []
+        for item in threads or []:
+            if inflight is not None and not head and list(item) == inflight:
+                head.append(list(item))
+            else:
+                rest.append(list(item))
+
+        def _key(item):
+            try:
+                return (-float(item[1]), str(item[1]))
+            except (TypeError, ValueError, IndexError):
+                return (0.0, str(item))
+
+        rest.sort(key=_key)
+        return head + rest
 
 
     def _unique_threads(known, threads):
@@ -5916,15 +5943,20 @@ data:
 
 
     def _fresh_list(host, base, token, resume, listing):
-        """A walk stored before `convs` existed names no conversations, so the
-        pass lists them once, with the walk's own filter. A failure ends the
-        listing with what it has: retrying it at the top of every run would
-        stall the backlog behind it."""
+        """Refresh the conversation list for the history-first pass so new
+        channels/DMs are discovered even while draining a multi-day backlog. A
+        failure ends the listing with what it has: retrying at the top of every
+        run would stall the backlog behind it."""
+        aid, team = resume["account"], resume["team"]
+        domain = resume.get("domain") or ""
         params = {"limit": PAGE_LIMIT, "exclude_archived": "false",
                   "types": "public_channel,private_channel,mpim,im"}
         if listing.get("cursor"):
             params["cursor"] = listing["cursor"]
         convs = list(resume.get("convs") or [])
+        seen_convs = set(convs)
+        fresh_new = list(resume.get("freshNew") or [])
+        seen_new = set(fresh_new)
         try:
             body = _call(base, token, "conversations.list", params)
         except RateLimited:
@@ -5933,46 +5965,80 @@ data:
             host.log("slack: listing conversations for new history failed: %s"
                      % str(getattr(e, "error", e))[:REASON_MAX])
             convs = list(dict.fromkeys(convs))
-            return dict(resume, convs=convs, fresh=list(convs), freshListing=None)
+            return dict(resume, convs=convs, fresh=list(convs),
+                        freshNew=list(dict.fromkeys(fresh_new)),
+                        freshListing=None, freshListedAt=int(time.time()))
         for c in body.get("channels") or []:
-            if c.get("id") and _walkable(resume, c) \
-                    and not _refused(resume, "history", c["id"], c["id"]):
-                convs.append(c["id"])
+            cid = c.get("id")
+            if not cid or not _walkable(resume, c) \
+                    or _refused(resume, "history", cid, cid):
+                continue
+            if cid not in seen_convs:
+                seen_convs.add(cid)
+                convs.append(cid)
+            if not (host.records.get(CONV_TYPE,
+                                     _conv_ref(host, aid, team, cid)) or {}):
+                _mint_conv_actors(host, aid, team, c)
+                _put(host, CONV_TYPE, _conv_ref(host, aid, team, cid),
+                     _conv_props(host, aid, team, c))
+                _put_latest(host, aid, team, domain, cid, c)
+                if cid not in seen_new:
+                    seen_new.add(cid)
+                    fresh_new.append(cid)
         nxt = _cursor_of(body)
         if nxt:
-            return dict(resume, convs=convs, freshListing={"cursor": nxt})
+            return dict(resume, convs=convs, freshNew=fresh_new,
+                        freshListing={"cursor": nxt})
         convs = list(dict.fromkeys(convs))
-        return dict(resume, convs=convs, fresh=list(convs), freshListing=None)
+        return dict(resume, convs=convs, fresh=list(convs),
+                    freshNew=list(dict.fromkeys(fresh_new)),
+                    freshListing=None, freshListedAt=int(time.time()))
 
 
     def _phase_fresh(host, base, token, resume):
         """One step of the history-first pass: one conversations.history page
-        for the first conversation in `fresh`, from its stored `latestTs`.
+        for the first conversation in `fresh`, from its stored `latestTs` (or a
+        bounded recent window for conversations newly discovered mid-backlog).
 
         It is `_phase_history` over a queue of its own, so the backlog's phase,
         queue and in-flight work stay exactly where the last run left them. New
         thread parents, senders, files and bots it finds join the backlog's
-        queues. A conversation with no stored cursor is skipped: it has never
-        been walked, and walking it here would be a cold walk with no floor."""
+        queues. Other un-walked conversations with no stored cursor are skipped
+        so they do not trigger an unbounded cold walk."""
         aid, team = resume["account"], resume["team"]
         resume = dict(resume, freshCalls=(resume.get("freshCalls") or 0) + 1)
         listing = resume.get("freshListing")
         if listing is not None:
             return _fresh_list(host, base, token, resume, listing)
         fresh = list(resume.get("fresh") or [])
+        fresh_new = list(resume.get("freshNew") or [])
+        fresh_new_set = set(fresh_new)
         work = resume.get("freshWork")
         while fresh and not (work and work.get("conversation") == fresh[0]):
-            if not _refused(resume, "history", fresh[0], fresh[0]) \
-                    and _sync_state(host, aid, team, fresh[0])[2].get("latestTs"):
+            cid = fresh[0]
+            if not _refused(resume, "history", cid, cid) and (
+                    _sync_state(host, aid, team, cid)[2].get("latestTs")
+                    or cid in fresh_new_set):
                 break
             fresh = fresh[1:]
         if not fresh:
-            return dict(resume, fresh=[], freshWork=None)
+            return dict(resume, fresh=[], freshWork=None, freshNew=[])
+        cid = fresh[0]
+        if not (work and work.get("conversation") == cid) \
+                and not _sync_state(host, aid, team, cid)[2].get("latestTs") \
+                and cid in fresh_new_set:
+            since = max(float(resume.get("floor") or 0),
+                        time.time() - RESCAN_SECONDS)
+            work = {"conversation": cid, "cursor": "", "latest": "", "max": "",
+                    "threads": [], "watch": [], "oldest": "%.6f" % since}
         out = _phase_history(host, base, token,
                              dict(resume, queue=fresh, work=work), rewatch=False)
+        nxt_fresh = list(out.get("queue") or [])
+        if cid not in nxt_fresh and cid in fresh_new_set:
+            fresh_new = [x for x in fresh_new if x != cid]
         return dict(out, phase=resume.get("phase"), queue=resume.get("queue"),
-                    work=resume.get("work"), fresh=list(out.get("queue") or []),
-                    freshWork=out.get("work"))
+                    work=resume.get("work"), fresh=nxt_fresh,
+                    freshWork=out.get("work"), freshNew=fresh_new)
 
 
     def _threads_first(resume):
@@ -6052,6 +6118,8 @@ data:
             "fresh": list(resume.get("fresh") or []),
             "freshWork": resume.get("freshWork"),
             "freshListing": resume.get("freshListing"),
+            "freshListedAt": resume.get("freshListedAt"),
+            "freshNew": list(resume.get("freshNew") or []),
         }
 
 
@@ -6245,6 +6313,8 @@ data:
             "fresh": list(stored.get("fresh") or []),
             "freshWork": stored.get("freshWork"),
             "freshListing": stored.get("freshListing"),
+            "freshListedAt": stored.get("freshListedAt"),
+            "freshNew": list(stored.get("freshNew") or []),
             "freshCalls": 0,
         }
         if stored.get("refusedUnder") == cursor["refusedUnder"]:
@@ -6274,6 +6344,7 @@ data:
                 cursor["refused"] = {}
             cursor["fresh"], cursor["freshWork"] = [], None
             cursor["freshListing"] = None
+            cursor["freshNew"] = []
         else:
             # A RESUMED walk keeps its failures and its retry list untouched:
             # the queues it holds are the ones it is still draining, and the
@@ -6284,15 +6355,23 @@ data:
             # again until it finishes, so every resumed run pulls each
             # conversation's new messages before its backlog. A round the last
             # run did not finish continues where it stopped; a finished one
-            # starts over from `convs`, and a walk stored without `convs` lists
-            # its conversations first.
+            # re-lists periodically (every FRESH_LIST_SECONDS) so new channels
+            # and DMs are discovered too.
             if _past_history(cursor["phase"]) and not cursor["fresh"] \
                     and cursor["freshListing"] is None:
-                if cursor["convs"] is None:
-                    cursor["convs"] = []
+                convs = cursor["convs"]
+                listed_at = cursor.get("freshListedAt")
+                stale_list = (
+                    convs is None
+                    or (len(convs) > 0
+                        and (listed_at is None
+                             or time.time() - listed_at >= FRESH_LIST_SECONDS)))
+                if stale_list:
+                    if convs is None:
+                        cursor["convs"] = []
                     cursor["freshListing"] = {"cursor": ""}
                 else:
-                    cursor["fresh"] = [c for c in cursor["convs"]
+                    cursor["fresh"] = [c for c in convs
                                        if not _refused(cursor, "history", c, c)]
         for kind, ident in retries:
             if kind == "thread" and isinstance(ident, list):
@@ -6311,6 +6390,8 @@ data:
                 cursor["queue"].append(ident)
         cursor["newReplies"], cursor["threads"] = _unique_threads(
             cursor["newReplies"], cursor["threads"])
+        cursor["threads"] = _sort_threads(
+            cursor["threads"], (cursor.get("reply") or {}).get("thread"))
         return {"more": host.page.more(cursor)}
 ---
 # ---- function: postmessage -------------------------------------------------
