@@ -480,6 +480,7 @@ public struct IslandNeedsYouItem: Codable, Equatable, Sendable, Identifiable {
     public var originKind: RecordKind? = nil
     public var flag: Flag? = nil
     public var isUrgent: Bool = false
+    public var isSuggested: Bool = false
     public var title: String
     public var subtitle: String
     public var recordPath: String?
@@ -492,8 +493,8 @@ public struct IslandNeedsYouItem: Codable, Equatable, Sendable, Identifiable {
 
     public init(
         id: String, kind: IslandNeedsYouKind, recordSymbol: String? = nil, originKind: RecordKind? = nil, flag: Flag? = nil,
-        isUrgent: Bool = false, title: String, subtitle: String, recordPath: String? = nil, projectName: String? = nil,
-        project: ProjectChip? = nil, target: IslandNeedsYouTarget, primaryAction: ButtonPresentation? = nil,
+        isUrgent: Bool = false, isSuggested: Bool = false, title: String, subtitle: String, recordPath: String? = nil,
+        projectName: String? = nil, project: ProjectChip? = nil, target: IslandNeedsYouTarget, primaryAction: ButtonPresentation? = nil,
         secondaryAction: ButtonPresentation? = nil, suggestedChanges: [ApprovalPresentation] = []
     ) {
         self.id = id
@@ -502,6 +503,7 @@ public struct IslandNeedsYouItem: Codable, Equatable, Sendable, Identifiable {
         self.originKind = originKind
         self.flag = flag
         self.isUrgent = isUrgent
+        self.isSuggested = isSuggested
         self.title = title
         self.subtitle = subtitle
         self.recordPath = recordPath
@@ -521,6 +523,7 @@ public struct IslandNeedsYouItem: Codable, Equatable, Sendable, Identifiable {
         originKind = try values.decodeIfPresent(RecordKind.self, forKey: .originKind)
         flag = try values.decodeIfPresent(Flag.self, forKey: .flag)
         isUrgent = try values.decodeIfPresent(Bool.self, forKey: .isUrgent) ?? false
+        isSuggested = try values.decodeIfPresent(Bool.self, forKey: .isSuggested) ?? false
         title = try values.decode(String.self, forKey: .title)
         subtitle = try values.decode(String.self, forKey: .subtitle)
         recordPath = try values.decodeIfPresent(String.self, forKey: .recordPath)

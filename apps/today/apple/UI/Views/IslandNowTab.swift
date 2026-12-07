@@ -85,7 +85,8 @@ struct IslandNowTab: View {
             } else {
                 baseSubtitle
             }
-        let hasSparkle = item.kind == .proposedChange || item.kind == .toolApproval || !item.suggestedChanges.isEmpty
+        let hasSparkle = item.isSuggested || item.kind == .proposedChange || item.kind == .toolApproval || !item.suggestedChanges.isEmpty
+        let tone: IslandTypeBadge.Tone = item.isSuggested ? .moss : badgeTone(item.kind)
         let picker = projectPicker(for: item)
         return IslandRow(
             title: item.title,
@@ -96,7 +97,7 @@ struct IslandNowTab: View {
             onInspectSuggestion: { nav.openDetail(.approval($0), from: .now) },
             action: { openDetail(for: item.target) },
             lead: {
-                IslandTypeBadge(symbol: item.recordSymbol ?? item.kind.symbol, tone: badgeTone(item.kind), sparkle: hasSparkle)
+                IslandTypeBadge(symbol: item.recordSymbol ?? item.kind.symbol, tone: tone, sparkle: hasSparkle)
             },
             accessory: {
                 needsYouAccessory(item)

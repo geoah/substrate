@@ -202,17 +202,24 @@ extension DayEngine {
         let urgent = day.tasks.filter { $0.isOpen && $0.urgent }.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
             .map { openRow($0, with: facts) }
         let urgentIDs = Set(urgent.map(\.id))
-        let blockingIDs = Set(blocking.map(\.id))
-        let filteredNext = pane.next.rows.filter { item in
-            guard case let .session(sessionRow) = item.row.body else { return true }
-            return blockingIDs.contains(sessionRow.id)
+        let taskOrdered = nextOrdered(with: facts).filter {
+            if case .task = $0 { true } else { false }
         }
+        let owedTasks = owed(of: DayEngine.tasks(of: taskOrdered), at: meetingLines.above)
+        let movedToMeeting = Set(owedTasks.values.joined().map(\.task.id))
+        let taskOnly =
+            movedToMeeting.isEmpty
+            ? taskOrdered
+            : taskOrdered.filter {
+                if case let .task(entry) = $0 { !movedToMeeting.contains(entry.task.id) } else { false }
+            }
+        let islandNext = split(taskOnly, with: facts).rows.map { nextRow($0) }
         out.now.approvals = calls + suggested
         out.now.sessions = blocking
         out.now.runningSessions = running
         out.now.runningRuns = runs.filter(\.isRunning)
         out.now.urgentTasks = urgent
-        out.now.topNext = Array(filteredNext.prefix(5))
+        out.now.topNext = Array(islandNext.prefix(5))
         out.now.timeline = (pane.above + pane.today.items).filter(Self.islandKeeps)
         out.taskSuggestions = taskSuggestions
         out.now.needsYou = needsYouItems(
@@ -487,12 +494,30 @@ extension DayEngine {
             let detail = [projectChip == nil ? project : nil, contextLine, row.line].compactMap { $0 }.filter { !$0.isEmpty }
                 .joined(separator: " · ")
             let tick: ButtonPresentation? = if case let .tick(button) = row.trailing { button } else { nil }
+            let isSuggested = task?.isProposed == true
+            let primaryAction: ButtonPresentation? =
+                if isSuggested {
+                    ButtonPresentation(
+                        "Keep as a task", glyph: .done, iconOnly: true, role: .primary, command: .row(task: taskID, .keep),
+                        said: DayEngine.said("Keep as a task", of: row.title))
+                } else {
+                    tick
+                }
+            let secondaryAction: ButtonPresentation? =
+                if isSuggested {
+                    ButtonPresentation(
+                        "Won't do", iconOnly: true, role: .quiet, command: .row(task: taskID, .wontDo),
+                        said: DayEngine.said("Won't do", of: row.title))
+                } else {
+                    nil
+                }
             items.append(
                 IslandNeedsYouItem(
                     id: "next:" + taskID, kind: .actionTask, recordSymbol: taskRecordSymbol(for: task),
                     originKind: task.flatMap { taskEnrichment($0).originKind }, flag: task?.flag, isUrgent: task?.urgent ?? false,
-                    title: row.title, subtitle: detail, recordPath: "\(TodayKinds.task)/\(taskID)", projectName: project,
-                    project: projectChip, target: .route(.task(taskID)), primaryAction: tick))
+                    isSuggested: isSuggested, title: row.title, subtitle: detail, recordPath: "\(TodayKinds.task)/\(taskID)",
+                    projectName: project, project: projectChip, target: .route(.task(taskID)), primaryAction: primaryAction,
+                    secondaryAction: secondaryAction))
             addedNext += 1
         }
         return items
