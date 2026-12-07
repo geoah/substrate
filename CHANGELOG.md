@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.130.0](https://github.com/geoah/substrate/compare/v0.129.0...v0.130.0) (2026-12-07)
+
+
+### Added
+
+* **today,slack,google:** surface fresh asks in Today, checker, Slack, and Google sync ([#1591](https://github.com/geoah/substrate/issues/1591)) ([ac3431e](https://github.com/geoah/substrate/commit/ac3431efc7c15d9e36396925933b8b431ef9ae55))
+
+
+### Fixed
+
+* **today:** surface checked due suggestions under Next rule 1 ([#1589](https://github.com/geoah/substrate/issues/1589)) ([a4d9073](https://github.com/geoah/substrate/commit/a4d907326f5fb3edc8cb7c5d6b8c32b408bc4b46))
+
 ## [0.129.0](https://github.com/geoah/substrate/compare/v0.128.0...v0.129.0) (2026-12-07)
 
 
