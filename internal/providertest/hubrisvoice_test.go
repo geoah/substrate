@@ -82,6 +82,12 @@ func sha256Hex(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func hvBlobDigest(v any) string {
+	m, _ := v.(map[string]any)
+	d, _ := m["digest"].(string)
+	return d
+}
+
 func postHVJSON(t *testing.T, url, bearer, event string, payloadBytes []byte, extraHeaders map[string]string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(payloadBytes))
@@ -374,7 +380,7 @@ func TestHubrisVoiceMeetingJSONAndMultipartUpdatePreservesBlobs(t *testing.T) {
 	rec = mustGet(t, ds, hvTranscript, recordID)
 	wantMe := "sha256:" + sha256Hex(meBytes)
 	wantThem := "sha256:" + sha256Hex(themBytes)
-	if rec.Properties["audioMe"] != wantMe || rec.Properties["audioThem"] != wantThem {
+	if hvBlobDigest(rec.Properties["audioMe"]) != wantMe || hvBlobDigest(rec.Properties["audioThem"]) != wantThem {
 		t.Fatalf("audio blobs = me:%v them:%v, want %s and %s", rec.Properties["audioMe"], rec.Properties["audioThem"], wantMe, wantThem)
 	}
 
@@ -425,7 +431,7 @@ func TestHubrisVoiceMeetingJSONAndMultipartUpdatePreservesBlobs(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(rec.Properties["text"]), "**Ben:**") {
 		t.Fatalf("updated speaker missing from text: %v", rec.Properties["text"])
 	}
-	if rec.Properties["audioMe"] != wantMe || rec.Properties["audioThem"] != wantThem {
+	if hvBlobDigest(rec.Properties["audioMe"]) != wantMe || hvBlobDigest(rec.Properties["audioThem"]) != wantThem {
 		t.Fatalf("speaker update dropped audio blobs: me=%v them=%v", rec.Properties["audioMe"], rec.Properties["audioThem"])
 	}
 }
@@ -546,7 +552,7 @@ func TestHubrisVoiceDictationMultipartAndSigningSecret(t *testing.T) {
 	if rec.Properties["text"] != "Reply to Jim about the release tomorrow morning." {
 		t.Fatalf("dictation text = %v", rec.Properties["text"])
 	}
-	if rec.Properties["audio"] != "sha256:"+sha256Hex(wavBytes) {
+	if hvBlobDigest(rec.Properties["audio"]) != "sha256:"+sha256Hex(wavBytes) {
 		t.Fatalf("dictation audio = %v", rec.Properties["audio"])
 	}
 	if rec.Properties["targetBundleId"] != "com.tinyspeck.slackmacgap" || rec.Properties["outcome"] != "pasted" {
