@@ -1098,6 +1098,45 @@ struct IslandFeedTests {
         #expect(!app.island.now.needsYou.contains { $0.recordPath == "\(TodayKinds.list)/list-abandoned" })
         #expect(!app.island.now.needsYou.contains { $0.recordPath == "\(TodayKinds.task)/t-done" })
     }
+
+    @Test func checkedProposedTaskDueTodaySurfacesInTopNextAndNeedsYouAheadOfOlderWaitingTasks() throws {
+        let app = present("11:30") { state in
+            for (key, record) in state.linked.records
+            where record.kind == TodayKinds.task || record.kind == TodayKinds.advice || record.kind == TodayKinds.session {
+                state.linked.records[key] = nil
+            }
+            state.notes?.added = []
+            state.approvals = []
+            state.requests = []
+
+            var records: [Record] = []
+            for index in 1 ... 6 {
+                let id = "w\(index)"
+                records.append(
+                    TodayFixtures.task(
+                        id, "Waiting task \(index)", created: TodayFixtures.at("09:00", day: -(11 - index))))
+                records.append(
+                    TodayFixtures.advice(
+                        id, "task", "Waiting.", check: ["verdict": "show", "waiting": "Ana Lima, since Monday 16 November"], open: true))
+            }
+            records.append(
+                TodayFixtures.task(
+                    "s-today", "Call British Airways", status: "proposed", created: TodayFixtures.at("11:10", day: 0),
+                    extra: ["dueDay": "2026-11-19"]))
+            records.append(
+                TodayFixtures.advice(
+                    "s-today", "task", "Committed to call today.",
+                    check: ["verdict": "show", "waiting": "Alex Papadopoulos, since Thursday 19 November"]))
+            for record in records { state.linked.records[RecordFold.key(record.kind, record.id)] = record }
+        }
+
+        #expect(app.island.now.topNext.first?.id == "heard:s-today")
+        #expect(app.island.now.topNext.first?.rule == .due)
+        #expect(app.island.now.topNext.first?.row.line == "Due today")
+        let topNeedsYou = try #require(app.island.now.needsYou.first)
+        #expect(topNeedsYou.id == "next:s-today" && topNeedsYou.title == "Call British Airways" && topNeedsYou.subtitle.contains("Due today"))
+        #expect(app.island.now.needsYou.prefix(5).map(\.id) == ["next:s-today", "next:w1", "next:w2", "next:w3", "next:w4"])
+    }
 }
 
 @Suite("Coalescing and precomputed island presentation")

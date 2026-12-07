@@ -270,7 +270,7 @@ struct NextTests {
         for index in 1 ... 5 {
             records += [task("s\(index)", status: "proposed", day: -index), waiting("s\(index)", open: false)]
         }
-        // A suggestion nobody waits on is not in Next whatever else is true of it.
+        // An unchecked suggestion nobody waits on is not in Next whatever else is true of it.
         records += [task("s-due", flag: "high", status: "proposed", ["dueDay": "2026-11-19", "deferrals": 3])]
         let few = engine("11:30", edit: only(records + [task("open", ["deferrals": 2])]))
         #expect(held(few) == ["s5 waiting", "s4 waiting", "s3 waiting", "open putOff"], "the three that have waited longest, and room left for the rest")
@@ -290,6 +290,119 @@ struct NextTests {
                 TodayFixtures.advice("gone", "dismiss", "Past acting on.", check: ["verdict": "drop", "waiting": "Ana Lima, since Monday 16 November"]),
             ]))
         #expect(dropped.nextEntries.isEmpty)
+    }
+
+    @Test func ruleOneHoldsCheckedSuggestionsThatAreDueAheadOfWaitingTasks() throws {
+        // 1. A checked suggestion due today surfaces ahead of older open and proposed waiting tasks.
+        var records: [Record] = []
+        for index in 1 ... 6 {
+            records += [task("w\(index)", day: -(11 - index)), waiting("w\(index)")]
+        }
+        records += [
+            task("sw1", status: "proposed", day: -4), waiting("sw1", open: false),
+            task("sw2", status: "proposed", day: -3), waiting("sw2", open: false),
+            task("s-today", status: "proposed", day: 0, ["dueDay": "2026-11-19"]),
+            waiting("s-today", "Alex Papadopoulos, since Thursday 19 November", open: false),
+        ]
+        let surface = engine("11:30", edit: only(records))
+        #expect(surface.nextEntries.first?.task.id == "s-today" && surface.nextEntries.first?.rule == .due)
+        #expect(reason(surface, "s-today") == "Due today")
+        let entry = try #require(surface.nextEntries.first)
+        let rendered = surface.nextRow(entry)
+        #expect(rendered.rule == .due && rendered.row.glyph == .moss && rendered.row.line == "Due today" && !rendered.row.lineInCard)
+        guard case let .heard(heard) = rendered.row.body else {
+            Issue.record("expected heard card")
+            return
+        }
+        #expect(heard.waiting != nil)
+
+        // 2. Checked proposed due without `waiting` (self-commitment), overdue dueDay < today, and timed dueAt today.
+        let dueOnly = engine(
+            "11:30",
+            edit: only([
+                task("self-today", status: "proposed", day: 0, ["dueDay": "2026-11-19"]),
+                TodayFixtures.advice("self-today", "task", "You committed to call today.", check: ["verdict": "show"]),
+                task("self-overdue", status: "proposed", day: -2, ["dueDay": "2026-11-18"]),
+                TodayFixtures.advice("self-overdue", "task", "Asked for Wednesday.", check: ["verdict": "show"]),
+                task("self-timed", status: "proposed", day: 0, ["dueAt": "2026-11-19T12:00:00Z"]),
+                TodayFixtures.advice("self-timed", "task", "By noon.", check: ["verdict": "show"]),
+            ]))
+        #expect(reason(dueOnly, "self-today") == "Due today")
+        #expect(reason(dueOnly, "self-overdue") == "Was due Wed 18 Nov")
+        #expect(reason(dueOnly, "self-timed") == "Due today at 12:00")
+        #expect(dueOnly.nextEntries.allSatisfy { $0.rule == .due })
+
+        // 3. Unchecked, pre-check, unsure, dropped, answered-in-words, and future due suggestions do not enter under .due.
+        let gated = engine("11:30") { state in
+            only([
+                task("s-unchecked", status: "proposed", ["dueDay": "2026-11-19"]),
+                task("s-precheck", status: "proposed", ["dueDay": "2026-11-19"]),
+                TodayFixtures.advice("s-precheck", "task", "Pre-check only."),
+                task("s-unsure", status: "proposed", ["dueDay": "2026-11-19"]),
+                TodayFixtures.advice("s-unsure", "task", "Unclear.", check: ["verdict": "unsure"]),
+                task("s-drop", status: "proposed", ["dueDay": "2026-11-19"]),
+                TodayFixtures.advice("s-drop", "dismiss", "Not yours.", check: ["verdict": "drop"]),
+                task("s-settled", status: "proposed", ["dueDay": "2026-11-19"]),
+                TodayFixtures.advice("s-settled", "done", "Already done.", check: ["verdict": "settled"]),
+                task("s-merge", status: "proposed", ["dueDay": "2026-11-19"]),
+                TodayFixtures.advice("s-merge", "dismiss", "Already tracked.", check: ["verdict": "merge"]),
+                task("s-answered", status: "proposed", day: -1, ["dueDay": "2026-11-19"]),
+                TodayFixtures.advice("s-answered", "task", "Confirmed.", check: ["verdict": "show"]),
+                task("s-tomorrow-only", status: "proposed", ["dueDay": "2026-11-20"]),
+                TodayFixtures.advice("s-tomorrow-only", "task", "Due tomorrow.", check: ["verdict": "show"]),
+                task("s-tomorrow-wait", status: "proposed", ["dueDay": "2026-11-20"]),
+                waiting("s-tomorrow-wait", "Tomas Varga, since Tuesday 17 November", open: false),
+            ])(&state)
+            let told = Record(
+                id: "c-s-answered", kind: TodayKinds.correction,
+                properties: ["subject": ["ref": .string("\(TodayKinds.task)/s-answered")], "text": "Close it."],
+                version: 1, createdAt: TodayFixtures.stamp(TodayFixtures.at("10:00")))
+            state.linked.records[RecordFold.key(told.kind, told.id)] = told
+        }
+        #expect(held(gated) == ["s-tomorrow-wait waiting"])
+        #expect(reason(gated, "s-tomorrow-wait") == "Due Fri 20 Nov, Tomas is waiting")
+
+        // 4. Within .due: own High open > open on flagged project > open on plain project > checked proposed on flagged project > checked proposed on plain project (newest heard first) > open .waiting.
+        let ordered = engine(
+            "11:30",
+            edit: only([
+                task("open-waiting", day: -4), waiting("open-waiting"),
+                task("prop-old", status: "proposed", day: -2, ["dueDay": "2026-11-19"]),
+                TodayFixtures.advice("prop-old", "task", "Checked.", check: ["verdict": "show"]),
+                task("prop-high-new", flag: "high", status: "proposed", day: 0, ["dueDay": "2026-11-19"]),
+                TodayFixtures.advice("prop-high-new", "task", "Checked.", check: ["verdict": "show"]),
+                task("prop-flagged", list: "hiring", status: "proposed", day: -3, ["dueDay": "2026-11-19"]),
+                TodayFixtures.advice("prop-flagged", "task", "Checked.", check: ["verdict": "show"]),
+                task("open-plain", day: -4, ["dueDay": "2026-11-19"]),
+                task("open-flagged", list: "hiring", day: -4, ["dueDay": "2026-11-19"]),
+                task("own-high", flag: "high", day: -4, ["dueDay": "2026-11-19"]),
+            ]))
+        #expect(
+            held(ordered) == [
+                "own-high due", "open-flagged due", "open-plain due",
+                "prop-flagged due", "prop-high-new due", "prop-old due",
+                "open-waiting waiting",
+            ])
+
+        // 5. Checked proposed due tasks still respect the 3-suggestion cap (`nextSuggestions = 3`).
+        let capped = engine(
+            "11:30",
+            edit: only([
+                task("p1", status: "proposed", day: -1, ["dueDay": "2026-11-19"]),
+                TodayFixtures.advice("p1", "task", "Checked.", check: ["verdict": "show"]),
+                task("p2", status: "proposed", day: -2, ["dueDay": "2026-11-19"]),
+                TodayFixtures.advice("p2", "task", "Checked.", check: ["verdict": "show"]),
+                task("p3", status: "proposed", day: -3, ["dueDay": "2026-11-19"]),
+                TodayFixtures.advice("p3", "task", "Checked.", check: ["verdict": "show"]),
+                task("p4", status: "proposed", day: -4, ["dueDay": "2026-11-19"]),
+                TodayFixtures.advice("p4", "task", "Checked.", check: ["verdict": "show"]),
+                task("w1", day: -8), waiting("w1"),
+                task("w2", day: -7), waiting("w2"),
+                task("w3", day: -6), waiting("w3"),
+                task("w4", day: -5), waiting("w4"),
+            ]))
+        #expect(ids(capped.nextSplit.rows) == ["p1", "p2", "p3", "w1", "w2", "w3", "w4"])
+        #expect(ids(capped.nextSplit.more) == ["p4"])
     }
 
     // MARK: When Next holds more
