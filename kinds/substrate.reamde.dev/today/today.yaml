@@ -268,7 +268,11 @@ data:
   # for semantic indexing; repositories without an embed model skip it.
   # 12 (2026-12-06): coalesce fewer than six routine unchanged 20h-24h
   # suggestion re-checks until a full batch or 24h age (`prepare`).
-  version: 12
+  # 13 (2026-12-07): resolve the owner's own Slack tags (`@you`) unconditionally
+  # past MAX_TAGS in `evidence` and `gather`, and instruct `checker` to show
+  # direct `@you` tags in group reminders or thread follow-ups instead of
+  # downgrading to `unsure`.
+  version: 13
 ---
 # ---- the bundle document: the install unit ------------------------------------
 # Thirteen kinds, eight functions and three agents. The triggers (triggers.yaml)
