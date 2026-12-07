@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.130.1](https://github.com/geoah/substrate/compare/v0.130.0...v0.130.1) (2026-12-07)
+
+
+### Fixed
+
+* **today:** stop waiting sessions from evicting suggestions in Island Needs You ([#1592](https://github.com/geoah/substrate/issues/1592)) ([7b40ae1](https://github.com/geoah/substrate/commit/7b40ae18f474e1b3895f521ea37651786a529b07))
+
 ## [0.130.0](https://github.com/geoah/substrate/compare/v0.129.0...v0.130.0) (2026-12-07)
 
 
