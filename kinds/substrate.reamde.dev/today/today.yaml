@@ -266,7 +266,9 @@ data:
   #
   # 11 (2026-12-06): `dossier.purpose` and `advice.reason` declare `embed: true`
   # for semantic indexing; repositories without an embed model skip it.
-  version: 11
+  # 12 (2026-12-06): coalesce fewer than six routine unchanged 20h-24h
+  # suggestion re-checks until a full batch or 24h age (`prepare`).
+  version: 12
 ---
 # ---- the bundle document: the install unit ------------------------------------
 # Thirteen kinds, eight functions and three agents. The triggers (triggers.yaml)

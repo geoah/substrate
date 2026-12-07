@@ -546,9 +546,10 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 		}
 	}
 	// Version 9 kept version 8's shapes; version 10 added optional `session.list`;
-	// version 11 enables `embed: true` on `dossier.purpose` and `advice.reason`.
-	if version != 11 {
-		t.Errorf("the today package is at version %v, want 11", version)
+	// version 11 enables `embed: true` on `dossier.purpose` and `advice.reason`;
+	// version 12 coalesces fewer than six routine unchanged 20h-24h suggestion re-checks.
+	if version != 12 {
+		t.Errorf("the today package is at version %v, want 12", version)
 	}
 	property := func(kind, name string) map[string]any {
 		t.Helper()
@@ -1534,6 +1535,23 @@ assert asks(host)[0]["subjects"][:3] == [TASK + "/n1", TASK + "/n3", TASK + "/n2
 # Nothing waits: nothing is asked.
 host = Host(day(LONDON, {"today": tasks["today"], "open": tasks["open"]}, advice))
 assert prepare.main(fire(NOON), host) == {"output": {"asked": []}} and host.effects.staged == []
+
+# Fewer than six routine unchanged 20h-24h re-checks coalesce instead of firing small batches,
+# while a full batch of six or a single 24h+ / fresh / changed task fires immediately.
+assert prepare.RECHECK_MAX_WAIT == datetime.timedelta(hours=24)
+coal_tasks = {f"c{i}": suggested(f"c{i}", "2026-11-18T09:00:00Z") for i in range(6)}
+coal_advice_5 = {f"c{i}": advised(f"c{i}", "2026-11-20T15:00:00Z") for i in range(5)}
+coal_advice_5["c5"] = advised("c5", "2026-11-21T02:00:00Z")
+host = Host(day(LONDON, coal_tasks, coal_advice_5))
+assert prepare.main(fire(NOON), host) == {"output": {"asked": []}} and host.effects.staged == []
+
+coal_advice_6 = {f"c{i}": advised(f"c{i}", "2026-11-20T15:00:00Z") for i in range(6)}
+host = Host(day(LONDON, coal_tasks, coal_advice_6))
+assert len(prepare.main(fire(NOON), host)["output"]["asked"]) == 1
+
+coal_advice_old = {"c0": advised("c0", "2026-11-20T11:59:00Z")}
+host = Host(day(LONDON, {"c0": coal_tasks["c0"]}, coal_advice_old))
+assert len(prepare.main(fire(NOON), host)["output"]["asked"]) == 1
 
 # A suggested task arriving asks for nothing by itself: the quarter-hourly pass does.
 host = Host(day(LONDON, tasks, advice))
