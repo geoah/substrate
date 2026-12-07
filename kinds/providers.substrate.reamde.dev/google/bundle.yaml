@@ -360,7 +360,9 @@ data:
   # 58: add `googlefetchurl` to resolve one Google Docs/Sheets/Slides/Drive URL,
   #    upsert its `google/drivefile` with exact `syncdrive` IDs, and return text.
   # 59: keep googlefetchurl callable by functions rather than offered to agents.
-  version: 59
+  # 60: add `every15m` to `syncFrequency` in `account` and `_due` across all four
+  #    sync functions, and run Gmail/Calendar/Drive scheduled triggers every 15m.
+  version: 60
 ---
 kind: substrate.reamde.dev/core/bundle
 metadata:
@@ -1431,6 +1433,8 @@ data:
         # file is quoted for the same reason (`on`, `no`, `y`, `yes`).
         - value: "off"
           label: "Off"
+        - value: every15m
+          label: "Every 15 minutes"
         - value: hourly
           label: "Every hour"
         - value: daily
@@ -5992,13 +5996,18 @@ data:
         last = _parse(props.get("contactsLastSyncedAt"))
         if last is None:
             return True
-        hours = 1 if freq == "hourly" else 24
-        # The stamp lands when a run FINISHES, seconds after the hourly tick
+        if freq == "every15m":
+            period = _dt.timedelta(minutes=15)
+            slack = _dt.timedelta(minutes=2)
+        else:
+            period = _dt.timedelta(hours=1 if freq == "hourly" else 24)
+            slack = DUE_SLACK
+        # The stamp lands when a run FINISHES, seconds after the tick
         # that started it, so the next tick finds a few seconds short of the
         # period and skips: "hourly" ran every two hours. A tick is due once
-        # all but DUE_SLACK of the period has passed.
+        # all but `slack` of the period has passed.
         return (_dt.datetime.now(_dt.timezone.utc) - last
-                >= _dt.timedelta(hours=hours) - DUE_SLACK)
+                >= period - slack)
 
 
     def _group_id(host, account, resource_name):
@@ -9609,13 +9618,18 @@ data:
         last = _parse(props.get("gmailLastSyncedAt"))
         if last is None:
             return True
-        hours = 1 if freq == "hourly" else 24
-        # The stamp lands when a run FINISHES, seconds after the hourly tick
+        if freq == "every15m":
+            period = _dt.timedelta(minutes=15)
+            slack = _dt.timedelta(minutes=2)
+        else:
+            period = _dt.timedelta(hours=1 if freq == "hourly" else 24)
+            slack = DUE_SLACK
+        # The stamp lands when a run FINISHES, seconds after the tick
         # that started it, so the next tick finds a few seconds short of the
         # period and skips: "hourly" ran every two hours. A tick is due once
-        # all but DUE_SLACK of the period has passed.
+        # all but `slack` of the period has passed.
         return (_dt.datetime.now(_dt.timezone.utc) - last
-                >= _dt.timedelta(hours=hours) - DUE_SLACK)
+                >= period - slack)
 
 
     def _floor(props, anchor):
@@ -15466,13 +15480,18 @@ data:
         last = _parse(props.get("calendarLastSyncedAt"))
         if last is None:
             return True
-        hours = 1 if freq == "hourly" else 24
-        # The stamp lands when a run FINISHES, seconds after the hourly tick
+        if freq == "every15m":
+            period = _dt.timedelta(minutes=15)
+            slack = _dt.timedelta(minutes=2)
+        else:
+            period = _dt.timedelta(hours=1 if freq == "hourly" else 24)
+            slack = DUE_SLACK
+        # The stamp lands when a run FINISHES, seconds after the tick
         # that started it, so the next tick finds a few seconds short of the
         # period and skips: "hourly" ran every two hours. A tick is due once
-        # all but DUE_SLACK of the period has passed.
+        # all but `slack` of the period has passed.
         return (_dt.datetime.now(_dt.timezone.utc) - last
-                >= _dt.timedelta(hours=hours) - DUE_SLACK)
+                >= period - slack)
 
 
     def _floor(props, anchor):
@@ -18991,13 +19010,18 @@ data:
         last = _parse(props.get("driveLastSyncedAt"))
         if last is None:
             return True
-        hours = 1 if freq == "hourly" else 24
-        # The stamp lands when a run FINISHES, seconds after the hourly tick
+        if freq == "every15m":
+            period = _dt.timedelta(minutes=15)
+            slack = _dt.timedelta(minutes=2)
+        else:
+            period = _dt.timedelta(hours=1 if freq == "hourly" else 24)
+            slack = DUE_SLACK
+        # The stamp lands when a run FINISHES, seconds after the tick
         # that started it, so the next tick finds a few seconds short of the
         # period and skips: "hourly" ran every two hours. A tick is due once
-        # all but DUE_SLACK of the period has passed.
+        # all but `slack` of the period has passed.
         return (_dt.datetime.now(_dt.timezone.utc) - last
-                >= _dt.timedelta(hours=hours) - DUE_SLACK)
+                >= period - slack)
 
 
     def _floor(props, anchor):
