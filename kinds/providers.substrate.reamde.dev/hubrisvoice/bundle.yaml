@@ -404,7 +404,7 @@ data:
                     raise ValueError("hubrisvoice: missing signed audio part %s" % part_name)
                 continue
             blob = str(part.get("blob") or "").strip().lower()
-            if want_sha and blob != "sha256:" + want_sha:
+            if want_sha and blob != "blob-sha256-" + want_sha:
                 raise ValueError("hubrisvoice: audio part %s digest mismatch" % part_name)
 
 

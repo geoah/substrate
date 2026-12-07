@@ -378,8 +378,8 @@ func TestHubrisVoiceMeetingJSONAndMultipartUpdatePreservesBlobs(t *testing.T) {
 	}
 
 	rec = mustGet(t, ds, hvTranscript, recordID)
-	wantMe := "sha256:" + sha256Hex(meBytes)
-	wantThem := "sha256:" + sha256Hex(themBytes)
+	wantMe := substrate.BlobDigestPrefix + sha256Hex(meBytes)
+	wantThem := substrate.BlobDigestPrefix + sha256Hex(themBytes)
 	if hvBlobDigest(rec.Properties["audioMe"]) != wantMe || hvBlobDigest(rec.Properties["audioThem"]) != wantThem {
 		t.Fatalf("audio blobs = me:%v them:%v, want %s and %s", rec.Properties["audioMe"], rec.Properties["audioThem"], wantMe, wantThem)
 	}
@@ -552,7 +552,7 @@ func TestHubrisVoiceDictationMultipartAndSigningSecret(t *testing.T) {
 	if rec.Properties["text"] != "Reply to Jim about the release tomorrow morning." {
 		t.Fatalf("dictation text = %v", rec.Properties["text"])
 	}
-	if hvBlobDigest(rec.Properties["audio"]) != "sha256:"+sha256Hex(wavBytes) {
+	if hvBlobDigest(rec.Properties["audio"]) != substrate.BlobDigestPrefix+sha256Hex(wavBytes) {
 		t.Fatalf("dictation audio = %v", rec.Properties["audio"])
 	}
 	if rec.Properties["targetBundleId"] != "com.tinyspeck.slackmacgap" || rec.Properties["outcome"] != "pasted" {
