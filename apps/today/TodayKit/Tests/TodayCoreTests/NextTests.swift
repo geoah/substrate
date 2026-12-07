@@ -598,6 +598,23 @@ struct NextTests {
         #expect(planned.rowClaim(full.rows[6], with: planned.nextFacts) == .planned && planned.rowClaim(full.rows[0], with: planned.nextFacts) == .none)
     }
 
+    @Test func staleWaitingSessionsDropClaimAndDemoteBehindFreshSuggestions() {
+        let oldSession = session("stale", "waiting", at: "10:00", day: -10)
+        var records: [Record] = [oldSession]
+        for index in 1 ... 5 { records += [task("d\(index)", day: 0, ["dueDay": "2026-11-19"])] }
+        for index in 1 ... 3 {
+            records += [
+                task("s\(index)", status: "proposed", day: 0, ["dueDay": "2026-11-19"]),
+                TodayFixtures.advice("s\(index)", "task", "Due today.", check: ["verdict": "show"]),
+            ]
+        }
+        let day = engine("11:30", edit: only(records))
+        let split = day.nextSplit
+        #expect(day.rowClaim(.session(day.sessions.first!), with: day.nextFacts) == .none)
+        #expect(ids(split.rows) == ["d1", "d2", "d3", "d4", "d5", "s1", "s2"])
+        #expect(ids(split.more) == ["s3", "session stale"])
+    }
+
     @Test func theLineOpensToTwentyAtMostAndASessionIsNeverTheOneLeftOut() throws {
         // Thirty tasks due today and a session that ended unseen: seven rows, and twenty behind the line.
         let due = (1 ... 30).map { task("d\($0)", day: -$0, ["dueDay": "2026-11-19"]) }

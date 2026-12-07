@@ -1138,6 +1138,70 @@ struct IslandFeedTests {
         // `w5` and `w6` are within the 7-day fresh window; `w4` and `w3` are demoted stale waiting tasks sorted newest-first.
         #expect(app.island.now.needsYou.prefix(5).map(\.id) == ["next:s-today", "next:w5", "next:w6", "next:w4", "next:w3"])
     }
+
+    @Test func waitingSessionsNeverEvictSuggestedTasksFromNeedsYou() throws {
+        let app = present("11:30") { state in
+            for (key, record) in state.linked.records
+            where record.kind == TodayKinds.task || record.kind == TodayKinds.advice || record.kind == TodayKinds.session {
+                state.linked.records[key] = nil
+            }
+            state.notes?.added = []
+            state.approvals = []
+            state.requests = []
+
+            var records: [Record] = []
+            for index in 1 ... 5 {
+                records.append(
+                    Record(
+                        id: "wait-\(index)",
+                        kind: TodayKinds.session,
+                        properties: [
+                            "name": .string("Waiting session \(index)"),
+                            "tool": "t3",
+                            "host": "arakasa",
+                            "project": "geoah/substrate",
+                            "state": "waiting",
+                            "at": TodayFixtures.ts("10:0\(index)", day: 0),
+                            "question": "Ready to continue?",
+                            "url": .string("https://app.t3.codes/threads/example/wait-\(index)"),
+                        ],
+                        version: 1))
+            }
+            for index in 1 ... 2 {
+                let id = "o\(index)"
+                records.append(
+                    TodayFixtures.task(id, "Open task \(index)", created: TodayFixtures.at("09:00", day: -1)))
+                records.append(
+                    TodayFixtures.advice(
+                        id, "task", "Waiting.", check: ["verdict": "show", "waiting": "Ana Lima, since Wed 18 Nov"], open: true))
+            }
+            for index in 1 ... 3 {
+                let id = "s\(index)"
+                records.append(
+                    TodayFixtures.task(
+                        id, "Suggested due \(index)", status: "proposed", created: TodayFixtures.at("11:0\(index)", day: 0),
+                        extra: ["dueDay": "2026-11-19"]))
+                records.append(
+                    TodayFixtures.advice(
+                        id, "task", "Due today.",
+                        check: ["verdict": "show", "waiting": "Miriam Shlimovich, since Thursday 19 November"]))
+            }
+            for record in records { state.linked.records[RecordFold.key(record.kind, record.id)] = record }
+        }
+
+        #expect(app.island.now.sessions.count == 5)
+        #expect(app.island.now.topNext.allSatisfy { if case .session = $0.row.body { false } else { true } })
+        #expect(Set(app.island.now.topNext.map(\.id)) == Set(["task:o1", "task:o2", "heard:s1", "heard:s2", "heard:s3"]))
+        for index in 1 ... 5 {
+            #expect(app.island.now.needsYou.contains { $0.id == "session:wait-\(index)" })
+        }
+        for index in 1 ... 3 {
+            let item = try #require(app.island.now.needsYou.first { $0.id == "next:s\(index)" })
+            #expect(item.isSuggested)
+            #expect(item.primaryAction?.command == .row(task: "s\(index)", .keep))
+            #expect(item.secondaryAction?.command == .row(task: "s\(index)", .wontDo))
+        }
+    }
 }
 
 @Suite("Coalescing and precomputed island presentation")

@@ -395,11 +395,19 @@ extension DayEngine {
         case session(AgentSession)
     }
 
+    /// Whether an unsettled waiting/unseen session is older than `staleAfter`.
+    func isStale(_ session: AgentSession) -> Bool {
+        guard let at = session.lastActive else { return false }
+        return now.timeIntervalSince(at) > Self.staleAfter
+    }
+
     /// Where a session stands in Next, as a task's `nextOrder`: it carries
     /// no flag of the owner's and is on no project, so it stands by its
-    /// rule, the one that did something last first.
+    /// rule, the one that did something last first (or demoted after
+    /// `staleAfter`).
     func nextOrder(_ session: AgentSession) -> (Int, Int, Int, Int, Double, String) {
-        (1, NextRule.session.rawValue, 1, 3, -(session.lastActive ?? .distantPast).timeIntervalSince1970, session.id)
+        let lead = isStale(session) ? 2 : 1
+        return (lead, NextRule.session.rawValue, 1, 3, -(session.lastActive ?? .distantPast).timeIntervalSince1970, session.id)
     }
 
     /// Every thing a rule puts in Next, each once, tasks and the sessions
@@ -441,7 +449,7 @@ extension DayEngine {
     func rowClaim(_ thing: NextThing, with facts: NextFacts) -> RowClaim {
         switch thing {
         case let .session(session):
-            return session.state == .waiting ? .always : .none
+            return session.state == .waiting && !isStale(session) ? .always : .none
         case let .task(entry):
             guard !entry.task.isProposed, !facts.picked.isEmpty else { return .none }
             let picked = facts.picked.contains(entry.task.path) || reached(entry.task).contains { $0.isOpen && facts.picked.contains($0.path) }
