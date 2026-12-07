@@ -5976,15 +5976,15 @@ data:
             if cid not in seen_convs:
                 seen_convs.add(cid)
                 convs.append(cid)
-            if not (host.records.get(CONV_TYPE,
-                                     _conv_ref(host, aid, team, cid)) or {}):
-                _mint_conv_actors(host, aid, team, c)
-                _put(host, CONV_TYPE, _conv_ref(host, aid, team, cid),
-                     _conv_props(host, aid, team, c))
-                _put_latest(host, aid, team, domain, cid, c)
-                if cid not in seen_new:
-                    seen_new.add(cid)
-                    fresh_new.append(cid)
+                if not (host.records.get(CONV_TYPE,
+                                         _conv_ref(host, aid, team, cid)) or {}):
+                    _mint_conv_actors(host, aid, team, c)
+                    _put(host, CONV_TYPE, _conv_ref(host, aid, team, cid),
+                         _conv_props(host, aid, team, c))
+                    _put_latest(host, aid, team, domain, cid, c)
+                    if cid not in seen_new:
+                        seen_new.add(cid)
+                        fresh_new.append(cid)
         nxt = _cursor_of(body)
         if nxt:
             return dict(resume, convs=convs, freshNew=fresh_new,
