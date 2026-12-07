@@ -581,7 +581,7 @@ struct SelectedLine: ViewModifier {
     static func outline(dark: Bool) -> Double { dark ? 0.5 : 0.6 }
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: sizes.listRadius - Self.inset, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: sizes.optionRadius, style: .continuous)
         content
             .background {
                 if selected {

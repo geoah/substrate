@@ -92,4 +92,69 @@ struct DiscoverTests {
         let reply = try #require(day.task("s-pilot").flatMap(DayEngine(day).reply))
         #expect(reply.send?.title == "Send" && reply.copy == nil)
     }
+
+    @Test func paginatedFunctionSchemasLoadEffectApprovalAndArgumentsAndIgnore403or404() async throws {
+        let paged = StubTransport()
+        paged.on(
+            "GET", "/api/v1/records",
+            json: #"""
+            {
+              "records": [
+                {
+                  "id": "~/t3/start",
+                  "kind": "substrate.reamde.dev/core/function",
+                  "properties": {
+                    "description": "Start a coding session.",
+                    "effect": "external",
+                    "approval": "required",
+                    "source": "def main(): pass",
+                    "arguments": [
+                      {"name": "project", "type": "enum", "required": true, "values": [{"value": "substrate", "label": "Substrate"}, {"value": "rxtx.dev", "label": "rxtx.dev"}]},
+                      {"name": "prompt", "type": "string", "required": true, "description": "Task brief"}
+                    ]
+                  },
+                  "version": 3
+                },
+                {
+                  "id": "providers.substrate.reamde.dev/google/createevent",
+                  "kind": "substrate.reamde.dev/core/function",
+                  "properties": {
+                    "description": "Create calendar event",
+                    "effect": "irreversible",
+                    "approval": "required",
+                    "arguments": [
+                      {"name": "summary", "type": "string", "required": true},
+                      {"name": "meet", "type": "bool"},
+                      {"name": "notify", "type": "enum", "values": ["all", "none"]}
+                    ]
+                  },
+                  "version": 1
+                },
+                {
+                  "id": "deleted/fn",
+                  "kind": "substrate.reamde.dev/core/function",
+                  "properties": {"effect": "external"},
+                  "version": 2,
+                  "deletedAt": "2026-12-01T00:00:00Z"
+                }
+              ]
+            }
+            """#
+        )
+        let dPaged = try await discover(paged)
+        #expect(dPaged.actionFunctions?.count == 2)
+        let t3 = try #require(dPaged.actionFunctions?["~/t3/start"])
+        #expect(t3.effect == "external" && t3.approval == "required" && t3.requiresCountdown)
+        #expect(t3.arguments.map(\.name) == ["project", "prompt"])
+        #expect(t3.arguments[0].enumValues == ["substrate", "rxtx.dev"] && t3.arguments[0].required)
+        let gcal = try #require(dPaged.actionFunctions?["providers.substrate.reamde.dev/google/createevent"])
+        #expect(gcal.effect == "irreversible" && gcal.requiresCountdown)
+        #expect(gcal.arguments.first { $0.name == "meet" }?.type == "bool")
+        #expect(gcal.arguments.first { $0.name == "notify" }?.enumValues == ["all", "none"])
+
+        let forbidden = StubTransport()
+        forbidden.on("GET", "/api/v1/records", status: 403, json: #"{"error":{"code":"forbidden","message":"Insufficient scope"}}"#)
+        let dForbidden = try await discover(forbidden)
+        #expect(dForbidden.actionFunctions == [:])
+    }
 }

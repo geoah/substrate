@@ -317,39 +317,20 @@ extension DayEngine {
         }
 
         let actionCards: [TaskCard.PrepActionCard] = brief.actions.map { action in
-            let editableText: String
-            let reviewEvent: String?
-            let targetLabel: String?
-            let supported: Bool
-            let unsupportedReason: String?
-            let requiresCountdown: Bool
+            let descriptor = day.discovery.actionFunctions?[action.callable]
+            let supported = descriptor != nil
+            let unsupportedReason = supported ? nil : "Function \(action.callable) is not installed in this repository."
+            let effect = descriptor?.effect ?? "none"
+            let approval = descriptor?.approval ?? "none"
+            let requiresCountdown = descriptor?.requiresCountdown ?? false
 
-            switch action.callable {
-            case TodayKinds.githubSubmitReview:
-                editableText = activeRun?.edits[action.id] ?? action.payload["body"]?.text ?? ""
-                reviewEvent = activeRun?.reviewEvent ?? action.payload["event"]?.text ?? "approve"
-                let repo = action.payload["repository"]?.text ?? ""
-                let number = action.payload["number"]?.int.map { "#\($0)" } ?? ""
-                targetLabel = [repo, number].filter { !$0.isEmpty }.joined(separator: " ")
-                supported = day.discovery.githubSubmitReview ?? false
-                unsupportedReason = supported ? nil : "GitHub review tool is not installed in this repository."
-                requiresCountdown = false
-            case TodayKinds.slackPostMessage:
-                editableText = activeRun?.edits[action.id] ?? action.payload["text"]?.text ?? ""
-                reviewEvent = nil
-                let channel = action.payload["channel"]?.text ?? ""
-                targetLabel = channel.isEmpty ? nil : "Channel \(channel)"
-                supported = day.discovery.functions?.contains(TodayKinds.slackPostMessage) ?? false
-                unsupportedReason = supported ? nil : "Slack messaging tool is not installed in this repository."
-                requiresCountdown = true
-            default:
-                editableText = activeRun?.edits[action.id] ?? action.payload["text"]?.text ?? action.payload["body"]?.text ?? ""
-                reviewEvent = nil
-                targetLabel = nil
-                supported = day.discovery.functions?.contains(action.callable) ?? false
-                unsupportedReason = supported ? nil : "Provider action is not installed in this repository."
-                requiresCountdown = false
+            var effectivePayload = action.payload
+            if let edits = activeRun?.edits[action.id] {
+                for (key, val) in edits { effectivePayload[key] = val }
             }
+
+            let fields = Self.prepFields(for: action, payload: effectivePayload, descriptor: descriptor)
+            let targetLabel = Self.prepTargetLabel(callable: action.callable, payload: effectivePayload)
 
             return TaskCard.PrepActionCard(
                 id: action.id,
@@ -357,8 +338,10 @@ extension DayEngine {
                 callable: action.callable,
                 label: action.label,
                 summary: action.summary,
-                editableText: editableText,
-                reviewEvent: reviewEvent,
+                fields: fields,
+                payload: effectivePayload,
+                effect: effect,
+                approval: approval,
                 targetLabel: targetLabel,
                 supported: supported,
                 unsupportedReason: unsupportedReason,
@@ -593,5 +576,103 @@ extension DayEngine {
         Row(
             id: "urgent:" + task.id, glyph: .urgent, title: task.name, line: nil, stripe: Stripe(task.was), state: .now,
             body: .urgent(urgentCard(task)))
+    }
+
+    // MARK: Schema-driven prep actions
+
+    private static let multilineFieldNames: Set<String> = [
+        "body", "text", "prompt", "description", "comment", "message", "content", "summary",
+    ]
+
+    private static func prepFields(
+        for action: PrepAction, payload: JSONObject, descriptor: FunctionDescriptor?
+    ) -> [TaskCard.PrepActionField] {
+        if let args = descriptor?.arguments, !args.isEmpty {
+            return args.map { arg in
+                let rawValue = payload[arg.name]
+                let kind: TaskCard.PrepActionField.Kind
+                let effectiveValue: JSONValue
+                if !arg.enumValues.isEmpty {
+                    kind = .choice(arg.enumValues)
+                    if let rawValue, rawValue != .null {
+                        effectiveValue = rawValue
+                    } else if arg.required, let first = arg.enumValues.first {
+                        effectiveValue = .string(first)
+                    } else {
+                        effectiveValue = .null
+                    }
+                } else if arg.repeated || ["json", "object", "array"].contains(arg.type) {
+                    kind = .json
+                    effectiveValue = rawValue ?? .null
+                } else if arg.type == "bool" || arg.type == "boolean" {
+                    kind = .toggle
+                    effectiveValue = .bool(rawValue?.bool ?? false)
+                } else if arg.type == "int" || arg.type == "integer" {
+                    kind = .integer
+                    effectiveValue = rawValue ?? .null
+                } else if arg.type == "float" || arg.type == "number" || arg.type == "double" {
+                    kind = .number
+                    effectiveValue = rawValue ?? .null
+                } else {
+                    let current = rawValue?.stringValue ?? ""
+                    let multiline = current.contains("\n") || current.count > 60
+                        || multilineFieldNames.contains(arg.name.lowercased())
+                    kind = .text(multiline: multiline)
+                    effectiveValue = rawValue ?? .string("")
+                }
+                return TaskCard.PrepActionField(
+                    id: arg.name,
+                    label: humanizedFieldLabel(arg.name),
+                    description: arg.description,
+                    kind: kind,
+                    required: arg.required,
+                    value: effectiveValue
+                )
+            }
+        }
+
+        return payload.keys.sorted().map { key in
+            let val = payload[key] ?? .null
+            let kind: TaskCard.PrepActionField.Kind
+            switch val {
+            case .bool: kind = .toggle
+            case .number: kind = val.int != nil ? .integer : .number
+            case .array, .object: kind = .json
+            default:
+                let str = val.stringValue ?? ""
+                kind = .text(multiline: str.contains("\n") || str.count > 60 || multilineFieldNames.contains(key.lowercased()))
+            }
+            return TaskCard.PrepActionField(id: key, label: humanizedFieldLabel(key), kind: kind, required: false, value: val)
+        }
+    }
+
+    private static func prepTargetLabel(callable: String, payload: JSONObject) -> String? {
+        if let repo = payload["repository"]?.text {
+            if let num = payload["number"]?.int { return "\(repo) #\(num)" }
+            return repo
+        }
+        for key in ["project", "channel", "chat", "event", "summary", "to", "subject"] {
+            if let val = payload[key]?.text { return val }
+        }
+        return callable.isEmpty ? nil : callable
+    }
+
+    private static func humanizedFieldLabel(_ name: String) -> String {
+        var words: [String] = []
+        var current = ""
+        for ch in name {
+            if ch == "_" || ch == "-" {
+                if !current.isEmpty { words.append(current); current = "" }
+            } else if ch.isUppercase && !current.isEmpty && current.last?.isLowercase == true {
+                words.append(current)
+                current = String(ch)
+            } else {
+                current.append(ch)
+            }
+        }
+        if !current.isEmpty { words.append(current) }
+        guard let first = words.first else { return name }
+        let rest = words.dropFirst().map { $0.lowercased() }
+        return ([first.prefix(1).uppercased() + first.dropFirst().lowercased()] + rest).joined(separator: " ")
     }
 }

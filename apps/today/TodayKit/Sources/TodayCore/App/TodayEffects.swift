@@ -141,7 +141,7 @@ public extension TodayApp {
                 let writes = TodayWrites(day: Day(now: at ?? Date(), calendar: Self.calendar(tz)), mint: { UUID() })
                 let approve = writes.approvePrep(
                     kind: prev.prepKind, id: prev.prepID, version: prev.prepVersion,
-                    edits: prev.edits, reviewEvent: prev.reviewEvent, at: at ?? Date())
+                    edits: prev.edits, at: at ?? Date())
                 out.append(.prepWrite(approve))
             }
         default:

@@ -1,6 +1,52 @@
 import Foundation
 import SubstrateCore
 
+/// Schema metadata for one argument declared on a `substrate.reamde.dev/core/function`.
+public struct FunctionArgument: Codable, Equatable, Hashable, Sendable {
+    public var name: String
+    public var type: String
+    public var description: String
+    public var required: Bool
+    public var repeated: Bool
+    public var enumValues: [String]
+
+    public init(
+        name: String, type: String = "string", description: String = "", required: Bool = false,
+        repeated: Bool = false, enumValues: [String] = []
+    ) {
+        self.name = name
+        self.type = type
+        self.description = description
+        self.required = required
+        self.repeated = repeated
+        self.enumValues = enumValues
+    }
+}
+
+/// Discovered `substrate.reamde.dev/core/function` descriptor used to render and validate prep actions.
+public struct FunctionDescriptor: Codable, Equatable, Hashable, Sendable {
+    public var id: String
+    public var description: String
+    public var effect: String
+    public var approval: String
+    public var arguments: [FunctionArgument]
+
+    public init(
+        id: String, description: String = "", effect: String = "none", approval: String = "none",
+        arguments: [FunctionArgument] = []
+    ) {
+        self.id = id
+        self.description = description
+        self.effect = effect
+        self.approval = approval
+        self.arguments = arguments
+    }
+
+    public var requiresCountdown: Bool {
+        effect == "irreversible" || effect == "external" || approval == "required"
+    }
+}
+
 /// What the repository holds of what the pane reads, as the server last
 /// said: the fixed kinds that exist, the kinds that bind the series trait,
 /// and the kinds whose records are meetings. Kept on the device, so the
@@ -63,11 +109,13 @@ public struct Discovery: Codable, Equatable, Sendable {
     public var prepBriefKind: String?
     /// Whether `providers.substrate.reamde.dev/github/submitreview` is available.
     public var githubSubmitReview: Bool?
+    /// Discovered `substrate.reamde.dev/core/function` schemas keyed by function id.
+    public var actionFunctions: [String: FunctionDescriptor]?
 
     public init(
         present: [String] = [], series: [String] = [], calendars: [String] = [], taskMoves: Bool = true, listPriority: Bool = true,
         taskParent: Bool = true, correctionReason: Bool = true, sessionList: Bool = true, memoryRelations: Bool = false,
-        prepBriefKind: String = "", githubSubmitReview: Bool = false
+        prepBriefKind: String = "", githubSubmitReview: Bool = false, actionFunctions: [String: FunctionDescriptor]? = [:]
     ) {
         self.present = present
         self.series = series
@@ -80,6 +128,7 @@ public struct Discovery: Codable, Equatable, Sendable {
         self.memoryRelations = memoryRelations
         self.prepBriefKind = prepBriefKind
         self.githubSubmitReview = githubSubmitReview
+        self.actionFunctions = actionFunctions
     }
 
     /// Whether a step can be added to a task.
@@ -109,7 +158,7 @@ public struct Discovery: Codable, Equatable, Sendable {
     public func stale(at now: Date) -> Bool {
         let maxAge: TimeInterval = (holds(TodayKinds.session) && sessionList != true) ? 60 : 6 * 3600
         return known != TodayKinds.linkable || taskParent == nil || correctionReason == nil || correctionWaiting == nil || appleEvents == nil
-            || sessionList == nil || memoryRelations == nil || prepBriefKind == nil || githubSubmitReview == nil
+            || sessionList == nil || memoryRelations == nil || prepBriefKind == nil || githubSubmitReview == nil || actionFunctions == nil
             || now.timeIntervalSince(at ?? .distantPast) > maxAge
     }
 

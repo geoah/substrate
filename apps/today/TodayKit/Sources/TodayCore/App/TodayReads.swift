@@ -101,12 +101,47 @@ enum TodayReads {
             }
         }
         found.prepBriefKind = prepBriefKind
+        var descriptors: [String: FunctionDescriptor] = [:]
         do {
-            found.githubSubmitReview = try await client.record(TodayKinds.function, TodayKinds.githubSubmitReview) != nil
+            let fnRecords = try await client.listAll(ListQuery(kinds: [TodayKinds.function], first: 200), limit: 500).records
+            for record in fnRecords where record.deletedAt == nil {
+                guard !record.id.isEmpty else { continue }
+                let args: [FunctionArgument] = (record["arguments"]?.array ?? []).compactMap { raw in
+                    guard let name = raw["name"]?.text else { return nil }
+                    let values = (raw["values"]?.array ?? []).compactMap { $0["value"]?.text ?? $0.text }
+                    return FunctionArgument(
+                        name: name,
+                        type: (raw["type"]?.text ?? "string").lowercased(),
+                        description: raw["description"]?.text ?? "",
+                        required: raw["required"]?.bool ?? false,
+                        repeated: raw["repeated"]?.bool ?? false,
+                        enumValues: values
+                    )
+                }
+                descriptors[record.id] = FunctionDescriptor(
+                    id: record.id,
+                    description: record["description"]?.text ?? "",
+                    effect: (record["effect"]?.text ?? "none").lowercased(),
+                    approval: (record["approval"]?.text ?? "none").lowercased(),
+                    arguments: args
+                )
+            }
         } catch is InsufficientScope {
-            found.githubSubmitReview = false
-        } catch let error as ServerError where error.status == 403 {
-            found.githubSubmitReview = false
+            descriptors = [:]
+        } catch let error as ServerError where error.status == 403 || error.status == 404 {
+            descriptors = [:]
+        }
+        found.actionFunctions = descriptors
+        if descriptors[TodayKinds.githubSubmitReview] != nil {
+            found.githubSubmitReview = true
+        } else {
+            do {
+                found.githubSubmitReview = try await client.record(TodayKinds.function, TodayKinds.githubSubmitReview) != nil
+            } catch is InsufficientScope {
+                found.githubSubmitReview = false
+            } catch let error as ServerError where error.status == 403 {
+                found.githubSubmitReview = false
+            }
         }
         if !found.present.contains(TodayKinds.task) {
             found.taskMoves = false
