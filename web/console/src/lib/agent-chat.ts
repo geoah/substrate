@@ -459,7 +459,7 @@ export function agentSubagents(agent: SubstrateRecord | undefined): string[] {
  * MaxAgentOfferedTools). */
 export const MAX_OFFERED_TOOLS = 32
 
-/** The patterns an agent's `toolsFrom:` takes offered functions by. */
+/** One `toolsFrom` entry naming offered functions. */
 export function agentToolsFrom(agent: SubstrateRecord | undefined): string[] {
   const raw = agent?.properties.toolsFrom
   if (!Array.isArray(raw)) return []
@@ -468,6 +468,40 @@ export function agentToolsFrom(agent: SubstrateRecord | undefined): string[] {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue
     const functions = (item as Record<string, unknown>).functions
     if (typeof functions === "string" && functions) out.push(functions)
+  }
+  return out
+}
+
+export interface AgentMCPFrom {
+  mcp: string
+  tools?: string[]
+  effect?: string[]
+}
+
+/** Remote MCP server entries in an agent's `toolsFrom:`. */
+export function agentMCPFrom(
+  agent: SubstrateRecord | undefined
+): AgentMCPFrom[] {
+  const raw = agent?.properties.toolsFrom
+  if (!Array.isArray(raw)) return []
+  const out: AgentMCPFrom[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue
+    const obj = item as Record<string, unknown>
+    const mcp = obj.mcp
+    if (typeof mcp !== "string" || !mcp) continue
+    const entry: AgentMCPFrom = { mcp }
+    if (Array.isArray(obj.tools)) {
+      const tools = obj.tools.filter((v): v is string => typeof v === "string")
+      if (tools.length) entry.tools = tools
+    }
+    if (Array.isArray(obj.effect)) {
+      const effect = obj.effect.filter(
+        (v): v is string => typeof v === "string"
+      )
+      if (effect.length) entry.effect = effect
+    }
+    out.push(entry)
   }
   return out
 }

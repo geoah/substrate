@@ -96,6 +96,9 @@ const (
 	// live records, for the agent that designs it. It is the applets
 	// package's, not core's (docs/plans/applets.md).
 	HostFunctionAppletPreview = PackageApplets + "/preview"
+	// HostFunctionSchedule schedules a future or recurring patch or agent
+	// follow-up on the agent's behalf within its own grants.
+	HostFunctionSchedule = PackageCore + "/schedule"
 
 	// The two ways an agent's call of a function runs: holding the loop until
 	// it returns, or as a background job the loop does not wait for (decision

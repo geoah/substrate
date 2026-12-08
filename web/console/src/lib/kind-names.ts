@@ -38,6 +38,7 @@ export function declaredLabel(kind: KindInfo | string): KindLabel | undefined {
  * than none. */
 const WORDS = new Set([
   "account",
+  "action",
   "actor",
   "address",
   "advice",
@@ -117,6 +118,7 @@ const WORDS = new Set([
   "mapping",
   "mark",
   "markup",
+  "mcp",
   "medication",
   "memory",
   "merge",
@@ -168,9 +170,11 @@ const WORDS = new Set([
   "rule",
   "run",
   "schedule",
+  "scheduled",
   "scratchpad",
   "secret",
   "series",
+  "server",
   "session",
   "setting",
   "share",
@@ -214,6 +218,7 @@ export const ACRONYMS: Readonly<Record<string, string>> = {
   iq: "IQ",
   json: "JSON",
   llm: "LLM",
+  mcp: "MCP",
   oauth: "OAuth",
   url: "URL",
 }

@@ -368,6 +368,10 @@ func (d *dispatchDataset) ProcessTriggers(ctx context.Context) (int, error) {
 	return 0, nil
 }
 
+func (d *dispatchDataset) ProcessScheduledActions(context.Context) (int, error) {
+	return 0, nil
+}
+
 func (d *dispatchDataset) calls() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()

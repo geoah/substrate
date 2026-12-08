@@ -447,6 +447,7 @@ describe("the groups", () => {
       "Accounts you connect",
       "Tools for your agents",
       "AI models",
+      "Remote MCP servers",
     ])
     const accounts = group("Accounts you connect")
     expect(within(accounts).getByText("Google", { selector: "a" })).toBeTruthy()

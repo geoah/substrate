@@ -1257,6 +1257,7 @@ them:
 | `push` | `experimental` | `GET /api/v1/push/key`, `GET /api/v1/push/badge` and `GET /api/v1/push/events/{eventId}`, the `core/device` kind, and pushes for `reply`, `failed`, `request` and `read` ([push](#push)). Listed only while the operator leaves push on. |
 | `publishing` | `experimental` | Publishing one of the repository's own packages under an authority it proved: `POST /api/v1/packages/publish`, `POST /api/v1/packages/release` (a package's next release, not a record's `…/release`, which is the marks'), `GET /api/v1/packages/releases`, and the document and closures another server installs from under `/published/` ([publishing](publishing.md)). |
 | `neighborhood` | `experimental` | `POST /api/v1/neighborhood`: 1- or 2-hop temporally filtered subgraph traversal over record references. |
+| `mcpClients` | `experimental` | Remote MCP client presets, tool discovery refresh, and OAuth start: `GET /api/v1/mcp/presets`, `POST /api/v1/mcp/servers/{id}/refresh`, and `POST /api/v1/mcp/servers/{id}/oauth/start`. |
 
 Every entry lists the `rest` surface but two: `mcp` lists `mcp`, and
 `applets` lists both.

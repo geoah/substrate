@@ -165,6 +165,13 @@ import type {
   ErasureKept,
   ErasureWait,
   MintedToken,
+  MCPPresetSecretHeader,
+  MCPPresetPolicy,
+  MCPPreset,
+  MCPOAuthStart,
+  MCPServerInfo,
+  MCPDiscoveredTool,
+  MCPServerRefresh,
   OAuthStarted,
   OccurrenceProblem,
   OperationalList,
@@ -1403,6 +1410,55 @@ const shippedUpgrade: Shape<ShippedUpgrade> = {
 const bundleUninstalled: Shape<BundleUninstalled> = { uninstalled: true }
 const bundlePurged: Shape<BundlePurged> = { purged: true }
 const oauthStarted: Shape<OAuthStarted> = { url: true }
+const mcpPresetSecretHeader: Shape<MCPPresetSecretHeader> = {
+  name: true,
+  label: true,
+  description: false,
+}
+const mcpPresetPolicy: Shape<MCPPresetPolicy> = {
+  mode: true,
+  trustReadOnlyHint: true,
+  allowedTools: false,
+  deniedTools: false,
+  timeoutSeconds: true,
+}
+const mcpPreset: Shape<MCPPreset> = {
+  id: true,
+  label: true,
+  description: true,
+  docsURL: false,
+  transport: true,
+  defaultURL: false,
+  toolPrefix: false,
+  authType: true,
+  authScopes: false,
+  secretHeaders: false,
+  defaultPolicy: true,
+}
+const mcpOAuthStart: Shape<MCPOAuthStart> = { authorizeURL: true }
+const mcpServerInfo: Shape<MCPServerInfo> = {
+  name: false,
+  version: false,
+  protocolVersion: false,
+}
+const mcpDiscoveredTool: Shape<MCPDiscoveredTool> = {
+  name: true,
+  description: false,
+  inputSchema: false,
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+}
+const mcpServerRefresh: Shape<MCPServerRefresh> = {
+  id: true,
+  status: true,
+  discoveredAt: false,
+  serverInfo: false,
+  toolCount: true,
+  lastError: false,
+  tools: false,
+}
 const triggerStatus: Shape<TriggerStatus> = {
   id: true,
   kind: true,
@@ -1821,6 +1877,13 @@ const mirrors: Record<string, Record<string, boolean>> = {
   A2UIUpdateComponents: a2uiUpdateComponents,
   A2UIUpdateDataModel: a2uiUpdateDataModel,
   A2UIDeleteSurface: a2uiDeleteSurface,
+  MCPPresetSecretHeader: mcpPresetSecretHeader,
+  MCPPresetPolicy: mcpPresetPolicy,
+  MCPPreset: mcpPreset,
+  MCPOAuthStart: mcpOAuthStart,
+  MCPServerInfo: mcpServerInfo,
+  MCPDiscoveredTool: mcpDiscoveredTool,
+  MCPServerRefresh: mcpServerRefresh,
 }
 
 /** The interfaces the modules in this directory export that mirror no Go

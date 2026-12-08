@@ -684,6 +684,8 @@ type service struct {
 	// oauth runs the host connect/refresh flows for oauth2-trait bundles;
 	// nil when WithOAuth was not given (StartOAuth then refuses).
 	oauth *oauthflow.Client
+	// mcpHTTPClient overrides the transport used by MCP clients in tests only.
+	mcpHTTPClient *http.Client
 	// credKey seals the sealed store (AES-256-GCM); empty stores plain.
 	credKey []byte
 	// credKeyID is hostKeyID(credKey): what every DEK wrap this host writes

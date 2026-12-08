@@ -186,6 +186,10 @@ func (m *agentWriteDataset) allow(kindRef, verb string) (*vocabulary.Kind, error
 		return nil, fmt.Errorf("%w: %s is the owner's hand alone — installed code never writes the door's own rules",
 			substrate.ErrForbidden, ty.Identity)
 	}
+	if ty.Identity == vocabulary.KindCoreScheduledAction {
+		return nil, fmt.Errorf("%w: use core/schedule to create, list, or cancel %s",
+			substrate.ErrForbidden, ty.Identity)
+	}
 	if !m.loop.emitAllows(ty.Identity) {
 		return nil, fmt.Errorf("%w: %s %s: %s is not in agent %s's effective emit allowlist, nothing applied",
 			substrate.ErrForbidden, verb, kindRef, ty.Identity, m.loop.ag.Identity())

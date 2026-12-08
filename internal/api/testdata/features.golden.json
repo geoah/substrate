@@ -311,5 +311,15 @@
     "routes": [
       "POST /api/v1/neighborhood"
     ]
+  },
+  {
+    "name": "mcpClients",
+    "stability": "experimental",
+    "revision": 1,
+    "routes": [
+      "GET /api/v1/mcp/presets",
+      "POST /api/v1/mcp/servers/{id}/oauth/start",
+      "POST /api/v1/mcp/servers/{id}/refresh"
+    ]
   }
 ]

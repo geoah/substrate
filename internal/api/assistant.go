@@ -406,6 +406,22 @@ func (a *assistantDataset) ProcessOAuthFinalizers(context.Context) (int, error) 
 	return 0, errAssistant("provider token finalizers")
 }
 
+func (a *assistantDataset) RefreshMCPServer(context.Context, substrate.Actor, string) (*substrate.MCPServerRefresh, error) {
+	return nil, errAssistant("refreshing MCP servers: the owner manages them in the console")
+}
+
+func (a *assistantDataset) RefreshMCPServers(context.Context) (int, error) {
+	return 0, errAssistant("MCP server refresh")
+}
+
+func (a *assistantDataset) StartMCPOAuth(context.Context, substrate.Actor, string) (substrate.MCPOAuthStart, error) {
+	return substrate.MCPOAuthStart{}, errAssistant("connecting an MCP server: the owner connects it in the console")
+}
+
+func (a *assistantDataset) ProcessScheduledActions(context.Context) (int, error) {
+	return 0, errAssistant("the scheduled action dispatcher")
+}
+
 // StartOAuth begins a provider account's connect flow, whose consent URL
 // carries the flow's credential and is the owner's to open in their browser.
 func (a *assistantDataset) StartOAuth(context.Context, substrate.Actor, string) (string, error) {

@@ -1,5 +1,5 @@
 {
-  "dialect": 6,
+  "dialect": 7,
   "keys": {
     "agentBudgetKeys": [
       "deadlineSeconds",
@@ -68,7 +68,10 @@
       "name"
     ],
     "agentToolsFromKeys": [
-      "functions"
+      "effect",
+      "functions",
+      "mcp",
+      "tools"
     ],
     "authorityDataKeys": [
       "description",
@@ -377,6 +380,11 @@
     ]
   },
   "introducedAt": {
+    "agentToolsFromKeys": {
+      "effect": 7,
+      "mcp": 7,
+      "tools": 7
+    },
     "objectPropKeys": {
       "writer": 5
     },

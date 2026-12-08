@@ -494,6 +494,7 @@ func (h *handler) mountResources(r chi.Router) {
 			// flow for an account record. The consent URL it answers carries
 			// the signed state, which is that flow's credential.
 			r.Post("/oauth/start", h.postOAuthStart)
+			r.Post("/mcp/servers/{id}/oauth/start", h.postMCPOAuthStart)
 			// A live speech session: its answer is the vendor's credential
 			// (speech.go).
 			r.Post(speechSessionsRoute, h.postSpeechSession)
@@ -511,6 +512,9 @@ func (h *handler) mountResources(r chi.Router) {
 			// The image proxy (images.go): the owner's alone, because it
 			// fetches any public address and no scope names one.
 			r.Get(imagesRoute, h.getImage)
+			// Curated MCP server presets and live discovery refresh.
+			r.Get("/mcp/presets", h.getMCPPresets)
+			r.Post("/mcp/servers/{id}/refresh", h.postMCPServerRefresh)
 		})
 
 		r.Group(func(r chi.Router) {

@@ -44,6 +44,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import { useAgentRuns } from "@/hooks/use-agent-runs"
 import {
+  agentMCPFrom,
   agentName,
   agentOfferedTools,
   agentSubagents,
@@ -173,6 +174,7 @@ export function AgentPage() {
   const tools = agentTools(record)
   const subagents = agentSubagents(record)
   const toolsFrom = agentToolsFrom(record)
+  const mcpFrom = agentMCPFrom(record)
   const offered = agentOfferedTools(record, functions.data ?? [])
   const hidden = record.properties.hiddenFromChat === true
   const agentKind = registry.data?.find((k) => k.identity === AGENT_KIND)
@@ -341,6 +343,30 @@ export function AgentPage() {
                       })}
                     </ul>
                   ),
+                ],
+              ] as Array<[string, ReactNode]>)
+            : []),
+          ...(mcpFrom.length
+            ? ([
+                [
+                  "Remote MCP tools",
+                  <ul className="space-y-1">
+                    {mcpFrom.map((entry, idx) => (
+                      <li key={`${entry.mcp}-${idx}`} className="text-sm">
+                        <span className="font-mono">{entry.mcp}</span>
+                        {entry.effect?.length && (
+                          <span className="ml-2 text-xs text-muted-foreground">
+                            effects: {entry.effect.join(", ")}
+                          </span>
+                        )}
+                        {entry.tools?.length && (
+                          <span className="ml-2 text-xs text-muted-foreground">
+                            tools: {entry.tools.join(", ")}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>,
                 ],
               ] as Array<[string, ReactNode]>)
             : []),

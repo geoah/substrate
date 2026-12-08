@@ -1,0 +1,871 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	rrule "github.com/teambition/rrule-go"
+
+	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/vocabulary"
+)
+
+const (
+	schedStateScheduled = "scheduled"
+	schedStateRunning   = "running"
+	schedStateDone      = "done"
+	schedStateSkipped   = "skipped"
+	schedStateFailed    = "failed"
+	schedStateCanceled  = "canceled"
+
+	scheduleMaxActivePerAgent = 25
+	scheduleMaxActivePerRepo  = 200
+	scheduleMaxHorizon        = 365 * 24 * time.Hour
+	scheduleMaxRunsCap        = 60
+	scheduleMaxListLimit      = 50
+	scheduleDefaultListLimit  = 20
+	scheduleMaxPromptBytes    = 16 << 10
+)
+
+var (
+	scheduleCreateArgKeys = map[string]bool{
+		"op": true, "label": true, "runAt": true, "recurrence": true,
+		"subject": true, "stopWhen": true, "patch": true, "followup": true,
+		"notifyPolicy": true,
+	}
+	scheduleRecurrenceKeys = map[string]bool{
+		"rrule": true, "timezone": true, "until": true, "maxRuns": true, "missed": true,
+	}
+	scheduleStopWhenKeys = map[string]bool{
+		"subjectClosed": true,
+	}
+	schedulePatchKeys = map[string]bool{
+		"target": true, "op": true, "diff": true, "preconditions": true, "rationale": true,
+	}
+	scheduleFollowupKeys = map[string]bool{
+		"agent": true, "prompt": true, "context": true, "preconditions": true,
+	}
+	scheduleAllowedNotify = map[string]bool{
+		"onfailure": true, "always": true, "silent": true,
+	}
+)
+
+// admitScheduledAction guards creates on core/scheduledaction: only the
+// core/schedule host function or the engine itself may mint one, and keeps the
+// temporal trait's hot `at` column synchronized with `runAt`.
+func (t *txn) admitScheduledAction(sp *applySpec) error {
+	if !t.scheduleTool && !t.systemDecides() {
+		return fmt.Errorf("%w: %s records are created through the core/schedule tool",
+			substrate.ErrForbidden, vocabulary.KindCoreScheduledAction)
+	}
+	if want, ok := sp.states["state"]; ok && want != schedStateScheduled {
+		return fmt.Errorf("%w: scheduled action is born scheduled, not %q", substrate.ErrValidation, want)
+	}
+	if rawRunAt, ok := sp.props["runAt"]; ok && rawRunAt != nil {
+		ts, err := hotTime("runAt", rawRunAt)
+		if err != nil {
+			return err
+		}
+		sp.at = ts
+	} else if sp.at != nil {
+		sp.props["runAt"] = sp.at.UTC().Format(time.RFC3339Nano)
+	}
+	return nil
+}
+
+// guardScheduledAction guards updates to existing core/scheduledaction rows:
+// owners may pause/reschedule/cancel via REST, core/schedule may cancel, while
+// system properties and scheduler-only states stay locked to the engine.
+func (t *txn) guardScheduledAction(sp *applySpec) error {
+	if !t.scheduleTool && !t.systemDecides() && t.installedCode() {
+		return fmt.Errorf("%w: agents and functions must use core/schedule rather than writing %s directly",
+			substrate.ErrForbidden, vocabulary.KindCoreScheduledAction)
+	}
+	if rawRunAt, ok := sp.props["runAt"]; ok && rawRunAt != nil {
+		ts, err := hotTime("runAt", rawRunAt)
+		if err != nil {
+			return err
+		}
+		sp.at = ts
+	} else if sp.at != nil {
+		sp.props["runAt"] = sp.at.UTC().Format(time.RFC3339Nano)
+	}
+	if rawRec, named := sp.props["recurrence"]; named && rawRec != nil {
+		recMap, ok := rawRec.(map[string]any)
+		if !ok {
+			return fmt.Errorf("%w: recurrence must be an object", substrate.ErrValidation)
+		}
+		anchor := t.now
+		if sp.at != nil {
+			anchor = *sp.at
+		} else if ts, err := parseScheduleTime(sp.existing.Props["runAt"]); err == nil {
+			anchor = ts
+		}
+		if _, err := parseScheduledRecurrence(recMap, anchor); err != nil {
+			return fmt.Errorf("%w: recurrence: %w", substrate.ErrValidation, err)
+		}
+	}
+	targetState, transitioning := sp.states["state"]
+	curState := sp.existing.States["state"]
+	if transitioning && targetState != curState && !t.systemDecides() {
+		if targetState != schedStateCanceled {
+			return fmt.Errorf("%w: state transition %s -> %s is reserved for the scheduler; owners may set canceled",
+				substrate.ErrForbidden, curState, targetState)
+		}
+	}
+	return nil
+}
+
+// dispatchSchedule implements the `substrate.reamde.dev/core/schedule` host
+// tool (`create`, `list`, `cancel`).
+func (l *agentLoop) dispatchSchedule(ctx context.Context, c *toolRun, args map[string]any) (string, bool) {
+	op, _ := args["op"].(string)
+	switch op {
+	case "create":
+		return l.dispatchScheduleCreate(ctx, c, args)
+	case "list":
+		return l.dispatchScheduleList(ctx, args)
+	case "cancel":
+		return l.dispatchScheduleCancel(ctx, c, args)
+	default:
+		return toolError(fmt.Sprintf("schedule: unknown op %q (want create, list, or cancel)", op)), false
+	}
+}
+
+func (l *agentLoop) dispatchScheduleList(ctx context.Context, args map[string]any) (string, bool) {
+	rows, err := l.ds.liveRowsOf(ctx, vocabulary.KindCoreScheduledAction)
+	if err != nil {
+		return toolError(err.Error()), false
+	}
+	stateFilter, _ := args["state"].(string)
+	agentIdent := l.ag.Identity()
+
+	var matched []*erow
+	for _, row := range rows {
+		if propRefID(row.Props["createdByAgent"]) != agentIdent && propRefID(row.Props["originThread"]) != l.rootThread() {
+			continue
+		}
+		if stateFilter != "" && row.States["state"] != stateFilter {
+			continue
+		}
+		matched = append(matched, row)
+	}
+	sort.Slice(matched, func(i, j int) bool {
+		ti, _ := parseScheduleTime(matched[i].Props["runAt"])
+		tj, _ := parseScheduleTime(matched[j].Props["runAt"])
+		if !ti.Equal(tj) {
+			return ti.Before(tj)
+		}
+		return matched[i].ID < matched[j].ID
+	})
+	limit := scheduleDefaultListLimit
+	if len(matched) > scheduleMaxListLimit {
+		limit = scheduleMaxListLimit
+	}
+	if len(matched) > limit {
+		matched = matched[:limit]
+	}
+
+	items := make([]map[string]any, 0, len(matched))
+	for _, row := range matched {
+		item := map[string]any{
+			"id":           row.ID,
+			"label":        propString(row, "label"),
+			"state":        row.States["state"],
+			"enabled":      row.Props["enabled"],
+			"runAt":        propString(row, "runAt"),
+			"runs":         intFrom(row.Props["runs"]),
+			"notifyPolicy": propString(row, "notifyPolicy"),
+		}
+		if sub := storedReferencePath(row.Props["subject"]); sub != "" {
+			item["subject"] = sub
+		}
+		if rec := row.Props["recurrence"]; rec != nil {
+			item["recurrence"] = rec
+		}
+		if lo := propString(row, "lastOutcome"); lo != "" {
+			item["lastOutcome"] = lo
+		}
+		if le := propString(row, "lastError"); le != "" {
+			item["lastError"] = le
+		}
+		if act, ok := row.Props["action"].(map[string]any); ok {
+			if p, ok := act["patch"].(map[string]any); ok {
+				item["kind"] = "patch"
+				item["target"] = p["target"]
+			} else if f, ok := act["followup"].(map[string]any); ok {
+				item["kind"] = "followup"
+				item["targetAgent"] = f["agent"]
+			}
+		}
+		items = append(items, item)
+	}
+	return toolJSON(map[string]any{"actions": items, "count": len(items)}), true
+}
+
+func (l *agentLoop) dispatchScheduleCancel(ctx context.Context, c *toolRun, args map[string]any) (string, bool) {
+	actionID, _ := args["actionId"].(string)
+	actionID = strings.TrimSpace(actionID)
+	if actionID == "" {
+		return toolError("schedule cancel requires actionId"), false
+	}
+	canonical, err := l.ds.canonicalOf(ctx, l.ds.db, eref{Kind: vocabulary.KindCoreScheduledAction, ID: actionID})
+	if err != nil {
+		return toolError(err.Error()), false
+	}
+	row, err := l.ds.loadRowDB(ctx, canonical)
+	if err != nil {
+		return toolError(err.Error()), false
+	}
+	if row == nil || row.DeletedAt != nil {
+		return toolError(fmt.Sprintf("scheduled action %s does not exist", actionID)), false
+	}
+	if propRefID(row.Props["createdByAgent"]) != l.ag.Identity() && propRefID(row.Props["originThread"]) != l.rootThread() {
+		return toolError(fmt.Sprintf("scheduled action %s belongs to another agent", row.ID)), false
+	}
+	curState := row.States["state"]
+	switch curState {
+	case schedStateDone, schedStateSkipped, schedStateFailed, schedStateCanceled:
+		return toolJSON(map[string]any{
+			"id":     row.ID,
+			"state":  curState,
+			"status": "already " + curState,
+		}), true
+	}
+
+	err = l.ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {
+		t.causedBy = l.in.causedBy
+		t.changeSink = &c.changes
+		t.scheduleTool = true
+		_, err := t.patch(canonical, substrate.PatchInput{
+			Properties: map[string]any{
+				"state":   schedStateCanceled,
+				"enabled": false,
+			},
+		})
+		return err
+	})
+	if err != nil {
+		return toolError(err.Error()), false
+	}
+	l.in.tally.addEffect("schedule")
+	return toolJSON(map[string]any{
+		"id":      row.ID,
+		"state":   schedStateCanceled,
+		"enabled": false,
+	}), true
+}
+
+func (l *agentLoop) dispatchScheduleCreate(ctx context.Context, c *toolRun, args map[string]any) (string, bool) {
+	for k := range args {
+		if !scheduleCreateArgKeys[k] {
+			return toolError(fmt.Sprintf("schedule create: unknown argument %q", k)), false
+		}
+	}
+	if err := l.checkScheduleQuotas(ctx); err != nil {
+		return toolError(err.Error()), false
+	}
+
+	runAtRaw, _ := args["runAt"].(string)
+	runAt, err := parseScheduleTime(runAtRaw)
+	if err != nil {
+		return toolError("schedule create requires a valid RFC 3339 runAt: " + err.Error()), false
+	}
+	now := nowUTC()
+	if runAt.Before(now.Add(-10 * time.Second)) {
+		return toolError("schedule create: runAt must not be in the past"), false
+	}
+	if runAt.After(now.Add(scheduleMaxHorizon)) {
+		return toolError("schedule create: runAt exceeds 365-day maximum horizon"), false
+	}
+
+	var recProp map[string]any
+	if rawRec, ok := args["recurrence"]; ok && rawRec != nil {
+		recIn, isMap := rawRec.(map[string]any)
+		if !isMap {
+			return toolError("schedule create: recurrence must be an object"), false
+		}
+		for k := range recIn {
+			if !scheduleRecurrenceKeys[k] {
+				return toolError(fmt.Sprintf("schedule create: unknown recurrence key %q", k)), false
+			}
+		}
+		parsedRec, err := parseScheduledRecurrence(recIn, runAt)
+		if err != nil {
+			return toolError("schedule create: recurrence: " + err.Error()), false
+		}
+		recProp = parsedRec.toMap()
+	}
+
+	notifyPolicy, _ := args["notifyPolicy"].(string)
+	if notifyPolicy == "" {
+		notifyPolicy = "onfailure"
+	}
+	if !scheduleAllowedNotify[notifyPolicy] {
+		return toolError(fmt.Sprintf("schedule create: notifyPolicy %q must be onfailure, always, or silent", notifyPolicy)), false
+	}
+
+	var subjectPath string
+	if rawSubj, ok := args["subject"]; ok && rawSubj != nil {
+		subjStr, ok := rawSubj.(string)
+		if !ok || strings.TrimSpace(subjStr) == "" {
+			return toolError("schedule create: subject must be a non-empty '<kind>/<id>' record path"), false
+		}
+		resolved, err := l.validateScheduleTargetRead(ctx, subjStr)
+		if err != nil {
+			return toolError("schedule create: subject: " + err.Error()), false
+		}
+		subjectPath = resolved
+	}
+
+	patchRaw, hasPatch := args["patch"]
+	hasPatch = hasPatch && patchRaw != nil
+	followupRaw, hasFollowup := args["followup"]
+	hasFollowup = hasFollowup && followupRaw != nil
+	if hasPatch == hasFollowup {
+		return toolError("schedule create: provide exactly one of patch or followup"), false
+	}
+
+	var actionMap map[string]any
+	if hasPatch {
+		pm, ok := patchRaw.(map[string]any)
+		if !ok {
+			return toolError("schedule create: patch must be an object"), false
+		}
+		validatedPatch, targetPath, err := l.validateScheduledPatch(ctx, pm)
+		if err != nil {
+			return toolError("schedule create: " + err.Error()), false
+		}
+		if subjectPath == "" {
+			subjectPath = targetPath
+		}
+		actionMap = map[string]any{"patch": validatedPatch}
+	} else {
+		fm, ok := followupRaw.(map[string]any)
+		if !ok {
+			return toolError("schedule create: followup must be an object"), false
+		}
+		validatedFollowup, err := l.validateScheduledFollowup(ctx, fm)
+		if err != nil {
+			return toolError("schedule create: " + err.Error()), false
+		}
+		actionMap = map[string]any{"followup": validatedFollowup}
+	}
+
+	var stopWhenProp map[string]any
+	if rawStop, ok := args["stopWhen"]; ok && rawStop != nil {
+		sm, isMap := rawStop.(map[string]any)
+		if !isMap {
+			return toolError("schedule create: stopWhen must be an object"), false
+		}
+		for k := range sm {
+			if !scheduleStopWhenKeys[k] {
+				return toolError(fmt.Sprintf("schedule create: unknown stopWhen key %q", k)), false
+			}
+		}
+		sc, _ := sm["subjectClosed"].(bool)
+		if sc && subjectPath == "" {
+			return toolError("schedule create: stopWhen.subjectClosed requires subject (or a patch target)"), false
+		}
+		stopWhenProp = map[string]any{"subjectClosed": sc}
+	}
+
+	label, _ := args["label"].(string)
+	label = strings.TrimSpace(label)
+
+	id, err := newID()
+	if err != nil {
+		return toolError(err.Error()), false
+	}
+	held := holdersOf(ctx, l.actor)
+	if substrate.IsPerson(held.onBehalfOf) {
+		held.onBehalfOf = l.ds.personActorFor(ctx, held.onBehalfOf)
+	}
+
+	props := map[string]any{
+		"state":          schedStateScheduled,
+		"enabled":        true,
+		"runAt":          runAt.UTC().Format(time.RFC3339Nano),
+		"notifyPolicy":   notifyPolicy,
+		"action":         actionMap,
+		"createdByAgent": l.ag.Identity(),
+		"writes":         stringsToAny(l.emit),
+		"heldTo":         held.value(),
+		"runs":           0,
+	}
+	if label != "" {
+		props["label"] = label
+	}
+	if root := l.rootThread(); root != "" {
+		props["originThread"] = root
+	}
+	if recProp != nil {
+		props["recurrence"] = recProp
+	}
+	if subjectPath != "" {
+		props["subject"] = subjectPath
+	}
+	if stopWhenProp != nil {
+		props["stopWhen"] = stopWhenProp
+	}
+
+	// Uses ActorSystem + internal: true because scheduledaction.action,
+	// createdByAgent, writes, heldTo, originThread, runs are writer: system.
+	// Agent admission + caller write grants are validated explicitly above.
+	err = l.ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {
+		t.causedBy = l.in.causedBy
+		t.changeSink = &c.changes
+		t.scheduleTool = true
+		_, err := t.put(substrate.PutInput{
+			Kind:       vocabulary.KindCoreScheduledAction,
+			ID:         id,
+			Properties: props,
+		})
+		return err
+	})
+	if err != nil {
+		return toolError(err.Error()), false
+	}
+	l.in.tally.addEffect("schedule")
+
+	resp := map[string]any{
+		"id":      id,
+		"state":   schedStateScheduled,
+		"runAt":   runAt.UTC().Format(time.RFC3339Nano),
+		"enabled": true,
+	}
+	if subjectPath != "" {
+		resp["subject"] = subjectPath
+	}
+	return toolJSON(resp), true
+}
+
+func (l *agentLoop) checkScheduleQuotas(ctx context.Context) error {
+	rows, err := l.ds.liveRowsOf(ctx, vocabulary.KindCoreScheduledAction)
+	if err != nil {
+		return err
+	}
+	totalActive := 0
+	agentActive := 0
+	me := l.ag.Identity()
+	for _, row := range rows {
+		st := row.States["state"]
+		if st != schedStateScheduled && st != schedStateRunning {
+			continue
+		}
+		totalActive++
+		if propRefID(row.Props["createdByAgent"]) == me {
+			agentActive++
+		}
+	}
+	if agentActive >= scheduleMaxActivePerAgent {
+		return fmt.Errorf("agent %s already has %d active scheduled actions (cap %d)", me, agentActive, scheduleMaxActivePerAgent)
+	}
+	if totalActive >= scheduleMaxActivePerRepo {
+		return fmt.Errorf("repository has %d active scheduled actions (cap %d)", totalActive, scheduleMaxActivePerRepo)
+	}
+	return nil
+}
+
+func (l *agentLoop) validateScheduleTargetRead(ctx context.Context, path string) (string, error) {
+	kind, id, ok := vocabulary.SplitRecordPath(strings.TrimSpace(path))
+	if !ok {
+		return "", fmt.Errorf("expected '<kind>/<id>' path, got %q", path)
+	}
+	ty, err := l.ds.resolveType(kind)
+	if err != nil {
+		return "", err
+	}
+	allowed, err := l.readsAllow(ctx, ty.Identity)
+	if err != nil {
+		return "", err
+	}
+	if !allowed {
+		return "", fmt.Errorf("%s is not in agent %s's reads allowlist", ty.Identity, l.ag.Identity())
+	}
+	canonical, err := l.ds.canonicalOf(ctx, l.ds.db, eref{Kind: ty.Identity, ID: id})
+	if err != nil {
+		return "", err
+	}
+	row, err := l.ds.loadRowDB(ctx, canonical)
+	if err != nil {
+		return "", err
+	}
+	if row == nil || row.DeletedAt != nil {
+		return "", fmt.Errorf("record %s/%s does not exist", ty.Identity, id)
+	}
+	return vocabulary.RecordPath(row.Kind, row.ID), nil
+}
+
+func (l *agentLoop) validateScheduledPatch(ctx context.Context, pm map[string]any) (map[string]any, string, error) {
+	for k := range pm {
+		if !schedulePatchKeys[k] {
+			return nil, "", fmt.Errorf("unknown patch key %q", k)
+		}
+	}
+	targetRaw, _ := pm["target"].(string)
+	kind, id, ok := vocabulary.SplitRecordPath(strings.TrimSpace(targetRaw))
+	if !ok {
+		return nil, "", fmt.Errorf("patch.target must be '<kind>/<id>', got %q", targetRaw)
+	}
+	ty, err := l.ds.resolveType(kind)
+	if err != nil {
+		return nil, "", err
+	}
+	if !l.emitAllows(ty.Identity) {
+		return nil, "", fmt.Errorf("%w: %s is not in agent %s's effective permissions.writes allowlist",
+			substrate.ErrForbidden, ty.Identity, l.ag.Identity())
+	}
+	if l.ds.isControlOrAuthKind(ty) {
+		return nil, "", fmt.Errorf("%w: %s cannot be mutated by a scheduled patch", substrate.ErrForbidden, ty.Identity)
+	}
+	if err := l.namedOnly(ty); err != nil {
+		return nil, "", err
+	}
+	if allowed, err := l.readsAllow(ctx, ty.Identity); err != nil {
+		return nil, "", err
+	} else if !allowed {
+		return nil, "", fmt.Errorf("%w: %s is not in agent %s's reads allowlist", substrate.ErrForbidden, ty.Identity, l.ag.Identity())
+	}
+	canonical, err := l.ds.canonicalOf(ctx, l.ds.db, eref{Kind: ty.Identity, ID: id})
+	if err != nil {
+		return nil, "", err
+	}
+	row, err := l.ds.loadRowDB(ctx, canonical)
+	if err != nil {
+		return nil, "", err
+	}
+	if row == nil || row.DeletedAt != nil {
+		return nil, "", fmt.Errorf("patch.target %s/%s does not exist", ty.Identity, id)
+	}
+
+	patchOp, _ := pm["op"].(string)
+	if patchOp == "" {
+		patchOp = opPatch
+	}
+	if patchOp != opPatch && patchOp != opDelete {
+		return nil, "", fmt.Errorf("patch.op %q must be patch or delete", patchOp)
+	}
+	var normDiff map[string]any
+	if patchOp == opPatch {
+		diffMap, _ := pm["diff"].(map[string]any)
+		if len(diffMap) == 0 {
+			return nil, "", fmt.Errorf("patch.diff is required for op patch")
+		}
+		norm, err := normalizeDiff(l.ds.coercer(), ty, diffMap, opPatch)
+		if err != nil {
+			return nil, "", err
+		}
+		normDiff = norm
+	} else {
+		if raw, present := pm["diff"]; present && raw != nil {
+			return nil, "", fmt.Errorf("patch.op delete takes no diff")
+		}
+	}
+
+	verdict, rule, err := l.ds.policyVerdict(ctx, ty.Identity, patchOp, l.ag.Identity())
+	if err != nil {
+		return nil, "", err
+	}
+	if verdict == policyRefuse {
+		return nil, "", fmt.Errorf("%w: policy %s refuses %s %s for agent %s",
+			substrate.ErrForbidden, rule.id, patchOp, ty.Identity, l.ag.Identity())
+	}
+
+	if pre := pm["preconditions"]; pre != nil {
+		if err := validatePreconditions(pre); err != nil {
+			return nil, "", fmt.Errorf("patch.preconditions: %w", err)
+		}
+	}
+
+	targetPath := vocabulary.RecordPath(row.Kind, row.ID)
+	out := map[string]any{
+		"target": targetPath,
+		"op":     patchOp,
+	}
+	if normDiff != nil {
+		out["diff"] = normDiff
+	}
+	if pre := pm["preconditions"]; pre != nil {
+		out["preconditions"] = pre
+	}
+	if rat, _ := pm["rationale"].(string); rat != "" {
+		out["rationale"] = rat
+	}
+	return out, targetPath, nil
+}
+
+func (l *agentLoop) validateScheduledFollowup(_ context.Context, fm map[string]any) (map[string]any, error) {
+	for k := range fm {
+		if !scheduleFollowupKeys[k] {
+			return nil, fmt.Errorf("unknown followup key %q", k)
+		}
+	}
+	prompt, _ := fm["prompt"].(string)
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return nil, fmt.Errorf("followup.prompt is required")
+	}
+	if len(prompt) > scheduleMaxPromptBytes {
+		return nil, fmt.Errorf("followup.prompt exceeds %d bytes", scheduleMaxPromptBytes)
+	}
+
+	agentIdent, _ := fm["agent"].(string)
+	if strings.TrimSpace(agentIdent) == "" {
+		agentIdent = l.ag.Identity()
+	}
+	targetAg, err := l.ds.registry().ResolveAgent(agentIdent)
+	if err != nil {
+		return nil, err
+	}
+	if err := l.authorizeScheduledFollowupAgent(targetAg); err != nil {
+		return nil, err
+	}
+
+	if pre := fm["preconditions"]; pre != nil {
+		if err := validatePreconditions(pre); err != nil {
+			return nil, fmt.Errorf("followup.preconditions: %w", err)
+		}
+	}
+	if rawCtx, ok := fm["context"]; ok && rawCtx != nil {
+		if _, isMap := rawCtx.(map[string]any); !isMap {
+			return nil, fmt.Errorf("followup.context must be an object")
+		}
+	}
+
+	out := map[string]any{
+		"agent":  targetAg.Identity(),
+		"prompt": prompt,
+	}
+	if ctxObj, ok := fm["context"].(map[string]any); ok && len(ctxObj) > 0 {
+		out["context"] = maps.Clone(ctxObj)
+	}
+	if pre := fm["preconditions"]; pre != nil {
+		out["preconditions"] = pre
+	}
+	return out, nil
+}
+
+// authorizeScheduledFollowupAgent restricts scheduled follow-ups to the caller
+// itself, its declared sub-agents, or non-privileged non-internal agents whose
+// writes are a subset of the caller's effective writes.
+func (l *agentLoop) authorizeScheduledFollowupAgent(target *vocabulary.Agent) error {
+	if target.Identity() == l.ag.Identity() {
+		return nil
+	}
+	if slices.Contains(l.ag.Subagents, target.Identity()) {
+		return nil
+	}
+	if target.Purpose == vocabulary.PurposeInternal {
+		return fmt.Errorf("%w: agent %s is internal and cannot be scheduled as a follow-up target",
+			substrate.ErrForbidden, target.Identity())
+	}
+	reg := l.ds.registry()
+	for _, t := range target.Tools {
+		fn, err := reg.ResolveFunction(t.Callable)
+		if err != nil {
+			return fmt.Errorf("%w: agent %s tool %s failed to resolve", substrate.ErrForbidden, target.Identity(), t.Callable)
+		}
+		if fn.RequiresApproval() {
+			return fmt.Errorf("%w: agent %s requires owner approval on tool %s and is neither self nor a declared sub-agent",
+				substrate.ErrForbidden, target.Identity(), t.Name)
+		}
+		if t.Builtin == vocabulary.AgentToolVocabulary || t.Builtin == vocabulary.AgentToolEdit || t.Builtin == vocabulary.AgentToolPropose {
+			return fmt.Errorf("%w: agent %s carries privileged tool %s and is neither self nor a declared sub-agent",
+				substrate.ErrForbidden, target.Identity(), t.Name)
+		}
+	}
+	if !writesSubsetOf(target.Emit, l.emit) {
+		return fmt.Errorf("%w: agent %s write grants exceed caller %s's effective writes",
+			substrate.ErrForbidden, target.Identity(), l.ag.Identity())
+	}
+	return nil
+}
+
+func writesSubsetOf(childWrites, callerWrites []string) bool {
+	if len(childWrites) == 0 {
+		return true
+	}
+	if len(callerWrites) == 0 {
+		return false
+	}
+	for _, cw := range childWrites {
+		covered := false
+		for _, pw := range callerWrites {
+			if pw == cw || (!vocabulary.IsTypeGlob(cw) && vocabulary.MatchTypeGlob(pw, cw)) || pw == "*" {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			return false
+		}
+	}
+	return true
+}
+
+type parsedRecurrence struct {
+	RRule    string
+	Timezone string
+	Until    *time.Time
+	MaxRuns  int
+	Missed   string
+	loc      *time.Location
+}
+
+func (p parsedRecurrence) toMap() map[string]any {
+	m := map[string]any{
+		"rrule":   p.RRule,
+		"maxRuns": p.MaxRuns,
+		"missed":  p.Missed,
+	}
+	if p.Timezone != "" {
+		m["timezone"] = p.Timezone
+	}
+	if p.Until != nil {
+		m["until"] = p.Until.UTC().Format(time.RFC3339Nano)
+	}
+	return m
+}
+
+func parseScheduledRecurrence(m map[string]any, anchor time.Time) (parsedRecurrence, error) {
+	ruleStr, _ := m["rrule"].(string)
+	ruleStr = strings.TrimSpace(ruleStr)
+	if ruleStr == "" {
+		return parsedRecurrence{}, fmt.Errorf("rrule is required")
+	}
+	opt, err := rrule.StrToROption(ruleStr)
+	if err != nil {
+		return parsedRecurrence{}, err
+	}
+	if opt.Freq == rrule.SECONDLY {
+		return parsedRecurrence{}, fmt.Errorf("SECONDLY frequency is not supported; use MINUTELY or coarser")
+	}
+
+	tz, _ := m["timezone"].(string)
+	loc := time.UTC
+	if tz != "" {
+		l, err := time.LoadLocation(tz)
+		if err != nil {
+			return parsedRecurrence{}, fmt.Errorf("timezone %q: %w", tz, err)
+		}
+		loc = l
+	}
+	opt.Dtstart = anchor.In(loc)
+	if _, err := rrule.NewRRule(*opt); err != nil {
+		return parsedRecurrence{}, err
+	}
+
+	var untilPtr *time.Time
+	if untilRaw, ok := m["until"]; ok && untilRaw != nil {
+		s, ok := untilRaw.(string)
+		if !ok || strings.TrimSpace(s) == "" {
+			return parsedRecurrence{}, fmt.Errorf("until must be an RFC 3339 string")
+		}
+		u, err := parseScheduleTime(s)
+		if err != nil {
+			return parsedRecurrence{}, fmt.Errorf("until: %w", err)
+		}
+		if !u.After(anchor) {
+			return parsedRecurrence{}, fmt.Errorf("until must be after runAt")
+		}
+		untilPtr = &u
+	}
+
+	maxRuns := 20
+	if mrRaw, ok := m["maxRuns"]; ok && mrRaw != nil {
+		n := intFrom(mrRaw)
+		if n < 1 || n > scheduleMaxRunsCap {
+			return parsedRecurrence{}, fmt.Errorf("maxRuns must be between 1 and %d", scheduleMaxRunsCap)
+		}
+		maxRuns = n
+	}
+
+	missed, _ := m["missed"].(string)
+	if missed == "" {
+		missed = "latest"
+	}
+	if missed != "latest" && missed != "skip" {
+		return parsedRecurrence{}, fmt.Errorf("missed %q must be latest or skip", missed)
+	}
+
+	return parsedRecurrence{
+		RRule:    ruleStr,
+		Timezone: tz,
+		Until:    untilPtr,
+		MaxRuns:  maxRuns,
+		Missed:   missed,
+		loc:      loc,
+	}, nil
+}
+
+func validatePreconditions(v any) error {
+	switch p := v.(type) {
+	case map[string]any:
+		for k, val := range p {
+			switch k {
+			case "states", "properties":
+				if _, ok := val.(map[string]any); !ok {
+					return fmt.Errorf("%s must be an object", k)
+				}
+			case "targetMustExist":
+				if _, ok := val.(bool); !ok {
+					return fmt.Errorf("targetMustExist must be a boolean")
+				}
+			case "property", "state":
+				if s, ok := val.(string); !ok || strings.TrimSpace(s) == "" {
+					return fmt.Errorf("%s must be a non-empty string", k)
+				}
+			case "equals", "notEquals":
+			default:
+				return fmt.Errorf("unknown precondition key %q", k)
+			}
+		}
+		return nil
+	case []any:
+		for i, item := range p {
+			m, ok := item.(map[string]any)
+			if !ok {
+				return fmt.Errorf("item %d must be an object", i)
+			}
+			if err := validatePreconditions(m); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("preconditions must be an object or array")
+	}
+}
+
+func (ds *dataset) isControlOrAuthKind(ty *vocabulary.Kind) bool {
+	b, hasBundle := ds.registry().BundleOf(ty.Package)
+	isBundleInput := hasBundle && bundleInputKind(b, ty.Identity)
+	return vocabulary.ControlClassOf(ty, isBundleInput) != "" ||
+		vocabulary.SignInMaterial(ty.Identity) ||
+		ty.Identity == vocabulary.KindRecordPatchPolicy ||
+		ty.Identity == vocabulary.KindCoreScheduledAction
+}
+
+func parseScheduleTime(v any) (time.Time, error) {
+	s, ok := v.(string)
+	if !ok {
+		return time.Time{}, fmt.Errorf("expected timestamp string, got %T", v)
+	}
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}, fmt.Errorf("empty timestamp")
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.UTC(), nil
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.UTC(), nil
+	}
+	return time.Time{}, fmt.Errorf("invalid RFC 3339 timestamp %q", s)
+}

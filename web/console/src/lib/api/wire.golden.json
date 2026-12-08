@@ -868,6 +868,57 @@
     "repository": false,
     "totpCode": true
   },
+  "MCPDiscoveredTool": {
+    "description": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "inputSchema": false,
+    "name": true,
+    "openWorldHint": false,
+    "readOnlyHint": false
+  },
+  "MCPOAuthStart": {
+    "authorizeURL": true
+  },
+  "MCPPreset": {
+    "authScopes": false,
+    "authType": true,
+    "defaultPolicy": true,
+    "defaultURL": false,
+    "description": true,
+    "docsURL": false,
+    "id": true,
+    "label": true,
+    "secretHeaders": false,
+    "toolPrefix": false,
+    "transport": true
+  },
+  "MCPPresetPolicy": {
+    "allowedTools": false,
+    "deniedTools": false,
+    "mode": true,
+    "timeoutSeconds": true,
+    "trustReadOnlyHint": true
+  },
+  "MCPPresetSecretHeader": {
+    "description": false,
+    "label": true,
+    "name": true
+  },
+  "MCPServerInfo": {
+    "name": false,
+    "protocolVersion": false,
+    "version": false
+  },
+  "MCPServerRefresh": {
+    "discoveredAt": false,
+    "id": true,
+    "lastError": false,
+    "serverInfo": false,
+    "status": true,
+    "toolCount": true,
+    "tools": false
+  },
   "MarkInput": {
     "ifVersion": false,
     "properties": true

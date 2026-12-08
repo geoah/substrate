@@ -694,6 +694,11 @@ func (d *triggerDispatcher) run(ctx context.Context, id string) {
 
 // dispatchRepository runs one repository's dispatcher pass and logs it.
 func dispatchRepository(ctx context.Context, ds substrate.Dataset) {
+	if n, err := ds.ProcessScheduledActions(ctx); err != nil {
+		slog.Error("scheduled action dispatch", "repository", ds.Repository().ID, "error", err)
+	} else if n > 0 {
+		slog.Info("scheduled action dispatch", "repository", ds.Repository().ID, "ran", n)
+	}
 	n, err := ds.ProcessTriggers(ctx)
 	if err != nil {
 		slog.Error("trigger dispatch", "repository", ds.Repository().ID, "error", err)
@@ -710,6 +715,11 @@ func maintainOAuth(ctx context.Context, svc substrate.Service) {
 			slog.Error("oauth refresh", "repository", ds.Repository().ID, "error", err)
 		} else if n > 0 {
 			slog.Info("oauth refresh", "repository", ds.Repository().ID, "refreshed", n)
+		}
+		if n, err := ds.RefreshMCPServers(ctx); err != nil {
+			slog.Error("mcp refresh", "repository", ds.Repository().ID, "error", err)
+		} else if n > 0 {
+			slog.Info("mcp refresh", "repository", ds.Repository().ID, "refreshed", n)
 		}
 		if n, err := ds.ProcessOAuthFinalizers(ctx); err != nil {
 			slog.Error("oauth finalizers", "repository", ds.Repository().ID, "error", err)

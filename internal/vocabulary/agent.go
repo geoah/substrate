@@ -47,6 +47,8 @@ const (
 	AgentToolNeighborhood = "neighborhood"
 	// AgentToolAppletPreview renders one screen of an applet, reading only.
 	AgentToolAppletPreview = "preview"
+	// AgentToolSchedule schedules a deferred or recurring patch or follow-up.
+	AgentToolSchedule = "schedule"
 )
 
 // agentBuiltinByIdentity maps a host function's IDENTITY onto the built-in the
@@ -66,6 +68,7 @@ var agentBuiltinByIdentity = map[string]string{
 	HostFunctionEdit:          AgentToolEdit,
 	HostFunctionNeighborhood:  AgentToolNeighborhood,
 	HostFunctionAppletPreview: AgentToolAppletPreview,
+	HostFunctionSchedule:      AgentToolSchedule,
 }
 
 // The request params an agent may name in `params:`. The set is closed on
@@ -137,6 +140,12 @@ const KindLLMInteraction = "substrate.reamde.dev/llm/interaction"
 // `approval: required` lands instead of running (decision record 0254): what
 // would run and with what, waiting for the owner.
 const KindLLMApproval = "substrate.reamde.dev/llm/approval"
+
+// KindLLMMCPServer is one remote MCP server configured for agent tools.
+const KindLLMMCPServer = "substrate.reamde.dev/llm/mcpserver"
+
+// KindCoreScheduledAction is a deferred or recurring patch or follow-up.
+const KindCoreScheduledAction = "substrate.reamde.dev/core/scheduledaction"
 
 // KindRecordPatchPolicy is the owner's door rules for agent writes.
 const KindRecordPatchPolicy = "substrate.reamde.dev/core/recordpatchpolicy"
@@ -230,6 +239,9 @@ type Agent struct {
 	// identities whose offered functions the loop takes as tools besides
 	// Tools (record 0198). Resolution is the run's, never the loader's.
 	ToolsFrom []string
+	// MCPFrom is the `mcp:` entries of `toolsFrom:`, naming remote MCP
+	// servers, optional tool filters, and effect ceilings.
+	MCPFrom []MCPToolsFrom
 	// Subagents lists sub-agent identities the loop exposes as tools.
 	Subagents []string
 	// BackgroundSubagents holds the identities on Subagents whose entry sets
@@ -304,6 +316,36 @@ type AgentTool struct {
 // a tool block the size of every installed bundle costs every turn of every
 // run, and a model picks worse from a longer list.
 const MaxAgentOfferedTools = 32
+
+// MaxAgentMCPTools caps how many remote MCP tools one run exposes from
+// cached server discoveries, separate from MaxAgentOfferedTools.
+const MaxAgentMCPTools = 32
+
+// MCPToolsFrom is one `toolsFrom` entry sourcing remote MCP tools.
+type MCPToolsFrom struct {
+	MCP    string
+	Tools  []string
+	Effect []string
+}
+
+var reMCPPattern = regexp.MustCompile(`^(\*|[a-zA-Z0-9][a-zA-Z0-9_.*-]{0,63})$`)
+
+// ValidMCPPattern reports whether pat is a legal `toolsFrom.mcp` selector.
+func ValidMCPPattern(pat string) bool {
+	return reMCPPattern.MatchString(pat)
+}
+
+// MatchMCPPattern reports whether pat matches server selector s (server id,
+// preset, or tool prefix).
+func MatchMCPPattern(pat, s string) bool {
+	if pat == "*" {
+		return true
+	}
+	if strings.HasSuffix(pat, "*") {
+		return strings.HasPrefix(s, strings.TrimSuffix(pat, "*"))
+	}
+	return pat == s
+}
 
 // TakesOffered reports whether the agent's `toolsFrom` covers a function
 // identity: `*`, `<authority>/*`, `<authority>/<package>/*` or the identity
@@ -428,9 +470,10 @@ var agentToolKeys = map[string]bool{
 	"function": true, "name": true, "description": true, "background": true,
 }
 
-// agentToolsFromKeys is a `toolsFrom` entry's key set: `functions` is the one
-// source, named so a second source is a new key rather than a new meaning.
-var agentToolsFromKeys = map[string]bool{"functions": true}
+// agentToolsFromKeys is a `toolsFrom` entry's key set: either `functions`
+// (offered repository functions) or `mcp` (remote MCP servers with optional
+// `tools` and `effect` filters).
+var agentToolsFromKeys = map[string]bool{"functions": true, "mcp": true, "tools": true, "effect": true}
 
 // deletedAgentToolKeys are the retired keys of a tool ENTRY, each naming its
 // replacement. `callable` said the entry might name something other than a
@@ -440,11 +483,12 @@ var deletedAgentToolKeys = map[string]string{
 	"callable": "function — a tool entry names a function, and only a function",
 }
 
-// agentBuiltinIdentities lists the eight host functions in the order the
+// agentBuiltinIdentities lists the nine host functions in the order the
 // errors name them.
 var agentBuiltinIdentities = []string{
 	HostFunctionQuery, HostFunctionPropose, HostFunctionWrite, HostFunctionAsk, HostFunctionWait,
 	HostFunctionVocabulary, HostFunctionEdit, HostFunctionNeighborhood, HostFunctionAppletPreview,
+	HostFunctionSchedule,
 }
 
 // buildPackageAgents parses one authority's agent documents — load.go's one-line
@@ -850,26 +894,83 @@ func (l *loader) parseAgentTools(where string, data map[string]any, a *Agent) bo
 	return true
 }
 
-// parseAgentToolsFrom reads `toolsFrom:`, each entry one pattern over
-// function identities. A pattern is never resolved here: it covers the
-// offered functions the repository holds when a run starts, the ones a later
-// install brings included, so an exact identity nothing declares is not an
-// error either.
+// parseAgentToolsFrom reads `toolsFrom:`, each entry naming either `functions`
+// (offered function patterns) or `mcp` (remote MCP server selectors, with optional
+// `tools` and `effect` filters). Patterns are resolved at run start.
 func (l *loader) parseAgentToolsFrom(where string, data map[string]any, a *Agent) bool {
 	for i, ev := range mslice(data, "toolsFrom") {
 		ewhere := fmt.Sprintf("%s: data.toolsFrom[%d]", where, i)
 		entry, isMap := ev.(map[string]any)
 		if !isMap {
-			l.errf("%s: an entry is a {functions: <pattern>} map, got %T", ewhere, ev)
+			l.errf("%s: an entry is a {functions: <pattern>} or {mcp: <selector>} map, got %T", ewhere, ev)
 			return false
 		}
 		l.checkKeys(ewhere, entry, agentToolsFromKeys)
-		pat := mstr(entry, "functions")
-		if !validFunctionPattern(pat) {
-			l.errf("%s: functions %q — *, <authority>/*, <authority>/<package>/* or a full function identity", ewhere, pat)
+		fnPat := mstr(entry, "functions")
+		mcpPat := mstr(entry, "mcp")
+		_, hasFn := entry["functions"]
+		_, hasMCP := entry["mcp"]
+		if hasFn && hasMCP {
+			l.errf("%s: name one of functions or mcp, not both", ewhere)
 			return false
 		}
-		a.ToolsFrom = append(a.ToolsFrom, pat)
+		if !hasFn && !hasMCP {
+			l.errf("%s: name one of functions or mcp", ewhere)
+			return false
+		}
+		if hasFn {
+			if _, ok := entry["tools"]; ok {
+				l.errf("%s: tools applies only to an mcp entry", ewhere)
+				return false
+			}
+			if _, ok := entry["effect"]; ok {
+				l.errf("%s: effect applies only to an mcp entry", ewhere)
+				return false
+			}
+			if !validFunctionPattern(fnPat) {
+				l.errf("%s: functions %q — *, <authority>/*, <authority>/<package>/* or a full function identity", ewhere, fnPat)
+				return false
+			}
+			a.ToolsFrom = append(a.ToolsFrom, fnPat)
+			continue
+		}
+		if !ValidMCPPattern(mcpPat) {
+			l.errf("%s: mcp %q — *, <server> or <prefix>*", ewhere, mcpPat)
+			return false
+		}
+		var tools []string
+		if raw, ok := entry["tools"]; ok {
+			list, isList := raw.([]any)
+			if !isList {
+				l.errf("%s.tools: must be a list of tool names, got %T", ewhere, raw)
+				return false
+			}
+			for j, v := range list {
+				name, isStr := v.(string)
+				if !isStr || strings.TrimSpace(name) == "" || strings.ContainsAny(name, " \t\n\r") {
+					l.errf("%s.tools[%d]: must be a non-empty tool name", ewhere, j)
+					return false
+				}
+				tools = append(tools, name)
+			}
+		}
+		var effects []string
+		if raw, ok := entry["effect"]; ok {
+			list, isList := raw.([]any)
+			if !isList {
+				l.errf("%s.effect: must be a list of effects (read, write, external, irreversible), got %T", ewhere, raw)
+				return false
+			}
+			for j, v := range list {
+				eff, isStr := v.(string)
+				if !isStr || (eff != FunctionEffectRead && eff != FunctionEffectWrite && eff != FunctionEffectExternal && eff != FunctionEffectIrreversible) {
+					l.errf("%s.effect[%d]: %q — read, write, external or irreversible", ewhere, j, v)
+					return false
+				}
+				effects = append(effects, eff)
+			}
+		}
+		a.MCPFrom = append(a.MCPFrom, MCPToolsFrom{MCP: mcpPat, Tools: tools, Effect: effects})
 	}
 	return true
 }

@@ -477,6 +477,9 @@ func (ds *dataset) completeOAuth(ctx context.Context, st oauthflow.State, code s
 	if vocabulary.RecordPath(account.Kind, account.ID) != record {
 		return fmt.Errorf("%w: unknown or already-used oauth state", substrate.ErrAuth)
 	}
+	if st.Kind == "mcp" || account.Kind == vocabulary.KindLLMMCPServer {
+		return ds.completeMCPOAuth(ctx, st, code)
+	}
 	row0, b, err := ds.oauthAccountOf(ctx, account)
 	if err != nil {
 		return err
@@ -1294,7 +1297,7 @@ func (ds *dataset) RefreshOAuthTokens(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	if len(refs) == 0 {
-		return 0, nil
+		return ds.refreshMCPOAuthTokens(ctx)
 	}
 	states, err := ds.bundleStates(ctx)
 	if err != nil {
@@ -1410,6 +1413,11 @@ func (ds *dataset) RefreshOAuthTokens(ctx context.Context) (int, error) {
 				"record", account.ID, "error", out.failed)
 		}
 	}
+	m, merr := ds.refreshMCPOAuthTokens(ctx)
+	if merr != nil {
+		return n, merr
+	}
+	n += m
 	return n, nil
 }
 
