@@ -9,6 +9,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -658,4 +659,160 @@ describe("AgentPage and its model's key", () => {
       expect(screen.queryByText(/can’t run yet/)).toBeNull()
     }
   )
+})
+
+describe("AgentPage MCP access editor", () => {
+  const MCP_SERVER = "substrate.reamde.dev/llm/mcpserver"
+  let currentAgent: SubstrateRecord
+  let patches: Array<{ method: string; url: string; body: unknown }>
+
+  beforeEach(() => {
+    params.id = AGENT_ID
+    THREADS = []
+    MORE = undefined
+    patches = []
+    currentAgent = rec("substrate.reamde.dev/core/agent", AGENT_ID, {
+      ...AGENT.properties,
+      toolsFrom: [{ functions: "*" }],
+    })
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = typeof input === "string" ? input : input.toString()
+        const method = init?.method ?? "GET"
+        if (path === AGENT_PATH && method === "GET") {
+          return jsonResponse(200, currentAgent)
+        }
+        if (path === AGENT_PATH && method === "PATCH") {
+          const body = JSON.parse(String(init?.body))
+          patches.push({ method, url: path, body })
+          const nextProps = { ...currentAgent.properties, ...body.properties }
+          if (body.properties?.toolsFrom === null) {
+            delete nextProps.toolsFrom
+          }
+          currentAgent = {
+            ...currentAgent,
+            version: currentAgent.version + 1,
+            properties: nextProps,
+          }
+          return jsonResponse(200, currentAgent)
+        }
+        if (path === "/.well-known/substrate/server.json") {
+          return jsonResponse(200, { features: [] })
+        }
+        if (path === "/api/v1/operator/defaults") {
+          return jsonResponse(200, { items: [] })
+        }
+        const kinds = listed(path)
+        if (kinds.includes(MCP_SERVER)) {
+          return jsonResponse(200, {
+            records: [
+              rec(MCP_SERVER, "srv-ashby", {
+                label: "Ashby",
+                preset: "ashby",
+                url: "https://mcp.ashbyhq.com/mcp/v1",
+                status: "connected",
+                enabled: true,
+                auth: { type: "oauth2" },
+                policy: { mode: "readonly" },
+                discoveredTools: [{ name: "search_candidates" }],
+              }),
+            ],
+          })
+        }
+        if (kinds.includes(PROVIDER)) {
+          return jsonResponse(200, {
+            records: [rec(PROVIDER, "openai", { wire: "openai" })],
+          })
+        }
+        if (kinds.includes(KIND)) {
+          return jsonResponse(200, { kinds: [AGENT_KIND] })
+        }
+        return jsonResponse(200, { records: [] })
+      })
+    )
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  it("grants read-only or full MCP access and revokes while preserving non-MCP toolsFrom entries", async () => {
+    mount()
+
+    await screen.findByText(
+      "No MCP access. This agent cannot call remote MCP servers."
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Add MCP access" }))
+
+    fireEvent.click(await screen.findByText("Ashby"))
+    await waitFor(() => expect(patches).toHaveLength(1))
+    expect(patches[0]).toEqual({
+      method: "PATCH",
+      url: AGENT_PATH,
+      body: {
+        properties: {
+          toolsFrom: [
+            { functions: "*" },
+            { mcp: "srv-ashby", effect: ["read"] },
+          ],
+        },
+        ifVersion: 3,
+      },
+    })
+
+    // Toggle Ashby from Read-only to Full server policy.
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Toggle Ashby access level (Read-only)",
+      })
+    )
+    await waitFor(() => expect(patches).toHaveLength(2))
+    expect(patches[1]).toEqual({
+      method: "PATCH",
+      url: AGENT_PATH,
+      body: {
+        properties: {
+          toolsFrom: [{ functions: "*" }, { mcp: "srv-ashby" }],
+        },
+        ifVersion: 4,
+      },
+    })
+
+    // Grant All MCP servers (*) as Full server policy.
+    fireEvent.click(screen.getByRole("button", { name: "Add MCP access" }))
+    fireEvent.click(screen.getByRole("radio", { name: "Full server policy" }))
+    fireEvent.click(await screen.findByText("All MCP servers"))
+    await waitFor(() => expect(patches).toHaveLength(3))
+    expect(patches[2]).toEqual({
+      method: "PATCH",
+      url: AGENT_PATH,
+      body: {
+        properties: {
+          toolsFrom: [{ functions: "*" }, { mcp: "srv-ashby" }, { mcp: "*" }],
+        },
+        ifVersion: 5,
+      },
+    })
+
+    // Revoking Ashby asks for confirmation and preserves both {functions: "*"} and {mcp: "*"}.
+    fireEvent.click(screen.getByRole("button", { name: "Remove Ashby" }))
+    const dialog = await screen.findByRole("dialog")
+    expect(within(dialog).getByText("Remove MCP access?")).toBeTruthy()
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Remove access" })
+    )
+    await waitFor(() => expect(patches).toHaveLength(4))
+    expect(patches[3]).toEqual({
+      method: "PATCH",
+      url: AGENT_PATH,
+      body: {
+        properties: {
+          toolsFrom: [{ functions: "*" }, { mcp: "*" }],
+        },
+        ifVersion: 6,
+      },
+    })
+  })
 })

@@ -47,11 +47,13 @@ import { SectionHead } from "@/components/identity/section-head"
 import { AllowanceBar } from "@/components/providers/allowance"
 import { AddModelCard, ModelCard } from "@/components/providers/model-card"
 import { MCPServersSection } from "@/components/providers/mcp-servers"
+import { SectionFilter } from "@/components/providers/section-filter"
 import {
   ProviderLogo,
   StandingPill,
 } from "@/components/providers/provider-marks"
 import { ProvidersWelcome } from "@/components/providers/providers-welcome"
+import { matchesSectionFilter } from "@/lib/mcp-providers"
 import {
   useProviders,
   type ProviderEntry,
@@ -111,14 +113,14 @@ import { providersRoute } from "@/router"
 const DESCRIPTION =
   "Everything your substrate connects to: the accounts that bring your data in, the tools your agents use and the AI models they run on."
 
-const GRID = "grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-2.5"
-
 /** The providers are a list, one full-width row each: a description and
  * whose sign-in it uses need the width a card cannot give them. */
 const LIST = "divide-y overflow-hidden rounded-[10px] border bg-background"
 
 export function ProvidersPage() {
   const [technical] = useTechnicalDetails()
+  const [accountsFilter, setAccountsFilter] = useState("")
+  const [toolsFilter, setToolsFilter] = useState("")
   const data = useProviders()
   const { connected, error, model } = providersRoute.useSearch()
   const navigate = useNavigate()
@@ -151,6 +153,19 @@ export function ProvidersPage() {
       words={words}
     />
   )
+
+  const entryMatches = (query: string, entry: ProviderEntry) =>
+    matchesSectionFilter(query, [
+      entry.info.name,
+      entry.row.catalog?.description,
+      toolWords(entry.row.id),
+      entry.row.id,
+      entry.row.key,
+    ])
+  const filteredAccounts = groups.accounts.filter((e) =>
+    entryMatches(accountsFilter, e)
+  )
+  const filteredTools = groups.tools.filter((e) => entryMatches(toolsFilter, e))
 
   return (
     <TablePage>
@@ -204,9 +219,32 @@ export function ProvidersPage() {
             This substrate ships no providers that bring data in.
           </p>
         ) : (
-          <ul className={LIST}>{groups.accounts.map(providerRow)}</ul>
+          <>
+            <SectionFilter
+              value={accountsFilter}
+              onChange={setAccountsFilter}
+              placeholder="Filter accounts by name, description, or id"
+              label="Filter accounts"
+            />
+            {filteredAccounts.length === 0 ? (
+              <div className="flex items-center justify-between gap-3 rounded-[10px] border bg-background px-4 py-5 text-[13px] text-muted-foreground">
+                <span>No accounts match "{accountsFilter}".</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setAccountsFilter("")}
+                >
+                  Clear filter
+                </Button>
+              </div>
+            ) : (
+              <ul className={LIST}>{filteredAccounts.map(providerRow)}</ul>
+            )}
+          </>
         )}
       </section>
+      <MCPServersSection />
       {groups.tools.length > 0 && (
         <section aria-labelledby="tools">
           <SectionHead
@@ -214,7 +252,27 @@ export function ProvidersPage() {
             title="Tools for your agents"
             hint="services your agents can use for you"
           />
-          <ul className={LIST}>{groups.tools.map(providerRow)}</ul>
+          <SectionFilter
+            value={toolsFilter}
+            onChange={setToolsFilter}
+            placeholder="Filter tools by name, description, or id"
+            label="Filter tools"
+          />
+          {filteredTools.length === 0 ? (
+            <div className="flex items-center justify-between gap-3 rounded-[10px] border bg-background px-4 py-5 text-[13px] text-muted-foreground">
+              <span>No tools match "{toolsFilter}".</span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setToolsFilter("")}
+              >
+                Clear filter
+              </Button>
+            </div>
+          ) : (
+            <ul className={LIST}>{filteredTools.map(providerRow)}</ul>
+          )}
         </section>
       )}
       <ModelsGroup
@@ -224,7 +282,6 @@ export function ProvidersPage() {
         technical={technical}
         focused={model}
       />
-      <MCPServersSection />
       {technical && !data.pending && !data.error && (
         <OtherPackages
           rows={data.others}
@@ -263,6 +320,7 @@ function ModelsGroup({
   technical: boolean
   focused?: string
 }) {
+  const [filter, setFilter] = useState("")
   const allowance = keys.read?.operator?.allowance
   const models = useQuery(llmModelsQueryOptions())
   const rows = keys.rows ? modelOrder(keys.rows) : undefined
@@ -271,6 +329,23 @@ function ModelsGroup({
         (id) => !rows.some((r) => r.id === id)
       )
     : []
+  const filteredRows = (rows ?? []).filter((row) =>
+    matchesSectionFilter(filter, [
+      modelName(row),
+      typeof row.properties.description === "string"
+        ? row.properties.description
+        : undefined,
+      "Chat models for your agents.",
+      row.id,
+    ])
+  )
+  const filteredRemoved = removed.filter((id) =>
+    matchesSectionFilter(filter, [
+      modelName({ id, properties: LLM_PROVIDER_SEED[id] ?? {} }),
+      "Chat models for your agents.",
+      id,
+    ])
+  )
   let body: ReactNode
   const unchecked = keys.readError && (
     <div
@@ -293,16 +368,30 @@ function ModelsGroup({
     )
   } else if (!rows) {
     body = (
-      <div className={GRID}>
+      <div className="flex flex-col gap-1.5">
         {Array.from({ length: 3 }, (_, i) => (
-          <Skeleton key={i} className="h-[118px] rounded-[10px]" />
+          <Skeleton key={i} className="h-[68px] rounded-[10px]" />
         ))}
+      </div>
+    )
+  } else if (filteredRows.length === 0 && filteredRemoved.length === 0) {
+    body = (
+      <div className="flex items-center justify-between gap-3 rounded-[10px] border bg-background px-4 py-5 text-[13px] text-muted-foreground">
+        <span>No AI models match "{filter}".</span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => setFilter("")}
+        >
+          Clear filter
+        </Button>
       </div>
     )
   } else {
     body = (
-      <div className={GRID}>
-        {rows.map((row) => {
+      <ul className={LIST}>
+        {filteredRows.map((row) => {
           const key = keys.keyOf(row)
           return (
             <ModelCard
@@ -325,7 +414,7 @@ function ModelsGroup({
             />
           )
         })}
-        {removed.map((id) => (
+        {filteredRemoved.map((id) => (
           <AddModelCard
             key={id}
             id={id}
@@ -334,7 +423,7 @@ function ModelsGroup({
             technical={technical}
           />
         ))}
-      </div>
+      </ul>
     )
   }
   return (
@@ -346,6 +435,14 @@ function ModelsGroup({
       />
       {allowance && operatorServesAny(items) && (
         <AllowanceBar allowance={allowance} words={words} />
+      )}
+      {rows && (rows.length > 0 || removed.length > 0) && (
+        <SectionFilter
+          value={filter}
+          onChange={setFilter}
+          placeholder="Filter AI models by name, description, or id"
+          label="Filter AI models"
+        />
       )}
       {unchecked}
       {body}

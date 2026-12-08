@@ -237,4 +237,11 @@ describe("AgentPanel", () => {
       target(screen.getByText("Add your Anthropic key", { selector: "a" }))
     ).toEqual({ to: "/providers", search: { model: "anthropic" } })
   })
+
+  it("renders the MCP access editor beside grants", async () => {
+    rows = [record(PROVIDER, "openai", { label: "OpenAI", apiKey: "••••" })]
+    wrap(<AgentPanel agent={agentOnModels} policies={[]} />)
+    expect(await screen.findByText("MCP servers")).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Add MCP access" })).toBeTruthy()
+  })
 })

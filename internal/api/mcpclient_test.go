@@ -48,17 +48,25 @@ func TestGetMCPPresets(t *testing.T) {
 	if len(list.Items) < 7 {
 		t.Fatalf("expected curated presets + custom, got %d", len(list.Items))
 	}
-	foundLinear := false
+	gotURLs := map[string]string{}
 	for _, p := range list.Items {
-		if p.ID == "linear" {
-			foundLinear = true
-		}
+		gotURLs[p.ID] = p.DefaultURL
 		if p.DefaultPolicy.Mode != "readonly" || p.DefaultPolicy.TrustReadOnlyHint {
 			t.Fatalf("preset %s has unsafe default policy: %+v", p.ID, p.DefaultPolicy)
 		}
 	}
-	if !foundLinear {
-		t.Fatal("expected linear preset in GET /api/v1/mcp/presets")
+	wantURLs := map[string]string{
+		"ashby":   "https://mcp.ashbyhq.com/mcp/v1",
+		"granola": "https://mcp.granola.ai/mcp",
+		"wiz":     "https://mcp.app.wiz.io",
+		"datadog": "https://mcp.datadoghq.com/v1/mcp",
+		"notion":  "https://mcp.notion.com/mcp",
+		"linear":  "https://mcp.linear.app/mcp",
+	}
+	for id, wantURL := range wantURLs {
+		if gotURLs[id] != wantURL {
+			t.Fatalf("preset %s defaultURL = %q, want %q", id, gotURLs[id], wantURL)
+		}
 	}
 }
 

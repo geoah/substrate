@@ -34,10 +34,22 @@ export function oauthReturnRedirect(search: Record<string, unknown>):
       params: { authority: string; pkg: string }
       search: OAuthReturnSearch & { account: string }
     }
+  | {
+      to: "/providers/mcp/$id"
+      params: { id: string }
+      search: OAuthReturnSearch
+    }
   | { to: "/providers"; search: OAuthReturnSearch } {
   const result = oauthReturnSearch(search)
   const path = result.connected ? splitRecordPath(result.connected) : undefined
-  if (path && path.kind !== MCP_SERVER_KIND) {
+  if (path && path.kind === MCP_SERVER_KIND) {
+    return {
+      to: "/providers/mcp/$id",
+      params: { id: path.id },
+      search: result,
+    }
+  }
+  if (path) {
     const [authority, pkg] = path.kind.split("/")
     return {
       to: "/providers/$authority/$pkg",

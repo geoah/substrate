@@ -408,6 +408,15 @@ async function modelCard(name: string): Promise<HTMLElement> {
   return heading.closest<HTMLElement>('[data-slot="model-card"]')!
 }
 
+async function openModelCard(name: string): Promise<HTMLElement> {
+  const card = await modelCard(name)
+  const toggle = within(card).getByRole("button", { name })
+  if (toggle.getAttribute("aria-expanded") !== "true") {
+    fireEvent.click(toggle)
+  }
+  return card
+}
+
 function providerCard(name: string): HTMLElement {
   return screen
     .getByText(name, { selector: "a" })
@@ -415,7 +424,7 @@ function providerCard(name: string): HTMLElement {
 }
 
 describe("the groups", () => {
-  it("lists accounts, then tools, then AI models", async () => {
+  it("lists accounts, then MCP servers, then tools, then AI models", async () => {
     catalog.providers = [
       ...catalog.providers,
       // Installed: the catalog says it brings tools and no account.
@@ -445,9 +454,9 @@ describe("the groups", () => {
       .map((h) => h.textContent)
     expect(headings).toEqual([
       "Accounts you connect",
+      "MCP servers",
       "Tools for your agents",
       "AI models",
-      "Remote MCP servers",
     ])
     const accounts = group("Accounts you connect")
     expect(within(accounts).getByText("Google", { selector: "a" })).toBeTruthy()
@@ -460,6 +469,54 @@ describe("the groups", () => {
     )
     expect(within(tools).getByText("Scraper", { selector: "a" })).toBeTruthy()
     expect(within(tools).queryByText("Google", { selector: "a" })).toBeNull()
+  })
+
+  it("filters accounts, tools, and AI models by name, description, or id", async () => {
+    catalog.providers = [
+      ...catalog.providers,
+      provider("firecrawl", {
+        installed: true,
+        kinds: [],
+        functions: [`${PROV}/firecrawl/websearch`],
+      }),
+      provider("scraper", {
+        kinds: [],
+        functions: [`${PROV}/scraper/fetch`],
+      }),
+    ]
+    renderPage()
+    await modelCard("OpenAI")
+
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: "Filter accounts" }),
+      {
+        target: { value: "linear" },
+      }
+    )
+    const accounts = group("Accounts you connect")
+    expect(within(accounts).getByText("Linear", { selector: "a" })).toBeTruthy()
+    expect(within(accounts).queryByText("Google", { selector: "a" })).toBeNull()
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter tools" }), {
+      target: { value: "firecrawl" },
+    })
+    const tools = group("Tools for your agents")
+    expect(within(tools).getByText("Firecrawl", { selector: "a" })).toBeTruthy()
+    expect(within(tools).queryByText("Scraper", { selector: "a" })).toBeNull()
+
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: "Filter AI models" }),
+      {
+        target: { value: "gemini" },
+      }
+    )
+    const modelsGroup = group("AI models")
+    expect(
+      within(modelsGroup).getByRole("heading", { level: 3, name: "Gemini" })
+    ).toBeTruthy()
+    expect(
+      within(modelsGroup).queryByRole("heading", { level: 3, name: "OpenAI" })
+    ).toBeNull()
   })
 
   it("keeps an installed provider with an account kind among the accounts, whatever it offers", async () => {
@@ -630,7 +687,7 @@ describe("an AI model card", () => {
 
   it("switches from the operator's key to the reader's own, in place", async () => {
     renderPage()
-    const openai = await modelCard("OpenAI")
+    const openai = await openModelCard("OpenAI")
     fireEvent.click(
       within(openai).getByRole("button", { name: "Use your own key" })
     )
@@ -657,7 +714,7 @@ describe("an AI model card", () => {
       items: [OPENAI, ANTHROPIC_NONE, { ...GEMINI_OWN, operatorOffers: true }],
     }
     renderPage()
-    const gemini = await modelCard("Gemini")
+    const gemini = await openModelCard("Gemini")
     const replace = within(gemini).getByRole("button", { name: "Replace key" })
     // An outline button beside a quiet one: the outline is the border.
     expect(replace.className).toContain("border-border")
@@ -690,7 +747,7 @@ describe("an AI model card", () => {
 
   it("does not offer the operator's key back where the operator does not offer it", async () => {
     renderPage()
-    const gemini = await modelCard("Gemini")
+    const gemini = await openModelCard("Gemini")
     expect(
       within(gemini).getByRole("button", { name: "Replace key" })
     ).toBeTruthy()
@@ -709,7 +766,7 @@ describe("an AI model card", () => {
     }
     rows = [row("openai"), row("anthropic"), row("gemini")]
     renderPage()
-    const gemini = await modelCard("Gemini")
+    const gemini = await openModelCard("Gemini")
     expect(within(gemini).getByText("Set up")).toBeTruthy()
     const status = within(gemini).getByText("Needs a key")
     expect(status.className).not.toMatch(/destructive/)
@@ -719,7 +776,7 @@ describe("an AI model card", () => {
 
   it("adds a first key where none resolves", async () => {
     renderPage()
-    const anthropic = await modelCard("Anthropic")
+    const anthropic = await openModelCard("Anthropic")
     fireEvent.click(within(anthropic).getByRole("button", { name: "Add key" }))
     expect(
       within(anthropic).getByLabelText("Your Anthropic API key")
@@ -789,11 +846,11 @@ describe("an AI model card", () => {
   it("links the row's record only with Technical details on", async () => {
     renderPage()
     expect(
-      within(await modelCard("OpenAI")).queryByText("Open record")
+      within(await openModelCard("OpenAI")).queryByText("Open record")
     ).toBeNull()
     cleanup()
     renderPage({ technical: true })
-    const link = within(await modelCard("OpenAI")).getByText("Open record")
+    const link = within(await openModelCard("OpenAI")).getByText("Open record")
     expect(link.getAttribute("data-to")).toBe("/data/$authority/$pkg/$name/$id")
     expect(JSON.parse(link.getAttribute("data-params")!).id).toBe("openai")
   })
@@ -867,7 +924,7 @@ describe("the models a card offers", () => {
 
   it("lists each with its price, its window and where the price comes from", async () => {
     renderPage()
-    const gemini = await modelCard("Gemini")
+    const gemini = await openModelCard("Gemini")
     expect(await offers(gemini, /^2 models it offers$/)).toEqual([
       "Gemini 2.5 Flashgemini-2.5-flashPrice per 1M tokensUS$0.15 input · US$0.60 outputContext window1M tokensPrice fromModel record",
       "Gemini 2.5 Progemini-2.5-proPrice per 1M tokensNot priced: a spend cap doesn’t count its runs, and an app’s approval doesn’t offer itContext windowNot stated",
@@ -883,7 +940,7 @@ describe("the models a card offers", () => {
       row("gemini", { apiKey: "••••" }),
     ]
     renderPage()
-    const openai = await modelCard("OpenAI")
+    const openai = await openModelCard("OpenAI")
     expect(await offers(openai, /^2 models on Crane’s key$/)).toEqual([
       "GPT-5gpt-5",
       "gpt-5-mini",
@@ -909,7 +966,7 @@ describe("the models a card offers", () => {
       }),
     ]
     renderPage()
-    const gemini = await modelCard("Gemini")
+    const gemini = await openModelCard("Gemini")
     const listed = await offers(gemini, /^3 models it offers$/)
     expect(listed[0]).toBe(
       "gemini-1.5Price per 1M tokensUS$1 input · US$2 outputContext windowNot statedPrice fromThis row’s own price list"
@@ -953,7 +1010,7 @@ describe("the models a card offers", () => {
   it("says a row no record names offers no model yet", async () => {
     models = []
     renderPage()
-    const gemini = await modelCard("Gemini")
+    const gemini = await openModelCard("Gemini")
     expect(
       await within(gemini).findByText(
         "It offers no model yet: no model record names it."
@@ -969,7 +1026,7 @@ describe("a key typed into a card", () => {
     onWrite = () => {
       sending = mutationText(client)
     }
-    const openai = await modelCard("OpenAI")
+    const openai = await openModelCard("OpenAI")
     fireEvent.click(
       within(openai).getByRole("button", { name: "Use your own key" })
     )
@@ -995,7 +1052,7 @@ describe("a key typed into a card", () => {
 
   it("clears the key and leaves nothing of it in the mutation cache after a refused save, or after Cancel", async () => {
     const client = renderPage()
-    const gemini = await modelCard("Gemini")
+    const gemini = await openModelCard("Gemini")
     fireEvent.click(within(gemini).getByRole("button", { name: "Replace key" }))
     // Someone else's write lands on the server while the form is open.
     rows = rows.map((r) => (r.id === "gemini" ? { ...r, version: 4 } : r))
@@ -1015,7 +1072,7 @@ describe("a key typed into a card", () => {
 
   it("leaves nothing in the mutation cache and an empty field after Cancel on a key never sent", async () => {
     const client = renderPage()
-    const openai = await modelCard("OpenAI")
+    const openai = await openModelCard("OpenAI")
     const open = () =>
       fireEvent.click(
         within(openai).getByRole("button", { name: "Use your own key" })
@@ -1041,7 +1098,7 @@ describe("a key typed into a card", () => {
       items: [OPENAI, ANTHROPIC_NONE, { ...GEMINI_OWN, operatorOffers: true }],
     }
     const client = renderPage()
-    const gemini = await modelCard("Gemini")
+    const gemini = await openModelCard("Gemini")
     fireEvent.click(within(gemini).getByRole("button", { name: "Replace key" }))
     fireEvent.change(within(gemini).getByLabelText("Your Gemini API key"), {
       target: { value: "sk-own-replaced" },
@@ -1078,7 +1135,7 @@ describe("a key typed into a card", () => {
 
   it("is refused, not written over, where the row changed while the form was open", async () => {
     const client = renderPage()
-    const gemini = await modelCard("Gemini")
+    const gemini = await openModelCard("Gemini")
     fireEvent.click(within(gemini).getByRole("button", { name: "Replace key" }))
     // Another tab replaces the key; the page reads the row again.
     rows = rows.map((r) => (r.id === "gemini" ? { ...r, version: 4 } : r))

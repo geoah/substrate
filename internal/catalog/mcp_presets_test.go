@@ -8,6 +8,14 @@ func TestMCPPresetsValidAndConservative(t *testing.T) {
 	if len(presets) != len(wantIDs) {
 		t.Fatalf("got %d presets, want %d", len(presets), len(wantIDs))
 	}
+	wantURLs := map[string]string{
+		"ashby":   "https://mcp.ashbyhq.com/mcp/v1",
+		"granola": "https://mcp.granola.ai/mcp",
+		"wiz":     "https://mcp.app.wiz.io",
+		"datadog": "https://mcp.datadoghq.com/v1/mcp",
+		"notion":  "https://mcp.notion.com/mcp",
+		"linear":  "https://mcp.linear.app/mcp",
+	}
 	for i, want := range wantIDs {
 		p := presets[i]
 		if p.ID != want {
@@ -25,6 +33,9 @@ func TestMCPPresetsValidAndConservative(t *testing.T) {
 		if p.ID != "custom" {
 			if p.DefaultURL == "" {
 				t.Errorf("%s missing defaultURL", p.ID)
+			}
+			if wantURL, ok := wantURLs[p.ID]; ok && p.DefaultURL != wantURL {
+				t.Errorf("%s defaultURL = %q, want %q", p.ID, p.DefaultURL, wantURL)
 			}
 			if len(p.DefaultPolicy.AllowedTools) == 0 || len(p.DefaultPolicy.DeniedTools) == 0 {
 				t.Errorf("%s missing conservative allowed/denied lists", p.ID)
