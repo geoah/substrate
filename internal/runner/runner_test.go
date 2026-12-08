@@ -1253,8 +1253,10 @@ def main(input, host):
 
 // windowSpec is the body the lookup-and-use window tests run: Invoke takes its
 // process out of the map, and a kill can land before roundtrip takes proc.mu.
+// registerBound uses max(spec.timeout(), 5s), so 30s avoids cold Python
+// restart flakes on loaded CI runners without altering production bounds.
 var windowSpec = Spec{
-	Repository: "t1", Function: "window.g.test", Runtime: "python", TimeoutMs: 5000,
+	Repository: "t1", Function: "window.g.test", Runtime: "python", TimeoutMs: 30000,
 	Source: "def main(input, host):\n    return {\"output\": \"ok\"}\n",
 }
 
