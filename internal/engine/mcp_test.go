@@ -146,3 +146,82 @@ func TestAgentParallelMCPConcurrentSafety(t *testing.T) {
 	_ = slices.Contains([]string{}, "")
 	_ = time.Second
 }
+
+func TestAlignMCPEndpointURL(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		storedURL string
+		resource  string
+		want      string
+	}{
+		{
+			name:      "ashby versioned subpath from /mcp",
+			storedURL: "https://mcp.ashbyhq.com/mcp",
+			resource:  "https://mcp.ashbyhq.com/mcp/v1",
+			want:      "https://mcp.ashbyhq.com/mcp/v1",
+		},
+		{
+			name:      "trailing slash stored url",
+			storedURL: "https://mcp.ashbyhq.com/mcp/",
+			resource:  "https://mcp.ashbyhq.com/mcp/v1",
+			want:      "https://mcp.ashbyhq.com/mcp/v1",
+		},
+		{
+			name:      "origin only stored url gets full resource path",
+			storedURL: "https://mcp.ashbyhq.com",
+			resource:  "https://mcp.ashbyhq.com/mcp/v1",
+			want:      "https://mcp.ashbyhq.com/mcp/v1",
+		},
+		{
+			name:      "preserve stored path when root PRM omits path (notion/linear)",
+			storedURL: "https://mcp.notion.com/mcp",
+			resource:  "https://mcp.notion.com",
+			want:      "",
+		},
+		{
+			name:      "preserve stored path when root PRM has slash only",
+			storedURL: "https://mcp.linear.app/mcp",
+			resource:  "https://mcp.linear.app/",
+			want:      "",
+		},
+		{
+			name:      "identical path requires no change",
+			storedURL: "https://mcp.ashbyhq.com/mcp/v1",
+			resource:  "https://mcp.ashbyhq.com/mcp/v1",
+			want:      "",
+		},
+		{
+			name:      "ignore sibling path not nested under stored path",
+			storedURL: "https://mcp.example.com/mcp",
+			resource:  "https://mcp.example.com/other",
+			want:      "",
+		},
+		{
+			name:      "reject cross-host resource",
+			storedURL: "https://mcp.ashbyhq.com/mcp",
+			resource:  "https://evil.example.com/mcp/v1",
+			want:      "",
+		},
+		{
+			name:      "reject http downgrade",
+			storedURL: "https://mcp.ashbyhq.com/mcp",
+			resource:  "http://mcp.ashbyhq.com/mcp/v1",
+			want:      "",
+		},
+		{
+			name:      "preserve stored query when resource has none",
+			storedURL: "https://mcp.example.com/mcp?tenant=abc",
+			resource:  "https://mcp.example.com/mcp/v1",
+			want:      "https://mcp.example.com/mcp/v1?tenant=abc",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := alignMCPEndpointURL(tc.storedURL, tc.resource); got != tc.want {
+				t.Fatalf("alignMCPEndpointURL(%q, %q) = %q, want %q", tc.storedURL, tc.resource, got, tc.want)
+			}
+		})
+	}
+}

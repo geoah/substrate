@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/geoah/substrate/internal/oauthflow"
 	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/testdb"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
@@ -210,4 +214,385 @@ func TestMCPServerRefreshAndApprovalDBFlow(t *testing.T) {
 	if err := decideApproval(t, ds, substrate.ActorPerson, held[0].ID, approvalDenied); err == nil {
 		t.Fatal("expected second decision on done approval to fail")
 	}
+}
+
+func TestMCPOAuthResourceURLAlignmentDB(t *testing.T) {
+	ds := openInternalDataset(t)
+	ctx := context.Background()
+
+	oauthTransport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		jsonResp := func(status int, body string, headers ...string) *http.Response {
+			h := http.Header{"Content-Type": []string{"application/json"}}
+			for i := 0; i+1 < len(headers); i += 2 {
+				h.Set(headers[i], headers[i+1])
+			}
+			return &http.Response{
+				StatusCode: status,
+				Header:     h,
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}
+		}
+		switch r.URL.String() {
+		case "https://mcp.ashbyhq.com/mcp",
+			"https://mcp.ashbyhq.com/.well-known/oauth-protected-resource/mcp":
+			return jsonResp(http.StatusNotFound, "Not Found"), nil
+		case "https://mcp.ashbyhq.com/.well-known/oauth-protected-resource":
+			return jsonResp(http.StatusOK, `{"resource":"https://mcp.ashbyhq.com/mcp/v1","authorization_servers":["https://auth.ashby.test"]}`), nil
+		case "https://auth.ashby.test/.well-known/oauth-authorization-server":
+			return jsonResp(http.StatusOK, `{"issuer":"https://auth.ashby.test","authorization_endpoint":"https://auth.ashby.test/authorize","token_endpoint":"https://auth.ashby.test/token","registration_endpoint":"https://auth.ashby.test/register","scopes_supported":["candidates:read"]}`), nil
+		case "https://auth.ashby.test/register":
+			return jsonResp(http.StatusCreated, `{"client_id":"ashby-dyn-client","client_secret":"ashby-dyn-secret"}`), nil
+		case "https://auth.ashby.test/token":
+			return jsonResp(http.StatusOK, `{"access_token":"ashby-access-tok","refresh_token":"ashby-refresh-tok","token_type":"Bearer","expires_in":3600}`), nil
+		default:
+			t.Fatalf("unexpected OAuth HTTP call to %s", r.URL.String())
+			return nil, nil
+		}
+	})
+	ds.svc.oauth = &oauthflow.Client{
+		StateKey:    []byte("test-mcp-oauth-resource-key"),
+		CallbackURL: "https://substrate.example/api/v1/substrate.reamde.dev/core/oauth/callback",
+		HTTP:        &http.Client{Transport: oauthTransport},
+	}
+
+	var mcpPaths []string
+	ds.svc.mcpHTTPClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			mcpPaths = append(mcpPaths, r.URL.String())
+			if r.URL.String() == "https://mcp.ashbyhq.com/mcp" {
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Header:     http.Header{"Content-Type": []string{"text/html"}},
+					Body:       io.NopCloser(strings.NewReader("Cannot POST /mcp")),
+				}, nil
+			}
+			if r.URL.String() != "https://mcp.ashbyhq.com/mcp/v1" {
+				t.Fatalf("unexpected MCP request URL: %s", r.URL.String())
+			}
+			body, _ := io.ReadAll(r.Body)
+			var req struct {
+				ID     any    `json:"id"`
+				Method string `json:"method"`
+			}
+			_ = json.Unmarshal(body, &req)
+			var result any
+			switch req.Method {
+			case "initialize":
+				result = map[string]any{
+					"protocolVersion": "2025-03-26",
+					"serverInfo":      map[string]any{"name": "ashby-mcp", "version": "1.0.0"},
+					"capabilities":    map[string]any{"tools": map[string]any{}},
+				}
+			case "tools/list":
+				result = map[string]any{
+					"tools": []map[string]any{
+						{
+							"name":        "search_candidates",
+							"description": "Search candidates",
+							"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+							"annotations": map[string]any{"readOnlyHint": true},
+						},
+					},
+				}
+			default:
+				result = map[string]any{}
+			}
+			payload, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(bytes.NewReader(payload)),
+			}, nil
+		}),
+	}
+
+	srv, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+		Kind: vocabulary.KindLLMMCPServer,
+		ID:   "ashby-test",
+		Properties: map[string]any{
+			"label":     "Ashby",
+			"preset":    "ashby",
+			"transport": "streamablehttp",
+			"url":       "https://mcp.ashbyhq.com/mcp",
+			"enabled":   true,
+			"auth":      map[string]any{"type": "oauth2"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("put mcpserver: %v", err)
+	}
+
+	startOut, err := ds.StartMCPOAuth(ctx, substrate.ActorPerson, srv.ID)
+	if err != nil {
+		t.Fatalf("StartMCPOAuth: %v", err)
+	}
+	parsedAuth, err := url.Parse(startOut.AuthorizeURL)
+	if err != nil {
+		t.Fatalf("parse authorizeURL: %v", err)
+	}
+	st, err := ds.svc.oauth.VerifyState(parsedAuth.Query().Get("state"))
+	if err != nil {
+		t.Fatalf("VerifyState: %v", err)
+	}
+
+	if err := ds.completeMCPOAuth(ctx, st, "auth-code-xyz"); err != nil {
+		t.Fatalf("completeMCPOAuth: %v", err)
+	}
+
+	updated, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: srv.ID})
+	if err != nil {
+		t.Fatalf("reload mcpserver: %v", err)
+	}
+	if got := propString(updated, "url"); got != "https://mcp.ashbyhq.com/mcp/v1" {
+		t.Fatalf("aligned stored url = %q, want https://mcp.ashbyhq.com/mcp/v1", got)
+	}
+	if got := propString(updated, "status"); got != mcpStatusConnected {
+		t.Fatalf("status = %q, want %q (lastError=%q)", got, mcpStatusConnected, propString(updated, "lastError"))
+	}
+	if len(mcpPaths) == 0 {
+		t.Fatal("expected post-OAuth discovery request to hit /mcp/v1")
+	}
+	for _, p := range mcpPaths {
+		if p != "https://mcp.ashbyhq.com/mcp/v1" {
+			t.Fatalf("unexpected MCP call target %q; should have used /mcp/v1", p)
+		}
+	}
+
+	// Pre-fix Notion-style row with root PRM resource keeps its /mcp path intact.
+	notionSrv, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+		Kind: vocabulary.KindLLMMCPServer,
+		ID:   "srv-notion",
+		Properties: map[string]any{
+			"label":     "Notion",
+			"preset":    "notion",
+			"url":       "https://mcp.notion.com/mcp",
+			"transport": "streamablehttp",
+			"enabled":   true,
+			"auth":      map[string]any{"type": "oauth2"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("put notion mcpserver: %v", err)
+	}
+	if err := ds.patchMCPOAuthSystem(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: notionSrv.ID}, map[string]any{
+		"oauthSession": map[string]any{
+			"resource":  "https://mcp.notion.com",
+			"expiresAt": "2099-01-01T00:00:00Z",
+		},
+		"oauthAccessToken": "notion-tok-123",
+	}); err != nil {
+		t.Fatalf("patch notion oauth: %v", err)
+	}
+	notionRow, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: notionSrv.ID})
+	if err != nil {
+		t.Fatalf("load notion mcpserver: %v", err)
+	}
+	cfg, _, err := ds.buildMCPClientConfig(ctx, notionRow, ds.svc.mcpHTTPClient)
+	if err != nil {
+		t.Fatalf("buildMCPClientConfig(notion): %v", err)
+	}
+	if cfg.URL != "https://mcp.notion.com/mcp" {
+		t.Fatalf("notion cfg.URL = %q, want https://mcp.notion.com/mcp", cfg.URL)
+	}
+}
+
+func TestAgentPatchToolsFromDB(t *testing.T) {
+	ds := openInternalDataset(t)
+	ctx := context.Background()
+
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+		Kind: typeProvider,
+		ID:   "openai",
+		Properties: map[string]any{
+			"wire":   "openai",
+			"apiKey": "sk-test-toolsfrom",
+		},
+	}); err != nil {
+		t.Fatalf("put provider: %v", err)
+	}
+
+	pkg := testdb.Repository(t) + "/crew"
+	agentID := pkg + "/helper"
+	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
+		vocabulary.PackageManifest(pkg, 0),
+		vocabulary.AgentManifest(pkg, "helper", map[string]any{
+			"description": "Helper agent",
+			"prompt":      "Help.",
+			"provider":    "openai",
+			"model":       "gpt-5",
+			"toolsFrom":   []any{map[string]any{"functions": "*"}},
+		}),
+	}); err != nil {
+		t.Fatalf("declare agent: %v", err)
+	}
+
+	rec, err := ds.Get(ctx, kindAgent, agentID)
+	if err != nil {
+		t.Fatalf("get agent: %v", err)
+	}
+	v1 := rec.Version
+
+	// Grant read-only access to an MCP server while preserving {functions: "*"}.
+	patched, err := ds.Patch(ctx, substrate.ActorPerson, kindAgent, agentID, substrate.PatchInput{
+		Properties: map[string]any{
+			"toolsFrom": []any{
+				map[string]any{"functions": "*"},
+				map[string]any{"mcp": "demo", "effect": []any{"read"}},
+			},
+		},
+		IfVersion: &v1,
+	})
+	if err != nil {
+		t.Fatalf("patch toolsFrom add mcp: %v", err)
+	}
+	ag, err := ds.registry().ResolveAgent(agentID)
+	if err != nil {
+		t.Fatalf("resolve agent: %v", err)
+	}
+	if len(ag.ToolsFrom) != 1 || ag.ToolsFrom[0] != "*" {
+		t.Fatalf("ToolsFrom = %v, want [*]", ag.ToolsFrom)
+	}
+	if len(ag.MCPFrom) != 1 || ag.MCPFrom[0].MCP != "demo" || len(ag.MCPFrom[0].Effect) != 1 || ag.MCPFrom[0].Effect[0] != "read" {
+		t.Fatalf("MCPFrom = %+v, want [{MCP: demo, Effect: [read]}]", ag.MCPFrom)
+	}
+
+	// Stale IfVersion conflicts instead of clobbering.
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, kindAgent, agentID, substrate.PatchInput{
+		Properties: map[string]any{
+			"toolsFrom": []any{map[string]any{"functions": "*"}},
+		},
+		IfVersion: &v1,
+	}); !errors.Is(err, substrate.ErrConflict) {
+		t.Fatalf("stale IfVersion err = %v, want ErrConflict", err)
+	}
+
+	// Invalid toolsFrom entry (naming both functions and mcp) fails validation.
+	v2 := patched.Version
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, kindAgent, agentID, substrate.PatchInput{
+		Properties: map[string]any{
+			"toolsFrom": []any{map[string]any{"functions": "*", "mcp": "*"}},
+		},
+		IfVersion: &v2,
+	}); !errors.Is(err, substrate.ErrValidation) {
+		t.Fatalf("invalid toolsFrom err = %v, want ErrValidation", err)
+	}
+
+	// Switch from read-only to full server policy, then revoke back to functions only.
+	if patched, err = ds.Patch(ctx, substrate.ActorPerson, kindAgent, agentID, substrate.PatchInput{
+		Properties: map[string]any{
+			"toolsFrom": []any{
+				map[string]any{"functions": "*"},
+				map[string]any{"mcp": "demo"},
+			},
+		},
+		IfVersion: &v2,
+	}); err != nil {
+		t.Fatalf("patch toolsFrom full policy: %v", err)
+	}
+	ag, err = ds.registry().ResolveAgent(agentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ag.MCPFrom) != 1 || len(ag.MCPFrom[0].Effect) != 0 {
+		t.Fatalf("MCPFrom after clearing effect = %+v", ag.MCPFrom)
+	}
+
+	v3 := patched.Version
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, kindAgent, agentID, substrate.PatchInput{
+		Properties: map[string]any{
+			"toolsFrom": []any{map[string]any{"functions": "*"}},
+		},
+		IfVersion: &v3,
+	}); err != nil {
+		t.Fatalf("patch toolsFrom revoke mcp: %v", err)
+	}
+	ag, err = ds.registry().ResolveAgent(agentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ag.MCPFrom) != 0 || len(ag.ToolsFrom) != 1 || ag.ToolsFrom[0] != "*" {
+		t.Fatalf("after revoke: ToolsFrom=%v MCPFrom=%+v", ag.ToolsFrom, ag.MCPFrom)
+	}
+}
+
+func TestMossReceivesConnectedMCPToolsDB(t *testing.T) {
+	ds := openInternalDataset(t)
+	ctx := context.Background()
+
+	srv, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+		Kind: vocabulary.KindLLMMCPServer,
+		ID:   "srv-linear-moss",
+		Properties: map[string]any{
+			"label":      "Linear",
+			"preset":     "linear",
+			"toolPrefix": "linear",
+			"url":        "https://mcp.linear.app/mcp",
+			"transport":  "streamablehttp",
+			"enabled":    true,
+			"auth":       map[string]any{"type": "oauth2"},
+			"policy": map[string]any{
+				"mode":              "readonly",
+				"trustReadOnlyHint": true,
+				"allowedTools":      []any{"list_*"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("put mcpserver: %v", err)
+	}
+	if err := ds.patchMCPServerSystem(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: srv.ID}, map[string]any{
+		"status": mcpStatusConnected,
+		"discoveredTools": []any{
+			map[string]any{
+				"name":         "list_issues",
+				"description":  "List issues",
+				"readOnlyHint": true,
+			},
+			map[string]any{
+				"name":            "create_issue",
+				"description":     "Create an issue",
+				"destructiveHint": false,
+			},
+		},
+	}); err != nil {
+		t.Fatalf("mark mcpserver connected: %v", err)
+	}
+
+	moss, err := ds.registry().ResolveAgent("substrate.reamde.dev/assistant/moss")
+	if err != nil {
+		t.Fatalf("resolve moss: %v", err)
+	}
+	if len(moss.MCPFrom) != 1 || moss.MCPFrom[0].MCP != "*" {
+		t.Fatalf("moss MCPFrom = %+v, want [{MCP: *}]", moss.MCPFrom)
+	}
+	loop := &agentLoop{
+		ds:     ds,
+		ag:     moss,
+		byName: map[string]agentTool{},
+	}
+	if err := loop.addMCPTools(ctx); err != nil {
+		t.Fatalf("moss addMCPTools: %v", err)
+	}
+	if _, ok := loop.byName["mcp_linear_list_issues"]; !ok {
+		t.Fatalf("expected moss to receive mcp_linear_list_issues; got keys=%v", sortedMapKeys(loop.byName))
+	}
+	if _, ok := loop.byName["mcp_linear_create_issue"]; ok {
+		t.Fatalf("did not expect moss to expose blocked create_issue under readonly policy")
+	}
+
+	secretary, err := ds.registry().ResolveAgent("substrate.reamde.dev/assistant/secretary")
+	if err != nil {
+		t.Fatalf("resolve secretary: %v", err)
+	}
+	if len(secretary.MCPFrom) != 1 || secretary.MCPFrom[0].MCP != "*" || len(secretary.MCPFrom[0].Effect) != 1 || secretary.MCPFrom[0].Effect[0] != "read" {
+		t.Fatalf("secretary MCPFrom = %+v, want [{MCP: *, Effect: [read]}]", secretary.MCPFrom)
+	}
+}
+
+func sortedMapKeys(m map[string]agentTool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
 }

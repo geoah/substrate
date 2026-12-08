@@ -241,13 +241,17 @@ func (ds *dataset) refreshOneMCPServer(ctx context.Context, row *erow) (*substra
 		storedTools = append(storedTools, item)
 	}
 
-	if err := ds.patchMCPServerSystem(ctx, ref, map[string]any{
+	patch := map[string]any{
 		"status":          mcpStatusConnected,
 		"serverInfo":      serverInfoMap,
 		"discoveredAt":    discoveredAt,
 		"lastError":       nil,
 		"discoveredTools": storedTools,
-	}); err != nil {
+	}
+	if cfg.URL != "" && cfg.URL != propString(row, "url") {
+		patch["url"] = cfg.URL
+	}
+	if err := ds.patchMCPServerSystem(ctx, ref, patch); err != nil {
 		return nil, err
 	}
 
@@ -356,6 +360,13 @@ func (ds *dataset) buildMCPClientConfig(ctx context.Context, row *erow, httpClie
 			}
 		}
 	case "oauth2":
+		if sess, _ := row.Props["oauthSession"].(map[string]any); sess != nil {
+			if resURL, _ := sess["resource"].(string); resURL != "" {
+				if aligned := alignMCPEndpointURL(rawURL, resURL); aligned != "" {
+					rawURL = aligned
+				}
+			}
+		}
 		if csec, err := ds.openSecretValue(ctx, propString(row, "oauthClientSecret")); err == nil && csec != "" {
 			secrets = append(secrets, csec)
 		}

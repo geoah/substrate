@@ -7,6 +7,8 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -298,6 +300,10 @@ func (ds *dataset) completeMCPOAuth(ctx context.Context, st oauthflow.State, cod
 		"lastError":        nil,
 		"status":           mcpStatusConnected,
 	}
+	resStr, _ := nextSession["resource"].(string)
+	if aligned := alignMCPEndpointURL(propString(row, "url"), resStr); aligned != "" && aligned != propString(row, "url") {
+		props["url"] = aligned
+	}
 	if tok.RefreshToken != "" {
 		props["oauthRefreshToken"] = tok.RefreshToken
 	}
@@ -511,6 +517,47 @@ func (ds *dataset) mcpOAuthEndpoints(ctx context.Context, row *erow) (oauthflow.
 		ClientSecret: clientSecret,
 		Scopes:       anyStrings(oauthCfg["scopes"]),
 	}, secrets, nil
+}
+
+// alignMCPEndpointURL returns the refined endpoint URL when an OAuth Protected
+// Resource Metadata `resource` value points to a more specific HTTPS path on
+// the same host as storedURL (for example https://mcp.ashbyhq.com/mcp/v1 when
+// the record holds https://mcp.ashbyhq.com/mcp or https://mcp.ashbyhq.com).
+// Servers whose root PRM omits the endpoint path (for example
+// https://mcp.notion.com when storedURL is https://mcp.notion.com/mcp) return ""
+// so the stored endpoint URL is preserved.
+func alignMCPEndpointURL(storedURL, resource string) string {
+	storedURL = strings.TrimSpace(storedURL)
+	resource = strings.TrimSpace(resource)
+	if storedURL == "" || resource == "" {
+		return ""
+	}
+	su, err := url.Parse(storedURL)
+	if err != nil || su.Host == "" {
+		return ""
+	}
+	ru, err := url.Parse(resource)
+	if err != nil || ru.Host == "" || ru.Fragment != "" || ru.User != nil {
+		return ""
+	}
+	if !strings.EqualFold(ru.Scheme, "https") || !strings.EqualFold(ru.Host, su.Host) {
+		return ""
+	}
+	if _, err := mcp.ValidateRemoteURL(resource); err != nil {
+		return ""
+	}
+	suPath := strings.TrimRight(su.Path, "/")
+	ruPath := strings.TrimRight(ru.Path, "/")
+	if ruPath == "" {
+		return ""
+	}
+	if suPath != "" && !strings.HasPrefix(ruPath, suPath+"/") {
+		return ""
+	}
+	if ru.RawQuery == "" && su.RawQuery != "" {
+		ru.RawQuery = su.RawQuery
+	}
+	return ru.String()
 }
 
 func intFrom(v any) int {

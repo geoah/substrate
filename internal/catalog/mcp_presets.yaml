@@ -5,7 +5,7 @@ presets:
       Ashby MCP.
     docsURL: https://developers.ashbyhq.com/docs/mcp-server
     transport: streamablehttp
-    defaultURL: https://mcp.ashbyhq.com/mcp
+    defaultURL: https://mcp.ashbyhq.com/mcp/v1
     toolPrefix: ashby
     authType: oauth2
     defaultPolicy:
@@ -56,7 +56,7 @@ presets:
       MCP.
     docsURL: https://docs.wiz.io/mcp
     transport: streamablehttp
-    defaultURL: https://mcp.app.wiz.io/mcp
+    defaultURL: https://mcp.app.wiz.io
     toolPrefix: wiz
     authType: bearer
     defaultPolicy:
@@ -79,9 +79,9 @@ presets:
   - id: datadog
     label: Datadog
     description: Logs, metrics, monitors, and APM traces via Datadog MCP.
-    docsURL: https://docs.datadoghq.com/bits_ai/mcp_server/
+    docsURL: https://docs.datadoghq.com/mcp_server/
     transport: streamablehttp
-    defaultURL: https://mcp.datadoghq.com/api/unstable/mcp-server/mcp
+    defaultURL: https://mcp.datadoghq.com/v1/mcp
     toolPrefix: datadog
     authType: headers
     secretHeaders:
