@@ -1,0 +1,308 @@
+import type { ProviderInfo } from "@/lib/actor-identity"
+import type {
+  MCPDiscoveredTool,
+  MCPPreset,
+  SubstrateRecord,
+} from "@/lib/api/types"
+import type { ProviderStanding } from "@/lib/providers"
+
+interface BrandStyle {
+  name?: string
+  letter?: string
+  color: string
+}
+
+const MCP_BRANDS: Record<string, BrandStyle> = {
+  ashby: { name: "Ashby", color: "#4D3DF6" },
+  granola: { name: "Granola", color: "#2F855A" },
+  wiz: { name: "Wiz", color: "#0066FF" },
+  datadog: { name: "Datadog", color: "#632CA6" },
+  notion: { name: "Notion", color: "var(--foreground)" },
+  linear: { name: "Linear", color: "#5E6AD2" },
+  custom: { name: "Custom MCP", letter: "M", color: "var(--muted-foreground)" },
+}
+
+export function mcpBrandInfo(
+  presetId: string | undefined,
+  label?: string
+): ProviderInfo {
+  const key = (presetId || "custom").toLowerCase()
+  const brand = MCP_BRANDS[key]
+  const displayName = (label && label.trim()) || brand?.name || "MCP server"
+  const letter = (brand?.letter ?? (displayName[0] || "M")).toUpperCase()
+  return {
+    key,
+    name: displayName,
+    letter,
+    color: brand?.color ?? "var(--muted-foreground)",
+  }
+}
+
+export interface MCPPolicyDetails {
+  mode: "readonly" | "readwrite"
+  trustReadOnlyHint: boolean
+  allowedTools: string[]
+  deniedTools: string[]
+  timeoutSeconds: number
+}
+
+export interface MCPHeaderItem {
+  name: string
+  value: string
+}
+
+export interface MCPServerDetails {
+  id: string
+  label: string
+  preset: string
+  url: string
+  transport: string
+  toolPrefix: string
+  enabled: boolean
+  status: string
+  lastError: string
+  authType: string
+  oauthAuthorizeURL: string
+  oauthTokenURL: string
+  oauthClientId: string
+  oauthScopes: string[]
+  oauthHasSession: boolean
+  oauthExpiresAt: string
+  secretHeaderNames: string[]
+  headers: MCPHeaderItem[]
+  policy: MCPPolicyDetails
+  discoveredTools: MCPDiscoveredTool[]
+  discoveredAt: string
+  serverInfoName: string
+  serverInfoVersion: string
+}
+
+function asString(v: unknown, fallback = ""): string {
+  return typeof v === "string" ? v : fallback
+}
+
+function asStringList(v: unknown): string[] {
+  if (!Array.isArray(v)) return []
+  return v.filter((x): x is string => typeof x === "string")
+}
+
+export function mcpServerDetails(record: SubstrateRecord): MCPServerDetails {
+  const p = record.properties
+  const auth = (
+    p.auth && typeof p.auth === "object" && !Array.isArray(p.auth) ? p.auth : {}
+  ) as Record<string, unknown>
+  const oauth = (
+    auth.oauth && typeof auth.oauth === "object" && !Array.isArray(auth.oauth)
+      ? auth.oauth
+      : {}
+  ) as Record<string, unknown>
+  const session = (
+    p.oauthSession &&
+    typeof p.oauthSession === "object" &&
+    !Array.isArray(p.oauthSession)
+      ? p.oauthSession
+      : {}
+  ) as Record<string, unknown>
+  const pol = (
+    p.policy && typeof p.policy === "object" && !Array.isArray(p.policy)
+      ? p.policy
+      : {}
+  ) as Record<string, unknown>
+  const info = (
+    p.serverInfo &&
+    typeof p.serverInfo === "object" &&
+    !Array.isArray(p.serverInfo)
+      ? p.serverInfo
+      : {}
+  ) as Record<string, unknown>
+  const rawTools = Array.isArray(p.discoveredTools) ? p.discoveredTools : []
+  const discoveredTools: MCPDiscoveredTool[] = []
+  for (const item of rawTools) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue
+    const obj = item as Record<string, unknown>
+    const name = asString(obj.name)
+    if (!name) continue
+    discoveredTools.push({
+      name,
+      description: asString(obj.description) || undefined,
+      readOnlyHint: obj.readOnlyHint === true,
+      destructiveHint: obj.destructiveHint === true,
+      idempotentHint: obj.idempotentHint === true,
+      openWorldHint: obj.openWorldHint === true,
+    })
+  }
+  const rawHeaders = Array.isArray(auth.headers) ? auth.headers : []
+  const headers: MCPHeaderItem[] = []
+  for (const item of rawHeaders) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue
+    const obj = item as Record<string, unknown>
+    const name = asString(obj.name)
+    if (!name) continue
+    headers.push({ name, value: asString(obj.value) })
+  }
+  const mode = asString(pol.mode) === "readwrite" ? "readwrite" : "readonly"
+  return {
+    id: record.id,
+    label: asString(p.label, record.id),
+    preset: asString(p.preset, "custom"),
+    url: asString(p.url),
+    transport: asString(p.transport, "streamablehttp"),
+    toolPrefix: asString(p.toolPrefix),
+    enabled: p.enabled !== false,
+    status: asString(p.status, "pending"),
+    lastError: asString(p.lastError),
+    authType: asString(auth.type, "none"),
+    oauthAuthorizeURL: asString(oauth.authorizeURL),
+    oauthTokenURL: asString(oauth.tokenURL),
+    oauthClientId: asString(oauth.clientId),
+    oauthScopes: asStringList(oauth.scopes),
+    oauthHasSession: Object.keys(session).length > 0,
+    oauthExpiresAt: asString(session.expiresAt),
+    secretHeaderNames: asStringList(auth.secretHeaderNames),
+    headers,
+    policy: {
+      mode,
+      trustReadOnlyHint: pol.trustReadOnlyHint === true,
+      allowedTools: asStringList(pol.allowedTools),
+      deniedTools: asStringList(pol.deniedTools),
+      timeoutSeconds:
+        typeof pol.timeoutSeconds === "number" && pol.timeoutSeconds > 0
+          ? pol.timeoutSeconds
+          : 20,
+    },
+    discoveredTools,
+    discoveredAt: asString(p.discoveredAt),
+    serverInfoName: asString(info.name),
+    serverInfoVersion: asString(info.version),
+  }
+}
+
+export function mcpServerStanding(
+  record: SubstrateRecord | undefined,
+  preset?: MCPPreset
+): ProviderStanding {
+  if (!record) {
+    const authHint =
+      preset?.authType === "oauth2"
+        ? "Not configured · OAuth 2.1"
+        : preset?.authType === "headers"
+          ? "Not configured · API credentials"
+          : "Not configured"
+    return {
+      tone: "add",
+      pill: "Set up",
+      line: authHint,
+      problems: [],
+    }
+  }
+  const d = mcpServerDetails(record)
+  const toolWords =
+    d.discoveredTools.length === 1
+      ? "1 tool"
+      : `${d.discoveredTools.length} tools`
+  const modeWords = d.policy.mode === "readwrite" ? "Read & write" : "Read-only"
+
+  if (!d.enabled || d.status === "disabled") {
+    return {
+      tone: "paused",
+      pill: "Paused",
+      line: d.discoveredTools.length
+        ? `${toolWords} cached · Paused`
+        : "Paused · tools hidden from agents",
+      problems: [],
+    }
+  }
+  if (d.status === "error") {
+    const message = d.lastError || "Connection error — check credentials or URL"
+    return {
+      tone: "attention",
+      pill: "Needs attention",
+      line: message,
+      problems: [],
+    }
+  }
+  if (d.status === "connected") {
+    return {
+      tone: "on",
+      pill: "On",
+      line:
+        d.discoveredTools.length > 0
+          ? `${toolWords} · ${modeWords}`
+          : `Connected · 0 tools · ${modeWords}`,
+      problems: [],
+    }
+  }
+  if (d.status === "authorizing") {
+    return {
+      tone: "setup",
+      pill: "Set up",
+      line: d.lastError || "Waiting for OAuth sign-in",
+      problems: [],
+    }
+  }
+  return {
+    tone: "setup",
+    pill: "Set up",
+    line:
+      d.authType === "oauth2"
+        ? "Needs OAuth sign-in to connect"
+        : "Needs connection check to discover tools",
+    problems: [],
+  }
+}
+
+function globMatch(pattern: string, value: string): boolean {
+  if (!pattern) return false
+  if (pattern === "*") return true
+  const escaped = pattern
+    .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*/g, ".*")
+  return new RegExp(`^${escaped}$`).test(value)
+}
+
+export function evaluateMCPToolAllowed(
+  policy: MCPPolicyDetails,
+  tool: MCPDiscoveredTool
+): { allowed: boolean; effect: string } {
+  for (const pat of policy.deniedTools) {
+    if (globMatch(pat, tool.name)) {
+      return { allowed: false, effect: "denied by pattern" }
+    }
+  }
+  if (
+    policy.allowedTools.length > 0 &&
+    !policy.allowedTools.some((pat) => globMatch(pat, tool.name))
+  ) {
+    return { allowed: false, effect: "not in allowed list" }
+  }
+  if (policy.mode === "readonly") {
+    if (tool.destructiveHint) {
+      return { allowed: false, effect: "destructive in read-only mode" }
+    }
+    if (policy.trustReadOnlyHint && tool.readOnlyHint) {
+      return { allowed: true, effect: "read" }
+    }
+    if (
+      policy.allowedTools.length > 0 &&
+      policy.allowedTools.some((pat) => globMatch(pat, tool.name))
+    ) {
+      return { allowed: true, effect: "read" }
+    }
+    return { allowed: false, effect: "requires read-write or allowlist" }
+  }
+  if (tool.destructiveHint)
+    return { allowed: true, effect: "irreversible (approval)" }
+  if (policy.trustReadOnlyHint && tool.readOnlyHint) {
+    return { allowed: true, effect: "read" }
+  }
+  return { allowed: true, effect: "external (approval)" }
+}
+
+export function matchesSectionFilter(
+  query: string,
+  fields: Array<string | undefined>
+): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  return fields.some((f) => (f ? f.toLowerCase().includes(q) : false))
+}

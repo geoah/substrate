@@ -205,6 +205,22 @@ export function crumbsFor(pathname: string, technical = false): Crumb[] {
     }
     case "providers": {
       if (!rest.length) return [{ label: "Providers" }]
+      if (rest[0] === "mcp") {
+        if (rest[1] === "new") {
+          return [
+            { label: "Providers", to: "/providers" },
+            { label: "New MCP server" },
+          ]
+        }
+        const id = rest[1] ?? "MCP server"
+        return [
+          { label: "Providers", to: "/providers" },
+          {
+            label: technical ? id : "MCP server",
+            ...(technical && { mono: true }),
+          },
+        ]
+      }
       const [authority, pkg] = rest
       if (technical || !pkg) {
         return [

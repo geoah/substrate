@@ -11,6 +11,7 @@ import { BotIcon, GaugeIcon, PencilIcon, WrenchIcon } from "lucide-react"
 import { AgentManifest } from "@/components/agent/agent-manifest"
 import { AllowRules } from "@/components/agent/always-allow"
 import { GrantsEditor } from "@/components/agent/grants-editor"
+import { MCPAccessEditor } from "@/components/agent/mcp-access-editor"
 import { AddKeyButton, RunsOnLine } from "@/components/agent/model-key-link"
 import { AgentMark } from "@/components/agent/agent-mark"
 import { IdText } from "@/components/identity/id-text"
@@ -120,6 +121,7 @@ export function AgentPanel({
       </section>
 
       <GrantsEditor agent={agent} layout="stacked" />
+      <MCPAccessEditor agent={agent} layout="stacked" />
       {allowed.length > 0 && (
         <Section label="Always allowed">
           <AllowRules agent={agent.id} rules={allowed} />

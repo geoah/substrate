@@ -36,6 +36,7 @@ import { ObservationsPage } from "@/pages/observations"
 import { ObservationsTimelinePage } from "@/pages/observations-timeline"
 import { ToolsPage } from "@/pages/tools"
 import { ToolPage } from "@/pages/tool"
+import { MCPServerDetailPage, MCPServerNewPage } from "@/pages/mcp-server"
 import { ProvidersPage } from "@/pages/providers"
 import {
   oauthReturnRedirect,
@@ -526,6 +527,23 @@ export const providersRoute = createRoute({
   component: ProvidersPage,
 })
 
+export const mcpServerNewRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/providers/mcp/new",
+  validateSearch: (search: Record<string, unknown>): { preset?: string } => ({
+    preset: searchText(search.preset),
+  }),
+  component: MCPServerNewPage,
+})
+
+export const mcpServerRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/providers/mcp/$id",
+  validateSearch: (search: Record<string, unknown>): OAuthReturnSearch =>
+    oauthReturnSearch(search),
+  component: MCPServerDetailPage,
+})
+
 // A provider is a bundle, and a bundle's id is its package: authority, package.
 // `account` names one of its accounts to scroll to and highlight.
 export const providerRoute = createRoute({
@@ -580,6 +598,8 @@ const routeTree = rootRoute.addChildren([
     toolsRoute,
     toolRoute,
     providersRoute,
+    mcpServerNewRoute,
+    mcpServerRoute,
     providerRoute,
   ]),
 ])

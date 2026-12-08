@@ -99,23 +99,23 @@ function CardShell({
   focused?: boolean
   children: React.ReactNode
 }) {
-  const ref = useRef<HTMLDivElement>(null)
+  const ref = useRef<HTMLLIElement>(null)
   useEffect(() => {
     if (focused) scrollIntoPage(ref.current, { block: "center" })
   }, [focused])
   return (
-    <div
+    <li
       ref={ref}
       id={modelCardId(rowId)}
       data-slot="model-card"
       data-focused={focused || undefined}
       className={cn(
-        "flex scroll-mt-6 flex-col gap-2 rounded-[10px] border bg-background p-3.5",
-        focused && "border-primary ring-2 ring-primary/25"
+        "scroll-mt-6 transition-colors",
+        focused && "bg-primary/5 ring-2 ring-primary/25 ring-inset"
       )}
     >
       {children}
-    </div>
+    </li>
   )
 }
 
@@ -396,6 +396,7 @@ export function ModelCard({
   focused?: boolean
 }) {
   const name = modelName(row)
+  const [expanded, setExpanded] = useState(Boolean(focused))
   const [editing, setEditing] = useState(
     Boolean(focused) && key.state === "setup"
   )
@@ -404,79 +405,122 @@ export function ModelCard({
   const [checked, setChecked] = useState(key.state !== "checking")
   if (!checked && key.state !== "checking") {
     setChecked(true)
-    if (focused && key.state === "setup") setEditing(true)
+    if (focused && key.state === "setup") {
+      setExpanded(true)
+      setEditing(true)
+    }
   }
   const state = STATE[cardState(key, searchFailed)]
   const whose = modelWhoseKey(key, words)
   const action = keyAction(key)
+  const modelsSummary = offers
+    ? offers.length === 1
+      ? "1 model"
+      : `${offers.length} models`
+    : undefined
+
   return (
     <CardShell rowId={row.id} focused={focused}>
-      <div className="flex items-center gap-2.5">
-        <Title rowId={row.id} name={name} />
-        <Pill tone={state.tone}>{state.word}</Pill>
-      </div>
-      <p className="text-[12.5px] text-muted-foreground">
-        Chat models for your agents.
-      </p>
-      {whose && <p className="text-[12.5px]">{whose}</p>}
-      {key.status && (
-        <p className="text-[12.5px] text-muted-foreground">{key.status}</p>
-      )}
-      {key.message && (
-        <p
-          className={cn(
-            "text-[12.5px]",
-            key.state === "attention" ? "text-destructive" : "text-warning"
-          )}
-        >
-          {key.message}
-        </p>
-      )}
-      {search && <p className="text-[12.5px]">{search}</p>}
-      {searchFailed && searchFailed !== key.message && (
-        <p className="text-[12.5px] text-destructive">{searchFailed}</p>
-      )}
-      {editing ? (
-        <ModelKeyForm
-          row={row}
-          name={name}
-          words={words}
-          mode={action.mode}
-          onDone={() => setEditing(false)}
-        />
-      ) : (
-        <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
-          <Button
-            variant={key.source === "none" ? "default" : "outline"}
-            size="sm"
-            onClick={() => setEditing(true)}
-          >
-            <KeyRoundIcon /> {action.label}
-          </Button>
-          {key.source === "own" && key.operatorOffers && (
-            <UseOperatorAgain row={row} name={name} words={words} />
-          )}
+      <div className="group relative flex cursor-pointer items-start gap-3 px-4 py-3 transition-colors hover:bg-hover">
+        <ProviderLogo info={providerInfo(row.id)} />
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <h3 className="min-w-0 truncate font-semibold">
+              <button
+                type="button"
+                aria-expanded={expanded}
+                onClick={() => setExpanded((v) => !v)}
+                className="text-left outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"
+              >
+                {name}
+              </button>
+            </h3>
+            {modelsSummary && (
+              <span className="text-[12px] text-faint">{modelsSummary}</span>
+            )}
+          </div>
+          <p className="text-[13px] text-muted-foreground">
+            Chat models for your agents.
+          </p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
+            {whose && <span>{whose}</span>}
+            {key.status && (
+              <span className="text-muted-foreground">{key.status}</span>
+            )}
+            {key.message && (
+              <span
+                className={cn(
+                  key.state === "attention"
+                    ? "text-destructive"
+                    : "text-warning"
+                )}
+              >
+                {key.message}
+              </span>
+            )}
+            {search && <span>{search}</span>}
+            {searchFailed && searchFailed !== key.message && (
+              <span className="text-destructive">{searchFailed}</span>
+            )}
+          </div>
         </div>
-      )}
-      {offersError ? (
-        <p className="text-[12.5px] text-destructive">
-          Couldn’t read the models it offers: {offersError}
-        </p>
-      ) : (
-        offers && (
-          <Offers
-            row={row}
-            name={name}
-            offers={offers}
-            operator={key.source === "operator"}
-            words={words}
+        <div className="flex shrink-0 items-center gap-2 self-center">
+          <Pill tone={state.tone}>{state.word}</Pill>
+          <ChevronRightIcon
+            aria-hidden
+            className={cn(
+              "size-4 text-faint transition-transform group-hover:text-muted-foreground",
+              expanded && "rotate-90"
+            )}
           />
-        )
-      )}
-      {technical && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <IdText value={`${LLM_PROVIDER_KIND}/${row.id}`} />
-          <RecordLink id={row.id} />
+        </div>
+      </div>
+
+      {expanded && (
+        <div className="flex flex-col gap-3 border-t bg-muted/15 px-4 py-3 sm:pl-[3.75rem]">
+          {editing ? (
+            <ModelKeyForm
+              row={row}
+              name={name}
+              words={words}
+              mode={action.mode}
+              onDone={() => setEditing(false)}
+            />
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant={key.source === "none" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setEditing(true)}
+              >
+                <KeyRoundIcon /> {action.label}
+              </Button>
+              {key.source === "own" && key.operatorOffers && (
+                <UseOperatorAgain row={row} name={name} words={words} />
+              )}
+            </div>
+          )}
+          {offersError ? (
+            <p className="text-[12.5px] text-destructive">
+              Couldn’t read the models it offers: {offersError}
+            </p>
+          ) : (
+            offers && (
+              <Offers
+                row={row}
+                name={name}
+                offers={offers}
+                operator={key.source === "operator"}
+                words={words}
+              />
+            )
+          )}
+          {technical && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <IdText value={`${LLM_PROVIDER_KIND}/${row.id}`} />
+              <RecordLink id={row.id} />
+            </div>
+          )}
         </div>
       )}
     </CardShell>
@@ -509,30 +553,34 @@ export function AddModelCard({
   })
   return (
     <CardShell rowId={id}>
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-start gap-3 px-4 py-3">
         <Title rowId={id} name={modelName({ id, properties: seed ?? {} })} />
-        <Button
-          size="sm"
-          className="h-6"
-          disabled={add.isPending}
-          onClick={() => add.mutate()}
-        >
-          {add.isPending && <Spinner className="size-3" />}
-          Add
-        </Button>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <p className="text-[13px] text-muted-foreground">
+            Chat models for your agents. This one was removed.{" "}
+            {operatorOffers
+              ? `Add it back and ${words.possessive} key covers it again.`
+              : "Add it back, then add a key."}
+          </p>
+          {add.error && (
+            <p role="alert" className="text-[12.5px] text-destructive">
+              {writeError(add.error)}
+            </p>
+          )}
+          {technical && <IdText value={`${LLM_PROVIDER_KIND}/${id}`} />}
+        </div>
+        <div className="flex shrink-0 items-center gap-2 self-center">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={add.isPending}
+            onClick={() => add.mutate()}
+          >
+            {add.isPending && <Spinner className="size-3" />}
+            Add
+          </Button>
+        </div>
       </div>
-      <p className="text-[12.5px] text-muted-foreground">
-        Chat models for your agents. This one was removed.{" "}
-        {operatorOffers
-          ? `Add it back and ${words.possessive} key covers it again.`
-          : "Add it back, then add a key."}
-      </p>
-      {add.error && (
-        <p role="alert" className="text-[12.5px] text-destructive">
-          {writeError(add.error)}
-        </p>
-      )}
-      {technical && <IdText value={`${LLM_PROVIDER_KIND}/${id}`} />}
     </CardShell>
   )
 }
