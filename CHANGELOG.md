@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.131.0](https://github.com/geoah/substrate/compare/v0.130.1...v0.131.0) (2026-12-08)
+
+
+### Added
+
+* **engine:** add general-purpose MCP client and agent-scheduled actions ([#1594](https://github.com/geoah/substrate/issues/1594)) ([29a186b](https://github.com/geoah/substrate/commit/29a186bc67f6c34a04e8eddb7314c5ca75314a5f))
+* **today:** add nested project workspace, living briefs, scheduled actions, and T3 dispatch ([#1595](https://github.com/geoah/substrate/issues/1595)) ([945729d](https://github.com/geoah/substrate/commit/945729d879b825708d9b7102ebb400b1740368eb))
+
 ## [0.130.1](https://github.com/geoah/substrate/compare/v0.130.0...v0.130.1) (2026-12-07)
 
 
