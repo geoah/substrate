@@ -250,9 +250,11 @@ struct IslandNowTab: View {
 
     @ViewBuilder private func needsYouAccessory(_ item: IslandNeedsYouItem) -> some View {
         if let secondary = item.secondaryAction {
-            IslandRowActionButton(button: secondary, symbol: Symbol.dismiss.systemName, role: .secondary)
+            let dismissSymbol = item.isSuggested ? Symbol.thumbsDown.systemName : Symbol.dismiss.systemName
+            let acceptSymbol = item.isSuggested ? Symbol.thumbsUp.systemName : Symbol.tick.systemName
+            IslandRowActionButton(button: secondary, symbol: dismissSymbol, role: .secondary)
             if let primary = item.primaryAction {
-                IslandRowActionButton(button: primary, symbol: Symbol.tick.systemName, role: .primary)
+                IslandRowActionButton(button: primary, symbol: acceptSymbol, role: .primary)
             }
         } else {
             if case let .session(session) = item.target, let url = session.url, !url.isEmpty {

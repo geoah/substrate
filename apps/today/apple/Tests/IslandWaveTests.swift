@@ -35,6 +35,8 @@ private struct TestCommandHarness: View {
 private struct TestProjectPickerHarness: View {
     var request: IslandProjectPickerRequest
     @State var query: String = ""
+    var presentation: IslandSheetPresentation = .popup
+    var canGoBack = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -42,9 +44,10 @@ private struct TestProjectPickerHarness: View {
             request: request,
             query: $query,
             inputFocused: $focused,
-            canGoBack: false,
-            presentation: .popup,
+            canGoBack: canGoBack,
+            presentation: presentation,
             availableHeight: 760,
+            back: canGoBack ? {} : nil,
             close: {}
         )
     }
@@ -1599,7 +1602,10 @@ private struct TestProjectPickerHarness: View {
             version: 1)
         let stepTask = Record(
             id: "t-sub", kind: TodayKinds.task,
-            properties: ["name": "Wire inline fold chevron", "status": "open", "parent": .string("\(TodayKinds.task)/t-nested"), "list": .string("\(TodayKinds.list)/l-app")],
+            properties: [
+                "name": "Wire inline fold chevron", "status": "open", "parent": .string("\(TodayKinds.task)/t-nested"),
+                "list": .string("\(TodayKinds.list)/l-app"),
+            ],
             version: 1)
         let brief = Record(
             id: "l-app", kind: "~/prep/projectbrief",
@@ -1611,7 +1617,9 @@ private struct TestProjectPickerHarness: View {
                 "summary": "Nested UI ready; review PR #99.",
                 "nextMove": "Approve PR #99 and test narrow layouts.",
                 "citations": .array([.object(["index": 1, "title": "PR #99", "url": "https://github.com/acme/repo/pull/99"])]),
-                "openPRs": .array([.object(["number": 99, "repo": "acme/repo", "title": "Nested Today UI", "checks": "passing", "reviewState": "review_required"])]),
+                "openPRs": .array([
+                    .object(["number": 99, "repo": "acme/repo", "title": "Nested Today UI", "checks": "passing", "reviewState": "review_required"])
+                ]),
                 "activeThreads": .array([.object(["id": "th-9", "title": "UI Sync", "channel": "#today", "waitingOnMe": true, "summary": "Ready for QA"])]),
                 "keyDocs": .array([.object(["id": "d-1", "title": "Proposal 113", "kind": "doc", "url": "https://docs.example/113"])]),
             ],
@@ -1667,9 +1675,10 @@ private struct TestProjectPickerHarness: View {
         state.windows.meetings = [m1, m2]
 
         let app = TodayFixtures.present(state, at: "11:30")
-        let tasksPage = try #require({
-            if case let .openTasks(p) = app.page(.openTasks) { p } else { nil }
-        }())
+        let tasksPage = try #require(
+            {
+                if case let .openTasks(p) = app.page(.openTasks) { p } else { nil }
+            }())
         let paneState = PaneViewState(showsDone: false)
         let nav = IslandNav()
         nav.flip("tasks-task:t-nested")
@@ -1702,6 +1711,172 @@ private struct TestProjectPickerHarness: View {
                     .environment(nav)
                 let inspectorMeasured = Self.size(inspector, width: width)
                 #expect(inspectorMeasured.width <= width && inspectorMeasured.height > 0)
+            }
+        }
+    }
+
+    @Test func updatesTabShowsFocusedBriefsOpenWorkAndThumbsSuggestedCountdown() throws {
+        var state = TodayFixtures.state(at: "11:30")
+        state.linked.records = state.linked.records.filter { !$0.key.hasPrefix("\(TodayKinds.digest)/") }
+
+        let parent = Record(
+            id: "l-sec", kind: TodayKinds.list,
+            properties: ["name": "Security", "active": true, "flag": "high"], version: 1)
+        let soc2 = Record(
+            id: "l-soc2", kind: TodayKinds.list,
+            properties: ["name": "SOC 2", "active": true, "parent": .string("\(TodayKinds.list)/l-sec")], version: 1)
+        let euai = Record(
+            id: "l-euai", kind: TodayKinds.list,
+            properties: ["name": "EU AI", "active": true], version: 1)
+        let extapi = Record(
+            id: "l-extapi", kind: TodayKinds.list,
+            properties: ["name": "External API", "active": true], version: 1)
+
+        let socTask = Record(
+            id: "t-soc2", kind: TodayKinds.task,
+            properties: ["name": "Finalize SOC 2 evidence pack", "status": "open", "list": .string("\(TodayKinds.list)/l-soc2")],
+            version: 1)
+        let euSuggestion = Record(
+            id: "p-euai", kind: TodayKinds.task,
+            properties: [
+                "name": "Review AI Act conformity draft", "status": "proposed",
+                "list": .string("\(TodayKinds.list)/l-euai"), "from": "Compliance bot",
+            ],
+            version: 1)
+        let socBrief = Record(
+            id: "l-soc2", kind: "~/prep/projectbrief",
+            properties: [
+                "project": .string("\(TodayKinds.list)/l-soc2"),
+                "status": "ready",
+                "stateBand": "needs_you",
+                "stateWord": "Needs review",
+                "summary": "Teammate PR open [1] and evidence ready.",
+                "nextMove": "Review Maria's PR #412.",
+                "citations": .array([.object(["index": 1, "title": "SOC 2 evidence", "path": .string("\(TodayKinds.task)/t-soc2")])]),
+                "openPRs": .array([
+                    .object([
+                        "number": 412, "repo": "acme/sec", "title": "SOC 2 logging", "author": "maria", "checks": "passing", "reviewState": "review_required",
+                    ])
+                ]),
+                "activeThreads": .array([
+                    .object(["id": "th-soc", "title": "Auditor Q&A", "channel": "#soc2", "waitingOnMe": true, "summary": "Confirm cadence"])
+                ]),
+            ],
+            version: 1)
+        let extBrief = Record(
+            id: "l-extapi", kind: "~/prep/projectbrief",
+            properties: [
+                "project": .string("\(TodayKinds.list)/l-extapi"),
+                "status": "ready",
+                "stateBand": "on_track",
+                "stateWord": "On track",
+                "summary": "Partner sandbox green.",
+                "nextMove": "Publish v2 OpenAPI schema.",
+            ],
+            version: 1)
+        let euSession = Record(
+            id: "dev-geoah:s-euai", kind: TodayKinds.session,
+            properties: [
+                "name": "EU AI Annex IV notes",
+                "tool": "t3",
+                "list": .string("\(TodayKinds.list)/l-euai"),
+                "state": "waiting",
+                "at": "2026-11-19T11:20:00Z",
+            ],
+            version: 1)
+
+        for rec in [parent, soc2, euai, extapi, socTask, euSuggestion, socBrief, extBrief, euSession] {
+            state.linked.records["\(rec.kind)/\(rec.id)"] = rec
+        }
+
+        let app = TodayFixtures.present(state, at: "11:30")
+        let updatesPage = try #require(app.island.updatesPage)
+        let nav = IslandNav()
+        let paneState = PaneViewState(showsDone: false)
+
+        // All active projects with briefs / open items populate Updates even with zero digest items.
+        let modelAll = IslandUpdatesFilterModel(
+            app: app,
+            page: updatesPage,
+            feed: app.island.updates,
+            projects: app.island.updateProjects,
+            projectTree: app.island.updateProjectTree,
+            nav: nav,
+            scope: .all
+        )
+        let allCounts = modelAll.computeCounts()
+        #expect(Set(allCounts.matchingStatuses.map(\.id)).isSuperset(of: ["l-soc2", "l-euai", "l-extapi"]))
+        #expect(modelAll.subtitle(counts: allCounts)?.contains("project") == true)
+
+        // Filtering Updates specifically to SOC 2 keeps SOC 2's living brief, non-owner PR, thread & task.
+        nav.selectProject("l-soc2")
+        let socCounts = IslandUpdatesFilterModel(
+            app: app,
+            page: updatesPage,
+            feed: app.island.updates,
+            projects: app.island.updateProjects,
+            projectTree: app.island.updateProjectTree,
+            nav: nav,
+            scope: .all
+        ).computeCounts()
+        #expect(socCounts.matchingStatuses.map(\.id) == ["l-soc2"])
+
+        for width: CGFloat in [375, 480] {
+            for grouping in [IslandUpdatesGrouping.project, .time] {
+                nav.updatesGroupBy = grouping
+                let view = VStack(alignment: .leading, spacing: 14) {
+                    IslandUpdatesTab(
+                        app: app,
+                        page: updatesPage,
+                        feed: app.island.updates,
+                        projects: app.island.updateProjects,
+                        scope: .constant(.all),
+                        projectTree: app.island.updateProjectTree
+                    )
+                }
+                .padding(.horizontal, 14)
+                .environment(paneState)
+                .environment(nav)
+                let measured = Self.size(view, width: width)
+                #expect(measured.width <= width && measured.height > 0)
+            }
+        }
+
+        // Thumbs up/down symbols and countdown/undo button rendering on suggested task rows.
+        #expect(Symbol.thumbsUp.systemName == "hand.thumbsup")
+        #expect(Symbol.thumbsDown.systemName == "hand.thumbsdown")
+        let euStatus = try #require(allCounts.matchingStatuses.first { $0.id == "l-euai" })
+        let suggestedRow = try #require(euStatus.openTasks.first { $0.suggested })
+        let began = Date(timeIntervalSince1970: 1_800_000_000)
+        paneState.frozen = began
+        paneState.send(.row(task: suggestedRow.id, .wontDo)) { _ in }
+        paneState.frozen = began.addingTimeInterval(1.2)
+        let countdownAccessory = IslandTaskRowAccessory(row: suggestedRow)
+            .environment(paneState)
+        let accessorySize = Self.size(HStack { countdownAccessory }, width: 120)
+        #expect(accessorySize.width > 0 && accessorySize.height > 0)
+    }
+
+    @Test func projectPickerTopSearchAndTopAlignedTreeLayoutCleanly() {
+        let tree = [
+            IslandProjectOption(id: "l-soc2", name: "SOC 2", active: true, opens: .project("l-soc2")),
+            IslandProjectOption(id: "l-euai", name: "EU AI", active: true, opens: .project("l-euai")),
+        ]
+        var picked: String? = "l-soc2"
+        let request = IslandProjectPickerRequest(
+            title: "Choose project",
+            eyebrow: "New task",
+            itemTitle: "Draft policy review",
+            projectTree: tree,
+            selectedID: picked
+        ) { picked = $0 }
+
+        for presentation in [IslandSheetPresentation.popup, .nativeSheet] {
+            for query in ["", "EU AI", "missing"] {
+                let sheet = TestProjectPickerHarness(request: request, query: query, presentation: presentation)
+                    .frame(width: 375, height: 640)
+                let measured = Self.size(sheet)
+                #expect(measured.width <= 375 && measured.height <= 640 && measured.height > 0)
             }
         }
     }
