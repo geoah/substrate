@@ -275,7 +275,9 @@ data:
   # 14 (2026-12-08): checker takes read-only remote MCP tools (`toolsFrom:
   # [{mcp: "*", effect: [read]}]`); gather surfaces linked projects via
   # `tasks/list` sources/title/people and same-day calendar clashes.
-  version: 14
+  # 15 (2026-12-08): preparer takes read-only remote MCP tools (`toolsFrom:
+  # [{mcp: "*", effect: [read]}]`).
+  version: 15
 ---
 # ---- the bundle document: the install unit ------------------------------------
 # Thirteen kinds, eight functions and three agents. The triggers (triggers.yaml)

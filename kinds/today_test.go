@@ -96,7 +96,7 @@ func TestTheTodayAgentsHoldOnlyTheirTools(t *testing.T) {
 		if len(asList(d.Data["subagents"])) != 0 {
 			t.Errorf("%s takes sub-agents; its tools are the ones it names", d.ID)
 		}
-		if d.ID == todayRef+"/checker" {
+		if d.ID == todayRef+"/checker" || d.ID == todayRef+"/preparer" {
 			tf := asList(d.Data["toolsFrom"])
 			if len(tf) != 1 || asMapping(tf[0])["mcp"] != "*" || len(asList(asMapping(tf[0])["effect"])) != 1 || asList(asMapping(tf[0])["effect"])[0] != "read" {
 				t.Errorf("%s toolsFrom = %v, want [{mcp: *, effect: [read]}]", d.ID, tf)
@@ -558,8 +558,9 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	// version 12 coalesces fewer than six routine unchanged 20h-24h suggestion re-checks;
 	// version 13 resolves the owner's `@you` tags unconditionally past MAX_TAGS and clarifies direct `@you` group asks in checker.prompt.txt;
 	// version 14 adds read-only MCP `toolsFrom` to `checker` and project linking + same-day clashes to `gather`.
-	if version != 14 {
-		t.Errorf("the today package is at version %v, want 14", version)
+	// version 15 adds read-only MCP `toolsFrom` to `preparer`.
+	if version != 15 {
+		t.Errorf("the today package is at version %v, want 15", version)
 	}
 	property := func(kind, name string) map[string]any {
 		t.Helper()
