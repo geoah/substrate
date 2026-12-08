@@ -224,7 +224,7 @@ func newSecretReplacer(cfg ClientConfig) *strings.Replacer {
 		return nil
 	}
 	sort.Slice(items, func(i, j int) bool { return len(items[i]) > len(items[j]) })
-	pairs := make([]string, 0, len(items)*2)
+	var pairs []string
 	for _, s := range items {
 		pairs = append(pairs, s, "[redacted]")
 	}
