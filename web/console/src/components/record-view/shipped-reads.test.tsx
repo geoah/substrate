@@ -187,8 +187,6 @@ const READS: Record<string, number> = {
   "providers.substrate.reamde.dev/whoop/sleep": 3,
   // No section: it only keeps the scrape's metadata closed on the sheet.
   "providers.substrate.reamde.dev/firecrawl/webdocument": 0,
-  "providers.substrate.reamde.dev/hubrisvoice/dictation": 0,
-  "providers.substrate.reamde.dev/hubrisvoice/transcript": 0,
   "substrate.reamde.dev/labs/labreport": 0,
   "substrate.reamde.dev/labs/labresult": 0,
   "substrate.reamde.dev/labs/metric": 0,

@@ -69,6 +69,8 @@ func TestPublishedResolution(t *testing.T) {
 
 func TestPublishedClosureBoundaries(t *testing.T) {
 	raw := publishedClosure("example.com/notes", 2)
+	withIngest := strings.Replace(raw, "installs: [example.com/notes/item]", "installs: [example.com/notes/item, example.com/notes/ingest]", 1) +
+		"---\nkind: substrate.reamde.dev/core/function\nmetadata:\n  id: example.com/notes/ingest\ndata:\n  authority: example.com\n  package: notes\n  description: Ingest.\n  runtime: python\n  source: |\n    def main(input, host):\n        return {\"output\": {}}\n"
 	for _, tc := range []struct {
 		name, body string
 		version    int64
@@ -78,12 +80,29 @@ func TestPublishedClosureBoundaries(t *testing.T) {
 		{"foreign declaration", raw + "---\nkind: substrate.reamde.dev/core/kind\nmetadata:\n  id: other.example/tasks/task\ndata:\n  authority: other.example\n  package: tasks\n", 2},
 		{"token injection", raw + "---\nkind: substrate.reamde.dev/core/token\nmetadata:\n  id: example.com/notes/token\ndata:\n  properties: {}\n", 2},
 		{"foreign data", raw + "---\nkind: other.example/tasks/task\nmetadata:\n  id: x\ndata:\n  properties: {}\n", 2},
+		{"foreign trigger callable", withIngest + "---\nkind: substrate.reamde.dev/core/trigger\nmetadata:\n  id: notes-webhook\ndata:\n  properties:\n    enabled: false\n    source:\n      webhook: {}\n    callable: substrate.reamde.dev/core/function/other.example/tasks/run\n", 2},
+		{"trigger without callable", withIngest + "---\nkind: substrate.reamde.dev/core/trigger\nmetadata:\n  id: notes-webhook\ndata:\n  properties:\n    enabled: false\n    source:\n      webhook: {}\n", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := ParseClosure([]byte(tc.body), "example.com/notes", tc.version); err == nil {
 				t.Fatal("admitted invalid closure")
 			}
 		})
+	}
+
+	validMachinery := withIngest +
+		"---\nkind: substrate.reamde.dev/core/trigger\nmetadata:\n  id: notes-webhook\ndata:\n  properties:\n    enabled: false\n    source:\n      webhook: {}\n    callable: substrate.reamde.dev/core/function/example.com/notes/ingest\n" +
+		"---\nkind: substrate.reamde.dev/core/secret\nmetadata:\n  id: example.com/notes/signingSecret\ndata:\n  properties:\n    displayName: Signing secret\n" +
+		"---\nkind: substrate.reamde.dev/console/recordview\nmetadata:\n  id: example.com/notes/item\ndata:\n  properties:\n    appliesTo: substrate.reamde.dev/core/kind/example.com/notes/item\n"
+	b, err := ParseClosure([]byte(validMachinery), "example.com/notes", 2)
+	if err != nil {
+		t.Fatalf("ParseClosure rejected valid package machinery: %v", err)
+	}
+	if _, ok := b.Trigger("notes-webhook"); !ok {
+		t.Fatal("b.Trigger(\"notes-webhook\") = false, want true")
+	}
+	if _, _, err := AdmitClosure([]byte(validMachinery), "example.com/notes", 2); err != nil {
+		t.Fatalf("AdmitClosure rejected valid package machinery: %v", err)
 	}
 }
 

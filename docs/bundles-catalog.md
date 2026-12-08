@@ -2310,42 +2310,6 @@ operator's key never reaches it. Its tools derive other names
 (`websearch` when an agent names it, `firecrawl_websearch` when its owner
 offers it), so the provider's two tools sit beside it rather than collide.
 
-## Hubris Voice
-
-Package `providers.substrate.reamde.dev/hubrisvoice`. Receives meeting
-transcripts, dictations and optional audio tracks POSTed by Hubris Voice over a
-webhook. Nothing here calls out and there is no OAuth.
-
-- **Kinds (2)**: `transcript` (a meeting transcript with formatted turns in
-  `text`, Markdown, timed speaker `segments`, `participants`, metadata, and
-  optional audio blobs in `audioMe`, `audioThem` or `audio`) and `dictation` (a
-  dictation with `text`, Markdown, context metadata, and an optional `audio`
-  blob). Because `transcript` ends in `/transcript`, `substrate.reamde.dev/today`
-  reads saved meetings alongside calendar transcripts.
-- **Settings (1)**: an optional `secret` at `…/hubrisvoice/signingSecret`. When
-  filled in, `hubrisvoiceingest` verifies `X-Hubris-Signature-256`
-  (`sha256=<hex>` HMAC-SHA256 over `<timestamp>.<payloadJSONBytes>`) and
-  `X-Hubris-Timestamp` within 300 seconds, plus SHA-256 digests of attached
-  audio parts.
-- **Functions (1)**: `hubrisvoiceingest` accepts `application/json` (when no
-  audio is attached) or `multipart/form-data` (an inline `payload` JSON field
-  plus `audio`, `audio_me` and `audio_them` file parts), skips `webhook.test`
-  pings unwritten, and upserts at deterministic ids (`hubris-meeting-<id>` and
-  `hubris-dictation-<id>`).
-- **Triggers (1)**: `hubrisvoice-webhook`, shipped disabled and without a key
-  ([decision 0248](decisions/0248-a-webhook-trigger-a-publisher-ships-is-enabled-only-with-a-key-or-a-signature.md)),
-  with `maxBody: 8388608` and the `X-Hubris-*` headers listed.
-
-**Setting it up.** Install `providers.substrate.reamde.dev/hubrisvoice`, fetch
-`substratectl get substrate.reamde.dev/core/trigger hubrisvoice-webhook -o yaml`,
-set `source.webhook.key` (16 to 128 characters of `[A-Za-z0-9_-]`) and
-`enabled: true` in one write, and apply it back. Point Hubris Voice at
-`https://<your-substrate-host>/webhooks/<authority>/hubrisvoice-webhook/<key>`,
-and optionally copy the same signing secret into both Hubris Voice and
-`providers.substrate.reamde.dev/hubrisvoice/signingSecret`. The bundle's
-[README](../kinds/providers.substrate.reamde.dev/hubrisvoice/README.md) has
-the setup as steps.
-
 ## Reading list (sample)
 
 Package `samples.substrate.reamde.dev/readinglist`. The substrate's

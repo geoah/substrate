@@ -58,8 +58,6 @@
   "providers.substrate.reamde.dev/google/gmaillabel": "all",
   "providers.substrate.reamde.dev/google/gmailmessage": "all",
   "providers.substrate.reamde.dev/google/gmailthread": "all",
-  "providers.substrate.reamde.dev/hubrisvoice/dictation": "all",
-  "providers.substrate.reamde.dev/hubrisvoice/transcript": "all",
   "providers.substrate.reamde.dev/linear/account": "all",
   "providers.substrate.reamde.dev/linear/comment": "all",
   "providers.substrate.reamde.dev/linear/config": "all",

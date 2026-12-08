@@ -224,7 +224,7 @@ func ParseClosure(raw []byte, id string, version int64) (*Bundle, error) {
 					return nil, fmt.Errorf("bundle id must be %s", id)
 				}
 			}
-		} else if vocabulary.KindPackage(ref) != id && !packageMachinery(ref, docID(d), id) {
+		} else if vocabulary.KindPackage(ref) != id && !packageMachinery(ref, docID(d), data, id) {
 			return nil, fmt.Errorf("record %s/%s is outside %s", ref, docID(d), id)
 		}
 	}
@@ -302,14 +302,20 @@ func AdmitClosure(raw []byte, id string, version int64) (vocabularyDocs, dataDoc
 // applies them.
 func (b *Bundle) Declarations() []map[string]any { return b.vocabularyDocs }
 
-// Shared machinery belongs to a package by its id. Authentication records
-// and arbitrary records of another package never belong to this closure.
-func packageMachinery(kind, record, id string) bool {
+// Shared machinery belongs to a package by its id, or, for a trigger, by a
+// callable declared inside the package (so a webhook trigger keeps its
+// single-segment id). Authentication records and arbitrary records of
+// another package never belong to this closure.
+func packageMachinery(kind, record string, data map[string]any, id string) bool {
+	if kind == vocabulary.TriggerKind {
+		return vocabulary.ValidID(record) &&
+			vocabulary.CallablePackage(vocabulary.ReferencePath(mmap(data, "properties")["callable"])) == id
+	}
 	if !strings.HasPrefix(record, id+"/") {
 		return false
 	}
 	switch kind {
-	case vocabulary.TriggerKind, vocabulary.PackageCore + "/setting", vocabulary.PackageCore + "/secret", "substrate.reamde.dev/console/recordview":
+	case vocabulary.PackageCore + "/setting", vocabulary.PackageCore + "/secret", "substrate.reamde.dev/console/recordview":
 		return true
 	}
 	return false
