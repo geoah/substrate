@@ -185,6 +185,7 @@ func TestCatalogSaysWhatEachPackageIsFor(t *testing.T) {
 		// Apple declares no account (its devices push) and is a provider
 		// because the binary ships it among its providers.
 		{id: "providers.substrate.reamde.dev/apple", provider: true, brings: []string{substrate.BringsCollections}},
+		{id: "providers.substrate.reamde.dev/hubrisvoice", provider: true, brings: []string{substrate.BringsCollections}},
 		{id: "providers.substrate.reamde.dev/slacklive", provider: true, addonFor: "providers.substrate.reamde.dev/slack"},
 		{id: "substrate.reamde.dev/clinical", brings: []string{substrate.BringsCollections}},
 		{id: "substrate.reamde.dev/health", brings: []string{substrate.BringsCollections, substrate.BringsMetrics}},

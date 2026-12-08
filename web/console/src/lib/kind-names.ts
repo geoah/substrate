@@ -82,6 +82,7 @@ const WORDS = new Set([
   "data",
   "database",
   "device",
+  "dictation",
   "digest",
   "dispense",
   "document",

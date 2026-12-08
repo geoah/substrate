@@ -1,0 +1,24 @@
+# Record pages for Hubris Voice meeting transcripts and dictations, as records
+# of the seeded console package's `recordview` kind (decision records 0166 and
+# 0175). Large structured fields (`segments` and `markdown`) stay collapsed by
+# default on the property sheet.
+kind: substrate.reamde.dev/console/recordview
+metadata:
+  id: providers.substrate.reamde.dev/hubrisvoice/transcript
+data:
+  properties:
+    appliesTo: substrate.reamde.dev/core/kind/providers.substrate.reamde.dev/hubrisvoice/transcript
+    name: Meeting transcript
+    collapsed:
+      - segments
+      - markdown
+---
+kind: substrate.reamde.dev/console/recordview
+metadata:
+  id: providers.substrate.reamde.dev/hubrisvoice/dictation
+data:
+  properties:
+    appliesTo: substrate.reamde.dev/core/kind/providers.substrate.reamde.dev/hubrisvoice/dictation
+    name: Dictation
+    collapsed:
+      - markdown
