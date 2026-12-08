@@ -375,7 +375,8 @@ struct IslandCommandPalette: View {
             Button {
                 envNav?.presentProjectPicker(
                     IslandProjectPickerRequest(
-                        title: "Task project",
+                        title: "Choose project",
+                        eyebrow: "New task",
                         itemTitle: trimmed.isEmpty ? nil : trimmed,
                         projectTree: assignable,
                         selectedID: projectID,

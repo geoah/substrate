@@ -15,6 +15,8 @@ enum Symbol: String, Sendable {
     case dismiss = "xmark"
     case settings = "gearshape"
     case tick = "checkmark"
+    case thumbsUp = "hand.thumbsup"
+    case thumbsDown = "hand.thumbsdown"
     /// Takes a finish back while it counts down.
     case undo = "arrow.uturn.backward"
     case add = "plus"

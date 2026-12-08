@@ -1,3 +1,4 @@
+import SubstrateCore
 import SubstrateUI
 import SwiftUI
 import TodayCore
@@ -142,6 +143,7 @@ enum IslandProjectPickerMode {
 struct IslandProjectPickerRequest: Identifiable, Equatable {
     let id: UUID
     var title: String
+    var eyebrow: String?
     var itemTitle: String?
     var projectTree: [IslandProjectOption]
     var mode: IslandProjectPickerMode
@@ -153,12 +155,14 @@ struct IslandProjectPickerRequest: Identifiable, Equatable {
     init(
         id: UUID = UUID(),
         title: String,
+        eyebrow: String? = nil,
         itemTitle: String? = nil,
         projectTree: [IslandProjectOption],
         mode: IslandProjectPickerMode
     ) {
         self.id = id
         self.title = title
+        self.eyebrow = eyebrow
         self.itemTitle = itemTitle
         self.projectTree = projectTree
         self.mode = mode
@@ -166,6 +170,7 @@ struct IslandProjectPickerRequest: Identifiable, Equatable {
 
     init(
         title: String,
+        eyebrow: String? = nil,
         itemTitle: String? = nil,
         projectTree: [IslandProjectOption],
         selectedID: String?,
@@ -175,6 +180,7 @@ struct IslandProjectPickerRequest: Identifiable, Equatable {
     ) {
         self.init(
             title: title,
+            eyebrow: eyebrow,
             itemTitle: itemTitle,
             projectTree: projectTree,
             mode: .single(selectedID: selectedID, allowRemove: allowRemove, removeLabel: removeLabel, onSelect: select)
@@ -274,6 +280,7 @@ struct IslandRowActionButton: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.colorScheme) private var scheme
     @Environment(\.pane) private var pane
+    @Environment(PaneViewState.self) private var state: PaneViewState?
 
     var symbol: String
     var title: String
@@ -317,8 +324,36 @@ struct IslandRowActionButton: View {
     }
 
     var body: some View {
+        if let button, let key = button.command?.finishing, let state, let waiting = state.waiting(key) {
+            if waiting == button.command {
+                let control = ButtonPresentation(
+                    button.title,
+                    glyph: button.glyph,
+                    iconOnly: true,
+                    role: role == .primary ? .primary : .secondary,
+                    command: button.command,
+                    said: spokenLabel
+                )
+                FinishingControl(
+                    button: control,
+                    key: key,
+                    kind: role == .primary ? .primary : .secondary,
+                    small: true
+                )
+                .environment(\.tickSide, sizes.tick)
+                .frame(width: IslandRowActionMetrics.slotWidth(sizes), height: IslandRowActionMetrics.slotHeight(sizes))
+                .help("Undo \(title.lowercased())")
+            } else {
+                plainButton.disabled(true)
+            }
+        } else {
+            plainButton
+        }
+    }
+
+    private var plainButton: some View {
         let box = TickMark.box(sizes)
-        Button {
+        return Button {
             if let action {
                 action()
             } else if let button {
@@ -881,7 +916,7 @@ struct IslandList<Item: Identifiable, Row: View>: View {
     }
 }
 
-private func stripInlineMarkdown(_ raw: String) -> String {
+func stripInlineMarkdown(_ raw: String) -> String {
     guard raw.contains("`") || raw.contains("*") || raw.contains("[") || raw.contains("~") else {
         return raw
     }
@@ -1639,17 +1674,30 @@ struct IslandProjectPickerView: View {
         return .off
     }
 
+    private var resolvedEyebrow: String {
+        if let custom = request.eyebrow {
+            return custom
+        }
+        return request.title.localizedCaseInsensitiveContains("project") ? "" : "Projects"
+    }
+
+    private var isMultiMode: Bool {
+        if case .multi = request.mode { return true }
+        return false
+    }
+
     var body: some View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         IslandSheetFrame(
-            eyebrow: "Projects",
+            eyebrow: resolvedEyebrow,
             title: request.title,
             subtitle: headerSubtitle,
             canGoBack: canGoBack,
             presentation: presentation,
-            bodyMode: .fitted(),
+            bodyMode: .fitted(anchor: .top),
             availableHeight: availableHeight,
-            hasBottom: true,
+            hasTop: true,
+            hasBottom: isMultiMode,
             back: back,
             close: close,
             lead: {
@@ -1668,6 +1716,42 @@ struct IslandProjectPickerView: View {
                 }
             },
             headerAction: { EmptyView() },
+            topContent: {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(sizes.font(.footnote, weight: .medium))
+                        .foregroundStyle(.inkQuiet)
+                        .accessibilityHidden(true)
+                    TextField("Search projects\u{2026}", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(sizes.text.body)
+                        .focused(inputFocused)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                        #endif
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                            inputFocused.wrappedValue = true
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(sizes.font(.footnote))
+                                .foregroundStyle(.inkQuiet)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear project search")
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    TodayLook.bed(scheme),
+                    in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous)
+                )
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            },
             bodyContent: {
                 VStack(alignment: .leading, spacing: 6) {
                     if case let .single(selectedID, allowRemove, removeLabel, onSelect) = request.mode,
@@ -1739,52 +1823,26 @@ struct IslandProjectPickerView: View {
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             },
             bottomContent: {
-                HStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(sizes.font(.footnote, weight: .medium))
-                            .foregroundStyle(.inkQuiet)
-                            .accessibilityHidden(true)
-                        TextField("Search projects\u{2026}", text: $query)
-                            .textFieldStyle(.plain)
-                            .font(sizes.text.body)
-                            .focused(inputFocused)
-                            .autocorrectionDisabled()
-                            #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                            #endif
-                        if !query.isEmpty {
-                            Button {
-                                query = ""
-                                inputFocused.wrappedValue = true
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(sizes.font(.footnote))
-                                    .foregroundStyle(.inkQuiet)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Clear project search")
+                if case .multi = request.mode {
+                    HStack(spacing: 10) {
+                        if !currentMultiSelection.isEmpty {
+                            Text("\(currentMultiSelection.count) selected")
+                                .font(sizes.text.footnote)
+                                .foregroundStyle(.inkSecond)
                         }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(
-                        TodayLook.bed(scheme),
-                        in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous)
-                    )
-
-                    if case .multi = request.mode {
+                        Spacer(minLength: 8)
                         Button("Done") {
                             finishSelection()
                         }
                         .buttonStyle(.today(.small))
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
             }
         )
     }
@@ -2054,5 +2112,305 @@ struct IslandDetailHeader<Trailing: View>: View {
             .padding(.horizontal, 4)
         }
         .padding(.horizontal, 8)
+    }
+}
+
+// MARK: - Shared Brief, PR, Thread & Task Row Helpers
+
+@MainActor
+func islandOpenBriefTarget(path: String?, url: String?, nav: IslandNav?, pane: PaneActions) {
+    if let path, let ref = RecordReference(path: path) {
+        switch ref.kind {
+        case TodayKinds.task:
+            if let nav {
+                nav.pushDetail(.route(.task(ref.recordID)))
+            } else {
+                pane.open(.task(ref.recordID))
+            }
+            return
+        case TodayKinds.list:
+            if let nav {
+                nav.pushDetail(.route(.project(ref.recordID)))
+            } else {
+                pane.open(.project(ref.recordID))
+            }
+            return
+        default:
+            break
+        }
+    }
+    if let url, !url.isEmpty {
+        pane.openURL(url)
+    }
+}
+
+func islandPRTone(_ pr: ProjectBrief.LinkedPR) -> IslandTypeBadge.Tone {
+    let checks = (pr.checks ?? "").lowercased()
+    let review = (pr.reviewState ?? "").lowercased()
+    if checks.contains("fail") || review.contains("changes") { return .urgent }
+    if checks.contains("pend") || review.contains("review") { return .caution }
+    return .neutral
+}
+
+func islandBriefBandTone(_ band: String?) -> InlineBadge.Tone {
+    switch ProjectBrief.normalizedBand(band) {
+    case .blocked: .warning
+    case .needsYou: .attention
+    case .onTrack: .ok
+    case .quiet, .custom, nil: .neutral
+    }
+}
+
+struct IslandProjectMetaBadge: View {
+    @Environment(\.sizes) private var sizes
+    var text: String
+    var tone: InlineBadge.Tone = .neutral
+
+    var body: some View {
+        let fg: Color =
+            switch tone {
+            case .warning: .urgentWords
+            case .attention: .cautionWords
+            case .ok: .ink
+            case .neutral: .inkSecond
+            }
+        let bg: Color =
+            switch tone {
+            case .warning: TodayLook.urgentFill.color
+            case .attention: TodayLook.cautionFill.color
+            case .ok, .neutral: TodayLook.fillQuiet.color
+            }
+        Text(text)
+            .font(sizes.font(.caption2, weight: .semibold))
+            .foregroundStyle(fg)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(bg, in: Capsule())
+    }
+}
+
+/// Shared Living Status Brief block (`stateWord`, Markdown `summary`, `NEXT MOVE`, clickable `[1]` citations).
+struct IslandLivingBriefContent: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.pane) private var pane
+    @Environment(IslandNav.self) private var envNav: IslandNav?
+
+    var brief: ProjectBrief
+    var refreshButton: ButtonPresentation? = nil
+    var showUpdatedAndRefresh = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if brief.stateWord != nil || brief.stateBand != nil || brief.status == .requested || brief.status == .error {
+                HStack(alignment: .center, spacing: 6) {
+                    if let bandLabel = brief.stateWord ?? ProjectBrief.bandDisplayLabel(brief.stateBand), !bandLabel.isEmpty {
+                        let pillKind: Pill.Kind =
+                            switch ProjectBrief.normalizedBand(brief.stateBand) {
+                            case .blocked: .urgent
+                            case .needsYou: .caution
+                            case .onTrack, .quiet, .custom, nil: .neutral
+                            }
+                        PillView(Pill(pillKind, bandLabel))
+                    }
+                    if brief.status == .requested {
+                        HStack(spacing: 4) {
+                            ProgressView().controlSize(.mini)
+                            Text("Refreshing\u{2026}")
+                                .font(sizes.font(.caption))
+                                .foregroundStyle(.inkSecond)
+                        }
+                    } else if brief.status == .error {
+                        Text("Brief refresh failed")
+                            .font(sizes.font(.caption, weight: .medium))
+                            .foregroundStyle(.urgentWords)
+                    }
+                    Spacer(minLength: 4)
+                }
+            }
+
+            if let summary = brief.summary, !summary.isEmpty {
+                RecordMarkdownText(summary)
+                    .font(sizes.text.body)
+                    .foregroundStyle(.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let nextMove = brief.nextMove, !nextMove.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("NEXT MOVE")
+                        .font(sizes.font(.caption2, weight: .semibold))
+                        .foregroundStyle(.cautionWords)
+                    Text(nextMove)
+                        .font(sizes.text.footnote.weight(.medium))
+                        .foregroundStyle(.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    TodayLook.cautionFill.color.opacity(0.45),
+                    in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous)
+                )
+            }
+
+            if !brief.citations.isEmpty {
+                WrapLayout(spacing: 6) {
+                    ForEach(brief.citations) { citation in
+                        Button {
+                            islandOpenBriefTarget(path: citation.path, url: citation.url, nav: envNav, pane: pane)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("[\(citation.index)]")
+                                    .font(sizes.font(.caption2, weight: .bold).monospacedDigit())
+                                Text(citation.title)
+                                    .font(sizes.font(.caption2))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(.inkSecond)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(TodayLook.fillQuiet.color, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if showUpdatedAndRefresh && (brief.updatedAt != nil || refreshButton != nil) {
+                HStack(alignment: .center, spacing: 8) {
+                    if let updated = brief.updatedAt {
+                        Text("Updated \(updated.formatted(date: .abbreviated, time: .shortened))")
+                            .font(sizes.font(.caption))
+                            .foregroundStyle(.inkQuiet)
+                    }
+                    Spacer(minLength: 4)
+                    if let refreshButton {
+                        Button(refreshButton.title) {
+                            pane.perform(refreshButton)
+                        }
+                        .buttonStyle(.today(.secondary))
+                        .disabled(brief.status == .requested)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Shared Open PR row (supports both owner and non-owner pull requests).
+struct IslandLinkedPRRow: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.pane) private var pane
+    var pr: ProjectBrief.LinkedPR
+    var padding: CGFloat = 12
+
+    var body: some View {
+        Button {
+            if let url = pr.url, !url.isEmpty { pane.openURL(url) }
+        } label: {
+            HStack(alignment: .center, spacing: 10) {
+                IslandTypeBadge(symbol: "arrow.triangle.pull", tone: islandPRTone(pr), size: 28)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(pr.title)
+                        .font(sizes.text.rowTitle)
+                        .foregroundStyle(.ink)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    let meta = [
+                        pr.repo,
+                        pr.number.map { "#\($0)" },
+                        pr.author,
+                        pr.checks,
+                        pr.reviewState,
+                    ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                    if !meta.isEmpty {
+                        Text(meta)
+                            .font(sizes.text.footnote)
+                            .foregroundStyle(.inkSecond)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                if let url = pr.url, !url.isEmpty {
+                    Image(systemName: "arrow.up.right")
+                        .font(sizes.font(.caption2, weight: .semibold))
+                        .foregroundStyle(.inkQuiet)
+                }
+            }
+            .padding(padding)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(pr.url == nil || pr.url?.isEmpty == true)
+    }
+}
+
+/// Shared active Slack/discussion thread row.
+struct IslandLinkedThreadRow: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.pane) private var pane
+    var thread: ProjectBrief.LinkedThread
+    var padding: CGFloat = 12
+
+    var body: some View {
+        Button {
+            if let url = thread.url, !url.isEmpty { pane.openURL(url) }
+        } label: {
+            HStack(alignment: .center, spacing: 10) {
+                IslandTypeBadge(symbol: "bubble.left.fill", tone: thread.waitingOnMe ? .caution : .neutral, size: 28)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(thread.title)
+                            .font(sizes.text.rowTitle)
+                            .foregroundStyle(.ink)
+                            .lineLimit(1)
+                        if thread.waitingOnMe {
+                            PillView(Pill(.caution, "Waiting on you"))
+                        }
+                    }
+                    let line = [thread.channel, thread.author, thread.summary].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                    if !line.isEmpty {
+                        Text(line)
+                            .font(sizes.text.footnote)
+                            .foregroundStyle(.inkSecond)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+                Spacer(minLength: 4)
+                if let url = thread.url, !url.isEmpty {
+                    Image(systemName: "arrow.up.right")
+                        .font(sizes.font(.caption2, weight: .semibold))
+                        .foregroundStyle(.inkQuiet)
+                }
+            }
+            .padding(padding)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(thread.url == nil || thread.url?.isEmpty == true)
+    }
+}
+
+/// Trailing accessory for an `OpenTasksPage.Row`: thumbs-down (with countdown/undo) + thumbs-up on
+/// suggested tasks, and open-link + tick completion control on regular open tasks.
+struct IslandTaskRowAccessory: View {
+    @Environment(\.pane) private var pane
+    var row: OpenTasksPage.Row
+
+    var body: some View {
+        if row.suggested {
+            let actions = OpenTasksPage.Row.suggestedButtons(taskID: row.id, title: row.title)
+            IslandRowActionButton(button: actions.dismiss, symbol: Symbol.thumbsDown.systemName, role: .secondary)
+            IslandRowActionButton(button: actions.keep, symbol: Symbol.thumbsUp.systemName, role: .primary)
+        } else {
+            if let link = row.links.first {
+                IslandRowActionButton(symbol: Symbol.leaves.systemName, label: "Open in \(link.title)", role: .secondary) {
+                    pane.openURL(link.url)
+                }
+            }
+            IslandRowTick(button: row.tick)
+        }
     }
 }

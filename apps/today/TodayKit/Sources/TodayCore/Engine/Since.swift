@@ -323,9 +323,13 @@ extension DayEngine {
     static let allUpdates = "All updates"
 
     /// The page behind the part's door: everything since the owner
-    /// stopped, one row a project, in three groups. A row with nothing new
-    /// opens to its items, read.
+    /// stopped, one row a project, in three groups, alongside each
+    /// project's living status brief and open items.
     var updatesPage: UpdatesPage {
+        updatesPage(tasks: nil)
+    }
+
+    func updatesPage(tasks: OpenTasksPage?) -> UpdatesPage {
         let projects = projectUpdates
         let mine = projects.filter(\.mine)
         let flagged = projects.filter { !$0.mine && $0.flagged != Int.max }
@@ -341,11 +345,118 @@ extension DayEngine {
         let stale = day.stale.first.map { source in
             StaleNote("\(source.name) has not synced" + (source.since.map { " since \(dated($0))" } ?? "") + ".")
         }
+        let statuses = updateProjectStatuses(tasks: tasks)
         return UpdatesPage(
-            coverage: "Since \(dateTime(stoppedAt)).", stale: stale, groups: groups,
+            coverage: "Since \(dateTime(stoppedAt)).", stale: stale, groups: groups, projectStatuses: statuses,
             quiet: quiet.isEmpty || count == 0 ? nil : "\(Words.num(quiet.count)) had nothing: \(Words.list(quiet.map(\.name))).",
             gotIt: new > 0 ? ButtonPresentation("Got it, all read", role: .primary, wide: true, command: .readUpdates) : nil,
             read: new > 0 ? nil : nightReadAt.map { "Read at \(clock($0))." }, empty: projects.isEmpty ? "Nothing came in since you stopped." : nil)
+    }
+
+    /// Living briefs, open PRs, active threads, active coding sessions, and open/proposed tasks
+    /// grouped per project so Updates surfaces active project status even with zero digest items.
+    func updateProjectStatuses(tasks: OpenTasksPage? = nil) -> [UpdatesPage.ProjectStatus] {
+        let tasksPage = tasks ?? openTasksPage
+        let tasksByKey = Dictionary(
+            tasksPage.everything.map { (IslandProjectOption.key($0.id), $0.rows) },
+            uniquingKeysWith: { first, second in first + second }
+        )
+
+        var sessionsByKey: [String: [AgentSession]] = [:]
+        let activeSessions =
+            sessions
+            .filter { !$0.putAway && $0.state != .finished }
+            .sorted { ($0.lastActive ?? .distantPast, $0.id) > ($1.lastActive ?? .distantPast, $1.id) }
+        for session in activeSessions {
+            let key: String =
+                if let chip = sessionProject(session) {
+                    IslandProjectOption.key(chip.id)
+                } else if let rawList = session.list, let list = day.list(rawList) {
+                    list.id
+                } else {
+                    TodayKinds.unfiled
+                }
+            sessionsByKey[key, default: []].append(session)
+        }
+
+        let hasBriefAddon = !(day.discovery.projectBriefKind ?? "").isEmpty
+
+        func status(for list: ListItem) -> UpdatesPage.ProjectStatus? {
+            let brief = day.projectBrief(for: list.id)
+            let openPRs = brief?.openPRs ?? []
+            let activeThreads = brief?.activeThreads ?? []
+            let projectSessions = sessionsByKey[list.id] ?? []
+            let briefSessions = brief?.sessions ?? []
+            let openTasks = tasksByKey[list.id] ?? []
+            guard
+                brief != nil || !openPRs.isEmpty || !activeThreads.isEmpty || !projectSessions.isEmpty
+                    || !briefSessions.isEmpty || !openTasks.isEmpty
+            else {
+                return nil
+            }
+            let ancestors = self.projects.ancestors(of: list.id).reversed().compactMap { day.list($0)?.name }
+            let path = ancestors.isEmpty ? nil : ancestors.joined(separator: " › ")
+            let refresh: ButtonPresentation? =
+                (hasBriefAddon || brief != nil)
+                ? ButtonPresentation(
+                    brief?.status == .requested ? "Refreshing…" : "Refresh brief",
+                    glyph: .moss, role: .quiet, command: .refreshProjectBrief(project: list.id))
+                : nil
+            return UpdatesPage.ProjectStatus(
+                id: list.id,
+                name: list.name,
+                path: path,
+                tile: tile(list),
+                stripe: Stripe(list.flag),
+                flag: list.flag,
+                active: list.active,
+                opens: .project(list.id),
+                brief: brief,
+                refreshBrief: refresh,
+                openPRs: openPRs,
+                activeThreads: activeThreads,
+                sessions: projectSessions,
+                briefSessions: briefSessions,
+                openTasks: openTasks
+            )
+        }
+
+        func branchBestRank(_ rootID: String) -> Int {
+            ([rootID] + self.projects.branch(rootID).map(\.id))
+                .compactMap { day.list($0)?.flag?.rank }
+                .min() ?? 3
+        }
+
+        let sortedRoots = self.projects.roots
+            .compactMap(day.list)
+            .sorted { (branchBestRank($0.id), $0.name.lowercased(), $0.id) < (branchBestRank($1.id), $1.name.lowercased(), $1.id) }
+
+        var out: [UpdatesPage.ProjectStatus] = []
+        var seen: Set<String> = []
+        for root in sortedRoots {
+            for (id, _) in self.projects.branch(root.id) where seen.insert(id).inserted {
+                guard let list = day.list(id), list.active, let entry = status(for: list) else { continue }
+                out.append(entry)
+            }
+        }
+        for list in day.lists where !seen.contains(list.id) {
+            seen.insert(list.id)
+            if let entry = status(for: list) { out.append(entry) }
+        }
+        let unlinkedSessions = sessionsByKey[TodayKinds.unfiled] ?? []
+        let unlinkedTasks = tasksByKey[TodayKinds.unfiled] ?? []
+        if !unlinkedSessions.isEmpty || !unlinkedTasks.isEmpty {
+            out.append(
+                UpdatesPage.ProjectStatus(
+                    id: TodayKinds.unfiled,
+                    name: "Unlinked",
+                    active: true,
+                    sessions: unlinkedSessions,
+                    openTasks: unlinkedTasks
+                )
+            )
+        }
+        return out
     }
 
     // MARK: Earlier today

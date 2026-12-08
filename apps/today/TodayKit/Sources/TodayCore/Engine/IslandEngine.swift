@@ -139,7 +139,7 @@ extension DayEngine {
         var out = IslandPresentation()
         let facts = nextFacts
         let tasks = openTasksPage
-        let updates = updatesPage
+        let updates = updatesPage(tasks: tasks)
         let feed = IslandUpdateFeed(page: updates, runs: runs)
         out.tasksPage = tasks
         out.updatesPage = updates
@@ -178,7 +178,13 @@ extension DayEngine {
             }
             return options
         }
-        let updateIDs = Set(feed.entries.map { IslandProjectOption.key($0.projectID) })
+        let statusIDs = Set(
+            updates.projectStatuses.filter { status in
+                status.brief != nil || !status.openPRs.isEmpty || !status.activeThreads.isEmpty
+                    || !status.sessions.isEmpty || !status.briefSessions.isEmpty
+            }.map { IslandProjectOption.key($0.id) }
+        )
+        let updateIDs = Set(feed.entries.map { IslandProjectOption.key($0.projectID) }).union(statusIDs)
         out.taskProjects = projects(.tasks)
         out.updateProjects = projects(.updates)
         out.projectTree = buildProjectTree(from: out.taskProjects, includeEmpty: false)
@@ -517,22 +523,9 @@ extension DayEngine {
                 .joined(separator: " · ")
             let tick: ButtonPresentation? = if case let .tick(button) = row.trailing { button } else { nil }
             let isSuggested = task?.isProposed == true
-            let primaryAction: ButtonPresentation? =
-                if isSuggested {
-                    ButtonPresentation(
-                        "Keep as a task", glyph: .done, iconOnly: true, role: .primary, command: .row(task: taskID, .keep),
-                        said: DayEngine.said("Keep as a task", of: row.title))
-                } else {
-                    tick
-                }
-            let secondaryAction: ButtonPresentation? =
-                if isSuggested {
-                    ButtonPresentation(
-                        "Won't do", iconOnly: true, role: .quiet, command: .row(task: taskID, .wontDo),
-                        said: DayEngine.said("Won't do", of: row.title))
-                } else {
-                    nil
-                }
+            let suggestedButtons = isSuggested ? OpenTasksPage.Row.suggestedButtons(taskID: taskID, title: row.title) : nil
+            let primaryAction: ButtonPresentation? = suggestedButtons?.keep ?? tick
+            let secondaryAction: ButtonPresentation? = suggestedButtons?.dismiss
             items.append(
                 IslandNeedsYouItem(
                     id: "next:" + taskID, kind: .actionTask, recordSymbol: taskRecordSymbol(for: task),

@@ -169,6 +169,18 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
             horizon = try values.decodeIfPresent(Horizon.self, forKey: .horizon)
             badges = try values.decodeIfPresent([InlineBadge].self, forKey: .badges) ?? []
         }
+
+        /// Standard accept/dismiss button presentations for a suggested (`proposed`) task row.
+        public static func suggestedButtons(taskID: String, title: String) -> (dismiss: ButtonPresentation, keep: ButtonPresentation) {
+            (
+                dismiss: ButtonPresentation(
+                    "Won't do", iconOnly: true, role: .quiet, command: .row(task: taskID, .wontDo),
+                    said: DayEngine.said("Won't do", of: title)),
+                keep: ButtonPresentation(
+                    "Keep as a task", glyph: .done, iconOnly: true, role: .primary, command: .row(task: taskID, .keep),
+                    said: DayEngine.said("Keep as a task", of: title))
+            )
+        }
     }
 
     /// One project's open tasks under its head, which opens the project.

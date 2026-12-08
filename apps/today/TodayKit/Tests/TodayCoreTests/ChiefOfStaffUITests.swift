@@ -133,42 +133,42 @@ struct ChiefOfStaffUITests {
         present.on(
             "GET", "/api/v1/records",
             json: #"""
-            {
-              "records": [
                 {
-                  "id": "~/t3/start",
-                  "kind": "substrate.reamde.dev/core/function",
-                  "properties": {
-                    "description": "Start coding session",
-                    "effect": "external",
-                    "approval": "required",
-                    "arguments": [
-                      {"name": "project", "type": "string", "required": true},
-                      {"name": "prompt", "type": "string", "required": true},
-                      {"name": "task", "type": "string"},
-                      {"name": "list", "type": "string"}
-                    ]
-                  },
-                  "version": 1
-                },
-                {
-                  "id": "~/t3/send",
-                  "kind": "substrate.reamde.dev/core/function",
-                  "properties": {
-                    "description": "Follow up in T3",
-                    "effect": "external",
-                    "approval": "none",
-                    "arguments": [
-                      {"name": "thread_id", "type": "string", "required": true},
-                      {"name": "prompt", "type": "string", "required": true},
-                      {"name": "task", "type": "string"}
-                    ]
-                  },
-                  "version": 1
+                  "records": [
+                    {
+                      "id": "~/t3/start",
+                      "kind": "substrate.reamde.dev/core/function",
+                      "properties": {
+                        "description": "Start coding session",
+                        "effect": "external",
+                        "approval": "required",
+                        "arguments": [
+                          {"name": "project", "type": "string", "required": true},
+                          {"name": "prompt", "type": "string", "required": true},
+                          {"name": "task", "type": "string"},
+                          {"name": "list", "type": "string"}
+                        ]
+                      },
+                      "version": 1
+                    },
+                    {
+                      "id": "~/t3/send",
+                      "kind": "substrate.reamde.dev/core/function",
+                      "properties": {
+                        "description": "Follow up in T3",
+                        "effect": "external",
+                        "approval": "none",
+                        "arguments": [
+                          {"name": "thread_id", "type": "string", "required": true},
+                          {"name": "prompt", "type": "string", "required": true},
+                          {"name": "task", "type": "string"}
+                        ]
+                      },
+                      "version": 1
+                    }
+                  ]
                 }
-              ]
-            }
-            """#)
+                """#)
         let clientPresent = SubstrateClient(server: try #require(TodayFixtures.server), token: "test", transport: present)
         let dPresent = try await TodayReads.discover(clientPresent, now: TodayFixtures.at("09:00"))
         #expect(dPresent.projectBriefKind == "mnemosyne.reamde.dev/prep/projectbrief")
@@ -289,7 +289,8 @@ struct ChiefOfStaffUITests {
         let decodedGroup = try JSONDecoder().decode(OpenTasksPage.Group.self, from: oldGroupData)
         #expect(decodedGroup.depth == 0 && decodedGroup.openPRCount == 0 && decodedGroup.briefSummary == nil)
 
-        let oldNowData = Data(#"{"needsYou":[],"approvals":[],"sessions":[],"runningSessions":[],"runningRuns":[],"urgentTasks":[],"topNext":[],"timeline":[]}"#.utf8)
+        let oldNowData = Data(
+            #"{"needsYou":[],"approvals":[],"sessions":[],"runningSessions":[],"runningRuns":[],"urgentTasks":[],"topNext":[],"timeline":[]}"#.utf8)
         let decodedNow = try JSONDecoder().decode(IslandNowPresentation.self, from: oldNowData)
         #expect(decodedNow.calendarClashes.isEmpty && decodedNow.emergentBrief == nil && decodedNow.upcomingScheduledActions.isEmpty)
     }
@@ -478,10 +479,11 @@ struct ChiefOfStaffUITests {
         clashState.discovery?.appleEvents = true
         clashState.windows.meetings = [m1, m2]
         let clashIsland = TodayFixtures.present(clashState, at: "11:30").island
-        #expect(clashIsland.now.calendarClashes.contains {
-            ($0.firstTitle == "Eng Sync" && $0.secondTitle == "Product Sync")
-                || ($0.firstTitle == "Product Sync" && $0.secondTitle == "Eng Sync")
-        })
+        #expect(
+            clashIsland.now.calendarClashes.contains {
+                ($0.firstTitle == "Eng Sync" && $0.secondTitle == "Product Sync")
+                    || ($0.firstTitle == "Product Sync" && $0.secondTitle == "Eng Sync")
+            })
     }
 
     @Test func commandsWritesAndT3ExecutionWithOldAndNewBackendSchemas() async throws {
@@ -580,31 +582,35 @@ struct ChiefOfStaffUITests {
 
         // 5. Verify schema-aware older ~/t3/start omits task/list right away (0 failed requests), and missing ~/t3/send descriptor defaults to threadId.
         transport.on("POST", t3SendPath, status: 200, json: #"{"output":{"ok":true},"effects":0}"#)
-        await harness.deliver(.discovered(TodayCore.Discovery(
-            present: TodayKinds.linkable,
-            t3Start: true,
-            t3Send: true,
-            actionFunctions: [:]
-        )))
+        await harness.deliver(
+            .discovered(
+                TodayCore.Discovery(
+                    present: TodayKinds.linkable,
+                    t3Start: true,
+                    t3Send: true,
+                    actionFunctions: [:]
+                )))
         harness.clearTrace()
         await harness.send(.sendT3Message(threadID: "th-fallback", prompt: "Default arg name", taskID: "t-1", listID: "l-sub"))
         await runT3Effects()
         let fallbackSend = transport.sent("POST", t3SendPath)
         #expect(fallbackSend.count == 2 && body(fallbackSend[1]).contains("\"threadId\""))
 
-        await harness.deliver(.discovered(TodayCore.Discovery(
-            present: TodayKinds.linkable,
-            t3Start: true,
-            t3Send: false,
-            actionFunctions: [
-                TodayKinds.t3Start: FunctionDescriptor(
-                    id: TodayKinds.t3Start, description: "Start", effect: "external", approval: "required",
-                    arguments: [
-                        FunctionArgument(name: "project", type: "string", required: true),
-                        FunctionArgument(name: "prompt", type: "string", required: true),
-                    ])
-            ]
-        )))
+        await harness.deliver(
+            .discovered(
+                TodayCore.Discovery(
+                    present: TodayKinds.linkable,
+                    t3Start: true,
+                    t3Send: false,
+                    actionFunctions: [
+                        TodayKinds.t3Start: FunctionDescriptor(
+                            id: TodayKinds.t3Start, description: "Start", effect: "external", approval: "required",
+                            arguments: [
+                                FunctionArgument(name: "project", type: "string", required: true),
+                                FunctionArgument(name: "prompt", type: "string", required: true),
+                            ])
+                    ]
+                )))
         harness.clearTrace()
         await harness.send(.startT3Session(project: "substrate", prompt: "Legacy check", taskID: "t-1", listID: "l-sub"))
         await runT3Effects()
@@ -632,5 +638,147 @@ struct ChiefOfStaffUITests {
             return
         }
         #expect(tasks.everything.allSatisfy { $0.briefSummary == nil && $0.openPRCount == 0 })
+    }
+
+    @Test func updatesIncludeLivingBriefsAndOpenItemsWhenDigestsAreEmpty() throws {
+        var state = TodayFixtures.state(at: "11:30")
+        state.linked.records = state.linked.records.filter { !$0.key.hasPrefix("\(TodayKinds.digest)/") }
+
+        let parent = Record(
+            id: "l-sec", kind: TodayKinds.list,
+            properties: ["name": "Security", "active": true, "flag": "high"], version: 1)
+        let soc2 = Record(
+            id: "l-soc2", kind: TodayKinds.list,
+            properties: ["name": "SOC 2", "active": true, "parent": .string("\(TodayKinds.list)/l-sec")], version: 1)
+        let euai = Record(
+            id: "l-euai", kind: TodayKinds.list,
+            properties: ["name": "EU AI", "active": true], version: 1)
+        let extapi = Record(
+            id: "l-extapi", kind: TodayKinds.list,
+            properties: ["name": "External API", "active": true], version: 1)
+
+        let socTask = Record(
+            id: "t-soc2", kind: TodayKinds.task,
+            properties: ["name": "Finalize SOC 2 evidence pack", "status": "open", "list": .string("\(TodayKinds.list)/l-soc2")],
+            version: 1)
+        let euSuggestion = Record(
+            id: "p-euai", kind: TodayKinds.task,
+            properties: [
+                "name": "Review AI Act conformity draft", "status": "proposed",
+                "list": .string("\(TodayKinds.list)/l-euai"), "from": "Compliance bot",
+            ],
+            version: 1)
+
+        let socBrief = Record(
+            id: "l-soc2", kind: "~/prep/projectbrief",
+            properties: [
+                "project": .string("\(TodayKinds.list)/l-soc2"),
+                "status": "ready",
+                "stateBand": "needs_you",
+                "stateWord": "Needs review",
+                "summary": "Teammate PR open [1] and evidence checklist ready.",
+                "nextMove": "Review Maria's PR #412 and approve control matrix.",
+                "citations": .array([
+                    .object(["index": 1, "title": "SOC 2 evidence task", "path": .string("\(TodayKinds.task)/t-soc2")]),
+                    .object(["index": 2, "title": "PR #412", "url": "https://github.com/acme/sec/pull/412"]),
+                ]),
+                "openPRs": .array([
+                    .object([
+                        "number": 412,
+                        "repo": "acme/sec",
+                        "title": "Add SOC 2 audit logging",
+                        "author": "maria",
+                        "checks": "passing",
+                        "reviewState": "review_required",
+                        "url": "https://github.com/acme/sec/pull/412",
+                    ])
+                ]),
+                "activeThreads": .array([
+                    .object([
+                        "id": "th-soc2",
+                        "title": "Auditor Q&A",
+                        "channel": "#soc2",
+                        "author": "alex",
+                        "waitingOnMe": true,
+                        "summary": "Need confirmation on key rotation cadence.",
+                        "url": "https://slack.example/soc2/th-1",
+                    ])
+                ]),
+            ],
+            version: 1)
+        let extBrief = Record(
+            id: "l-extapi", kind: "~/prep/projectbrief",
+            properties: [
+                "project": .string("\(TodayKinds.list)/l-extapi"),
+                "status": "ready",
+                "stateBand": "on_track",
+                "stateWord": "On track",
+                "summary": "Partner sandbox rollout stays green.",
+                "nextMove": "Publish v2 OpenAPI schema.",
+            ],
+            version: 1)
+        let euSession = Record(
+            id: "dev-geoah:s-euai", kind: TodayKinds.session,
+            properties: [
+                "name": "EU AI Annex IV notes",
+                "tool": "t3",
+                "list": .string("\(TodayKinds.list)/l-euai"),
+                "state": "waiting",
+                "at": "2026-11-19T11:20:00Z",
+            ],
+            version: 1)
+
+        for rec in [parent, soc2, euai, extapi, socTask, euSuggestion, socBrief, extBrief, euSession] {
+            state.linked.records["\(rec.kind)/\(rec.id)"] = rec
+        }
+
+        let app = TodayFixtures.present(state, at: "11:30")
+        let updates = try #require(app.island.updatesPage)
+        #expect(updates.groups.isEmpty)
+
+        let byID = Dictionary(uniqueKeysWithValues: updates.projectStatuses.map { ($0.id, $0) })
+        let socStatus = try #require(byID["l-soc2"])
+        #expect(socStatus.brief?.stateWord == "Needs review")
+        #expect(socStatus.brief?.citations.count == 2)
+        #expect(socStatus.openPRs.first?.author == "maria")
+        #expect(socStatus.activeThreads.first?.waitingOnMe == true)
+        #expect(socStatus.openTasks.map(\.id) == ["t-soc2"])
+
+        let euStatus = try #require(byID["l-euai"])
+        #expect(euStatus.sessions.map(\.id) == ["dev-geoah:s-euai"])
+        #expect(euStatus.openTasks.map(\.id) == ["p-euai"])
+        #expect(euStatus.openTasks.first?.suggested == true)
+
+        let extStatus = try #require(byID["l-extapi"])
+        #expect(extStatus.brief?.nextMove == "Publish v2 OpenAPI schema.")
+
+        let treeIDs = Set(app.island.updateProjectTree.map(\.id))
+        #expect(treeIDs.contains("l-soc2") && treeIDs.contains("l-euai") && treeIDs.contains("l-extapi"))
+    }
+
+    @Test func suggestedTaskDismissUsesFinishingCountdownAndUndoTakesItBack() {
+        let buttons = OpenTasksPage.Row.suggestedButtons(taskID: "p-euai", title: "Review AI Act conformity draft")
+        #expect(buttons.dismiss.command == .row(task: "p-euai", .wontDo))
+        #expect(buttons.dismiss.command?.finishing == "task:p-euai")
+        #expect(buttons.keep.command == .row(task: "p-euai", .keep))
+        #expect(buttons.keep.command?.finishing == nil)
+        #expect(buttons.keep.command?.takesBack == "task:p-euai")
+
+        var finishing = Finishing()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let startedFirst = finishing.begin(buttons.dismiss.command!, at: start)
+        #expect(startedFirst)
+        #expect(finishing.due(at: start.addingTimeInterval(Finishing.countdown + 0.5)).isEmpty)
+
+        // Undoing before expiry prevents delivery; beginning keep also cancels it.
+        finishing.cancel("task:p-euai")
+        #expect(finishing.due(at: start.addingTimeInterval(Finishing.countdown + Finishing.settle + 5)).isEmpty)
+
+        let startedSecond = finishing.begin(buttons.dismiss.command!, at: start)
+        #expect(startedSecond)
+        #expect(
+            finishing.due(at: start.addingTimeInterval(Finishing.countdown + Finishing.settle + 0.1))
+                == [.row(task: "p-euai", .wontDo)]
+        )
     }
 }

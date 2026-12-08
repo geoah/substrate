@@ -184,5 +184,43 @@ import TodayCore
         state.show(done: true)
         #expect(state.showsDone)
     }
+
+    @Test func suggestedRowDismissStartsCountdownRingAllowsUndoAndDeliversAfterTimer() {
+        let buttons = OpenTasksPage.Row.suggestedButtons(taskID: "p-euai", title: "Review AI Act conformity draft")
+        let began = Date(timeIntervalSince1970: 1_800_000_000)
+        let state = PaneViewState(showsDone: false)
+        let sent = Sent()
+        let actions = PaneActions(send: { command in state.send(command) { sent.commands.append($0) } })
+
+        // First tap starts the countdown instead of dismissing immediately.
+        state.frozen = began
+        actions.perform(buttons.dismiss)
+        #expect(sent.commands.isEmpty)
+        #expect(state.waiting("task:p-euai") == .row(task: "p-euai", .wontDo))
+        #expect(state.phase("task:p-euai") == .counting)
+        #expect(state.left("task:p-euai") == 1)
+
+        // Halfway through countdown: ring drains proportionally and Undo cancels before write.
+        state.frozen = began.addingTimeInterval(Finishing.countdown / 2)
+        #expect(state.phase("task:p-euai") == .counting)
+        #expect(abs(state.left("task:p-euai") - 0.5) < 0.001)
+        state.takeBack("task:p-euai")
+        #expect(state.waiting("task:p-euai") == nil && state.phase("task:p-euai") == nil)
+
+        state.frozen = began.addingTimeInterval(Finishing.countdown + Finishing.settle + 1)
+        state.tick()
+        #expect(sent.commands.isEmpty && state.sent == 0)
+
+        // Letting a new countdown finish delivers `.row(task: ..., .wontDo)` only when timer completes.
+        state.frozen = began
+        actions.perform(buttons.dismiss)
+        state.frozen = began.addingTimeInterval(Finishing.countdown + 0.5)
+        state.tick()
+        #expect(state.phase("task:p-euai") == .settled && sent.commands.isEmpty)
+
+        state.frozen = began.addingTimeInterval(Finishing.countdown + Finishing.settle + 0.1)
+        state.tick()
+        #expect(sent.commands == [.row(task: "p-euai", .wontDo)] && state.sent == 1)
+    }
 }
 #endif

@@ -2108,105 +2108,20 @@ struct IslandDetailPanel: View {
 
     private func projectLivingBriefCard(_ project: ProjectPage) -> some View {
         agentCallout(title: "✨ Living Status Brief") {
-            VStack(alignment: .leading, spacing: 10) {
-                if let brief = project.livingBrief {
-                    HStack(alignment: .center, spacing: 6) {
-                        if let bandLabel = brief.stateWord ?? ProjectBrief.bandDisplayLabel(brief.stateBand), !bandLabel.isEmpty {
-                            let pillKind: Pill.Kind = switch ProjectBrief.normalizedBand(brief.stateBand) {
-                            case .blocked: .urgent
-                            case .needsYou: .caution
-                            case .onTrack, .quiet, .custom, nil: .neutral
-                            }
-                            PillView(Pill(pillKind, bandLabel))
+            if let brief = project.livingBrief {
+                IslandLivingBriefContent(brief: brief, refreshButton: project.refreshBrief)
+            } else {
+                HStack(alignment: .center, spacing: 8) {
+                    Text("Generate a concise summary of PRs, active threads, blockers, and next move.")
+                        .font(sizes.text.footnote)
+                        .foregroundStyle(.inkSecond)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    if let refresh = project.refreshBrief {
+                        Button(refresh.title) {
+                            pane.perform(refresh)
                         }
-                        if brief.status == .requested {
-                            HStack(spacing: 4) {
-                                ProgressView().controlSize(.mini)
-                                Text("Refreshing\u{2026}")
-                                    .font(sizes.font(.caption))
-                                    .foregroundStyle(.inkSecond)
-                            }
-                        } else if brief.status == .error {
-                            Text("Brief refresh failed")
-                                .font(sizes.font(.caption, weight: .medium))
-                                .foregroundStyle(.urgentWords)
-                        }
-                        Spacer(minLength: 4)
-                    }
-
-                    if let summary = brief.summary, !summary.isEmpty {
-                        RecordMarkdownText(summary)
-                            .font(sizes.text.body)
-                            .foregroundStyle(.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    if let nextMove = brief.nextMove, !nextMove.isEmpty {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("NEXT MOVE")
-                                .font(sizes.font(.caption2, weight: .semibold))
-                                .foregroundStyle(.cautionWords)
-                            Text(nextMove)
-                                .font(sizes.text.footnote.weight(.medium))
-                                .foregroundStyle(.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(TodayLook.cautionFill.color.opacity(0.45), in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous))
-                    }
-
-                    if !brief.citations.isEmpty {
-                        WrapLayout(spacing: 6) {
-                            ForEach(brief.citations) { citation in
-                                Button {
-                                    openBriefTarget(path: citation.path, url: citation.url)
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Text("[\(citation.index)]")
-                                            .font(sizes.font(.caption2, weight: .bold).monospacedDigit())
-                                        Text(citation.title)
-                                            .font(sizes.font(.caption2))
-                                            .lineLimit(1)
-                                    }
-                                    .foregroundStyle(.inkSecond)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(TodayLook.fillQuiet.color, in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-
-                    HStack(alignment: .center, spacing: 8) {
-                        if let updated = brief.updatedAt {
-                            Text("Updated \(updated.formatted(date: .abbreviated, time: .shortened))")
-                                .font(sizes.font(.caption))
-                                .foregroundStyle(.inkQuiet)
-                        }
-                        Spacer(minLength: 4)
-                        if let refresh = project.refreshBrief {
-                            Button(refresh.title) {
-                                pane.perform(refresh)
-                            }
-                            .buttonStyle(.today(.secondary))
-                            .disabled(brief.status == .requested)
-                        }
-                    }
-                } else {
-                    HStack(alignment: .center, spacing: 8) {
-                        Text("Generate a concise summary of PRs, active threads, blockers, and next move.")
-                            .font(sizes.text.footnote)
-                            .foregroundStyle(.inkSecond)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 4)
-                        if let refresh = project.refreshBrief {
-                            Button(refresh.title) {
-                                pane.perform(refresh)
-                            }
-                            .buttonStyle(.today(.secondary))
-                        }
+                        .buttonStyle(.today(.secondary))
                     }
                 }
             }
@@ -2214,29 +2129,7 @@ struct IslandDetailPanel: View {
     }
 
     private func openBriefTarget(path: String?, url: String?) {
-        if let path, let ref = RecordReference(path: path) {
-            switch ref.kind {
-            case TodayKinds.task:
-                navPushOrOpen(.task(ref.recordID))
-                return
-            case TodayKinds.list:
-                navPushOrOpen(.project(ref.recordID))
-                return
-            default:
-                break
-            }
-        }
-        if let url, !url.isEmpty {
-            pane.openURL(url)
-        }
-    }
-
-    private func navPushOrOpen(_ route: TodayRoute) {
-        if let envNav {
-            envNav.pushDetail(.route(route))
-        } else {
-            pane.open(route)
-        }
+        islandOpenBriefTarget(path: path, url: url, nav: envNav, pane: pane)
     }
 
     private func projectClashesSection(_ clashes: [ProjectBrief.CalendarClash]) -> some View {
@@ -2278,55 +2171,11 @@ struct IslandDetailPanel: View {
                 if index > 0 {
                     Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
                 }
-                Button {
-                    if let url = pr.url, !url.isEmpty { pane.openURL(url) }
-                } label: {
-                    HStack(alignment: .center, spacing: 10) {
-                        IslandTypeBadge(symbol: "arrow.triangle.pull", tone: prTone(pr), size: 28)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(pr.title)
-                                .font(sizes.text.rowTitle)
-                                .foregroundStyle(.ink)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                            let meta = [
-                                pr.repo,
-                                pr.number.map { "#\($0)" },
-                                pr.author,
-                                pr.checks,
-                                pr.reviewState,
-                            ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-                            if !meta.isEmpty {
-                                Text(meta)
-                                    .font(sizes.text.footnote)
-                                    .foregroundStyle(.inkSecond)
-                                    .lineLimit(1)
-                            }
-                        }
-                        Spacer(minLength: 4)
-                        if pr.url != nil {
-                            Image(systemName: "arrow.up.right")
-                                .font(sizes.font(.caption2, weight: .semibold))
-                                .foregroundStyle(.inkQuiet)
-                        }
-                    }
-                    .padding(12)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(pr.url == nil)
+                IslandLinkedPRRow(pr: pr)
             }
         }
         .background(TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.55 : 0.7), in: shape)
         .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
-    }
-
-    private func prTone(_ pr: ProjectBrief.LinkedPR) -> IslandTypeBadge.Tone {
-        let checks = (pr.checks ?? "").lowercased()
-        let review = (pr.reviewState ?? "").lowercased()
-        if checks.contains("fail") || review.contains("changes") { return .urgent }
-        if checks.contains("pend") || review.contains("review") { return .caution }
-        return .neutral
     }
 
     private func projectThreadsSection(_ threads: [ProjectBrief.LinkedThread]) -> some View {
@@ -2336,42 +2185,7 @@ struct IslandDetailPanel: View {
                 if index > 0 {
                     Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
                 }
-                Button {
-                    if let url = thread.url, !url.isEmpty { pane.openURL(url) }
-                } label: {
-                    HStack(alignment: .center, spacing: 10) {
-                        IslandTypeBadge(symbol: "bubble.left.fill", tone: thread.waitingOnMe ? .caution : .neutral, size: 28)
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text(thread.title)
-                                    .font(sizes.text.rowTitle)
-                                    .foregroundStyle(.ink)
-                                    .lineLimit(1)
-                                if thread.waitingOnMe {
-                                    PillView(Pill(.caution, "Waiting on you"))
-                                }
-                            }
-                            let line = [thread.channel, thread.author, thread.summary].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-                            if !line.isEmpty {
-                                Text(line)
-                                    .font(sizes.text.footnote)
-                                    .foregroundStyle(.inkSecond)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                            }
-                        }
-                        Spacer(minLength: 4)
-                        if thread.url != nil {
-                            Image(systemName: "arrow.up.right")
-                                .font(sizes.font(.caption2, weight: .semibold))
-                                .foregroundStyle(.inkQuiet)
-                        }
-                    }
-                    .padding(12)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(thread.url == nil)
+                IslandLinkedThreadRow(thread: thread)
             }
         }
         .background(TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.55 : 0.7), in: shape)

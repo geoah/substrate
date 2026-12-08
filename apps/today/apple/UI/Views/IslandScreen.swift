@@ -825,7 +825,7 @@ struct IslandSheetIconButton: View {
 /// Shared shell for every transient surface in Today (`detail`, `chat`, `command`, `filters`, `projectPicker`).
 /// Renders as a content-hugging (`.fitted`) or fixed-height (`.filled`) 16pt floating popup above `IslandBar`
 /// on macOS/regular iPadOS, and inside one system modal sheet (`.nativeSheet`) on compact iOS.
-struct IslandSheetFrame<Lead: View, HeaderTrailing: View, HeaderAction: View, BodyContent: View, BottomContent: View>: View {
+struct IslandSheetFrame<Lead: View, HeaderTrailing: View, HeaderAction: View, TopContent: View, BodyContent: View, BottomContent: View>: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.colorScheme) private var scheme
     @Environment(\.windowHeight) private var windowHeight
@@ -837,12 +837,14 @@ struct IslandSheetFrame<Lead: View, HeaderTrailing: View, HeaderAction: View, Bo
     var presentation: IslandSheetPresentation = .popup
     var bodyMode: IslandSheetBodyMode = .fitted()
     var availableHeight: CGFloat? = nil
+    var hasTop = false
     var hasBottom = false
     var back: (() -> Void)? = nil
     var close: () -> Void
     @ViewBuilder var lead: () -> Lead
     @ViewBuilder var headerTrailing: () -> HeaderTrailing
     @ViewBuilder var headerAction: () -> HeaderAction
+    @ViewBuilder var topContent: () -> TopContent
     @ViewBuilder var bodyContent: () -> BodyContent
     @ViewBuilder var bottomContent: () -> BottomContent
 
@@ -859,12 +861,17 @@ struct IslandSheetFrame<Lead: View, HeaderTrailing: View, HeaderAction: View, Bo
     }
 
     private var maxBodyHeight: CGFloat {
-        max(120, maxPopupHeight - (hasBottom ? 160 : 104))
+        let chrome: CGFloat = 104 + (hasTop ? 56 : 0) + (hasBottom ? 56 : 0)
+        return max(120, maxPopupHeight - chrome)
     }
 
     var body: some View {
         let base = VStack(spacing: 0) {
             header
+            if hasTop {
+                hairline
+                topContent()
+            }
             hairline
             bodyRegion
             if hasBottom {
@@ -897,16 +904,19 @@ struct IslandSheetFrame<Lead: View, HeaderTrailing: View, HeaderAction: View, Bo
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let trimmedEyebrow = eyebrow.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 if canGoBack, let back {
                     IslandSheetIconButton(symbol: "chevron.left", label: "Back", action: back)
                 }
 
-                Text(eyebrow.uppercased())
-                    .font(sizes.font(.caption, weight: .semibold))
-                    .foregroundStyle(.inkSecond)
-                    .lineLimit(1)
+                if !trimmedEyebrow.isEmpty {
+                    Text(trimmedEyebrow.uppercased())
+                        .font(sizes.font(.caption, weight: .semibold))
+                        .foregroundStyle(.inkSecond)
+                        .lineLimit(1)
+                }
 
                 Spacer(minLength: 4)
 
@@ -958,7 +968,7 @@ struct IslandSheetFrame<Lead: View, HeaderTrailing: View, HeaderAction: View, Bo
 
         case (.popup, .filled), (.nativeSheet, .filled):
             bodyContent()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
         case let (.nativeSheet, .fitted(anchor)):
             ScrollView {
@@ -966,8 +976,48 @@ struct IslandSheetFrame<Lead: View, HeaderTrailing: View, HeaderAction: View, Bo
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .defaultScrollAnchor(anchor)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+    }
+}
+
+extension IslandSheetFrame where TopContent == EmptyView {
+    init(
+        eyebrow: String,
+        title: String,
+        subtitle: String? = nil,
+        canGoBack: Bool = false,
+        presentation: IslandSheetPresentation = .popup,
+        bodyMode: IslandSheetBodyMode = .fitted(),
+        availableHeight: CGFloat? = nil,
+        hasBottom: Bool = false,
+        back: (() -> Void)? = nil,
+        close: @escaping () -> Void,
+        @ViewBuilder lead: @escaping () -> Lead,
+        @ViewBuilder headerTrailing: @escaping () -> HeaderTrailing,
+        @ViewBuilder headerAction: @escaping () -> HeaderAction,
+        @ViewBuilder bodyContent: @escaping () -> BodyContent,
+        @ViewBuilder bottomContent: @escaping () -> BottomContent
+    ) {
+        self.init(
+            eyebrow: eyebrow,
+            title: title,
+            subtitle: subtitle,
+            canGoBack: canGoBack,
+            presentation: presentation,
+            bodyMode: bodyMode,
+            availableHeight: availableHeight,
+            hasTop: false,
+            hasBottom: hasBottom,
+            back: back,
+            close: close,
+            lead: lead,
+            headerTrailing: headerTrailing,
+            headerAction: headerAction,
+            topContent: { EmptyView() },
+            bodyContent: bodyContent,
+            bottomContent: bottomContent
+        )
     }
 }
 

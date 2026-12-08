@@ -54,6 +54,82 @@ public struct UpdatesPage: Codable, Equatable, Sendable {
         }
     }
 
+    /// Living status, open PRs, active threads, active coding sessions, and open tasks for one project,
+    /// surfaced in Updates even when no digest items came in since `stoppedAt`.
+    public struct ProjectStatus: Codable, Equatable, Sendable, Identifiable {
+        public var id: String
+        public var name: String
+        public var path: String?
+        public var tile: Tile?
+        public var stripe: Stripe
+        public var flag: Flag?
+        public var active: Bool
+        public var opens: TodayRoute?
+        public var brief: ProjectBrief?
+        public var refreshBrief: ButtonPresentation?
+        public var openPRs: [ProjectBrief.LinkedPR] = []
+        public var activeThreads: [ProjectBrief.LinkedThread] = []
+        public var sessions: [AgentSession] = []
+        public var briefSessions: [ProjectBrief.LinkedSessionRef] = []
+        public var openTasks: [OpenTasksPage.Row] = []
+
+        public var distinctSessionCount: Int {
+            let existing = Set(sessions.map(\.id))
+            return sessions.count + briefSessions.filter { !existing.contains($0.id) }.count
+        }
+
+        public var openItemCount: Int {
+            openPRs.count + activeThreads.count + distinctSessionCount + openTasks.count
+        }
+
+        public var hasContent: Bool {
+            brief != nil || openItemCount > 0
+        }
+
+        public init(
+            id: String, name: String, path: String? = nil, tile: Tile? = nil, stripe: Stripe = .none, flag: Flag? = nil,
+            active: Bool = true, opens: TodayRoute? = nil, brief: ProjectBrief? = nil, refreshBrief: ButtonPresentation? = nil,
+            openPRs: [ProjectBrief.LinkedPR] = [], activeThreads: [ProjectBrief.LinkedThread] = [],
+            sessions: [AgentSession] = [], briefSessions: [ProjectBrief.LinkedSessionRef] = [],
+            openTasks: [OpenTasksPage.Row] = []
+        ) {
+            self.id = id
+            self.name = name
+            self.path = path
+            self.tile = tile
+            self.stripe = stripe
+            self.flag = flag
+            self.active = active
+            self.opens = opens
+            self.brief = brief
+            self.refreshBrief = refreshBrief
+            self.openPRs = openPRs
+            self.activeThreads = activeThreads
+            self.sessions = sessions
+            self.briefSessions = briefSessions
+            self.openTasks = openTasks
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            id = try values.decode(String.self, forKey: .id)
+            name = try values.decode(String.self, forKey: .name)
+            path = try values.decodeIfPresent(String.self, forKey: .path)
+            tile = try values.decodeIfPresent(Tile.self, forKey: .tile)
+            stripe = try values.decodeIfPresent(Stripe.self, forKey: .stripe) ?? .none
+            flag = try values.decodeIfPresent(Flag.self, forKey: .flag)
+            active = try values.decodeIfPresent(Bool.self, forKey: .active) ?? true
+            opens = try values.decodeIfPresent(TodayRoute.self, forKey: .opens)
+            brief = try values.decodeIfPresent(ProjectBrief.self, forKey: .brief)
+            refreshBrief = try values.decodeIfPresent(ButtonPresentation.self, forKey: .refreshBrief)
+            openPRs = try values.decodeIfPresent([ProjectBrief.LinkedPR].self, forKey: .openPRs) ?? []
+            activeThreads = try values.decodeIfPresent([ProjectBrief.LinkedThread].self, forKey: .activeThreads) ?? []
+            sessions = try values.decodeIfPresent([AgentSession].self, forKey: .sessions) ?? []
+            briefSessions = try values.decodeIfPresent([ProjectBrief.LinkedSessionRef].self, forKey: .briefSessions) ?? []
+            openTasks = try values.decodeIfPresent([OpenTasksPage.Row].self, forKey: .openTasks) ?? []
+        }
+    }
+
     /// "Updates".
     public var title: String
     /// Since when, in one sentence: "Since Tue 1 Dec 18:40."
@@ -61,6 +137,8 @@ public struct UpdatesPage: Codable, Equatable, Sendable {
     /// A source that has not synced.
     public var stale: StaleNote?
     public var groups: [Group]
+    /// Living briefs and open items per project (populated independently of digest recency).
+    public var projectStatuses: [ProjectStatus] = []
     /// "Three had nothing: Hiring, Tally and Home."
     public var quiet: String?
     /// "Got it, all read", while something is new.
@@ -71,17 +149,32 @@ public struct UpdatesPage: Codable, Equatable, Sendable {
     public var empty: String?
 
     public init(
-        title: String = "Updates", coverage: String? = nil, stale: StaleNote? = nil, groups: [Group] = [], quiet: String? = nil,
-        gotIt: ButtonPresentation? = nil, read: String? = nil, empty: String? = nil
+        title: String = "Updates", coverage: String? = nil, stale: StaleNote? = nil, groups: [Group] = [],
+        projectStatuses: [ProjectStatus] = [], quiet: String? = nil, gotIt: ButtonPresentation? = nil, read: String? = nil,
+        empty: String? = nil
     ) {
         self.title = title
         self.coverage = coverage
         self.stale = stale
         self.groups = groups
+        self.projectStatuses = projectStatuses
         self.quiet = quiet
         self.gotIt = gotIt
         self.read = read
         self.empty = empty
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        title = try values.decodeIfPresent(String.self, forKey: .title) ?? "Updates"
+        coverage = try values.decodeIfPresent(String.self, forKey: .coverage)
+        stale = try values.decodeIfPresent(StaleNote.self, forKey: .stale)
+        groups = try values.decodeIfPresent([Group].self, forKey: .groups) ?? []
+        projectStatuses = try values.decodeIfPresent([ProjectStatus].self, forKey: .projectStatuses) ?? []
+        quiet = try values.decodeIfPresent(String.self, forKey: .quiet)
+        gotIt = try values.decodeIfPresent(ButtonPresentation.self, forKey: .gotIt)
+        read = try values.decodeIfPresent(String.self, forKey: .read)
+        empty = try values.decodeIfPresent(String.self, forKey: .empty)
     }
 
     /// Every row of the page, in the order drawn.

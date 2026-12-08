@@ -46,6 +46,7 @@ struct IslandTabsView: View {
                         }
                     if let updatesPage {
                         IslandUpdatesTab(
+                            app: app,
                             page: updatesPage,
                             feed: app.island.updates,
                             projects: app.island.updateProjects,
@@ -439,6 +440,7 @@ private func islandScopeAndPriorityParts(
 
 /// Shared filtering computation consumed by both `IslandUpdatesTab` and `IslandFiltersSheet`.
 @MainActor struct IslandUpdatesFilterModel {
+    var app: TodayPresentation? = nil
     var page: UpdatesPage
     var feed: IslandUpdateFeed
     var projects: [IslandProjectOption]
@@ -447,7 +449,21 @@ private func islandScopeAndPriorityParts(
     var scope: IslandScope
 
     var effectiveTree: [IslandProjectOption] {
-        projectTree.isEmpty ? projects : projectTree
+        if let app {
+            var seen = Set<String>()
+            var merged: [IslandProjectOption] = []
+            let candidates =
+                app.island.projectTree
+                + projectTree
+                + app.island.activeProjectTree
+                + projects
+                + app.island.taskProjects
+            for option in candidates where seen.insert(option.id).inserted {
+                merged.append(option)
+            }
+            return merged
+        }
+        return projectTree.isEmpty ? projects : projectTree
     }
 
     var treeByID: [String: IslandProjectOption] {
@@ -493,15 +509,88 @@ private func islandScopeAndPriorityParts(
         return count
     }
 
+    var resolvedProjectStatuses: [UpdatesPage.ProjectStatus] {
+        if !page.projectStatuses.isEmpty {
+            return page.projectStatuses
+        }
+        guard let app else { return [] }
+        let tasksPage: OpenTasksPage? =
+            if let precomputed = app.island.tasksPage {
+                precomputed
+            } else if case let .openTasks(fallback) = app.page(.openTasks) {
+                fallback
+            } else {
+                nil
+            }
+        let tasksByKey = Dictionary(
+            (tasksPage?.everything ?? []).map { (IslandProjectOption.key($0.id), $0.rows) },
+            uniquingKeysWith: { first, second in first + second }
+        )
+        var sessionsByKey: [String: [AgentSession]] = [:]
+        for session in app.island.sessions where !session.putAway && session.state != .finished {
+            let key = app.island.sessionProjects[session.id].map { IslandProjectOption.key($0.id) } ?? TodayKinds.unfiled
+            sessionsByKey[key, default: []].append(session)
+        }
+        let orderedOptions = effectiveTree.filter { $0.id != TodayKinds.unfiled }
+        var seen = Set<String>()
+        var out: [UpdatesPage.ProjectStatus] = []
+        for option in orderedOptions where seen.insert(option.id).inserted {
+            let brief = app.island.projectBriefs[option.id]
+            let prs = brief?.openPRs ?? []
+            let threads = brief?.activeThreads ?? []
+            let sessions = sessionsByKey[option.id] ?? []
+            let briefSessions = brief?.sessions ?? []
+            let tasks = tasksByKey[option.id] ?? []
+            guard brief != nil || !prs.isEmpty || !threads.isEmpty || !sessions.isEmpty || !briefSessions.isEmpty || !tasks.isEmpty else {
+                continue
+            }
+            out.append(
+                UpdatesPage.ProjectStatus(
+                    id: option.id,
+                    name: option.name,
+                    path: option.path,
+                    tile: option.tile,
+                    stripe: Stripe(option.flag),
+                    flag: option.flag,
+                    active: option.active,
+                    opens: option.opens,
+                    brief: brief,
+                    openPRs: prs,
+                    activeThreads: threads,
+                    sessions: sessions,
+                    briefSessions: briefSessions,
+                    openTasks: tasks
+                )
+            )
+        }
+        return out
+    }
+
     var availableSources: [RecordKind] {
-        Set(feed.entries.compactMap(\.originKind))
-            .sorted { $0.label < $1.label }
+        var kinds = Set(feed.entries.compactMap(\.originKind))
+        for status in resolvedProjectStatuses {
+            if !status.openPRs.isEmpty { kinds.insert(.githubPR) }
+            if !status.activeThreads.isEmpty { kinds.insert(.slack) }
+            if status.distinctSessionCount > 0 { kinds.insert(.agentRun) }
+            kinds.formUnion(status.openTasks.compactMap(\.originKind))
+            if status.openTasks.contains(where: { !$0.suggested && $0.originKind == nil }) { kinds.insert(.task) }
+            if status.openTasks.contains(where: \.suggested) { kinds.insert(.suggestedTask) }
+        }
+        return kinds.sorted { $0.label < $1.label }
     }
 
     var entryCountsByProject: [String: Int] {
-        feed.entries.reduce(into: [String: Int]()) { map, entry in
-            map[IslandProjectOption.key(entry.projectID), default: 0] += 1
+        var map = feed.entries.reduce(into: [String: Int]()) { acc, entry in
+            acc[IslandProjectOption.key(entry.projectID), default: 0] += 1
         }
+        for status in resolvedProjectStatuses {
+            let key = IslandProjectOption.key(status.id)
+            let count = status.openItemCount + (status.brief != nil ? 1 : 0)
+            if count > 0 {
+                map[key, default: 0] += count
+            }
+        }
+        return map
     }
 
     func matchesProjectAndSource(_ entry: IslandUpdateEntry, byID: [String: IslandProjectOption]) -> Bool {
@@ -522,11 +611,76 @@ private func islandScopeAndPriorityParts(
         matchesProjectAndSource(entry, byID: treeByID)
     }
 
+    private func taskMatchesPriority(_ row: OpenTasksPage.Row) -> Bool {
+        nav.tasksFlagFilters.contains { $0.matches(flag: row.stripe.flag, isUrgent: row.pill != nil) }
+    }
+
+    private func taskMatchesSource(_ row: OpenTasksPage.Row, source: RecordKind) -> Bool {
+        switch source {
+        case .task:
+            !row.suggested && (row.originKind == nil || row.originKind == .task)
+        case .suggestedTask:
+            row.suggested
+        default:
+            row.originKind == source
+        }
+    }
+
+    func matchingProjectStatus(_ status: UpdatesPage.ProjectStatus, byID: [String: IslandProjectOption]) -> UpdatesPage.ProjectStatus? {
+        let projectMatches = islandMatchesProjectAndPriority(
+            projectID: status.id,
+            byID: byID,
+            picked: nav.selectedProjects,
+            scope: scope,
+            priorities: nav.tasksFlagFilters,
+            combineMode: nav.priorityCombineMode,
+            includeProjectPriority: nav.includeProjectPriority,
+            itemMatchesPriority: nil
+        )
+        let matchingTasks = status.openTasks.filter { row in
+            islandMatchesProjectAndPriority(
+                projectID: status.id,
+                byID: byID,
+                picked: nav.selectedProjects,
+                scope: scope,
+                priorities: nav.tasksFlagFilters,
+                combineMode: nav.priorityCombineMode,
+                includeProjectPriority: nav.includeProjectPriority,
+                itemMatchesPriority: taskMatchesPriority(row)
+            )
+        }
+        guard projectMatches || !matchingTasks.isEmpty else { return nil }
+
+        var filtered = status
+        if !projectMatches {
+            filtered.brief = nil
+            filtered.openPRs = []
+            filtered.activeThreads = []
+            filtered.sessions = []
+            filtered.briefSessions = []
+        }
+        filtered.openTasks = matchingTasks
+        if let source = nav.sourceFilter {
+            filtered.openPRs = source == .githubPR ? filtered.openPRs : []
+            filtered.activeThreads = source == .slack ? filtered.activeThreads : []
+            filtered.sessions = source == .agentRun ? filtered.sessions : []
+            filtered.briefSessions = source == .agentRun ? filtered.briefSessions : []
+            filtered.openTasks = filtered.openTasks.filter { taskMatchesSource($0, source: source) }
+            filtered.brief = nil
+        }
+        return filtered.hasContent ? filtered : nil
+    }
+
     struct Counts {
         var newItems: [IslandUpdateEntry]
         var earlierItems: [IslandUpdateEntry]
+        var matchingStatuses: [UpdatesPage.ProjectStatus]
         var running: Int
         var gotItByProject: [String: ButtonPresentation]
+
+        var statusOpenItemsCount: Int {
+            matchingStatuses.reduce(0) { $0 + $1.openItemCount }
+        }
     }
 
     func computeCounts() -> Counts {
@@ -535,6 +689,10 @@ private func islandScopeAndPriorityParts(
         let matchingEarlier = feed.earlierEntries.filter { matchesProjectAndSource($0, byID: byID) }
         let newItems = matchingNew
         let earlierItems = nav.updatesUnreadOnly ? [] : matchingEarlier
+        let matchingStatuses =
+            nav.updatesUnreadOnly
+            ? []
+            : resolvedProjectStatuses.compactMap { matchingProjectStatus($0, byID: byID) }
         let running = (newItems + earlierItems).reduce(0) { $0 + $1.runs.filter(\.isRunning).count }
         let gotItByProject = Dictionary(
             feed.groups.compactMap { group -> (String, ButtonPresentation)? in
@@ -543,19 +701,35 @@ private func islandScopeAndPriorityParts(
             },
             uniquingKeysWith: { first, _ in first }
         )
-        return Counts(newItems: newItems, earlierItems: earlierItems, running: running, gotItByProject: gotItByProject)
+        return Counts(
+            newItems: newItems,
+            earlierItems: earlierItems,
+            matchingStatuses: matchingStatuses,
+            running: running,
+            gotItByProject: gotItByProject
+        )
     }
 
-    func subtitle(running: Int, newCount: Int, earlierCount: Int) -> String? {
+    func subtitle(counts: Counts) -> String? {
+        let running = counts.running
+        let newCount = counts.newItems.count
+        let earlierCount = counts.earlierItems.count
+        let statusCount = counts.matchingStatuses.count
+        let openItemCount = counts.statusOpenItemsCount
+
         if running > 0 {
             return running == 1 ? "1 agent run in progress" : "\(running) agent runs in progress"
         }
         if !hasNonGroupingFilters {
-            let parts = [
+            var parts = [
                 newCount > 0 ? "\(newCount) new" : nil,
                 earlierCount > 0 ? "\(earlierCount) earlier" : nil,
             ]
             .compactMap { $0 }
+            if parts.isEmpty, statusCount > 0 {
+                parts.append(statusCount == 1 ? "1 project" : "\(statusCount) projects")
+                if openItemCount > 0 { parts.append("\(openItemCount) open") }
+            }
             if !parts.isEmpty {
                 return parts.joined(separator: " · ")
             }
@@ -570,9 +744,22 @@ private func islandScopeAndPriorityParts(
         } else {
             scopeLabel = scope.label.lowercased()
         }
-        var parts = [
-            nav.updatesUnreadOnly ? "\(total) unread" : "\(total) updates"
-        ]
+        var parts: [String] = []
+        if nav.updatesUnreadOnly {
+            parts.append("\(total) unread")
+        } else if total > 0 {
+            parts.append("\(total) updates")
+            if statusCount > 0 && openItemCount > 0 {
+                parts.append("\(openItemCount) open")
+            }
+        } else if statusCount > 0 {
+            parts.append(statusCount == 1 ? "1 project" : "\(statusCount) projects")
+            if openItemCount > 0 {
+                parts.append("\(openItemCount) open")
+            }
+        } else {
+            parts.append("0 updates")
+        }
         parts.append(
             contentsOf: islandScopeAndPriorityParts(
                 scopeLabel: scopeLabel,
@@ -664,6 +851,12 @@ private func islandScopeAndPriorityParts(
             kinds.formUnion(tasksPage.everything.flatMap(\.rows).compactMap(\.originKind))
         }
         kinds.formUnion(app.island.updates.entries.compactMap(\.originKind))
+        for status in updatesPage?.projectStatuses ?? [] {
+            if !status.openPRs.isEmpty { kinds.insert(.githubPR) }
+            if !status.activeThreads.isEmpty { kinds.insert(.slack) }
+            if status.distinctSessionCount > 0 { kinds.insert(.agentRun) }
+            kinds.formUnion(status.openTasks.compactMap(\.originKind))
+        }
         return kinds.sorted { $0.label < $1.label }
     }
 
@@ -941,6 +1134,7 @@ struct IslandFiltersSheet: View {
             if let updatesPage = model.updatesPage {
                 {
                     let updatesModel = IslandUpdatesFilterModel(
+                        app: app,
                         page: updatesPage,
                         feed: app.island.updates,
                         projects: app.island.updateProjects,
@@ -950,9 +1144,13 @@ struct IslandFiltersSheet: View {
                     )
                     let byID = updatesModel.treeByID
                     let counts = updatesModel.computeCounts()
-                    let allCount =
+                    let feedAll =
                         updatesModel.feed.newEntries.filter { updatesModel.matchesProjectAndSource($0, byID: byID) }.count
                         + updatesModel.feed.earlierEntries.filter { updatesModel.matchesProjectAndSource($0, byID: byID) }.count
+                    let statusItems = updatesModel.resolvedProjectStatuses
+                        .compactMap { updatesModel.matchingProjectStatus($0, byID: byID) }
+                        .reduce(0) { $0 + max(1, $1.openItemCount) }
+                    let allCount = feedAll > 0 ? feedAll : statusItems
                     let unreadCount = updatesModel.feed.newEntries.filter { updatesModel.matchesProjectAndSource($0, byID: byID) }.count
                     return (counts, allCount, unreadCount)
                 }()
@@ -964,7 +1162,7 @@ struct IslandFiltersSheet: View {
             "\(needsYouCount) needs you",
             tasksCounts.map { "\($0.total) \(nav.tasksMode == .suggested ? "suggested" : nav.tasksMode == .waiting ? "waiting" : "open")" },
             updatesInfo.map {
-                let count = nav.updatesUnreadOnly ? $0.counts.newItems.count : ($0.counts.newItems.count + $0.counts.earlierItems.count)
+                let count = nav.updatesUnreadOnly ? $0.unreadCount : $0.allCount
                 return "\(count) updates"
             },
         ]
@@ -1238,6 +1436,7 @@ struct IslandFiltersSheet: View {
                 nav.presentProjectPicker(
                     IslandProjectPickerRequest(
                         title: "Choose projects",
+                        eyebrow: "Focus",
                         itemTitle: itemTitle,
                         projectTree: tree,
                         mode: .multi(
@@ -1429,9 +1628,10 @@ struct IslandTasksTab: View {
             if !nodes.isEmpty {
                 let rowCount = groups.reduce(0) { $0 + $1.rows.count }
                 IslandSection(id: "tasks:list:\(nav.tasksMode.rawValue)", title: nav.tasksMode.title, count: "\(rowCount)") {
-                    LazyVStack(alignment: .leading, spacing: sizes.gap) {
-                        ForEach(nodes) { node in
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
                             nestedProjectCard(node, taskProjectByID: taskProjectByID, waiting: waiting)
+                                .padding(.top, index == 0 ? 0 : (node.depth > 0 ? 6 : sizes.gap))
                         }
                     }
                 }
@@ -1552,7 +1752,9 @@ struct IslandTasksTab: View {
                 } else {
                     let brief = app.island.projectBriefs[itemID]
                     totalPRs += brief?.openPRs.count ?? 0
-                    let activeSess = app.island.sessions.filter { !$0.putAway && $0.state != .finished && (app.island.sessionProjects[$0.id]?.id == itemID || $0.list == itemID) }.count
+                    let activeSess = app.island.sessions.filter {
+                        !$0.putAway && $0.state != .finished && (app.island.sessionProjects[$0.id]?.id == itemID || $0.list == itemID)
+                    }.count
                     totalSessions += max(activeSess, brief?.sessions.count ?? 0)
                 }
             }
@@ -1587,11 +1789,13 @@ struct IslandTasksTab: View {
             let counts = rollupCounts(option.id)
             let directRows = horizonSorted(group?.rows ?? [])
             let visibleKids = (childrenMap[option.id] ?? []).contains(where: hasMatchingSubtree)
-            let snippet = group?.briefSummary ?? brief?.summary.flatMap { text in
-                let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
-                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                return trimmed.isEmpty ? nil : String(trimmed.prefix(140))
-            }
+            let snippet =
+                group?.briefSummary
+                ?? brief?.summary.flatMap { text in
+                    let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
+                    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return trimmed.isEmpty ? nil : String(trimmed.prefix(140))
+                }
             out.append(
                 NestedProjectNode(
                     id: group?.id ?? option.id,
@@ -1653,6 +1857,8 @@ struct IslandTasksTab: View {
     ) -> some View {
         let folded = isProjectFolded(node.key)
         let indent = CGFloat(min(node.depth, 3)) * 12
+        let hasSecondaryMeta = node.todayCount > 0 || node.openPRCount > 0 || node.sessionCount > 0 || node.isClosed
+        let cleanSummary = node.briefSummary.map(stripInlineMarkdown)
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
@@ -1681,36 +1887,41 @@ struct IslandTasksTab: View {
                             projectHeaderTitle(node)
                         }
                     }
+                    .layoutPriority(1)
 
                     Spacer(minLength: 4)
 
                     if let label = node.stateWord ?? ProjectBrief.bandDisplayLabel(node.stateBand), !label.isEmpty {
-                        projectMetaBadge(label, tone: stateBandTone(node.stateBand))
-                    }
-                    if node.todayCount > 0 {
-                        projectMetaBadge("\(node.todayCount) today", tone: .attention)
-                    }
-                    if node.openPRCount > 0 {
-                        projectMetaBadge("\(node.openPRCount) PR", tone: .neutral)
-                    }
-                    if node.sessionCount > 0 {
-                        projectMetaBadge("\(node.sessionCount) T3", tone: .neutral)
-                    }
-                    if node.isClosed {
-                        Text("Closed")
-                            .font(sizes.font(.caption2, weight: .semibold))
-                            .foregroundStyle(.inkSecond)
+                        IslandProjectMetaBadge(text: label, tone: islandBriefBandTone(node.stateBand))
                     }
                     Text("\(node.totalRowCount)")
                         .font(sizes.font(.caption, weight: .semibold).monospacedDigit())
                         .foregroundStyle(.inkSecond)
                 }
 
-                if let summary = node.briefSummary, !summary.isEmpty {
-                    Text(summary)
+                if hasSecondaryMeta {
+                    WrapLayout(spacing: 4) {
+                        if node.todayCount > 0 {
+                            IslandProjectMetaBadge(text: "\(node.todayCount) today", tone: .attention)
+                        }
+                        if node.openPRCount > 0 {
+                            IslandProjectMetaBadge(text: "\(node.openPRCount) PR", tone: .neutral)
+                        }
+                        if node.sessionCount > 0 {
+                            IslandProjectMetaBadge(text: "\(node.sessionCount) T3", tone: .neutral)
+                        }
+                        if node.isClosed {
+                            IslandProjectMetaBadge(text: "Closed", tone: .neutral)
+                        }
+                    }
+                    .padding(.leading, 26)
+                }
+
+                if let cleanSummary, !cleanSummary.isEmpty {
+                    Text(cleanSummary)
                         .font(sizes.font(.caption))
                         .foregroundStyle(.inkSecond)
-                        .lineLimit(1)
+                        .lineLimit(2)
                         .padding(.leading, 26)
                 }
             }
@@ -1762,36 +1973,6 @@ struct IslandTasksTab: View {
                 .lineLimit(1)
         }
         .contentShape(Rectangle())
-    }
-
-    private func stateBandTone(_ band: String?) -> InlineBadge.Tone {
-        switch ProjectBrief.normalizedBand(band) {
-        case .blocked: .warning
-        case .needsYou: .attention
-        case .onTrack: .ok
-        case .quiet, .custom, nil: .neutral
-        }
-    }
-
-    private func projectMetaBadge(_ text: String, tone: InlineBadge.Tone) -> some View {
-        let fg: Color = switch tone {
-        case .warning: .urgentWords
-        case .attention: .cautionWords
-        case .ok: .ink
-        case .neutral: .inkSecond
-        }
-        let bg: Color = switch tone {
-        case .warning: TodayLook.urgentFill.color
-        case .attention: TodayLook.cautionFill.color
-        case .ok, .neutral: TodayLook.fillQuiet.color
-        }
-        return Text(text)
-            .font(sizes.font(.caption2, weight: .semibold))
-            .foregroundStyle(fg)
-            .lineLimit(1)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(bg, in: Capsule())
     }
 
     private struct FlattenedTaskItem: Identifiable {
@@ -1934,21 +2115,7 @@ struct IslandTasksTab: View {
                 IslandTypeBadge(symbol: badge.symbol, tone: badge.tone, sparkle: row.suggested || !suggestions.isEmpty)
             },
             accessory: {
-                if row.suggested {
-                    IslandRowActionButton(symbol: Symbol.dismiss.systemName, label: "Won't do", role: .secondary) {
-                        pane.send(.row(task: row.id, .wontDo))
-                    }
-                    IslandRowActionButton(symbol: Symbol.tick.systemName, label: "Keep as a task", role: .primary) {
-                        pane.send(.row(task: row.id, .keep))
-                    }
-                } else {
-                    if let link = row.links.first {
-                        IslandRowActionButton(symbol: Symbol.leaves.systemName, label: "Open in \(link.title)", role: .secondary) {
-                            pane.openURL(link.url)
-                        }
-                    }
-                    IslandRowTick(button: row.tick)
-                }
+                IslandTaskRowAccessory(row: row)
             }
         )
         .islandProjectContextMenu(
@@ -2054,6 +2221,7 @@ struct IslandUpdatesTab: View {
     @Environment(IslandNav.self) private var envNav: IslandNav?
     @State private var fallbackNav = IslandNav()
     private var nav: IslandNav { envNav ?? fallbackNav }
+    var app: TodayPresentation? = nil
     var page: UpdatesPage
     var feed: IslandUpdateFeed
     var projects: [IslandProjectOption]
@@ -2064,6 +2232,7 @@ struct IslandUpdatesTab: View {
 
     var body: some View {
         let model = IslandUpdatesFilterModel(
+            app: app,
             page: page,
             feed: feed,
             projects: projects,
@@ -2075,11 +2244,7 @@ struct IslandUpdatesTab: View {
 
         IslandHeader(
             title: "Updates",
-            line: model.subtitle(
-                running: counts.running,
-                newCount: counts.newItems.count,
-                earlierCount: counts.earlierItems.count
-            ),
+            line: model.subtitle(counts: counts),
             isSyncing: isSyncing
         ) {
             if let gotIt = page.gotIt {
@@ -2103,12 +2268,30 @@ struct IslandUpdatesTab: View {
                     groupedList(newGroups, gotItByProject: counts.gotItByProject)
                 }
             }
+            if !counts.matchingStatuses.isEmpty {
+                IslandSection(
+                    id: "updates:projects",
+                    title: newGroups.isEmpty && earlierGroups.isEmpty ? "Projects" : "Project briefs & open work",
+                    count: "\(counts.matchingStatuses.count)"
+                ) {
+                    LazyVStack(alignment: .leading, spacing: sizes.gap) {
+                        ForEach(counts.matchingStatuses) { status in
+                            projectStatusCard(status)
+                        }
+                    }
+                }
+            }
             if !earlierGroups.isEmpty {
-                IslandSection(id: "updates:earlier", title: "Earlier", count: "\(counts.earlierItems.count)", startsFolded: !newGroups.isEmpty) {
+                IslandSection(
+                    id: "updates:earlier",
+                    title: "Earlier",
+                    count: "\(counts.earlierItems.count)",
+                    startsFolded: !newGroups.isEmpty || !counts.matchingStatuses.isEmpty
+                ) {
                     groupedList(earlierGroups, gotItByProject: [:])
                 }
             }
-            if newGroups.isEmpty && earlierGroups.isEmpty {
+            if newGroups.isEmpty && earlierGroups.isEmpty && counts.matchingStatuses.isEmpty {
                 emptyState(activeCount: model.activeCount)
             }
         case .time:
@@ -2117,21 +2300,309 @@ struct IslandUpdatesTab: View {
                     IslandList(items: counts.newItems) { entry in updateRow(entry, showProjectInSubtitle: true) }
                 }
             }
+            if !counts.matchingStatuses.isEmpty {
+                IslandSection(
+                    id: "updates:projects",
+                    title: "Project briefs & open work",
+                    count: "\(counts.matchingStatuses.count)"
+                ) {
+                    LazyVStack(alignment: .leading, spacing: sizes.gap) {
+                        ForEach(counts.matchingStatuses) { status in
+                            projectStatusCard(status)
+                        }
+                    }
+                }
+            }
             if !counts.earlierItems.isEmpty {
-                IslandSection(id: "updates:earlier", title: "Earlier", count: "\(counts.earlierItems.count)", startsFolded: !counts.newItems.isEmpty) {
+                IslandSection(
+                    id: "updates:earlier",
+                    title: "Earlier",
+                    count: "\(counts.earlierItems.count)",
+                    startsFolded: !counts.newItems.isEmpty || !counts.matchingStatuses.isEmpty
+                ) {
                     IslandList(items: counts.earlierItems) { entry in updateRow(entry, showProjectInSubtitle: true) }
                 }
             }
-            if counts.newItems.isEmpty && counts.earlierItems.isEmpty {
+            if counts.newItems.isEmpty && counts.earlierItems.isEmpty && counts.matchingStatuses.isEmpty {
                 emptyState(activeCount: model.activeCount)
             }
         }
 
         if let stale = page.stale { StaleNoteView(note: stale).padding(.horizontal, 12) }
-        hiddenActivity(byID: model.treeByID)
+        hiddenActivity(byID: model.treeByID, statuses: model.resolvedProjectStatuses)
 
         if nav.selectedProjects.isEmpty, scope == .all, nav.sourceFilter == nil, nav.tasksFlagFilters.isEmpty, let quiet = page.quiet {
             Text(quiet).font(sizes.text.footnote).foregroundStyle(.inkSecond).padding(.horizontal, 12)
+        }
+    }
+
+    @ViewBuilder private func projectStatusCard(_ status: UpdatesPage.ProjectStatus) -> some View {
+        let existingSessionIDs = Set(status.sessions.map(\.id))
+        let extraBriefSessions = status.briefSessions.filter { !existingSessionIDs.contains($0.id) }
+        let briefOnlyUpdated: Bool = status.brief?.updatedAt != nil
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Group {
+                        if let route = status.opens {
+                            Button {
+                                nav.openDetail(.route(route), from: .updates)
+                            } label: {
+                                projectStatusHeaderTitle(status)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            projectStatusHeaderTitle(status)
+                        }
+                    }
+                    .layoutPriority(1)
+
+                    Spacer(minLength: 4)
+
+                    if let brief = status.brief,
+                        let label = brief.stateWord ?? ProjectBrief.bandDisplayLabel(brief.stateBand),
+                        !label.isEmpty
+                    {
+                        IslandProjectMetaBadge(text: label, tone: islandBriefBandTone(brief.stateBand))
+                    }
+                    if status.openItemCount > 0 {
+                        Text("\(status.openItemCount)")
+                            .font(sizes.font(.caption, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.inkSecond)
+                    }
+                    if let refresh = status.refreshBrief {
+                        Button {
+                            pane.perform(refresh)
+                        } label: {
+                            Image(systemName: status.brief?.status == .requested ? "hourglass" : "arrow.clockwise")
+                                .font(sizes.font(.caption2, weight: .semibold))
+                                .foregroundStyle(.inkSecond)
+                                .frame(width: 22, height: 22)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(status.brief?.status == .requested)
+                        .help(refresh.title)
+                        .accessibilityLabel(refresh.title)
+                    }
+                }
+
+                let metaBadges: [(String, InlineBadge.Tone)] = [
+                    !status.openPRs.isEmpty ? ("\(status.openPRs.count) PR", .neutral) : nil,
+                    !status.activeThreads.isEmpty ? ("\(status.activeThreads.count) thread", .attention) : nil,
+                    status.distinctSessionCount > 0 ? ("\(status.distinctSessionCount) T3", .neutral) : nil,
+                    !status.openTasks.isEmpty ? ("\(status.openTasks.count) task", .neutral) : nil,
+                    !status.active ? ("Closed", .neutral) : nil,
+                ].compactMap { $0 }
+
+                if !metaBadges.isEmpty {
+                    WrapLayout(spacing: 4) {
+                        ForEach(Array(metaBadges.enumerated()), id: \.offset) { _, badge in
+                            IslandProjectMetaBadge(text: badge.0, tone: badge.1)
+                        }
+                    }
+                    .padding(.leading, 28)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                StripeView(stripe: status.stripe)
+                    .padding(.leading, 4)
+                    .padding(.vertical, 6)
+            }
+            .background(TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.55 : 0.72), in: Rectangle())
+
+            if let brief = status.brief {
+                Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+                VStack(alignment: .leading, spacing: 6) {
+                    IslandLivingBriefContent(brief: brief, showUpdatedAndRefresh: false)
+                    if briefOnlyUpdated, let updated = brief.updatedAt {
+                        Text("Updated \(updated.formatted(date: .abbreviated, time: .shortened))")
+                            .font(sizes.font(.caption2))
+                            .foregroundStyle(.inkQuiet)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if !status.openPRs.isEmpty {
+                statusSubsectionHeader("Open PRs", count: status.openPRs.count)
+                ForEach(Array(status.openPRs.enumerated()), id: \.element.id) { index, pr in
+                    if index > 0 { statusRowHairline }
+                    IslandLinkedPRRow(pr: pr, padding: 12)
+                }
+            }
+
+            if !status.activeThreads.isEmpty {
+                statusSubsectionHeader("Active threads", count: status.activeThreads.count)
+                ForEach(Array(status.activeThreads.enumerated()), id: \.element.id) { index, thread in
+                    if index > 0 { statusRowHairline }
+                    IslandLinkedThreadRow(thread: thread, padding: 12)
+                }
+            }
+
+            if !status.sessions.isEmpty || !extraBriefSessions.isEmpty {
+                statusSubsectionHeader("Active sessions", count: status.distinctSessionCount)
+                ForEach(Array(status.sessions.enumerated()), id: \.element.id) { index, session in
+                    if index > 0 { statusRowHairline }
+                    statusSessionRow(session)
+                }
+                ForEach(Array(extraBriefSessions.enumerated()), id: \.element.id) { index, ref in
+                    if !status.sessions.isEmpty || index > 0 { statusRowHairline }
+                    statusBriefSessionRow(ref)
+                }
+            }
+
+            if !status.openTasks.isEmpty {
+                statusSubsectionHeader("Open tasks", count: status.openTasks.count)
+                ForEach(Array(status.openTasks.enumerated()), id: \.element.id) { index, row in
+                    if index > 0 { statusRowHairline }
+                    statusTaskRow(row)
+                }
+            }
+        }
+        .islandCard()
+    }
+
+    private func projectStatusHeaderTitle(_ status: UpdatesPage.ProjectStatus) -> some View {
+        let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.micro, style: .continuous)
+        return HStack(spacing: 8) {
+            if let tile = status.tile {
+                TileView(tile: tile, size: .chip)
+            } else {
+                Image(systemName: "folder")
+                    .font(sizes.font(.caption2, weight: .bold))
+                    .foregroundStyle(.inkSecond)
+                    .frame(width: 20, height: 20)
+                    .overlay(shape.strokeBorder(TodayLook.line(scheme), style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                if let path = status.path, !path.isEmpty {
+                    Text(path)
+                        .font(sizes.font(.caption2))
+                        .foregroundStyle(.inkSecond)
+                        .lineLimit(1)
+                }
+                Text(status.name)
+                    .font(sizes.text.footnote.weight(.bold))
+                    .foregroundStyle(.ink)
+                    .lineLimit(1)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var statusRowHairline: some View {
+        Rectangle()
+            .fill(TodayLook.line(scheme))
+            .frame(height: 0.5)
+            .padding(.leading, 16 + max(sizes.leadBox, 32) + 12)
+    }
+
+    private func statusSubsectionHeader(_ title: String, count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+            HStack(spacing: 6) {
+                Text(title.uppercased())
+                    .font(sizes.font(.caption2, weight: .semibold))
+                    .foregroundStyle(.inkSecond)
+                Text("\(count)")
+                    .font(sizes.font(.caption2, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.inkQuiet)
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 2)
+        }
+    }
+
+    private func statusSessionRow(_ session: AgentSession) -> some View {
+        let statusLabel =
+            switch session.state {
+            case .failed: "Failed"
+            case .waiting: "Waiting"
+            case .running, .finished: "Running"
+            }
+        let detail = [session.tool, session.question ?? session.lastLine ?? statusLabel]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+        let tone: IslandTypeBadge.Tone =
+            switch session.state {
+            case .failed: .urgent
+            case .waiting: .caution
+            case .running, .finished: .moss
+            }
+        return IslandRow(
+            title: session.name,
+            line: detail,
+            tap: .page,
+            action: { nav.openDetail(.session(session), from: .updates) }
+        ) {
+            IslandTypeBadge(symbol: session.state == .failed ? "exclamationmark.triangle.fill" : "terminal.fill", tone: tone)
+        } accessory: {
+            if let url = session.url, !url.isEmpty {
+                IslandRowActionButton(
+                    symbol: Symbol.leaves.systemName,
+                    label: session.tool.map { "Open in \($0)" } ?? "Open session",
+                    role: .secondary
+                ) {
+                    pane.openURL(url)
+                }
+            }
+        }
+    }
+
+    private func statusBriefSessionRow(_ ref: ProjectBrief.LinkedSessionRef) -> some View {
+        let detail = [ref.host, ref.state, ref.tool, ref.lastLine]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+        return IslandRow(
+            title: ref.title,
+            line: detail.isEmpty ? nil : detail,
+            tap: .none,
+            action: {}
+        ) {
+            IslandTypeBadge(symbol: "terminal.fill", tone: .neutral)
+        } accessory: {
+            EmptyView()
+        }
+    }
+
+    private func statusTaskRow(_ row: OpenTasksPage.Row) -> some View {
+        let subtitleParts = [row.context, row.line].compactMap { $0 }.filter { !$0.isEmpty }
+        let baseSubtitle = subtitleParts.isEmpty ? row.originKind?.label : subtitleParts.joined(separator: " · ")
+        let subtitle: String? =
+            if row.suggested {
+                if let baseSubtitle, !baseSubtitle.isEmpty {
+                    baseSubtitle.hasPrefix("✨") ? baseSubtitle : "✨ " + baseSubtitle
+                } else {
+                    "✨ Suggested"
+                }
+            } else {
+                baseSubtitle
+            }
+        let badgeSymbol = row.originKind?.symbol ?? Glyph.task.systemName
+        let tone: IslandTypeBadge.Tone = row.pill != nil ? .urgent : (row.suggested ? .moss : .accent)
+        return IslandRow(
+            title: row.title,
+            line: subtitle,
+            stripe: row.stripe,
+            tap: .page,
+            badges: row.badges,
+            horizonBadge: row.horizon,
+            action: { nav.openDetail(.route(row.opens), from: .updates) }
+        ) {
+            IslandTypeBadge(symbol: badgeSymbol, tone: tone, sparkle: row.suggested)
+        } accessory: {
+            IslandTaskRowAccessory(row: row)
         }
     }
 
@@ -2167,9 +2638,9 @@ struct IslandUpdatesTab: View {
         .islandCard()
     }
 
-    /// Agent activity in a project the filter hides.
-    @ViewBuilder private func hiddenActivity(byID: [String: IslandProjectOption]) -> some View {
-        let hidden = feed.entries.contains {
+    /// Agent activity or project work hidden by the active filter.
+    @ViewBuilder private func hiddenActivity(byID: [String: IslandProjectOption], statuses: [UpdatesPage.ProjectStatus]) -> some View {
+        let hiddenRun = feed.entries.contains {
             !$0.runs.isEmpty
                 && !islandMatchesProjectAndPriority(
                     projectID: $0.projectID,
@@ -2182,7 +2653,20 @@ struct IslandUpdatesTab: View {
                     itemMatchesPriority: nil
                 )
         }
-        if hidden {
+        let hiddenStatus = statuses.contains {
+            $0.hasContent
+                && !islandMatchesProjectAndPriority(
+                    projectID: $0.id,
+                    byID: byID,
+                    picked: nav.selectedProjects,
+                    scope: scope,
+                    priorities: nav.tasksFlagFilters,
+                    combineMode: nav.priorityCombineMode,
+                    includeProjectPriority: nav.includeProjectPriority,
+                    itemMatchesPriority: nil
+                )
+        }
+        if hiddenRun || hiddenStatus {
             Button("Show activity in all projects") {
                 scope = .all
                 nav.selectedProjects.removeAll()
