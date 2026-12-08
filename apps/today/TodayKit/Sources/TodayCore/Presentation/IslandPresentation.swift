@@ -562,6 +562,80 @@ public struct IslandCalendarClash: Codable, Equatable, Hashable, Sendable, Ident
     }
 }
 
+/// Inline pre/post-meeting context merged from `today/dossier` and `~/prep/attachment` records.
+public struct MeetingInlineContext: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var badge: String?
+    public var badgeTone: InlineBadge.Tone = .neutral
+    public var summary: String?
+    public var links: [ContextAttachment.Link] = []
+    public var sections: [ContextAttachment.Section] = []
+    public var actions: [ContextAttachment.Action] = []
+    public var attachments: [ContextAttachment] = []
+    public var dossierID: String?
+
+    public init(
+        id: String,
+        badge: String? = nil,
+        badgeTone: InlineBadge.Tone = .neutral,
+        summary: String? = nil,
+        links: [ContextAttachment.Link] = [],
+        sections: [ContextAttachment.Section] = [],
+        actions: [ContextAttachment.Action] = [],
+        attachments: [ContextAttachment] = [],
+        dossierID: String? = nil
+    ) {
+        self.id = id
+        self.badge = badge
+        self.badgeTone = badgeTone
+        self.summary = summary
+        self.links = links
+        self.sections = sections
+        self.actions = actions
+        self.attachments = attachments
+        self.dossierID = dossierID
+    }
+}
+
+/// Inline task context merged from `today/session`s, `PrepBrief`, `~/prep/attachment`s,
+/// origin/artifact links, and smart default executable actions.
+public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var sessions: [AgentSession] = []
+    public var prep: PrepBrief?
+    public var attachments: [ContextAttachment] = []
+    public var links: [ContextAttachment.Link] = []
+    public var sections: [ContextAttachment.Section] = []
+    public var actions: [ContextAttachment.Action] = []
+    public var summary: String?
+    public var badge: String?
+    public var t3Project: String?
+
+    public init(
+        id: String,
+        sessions: [AgentSession] = [],
+        prep: PrepBrief? = nil,
+        attachments: [ContextAttachment] = [],
+        links: [ContextAttachment.Link] = [],
+        sections: [ContextAttachment.Section] = [],
+        actions: [ContextAttachment.Action] = [],
+        summary: String? = nil,
+        badge: String? = nil,
+        t3Project: String? = nil
+    ) {
+        self.id = id
+        self.sessions = sessions
+        self.prep = prep
+        self.attachments = attachments
+        self.links = links
+        self.sections = sections
+        self.actions = actions
+        self.summary = summary
+        self.badge = badge
+        self.t3Project = t3Project
+    }
+}
+
 /// The Now tab: what needs the owner, the next things to do, and the day.
 public struct IslandNowPresentation: Codable, Equatable, Sendable {
     /// Unified rows for the single-list Needs You section.
@@ -582,10 +656,12 @@ public struct IslandNowPresentation: Codable, Equatable, Sendable {
     public var timeline: [PaneItem] = []
     /// Overlapping pairs of today's meetings.
     public var calendarClashes: [IslandCalendarClash] = []
-    /// Emergent unfiled fires brief (`projectBrief` with `id == "emergent"`), if present.
+    /// Emergent unfiled fires brief (`projectBrief` with `id == "emergent"`), deprecated on Now (surfaced in Updates).
     public var emergentBrief: ProjectBrief? = nil
     /// Upcoming scheduled actions across the workspace (`core/scheduledaction`).
     public var upcomingScheduledActions: [ScheduledActionItem] = []
+    /// Queued/waiting/running contextual attachments in the automation queue.
+    public var queuedAttachments: [ContextAttachment] = []
 
     public init() {}
 
@@ -602,6 +678,7 @@ public struct IslandNowPresentation: Codable, Equatable, Sendable {
         calendarClashes = try values.decodeIfPresent([IslandCalendarClash].self, forKey: .calendarClashes) ?? []
         emergentBrief = try values.decodeIfPresent(ProjectBrief.self, forKey: .emergentBrief)
         upcomingScheduledActions = try values.decodeIfPresent([ScheduledActionItem].self, forKey: .upcomingScheduledActions) ?? []
+        queuedAttachments = try values.decodeIfPresent([ContextAttachment].self, forKey: .queuedAttachments) ?? []
     }
 }
 
@@ -699,6 +776,14 @@ public struct IslandPresentation: Codable, Equatable, Sendable {
     public var scheduledActionsByTask: [String: [ScheduledActionItem]] = [:]
     /// Living project briefs keyed by brief ID (`list.id` or `"emergent"`).
     public var projectBriefs: [String: ProjectBrief] = [:]
+    /// Inline meeting contexts keyed by meeting ID.
+    public var meetingContexts: [String: MeetingInlineContext] = [:]
+    /// Inline task contexts keyed by task ID.
+    public var taskContexts: [String: TaskInlineContext] = [:]
+    /// All decoded contextual attachments (`~/prep/attachment`).
+    public var attachments: [ContextAttachment] = []
+    /// All automation playbooks (`~/prep/playbook`).
+    public var playbooks: [Playbook] = []
     /// Whether `~/t3/start` is available on the server.
     public var canStartT3 = false
     /// Whether `~/t3/send` is available on the server.
@@ -738,6 +823,10 @@ public struct IslandPresentation: Codable, Equatable, Sendable {
         taskSuggestions = try values.decodeIfPresent([String: [ApprovalPresentation]].self, forKey: .taskSuggestions) ?? [:]
         scheduledActionsByTask = try values.decodeIfPresent([String: [ScheduledActionItem]].self, forKey: .scheduledActionsByTask) ?? [:]
         projectBriefs = try values.decodeIfPresent([String: ProjectBrief].self, forKey: .projectBriefs) ?? [:]
+        meetingContexts = try values.decodeIfPresent([String: MeetingInlineContext].self, forKey: .meetingContexts) ?? [:]
+        taskContexts = try values.decodeIfPresent([String: TaskInlineContext].self, forKey: .taskContexts) ?? [:]
+        attachments = try values.decodeIfPresent([ContextAttachment].self, forKey: .attachments) ?? []
+        playbooks = try values.decodeIfPresent([Playbook].self, forKey: .playbooks) ?? []
         canStartT3 = try values.decodeIfPresent(Bool.self, forKey: .canStartT3) ?? false
         canSendT3 = try values.decodeIfPresent(Bool.self, forKey: .canSendT3) ?? false
         tasksPage = try values.decodeIfPresent(OpenTasksPage.self, forKey: .tasksPage)

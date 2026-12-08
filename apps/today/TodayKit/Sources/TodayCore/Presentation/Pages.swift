@@ -54,9 +54,112 @@ public struct UpdatesPage: Codable, Equatable, Sendable {
         }
     }
 
-    /// Living status, open PRs, active threads, active coding sessions, and open tasks for one project,
-    /// surfaced in Updates even when no digest items came in since `stoppedAt`.
+    /// Living status, deltas (PRs, threads, sessions, activity feed, ready attachments),
+    /// and proposals (suggested new tasks & patch requests) for one project, surfaced in Updates.
     public struct ProjectStatus: Codable, Equatable, Sendable, Identifiable {
+        public struct Proposal: Codable, Equatable, Sendable, Identifiable {
+            public enum Kind: String, Codable, Hashable, Sendable {
+                case suggestedTask, patchRequest
+            }
+
+            public var id: String
+            public var kind: Kind
+            public var title: String
+            public var subtitle: String?
+            public var badge: String?
+            public var recordPath: String?
+            public var projectID: String?
+            public var originKind: RecordKind?
+            public var suggestedTask: OpenTasksPage.Row?
+            public var patchApproval: ApprovalPresentation?
+            public var primaryAction: ButtonPresentation?
+            public var secondaryAction: ButtonPresentation?
+
+            public init(
+                id: String,
+                kind: Kind,
+                title: String,
+                subtitle: String? = nil,
+                badge: String? = nil,
+                recordPath: String? = nil,
+                projectID: String? = nil,
+                originKind: RecordKind? = nil,
+                suggestedTask: OpenTasksPage.Row? = nil,
+                patchApproval: ApprovalPresentation? = nil,
+                primaryAction: ButtonPresentation? = nil,
+                secondaryAction: ButtonPresentation? = nil
+            ) {
+                self.id = id
+                self.kind = kind
+                self.title = title
+                self.subtitle = subtitle
+                self.badge = badge
+                self.recordPath = recordPath
+                self.projectID = projectID
+                self.originKind = originKind
+                self.suggestedTask = suggestedTask
+                self.patchApproval = patchApproval
+                self.primaryAction = primaryAction
+                self.secondaryAction = secondaryAction
+            }
+        }
+
+        public struct Delta: Codable, Equatable, Sendable, Identifiable {
+            public enum Kind: String, Codable, Hashable, Sendable {
+                case pr, thread, session, briefSession, activity, attachment
+            }
+
+            public var id: String
+            public var kind: Kind
+            public var title: String
+            public var subtitle: String?
+            public var badge: String?
+            public var timestamp: Date?
+            public var url: String?
+            public var recordPath: String?
+            public var waitingOnMe: Bool = false
+            public var pr: ProjectBrief.LinkedPR?
+            public var thread: ProjectBrief.LinkedThread?
+            public var session: AgentSession?
+            public var briefSession: ProjectBrief.LinkedSessionRef?
+            public var feedItem: UpdateItem?
+            public var attachment: ContextAttachment?
+
+            public init(
+                id: String,
+                kind: Kind,
+                title: String,
+                subtitle: String? = nil,
+                badge: String? = nil,
+                timestamp: Date? = nil,
+                url: String? = nil,
+                recordPath: String? = nil,
+                waitingOnMe: Bool = false,
+                pr: ProjectBrief.LinkedPR? = nil,
+                thread: ProjectBrief.LinkedThread? = nil,
+                session: AgentSession? = nil,
+                briefSession: ProjectBrief.LinkedSessionRef? = nil,
+                feedItem: UpdateItem? = nil,
+                attachment: ContextAttachment? = nil
+            ) {
+                self.id = id
+                self.kind = kind
+                self.title = title
+                self.subtitle = subtitle
+                self.badge = badge
+                self.timestamp = timestamp
+                self.url = url
+                self.recordPath = recordPath
+                self.waitingOnMe = waitingOnMe
+                self.pr = pr
+                self.thread = thread
+                self.session = session
+                self.briefSession = briefSession
+                self.feedItem = feedItem
+                self.attachment = attachment
+            }
+        }
+
         public var id: String
         public var name: String
         public var path: String?
@@ -71,7 +174,16 @@ public struct UpdatesPage: Codable, Equatable, Sendable {
         public var activeThreads: [ProjectBrief.LinkedThread] = []
         public var sessions: [AgentSession] = []
         public var briefSessions: [ProjectBrief.LinkedSessionRef] = []
+        /// Deprecated duplicate open-task list (kept empty so Col 2 owns open tasks).
         public var openTasks: [OpenTasksPage.Row] = []
+        /// Count of non-suggested open tasks belonging to this project (drives Col 2 filter chip).
+        public var openTaskCount: Int = 0
+        /// Suggested new tasks and reconciler patch suggestions targeting this project.
+        public var proposals: [Proposal] = []
+        /// Structured "What changed" deltas for this project.
+        public var deltas: [Delta] = []
+        public var feedItems: [UpdateItem] = []
+        public var readyAttachments: [ContextAttachment] = []
 
         public var distinctSessionCount: Int {
             let existing = Set(sessions.map(\.id))
@@ -79,11 +191,12 @@ public struct UpdatesPage: Codable, Equatable, Sendable {
         }
 
         public var openItemCount: Int {
-            openPRs.count + activeThreads.count + distinctSessionCount + openTasks.count
+            if !deltas.isEmpty { return deltas.count }
+            return openPRs.count + activeThreads.count + distinctSessionCount + feedItems.count + readyAttachments.count + openTasks.count
         }
 
         public var hasContent: Bool {
-            brief != nil || openItemCount > 0
+            brief != nil || openItemCount > 0 || !proposals.isEmpty || openTaskCount > 0
         }
 
         public init(
@@ -91,7 +204,12 @@ public struct UpdatesPage: Codable, Equatable, Sendable {
             active: Bool = true, opens: TodayRoute? = nil, brief: ProjectBrief? = nil, refreshBrief: ButtonPresentation? = nil,
             openPRs: [ProjectBrief.LinkedPR] = [], activeThreads: [ProjectBrief.LinkedThread] = [],
             sessions: [AgentSession] = [], briefSessions: [ProjectBrief.LinkedSessionRef] = [],
-            openTasks: [OpenTasksPage.Row] = []
+            openTasks: [OpenTasksPage.Row] = [],
+            openTaskCount: Int = 0,
+            proposals: [Proposal] = [],
+            deltas: [Delta] = [],
+            feedItems: [UpdateItem] = [],
+            readyAttachments: [ContextAttachment] = []
         ) {
             self.id = id
             self.name = name
@@ -108,6 +226,11 @@ public struct UpdatesPage: Codable, Equatable, Sendable {
             self.sessions = sessions
             self.briefSessions = briefSessions
             self.openTasks = openTasks
+            self.openTaskCount = openTaskCount
+            self.proposals = proposals
+            self.deltas = deltas
+            self.feedItems = feedItems
+            self.readyAttachments = readyAttachments
         }
 
         public init(from decoder: any Decoder) throws {
@@ -127,6 +250,11 @@ public struct UpdatesPage: Codable, Equatable, Sendable {
             sessions = try values.decodeIfPresent([AgentSession].self, forKey: .sessions) ?? []
             briefSessions = try values.decodeIfPresent([ProjectBrief.LinkedSessionRef].self, forKey: .briefSessions) ?? []
             openTasks = try values.decodeIfPresent([OpenTasksPage.Row].self, forKey: .openTasks) ?? []
+            openTaskCount = try values.decodeIfPresent(Int.self, forKey: .openTaskCount) ?? 0
+            proposals = try values.decodeIfPresent([Proposal].self, forKey: .proposals) ?? []
+            deltas = try values.decodeIfPresent([Delta].self, forKey: .deltas) ?? []
+            feedItems = try values.decodeIfPresent([UpdateItem].self, forKey: .feedItems) ?? []
+            readyAttachments = try values.decodeIfPresent([ContextAttachment].self, forKey: .readyAttachments) ?? []
         }
     }
 
@@ -137,8 +265,12 @@ public struct UpdatesPage: Codable, Equatable, Sendable {
     /// A source that has not synced.
     public var stale: StaleNote?
     public var groups: [Group]
-    /// Living briefs and open items per project (populated independently of digest recency).
+    /// Living briefs and deltas/proposals per project (populated independently of digest recency).
     public var projectStatuses: [ProjectStatus] = []
+    /// Emergent unfiled fires brief (`~/prep/projectbrief`, `id == "emergent"`), surfaced in Updates.
+    public var emergentBrief: ProjectBrief? = nil
+    /// Suggested tasks and reconciler patch suggestions without an assigned project.
+    public var unfiledProposals: [ProjectStatus.Proposal] = []
     /// "Three had nothing: Hiring, Tally and Home."
     public var quiet: String?
     /// "Got it, all read", while something is new.
@@ -150,14 +282,17 @@ public struct UpdatesPage: Codable, Equatable, Sendable {
 
     public init(
         title: String = "Updates", coverage: String? = nil, stale: StaleNote? = nil, groups: [Group] = [],
-        projectStatuses: [ProjectStatus] = [], quiet: String? = nil, gotIt: ButtonPresentation? = nil, read: String? = nil,
-        empty: String? = nil
+        projectStatuses: [ProjectStatus] = [], emergentBrief: ProjectBrief? = nil,
+        unfiledProposals: [ProjectStatus.Proposal] = [],
+        quiet: String? = nil, gotIt: ButtonPresentation? = nil, read: String? = nil, empty: String? = nil
     ) {
         self.title = title
         self.coverage = coverage
         self.stale = stale
         self.groups = groups
         self.projectStatuses = projectStatuses
+        self.emergentBrief = emergentBrief
+        self.unfiledProposals = unfiledProposals
         self.quiet = quiet
         self.gotIt = gotIt
         self.read = read
@@ -171,6 +306,8 @@ public struct UpdatesPage: Codable, Equatable, Sendable {
         stale = try values.decodeIfPresent(StaleNote.self, forKey: .stale)
         groups = try values.decodeIfPresent([Group].self, forKey: .groups) ?? []
         projectStatuses = try values.decodeIfPresent([ProjectStatus].self, forKey: .projectStatuses) ?? []
+        emergentBrief = try values.decodeIfPresent(ProjectBrief.self, forKey: .emergentBrief)
+        unfiledProposals = try values.decodeIfPresent([ProjectStatus.Proposal].self, forKey: .unfiledProposals) ?? []
         quiet = try values.decodeIfPresent(String.self, forKey: .quiet)
         gotIt = try values.decodeIfPresent(ButtonPresentation.self, forKey: .gotIt)
         read = try values.decodeIfPresent(String.self, forKey: .read)

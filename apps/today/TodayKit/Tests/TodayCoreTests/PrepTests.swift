@@ -138,23 +138,23 @@ struct PrepTests {
         present.on(
             "GET", "/api/v1/records",
             json: #"""
-            {
-              "records": [
                 {
-                  "id": "providers.substrate.reamde.dev/github/submitreview",
-                  "kind": "substrate.reamde.dev/core/function",
-                  "properties": {"effect": "external", "approval": "required", "arguments": [{"name": "repository", "type": "string", "required": true}]},
-                  "version": 1
-                },
-                {
-                  "id": "~/t3/start",
-                  "kind": "substrate.reamde.dev/core/function",
-                  "properties": {"effect": "external", "approval": "required", "arguments": [{"name": "project", "type": "enum", "required": true, "values": ["substrate", "rxtx.dev"]}, {"name": "prompt", "type": "string", "required": true}]},
-                  "version": 3
+                  "records": [
+                    {
+                      "id": "providers.substrate.reamde.dev/github/submitreview",
+                      "kind": "substrate.reamde.dev/core/function",
+                      "properties": {"effect": "external", "approval": "required", "arguments": [{"name": "repository", "type": "string", "required": true}]},
+                      "version": 1
+                    },
+                    {
+                      "id": "~/t3/start",
+                      "kind": "substrate.reamde.dev/core/function",
+                      "properties": {"effect": "external", "approval": "required", "arguments": [{"name": "project", "type": "enum", "required": true, "values": ["substrate", "rxtx.dev"]}, {"name": "prompt", "type": "string", "required": true}]},
+                      "version": 3
+                    }
+                  ]
                 }
-              ]
-            }
-            """#)
+                """#)
         let clientPresent = SubstrateClient(server: try #require(TodayFixtures.server), token: "test", transport: present)
         let dPresent = try await TodayReads.discover(clientPresent, now: TodayFixtures.at("09:00"))
         #expect(dPresent.prepBriefKind == "~/prep/prep")

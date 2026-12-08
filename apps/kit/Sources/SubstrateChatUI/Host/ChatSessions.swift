@@ -97,6 +97,7 @@ public struct ChatSessionView: View {
     let opening: String?
     let close: (() -> Void)?
     let takeMessage: (@MainActor () -> String?)?
+    let takeDraft: (@MainActor () -> String?)?
     let stack: Bool
     let onThread: (String) -> Void
 
@@ -105,6 +106,7 @@ public struct ChatSessionView: View {
     @State private var scene = UUID().uuidString
     @State private var opened = false
     @State private var sent = false
+    @State private var drafted = false
     /// The thread was there before this view: found by its opening, and
     /// not this view's to name.
     @State private var found = false
@@ -145,7 +147,8 @@ public struct ChatSessionView: View {
     public init(
         _ sessions: ChatSessions, thread: String?, agent: String, name: String? = nil, message: String? = nil,
         about: [RecordReference] = [], opening: String? = nil, close: (() -> Void)? = nil,
-        takeMessage: (@MainActor () -> String?)? = nil, stack: Bool = true, onThread: @escaping (String) -> Void = { _ in }
+        takeMessage: (@MainActor () -> String?)? = nil, takeDraft: (@MainActor () -> String?)? = nil,
+        stack: Bool = true, onThread: @escaping (String) -> Void = { _ in }
     ) {
         self.sessions = sessions
         self.thread = thread
@@ -156,6 +159,7 @@ public struct ChatSessionView: View {
         self.opening = opening
         self.close = close
         self.takeMessage = takeMessage
+        self.takeDraft = takeDraft
         self.stack = stack
         self.onThread = onThread
     }
@@ -217,6 +221,7 @@ public struct ChatSessionView: View {
         .onChange(of: current, initial: true) { _, key in
             guard let key else { return }
             tell(key)
+            prefill(to: key)
             say(to: key)
         }
         .onChange(of: bound, initial: true) { _, bound in
@@ -265,6 +270,13 @@ public struct ChatSessionView: View {
                 host.send(.newChatAs(opening: opening, agent: agent, scene: scene))
             }
         }
+    }
+
+    /// Pre-populates the composer once without sending so the user can review and send.
+    private func prefill(to key: ChildKey) {
+        guard !drafted, let words = takeDraft?(), !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        drafted = true
+        host.send(.fill(words), to: key)
     }
 
     /// Sends the words the view was opened with, once: into the composer

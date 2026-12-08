@@ -36,7 +36,11 @@ struct IslandNowTab: View {
         let model = globalFilter
         let filteredNeedsYou = now.needsYou.filter { model.matchesNeedsYou($0) }
         let headerLine = model.hasNowFilters ? "\(app.pane.bar.date) · \(filteredNeedsYou.count) matching" : app.pane.bar.date
-        IslandHeader(title: "Now", line: headerLine, isSyncing: isSyncing) {
+        IslandHeader(title: "Today", line: headerLine, isSyncing: isSyncing) {
+            IslandIconButton(symbol: "wand.and.stars", label: "Automations & playbooks", on: nav.sheet == .detail(.playbooks)) {
+                nav.openDetail(.playbooks, from: .now)
+            }
+            .help("Automations & playbooks (\(app.island.playbooks.count))")
             #if !os(macOS)
             if let openSettings {
                 IslandIconButton(symbol: Symbol.settings.systemName, label: "Settings", action: openSettings)
@@ -45,13 +49,12 @@ struct IslandNowTab: View {
         }
         needsYou(items: filteredNeedsYou, model: model)
         calendarClashesBanner()
-        emergentBanner()
-        scheduledActionsSection()
+        upcomingAutomationsSection()
         inProgress(model: model)
         schedule()
     }
 
-    // MARK: - Calendar Clashes, Emergent & Scheduled Actions
+    // MARK: - Calendar Clashes & Upcoming Automations
 
     @ViewBuilder private func calendarClashesBanner() -> some View {
         if !now.calendarClashes.isEmpty {
@@ -72,90 +75,104 @@ struct IslandNowTab: View {
         }
     }
 
-    @ViewBuilder private func emergentBanner() -> some View {
-        if let emergent = now.emergentBrief,
-            emergent.summary?.isEmpty == false || emergent.nextMove?.isEmpty == false
-                || !emergent.openPRs.isEmpty || !emergent.activeThreads.isEmpty || emergent.status == .requested
-        {
-            IslandSection(id: "now:emergent", title: "Emergent · Needs attention") {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .center, spacing: 8) {
-                        Image(systemName: "sparkles")
-                            .font(sizes.font(.caption, weight: .semibold))
-                            .foregroundStyle(.mossWords)
-                        Text(emergent.stateWord ?? "Needs attention")
-                            .font(sizes.font(.caption, weight: .semibold))
-                            .foregroundStyle(.mossWords)
-                        Spacer(minLength: 4)
-                        if emergent.status == .requested {
-                            ProgressView().controlSize(.mini)
-                        }
-                        Button {
-                            pane.send(.refreshProjectBrief(project: emergent.id))
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                                .font(sizes.font(.caption, weight: .semibold))
-                                .foregroundStyle(.inkSecond)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Refresh emergent brief")
-                    }
-                    if let summary = emergent.summary, !summary.isEmpty {
-                        Text(summary)
-                            .font(sizes.text.footnote)
-                            .foregroundStyle(.ink)
-                            .lineLimit(3)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let nextMove = emergent.nextMove, !nextMove.isEmpty {
-                        Text("Next: \(nextMove)")
-                            .font(sizes.font(.caption, weight: .medium))
-                            .foregroundStyle(.cautionWords)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(TodayLook.mossFill.color.opacity(0.45))
-                .islandCard()
+    private enum UpcomingAutomationRow: Identifiable {
+        case scheduled(ScheduledActionItem)
+        case attachment(ContextAttachment)
+
+        var id: String {
+            switch self {
+            case let .scheduled(item): "scheduled:\(item.id)"
+            case let .attachment(item): "attachment:\(item.id)"
+            }
+        }
+
+        var sortDate: Date {
+            switch self {
+            case let .scheduled(item): item.runAt
+            case let .attachment(item): item.scheduledFor ?? item.updatedAt ?? .distantFuture
             }
         }
     }
 
-    @ViewBuilder private func scheduledActionsSection() -> some View {
-        if !now.upcomingScheduledActions.isEmpty {
-            IslandSection(id: "now:scheduled", title: "Scheduled actions", count: "\(now.upcomingScheduledActions.count)") {
-                IslandList(items: now.upcomingScheduledActions) { action in
-                    let timeWord = action.runAt.formatted(date: .omitted, time: .shortened)
-                    let rruleCue = action.rrule != nil ? "Recurring" : nil
-                    let detail = [timeWord, rruleCue, action.actionSummary].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-                    let targetRoute: TodayRoute? = {
-                        guard let subject = action.subject, let ref = RecordReference(path: subject) else { return nil }
-                        switch ref.kind {
-                        case TodayKinds.task: return .task(ref.recordID)
-                        case TodayKinds.list: return .project(ref.recordID)
-                        default: return nil
-                        }
-                    }()
-                    IslandRow(
-                        title: action.label,
-                        line: detail,
-                        tap: targetRoute != nil ? .page : .none,
-                        action: {
-                            if let targetRoute { nav.openDetail(.route(targetRoute), from: .now) }
-                        },
-                        lead: {
-                            IslandTypeBadge(symbol: "clock.arrow.circlepath", tone: action.enabled ? .accent : .neutral)
-                        },
-                        accessory: {
-                            IslandRowActionButton(symbol: "xmark", label: "Cancel scheduled action", role: .secondary) {
-                                pane.send(.cancelScheduledAction(id: action.id, version: action.version))
+    @ViewBuilder private func upcomingAutomationsSection() -> some View {
+        let items: [UpcomingAutomationRow] =
+            (now.upcomingScheduledActions.map(UpcomingAutomationRow.scheduled)
+            + now.queuedAttachments.map(UpcomingAutomationRow.attachment)).sorted { ($0.sortDate, $0.id) < ($1.sortDate, $1.id) }
+
+        if !items.isEmpty {
+            IslandSection(id: "now:automations", title: "Upcoming automations", count: "\(items.count)") {
+                IslandList(items: items) { item in
+                    switch item {
+                    case let .scheduled(action):
+                        let timeWord = action.runAt.formatted(date: .omitted, time: .shortened)
+                        let rruleCue = action.rrule != nil ? "Recurring" : nil
+                        let detail = [timeWord, rruleCue, action.actionSummary].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                        let targetRoute = route(forTargetPath: action.subject)
+                        IslandRow(
+                            title: action.label,
+                            line: detail,
+                            tap: targetRoute != nil ? .page : .none,
+                            action: {
+                                if let targetRoute { nav.openDetail(.route(targetRoute), from: .now) }
+                            },
+                            lead: {
+                                IslandTypeBadge(symbol: "clock.arrow.circlepath", tone: action.enabled ? .accent : .neutral)
+                            },
+                            accessory: {
+                                IslandRowActionButton(symbol: "xmark", label: "Cancel scheduled action", role: .secondary) {
+                                    pane.send(.cancelScheduledAction(id: action.id, version: action.version))
+                                }
                             }
-                        }
-                    )
+                        )
+
+                    case let .attachment(attachment):
+                        let timeWord = attachment.scheduledFor?.formatted(date: .omitted, time: .shortened)
+                        let statusWord = attachment.badge ?? attachment.status.rawValue.capitalized
+                        let detail = [timeWord, statusWord, attachment.phase.rawValue.capitalized, attachment.error ?? attachment.summary]
+                            .compactMap { $0 }
+                            .filter { !$0.isEmpty }
+                            .joined(separator: " · ")
+                        let targetRoute = route(forTargetPath: attachment.target)
+                        IslandRow(
+                            title: attachment.title,
+                            line: detail,
+                            tap: targetRoute != nil ? .page : .none,
+                            action: {
+                                if let targetRoute { nav.openDetail(.route(targetRoute), from: .now) }
+                            },
+                            lead: {
+                                IslandTypeBadge(
+                                    symbol: "sparkles",
+                                    tone: attachment.status == .error ? .urgent : .moss,
+                                    sparkle: true
+                                )
+                            },
+                            accessory: {
+                                if attachment.status == .queued || attachment.status == .waiting || attachment.status == .error {
+                                    IslandRowActionButton(symbol: "play.fill", label: "Run now", role: .primary) {
+                                        pane.send(.runAttachment(id: attachment.id, version: attachment.version))
+                                    }
+                                    IslandRowActionButton(symbol: "forward.end", label: "Skip", role: .secondary) {
+                                        pane.send(.skipAttachment(id: attachment.id, version: attachment.version))
+                                    }
+                                }
+                            }
+                        )
+                    }
                 }
             }
+        }
+    }
+
+    private func route(forTargetPath path: String?) -> TodayRoute? {
+        guard let path, let ref = RecordReference(path: path) else { return nil }
+        switch ref.kind {
+        case TodayKinds.task: return .task(ref.recordID)
+        case TodayKinds.list: return .project(ref.recordID)
+        case TodayKinds.appleEvent: return .meeting(ref.recordID)
+        default:
+            if ref.kind.contains("/calendarevent") { return .meeting(ref.recordID) }
+            return nil
         }
     }
 
@@ -523,22 +540,33 @@ struct IslandNowTab: View {
 
     private func meetingRow(_ meeting: MeetingRow, done: Bool) -> some View {
         let overlaps = meeting.hasOverlap
+        let context = app.island.meetingContexts[meeting.id]
+        let rowID = "now-meeting:\(meeting.id)"
+        let expanded = nav.isOpen(rowID)
         let timing = "\(meeting.start)–\(meeting.end)"
         let line = [
             timing,
             meeting.project.map { IslandProjectOption.short($0.name) },
-            meeting.line ?? meeting.card.purpose,
+            meeting.line ?? context?.summary ?? meeting.card.purpose,
             meeting.attendance,
         ]
         .compactMap(\.self).joined(separator: " · ")
         let caution: String? = overlaps ? (meeting.overlapNote ?? "Overlaps another meeting") : nil
+        let statusBadges: [InlineBadge] = {
+            if let badge = context?.badge, !badge.isEmpty {
+                return [InlineBadge(id: "ctx:\(meeting.id)", kind: .info, label: badge, tone: context?.badgeTone ?? .neutral)]
+            }
+            return []
+        }()
         return IslandRow(
             title: meeting.title,
             line: line,
             cautionLine: caution,
-            tap: .page,
+            tap: .expand,
+            open: expanded,
             dim: done,
-            action: { nav.openDetail(.route(.meeting(meeting.id)), from: .now) },
+            badges: statusBadges,
+            action: { nav.flip(rowID) },
             lead: {
                 IslandTypeBadge(
                     symbol: overlaps ? "calendar.badge.exclamationmark" : "calendar",
@@ -553,6 +581,23 @@ struct IslandNowTab: View {
                         role: (meeting.live || join.role == .primary) ? .primary : .secondary
                     )
                 }
+            },
+            opened: {
+                VStack(alignment: .leading, spacing: 10) {
+                    IslandMeetingInlineBody(app: app, meeting: meeting, context: context)
+                    HStack {
+                        Spacer()
+                        Button {
+                            nav.openDetail(.route(.meeting(meeting.id)), from: .now)
+                        } label: {
+                            Label("Open meeting card", systemImage: "arrow.up.right.square")
+                                .font(sizes.font(.caption2, weight: .medium))
+                                .foregroundStyle(.inkSecond)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.leading, max(sizes.leadBox, 32) + 12)
             }
         )
     }

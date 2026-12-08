@@ -98,48 +98,48 @@ struct DiscoverTests {
         paged.on(
             "GET", "/api/v1/records",
             json: #"""
-            {
-              "records": [
                 {
-                  "id": "~/t3/start",
-                  "kind": "substrate.reamde.dev/core/function",
-                  "properties": {
-                    "description": "Start a coding session.",
-                    "effect": "external",
-                    "approval": "required",
-                    "source": "def main(): pass",
-                    "arguments": [
-                      {"name": "project", "type": "enum", "required": true, "values": [{"value": "substrate", "label": "Substrate"}, {"value": "rxtx.dev", "label": "rxtx.dev"}]},
-                      {"name": "prompt", "type": "string", "required": true, "description": "Task brief"}
-                    ]
-                  },
-                  "version": 3
-                },
-                {
-                  "id": "providers.substrate.reamde.dev/google/createevent",
-                  "kind": "substrate.reamde.dev/core/function",
-                  "properties": {
-                    "description": "Create calendar event",
-                    "effect": "irreversible",
-                    "approval": "required",
-                    "arguments": [
-                      {"name": "summary", "type": "string", "required": true},
-                      {"name": "meet", "type": "bool"},
-                      {"name": "notify", "type": "enum", "values": ["all", "none"]}
-                    ]
-                  },
-                  "version": 1
-                },
-                {
-                  "id": "deleted/fn",
-                  "kind": "substrate.reamde.dev/core/function",
-                  "properties": {"effect": "external"},
-                  "version": 2,
-                  "deletedAt": "2026-12-01T00:00:00Z"
+                  "records": [
+                    {
+                      "id": "~/t3/start",
+                      "kind": "substrate.reamde.dev/core/function",
+                      "properties": {
+                        "description": "Start a coding session.",
+                        "effect": "external",
+                        "approval": "required",
+                        "source": "def main(): pass",
+                        "arguments": [
+                          {"name": "project", "type": "enum", "required": true, "values": [{"value": "substrate", "label": "Substrate"}, {"value": "rxtx.dev", "label": "rxtx.dev"}]},
+                          {"name": "prompt", "type": "string", "required": true, "description": "Task brief"}
+                        ]
+                      },
+                      "version": 3
+                    },
+                    {
+                      "id": "providers.substrate.reamde.dev/google/createevent",
+                      "kind": "substrate.reamde.dev/core/function",
+                      "properties": {
+                        "description": "Create calendar event",
+                        "effect": "irreversible",
+                        "approval": "required",
+                        "arguments": [
+                          {"name": "summary", "type": "string", "required": true},
+                          {"name": "meet", "type": "bool"},
+                          {"name": "notify", "type": "enum", "values": ["all", "none"]}
+                        ]
+                      },
+                      "version": 1
+                    },
+                    {
+                      "id": "deleted/fn",
+                      "kind": "substrate.reamde.dev/core/function",
+                      "properties": {"effect": "external"},
+                      "version": 2,
+                      "deletedAt": "2026-12-01T00:00:00Z"
+                    }
+                  ]
                 }
-              ]
-            }
-            """#
+                """#
         )
         let dPaged = try await discover(paged)
         #expect(dPaged.actionFunctions?.count == 2)

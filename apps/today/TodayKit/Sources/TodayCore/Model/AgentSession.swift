@@ -64,7 +64,8 @@ public struct AgentSession: Codable, Equatable, Sendable, Identifiable {
         settledAt = record["settledAt"]?.text.flatMap(Timestamp.parse)
         lastLine = record["lastLine"]?.text.flatMap(Advice.kept)
         question = record["question"]?.text.flatMap(Advice.kept)
-        threadID = record["threadID"]?.text.flatMap(Advice.kept)
+        threadID =
+            record["threadID"]?.text.flatMap(Advice.kept)
             ?? record["threadId"]?.text.flatMap(Advice.kept)
             ?? record["thread_id"]?.text.flatMap(Advice.kept)
             ?? record["thread"]?.text.flatMap(Advice.kept)

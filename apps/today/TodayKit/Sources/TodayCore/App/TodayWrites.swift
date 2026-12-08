@@ -359,4 +359,16 @@ struct TodayWrites {
     func toggleScheduledAction(id: String, version: Int, enabled: Bool) -> LocalWrite {
         writes.edit(TodayKinds.scheduledAction, id, properties: ["enabled": .bool(enabled)], seen: version)
     }
+
+    func runAttachment(kind: String, id: String, version: Int) -> LocalWrite {
+        writes.change(kind, id, properties: ["status": "requested"], version: version)
+    }
+
+    func skipAttachment(kind: String, id: String, version: Int) -> LocalWrite {
+        writes.change(kind, id, properties: ["status": "skipped"], version: version)
+    }
+
+    func togglePlaybook(kind: String, id: String, version: Int, enabled: Bool) -> LocalWrite {
+        writes.edit(kind, id, properties: ["enabled": .bool(enabled)], seen: version)
+    }
 }

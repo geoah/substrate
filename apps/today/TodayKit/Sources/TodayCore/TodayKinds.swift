@@ -77,6 +77,18 @@ public enum TodayKinds {
         "mneme.rxtx.dev/prep/projectbrief",
         "\(authority)/today/projectbrief",
     ]
+    /// Chief of Staff contextual attachment candidates (`~/prep/attachment`, etc.).
+    public static let attachmentCandidates = [
+        "~/prep/attachment",
+        "mnemosyne.reamde.dev/prep/attachment",
+        "mneme.rxtx.dev/prep/attachment",
+    ]
+    /// Chief of Staff automation playbook candidates (`~/prep/playbook`, etc.).
+    public static let playbookCandidates = [
+        "~/prep/playbook",
+        "mnemosyne.reamde.dev/prep/playbook",
+        "mneme.rxtx.dev/prep/playbook",
+    ]
     /// Core scheduled one-shot/recurring patch or agent follow-up action (`core/scheduledaction`).
     public static let scheduledAction = "\(authority)/core/scheduledaction"
     /// Provider function that submits a GitHub pull request review.

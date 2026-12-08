@@ -109,6 +109,10 @@ public struct Discovery: Codable, Equatable, Sendable {
     public var prepBriefKind: String?
     /// Declared Chief of Staff project brief kind identity (`~/prep/projectbrief`, etc.), empty when absent.
     public var projectBriefKind: String?
+    /// Declared Chief of Staff contextual attachment kind identity (`~/prep/attachment`, etc.), empty when absent.
+    public var attachmentKind: String?
+    /// Declared Chief of Staff automation playbook kind identity (`~/prep/playbook`, etc.), empty when absent.
+    public var playbookKind: String?
     /// Whether `substrate.reamde.dev/core/scheduledaction` is declared by the repository.
     public var scheduledActions: Bool?
     /// Whether `providers.substrate.reamde.dev/github/submitreview` is available.
@@ -123,7 +127,8 @@ public struct Discovery: Codable, Equatable, Sendable {
     public init(
         present: [String] = [], series: [String] = [], calendars: [String] = [], taskMoves: Bool = true, listPriority: Bool = true,
         taskParent: Bool = true, correctionReason: Bool = true, sessionList: Bool = true, memoryRelations: Bool = false,
-        prepBriefKind: String = "", projectBriefKind: String = "", scheduledActions: Bool = false,
+        prepBriefKind: String = "", projectBriefKind: String = "", attachmentKind: String = "", playbookKind: String = "",
+        scheduledActions: Bool = false,
         githubSubmitReview: Bool = false, t3Start: Bool = false, t3Send: Bool = false,
         actionFunctions: [String: FunctionDescriptor]? = [:]
     ) {
@@ -138,6 +143,8 @@ public struct Discovery: Codable, Equatable, Sendable {
         self.memoryRelations = memoryRelations
         self.prepBriefKind = prepBriefKind
         self.projectBriefKind = projectBriefKind
+        self.attachmentKind = attachmentKind
+        self.playbookKind = playbookKind
         self.scheduledActions = scheduledActions
         self.githubSubmitReview = githubSubmitReview
         self.t3Start = t3Start
@@ -159,6 +166,8 @@ public struct Discovery: Codable, Equatable, Sendable {
         if memoryRelations == true && !out.contains(TodayKinds.memoryRelation) { out.append(TodayKinds.memoryRelation) }
         if let prep = prepBriefKind, !prep.isEmpty, !out.contains(prep) { out.append(prep) }
         if let projectBrief = projectBriefKind, !projectBrief.isEmpty, !out.contains(projectBrief) { out.append(projectBrief) }
+        if let attachment = attachmentKind, !attachment.isEmpty, !out.contains(attachment) { out.append(attachment) }
+        if let playbook = playbookKind, !playbook.isEmpty, !out.contains(playbook) { out.append(playbook) }
         if scheduledActions == true && !out.contains(TodayKinds.scheduledAction) { out.append(TodayKinds.scheduledAction) }
         return out
     }
@@ -168,6 +177,8 @@ public struct Discovery: Codable, Equatable, Sendable {
             || series.contains(kind)
             || (prepBriefKind.map { !$0.isEmpty && $0 == kind } ?? false)
             || (projectBriefKind.map { !$0.isEmpty && $0 == kind } ?? false)
+            || (attachmentKind.map { !$0.isEmpty && $0 == kind } ?? false)
+            || (playbookKind.map { !$0.isEmpty && $0 == kind } ?? false)
             || (scheduledActions == true && kind == TodayKinds.scheduledAction)
     }
 
@@ -178,7 +189,8 @@ public struct Discovery: Codable, Equatable, Sendable {
     public func stale(at now: Date) -> Bool {
         let maxAge: TimeInterval = (holds(TodayKinds.session) && sessionList != true) ? 60 : 6 * 3600
         return known != TodayKinds.linkable || taskParent == nil || correctionReason == nil || correctionWaiting == nil || appleEvents == nil
-            || sessionList == nil || memoryRelations == nil || prepBriefKind == nil || projectBriefKind == nil || scheduledActions == nil
+            || sessionList == nil || memoryRelations == nil || prepBriefKind == nil || projectBriefKind == nil
+            || attachmentKind == nil || playbookKind == nil || scheduledActions == nil
             || githubSubmitReview == nil || t3Start == nil || t3Send == nil || actionFunctions == nil
             || now.timeIntervalSince(at ?? .distantPast) > maxAge
     }

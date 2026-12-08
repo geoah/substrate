@@ -784,7 +784,7 @@ private struct TestProjectPickerHarness: View {
         let sampleRun = try #require(app.island.moss.runs.first)
         let patchApproval = try #require(weiNeedsYou.suggestedChanges.first)
         for width: CGFloat in [402, 480] {
-            for detail: IslandDetail in [.mossSettings, .run(sampleRun), .approval(patchApproval), .route(.project("lantern"))] {
+            for detail: IslandDetail in [.mossSettings, .playbooks, .run(sampleRun), .approval(patchApproval), .route(.project("lantern"))] {
                 let panel = IslandDetailPanel(app: app, detail: detail, close: {})
                     .environment(paneState)
                     .environment(nav)
@@ -958,7 +958,7 @@ private struct TestProjectPickerHarness: View {
         }
 
         // Island-expanding popup detail panel & chat panel across narrow and wide widths.
-        var popupDetails: [IslandDetail] = [.route(.task("t-keys")), .route(.priorities), .mossSettings]
+        var popupDetails: [IslandDetail] = [.route(.task("t-keys")), .route(.priorities), .mossSettings, .playbooks]
         if let meeting = app.island.now.timeline.compactMap({ item -> MeetingRow? in
             if case let .meeting(row) = item { row } else { nil }
         }).first {
@@ -1175,7 +1175,8 @@ private struct TestProjectPickerHarness: View {
                 if case let .openTasks(p) = app.page(.openTasks) { p } else { nil }
             }()
         )
-        nav.tasksMode = .suggested
+        #expect(IslandTasksMode.allCases == [.open, .waiting])
+        nav.tasksMode = .waiting
         nav.tasksFlagFilters = [.high]
         let tasksModel = IslandTasksFilterModel(app: app, page: tasksPage, projects: app.island.taskProjects, nav: nav, scope: .important)
         let taskCounts = tasksModel.computeCounts()
@@ -1549,7 +1550,7 @@ private struct TestProjectPickerHarness: View {
         let nav1 = IslandNav(storage: testDefaults)
         nav1.selectedProjects = ["tally", "security"]
         nav1.sourceFilter = .githubPR
-        nav1.tasksMode = .suggested
+        nav1.tasksMode = .waiting
         nav1.tasksGroupBy = .priority
         nav1.tasksFlagFilters = [.urgent, .high]
         nav1.priorityCombineMode = .both
@@ -1560,7 +1561,7 @@ private struct TestProjectPickerHarness: View {
         let nav2 = IslandNav(storage: testDefaults)
         #expect(nav2.selectedProjects == ["tally", "security"])
         #expect(nav2.sourceFilter == .githubPR)
-        #expect(nav2.tasksMode == .suggested)
+        #expect(nav2.tasksMode == .waiting)
         #expect(nav2.tasksGroupBy == .priority)
         #expect(nav2.tasksFlagFilters == [.urgent, .high])
         #expect(nav2.priorityCombineMode == .both)
@@ -1846,7 +1847,7 @@ private struct TestProjectPickerHarness: View {
         #expect(Symbol.thumbsUp.systemName == "hand.thumbsup")
         #expect(Symbol.thumbsDown.systemName == "hand.thumbsdown")
         let euStatus = try #require(allCounts.matchingStatuses.first { $0.id == "l-euai" })
-        let suggestedRow = try #require(euStatus.openTasks.first { $0.suggested })
+        let suggestedRow = try #require(euStatus.proposals.compactMap(\.suggestedTask).first)
         let began = Date(timeIntervalSince1970: 1_800_000_000)
         paneState.frozen = began
         paneState.send(.row(task: suggestedRow.id, .wontDo)) { _ in }
@@ -1878,6 +1879,175 @@ private struct TestProjectPickerHarness: View {
                 let measured = Self.size(sheet)
                 #expect(measured.width <= 375 && measured.height <= 640 && measured.height > 0)
             }
+        }
+    }
+
+    @Test func redesignThreeColumnsPlaybooksAndInlineContextsLayoutAndFilterCleanly() throws {
+        #expect(IslandTab.now.rawValue == "now" && IslandTab.now.title == "Today")
+        #expect(IslandTasksMode.allCases == [.open, .waiting])
+
+        var state = TodayFixtures.state(at: "11:30")
+        state.discovery = Discovery(
+            present: TodayKinds.linkable,
+            projectBriefKind: "~/prep/projectbrief",
+            attachmentKind: "~/prep/attachment",
+            playbookKind: "~/prep/playbook",
+            t3Start: true,
+            t3Send: true,
+            actionFunctions: [:]
+        )
+        let parent = Record(id: "l-refl", kind: TodayKinds.list, properties: ["name": "Reflection", "active": true], version: 1)
+        let child = Record(
+            id: "l-sec", kind: TodayKinds.list,
+            properties: ["name": "Security", "active": true, "parent": .string("\(TodayKinds.list)/l-refl")], version: 1)
+        let openTask = Record(
+            id: "t-sec-open", kind: TodayKinds.task,
+            properties: [
+                "name": "Audit SSO tokens", "status": "open", "list": .string("\(TodayKinds.list)/l-sec"),
+                "url": "https://github.com/acme/sec/pull/101",
+            ], version: 1)
+        let subtask = Record(
+            id: "t-sec-sub", kind: TodayKinds.task,
+            properties: [
+                "name": "Rotate signing key", "status": "open", "parent": .string("\(TodayKinds.task)/t-sec-open"),
+                "list": .string("\(TodayKinds.list)/l-sec"),
+            ], version: 1)
+        let propTask = Record(
+            id: "t-sec-prop", kind: TodayKinds.task,
+            properties: [
+                "name": "Add SAML audit alert", "status": "proposed", "list": .string("\(TodayKinds.list)/l-sec"),
+            ], version: 1)
+        let secBrief = Record(
+            id: "l-sec", kind: "~/prep/projectbrief",
+            properties: [
+                "project": .string("\(TodayKinds.list)/l-sec"),
+                "status": "ready",
+                "stateBand": "active",
+                "stateWord": "Active",
+                "summary": "SSO token audit underway.",
+                "nextMove": "Verify signing key rotation.",
+                "openPRs": .array([
+                    .object(["number": 101, "repo": "acme/sec", "title": "Rotate SSO tokens", "checks": "passing", "reviewState": "approved"])
+                ]),
+            ], version: 1)
+        let emergent = Record(
+            id: "emergent", kind: "~/prep/projectbrief",
+            properties: [
+                "status": "ready",
+                "stateBand": "needsyou",
+                "stateWord": "Emergent signal",
+                "summary": "Spike in auth retries on edge gateway.",
+                "nextMove": "Inspect edge auth logs.",
+            ], version: 1)
+        let attMeeting = Record(
+            id: "att-meet-1", kind: "~/prep/attachment",
+            properties: [
+                "target": "providers.substrate.reamde.dev/google/calendarevent/m-int",
+                "phase": "pre",
+                "status": "ready",
+                "badge": "Prepped",
+                "title": "Candidate Briefing",
+                "summary": "Review distributed systems architecture.",
+                "links": .array([.object(["id": "l-ashby", "label": "Ashby", "kind": "ashby", "url": "https://ashby.example/1"])]),
+                "sections": .array([.object(["id": "s-q", "title": "Questions", "body": "- Ask about consensus", "copyable": true, "defaultOpen": true])]),
+                "actions": .array([.object(["id": "a-mneme", "kind": "mnemechat", "label": "Ask Mneme", "prompt": "Brief me"])]),
+            ], version: 1)
+        let attQueued = Record(
+            id: "att-queued-1", kind: "~/prep/attachment",
+            properties: [
+                "target": .string("\(TodayKinds.task)/t-sec-open"),
+                "phase": "brief",
+                "status": "queued",
+                "scheduledFor": "2026-11-19T12:00:00Z",
+                "title": "Prep SSO audit",
+            ], version: 1)
+        let pb = Record(
+            id: "pb-interview", kind: "~/prep/playbook",
+            properties: [
+                "title": "Interview Prep & Scorecard",
+                "enabled": true,
+                "autonomy": "propose",
+                "instructions": "Collect Ashby & LinkedIn context 1h ahead.",
+                "triggerKind": "calendar",
+                "matcher": .object(["titleContains": "Interview"]),
+                "tools": .array([.string("ashby"), .string("linkedin")]),
+                "attachesTo": "event",
+                "runCount": 3,
+                "lastRunSummary": "Prepped 1 interview today.",
+            ], version: 1)
+        let evt = Record(
+            id: "m-int", kind: "providers.substrate.reamde.dev/google/calendarevent",
+            properties: [
+                "summary": "Backend Staff Interview",
+                "at": .string(TodayFixtures.stamp(TodayFixtures.at("14:00"))),
+                "endsAt": .string(TodayFixtures.stamp(TodayFixtures.at("15:00"))),
+            ], version: 1)
+        for rec in [parent, child, openTask, subtask, propTask, secBrief, emergent, attMeeting, attQueued, pb] {
+            state.linked.records["\(rec.kind)/\(rec.id)"] = rec
+        }
+        state.windows.meetings.append(evt)
+
+        let app = TodayFixtures.present(state, at: "11:30")
+        let tasksPage = try #require(app.island.tasksPage)
+        let updatesPage = try #require(app.island.updatesPage)
+        let nav = IslandNav()
+        let paneState = PaneViewState(showsDone: false)
+        nav.flip("now-meeting:m-int")
+        nav.flip("tasks-task:t-sec-open")
+
+        // Verify hierarchical parent selection in IslandFiltersSheet ("l-refl" + descendants)
+        // includes descendant ("l-sec") in flat Col 2 list with its parent breadcrumb and compacts to 1 chip.
+        let tasksModelPre = IslandTasksFilterModel(
+            app: app, page: tasksPage, projects: app.island.taskProjects, nav: nav, scope: .all)
+        let childMap = IslandProjectTreeHelper.childrenByParent(in: tasksModelPre.tree)
+        #expect(childMap["l-refl"]?.contains("l-sec") == true)
+        nav.selectedProjects = Set(["l-refl"] + IslandProjectTreeHelper.descendants(of: "l-refl", children: childMap))
+        let tasksModel = IslandTasksFilterModel(
+            app: app, page: tasksPage, projects: app.island.taskProjects, nav: nav, scope: .all)
+        let counts = tasksModel.computeCounts()
+        #expect(counts.groups.contains { $0.id == "l-sec" && $0.path == "Reflection" })
+        #expect(tasksModel.compactProjects.map(\.id) == ["l-refl"])
+        #expect(app.island.now.emergentBrief == nil)
+        #expect(app.island.now.queuedAttachments.count == 1)
+        #expect(updatesPage.emergentBrief != nil)
+        let secStatus = try #require(updatesPage.projectStatuses.first { $0.id == "l-sec" })
+        #expect(secStatus.openTaskCount == 1 && secStatus.path == "Reflection")
+        #expect(secStatus.proposals.count == 1 && secStatus.deltas.count == 1)
+        #expect(updatesPage.projectStatuses.allSatisfy { $0.openTasks.isEmpty })
+
+        nav.selectedProjects = []
+
+        for width: CGFloat in [375, 480] {
+            let nowView = IslandNowTab(app: app, scope: .constant(.all))
+                .padding(.horizontal, 14)
+                .environment(paneState)
+                .environment(nav)
+            let nowSize = Self.size(nowView, width: width)
+            #expect(nowSize.width <= width && nowSize.height > 0)
+
+            let tasksView = IslandTasksTab(app: app, page: tasksPage, projects: app.island.taskProjects, scope: .constant(.all))
+                .padding(.horizontal, 14)
+                .environment(paneState)
+                .environment(nav)
+            let tasksSize = Self.size(tasksView, width: width)
+            #expect(tasksSize.width <= width && tasksSize.height > 0)
+
+            let updatesView = IslandUpdatesTab(
+                app: app, page: updatesPage, feed: app.island.updates,
+                projects: app.island.updateProjects, scope: .constant(.all),
+                projectTree: app.island.updateProjectTree
+            )
+            .padding(.horizontal, 14)
+            .environment(paneState)
+            .environment(nav)
+            let updatesSize = Self.size(updatesView, width: width)
+            #expect(updatesSize.width <= width && updatesSize.height > 0)
+
+            let playbooksPanel = IslandDetailPanel(app: app, detail: .playbooks, presentation: .popup, close: {})
+                .environment(paneState)
+                .environment(nav)
+            let playbooksSize = Self.size(playbooksPanel, width: width)
+            #expect(playbooksSize.width <= width && playbooksSize.height > 0)
         }
     }
 }

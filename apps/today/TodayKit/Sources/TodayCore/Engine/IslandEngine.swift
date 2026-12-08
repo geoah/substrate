@@ -182,6 +182,7 @@ extension DayEngine {
             updates.projectStatuses.filter { status in
                 status.brief != nil || !status.openPRs.isEmpty || !status.activeThreads.isEmpty
                     || !status.sessions.isEmpty || !status.briefSessions.isEmpty
+                    || !status.deltas.isEmpty || !status.proposals.isEmpty
             }.map { IslandProjectOption.key($0.id) }
         )
         let updateIDs = Set(feed.entries.map { IslandProjectOption.key($0.projectID) }).union(statusIDs)
@@ -238,8 +239,11 @@ extension DayEngine {
                 start: clash.start,
                 end: clash.end)
         }
-        out.now.emergentBrief = emergentBrief()
+        out.now.emergentBrief = nil
         out.now.upcomingScheduledActions = upcomingScheduledActions()
+        out.now.queuedAttachments = day.queuedAttachments
+        out.attachments = day.attachments
+        out.playbooks = day.playbooks
         out.taskSuggestions = taskSuggestions
         out.scheduledActionsByTask = Dictionary(
             day.tasks.compactMap { task -> (String, [ScheduledActionItem])? in
@@ -250,6 +254,17 @@ extension DayEngine {
         out.projectBriefs = day.projectBriefs
         out.canStartT3 = day.discovery.t3Start == true || day.discovery.actionFunctions?[TodayKinds.t3Start] != nil
         out.canSendT3 = day.discovery.t3Send == true
+        out.meetingContexts = Dictionary(
+            todaysMeetings.map { ($0.id, meetingInlineContext(for: $0)) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let activeSessions = sessions.sorted { ($0.lastActive ?? .distantPast, $0.id) > ($1.lastActive ?? .distantPast, $1.id) }
+        out.taskContexts = Dictionary(
+            day.tasks.filter { $0.isOpen || $0.isProposed }.map {
+                ($0.id, taskInlineContext(for: $0, sessions: activeSessions, canStartT3: out.canStartT3, canSendT3: out.canSendT3))
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
         out.now.needsYou = needsYouItems(
             approvals: out.now.approvals, sessions: blocking, urgentTasks: urgent, topNext: out.now.topNext, urgentIDs: urgentIDs,
             facts: facts)
@@ -327,7 +342,7 @@ extension DayEngine {
         return out
     }
 
-    private func isActionableSuggestion(_ suggestion: Suggestion) -> Bool {
+    func isActionableSuggestion(_ suggestion: Suggestion) -> Bool {
         guard let reference = RecordReference(path: suggestion.target) else { return true }
         switch reference.kind {
         case TodayKinds.task:
@@ -501,41 +516,389 @@ extension DayEngine {
                         target: .approval(approval), primaryAction: accept, secondaryAction: reject))
             }
         }
-        var addedNext = 0
-        for item in topNext {
-            guard addedNext < 5 else { break }
-            let row = item.row
-            let taskID: String? =
-                switch row.body {
-                case let .heard(heard): heard.id
-                case .task: row.id.hasPrefix("task:") ? String(row.id.dropFirst("task:".count)) : row.id
-                default: nil
-                }
-            guard let taskID, !urgentIDs.contains(taskID), seenTaskIDs.insert(taskID).inserted else { continue }
-            let task = day.task(taskID)
-            let projectChip = task?.list.flatMap { chip($0) } ?? row.project
-            let project =
-                projectChip?.name
-                ?? row.project.map(\.name).map(IslandProjectOption.short)
-                ?? task?.list.flatMap(day.list).map(pathName).map(IslandProjectOption.short)
-            let contextLine = row.context.flatMap { ctx in projectChip?.name == ctx ? nil : ctx }
-            let detail = [projectChip == nil ? project : nil, contextLine, row.line].compactMap { $0 }.filter { !$0.isEmpty }
-                .joined(separator: " · ")
-            let tick: ButtonPresentation? = if case let .tick(button) = row.trailing { button } else { nil }
-            let isSuggested = task?.isProposed == true
-            let suggestedButtons = isSuggested ? OpenTasksPage.Row.suggestedButtons(taskID: taskID, title: row.title) : nil
-            let primaryAction: ButtonPresentation? = suggestedButtons?.keep ?? tick
-            let secondaryAction: ButtonPresentation? = suggestedButtons?.dismiss
-            items.append(
-                IslandNeedsYouItem(
-                    id: "next:" + taskID, kind: .actionTask, recordSymbol: taskRecordSymbol(for: task),
-                    originKind: task.flatMap { taskEnrichment($0).originKind }, flag: task?.flag, isUrgent: task?.urgent ?? false,
-                    isSuggested: isSuggested, title: row.title, subtitle: detail, recordPath: "\(TodayKinds.task)/\(taskID)",
-                    projectName: project, project: projectChip, target: .route(.task(taskID)), primaryAction: primaryAction,
-                    secondaryAction: secondaryAction))
-            addedNext += 1
-        }
         return items
+    }
+
+    private static func linkKind(for recordKind: RecordKind) -> ContextAttachment.Link.Kind {
+        switch recordKind {
+        case .githubPR: .pr
+        case .email: .email
+        case .slack: .thread
+        case .agentRun: .session
+        case .summary: .briefing
+        case .googleDoc, .notionPage, .linearIssue, .githubIssue: .doc
+        default: .other
+        }
+    }
+
+    private func prioritizedMeetingAttachments(for meeting: Meeting) -> [ContextAttachment] {
+        let ended = meeting.end <= now
+        let phaseOrder: [ContextAttachment.Phase: Int] =
+            ended
+            ? [.post: 0, .live: 1, .brief: 2, .digest: 3, .pre: 4]
+            : [.pre: 0, .live: 1, .brief: 2, .digest: 3, .post: 4]
+        let statusOrder: [ContextAttachment.Status: Int] = [
+            .ready: 0, .running: 1, .requested: 2, .waiting: 3, .queued: 4, .error: 5, .skipped: 6,
+        ]
+        return day.attachments(for: meeting).sorted { lhs, rhs in
+            let lhsRank = (statusOrder[lhs.status] ?? 9, phaseOrder[lhs.phase] ?? 9, -(lhs.updatedAt?.timeIntervalSince1970 ?? 0), lhs.id)
+            let rhsRank = (statusOrder[rhs.status] ?? 9, phaseOrder[rhs.phase] ?? 9, -(rhs.updatedAt?.timeIntervalSince1970 ?? 0), rhs.id)
+            return lhsRank < rhsRank
+        }
+    }
+
+    private func meetingBadge(for attachment: ContextAttachment?, dossier: Dossier?) -> (String?, InlineBadge.Tone) {
+        if let attachment {
+            let tone: InlineBadge.Tone =
+                switch attachment.status {
+                case .ready: .ok
+                case .waiting: .warning
+                case .error: .attention
+                case .queued, .requested, .running, .skipped: .neutral
+                }
+            if let badge = attachment.badge, !badge.isEmpty {
+                return (badge, tone)
+            }
+            let text: String =
+                switch attachment.status {
+                case .ready:
+                    attachment.phase == .post ? "Scorecard draft" : "Prepped"
+                case .waiting:
+                    attachment.phase == .post ? "Waiting on transcript" : "Waiting"
+                case .requested, .running:
+                    "Preparing…"
+                case .queued:
+                    attachment.scheduledFor.map { "Prep · \(clock($0))" } ?? "Queued"
+                case .error:
+                    "Prep failed"
+                case .skipped:
+                    "Skipped"
+                }
+            return (text, tone)
+        }
+        if let dossier, dossier.purpose != nil || !dossier.links.isEmpty || !dossier.raise.isEmpty || !dossier.raiseFrom.isEmpty {
+            return ("Prepped", .neutral)
+        }
+        return (nil, .neutral)
+    }
+
+    func meetingInlineContext(for meeting: Meeting) -> MeetingInlineContext {
+        let attachments = prioritizedMeetingAttachments(for: meeting)
+        let dossier = day.dossier(meeting)
+        let primary = attachments.first(where: { $0.status != .skipped }) ?? attachments.first
+        let (badge, tone) = meetingBadge(for: primary, dossier: dossier)
+
+        var links: [ContextAttachment.Link] = []
+        var seenLinks: Set<String> = []
+        func appendLink(_ link: ContextAttachment.Link) {
+            let key = [link.url ?? "", link.record ?? "", link.label].joined(separator: "|")
+            guard !key.isEmpty, seenLinks.insert(key).inserted else { return }
+            links.append(link)
+        }
+        for attachment in attachments where attachment.status != .skipped {
+            for link in attachment.links { appendLink(link) }
+        }
+        if let join = meeting.join, !join.isEmpty {
+            appendLink(ContextAttachment.Link(id: "meeting-join-\(meeting.id)", label: "Join meeting", kind: .other, url: join))
+        }
+        if let page = meeting.page, !page.isEmpty {
+            appendLink(ContextAttachment.Link(id: "meeting-page-\(meeting.id)", label: "Calendar invite", kind: .other, url: page))
+        }
+        if let dossier {
+            for (index, invite) in dossier.invite.enumerated() {
+                appendLink(
+                    ContextAttachment.Link(
+                        id: "dossier-invite-\(index)", label: invite.title, kind: .other, url: invite.url))
+            }
+            for link in dossier.links {
+                let kind = Self.linkKind(for: RecordKind.classify(path: link.record, source: link.url))
+                appendLink(
+                    ContextAttachment.Link(
+                        id: "dossier-\(link.id)",
+                        label: link.title ?? link.label,
+                        kind: kind,
+                        url: link.url,
+                        record: link.record,
+                        subtitle: link.why ?? link.quote
+                    )
+                )
+            }
+        }
+
+        var sections: [ContextAttachment.Section] = []
+        var seenSections: Set<String> = []
+        for attachment in attachments where attachment.status != .skipped {
+            for section in attachment.sections where seenSections.insert(section.id).inserted {
+                sections.append(section)
+            }
+        }
+        if let dossier {
+            let raises = dossier.raise + dossier.raiseFrom.map(\.text)
+            if !raises.isEmpty {
+                let body = raises.map { "- \($0)" }.joined(separator: "\n")
+                let secID = "dossier-raises-\(meeting.id)"
+                if seenSections.insert(secID).inserted {
+                    sections.append(
+                        ContextAttachment.Section(
+                            id: secID, title: "Topics & questions", body: body, copyable: true,
+                            defaultOpen: attachments.isEmpty
+                        )
+                    )
+                }
+            }
+        }
+
+        var actions: [ContextAttachment.Action] = []
+        var seenActions: Set<String> = []
+        for attachment in attachments where attachment.status != .skipped {
+            for action in attachment.actions where seenActions.insert(action.id).inserted {
+                actions.append(action)
+            }
+        }
+        if !actions.contains(where: { $0.kind == .mnemechat }) {
+            let summaryText = primary?.summary ?? dossier?.purpose
+            let prompt =
+                summaryText.map { "Help with meeting \"\(meeting.title)\" (\(clock(meeting.start))–\(clock(meeting.end))).\n\nContext: \($0)" }
+                ?? "Help me prepare for or follow up on \"\(meeting.title)\" (\(clock(meeting.start))–\(clock(meeting.end)))."
+            actions.append(
+                ContextAttachment.Action(
+                    id: "default-mneme-meeting-\(meeting.id)", kind: .mnemechat, label: "Ask Mneme", prompt: prompt))
+        }
+
+        let summary =
+            primary?.summary.flatMap { $0.isEmpty ? nil : $0 }
+            ?? attachments.compactMap(\.summary).first(where: { !$0.isEmpty })
+            ?? dossier?.purpose
+
+        return MeetingInlineContext(
+            id: meeting.id,
+            badge: badge,
+            badgeTone: tone,
+            summary: summary,
+            links: links,
+            sections: sections,
+            actions: actions,
+            attachments: attachments,
+            dossierID: dossier?.id
+        )
+    }
+
+    func taskInlineContext(
+        for task: TaskItem,
+        sessions orderedSessions: [AgentSession],
+        canStartT3: Bool,
+        canSendT3: Bool
+    ) -> TaskInlineContext {
+        let taskKeys = placeKeys(task)
+        let matchingSessions = orderedSessions.filter { session in
+            guard !session.putAway else { return false }
+            let sessionKeys = Set(session.links.compactMap(DayEngine.placeKey))
+            if !taskKeys.isEmpty && !taskKeys.isDisjoint(with: sessionKeys) { return true }
+            if session.links.contains(where: { link in
+                link == task.path || link == task.id || link.hasSuffix("/\(task.id)")
+                    || (task.origin != nil && link == task.origin)
+                    || task.artifacts.contains(link)
+            }) {
+                return true
+            }
+            if let details = task.details, !details.isEmpty {
+                if details.contains(session.id) { return true }
+                if let tid = session.resolvedThreadID, !tid.isEmpty, details.contains(tid) { return true }
+            }
+            return false
+        }.sorted { lhs, rhs in
+            if lhs.holds != rhs.holds { return lhs.holds }
+            return (lhs.lastActive ?? .distantPast, lhs.id) > (rhs.lastActive ?? .distantPast, rhs.id)
+        }
+
+        let prep = day.preps[task.path]
+        let attachments = day.attachments(forTarget: task.path)
+        let primaryAttachment = attachments.first(where: { $0.status == .ready }) ?? attachments.first(where: { $0.status != .skipped })
+
+        var links: [ContextAttachment.Link] = []
+        var seenLinks: Set<String> = []
+        func appendLink(_ link: ContextAttachment.Link) {
+            let key = [link.url ?? "", link.record ?? "", link.label].joined(separator: "|")
+            guard !key.isEmpty, seenLinks.insert(key).inserted else { return }
+            links.append(link)
+        }
+        for attachment in attachments where attachment.status != .skipped {
+            for link in attachment.links { appendLink(link) }
+        }
+        if let origin = task.origin {
+            let sourceLinks = day.links(for: origin)
+            let kind = Self.linkKind(for: RecordKind.classify(path: origin, source: day.sources[origin]?.name, links: sourceLinks))
+            if sourceLinks.isEmpty {
+                let name = day.sources[origin]?.name ?? RecordReference(path: origin)?.kind.split(separator: "/").last.map(String.init)?.capitalized ?? "Source"
+                appendLink(ContextAttachment.Link(id: "origin-\(origin)", label: name, kind: kind, url: day.sources[origin]?.url, record: origin))
+            } else {
+                for (index, sl) in sourceLinks.enumerated() {
+                    appendLink(ContextAttachment.Link(id: "origin-\(index)-\(origin)", label: sl.title, kind: kind, url: sl.url, record: origin))
+                }
+            }
+        }
+        for artifact in task.artifacts {
+            let sourceLinks = day.links(for: artifact)
+            let kind = Self.linkKind(for: RecordKind.classify(path: artifact, source: day.sources[artifact]?.name, links: sourceLinks))
+            if sourceLinks.isEmpty {
+                let name = day.sources[artifact]?.name ?? RecordReference(path: artifact)?.recordID ?? "Artifact"
+                appendLink(ContextAttachment.Link(id: "artifact-\(artifact)", label: name, kind: kind, url: day.sources[artifact]?.url, record: artifact))
+            } else {
+                for (index, sl) in sourceLinks.enumerated() {
+                    appendLink(ContextAttachment.Link(id: "artifact-\(index)-\(artifact)", label: sl.title, kind: kind, url: sl.url, record: artifact))
+                }
+            }
+        }
+        if let rawURL = task.url?.trimmingCharacters(in: .whitespacesAndNewlines), !rawURL.isEmpty {
+            let label = URL(string: rawURL).map(SourcePages.name(of:)) ?? "Open link"
+            appendLink(ContextAttachment.Link(id: "task-url-\(task.id)", label: label, kind: rawURL.contains("/pull/") ? .pr : .other, url: rawURL))
+        }
+        if let prep {
+            for sourcePath in prep.sources {
+                let sourceLinks = day.links(for: sourcePath)
+                let kind = Self.linkKind(for: RecordKind.classify(path: sourcePath, source: day.sources[sourcePath]?.name, links: sourceLinks))
+                let label = day.sources[sourcePath]?.name ?? RecordReference(path: sourcePath)?.recordID ?? "Source"
+                appendLink(
+                    ContextAttachment.Link(id: "prep-src-\(sourcePath)", label: label, kind: kind, url: day.sources[sourcePath]?.url, record: sourcePath))
+            }
+        }
+
+        var sections: [ContextAttachment.Section] = []
+        var seenSections: Set<String> = []
+        for attachment in attachments where attachment.status != .skipped {
+            for section in attachment.sections where seenSections.insert(section.id).inserted {
+                sections.append(section)
+            }
+        }
+        if let prep, !prep.missingChecks.isEmpty, seenSections.insert("prep-checks-\(prep.id)").inserted {
+            sections.append(
+                ContextAttachment.Section(
+                    id: "prep-checks-\(prep.id)", title: "Missing checks",
+                    body: prep.missingChecks.map { "- \($0)" }.joined(separator: "\n"),
+                    copyable: false, defaultOpen: false
+                )
+            )
+        }
+
+        var summary: String? = primaryAttachment?.summary.flatMap { $0.isEmpty ? nil : $0 }
+        if summary == nil {
+            summary = attachments.compactMap(\.summary).first { !$0.isEmpty }
+        }
+        if summary == nil, let prepSummary = prep?.summary, !prepSummary.isEmpty {
+            summary = prepSummary
+        }
+        if summary == nil, let details = task.details, !details.isEmpty {
+            summary = details
+        }
+
+        var actions: [ContextAttachment.Action] = []
+        var seenActions: Set<String> = []
+        for attachment in attachments where attachment.status != .skipped {
+            for action in attachment.actions where seenActions.insert(action.id).inserted {
+                actions.append(action)
+            }
+        }
+
+        let projectName = t3ProjectName(for: task)
+        if !actions.contains(where: { $0.kind == .t3send || $0.kind == .t3start }) {
+            if let linkedSession = matchingSessions.first {
+                if canSendT3, let threadID = linkedSession.resolvedThreadID {
+                    actions.append(
+                        ContextAttachment.Action(
+                            id: "default-t3send-\(task.id)",
+                            kind: .t3send,
+                            label: "Continue T3",
+                            summary: linkedSession.question ?? linkedSession.lastLine,
+                            url: linkedSession.url,
+                            prompt: "Continue on: \(task.name)",
+                            payload: [
+                                "threadId": .string(threadID),
+                                "taskId": .string(task.id),
+                            ]
+                        )
+                    )
+                } else if let url = linkedSession.url {
+                    actions.append(
+                        ContextAttachment.Action(
+                            id: "default-t3open-\(task.id)",
+                            kind: .openurl,
+                            label: "Open in T3",
+                            url: url
+                        )
+                    )
+                }
+            } else if canStartT3 && (task.isOpen || task.isProposed) {
+                let prompt =
+                    task.details.flatMap { $0.isEmpty ? nil : "\(task.name)\n\n\($0)" }
+                    ?? task.name
+                actions.append(
+                    ContextAttachment.Action(
+                        id: "default-t3start-\(task.id)",
+                        kind: .t3start,
+                        label: "Start T3",
+                        prompt: prompt,
+                        payload: [
+                            "project": .string(projectName),
+                            "taskId": .string(task.id),
+                        ]
+                    )
+                )
+            }
+        }
+
+        let originTakesReply = task.origin.map { ReplyPlaces.takesReply($0) } ?? false
+        let originKindIsComms =
+            task.origin.map {
+                let kind = RecordKind.classify(path: $0)
+                return kind == .email || kind == .slack
+            } ?? false
+        let isCommsTask =
+            originTakesReply
+            || originKindIsComms
+            || links.contains(where: { $0.kind == .email || $0.kind == .thread })
+        if isCommsTask && !actions.contains(where: { $0.kind == .draftreply }) {
+            let replyTarget = links.first(where: { $0.kind == .email || $0.kind == .thread })
+            let prompt =
+                summary.map { "Draft a reply for \"\(task.name)\".\n\nContext: \($0)" }
+                ?? "Draft a reply for \"\(task.name)\"."
+            actions.append(
+                ContextAttachment.Action(
+                    id: "default-draftreply-\(task.id)",
+                    kind: .draftreply,
+                    label: "Draft reply",
+                    summary: replyTarget?.label,
+                    url: replyTarget?.url,
+                    prompt: prompt
+                )
+            )
+        }
+
+        if !actions.contains(where: { $0.kind == .mnemechat }) {
+            let prompt =
+                summary.map { "Help with task \"\(task.name)\".\n\nContext: \($0)" }
+                ?? "Help with task \"\(task.name)\"."
+            actions.append(
+                ContextAttachment.Action(
+                    id: "default-mneme-\(task.id)",
+                    kind: .mnemechat,
+                    label: "Ask Mneme",
+                    prompt: prompt
+                )
+            )
+        }
+
+        return TaskInlineContext(
+            id: task.id,
+            sessions: matchingSessions,
+            prep: prep,
+            attachments: attachments,
+            links: links,
+            sections: sections,
+            actions: actions,
+            summary: summary,
+            badge: primaryAttachment?.badge,
+            t3Project: projectName
+        )
     }
 
     private func buildProjectTree(

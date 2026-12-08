@@ -111,13 +111,15 @@ struct DayScreen<Notices: View>: View {
         let id = UUID()
         var door: ChatDoor
         var message: String?
+        var autoSend: Bool
         /// It was opened with no words to send: to write in.
         let writes: Bool
 
-        init(door: ChatDoor, message: String?) {
+        init(door: ChatDoor, message: String?, autoSend: Bool = true) {
             self.door = door
             self.message = message
-            writes = message == nil
+            self.autoSend = autoSend
+            writes = message == nil || !autoSend
         }
     }
 
@@ -460,10 +462,23 @@ struct DayScreen<Notices: View>: View {
             if chatScreen != nil {
                 { door, message in
                     if usesIsland {
-                        openIslandChat(door: door, message: message, push: pushInsideSheet)
+                        openIslandChat(door: door, message: message, autoSend: true, push: pushInsideSheet)
                     } else {
                         state.flush()
                         asking = Asking(door: door, message: message)
+                    }
+                }
+            } else {
+                nil
+            }
+        let draftChatHandler: (@MainActor @Sendable (ChatDoor, String) -> Void)? =
+            if chatScreen != nil {
+                { door, prompt in
+                    if usesIsland {
+                        openIslandChat(door: door, message: prompt, autoSend: false, push: pushInsideSheet)
+                    } else {
+                        state.flush()
+                        asking = Asking(door: door, message: prompt, autoSend: false)
                     }
                 }
             } else {
@@ -499,7 +514,8 @@ struct DayScreen<Notices: View>: View {
             openURL: { address in
                 if let url = URL(string: address) { openURL(url) }
             },
-            chat: chatHandler)
+            chat: chatHandler,
+            draftChat: draftChatHandler)
     }
 
     /// Opens a conversation over the day, replacing or pushing onto the unified `IslandSheet` stack.
@@ -516,9 +532,9 @@ struct DayScreen<Notices: View>: View {
         }
     }
 
-    private func openIslandChat(door: ChatDoor, message: String?, push: Bool) {
+    private func openIslandChat(door: ChatDoor, message: String?, autoSend: Bool = true, push: Bool) {
         state.flush()
-        let request = Asking(door: door, message: message)
+        let request = Asking(door: door, message: message, autoSend: autoSend)
         asking = request
         if push {
             nav.pushSheet(.chat(id: request.id))
@@ -1078,7 +1094,7 @@ struct DayScreen<Notices: View>: View {
     @ViewBuilder private func conversation(_ door: ChatDoor, request: UUID?, closes: Bool, writes: Bool) -> some View {
         if let chatScreen {
             chatScreen.make(
-                door, { take(request) },
+                door, { take(request) }, { takeDraft(request) },
                 closes
                     ? {
                         if asking?.id == request { asking = nil }
@@ -1090,12 +1106,20 @@ struct DayScreen<Notices: View>: View {
         }
     }
 
-    /// The words a request was made with, once: they are the conversation's from here.
+    /// The words a request was made with, once, when auto-sending.
     private func take(_ request: UUID?) -> String? {
-        guard let request, var asked = asking, asked.id == request, let message = asked.message else { return nil }
+        guard let request, var asked = asking, asked.id == request, asked.autoSend, let message = asked.message else { return nil }
         asked.message = nil
         asking = asked
         return message
+    }
+
+    /// Draft words handed into the composer without auto-sending.
+    private func takeDraft(_ request: UUID?) -> String? {
+        guard let request, var asked = asking, asked.id == request, !asked.autoSend, let draft = asked.message else { return nil }
+        asked.message = nil
+        asking = asked
+        return draft
     }
 
     /// The conversation in a column of its own, beside the day: the day's,

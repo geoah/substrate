@@ -345,17 +345,25 @@ extension DayEngine {
         let stale = day.stale.first.map { source in
             StaleNote("\(source.name) has not synced" + (source.since.map { " since \(dated($0))" } ?? "") + ".")
         }
-        let statuses = updateProjectStatuses(tasks: tasks)
+        let built = updateProjectStatusesWithUnfiled(tasks: tasks, groups: groups)
         return UpdatesPage(
-            coverage: "Since \(dateTime(stoppedAt)).", stale: stale, groups: groups, projectStatuses: statuses,
+            coverage: "Since \(dateTime(stoppedAt)).", stale: stale, groups: groups, projectStatuses: built.statuses,
+            emergentBrief: emergentBrief(), unfiledProposals: built.unfiledProposals,
             quiet: quiet.isEmpty || count == 0 ? nil : "\(Words.num(quiet.count)) had nothing: \(Words.list(quiet.map(\.name))).",
             gotIt: new > 0 ? ButtonPresentation("Got it, all read", role: .primary, wide: true, command: .readUpdates) : nil,
             read: new > 0 ? nil : nightReadAt.map { "Read at \(clock($0))." }, empty: projects.isEmpty ? "Nothing came in since you stopped." : nil)
     }
 
-    /// Living briefs, open PRs, active threads, active coding sessions, and open/proposed tasks
-    /// grouped per project so Updates surfaces active project status even with zero digest items.
-    func updateProjectStatuses(tasks: OpenTasksPage? = nil) -> [UpdatesPage.ProjectStatus] {
+    /// Living briefs, deltas (PRs, active threads, T3/agent sessions, activity feed, ready attachments),
+    /// and proposals (suggested tasks & patch suggestions) grouped per project without duplicating open tasks.
+    func updateProjectStatuses(tasks: OpenTasksPage? = nil, groups: [UpdatesPage.Group] = []) -> [UpdatesPage.ProjectStatus] {
+        updateProjectStatusesWithUnfiled(tasks: tasks, groups: groups).statuses
+    }
+
+    private func updateProjectStatusesWithUnfiled(
+        tasks: OpenTasksPage? = nil,
+        groups: [UpdatesPage.Group] = []
+    ) -> (statuses: [UpdatesPage.ProjectStatus], unfiledProposals: [UpdatesPage.ProjectStatus.Proposal]) {
         let tasksPage = tasks ?? openTasksPage
         let tasksByKey = Dictionary(
             tasksPage.everything.map { (IslandProjectOption.key($0.id), $0.rows) },
@@ -379,6 +387,160 @@ extension DayEngine {
             sessionsByKey[key, default: []].append(session)
         }
 
+        var feedByKey: [String: [UpdateItem]] = [:]
+        for group in groups {
+            for row in group.rows {
+                let key = row.id == TodayKinds.unfiled || row.id == OpenTasksPage.noProject ? TodayKinds.unfiled : row.id
+                feedByKey[key, default: []].append(contentsOf: row.items)
+            }
+        }
+
+        var attachmentsByKey: [String: [ContextAttachment]] = [:]
+        for attachment in day.attachments where attachment.status == .ready {
+            guard let target = attachment.target, let ref = RecordReference(path: target) else { continue }
+            if ref.kind == TodayKinds.list, let list = day.list(ref.recordID) {
+                attachmentsByKey[list.id, default: []].append(attachment)
+            } else if ref.kind == TodayKinds.task, let task = day.task(ref.recordID) {
+                let key = task.list.flatMap { day.list($0)?.id } ?? TodayKinds.unfiled
+                attachmentsByKey[key, default: []].append(attachment)
+            }
+        }
+
+        var patchProposalsByKey: [String: [UpdatesPage.ProjectStatus.Proposal]] = [:]
+        for suggestion in day.suggestions.filter(isActionableSuggestion).sorted(by: { $0.id < $1.id }) {
+            let approval = patchPresentation(suggestion)
+            guard case let .patch(id, _, targetPath, targetTitle, summary, rationale, _, accept, reject) = approval,
+                let ref = RecordReference(path: targetPath)
+            else { continue }
+            let projectKey: String
+            let originKind: RecordKind?
+            if ref.kind == TodayKinds.list {
+                projectKey = day.list(ref.recordID)?.id ?? TodayKinds.unfiled
+                originKind = nil
+            } else if ref.kind == TodayKinds.task, let task = day.task(ref.recordID) {
+                projectKey = task.list.flatMap { day.list($0)?.id } ?? TodayKinds.unfiled
+                originKind = taskEnrichment(task).originKind
+            } else {
+                projectKey = TodayKinds.unfiled
+                originKind = nil
+            }
+            let detail = [summary, rationale].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            patchProposalsByKey[projectKey, default: []].append(
+                UpdatesPage.ProjectStatus.Proposal(
+                    id: "patch:" + id,
+                    kind: .patchRequest,
+                    title: targetTitle,
+                    subtitle: detail.isEmpty ? nil : detail,
+                    badge: summary,
+                    recordPath: targetPath,
+                    projectID: projectKey == TodayKinds.unfiled ? nil : projectKey,
+                    originKind: originKind,
+                    patchApproval: approval,
+                    primaryAction: accept,
+                    secondaryAction: reject
+                )
+            )
+        }
+
+        func suggestedProposal(from row: OpenTasksPage.Row, projectID: String?) -> UpdatesPage.ProjectStatus.Proposal {
+            let buttons = OpenTasksPage.Row.suggestedButtons(taskID: row.id, title: row.title)
+            return UpdatesPage.ProjectStatus.Proposal(
+                id: "suggested:" + row.id,
+                kind: .suggestedTask,
+                title: row.title,
+                subtitle: row.line ?? day.task(row.id)?.details,
+                badge: "Suggested",
+                recordPath: "\(TodayKinds.task)/\(row.id)",
+                projectID: projectID,
+                originKind: row.originKind,
+                suggestedTask: row,
+                primaryAction: buttons.keep,
+                secondaryAction: buttons.dismiss
+            )
+        }
+
+        func makeDeltas(
+            openPRs: [ProjectBrief.LinkedPR],
+            activeThreads: [ProjectBrief.LinkedThread],
+            projectSessions: [AgentSession],
+            briefSessions: [ProjectBrief.LinkedSessionRef],
+            feedItems: [UpdateItem],
+            readyAttachments: [ContextAttachment]
+        ) -> [UpdatesPage.ProjectStatus.Delta] {
+            var items: [UpdatesPage.ProjectStatus.Delta] = []
+            for pr in openPRs {
+                let meta = [pr.repo, pr.number.map { "#\($0)" }, pr.author, pr.checks, pr.reviewState]
+                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                items.append(
+                    UpdatesPage.ProjectStatus.Delta(
+                        id: "pr:\(pr.id)", kind: .pr, title: pr.title,
+                        subtitle: meta.isEmpty ? nil : meta, badge: pr.state,
+                        url: pr.url, recordPath: pr.path, waitingOnMe: pr.reviewState == "review_required",
+                        pr: pr
+                    )
+                )
+            }
+            for thread in activeThreads {
+                let meta = [thread.channel, thread.author, thread.summary]
+                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                items.append(
+                    UpdatesPage.ProjectStatus.Delta(
+                        id: "thread:\(thread.id)", kind: .thread, title: thread.title,
+                        subtitle: meta.isEmpty ? nil : meta,
+                        badge: thread.waitingOnMe ? "Waiting on you" : nil,
+                        url: thread.url, waitingOnMe: thread.waitingOnMe,
+                        thread: thread
+                    )
+                )
+            }
+            for session in projectSessions {
+                let meta = [session.tool, session.host, session.question ?? session.lastLine]
+                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                items.append(
+                    UpdatesPage.ProjectStatus.Delta(
+                        id: "session:\(session.id)", kind: .session, title: session.name,
+                        subtitle: meta.isEmpty ? nil : meta, badge: session.state.rawValue.capitalized,
+                        timestamp: session.lastActive, url: session.url, recordPath: session.path,
+                        waitingOnMe: session.needsOwner, session: session
+                    )
+                )
+            }
+            let seenSessionIDs = Set(projectSessions.map(\.id))
+            for briefSession in briefSessions where !seenSessionIDs.contains(briefSession.id) {
+                let meta = [briefSession.tool, briefSession.host, briefSession.lastLine]
+                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                items.append(
+                    UpdatesPage.ProjectStatus.Delta(
+                        id: "briefsession:\(briefSession.id)", kind: .briefSession, title: briefSession.title,
+                        subtitle: meta.isEmpty ? nil : meta, badge: briefSession.state?.capitalized,
+                        url: briefSession.url, briefSession: briefSession
+                    )
+                )
+            }
+            for feedItem in feedItems {
+                let meta = [feedItem.source, feedItem.day ?? feedItem.time].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                items.append(
+                    UpdatesPage.ProjectStatus.Delta(
+                        id: "feed:\(feedItem.id)", kind: .activity, title: feedItem.text,
+                        subtitle: meta.isEmpty ? nil : meta, timestamp: feedItem.at,
+                        url: feedItem.links.first?.url, recordPath: feedItem.recordPath,
+                        feedItem: feedItem
+                    )
+                )
+            }
+            for attachment in readyAttachments {
+                items.append(
+                    UpdatesPage.ProjectStatus.Delta(
+                        id: "attachment:\(attachment.id)", kind: .attachment, title: attachment.title,
+                        subtitle: attachment.summary, badge: attachment.badge ?? "Prepped",
+                        timestamp: attachment.updatedAt, url: attachment.links.first?.url, recordPath: attachment.target,
+                        attachment: attachment
+                    )
+                )
+            }
+            return items
+        }
+
         let hasBriefAddon = !(day.discovery.projectBriefKind ?? "").isEmpty
 
         func status(for list: ListItem) -> UpdatesPage.ProjectStatus? {
@@ -387,11 +549,17 @@ extension DayEngine {
             let activeThreads = brief?.activeThreads ?? []
             let projectSessions = sessionsByKey[list.id] ?? []
             let briefSessions = brief?.sessions ?? []
-            let openTasks = tasksByKey[list.id] ?? []
-            guard
-                brief != nil || !openPRs.isEmpty || !activeThreads.isEmpty || !projectSessions.isEmpty
-                    || !briefSessions.isEmpty || !openTasks.isEmpty
-            else {
+            let feedItems = feedByKey[list.id] ?? []
+            let readyAttachments = attachmentsByKey[list.id] ?? []
+            let allTaskRows = tasksByKey[list.id] ?? []
+            let regularOpenRows = allTaskRows.filter { !$0.suggested }
+            let suggestedProposals = allTaskRows.filter(\.suggested).map { suggestedProposal(from: $0, projectID: list.id) }
+            let proposals = suggestedProposals + (patchProposalsByKey[list.id] ?? [])
+            let deltas = makeDeltas(
+                openPRs: openPRs, activeThreads: activeThreads,
+                projectSessions: projectSessions, briefSessions: briefSessions,
+                feedItems: feedItems, readyAttachments: readyAttachments)
+            guard brief != nil || !deltas.isEmpty || !proposals.isEmpty else {
                 return nil
             }
             let ancestors = self.projects.ancestors(of: list.id).reversed().compactMap { day.list($0)?.name }
@@ -417,7 +585,12 @@ extension DayEngine {
                 activeThreads: activeThreads,
                 sessions: projectSessions,
                 briefSessions: briefSessions,
-                openTasks: openTasks
+                openTasks: [],
+                openTaskCount: regularOpenRows.count,
+                proposals: proposals,
+                deltas: deltas,
+                feedItems: feedItems,
+                readyAttachments: readyAttachments
             )
         }
 
@@ -444,19 +617,34 @@ extension DayEngine {
             if let entry = status(for: list) { out.append(entry) }
         }
         let unlinkedSessions = sessionsByKey[TodayKinds.unfiled] ?? []
-        let unlinkedTasks = tasksByKey[TodayKinds.unfiled] ?? []
-        if !unlinkedSessions.isEmpty || !unlinkedTasks.isEmpty {
+        let unlinkedFeed = feedByKey[TodayKinds.unfiled] ?? []
+        let unlinkedAttachments = attachmentsByKey[TodayKinds.unfiled] ?? []
+        let unlinkedTaskRows = tasksByKey[TodayKinds.unfiled] ?? []
+        let unlinkedOpenCount = unlinkedTaskRows.filter { !$0.suggested }.count
+        let unfiledProposals =
+            unlinkedTaskRows.filter(\.suggested).map { suggestedProposal(from: $0, projectID: nil) }
+            + (patchProposalsByKey[TodayKinds.unfiled] ?? [])
+        let unlinkedDeltas = makeDeltas(
+            openPRs: [], activeThreads: [],
+            projectSessions: unlinkedSessions, briefSessions: [],
+            feedItems: unlinkedFeed, readyAttachments: unlinkedAttachments)
+        if !unlinkedDeltas.isEmpty {
             out.append(
                 UpdatesPage.ProjectStatus(
                     id: TodayKinds.unfiled,
                     name: "Unlinked",
                     active: true,
                     sessions: unlinkedSessions,
-                    openTasks: unlinkedTasks
+                    openTasks: [],
+                    openTaskCount: unlinkedOpenCount,
+                    proposals: [],
+                    deltas: unlinkedDeltas,
+                    feedItems: unlinkedFeed,
+                    readyAttachments: unlinkedAttachments
                 )
             )
         }
-        return out
+        return (out, unfiledProposals)
     }
 
     // MARK: Earlier today

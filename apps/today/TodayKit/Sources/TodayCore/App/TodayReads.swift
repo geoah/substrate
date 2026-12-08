@@ -87,34 +87,24 @@ enum TodayReads {
         } catch let error as ServerError where error.status == 403 {
             found.memoryRelations = false
         }
-        var prepBriefKind = ""
-        for candidate in TodayKinds.prepBriefCandidates {
-            do {
-                if try await declaration(client, candidate) != nil {
-                    prepBriefKind = candidate
-                    break
+        func probeCandidates(_ candidates: [String]) async throws -> String {
+            for candidate in candidates {
+                do {
+                    if try await declaration(client, candidate) != nil {
+                        return candidate
+                    }
+                } catch is InsufficientScope {
+                    continue
+                } catch let error as ServerError where error.status == 403 || error.status == 404 {
+                    continue
                 }
-            } catch is InsufficientScope {
-                continue
-            } catch let error as ServerError where error.status == 403 || error.status == 404 {
-                continue
             }
+            return ""
         }
-        found.prepBriefKind = prepBriefKind
-        var projectBriefKind = ""
-        for candidate in TodayKinds.projectBriefCandidates {
-            do {
-                if try await declaration(client, candidate) != nil {
-                    projectBriefKind = candidate
-                    break
-                }
-            } catch is InsufficientScope {
-                continue
-            } catch let error as ServerError where error.status == 403 || error.status == 404 {
-                continue
-            }
-        }
-        found.projectBriefKind = projectBriefKind
+        found.prepBriefKind = try await probeCandidates(TodayKinds.prepBriefCandidates)
+        found.projectBriefKind = try await probeCandidates(TodayKinds.projectBriefCandidates)
+        found.attachmentKind = try await probeCandidates(TodayKinds.attachmentCandidates)
+        found.playbookKind = try await probeCandidates(TodayKinds.playbookCandidates)
         do {
             found.scheduledActions = try await declaration(client, TodayKinds.scheduledAction) != nil
         } catch is InsufficientScope {

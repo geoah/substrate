@@ -677,6 +677,37 @@ public extension TodayApp {
                 baseInput: [threadKey: .string(threadID), promptKey: .string(trimmedPrompt)],
                 primaryKey: threadID, prompt: trimmedPrompt, taskID: taskID, listID: listID,
                 day: day, state: state, out: &out)
+        case let .runAttachment(id, version):
+            let existing = day.attachments.first { $0.id == id }
+            let kind = (day.discovery.attachmentKind?.isEmpty == false ? day.discovery.attachmentKind : nil) ?? existing?.kind
+            guard let kind, !kind.isEmpty, day.discovery.holds(kind) || existing != nil else { break }
+            wrote(writes.runAttachment(kind: kind, id: id, version: existing?.version ?? version))
+        case let .skipAttachment(id, version):
+            let existing = day.attachments.first { $0.id == id }
+            let kind = (day.discovery.attachmentKind?.isEmpty == false ? day.discovery.attachmentKind : nil) ?? existing?.kind
+            guard let kind, !kind.isEmpty, day.discovery.holds(kind) || existing != nil else { break }
+            wrote(writes.skipAttachment(kind: kind, id: id, version: existing?.version ?? version))
+        case let .togglePlaybook(id, version, enabled):
+            let existing = day.playbooks.first { $0.id == id }
+            let kind = (day.discovery.playbookKind?.isEmpty == false ? day.discovery.playbookKind : nil) ?? existing?.kind
+            guard let kind, !kind.isEmpty, day.discovery.holds(kind) || existing != nil else { break }
+            wrote(writes.togglePlaybook(kind: kind, id: id, version: existing?.version ?? version, enabled: enabled))
+        case let .callAttachmentFunction(attachmentID, actionID, callable, label, input):
+            guard !callable.isEmpty else { break }
+            guard state.linked.link?.signedIn == true else {
+                out.append(.t3Dispatched(id: "\(attachmentID):\(actionID)", error: "You are signed out. Nothing was sent."))
+                break
+            }
+            guard state.linked.link?.online != false else {
+                out.append(.t3Dispatched(id: "\(attachmentID):\(actionID)", error: "You are offline. Nothing was sent."))
+                break
+            }
+            let key = T3Dispatch.deterministicKey(
+                callable: callable, primary: attachmentID, secondary: actionID, tertiary: nil, prompt: label)
+            let dispatch = T3Dispatch(
+                id: key, callable: callable, input: input, fallbackInput: nil,
+                idempotencyKey: key, label: label)
+            out.append(.t3Dispatching(dispatch))
         }
 
         if drafts != state.drafts { out.append(.drafted(drafts)) }
@@ -730,8 +761,8 @@ public extension TodayApp {
             if let override = payloads[action.id] {
                 for (key, value) in override {
                     if case let .string(text) = value,
-                       text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                       descriptor.arguments.first(where: { $0.name == key })?.required != true
+                        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                        descriptor.arguments.first(where: { $0.name == key })?.required != true
                     {
                         merged[key] = nil
                     } else if case .null = value {
@@ -780,16 +811,17 @@ public extension TodayApp {
     private static func validatePrepPayload(_ payload: JSONObject, against descriptor: FunctionDescriptor) -> String? {
         for arg in descriptor.arguments {
             let val = payload[arg.name]
-            let present: Bool = switch val {
-            case nil, .some(.null): false
-            case let .some(.string(text)): !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            case let .some(.array(items)): !items.isEmpty
-            default: true
-            }
+            let present: Bool =
+                switch val {
+                case nil, .some(.null): false
+                case let .some(.string(text)): !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                case let .some(.array(items)): !items.isEmpty
+                default: true
+                }
             if arg.required && !present { return "\(arg.name) is required." }
             if !arg.enumValues.isEmpty, case let .some(.string(text)) = val,
-               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               !arg.enumValues.contains(text)
+                !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                !arg.enumValues.contains(text)
             {
                 return "Invalid choice '\(text)' for \(arg.name)."
             }

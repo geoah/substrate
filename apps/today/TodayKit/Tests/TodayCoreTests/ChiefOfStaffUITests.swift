@@ -444,8 +444,9 @@ struct ChiefOfStaffUITests {
         #expect(projPage.keyDocs.count == 1)
         #expect(projPage.clashes.count == 1)
 
-        // Island presentation exposes emergent brief, scheduled actions & T3 capabilities
-        #expect(app.island.now.emergentBrief?.id == "emergent")
+        // Island presentation moves emergent brief to Updates, keeps scheduled actions & T3 capabilities.
+        #expect(app.island.now.emergentBrief == nil)
+        #expect(app.island.updatesPage?.emergentBrief?.id == "emergent")
         #expect(app.island.now.upcomingScheduledActions.map(\.id) == ["sa-parent"])
         #expect(app.island.scheduledActionsByTask["t-parent"]?.map(\.id) == ["sa-parent"])
         #expect(app.island.projectBriefs["l-substrate"] != nil)
@@ -742,12 +743,16 @@ struct ChiefOfStaffUITests {
         #expect(socStatus.brief?.citations.count == 2)
         #expect(socStatus.openPRs.first?.author == "maria")
         #expect(socStatus.activeThreads.first?.waitingOnMe == true)
-        #expect(socStatus.openTasks.map(\.id) == ["t-soc2"])
+        #expect(socStatus.openTasks.isEmpty)
+        #expect(socStatus.openTaskCount == 1)
+        #expect(socStatus.deltas.map(\.kind) == [.pr, .thread])
 
         let euStatus = try #require(byID["l-euai"])
         #expect(euStatus.sessions.map(\.id) == ["dev-geoah:s-euai"])
-        #expect(euStatus.openTasks.map(\.id) == ["p-euai"])
-        #expect(euStatus.openTasks.first?.suggested == true)
+        #expect(euStatus.openTasks.isEmpty)
+        #expect(euStatus.openTaskCount == 0)
+        #expect(euStatus.proposals.map(\.suggestedTask?.id) == ["p-euai"])
+        #expect(euStatus.proposals.first?.suggestedTask?.suggested == true)
 
         let extStatus = try #require(byID["l-extapi"])
         #expect(extStatus.brief?.nextMove == "Publish v2 OpenAPI schema.")
@@ -780,5 +785,262 @@ struct ChiefOfStaffUITests {
             finishing.due(at: start.addingTimeInterval(Finishing.countdown + Finishing.settle + 0.1))
                 == [.row(task: "p-euai", .wontDo)]
         )
+    }
+
+    @Test func contextAttachmentAndPlaybookDecodeAllEnumValuesAndArrays() throws {
+        let allLinks: [JSONValue] = ContextAttachment.Link.Kind.allCases.enumerated().map { idx, kind in
+            .object([
+                "id": .string("l-\(idx)"),
+                "label": .string("Link \(kind.rawValue)"),
+                "kind": .string(kind.rawValue),
+                "url": .string("https://example.com/\(kind.rawValue)"),
+                "record": .string("substrate.reamde.dev/tasks/task/t-\(idx)"),
+                "subtitle": .string("Sub \(kind.rawValue)"),
+            ])
+        }
+        let allActions: [JSONValue] = ContextAttachment.Action.Kind.allCases.enumerated().map { idx, kind in
+            .object([
+                "id": .string("a-\(idx)"),
+                "kind": .string(kind.rawValue),
+                "label": .string("Action \(kind.rawValue)"),
+                "summary": .string("Summary \(kind.rawValue)"),
+                "url": .string("https://example.com/act/\(kind.rawValue)"),
+                "callable": .string("~/t3/start"),
+                "prompt": .string("Prompt \(kind.rawValue)"),
+                "copyText": .string("Copy \(kind.rawValue)"),
+                "payload": .object(["project": .string("substrate")]),
+                "requiresApproval": .bool(idx.isMultiple(of: 2)),
+            ])
+        }
+        for phase in ContextAttachment.Phase.allCases {
+            for status in ContextAttachment.Status.allCases {
+                let rec = Record(
+                    id: "att-\(phase.rawValue)-\(status.rawValue)",
+                    kind: "~/prep/attachment",
+                    properties: [
+                        "target": .string("providers.substrate.reamde.dev/google/calendarevent/evt-1"),
+                        "targetSlot": "2026-11-19T14:00:00Z",
+                        "playbook": .string("~/prep/playbook/pb-1"),
+                        "phase": .string(phase.rawValue),
+                        "status": .string(status.rawValue),
+                        "scheduledFor": "2026-11-19T12:00:00Z",
+                        "badge": .string("Badge \(phase.rawValue)"),
+                        "title": "Interview prep",
+                        "summary": "Review system design rubric.",
+                        "links": .array(allLinks),
+                        "sections": .array([
+                            .object(["id": "s-1", "title": "Questions", "body": "- Design cache", "copyable": true, "defaultOpen": true]),
+                            .object(["id": "s-2", "title": "Rubric", "body": "- Strong signal", "copyable": false, "defaultOpen": false]),
+                        ]),
+                        "actions": .array(allActions),
+                        "sources": .array([.string("substrate.reamde.dev/tasks/task/t-1")]),
+                        "updatedAt": "2026-11-19T11:15:00Z",
+                        "error": "none",
+                    ],
+                    version: 3
+                )
+                let decoded = try #require(ContextAttachment(rec))
+                #expect(decoded.phase == phase && decoded.status == status)
+                #expect(decoded.links.map(\.kind) == ContextAttachment.Link.Kind.allCases)
+                #expect(decoded.actions.map(\.kind) == ContextAttachment.Action.Kind.allCases)
+                #expect(decoded.sections.count == 2 && decoded.sections[0].copyable && decoded.sections[0].defaultOpen)
+                #expect(decoded.actions[0].payload?["project"] == .string("substrate"))
+                let roundTrip = try JSONDecoder().decode(ContextAttachment.self, from: JSONEncoder().encode(decoded))
+                #expect(roundTrip == decoded)
+            }
+        }
+
+        for autonomy in Playbook.Autonomy.allCases {
+            for trigger in Playbook.TriggerKind.allCases {
+                for attachesTo in Playbook.AttachesTo.allCases {
+                    let rec = Record(
+                        id: "pb-\(autonomy.rawValue)-\(trigger.rawValue)-\(attachesTo.rawValue)",
+                        kind: "~/prep/playbook",
+                        properties: [
+                            "title": "Interview Scorecard",
+                            "enabled": true,
+                            "autonomy": .string(autonomy.rawValue),
+                            "instructions": "Prepare Ashby links before interview.",
+                            "triggerKind": .string(trigger.rawValue),
+                            "matcher": .object(["summaryContains": "Interview"]),
+                            "tools": .array([.string("ashby"), .string("linkedin")]),
+                            "attachesTo": .string(attachesTo.rawValue),
+                            "model": "sonnet",
+                            "lastRunAt": "2026-11-19T10:00:00Z",
+                            "lastRunSummary": "Prepped 2 interviews.",
+                            "runCount": 5,
+                        ],
+                        version: 2
+                    )
+                    let pb = try #require(Playbook(rec))
+                    #expect(pb.autonomy == autonomy && pb.triggerKind == trigger && pb.attachesTo == attachesTo)
+                    #expect(pb.tools == ["ashby", "linkedin"] && pb.runCount == 5 && pb.enabled)
+                    let roundTrip = try JSONDecoder().decode(Playbook.self, from: JSONEncoder().encode(pb))
+                    #expect(roundTrip == pb)
+                }
+            }
+        }
+    }
+
+    @Test func meetingInlineContextPrefersPreBeforeAndPostAfterEndAndMergesDossier() throws {
+        var state = TodayFixtures.state(at: "11:30")
+        let evtKind = "providers.substrate.reamde.dev/google/calendarevent"
+        // Upcoming meeting at 14:00 (pre preferred) & ended meeting at 09:00 (post preferred).
+        let upcomingEvt = Record(
+            id: "series-up_20261119T140000Z", kind: evtKind,
+            properties: [
+                "summary": "Staff Backend Interview",
+                "at": .string(TodayFixtures.stamp(TodayFixtures.at("14:00"))),
+                "endsAt": .string(TodayFixtures.stamp(TodayFixtures.at("15:00"))),
+                "hangoutLink": "https://meet.google.com/abc-defg",
+            ],
+            version: 1)
+        let endedEvt = Record(
+            id: "evt-past", kind: evtKind,
+            properties: [
+                "summary": "Frontend Screen",
+                "at": .string(TodayFixtures.stamp(TodayFixtures.at("09:00"))),
+                "endsAt": .string(TodayFixtures.stamp(TodayFixtures.at("10:00"))),
+            ],
+            version: 1)
+        let preUp = Record(
+            id: "att-up-pre", kind: "~/prep/attachment",
+            properties: [
+                "target": .string("\(evtKind)/series-up"),
+                "targetSlot": .string(TodayFixtures.stamp(TodayFixtures.at("14:00"))),
+                "phase": "pre",
+                "status": "ready",
+                "badge": "Prepped",
+                "title": "Candidate dossier",
+                "summary": "Strong systems background.",
+                "links": .array([.object(["id": "ashby", "label": "Ashby profile", "kind": "ashby", "url": "https://app.ashbyhq.com/c/1"])]),
+                "sections": .array([.object(["id": "q", "title": "Questions", "body": "- Caching trade-offs", "copyable": true, "defaultOpen": true])]),
+            ],
+            version: 1)
+        let postUp = Record(
+            id: "att-up-post", kind: "~/prep/attachment",
+            properties: [
+                "target": .string("\(evtKind)/series-up"),
+                "targetSlot": .string(TodayFixtures.stamp(TodayFixtures.at("14:00"))),
+                "phase": "post",
+                "status": "queued",
+                "scheduledFor": .string(TodayFixtures.stamp(TodayFixtures.at("15:05"))),
+                "title": "Scorecard draft",
+            ],
+            version: 1)
+        let prePast = Record(
+            id: "att-past-pre", kind: "~/prep/attachment",
+            properties: ["target": .string("\(evtKind)/evt-past"), "phase": "pre", "status": "ready", "badge": "Prepped", "title": "Prep"],
+            version: 1)
+        let postPast = Record(
+            id: "att-past-post", kind: "~/prep/attachment",
+            properties: [
+                "target": .string("\(evtKind)/evt-past"),
+                "phase": "post",
+                "status": "ready",
+                "badge": "Scorecard draft",
+                "title": "Post-interview scorecard",
+                "summary": "Hire signal on React architecture.",
+                "sections": .array([
+                    .object(["id": "sc", "title": "Scorecard draft", "body": "Strong Yes — clean state model.", "copyable": true, "defaultOpen": true])
+                ]),
+            ],
+            version: 1)
+        let dossier = Record(
+            id: "series-up_20261119T140000Z", kind: TodayKinds.dossier,
+            properties: [
+                "purpose": "Evaluate backend scale experience.",
+                "raise": .array([.string("Ask about distributed locking.")]),
+                "checkedAt": .string(TodayFixtures.stamp(TodayFixtures.at("11:00"))),
+                "validUntil": .string(TodayFixtures.stamp(TodayFixtures.at("15:00"))),
+            ],
+            version: 1)
+        state.windows.meetings.append(contentsOf: [upcomingEvt, endedEvt])
+        for rec in [preUp, postUp, prePast, postPast, dossier] {
+            state.linked.records[RecordFold.key(rec.kind, rec.id)] = rec
+        }
+        let app = TodayFixtures.present(state, at: "11:30")
+        let upCtx = try #require(app.island.meetingContexts["series-up_20261119T140000Z"])
+        #expect(upCtx.badge == "Prepped")
+        #expect(upCtx.links.contains { $0.kind == .ashby })
+        #expect(upCtx.sections.contains { $0.title == "Questions" && $0.copyable })
+        #expect(upCtx.sections.contains { $0.title == "Topics & questions" })
+        #expect(upCtx.attachments.count == 2)
+
+        let pastCtx = try #require(app.island.meetingContexts["evt-past"])
+        #expect(pastCtx.badge == "Scorecard draft")
+        #expect(pastCtx.summary == "Hire signal on React architecture.")
+        #expect(pastCtx.actions.contains { $0.kind == .mnemechat })
+
+        // Post attachment also surfaces in queuedAttachments queue on Now.
+        #expect(app.island.now.queuedAttachments.contains { $0.id == "att-up-post" })
+    }
+
+    @Test func taskInlineContextLinksSessionsAndGeneratesSmartActionsAndAttachmentCommands() async throws {
+        var state = TodayFixtures.state(at: "11:30")
+        state.discovery = TodayCore.Discovery(
+            present: TodayKinds.linkable,
+            attachmentKind: "~/prep/attachment",
+            playbookKind: "~/prep/playbook",
+            t3Start: true,
+            t3Send: true,
+            actionFunctions: [:]
+        )
+        let tMail = TodayFixtures.task(
+            "t-comms", "Reply to candidate on offer", list: "lantern", created: TodayFixtures.at("09:00"),
+            extra: ["origin": .string(TodayFixtures.mail("m-offer"))])
+        let tSession = TodayFixtures.task(
+            "t-codex", "Fix migration race", list: "lantern", created: TodayFixtures.at("09:05"),
+            extra: ["url": "https://github.com/acme/repo/pull/99"])
+        let sess = Record(
+            id: "dev-box:s-99", kind: TodayKinds.session,
+            properties: [
+                "name": "Migration race PR #99",
+                "tool": "t3",
+                "state": "waiting",
+                "threadID": "th-mig-99",
+                "at": "2026-11-19T11:20:00Z",
+                "links": .array([.string("https://github.com/acme/repo/pull/99")]),
+            ],
+            version: 1)
+        let att = Record(
+            id: "att-1", kind: "~/prep/attachment",
+            properties: ["target": .string("\(TodayKinds.task)/t-codex"), "phase": "brief", "status": "queued", "title": "Test summary"],
+            version: 4)
+        let pb = Record(
+            id: "pb-1", kind: "~/prep/playbook",
+            properties: ["title": "Daily Triage", "enabled": true, "autonomy": "propose", "triggerKind": "schedule", "attachesTo": "day"],
+            version: 2)
+        for rec in [tMail, tSession, sess, att, pb] {
+            state.linked.records[RecordFold.key(rec.kind, rec.id)] = rec
+        }
+        let app = TodayFixtures.present(state, at: "11:30")
+        let commsCtx = try #require(app.island.taskContexts["t-comms"])
+        #expect(commsCtx.actions.contains { $0.kind == .draftreply })
+        #expect(commsCtx.actions.contains { $0.kind == .t3start })
+        #expect(commsCtx.actions.contains { $0.kind == .mnemechat })
+
+        let codexCtx = try #require(app.island.taskContexts["t-codex"])
+        #expect(codexCtx.sessions.map(\.id) == ["dev-box:s-99"])
+        #expect(codexCtx.actions.contains { $0.kind == .t3send && $0.label == "Continue T3" })
+        #expect(codexCtx.links.contains { $0.url == "https://github.com/acme/repo/pull/99" })
+        #expect(app.island.playbooks.map(\.id) == ["pb-1"])
+
+        // Commands produce exact guarded writes.
+        let harness = ControllerHarness(
+            TodayFixtures.app, clock: TestClock(now: TodayFixtures.at("11:30")),
+            environment: AppEnvironment.testing(clock: TestClock(now: TodayFixtures.at("11:30"))), performsEffects: false)
+        await startLoad(harness, "11:30") { st in
+            st.discovery = state.discovery
+            for rec in [att, pb] { st.linked.records[RecordFold.key(rec.kind, rec.id)] = rec }
+        }
+        harness.clearTrace()
+        await harness.send(.runAttachment(id: "att-1", version: 4))
+        await harness.send(.skipAttachment(id: "att-1", version: 4))
+        await harness.send(.togglePlaybook(id: "pb-1", version: 2, enabled: false))
+        let entries = startWrites(harness).flatMap(\.entries)
+        #expect(entries.contains { $0.kind == "~/prep/attachment" && $0.recordID == "att-1" && $0.properties?["status"] == .string("requested") })
+        #expect(entries.contains { $0.kind == "~/prep/attachment" && $0.recordID == "att-1" && $0.properties?["status"] == .string("skipped") })
+        #expect(entries.contains { $0.kind == "~/prep/playbook" && $0.recordID == "pb-1" && $0.properties?["enabled"] == .bool(false) })
     }
 }
