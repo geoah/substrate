@@ -63,6 +63,9 @@ type Endpoints struct {
 // state — the callback's sole authentication — authorizes exactly one
 // completion inside its TTL, never a replay.
 type State struct {
+	// Kind is empty for provider accountconfig OAuth flows, or "mcp" for
+	// remote MCP server OAuth flows.
+	Kind string `json:"kind,omitempty"`
 	// Repository is the repository's id, its authority: the callback arrives
 	// unauthenticated and resolves the repository with the ordinary by-id
 	// lookup, the only one a maintenance-pool read offers.

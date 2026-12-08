@@ -1,0 +1,246 @@
+# One remote Model Context Protocol (MCP) server registered for agent tools.
+# URLs and secrets live here while cached tool schemas (`discoveredTools`) keep
+# agent turns free of live `tools/list` round trips. Secret properties stay at
+# top level so the store seals and redacts every credential uniformly.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/llm/mcpserver
+data:
+  authority: substrate.reamde.dev
+  package: llm
+  description: >-
+    A remote MCP server providing tools to agents: endpoint, transport, sealed
+    auth credentials, safety policy, and cached discovered tools.
+  version: 1
+  purpose: internal
+  names:
+    singular: mcpserver
+  displayTemplate: "{label|preset|localName}"
+  properties:
+    label:
+      type: string
+      description: human-readable display name for this MCP server
+    preset:
+      type: string
+      description: curated preset identifier (e.g. ashby, granola, custom)
+    enabled:
+      type: bool
+      default: true
+      description: whether this server exposes tools to agents
+    transport:
+      type: enum
+      default: streamablehttp
+      values:
+        - value: streamablehttp
+          label: Streamable HTTP
+        - value: sse
+          label: Legacy SSE
+      description: MCP HTTP transport protocol for this server
+    url:
+      type: url
+      required: true
+      description: remote HTTPS endpoint URL of the MCP server
+    toolPrefix:
+      type: string
+      pattern: "^[a-zA-Z][a-zA-Z0-9_]{0,23}$"
+      description: short prefix used to namespace discovered tool names
+    auth:
+      type: object
+      description: non-secret authentication configuration for this server
+      fields:
+        type:
+          type: enum
+          default: none
+          values:
+            - value: none
+              label: None
+            - value: bearer
+              label: Bearer token
+            - value: headers
+              label: Custom headers
+            - value: oauth2
+              label: OAuth 2.1
+          description: authentication mode used when dialing this MCP server
+        headers:
+          type: object
+          repeated: true
+          description: non-secret static headers sent with requests
+          fields:
+            name:
+              type: string
+              required: true
+              description: HTTP header name
+            value:
+              type: string
+              required: true
+              description: non-secret HTTP header value
+        secretHeaderNames:
+          type: string
+          repeated: true
+          description: header names whose secret values live in authSecretHeaders
+        oauth:
+          type: object
+          description: user-configured OAuth 2.1 parameters
+          fields:
+            scopes:
+              type: string
+              repeated: true
+              description: OAuth scopes requested during authorization
+            clientId:
+              type: string
+              description: static OAuth client identifier
+            authorizeURL:
+              type: url
+              description: override authorization endpoint URL
+            tokenURL:
+              type: url
+              description: override token endpoint URL
+    authToken:
+      type: secret
+      description: sealed bearer token when auth.type is bearer
+    authSecretHeaders:
+      type: secret
+      description: sealed JSON map of secret header names to values
+    oauthClientSecret:
+      type: secret
+      description: sealed static OAuth client secret
+    oauthAccessToken:
+      type: secret
+      writer: system
+      description: sealed OAuth access token managed by the substrate
+    oauthRefreshToken:
+      type: secret
+      writer: system
+      description: sealed OAuth refresh token managed by the substrate
+    oauthRegisteredClientSecret:
+      type: secret
+      writer: system
+      description: sealed dynamically registered OAuth client secret
+    oauthSession:
+      type: object
+      writer: system
+      description: discovered OAuth endpoints, registered client id, and expiry
+      fields:
+        expiresAt:
+          type: datetime
+          description: when the current OAuth access token expires
+        registeredClientId:
+          type: string
+          description: dynamically registered OAuth client identifier
+        issuer:
+          type: string
+          description: discovered OAuth authorization server issuer
+        authorizeURL:
+          type: url
+          description: discovered OAuth authorization endpoint URL
+        tokenURL:
+          type: url
+          description: discovered OAuth token endpoint URL
+        resource:
+          type: string
+          description: discovered protected resource identifier
+    policy:
+      type: object
+      description: tool allowlist, denylist, effect classification, and limits
+      fields:
+        mode:
+          type: enum
+          default: readonly
+          values:
+            - value: readonly
+              label: Read only
+            - value: readwrite
+              label: Read and write
+          description: readonly exposes only read tools; readwrite allows
+            mutations
+        trustReadOnlyHint:
+          type: bool
+          default: false
+          description: whether readOnlyHint=true alone qualifies a tool as
+            read-only
+        allowedTools:
+          type: string
+          repeated: true
+          description: explicit tool names permitted when mode is readonly
+        deniedTools:
+          type: string
+          repeated: true
+          description: tool names excluded regardless of mode
+        toolOverrides:
+          type: object
+          repeated: true
+          description: per-tool effect and approval overrides
+          fields:
+            tool:
+              type: string
+              required: true
+              description: remote MCP tool name
+            effect:
+              type: enum
+              values:
+                - read
+                - write
+                - external
+                - irreversible
+              description: override effect classification for this tool
+            approval:
+              type: enum
+              values:
+                - none
+                - required
+              description: whether invoking this tool requires owner approval
+        maxResultBytes:
+          type: int
+          min: 1024
+          max: 1048576
+          description: per-tool result cap in bytes (clamped by agent budget)
+        timeoutSeconds:
+          type: int
+          min: 1
+          max: 300
+          default: 20
+          description: per-call HTTP timeout in seconds
+    refreshMinutes:
+      type: int
+      min: 5
+      max: 10080
+      default: 360
+      description: how often cached tools are refreshed in minutes
+    status:
+      type: enum
+      writer: system
+      values:
+        - pending
+        - authorizing
+        - connected
+        - error
+        - disabled
+      description: connection and discovery state managed by the substrate
+    serverInfo:
+      type: object
+      writer: system
+      description: server metadata reported during MCP initialize
+      fields:
+        name:
+          type: string
+          description: remote MCP server name
+        version:
+          type: string
+          description: remote MCP server version
+        protocolVersion:
+          type: string
+          description: negotiated MCP protocol version
+    discoveredAt:
+      type: datetime
+      writer: system
+      description: when tools were last successfully discovered
+    lastError:
+      type: text
+      writer: system
+      description: sanitized error message from the last failed discovery
+        or refresh
+    discoveredTools:
+      type: json
+      writer: system
+      description: cached list of discovered remote MCP tools and sanitized
+        schemas

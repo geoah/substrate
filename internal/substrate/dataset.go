@@ -277,6 +277,12 @@ type Dataset interface {
 	// ahead of GC.
 	RefreshOAuthTokens(ctx context.Context) (int, error)
 	ProcessOAuthFinalizers(ctx context.Context) (int, error)
+	// Remote MCP server discovery and OAuth start (internal/engine/mcp*.go).
+	RefreshMCPServer(ctx context.Context, actor Actor, id string) (*MCPServerRefresh, error)
+	RefreshMCPServers(ctx context.Context) (int, error)
+	StartMCPOAuth(ctx context.Context, actor Actor, id string) (MCPOAuthStart, error)
+	// ProcessScheduledActions runs one pass executing due scheduledaction records.
+	ProcessScheduledActions(ctx context.Context) (int, error)
 
 	// --- blobs ---
 	// The content-addressed byte store, repository-scoped: store bytes

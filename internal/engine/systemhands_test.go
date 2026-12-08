@@ -139,6 +139,13 @@ var systemHands = map[string]string{
 	"vocabularywrite.go:another":                                                                          "names: a purge the engine wrote acting for a hand other than the shipping ones, which is that hand's deletion to the rule that keeps a shipped record its owner's (decision 0311)",
 	"vocabularywrite.go:shippedHands":                                                                     "names: the hands a shipped record is the shipper's under",
 	"vocabularywrite.go:markGroupQuarantined":                                                             "decides: a package's quarantine mark",
+	"agentschedule.go:dispatchScheduleCancel":                                                             "decides: agent cancellation of a scheduled action created by the calling agent or thread through core/schedule",
+	"agentschedule.go:dispatchScheduleCreate":                                                             "carries: a validated scheduledaction payload into system-owned properties; held to the calling agent's writes, non-control target, policy check, and heldTo",
+	"mcp.go:patchMCPServerSystem":                                                                         "decides: cached MCP tool discovery state, server metadata, and lastError on llm/mcpserver",
+	"mcp_oauth.go:patchMCPOAuthSystem":                                                                    "decides: MCP server OAuth session metadata, DCR client secret, and tokens on llm/mcpserver",
+	"scheduledactions.go:claimScheduledAction":                                                            "decides: scheduled action CAS claim to running state",
+	"scheduledactions.go:recoverStaleScheduledActions":                                                    "decides: interrupted scheduled actions settled failed on open",
+	"scheduledactions.go:settleScheduledAction":                                                           "decides: scheduled action outcome, run counter, and next recurrence fire time",
 	"vocabularywrite.go:clearGroupQuarantine":                                                             "decides: a package's quarantine mark lifted",
 }
 

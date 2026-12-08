@@ -421,6 +421,13 @@ var featureTable = []feature{
 	{name: "neighborhood", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/neighborhood",
 	}},
+	// Curated remote MCP server presets, tool discovery refresh, and OAuth 2.1
+	// start beside llm/mcpserver records.
+	{name: "mcpClients", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
+		"GET /api/v1/mcp/presets",
+		"POST /api/v1/mcp/servers/{id}/refresh",
+		"POST /api/v1/mcp/servers/{id}/oauth/start",
+	}},
 }
 
 // features is the feature list this server announces: the table's entries,

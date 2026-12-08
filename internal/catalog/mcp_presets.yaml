@@ -1,0 +1,173 @@
+presets:
+  - id: ashby
+    label: Ashby
+    description: Recruiting pipeline, candidates, jobs, and interviews via
+      Ashby MCP.
+    docsURL: https://developers.ashbyhq.com/docs/mcp-server
+    transport: streamablehttp
+    defaultURL: https://mcp.ashbyhq.com/mcp
+    toolPrefix: ashby
+    authType: oauth2
+    defaultPolicy:
+      mode: readonly
+      trustReadOnlyHint: false
+      allowedTools:
+        - search_*
+        - list_*
+        - get_*
+        - fetch_*
+        - find_*
+      deniedTools:
+        - create_*
+        - update_*
+        - delete_*
+        - archive_*
+        - submit_*
+      timeoutSeconds: 20
+
+  - id: granola
+    label: Granola
+    description: Meeting notes and transcripts from your Granola workspace.
+    docsURL: https://docs.granola.ai/mcp
+    transport: streamablehttp
+    defaultURL: https://mcp.granola.ai/mcp
+    toolPrefix: granola
+    authType: oauth2
+    defaultPolicy:
+      mode: readonly
+      trustReadOnlyHint: false
+      allowedTools:
+        - query_granola_meetings
+        - list_meetings
+        - get_meetings
+        - get_meeting_transcript
+        - search_*
+        - list_*
+        - get_*
+      deniedTools:
+        - create_*
+        - update_*
+        - delete_*
+      timeoutSeconds: 20
+
+  - id: wiz
+    label: Wiz
+    description: Cloud security posture, issues, and graph queries via Wiz
+      MCP.
+    docsURL: https://docs.wiz.io/mcp
+    transport: streamablehttp
+    defaultURL: https://mcp.app.wiz.io/mcp
+    toolPrefix: wiz
+    authType: bearer
+    defaultPolicy:
+      mode: readonly
+      trustReadOnlyHint: false
+      allowedTools:
+        - wiz_search_*
+        - wiz_get_*
+        - wiz_list_*
+        - search_*
+        - get_*
+        - list_*
+      deniedTools:
+        - create_*
+        - update_*
+        - delete_*
+        - remediate_*
+      timeoutSeconds: 20
+
+  - id: datadog
+    label: Datadog
+    description: Logs, metrics, monitors, and APM traces via Datadog MCP.
+    docsURL: https://docs.datadoghq.com/bits_ai/mcp_server/
+    transport: streamablehttp
+    defaultURL: https://mcp.datadoghq.com/api/unstable/mcp-server/mcp
+    toolPrefix: datadog
+    authType: headers
+    secretHeaders:
+      - name: DD-API-KEY
+        label: Datadog API Key
+        description: Your Datadog organization API key
+      - name: DD-APPLICATION-KEY
+        label: Datadog Application Key
+        description: Scoped Datadog application key for read queries
+    defaultPolicy:
+      mode: readonly
+      trustReadOnlyHint: false
+      allowedTools:
+        - search_*
+        - list_*
+        - get_*
+        - query_*
+        - fetch_*
+      deniedTools:
+        - create_*
+        - update_*
+        - delete_*
+        - mute_*
+        - trigger_*
+      timeoutSeconds: 20
+
+  - id: notion
+    label: Notion
+    description: Search and read Notion pages, databases, and workspace docs.
+    docsURL: https://developers.notion.com/docs/mcp
+    transport: streamablehttp
+    defaultURL: https://mcp.notion.com/mcp
+    toolPrefix: notion
+    authType: oauth2
+    defaultPolicy:
+      mode: readonly
+      trustReadOnlyHint: false
+      allowedTools:
+        - notion-search
+        - notion-fetch
+        - notion-get-*
+        - search_*
+        - fetch_*
+        - get_*
+        - list_*
+      deniedTools:
+        - notion-create-*
+        - notion-update-*
+        - notion-move-*
+        - notion-duplicate-*
+        - create_*
+        - update_*
+        - delete_*
+      timeoutSeconds: 20
+
+  - id: linear
+    label: Linear
+    description: Read issues, projects, teams, and cycles from Linear MCP.
+    docsURL: https://linear.app/docs/mcp
+    transport: streamablehttp
+    defaultURL: https://mcp.linear.app/mcp
+    toolPrefix: linear
+    authType: oauth2
+    defaultPolicy:
+      mode: readonly
+      trustReadOnlyHint: false
+      allowedTools:
+        - list_*
+        - get_*
+        - search_*
+      deniedTools:
+        - create_*
+        - update_*
+        - delete_*
+        - archive_*
+      timeoutSeconds: 20
+
+  - id: custom
+    label: Custom MCP Server
+    description: Connect any remote HTTP or SSE MCP server with custom auth
+      and policy.
+    transport: streamablehttp
+    authType: none
+    defaultPolicy:
+      mode: readonly
+      trustReadOnlyHint: false
+      allowedTools: []
+      deniedTools: []
+      timeoutSeconds: 20

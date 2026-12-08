@@ -142,7 +142,7 @@ var declarationPositions = map[string]map[string]keyClass{
 	},
 	"agentPermissionKeys": {"reads": atObject("functionReadsKeys"), "writes": atRef},
 	"agentToolKeys":       {"background": atWord, "description": atText, "function": atRef, "name": atWord},
-	"agentToolsFromKeys":  {"functions": atRef},
+	"agentToolsFromKeys":  {"functions": atRef, "mcp": atWord, "tools": atWord, "effect": atWord},
 	"mappingDataKeys": {
 		"authority": atAuthority, "package": atWord, "description": atText, "from": atRef,
 		"map": atNamed("mapRuleKeys"), "match": atObject("matchRuleKeys"), "onAmbiguous": atWord,

@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -48,7 +49,7 @@ const approvalInterrupted = "interrupted: the server stopped before the approved
 // approvalFrozen are the properties the loop stamps at creation: what the
 // owner read is what runs, so nothing changes them afterwards.
 var approvalFrozen = []string{
-	msgRelThread, "requestedIn", "agent", "function", "tool", "toolCallId", "arguments", "writes",
+	msgRelThread, "requestedIn", "agent", "function", "mcp", "tool", "toolCallId", "arguments", "writes",
 }
 
 // approvalRunProps are the properties only the engine's run of the call
@@ -69,6 +70,11 @@ func (t *txn) admitApproval(sp *applySpec) error {
 		if _, named := sp.props[name]; named {
 			return fmt.Errorf("%w: %s is written by the run of an approved call, never at create", substrate.ErrValidation, name)
 		}
+	}
+	hasFn := sp.props["function"] != nil
+	hasMCP := sp.props["mcp"] != nil
+	if hasFn == hasMCP {
+		return fmt.Errorf("%w: approval requires exactly one of function or mcp", substrate.ErrValidation)
 	}
 	return nil
 }
@@ -155,6 +161,81 @@ func (l *agentLoop) dispatchApproval(ctx context.Context, c *toolRun, fn *vocabu
 		msgRelThread: l.rootThread(),
 		"agent":      l.ag.Identity(),
 		"function":   fn.Identity(),
+		"tool":       c.call.Name,
+		"toolCallId": c.call.ID,
+		"arguments":  arguments,
+		"writes":     stringsToAny(l.emit),
+	}
+	if root := l.rootThread(); root != l.threadID {
+		props["requestedIn"] = l.threadID
+	}
+	err = l.ds.runRecordTx(ctx, l.actor, exemptConversation, func(t *txn) error {
+		t.causedBy = l.in.causedBy
+		t.changeSink = &c.changes
+		t.approvalLoop = true
+		_, err := t.put(substrate.PutInput{Kind: vocabulary.KindLLMApproval, ID: id, Properties: props})
+		return err
+	})
+	if err != nil {
+		return toolError(err.Error()), false
+	}
+	l.in.tally.addEffect("approval")
+	return toolJSON(map[string]any{
+		"approval": id,
+		"status":   "waiting for the owner's approval",
+		"note": "This call does not run until the owner approves it in the conversation, where they see " +
+			"exactly these arguments. Do not call it again or ask the owner in words: tell them it is " +
+			"waiting for their approval. The outcome arrives later as an approvalDecided message.",
+	}), true
+}
+
+// dispatchMCPApproval lands an llm/approval for a remote MCP tool call that
+// requires owner approval instead of dialing the remote server.
+func (l *agentLoop) dispatchMCPApproval(ctx context.Context, c *toolRun, tool *resolvedMCPTool, args map[string]any) (string, bool) {
+	row, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: tool.serverID})
+	if err != nil {
+		return toolError(err.Error()), false
+	}
+	if row == nil || row.DeletedAt != nil || !mcpServerEnabled(row) {
+		return toolError(fmt.Sprintf("mcp server %s is unavailable or disabled", tool.serverID)), false
+	}
+	if status := propString(row, "status"); status != mcpStatusConnected {
+		return toolError(fmt.Sprintf("mcp server %s is %s", tool.serverID, status)), false
+	}
+	rt, ok := findDiscoveredMCPTool(row, tool.remoteName)
+	if !ok {
+		return toolError(fmt.Sprintf("mcp tool %q is no longer present on server %s", tool.remoteName, row.ID)), false
+	}
+	pol := mcpPolicyMap(row)
+	prefix := mcpServerPrefix(row)
+	preset := propString(row, "preset")
+	var ceiling []string
+	for _, entry := range l.ag.MCPFrom {
+		if mcpServerMatchesPattern(entry.MCP, prefix, row.ID, preset) {
+			if len(entry.Tools) == 0 || slices.Contains(entry.Tools, rt.Name) {
+				ceiling = entry.Effect
+				break
+			}
+		}
+	}
+	if allowed, _, _ := evaluateMCPToolPolicy(pol, rt, ceiling); !allowed {
+		return toolError(fmt.Sprintf("mcp tool %q is blocked by policy on server %s", tool.remoteName, row.ID)), false
+	}
+	id, err := newID()
+	if err != nil {
+		return toolError(err.Error()), false
+	}
+	arguments := args
+	if arguments == nil {
+		arguments = map[string]any{}
+	}
+	props := map[string]any{
+		msgRelThread: l.rootThread(),
+		"agent":      l.ag.Identity(),
+		"mcp": map[string]any{
+			"server": vocabulary.RecordPath(vocabulary.KindLLMMCPServer, tool.serverID),
+			"tool":   tool.remoteName,
+		},
 		"tool":       c.call.Name,
 		"toolCallId": c.call.ID,
 		"arguments":  arguments,
@@ -271,15 +352,6 @@ func (ds *dataset) runApprovedCall(ctx context.Context, row *erow) (out string, 
 	if err != nil {
 		return toolError("the agent that asked is gone: " + err.Error()), false, nil
 	}
-	fn, err := reg.ResolveFunction(propRefID(row.Props["function"]))
-	if err != nil {
-		return toolError("the function is gone: " + err.Error()), false, nil
-	}
-	actx, release, err := ds.admitCallable(ctx, fn.Package, fn.Identity())
-	if err != nil {
-		return toolError(err.Error()), false, nil
-	}
-	defer release()
 	args, _ := row.Props["arguments"].(map[string]any)
 	thread := propRefID(row.Props["requestedIn"])
 	if thread == "" {
@@ -294,8 +366,85 @@ func (ds *dataset) runApprovedCall(ctx context.Context, row *erow) (out string, 
 		},
 	}
 	run := &toolRun{}
+	if fnID := propRefID(row.Props["function"]); fnID == "" {
+		if mcpObj, ok := row.Props["mcp"].(map[string]any); ok {
+			out, ok = l.runApprovedMCPCall(ctx, run, mcpObj, args)
+			return out, ok, run.changes
+		}
+		return toolError("approval carries neither function nor mcp target"), false, nil
+	}
+	fn, err := reg.ResolveFunction(propRefID(row.Props["function"]))
+	if err != nil {
+		return toolError("the function is gone: " + err.Error()), false, nil
+	}
+	actx, release, err := ds.admitCallable(ctx, fn.Package, fn.Identity())
+	if err != nil {
+		return toolError(err.Error()), false, nil
+	}
+	defer release()
 	out, ok = l.dispatchFunction(actx, run, fn, args)
 	return out, ok, run.changes
+}
+
+func (l *agentLoop) runApprovedMCPCall(ctx context.Context, run *toolRun, mcpObj, args map[string]any) (string, bool) {
+	serverID := propRefID(mcpObj["server"])
+	remoteTool, _ := mcpObj["tool"].(string)
+	row, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: serverID})
+	if err != nil {
+		return toolError(err.Error()), false
+	}
+	if row == nil || row.DeletedAt != nil || !mcpServerEnabled(row) {
+		return toolError(fmt.Sprintf("mcp server %s is unavailable or disabled", serverID)), false
+	}
+	if status := propString(row, "status"); status != mcpStatusConnected {
+		return toolError(fmt.Sprintf("mcp server %s is %s", serverID, status)), false
+	}
+	rt, ok := findDiscoveredMCPTool(row, remoteTool)
+	if !ok {
+		return toolError(fmt.Sprintf("mcp tool %q is no longer present on server %s", remoteTool, row.ID)), false
+	}
+	pol := mcpPolicyMap(row)
+	prefix := mcpServerPrefix(row)
+	preset := propString(row, "preset")
+	var matched bool
+	var effect, approval string
+	for _, entry := range l.ag.MCPFrom {
+		if !mcpServerMatchesPattern(entry.MCP, prefix, row.ID, preset) {
+			continue
+		}
+		if len(entry.Tools) > 0 && !slices.Contains(entry.Tools, rt.Name) {
+			continue
+		}
+		if allowed, ef, ap := evaluateMCPToolPolicy(pol, rt, entry.Effect); allowed {
+			matched = true
+			effect = ef
+			approval = ap
+			break
+		}
+	}
+	if !matched {
+		return toolError(fmt.Sprintf("mcp tool %q is no longer permitted by policy on server %s", remoteTool, row.ID)), false
+	}
+	serverLabel := propString(row, "label")
+	if serverLabel == "" {
+		serverLabel = prefix
+	}
+	timeoutSec := intFrom(pol["timeoutSeconds"])
+	if timeoutSec <= 0 {
+		timeoutSec = mcpDefaultTimeoutSec
+	}
+	tool := &resolvedMCPTool{
+		wireName:       mcpToolName(prefix, rt.Name),
+		serverID:       row.ID,
+		serverLabel:    serverLabel,
+		remoteName:     rt.Name,
+		description:    rt.Description,
+		effect:         effect,
+		approval:       approval,
+		maxResultBytes: intFrom(pol["maxResultBytes"]),
+		timeoutSeconds: timeoutSec,
+	}
+	return l.dispatchMCPTool(ctx, run, tool, args)
 }
 
 // reportApproval writes an approval's outcome in one transaction: its end
@@ -309,12 +458,19 @@ func (ds *dataset) reportApproval(ctx context.Context, row *erow, actor substrat
 	if state == approvalDenied {
 		decision = approvalDenied
 	}
+	callable := propRefID(row.Props["function"])
+	if callable == "" {
+		if mcpObj, ok := row.Props["mcp"].(map[string]any); ok {
+			tname, _ := mcpObj["tool"].(string)
+			callable = "mcp:" + propRefID(mcpObj["server"]) + "/" + tname
+		}
+	}
 	env := map[string]any{
 		"event":    eventApprovalDecided,
 		"approval": vocabulary.RecordPath(vocabulary.KindLLMApproval, row.ID),
 		"decision": decision,
 		"tool":     propString(row, "tool"),
-		"callable": propRefID(row.Props["function"]),
+		"callable": callable,
 		"agent":    propRefID(row.Props["agent"]),
 	}
 	props := map[string]any{"reportedAt": nowUTC().Format(time.RFC3339Nano)}

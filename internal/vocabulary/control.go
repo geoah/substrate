@@ -50,20 +50,22 @@ var ControlClasses = []ControlClass{
 // package's bundle takes as inputs, the accounts and every applets kind are
 // found by what they are (ControlClassOf).
 var controlKinds = map[string]ControlClass{
-	CoreKind("trigger"):       ControlTriggers,
-	KindRecordPatchPolicy:     ControlPolicies,
-	LLMKind("provider"):       ControlProviders,
-	LLMKind("model"):          ControlProviders,
-	CoreKind("setting"):       ControlSettings,
-	CoreKind("kind"):          ControlDeclarations,
-	CoreKind("package"):       ControlDeclarations,
-	CoreKind("authority"):     ControlDeclarations,
-	CoreKind("trait"):         ControlDeclarations,
-	CoreKind("propertytype"):  ControlDeclarations,
-	CoreKind("recordmapping"): ControlDeclarations,
-	CoreKind("function"):      ControlDeclarations,
-	CoreKind("agent"):         ControlDeclarations,
-	CoreKind("bundle"):        ControlDeclarations,
+	CoreKind("trigger"):         ControlTriggers,
+	CoreKind("scheduledaction"): ControlTriggers,
+	KindRecordPatchPolicy:       ControlPolicies,
+	LLMKind("provider"):         ControlProviders,
+	LLMKind("model"):            ControlProviders,
+	LLMKind("mcpserver"):        ControlProviders,
+	CoreKind("setting"):         ControlSettings,
+	CoreKind("kind"):            ControlDeclarations,
+	CoreKind("package"):         ControlDeclarations,
+	CoreKind("authority"):       ControlDeclarations,
+	CoreKind("trait"):           ControlDeclarations,
+	CoreKind("propertytype"):    ControlDeclarations,
+	CoreKind("recordmapping"):   ControlDeclarations,
+	CoreKind("function"):        ControlDeclarations,
+	CoreKind("agent"):           ControlDeclarations,
+	CoreKind("bundle"):          ControlDeclarations,
 	// A repository's override of how long a kind's history is kept
 	// (decision 0282) stands in for a key of the kind's declaration, and
 	// shortening it removes history: an admin's, as the declaration is.

@@ -697,6 +697,7 @@ type agentTool struct {
 	builtin string
 	fn      *vocabulary.Function
 	sub     *vocabulary.Agent
+	mcp     *resolvedMCPTool
 	// background is the `tools:` entry's own `background: true`
 	// (agentjobs.go runsInBackground reads it beside the function's).
 	background bool
@@ -713,6 +714,8 @@ func (t agentTool) callable() string {
 		return vocabulary.RecordPath(kindAgent, t.sub.Identity())
 	case t.fn != nil:
 		return vocabulary.RecordPath(kindFunction, t.fn.Identity())
+	case t.mcp != nil:
+		return "mcp:" + t.mcp.serverID + "/" + t.mcp.remoteName
 	}
 	return ""
 }
@@ -2442,7 +2445,10 @@ func (l *agentLoop) buildTools(ctx context.Context) error {
 					"that conversation with input (the answers to the questions it asked, say); leave it out to start a fresh one"},
 			}, "required": []any{"input"}}, agentTool{sub: sub})
 	}
-	return l.addOfferedTools(ctx)
+	if err := l.addOfferedTools(ctx); err != nil {
+		return err
+	}
+	return l.addMCPTools(ctx)
 }
 
 // queryLimits is the line the engine appends to the `query` card, alias or
@@ -2668,6 +2674,12 @@ func (l *agentLoop) dispatch(ctx context.Context, c *toolRun) (string, bool) {
 		return l.dispatchEdit(ctx, c, args)
 	case tool.builtin == vocabulary.AgentToolAppletPreview:
 		return l.dispatchAppletPreview(ctx, args)
+	case tool.builtin == vocabulary.AgentToolSchedule:
+		return l.dispatchSchedule(ctx, c, args)
+	case tool.mcp != nil && tool.mcp.approval == vocabulary.FunctionApprovalRequired:
+		return l.dispatchMCPApproval(ctx, c, tool.mcp, args)
+	case tool.mcp != nil:
+		return l.dispatchMCPTool(ctx, c, tool.mcp, args)
 	case tool.fn != nil && tool.fn.RequiresApproval():
 		// Before the background branch: a call that waits for the owner
 		// starts nothing, foreground or background, until it is approved.

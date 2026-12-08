@@ -2660,3 +2660,61 @@ export interface A2UIUpdateDataModel {
 export interface A2UIDeleteSurface {
   surfaceId: string
 }
+
+export interface MCPPresetSecretHeader {
+  name: string
+  label: string
+  description?: string
+}
+
+export interface MCPPresetPolicy {
+  mode: string
+  trustReadOnlyHint: boolean
+  allowedTools?: string[]
+  deniedTools?: string[]
+  timeoutSeconds: number
+}
+
+export interface MCPPreset {
+  id: string
+  label: string
+  description: string
+  docsURL?: string
+  transport: string
+  defaultURL?: string
+  toolPrefix?: string
+  authType: string
+  authScopes?: string[]
+  secretHeaders?: MCPPresetSecretHeader[]
+  defaultPolicy: MCPPresetPolicy
+}
+
+export interface MCPOAuthStart {
+  authorizeURL: string
+}
+
+export interface MCPServerInfo {
+  name?: string
+  version?: string
+  protocolVersion?: string
+}
+
+export interface MCPDiscoveredTool {
+  name: string
+  description?: string
+  inputSchema?: Record<string, unknown>
+  readOnlyHint?: boolean
+  destructiveHint?: boolean
+  idempotentHint?: boolean
+  openWorldHint?: boolean
+}
+
+export interface MCPServerRefresh {
+  id: string
+  status: string
+  discoveredAt?: string
+  serverInfo?: MCPServerInfo
+  toolCount: number
+  lastError?: string
+  tools?: MCPDiscoveredTool[]
+}

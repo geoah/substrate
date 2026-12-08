@@ -1513,6 +1513,22 @@ func (s *scopedDataset) ProcessOAuthFinalizers(context.Context) (int, error) {
 	return 0, errScope("provider connections")
 }
 
+func (s *scopedDataset) RefreshMCPServer(context.Context, substrate.Actor, string) (*substrate.MCPServerRefresh, error) {
+	return nil, errScope("MCP servers")
+}
+
+func (s *scopedDataset) RefreshMCPServers(context.Context) (int, error) {
+	return 0, errScope("MCP servers")
+}
+
+func (s *scopedDataset) StartMCPOAuth(context.Context, substrate.Actor, string) (substrate.MCPOAuthStart, error) {
+	return substrate.MCPOAuthStart{}, errScope("MCP servers")
+}
+
+func (s *scopedDataset) ProcessScheduledActions(context.Context) (int, error) {
+	return 0, errScope("scheduled actions")
+}
+
 // PutBlob stores bytes for a grant that writes a kind declaring a blob-ref
 // property, which is where such a write finds them (docs/plans/app-setup.md).
 // The answer is the digest and size of what the app sent and the name and

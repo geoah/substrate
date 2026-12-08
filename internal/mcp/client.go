@@ -1,0 +1,1115 @@
+package mcp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/geoah/substrate/internal/egress"
+)
+
+const (
+	// TransportStreamableHTTP is the modern MCP HTTP transport (POST JSON-RPC
+	// returning application/json or text/event-stream, with MCP-Session-Id).
+	TransportStreamableHTTP = "streamablehttp"
+	// TransportSSE is the legacy MCP HTTP+SSE transport (GET event stream
+	// delivering an `endpoint` event, followed by POSTs to that endpoint).
+	TransportSSE = "sse"
+
+	DefaultClientTimeout  = 20 * time.Second
+	DefaultClientMaxBytes = 4 << 20 // 4 MiB per response body
+	MaxSchemaBytes        = 32 << 10
+	MaxSchemaDepth        = 8
+	MaxDiscoveredTools    = 500
+	MaxListPages          = 20
+	MaxToolDescriptionLen = 4096
+	MaxResultTextLen      = 1 << 20
+)
+
+// ClientConfig configures a remote MCP client connection.
+type ClientConfig struct {
+	URL         string
+	Transport   string
+	Headers     map[string]string
+	BearerToken string
+	Secrets     []string
+	Timeout     time.Duration
+	MaxBytes    int64
+	HTTPClient  *http.Client
+}
+
+// RemoteServerInfo holds metadata returned by MCP `initialize`.
+type RemoteServerInfo struct {
+	Name            string `json:"name,omitempty"`
+	Version         string `json:"version,omitempty"`
+	ProtocolVersion string `json:"protocolVersion,omitempty"`
+}
+
+// ToolAnnotations holds optional MCP safety annotations for one tool.
+type ToolAnnotations struct {
+	ReadOnlyHint    bool `json:"readOnlyHint,omitempty"`
+	DestructiveHint bool `json:"destructiveHint,omitempty"`
+	IdempotentHint  bool `json:"idempotentHint,omitempty"`
+	OpenWorldHint   bool `json:"openWorldHint,omitempty"`
+}
+
+// RemoteTool is one tool descriptor returned by `tools/list`.
+type RemoteTool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	InputSchema map[string]any  `json:"inputSchema,omitempty"`
+	Annotations ToolAnnotations `json:"annotations,omitempty"`
+}
+
+// DiscoverResult is the combined outcome of initialize + tools/list.
+type DiscoverResult struct {
+	ServerInfo RemoteServerInfo
+	Tools      []RemoteTool
+}
+
+// CallResult is the text outcome of a `tools/call` invocation.
+type CallResult struct {
+	Content string
+	IsError bool
+}
+
+// AuthChallengeError indicates an HTTP 401/403 challenge from a remote MCP server.
+type AuthChallengeError struct {
+	Status          int
+	WWWAuthenticate string
+}
+
+func (e *AuthChallengeError) Error() string {
+	return fmt.Sprintf("mcp client: server answered %d", e.Status)
+}
+
+type jsonRPCReq struct {
+	JSONRPC string `json:"jsonrpc"`
+	ID      any    `json:"id,omitempty"`
+	Method  string `json:"method"`
+	Params  any    `json:"params,omitempty"`
+}
+
+type jsonRPCResp struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      any             `json:"id"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *jsonRPCError   `json:"error,omitempty"`
+}
+
+type jsonRPCError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+// Client speaks JSON-RPC 2.0 to one remote MCP server over Streamable HTTP or legacy SSE.
+type Client struct {
+	cfg      ClientConfig
+	baseURL  *url.URL
+	http     *http.Client
+	scrubber *strings.Replacer
+
+	mu              sync.Mutex
+	sessionID       string
+	protocolVersion string
+	nextID          atomic.Int64
+}
+
+// NormalizeTransport maps accepted transport spellings onto TransportStreamableHTTP or TransportSSE.
+func NormalizeTransport(t string) string {
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "", "streamablehttp", "streamable_http":
+		return TransportStreamableHTTP
+	case "sse":
+		return TransportSSE
+	default:
+		return strings.ToLower(strings.TrimSpace(t))
+	}
+}
+
+// ValidateRemoteURL checks that rawURL uses https (or http only for allowlisted
+// addresses via SUBSTRATE_EGRESS_ALLOW) and contains no embedded userinfo.
+func ValidateRemoteURL(rawURL string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return nil, fmt.Errorf("mcp client: invalid URL: %w", err)
+	}
+	if u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return nil, fmt.Errorf("mcp client: URL %q must use https and specify a host", rawURL)
+	}
+	if u.User != nil {
+		return nil, fmt.Errorf("mcp client: URL %q must not embed credentials", rawURL)
+	}
+	if u.Scheme == "http" && !hostInEgressAllow(u.Hostname()) {
+		return nil, fmt.Errorf("mcp client: URL %q must use https unless destination is allowlisted via %s", rawURL, egress.AllowVar)
+	}
+	return u, nil
+}
+
+func hostInEgressAllow(host string) bool {
+	prefixes, _ := egress.ParseAllow(os.Getenv(egress.AllowVar))
+	if len(prefixes) == 0 || host == "" {
+		return false
+	}
+	contains := func(addr netip.Addr) bool {
+		addr = addr.Unmap()
+		for _, p := range prefixes {
+			if p.Contains(addr) {
+				return true
+			}
+		}
+		return false
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return contains(addr)
+	}
+	if strings.EqualFold(host, "localhost") {
+		return contains(netip.MustParseAddr("127.0.0.1")) || contains(netip.MustParseAddr("::1"))
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(context.Background(), "ip", host)
+	if err != nil || len(ips) == 0 {
+		return false
+	}
+	for _, ip := range ips {
+		if !contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+func newSecretReplacer(cfg ClientConfig) *strings.Replacer {
+	seen := map[string]bool{}
+	var items []string
+	add := func(s string) {
+		if len(s) < 4 {
+			return
+		}
+		if !seen[s] {
+			seen[s] = true
+			items = append(items, s)
+		}
+		if esc, err := json.Marshal(s); err == nil && len(esc) >= 2 {
+			inner := string(esc[1 : len(esc)-1])
+			if inner != s && !seen[inner] {
+				seen[inner] = true
+				items = append(items, inner)
+			}
+		}
+	}
+	add(cfg.BearerToken)
+	for _, v := range cfg.Headers {
+		add(v)
+	}
+	for _, s := range cfg.Secrets {
+		add(s)
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	sort.Slice(items, func(i, j int) bool { return len(items[i]) > len(items[j]) })
+	pairs := make([]string, 0, len(items)*2)
+	for _, s := range items {
+		pairs = append(pairs, s, "[redacted]")
+	}
+	return strings.NewReplacer(pairs...)
+}
+
+// NewClient constructs a remote MCP client validating URL, egress, redirects, and secret scrubbing.
+func NewClient(cfg ClientConfig) (*Client, error) {
+	u, err := ValidateRemoteURL(cfg.URL)
+	if err != nil {
+		return nil, err
+	}
+	transport := NormalizeTransport(cfg.Transport)
+	if transport != TransportStreamableHTTP && transport != TransportSSE {
+		return nil, fmt.Errorf("mcp client: unsupported transport %q", cfg.Transport)
+	}
+	cfg.Transport = transport
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = DefaultClientTimeout
+	}
+	if cfg.MaxBytes <= 0 {
+		cfg.MaxBytes = DefaultClientMaxBytes
+	}
+	hc := cfg.HTTPClient
+	if hc == nil {
+		hc = egress.CredentialClient(egress.Transport(), cfg.Timeout)
+	}
+	return &Client{
+		cfg:             cfg,
+		baseURL:         u,
+		http:            hc,
+		scrubber:        newSecretReplacer(cfg),
+		protocolVersion: Versions[0],
+	}, nil
+}
+
+func (c *Client) scrub(s string) string {
+	if c.scrubber == nil || s == "" {
+		return s
+	}
+	return c.scrubber.Replace(s)
+}
+
+func (c *Client) scrubErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var authErr *AuthChallengeError
+	if errors.As(err, &authErr) {
+		return err
+	}
+	return errors.New(c.scrub(err.Error()))
+}
+
+func (c *Client) applyHeaders(req *http.Request, accept string) {
+	for k, v := range c.cfg.Headers {
+		if strings.EqualFold(k, "Host") || strings.EqualFold(k, "Content-Length") {
+			continue
+		}
+		req.Header.Set(k, v)
+	}
+	if c.cfg.BearerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+c.cfg.BearerToken)
+	}
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
+	c.mu.Lock()
+	sid := c.sessionID
+	proto := c.protocolVersion
+	c.mu.Unlock()
+	if sid != "" {
+		req.Header.Set("MCP-Session-Id", sid)
+	}
+	if proto != "" {
+		req.Header.Set("MCP-Protocol-Version", proto)
+	}
+}
+
+func (c *Client) readLimited(r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, c.cfg.MaxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > c.cfg.MaxBytes {
+		return nil, fmt.Errorf("mcp client: response exceeded %d bytes", c.cfg.MaxBytes)
+	}
+	return data, nil
+}
+
+// Discover initializes an MCP session and lists all tools, sanitizing descriptions and schemas.
+func (c *Client) Discover(ctx context.Context) (*DiscoverResult, error) {
+	ctx, cancel := c.withTimeout(ctx)
+	defer cancel()
+
+	if c.cfg.Transport == TransportSSE {
+		return c.discoverSSE(ctx)
+	}
+	res, err := c.discoverStreamable(ctx)
+	if err != nil {
+		return nil, c.scrubErr(err)
+	}
+	return res, nil
+}
+
+// CallTool invokes one named remote MCP tool and returns scrubbed text content.
+func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]any) (*CallResult, error) {
+	ctx, cancel := c.withTimeout(ctx)
+	defer cancel()
+
+	if c.cfg.Transport == TransportSSE {
+		return c.callToolSSE(ctx, toolName, args)
+	}
+	res, err := c.callToolStreamable(ctx, toolName, args)
+	if err != nil {
+		return nil, c.scrubErr(err)
+	}
+	return res, nil
+}
+
+func (c *Client) withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, has := ctx.Deadline(); has {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, c.cfg.Timeout)
+}
+
+func (c *Client) initParams() map[string]any {
+	return map[string]any{
+		"protocolVersion": Versions[0],
+		"capabilities":    map[string]any{},
+		"clientInfo": map[string]any{
+			"name":    "substrate",
+			"version": "1.0.0",
+		},
+	}
+}
+
+func (c *Client) discoverStreamable(ctx context.Context) (*DiscoverResult, error) {
+	info, err := c.initializeStreamable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	_ = c.notifyStreamable(ctx, "notifications/initialized", map[string]any{})
+	tools, err := c.listToolsStreamable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &DiscoverResult{ServerInfo: info, Tools: tools}, nil
+}
+
+func (c *Client) initializeStreamable(ctx context.Context) (RemoteServerInfo, error) {
+	raw, err := c.postRPC(ctx, c.baseURL.String(), "initialize", c.initParams())
+	if err != nil {
+		return RemoteServerInfo{}, err
+	}
+	return c.parseInitResult(raw)
+}
+
+func (c *Client) parseInitResult(raw json.RawMessage) (RemoteServerInfo, error) {
+	var parsed struct {
+		ProtocolVersion string `json:"protocolVersion"`
+		ServerInfo      struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		} `json:"serverInfo"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return RemoteServerInfo{}, fmt.Errorf("mcp client: decode initialize result: %w", err)
+	}
+	if parsed.ProtocolVersion != "" {
+		c.mu.Lock()
+		c.protocolVersion = parsed.ProtocolVersion
+		c.mu.Unlock()
+	}
+	return RemoteServerInfo{
+		Name:            c.scrub(parsed.ServerInfo.Name),
+		Version:         c.scrub(parsed.ServerInfo.Version),
+		ProtocolVersion: parsed.ProtocolVersion,
+	}, nil
+}
+
+func (c *Client) listToolsStreamable(ctx context.Context) ([]RemoteTool, error) {
+	var out []RemoteTool
+	cursor := ""
+	for range MaxListPages {
+		var params any = map[string]any{}
+		if cursor != "" {
+			params = map[string]any{"cursor": cursor}
+		}
+		raw, err := c.postRPC(ctx, c.baseURL.String(), "tools/list", params)
+		if err != nil {
+			return nil, err
+		}
+		items, next, err := c.parseToolsPage(raw)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, items...)
+		if len(out) >= MaxDiscoveredTools {
+			out = out[:MaxDiscoveredTools]
+			break
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	return out, nil
+}
+
+func (c *Client) parseToolsPage(raw json.RawMessage) ([]RemoteTool, string, error) {
+	var parsed struct {
+		Tools []struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			InputSchema any    `json:"inputSchema"`
+			Annotations *struct {
+				ReadOnlyHint    bool `json:"readOnlyHint"`
+				DestructiveHint bool `json:"destructiveHint"`
+				IdempotentHint  bool `json:"idempotentHint"`
+				OpenWorldHint   bool `json:"openWorldHint"`
+			} `json:"annotations"`
+		} `json:"tools"`
+		NextCursor string `json:"nextCursor"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, "", fmt.Errorf("mcp client: decode tools/list result: %w", err)
+	}
+	out := make([]RemoteTool, 0, len(parsed.Tools))
+	for _, t := range parsed.Tools {
+		if strings.TrimSpace(t.Name) == "" {
+			continue
+		}
+		desc := c.scrub(strings.TrimSpace(t.Description))
+		if len(desc) > MaxToolDescriptionLen {
+			desc = desc[:MaxToolDescriptionLen]
+		}
+		var ann ToolAnnotations
+		if t.Annotations != nil {
+			ann = ToolAnnotations{
+				ReadOnlyHint:    t.Annotations.ReadOnlyHint,
+				DestructiveHint: t.Annotations.DestructiveHint,
+				IdempotentHint:  t.Annotations.IdempotentHint,
+				OpenWorldHint:   t.Annotations.OpenWorldHint,
+			}
+		}
+		out = append(out, RemoteTool{
+			Name:        t.Name,
+			Description: desc,
+			InputSchema: SanitizeSchema(t.InputSchema),
+			Annotations: ann,
+		})
+	}
+	return out, parsed.NextCursor, nil
+}
+
+func (c *Client) callToolStreamable(ctx context.Context, toolName string, args map[string]any) (*CallResult, error) {
+	c.mu.Lock()
+	hasSession := c.sessionID != ""
+	c.mu.Unlock()
+	if !hasSession {
+		if _, err := c.initializeStreamable(ctx); err != nil {
+			return nil, err
+		}
+		_ = c.notifyStreamable(ctx, "notifications/initialized", map[string]any{})
+	}
+	if args == nil {
+		args = map[string]any{}
+	}
+	raw, err := c.postRPC(ctx, c.baseURL.String(), "tools/call", map[string]any{
+		"name":      toolName,
+		"arguments": args,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return c.parseCallResult(raw)
+}
+
+func (c *Client) parseCallResult(raw json.RawMessage) (*CallResult, error) {
+	var parsed struct {
+		Content []struct {
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			MimeType string `json:"mimeType"`
+			URI      string `json:"uri"`
+			Resource *struct {
+				URI  string `json:"uri"`
+				Text string `json:"text"`
+			} `json:"resource"`
+		} `json:"content"`
+		StructuredContent any  `json:"structuredContent"`
+		IsError           bool `json:"isError"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, fmt.Errorf("mcp client: decode tools/call result: %w", err)
+	}
+	var parts []string
+	for _, block := range parsed.Content {
+		switch block.Type {
+		case "text", "":
+			if block.Text != "" {
+				parts = append(parts, block.Text)
+			}
+		case "resource":
+			if block.Resource != nil && block.Resource.Text != "" {
+				parts = append(parts, block.Resource.Text)
+			} else if block.Resource != nil && block.Resource.URI != "" {
+				parts = append(parts, "[resource: "+block.Resource.URI+"]")
+			}
+		default:
+			if block.Text != "" {
+				parts = append(parts, block.Text)
+			} else if block.URI != "" {
+				parts = append(parts, fmt.Sprintf("[%s: %s]", block.Type, block.URI))
+			} else {
+				parts = append(parts, fmt.Sprintf("[%s content omitted]", block.Type))
+			}
+		}
+	}
+	if len(parts) == 0 && parsed.StructuredContent != nil {
+		if encoded, err := json.Marshal(parsed.StructuredContent); err == nil {
+			parts = append(parts, string(encoded))
+		}
+	}
+	text := c.scrub(strings.Join(parts, "\n"))
+	if len(text) > MaxResultTextLen {
+		text = text[:MaxResultTextLen]
+	}
+	return &CallResult{Content: text, IsError: parsed.IsError}, nil
+}
+
+func (c *Client) notifyStreamable(ctx context.Context, method string, params any) error {
+	payload, err := json.Marshal(jsonRPCReq{JSONRPC: "2.0", Method: method, Params: params})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL.String(), bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	c.applyHeaders(req, "application/json, text/event-stream")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	return nil
+}
+
+func (c *Client) postRPC(ctx context.Context, endpoint, method string, params any) (json.RawMessage, error) {
+	id := c.nextID.Add(1)
+	payload, err := json.Marshal(jsonRPCReq{
+		JSONRPC: "2.0",
+		ID:      id,
+		Method:  method,
+		Params:  params,
+	})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	c.applyHeaders(req, "application/json, text/event-stream")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("mcp client: %s: %w", method, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if sid := strings.TrimSpace(resp.Header.Get("MCP-Session-Id")); sid != "" {
+		c.mu.Lock()
+		c.sessionID = sid
+		c.mu.Unlock()
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return nil, &AuthChallengeError{
+			Status:          resp.StatusCode,
+			WWWAuthenticate: resp.Header.Get("WWW-Authenticate"),
+		}
+	}
+	body, err := c.readLimited(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		snippet := strings.TrimSpace(string(body))
+		if len(snippet) > 300 {
+			snippet = snippet[:300]
+		}
+		if snippet != "" {
+			return nil, fmt.Errorf("mcp client: %s: HTTP %d: %s", method, resp.StatusCode, snippet)
+		}
+		return nil, fmt.Errorf("mcp client: %s: HTTP %d", method, resp.StatusCode)
+	}
+
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	if strings.HasPrefix(ct, "text/event-stream") {
+		return decodeSSEResponse(body, id, method)
+	}
+	return decodeJSONRPCResponse(body, id, method)
+}
+
+func decodeJSONRPCResponse(body []byte, wantID int64, method string) (json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return nil, fmt.Errorf("mcp client: %s: empty response", method)
+	}
+	var list []jsonRPCResp
+	if trimmed[0] == '[' {
+		if err := json.Unmarshal(trimmed, &list); err != nil {
+			return nil, fmt.Errorf("mcp client: %s: decode batch response: %w", method, err)
+		}
+	} else {
+		var single jsonRPCResp
+		if err := json.Unmarshal(trimmed, &single); err != nil {
+			return nil, fmt.Errorf("mcp client: %s: decode response: %w", method, err)
+		}
+		list = []jsonRPCResp{single}
+	}
+	for _, r := range list {
+		if idMatches(r.ID, wantID) {
+			if r.Error != nil {
+				return nil, fmt.Errorf("mcp client: %s: RPC error %d: %s", method, r.Error.Code, r.Error.Message)
+			}
+			return r.Result, nil
+		}
+	}
+	return nil, fmt.Errorf("mcp client: %s: missing matching JSON-RPC id %d", method, wantID)
+}
+
+func decodeSSEResponse(body []byte, wantID int64, method string) (json.RawMessage, error) {
+	scanner := bufio.NewScanner(bytes.NewReader(body))
+	scanner.Buffer(make([]byte, 0, 64<<10), DefaultClientMaxBytes)
+	var dataLines []string
+	flush := func() (json.RawMessage, bool, error) {
+		if len(dataLines) == 0 {
+			return nil, false, nil
+		}
+		payload := strings.Join(dataLines, "\n")
+		dataLines = nil
+		var r jsonRPCResp
+		if err := json.Unmarshal([]byte(payload), &r); err != nil {
+			return nil, false, nil
+		}
+		if !idMatches(r.ID, wantID) {
+			return nil, false, nil
+		}
+		if r.Error != nil {
+			return nil, true, fmt.Errorf("mcp client: %s: RPC error %d: %s", method, r.Error.Code, r.Error.Message)
+		}
+		return r.Result, true, nil
+	}
+	for scanner.Scan() {
+		line := strings.TrimRight(scanner.Text(), "\r")
+		if line == "" {
+			if res, matched, err := flush(); matched {
+				return res, err
+			}
+			continue
+		}
+		if strings.HasPrefix(line, ":") {
+			continue
+		}
+		if strings.HasPrefix(line, "data:") {
+			dataLines = append(dataLines, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+		}
+	}
+	if res, matched, err := flush(); matched {
+		return res, err
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("mcp client: %s: read sse: %w", method, err)
+	}
+	return nil, fmt.Errorf("mcp client: %s: SSE stream ended without response for id %d", method, wantID)
+}
+
+func idMatches(got any, want int64) bool {
+	switch v := got.(type) {
+	case float64:
+		return int64(v) == want
+	case int64:
+		return v == want
+	case json.Number:
+		n, err := v.Int64()
+		return err == nil && n == want
+	case string:
+		return v == strconv.FormatInt(want, 10)
+	default:
+		return false
+	}
+}
+
+// --- Legacy SSE transport ----------------------------------------------------
+
+type sseSession struct {
+	client   *Client
+	postURL  string
+	messages chan jsonRPCResp
+	errs     chan error
+	cancel   context.CancelFunc
+}
+
+func (c *Client) openSSE(ctx context.Context) (*sseSession, error) {
+	streamCtx, cancel := context.WithCancel(ctx)
+	req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, c.baseURL.String(), nil)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	c.applyHeaders(req, "text/event-stream")
+	resp, err := c.http.Do(req) //nolint:bodyclose // closed in the SSE reader goroutine below
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("mcp client: open sse: %w", err)
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		_ = resp.Body.Close()
+		cancel()
+		return nil, &AuthChallengeError{
+			Status:          resp.StatusCode,
+			WWWAuthenticate: resp.Header.Get("WWW-Authenticate"),
+		}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		_ = resp.Body.Close()
+		cancel()
+		return nil, fmt.Errorf("mcp client: open sse: HTTP %d", resp.StatusCode)
+	}
+	endpointCh := make(chan string, 1)
+	sess := &sseSession{
+		client:   c,
+		messages: make(chan jsonRPCResp, 16),
+		errs:     make(chan error, 1),
+		cancel:   cancel,
+	}
+	go func() {
+		defer func() { _ = resp.Body.Close() }()
+		scanner := bufio.NewScanner(io.LimitReader(resp.Body, c.cfg.MaxBytes))
+		scanner.Buffer(make([]byte, 0, 64<<10), DefaultClientMaxBytes)
+		var eventName string
+		var dataLines []string
+		sentEndpoint := false
+		emit := func() {
+			if len(dataLines) == 0 {
+				eventName = ""
+				return
+			}
+			data := strings.Join(dataLines, "\n")
+			ev := eventName
+			eventName = ""
+			dataLines = nil
+			if ev == "endpoint" && !sentEndpoint {
+				sentEndpoint = true
+				select {
+				case endpointCh <- strings.TrimSpace(data):
+				default:
+				}
+				return
+			}
+			var msg jsonRPCResp
+			if err := json.Unmarshal([]byte(data), &msg); err == nil && msg.ID != nil {
+				select {
+				case sess.messages <- msg:
+				case <-streamCtx.Done():
+				}
+			}
+		}
+		for scanner.Scan() {
+			line := strings.TrimRight(scanner.Text(), "\r")
+			if line == "" {
+				emit()
+				continue
+			}
+			switch {
+			case strings.HasPrefix(line, "event:"):
+				eventName = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+			case strings.HasPrefix(line, "data:"):
+				dataLines = append(dataLines, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+			}
+		}
+		emit()
+		if err := scanner.Err(); err != nil && streamCtx.Err() == nil {
+			sess.errs <- err
+		} else {
+			sess.errs <- io.EOF
+		}
+	}()
+
+	var rawEndpoint string
+	select {
+	case rawEndpoint = <-endpointCh:
+	case err := <-sess.errs:
+		cancel()
+		return nil, fmt.Errorf("mcp client: sse stream closed before endpoint event: %w", err)
+	case <-streamCtx.Done():
+		cancel()
+		return nil, streamCtx.Err()
+	}
+	rel, err := url.Parse(rawEndpoint)
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("mcp client: invalid sse endpoint %q: %w", rawEndpoint, err)
+	}
+	resolved := c.baseURL.ResolveReference(rel)
+	// Legacy SSE MUST stay on the same origin as the configured server URL.
+	if resolved.Scheme != c.baseURL.Scheme || !strings.EqualFold(resolved.Host, c.baseURL.Host) {
+		cancel()
+		return nil, fmt.Errorf("mcp client: refusing cross-origin sse endpoint %q", resolved.String())
+	}
+	sess.postURL = resolved.String()
+	return sess, nil
+}
+
+func (s *sseSession) close() {
+	s.cancel()
+}
+
+func (s *sseSession) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	id := s.client.nextID.Add(1)
+	payload, err := json.Marshal(jsonRPCReq{JSONRPC: "2.0", ID: id, Method: method, Params: params})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.postURL, bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	s.client.applyHeaders(req, "application/json, text/event-stream")
+	resp, err := s.client.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	body, err := s.client.readLimited(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return nil, fmt.Errorf("mcp client: %s: HTTP %d", method, resp.StatusCode)
+	}
+	if resp.StatusCode == http.StatusOK && len(bytes.TrimSpace(body)) > 0 {
+		return decodeJSONRPCResponse(body, id, method)
+	}
+	for {
+		select {
+		case msg := <-s.messages:
+			if idMatches(msg.ID, id) {
+				if msg.Error != nil {
+					return nil, fmt.Errorf("mcp client: %s: RPC error %d: %s", method, msg.Error.Code, msg.Error.Message)
+				}
+				return msg.Result, nil
+			}
+		case err := <-s.errs:
+			return nil, fmt.Errorf("mcp client: %s: sse closed: %w", method, err)
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func (s *sseSession) notify(ctx context.Context, method string, params any) {
+	payload, err := json.Marshal(jsonRPCReq{JSONRPC: "2.0", Method: method, Params: params})
+	if err != nil {
+		return
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.postURL, bytes.NewReader(payload))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	s.client.applyHeaders(req, "application/json")
+	resp, err := s.client.http.Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+}
+
+func (c *Client) discoverSSE(ctx context.Context) (*DiscoverResult, error) {
+	sess, err := c.openSSE(ctx)
+	if err != nil {
+		return nil, c.scrubErr(err)
+	}
+	defer sess.close()
+
+	rawInit, err := sess.call(ctx, "initialize", c.initParams())
+	if err != nil {
+		return nil, c.scrubErr(err)
+	}
+	info, err := c.parseInitResult(rawInit)
+	if err != nil {
+		return nil, c.scrubErr(err)
+	}
+	sess.notify(ctx, "notifications/initialized", map[string]any{})
+
+	var out []RemoteTool
+	cursor := ""
+	for range MaxListPages {
+		var params any = map[string]any{}
+		if cursor != "" {
+			params = map[string]any{"cursor": cursor}
+		}
+		rawList, err := sess.call(ctx, "tools/list", params)
+		if err != nil {
+			return nil, c.scrubErr(err)
+		}
+		items, next, err := c.parseToolsPage(rawList)
+		if err != nil {
+			return nil, c.scrubErr(err)
+		}
+		out = append(out, items...)
+		if len(out) >= MaxDiscoveredTools {
+			out = out[:MaxDiscoveredTools]
+			break
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	return &DiscoverResult{ServerInfo: info, Tools: out}, nil
+}
+
+func (c *Client) callToolSSE(ctx context.Context, toolName string, args map[string]any) (*CallResult, error) {
+	sess, err := c.openSSE(ctx)
+	if err != nil {
+		return nil, c.scrubErr(err)
+	}
+	defer sess.close()
+
+	rawInit, err := sess.call(ctx, "initialize", c.initParams())
+	if err != nil {
+		return nil, c.scrubErr(err)
+	}
+	if _, err := c.parseInitResult(rawInit); err != nil {
+		return nil, c.scrubErr(err)
+	}
+	sess.notify(ctx, "notifications/initialized", map[string]any{})
+	if args == nil {
+		args = map[string]any{}
+	}
+	rawCall, err := sess.call(ctx, "tools/call", map[string]any{
+		"name":      toolName,
+		"arguments": args,
+	})
+	if err != nil {
+		return nil, c.scrubErr(err)
+	}
+	return c.parseCallResult(rawCall)
+}
+
+// --- Schema Sanitization -----------------------------------------------------
+
+var allowedSchemaKeys = map[string]bool{
+	"type": true, "properties": true, "required": true, "items": true,
+	"additionalProperties": true, "enum": true, "description": true,
+	"default": true, "format": true, "minimum": true, "maximum": true,
+	"minLength": true, "maxLength": true, "minItems": true, "maxItems": true,
+	"pattern": true, "anyOf": true, "oneOf": true, "allOf": true,
+	"title": true, "nullable": true,
+}
+
+// SanitizeSchema normalizes an untrusted remote JSON Schema into an object
+// schema accepted by LLM providers, stripping `$schema` and bounding depth/size.
+func SanitizeSchema(raw any) map[string]any {
+	fallback := map[string]any{"type": "object", "properties": map[string]any{}}
+	src, ok := raw.(map[string]any)
+	if !ok || len(src) == 0 {
+		return fallback
+	}
+	cleaned, _ := sanitizeNode(src, 0, true).(map[string]any)
+	if cleaned == nil {
+		return fallback
+	}
+	cleaned["type"] = "object"
+	if _, hasProps := cleaned["properties"]; !hasProps {
+		cleaned["properties"] = map[string]any{}
+	}
+	encoded, err := json.Marshal(cleaned)
+	if err == nil && len(encoded) <= MaxSchemaBytes {
+		return cleaned
+	}
+	// Strip descriptions if oversized, otherwise fall back to permissive object.
+	compact, _ := sanitizeNode(src, 0, false).(map[string]any)
+	if compact != nil {
+		compact["type"] = "object"
+		if _, hasProps := compact["properties"]; !hasProps {
+			compact["properties"] = map[string]any{}
+		}
+		if enc, err := json.Marshal(compact); err == nil && len(enc) <= MaxSchemaBytes {
+			return compact
+		}
+	}
+	return fallback
+}
+
+func sanitizeNode(v any, depth int, keepDesc bool) any {
+	if depth > MaxSchemaDepth {
+		return map[string]any{"type": "string"}
+	}
+	switch node := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(node))
+		for k, val := range node {
+			if !allowedSchemaKeys[k] {
+				continue
+			}
+			if k == "description" && !keepDesc {
+				continue
+			}
+			switch k {
+			case "properties":
+				if pm, ok := val.(map[string]any); ok {
+					cleanProps := make(map[string]any, len(pm))
+					for pk, pv := range pm {
+						if len(cleanProps) >= 128 {
+							break
+						}
+						if sub, ok := pv.(map[string]any); ok {
+							cleanProps[pk] = sanitizeNode(sub, depth+1, keepDesc)
+						}
+					}
+					out[k] = cleanProps
+				}
+			case "items", "additionalProperties":
+				if sub, ok := val.(map[string]any); ok {
+					out[k] = sanitizeNode(sub, depth+1, keepDesc)
+				} else if b, ok := val.(bool); ok && k == "additionalProperties" {
+					out[k] = b
+				}
+			case "anyOf", "oneOf", "allOf":
+				if arr, ok := val.([]any); ok {
+					cleanArr := make([]any, 0, len(arr))
+					for _, item := range arr {
+						if sub, ok := item.(map[string]any); ok {
+							cleanArr = append(cleanArr, sanitizeNode(sub, depth+1, keepDesc))
+						}
+					}
+					if len(cleanArr) > 0 {
+						out[k] = cleanArr
+					}
+				}
+			case "description":
+				if s, ok := val.(string); ok {
+					if len(s) > 512 {
+						s = s[:512]
+					}
+					out[k] = s
+				}
+			case "required":
+				if arr, ok := val.([]any); ok {
+					out[k] = append([]any(nil), arr...)
+				}
+			case "enum":
+				if arr, ok := val.([]any); ok && len(arr) <= 100 {
+					out[k] = append([]any(nil), arr...)
+				}
+			case "type":
+				if s, ok := val.(string); ok && s != "" {
+					out[k] = s
+				} else if arr, ok := val.([]any); ok && len(arr) > 0 {
+					for _, item := range arr {
+						if s, ok := item.(string); ok && s != "null" {
+							out[k] = s
+							break
+						}
+					}
+				}
+			default:
+				out[k] = val
+			}
+		}
+		if maps.Equal(out, map[string]any{}) {
+			return map[string]any{"type": "string"}
+		}
+		return out
+	default:
+		return v
+	}
+}

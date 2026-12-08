@@ -3,6 +3,7 @@
  * `/registry?connected=<account record path>` or `/registry?error=<correlation>`
  * (internal/api/bundles.go). These read that result and say where it goes. */
 
+import { MCP_SERVER_KIND } from "@/lib/core-kinds"
 import { splitRecordPath } from "@/lib/record-path"
 import { searchText } from "@/lib/search-params"
 
@@ -36,7 +37,7 @@ export function oauthReturnRedirect(search: Record<string, unknown>):
   | { to: "/providers"; search: OAuthReturnSearch } {
   const result = oauthReturnSearch(search)
   const path = result.connected ? splitRecordPath(result.connected) : undefined
-  if (path) {
+  if (path && path.kind !== MCP_SERVER_KIND) {
     const [authority, pkg] = path.kind.split("/")
     return {
       to: "/providers/$authority/$pkg",

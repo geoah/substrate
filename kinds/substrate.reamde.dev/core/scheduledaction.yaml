@@ -1,0 +1,179 @@
+# Deferred or recurring work scheduled by an agent via `core/schedule`:
+# either a deterministic zero-LLM record patch (`action.patch`) or a budgeted
+# follow-up turn (`action.followup`), checked against the agent's own grants,
+# policies, and subject closure before firing.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/core/scheduledaction
+data:
+  authority: substrate.reamde.dev
+  package: core
+  description: >-
+    A deferred or recurring patch or agent follow-up scheduled by an agent
+    within its own grants, fired at `runAt` unless canceled or stopped.
+  version: 1
+  purpose: internal
+  names:
+    singular: scheduledaction
+  traits:
+    - substrate.reamde.dev/core/temporal(point)
+  displayTemplate: "{label|localName}"
+  indices:
+    - properties:
+        - state
+        - runAt
+  properties:
+    label:
+      type: string
+      description: short human label describing what runs and why
+    state:
+      type: state
+      description: scheduled until fired, then done, skipped, failed, or canceled
+      states:
+        - scheduled
+        - running
+        - done
+        - skipped
+        - failed
+        - canceled
+      initial: scheduled
+      transitions:
+        - from: scheduled
+          to: running
+        - from: scheduled
+          to: skipped
+        - from: scheduled
+          to: canceled
+        - from: running
+          to: done
+        - from: running
+          to: skipped
+        - from: running
+          to: failed
+        - from: running
+          to: scheduled
+        - from: running
+          to: canceled
+    enabled:
+      type: bool
+      default: true
+      description: whether the dispatcher will fire this action when due
+    runAt:
+      type: datetime
+      required: true
+      description: next scheduled RFC 3339 instant for this action to fire
+    recurrence:
+      type: object
+      description: optional recurrence schedule for repeated runs (up to 60)
+      fields:
+        rrule:
+          type: recurrence
+          required: true
+          description: iCalendar RRULE string computed after each run
+        timezone:
+          type: timezone
+          description: IANA time zone for wall-clock recurrence evaluation
+        until:
+          type: datetime
+          description: stop repeating after this instant
+        maxRuns:
+          type: int
+          min: 1
+          max: 60
+          description: maximum number of runs before finishing
+        missed:
+          type: enum
+          default: latest
+          values:
+            - latest
+            - skip
+          description: how to handle past-due intervals (latest runs once,
+            skip advances)
+    subject:
+      type: reference
+      kind: any
+      description: optional primary record this scheduled action pertains
+        to
+    stopWhen:
+      type: object
+      description: automatic stop conditions evaluated right before firing
+      fields:
+        subjectClosed:
+          type: bool
+          default: false
+          description: skip or stop automatically when subject enters done
+            or dropped
+    notifyPolicy:
+      type: enum
+      default: onfailure
+      values:
+        - onfailure
+        - always
+        - silent
+      description: whether to post a system update into originThread after
+        running
+    action:
+      type: json
+      required: true
+      writer: system
+      description: frozen system-verified payload ({patch} or {followup})
+    createdByAgent:
+      type: reference
+      kind: substrate.reamde.dev/core/agent
+      writer: system
+      description: agent that created this scheduled action
+    originThread:
+      type: reference
+      kind: substrate.reamde.dev/llm/thread
+      writer: system
+      description: originating conversation thread where notifications land
+    writes:
+      type: string
+      repeated: true
+      writer: system
+      description: effective write allowlist captured when the action was
+        scheduled
+    heldTo:
+      type: object
+      writer: system
+      description: actors and tokens holding the work when scheduled
+      fields:
+        onBehalfOf:
+          type: reference
+          kind: substrate.reamde.dev/core/actor
+          description: person the scheduled work acts for
+        continuedBy:
+          type: reference
+          kind: substrate.reamde.dev/core/actor
+          repeated: true
+          description: actors that continued the work
+        tokens:
+          type: reference
+          kind: substrate.reamde.dev/core/token
+          repeated: true
+          description: app tokens holding the work to their grants
+    runs:
+      type: int
+      writer: system
+      description: total completed dispatch attempts
+    lastRunAt:
+      type: datetime
+      writer: system
+      description: timestamp of the most recent dispatch
+    lastOutcome:
+      type: string
+      writer: system
+      description: outcome status of the most recent dispatch
+    lastError:
+      type: text
+      writer: system
+      description: sanitized error reason when the last run failed
+    lastThread:
+      type: reference
+      kind: substrate.reamde.dev/llm/thread
+      writer: system
+      description: thread created by the most recent followup execution
+    lastChanges:
+      type: json
+      writer: system
+      description: changelog records written by the most recent patch execution

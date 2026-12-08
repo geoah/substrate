@@ -236,6 +236,10 @@ type dataset struct {
 	unseededMu sync.Mutex
 	unseeded   []unseededUnit
 
+	mcpOAuthMu       sync.Mutex
+	mcpOAuthLocks    map[string]*sync.Mutex
+	runningScheduled sync.Map
+
 	mu  sync.RWMutex
 	reg *vocabulary.Registry
 	// parked, under mu, is what the loader left out of reg (fold.go
@@ -719,6 +723,9 @@ type txn struct {
 	// running, done and failed states (approvals.go).
 	approvalLoop bool
 	approvalRun  bool
+	// scheduleTool marks the host core/schedule tool's own writes to
+	// core/scheduledaction.
+	scheduleTool bool
 	// replying is the id of the chat message whose send is answering an
 	// interaction in words, set while that send's transaction moves it to
 	// `replied`: the one writer of that state and of `repliedIn`

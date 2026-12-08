@@ -310,11 +310,18 @@ var wireTypes = map[string]any{
 	"A2UIDeleteSurface":    A2UIDeleteSurface{},
 	// The repository's unit graph and one conversion through it (GET /units,
 	// /units/convert, decision 0186).
-	"UnitTable":            UnitTable{},
-	"UnitConversion":       UnitConversion{},
-	"RepositoryUnit":       RepositoryUnit{},
-	"RepositoryConversion": RepositoryConversion{},
-	"UnseededRecord":       UnseededRecord{},
+	"UnitTable":             UnitTable{},
+	"UnitConversion":        UnitConversion{},
+	"RepositoryUnit":        RepositoryUnit{},
+	"RepositoryConversion":  RepositoryConversion{},
+	"UnseededRecord":        UnseededRecord{},
+	"MCPPresetSecretHeader": MCPPresetSecretHeader{},
+	"MCPPresetPolicy":       MCPPresetPolicy{},
+	"MCPPreset":             MCPPreset{},
+	"MCPOAuthStart":         MCPOAuthStart{},
+	"MCPServerInfo":         MCPServerInfo{},
+	"MCPDiscoveredTool":     MCPDiscoveredTool{},
+	"MCPServerRefresh":      MCPServerRefresh{},
 }
 
 // wireFields maps the wire names a struct serializes to whether each is

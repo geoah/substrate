@@ -46,6 +46,7 @@ import { Pill, type PillTone } from "@/components/identity/pill"
 import { SectionHead } from "@/components/identity/section-head"
 import { AllowanceBar } from "@/components/providers/allowance"
 import { AddModelCard, ModelCard } from "@/components/providers/model-card"
+import { MCPServersSection } from "@/components/providers/mcp-servers"
 import {
   ProviderLogo,
   StandingPill,
@@ -223,6 +224,7 @@ export function ProvidersPage() {
         technical={technical}
         focused={model}
       />
+      <MCPServersSection />
       {technical && !data.pending && !data.error && (
         <OtherPackages
           rows={data.others}

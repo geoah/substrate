@@ -62,7 +62,9 @@ data:
   #     to a helper, and reports a helper that did not finish by the
   #     `stopped` sentence its answer carries: it told the owner a budget
   #     was too small when a declaration's index build had taken the time.
-  version: 22
+  # 23: Moss gains core/schedule to schedule future patches and follow-ups,
+  #     and toolsFrom mcp: "*" for connected remote MCP servers.
+  version: 23
 ---
 # ---- Moss: the owner's assistant, with a name and a temperament ------------
 # Moss grows on what is already there, which is the job: an assistant that
@@ -303,6 +305,12 @@ data:
     "interactionDismissed", keyed by your ids; never re-ask while one is
     pending. When no choice list helps, end your reply with one plain
     clarifying question instead.
+
+    Scheduling. Use schedule when the owner wants something done later or
+    on a cadence: op create takes either a deterministic patch (against a
+    writable target, with optional preconditions) or a followup prompt, an
+    RFC 3339 runAt, optional recurrence (rrule, timezone, until, maxRuns),
+    and stopWhen.subjectClosed; use op list or cancel to inspect or stop.
   # Opus 5.5 always thinks, and `low` is the effort chat answers well at:
   # the depth goes to the turns that read and plan. The summary is what the
   # chat streams while it thinks, which Anthropic's own endpoint takes. The
@@ -321,8 +329,10 @@ data:
     - function: substrate.reamde.dev/core/ask
     - function: substrate.reamde.dev/core/wait
     - function: substrate.reamde.dev/core/edit
+    - function: substrate.reamde.dev/core/schedule
   toolsFrom:
     - functions: "*"
+    - mcp: "*"
   subagents:
     - substrate.reamde.dev/assistant/architect
     - ref: substrate.reamde.dev/assistant/librarian

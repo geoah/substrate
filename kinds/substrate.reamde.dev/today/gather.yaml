@@ -152,6 +152,7 @@ data:
     CONTACT = "substrate.reamde.dev/core/contact"
     KIND = "substrate.reamde.dev/core/kind"
     TASK = "substrate.reamde.dev/tasks/task"
+    LIST = "substrate.reamde.dev/tasks/list"
     PREPARATION = "substrate.reamde.dev/today/preparation"
     ADVICE = "substrate.reamde.dev/today/advice"
 
@@ -828,6 +829,94 @@ data:
         return linked[:6], between
 
 
+    def projects_for(host, event_stored, candidates, words, phrase, others, large):
+        """Active projects (`tasks/list`) linked to this meeting by explicit source attachment, title match,
+        or (on non-large meetings) shared attendees/lead."""
+        rows = _list(host, [LIST], {"status": {"eq": "active"}}, limit=200)
+        if not rows:
+            return []
+        candidate_refs = {event_stored} if event_stored else set()
+        for c in candidates:
+            if c.get("record"):
+                candidate_refs.add(c["record"])
+            for m in c.get("messages") or []:
+                if m.get("path"):
+                    candidate_refs.add(m["path"])
+        contacts = {p["contact"] for p in others if p.get("contact")} if not large else set()
+        matched = []
+        seen = set()
+        for row in rows:
+            path = row["kind"] + "/" + row["id"]
+            if path in seen:
+                continue
+            props = row.get("properties") or {}
+            name = (props.get("name") or "").strip()
+            desc = (props.get("description") or "").strip()
+            row_sources = {_ref(s) for s in (props.get("sources") or []) if _ref(s)}
+            row_people = {_ref(p) for p in (props.get("people") or []) if _ref(p)}
+            lead = _ref(props.get("lead"))
+            if lead:
+                row_people.add(lead)
+            via = None
+            why = None
+            if candidate_refs & row_sources:
+                via = "source"
+                why = "a candidate or event source is attached to this project"
+            elif words and about(name + " " + desc, words, phrase):
+                via = "title"
+                why = "the meeting title matches this project"
+            elif contacts and (contacts & row_people):
+                via = "person"
+                why = "someone in this meeting works on this project"
+            if via:
+                seen.add(path)
+                matched.append({"record": path, "name": name or row["id"], "via": via, "why": why})
+            if len(matched) >= 6:
+                break
+        return matched
+
+
+    def clashes_for(host, event, slot, ends):
+        """Same-day timed calendar events that overlap [slot, ends), skipping self, cancelled, and transparent."""
+        day_start = slot.astimezone(datetime.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        day_end = day_start + datetime.timedelta(days=1)
+        window = {"at": {"gte": _iso(day_start), "lt": _iso(day_end)}}
+        rows = _list(host, [EVENT, SERIES], window, limit=200) or _list(host, [EVENT], window, limit=200)
+        out = []
+        seen = set()
+        for row in rows:
+            if row.get("kind") == event.get("kind") and row.get("id") == event.get("id"):
+                continue
+            props = row.get("properties") or {}
+            if props.get("status") == "cancelled" or props.get("transparency") == "transparent":
+                continue
+            raw_start = props.get("at")
+            raw_end = props.get("endsAt")
+            # Date-only strings represent all-day entries; only report timed overlaps.
+            if not isinstance(raw_start, str) or "T" not in raw_start:
+                continue
+            ev_start = _at(host, raw_start)
+            if ev_start is None:
+                continue
+            ev_end = _at(host, raw_end) if raw_end else ev_start
+            if ev_end is None or ev_end <= ev_start:
+                ev_end = ev_start
+            if ev_start < ends and ev_end > slot:
+                path = row["kind"] + "/" + row["id"]
+                if path in seen:
+                    continue
+                seen.add(path)
+                out.append({
+                    "record": path,
+                    "title": (props.get("title") or props.get("summary") or "Untitled event").strip(),
+                    "start": raw_start,
+                    "end": raw_end,
+                    "status": props.get("status"),
+                })
+        out.sort(key=lambda c: (c.get("start") or "", c.get("record") or ""))
+        return out[:8]
+
+
     def main(input, host):
         # A direct call, a host call and an agent's tool call hand the caller's arguments under `args`. A
         # replay is asked for beside them, never among them: no argument reaches it.
@@ -914,6 +1003,8 @@ data:
             c["n"] = n
             c.pop("_near", None)
             c.pop("_when", None)
+        projects = projects_for(host, stored_path(event), candidates, words, phrase, others, large)
+        clashes = clashes_for(host, event, slot, ends)
         return {"output": {
             "owner": {"name": owner.get("name") or "the owner", "emails": sorted(owner["emails"])},
             "meeting": {"path": event["kind"] + "/" + event["id"], "stored": stored_path(event), "title": title, "start": props.get("at"), "end": props.get("endsAt"),
@@ -925,5 +1016,7 @@ data:
             "invite": invite_links(event),
             "candidates": candidates,
             "between": between,
+            "projects": projects,
+            "clashes": clashes,
             "checkedThrough": _iso(as_of),
         }}

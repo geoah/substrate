@@ -119,6 +119,58 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 	"agentedit.go:dispatchEdit": func(t *testing.T, r *runsRepository) (bool, string) {
 		return r.toolRefused(t, "editor", fakeCall{"edit", toolArgs(t, map[string]any{"op": "view", "kind": r.note, "id": fid("n1"), "property": "name"})})
 	},
+	"agentschedule.go:validateScheduleTargetRead": func(t *testing.T, r *runsRepository) (bool, string) {
+		ag, err := r.ds.registry().ResolveAgent(r.pkg + "/scribe")
+		if err != nil {
+			return false, err.Error()
+		}
+		l := &agentLoop{ds: r.ds, ag: ag, actor: substrate.Actor(ag.Actor()), emit: ag.Emit}
+		r.fail("roles")
+		defer r.heal()
+		_, err = l.validateScheduleTargetRead(r.adaCtx(), vocabulary.RecordPath(r.note, fid("n1")))
+		return errRefused(err)
+	},
+	"agentschedule.go:validateScheduledPatch": func(t *testing.T, r *runsRepository) (bool, string) {
+		ag, err := r.ds.registry().ResolveAgent(r.pkg + "/scribe")
+		if err != nil {
+			return false, err.Error()
+		}
+		l := &agentLoop{ds: r.ds, ag: ag, actor: substrate.Actor(ag.Actor()), emit: ag.Emit}
+		r.fail("roles")
+		defer r.heal()
+		_, _, err = l.validateScheduledPatch(r.adaCtx(), map[string]any{
+			"target": vocabulary.RecordPath(r.note, fid("n1")),
+			"diff":   map[string]any{"properties": map[string]any{"name": "x"}},
+		})
+		return errRefused(err)
+	},
+	"scheduledactions.go:executeScheduledAction": func(t *testing.T, r *runsRepository) (bool, string) {
+		id := fid("sched-fault")
+		if err := r.ds.inTx(r.adaCtx(), substrate.ActorSystem, true, func(tx *txn) error {
+			tx.scheduleTool = true
+			_, err := tx.put(substrate.PutInput{
+				Kind: vocabulary.KindCoreScheduledAction, ID: id,
+				Properties: map[string]any{
+					"state": "scheduled", "enabled": true,
+					"runAt":          nowUTC().Format(time.RFC3339Nano),
+					"action":         map[string]any{"followup": map[string]any{"agent": r.pkg + "/scribe", "prompt": "hi"}},
+					"createdByAgent": r.pkg + "/scribe",
+					"heldTo":         map[string]any{"onBehalfOf": vocabulary.ActorRef(r.adaID)},
+				},
+			})
+			return err
+		}); err != nil {
+			return false, err.Error()
+		}
+		row, err := r.ds.loadRowDB(context.Background(), eref{Kind: vocabulary.KindCoreScheduledAction, ID: id})
+		if err != nil || row == nil {
+			return false, fmt.Sprint(err)
+		}
+		r.fail("holders")
+		defer r.heal()
+		out := r.ds.executeScheduledAction(context.Background(), row, nowUTC())
+		return out.failed && strings.Contains(out.errMsg, errRulesFault.Error()), out.errMsg
+	},
 	"applets.go:dispatchAppletPreview": func(t *testing.T, r *runsRepository) (bool, string) {
 		return r.toolRefused(t, "previewer", fakeCall{"preview", toolArgs(t, map[string]any{"id": "an-applet"})})
 	},

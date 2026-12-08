@@ -45,6 +45,7 @@ var oneCheckSkips = map[string]string{
 	"alerts.go:writeAlert":                          "internal: an alert the engine raises",
 	"appowned.go:TakeOverPackage":                   "internal: a package an app keeps taken into the person's hands, an admin's route (decision 0294)",
 	"approvals.go:dispatchApproval":                 "exempt (conversation): the approval a call lands",
+	"approvals.go:dispatchMCPApproval":              "exempt (conversation): the approval a remote MCP call lands",
 	"approvals.go:loadApproval":                     "internal: a read of an approval inside a transaction, which writes nothing",
 	"approvals.go:reportApproval":                   "exempt (conversation): an approval's outcome and its report",
 	"approvals.go:runApproval":                      "exempt (conversation): an approval's claim",

@@ -93,8 +93,16 @@ func TestTheTodayAgentsHoldOnlyTheirTools(t *testing.T) {
 		if _, reads := permissions["reads"]; reads != w.reads {
 			t.Errorf("%s declares reads: %v, want %v (an agent without the query tool reads through its functions alone)", d.ID, reads, w.reads)
 		}
-		if len(asList(d.Data["subagents"])) != 0 || len(asList(d.Data["toolsFrom"])) != 0 {
-			t.Errorf("%s takes sub-agents or offered functions; its tools are the ones it names", d.ID)
+		if len(asList(d.Data["subagents"])) != 0 {
+			t.Errorf("%s takes sub-agents; its tools are the ones it names", d.ID)
+		}
+		if d.ID == todayRef+"/checker" {
+			tf := asList(d.Data["toolsFrom"])
+			if len(tf) != 1 || asMapping(tf[0])["mcp"] != "*" || len(asList(asMapping(tf[0])["effect"])) != 1 || asList(asMapping(tf[0])["effect"])[0] != "read" {
+				t.Errorf("%s toolsFrom = %v, want [{mcp: *, effect: [read]}]", d.ID, tf)
+			}
+		} else if len(asList(d.Data["toolsFrom"])) != 0 {
+			t.Errorf("%s takes offered functions or MCP servers; its tools are the ones it names", d.ID)
 		}
 		if d.Data["hiddenFromChat"] != true {
 			t.Errorf("%s is offered in chat; it is run by a trigger alone", d.ID)
@@ -548,9 +556,10 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	// Version 9 kept version 8's shapes; version 10 added optional `session.list`;
 	// version 11 enables `embed: true` on `dossier.purpose` and `advice.reason`;
 	// version 12 coalesces fewer than six routine unchanged 20h-24h suggestion re-checks;
-	// version 13 resolves the owner's `@you` tags unconditionally past MAX_TAGS and clarifies direct `@you` group asks in checker.prompt.txt.
-	if version != 13 {
-		t.Errorf("the today package is at version %v, want 13", version)
+	// version 13 resolves the owner's `@you` tags unconditionally past MAX_TAGS and clarifies direct `@you` group asks in checker.prompt.txt;
+	// version 14 adds read-only MCP `toolsFrom` to `checker` and project linking + same-day clashes to `gather`.
+	if version != 14 {
+		t.Errorf("the today package is at version %v, want 14", version)
 	}
 	property := func(kind, name string) map[string]any {
 		t.Helper()
@@ -841,7 +850,7 @@ func TestTodayBodiesHoldTheirRules(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "checker.prompt.txt"), prompt, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	check := todayHarness + todayFadeAndPrepareCheck + todayGatherCheck + todayAdmitCheck + todayEvidenceAndAdviseCheck + todayOpenTasksCheck +
+	check := todayHarness + todayFadeAndPrepareCheck + todayGatherCheck + todayProjectsAndClashesCheck + todayAdmitCheck + todayEvidenceAndAdviseCheck + todayOpenTasksCheck +
 		todayAdviceFromBeforeCheck + todayLooksDoneCheck + todayTrackerQuoteCheck + todayByAppCheck + todayContentCheck + todayPromptCheck +
 		todayNamesCheck + todaySecondReviewCheck + todayThirdReviewCheck + todayRoomsCheck + todayRoomsReviewCheck + todayStampsCheck
 	if err := os.WriteFile(filepath.Join(dir, "check.py"), []byte(check), 0o600); err != nil {
@@ -857,6 +866,33 @@ func TestTodayBodiesHoldTheirRules(t *testing.T) {
 // todayHarness is the host the bodies run over: records answered from a
 // dictionary, effects kept in a list, a host call run in place, and a clock
 // the test sets.
+const todayProjectsAndClashesCheck = `
+def _check_projects_and_clashes():
+    LIST = "substrate.reamde.dev/tasks/list"
+    target = meeting("target", "2026-11-23T14:00:00Z", **dict(LONG_AGO, title="Phoenix Launch Review"))
+    target["properties"]["endsAt"] = "2026-11-23T15:00:00Z"
+    overlap = meeting("overlap", "2026-11-23T14:30:00Z", **dict(LONG_AGO, title="Design Sync", status="confirmed"))
+    overlap["properties"]["endsAt"] = "2026-11-23T15:30:00Z"
+    transp = meeting("transparent", "2026-11-23T14:15:00Z", **dict(LONG_AGO, title="Focus Hold", transparency="transparent"))
+    transp["properties"]["endsAt"] = "2026-11-23T15:00:00Z"
+    off = meeting("off", "2026-11-23T14:15:00Z", **dict(LONG_AGO, title="Called Off Sync", status=CALLED_OFF))
+    off["properties"]["endsAt"] = "2026-11-23T15:00:00Z"
+    proj_store = dict(world)
+    proj_store[EVENT] = {"target": target, "overlap": overlap, "transparent": transp, "off": off}
+    proj_store[LIST] = {
+        "proj-source": record(LIST, "proj-source", NOW, name="Q4 Initiative", status="active", sources=[{"ref": EVENT + "/target"}]),
+        "proj-title": record(LIST, "proj-title", NOW, name="Phoenix Launch", status="active"),
+    }
+    out = gather.main(replayed("2026-11-23T13:00:00Z", event=EVENT + "/target", slot="2026-11-23T14:00:00Z"), Host(proj_store))["output"]
+    proj_ids = {p["record"]: p["via"] for p in out.get("projects", [])}
+    assert proj_ids.get(LIST + "/proj-source") == "source", proj_ids
+    assert proj_ids.get(LIST + "/proj-title") == "title", proj_ids
+    clash_ids = [c["record"] for c in out.get("clashes", [])]
+    assert clash_ids == [EVENT + "/overlap"], clash_ids
+
+_check_projects_and_clashes()
+`
+
 const todayHarness = `
 import datetime
 import importlib.util

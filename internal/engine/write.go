@@ -920,6 +920,22 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 			}
 		}
 	}
+	// Scheduled actions are created by agents solely through the core/schedule
+	// host function (agentschedule.go) and driven by the scheduler dispatcher
+	// (scheduledactions.go), while owners may pause/reschedule/cancel via REST.
+	if sp.ty.Identity == vocabulary.KindCoreScheduledAction {
+		switch {
+		case create && t.movingRecords:
+		case create:
+			if err := t.admitScheduledAction(sp); err != nil {
+				return nil, err
+			}
+		default:
+			if err := t.guardScheduledAction(sp); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if create {
 		row = &erow{
 			ID: sp.id, Kind: sp.ty.Identity, States: map[string]string{},

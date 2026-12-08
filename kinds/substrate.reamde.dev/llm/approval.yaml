@@ -22,7 +22,8 @@ data:
   # version 10: `decidedBy`, whose hand approved or declined the call
   # (decision record 0327). The kind took its package's version, 9, until
   # then.
-  version: 10
+  # version 11: optional `function` and `mcp` target for approved MCP calls.
+  version: 11
   purpose: internal
   names:
     singular: approval
@@ -82,8 +83,20 @@ data:
     function:
       type: reference
       kind: substrate.reamde.dev/core/function
-      required: true
       description: the function the call would run
+    mcp:
+      type: object
+      description: the remote MCP server tool the call would run
+      fields:
+        server:
+          type: reference
+          kind: substrate.reamde.dev/llm/mcpserver
+          required: true
+          description: the remote MCP server configuration record
+        tool:
+          type: string
+          required: true
+          description: the remote MCP tool name on that server
     tool:
       type: string
       required: true

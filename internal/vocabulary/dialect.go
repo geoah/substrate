@@ -24,7 +24,7 @@ import (
 // types of actor, one or a list, and refuses the three words it took before
 // (decision 0290); 6 adds `retention` on a kind and on a package header
 // (decision 0282).
-const Dialect = 6
+const Dialect = 7
 
 // keyIntroducedAt is the dialect each declaration key arrived in, by the
 // closed key set that holds it, for every key after dialect 2; a key it does
@@ -40,10 +40,11 @@ var keyIntroducedAt = map[string]map[string]int64{
 	// `writer:` was a key before the table, and dialect 5 changed what it
 	// takes: every word it took before is refused, so any `writer:` a
 	// package carries needs 5 (decision 0290).
-	"propKeys":          {"writer": 5},
-	"objectPropKeys":    {"writer": 5},
-	"referencePropKeys": {"writer": 5},
-	"typeDataKeys":      {"retention": 6},
+	"propKeys":           {"writer": 5},
+	"objectPropKeys":     {"writer": 5},
+	"referencePropKeys":  {"writer": 5},
+	"typeDataKeys":       {"retention": 6},
+	"agentToolsFromKeys": {"mcp": 7, "tools": 7, "effect": 7},
 }
 
 // closedKeySets are the closed key sets of the declaration documents, by the

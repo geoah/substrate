@@ -22,7 +22,8 @@ data:
     changelog is its version history.
   # 33: `runsOn`, the llm/model records an agent runs on, best first
   # (decision record 0242).
-  version: 33
+  # 34: `toolsFrom` adds `mcp`, `tools`, and `effect` alongside `functions`.
+  version: 34
   purpose: internal
   names:
     singular: agent
@@ -182,14 +183,25 @@ data:
     toolsFrom:
       type: object
       repeated: true
-      description: where the model's tools come from besides tools, each a
-        pattern over offered functions
+      description: where the model's tools come from besides tools, by offered
+        function pattern or remote MCP server selector
       fields:
         functions:
           type: string
-          required: true
           description: the offered functions to take, as *, <authority>/*,
             <authority>/<package>/* or one function reference
+        mcp:
+          type: string
+          description: remote MCP server id, preset or prefix pattern, or
+            *
+        tools:
+          type: string
+          repeated: true
+          description: optional allowlist of remote MCP tool names to expose
+        effect:
+          type: string
+          repeated: true
+          description: allowed MCP tool effects (read, write, external, irreversible)
     subagents:
       type: reference
       kind: substrate.reamde.dev/core/agent

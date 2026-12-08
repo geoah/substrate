@@ -423,3 +423,68 @@ data:
       type: string
       description: RFC 3339 reference timestamp for temporal validity filtering
         (default now)
+---
+# ---- schedule: deferred or recurring actions -------------------------------
+# Lets an agent schedule a deterministic zero-LLM record patch or a budgeted
+# follow-up turn for itself or an allowed sub-agent, bounded by its own grants.
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: substrate.reamde.dev/core/schedule
+data:
+  authority: substrate.reamde.dev
+  package: core
+  description: >-
+    Schedule, list, or cancel future or recurring actions: op create schedules
+    a deterministic record patch or a budgeted agent follow-up; op list inspects
+    live scheduled actions; op cancel stops one created from this conversation
+    or agent.
+  runtime: host
+  effect: write
+  arguments:
+    - name: op
+      type: enum
+      values:
+        - create
+        - list
+        - cancel
+      required: true
+      description: create a scheduled action, list existing ones, or cancel
+        one
+    - name: label
+      type: string
+      description: short human label describing what is scheduled and why
+    - name: runAt
+      type: string
+      description: RFC 3339 instant when the action should next fire (required
+        for create)
+    - name: recurrence
+      type: json
+      description: "optional repeat rule: {rrule, timezone?, until?, maxRuns?,
+        missed?: latest|skip}"
+    - name: subject
+      type: string
+      description: "optional subject record path <kind>/<id>"
+    - name: stopWhen
+      type: json
+      description: "optional stop guard: {subjectClosed: bool}"
+    - name: patch
+      type: json
+      description: "for op create: {target, op?, diff, preconditions?, rationale?}
+        (either patch or followup)"
+    - name: followup
+      type: json
+      description: "for op create: {agent?, prompt, context?, preconditions?}
+        (either patch or followup)"
+    - name: notifyPolicy
+      type: enum
+      values:
+        - onfailure
+        - always
+        - silent
+      description: whether originThread gets a system notice (default onfailure)
+    - name: actionId
+      type: string
+      description: scheduledaction record id (required for op cancel)
+    - name: state
+      type: string
+      description: optional state filter for op list (e.g. scheduled)

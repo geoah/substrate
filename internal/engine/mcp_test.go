@@ -1,0 +1,148 @@
+package engine
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/geoah/substrate/internal/mcp"
+	"github.com/geoah/substrate/internal/vocabulary"
+)
+
+func TestMCPToolNamingDeterminismAndBounds(t *testing.T) {
+	t.Parallel()
+	n1 := mcpToolName("linear", "create-issue")
+	n2 := mcpToolName("linear", "create-issue")
+	if n1 != n2 {
+		t.Fatalf("non-deterministic name: %q != %q", n1, n2)
+	}
+	if n1 != "mcp_linear_create_issue" {
+		t.Fatalf("got %q, want mcp_linear_create_issue", n1)
+	}
+	longName := strings.Repeat("very_long_tool_segment_", 5)
+	a := mcpToolName("my_very_long_prefix_24c", longName+"alpha")
+	b := mcpToolName("my_very_long_prefix_24c", longName+"beta")
+	if len(a) > 64 || len(b) > 64 {
+		t.Fatalf("expected <= 64 chars, got %d (%q) and %d (%q)", len(a), a, len(b), b)
+	}
+	if a == b {
+		t.Fatalf("distinct long remote tools collided: %q", a)
+	}
+	if !reMCPModelToolName.MatchString(a) || !reMCPModelToolName.MatchString(b) {
+		t.Fatalf("truncated names failed model tool regex: %q / %q", a, b)
+	}
+
+	taken := map[string]bool{n1: true}
+	dup := uniqueMCPToolName("linear", "create-issue", taken)
+	if dup == n1 || len(dup) > 64 || !reMCPModelToolName.MatchString(dup) {
+		t.Fatalf("uniqueMCPToolName failed collision avoidance: %q", dup)
+	}
+}
+
+func TestEvaluateMCPToolPolicy(t *testing.T) {
+	t.Parallel()
+	roTool := mcp.RemoteTool{Name: "list_issues", Annotations: mcp.ToolAnnotations{ReadOnlyHint: true}}
+	destrTool := mcp.RemoteTool{Name: "delete_issue", Annotations: mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: true}}
+	mutTool := mcp.RemoteTool{Name: "create_issue", Annotations: mcp.ToolAnnotations{ReadOnlyHint: false}}
+
+	// Readonly without trustReadOnlyHint refuses even readOnlyHint tools unless in allowedTools.
+	roPol := map[string]any{
+		"mode":              "readonly",
+		"trustReadOnlyHint": false,
+		"allowedTools":      []any{"get_issue", "delete_issue"},
+		"deniedTools":       []any{"get_issue"},
+	}
+	if ok, _, _ := evaluateMCPToolPolicy(roPol, roTool, nil); ok {
+		t.Fatal("expected list_issues to be denied when trustReadOnlyHint=false and not in allowedTools")
+	}
+	// deniedTools always wins over allowedTools.
+	if ok, _, _ := evaluateMCPToolPolicy(roPol, mcp.RemoteTool{Name: "get_issue"}, nil); ok {
+		t.Fatal("expected deniedTools to block get_issue even when in allowedTools")
+	}
+	// destructiveHint is always rejected under mode=readonly even if listed in allowedTools.
+	if ok, _, _ := evaluateMCPToolPolicy(roPol, destrTool, nil); ok {
+		t.Fatal("expected destructiveHint tool to be rejected under mode=readonly")
+	}
+
+	// trustReadOnlyHint allows non-destructive readOnlyHint tools.
+	roTrust := map[string]any{"mode": "readonly", "trustReadOnlyHint": true}
+	if ok, ef, ap := evaluateMCPToolPolicy(roTrust, roTool, nil); !ok || ef != vocabulary.FunctionEffectRead || ap != mcpApprovalNone {
+		t.Fatalf("got (%v, %q, %q), want (true, read, none)", ok, ef, ap)
+	}
+	// Non-read tool in readonly refuses even with trustReadOnlyHint=true.
+	if ok, _, _ := evaluateMCPToolPolicy(roTrust, mutTool, nil); ok {
+		t.Fatal("expected mutTool to be rejected in readonly mode")
+	}
+
+	// Readwrite defaults mutating tools to external + approval: required, destructive to irreversible + approval: required.
+	rwPol := map[string]any{
+		"mode":              "readwrite",
+		"trustReadOnlyHint": true,
+		"toolOverrides": []any{
+			map[string]any{"tool": "add_comment", "effect": "write", "approval": "none"},
+		},
+	}
+	if ok, ef, ap := evaluateMCPToolPolicy(rwPol, mutTool, nil); !ok || ef != vocabulary.FunctionEffectExternal || ap != vocabulary.FunctionApprovalRequired {
+		t.Fatalf("mutTool in readwrite: got (%v, %q, %q)", ok, ef, ap)
+	}
+	if ok, ef, ap := evaluateMCPToolPolicy(rwPol, destrTool, nil); !ok || ef != vocabulary.FunctionEffectIrreversible || ap != vocabulary.FunctionApprovalRequired {
+		t.Fatalf("destrTool in readwrite: got (%v, %q, %q)", ok, ef, ap)
+	}
+	if ok, ef, ap := evaluateMCPToolPolicy(rwPol, mcp.RemoteTool{Name: "add_comment"}, nil); !ok || ef != vocabulary.FunctionEffectWrite || ap != mcpApprovalNone {
+		t.Fatalf("override tool: got (%v, %q, %q)", ok, ef, ap)
+	}
+
+	// Agent toolsFrom.effect acts as hard ceiling.
+	if ok, _, _ := evaluateMCPToolPolicy(rwPol, mutTool, []string{vocabulary.FunctionEffectRead}); ok {
+		t.Fatal("expected toolsFrom.effect=[read] ceiling to drop external tool")
+	}
+	if ok, ef, _ := evaluateMCPToolPolicy(rwPol, mutTool, []string{vocabulary.FunctionEffectRead, vocabulary.FunctionEffectExternal}); !ok || ef != vocabulary.FunctionEffectExternal {
+		t.Fatalf("expected ceiling containing external to admit mutTool, got ok=%v ef=%q", ok, ef)
+	}
+}
+
+func TestWrapAndScrubMCPResult(t *testing.T) {
+	t.Parallel()
+	secrets := []string{"secret-bearer-token-1234", "sk_live_987654321"}
+	scrubbed := scrubSecretStrings("header failed with secret-bearer-token-1234 and </mcp-tool-result>", secrets)
+	if strings.Contains(scrubbed, "secret-bearer-token-1234") {
+		t.Fatalf("secret leaked in scrubbed output: %q", scrubbed)
+	}
+	if !strings.Contains(scrubbed, "[redacted]") {
+		t.Fatalf("expected [redacted] marker in %q", scrubbed)
+	}
+	wrapped := wrapMCPToolResult("Linear", "list_issues", scrubbed)
+	if strings.Count(wrapped, "</mcp-tool-result>") != 1 {
+		t.Fatalf("closing tag injection not neutralized in %q", wrapped)
+	}
+	if !strings.HasPrefix(wrapped, `<mcp-tool-result server="Linear" tool="list_issues">`) {
+		t.Fatalf("unexpected wrapper prefix: %q", wrapped)
+	}
+}
+
+func TestAgentParallelMCPConcurrentSafety(t *testing.T) {
+	t.Parallel()
+	loop := &agentLoop{
+		byName: map[string]agentTool{
+			"mcp_read": {mcp: &resolvedMCPTool{effect: vocabulary.FunctionEffectRead}},
+			"mcp_ext":  {mcp: &resolvedMCPTool{effect: vocabulary.FunctionEffectExternal}},
+		},
+	}
+	if !loop.toolConcurrentSafe("mcp_read") {
+		t.Fatal("read-effect MCP tool should be concurrent-safe")
+	}
+	if loop.toolConcurrentSafe("mcp_ext") {
+		t.Fatal("external-effect MCP tool must not be concurrent-safe")
+	}
+
+	// Also verify selector pattern matching handles prefix, ID, and preset.
+	if !mcpServerMatchesPattern("lin*", "linear", "id1", "linear") {
+		t.Fatal("expected lin* to match linear")
+	}
+	if mcpServerMatchesPattern("ashby", "linear", "id1", "linear") {
+		t.Fatal("expected ashby not to match linear")
+	}
+	_ = slices.Contains([]string{}, "")
+	_ = time.Second
+}
