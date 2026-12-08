@@ -536,6 +536,32 @@ public struct IslandNeedsYouItem: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// One overlapping pair of meetings in today's schedule.
+public struct IslandCalendarClash: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var firstID: String
+    public var firstTitle: String
+    public var secondID: String
+    public var secondTitle: String
+    public var time: String
+    public var start: Date
+    public var end: Date
+
+    public init(
+        id: String, firstID: String, firstTitle: String, secondID: String, secondTitle: String,
+        time: String, start: Date, end: Date
+    ) {
+        self.id = id
+        self.firstID = firstID
+        self.firstTitle = firstTitle
+        self.secondID = secondID
+        self.secondTitle = secondTitle
+        self.time = time
+        self.start = start
+        self.end = end
+    }
+}
+
 /// The Now tab: what needs the owner, the next things to do, and the day.
 public struct IslandNowPresentation: Codable, Equatable, Sendable {
     /// Unified rows for the single-list Needs You section.
@@ -554,6 +580,12 @@ public struct IslandNowPresentation: Codable, Equatable, Sendable {
     public var topNext: [NextRow] = []
     /// The day in time order: meetings, routines and the line that says now.
     public var timeline: [PaneItem] = []
+    /// Overlapping pairs of today's meetings.
+    public var calendarClashes: [IslandCalendarClash] = []
+    /// Emergent unfiled fires brief (`projectBrief` with `id == "emergent"`), if present.
+    public var emergentBrief: ProjectBrief? = nil
+    /// Upcoming scheduled actions across the workspace (`core/scheduledaction`).
+    public var upcomingScheduledActions: [ScheduledActionItem] = []
 
     public init() {}
 
@@ -567,6 +599,9 @@ public struct IslandNowPresentation: Codable, Equatable, Sendable {
         urgentTasks = try values.decodeIfPresent([OpenTasksPage.Row].self, forKey: .urgentTasks) ?? []
         topNext = try values.decodeIfPresent([NextRow].self, forKey: .topNext) ?? []
         timeline = try values.decodeIfPresent([PaneItem].self, forKey: .timeline) ?? []
+        calendarClashes = try values.decodeIfPresent([IslandCalendarClash].self, forKey: .calendarClashes) ?? []
+        emergentBrief = try values.decodeIfPresent(ProjectBrief.self, forKey: .emergentBrief)
+        upcomingScheduledActions = try values.decodeIfPresent([ScheduledActionItem].self, forKey: .upcomingScheduledActions) ?? []
     }
 }
 
@@ -660,6 +695,14 @@ public struct IslandPresentation: Codable, Equatable, Sendable {
     public var canSetSessionProject = false
     /// Pending proposed changes grouped by target task ID (`task.id` -> `[ApprovalPresentation]`).
     public var taskSuggestions: [String: [ApprovalPresentation]] = [:]
+    /// Pending scheduled actions grouped by target task ID (`task.id` -> `[ScheduledActionItem]`).
+    public var scheduledActionsByTask: [String: [ScheduledActionItem]] = [:]
+    /// Living project briefs keyed by brief ID (`list.id` or `"emergent"`).
+    public var projectBriefs: [String: ProjectBrief] = [:]
+    /// Whether `~/t3/start` is available on the server.
+    public var canStartT3 = false
+    /// Whether `~/t3/send` is available on the server.
+    public var canSendT3 = false
     /// Precomputed Tasks tab page (avoids main-thread recomputation during SwiftUI body evaluation).
     public var tasksPage: OpenTasksPage? = nil
     /// Precomputed Updates tab page (avoids main-thread recomputation during SwiftUI body evaluation).
@@ -693,6 +736,10 @@ public struct IslandPresentation: Codable, Equatable, Sendable {
         activeProjects = try values.decodeIfPresent([ProjectChip].self, forKey: .activeProjects) ?? []
         canSetSessionProject = try values.decodeIfPresent(Bool.self, forKey: .canSetSessionProject) ?? false
         taskSuggestions = try values.decodeIfPresent([String: [ApprovalPresentation]].self, forKey: .taskSuggestions) ?? [:]
+        scheduledActionsByTask = try values.decodeIfPresent([String: [ScheduledActionItem]].self, forKey: .scheduledActionsByTask) ?? [:]
+        projectBriefs = try values.decodeIfPresent([String: ProjectBrief].self, forKey: .projectBriefs) ?? [:]
+        canStartT3 = try values.decodeIfPresent(Bool.self, forKey: .canStartT3) ?? false
+        canSendT3 = try values.decodeIfPresent(Bool.self, forKey: .canSendT3) ?? false
         tasksPage = try values.decodeIfPresent(OpenTasksPage.self, forKey: .tasksPage)
         updatesPage = try values.decodeIfPresent(UpdatesPage.self, forKey: .updatesPage)
         waitingTaskIDs = try values.decodeIfPresent(Set<String>.self, forKey: .waitingTaskIDs) ?? []

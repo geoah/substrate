@@ -144,6 +144,8 @@ public extension TodayApp {
                     edits: prev.edits, at: at ?? Date())
                 out.append(.prepWrite(approve))
             }
+        case let .t3Dispatching(dispatch):
+            out.append(.callT3(dispatch))
         default:
             break
         }
@@ -233,6 +235,7 @@ public extension TodayApp {
         case let .prepCount(task, _, _), let .stopPrepCount(task): "prep.count:" + task
         case let .prepExecute(run): "prep.exec:" + run.runID
         case .prepWrite: nil
+        case let .callT3(dispatch): "t3.call:" + dispatch.id
         }
     }
 
@@ -411,6 +414,32 @@ public extension TodayApp {
             return .once {
                 guard !write.entries.isEmpty else { return nil }
                 return .records(.wrote(StartWrites.minted(write) { ids.next() }))
+            }
+        case let .callT3(dispatch):
+            return .once {
+                guard let client = await source.current() else {
+                    return .t3Dispatched(id: dispatch.id, error: "You are signed out. Nothing was sent.")
+                }
+                let result = await Functions.call(
+                    client, dispatch.callable, input: dispatch.input, key: dispatch.idempotencyKey,
+                    timeout: Functions.postTimeout, app: Self.appName)
+                switch result {
+                case .success:
+                    return .t3Dispatched(id: dispatch.id, error: nil)
+                case .failure(.refused) where dispatch.fallbackInput != nil:
+                    if let fallback = dispatch.fallbackInput {
+                        let retry = await Functions.call(
+                            client, dispatch.callable, input: fallback, key: dispatch.idempotencyKey,
+                            timeout: Functions.postTimeout, app: Self.appName)
+                        if case let .failure(failure) = retry {
+                            return .t3Dispatched(id: dispatch.id, error: "\(dispatch.label): \(failure.words)")
+                        }
+                        return .t3Dispatched(id: dispatch.id, error: nil)
+                    }
+                    return .t3Dispatched(id: dispatch.id, error: "\(dispatch.label): Refused.")
+                case let .failure(failure):
+                    return .t3Dispatched(id: dispatch.id, error: "\(dispatch.label): \(failure.words)")
+                }
             }
         }
     }

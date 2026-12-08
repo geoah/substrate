@@ -1578,5 +1578,132 @@ private struct TestProjectPickerHarness: View {
         #expect(nav3.updatesGroupBy == .project)
         #expect(nav3.updatesUnreadOnly == false)
     }
+
+    @Test func nestedProjectHierarchySubtasksHorizonClashesAndInspectorBriefFitWidthTiers() throws {
+        var state = TodayFixtures.state(at: "11:30")
+        state.discovery = Discovery(
+            present: TodayKinds.linkable,
+            projectBriefKind: "~/prep/projectbrief",
+            scheduledActions: true,
+            t3Start: true,
+            t3Send: true,
+            actionFunctions: [:]
+        )
+        let parentList = Record(id: "l-root", kind: TodayKinds.list, properties: ["name": "Engineering", "priority": "high"], version: 1)
+        let childList = Record(
+            id: "l-app", kind: TodayKinds.list,
+            properties: ["name": "Today App", "parent": .string("\(TodayKinds.list)/l-root")], version: 1)
+        let parentTask = Record(
+            id: "t-nested", kind: TodayKinds.task,
+            properties: ["name": "Ship nested tasks view", "status": "open", "list": .string("\(TodayKinds.list)/l-app"), "dueDay": "2026-11-19"],
+            version: 1)
+        let stepTask = Record(
+            id: "t-sub", kind: TodayKinds.task,
+            properties: ["name": "Wire inline fold chevron", "status": "open", "parent": .string("\(TodayKinds.task)/t-nested"), "list": .string("\(TodayKinds.list)/l-app")],
+            version: 1)
+        let brief = Record(
+            id: "l-app", kind: "~/prep/projectbrief",
+            properties: [
+                "project": .string("\(TodayKinds.list)/l-app"),
+                "status": "ready",
+                "stateBand": "needsyou",
+                "stateWord": "Needs you",
+                "summary": "Nested UI ready; review PR #99.",
+                "nextMove": "Approve PR #99 and test narrow layouts.",
+                "citations": .array([.object(["index": 1, "title": "PR #99", "url": "https://github.com/acme/repo/pull/99"])]),
+                "openPRs": .array([.object(["number": 99, "repo": "acme/repo", "title": "Nested Today UI", "checks": "passing", "reviewState": "review_required"])]),
+                "activeThreads": .array([.object(["id": "th-9", "title": "UI Sync", "channel": "#today", "waitingOnMe": true, "summary": "Ready for QA"])]),
+                "keyDocs": .array([.object(["id": "d-1", "title": "Proposal 113", "kind": "doc", "url": "https://docs.example/113"])]),
+            ],
+            version: 1)
+        let emergent = Record(
+            id: "emergent", kind: "~/prep/projectbrief",
+            properties: [
+                "status": "ready",
+                "stateBand": "needs_you",
+                "stateWord": "Unfiled build alert",
+                "summary": "Nightly runner reported a timeout.",
+                "nextMove": "Check build logs.",
+            ],
+            version: 1)
+        let scheduled = Record(
+            id: "sa-wave", kind: TodayKinds.scheduledAction,
+            properties: [
+                "label": "Bump priority tomorrow", "state": "scheduled", "enabled": true,
+                "runAt": "2026-11-19T17:00:00Z", "subject": .string("\(TodayKinds.task)/t-nested"),
+                "actionKind": "patch", "actionSummary": "Priority -> high",
+            ],
+            version: 1)
+        let t3Session = Record(
+            id: "dev-geoah:s-wave", kind: TodayKinds.session,
+            properties: [
+                "name": "Nested tasks refactor", "tool": "t3", "host": "dev-geoah",
+                "list": .string("\(TodayKinds.list)/l-app"), "state": "waiting", "threadID": "th-wave",
+                "at": "2026-11-19T11:25:00Z",
+                "links": .array([.string("\(TodayKinds.task)/t-nested")]),
+            ],
+            version: 1)
+
+        for rec in [parentList, childList, parentTask, stepTask, brief, emergent, scheduled, t3Session] {
+            state.linked.records["\(rec.kind)/\(rec.id)"] = rec
+        }
+        let m1 = Record(
+            id: "mw-1", kind: TodayKinds.appleEvent,
+            properties: [
+                "eventTitle": "Architecture Sync",
+                "startDate": .string(TodayFixtures.stamp(TodayFixtures.at("14:00"))),
+                "endDate": .string(TodayFixtures.stamp(TodayFixtures.at("14:45"))),
+                "isAllDay": false,
+            ], version: 1)
+        let m2 = Record(
+            id: "mw-2", kind: TodayKinds.appleEvent,
+            properties: [
+                "eventTitle": "1:1 Sync",
+                "startDate": .string(TodayFixtures.stamp(TodayFixtures.at("14:15"))),
+                "endDate": .string(TodayFixtures.stamp(TodayFixtures.at("15:00"))),
+                "isAllDay": false,
+            ], version: 1)
+        state.discovery?.appleEvents = true
+        state.windows.meetings = [m1, m2]
+
+        let app = TodayFixtures.present(state, at: "11:30")
+        let tasksPage = try #require({
+            if case let .openTasks(p) = app.page(.openTasks) { p } else { nil }
+        }())
+        let paneState = PaneViewState(showsDone: false)
+        let nav = IslandNav()
+        nav.flip("tasks-task:t-nested")
+
+        for width: CGFloat in [375, 402, 480] {
+            for grouping in [IslandTasksGrouping.project, .horizon] {
+                nav.tasksGroupBy = grouping
+                let tasksView = VStack(alignment: .leading, spacing: 14) {
+                    IslandTasksTab(app: app, page: tasksPage, projects: app.island.taskProjects, scope: .constant(.all))
+                }
+                .padding(.horizontal, 14)
+                .environment(paneState)
+                .environment(nav)
+                let measured = Self.size(tasksView, width: width)
+                #expect(measured.width <= width && measured.height > 0)
+            }
+
+            let nowView = VStack(alignment: .leading, spacing: 14) {
+                IslandNowTab(app: app, scope: .constant(.all))
+            }
+            .padding(.horizontal, 14)
+            .environment(paneState)
+            .environment(nav)
+            let nowMeasured = Self.size(nowView, width: width)
+            #expect(nowMeasured.width <= width && nowMeasured.height > 0)
+
+            for detail: IslandDetail in [.route(.project("l-app")), .route(.task("t-nested"))] {
+                let inspector = IslandDetailPanel(app: app, detail: detail, presentation: .popup, close: {})
+                    .environment(paneState)
+                    .environment(nav)
+                let inspectorMeasured = Self.size(inspector, width: width)
+                #expect(inspectorMeasured.width <= width && inspectorMeasured.height > 0)
+            }
+        }
+    }
 }
 #endif

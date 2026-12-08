@@ -246,6 +246,52 @@ public struct DayEngine: Sendable {
                 next = min(next, task.updatedAt.addingTimeInterval(day.preference.urgentWait))
             }
         }
+        for action in upcomingScheduledActions(includeDisabled: true) where action.runAt > now && action.runAt < .distantFuture {
+            next = min(next, action.runAt)
+        }
         return next
+    }
+
+    // MARK: Chief of Staff Project Briefs, Scheduled Actions & Clashes
+
+    /// Living project brief for a list, if present.
+    public func projectBrief(for list: ListItem) -> ProjectBrief? {
+        day.projectBrief(for: list.id)
+    }
+
+    /// Emergent project brief (`id == "emergent"`), if present.
+    public func emergentBrief() -> ProjectBrief? {
+        day.emergentProjectBrief
+    }
+
+    /// Scheduled actions bound to a task (`subject == task.path`, matching all or pending states).
+    public func scheduledActions(for task: TaskItem, onlyScheduled: Bool = false) -> [ScheduledActionItem] {
+        let matching = day.scheduledActions(for: task.path)
+        return onlyScheduled ? matching.filter { $0.state == .scheduled } : matching
+    }
+
+    /// Upcoming scheduled actions across the workspace, earliest `runAt` first.
+    public func upcomingScheduledActions(includeDisabled: Bool = false) -> [ScheduledActionItem] {
+        day.scheduledActions.filter { action in
+            action.isScheduledOrRunning && (includeDisabled || action.enabled)
+        }
+    }
+
+    /// Overlapping meetings in today's schedule.
+    public func calendarClashes() -> [(first: Meeting, second: Meeting, start: Date, end: Date)] {
+        let timed = todaysMeetings
+        guard timed.count > 1 else { return [] }
+        var out: [(first: Meeting, second: Meeting, start: Date, end: Date)] = []
+        for i in timed.indices {
+            for j in timed.index(after: i)..<timed.endIndex {
+                let first = timed[i]
+                let second = timed[j]
+                guard DayEngine.shareTime(first, second) else { continue }
+                let overlapStart = max(first.start, second.start)
+                let overlapEnd = min(first.end, second.end)
+                out.append((first: first, second: second, start: overlapStart, end: overlapEnd))
+            }
+        }
+        return out
     }
 }

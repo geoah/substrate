@@ -1,0 +1,636 @@
+import Foundation
+import SubstrateAPI
+import SubstrateCore
+import SubstrateLocal
+import SubstrateRuntime
+import SubstrateTesting
+import Testing
+
+@testable import TodayCore
+
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+@Suite("Chief of Staff Nested UI, Scheduled Actions & T3")
+struct ChiefOfStaffUITests {
+    private static let projectBriefKind = "~/prep/projectbrief"
+
+    private func projectBriefRecord(
+        id: String = "l-substrate",
+        project: String? = "substrate.reamde.dev/tasks/list/l-substrate",
+        status: String = "ready",
+        stateBand: String? = "needs_you",
+        stateWord: String? = "2 PRs waiting",
+        summary: String? = "Runtime is green; [PR #42](https://github.com/acme/repo/pull/42) needs your review.",
+        nextMove: String? = "Review PR #42 and merge before deploy window.",
+        version: Int = 2
+    ) -> Record {
+        var props: [String: JSONValue] = [
+            "status": .string(status),
+            "updatedAt": .string("2026-11-19T11:20:00Z"),
+            "citations": .array([
+                .object([
+                    "index": 1,
+                    "title": "PR #42: Fix cache",
+                    "kind": "github/pullrequest",
+                    "path": "providers.substrate.reamde.dev/github/pullrequest/pr-42",
+                    "url": "https://github.com/acme/repo/pull/42",
+                ])
+            ]),
+            "openPRs": .array([
+                .object([
+                    "number": 42,
+                    "repo": "acme/repo",
+                    "title": "Fix cache race",
+                    "url": "https://github.com/acme/repo/pull/42",
+                    "state": "open",
+                    "checks": "passing",
+                    "reviewState": "review_required",
+                    "author": "alex",
+                    "path": "providers.substrate.reamde.dev/github/pullrequest/pr-42",
+                ])
+            ]),
+            "activeThreads": .array([
+                .object([
+                    "id": "th-1",
+                    "title": "Cache rollout",
+                    "channel": "#infra",
+                    "author": "Dana",
+                    "summary": "Waiting on sign-off for rollout.",
+                    "waitingOnMe": true,
+                    "url": "https://slack.example/archives/C1/p123",
+                ])
+            ]),
+            "sessions": .array([
+                .object([
+                    "id": "s-t3-1",
+                    "title": "Cache race fix",
+                    "tool": "t3",
+                    "host": "dev-geoah",
+                    "state": "waiting",
+                    "threadID": "thread-cache-42",
+                    "lastLine": "Waiting for your review on test output.",
+                ])
+            ]),
+            "upcomingMeetings": .array([
+                .object([
+                    "id": "m-arch",
+                    "title": "Architecture review",
+                    "start": "2026-11-19T15:00:00Z",
+                    "end": "2026-11-19T15:30:00Z",
+                    "attendees": .array([.string("Dana")]),
+                ])
+            ]),
+            "keyDocs": .array([
+                .object([
+                    "id": "doc-1",
+                    "title": "Proposal 113: Chief of Staff",
+                    "kind": "doc",
+                    "subtitle": "Architecture spec",
+                    "url": "https://docs.example/p113",
+                ])
+            ]),
+            "clashes": .array([
+                .object([
+                    "title": "Architecture review",
+                    "withTitle": "Hiring sync",
+                    "start": "2026-11-19T15:00:00Z",
+                    "end": "2026-11-19T15:30:00Z",
+                ])
+            ]),
+            "sources": .array([
+                .string("providers.substrate.reamde.dev/github/pullrequest/pr-42")
+            ]),
+        ]
+        if let project { props["project"] = .string(project) }
+        if let stateBand { props["stateBand"] = .string(stateBand) }
+        if let stateWord { props["stateWord"] = .string(stateWord) }
+        if let summary { props["summary"] = .string(summary) }
+        if let nextMove { props["nextMove"] = .string(nextMove) }
+        return Record(id: id, kind: Self.projectBriefKind, properties: props, version: version)
+    }
+
+    @Test func discoveryGracefullyHandlesMissingAndPresentProjectBriefScheduledActionsAndT3() async throws {
+        // Absent repo: 404/403 returns clean defaults with zero failures.
+        let absent = StubTransport()
+        absent.on("GET", "/api/v1/records", status: 403, json: #"{"error":{"code":"forbidden","message":"denied"}}"#)
+        let clientAbsent = SubstrateClient(server: try #require(TodayFixtures.server), token: "test", transport: absent)
+        let dAbsent = try await TodayReads.discover(clientAbsent, now: TodayFixtures.at("09:00"))
+        #expect(dAbsent.projectBriefKind == "")
+        #expect(dAbsent.scheduledActions == false)
+        #expect(dAbsent.t3Start == false)
+        #expect(dAbsent.t3Send == false)
+
+        // Present repo with legacy/newer optional capabilities.
+        let present = StubTransport()
+        present.on(
+            "GET", "/api/v1/substrate.reamde.dev/core/kind/mnemosyne.reamde.dev%2Fprep%2Fprojectbrief",
+            json: #"{"id":"mnemosyne.reamde.dev/prep/projectbrief","kind":"substrate.reamde.dev/core/kind","properties":{},"version":1}"#)
+        present.on(
+            "GET", "/api/v1/substrate.reamde.dev/core/kind/substrate.reamde.dev%2Fcore%2Fscheduledaction",
+            json: #"{"id":"substrate.reamde.dev/core/scheduledaction","kind":"substrate.reamde.dev/core/kind","properties":{},"version":1}"#)
+        present.on(
+            "GET", "/api/v1/records",
+            json: #"""
+            {
+              "records": [
+                {
+                  "id": "~/t3/start",
+                  "kind": "substrate.reamde.dev/core/function",
+                  "properties": {
+                    "description": "Start coding session",
+                    "effect": "external",
+                    "approval": "required",
+                    "arguments": [
+                      {"name": "project", "type": "string", "required": true},
+                      {"name": "prompt", "type": "string", "required": true},
+                      {"name": "task", "type": "string"},
+                      {"name": "list", "type": "string"}
+                    ]
+                  },
+                  "version": 1
+                },
+                {
+                  "id": "~/t3/send",
+                  "kind": "substrate.reamde.dev/core/function",
+                  "properties": {
+                    "description": "Follow up in T3",
+                    "effect": "external",
+                    "approval": "none",
+                    "arguments": [
+                      {"name": "thread_id", "type": "string", "required": true},
+                      {"name": "prompt", "type": "string", "required": true},
+                      {"name": "task", "type": "string"}
+                    ]
+                  },
+                  "version": 1
+                }
+              ]
+            }
+            """#)
+        let clientPresent = SubstrateClient(server: try #require(TodayFixtures.server), token: "test", transport: present)
+        let dPresent = try await TodayReads.discover(clientPresent, now: TodayFixtures.at("09:00"))
+        #expect(dPresent.projectBriefKind == "mnemosyne.reamde.dev/prep/projectbrief")
+        #expect(dPresent.scheduledActions == true)
+        #expect(dPresent.t3Start == true)
+        #expect(dPresent.t3Send == true)
+        #expect(dPresent.linked.contains("mnemosyne.reamde.dev/prep/projectbrief"))
+        #expect(dPresent.linked.contains(TodayKinds.scheduledAction))
+        #expect(dPresent.holds("mnemosyne.reamde.dev/prep/projectbrief"))
+        #expect(dPresent.holds(TodayKinds.scheduledAction))
+    }
+
+    @Test func legacyJSONAndPartialProjectBriefScheduledActionDecodeDefensively() throws {
+        // Legacy Discovery JSON lacking new keys must decode cleanly and report stale for refresh.
+        let legacyDiscovery = try JSONDecoder().decode(
+            TodayCore.Discovery.self,
+            from: Data(#"{"present":[],"series":[],"calendars":[],"taskMoves":true,"listPriority":true}"#.utf8))
+        #expect(legacyDiscovery.projectBriefKind == nil)
+        #expect(legacyDiscovery.scheduledActions == nil)
+        #expect(legacyDiscovery.t3Start == nil)
+        #expect(legacyDiscovery.t3Send == nil)
+        #expect(legacyDiscovery.stale(at: Date()))
+
+        // Partial snake_case ProjectBrief record decodes cleanly with zero crashes.
+        let snakeRecord = Record(
+            id: "emergent",
+            kind: "substrate.reamde.dev/today/projectbrief",
+            properties: [
+                "status": "unknown_future_state",
+                "state_band": "blocked",
+                "state_word": "CI broken",
+                "next_move": "Rerun workflow",
+                "open_prs": .array([.object(["title": "Hotfix", "number": 7])]),
+                "active_threads": .array([.object(["subject": "Prod alert", "waiting_on_me": true])]),
+                "upcoming_meetings": .array([.object(["summary": "Incident triage"])]),
+                "key_docs": .array([.object(["name": "Runbook", "url": "https://runbook.example"])]),
+            ],
+            version: 1)
+        let brief = try #require(ProjectBrief(snakeRecord))
+        #expect(brief.isEmergent && brief.status == .ready && brief.stateBand == "blocked")
+        #expect(ProjectBrief.normalizedBand("ontrack") == .onTrack && ProjectBrief.normalizedBand("on_track") == .onTrack)
+        #expect(ProjectBrief.normalizedBand("needsyou") == .needsYou && ProjectBrief.normalizedBand("needs_you") == .needsYou)
+        #expect(ProjectBrief.bandDisplayLabel("ontrack") == "On track" && ProjectBrief.bandDisplayLabel("needsyou") == "Needs you")
+        #expect(ProjectBrief.bandDisplayLabel("custom_band") == "Custom band" && ProjectBrief.bandDisplayLabel(nil) == nil)
+        #expect(brief.openPRs.count == 1 && brief.openPRs[0].number == 7)
+        #expect(brief.activeThreads.first?.waitingOnMe == true)
+        #expect(brief.upcomingMeetings.first?.title == "Incident triage")
+        #expect(brief.keyDocs.first?.title == "Runbook")
+
+        // ScheduledActionItem handles "cancelled" spelling and synthesized patch summary.
+        let actionRecord = Record(
+            id: "sa-1",
+            kind: TodayKinds.scheduledAction,
+            properties: [
+                "label": "Bump priority Monday",
+                "state": "cancelled",
+                "enabled": false,
+                "run_at": "2026-11-23T09:00:00Z",
+                "rrule": "FREQ=WEEKLY;BYDAY=MO",
+                "subject": .string("\(TodayKinds.task)/t-1"),
+                "patch": .object(["priority": "high"]),
+            ],
+            version: 4)
+        let action = try #require(ScheduledActionItem(actionRecord))
+        #expect(action.state == .canceled && !action.enabled && action.actionKind == "patch")
+        #expect(action.actionSummary == "Priority -> high")
+        #expect(action.rrule == "FREQ=WEEKLY;BYDAY=MO")
+
+        // Server canonical nested core/scheduledaction shape (`action: {patch/followup}`, `recurrence: {rrule}`).
+        let nestedPatchRecord = Record(
+            id: "sa-2",
+            kind: TodayKinds.scheduledAction,
+            properties: [
+                "label": "Raise priority on Monday",
+                "state": "scheduled",
+                "enabled": true,
+                "runAt": "2026-11-23T09:00:00Z",
+                "recurrence": .object(["rrule": "FREQ=WEEKLY;BYDAY=MO", "timezone": "Europe/London", "maxRuns": 4]),
+                "action": .object([
+                    "patch": .object([
+                        "op": "patch",
+                        "target": .object(["ref": .string("\(TodayKinds.task)/t-99")]),
+                        "properties": .object(["priority": "high"]),
+                    ])
+                ]),
+            ],
+            version: 1)
+        let nestedPatch = try #require(ScheduledActionItem(nestedPatchRecord))
+        #expect(nestedPatch.subject == "\(TodayKinds.task)/t-99")
+        #expect(nestedPatch.rrule == "FREQ=WEEKLY;BYDAY=MO")
+        #expect(nestedPatch.actionKind == "patch" && nestedPatch.actionSummary == "Priority -> high")
+
+        let nestedFollowupRecord = Record(
+            id: "sa-3",
+            kind: TodayKinds.scheduledAction,
+            properties: [
+                "label": "Check Ashby scorecard",
+                "state": "scheduled",
+                "enabled": true,
+                "runAt": "2026-11-24T09:00:00Z",
+                "recurrence": .object(["rrule": "FREQ=DAILY;BYHOUR=9", "maxRuns": 14]),
+                "subject": .object(["ref": .string("\(TodayKinds.task)/t-100")]),
+                "action": .object([
+                    "followup": .object([
+                        "agent": "substrate.reamde.dev/assistant/moss",
+                        "prompt": "Check whether the Ashby scorecard is submitted.",
+                    ])
+                ]),
+            ],
+            version: 2)
+        let nestedFollowup = try #require(ScheduledActionItem(nestedFollowupRecord))
+        #expect(nestedFollowup.actionKind == "followup")
+        #expect(nestedFollowup.actionSummary == "Check whether the Ashby scorecard is submitted.")
+        #expect(nestedFollowup.rrule == "FREQ=DAILY;BYHOUR=9")
+
+        // Legacy presentation JSON without new fields decodes cleanly.
+        let oldGroupData = Data(#"{"id":"p1","name":"Work","stripe":{"suggested":false},"rows":[]}"#.utf8)
+        let decodedGroup = try JSONDecoder().decode(OpenTasksPage.Group.self, from: oldGroupData)
+        #expect(decodedGroup.depth == 0 && decodedGroup.openPRCount == 0 && decodedGroup.briefSummary == nil)
+
+        let oldNowData = Data(#"{"needsYou":[],"approvals":[],"sessions":[],"runningSessions":[],"runningRuns":[],"urgentTasks":[],"topNext":[],"timeline":[]}"#.utf8)
+        let decodedNow = try JSONDecoder().decode(IslandNowPresentation.self, from: oldNowData)
+        #expect(decodedNow.calendarClashes.isEmpty && decodedNow.emergentBrief == nil && decodedNow.upcomingScheduledActions.isEmpty)
+    }
+
+    @Test func nestedProjectTreeInlineSubtasksHorizonAndBadgesPopulateCleanly() throws {
+        var state = TodayFixtures.state(at: "11:30")
+        state.discovery = TodayCore.Discovery(
+            present: TodayKinds.linkable,
+            series: [],
+            calendars: [],
+            taskMoves: true,
+            listPriority: true,
+            taskParent: true,
+            correctionReason: true,
+            sessionList: true,
+            memoryRelations: false,
+            prepBriefKind: "",
+            projectBriefKind: Self.projectBriefKind,
+            scheduledActions: true,
+            githubSubmitReview: false,
+            t3Start: true,
+            t3Send: true,
+            actionFunctions: [:]
+        )
+
+        let parentList = Record(id: "l-platform", kind: TodayKinds.list, properties: ["name": "Platform", "priority": "high"], version: 1)
+        let childList = Record(
+            id: "l-substrate", kind: TodayKinds.list,
+            properties: ["name": "Substrate", "parent": .string("\(TodayKinds.list)/l-platform")], version: 1)
+
+        let prPath = "providers.substrate.reamde.dev/github/pullrequest/pr-42"
+        let parentTask = Record(
+            id: "t-parent", kind: TodayKinds.task,
+            properties: [
+                "name": "Ship cache race fix",
+                "status": "open",
+                "list": .string("\(TodayKinds.list)/l-substrate"),
+                "dueDay": "2026-11-19",
+                "origin": .string(prPath),
+            ],
+            version: 1)
+        let stepTask = Record(
+            id: "t-step", kind: TodayKinds.task,
+            properties: [
+                "name": "Add stress regression test",
+                "status": "open",
+                "parent": .string("\(TodayKinds.task)/t-parent"),
+                "list": .string("\(TodayKinds.list)/l-substrate"),
+                "position": 1,
+            ],
+            version: 1)
+        let thisWeekTask = Record(
+            id: "t-week", kind: TodayKinds.task,
+            properties: [
+                "name": "Prepare release checklist",
+                "status": "open",
+                "list": .string("\(TodayKinds.list)/l-substrate"),
+                "dueDay": "2026-11-22",
+            ],
+            version: 1)
+        let laterTask = Record(
+            id: "t-later", kind: TodayKinds.task,
+            properties: [
+                "name": "Audit archive retention next month",
+                "status": "open",
+                "list": .string("\(TodayKinds.list)/l-substrate"),
+                "dueDay": "2026-12-20",
+            ],
+            version: 1)
+        let t3Session = Record(
+            id: "dev-geoah:sess-1", kind: TodayKinds.session,
+            properties: [
+                "name": "Fix cache race",
+                "tool": "t3",
+                "host": "dev-geoah",
+                "list": .string("\(TodayKinds.list)/l-substrate"),
+                "state": "waiting",
+                "threadID": "thread-cache-42",
+                "at": "2026-11-19T11:25:00Z",
+                "links": .array([.string("https://github.com/acme/repo/pull/42")]),
+            ],
+            version: 1)
+        let prSource = Record(
+            id: "pr-42", kind: "providers.substrate.reamde.dev/github/pullrequest",
+            properties: ["title": "Fix cache race", "url": "https://github.com/acme/repo/pull/42"],
+            version: 1)
+        let scheduled = Record(
+            id: "sa-parent", kind: TodayKinds.scheduledAction,
+            properties: [
+                "label": "Nudge reviewer",
+                "state": "scheduled",
+                "enabled": true,
+                "runAt": "2026-11-19T16:00:00Z",
+                "subject": .string("\(TodayKinds.task)/t-parent"),
+                "actionKind": "followup",
+                "actionSummary": "Ping Alex on PR #42",
+            ],
+            version: 1)
+        let brief = projectBriefRecord(id: "l-substrate", project: "\(TodayKinds.list)/l-substrate")
+        let emergent = projectBriefRecord(
+            id: "emergent", project: nil, status: "ready", stateBand: "needs_you",
+            stateWord: "Unfiled CI failure", summary: "Main branch nightly failed.", nextMove: "Triage runner logs.")
+
+        for record in [parentList, childList, parentTask, stepTask, thisWeekTask, laterTask, t3Session, prSource, scheduled, brief, emergent] {
+            state.linked.records[RecordFold.key(record.kind, record.id)] = record
+        }
+
+        let app = TodayFixtures.present(state, at: "11:30")
+        let engine = TodayPresenter.day(state, now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar)
+        let dayEngine = DayEngine(engine)
+
+        // Nested project metadata + inline subtasks + horizon classification + badges
+        guard case let .openTasks(openPage) = app.page(.openTasks) else {
+            Issue.record("Missing openTasks page")
+            return
+        }
+        let substrateGroup = try #require(openPage.everything.first { $0.id == "l-substrate" })
+        #expect(substrateGroup.parentID == "l-platform")
+        #expect(substrateGroup.depth == 1)
+        #expect(substrateGroup.stateBand == "needs_you")
+        #expect(substrateGroup.stateWord == "2 PRs waiting")
+        #expect(substrateGroup.openPRCount == 1)
+        #expect(substrateGroup.sessionCount == 1)
+        #expect(substrateGroup.todayCount >= 1)
+        #expect(substrateGroup.briefSummary?.isEmpty == false)
+
+        let parentRow = try #require(substrateGroup.rows.first { $0.id == "t-parent" })
+        #expect(parentRow.horizon == .today)
+        #expect(parentRow.steps.map(\.id) == ["t-step"])
+        #expect(parentRow.nesting.disclosure?.key == "task:t-parent")
+        #expect(parentRow.badges.contains { $0.kind == .pr && $0.label == "PR #42" })
+        #expect(parentRow.badges.contains { $0.kind == .scheduled && $0.label == "Nudge reviewer" })
+
+        let weekRow = try #require(substrateGroup.rows.first { $0.id == "t-week" })
+        #expect(weekRow.horizon == .thisWeek)
+        let laterRow = try #require(substrateGroup.rows.first { $0.id == "t-later" })
+        #expect(laterRow.horizon == .later)
+
+        // Search finds parent via subtask title match
+        #expect(openPage.shown(typed: "regression").contains { $0.rows.contains { $0.id == "t-parent" } })
+
+        // ProjectPage carries Living Brief, PRs, Threads, Key Docs, Clashes & Refresh CTA
+        guard case let .project(projPage) = app.page(.project("l-substrate")) else {
+            Issue.record("Missing project page")
+            return
+        }
+        #expect(projPage.livingBrief?.id == "l-substrate")
+        #expect(projPage.refreshBrief?.command == .refreshProjectBrief(project: "l-substrate"))
+        #expect(projPage.openPRs.count == 1)
+        #expect(projPage.activeThreads.count == 1)
+        #expect(projPage.keyDocs.count == 1)
+        #expect(projPage.clashes.count == 1)
+
+        // Island presentation exposes emergent brief, scheduled actions & T3 capabilities
+        #expect(app.island.now.emergentBrief?.id == "emergent")
+        #expect(app.island.now.upcomingScheduledActions.map(\.id) == ["sa-parent"])
+        #expect(app.island.scheduledActionsByTask["t-parent"]?.map(\.id) == ["sa-parent"])
+        #expect(app.island.projectBriefs["l-substrate"] != nil)
+        #expect(app.island.canStartT3 && app.island.canSendT3)
+
+        // TaskCard & RecordEngine include scheduled actions + T3 actions
+        let parentModel = try #require(engine.task("t-parent"))
+        let card = dayEngine.taskCard(parentModel)
+        #expect(card.scheduledActions.map(\.id) == ["sa-parent"])
+        let enrichment = dayEngine.taskEnrichment(parentModel)
+        #expect(enrichment.actions.contains { $0.id == "t3-start" })
+
+        // Horizon also detects calendar meeting clashes from todaysMeetings
+        var clashState = state
+        let m1 = Record(
+            id: "m-1", kind: TodayKinds.appleEvent,
+            properties: [
+                "eventTitle": "Eng Sync",
+                "startDate": .string(TodayFixtures.stamp(TodayFixtures.at("14:00"))),
+                "endDate": .string(TodayFixtures.stamp(TodayFixtures.at("14:45"))),
+                "isAllDay": false,
+            ], version: 1)
+        let m2 = Record(
+            id: "m-2", kind: TodayKinds.appleEvent,
+            properties: [
+                "eventTitle": "Product Sync",
+                "startDate": .string(TodayFixtures.stamp(TodayFixtures.at("14:15"))),
+                "endDate": .string(TodayFixtures.stamp(TodayFixtures.at("15:00"))),
+                "isAllDay": false,
+            ], version: 1)
+        clashState.discovery?.appleEvents = true
+        clashState.windows.meetings = [m1, m2]
+        let clashIsland = TodayFixtures.present(clashState, at: "11:30").island
+        #expect(clashIsland.now.calendarClashes.contains {
+            ($0.firstTitle == "Eng Sync" && $0.secondTitle == "Product Sync")
+                || ($0.firstTitle == "Product Sync" && $0.secondTitle == "Eng Sync")
+        })
+    }
+
+    @Test func commandsWritesAndT3ExecutionWithOldAndNewBackendSchemas() async throws {
+        let time = TestClock(now: TodayFixtures.at("11:30"))
+        let transport = StubTransport()
+        let t3StartPath = "/api/v1/substrate.reamde.dev/core/function/~%2Ft3%2Fstart/call"
+        let t3SendPath = "/api/v1/substrate.reamde.dev/core/function/~%2Ft3%2Fsend/call"
+        // First ~/t3/start fails with 400 refused on unexpected "task" param, retry succeeds with fallback!
+        transport.on("POST", t3StartPath, status: 400, json: #"{"error":{"code":"invalid_argument","message":"unknown argument task"}}"#)
+        transport.on("POST", t3StartPath, status: 200, json: #"{"output":{"ok":true},"effects":0}"#)
+        transport.on("POST", t3StartPath, status: 200, json: #"{"output":{"ok":true},"effects":0}"#)
+        transport.on("POST", t3SendPath, status: 200, json: #"{"output":{"ok":true},"effects":0}"#)
+        let client = SubstrateClient(server: try #require(TodayFixtures.server), token: "test", transport: transport)
+        let env = AppEnvironment.testing(clock: time, transport: transport, client: .fixed(client))
+        let harness = ControllerHarness(TodayFixtures.app, clock: time, environment: env, performsEffects: false)
+
+        let listRec = Record(id: "l-sub", kind: TodayKinds.list, properties: ["name": "Substrate"], version: 1)
+        let taskRec = Record(
+            id: "t-1", kind: TodayKinds.task,
+            properties: ["name": "Fix bug", "status": "open", "list": .string("\(TodayKinds.list)/l-sub")], version: 1)
+        let briefRec = projectBriefRecord(id: "l-sub", project: "\(TodayKinds.list)/l-sub", version: 3)
+        let actionRec = Record(
+            id: "sa-1", kind: TodayKinds.scheduledAction,
+            properties: [
+                "label": "Bump priority", "state": "scheduled", "enabled": true,
+                "runAt": "2026-11-19T17:00:00Z", "subject": .string("\(TodayKinds.task)/t-1"),
+            ],
+            version: 2)
+
+        await startLoad(harness, "11:30") { state in
+            state.discovery = TodayCore.Discovery(
+                present: TodayKinds.linkable,
+                projectBriefKind: Self.projectBriefKind,
+                scheduledActions: true,
+                t3Start: true,
+                t3Send: true,
+                actionFunctions: [
+                    TodayKinds.t3Send: FunctionDescriptor(
+                        id: TodayKinds.t3Send, description: "Send", effect: "external", approval: "none",
+                        arguments: [
+                            FunctionArgument(name: "thread_id", type: "string", required: true),
+                            FunctionArgument(name: "prompt", type: "string", required: true),
+                            FunctionArgument(name: "task", type: "string", required: false),
+                        ])
+                ]
+            )
+            for rec in [listRec, taskRec, briefRec, actionRec] {
+                state.linked.records[RecordFold.key(rec.kind, rec.id)] = rec
+            }
+        }
+        harness.clearTrace()
+
+        // 1. Refresh project brief writes status=requested.
+        await harness.send(.refreshProjectBrief(project: "l-sub"))
+        let refreshEntries = startWrites(harness).flatMap(\.entries)
+        #expect(refreshEntries.contains { $0.kind == Self.projectBriefKind && $0.recordID == "l-sub" && $0.properties?["status"] == .string("requested") })
+
+        // 2. Toggle & Cancel scheduled action emit guarded patches.
+        harness.clearTrace()
+        await harness.send(.toggleScheduledAction(id: "sa-1", version: 2, enabled: false))
+        await harness.send(.cancelScheduledAction(id: "sa-1", version: 2))
+        let saEntries = startWrites(harness).flatMap(\.entries)
+        #expect(saEntries.contains { $0.kind == TodayKinds.scheduledAction && $0.recordID == "sa-1" && $0.properties?["enabled"] == .bool(false) })
+        #expect(saEntries.contains { $0.kind == TodayKinds.scheduledAction && $0.recordID == "sa-1" && $0.properties?["state"] == .string("canceled") })
+
+        func runT3Effects() async {
+            let dispatches: [TodayApp.Effect] = harness.effects.filter {
+                if case .callT3 = $0 { return true }
+                return false
+            }
+            for effect in dispatches {
+                if case let .once(work) = TodayFixtures.app.perform(effect, in: env), let event = await work() {
+                    await harness.deliver(event)
+                }
+            }
+        }
+
+        // 3. ~/t3/start sends deterministic Idempotency-Key & falls back cleanly on old backend refusing "task".
+        func body(_ request: URLRequest) -> String { request.httpBody.map { String(decoding: $0, as: UTF8.self) } ?? "" }
+        harness.clearTrace()
+        await harness.send(.startT3Session(project: "substrate", prompt: "Fix bug", taskID: "t-1", listID: "l-sub"))
+        await runT3Effects()
+        let firstTwo = transport.sent("POST", t3StartPath)
+        #expect(firstTwo.count == 2)
+        #expect(firstTwo[0].value(forHTTPHeaderField: "Idempotency-Key") != nil)
+        #expect(firstTwo[0].value(forHTTPHeaderField: "Idempotency-Key") == firstTwo[1].value(forHTTPHeaderField: "Idempotency-Key"))
+        #expect(body(firstTwo[0]).contains("\"task\"") && !body(firstTwo[1]).contains("\"task\""))
+
+        // 4. ~/t3/send invokes ~/t3/send using schema arg names (thread_id, prompt, task) and omits unsupported list.
+        harness.clearTrace()
+        await harness.send(.sendT3Message(threadID: "th-123", prompt: "Any update?", taskID: "t-1", listID: "l-sub"))
+        await runT3Effects()
+        let sentMessages = transport.sent("POST", t3SendPath)
+        #expect(sentMessages.count == 1)
+        #expect(body(sentMessages[0]).contains("\"thread_id\"") && body(sentMessages[0]).contains("\"task\"") && !body(sentMessages[0]).contains("\"list\""))
+
+        // 5. Verify schema-aware older ~/t3/start omits task/list right away (0 failed requests), and missing ~/t3/send descriptor defaults to threadId.
+        transport.on("POST", t3SendPath, status: 200, json: #"{"output":{"ok":true},"effects":0}"#)
+        await harness.deliver(.discovered(TodayCore.Discovery(
+            present: TodayKinds.linkable,
+            t3Start: true,
+            t3Send: true,
+            actionFunctions: [:]
+        )))
+        harness.clearTrace()
+        await harness.send(.sendT3Message(threadID: "th-fallback", prompt: "Default arg name", taskID: "t-1", listID: "l-sub"))
+        await runT3Effects()
+        let fallbackSend = transport.sent("POST", t3SendPath)
+        #expect(fallbackSend.count == 2 && body(fallbackSend[1]).contains("\"threadId\""))
+
+        await harness.deliver(.discovered(TodayCore.Discovery(
+            present: TodayKinds.linkable,
+            t3Start: true,
+            t3Send: false,
+            actionFunctions: [
+                TodayKinds.t3Start: FunctionDescriptor(
+                    id: TodayKinds.t3Start, description: "Start", effect: "external", approval: "required",
+                    arguments: [
+                        FunctionArgument(name: "project", type: "string", required: true),
+                        FunctionArgument(name: "prompt", type: "string", required: true),
+                    ])
+            ]
+        )))
+        harness.clearTrace()
+        await harness.send(.startT3Session(project: "substrate", prompt: "Legacy check", taskID: "t-1", listID: "l-sub"))
+        await runT3Effects()
+        let afterLegacy = transport.sent("POST", t3StartPath)
+        #expect(afterLegacy.count == 3 && !body(afterLegacy[2]).contains("\"task\"") && !body(afterLegacy[2]).contains("\"list\""))
+        // And ~/t3/send is ignored when t3Send == false.
+        harness.clearTrace()
+        await harness.send(.sendT3Message(threadID: "th-123", prompt: "Ignored", taskID: "t-1", listID: "l-sub"))
+        await runT3Effects()
+        #expect(transport.sent("POST", t3SendPath).count == 2)
+    }
+
+    @Test func todayRequiresNothingWhenNewFeaturesAreAbsent() throws {
+        // Default Day & Discovery without projectBrief / scheduledActions / t3Start|t3Send builds zero-regression presentations.
+        var state = TodayFixtures.state(at: "11:30")
+        state.discovery = TodayFixtures.discovery
+        let app = TodayFixtures.present(state, at: "11:30")
+        #expect(app.island.projectBriefs.isEmpty)
+        #expect(app.island.scheduledActionsByTask.isEmpty)
+        #expect(app.island.now.emergentBrief == nil)
+        #expect(app.island.now.upcomingScheduledActions.isEmpty)
+        #expect(!app.island.canStartT3 && !app.island.canSendT3)
+        guard case let .openTasks(tasks) = app.page(.openTasks) else {
+            Issue.record("Expected openTasks page")
+            return
+        }
+        #expect(tasks.everything.allSatisfy { $0.briefSummary == nil && $0.openPRCount == 0 })
+    }
+}

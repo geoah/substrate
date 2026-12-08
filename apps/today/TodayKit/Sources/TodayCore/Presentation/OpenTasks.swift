@@ -1,5 +1,63 @@
 import Foundation
 
+/// Work horizon bucket for grouping and scannable urgency badges.
+public enum Horizon: String, Codable, CaseIterable, Hashable, Sendable {
+    case today
+    case thisWeek
+    case later
+
+    public var title: String {
+        switch self {
+        case .today: "Today"
+        case .thisWeek: "This week"
+        case .later: "Later"
+        }
+    }
+
+    public var sortOrder: Int {
+        switch self {
+        case .today: 0
+        case .thisWeek: 1
+        case .later: 2
+        }
+    }
+}
+
+/// Compact inline cue badge rendered beside a task row (PR checks, T3 session host/state,
+/// scheduled actions, or Slack reply status).
+public struct InlineBadge: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public enum Kind: String, Codable, Hashable, Sendable {
+        case pr
+        case session
+        case scheduled
+        case slack
+        case info
+    }
+
+    public enum Tone: String, Codable, Hashable, Sendable {
+        case neutral
+        case ok
+        case warning
+        case attention
+    }
+
+    public var id: String
+    public var kind: Kind
+    public var label: String
+    public var detail: String?
+    public var tone: Tone
+    public var url: String?
+
+    public init(id: String, kind: Kind, label: String, detail: String? = nil, tone: Tone = .neutral, url: String? = nil) {
+        self.id = id
+        self.kind = kind
+        self.label = label
+        self.detail = detail
+        self.tone = tone
+        self.url = url
+    }
+}
+
 /// Every open task, as a page: grouped by project, the flagged projects
 /// first in flag order, then the others by name, then what is on no
 /// project, then the closed projects that still hold one. A project's
@@ -50,12 +108,21 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
         public var related: [RelatedRecord] = []
         /// Contextual action buttons for this task.
         public var actions: [RecordAction] = []
+        /// Open subtasks attached directly to this row for inline expansion.
+        public var steps: [OpenTasksPage.Row] = []
+        /// Inline task nesting disclosure metadata (`key: "task:<id>"`, `under: [...]`).
+        public var nesting: Nesting = .none
+        /// Horizon classification (`today | thisWeek | later`).
+        public var horizon: Horizon? = nil
+        /// Inline badges (PR state, T3 session, scheduled action, Slack cue).
+        public var badges: [InlineBadge] = []
 
         public init(
             id: String, title: String, line: String? = nil, context: String? = nil, pill: Pill? = nil, stripe: Stripe = .none,
             tick: ButtonPresentation, suggested: Bool = false, closure: TaskClosureProposal? = nil, menu: [ButtonPresentation] = [],
             originKind: RecordKind? = nil,
-            details: String? = nil, links: [SourceLink] = [], related: [RelatedRecord] = [], actions: [RecordAction] = []
+            details: String? = nil, links: [SourceLink] = [], related: [RelatedRecord] = [], actions: [RecordAction] = [],
+            steps: [OpenTasksPage.Row] = [], nesting: Nesting = .none, horizon: Horizon? = nil, badges: [InlineBadge] = []
         ) {
             self.id = id
             self.title = title
@@ -73,6 +140,34 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
             self.links = links
             self.related = related
             self.actions = actions
+            self.steps = steps
+            self.nesting = nesting
+            self.horizon = horizon
+            self.badges = badges
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            id = try values.decode(String.self, forKey: .id)
+            title = try values.decode(String.self, forKey: .title)
+            line = try values.decodeIfPresent(String.self, forKey: .line)
+            context = try values.decodeIfPresent(String.self, forKey: .context)
+            pill = try values.decodeIfPresent(Pill.self, forKey: .pill)
+            stripe = try values.decodeIfPresent(Stripe.self, forKey: .stripe) ?? .none
+            tick = try values.decode(ButtonPresentation.self, forKey: .tick)
+            opens = try values.decodeIfPresent(TodayRoute.self, forKey: .opens) ?? .task(id)
+            suggested = try values.decodeIfPresent(Bool.self, forKey: .suggested) ?? false
+            closure = try values.decodeIfPresent(TaskClosureProposal.self, forKey: .closure)
+            menu = try values.decodeIfPresent([ButtonPresentation].self, forKey: .menu) ?? []
+            originKind = try values.decodeIfPresent(RecordKind.self, forKey: .originKind)
+            details = try values.decodeIfPresent(String.self, forKey: .details)
+            links = try values.decodeIfPresent([SourceLink].self, forKey: .links) ?? []
+            related = try values.decodeIfPresent([RelatedRecord].self, forKey: .related) ?? []
+            actions = try values.decodeIfPresent([RecordAction].self, forKey: .actions) ?? []
+            steps = try values.decodeIfPresent([OpenTasksPage.Row].self, forKey: .steps) ?? []
+            nesting = try values.decodeIfPresent(Nesting.self, forKey: .nesting) ?? .none
+            horizon = try values.decodeIfPresent(Horizon.self, forKey: .horizon)
+            badges = try values.decodeIfPresent([InlineBadge].self, forKey: .badges) ?? []
         }
     }
 
@@ -89,8 +184,21 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
         public var pill: Pill?
         public var opens: TodayRoute?
         public var rows: [Row]
+        /// Nested project tree metadata & Chief of Staff brief snapshot.
+        public var parentID: String? = nil
+        public var depth: Int = 0
+        public var briefSummary: String? = nil
+        public var stateBand: String? = nil
+        public var stateWord: String? = nil
+        public var openPRCount: Int = 0
+        public var sessionCount: Int = 0
+        public var todayCount: Int = 0
 
-        public init(id: String, tile: Tile?, name: String, stripe: Stripe = .none, pill: Pill? = nil, opens: TodayRoute? = nil, rows: [Row]) {
+        public init(
+            id: String, tile: Tile?, name: String, stripe: Stripe = .none, pill: Pill? = nil, opens: TodayRoute? = nil, rows: [Row],
+            parentID: String? = nil, depth: Int = 0, briefSummary: String? = nil, stateBand: String? = nil, stateWord: String? = nil,
+            openPRCount: Int = 0, sessionCount: Int = 0, todayCount: Int = 0
+        ) {
             self.id = id
             self.tile = tile
             self.name = name
@@ -98,6 +206,33 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
             self.pill = pill
             self.opens = opens
             self.rows = rows
+            self.parentID = parentID
+            self.depth = depth
+            self.briefSummary = briefSummary
+            self.stateBand = stateBand
+            self.stateWord = stateWord
+            self.openPRCount = openPRCount
+            self.sessionCount = sessionCount
+            self.todayCount = todayCount
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            id = try values.decode(String.self, forKey: .id)
+            tile = try values.decodeIfPresent(Tile.self, forKey: .tile)
+            name = try values.decode(String.self, forKey: .name)
+            stripe = try values.decodeIfPresent(Stripe.self, forKey: .stripe) ?? .none
+            pill = try values.decodeIfPresent(Pill.self, forKey: .pill)
+            opens = try values.decodeIfPresent(TodayRoute.self, forKey: .opens)
+            rows = try values.decodeIfPresent([Row].self, forKey: .rows) ?? []
+            parentID = try values.decodeIfPresent(String.self, forKey: .parentID)
+            depth = try values.decodeIfPresent(Int.self, forKey: .depth) ?? 0
+            briefSummary = try values.decodeIfPresent(String.self, forKey: .briefSummary)
+            stateBand = try values.decodeIfPresent(String.self, forKey: .stateBand)
+            stateWord = try values.decodeIfPresent(String.self, forKey: .stateWord)
+            openPRCount = try values.decodeIfPresent(Int.self, forKey: .openPRCount) ?? 0
+            sessionCount = try values.decodeIfPresent(Int.self, forKey: .sessionCount) ?? 0
+            todayCount = try values.decodeIfPresent(Int.self, forKey: .todayCount) ?? 0
         }
     }
 
@@ -151,7 +286,10 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
         return everything.compactMap { group in
             if group.id != Self.noProject, SearchField.matches(group.name, typed: typed) { return group }
             var kept = group
-            kept.rows = group.rows.filter { SearchField.matches($0.title, typed: typed) }
+            kept.rows = group.rows.filter { row in
+                SearchField.matches(row.title, typed: typed)
+                    || row.steps.contains { SearchField.matches($0.title, typed: typed) }
+            }
             return kept.rows.isEmpty ? nil : kept
         }
     }

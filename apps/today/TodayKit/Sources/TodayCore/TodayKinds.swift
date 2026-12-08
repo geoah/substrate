@@ -70,10 +70,23 @@ public enum TodayKinds {
         "mnemosyne.reamde.dev/prep/prep",
         "mneme.rxtx.dev/prep/prep",
     ]
+    /// Chief of Staff project living brief candidates (`~/prep/projectbrief`, etc.).
+    public static let projectBriefCandidates = [
+        "~/prep/projectbrief",
+        "mnemosyne.reamde.dev/prep/projectbrief",
+        "mneme.rxtx.dev/prep/projectbrief",
+        "\(authority)/today/projectbrief",
+    ]
+    /// Core scheduled one-shot/recurring patch or agent follow-up action (`core/scheduledaction`).
+    public static let scheduledAction = "\(authority)/core/scheduledaction"
     /// Provider function that submits a GitHub pull request review.
     public static let githubSubmitReview = "providers.\(authority)/github/submitreview"
     /// Provider function that posts a Slack message.
     public static let slackPostMessage = "providers.\(authority)/slack/postmessage"
+    /// Function that starts a T3 Code coding session.
+    public static let t3Start = "~/t3/start"
+    /// Function that sends a follow-up message to an existing T3 Code thread.
+    public static let t3Send = "~/t3/send"
 
     /// The assistants and specialized subagents.
     public static let assistant = "\(authority)/assistant/moss"

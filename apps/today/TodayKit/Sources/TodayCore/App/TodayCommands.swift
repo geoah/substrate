@@ -643,6 +643,40 @@ public extension TodayApp {
             guard let task = day.task(taskID), let brief = day.preps[task.path], brief.id == prepID else { break }
             out.append(.prepCancelled(task: taskID))
             wrote(writes.dismissPrep(brief, at: now))
+
+        // MARK: Living Project Briefs, Scheduled Actions & T3 Coding Sessions
+        case let .refreshProjectBrief(project):
+            let existing = day.projectBrief(for: project) ?? (project.lowercased() == "emergent" ? day.emergentProjectBrief : nil)
+            let briefKind = (day.discovery.projectBriefKind?.isEmpty == false ? day.discovery.projectBriefKind : nil) ?? existing?.kind
+            guard let briefKind, !briefKind.isEmpty else { break }
+            wrote(writes.refreshProjectBrief(kind: briefKind, projectID: existing?.id ?? project, existing: existing))
+        case let .cancelScheduledAction(id, version):
+            guard day.discovery.scheduledActions == true || day.scheduledActions.contains(where: { $0.id == id }) else { break }
+            wrote(writes.cancelScheduledAction(id: id, version: version))
+        case let .toggleScheduledAction(id, version, enabled):
+            guard day.discovery.scheduledActions == true || day.scheduledActions.contains(where: { $0.id == id }) else { break }
+            wrote(writes.toggleScheduledAction(id: id, version: version, enabled: enabled))
+        case let .startT3Session(project, prompt, taskID, listID):
+            let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedPrompt.isEmpty,
+                day.discovery.t3Start == true || day.discovery.actionFunctions?[TodayKinds.t3Start] != nil
+            else { break }
+            dispatchT3(
+                callable: TodayKinds.t3Start, label: "Start T3 session",
+                baseInput: ["project": .string(project), "prompt": .string(trimmedPrompt)],
+                primaryKey: project, prompt: trimmedPrompt, taskID: taskID, listID: listID,
+                day: day, state: state, out: &out)
+        case let .sendT3Message(threadID, prompt, taskID, listID):
+            let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedPrompt.isEmpty, !threadID.isEmpty, day.discovery.t3Send == true else { break }
+            let declaredArgs = Set(day.discovery.actionFunctions?[TodayKinds.t3Send]?.arguments.map(\.name) ?? [])
+            let threadKey = ["thread_id", "threadId", "threadID", "thread"].first(where: { declaredArgs.contains($0) }) ?? "threadId"
+            let promptKey = ["prompt", "message", "text"].first(where: { declaredArgs.contains($0) }) ?? "prompt"
+            dispatchT3(
+                callable: TodayKinds.t3Send, label: "Follow up in T3",
+                baseInput: [threadKey: .string(threadID), promptKey: .string(trimmedPrompt)],
+                primaryKey: threadID, prompt: trimmedPrompt, taskID: taskID, listID: listID,
+                day: day, state: state, out: &out)
         }
 
         if drafts != state.drafts { out.append(.drafted(drafts)) }
@@ -761,5 +795,49 @@ public extension TodayApp {
             }
         }
         return nil
+    }
+
+    private func dispatchT3(
+        callable: String,
+        label: String,
+        baseInput: JSONObject,
+        primaryKey: String,
+        prompt: String,
+        taskID: String?,
+        listID: String?,
+        day: Day,
+        state: State,
+        out: inout [Event]
+    ) {
+        let key = T3Dispatch.deterministicKey(
+            callable: callable, primary: primaryKey, secondary: taskID, tertiary: listID, prompt: prompt)
+        guard state.linked.link?.signedIn == true else {
+            out.append(.t3Dispatched(id: key, error: "You are signed out. Nothing was sent."))
+            return
+        }
+        guard state.linked.link?.online != false else {
+            out.append(.t3Dispatched(id: key, error: "You are offline. Nothing was sent."))
+            return
+        }
+        let descriptor = day.discovery.actionFunctions?[callable]
+        let declaredArgs = Set(descriptor?.arguments.map(\.name) ?? [])
+        let normTask = taskID.flatMap { $0.isEmpty ? nil : ($0.contains("/") ? $0 : "\(TodayKinds.task)/\($0)") }
+        let normList = listID.flatMap { $0.isEmpty ? nil : ($0.contains("/") ? $0 : "\(TodayKinds.list)/\($0)") }
+
+        var input = baseInput
+        var fallback: JSONObject?
+        if descriptor != nil && !declaredArgs.isEmpty {
+            if let normTask, declaredArgs.contains("task") { input["task"] = .string(normTask) }
+            if let normList, declaredArgs.contains("list") { input["list"] = .string(normList) }
+        } else {
+            if let normTask { input["task"] = .string(normTask) }
+            if let normList { input["list"] = .string(normList) }
+            if input != baseInput { fallback = baseInput }
+        }
+
+        let dispatch = T3Dispatch(
+            id: key, callable: callable, input: input, fallbackInput: fallback,
+            idempotencyKey: key, label: label, taskID: taskID, listID: listID)
+        out.append(.t3Dispatching(dispatch))
     }
 }

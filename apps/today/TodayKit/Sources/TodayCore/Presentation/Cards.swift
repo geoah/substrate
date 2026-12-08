@@ -1178,6 +1178,8 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
     public var actions: [RecordAction] = []
     /// Chief of Staff preparation brief and human-approved actions (`~/prep/prep`).
     public var prep: PrepCard? = nil
+    /// Scheduled actions targeting this task (`core/scheduledaction`, state == scheduled).
+    public var scheduledActions: [ScheduledActionItem] = []
     /// Its steps, under the label `stepsLabel`; nil where it has none.
     public var steps: Steps?
     /// "Steps".

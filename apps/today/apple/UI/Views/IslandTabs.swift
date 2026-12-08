@@ -1110,7 +1110,7 @@ struct IslandFiltersSheet: View {
                 sectionTitle("Group by")
                 if tasksCounts != nil {
                     WrapLayout(spacing: 6) {
-                        ForEach([IslandTasksGrouping.project, .priority, .flat], id: \.self) { grouping in
+                        ForEach(IslandTasksGrouping.allCases, id: \.self) { grouping in
                             IslandFilterPill(title: "Tasks: \(grouping.title)", active: nav.tasksGroupBy == grouping) {
                                 withAnimation(Island.motion) { nav.tasksGroupBy = grouping }
                             }
@@ -1315,6 +1315,8 @@ struct IslandFiltersSheet: View {
 struct IslandTasksTab: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
+    @Environment(\.colorScheme) private var scheme
+    @Environment(PaneViewState.self) private var viewState: PaneViewState?
     @Environment(IslandNav.self) private var envNav: IslandNav?
     @State private var fallbackNav = IslandNav()
     private var nav: IslandNav { envNav ?? fallbackNav }
@@ -1423,42 +1425,33 @@ struct IslandTasksTab: View {
         )
         switch nav.tasksGroupBy {
         case .project:
-            let treeIndex = Dictionary(tree.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
-            let sortedGroups = groups.enumerated().sorted { lhs, rhs in
-                let li = treeIndex[IslandProjectOption.key(lhs.element.id)] ?? Int.max
-                let ri = treeIndex[IslandProjectOption.key(rhs.element.id)] ?? Int.max
-                return li == ri ? lhs.offset < rhs.offset : li < ri
-            }
-            .map(\.element)
-            let projectGroups = sortedGroups.map { group -> IslandProjectGroup<OpenTasksPage.Row> in
-                let key = IslandProjectOption.key(group.id)
-                let unlinked = key == TodayKinds.unfiled
-                return IslandProjectGroup(
-                    id: key,
-                    name: unlinked ? "Unlinked" : IslandProjectOption.short(group.name),
-                    tile: unlinked ? nil : group.tile,
-                    route: unlinked ? nil : (group.opens ?? .project(group.id)),
-                    stripe: group.stripe,
-                    items: group.rows
-                )
-            }
-            let closedIDs = Set(sortedGroups.filter { $0.pill != nil }.map { IslandProjectOption.key($0.id) })
-            if !projectGroups.isEmpty {
+            let nodes = nestedProjectNodes(groups: groups, tree: tree)
+            if !nodes.isEmpty {
                 let rowCount = groups.reduce(0) { $0 + $1.rows.count }
                 IslandSection(id: "tasks:list:\(nav.tasksMode.rawValue)", title: nav.tasksMode.title, count: "\(rowCount)") {
-                    IslandGroupedList(groups: projectGroups) { group in
-                        if closedIDs.contains(group.id) {
-                            Text("Closed")
-                                .font(sizes.font(.caption2, weight: .semibold))
-                                .foregroundStyle(.inkSecond)
+                    LazyVStack(alignment: .leading, spacing: sizes.gap) {
+                        ForEach(nodes) { node in
+                            nestedProjectCard(node, taskProjectByID: taskProjectByID, waiting: waiting)
                         }
-                    } row: { row in
-                        taskRow(
-                            row,
-                            project: taskProjectByID[row.id],
-                            showProjectInSubtitle: false,
-                            isWaiting: waiting.contains(row.id)
-                        )
+                    }
+                }
+            }
+        case .horizon:
+            let rows = groups.flatMap(\.rows)
+            ForEach(Horizon.allCases, id: \.self) { horizon in
+                let bucket = rows.filter { ($0.horizon ?? .later) == horizon }
+                if !bucket.isEmpty {
+                    IslandSection(id: "tasks:horizon:" + horizon.rawValue, title: horizon.title, count: "\(bucket.count)") {
+                        taskListWithSubtasks(bucket) { row, indent in
+                            taskRow(
+                                row,
+                                project: taskProjectByID[row.id],
+                                showProjectInSubtitle: true,
+                                isWaiting: waiting.contains(row.id),
+                                indentLevel: indent,
+                                showHorizonBadge: false
+                            )
+                        }
                     }
                 }
             }
@@ -1466,12 +1459,14 @@ struct IslandTasksTab: View {
             let rows = groups.flatMap(\.rows)
             ForEach(priorityBuckets(rows), id: \.title) { bucket in
                 IslandSection(id: "tasks:priority:" + bucket.title, title: bucket.title, count: "\(bucket.rows.count)") {
-                    IslandList(items: bucket.rows) { row in
+                    taskListWithSubtasks(bucket.rows) { row, indent in
                         taskRow(
                             row,
                             project: taskProjectByID[row.id],
                             showProjectInSubtitle: true,
-                            isWaiting: waiting.contains(row.id)
+                            isWaiting: waiting.contains(row.id),
+                            indentLevel: indent,
+                            showHorizonBadge: true
                         )
                     }
                 }
@@ -1480,15 +1475,366 @@ struct IslandTasksTab: View {
             let rows = groups.flatMap(\.rows)
             if !rows.isEmpty {
                 IslandSection(id: "tasks:list:\(nav.tasksMode.rawValue)", title: nav.tasksMode.title, count: "\(rows.count)") {
-                    IslandList(items: rows) { row in
+                    taskListWithSubtasks(rows) { row, indent in
                         taskRow(
                             row,
                             project: taskProjectByID[row.id],
                             showProjectInSubtitle: true,
-                            isWaiting: waiting.contains(row.id)
+                            isWaiting: waiting.contains(row.id),
+                            indentLevel: indent,
+                            showHorizonBadge: true
                         )
                     }
                 }
+            }
+        }
+    }
+
+    private struct NestedProjectNode: Identifiable {
+        var id: String
+        var key: String
+        var name: String
+        var tile: Tile?
+        var stripe: Stripe
+        var route: TodayRoute?
+        var depth: Int
+        var isClosed: Bool
+        var hasChildren: Bool
+        var directRows: [OpenTasksPage.Row]
+        var totalRowCount: Int
+        var todayCount: Int
+        var briefSummary: String?
+        var stateBand: String?
+        var stateWord: String?
+        var openPRCount: Int
+        var sessionCount: Int
+    }
+
+    private func isProjectFolded(_ key: String) -> Bool {
+        let foldKey = "tasks-project:\(key)"
+        return viewState?.isFolded(foldKey) ?? nav.isOpen(foldKey)
+    }
+
+    private func toggleProjectFold(_ key: String) {
+        let foldKey = "tasks-project:\(key)"
+        withAnimation(Island.motion) {
+            if let viewState {
+                viewState.fold(foldKey, !viewState.isFolded(foldKey))
+            } else {
+                nav.flip(foldKey)
+            }
+        }
+    }
+
+    private func nestedProjectNodes(groups: [OpenTasksPage.Group], tree: [IslandProjectOption]) -> [NestedProjectNode] {
+        let groupsByKey = Dictionary(uniqueKeysWithValues: groups.map { (IslandProjectOption.key($0.id), $0) })
+        let treeByID = Dictionary(uniqueKeysWithValues: tree.map { ($0.id, $0) })
+        let childrenMap = IslandProjectTreeHelper.childrenByParent(in: tree)
+        let matchingKeys = Set(groupsByKey.keys)
+
+        func hasMatchingSubtree(_ id: String) -> Bool {
+            if matchingKeys.contains(id) { return true }
+            return IslandProjectTreeHelper.descendants(of: id, children: childrenMap).contains(where: matchingKeys.contains)
+        }
+
+        func rollupCounts(_ id: String) -> (rows: Int, today: Int, prs: Int, sessions: Int) {
+            let ids = [id] + IslandProjectTreeHelper.descendants(of: id, children: childrenMap)
+            var totalRows = 0
+            var totalToday = 0
+            var totalPRs = 0
+            var totalSessions = 0
+            for itemID in ids {
+                if let group = groupsByKey[itemID] {
+                    totalRows += group.rows.count
+                    totalToday += group.todayCount
+                    totalPRs += group.openPRCount
+                    totalSessions += group.sessionCount
+                } else {
+                    let brief = app.island.projectBriefs[itemID]
+                    totalPRs += brief?.openPRs.count ?? 0
+                    let activeSess = app.island.sessions.filter { !$0.putAway && $0.state != .finished && (app.island.sessionProjects[$0.id]?.id == itemID || $0.list == itemID) }.count
+                    totalSessions += max(activeSess, brief?.sessions.count ?? 0)
+                }
+            }
+            return (totalRows, totalToday, totalPRs, totalSessions)
+        }
+
+        func hasFoldedAncestor(_ option: IslandProjectOption) -> Bool {
+            var cursor = option.parentID
+            var seen = Set<String>()
+            while let current = cursor, seen.insert(current).inserted {
+                if isProjectFolded(current) { return true }
+                cursor = treeByID[current]?.parentID
+            }
+            return false
+        }
+
+        func horizonSorted(_ rows: [OpenTasksPage.Row]) -> [OpenTasksPage.Row] {
+            rows.enumerated().sorted { lhs, rhs in
+                let lh = lhs.element.horizon?.sortOrder ?? 3
+                let rh = rhs.element.horizon?.sortOrder ?? 3
+                return lh == rh ? lhs.offset < rhs.offset : lh < rh
+            }.map(\.element)
+        }
+
+        var out: [NestedProjectNode] = []
+        var seenKeys = Set<String>()
+
+        for option in tree where hasMatchingSubtree(option.id) && !hasFoldedAncestor(option) {
+            seenKeys.insert(option.id)
+            let group = groupsByKey[option.id]
+            let brief = app.island.projectBriefs[option.id]
+            let counts = rollupCounts(option.id)
+            let directRows = horizonSorted(group?.rows ?? [])
+            let visibleKids = (childrenMap[option.id] ?? []).contains(where: hasMatchingSubtree)
+            let snippet = group?.briefSummary ?? brief?.summary.flatMap { text in
+                let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : String(trimmed.prefix(140))
+            }
+            out.append(
+                NestedProjectNode(
+                    id: group?.id ?? option.id,
+                    key: option.id,
+                    name: option.name,
+                    tile: group?.tile ?? option.tile,
+                    stripe: group?.stripe ?? Stripe(option.flag),
+                    route: option.id == TodayKinds.unfiled ? nil : (group?.opens ?? option.opens),
+                    depth: min(option.depth, 3),
+                    isClosed: group?.pill != nil || !option.active,
+                    hasChildren: visibleKids,
+                    directRows: directRows,
+                    totalRowCount: counts.rows,
+                    todayCount: counts.today,
+                    briefSummary: snippet,
+                    stateBand: group?.stateBand ?? brief?.stateBand,
+                    stateWord: group?.stateWord ?? brief?.stateWord,
+                    openPRCount: counts.prs,
+                    sessionCount: counts.sessions
+                )
+            )
+        }
+
+        for group in groups {
+            let key = IslandProjectOption.key(group.id)
+            guard !seenKeys.contains(key) else { continue }
+            seenKeys.insert(key)
+            let unlinked = key == TodayKinds.unfiled
+            let brief = app.island.projectBriefs[group.id]
+            out.append(
+                NestedProjectNode(
+                    id: group.id,
+                    key: key,
+                    name: unlinked ? "Unlinked" : IslandProjectOption.short(group.name),
+                    tile: unlinked ? nil : group.tile,
+                    stripe: group.stripe,
+                    route: unlinked ? nil : (group.opens ?? .project(group.id)),
+                    depth: min(group.depth, 3),
+                    isClosed: group.pill != nil,
+                    hasChildren: false,
+                    directRows: horizonSorted(group.rows),
+                    totalRowCount: group.rows.count,
+                    todayCount: group.todayCount,
+                    briefSummary: group.briefSummary ?? brief?.summary,
+                    stateBand: group.stateBand ?? brief?.stateBand,
+                    stateWord: group.stateWord ?? brief?.stateWord,
+                    openPRCount: group.openPRCount,
+                    sessionCount: group.sessionCount
+                )
+            )
+        }
+        return out
+    }
+
+    private func nestedProjectCard(
+        _ node: NestedProjectNode,
+        taskProjectByID: [String: ProjectChip],
+        waiting: Set<String>
+    ) -> some View {
+        let folded = isProjectFolded(node.key)
+        let indent = CGFloat(min(node.depth, 3)) * 12
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Button {
+                        toggleProjectFold(node.key)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(sizes.font(.caption2, weight: .bold))
+                            .foregroundStyle(.inkSecond)
+                            .rotationEffect(.degrees(folded ? 0 : 90))
+                            .frame(width: 18, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(folded ? "Expand \(node.name)" : "Collapse \(node.name)")
+
+                    Group {
+                        if let route = node.route {
+                            Button {
+                                pane.open(route)
+                            } label: {
+                                projectHeaderTitle(node)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            projectHeaderTitle(node)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if let label = node.stateWord ?? ProjectBrief.bandDisplayLabel(node.stateBand), !label.isEmpty {
+                        projectMetaBadge(label, tone: stateBandTone(node.stateBand))
+                    }
+                    if node.todayCount > 0 {
+                        projectMetaBadge("\(node.todayCount) today", tone: .attention)
+                    }
+                    if node.openPRCount > 0 {
+                        projectMetaBadge("\(node.openPRCount) PR", tone: .neutral)
+                    }
+                    if node.sessionCount > 0 {
+                        projectMetaBadge("\(node.sessionCount) T3", tone: .neutral)
+                    }
+                    if node.isClosed {
+                        Text("Closed")
+                            .font(sizes.font(.caption2, weight: .semibold))
+                            .foregroundStyle(.inkSecond)
+                    }
+                    Text("\(node.totalRowCount)")
+                        .font(sizes.font(.caption, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.inkSecond)
+                }
+
+                if let summary = node.briefSummary, !summary.isEmpty {
+                    Text(summary)
+                        .font(sizes.font(.caption))
+                        .foregroundStyle(.inkSecond)
+                        .lineLimit(1)
+                        .padding(.leading, 26)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                StripeView(stripe: node.stripe)
+                    .padding(.leading, 4)
+                    .padding(.vertical, 6)
+            }
+            .background(TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.55 : 0.72), in: Rectangle())
+
+            if !folded && !node.directRows.isEmpty {
+                taskRowsContent(node.directRows, showDividerBeforeFirst: true) { row, rowIndent in
+                    taskRow(
+                        row,
+                        project: taskProjectByID[row.id],
+                        showProjectInSubtitle: false,
+                        isWaiting: waiting.contains(row.id),
+                        indentLevel: rowIndent,
+                        showHorizonBadge: true
+                    )
+                }
+            }
+        }
+        .islandCard()
+        .padding(.leading, indent)
+    }
+
+    private func projectHeaderTitle(_ node: NestedProjectNode) -> some View {
+        let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.micro, style: .continuous)
+        return HStack(spacing: 8) {
+            if let tile = node.tile {
+                TileView(tile: tile, size: .chip)
+            } else {
+                Image(systemName: "plus")
+                    .font(sizes.font(.caption2, weight: .bold))
+                    .foregroundStyle(.inkSecond)
+                    .frame(width: 20, height: 20)
+                    .overlay(
+                        shape.strokeBorder(TodayLook.line(scheme), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                    )
+                    .accessibilityHidden(true)
+            }
+            Text(node.name)
+                .font(sizes.text.footnote.weight(.bold))
+                .foregroundStyle(.ink)
+                .lineLimit(1)
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func stateBandTone(_ band: String?) -> InlineBadge.Tone {
+        switch ProjectBrief.normalizedBand(band) {
+        case .blocked: .warning
+        case .needsYou: .attention
+        case .onTrack: .ok
+        case .quiet, .custom, nil: .neutral
+        }
+    }
+
+    private func projectMetaBadge(_ text: String, tone: InlineBadge.Tone) -> some View {
+        let fg: Color = switch tone {
+        case .warning: .urgentWords
+        case .attention: .cautionWords
+        case .ok: .ink
+        case .neutral: .inkSecond
+        }
+        let bg: Color = switch tone {
+        case .warning: TodayLook.urgentFill.color
+        case .attention: TodayLook.cautionFill.color
+        case .ok, .neutral: TodayLook.fillQuiet.color
+        }
+        return Text(text)
+            .font(sizes.font(.caption2, weight: .semibold))
+            .foregroundStyle(fg)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(bg, in: Capsule())
+    }
+
+    private struct FlattenedTaskItem: Identifiable {
+        var row: OpenTasksPage.Row
+        var indent: Int
+        var id: String { row.id }
+    }
+
+    private func flattenVisibleTasks(_ rows: [OpenTasksPage.Row], indent: Int = 0) -> [FlattenedTaskItem] {
+        var out: [FlattenedTaskItem] = []
+        for row in rows {
+            out.append(FlattenedTaskItem(row: row, indent: indent))
+            if !row.steps.isEmpty && nav.isOpen("tasks-task:\(row.id)") {
+                out.append(contentsOf: flattenVisibleTasks(row.steps, indent: min(indent + 1, 3)))
+            }
+        }
+        return out
+    }
+
+    private func taskListWithSubtasks<RowView: View>(
+        _ rows: [OpenTasksPage.Row],
+        @ViewBuilder row: @escaping (OpenTasksPage.Row, Int) -> RowView
+    ) -> some View {
+        taskRowsContent(rows, showDividerBeforeFirst: false, row: row)
+            .islandCard()
+    }
+
+    private func taskRowsContent<RowView: View>(
+        _ rows: [OpenTasksPage.Row],
+        showDividerBeforeFirst: Bool,
+        @ViewBuilder row: @escaping (OpenTasksPage.Row, Int) -> RowView
+    ) -> some View {
+        let flat = flattenVisibleTasks(rows)
+        let firstID = flat.first?.id
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(flat) { item in
+                if showDividerBeforeFirst || item.id != firstID {
+                    Rectangle()
+                        .fill(TodayLook.line(scheme))
+                        .frame(height: 0.5)
+                        .padding(.leading, item.id == firstID ? 0 : 16 + CGFloat(item.indent) * 14 + max(sizes.leadBox, 32) + 12)
+                }
+                row(item.row, item.indent)
             }
         }
     }
@@ -1513,7 +1859,9 @@ struct IslandTasksTab: View {
         _ row: OpenTasksPage.Row,
         project: ProjectChip?,
         showProjectInSubtitle: Bool,
-        isWaiting: Bool
+        isWaiting: Bool,
+        indentLevel: Int = 0,
+        showHorizonBadge: Bool = false
     ) -> some View {
         let priorityLabel: String? =
             if row.pill != nil {
@@ -1573,6 +1921,12 @@ struct IslandTasksTab: View {
             stripe: row.stripe,
             assignProject: project == nil ? picker : nil,
             tap: .page,
+            indentLevel: indentLevel,
+            badges: row.badges,
+            horizonBadge: showHorizonBadge ? row.horizon : nil,
+            subtaskCount: row.steps.count,
+            subtasksExpanded: nav.isOpen("tasks-task:\(row.id)"),
+            onToggleSubtasks: row.steps.isEmpty ? nil : { nav.flip("tasks-task:\(row.id)") },
             suggestions: suggestions,
             onInspectSuggestion: { nav.openDetail(.approval($0), from: .tasks) },
             action: { nav.openDetail(.route(row.opens), from: .tasks) },
@@ -1695,6 +2049,8 @@ struct IslandTasksTab: View {
 struct IslandUpdatesTab: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
+    @Environment(\.colorScheme) private var scheme
+    @Environment(PaneViewState.self) private var viewState: PaneViewState?
     @Environment(IslandNav.self) private var envNav: IslandNav?
     @State private var fallbackNav = IslandNav()
     private var nav: IslandNav { envNav ?? fallbackNav }

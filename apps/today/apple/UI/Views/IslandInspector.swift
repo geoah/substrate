@@ -31,6 +31,10 @@ struct IslandDetailPanel: View {
     @State private var fallbackState = PaneViewState()
     @State private var prepPayloads: [String: JSONObject] = [:]
     @State private var prepRawInputs: [String: String] = [:]
+    @State private var t3StartComposerKey: String? = nil
+    @State private var t3StartPromptDraft = ""
+    @State private var t3FollowupTarget: String? = nil
+    @State private var t3FollowupDraft = ""
 
     private var state: PaneViewState { envState ?? fallbackState }
 
@@ -605,6 +609,10 @@ struct IslandDetailPanel: View {
         let scope = "page:" + page.id
         let flagDoor = "door:\(scope):flag"
         let linkRows = taskRelatedRows(taskID: page.id, card: card, suggestion: page.suggestion)
+        let taskScheduled = card.scheduledActions.isEmpty ? (app.island.scheduledActionsByTask[page.id] ?? []) : card.scheduledActions
+        let taskSessions = app.island.sessions.filter { session in
+            (app.island.sessionTasks[session.id] ?? []).contains { $0.id == page.id }
+        }
         let nonChatActions = nonChatActions(card.actions)
         let inlineDoors = card.doors.filter { $0.id != "project" }
         let hasInlineControls = !inlineDoors.isEmpty || card.holding?.door != nil || card.brief?.first == false
@@ -636,6 +644,26 @@ struct IslandDetailPanel: View {
 
             if let prep = card.prep {
                 prepCallout(prep)
+            }
+
+            if !taskScheduled.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionHeading("Scheduled actions")
+                    scheduledActionsList(taskScheduled)
+                }
+            }
+
+            if !taskSessions.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionHeading("Coding sessions")
+                    codingSessionsSection(
+                        sessions: taskSessions,
+                        briefSessions: [],
+                        listID: assignedProjectID,
+                        projectName: projectChip?.name,
+                        taskID: page.id
+                    )
+                }
             }
 
             // 2. Related records (steps + origin/source links + evidence)
@@ -688,6 +716,16 @@ struct IslandDetailPanel: View {
                     sectionHeading("Actions")
                     RecordActionBar(actions: nonChatActions)
                 }
+            }
+
+            if app.island.canStartT3 {
+                t3StartComposerSection(
+                    composerKey: "task:\(page.id)",
+                    projectArg: projectChip?.name ?? "default",
+                    defaultPrompt: page.title,
+                    taskID: page.id,
+                    listID: assignedProjectID
+                )
             }
         }
         .onChange(of: state.isOpen(flagDoor)) { _, open in
@@ -1924,8 +1962,14 @@ struct IslandDetailPanel: View {
             }
         }
 
+        let linkedSessionIDs = Set(
+            app.island.sessions.filter { session in
+                (app.island.sessionTasks[session.id] ?? []).contains { $0.id == taskID }
+            }.map(\.id)
+        )
         appendSourceLinks(card.links, kindHint: card.originKind, prefix: "task-link")
         for rel in card.related {
+            if rel.id.hasPrefix("session:"), linkedSessionIDs.contains(String(rel.id.dropFirst("session:".count))) { continue }
             if let url = rel.url, !seenURLs.insert(url).inserted { continue }
             if let route = rel.opens, !seenRoutes.insert(route).inserted { continue }
             rows.append(
@@ -1957,22 +2001,73 @@ struct IslandDetailPanel: View {
                 appendSourceLinks(evidence.links, kindHint: nil, prefix: "evidence-link")
             }
         }
-        let linkedSessions = app.island.sessions.filter { session in
-            (app.island.sessionTasks[session.id] ?? []).contains { $0.id == taskID }
-        }
-        for session in linkedSessions {
-            rows.append(sessionDetailRow(session))
-        }
         return rows
     }
 
     @ViewBuilder private func projectDetail(_ project: ProjectPage, id: String) -> some View {
         let sessions = app.island.sessions.filter { app.island.sessionProjects[$0.id]?.id == id }
+        let briefSessions = project.livingBrief?.sessions ?? []
         let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
         let hasAnyPriority = Flag.allCases.contains { flag in
             project.flag.options.rows.first(where: { $0.id == flag.rawValue })?.selected ?? false
         }
         VStack(alignment: .leading, spacing: 16) {
+            if project.livingBrief != nil || project.refreshBrief != nil {
+                projectLivingBriefCard(project)
+            }
+
+            if !project.clashes.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionHeading("Calendar clashes")
+                    projectClashesSection(project.clashes)
+                }
+            }
+
+            if !project.openPRs.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionHeading("Open PRs")
+                    projectPRsSection(project.openPRs)
+                }
+            }
+
+            if !sessions.isEmpty || !briefSessions.isEmpty || app.island.canStartT3 {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionHeading("Coding sessions")
+                    if !sessions.isEmpty || !briefSessions.isEmpty {
+                        codingSessionsSection(
+                            sessions: sessions,
+                            briefSessions: briefSessions,
+                            listID: id,
+                            projectName: project.name,
+                            taskID: nil
+                        )
+                    }
+                    if app.island.canStartT3 {
+                        t3StartComposerSection(
+                            composerKey: "project:\(id)",
+                            projectArg: project.name,
+                            defaultPrompt: project.livingBrief?.nextMove ?? "",
+                            taskID: nil,
+                            listID: id
+                        )
+                    }
+                }
+            }
+
+            if !project.activeThreads.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionHeading("Active threads")
+                    projectThreadsSection(project.activeThreads)
+                }
+            }
+
+            if !project.keyDocs.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionHeading("Key docs & trackers")
+                    projectDocsSection(project.keyDocs)
+                }
+            }
+
             VStack(alignment: .leading, spacing: 8) {
                 sectionHeading("Priority")
                 WrapLayout(spacing: 6) {
@@ -2006,12 +2101,574 @@ struct IslandDetailPanel: View {
             .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
 
             ProjectPageView(page: project, head: false, showMoss: false)
-            if !sessions.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    sectionHeading("Coding sessions")
-                    detailRecordList(sessions.map { sessionDetailRow($0, inferred: app.island.sessionProjects[$0.id]?.suggested ?? false) })
+        }
+    }
+
+    // MARK: - Living Project Brief, PRs, Threads, Clashes, Scheduled Actions & T3
+
+    private func projectLivingBriefCard(_ project: ProjectPage) -> some View {
+        agentCallout(title: "✨ Living Status Brief") {
+            VStack(alignment: .leading, spacing: 10) {
+                if let brief = project.livingBrief {
+                    HStack(alignment: .center, spacing: 6) {
+                        if let bandLabel = brief.stateWord ?? ProjectBrief.bandDisplayLabel(brief.stateBand), !bandLabel.isEmpty {
+                            let pillKind: Pill.Kind = switch ProjectBrief.normalizedBand(brief.stateBand) {
+                            case .blocked: .urgent
+                            case .needsYou: .caution
+                            case .onTrack, .quiet, .custom, nil: .neutral
+                            }
+                            PillView(Pill(pillKind, bandLabel))
+                        }
+                        if brief.status == .requested {
+                            HStack(spacing: 4) {
+                                ProgressView().controlSize(.mini)
+                                Text("Refreshing\u{2026}")
+                                    .font(sizes.font(.caption))
+                                    .foregroundStyle(.inkSecond)
+                            }
+                        } else if brief.status == .error {
+                            Text("Brief refresh failed")
+                                .font(sizes.font(.caption, weight: .medium))
+                                .foregroundStyle(.urgentWords)
+                        }
+                        Spacer(minLength: 4)
+                    }
+
+                    if let summary = brief.summary, !summary.isEmpty {
+                        RecordMarkdownText(summary)
+                            .font(sizes.text.body)
+                            .foregroundStyle(.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if let nextMove = brief.nextMove, !nextMove.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("NEXT MOVE")
+                                .font(sizes.font(.caption2, weight: .semibold))
+                                .foregroundStyle(.cautionWords)
+                            Text(nextMove)
+                                .font(sizes.text.footnote.weight(.medium))
+                                .foregroundStyle(.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(TodayLook.cautionFill.color.opacity(0.45), in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous))
+                    }
+
+                    if !brief.citations.isEmpty {
+                        WrapLayout(spacing: 6) {
+                            ForEach(brief.citations) { citation in
+                                Button {
+                                    openBriefTarget(path: citation.path, url: citation.url)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text("[\(citation.index)]")
+                                            .font(sizes.font(.caption2, weight: .bold).monospacedDigit())
+                                        Text(citation.title)
+                                            .font(sizes.font(.caption2))
+                                            .lineLimit(1)
+                                    }
+                                    .foregroundStyle(.inkSecond)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(TodayLook.fillQuiet.color, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    HStack(alignment: .center, spacing: 8) {
+                        if let updated = brief.updatedAt {
+                            Text("Updated \(updated.formatted(date: .abbreviated, time: .shortened))")
+                                .font(sizes.font(.caption))
+                                .foregroundStyle(.inkQuiet)
+                        }
+                        Spacer(minLength: 4)
+                        if let refresh = project.refreshBrief {
+                            Button(refresh.title) {
+                                pane.perform(refresh)
+                            }
+                            .buttonStyle(.today(.secondary))
+                            .disabled(brief.status == .requested)
+                        }
+                    }
+                } else {
+                    HStack(alignment: .center, spacing: 8) {
+                        Text("Generate a concise summary of PRs, active threads, blockers, and next move.")
+                            .font(sizes.text.footnote)
+                            .foregroundStyle(.inkSecond)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        if let refresh = project.refreshBrief {
+                            Button(refresh.title) {
+                                pane.perform(refresh)
+                            }
+                            .buttonStyle(.today(.secondary))
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    private func openBriefTarget(path: String?, url: String?) {
+        if let path, let ref = RecordReference(path: path) {
+            switch ref.kind {
+            case TodayKinds.task:
+                navPushOrOpen(.task(ref.recordID))
+                return
+            case TodayKinds.list:
+                navPushOrOpen(.project(ref.recordID))
+                return
+            default:
+                break
+            }
+        }
+        if let url, !url.isEmpty {
+            pane.openURL(url)
+        }
+    }
+
+    private func navPushOrOpen(_ route: TodayRoute) {
+        if let envNav {
+            envNav.pushDetail(.route(route))
+        } else {
+            pane.open(route)
+        }
+    }
+
+    private func projectClashesSection(_ clashes: [ProjectBrief.CalendarClash]) -> some View {
+        let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
+        return VStack(alignment: .leading, spacing: 8) {
+            ForEach(clashes) { clash in
+                let windowText: String? = {
+                    guard let start = clash.start, let end = clash.end else { return nil }
+                    return "\(start.formatted(date: .omitted, time: .shortened))–\(end.formatted(date: .omitted, time: .shortened))"
+                }()
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "rectangle.on.rectangle")
+                        .font(sizes.font(.footnote, weight: .semibold))
+                        .foregroundStyle(.cautionWords)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(clash.title) \u{2715} \(clash.withTitle)")
+                            .font(sizes.text.footnote.weight(.medium))
+                            .foregroundStyle(.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let windowText {
+                            Text(windowText)
+                                .font(sizes.font(.caption))
+                                .foregroundStyle(.cautionWords)
+                        }
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(TodayLook.cautionFill.color.opacity(0.45), in: shape)
+                .overlay(shape.strokeBorder(TodayLook.cautionWords.color.opacity(0.24), lineWidth: 0.5))
+            }
+        }
+    }
+
+    private func projectPRsSection(_ prs: [ProjectBrief.LinkedPR]) -> some View {
+        let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(prs.enumerated()), id: \.element.id) { index, pr in
+                if index > 0 {
+                    Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+                }
+                Button {
+                    if let url = pr.url, !url.isEmpty { pane.openURL(url) }
+                } label: {
+                    HStack(alignment: .center, spacing: 10) {
+                        IslandTypeBadge(symbol: "arrow.triangle.pull", tone: prTone(pr), size: 28)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(pr.title)
+                                .font(sizes.text.rowTitle)
+                                .foregroundStyle(.ink)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            let meta = [
+                                pr.repo,
+                                pr.number.map { "#\($0)" },
+                                pr.author,
+                                pr.checks,
+                                pr.reviewState,
+                            ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                            if !meta.isEmpty {
+                                Text(meta)
+                                    .font(sizes.text.footnote)
+                                    .foregroundStyle(.inkSecond)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        if pr.url != nil {
+                            Image(systemName: "arrow.up.right")
+                                .font(sizes.font(.caption2, weight: .semibold))
+                                .foregroundStyle(.inkQuiet)
+                        }
+                    }
+                    .padding(12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(pr.url == nil)
+            }
+        }
+        .background(TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.55 : 0.7), in: shape)
+        .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+    }
+
+    private func prTone(_ pr: ProjectBrief.LinkedPR) -> IslandTypeBadge.Tone {
+        let checks = (pr.checks ?? "").lowercased()
+        let review = (pr.reviewState ?? "").lowercased()
+        if checks.contains("fail") || review.contains("changes") { return .urgent }
+        if checks.contains("pend") || review.contains("review") { return .caution }
+        return .neutral
+    }
+
+    private func projectThreadsSection(_ threads: [ProjectBrief.LinkedThread]) -> some View {
+        let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(threads.enumerated()), id: \.element.id) { index, thread in
+                if index > 0 {
+                    Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+                }
+                Button {
+                    if let url = thread.url, !url.isEmpty { pane.openURL(url) }
+                } label: {
+                    HStack(alignment: .center, spacing: 10) {
+                        IslandTypeBadge(symbol: "bubble.left.fill", tone: thread.waitingOnMe ? .caution : .neutral, size: 28)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(thread.title)
+                                    .font(sizes.text.rowTitle)
+                                    .foregroundStyle(.ink)
+                                    .lineLimit(1)
+                                if thread.waitingOnMe {
+                                    PillView(Pill(.caution, "Waiting on you"))
+                                }
+                            }
+                            let line = [thread.channel, thread.author, thread.summary].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                            if !line.isEmpty {
+                                Text(line)
+                                    .font(sizes.text.footnote)
+                                    .foregroundStyle(.inkSecond)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        if thread.url != nil {
+                            Image(systemName: "arrow.up.right")
+                                .font(sizes.font(.caption2, weight: .semibold))
+                                .foregroundStyle(.inkQuiet)
+                        }
+                    }
+                    .padding(12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(thread.url == nil)
+            }
+        }
+        .background(TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.55 : 0.7), in: shape)
+        .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+    }
+
+    private func projectDocsSection(_ docs: [ProjectBrief.LinkedDoc]) -> some View {
+        let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(docs.enumerated()), id: \.element.id) { index, doc in
+                if index > 0 {
+                    Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+                }
+                Button {
+                    openBriefTarget(path: doc.path, url: doc.url)
+                } label: {
+                    HStack(alignment: .center, spacing: 10) {
+                        IslandTypeBadge(symbol: "doc.text", tone: .neutral, size: 28)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(doc.title)
+                                .font(sizes.text.rowTitle)
+                                .foregroundStyle(.ink)
+                                .lineLimit(1)
+                            let meta = [doc.kind, doc.subtitle].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                            if !meta.isEmpty {
+                                Text(meta)
+                                    .font(sizes.text.footnote)
+                                    .foregroundStyle(.inkSecond)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        if doc.url != nil || doc.path != nil {
+                            Image(systemName: "arrow.up.right")
+                                .font(sizes.font(.caption2, weight: .semibold))
+                                .foregroundStyle(.inkQuiet)
+                        }
+                    }
+                    .padding(12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(doc.url == nil && doc.path == nil)
+            }
+        }
+        .background(TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.55 : 0.7), in: shape)
+        .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+    }
+
+    private func scheduledActionsList(_ items: [ScheduledActionItem]) -> some View {
+        let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, action in
+                if index > 0 {
+                    Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 8) {
+                        IslandTypeBadge(symbol: "clock.arrow.circlepath", tone: action.enabled ? .accent : .neutral, size: 28)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(action.label)
+                                    .font(sizes.text.rowTitle)
+                                    .foregroundStyle(.ink)
+                                    .lineLimit(2)
+                                if !action.enabled {
+                                    PillView(Pill(.neutral, "Paused"))
+                                }
+                                if let rrule = action.rrule, !rrule.isEmpty {
+                                    PillView(Pill(.neutral, "Recurring"))
+                                }
+                            }
+                            let timeLine = action.runAt.formatted(date: .abbreviated, time: .shortened)
+                            let detail = [timeLine, action.actionSummary].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                            Text(detail)
+                                .font(sizes.text.footnote)
+                                .foregroundStyle(.inkSecond)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    WrapLayout(spacing: 8) {
+                        Button(action.enabled ? "Pause" : "Resume") {
+                            pane.send(.toggleScheduledAction(id: action.id, version: action.version, enabled: !action.enabled))
+                        }
+                        .buttonStyle(.today(.secondary))
+                        Button("Cancel", role: .destructive) {
+                            pane.send(.cancelScheduledAction(id: action.id, version: action.version))
+                        }
+                        .buttonStyle(.today(.secondary))
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.55 : 0.7), in: shape)
+        .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+    }
+
+    private func codingSessionsSection(
+        sessions: [AgentSession],
+        briefSessions: [ProjectBrief.LinkedSessionRef],
+        listID: String?,
+        projectName: String?,
+        taskID: String?
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
+        let existingIDs = Set(sessions.map(\.id))
+        let extraBriefSessions = briefSessions.filter { !existingIDs.contains($0.id) }
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(sessions.enumerated()), id: \.element.id) { index, session in
+                if index > 0 {
+                    Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+                }
+                let threadID = session.resolvedThreadID
+                let row = sessionDetailRow(session, inferred: app.island.sessionProjects[session.id]?.suggested ?? false)
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        if let envNav { envNav.pushDetail(.session(session)) }
+                    } label: {
+                        HStack(alignment: .center, spacing: 10) {
+                            IslandTypeBadge(symbol: row.symbol, tone: row.tone, size: 28)
+                            VStack(alignment: .leading, spacing: 3) {
+                                WrapLayout(spacing: 6) {
+                                    Text(session.name)
+                                        .font(sizes.text.rowTitle)
+                                        .foregroundStyle(.ink)
+                                    if let host = session.host, !host.isEmpty {
+                                        PillView(Pill(.neutral, host))
+                                    }
+                                }
+                                if let sub = row.subtitle, !sub.isEmpty {
+                                    Text(sub)
+                                        .font(sizes.text.footnote)
+                                        .foregroundStyle(.inkSecond)
+                                        .lineLimit(2)
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right")
+                                .font(sizes.font(.caption2, weight: .semibold))
+                                .foregroundStyle(.inkQuiet)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if app.island.canSendT3, let threadID {
+                        if t3FollowupTarget == session.id {
+                            VStack(alignment: .leading, spacing: 6) {
+                                TextField("Message for T3 session\u{2026}", text: $t3FollowupDraft, axis: .vertical)
+                                    .textFieldStyle(.plain)
+                                    .font(sizes.text.footnote)
+                                    .padding(8)
+                                    .background(TodayLook.card.color, in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous))
+                                WrapLayout(spacing: 8) {
+                                    Button("Send follow-up") {
+                                        let text = t3FollowupDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        guard !text.isEmpty else { return }
+                                        pane.send(.sendT3Message(threadID: threadID, prompt: text, taskID: taskID, listID: listID))
+                                        t3FollowupDraft = ""
+                                        t3FollowupTarget = nil
+                                    }
+                                    .buttonStyle(.today(.primary))
+                                    .disabled(t3FollowupDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                    Button("Cancel") {
+                                        t3FollowupTarget = nil
+                                        t3FollowupDraft = ""
+                                    }
+                                    .buttonStyle(.today(.secondary))
+                                }
+                            }
+                        } else {
+                            Button("Follow up in T3") {
+                                t3FollowupDraft = ""
+                                t3FollowupTarget = session.id
+                            }
+                            .buttonStyle(.today(.secondary))
+                        }
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            ForEach(Array(extraBriefSessions.enumerated()), id: \.element.id) { index, ref in
+                if !sessions.isEmpty || index > 0 {
+                    Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .center, spacing: 10) {
+                        IslandTypeBadge(symbol: "terminal.fill", tone: .neutral, size: 28)
+                        VStack(alignment: .leading, spacing: 3) {
+                            WrapLayout(spacing: 6) {
+                                Text(ref.title)
+                                    .font(sizes.text.rowTitle)
+                                    .foregroundStyle(.ink)
+                                if let host = ref.host, !host.isEmpty {
+                                    PillView(Pill(.neutral, host))
+                                }
+                            }
+                            let meta = [ref.state, ref.tool, ref.lastLine].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                            if !meta.isEmpty {
+                                Text(meta)
+                                    .font(sizes.text.footnote)
+                                    .foregroundStyle(.inkSecond)
+                                    .lineLimit(2)
+                            }
+                        }
+                        Spacer(minLength: 4)
+                    }
+                    if app.island.canSendT3, let threadID = ref.threadID, !threadID.isEmpty {
+                        if t3FollowupTarget == ref.id {
+                            VStack(alignment: .leading, spacing: 6) {
+                                TextField("Message for T3 session\u{2026}", text: $t3FollowupDraft, axis: .vertical)
+                                    .textFieldStyle(.plain)
+                                    .font(sizes.text.footnote)
+                                    .padding(8)
+                                    .background(TodayLook.card.color, in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous))
+                                WrapLayout(spacing: 8) {
+                                    Button("Send follow-up") {
+                                        let text = t3FollowupDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        guard !text.isEmpty else { return }
+                                        pane.send(.sendT3Message(threadID: threadID, prompt: text, taskID: taskID, listID: listID))
+                                        t3FollowupDraft = ""
+                                        t3FollowupTarget = nil
+                                    }
+                                    .buttonStyle(.today(.primary))
+                                    .disabled(t3FollowupDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                    Button("Cancel") {
+                                        t3FollowupTarget = nil
+                                        t3FollowupDraft = ""
+                                    }
+                                    .buttonStyle(.today(.secondary))
+                                }
+                            }
+                        } else {
+                            Button("Follow up in T3") {
+                                t3FollowupDraft = ""
+                                t3FollowupTarget = ref.id
+                            }
+                            .buttonStyle(.today(.secondary))
+                        }
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.55 : 0.7), in: shape)
+        .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+    }
+
+    @ViewBuilder private func t3StartComposerSection(
+        composerKey: String,
+        projectArg: String,
+        defaultPrompt: String,
+        taskID: String?,
+        listID: String?
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
+        if t3StartComposerKey == composerKey {
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("Describe the coding task\u{2026}", text: $t3StartPromptDraft, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(sizes.text.footnote)
+                    .padding(8)
+                    .background(TodayLook.card.color, in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous))
+                WrapLayout(spacing: 8) {
+                    Button("Start T3 session") {
+                        let text = t3StartPromptDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !text.isEmpty else { return }
+                        pane.send(.startT3Session(project: projectArg, prompt: text, taskID: taskID, listID: listID))
+                        t3StartComposerKey = nil
+                        t3StartPromptDraft = ""
+                    }
+                    .buttonStyle(.today(.primary))
+                    .disabled(t3StartPromptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Cancel") {
+                        t3StartComposerKey = nil
+                        t3StartPromptDraft = ""
+                    }
+                    .buttonStyle(.today(.secondary))
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(TodayLook.fillQuiet.color.opacity(0.65), in: shape)
+            .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+        } else {
+            Button {
+                t3StartPromptDraft = defaultPrompt
+                t3StartComposerKey = composerKey
+            } label: {
+                Label("Start T3 session", systemImage: "terminal")
+            }
+            .buttonStyle(.today(.secondary))
         }
     }
 

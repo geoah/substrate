@@ -384,6 +384,24 @@ extension DayEngine: PageMaking {
         // The meetings still ahead today that a task of the project is tied to by its dossier: no meeting is
         // joined to a project by who is in it.
         let coming = todaysMeetings.filter { meeting in meeting.end > now && tasks(of: meeting).contains { $0.list == list.id } }
+        let livingBrief = projectBrief(for: list)
+        let hasProjectBriefAddon = !(day.discovery.projectBriefKind ?? "").isEmpty || livingBrief != nil
+        let refreshBrief: ButtonPresentation? =
+            hasProjectBriefAddon
+            ? ButtonPresentation(
+                livingBrief?.status == .requested ? "Refreshing…" : "Refresh brief",
+                glyph: .moss, role: .quiet, command: .refreshProjectBrief(project: list.id))
+            : nil
+        let comingIDs = Set(coming.map(\.id))
+        var projectClashes = livingBrief?.clashes ?? []
+        for clash in calendarClashes() where comingIDs.contains(clash.first.id) || comingIDs.contains(clash.second.id) {
+            let entry = ProjectBrief.CalendarClash(
+                title: clash.first.title, withTitle: clash.second.title,
+                start: clash.start, end: clash.end, path: clash.first.path, withPath: clash.second.path)
+            if !projectClashes.contains(where: { $0.title == entry.title && $0.withTitle == entry.withTitle && $0.start == entry.start }) {
+                projectClashes.append(entry)
+            }
+        }
         return ProjectPage(
             id: list.id, tile: tile(list), name: list.name,
             within: above.map { ButtonPresentation(pathName($0) + " \u{203A}", role: .quiet, opens: .project($0.id)) }, flag: priorityControl(list),
@@ -394,7 +412,10 @@ extension DayEngine: PageMaking {
             inside: inside.isEmpty ? nil : "\(inside.count) \(inside.count == 1 ? "project" : "projects") inside",
             projects: inside.flatMap { projectBranch($0, under: list.id, facts: facts, compact: true) },
             happened: timeline.first?.day.map { "What happened, \($0)" }, timeline: timeline,
-            moss: mossBox(.project(list.id), about: list.name, named: list.name, asks: ["What should I do next here?", "What changed this week?"]))
+            moss: mossBox(.project(list.id), about: list.name, named: list.name, asks: ["What should I do next here?", "What changed this week?"]),
+            livingBrief: livingBrief, refreshBrief: refreshBrief,
+            openPRs: livingBrief?.openPRs ?? [], activeThreads: livingBrief?.activeThreads ?? [],
+            keyDocs: livingBrief?.keyDocs ?? [], clashes: projectClashes)
     }
 
     /// A meeting of today as a line that opens its page: its name, and

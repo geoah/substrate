@@ -340,12 +340,27 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
     public var timeline: [TimelineLine]
     /// "Ask Moss about this project": one line that opens its conversation.
     public var moss: MossBox?
+    /// Chief of Staff living project brief (`~/prep/projectbrief`), if available.
+    public var livingBrief: ProjectBrief? = nil
+    /// Button that requests a refresh of the living project brief.
+    public var refreshBrief: ButtonPresentation? = nil
+    /// Open PRs curated for this project.
+    public var openPRs: [ProjectBrief.LinkedPR] = []
+    /// Active Slack/email/chat threads waiting on attention.
+    public var activeThreads: [ProjectBrief.LinkedThread] = []
+    /// Key docs & trackers linked to the project.
+    public var keyDocs: [ProjectBrief.LinkedDoc] = []
+    /// Calendar clashes impacting this project's meetings.
+    public var clashes: [ProjectBrief.CalendarClash] = []
 
     public init(
         id: String, tile: Tile, name: String, within: ButtonPresentation? = nil, flag: FlagControl, summary: String? = nil, brief: Brief? = nil,
         filter: Door? = nil, tasks: [TaskLine] = [], rest: [TaskLine] = [], more: String? = nil, empty: String? = nil,
         meetings: String? = nil, coming: [MeetingLine] = [], suggested: ButtonPresentation? = nil, inside: String? = nil,
-        projects: [ProjectLine] = [], happened: String? = nil, timeline: [TimelineLine] = [], moss: MossBox? = nil
+        projects: [ProjectLine] = [], happened: String? = nil, timeline: [TimelineLine] = [], moss: MossBox? = nil,
+        livingBrief: ProjectBrief? = nil, refreshBrief: ButtonPresentation? = nil,
+        openPRs: [ProjectBrief.LinkedPR] = [], activeThreads: [ProjectBrief.LinkedThread] = [],
+        keyDocs: [ProjectBrief.LinkedDoc] = [], clashes: [ProjectBrief.CalendarClash] = []
     ) {
         self.id = id
         self.tile = tile
@@ -367,6 +382,42 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
         self.happened = happened
         self.timeline = timeline
         self.moss = moss
+        self.livingBrief = livingBrief
+        self.refreshBrief = refreshBrief
+        self.openPRs = openPRs
+        self.activeThreads = activeThreads
+        self.keyDocs = keyDocs
+        self.clashes = clashes
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        tile = try values.decode(Tile.self, forKey: .tile)
+        name = try values.decode(String.self, forKey: .name)
+        within = try values.decodeIfPresent(ButtonPresentation.self, forKey: .within)
+        flag = try values.decode(FlagControl.self, forKey: .flag)
+        summary = try values.decodeIfPresent(String.self, forKey: .summary)
+        brief = try values.decodeIfPresent(Brief.self, forKey: .brief)
+        filter = try values.decodeIfPresent(Door.self, forKey: .filter)
+        tasks = try values.decodeIfPresent([TaskLine].self, forKey: .tasks) ?? []
+        rest = try values.decodeIfPresent([TaskLine].self, forKey: .rest) ?? []
+        more = try values.decodeIfPresent(String.self, forKey: .more)
+        empty = try values.decodeIfPresent(String.self, forKey: .empty)
+        meetings = try values.decodeIfPresent(String.self, forKey: .meetings)
+        coming = try values.decodeIfPresent([MeetingLine].self, forKey: .coming) ?? []
+        suggested = try values.decodeIfPresent(ButtonPresentation.self, forKey: .suggested)
+        inside = try values.decodeIfPresent(String.self, forKey: .inside)
+        projects = try values.decodeIfPresent([ProjectLine].self, forKey: .projects) ?? []
+        happened = try values.decodeIfPresent(String.self, forKey: .happened)
+        timeline = try values.decodeIfPresent([TimelineLine].self, forKey: .timeline) ?? []
+        moss = try values.decodeIfPresent(MossBox.self, forKey: .moss)
+        livingBrief = try values.decodeIfPresent(ProjectBrief.self, forKey: .livingBrief)
+        refreshBrief = try values.decodeIfPresent(ButtonPresentation.self, forKey: .refreshBrief)
+        openPRs = try values.decodeIfPresent([ProjectBrief.LinkedPR].self, forKey: .openPRs) ?? []
+        activeThreads = try values.decodeIfPresent([ProjectBrief.LinkedThread].self, forKey: .activeThreads) ?? []
+        keyDocs = try values.decodeIfPresent([ProjectBrief.LinkedDoc].self, forKey: .keyDocs) ?? []
+        clashes = try values.decodeIfPresent([ProjectBrief.CalendarClash].self, forKey: .clashes) ?? []
     }
 }
 

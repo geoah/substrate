@@ -221,7 +221,29 @@ extension DayEngine {
         out.now.urgentTasks = urgent
         out.now.topNext = Array(islandNext.prefix(5))
         out.now.timeline = (pane.above + pane.today.items).filter(Self.islandKeeps)
+        out.now.calendarClashes = calendarClashes().map { clash in
+            IslandCalendarClash(
+                id: "clash:\(clash.first.id)+\(clash.second.id)",
+                firstID: clash.first.id,
+                firstTitle: clash.first.title,
+                secondID: clash.second.id,
+                secondTitle: clash.second.title,
+                time: "\(clock(clash.start))–\(clock(clash.end))",
+                start: clash.start,
+                end: clash.end)
+        }
+        out.now.emergentBrief = emergentBrief()
+        out.now.upcomingScheduledActions = upcomingScheduledActions()
         out.taskSuggestions = taskSuggestions
+        out.scheduledActionsByTask = Dictionary(
+            day.tasks.compactMap { task -> (String, [ScheduledActionItem])? in
+                let actions = scheduledActions(for: task, onlyScheduled: true)
+                return actions.isEmpty ? nil : (task.id, actions)
+            },
+            uniquingKeysWith: { first, _ in first })
+        out.projectBriefs = day.projectBriefs
+        out.canStartT3 = day.discovery.t3Start == true || day.discovery.actionFunctions?[TodayKinds.t3Start] != nil
+        out.canSendT3 = day.discovery.t3Send == true
         out.now.needsYou = needsYouItems(
             approvals: out.now.approvals, sessions: blocking, urgentTasks: urgent, topNext: out.now.topNext, urgentIDs: urgentIDs,
             facts: facts)

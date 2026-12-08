@@ -80,6 +80,9 @@ public struct TodayApp: LinkedRecordsApp {
         case prepCancelled(task: String)
         case prepLeftFront
         case prepExecuted(task: String, runID: String, error: String?, at: Date?)
+        /// T3 Code start/send invocation lifecycle.
+        case t3Dispatching(T3Dispatch)
+        case t3Dispatched(id: String, error: String?)
 
         public var recordsEvent: LinkedRecords.Event? {
             if case let .records(event) = self { event } else { nil }
@@ -121,6 +124,8 @@ public struct TodayApp: LinkedRecordsApp {
         case stopPrepCount(task: String)
         case prepExecute(PrepRunDraft)
         case prepWrite(LocalWrite)
+        /// Invoke `~/t3/start` or `~/t3/send`.
+        case callT3(T3Dispatch)
 
         public var recordsEffect: LinkedRecords.Effect? {
             if case let .records(effect) = self { effect } else { nil }

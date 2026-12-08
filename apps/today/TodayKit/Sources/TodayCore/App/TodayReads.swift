@@ -96,53 +96,64 @@ enum TodayReads {
                 }
             } catch is InsufficientScope {
                 continue
-            } catch let error as ServerError where error.status == 403 {
+            } catch let error as ServerError where error.status == 403 || error.status == 404 {
                 continue
             }
         }
         found.prepBriefKind = prepBriefKind
+        var projectBriefKind = ""
+        for candidate in TodayKinds.projectBriefCandidates {
+            do {
+                if try await declaration(client, candidate) != nil {
+                    projectBriefKind = candidate
+                    break
+                }
+            } catch is InsufficientScope {
+                continue
+            } catch let error as ServerError where error.status == 403 || error.status == 404 {
+                continue
+            }
+        }
+        found.projectBriefKind = projectBriefKind
+        do {
+            found.scheduledActions = try await declaration(client, TodayKinds.scheduledAction) != nil
+        } catch is InsufficientScope {
+            found.scheduledActions = false
+        } catch let error as ServerError where error.status == 403 || error.status == 404 {
+            found.scheduledActions = false
+        }
         var descriptors: [String: FunctionDescriptor] = [:]
         do {
             let fnRecords = try await client.listAll(ListQuery(kinds: [TodayKinds.function], first: 200), limit: 500).records
             for record in fnRecords where record.deletedAt == nil {
-                guard !record.id.isEmpty else { continue }
-                let args: [FunctionArgument] = (record["arguments"]?.array ?? []).compactMap { raw in
-                    guard let name = raw["name"]?.text else { return nil }
-                    let values = (raw["values"]?.array ?? []).compactMap { $0["value"]?.text ?? $0.text }
-                    return FunctionArgument(
-                        name: name,
-                        type: (raw["type"]?.text ?? "string").lowercased(),
-                        description: raw["description"]?.text ?? "",
-                        required: raw["required"]?.bool ?? false,
-                        repeated: raw["repeated"]?.bool ?? false,
-                        enumValues: values
-                    )
-                }
-                descriptors[record.id] = FunctionDescriptor(
-                    id: record.id,
-                    description: record["description"]?.text ?? "",
-                    effect: (record["effect"]?.text ?? "none").lowercased(),
-                    approval: (record["approval"]?.text ?? "none").lowercased(),
-                    arguments: args
-                )
+                guard let descriptor = Self.functionDescriptor(from: record) else { continue }
+                descriptors[record.id] = descriptor
             }
         } catch is InsufficientScope {
             descriptors = [:]
         } catch let error as ServerError where error.status == 403 || error.status == 404 {
             descriptors = [:]
         }
-        found.actionFunctions = descriptors
-        if descriptors[TodayKinds.githubSubmitReview] != nil {
-            found.githubSubmitReview = true
-        } else {
+        func probeFunction(_ fnID: String) async throws -> Bool {
+            if descriptors[fnID] != nil { return true }
             do {
-                found.githubSubmitReview = try await client.record(TodayKinds.function, TodayKinds.githubSubmitReview) != nil
+                if let record = try await client.record(TodayKinds.function, fnID) {
+                    if let descriptor = Self.functionDescriptor(from: record) {
+                        descriptors[fnID] = descriptor
+                    }
+                    return true
+                }
+                return false
             } catch is InsufficientScope {
-                found.githubSubmitReview = false
-            } catch let error as ServerError where error.status == 403 {
-                found.githubSubmitReview = false
+                return false
+            } catch let error as ServerError where error.status == 403 || error.status == 404 {
+                return false
             }
         }
+        found.githubSubmitReview = try await probeFunction(TodayKinds.githubSubmitReview)
+        found.t3Start = try await probeFunction(TodayKinds.t3Start)
+        found.t3Send = try await probeFunction(TodayKinds.t3Send)
+        found.actionFunctions = descriptors
         if !found.present.contains(TodayKinds.task) {
             found.taskMoves = false
             found.taskParent = false
@@ -363,6 +374,29 @@ enum TodayReads {
             }
         }
         return out
+    }
+
+    static func functionDescriptor(from record: Record) -> FunctionDescriptor? {
+        guard !record.id.isEmpty, record.deletedAt == nil else { return nil }
+        let args: [FunctionArgument] = (record["arguments"]?.array ?? []).compactMap { raw in
+            guard let name = raw["name"]?.text else { return nil }
+            let values = (raw["values"]?.array ?? []).compactMap { $0["value"]?.text ?? $0.text }
+            return FunctionArgument(
+                name: name,
+                type: (raw["type"]?.text ?? "string").lowercased(),
+                description: raw["description"]?.text ?? "",
+                required: raw["required"]?.bool ?? false,
+                repeated: raw["repeated"]?.bool ?? false,
+                enumValues: values
+            )
+        }
+        return FunctionDescriptor(
+            id: record.id,
+            description: record["description"]?.text ?? "",
+            effect: (record["effect"]?.text ?? "none").lowercased(),
+            approval: (record["approval"]?.text ?? "none").lowercased(),
+            arguments: args
+        )
     }
 
     static func contacts(_ client: SubstrateClient, _ paths: [String]) async -> [Record] {

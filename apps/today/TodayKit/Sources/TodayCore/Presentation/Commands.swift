@@ -386,4 +386,17 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     case cancelPrepAction(task: String)
     /// Dismiss a preparation brief without executing any external writes.
     case dismissPrep(task: String, prepID: String)
+
+    // MARK: Living Project Briefs, Scheduled Actions & T3 Coding Sessions
+
+    /// Request a fresh living brief (`~/prep/projectbrief`, `status: "requested"`).
+    case refreshProjectBrief(project: String)
+    /// Cancel a scheduled action (`core/scheduledaction`, `state: "canceled"`).
+    case cancelScheduledAction(id: String, version: Int)
+    /// Enable or pause a scheduled action (`core/scheduledaction`, `enabled`).
+    case toggleScheduledAction(id: String, version: Int, enabled: Bool)
+    /// Start a new T3 Code coding session (`~/t3/start`).
+    case startT3Session(project: String, prompt: String, taskID: String? = nil, listID: String? = nil)
+    /// Send a follow-up message into an existing T3 Code thread (`~/t3/send`).
+    case sendT3Message(threadID: String, prompt: String, taskID: String? = nil, listID: String? = nil)
 }
