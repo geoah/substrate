@@ -297,7 +297,7 @@ func llmCeilingCents(req llm.Request, p modelPrice) float64 {
 func estimatePromptTokens(req llm.Request) int {
 	n := len(req.System)
 	for _, m := range req.Messages {
-		n += len(m.Content) + len(m.Context) + len(m.ReasoningBlocks) + len(m.ToolName) + len(m.ToolCallID)
+		n += len(m.Content) + len(m.Context) + len(m.Reasoning) + len(m.ReasoningBlocks) + len(m.ToolName) + len(m.ToolCallID)
 		for _, tc := range m.ToolCalls {
 			n += len(tc.Name) + len(tc.Arguments) + len(tc.ID)
 		}

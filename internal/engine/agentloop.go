@@ -1226,12 +1226,12 @@ loop:
 		if err := l.putReply(ctx, l.reasoning.stamp(props)); err != nil {
 			return nil, l.failWrite(ctx, err)
 		}
-		// The signed thinking rides this run's tail alone, never the row: the
-		// next request needs it beside the tool results, and no later run
-		// replays it.
+		// The signed or unsigned thinking rides this run's tail alone, never the
+		// row: the next request needs it beside the tool results, and no later
+		// run replays it.
 		messages = append(messages, llm.Message{
 			Role: llm.RoleAssistant, Content: content, ToolCalls: calls,
-			ReasoningBlocks: res.ReasoningBlocks,
+			Reasoning: res.Reasoning, ReasoningBlocks: res.ReasoningBlocks,
 		})
 		// Every row's ordinal is reserved in call order before anything
 		// dispatches, so the tool rows and their events read in the order the

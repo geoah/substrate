@@ -206,3 +206,35 @@ func TestAnAgentAskingForAReasoningSummarySendsTheThinkingKey(t *testing.T) {
 		t.Fatalf("an agent that did not ask sent thinking: %v", fake.requestsOf("chat")[0])
 	}
 }
+
+func TestAnUnsignedReasoningModelEchoesReasoningContentAcrossToolTurns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, fake := openAgentDataset(t)
+	fake.script("chat",
+		fakeTurn{reasoning: "I should look it up first.", content: "", calls: []fakeCall{{name: "nosuch", args: `{}`}}, finish: "tool_calls"},
+		fakeTurn{reasoning: "Got the tool answer.", content: "done"},
+	)
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, crewPackage+"/chatter", substrate.ChatInput{Message: "hi"}, func(substrate.AgentEvent) {})
+	if err != nil {
+		t.Fatalf("chat: %v", err)
+	}
+	reqs := fake.requestsOf("chat")
+	echo, _ := json.Marshal(reqs[1]["messages"])
+	if !strings.Contains(string(echo), `"reasoning_content":"I should look it up first."`) {
+		t.Fatalf("the tool round trip did not echo reasoning_content: %s", echo)
+	}
+	if strings.Contains(string(echo), `"thinking_blocks"`) {
+		t.Fatalf("the unsigned round trip unexpectedly echoed thinking_blocks: %s", echo)
+	}
+
+	// A later continuation replays the thread without prior reasoning.
+	fake.script("chat", fakeTurn{content: "again"})
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, crewPackage+"/chatter", substrate.ChatInput{Thread: res.Thread, Message: "more"}, nil); err != nil {
+		t.Fatalf("continue: %v", err)
+	}
+	contMsgs, _ := json.Marshal(fake.requestsOf("chat")[2]["messages"])
+	if strings.Contains(string(contMsgs), "look it up") || strings.Contains(string(contMsgs), "reasoning") {
+		t.Fatalf("continuation replayed reasoning: %s", contMsgs)
+	}
+}
