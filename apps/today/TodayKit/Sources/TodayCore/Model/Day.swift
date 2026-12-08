@@ -260,8 +260,12 @@ public struct Day: Sendable {
     public var relations: [MemoryRelation] = []
     /// Chief of Staff preparation briefs (`~/prep/prep`), keyed by task path.
     public var preps: [String: PrepBrief] = [:]
+    /// Chief of Staff living project briefs (`~/prep/projectbrief`), keyed by brief id (`listID` or `"emergent"`).
+    public var projectBriefs: [String: ProjectBrief] = [:]
     /// Active UI execution/countdown state for prep actions, keyed by task id.
     public var prepRuns: [String: PrepRunDraft] = [:]
+    /// Scheduled patch / follow-up actions (`substrate.reamde.dev/core/scheduledaction`).
+    public var scheduledActions: [ScheduledActionItem] = []
     /// What the connected sources delivered in the last three days, newest first.
     public var recentSources: [Record] = []
     public var occurrences: [Occurrence] = []
@@ -401,6 +405,28 @@ public struct Day: Sendable {
                         preps[item.task] = item
                     }
                 }
+            case let kind where TodayKinds.projectBriefCandidates.contains(kind) || kind == discovery.projectBriefKind:
+                if let item = ProjectBrief(record) {
+                    if let existing = projectBriefs[item.id] {
+                        let existingDate = existing.updatedAt ?? .distantPast
+                        let nextDate = item.updatedAt ?? .distantPast
+                        if nextDate >= existingDate && item.version >= existing.version {
+                            projectBriefs[item.id] = item
+                        }
+                    } else {
+                        projectBriefs[item.id] = item
+                    }
+                }
+            case TodayKinds.scheduledAction:
+                if let item = ScheduledActionItem(record) {
+                    if let idx = scheduledActions.firstIndex(where: { $0.id == item.id }) {
+                        if item.version >= scheduledActions[idx].version {
+                            scheduledActions[idx] = item
+                        }
+                    } else {
+                        scheduledActions.append(item)
+                    }
+                }
             case TodayKinds.digest: if let item = Digest(record) { digests.append(item) }
             case TodayKinds.reviewmark:
                 if let through = record["through"]?.text.flatMap(Timestamp.parse) { marks[record["project"]?.referenceID ?? record.id] = through }
@@ -432,10 +458,36 @@ public struct Day: Sendable {
             if $0.confidence != $1.confidence { return $0.confidence > $1.confidence }
             return $0.id < $1.id
         }
+        scheduledActions.sort { ($0.runAt, $0.id) < ($1.runAt, $1.id) }
     }
 
     /// Active knowledge-graph relations touching `path` as subject or object.
     public func activeRelations(for path: String) -> [MemoryRelation] {
         relations.filter { $0.subject == path || $0.object == path }
+    }
+
+    /// Chief of Staff living project brief for a list ID.
+    public func projectBrief(for listID: String) -> ProjectBrief? {
+        if let direct = projectBriefs[listID] { return direct }
+        return projectBriefs.values.first { brief in
+            guard let project = brief.project else { return false }
+            return project == listID || RecordReference(path: project)?.recordID == listID
+        }
+    }
+
+    /// Chief of Staff emergent brief (`id == "emergent"`) for unfiled fires.
+    public var emergentProjectBrief: ProjectBrief? {
+        projectBriefs["emergent"] ?? projectBriefs.values.first(where: \.isEmergent)
+    }
+
+    /// Scheduled actions targeting a subject path (e.g. `substrate.reamde.dev/tasks/task/<id>`).
+    public func scheduledActions(for subjectPath: String) -> [ScheduledActionItem] {
+        let subjectID = RecordReference(path: subjectPath)?.recordID ?? subjectPath
+        return scheduledActions.filter { action in
+            guard let subject = action.subject, !subject.isEmpty else { return false }
+            if subject == subjectPath { return true }
+            if let refID = RecordReference(path: subject)?.recordID, refID == subjectID, subjectPath.hasSuffix("/\(subjectID)") { return true }
+            return subject == subjectID
+        }
     }
 }

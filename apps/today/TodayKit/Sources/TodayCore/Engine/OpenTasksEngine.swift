@@ -69,21 +69,116 @@ extension DayEngine {
         Dictionary(merged(nextCandidates(with: facts)).map { ($0.task.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
+    static let t3FallbackProject = "default"
+
+    /// Horizon classification (`today | thisWeek | later`) anchored on `dueDay`,
+    /// urgent/today rules, today's meetings (`facts.owed`), and the 7-day window.
+    func horizon(of task: TaskItem, with given: NextFacts? = nil) -> Horizon {
+        let facts = given ?? nextFacts
+        if task.urgent || placedToday(task) || facts.owed[task.id] != nil { return .today }
+        if let at = task.dueAt, at < day.startOfTomorrow { return .today }
+        if let due = task.dueDay, due <= day.today { return .today }
+        if let moved = task.notBefore, isToday(moved), moved <= now { return .today }
+        if let found = nextReason(task, with: facts), [.due, .owed, .planned].contains(found.rule) { return .today }
+
+        let weekEndDay = day.today.adding(days: 7, in: calendar)
+        let weekEndDate = weekEndDay.adding(days: 1, in: calendar).start(in: calendar)
+        if let at = task.dueAt, at < weekEndDate { return .thisWeek }
+        if let due = task.dueDay, due <= weekEndDay { return .thisWeek }
+        if let moved = task.notBefore, moved < weekEndDate { return .thisWeek }
+        if let advice = advice(task), advice.checkedAt != nil, advice.verdict == .show, advice.waiting != nil { return .thisWeek }
+        if let found = nextReason(task, with: facts), [.waiting, .putOff, .quiet].contains(found.rule) { return .thisWeek }
+        return .later
+    }
+
+    private func inlineBadges(for task: TaskItem, with facts: NextFacts) -> [InlineBadge] {
+        var out: [InlineBadge] = []
+        let list = task.list.flatMap(day.list)
+        let brief = list.flatMap(projectBrief(for:))
+        let taskURLs = Set([task.origin, task.url].compactMap { $0 } + task.artifacts)
+
+        if let pr = brief?.openPRs.first(where: { pr in
+            (pr.path.map(taskURLs.contains) ?? false) || (pr.url.map(taskURLs.contains) ?? false)
+        }) {
+            let label = pr.number.map { "PR #\($0)" } ?? "PR"
+            let checksLower = (pr.checks ?? "").lowercased()
+            let reviewLower = (pr.reviewState ?? "").lowercased()
+            let detail = pr.checks ?? pr.reviewState ?? pr.state
+            let tone: InlineBadge.Tone =
+                (checksLower.contains("fail") || reviewLower.contains("changes")) ? .warning
+                : (reviewLower.contains("review") || checksLower.contains("pend")) ? .attention
+                : .ok
+            out.append(InlineBadge(id: "pr:\(task.id)", kind: .pr, label: label, detail: detail, tone: tone, url: pr.url))
+        } else if taskEnrichment(task).originKind == .githubPR {
+            out.append(InlineBadge(id: "pr:\(task.id)", kind: .pr, label: "PR", tone: .neutral, url: task.url))
+        }
+
+        let holdingSessions = sessions.filter { !$0.putAway && $0.state != .finished && self.tasks(of: $0).contains { $0.id == task.id } }
+        if let session = holdingSessions.first {
+            let label = session.host ?? session.tool ?? "T3"
+            let tone: InlineBadge.Tone = session.state == .waiting ? .attention : (session.state == .failed ? .warning : .ok)
+            out.append(
+                InlineBadge(
+                    id: "session:\(session.id)", kind: .session, label: label, detail: session.state.rawValue,
+                    tone: tone, url: session.url))
+        }
+
+        let scheduled = scheduledActions(for: task, onlyScheduled: true)
+        if let first = scheduled.first {
+            let label = scheduled.count == 1 ? first.label : "\(scheduled.count) scheduled"
+            out.append(InlineBadge(id: "scheduled:\(task.id)", kind: .scheduled, label: label, detail: clock(first.runAt), tone: .neutral))
+        }
+
+        if news(task) != nil {
+            out.append(InlineBadge(id: "slack:\(task.id)", kind: .slack, label: "Reply ready", tone: .attention))
+        } else if taskEnrichment(task).originKind == .slack && (advice(task)?.waiting != nil || reply(task) != nil) {
+            out.append(InlineBadge(id: "slack:\(task.id)", kind: .slack, label: "Slack", tone: .neutral))
+        }
+        return Array(out.prefix(3))
+    }
+
+    private static func briefOneLine(_ text: String) -> String? {
+        let firstLine = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
+        let trimmed = firstLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return Assistant.cut(trimmed, to: 140)
+    }
+
     /// One row of the page. A suggested task's is a task's row with the
     /// assistant's mark: its line says who asked or who waits, as its row
     /// on the suggested tasks' page does, its tick answers it "Already
     /// done", and a long press offers the rest.
-    func openRow(_ task: TaskItem, with facts: NextFacts, standing: [String: NextEntry] = [:]) -> OpenTasksPage.Row {
+    func openRow(
+        _ task: TaskItem, with facts: NextFacts, standing: [String: NextEntry] = [:], under: [String] = [],
+        visited: Set<String> = []
+    ) -> OpenTasksPage.Row {
         let tick =
             task.isProposed
             ? suggestedTick(task) : ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id))
         let enriched = taskEnrichment(task)
+        let seen = visited.union([task.id])
+        let childTasks = task.isProposed
+            ? []
+            : (steps.children[task.id] ?? []).compactMap(day.task).filter { $0.isOpen && !seen.contains($0.id) }
+        let childUnder = under + ["task:\(task.id)"]
+        let childRows = childTasks.map { openRow($0, with: facts, standing: standing, under: childUnder, visited: seen) }
+        let disclosure: Disclosure? =
+            childRows.isEmpty
+            ? nil
+            : Disclosure(
+                key: "task:\(task.id)",
+                count: Words.counted("step", childRows.count),
+                show: "Show steps",
+                hide: "Hide steps",
+                short: "\(childRows.count)")
+        let nesting = Nesting(under: under, disclosure: disclosure)
         return OpenTasksPage.Row(
             id: task.id, title: task.name, line: task.isProposed ? askedLine(task).line : openLine(task, with: facts, standing: standing),
             context: stepContext(task), pill: task.urgent ? .urgent : nil, stripe: stripe(task), tick: tick, suggested: task.isProposed,
             closure: closureProposal(for: task),
             menu: rowMenu(task), originKind: enriched.originKind, details: task.details, links: day.links(for: task.origin),
-            related: enriched.related, actions: enriched.actions)
+            related: enriched.related, actions: enriched.actions,
+            steps: childRows, nesting: nesting, horizon: horizon(of: task, with: facts), badges: inlineBadges(for: task, with: facts))
     }
 
     /// The filter of the page, as the device holds it: every open task
@@ -115,9 +210,20 @@ extension DayEngine {
         }
         func rows(_ tasks: [TaskItem]) -> [OpenTasksPage.Row] { tasks.sorted(by: before).map { openRow($0, with: facts, standing: standing) } }
         func group(_ list: ListItem) -> OpenTasksPage.Group {
-            OpenTasksPage.Group(
+            let groupRows = rows(byList[list.id] ?? [])
+            let brief = projectBrief(for: list)
+            let activeSessions = sessions.filter { !$0.putAway && $0.state != .finished && (sessionProject($0)?.id == list.id || $0.list == list.id) }
+            return OpenTasksPage.Group(
                 id: list.id, tile: tile(list), name: pathName(list), stripe: Stripe(list.active ? list.flag : nil),
-                pill: list.active ? nil : Pill(.neutral, "Closed"), opens: .project(list.id), rows: rows(byList[list.id] ?? []))
+                pill: list.active ? nil : Pill(.neutral, "Closed"), opens: .project(list.id), rows: groupRows,
+                parentID: projects.parents[list.id],
+                depth: projects.ancestors(of: list.id).count,
+                briefSummary: brief?.summary.flatMap(Self.briefOneLine),
+                stateBand: brief?.stateBand,
+                stateWord: brief?.stateWord,
+                openPRCount: brief?.openPRs.count ?? 0,
+                sessionCount: max(activeSessions.count, brief?.sessions.count ?? 0),
+                todayCount: groupRows.filter { $0.horizon == .today }.count)
         }
         // The others by the name they are drawn under, which is their path: a project stands with the ones inside it.
         func named(_ lists: [ListItem]) -> [ListItem] {

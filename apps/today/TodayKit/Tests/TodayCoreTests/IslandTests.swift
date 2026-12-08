@@ -491,7 +491,11 @@ struct IslandSourceTests {
         fresh.sessionList = true
         fresh.memoryRelations = false
         fresh.prepBriefKind = ""
+        fresh.projectBriefKind = ""
+        fresh.scheduledActions = false
         fresh.githubSubmitReview = false
+        fresh.t3Start = false
+        fresh.t3Send = false
         fresh.actionFunctions = [:]
         #expect(!fresh.stale(at: Date()))
         var upgrading = fresh

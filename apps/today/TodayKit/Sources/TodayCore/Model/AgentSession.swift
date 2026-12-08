@@ -40,6 +40,8 @@ public struct AgentSession: Codable, Equatable, Sendable, Identifiable {
     public var lastLine: String?
     /// What it asked, while it waits.
     public var question: String?
+    /// Optional explicit T3 thread identifier (`~/t3/send`).
+    public var threadID: String?
     /// Its own page at the host.
     public var url: String?
     /// The places it works on: a pull request, an issue, a thread.
@@ -62,6 +64,10 @@ public struct AgentSession: Codable, Equatable, Sendable, Identifiable {
         settledAt = record["settledAt"]?.text.flatMap(Timestamp.parse)
         lastLine = record["lastLine"]?.text.flatMap(Advice.kept)
         question = record["question"]?.text.flatMap(Advice.kept)
+        threadID = record["threadID"]?.text.flatMap(Advice.kept)
+            ?? record["threadId"]?.text.flatMap(Advice.kept)
+            ?? record["thread_id"]?.text.flatMap(Advice.kept)
+            ?? record["thread"]?.text.flatMap(Advice.kept)
         url = record["url"]?.text.flatMap(AgentSession.address)
         // A writer may send one address where the kind takes several.
         links = (record["links"]?.array ?? [record["links"]].compactMap { $0 }).compactMap { $0.text ?? $0["url"]?.text }.compactMap(AgentSession.address)
@@ -82,12 +88,32 @@ public struct AgentSession: Codable, Equatable, Sendable, Identifiable {
         settledAt = try values.decodeIfPresent(Date.self, forKey: .settledAt)
         lastLine = try values.decodeIfPresent(String.self, forKey: .lastLine)
         question = try values.decodeIfPresent(String.self, forKey: .question)
+        threadID = try values.decodeIfPresent(String.self, forKey: .threadID)
         url = try values.decodeIfPresent(String.self, forKey: .url)
         links = try values.decodeIfPresent([String].self, forKey: .links) ?? []
     }
 
     /// Whether the session is actively running and not put away.
     public var isRunning: Bool { !putAway && state == .running }
+
+    /// Whether this session looks like a T3 Code thread that can receive `~/t3/send`.
+    public var isT3Session: Bool {
+        (tool ?? "").lowercased().contains("t3") || (url ?? "").lowercased().contains("t3") || threadID != nil
+    }
+
+    /// Best-effort thread identifier for `~/t3/send`.
+    public var resolvedThreadID: String? {
+        if let threadID, !threadID.isEmpty { return threadID }
+        guard isT3Session else { return nil }
+        if let url, let parsed = URL(string: url) {
+            let candidate = parsed.lastPathComponent
+            if !candidate.isEmpty && candidate != "/" { return candidate }
+        }
+        if let colon = id.lastIndex(of: ":"), id.distance(from: colon, to: id.endIndex) > 1 {
+            return String(id[id.index(after: colon)...])
+        }
+        return id
+    }
 
     /// A web address, as written; nil for anything else.
     static func address(_ text: String) -> String? {

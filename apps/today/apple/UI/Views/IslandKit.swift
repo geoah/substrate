@@ -617,6 +617,12 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
     var tap: RowTap
     var open = false
     var dim = false
+    var indentLevel = 0
+    var badges: [InlineBadge] = []
+    var horizonBadge: Horizon? = nil
+    var subtaskCount = 0
+    var subtasksExpanded = false
+    var onToggleSubtasks: (() -> Void)? = nil
     var suggestions: [ApprovalPresentation] = []
     var onInspectSuggestion: ((ApprovalPresentation) -> Void)? = nil
     var action: () -> Void = {}
@@ -650,6 +656,10 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
                                     Text(cautionLine).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.cautionWords).lineLimit(1)
                                         .multilineTextAlignment(.leading)
                                 }
+                                if horizonBadge != nil || !badges.isEmpty {
+                                    IslandRowInlineMetaView(horizon: horizonBadge, badges: badges)
+                                        .padding(.top, 2)
+                                }
                                 if let activity, !open {
                                     Label(activity, systemImage: "sparkles")
                                         .font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.inkSecond)
@@ -662,6 +672,24 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
                                 }
                             }
                             Spacer(minLength: 4)
+                            if subtaskCount > 0, let onToggleSubtasks {
+                                Button(action: onToggleSubtasks) {
+                                    HStack(spacing: 3) {
+                                        Text("\(subtaskCount)")
+                                            .font(sizes.font(.caption2, weight: .semibold).monospacedDigit())
+                                        Image(systemName: "chevron.right")
+                                            .font(sizes.font(.caption2, weight: .bold))
+                                            .rotationEffect(.degrees(subtasksExpanded ? 90 : 0))
+                                    }
+                                    .foregroundStyle(.inkSecond)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(TodayLook.fillQuiet.color, in: Capsule())
+                                    .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(subtasksExpanded ? "Hide \(subtaskCount) subtasks" : "Show \(subtaskCount) subtasks")
+                            }
                             mark
                         }
                         .contentShape(Rectangle())
@@ -681,7 +709,8 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
                     opened().padding(.bottom, 12).transition(Island.reveal)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.leading, 16 + CGFloat(min(indentLevel, 3)) * 14)
+            .padding(.trailing, 16)
             .background(hovering && tap != .none ? TodayLook.ink.color.opacity(0.035) : Color.clear, in: Rectangle())
             #if os(macOS)
             .onHover { hovering = $0 }
@@ -753,14 +782,78 @@ extension IslandRow where Opened == EmptyView {
     init(
         title: String, line: String?, cautionLine: String? = nil, stripe: Stripe = .none, assignProject: IslandRowProjectPicker? = nil,
         activity: String? = nil, preview: String? = nil, lines: Int = 2, tap: RowTap, dim: Bool = false,
+        indentLevel: Int = 0, badges: [InlineBadge] = [], horizonBadge: Horizon? = nil,
+        subtaskCount: Int = 0, subtasksExpanded: Bool = false, onToggleSubtasks: (() -> Void)? = nil,
         suggestions: [ApprovalPresentation] = [], onInspectSuggestion: ((ApprovalPresentation) -> Void)? = nil,
         action: @escaping () -> Void = {}, @ViewBuilder lead: @escaping () -> Lead, @ViewBuilder accessory: @escaping () -> Accessory
     ) {
         self.init(
             title: title, line: line, cautionLine: cautionLine, stripe: stripe, assignProject: assignProject,
             activity: activity, preview: preview, lines: lines, tap: tap, dim: dim,
+            indentLevel: indentLevel, badges: badges, horizonBadge: horizonBadge,
+            subtaskCount: subtaskCount, subtasksExpanded: subtasksExpanded, onToggleSubtasks: onToggleSubtasks,
             suggestions: suggestions, onInspectSuggestion: onInspectSuggestion, action: action, lead: lead,
             accessory: accessory, opened: { EmptyView() })
+    }
+}
+
+private struct IslandRowInlineMetaView: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
+    var horizon: Horizon?
+    var badges: [InlineBadge]
+
+    var body: some View {
+        WrapLayout(spacing: 4) {
+            if let horizon {
+                chip(
+                    label: horizon.title,
+                    symbol: nil,
+                    foreground: horizon == .today ? .cautionWords : .inkSecond,
+                    background: horizon == .today ? TodayLook.cautionFill.color : TodayLook.fillQuiet.color
+                )
+            }
+            ForEach(badges) { badge in
+                let colors = badgeColors(badge.tone)
+                let label = badge.detail.map { "\($0.isEmpty ? badge.label : "\(badge.label) · \($0)")" } ?? badge.label
+                chip(label: label, symbol: badgeSymbol(badge.kind), foreground: colors.fg, background: colors.bg)
+            }
+        }
+    }
+
+    private func chip(label: String, symbol: String?, foreground: Color, background: Color) -> some View {
+        HStack(spacing: 3) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(sizes.font(.caption2, weight: .semibold))
+            }
+            Text(label)
+                .font(sizes.font(.caption2, weight: .medium))
+                .lineLimit(1)
+        }
+        .foregroundStyle(foreground)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(background.opacity(scheme == .dark ? 0.85 : 0.9), in: Capsule())
+    }
+
+    private func badgeSymbol(_ kind: InlineBadge.Kind) -> String {
+        switch kind {
+        case .pr: "arrow.triangle.pull"
+        case .session: "terminal"
+        case .scheduled: "clock.arrow.circlepath"
+        case .slack: "bubble.left"
+        case .info: "info.circle"
+        }
+    }
+
+    private func badgeColors(_ tone: InlineBadge.Tone) -> (fg: Color, bg: Color) {
+        switch tone {
+        case .neutral: (.inkSecond, TodayLook.fillQuiet.color)
+        case .ok: (.ink, TodayLook.fillQuiet.color)
+        case .warning: (.urgentWords, TodayLook.urgentFill.color)
+        case .attention: (.cautionWords, TodayLook.cautionFill.color)
+        }
     }
 }
 

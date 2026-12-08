@@ -107,15 +107,25 @@ public struct Discovery: Codable, Equatable, Sendable {
     public var memoryRelations: Bool?
     /// Declared Chief of Staff prep brief kind identity (`~/prep/prep`, etc.), empty when absent.
     public var prepBriefKind: String?
+    /// Declared Chief of Staff project brief kind identity (`~/prep/projectbrief`, etc.), empty when absent.
+    public var projectBriefKind: String?
+    /// Whether `substrate.reamde.dev/core/scheduledaction` is declared by the repository.
+    public var scheduledActions: Bool?
     /// Whether `providers.substrate.reamde.dev/github/submitreview` is available.
     public var githubSubmitReview: Bool?
+    /// Whether `~/t3/start` is available.
+    public var t3Start: Bool?
+    /// Whether `~/t3/send` is available.
+    public var t3Send: Bool?
     /// Discovered `substrate.reamde.dev/core/function` schemas keyed by function id.
     public var actionFunctions: [String: FunctionDescriptor]?
 
     public init(
         present: [String] = [], series: [String] = [], calendars: [String] = [], taskMoves: Bool = true, listPriority: Bool = true,
         taskParent: Bool = true, correctionReason: Bool = true, sessionList: Bool = true, memoryRelations: Bool = false,
-        prepBriefKind: String = "", githubSubmitReview: Bool = false, actionFunctions: [String: FunctionDescriptor]? = [:]
+        prepBriefKind: String = "", projectBriefKind: String = "", scheduledActions: Bool = false,
+        githubSubmitReview: Bool = false, t3Start: Bool = false, t3Send: Bool = false,
+        actionFunctions: [String: FunctionDescriptor]? = [:]
     ) {
         self.present = present
         self.series = series
@@ -127,7 +137,11 @@ public struct Discovery: Codable, Equatable, Sendable {
         self.sessionList = sessionList
         self.memoryRelations = memoryRelations
         self.prepBriefKind = prepBriefKind
+        self.projectBriefKind = projectBriefKind
+        self.scheduledActions = scheduledActions
         self.githubSubmitReview = githubSubmitReview
+        self.t3Start = t3Start
+        self.t3Send = t3Send
         self.actionFunctions = actionFunctions
     }
 
@@ -144,11 +158,17 @@ public struct Discovery: Codable, Equatable, Sendable {
         for kind in series.sorted() where !out.contains(kind) { out.append(kind) }
         if memoryRelations == true && !out.contains(TodayKinds.memoryRelation) { out.append(TodayKinds.memoryRelation) }
         if let prep = prepBriefKind, !prep.isEmpty, !out.contains(prep) { out.append(prep) }
+        if let projectBrief = projectBriefKind, !projectBrief.isEmpty, !out.contains(projectBrief) { out.append(projectBrief) }
+        if scheduledActions == true && !out.contains(TodayKinds.scheduledAction) { out.append(TodayKinds.scheduledAction) }
         return out
     }
 
     public func holds(_ kind: String) -> Bool {
-        present.contains(kind) || series.contains(kind) || (prepBriefKind.map { !$0.isEmpty && $0 == kind } ?? false)
+        present.contains(kind)
+            || series.contains(kind)
+            || (prepBriefKind.map { !$0.isEmpty && $0 == kind } ?? false)
+            || (projectBriefKind.map { !$0.isEmpty && $0 == kind } ?? false)
+            || (scheduledActions == true && kind == TodayKinds.scheduledAction)
     }
 
     /// Whether to ask the repository again: this build reads kinds the
@@ -158,7 +178,8 @@ public struct Discovery: Codable, Equatable, Sendable {
     public func stale(at now: Date) -> Bool {
         let maxAge: TimeInterval = (holds(TodayKinds.session) && sessionList != true) ? 60 : 6 * 3600
         return known != TodayKinds.linkable || taskParent == nil || correctionReason == nil || correctionWaiting == nil || appleEvents == nil
-            || sessionList == nil || memoryRelations == nil || prepBriefKind == nil || githubSubmitReview == nil || actionFunctions == nil
+            || sessionList == nil || memoryRelations == nil || prepBriefKind == nil || projectBriefKind == nil || scheduledActions == nil
+            || githubSubmitReview == nil || t3Start == nil || t3Send == nil || actionFunctions == nil
             || now.timeIntervalSince(at ?? .distantPast) > maxAge
     }
 

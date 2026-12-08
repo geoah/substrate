@@ -265,6 +265,7 @@ extension DayEngine {
         card.actions = enriched.actions
         card.closure = closureProposal(for: task)
         card.prep = prepCard(for: task)
+        card.scheduledActions = scheduledActions(for: task, onlyScheduled: true)
         // Where it starts (proposal 111). A suggestion's are its own item's: its card is not what its row draws.
         if !task.isProposed { start(&card, task) }
         return card

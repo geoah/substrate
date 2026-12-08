@@ -634,8 +634,16 @@ struct StepWriteTests {
         // Nor whether Chief of Staff prep brief or GitHub review function were probed.
         #expect(fresh.stale(at: Date()) && fresh.prepBriefKind == nil)
         fresh.prepBriefKind = ""
+        #expect(fresh.stale(at: Date()) && fresh.projectBriefKind == nil)
+        fresh.projectBriefKind = ""
+        #expect(fresh.stale(at: Date()) && fresh.scheduledActions == nil)
+        fresh.scheduledActions = false
         #expect(fresh.stale(at: Date()) && fresh.githubSubmitReview == nil)
         fresh.githubSubmitReview = false
+        #expect(fresh.stale(at: Date()) && fresh.t3Start == nil)
+        fresh.t3Start = false
+        #expect(fresh.stale(at: Date()) && fresh.t3Send == nil)
+        fresh.t3Send = false
         #expect(fresh.stale(at: Date()) && fresh.actionFunctions == nil)
         fresh.actionFunctions = [:]
         #expect(!fresh.stale(at: Date()) && fresh.steps)

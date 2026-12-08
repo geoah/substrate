@@ -221,6 +221,10 @@ public extension TodayApp {
             } else if next.prepRuns[task]?.runID == runID {
                 next.prepRuns.removeValue(forKey: task)
             }
+        case .t3Dispatching:
+            break
+        case let .t3Dispatched(_, error):
+            if let error, !error.isEmpty { next.problem = error }
         }
         followStart(event, to: &next, from: previous)
         remember(event, in: &next, from: previous)

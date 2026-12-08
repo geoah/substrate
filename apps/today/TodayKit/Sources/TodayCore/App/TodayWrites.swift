@@ -337,4 +337,26 @@ struct TodayWrites {
     func dismissPrep(_ brief: PrepBrief, at: Date) -> LocalWrite {
         writes.change(brief.kind, brief.id, properties: ["status": "dismissed", "decidedAt": Self.stamp(at)], version: brief.version)
     }
+
+    // MARK: Living Project Briefs & Scheduled Actions
+
+    func refreshProjectBrief(kind: String, projectID: String, existing: ProjectBrief?) -> LocalWrite {
+        var created: JSONObject = ["status": "requested"]
+        if projectID != "emergent" {
+            created["project"] = Self.reference("\(TodayKinds.list)/\(projectID)")
+        }
+        let change: JSONObject = ["status": "requested"]
+        if let existing {
+            return writes.change(kind, existing.id, properties: change, version: existing.version)
+        }
+        return upsert(kind, projectID, created: created, change: change)
+    }
+
+    func cancelScheduledAction(id: String, version: Int) -> LocalWrite {
+        writes.edit(TodayKinds.scheduledAction, id, properties: ["state": "canceled"], seen: version)
+    }
+
+    func toggleScheduledAction(id: String, version: Int, enabled: Bool) -> LocalWrite {
+        writes.edit(TodayKinds.scheduledAction, id, properties: ["enabled": .bool(enabled)], seen: version)
+    }
 }

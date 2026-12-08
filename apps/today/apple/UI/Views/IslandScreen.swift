@@ -72,11 +72,12 @@ enum IslandTasksMode: String, CaseIterable, Identifiable {
 
 /// How the Tasks tab groups what it lists.
 enum IslandTasksGrouping: String, CaseIterable, Identifiable {
-    case project, priority, flat
+    case project, horizon, priority, flat
     var id: String { rawValue }
     var title: String {
         switch self {
         case .project: "Project"
+        case .horizon: "Horizon"
         case .priority: "Priority"
         case .flat: "Flat"
         }
