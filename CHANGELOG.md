@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.132.0](https://github.com/geoah/substrate/compare/v0.131.0...v0.132.0) (2026-12-08)
+
+
+### Added
+
+* **hubrisvoice:** add Hubris Voice webhook provider for transcripts and dictations ([#1588](https://github.com/geoah/substrate/issues/1588)) ([1b0dda6](https://github.com/geoah/substrate/commit/1b0dda6b6505836bf934c79dd5fe766b82a5d1a1))
+* **mcp:** fix OAuth resource URLs, redesign Providers MCP/Models UI, and add agent MCP access editor ([#1598](https://github.com/geoah/substrate/issues/1598)) ([06dda0d](https://github.com/geoah/substrate/commit/06dda0d3fb8bd177538ac2d618f34dcb038b64d7))
+* **today:** surface project briefs in Updates, add thumbs countdown, and clean up picker ([#1599](https://github.com/geoah/substrate/issues/1599)) ([8ab75d0](https://github.com/geoah/substrate/commit/8ab75d028d01d8ec1200e497bb8eef3fad127e2c))
+
+
+### Fixed
+
+* **llm:** preserve reasoning_content across OpenAI tool turns ([#1601](https://github.com/geoah/substrate/issues/1601)) ([346dffa](https://github.com/geoah/substrate/commit/346dffaf5cb109fb4fc4749b478758c25f3a813b))
+
 ## [0.131.0](https://github.com/geoah/substrate/compare/v0.130.1...v0.131.0) (2026-12-08)
 
 
