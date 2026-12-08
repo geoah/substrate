@@ -424,6 +424,71 @@ func TestOpenAIEchoesThinkingBlocksOnTheToolRoundTrip(t *testing.T) {
 	}
 }
 
+// OpenAI-compatible reasoning models that stream `reasoning_content` without
+// signed `thinking_blocks` receive `reasoning_content` back on assistant tool
+// turns, while requests carrying `thinking_blocks` omit `reasoning_content`.
+func TestOpenAIEchoesUnsignedReasoningContentWhenBlocksAreAbsent(t *testing.T) {
+	var turn int
+	srv := newOpenAIServer(t, func(w http.ResponseWriter, req map[string]any) {
+		turn++
+		if turn == 1 {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w,
+				"data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"Need echo first.\"}}]}\n\n"+
+					"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"echo\",\"arguments\":\"{\\\"x\\\":\\\"hi\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"+
+					"data: [DONE]\n\n")
+			return
+		}
+		jsonBody(w, map[string]any{
+			"id": "cmpl_2", "object": "chat.completion", "choices": []any{
+				map[string]any{"index": 0, "finish_reason": "stop", "message": map[string]any{"role": "assistant", "content": "ok"}},
+			},
+		})
+	})
+	client, _ := New(WireOpenAI, Config{BaseURL: srv.srv.URL, APIKey: "k"})
+	user := Message{Role: RoleUser, Content: "hi"}
+	first, err := client.Complete(context.Background(), Request{Model: "m", Messages: []Message{user}}, func(Delta) {})
+	if err != nil {
+		t.Fatalf("first: %v", err)
+	}
+	if first.Reasoning != "Need echo first." || len(first.ReasoningBlocks) != 0 {
+		t.Fatalf("unexpected first result: reasoning=%q blocks=%s", first.Reasoning, first.ReasoningBlocks)
+	}
+	if _, err := client.Complete(context.Background(), Request{Model: "m", Messages: []Message{
+		user,
+		{Role: RoleAssistant, Content: first.Content, ToolCalls: first.ToolCalls, Reasoning: first.Reasoning, ReasoningBlocks: first.ReasoningBlocks},
+		{Role: RoleTool, ToolCallID: first.ToolCalls[0].ID, ToolName: "echo", Content: "\"ok\""},
+	}}, nil); err != nil {
+		t.Fatalf("second unsigned: %v", err)
+	}
+	messages, _ := srv.last["messages"].([]any)
+	assistant, _ := messages[1].(map[string]any)
+	if assistant["reasoning_content"] != "Need echo first." {
+		t.Fatalf("unsigned tool turn reasoning_content = %v", assistant)
+	}
+	if _, hasBlocks := assistant["thinking_blocks"]; hasBlocks {
+		t.Fatalf("unsigned tool turn unexpectedly set thinking_blocks = %v", assistant)
+	}
+
+	// When signed blocks are present, only thinking_blocks is echoed.
+	blocks := json.RawMessage(`[{"signature":"sig-1","thinking":"Signed thought.","type":"thinking"}]`)
+	if _, err := client.Complete(context.Background(), Request{Model: "m", Messages: []Message{
+		user,
+		{Role: RoleAssistant, ToolCalls: first.ToolCalls, Reasoning: "Signed thought.", ReasoningBlocks: blocks},
+		{Role: RoleTool, ToolCallID: first.ToolCalls[0].ID, ToolName: "echo", Content: "\"ok\""},
+	}}, nil); err != nil {
+		t.Fatalf("third signed: %v", err)
+	}
+	signedMsgs, _ := srv.last["messages"].([]any)
+	signedAssistant, _ := signedMsgs[1].(map[string]any)
+	if _, hasReas := signedAssistant["reasoning_content"]; hasReas {
+		t.Fatalf("signed tool turn unexpectedly set reasoning_content = %v", signedAssistant)
+	}
+	if _, hasBlocks := signedAssistant["thinking_blocks"]; !hasBlocks {
+		t.Fatalf("signed tool turn omitted thinking_blocks = %v", signedAssistant)
+	}
+}
+
 // A stream whose reasoning alone passes the cumulative bound is cut off
 // with an error rather than held in memory.
 func TestOpenAIStreamIsBoundedIncludingReasoning(t *testing.T) {

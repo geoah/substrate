@@ -703,6 +703,12 @@ func openaiMessages(req Request) ([]openai.ChatCompletionMessage, map[int]map[st
 		switch m.Role {
 		case RoleAssistant:
 			om := openai.ChatCompletionMessage{Role: openai.ChatMessageRoleAssistant, Content: m.Content}
+			// Echo unsigned `reasoning_content` only when signed `thinking_blocks`
+			// are absent so Anthropic-via-LiteLLM turns keep their exact wire shape
+			// while OpenAI-compatible reasoning models keep tool round trips valid.
+			if m.Reasoning != "" && len(m.ReasoningBlocks) == 0 {
+				om.ReasoningContent = m.Reasoning
+			}
 			for _, tc := range m.ToolCalls {
 				om.ToolCalls = append(om.ToolCalls, openai.ToolCall{
 					ID: tc.ID, Type: openai.ToolTypeFunction,

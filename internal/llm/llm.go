@@ -132,6 +132,13 @@ type Message struct {
 	// Failed marks a tool result the call failed with; a wire that has a
 	// flag for it sends it, so the model reads the failure as one.
 	Failed bool
+	// Reasoning is an assistant turn's unsigned reasoning text
+	// (`reasoning_content`), as the Result that produced the turn carried it.
+	// OpenAI-compatible reasoning models without signed thinking blocks (such
+	// as DeepSeek and Reflection Beam) require earlier assistant turns in a
+	// tool round trip to echo `reasoning_content`, while never storing or
+	// replaying it across runs.
+	Reasoning string
 	// ReasoningBlocks are an assistant turn's signed thinking blocks, as the
 	// Result that produced the turn carried them. Anthropic refuses a tool
 	// result whose assistant turn lost them, so a loop passes them back on
