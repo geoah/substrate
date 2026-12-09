@@ -116,6 +116,16 @@ describe("console voice client", () => {
     expect(snap?.threadId).toBe("th-daily")
 
     ws.push(
+      JSON.stringify({
+        type: "transcript.user",
+        text: "Check providers",
+        final: true,
+        messageId: "msg-u1",
+      })
+    )
+    expect(snap?.transcript.at(-1)?.messageId).toBe("msg-u1")
+
+    ws.push(
       encodeConsoleVoiceFrame(FRAME_KIND_PCM16, 1, new Uint8Array([9, 8]))
     )
     expect(enqueued).toEqual([1])

@@ -977,23 +977,39 @@ struct TranscriptRows: View {
     private static func provisionalVoice(_ turns: [TurnPresentation], _ liveVoice: LiveVoiceSession) -> (user: String?, assistant: String?) {
         let liveUser = liveVoice.liveUserText.trimmingCharacters(in: .whitespacesAndNewlines)
         let liveAssistant = liveVoice.liveAssistantText.trimmingCharacters(in: .whitespacesAndNewlines)
-        var persistedTailUser: String?
-        var persistedTailAssistant: String?
-        if let last = turns.last {
-            switch last.body {
+
+        let userMatchedByID = liveVoice.liveUserMessageId.map { id in turns.contains { $0.id == id } } ?? false
+        let assistantMatchedByID = liveVoice.liveAssistantMessageId.map { id in turns.contains { $0.id == id } } ?? false
+
+        var activeTurnUserText: String?
+        var completedTurnUserText: String?
+        var lastAssistantText: String?
+        for turn in turns.reversed() {
+            switch turn.body {
+            case let .assistant(a):
+                let trimmed = (a.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty, lastAssistantText == nil {
+                    lastAssistantText = trimmed
+                }
             case let .user(u):
-                persistedTailUser = u.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            case let .assistant(a) where !liveAssistant.isEmpty:
-                persistedTailAssistant = (a.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                if persistedTailAssistant == liveAssistant, turns.count >= 2, case let .user(u) = turns[turns.count - 2].body {
-                    persistedTailUser = u.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmed = u.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if lastAssistantText == nil {
+                    activeTurnUserText = trimmed
+                } else {
+                    completedTurnUserText = trimmed
                 }
             default:
-                break
+                continue
             }
+            if activeTurnUserText != nil || completedTurnUserText != nil { break }
         }
-        let userOut = (!liveUser.isEmpty && persistedTailUser != liveUser) ? liveUser : nil
-        let assistantOut = (!liveAssistant.isEmpty && persistedTailAssistant != liveAssistant) ? liveAssistant : nil
+
+        let assistantMatched = assistantMatchedByID || (!liveAssistant.isEmpty && lastAssistantText == liveAssistant)
+        let userMatchedByText =
+            !liveUser.isEmpty
+            && (activeTurnUserText == liveUser || (assistantMatched && completedTurnUserText == liveUser))
+        let userOut = (!liveUser.isEmpty && !userMatchedByID && !userMatchedByText) ? liveUser : nil
+        let assistantOut = (!liveAssistant.isEmpty && !assistantMatched) ? liveAssistant : nil
         return (userOut, assistantOut)
     }
 
@@ -1039,9 +1055,10 @@ struct TranscriptRows: View {
                     .placed(Self.liveVoiceAssistant)
             }
             if let summary = liveVoice.mossSummary, !summary.isEmpty {
+                let label = liveVoice.mossActiveTool.map { "\(summary) · \($0)" } ?? summary
                 HStack(spacing: ChatSpace.beside) {
                     ProgressView().controlSize(.small)
-                    Text(summary)
+                    Text(label)
                         .font(ChatType.detail)
                         .ink(.quiet, on: .page)
                 }

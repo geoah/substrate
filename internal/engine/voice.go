@@ -540,6 +540,7 @@ func (vs *voiceSession) SendControl(msg map[string]any) error {
 			}
 		}
 		vs.gate.remove(id)
+		_ = vs.alreadyNotified("resolved:" + id)
 		vs.emitClientJSON(map[string]any{
 			"type": "approval.resolved",
 			"kind": kind,
@@ -686,6 +687,7 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 		})
 
 	case live.EventToolCall:
+		vs.flushUserTurnLocked()
 		for _, call := range ev.Calls {
 			vs.dispatchLiveToolCall(call)
 		}
@@ -761,15 +763,20 @@ func (vs *voiceSession) flushUserTurnLocked() {
 	if text == "" {
 		return
 	}
-	vs.emitClientJSON(map[string]any{
+	msgID, _ := vs.persistVoiceMessage(vs.personActor, roleUserName, text, 0, false, nil)
+	ev := map[string]any{
 		"type":  "transcript.user",
 		"text":  text,
 		"final": true,
-	})
-	_ = vs.persistVoiceMessage(vs.personActor, roleUserName, text, 0, false, nil)
+	}
+	if msgID != "" {
+		ev["messageId"] = msgID
+	}
+	vs.emitClientJSON(ev)
 
 	// Deterministic server-side spoken confirmation check.
 	if item, state, ok, err := vs.ds.resolveFromUtterance(vs.sessionCtx, vs.personActor, vs.gate, text); err == nil && ok {
+		_ = vs.alreadyNotified("resolved:" + item.id)
 		vs.emitClientJSON(map[string]any{
 			"type": "approval.resolved",
 			"kind": item.kind,
@@ -811,25 +818,29 @@ func (vs *voiceSession) flushAssistantTurnLocked(interrupted bool, spokenMs int)
 	if text == "" && len(audioBuf) == 0 {
 		return
 	}
+	var rawAudio []byte
+	if vs.vcfg.storeAudio {
+		rawAudio = audioBuf
+	}
+	msgID, _ := vs.persistVoiceMessage(vs.agentActor, msgRoleAssistant, text, spokenMs, interrupted, rawAudio)
 	if text != "" {
-		vs.emitClientJSON(map[string]any{
+		ev := map[string]any{
 			"type":        "transcript.assistant",
 			"text":        text,
 			"final":       true,
 			"interrupted": interrupted,
 			"spokenMs":    spokenMs,
-		})
+		}
+		if msgID != "" {
+			ev["messageId"] = msgID
+		}
+		vs.emitClientJSON(ev)
 	}
-	var rawAudio []byte
-	if vs.vcfg.storeAudio {
-		rawAudio = audioBuf
-	}
-	_ = vs.persistVoiceMessage(vs.agentActor, msgRoleAssistant, text, spokenMs, interrupted, rawAudio)
 }
 
 const roleUserName = "user"
 
-func (vs *voiceSession) persistVoiceMessage(writer substrate.Actor, role, content string, spokenMs int, cutBargeIn bool, rawAudio []byte) error {
+func (vs *voiceSession) persistVoiceMessage(writer substrate.Actor, role, content string, spokenMs int, cutBargeIn bool, rawAudio []byte) (string, error) {
 	var blobRef map[string]any
 	if vs.vcfg.storeAudio && len(rawAudio) > 0 {
 		if info, err := vs.ds.PutBlob(vs.sessionCtx, writer, substrate.BlobUpload{MediaType: "audio/pcm"}, rawAudio, ""); err == nil && info != nil {
@@ -848,14 +859,14 @@ func (vs *voiceSession) persistVoiceMessage(writer substrate.Actor, role, conten
 
 	msgID, err := newID()
 	if err != nil {
-		return err
+		return "", err
 	}
 	threadPath := vocabulary.RecordPath(typeThread, vs.threadID)
 	txCtx := substrate.WithoutScopes(vs.sessionCtx)
 	if vs.personActor != "" {
 		txCtx = substrate.WithOnBehalfOf(txCtx, vs.personActor)
 	}
-	return vs.ds.runRecordTx(txCtx, writer, exemptConversation, func(t *txn) error {
+	err = vs.ds.runRecordTx(txCtx, writer, exemptConversation, func(t *txn) error {
 		var turn int
 		if err := t.tx.QueryRowContext(t.ctx, `
 			SELECT coalesce(max((props->>'turn')::int), -1) + 1
@@ -916,6 +927,10 @@ func (vs *voiceSession) persistVoiceMessage(writer substrate.Actor, role, conten
 		}
 		return err
 	})
+	if err != nil {
+		return "", err
+	}
+	return msgID, nil
 }
 
 func (ds *dataset) resolveOrCreateVoiceThread(ctx context.Context, actor substrate.Actor, ag *vocabulary.Agent, vcfg resolvedVoiceConfig, req substrate.VoiceSessionRequest, loc *time.Location) (string, bool, error) {

@@ -36,6 +36,7 @@ export interface ConsoleVoiceTranscriptItem {
   role: "user" | "assistant" | "system"
   text: string
   final: boolean
+  messageId?: string
   interrupted?: boolean
   spokenMs?: number
 }
@@ -566,7 +567,14 @@ export class ConsoleVoiceClient {
         void this.stop(false)
         break
       case "transcript.user":
-        this.upsertTranscript("user", asStr(msg.text), Boolean(msg.final))
+        this.upsertTranscript(
+          "user",
+          asStr(msg.text),
+          Boolean(msg.final),
+          undefined,
+          undefined,
+          typeof msg.messageId === "string" ? msg.messageId : undefined
+        )
         if (msg.final && this.snapshot.phase === "listening") {
           this.update({ phase: "thinking" })
         }
@@ -577,7 +585,8 @@ export class ConsoleVoiceClient {
           asStr(msg.text),
           Boolean(msg.final),
           Boolean(msg.interrupted),
-          typeof msg.spokenMs === "number" ? msg.spokenMs : undefined
+          typeof msg.spokenMs === "number" ? msg.spokenMs : undefined,
+          typeof msg.messageId === "string" ? msg.messageId : undefined
         )
         break
       case "turn.interrupted": {
@@ -686,13 +695,21 @@ export class ConsoleVoiceClient {
     text: string,
     final: boolean,
     interrupted?: boolean,
-    spokenMs?: number
+    spokenMs?: number,
+    messageId?: string
   ): void {
     if (!text) return
     const list = [...this.snapshot.transcript]
     const last = list[list.length - 1]
     if (last && last.role === role && !last.final) {
-      list[list.length - 1] = { ...last, text, final, interrupted, spokenMs }
+      list[list.length - 1] = {
+        ...last,
+        text,
+        final,
+        interrupted,
+        spokenMs,
+        ...(messageId && { messageId }),
+      }
     } else {
       this.seq += 1
       list.push({
@@ -700,6 +717,7 @@ export class ConsoleVoiceClient {
         role,
         text,
         final,
+        ...(messageId && { messageId }),
         interrupted,
         spokenMs,
       })

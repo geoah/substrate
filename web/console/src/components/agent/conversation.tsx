@@ -448,25 +448,48 @@ function withProvisionalVoiceTurns(
   const liveUser = tailUser?.text.trim() ?? ""
   const liveAssistant = tailAssistant?.text.trim() ?? ""
 
-  let persistedTailUser = ""
-  let persistedTailAssistant = ""
-  const lastTurn = baseTurns[baseTurns.length - 1]
-  if (lastTurn?.role === "user") {
-    persistedTailUser = lastTurn.content.trim()
-  } else if (lastTurn?.role === "assistant" && liveAssistant) {
-    persistedTailAssistant = lastTurn.content.trim()
-    const prevTurn = baseTurns[baseTurns.length - 2]
-    if (
-      persistedTailAssistant === liveAssistant &&
-      prevTurn?.role === "user"
-    ) {
-      persistedTailUser = prevTurn.content.trim()
+  const userMatchedByID = Boolean(
+    tailUser?.messageId && baseTurns.some((t) => t.key === tailUser.messageId)
+  )
+  const assistantMatchedByID = Boolean(
+    tailAssistant?.messageId &&
+      baseTurns.some((t) => t.key === tailAssistant.messageId)
+  )
+
+  let activeTurnUserText = ""
+  let completedTurnUserText = ""
+  let lastAssistantText = ""
+  for (let i = baseTurns.length - 1; i >= 0; i--) {
+    const turn = baseTurns[i]
+    if (!turn) continue
+    if (turn.role === "assistant") {
+      const trimmed = turn.content.trim()
+      if (trimmed && !lastAssistantText) {
+        lastAssistantText = trimmed
+      }
+    } else if (turn.role === "user") {
+      const trimmed = turn.content.trim()
+      if (!lastAssistantText) {
+        activeTurnUserText = trimmed
+      } else {
+        completedTurnUserText = trimmed
+      }
+      break
     }
   }
 
+  const assistantMatched =
+    assistantMatchedByID ||
+    Boolean(liveAssistant && lastAssistantText === liveAssistant)
+  const userMatchedByText = Boolean(
+    liveUser &&
+      (activeTurnUserText === liveUser ||
+        (assistantMatched && completedTurnUserText === liveUser))
+  )
+
   const out = [...baseTurns]
   let voiceLiveKey: string | undefined
-  if (liveUser && persistedTailUser !== liveUser) {
+  if (liveUser && !userMatchedByID && !userMatchedByText) {
     out.push({
       key: `voice-${tailUser!.id}`,
       role: "user",
@@ -474,7 +497,7 @@ function withProvisionalVoiceTurns(
       tools: [],
     })
   }
-  if (liveAssistant && persistedTailAssistant !== liveAssistant) {
+  if (liveAssistant && !assistantMatched) {
     const k = `voice-${tailAssistant!.id}`
     out.push({
       key: k,
@@ -1858,11 +1881,19 @@ export function Conversation({
                 {voiceSnap.error}
               </div>
             )}
-            {voiceActive && voiceSnap.mossSummary && (
-              <p role="status" className="text-sm text-muted-foreground">
-                Moss is working: {voiceSnap.mossSummary}
-              </p>
-            )}
+            {voiceActive &&
+              voiceSnap.mossSummary &&
+              (() => {
+                const activeTool = [...voiceSnap.mossTools]
+                  .reverse()
+                  .find((t) => t.state === "started")?.tool
+                return (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    Moss is working: {voiceSnap.mossSummary}
+                    {activeTool ? ` · ${activeTool}` : ""}
+                  </p>
+                )
+              })()}
             {goOnError && outcome && (
               <div
                 role="alert"

@@ -111,27 +111,41 @@ struct LiveVoiceTests {
         #expect(session.active)
         #expect(session.boundThreadId == "th-1")
 
-        session.handleServerEvent(.transcriptUser(text: "Check my", isFinal: false))
+        session.handleServerEvent(.transcriptUser(text: "Check my", isFinal: false, messageId: nil))
         #expect(session.liveUserText == "Check my")
         #expect(!session.liveUserFinal)
 
-        session.handleServerEvent(.transcriptUser(text: "Check my schedule", isFinal: true))
+        session.handleServerEvent(.transcriptUser(text: "Check my schedule", isFinal: true, messageId: "msg-u1"))
         #expect(session.liveUserFinal)
+        #expect(session.liveUserMessageId == "msg-u1")
         #expect(session.phase == .thinking)
 
-        session.handleServerEvent(.transcriptAssistant(text: "You have two meetings.", isFinal: false, interrupted: false, spokenMs: nil))
+        session.handleServerEvent(.mossWorking(summary: "Checking schedule"))
+        session.handleServerEvent(.mossProgress(tool: "query", state: "started"))
+        #expect(session.mossActiveTool == "query")
+        session.handleServerEvent(.mossProgress(tool: "query", state: "finished"))
+        #expect(session.mossActiveTool == nil)
+        session.handleServerEvent(.mossDone(status: "ok"))
+        #expect(session.mossSummary == nil)
+
+        session.handleServerEvent(.transcriptAssistant(text: "You have two meetings.", isFinal: false, interrupted: false, spokenMs: nil, messageId: nil))
         #expect(session.phase == .speaking)
         #expect(session.liveAssistantText == "You have two meetings.")
         #expect(!session.liveAssistantFinal)
+
+        session.handleServerEvent(.transcriptAssistant(text: "You have two meetings.", isFinal: true, interrupted: false, spokenMs: 900, messageId: "msg-a1"))
+        #expect(session.liveAssistantMessageId == "msg-a1")
 
         session.handleServerEvent(.turnComplete(epoch: 1))
         #expect(session.liveAssistantFinal)
         #expect(session.phase == .listening)
 
-        // Starting the next spoken turn clears the completed assistant provisional text.
-        session.handleServerEvent(.transcriptUser(text: "Thanks", isFinal: false))
+        // Starting the next spoken turn clears the completed assistant provisional text and ids.
+        session.handleServerEvent(.transcriptUser(text: "Thanks", isFinal: false, messageId: nil))
         #expect(session.liveUserText == "Thanks")
+        #expect(session.liveUserMessageId == nil)
         #expect(session.liveAssistantText.isEmpty)
+        #expect(session.liveAssistantMessageId == nil)
         #expect(!session.liveAssistantFinal)
 
         // Silent typed note sets user turn and clears assistant provisional text.
@@ -144,6 +158,9 @@ struct LiveVoiceTests {
         #expect(!session.active)
         #expect(session.boundThreadId == nil)
         #expect(session.liveUserText.isEmpty)
+        #expect(session.liveUserMessageId == nil)
         #expect(session.liveAssistantText.isEmpty)
+        #expect(session.liveAssistantMessageId == nil)
+        #expect(session.mossActiveTool == nil)
     }
 }

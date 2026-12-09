@@ -49,13 +49,16 @@ public final class LiveVoiceSession {
     public private(set) var voiceName = ""
     public private(set) var resumed = false
     public private(set) var mossSummary: String?
+    public private(set) var mossActiveTool: String?
     public private(set) var pendingApprovals: [LiveVoicePendingApproval] = []
     public private(set) var transcript: [LiveVoiceTranscriptEntry] = []
     public private(set) var liveUserText = ""
     public private(set) var liveUserFinal = false
+    public private(set) var liveUserMessageId: String?
     public private(set) var liveAssistantText = ""
     public private(set) var liveAssistantFinal = false
     public private(set) var liveAssistantInterrupted = false
+    public private(set) var liveAssistantMessageId: String?
     public private(set) var liveRevision = 0
     public private(set) var errorMessage: String?
 
@@ -200,9 +203,11 @@ public final class LiveVoiceSession {
         guard !trimmed.isEmpty else { return }
         liveUserText = trimmed
         liveUserFinal = true
+        liveUserMessageId = nil
         liveAssistantText = ""
         liveAssistantFinal = false
         liveAssistantInterrupted = false
+        liveAssistantMessageId = nil
         if pendingApprovals.isEmpty {
             phase = .thinking
         }
@@ -229,13 +234,16 @@ public final class LiveVoiceSession {
         sessionId = ""
         resumed = false
         mossSummary = nil
+        mossActiveTool = nil
         pendingApprovals = []
         transcript = []
         liveUserText = ""
         liveUserFinal = false
+        liveUserMessageId = nil
         liveAssistantText = ""
         liveAssistantFinal = false
         liveAssistantInterrupted = false
+        liveAssistantMessageId = nil
         if !preserveError {
             errorMessage = nil
             phase = .idle
@@ -281,25 +289,35 @@ public final class LiveVoiceSession {
             liveRevision += 1
         case .sessionEnded:
             stop()
-        case let .transcriptUser(text, isFinal):
+        case let .transcriptUser(text, isFinal, messageId):
             if liveUserFinal, !liveAssistantText.isEmpty || liveAssistantFinal {
                 liveAssistantText = ""
                 liveAssistantFinal = false
                 liveAssistantInterrupted = false
+                liveAssistantMessageId = nil
+                liveUserMessageId = nil
             }
             liveUserText = text
             liveUserFinal = isFinal
+            if let messageId, !messageId.isEmpty {
+                liveUserMessageId = messageId
+            } else if !isFinal {
+                liveUserMessageId = nil
+            }
             upsertTranscript(role: .user, text: text, isFinal: isFinal)
             if isFinal, phase == .listening {
                 phase = .thinking
             }
             liveRevision += 1
-        case let .transcriptAssistant(text, isFinal, interrupted, spoken):
+        case let .transcriptAssistant(text, isFinal, interrupted, spoken, messageId):
             liveAssistantText = text
             liveAssistantFinal = isFinal
             liveAssistantInterrupted = interrupted
+            if let messageId, !messageId.isEmpty {
+                liveAssistantMessageId = messageId
+            }
             upsertTranscript(role: .assistant, text: text, isFinal: isFinal, interrupted: interrupted, spokenMs: spoken)
-            if !isFinal, phase == .thinking {
+            if !isFinal, phase == .thinking || phase == .listening {
                 phase = .speaking
             }
             liveRevision += 1
@@ -325,12 +343,15 @@ public final class LiveVoiceSession {
             liveRevision += 1
         case let .mossWorking(summary):
             mossSummary = summary
+            mossActiveTool = nil
             phase = .working
             liveRevision += 1
-        case .mossProgress:
-            break
+        case let .mossProgress(tool, state):
+            mossActiveTool = (state == "started" && !tool.isEmpty) ? tool : nil
+            liveRevision += 1
         case .mossDone:
             mossSummary = nil
+            mossActiveTool = nil
             phase = pendingApprovals.isEmpty ? .listening : .approval
             liveRevision += 1
         case let .approvalPending(item):

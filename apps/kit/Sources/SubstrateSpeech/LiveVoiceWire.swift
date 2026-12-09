@@ -134,8 +134,8 @@ public struct LiveVoiceTranscriptEntry: Equatable, Sendable, Identifiable {
 public enum LiveVoiceServerEvent: Equatable, Sendable {
     case sessionReady(sessionId: String, threadId: String, agent: String, voice: String, codec: String, resumed: Bool)
     case sessionEnded
-    case transcriptUser(text: String, isFinal: Bool)
-    case transcriptAssistant(text: String, isFinal: Bool, interrupted: Bool, spokenMs: Int?)
+    case transcriptUser(text: String, isFinal: Bool, messageId: String?)
+    case transcriptAssistant(text: String, isFinal: Bool, interrupted: Bool, spokenMs: Int?, messageId: String?)
     case turnInterrupted(epoch: UInt32, playedMs: Int)
     case turnComplete(epoch: UInt32)
     case mossWorking(summary: String)
@@ -168,14 +168,16 @@ public enum LiveVoiceServerEvent: Equatable, Sendable {
         case "transcript.user":
             return .transcriptUser(
                 text: obj["text"] as? String ?? "",
-                isFinal: obj["final"] as? Bool ?? false
+                isFinal: obj["final"] as? Bool ?? false,
+                messageId: obj["messageId"] as? String
             )
         case "transcript.assistant":
             return .transcriptAssistant(
                 text: obj["text"] as? String ?? "",
                 isFinal: obj["final"] as? Bool ?? false,
                 interrupted: obj["interrupted"] as? Bool ?? false,
-                spokenMs: obj["spokenMs"] as? Int
+                spokenMs: obj["spokenMs"] as? Int,
+                messageId: obj["messageId"] as? String
             )
         case "turn.interrupted":
             let ep = (obj["epoch"] as? NSNumber)?.uint32Value ?? 1

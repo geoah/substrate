@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -90,15 +92,11 @@ func (vs *voiceSession) runAskMoss(call live.ToolCall) {
 		msgID = fmt.Sprintf("voice-ask-%d", time.Now().UnixNano())
 	}
 
-	// Ensure ask_moss uses a fresh context derived from the voice session
-	// while carrying the person's identity and timezone.
+	// Continue an unanswered voice user turn directly when one is waiting
+	// so Moss runs under that single bubble without writing a duplicate user row;
+	// fall back to ChatAgent when no unanswered user turn is at the tail.
 	ctx := vs.sessionCtx
-	res, err := vs.ds.ChatAgent(ctx, vs.personActor, vs.ag.Identity(), substrate.ChatInput{
-		Thread:    vs.threadID,
-		Message:   task,
-		MessageID: "voice-" + msgID,
-		Timezone:  vs.timezone,
-	}, func(ev substrate.AgentEvent) {
+	emit := func(ev substrate.AgentEvent) {
 		switch ev.Kind {
 		case substrate.AgentEventToolStarted:
 			vs.emitClientJSON(map[string]any{
@@ -119,7 +117,17 @@ func (vs *voiceSession) runAskMoss(call live.ToolCall) {
 				"ok":       ok,
 			})
 		}
-	})
+	}
+
+	res, err := vs.ds.ContinueAgentTurn(ctx, vs.personActor, vs.threadID, emit)
+	if errors.Is(err, substrate.ErrNothingToContinue) {
+		res, err = vs.ds.ChatAgent(ctx, vs.personActor, vs.ag.Identity(), substrate.ChatInput{
+			Thread:    vs.threadID,
+			Message:   task,
+			MessageID: "voice-" + msgID,
+			Timezone:  vs.timezone,
+		}, emit)
+	}
 
 	// Rescan thread items in case ChatAgent paused for an approval/interaction.
 	vs.scanThreadAttentionItems(ctx)
@@ -153,10 +161,151 @@ func (vs *voiceSession) runAskMoss(call live.ToolCall) {
 	})
 }
 
+func ensureVoiceCallID(call live.ToolCall) string {
+	if strings.TrimSpace(call.ID) != "" {
+		return call.ID
+	}
+	if id, err := newID(); err == nil {
+		return "voice-tc-" + id
+	}
+	return fmt.Sprintf("voice-tc-%d", time.Now().UnixNano())
+}
+
+func (vs *voiceSession) voiceToolTx(fn func(ctx context.Context, t *txn, threadPath string, takeTurn func() int) error) error {
+	bgCtx, cancel := context.WithTimeout(context.WithoutCancel(vs.sessionCtx), 5*time.Second)
+	defer cancel()
+	txCtx := substrate.WithoutScopes(bgCtx)
+	if vs.personActor != "" {
+		txCtx = substrate.WithOnBehalfOf(txCtx, vs.personActor)
+	}
+	threadPath := vocabulary.RecordPath(typeThread, vs.threadID)
+	return vs.ds.runRecordTx(txCtx, vs.agentActor, exemptConversation, func(t *txn) error {
+		var turn int
+		if err := t.tx.QueryRowContext(t.ctx, `
+			SELECT coalesce(max((props->>'turn')::int), -1) + 1
+			  FROM records
+			 WHERE kind = $1 AND deleted_at IS NULL AND props->'thread'->>'ref' = $2`,
+			typeMessage, threadPath).Scan(&turn); err != nil {
+			return err
+		}
+		takeTurn := func() int {
+			vs.turnStateMu.Lock()
+			if turn < vs.nextTurn {
+				turn = vs.nextTurn
+			}
+			out := turn
+			vs.nextTurn = out + 1
+			vs.turnStateMu.Unlock()
+			return out
+		}
+		return fn(t.ctx, t, threadPath, takeTurn)
+	})
+}
+
+func (vs *voiceSession) persistVoiceToolStart(callID, name, callable string, args map[string]any) error {
+	argsJSON := "{}"
+	if len(args) > 0 {
+		if b, err := json.Marshal(args); err == nil {
+			argsJSON = string(b)
+		}
+	}
+	callObj := map[string]any{
+		"id":        callID,
+		"name":      name,
+		"arguments": argsJSON,
+	}
+	if callable != "" {
+		callObj["callable"] = callable
+	}
+	msgID, err := newID()
+	if err != nil {
+		return err
+	}
+	return vs.voiceToolTx(func(_ context.Context, t *txn, threadPath string, takeTurn func() int) error {
+		turn := takeTurn()
+		msgProps := map[string]any{
+			"role":      msgRoleAssistant,
+			"turn":      turn,
+			"thread":    threadPath,
+			"modality":  "voice",
+			"toolCalls": []any{callObj},
+		}
+		if _, err := t.put(substrate.PutInput{Kind: typeMessage, ID: msgID, Properties: msgProps}); err != nil {
+			return err
+		}
+		row, err := t.loadRow(eref{Kind: typeThread, ID: vs.threadID}, true)
+		if err != nil || row == nil || row.DeletedAt != nil {
+			return err
+		}
+		existingCalls, _ := anyFloat(row.Props["toolCalls"])
+		patchProps := map[string]any{"toolCalls": int(existingCalls) + 1}
+		if status, _ := row.Props["status"].(string); status != threadRunning {
+			patchProps["status"] = threadOK
+		}
+		_, err = t.patch(eref{Kind: typeThread, ID: vs.threadID}, substrate.PatchInput{Properties: patchProps})
+		return err
+	})
+}
+
+func (vs *voiceSession) persistVoiceToolResult(callID, name, callable, content string, ok bool, startedAt, finishedAt time.Time) error {
+	if strings.TrimSpace(content) == "" {
+		content = "{}"
+	}
+	msgID, err := newID()
+	if err != nil {
+		return err
+	}
+	return vs.voiceToolTx(func(_ context.Context, t *txn, threadPath string, takeTurn func() int) error {
+		turn := takeTurn()
+		msgProps := map[string]any{
+			"role":       "tool",
+			"turn":       turn,
+			"thread":     threadPath,
+			"modality":   "voice",
+			"toolCallId": callID,
+			"name":       name,
+			"ok":         ok,
+			"content":    content,
+			"ran": map[string]any{
+				"startedAt":  startedAt.UTC().Format(time.RFC3339Nano),
+				"finishedAt": finishedAt.UTC().Format(time.RFC3339Nano),
+			},
+		}
+		if callable != "" {
+			msgProps["callable"] = callable
+		}
+		if _, err := t.put(substrate.PutInput{Kind: typeMessage, ID: msgID, Properties: msgProps}); err != nil {
+			return err
+		}
+		row, err := t.loadRow(eref{Kind: typeThread, ID: vs.threadID}, true)
+		if err != nil || row == nil || row.DeletedAt != nil {
+			return err
+		}
+		if status, _ := row.Props["status"].(string); status != threadRunning {
+			_, err = t.patch(eref{Kind: typeThread, ID: vs.threadID}, substrate.PatchInput{Properties: map[string]any{"status": threadOK}})
+		}
+		return err
+	})
+}
+
+func encodeVoiceJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
+}
+
 func (vs *voiceSession) runLiveQuery(call live.ToolCall) {
+	storedID := ensureVoiceCallID(call)
+	callable := vocabulary.RecordPath(kindFunction, vocabulary.HostFunctionQuery)
+	_ = vs.persistVoiceToolStart(storedID, call.Name, callable, call.Args)
+	startedAt := vs.ds.svc.now()
 	ctx, cancel := context.WithTimeout(vs.sessionCtx, voiceToolTimeout)
 	defer cancel()
 	raw, ok, _ := vs.ds.runQueryTool(ctx, vs.readScope, call.Args)
+	finishedAt := vs.ds.svc.now()
+	_ = vs.persistVoiceToolResult(storedID, call.Name, callable, raw, ok, startedAt, finishedAt)
 	_ = vs.sendUpstreamToolResponse(live.ToolResponse{
 		CallID:     call.ID,
 		Name:       call.Name,
@@ -166,9 +315,15 @@ func (vs *voiceSession) runLiveQuery(call live.ToolCall) {
 }
 
 func (vs *voiceSession) runLiveNeighborhood(call live.ToolCall) {
+	storedID := ensureVoiceCallID(call)
+	callable := vocabulary.RecordPath(kindFunction, vocabulary.HostFunctionNeighborhood)
+	_ = vs.persistVoiceToolStart(storedID, call.Name, callable, call.Args)
+	startedAt := vs.ds.svc.now()
 	ctx, cancel := context.WithTimeout(vs.sessionCtx, voiceToolTimeout)
 	defer cancel()
 	raw, ok, _ := vs.ds.runNeighborhoodTool(ctx, vs.readScope, call.Args)
+	finishedAt := vs.ds.svc.now()
+	_ = vs.persistVoiceToolResult(storedID, call.Name, callable, raw, ok, startedAt, finishedAt)
 	_ = vs.sendUpstreamToolResponse(live.ToolResponse{
 		CallID:     call.ID,
 		Name:       call.Name,
@@ -178,6 +333,9 @@ func (vs *voiceSession) runLiveNeighborhood(call live.ToolCall) {
 }
 
 func (vs *voiceSession) runListPendingApprovals(call live.ToolCall) {
+	storedID := ensureVoiceCallID(call)
+	_ = vs.persistVoiceToolStart(storedID, call.Name, "", call.Args)
+	startedAt := vs.ds.svc.now()
 	vs.scanThreadAttentionItems(vs.sessionCtx)
 	items := vs.gate.list()
 	list := make([]map[string]any, 0, len(items))
@@ -191,15 +349,22 @@ func (vs *voiceSession) runListPendingApprovals(call live.ToolCall) {
 			"announced": it.announced,
 		})
 	}
+	out := map[string]any{"pending": list}
+	finishedAt := vs.ds.svc.now()
+	_ = vs.persistVoiceToolResult(storedID, call.Name, "", encodeVoiceJSON(out), true, startedAt, finishedAt)
 	_ = vs.sendUpstreamToolResponse(live.ToolResponse{
 		CallID:     call.ID,
 		Name:       call.Name,
 		Scheduling: live.ScheduleWhenIdle,
-		Output:     map[string]any{"pending": list},
+		Output:     out,
 	})
 }
 
 func (vs *voiceSession) runClientTool(call live.ToolCall) {
+	storedID := ensureVoiceCallID(call)
+	_ = vs.persistVoiceToolStart(storedID, call.Name, "", call.Args)
+	startedAt := vs.ds.svc.now()
+
 	ch := make(chan map[string]any, 1)
 	vs.clientCallsMu.Lock()
 	vs.clientCalls[call.ID] = ch
@@ -229,6 +394,9 @@ func (vs *voiceSession) runClientTool(call live.ToolCall) {
 	case <-vs.sessionCtx.Done():
 		output = map[string]any{"error": "voice session closed"}
 	}
+	finishedAt := vs.ds.svc.now()
+	toolOK := output["error"] == nil
+	_ = vs.persistVoiceToolResult(storedID, call.Name, "", encodeVoiceJSON(output), toolOK, startedAt, finishedAt)
 	_ = vs.sendUpstreamToolResponse(live.ToolResponse{
 		CallID:     call.ID,
 		Name:       call.Name,
@@ -341,12 +509,58 @@ func (vs *voiceSession) scanThreadAttentionItems(ctx context.Context) {
 		return
 	}
 	threadPath := vocabulary.RecordPath(typeThread, vs.threadID)
-	vs.scanPendingKind(ctx, vocabulary.KindLLMApproval, threadPath, "approval.pending")
-	vs.scanPendingKind(ctx, vocabulary.KindLLMInteraction, threadPath, "interaction.pending")
+	pendingIDs := map[string]bool{}
+	maps.Copy(pendingIDs, vs.scanPendingKind(ctx, vocabulary.KindLLMApproval, threadPath, "approval.pending"))
+	maps.Copy(pendingIDs, vs.scanPendingKind(ctx, vocabulary.KindLLMInteraction, threadPath, "interaction.pending"))
+	vs.reconcileResolvedGateItems(ctx, pendingIDs)
 	vs.scanCompletedJobs(ctx)
 }
 
-func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, evType string) {
+func (vs *voiceSession) reconcileResolvedGateItems(ctx context.Context, pendingIDs map[string]bool) {
+	for _, it := range vs.gate.list() {
+		if pendingIDs[it.id] {
+			continue
+		}
+		row, err := vs.ds.loadRowDB(ctx, eref{Kind: it.kind, ID: it.id})
+		if err != nil {
+			continue
+		}
+		state := ""
+		approvedVia := ""
+		switch {
+		case row == nil || row.DeletedAt != nil:
+			state = "canceled"
+		case it.kind == vocabulary.KindLLMApproval:
+			state = row.States[propApprovalState]
+			approvedVia, _ = row.Props["approvedVia"].(string)
+		default:
+			state, _ = row.Props["state"].(string)
+		}
+		if state == "pending" {
+			continue
+		}
+		if state == "" {
+			state = "resolved"
+		}
+		vs.gate.remove(it.id)
+		if approvedVia != "voice" && !vs.alreadyNotified("resolved:"+it.id) {
+			vs.emitClientJSON(map[string]any{
+				"type": "approval.resolved",
+				"kind": it.kind,
+				"id":   it.id,
+				"via":  "ui",
+				"to":   state,
+			})
+			_ = vs.sendUpstreamSystemNote(fmt.Sprintf(
+				"[System update: %s %s has been %s by the owner via UI.]",
+				it.kind, it.id, state,
+			))
+		}
+	}
+}
+
+func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, evType string) map[string]bool {
+	seenIDs := map[string]bool{}
 	rows, err := vs.ds.db.QueryContext(ctx, `
 		SELECT id, version, props FROM records
 		 WHERE kind = $1 AND deleted_at IS NULL
@@ -355,7 +569,7 @@ func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, e
 		 ORDER BY created_at, id`,
 		kind, threadPath)
 	if err != nil {
-		return
+		return seenIDs
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -366,6 +580,7 @@ func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, e
 		if err := rows.Scan(&id, &version, &raw); err != nil {
 			continue
 		}
+		seenIDs[id] = true
 		var props map[string]any
 		_ = json.Unmarshal(raw, &props)
 		tool, _ := props["tool"].(string)
@@ -407,8 +622,9 @@ func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, e
 		}
 	}
 	if rerr := rows.Err(); rerr != nil {
-		return
+		return seenIDs
 	}
+	return seenIDs
 }
 
 func (vs *voiceSession) scanCompletedJobs(ctx context.Context) {
