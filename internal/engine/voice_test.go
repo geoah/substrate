@@ -63,15 +63,18 @@ func TestVoiceFrameCodecRoundTrip(t *testing.T) {
 func TestVoiceControlHubFanOut(t *testing.T) {
 	t.Parallel()
 	hub := newVoiceControlHub()
-	ch1, cancel1 := hub.subscribe("repo-a")
+	ch1, cancel1 := hub.subscribe("repo-a", "person-a")
 	defer cancel1()
-	ch2, cancel2 := hub.subscribe("repo-b")
+	ch1OtherPerson, cancel1Other := hub.subscribe("repo-a", "person-b")
+	defer cancel1Other()
+	ch2, cancel2 := hub.subscribe("repo-b", "")
 	defer cancel2()
 
 	hub.publishPushSignal(substrate.PushSignal{
 		Repository: "repo-a",
 		Kind:       substrate.PushRaised,
 		Thread:     "thr-1",
+		Person:     "person-a",
 		Item: substrate.PushItem{
 			Kind:    vocabulary.KindLLMApproval,
 			ID:      "appr-1",
@@ -86,7 +89,13 @@ func TestVoiceControlHubFanOut(t *testing.T) {
 			t.Fatalf("unexpected event: %+v", ev)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for repo-a control event")
+		t.Fatal("timed out waiting for repo-a person-a control event")
+	}
+
+	select {
+	case ev := <-ch1OtherPerson:
+		t.Fatalf("person-b should not receive person-a signal: %+v", ev)
+	default:
 	}
 
 	select {

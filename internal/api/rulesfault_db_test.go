@@ -88,6 +88,7 @@ var leaseReaders = map[string]func(t *testing.T, f *faultedEnv, what string) boo
 	"blobs.go:getBlob":            faultBlobRead,
 	"blobs.go:putBlob":            faultBlobUpload,
 	"voice.go:wsAgentVoice":       faultVoiceWS,
+	"voice.go:wsVoiceControl":     faultVoiceControlWS,
 }
 
 func TestEveryDoorAndStreamRefusesWhenItsRulesCannotBeRead(t *testing.T) {
@@ -345,6 +346,53 @@ func faultVoiceWS(t *testing.T, f *faultedEnv, what string) bool {
 	if err != nil || !strings.Contains(string(readyRaw), `"session.ready"`) {
 		t.Fatalf("read session.ready: %v (%s)", err, string(readyRaw))
 	}
+	<-started
+	f.fail(what)
+	f.moveChangelog(t)
+
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, errRaw, err := conn.ReadMessage()
+	if err != nil {
+		return false
+	}
+	var ev map[string]any
+	if uerr := json.Unmarshal(errRaw, &ev); uerr != nil {
+		return false
+	}
+	return ev["type"] == "error" && ev["code"] == codeUnavailable
+}
+
+type holdingVoiceControlDataset struct {
+	substrate.Dataset
+	started chan struct{}
+	once    sync.Once
+}
+
+func (h *holdingVoiceControlDataset) SubscribeVoiceControl(ctx context.Context, actor substrate.Actor, deviceID string) (<-chan substrate.VoiceControlEvent, func(), error) {
+	ch, cancel, err := h.Dataset.SubscribeVoiceControl(ctx, actor, deviceID)
+	h.once.Do(func() { close(h.started) })
+	return ch, cancel, err
+}
+
+func faultVoiceControlWS(t *testing.T, f *faultedEnv, what string) bool {
+	started := make(chan struct{})
+	f.wrap = func(ds substrate.Dataset) substrate.Dataset {
+		return &holdingVoiceControlDataset{Dataset: ds, started: started}
+	}
+	srv := httptest.NewServer(f.h)
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/voice/control"
+	hdr := http.Header{"Authorization": []string{"Bearer " + f.token}}
+	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, hdr)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		t.Fatalf("dial voice control WS: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
 	<-started
 	f.fail(what)
 	f.moveChangelog(t)

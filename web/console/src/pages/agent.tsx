@@ -13,11 +13,7 @@
 import { useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import {
-  BotIcon,
-  MessageSquarePlusIcon,
-  PencilIcon,
-} from "lucide-react"
+import { BotIcon, MessageSquarePlusIcon, PencilIcon } from "lucide-react"
 
 import { AgentManifest } from "@/components/agent/agent-manifest"
 import { AgentMark } from "@/components/agent/agent-mark"

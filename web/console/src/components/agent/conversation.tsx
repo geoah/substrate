@@ -436,7 +436,8 @@ function withProvisionalVoiceTurns(
       break
     }
   }
-  const tailUser = tailUserIdx >= 0 ? voiceSnap.transcript[tailUserIdx] : undefined
+  const tailUser =
+    tailUserIdx >= 0 ? voiceSnap.transcript[tailUserIdx] : undefined
   const afterUser =
     tailUserIdx >= 0
       ? voiceSnap.transcript.slice(tailUserIdx + 1)
@@ -453,7 +454,7 @@ function withProvisionalVoiceTurns(
   )
   const assistantMatchedByID = Boolean(
     tailAssistant?.messageId &&
-      baseTurns.some((t) => t.key === tailAssistant.messageId)
+    baseTurns.some((t) => t.key === tailAssistant.messageId)
   )
 
   let activeTurnUserText = ""
@@ -483,8 +484,8 @@ function withProvisionalVoiceTurns(
     Boolean(liveAssistant && lastAssistantText === liveAssistant)
   const userMatchedByText = Boolean(
     liveUser &&
-      (activeTurnUserText === liveUser ||
-        (assistantMatched && completedTurnUserText === liveUser))
+    (activeTurnUserText === liveUser ||
+      (assistantMatched && completedTurnUserText === liveUser))
   )
 
   const out = [...baseTurns]
@@ -662,8 +663,7 @@ export function Conversation({
   const [voiceSnap, setVoiceSnap] = useState<ConsoleVoiceSnapshot>(
     INITIAL_VOICE_SNAPSHOT
   )
-  const voiceActive =
-    voiceSnap.phase !== "idle" && voiceSnap.phase !== "error"
+  const voiceActive = voiceSnap.phase !== "idle" && voiceSnap.phase !== "error"
   const voiceClientRef = useRef<ConsoleVoiceClient | null>(null)
   const voiceThreadRef = useRef("")
   const onThreadRef = useRef(onThread)
@@ -836,7 +836,11 @@ export function Conversation({
         ...transcriptOf(persisted, positions ? liveCalls(live) : undefined),
         ...shownLive,
       ]
-  const voiceMerged = withProvisionalVoiceTurns(baseTurns, voiceActive, voiceSnap)
+  const voiceMerged = withProvisionalVoiceTurns(
+    baseTurns,
+    voiceActive,
+    voiceSnap
+  )
   const turns = voiceMerged.turns
   // A run that has settled but whose rows have not arrived is still busy: a
   // send in that window would push onto an overlay the refetch is about to

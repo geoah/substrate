@@ -17,47 +17,35 @@ import (
 const voiceToolTimeout = 15 * time.Second
 
 func (vs *voiceSession) dispatchLiveToolCall(call live.ToolCall) {
+	var run func()
 	switch call.Name {
 	case "ask_moss":
-		vs.wg.Add(1)
-		go func() {
-			defer vs.wg.Done()
-			vs.runAskMoss(call)
-		}()
+		run = func() { vs.runAskMoss(call) }
 	case "query":
-		vs.wg.Add(1)
-		go func() {
-			defer vs.wg.Done()
-			vs.runLiveQuery(call)
-		}()
+		run = func() { vs.runLiveQuery(call) }
 	case "neighborhood":
-		vs.wg.Add(1)
-		go func() {
-			defer vs.wg.Done()
-			vs.runLiveNeighborhood(call)
-		}()
+		run = func() { vs.runLiveNeighborhood(call) }
 	case "list_pending_approvals":
-		vs.wg.Add(1)
-		go func() {
-			defer vs.wg.Done()
-			vs.runListPendingApprovals(call)
-		}()
+		run = func() { vs.runListPendingApprovals(call) }
 	default:
 		if vs.hasClientTool(call.Name) {
-			vs.wg.Add(1)
-			go func() {
-				defer vs.wg.Done()
-				vs.runClientTool(call)
-			}()
-			return
+			run = func() { vs.runClientTool(call) }
 		}
+	}
+	if run == nil {
 		_ = vs.sendUpstreamToolResponse(live.ToolResponse{
 			CallID:     call.ID,
 			Name:       call.Name,
 			Scheduling: live.ScheduleWhenIdle,
 			Output:     map[string]any{"error": fmt.Sprintf("unknown tool %q", call.Name)},
 		})
+		return
 	}
+	vs.wg.Add(1)
+	go func() {
+		defer vs.wg.Done()
+		run()
+	}()
 }
 
 func (vs *voiceSession) runAskMoss(call live.ToolCall) {
@@ -425,7 +413,7 @@ func (vs *voiceSession) watchThreadAndHub() {
 	var hubCh <-chan substrate.VoiceControlEvent
 	var hubCancel func()
 	if vs.ds.svc.voiceHub != nil {
-		hubCh, hubCancel = vs.ds.svc.voiceHub.subscribe(vs.ds.scope.Repository)
+		hubCh, hubCancel = vs.ds.svc.voiceHub.subscribe(vs.ds.scope.Repository, actorID(vs.personActor))
 		defer hubCancel()
 	}
 
@@ -534,7 +522,10 @@ func (vs *voiceSession) reconcileResolvedGateItems(ctx context.Context, pendingI
 			state = row.States[propApprovalState]
 			approvedVia, _ = row.Props["approvedVia"].(string)
 		default:
-			state, _ = row.Props["state"].(string)
+			state = row.States["state"]
+			if state == "" {
+				state, _ = row.Props["state"].(string)
+			}
 		}
 		if state == "pending" {
 			continue

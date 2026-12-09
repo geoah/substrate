@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
-	"strings"
 	"sync"
 	"time"
 
@@ -157,34 +155,13 @@ func (h *handler) voiceWSUpgrader() websocket.Upgrader {
 	return websocket.Upgrader{
 		ReadBufferSize:  8192,
 		WriteBufferSize: 8192,
-		CheckOrigin: func(r *http.Request) bool {
-			return h.allowedVoiceWSOrigin(r)
+		// Safe across origins for the same reason cors in headers.go allows *:
+		// requireVoiceWSAuth authenticates exclusively via an explicit bearer
+		// token or single-use bearer-minted ticket, never ambient cookies.
+		CheckOrigin: func(*http.Request) bool {
+			return true
 		},
 	}
-}
-
-func (h *handler) allowedVoiceWSOrigin(r *http.Request) bool {
-	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	if origin == "" {
-		return true
-	}
-	u, err := url.Parse(origin)
-	if err != nil || u.Host == "" {
-		return false
-	}
-	hostOnly := u.Hostname()
-	if strings.EqualFold(hostOnly, "localhost") || hostOnly == "127.0.0.1" || hostOnly == "::1" {
-		return true
-	}
-	if strings.EqualFold(u.Host, r.Host) {
-		return true
-	}
-	if h.publicURL != "" {
-		if pub, err := url.Parse(h.publicURL); err == nil && strings.EqualFold(u.Host, pub.Host) {
-			return true
-		}
-	}
-	return false
 }
 
 type voiceClientControlFrame struct {
@@ -199,6 +176,57 @@ type voiceClientControlFrame struct {
 	Context     map[string]any              `json:"context,omitempty"`
 }
 
+type voiceConnWriter struct {
+	conn *websocket.Conn
+	mu   sync.Mutex
+}
+
+func (w *voiceConnWriter) writeJSON(v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return w.write(websocket.TextMessage, b)
+}
+
+func (w *voiceConnWriter) write(msgType int, data []byte) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_ = w.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	return w.conn.WriteMessage(msgType, data)
+}
+
+func (h *handler) watchVoiceLease(ctx context.Context, cancel context.CancelFunc, ds substrate.Dataset, aliveFn func(time.Duration) error, writeJSON func(any) error) {
+	go func() {
+		sigCh := ds.WatchSignal(ctx)
+		tick := time.NewTicker(15 * time.Second)
+		defer tick.Stop()
+		for {
+			var every time.Duration
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				every = 15 * time.Second
+			case _, ok := <-sigCh:
+				if !ok {
+					sigCh = nil
+				}
+				every = 0
+			}
+			if lerr := aliveFn(every); lerr != nil {
+				code := codeUnavailable
+				if errors.Is(lerr, substrate.ErrAuth) {
+					code = codeAuth
+				}
+				_ = writeJSON(map[string]any{"type": "error", "code": code, "message": lerr.Error(), "fatal": true})
+				cancel()
+				return
+			}
+		}
+	}()
+}
+
 func (h *handler) wsAgentVoice(w http.ResponseWriter, r *http.Request) {
 	upgrader := h.voiceWSUpgrader()
 	conn, err := upgrader.Upgrade(w, r, nil)
@@ -208,35 +236,7 @@ func (h *handler) wsAgentVoice(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = conn.Close() }()
 	conn.SetReadLimit(voiceWSReadMaxBytes)
 
-	var writeMu sync.Mutex
-	writeJSONFrame := func(v any) error {
-		b, merr := json.Marshal(v)
-		if merr != nil {
-			return merr
-		}
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		return conn.WriteMessage(websocket.TextMessage, b)
-	}
-	writeRawText := func(b []byte) error {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		return conn.WriteMessage(websocket.TextMessage, b)
-	}
-	writeBinary := func(b []byte) error {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		return conn.WriteMessage(websocket.BinaryMessage, b)
-	}
-	writePing := func() error {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		return conn.WriteMessage(websocket.PingMessage, nil)
-	}
+	writer := &voiceConnWriter{conn: conn}
 
 	_ = conn.SetReadDeadline(time.Now().Add(voiceStartDeadline))
 	msgType, raw, err := conn.ReadMessage()
@@ -245,16 +245,16 @@ func (h *handler) wsAgentVoice(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = conn.SetReadDeadline(time.Time{})
 	if msgType != websocket.TextMessage {
-		_ = writeJSONFrame(map[string]any{"type": "error", "message": "expected session.start JSON text frame", "fatal": true})
+		_ = writer.writeJSON(map[string]any{"type": "error", "message": "expected session.start JSON text frame", "fatal": true})
 		return
 	}
 	var start voiceClientControlFrame
 	if err := json.Unmarshal(raw, &start); err != nil {
-		_ = writeJSONFrame(map[string]any{"type": "error", "message": "invalid session.start JSON", "fatal": true})
+		_ = writer.writeJSON(map[string]any{"type": "error", "message": "invalid session.start JSON", "fatal": true})
 		return
 	}
 	if start.Type != "" && start.Type != "session.start" {
-		_ = writeJSONFrame(map[string]any{"type": "error", "message": "first message must be session.start", "fatal": true})
+		_ = writer.writeJSON(map[string]any{"type": "error", "message": "first message must be session.start", "fatal": true})
 		return
 	}
 
@@ -285,13 +285,13 @@ func (h *handler) wsAgentVoice(w http.ResponseWriter, r *http.Request) {
 		Context:     start.Context,
 	})
 	if err != nil {
-		_ = writeJSONFrame(map[string]any{"type": "error", "message": err.Error(), "fatal": true})
+		_ = writer.writeJSON(map[string]any{"type": "error", "message": err.Error(), "fatal": true})
 		return
 	}
 	defer func() { _ = session.Close() }()
 
 	ready := session.Ready()
-	if err := writeJSONFrame(map[string]any{
+	if err := writer.writeJSON(map[string]any{
 		"type":          "session.ready",
 		"sessionId":     ready.SessionID,
 		"threadId":      ready.ThreadID,
@@ -305,37 +305,11 @@ func (h *handler) wsAgentVoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Lease watcher cancels the live session promptly if its token revokes.
-	lease := leaseFrom(ctx)
-	if lease != nil {
-		go func() {
-			sigCh := ds.WatchSignal(ctx)
-			tick := time.NewTicker(15 * time.Second)
-			defer tick.Stop()
-			for {
-				var every time.Duration
-				select {
-				case <-ctx.Done():
-					return
-				case <-tick.C:
-					every = 15 * time.Second
-				case _, ok := <-sigCh:
-					if !ok {
-						sigCh = nil
-					}
-					every = 0
-				}
-				if lerr := lease.alive(ctx, every); lerr != nil {
-					code := codeUnavailable
-					if errors.Is(lerr, substrate.ErrAuth) {
-						code = codeAuth
-					}
-					_ = writeJSONFrame(map[string]any{"type": "error", "code": code, "message": lerr.Error(), "fatal": true})
-					cancel()
-					return
-				}
-			}
-		}()
+	// Lease watcher cancels the live session promptly if its token revokes or rules fail.
+	if lease := leaseFrom(ctx); lease != nil {
+		h.watchVoiceLease(ctx, cancel, ds, func(every time.Duration) error {
+			return lease.alive(ctx, every)
+		}, writer.writeJSON)
 	}
 
 	var wg sync.WaitGroup
@@ -353,7 +327,7 @@ func (h *handler) wsAgentVoice(w http.ResponseWriter, r *http.Request) {
 			case <-ctx.Done():
 				return
 			case <-pingTick.C:
-				if err := writePing(); err != nil {
+				if err := writer.write(websocket.PingMessage, nil); err != nil {
 					return
 				}
 			case frame, ok := <-evCh:
@@ -362,11 +336,11 @@ func (h *handler) wsAgentVoice(w http.ResponseWriter, r *http.Request) {
 				}
 				if frame.Binary {
 					wire := substrate.EncodeVoiceFrame(frame.Codec, frame.Epoch, frame.Payload)
-					if err := writeBinary(wire); err != nil {
+					if err := writer.write(websocket.BinaryMessage, wire); err != nil {
 						return
 					}
 				} else if len(frame.JSON) > 0 {
-					if err := writeRawText(frame.JSON); err != nil {
+					if err := writer.write(websocket.TextMessage, frame.JSON); err != nil {
 						return
 					}
 				}
@@ -387,20 +361,20 @@ func (h *handler) wsAgentVoice(w http.ResponseWriter, r *http.Request) {
 			case websocket.BinaryMessage:
 				codec, _, payload, derr := substrate.DecodeVoiceFrame(data)
 				if derr != nil {
-					_ = writeJSONFrame(map[string]any{"type": "error", "message": derr.Error()})
+					_ = writer.writeJSON(map[string]any{"type": "error", "message": derr.Error()})
 					continue
 				}
 				if serr := session.SendAudio(codec, payload); serr != nil && !errors.Is(serr, substrate.ErrVoiceSessionClosed) {
-					_ = writeJSONFrame(map[string]any{"type": "error", "message": serr.Error()})
+					_ = writer.writeJSON(map[string]any{"type": "error", "message": serr.Error()})
 				}
 			case websocket.TextMessage:
 				var msg map[string]any
 				if uerr := json.Unmarshal(data, &msg); uerr != nil {
-					_ = writeJSONFrame(map[string]any{"type": "error", "message": "invalid control JSON"})
+					_ = writer.writeJSON(map[string]any{"type": "error", "message": "invalid control JSON"})
 					continue
 				}
 				if cerr := session.SendControl(msg); cerr != nil && !errors.Is(cerr, substrate.ErrVoiceSessionClosed) {
-					_ = writeJSONFrame(map[string]any{"type": "error", "message": cerr.Error()})
+					_ = writer.writeJSON(map[string]any{"type": "error", "message": cerr.Error()})
 				}
 			}
 		}
@@ -418,6 +392,8 @@ func (h *handler) wsVoiceControl(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = conn.Close() }()
 	conn.SetReadLimit(64 << 10)
 
+	writer := &voiceConnWriter{conn: conn}
+
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	if h.draining != nil {
@@ -434,11 +410,17 @@ func (h *handler) wsVoiceControl(w http.ResponseWriter, r *http.Request) {
 	ds := DatasetFrom(ctx)
 	evCh, subCancel, err := ds.SubscribeVoiceControl(ctx, ActorFrom(ctx), deviceID)
 	if err != nil {
-		b, _ := json.Marshal(map[string]any{"type": "error", "message": err.Error()})
-		_ = conn.WriteMessage(websocket.TextMessage, b)
+		_ = writer.writeJSON(map[string]any{"type": "error", "message": err.Error()})
 		return
 	}
 	defer subCancel()
+
+	// Lease watcher aborts the control stream if its token revokes or rules cannot be read.
+	if lease := leaseFrom(ctx); lease != nil {
+		h.watchVoiceLease(ctx, cancel, ds, func(every time.Duration) error {
+			return lease.alive(ctx, every)
+		}, writer.writeJSON)
+	}
 
 	go func() {
 		defer cancel()
@@ -457,20 +439,14 @@ func (h *handler) wsVoiceControl(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case <-pingTick.C:
-			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+			if err := writer.write(websocket.PingMessage, nil); err != nil {
 				return
 			}
 		case ev, ok := <-evCh:
 			if !ok {
 				return
 			}
-			b, merr := json.Marshal(ev)
-			if merr != nil {
-				continue
-			}
-			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := conn.WriteMessage(websocket.TextMessage, b); err != nil {
+			if err := writer.writeJSON(ev); err != nil {
 				return
 			}
 		}

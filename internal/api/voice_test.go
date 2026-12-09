@@ -161,7 +161,8 @@ func TestVoiceTicketsCapabilitiesAndWebSockets(t *testing.T) {
 	}
 
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/substrate.reamde.dev/core/agent/moss/voice?ticket=" + ticket.Ticket
-	conn, wsResp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	originHdr := http.Header{"Origin": []string{"https://apps.example.com"}}
+	conn, wsResp, err := websocket.DefaultDialer.Dial(wsURL, originHdr)
 	if err != nil {
 		var body []byte
 		var status int

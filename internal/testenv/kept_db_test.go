@@ -18,7 +18,7 @@ package testenv_test
 // comparison is exact for every record nothing after the head touched, and a
 // record an entry after the head touched must equal the release's record,
 // converted, with those entries' values applied. Every entry after the head must be the
-// boot's own (the system's actor record), and none may move a value an owner, an
+// boot's own (the system's or the seed's actor record), and none may move a value an owner, an
 // app, a function or an agent set: the upgrade never takes a value from the
 // hand that wrote it (decision 0191). Any other difference fails, naming the
 // record.
@@ -481,7 +481,7 @@ func (k *keptTouch) check(release, now map[string]any, kindVersion func(kind str
 	}
 	wrote := false
 	for _, e := range k.entries {
-		if e.actor != vocabulary.ActorID(substrate.ActorSystem) {
+		if e.actor != vocabulary.ActorID(substrate.ActorSystem) && e.actor != vocabulary.ActorID(substrate.ActorSeed) {
 			out = append(out, fmt.Sprintf("seq %d after the head was written by %q, not by the boot", e.seq, e.actor))
 		}
 		for _, p := range e.affected.Properties {

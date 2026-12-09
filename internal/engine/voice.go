@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -973,9 +974,11 @@ func (ds *dataset) resolveOrCreateVoiceThread(ctx context.Context, actor substra
 			 ORDER BY created_at DESC, id DESC LIMIT 1`,
 			typeThread, agentPath, agentModeChat, voiceDate).Scan(&foundID)
 		if err == nil && foundID != "" {
-			if err := ds.mayContinue(ctx, actor, foundID, false); err == nil {
+			if merr := ds.mayContinue(ctx, actor, foundID, false); merr == nil {
 				threadID = foundID
 				resumed = true
+			} else if !errors.Is(merr, substrate.ErrForbidden) {
+				return "", false, merr
 			}
 		}
 	}

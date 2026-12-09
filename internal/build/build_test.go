@@ -103,16 +103,16 @@ func TestStampedSymbolsAreTheOnesShipped(t *testing.T) {
 	// cuts. .goreleaser.yaml stamps the released CLI and server; the Dockerfile
 	// stamps both binaries of the image built from source, which is what
 	// `image:push` and the latest workflow ship, the Socket Mode bridge
-	// its `slack-socket` target builds, and the push relay its `push-relay`
-	// target builds.
+	// its `slack-socket` target builds, the push relay its `push-relay` target
+	// builds, and the Home Assistant Voice PE bridge its `voice-pe` target builds.
 	//
 	// The COUNT is the guard, not mere presence. Each file builds several binaries,
-	// so "the symbol appears somewhere" passes while one of the two builds
+	// so "the symbol appears somewhere" passes while one of the builds
 	// stamps nothing and ships a binary reporting "dev". Raise the number with
 	// the build, or the new artifact is unstamped and silent about it.
 	for name, builds := range map[string]int{
 		"../../.goreleaser.yaml": 2,
-		"../../Dockerfile":       4,
+		"../../Dockerfile":       5,
 	} {
 		b, err := os.ReadFile(name)
 		if err != nil {

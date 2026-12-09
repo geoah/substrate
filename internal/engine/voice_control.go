@@ -13,8 +13,9 @@ import (
 const voiceControlSubscriberBuffer = 64
 
 type voiceControlSub struct {
-	id string
-	ch chan substrate.VoiceControlEvent
+	id            string
+	personActorID string
+	ch            chan substrate.VoiceControlEvent
 }
 
 // voiceControlHub fans out asynchronous events (pending approvals,
@@ -33,7 +34,7 @@ func newVoiceControlHub() *voiceControlHub {
 	}
 }
 
-func (h *voiceControlHub) subscribe(repo string) (<-chan substrate.VoiceControlEvent, func()) {
+func (h *voiceControlHub) subscribe(repo, personActorID string) (<-chan substrate.VoiceControlEvent, func()) {
 	ch := make(chan substrate.VoiceControlEvent, voiceControlSubscriberBuffer)
 	h.mu.Lock()
 	h.nextID++
@@ -43,7 +44,11 @@ func (h *voiceControlHub) subscribe(repo string) (<-chan substrate.VoiceControlE
 		repoSubs = map[uint64]voiceControlSub{}
 		h.subs[repo] = repoSubs
 	}
-	repoSubs[id] = voiceControlSub{id: fmt.Sprintf("%d", id), ch: ch}
+	repoSubs[id] = voiceControlSub{
+		id:            fmt.Sprintf("%d", id),
+		personActorID: personActorID,
+		ch:            ch,
+	}
 	h.mu.Unlock()
 
 	var once sync.Once
@@ -62,7 +67,7 @@ func (h *voiceControlHub) subscribe(repo string) (<-chan substrate.VoiceControlE
 	return ch, cancel
 }
 
-func (h *voiceControlHub) publish(repo string, ev substrate.VoiceControlEvent) {
+func (h *voiceControlHub) publish(repo, personActorID string, ev substrate.VoiceControlEvent) {
 	if h == nil || repo == "" {
 		return
 	}
@@ -73,6 +78,9 @@ func (h *voiceControlHub) publish(repo string, ev substrate.VoiceControlEvent) {
 	repoSubs := h.subs[repo]
 	targets := make([]chan substrate.VoiceControlEvent, 0, len(repoSubs))
 	for _, s := range repoSubs {
+		if personActorID != "" && s.personActorID != "" && s.personActorID != personActorID {
+			continue
+		}
 		targets = append(targets, s.ch)
 	}
 	h.mu.RUnlock()
@@ -106,13 +114,13 @@ func (h *voiceControlHub) publishPushSignal(s substrate.PushSignal) {
 	switch s.Kind {
 	case substrate.PushRaised:
 		ev := controlEventFromPushItem(s.Thread, s.Item, at)
-		h.publish(s.Repository, ev)
+		h.publish(s.Repository, s.Person, ev)
 	case substrate.PushSettled:
 		for _, item := range s.Raised {
-			h.publish(s.Repository, controlEventFromPushItem(s.Thread, item, at))
+			h.publish(s.Repository, s.Person, controlEventFromPushItem(s.Thread, item, at))
 		}
 		if len(s.Raised) == 0 && s.Message != "" {
-			h.publish(s.Repository, substrate.VoiceControlEvent{
+			h.publish(s.Repository, s.Person, substrate.VoiceControlEvent{
 				Type:     "proactive.prompt",
 				ThreadID: s.Thread,
 				ID:       s.Message,
@@ -122,7 +130,7 @@ func (h *voiceControlHub) publishPushSignal(s substrate.PushSignal) {
 		}
 	case substrate.PushDecided:
 		if s.Item.ID != "" {
-			h.publish(s.Repository, substrate.VoiceControlEvent{
+			h.publish(s.Repository, s.Person, substrate.VoiceControlEvent{
 				Type:     "item.decided",
 				Kind:     s.Item.Kind,
 				ID:       s.Item.ID,
@@ -160,14 +168,28 @@ func controlEventFromPushItem(threadID string, item substrate.PushItem, at time.
 
 // SubscribeVoiceControl streams asynchronous voice notifications for this
 // repository until ctx is done or the returned cancel function is called.
-func (ds *dataset) SubscribeVoiceControl(ctx context.Context, _ substrate.Actor, _ string) (<-chan substrate.VoiceControlEvent, func(), error) {
+func (ds *dataset) SubscribeVoiceControl(ctx context.Context, actor substrate.Actor, _ string) (<-chan substrate.VoiceControlEvent, func(), error) {
 	if ds.svc.voiceHub == nil {
 		return nil, func() {}, fmt.Errorf("%w: voice control hub not initialized", substrate.ErrUnavailable)
 	}
-	ch, cancel := ds.svc.voiceHub.subscribe(ds.scope.Repository)
-	go func() {
-		<-ctx.Done()
-		cancel()
-	}()
+	personActor := substrate.OnBehalfOfFrom(ctx)
+	if personActor == "" {
+		if actor == "" {
+			actor = substrate.ActorPerson
+		}
+		if substrate.IsPerson(actor) || actor == substrate.ActorPerson {
+			personActor = ds.personActorFor(ctx, actor)
+		}
+	}
+	personID := ""
+	if substrate.IsPerson(personActor) {
+		personID = actorID(personActor)
+	}
+	ch, unsub := ds.svc.voiceHub.subscribe(ds.scope.Repository, personID)
+	stop := context.AfterFunc(ctx, unsub)
+	cancel := func() {
+		stop()
+		unsub()
+	}
 	return ch, cancel, nil
 }

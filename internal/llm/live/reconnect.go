@@ -31,7 +31,7 @@ func NewReconnectable(ctx context.Context, cfg Config, dial DialFactory) (*Recon
 	if err != nil {
 		return nil, err
 	}
-	runCtx, cancel := context.WithCancel(context.Background())
+	runCtx, cancel := context.WithCancel(ctx)
 	rs := &ReconnectableSession{
 		dial:     dial,
 		cfg:      cfg,
@@ -105,12 +105,17 @@ func (rs *ReconnectableSession) pump(initial Session) {
 				rs.emit(ev)
 				next, err := rs.redial()
 				if err == nil {
-					reconnectNext = next
-					// Swap live session immediately so new outbound audio uses it.
+					// Swap live session immediately unless Close raced with redial.
 					rs.mu.Lock()
+					if rs.closed {
+						rs.mu.Unlock()
+						_ = next.Close()
+						return
+					}
 					old := rs.current
 					rs.current = next
 					rs.mu.Unlock()
+					reconnectNext = next
 					if old != nil {
 						_ = old.Close()
 					}
