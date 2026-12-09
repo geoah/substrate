@@ -106,15 +106,28 @@ func TestReplayReadsAQueuedMessageWhereTheModelDid(t *testing.T) {
 			want: "user:m0 assistant:a1 user:q1 user:q2 assistant:a2",
 		},
 		{
-			// A resolution's system row lands with an ordinal past the reply
-			// that streams, as before: only a user row moves.
-			name: "a system row written mid-reply stays where it was written",
+			// A resolution's system row written while an assistant reply
+			// streams draws a larger ordinal than the reply, so replay puts
+			// it after the reply rather than leaving the assistant last.
+			name: "a system row written mid-reply moves behind the reply it followed",
 			rows: []threadRow{
 				queueRow("m0", "user", 0, nil),
 				queueRow("s1", msgRoleSystem, 2, nil),
 				queueRow("a1", "assistant", 1, nil),
 			},
-			want: "user:m0 user:s1 assistant:a1",
+			want: "user:m0 assistant:a1 user:s1",
+		},
+		{
+			// Two resolution rows committed while an assistant turn streamed
+			// both stay in ordinal order after the assistant reply.
+			name: "concurrent resolutions written before streaming reply preserve ordinal order",
+			rows: []threadRow{
+				queueRow("m0", "user", 46, nil),
+				queueRow("s1", msgRoleSystem, 48, nil),
+				queueRow("s2", msgRoleSystem, 49, nil),
+				queueRow("a1", "assistant", 47, nil),
+			},
+			want: "user:m0 assistant:a1 user:s1 user:s2",
 		},
 		{
 			name: "a thread nobody sent into mid-turn replays as stored",
@@ -129,10 +142,8 @@ func TestReplayReadsAQueuedMessageWhereTheModelDid(t *testing.T) {
 			want: "user:m0 assistant:calls tool:c0 assistant:a2 user:m1 assistant:a3",
 		},
 		{
-			// A resolution lands between the message and the reply that was
-			// streaming, with an ordinal past the message's. The message
-			// still goes behind the reply: the turn it starts must not be
-			// sent a conversation that ends on the assistant.
+			// A message and a resolution written while a reply streamed both
+			// move behind the reply in ordinal order.
 			name: "a resolution written between the message and the late reply",
 			rows: []threadRow{
 				queueRow("m0", "user", 0, nil),
@@ -140,7 +151,7 @@ func TestReplayReadsAQueuedMessageWhereTheModelDid(t *testing.T) {
 				queueRow("s1", msgRoleSystem, 3, nil),
 				queueRow("a1", "assistant", 1, nil),
 			},
-			want: "user:m0 user:s1 assistant:a1 user:q1",
+			want: "user:m0 assistant:a1 user:q1 user:s1",
 		},
 		{
 			// Rows from before ordinals were unique, or with none: a row of

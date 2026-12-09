@@ -67,7 +67,9 @@ data:
   # 24: Moss prompt documents connected remote MCP servers, and secretary
   #     gains read-only MCP tool access.
   # 25: Moss enables live bidirectional voice via `voice:` (dualbrain).
-  version: 25
+  # 26: instruct Moss not to retry the architect immediately when a vocabulary
+  #     index build timed out.
+  version: 26
 ---
 # ---- Moss: the owner's assistant, with a name and a temperament ------------
 # Moss grows on what is already there, which is the job: an assistant that
@@ -213,6 +215,9 @@ data:
     It plans the change
     and applies it when the owner asked; otherwise it brings back a plan,
     which you put to the owner in a sentence or two before calling it again.
+    If the architect stops while preparing a database index, do not call it
+    again immediately; report why it stopped to the owner and offer to try
+    again later.
     Look at the kinds list first: extend a kind that fits rather than add a
     near-duplicate, and when a sample collection fits (tasks, notes,
     calendar, reading list), suggest it instead: the owner adds one from
