@@ -47,11 +47,136 @@ struct IslandNowTab: View {
             }
             #endif
         }
+        morningBriefSection()
         needsYou(items: filteredNeedsYou, model: model)
         calendarClashesBanner()
         upcomingAutomationsSection()
         inProgress(model: model)
         schedule()
+    }
+
+    // MARK: - Morning Brief
+
+    @ViewBuilder private func morningBriefSection() -> some View {
+        if !now.dayBriefs.isEmpty {
+            IslandSection(id: "now:morning-brief", title: now.dayBriefs.first?.badge ?? "Morning brief") {
+                VStack(alignment: .leading, spacing: sizes.gap) {
+                    ForEach(now.dayBriefs) { brief in
+                        morningBriefCard(brief)
+                    }
+                }
+            }
+        }
+    }
+
+    private func morningBriefCard(_ brief: ContextAttachment) -> some View {
+        let detailsOpen = nav.isOpen("daybrief:\(brief.id)")
+        let isRefreshing = brief.status == .requested || brief.status == .running
+        let pill: (String, InlineBadge.Tone) =
+            switch brief.status {
+            case .ready: (brief.badge ?? "Morning brief", .ok)
+            case .requested, .running: ("Preparing…", .neutral)
+            case .waiting: ("Waiting", .warning)
+            case .error: ("Failed", .attention)
+            case .queued, .skipped: (brief.badge ?? brief.status.rawValue.capitalized, .neutral)
+            }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(sizes.font(.caption, weight: .semibold))
+                    .foregroundStyle(.mossWords)
+                Text(brief.title.isEmpty ? (brief.badge ?? "Morning brief") : brief.title)
+                    .font(sizes.font(.subheadline, weight: .semibold))
+                    .foregroundStyle(.ink)
+                    .lineLimit(2)
+                Spacer(minLength: 4)
+                IslandInlinePillView(text: pill.0, tone: pill.1)
+                if let updated = brief.updatedAt {
+                    Text(updated.formatted(date: .omitted, time: .shortened))
+                        .font(sizes.font(.caption2))
+                        .foregroundStyle(.inkQuiet)
+                }
+                Button {
+                    pane.send(.runAttachment(id: brief.id, version: brief.version))
+                } label: {
+                    Image(systemName: isRefreshing ? "hourglass" : "arrow.clockwise")
+                        .font(sizes.font(.caption2, weight: .semibold))
+                        .foregroundStyle(.inkSecond)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isRefreshing)
+                .help("Refresh morning brief")
+                .accessibilityLabel("Refresh morning brief")
+            }
+
+            if brief.status == .error, let err = brief.error, !err.isEmpty {
+                Text(err)
+                    .font(sizes.text.footnote)
+                    .foregroundStyle(.urgentWords)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let summary = brief.summary, !summary.isEmpty {
+                RecordMarkdownText(summary)
+                    .font(sizes.text.footnote)
+                    .foregroundStyle(.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !brief.actions.isEmpty {
+                IslandContextActionsBar(
+                    app: app,
+                    actions: brief.actions,
+                    recordPath: "\(brief.kind)/\(brief.id)",
+                    title: brief.title,
+                    defaultScope: "today"
+                )
+            }
+
+            if !brief.links.isEmpty || !brief.sections.isEmpty {
+                let parts: [String] = [
+                    brief.sections.isEmpty ? nil : "\(brief.sections.count) section\(brief.sections.count == 1 ? "" : "s")",
+                    brief.links.isEmpty ? nil : "\(brief.links.count) link\(brief.links.count == 1 ? "" : "s")",
+                ].compactMap { $0 }
+                Button {
+                    nav.flip("daybrief:\(brief.id)")
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .rotationEffect(.degrees(detailsOpen ? 90 : 0))
+                        Text(detailsOpen ? "Hide details" : "Details · \(parts.joined(separator: " · "))")
+                            .font(sizes.font(.caption, weight: .semibold))
+                    }
+                    .foregroundStyle(.inkSecond)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if detailsOpen {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if !brief.links.isEmpty {
+                            IslandContextLinksStrip(links: brief.links, sourceTab: .now)
+                        }
+                        if !brief.sections.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(brief.sections) { section in
+                                    IslandContextSectionView(section: section)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(TodayLook.mossFill.color.opacity(0.45))
+        .islandCard()
     }
 
     // MARK: - Calendar Clashes & Upcoming Automations

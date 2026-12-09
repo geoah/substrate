@@ -1043,4 +1043,89 @@ struct ChiefOfStaffUITests {
         #expect(entries.contains { $0.kind == "~/prep/attachment" && $0.recordID == "att-1" && $0.properties?["status"] == .string("skipped") })
         #expect(entries.contains { $0.kind == "~/prep/playbook" && $0.recordID == "pb-1" && $0.properties?["enabled"] == .bool(false) })
     }
+
+    @Test func dayBriefAttachmentSurfacesForMatchingDateAndDeduplicatesQueue() throws {
+        var state = TodayFixtures.state(at: "11:30")
+        let todaySlot = TodayFixtures.stamp(TodayFixtures.at("00:00"))
+        let tomorrowSlot = TodayFixtures.stamp(TodayFixtures.at("00:00", day: 1))
+
+        let readyDay = Record(
+            id: "att-day-20261119",
+            kind: "~/prep/attachment",
+            properties: [
+                "targetSlot": .string(todaySlot),
+                "phase": "digest",
+                "status": "ready",
+                "badge": "Morning brief",
+                "title": "Morning brief · Thu 19 Nov",
+                "summary": "Heavy calendar afternoon with two PR reviews.",
+                "links": .array([
+                    .object(["id": "l-1", "label": "PR #104", "kind": "pr", "url": "https://github.com/acme/repo/pull/104"])
+                ]),
+                "sections": .array([
+                    .object(["id": "s-1", "title": "Top Priorities", "body": "- Review PR #104", "defaultOpen": true])
+                ]),
+                "actions": .array([
+                    .object(["id": "a-1", "kind": "mnemechat", "label": "Prep debrief notes", "prompt": "Prep notes"])
+                ]),
+                "updatedAt": .string(TodayFixtures.stamp(TodayFixtures.at("07:31"))),
+            ],
+            version: 2)
+        let tomorrowDay = Record(
+            id: "att-day-20261120",
+            kind: "~/prep/attachment",
+            properties: [
+                "targetSlot": .string(tomorrowSlot),
+                "phase": "digest",
+                "status": "ready",
+                "badge": "Morning brief",
+                "title": "Morning brief · Fri 20 Nov",
+            ],
+            version: 1)
+        let skippedDay = Record(
+            id: "att-day-skipped",
+            kind: "~/prep/attachment",
+            properties: [
+                "targetSlot": .string(todaySlot),
+                "phase": "digest",
+                "status": "skipped",
+                "badge": "Skipped brief",
+                "title": "Skipped brief",
+            ],
+            version: 1)
+        let requestedDigest = Record(
+            id: "att-day-extra",
+            kind: "~/prep/attachment",
+            properties: [
+                "targetSlot": .string(todaySlot),
+                "phase": "digest",
+                "status": "requested",
+                "badge": "Morning brief",
+                "title": "Refreshing brief",
+            ],
+            version: 1)
+        let queuedDigest = Record(
+            id: "att-day-queued",
+            kind: "~/prep/attachment",
+            properties: [
+                "targetSlot": .string(todaySlot),
+                "phase": "digest",
+                "status": "queued",
+                "badge": "Morning brief · 07:30",
+                "title": "Scheduled morning brief",
+            ],
+            version: 1)
+
+        for rec in [readyDay, tomorrowDay, skippedDay, requestedDigest, queuedDigest] {
+            state.linked.records[RecordFold.key(rec.kind, rec.id)] = rec
+        }
+
+        let app = TodayFixtures.present(state, at: "11:30")
+        #expect(app.island.now.dayBriefs.map(\.id) == ["att-day-20261119", "att-day-extra"])
+        let brief = try #require(app.island.now.dayBriefs.first)
+        #expect(brief.links.count == 1 && brief.sections.count == 1 && brief.actions.count == 1)
+        // Requested day brief stays out of queuedAttachments while queued morning brief remains in queue.
+        #expect(!app.island.now.queuedAttachments.contains { $0.id == "att-day-extra" })
+        #expect(app.island.now.queuedAttachments.contains { $0.id == "att-day-queued" })
+    }
 }

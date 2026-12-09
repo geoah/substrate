@@ -569,4 +569,41 @@ public struct Day: Sendable {
     public var queuedAttachments: [ContextAttachment] {
         attachments.filter(\.isActionableQueue)
     }
+
+    /// Day-level digest attachments (`phase == .digest` or `att-day-*` with no `target`) for `date`,
+    /// excluding skipped and still-queued items (queued briefs remain in `queuedAttachments`).
+    public func dayBriefAttachments(on date: Date, calendar: Calendar) -> [ContextAttachment] {
+        var utcCalendar = Calendar(identifier: .gregorian)
+        if let utc = TimeZone(secondsFromGMT: 0) {
+            utcCalendar.timeZone = utc
+        }
+        func dayAttachmentID(in cal: Calendar) -> String {
+            let parts = cal.dateComponents([.year, .month, .day], from: date)
+            return String(format: "att-day-%04d%02d%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+        }
+        let expectedLocalID = dayAttachmentID(in: calendar)
+        let expectedUTCID = dayAttachmentID(in: utcCalendar)
+        let statusRank: [ContextAttachment.Status: Int] = [
+            .ready: 0, .running: 1, .requested: 2, .waiting: 3, .error: 4,
+        ]
+        return attachments.filter { attachment in
+            guard attachment.target == nil || attachment.target?.isEmpty == true else { return false }
+            guard attachment.phase == .digest || attachment.id.hasPrefix("att-day-") else { return false }
+            guard attachment.status != .skipped && attachment.status != .queued else { return false }
+            if let slot = attachment.targetSlot {
+                return calendar.isDate(slot, inSameDayAs: date) || utcCalendar.isDate(slot, inSameDayAs: date)
+            }
+            if attachment.id.hasPrefix("att-day-") {
+                return attachment.id == expectedLocalID || attachment.id == expectedUTCID
+            }
+            if let updated = attachment.updatedAt {
+                return calendar.isDate(updated, inSameDayAs: date)
+            }
+            return false
+        }.sorted { lhs, rhs in
+            let lRank = (statusRank[lhs.status] ?? 9, -(lhs.updatedAt?.timeIntervalSince1970 ?? 0), lhs.id)
+            let rRank = (statusRank[rhs.status] ?? 9, -(rhs.updatedAt?.timeIntervalSince1970 ?? 0), rhs.id)
+            return lRank < rRank
+        }
+    }
 }
