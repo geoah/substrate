@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.133.0](https://github.com/geoah/substrate/compare/v0.132.0...v0.133.0) (2026-12-09)
+
+
+### Added
+
+* **today:** redesign 3-column workspace with inline contexts, actions, and playbooks ([#1604](https://github.com/geoah/substrate/issues/1604)) ([f1f10de](https://github.com/geoah/substrate/commit/f1f10deab4265eae6275140ff1ce97308f47db9c))
+
+
+### Fixed
+
+* **catalog:** admit single-segment triggers in published closures and drop built-in hubrisvoice ([#1602](https://github.com/geoah/substrate/issues/1602)) ([7bf88b7](https://github.com/geoah/substrate/commit/7bf88b794762195e64d00e2096b97495fd7d0fe2))
+
 ## [0.132.0](https://github.com/geoah/substrate/compare/v0.131.0...v0.132.0) (2026-12-08)
 
 
