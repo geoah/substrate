@@ -1066,17 +1066,8 @@ func (l *agentLoop) run(ctx context.Context) (res *substrate.AgentResult, err er
 	// before anything derives a context from this one.
 	ctx, joiners := withRunJoiners(ctx)
 	messages := l.compactAtOpen(ctx, l.opening)
-	// A stale/duplicate resume whose replayed history already ends on a completed
-	// assistant turn has nothing new to answer: settle ok without making a
-	// prefill completion request.
-	skipResume := false
-	if n := len(messages); n > 0 && messages[n-1].Role == llm.RoleAssistant && len(messages[n-1].ToolCalls) == 0 {
-		switch {
-		case l.in.resume && !l.in.continued && !l.in.unanswered:
-			skipResume = true
-		case l.in.continued || l.in.resume:
-			messages = append(messages, llm.Message{Role: llm.RoleUser, Content: continueNudge})
-		}
+	if n := len(messages); (l.in.continued || l.in.resume) && n > 0 && messages[n-1].Role == llm.RoleAssistant && len(messages[n-1].ToolCalls) == 0 {
+		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: continueNudge})
 	}
 
 	started := nowUTC()
@@ -1107,10 +1098,6 @@ func (l *agentLoop) run(ctx context.Context) (res *substrate.AgentResult, err er
 	maxToolCalls := ag.Budgets.MaxToolCalls
 loop:
 	for {
-		if skipResume {
-			status = threadOK
-			break
-		}
 		left := deadline.Sub(nowUTC())
 		if left <= 0 {
 			reason = deadlineReason(final)
