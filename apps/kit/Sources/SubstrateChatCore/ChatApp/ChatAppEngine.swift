@@ -122,10 +122,11 @@ extension ChatApp {
                 next.olderReading.remove(thread)
                 sought(&next, thread, found: false)
             }
-        case let .featuresRead(agents, records, push):
+        case let .featuresRead(agents, records, push, voice):
             featuresRead(&next, agents: agents, records: records)
             let listed = next.pushListed
             next.pushRevision = push
+            next.voiceRevision = voice
             // Read with every refresh, so at launch and whenever the app
             // comes to the front: the registration is checked each time.
             syncPush(&next)

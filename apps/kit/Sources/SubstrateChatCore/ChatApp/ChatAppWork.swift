@@ -241,7 +241,7 @@ extension ChatApp {
                         return Event(
                             .featuresRead(
                                 agents: discovery.feature("agents")?.revision ?? 0, records: discovery.feature("records")?.revision ?? 0,
-                                push: discovery.feature("push")?.revision ?? 0))
+                                push: discovery.feature("push")?.revision ?? 0, voice: discovery.feature("voice")?.revision ?? 0))
                     } catch is ServerError {
                         // The server's own answer: it has no such document.
                         return nil

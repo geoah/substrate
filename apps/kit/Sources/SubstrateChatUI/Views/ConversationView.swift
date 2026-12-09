@@ -32,7 +32,6 @@ struct ConversationView: View {
     @State private var keySheet: KeySheet?
     @State private var renaming = false
     @State private var newTitle = ""
-    @State private var liveVoiceOpen = false
 
     var body: some View {
         if let screen = host.conversation(key) {
@@ -84,7 +83,11 @@ struct ConversationView: View {
             if let spoken { AccessibilityNotification.Announcement(spoken).post() }
         }
         .sheet(item: $keySheet) { ProviderKeySheet(sheet: $0) }
-        .sheet(isPresented: $liveVoiceOpen) { liveVoiceSheet(screen) }
+        .onChange(of: host.liveVoice.threadId, initial: true) { _, tid in
+            if host.liveVoice.active, !tid.isEmpty, screen.thread == nil {
+                host.send(.show(thread: tid, scene: scene))
+            }
+        }
         .alert("Rename Chat", isPresented: $renaming) {
             TextField("Title", text: $newTitle)
             Button("Cancel", role: .cancel) {}
@@ -96,9 +99,12 @@ struct ConversationView: View {
 
     @ViewBuilder
     private func transcriptScroll(_ screen: ConversationScreen) -> some View {
+        let voiceActive = liveVoiceActive(for: screen)
+        let activeVoice = voiceActive ? host.liveVoice : nil
+        let voiceSupported = host.chats?.voiceEnabled == true && host.sessions.load() != nil && screen.agent != nil
         TranscriptScroll(
             opens: screen.opens, anchor: opening(screen), seeks: screen.seeks, sends: screen.sends, visit: screen.visit, above: screen.above,
-            last: TranscriptRows.lastRow(of: screen),
+            last: TranscriptRows.lastRow(of: screen, liveVoice: activeVoice),
             // Rows before the ones held are asked for by a row that comes
             // on screen, which in a stack laid out whole every row has.
             count: screen.older == nil ? screen.turns.count : .max,
@@ -107,7 +113,7 @@ struct ConversationView: View {
             released: { host.send(.followEnded(key: key, by: $0)) }
         ) {
             TranscriptStack {
-                TranscriptRows(screen: screen, key: key, onKey: { keySheet = host.chats?.keys[$0] }, act: act)
+                TranscriptRows(screen: screen, key: key, onKey: { keySheet = host.chats?.keys[$0] }, act: act, liveVoice: activeVoice)
             }
             .transcriptMargins()
             .environment(\.recordTitles, screen.titles)
@@ -134,26 +140,39 @@ struct ConversationView: View {
                         .overComposer()
                 }
                 ComposerBar(
-                    key: key, screen: screen, dictation: dictation, atBottom: atEnd,
+                    key: key, screen: screen, dictation: dictation,
+                    atBottom: atEnd,
                     jump: JumpToLatest(below: atEnd ? 0 : screen.messages(below: TranscriptPiece.lastTurn(among: seen, of: screen.turns))),
                     onJump: jump,
                     onKey: { keySheet = host.chats?.keys[$0] },
-                    onLiveVoice: (host.sessions.load() != nil && screen.agent != nil) ? { liveVoiceOpen = true } : nil
+                    liveVoice: host.liveVoice, liveVoiceActive: voiceActive, canLiveVoice: voiceSupported,
+                    onStartLiveVoice: { startLiveVoice(screen) },
+                    onStopLiveVoice: { host.liveVoice.stop() }
                 )
                 .equatable()
             }
         }
     }
 
-    @ViewBuilder
-    private func liveVoiceSheet(_ screen: ConversationScreen) -> some View {
-        if let session = host.sessions.load() {
-            LiveVoiceView(
+    private func liveVoiceActive(for screen: ConversationScreen) -> Bool {
+        let live = host.liveVoice
+        guard live.active else { return false }
+        if let thread = screen.thread {
+            return live.threadId == thread || live.boundThreadId == thread
+        }
+        return live.boundThreadId == nil && live.agent == screen.agent
+    }
+
+    private func startLiveVoice(_ screen: ConversationScreen) {
+        guard let session = host.sessions.load(), let agent = screen.agent else { return }
+        if dictation.active { dictation.cancel() }
+        let thread = screen.thread
+        Task {
+            await host.liveVoice.start(
                 server: session.server,
                 token: session.secret,
-                agent: screen.agent ?? "substrate.reamde.dev/assistant/moss",
-                agentName: screen.agentName,
-                initialThreadId: screen.thread
+                agent: agent,
+                threadId: thread
             )
         }
     }
@@ -916,9 +935,12 @@ struct TranscriptRows: View {
     let onKey: (String) -> Void
     /// What a failure's button does.
     let act: (FailureAction) -> Void
+    var liveVoice: LiveVoiceSession? = nil
 
     /// The ids the rows under the turns say where they stand by.
     static let technical = "technical"
+    static let liveVoiceUser = "liveVoice/user"
+    static let liveVoiceAssistant = "liveVoice/assistant"
     static func status(_ index: Int) -> String { "status/\(index)" }
 
     /// The id of the last row of a transcript that holds turns, among the
@@ -928,15 +950,57 @@ struct TranscriptRows: View {
     /// given must be less than the room. None before the turns are held,
     /// whatever stands under where they will be: the scroll view is made
     /// anew, and said to be laid out whole or not, when it first has one.
-    static func lastRow(of screen: ConversationScreen) -> String? {
+    private static func visibleFailures(
+        _ screen: ConversationScreen, liveVoice: LiveVoiceSession?
+    ) -> [String: FailurePresentation] {
+        guard let liveVoice, liveVoice.active, let last = screen.turns.last, case .user = last.body,
+            let failure = screen.failures.turns[last.id], failure.tone == .quiet, failure.button?.action == .resume
+        else { return screen.failures.turns }
+        var filtered = screen.failures.turns
+        filtered.removeValue(forKey: last.id)
+        return filtered
+    }
+
+    static func lastRow(of screen: ConversationScreen, liveVoice: LiveVoiceSession? = nil) -> String? {
+        if let liveVoice {
+            let provisional = provisionalVoice(screen.turns, liveVoice)
+            if provisional.assistant != nil { return liveVoiceAssistant }
+            if provisional.user != nil { return liveVoiceUser }
+        }
         guard !screen.turns.isEmpty else { return nil }
         if screen.technical != nil { return technical }
         if !screen.status.isEmpty { return status(screen.status.count - 1) }
-        return screen.approvals.last { screen.cards[$0]?.approval != nil } ?? TranscriptPiece.lastRow(of: screen.turns, failures: screen.failures.turns)
+        return screen.approvals.last { screen.cards[$0]?.approval != nil }
+            ?? TranscriptPiece.lastRow(of: screen.turns, failures: visibleFailures(screen, liveVoice: liveVoice))
+    }
+
+    private static func provisionalVoice(_ turns: [TurnPresentation], _ liveVoice: LiveVoiceSession) -> (user: String?, assistant: String?) {
+        let liveUser = liveVoice.liveUserText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let liveAssistant = liveVoice.liveAssistantText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var persistedTailUser: String?
+        var persistedTailAssistant: String?
+        if let last = turns.last {
+            switch last.body {
+            case let .user(u):
+                persistedTailUser = u.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            case let .assistant(a) where !liveAssistant.isEmpty:
+                persistedTailAssistant = (a.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if persistedTailAssistant == liveAssistant, turns.count >= 2, case let .user(u) = turns[turns.count - 2].body {
+                    persistedTailUser = u.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            default:
+                break
+            }
+        }
+        let userOut = (!liveUser.isEmpty && persistedTailUser != liveUser) ? liveUser : nil
+        let assistantOut = (!liveAssistant.isEmpty && persistedTailAssistant != liveAssistant) ? liveAssistant : nil
+        return (userOut, assistantOut)
     }
 
     var body: some View {
-        if let hero = screen.hero {
+        let provisional = liveVoice.map { Self.provisionalVoice(screen.turns, $0) } ?? (user: nil, assistant: nil)
+        let showsHero = screen.hero != nil && provisional.user == nil && provisional.assistant == nil
+        if let hero = screen.hero, showsHero {
             NewChatHeroView(
                 hero: hero, pick: { host.send(.fill($0), to: key) },
                 addKey: onKey)
@@ -944,10 +1008,46 @@ struct TranscriptRows: View {
         if let older = screen.older { OlderRowsRow(older: older, thread: screen.thread, arrived: screen.above?.count ?? 0).id(OlderRowsRow.row) }
         // A turn's failure is a card at that turn, a row under its last;
         // the "New" line is a row above the first turn that was not read.
-        ForEach(TranscriptPiece.pieces(of: screen.turns, failures: screen.failures.turns, newLine: screen.newLine, actions: screen.replyActions)) { piece in
+        ForEach(
+            TranscriptPiece.pieces(
+                of: screen.turns, failures: Self.visibleFailures(screen, liveVoice: liveVoice), newLine: screen.newLine,
+                actions: screen.replyActions)
+        ) { piece in
             TranscriptPieceView(piece: piece, cards: screen.cards, expandThinking: screen.expandThinking, act: act).placed(piece.id)
         }
-        if screen.typing {
+        if let liveVoice {
+            if let userText = provisional.user {
+                HStack {
+                    Spacer(minLength: ChatSize.bubbleGutter)
+                    Text(userText)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, ChatSpace.inset)
+                        .padding(.vertical, ChatSpace.inner)
+                        .background(ChatColours.bubbleStyle, in: .rect(cornerRadius: ChatRadius.bubble))
+                        .opacity(liveVoice.liveUserFinal ? 1 : ChatColours.pending)
+                }
+                .placed(Self.liveVoiceUser)
+            }
+            if liveVoice.phase == .thinking, provisional.assistant == nil {
+                TypingDots()
+            }
+            if let assistantText = provisional.assistant {
+                Text(assistantText + (liveVoice.liveAssistantInterrupted ? " (interrupted)" : ""))
+                    .font(ChatType.body)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .placed(Self.liveVoiceAssistant)
+            }
+            if let summary = liveVoice.mossSummary, !summary.isEmpty {
+                HStack(spacing: ChatSpace.beside) {
+                    ProgressView().controlSize(.small)
+                    Text(summary)
+                        .font(ChatType.detail)
+                        .ink(.quiet, on: .page)
+                }
+            }
+        }
+        if screen.typing, liveVoice?.phase != .thinking || provisional.assistant != nil {
             TypingDots()
         }
         // A sub-agent's asks: its own tool rows are in its own

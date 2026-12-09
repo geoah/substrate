@@ -32,7 +32,11 @@ struct ComposerBar: View {
     let jump: JumpToLatest
     let onJump: () -> Void
     let onKey: (String) -> Void
-    var onLiveVoice: (() -> Void)? = nil
+    let liveVoice: LiveVoiceSession
+    let liveVoiceActive: Bool
+    let canLiveVoice: Bool
+    let onStartLiveVoice: () -> Void
+    let onStopLiveVoice: () -> Void
     @Environment(\.draftField) private var draftField
     @Environment(\.newChatTakesKeyboard) private var takesKeyboard
     @State private var text = ""
@@ -124,7 +128,10 @@ struct ComposerBar: View {
                     }
                 }
             }
-            .motion(.status, value: ComposerShape(atBottom: atBottom, jump: jump, empty: empty, streaming: screen.streaming, listening: dictation.active))
+            .motion(
+                .status,
+                value: ComposerShape(
+                    atBottom: atBottom, jump: jump, empty: empty, streaming: screen.streaming, listening: dictation.active, liveVoice: liveVoiceActive))
         }
         .motion(.status, value: composer.status?.kind)
         .padding(.horizontal, ChatSpace.gutter)
@@ -189,7 +196,7 @@ struct ComposerBar: View {
     /// Whether anything stands over the field.
     private var noted: Bool {
         composer.keyless != nil || composer.answering != nil || composer.status != nil || reason != nil || dictation.problem != nil
-            || (dictation.active && dictation.notice != nil)
+            || (dictation.active && dictation.notice != nil) || liveVoiceActive || (!liveVoiceActive && liveVoice.errorMessage != nil)
     }
 
     /// What stands over the field, each line whole at any text size. The
@@ -203,6 +210,12 @@ struct ComposerBar: View {
         if let note = composer.answering {
             AnsweringNoteView(note: note, asking: !size.isAccessibilitySize) { host.send(.showOptions, to: key) }
                 .arrives()
+        }
+        if liveVoiceActive {
+            liveVoiceLine
+                .arrives()
+        } else if let problem = liveVoice.errorMessage {
+            line(Text(problem).ink(.tone(.critical), on: .field))
         }
         if let status = composer.status {
             ComposerStatusLine(status: status)
@@ -219,6 +232,29 @@ struct ComposerBar: View {
         } else if dictation.active, let notice = dictation.notice {
             line(Text(notice).ink(.quiet, on: .field))
         }
+    }
+
+    private var liveVoiceLine: some View {
+        HStack(spacing: ChatSpace.words) {
+            Image(systemName: "waveform")
+                .imageScale(.small)
+                .pulses(while: !liveVoice.isMuted && liveVoice.phase != .idle)
+                .ink(.accent, on: .field)
+                .growing(to: .actionMark)
+            Text(liveVoice.isMuted && liveVoice.phase == .listening ? "Muted" : liveVoice.phase.label)
+                .font(ChatType.caption)
+                .ink(.quiet, on: .field)
+            Spacer(minLength: 0)
+            if liveVoice.phase == .speaking {
+                Button("Interrupt") {
+                    liveVoice.bargeIn()
+                }
+                .font(ChatType.noteStrong)
+                .ink(.accent, on: .field)
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, ChatSpace.edge)
     }
 
     private func line(_ words: Text) -> some View {
@@ -240,11 +276,14 @@ struct ComposerBar: View {
     }
 
     private var typing: some View {
-        HStack(alignment: .bottom, spacing: ChatSpace.beside) {
+        HStack(alignment: liveVoiceActive ? .center : .bottom, spacing: ChatSpace.beside) {
             if dictation.active {
                 listening
             } else {
-                TextField(composer.placeholder, text: $text, selection: $selection, axis: .vertical)
+                if liveVoiceActive {
+                    LevelMeter(level: liveVoice.audioLevel)
+                }
+                TextField(liveVoiceActive ? "Speak or type a note…" : composer.placeholder, text: $text, selection: $selection, axis: .vertical)
                     .textFieldStyle(.plain)
                     // Fewer lines at the accessibility text sizes, where
                     // eight would be the screen: the lines over the field
@@ -267,14 +306,14 @@ struct ComposerBar: View {
                             return .ignored
                         }
                     }
-                if !empty {
+                if !empty, !liveVoiceActive {
                     micButton
                 }
             }
         }
         // The microphone's target reaches the field's edge; anything else
         // stands off it.
-        .padding(.trailing, !dictation.active && !empty ? 0 : ChatSpace.beside)
+        .padding(.trailing, !dictation.active && !empty && !liveVoiceActive ? 0 : ChatSpace.beside)
     }
 
     /// What is being heard: the finalized words, then the guess, dimmed.
@@ -326,7 +365,23 @@ struct ComposerBar: View {
     // MARK: The trailing button
 
     @ViewBuilder private var trailing: some View {
-        if screen.streaming {
+        if liveVoiceActive {
+            if !empty {
+                round("arrow.up", tint: .accentFill, label: "Send", id: "send") { send() }
+                    .sendShortcut(on: .current)
+                    .arrives(.grow)
+            } else {
+                round(
+                    liveVoice.isMuted ? "mic.slash.fill" : "mic.fill",
+                    tint: liveVoice.isMuted ? .destructiveFill : nil,
+                    label: liveVoice.isMuted ? "Unmute" : "Mute",
+                    id: "voice-mute"
+                ) {
+                    liveVoice.toggleMute()
+                }
+            }
+            round("xmark", tint: .destructiveFill, label: "End Live Voice", id: "live-voice") { onStopLiveVoice() }
+        } else if screen.streaming {
             // Where the server takes a message into a running turn, Send
             // stands beside Stop once something is typed; elsewhere only
             // Stop is offered until the reply ends.
@@ -343,8 +398,8 @@ struct ComposerBar: View {
             .disabled(screen.stopping)
             .accessibilityHint(composer.queued ?? "")
         } else if dictation.active || empty {
-            if !dictation.active, let onLiveVoice {
-                round("waveform", tint: nil, label: "Live Voice", id: "live-voice") { onLiveVoice() }
+            if !dictation.active, canLiveVoice {
+                round("waveform", tint: nil, label: "Live Voice", id: "live-voice") { onStartLiveVoice() }
             }
             // One view while the field is empty or heard into, so a hold
             // that starts listening still hears its own release.
@@ -420,6 +475,14 @@ struct ComposerBar: View {
     }
 
     private func send() {
+        if liveVoiceActive {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            liveVoice.sendText(trimmed)
+            text = ""
+            sent += 1
+            return
+        }
         Task {
             if dictation.active {
                 talking = false
@@ -454,6 +517,9 @@ struct ComposerBar: View {
 
     private func startListening() async {
         focused = false
+        if liveVoiceActive {
+            onStopLiveVoice()
+        }
         await dictation.start(localeID: host.chats?.settings.voiceLocale, using: host.speech)
     }
 
@@ -531,6 +597,7 @@ private struct ComposerShape: Equatable {
     var empty: Bool
     var streaming: Bool
     var listening: Bool
+    var liveVoice: Bool
 }
 
 extension ComposerBar: @MainActor Equatable {
@@ -539,7 +606,9 @@ extension ComposerBar: @MainActor Equatable {
             && lhs.screen.stopping == rhs.screen.stopping && lhs.screen.agent == rhs.screen.agent
             && lhs.screen.thread == rhs.screen.thread && lhs.atBottom == rhs.atBottom && lhs.jump == rhs.jump
             && lhs.dictation === rhs.dictation
-            && (lhs.onLiveVoice == nil) == (rhs.onLiveVoice == nil)
+            && lhs.liveVoice === rhs.liveVoice
+            && lhs.liveVoiceActive == rhs.liveVoiceActive
+            && lhs.canLiveVoice == rhs.canLiveVoice
     }
 }
 

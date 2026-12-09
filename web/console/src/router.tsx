@@ -51,7 +51,6 @@ import { ProviderPage } from "@/pages/provider"
 import { ConsoleSettingsPage } from "@/pages/console-settings"
 import { OwnerNamePage } from "@/pages/owner-name"
 import { AssistantsPage } from "@/pages/assistants"
-import { VoicePage } from "@/pages/voice"
 import { AppletPage, AppletsPage, StandaloneAppletPage } from "@/pages/applets"
 import { appletSearch } from "@/lib/applet-location"
 
@@ -376,24 +375,6 @@ export const agentRoute = createRoute({
   component: AgentPage,
 })
 
-const voiceRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: "/voice",
-  validateSearch: (search: Record<string, unknown>): { thread?: string } => ({
-    thread: searchText(search.thread),
-  }),
-  component: VoicePage,
-})
-
-const voiceAgentRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: "/voice/$agent",
-  validateSearch: (search: Record<string, unknown>): { thread?: string } => ({
-    thread: searchText(search.thread),
-  }),
-  component: VoicePage,
-})
-
 export const appletsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/applets",
@@ -597,8 +578,6 @@ const routeTree = rootRoute.addChildren([
     bundleSettingsRoute,
     agentsRoute,
     agentRoute,
-    voiceRoute,
-    voiceAgentRoute,
     appletsRoute,
     appletRoute,
     mergeRequestDetailRoute,

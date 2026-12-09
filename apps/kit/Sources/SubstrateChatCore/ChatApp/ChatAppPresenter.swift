@@ -151,7 +151,7 @@ extension ChatApp {
         kept.keep(under: "chat/") { name in conversations[ChildKey(String(name.dropFirst("chat/".count).prefix { $0 != "/" }))] != nil }
         let settings = kept.part("settings", reading: state.settled) { self.settings(state) }
         return ChatPresentation(
-            signedIn: state.session != nil, canChat: state.session?.canChat ?? true,
+            signedIn: state.session != nil, canChat: state.session?.canChat ?? true, voiceEnabled: state.voiceListed,
             host: state.session.map { ServerAddress.display($0.server) } ?? "", list: list, scenes: scenes,
             routePending: state.route != nil, onScreen: framed.onScreen, streaming: framed.streaming, conversations: conversations,
             offered: framed.offered, defaultAgent: framed.defaultAgent, settings: settings, unread: listed.unread,

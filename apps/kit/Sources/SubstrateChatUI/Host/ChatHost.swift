@@ -89,6 +89,8 @@ public final class ChatHost {
     /// Where the microphone's speech becomes text: the owner's choice in
     /// Settings, read at each start.
     public let speech: SpeechConfiguration
+    /// Shared live bidirectional voice session hosted by the active chat window.
+    public let liveVoice = LiveVoiceSession()
 
     public struct ListVoice: Equatable {
         /// A tap opened it listening, and the listening ends in a send.
@@ -312,6 +314,7 @@ public final class ChatHost {
     /// token is revoked in the background, and one the server does not
     /// answer for now is tried again at the next launch.
     func signOut() {
+        liveVoice.stop()
         send(.forgetOnSignOut(true))
         model.send(.signOut)
     }
@@ -319,6 +322,7 @@ public final class ChatHost {
     /// After the server refused the token: back to sign-in, keeping the
     /// saved chats, which the same repository signing in again reuses.
     func signInAgain() {
+        liveVoice.stop()
         send(.forgetOnSignOut(false))
         model.send(.signOut)
     }

@@ -480,6 +480,10 @@ export class ConsoleVoiceClient {
   sendText(text: string): void {
     const trimmed = text.trim()
     if (!trimmed) return
+    this.upsertTranscript("user", trimmed, true)
+    if (this.snapshot.phase === "listening") {
+      this.update({ phase: "thinking" })
+    }
     this.sendControl({ type: "text", text: trimmed, turnComplete: true })
   }
 

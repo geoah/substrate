@@ -37,11 +37,13 @@ public enum LiveVoicePhase: String, Equatable, Sendable {
 @Observable
 public final class LiveVoiceSession {
     public private(set) var phase: LiveVoicePhase = .idle
+    public var active: Bool { phase != .idle && phase != .error }
     public private(set) var isMuted = false
     public private(set) var epoch: UInt32 = 1
     public private(set) var playedMs = 0
     public private(set) var audioLevel: Float = 0
     public private(set) var threadId = ""
+    public private(set) var boundThreadId: String?
     public private(set) var sessionId = ""
     public private(set) var agent = ""
     public private(set) var voiceName = ""
@@ -49,6 +51,12 @@ public final class LiveVoiceSession {
     public private(set) var mossSummary: String?
     public private(set) var pendingApprovals: [LiveVoicePendingApproval] = []
     public private(set) var transcript: [LiveVoiceTranscriptEntry] = []
+    public private(set) var liveUserText = ""
+    public private(set) var liveUserFinal = false
+    public private(set) var liveAssistantText = ""
+    public private(set) var liveAssistantFinal = false
+    public private(set) var liveAssistantInterrupted = false
+    public private(set) var liveRevision = 0
     public private(set) var errorMessage: String?
 
     private var urlSession: URLSession?
@@ -74,6 +82,7 @@ public final class LiveVoiceSession {
         phase = .connecting
         errorMessage = nil
         agent = agentIdentity
+        boundThreadId = threadId
 
         do {
             #if canImport(AVFoundation)
@@ -179,13 +188,30 @@ public final class LiveVoiceSession {
         ])
     }
 
+    public func clearError() {
+        errorMessage = nil
+        if phase == .error {
+            phase = .idle
+        }
+    }
+
     public func sendText(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        liveUserText = trimmed
+        liveUserFinal = true
+        liveAssistantText = ""
+        liveAssistantFinal = false
+        liveAssistantInterrupted = false
+        if pendingApprovals.isEmpty {
+            phase = .thinking
+        }
+        liveRevision += 1
+        upsertTranscript(role: .user, text: trimmed, isFinal: true)
         sendControlJSON(["type": "text", "text": trimmed, "turnComplete": true])
     }
 
-    public func stop() {
+    public func stop(preserveError: Bool = false) {
         receiveTask?.cancel()
         receiveTask = nil
         webSocketTask?.cancel(with: .normalClosure, reason: nil)
@@ -197,7 +223,23 @@ public final class LiveVoiceSession {
         audioEngine = nil
         #endif
         audioLevel = 0
-        if phase != .error {
+        isMuted = false
+        threadId = ""
+        boundThreadId = nil
+        sessionId = ""
+        resumed = false
+        mossSummary = nil
+        pendingApprovals = []
+        transcript = []
+        liveUserText = ""
+        liveUserFinal = false
+        liveAssistantText = ""
+        liveAssistantFinal = false
+        liveAssistantInterrupted = false
+        if !preserveError {
+            errorMessage = nil
+            phase = .idle
+        } else if phase != .error {
             phase = .idle
         }
     }
@@ -229,30 +271,50 @@ public final class LiveVoiceSession {
         case let .sessionReady(sid, tid, ag, voice, _, isResumed):
             sessionId = sid
             threadId = tid
+            if !tid.isEmpty {
+                boundThreadId = tid
+            }
             agent = ag
             voiceName = voice
             resumed = isResumed
             phase = .listening
+            liveRevision += 1
         case .sessionEnded:
             stop()
         case let .transcriptUser(text, isFinal):
+            if liveUserFinal, !liveAssistantText.isEmpty || liveAssistantFinal {
+                liveAssistantText = ""
+                liveAssistantFinal = false
+                liveAssistantInterrupted = false
+            }
+            liveUserText = text
+            liveUserFinal = isFinal
             upsertTranscript(role: .user, text: text, isFinal: isFinal)
             if isFinal, phase == .listening {
                 phase = .thinking
             }
+            liveRevision += 1
         case let .transcriptAssistant(text, isFinal, interrupted, spoken):
+            liveAssistantText = text
+            liveAssistantFinal = isFinal
+            liveAssistantInterrupted = interrupted
             upsertTranscript(role: .assistant, text: text, isFinal: isFinal, interrupted: interrupted, spokenMs: spoken)
             if !isFinal, phase == .thinking {
                 phase = .speaking
             }
+            liveRevision += 1
         case let .turnInterrupted(nextEpoch, played):
             epoch = nextEpoch
             playedMs = played
+            liveAssistantInterrupted = true
+            liveAssistantFinal = true
             #if canImport(AVFoundation)
             _ = audioEngine?.flushPlayback(nextEpoch: nextEpoch)
             #endif
             phase = .listening
+            liveRevision += 1
         case .turnComplete:
+            liveAssistantFinal = true
             if !pendingApprovals.isEmpty {
                 phase = .approval
             } else if mossSummary != nil {
@@ -260,18 +322,22 @@ public final class LiveVoiceSession {
             } else {
                 phase = .listening
             }
+            liveRevision += 1
         case let .mossWorking(summary):
             mossSummary = summary
             phase = .working
+            liveRevision += 1
         case .mossProgress:
             break
         case .mossDone:
             mossSummary = nil
             phase = pendingApprovals.isEmpty ? .listening : .approval
+            liveRevision += 1
         case let .approvalPending(item):
             pendingApprovals.removeAll { $0.id == item.id }
             pendingApprovals.append(item)
             phase = .approval
+            liveRevision += 1
         case let .approvalResolved(kind, id, via, to):
             pendingApprovals.removeAll { $0.id == id }
             let short = kind.split(separator: "/").last.map(String.init) ?? "item"
@@ -283,15 +349,18 @@ public final class LiveVoiceSession {
             } else {
                 phase = .listening
             }
+            liveRevision += 1
         case let .proactiveNote(summary):
             upsertTranscript(role: .system, text: summary, isFinal: true)
+            liveRevision += 1
         case let .error(message, _, fatal):
             if fatal {
                 errorMessage = message
                 phase = .error
-                stop()
+                stop(preserveError: true)
             } else {
                 upsertTranscript(role: .system, text: message, isFinal: true)
+                liveRevision += 1
             }
         case .ignored:
             break
@@ -350,6 +419,9 @@ public final class LiveVoiceSession {
         let (data, response) = try await URLSession.shared.data(for: req)
         guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 404 {
+                throw SpeechProblem("This server doesn't support live voice yet.")
+            }
             throw SpeechProblem("Voice authentication ticket request failed (\(code)).")
         }
         return try JSONDecoder().decode(LiveVoiceTicket.self, from: data)

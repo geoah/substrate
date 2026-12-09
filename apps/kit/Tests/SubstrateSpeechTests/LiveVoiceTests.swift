@@ -92,4 +92,58 @@ struct LiveVoiceTests {
         #expect(session.pendingApprovals.isEmpty)
         #expect(session.phase == .working)
     }
+
+    @Test("Inline streaming fields track active turns, silent text, and reset cleanly on next turn and stop")
+    @MainActor
+    func inlineStreamingStateTransitions() throws {
+        let session = LiveVoiceSession()
+        #expect(!session.active)
+
+        session.handleServerEvent(
+            .sessionReady(
+                sessionId: "s1",
+                threadId: "th-1",
+                agent: "substrate.reamde.dev/assistant/moss",
+                voice: "Aoede",
+                codec: "pcm16",
+                resumed: false
+            ))
+        #expect(session.active)
+        #expect(session.boundThreadId == "th-1")
+
+        session.handleServerEvent(.transcriptUser(text: "Check my", isFinal: false))
+        #expect(session.liveUserText == "Check my")
+        #expect(!session.liveUserFinal)
+
+        session.handleServerEvent(.transcriptUser(text: "Check my schedule", isFinal: true))
+        #expect(session.liveUserFinal)
+        #expect(session.phase == .thinking)
+
+        session.handleServerEvent(.transcriptAssistant(text: "You have two meetings.", isFinal: false, interrupted: false, spokenMs: nil))
+        #expect(session.phase == .speaking)
+        #expect(session.liveAssistantText == "You have two meetings.")
+        #expect(!session.liveAssistantFinal)
+
+        session.handleServerEvent(.turnComplete(epoch: 1))
+        #expect(session.liveAssistantFinal)
+        #expect(session.phase == .listening)
+
+        // Starting the next spoken turn clears the completed assistant provisional text.
+        session.handleServerEvent(.transcriptUser(text: "Thanks", isFinal: false))
+        #expect(session.liveUserText == "Thanks")
+        #expect(session.liveAssistantText.isEmpty)
+        #expect(!session.liveAssistantFinal)
+
+        // Silent typed note sets user turn and clears assistant provisional text.
+        session.sendText("Follow up tomorrow")
+        #expect(session.liveUserText == "Follow up tomorrow")
+        #expect(session.liveUserFinal)
+        #expect(session.liveAssistantText.isEmpty)
+
+        session.stop()
+        #expect(!session.active)
+        #expect(session.boundThreadId == nil)
+        #expect(session.liveUserText.isEmpty)
+        #expect(session.liveAssistantText.isEmpty)
+    }
 }

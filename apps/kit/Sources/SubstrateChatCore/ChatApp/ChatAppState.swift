@@ -565,6 +565,10 @@ public struct ChatAppState: Codable, Equatable, Sendable {
     /// The `push` feature's revision, from the server's discovery document;
     /// nil until it is read, when the app registers nowhere.
     var pushRevision: Int?
+    /// The `voice` feature's revision, from the server's discovery document;
+    /// nil until it is read.
+    var voiceRevision: Int?
+    var voiceListed: Bool { (voiceRevision ?? 0) >= 1 }
     /// What the install's registration with its publisher's relay says of
     /// itself: read with the folder, then after each attempt to register.
     var push: PushFacts?

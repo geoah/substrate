@@ -71,21 +71,6 @@ enum ChatMotion {
     /// How long a control says it did what it does: Copy as a check.
     static let confirms: Duration = .seconds(1.5)
 
-    /// Breathing, halo scale, and thinking spin for the live voice orb,
-    /// held still when Reduce Motion is enabled.
-    @MainActor static func voiceOrbTransform(
-        time: Double, level: Float, muted: Bool, spinning: Bool
-    ) -> (breathe: Double, halo: Double, rotation: Double) {
-        let amp = muted ? 0.0 : Double(min(1, level))
-        if reduced {
-            return (1.0 + amp * 0.08, 1.08 + amp * 0.12, 0)
-        }
-        let breathe = 1.0 + sin(time * 2.1) * 0.035 + amp * 0.24
-        let halo = 1.2 + sin(time * 1.4) * 0.06 + amp * 0.42
-        let rotation = spinning ? (time * 48).truncatingRemainder(dividingBy: 360) : 0
-        return (breathe, halo, rotation)
-    }
-
     // MARK: Whether
 
     /// The device asks for less motion.

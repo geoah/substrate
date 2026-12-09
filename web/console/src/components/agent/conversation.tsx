@@ -142,11 +142,17 @@ import {
   transcriptOf,
   type LiveOverlay,
   type Placement,
+  type TurnView,
 } from "@/lib/api/transcript"
 import { ApiError, type SubstrateRecord } from "@/lib/api/types"
 import { APPROVAL_KIND } from "@/lib/core-kinds"
 import { splitRecordPath } from "@/lib/record-path"
 import { cn } from "@/lib/utils"
+import {
+  ConsoleVoiceClient,
+  fetchConsoleVoiceCapabilities,
+  type ConsoleVoiceSnapshot,
+} from "@/lib/voice-client"
 import { CopyButton } from "@/components/identity/copy-button"
 import {
   addUnsent,
@@ -399,6 +405,96 @@ function OutcomeNote({
   )
 }
 
+const INITIAL_VOICE_SNAPSHOT: ConsoleVoiceSnapshot = {
+  phase: "idle",
+  muted: false,
+  epoch: 1,
+  playedMs: 0,
+  audioLevel: 0,
+  resumed: false,
+  mossTools: [],
+  pendingApprovals: [],
+  transcript: [],
+}
+
+/** Merge unpersisted in-flight voice user/assistant items onto persisted
+ * turns so voice speech renders through the standard Transcript component
+ * without doubling once real llm/message rows arrive. */
+function withProvisionalVoiceTurns(
+  baseTurns: TurnView[],
+  voiceActive: boolean,
+  voiceSnap: ConsoleVoiceSnapshot
+): {
+  turns: TurnView[]
+  voiceLiveKey?: string
+} {
+  if (!voiceActive) return { turns: baseTurns }
+  let tailUserIdx = -1
+  for (let i = voiceSnap.transcript.length - 1; i >= 0; i--) {
+    if (voiceSnap.transcript[i]?.role === "user") {
+      tailUserIdx = i
+      break
+    }
+  }
+  const tailUser = tailUserIdx >= 0 ? voiceSnap.transcript[tailUserIdx] : undefined
+  const afterUser =
+    tailUserIdx >= 0
+      ? voiceSnap.transcript.slice(tailUserIdx + 1)
+      : voiceSnap.transcript
+  const tailAssistant = [...afterUser]
+    .reverse()
+    .find((t) => t.role === "assistant")
+
+  const liveUser = tailUser?.text.trim() ?? ""
+  const liveAssistant = tailAssistant?.text.trim() ?? ""
+
+  let persistedTailUser = ""
+  let persistedTailAssistant = ""
+  const lastTurn = baseTurns[baseTurns.length - 1]
+  if (lastTurn?.role === "user") {
+    persistedTailUser = lastTurn.content.trim()
+  } else if (lastTurn?.role === "assistant" && liveAssistant) {
+    persistedTailAssistant = lastTurn.content.trim()
+    const prevTurn = baseTurns[baseTurns.length - 2]
+    if (
+      persistedTailAssistant === liveAssistant &&
+      prevTurn?.role === "user"
+    ) {
+      persistedTailUser = prevTurn.content.trim()
+    }
+  }
+
+  const out = [...baseTurns]
+  let voiceLiveKey: string | undefined
+  if (liveUser && persistedTailUser !== liveUser) {
+    out.push({
+      key: `voice-${tailUser!.id}`,
+      role: "user",
+      content: liveUser,
+      tools: [],
+    })
+  }
+  if (liveAssistant && persistedTailAssistant !== liveAssistant) {
+    const k = `voice-${tailAssistant!.id}`
+    out.push({
+      key: k,
+      role: "assistant",
+      content: `${liveAssistant}${tailAssistant?.interrupted ? " (interrupted)" : ""}`,
+      tools: [],
+    })
+    if (!tailAssistant?.final) voiceLiveKey = k
+  } else if (voiceSnap.phase === "thinking" && !liveAssistant) {
+    voiceLiveKey = "voice-thinking"
+    out.push({
+      key: voiceLiveKey,
+      role: "assistant",
+      content: "",
+      tools: [],
+    })
+  }
+  return { turns: out, voiceLiveKey }
+}
+
 export function Conversation({
   agentId,
   agent,
@@ -525,6 +621,30 @@ export function Conversation({
   // moment later; reading it from here keeps the run's next turn on it.
   const [minted, setMinted] = useState("")
   const current = thread || minted
+  const voiceSupported =
+    Boolean(discovery.data) && hasFeature(discovery.data, "voice")
+  const agentVoiceConfigured =
+    typeof agent?.properties.voice === "object" &&
+    agent.properties.voice !== null
+  const voiceCapabilities = useQuery({
+    queryKey: ["voice-capabilities"],
+    queryFn: () => fetchConsoleVoiceCapabilities(),
+    enabled: voiceSupported && agentVoiceConfigured,
+  })
+  const voiceCap = voiceCapabilities.data?.find((a) => a.agent === agentId)
+  const voiceAvailable =
+    voiceSupported &&
+    agentVoiceConfigured &&
+    (voiceCap ? voiceCap.ready : !voiceCapabilities.isError)
+  const [voiceSnap, setVoiceSnap] = useState<ConsoleVoiceSnapshot>(
+    INITIAL_VOICE_SNAPSHOT
+  )
+  const voiceActive =
+    voiceSnap.phase !== "idle" && voiceSnap.phase !== "error"
+  const voiceClientRef = useRef<ConsoleVoiceClient | null>(null)
+  const voiceThreadRef = useRef("")
+  const onThreadRef = useRef(onThread)
+  onThreadRef.current = onThread
 
   // Sends that started no turn: refused by the server, or of unknown
   // delivery, which reads differently from an agent that could not answer.
@@ -609,9 +729,23 @@ export function Conversation({
       const waits = queueTimersRef.current
       for (const timer of waits) clearTimeout(timer)
       waits.clear()
+      void voiceClientRef.current?.stop()
+      voiceClientRef.current = null
     },
     []
   )
+  useEffect(() => {
+    if (
+      voiceActive &&
+      thread &&
+      voiceThreadRef.current &&
+      thread !== voiceThreadRef.current
+    ) {
+      void voiceClientRef.current?.stop()
+      voiceClientRef.current = null
+      setVoiceSnap(INITIAL_VOICE_SNAPSHOT)
+    }
+  }, [thread, voiceActive])
 
   // A sub-agent's call that waits for the owner is asked on this
   // conversation, but its tool row is in the sub-agent's own thread, which
@@ -625,9 +759,14 @@ export function Conversation({
   // decision or a background job resumes claims the thread, and the page
   // attaches to it as it would to a turn it sent; a turn running elsewhere
   // (a triggered run) settles and the page reads it.
-  useLiveRecords(current ? [APPROVAL_KIND, `${LLM_PACKAGE}/thread`] : [], [
-    ["records"],
-  ])
+  useLiveRecords(
+    current
+      ? voiceActive
+        ? [APPROVAL_KIND, `${LLM_PACKAGE}/thread`, `${LLM_PACKAGE}/message`]
+        : [APPROVAL_KIND, `${LLM_PACKAGE}/thread`]
+      : [],
+    [["records"]]
+  )
   const subagentApprovals = (approvals.data?.records ?? [])
     .filter((r) => Boolean(r.properties.requestedIn))
     .map((r) => r.id)
@@ -668,12 +807,14 @@ export function Conversation({
   const shownLive = positions ? liveBeyond(live, rows) : live.turns
   // A call the rows declare has its one card there; the stream's result for
   // it, where its result row is not read yet, is shown on that card.
-  const turns = handedOver
+  const baseTurns = handedOver
     ? transcriptOf(persisted)
     : [
         ...transcriptOf(persisted, positions ? liveCalls(live) : undefined),
         ...shownLive,
       ]
+  const voiceMerged = withProvisionalVoiceTurns(baseTurns, voiceActive, voiceSnap)
+  const turns = voiceMerged.turns
   // A run that has settled but whose rows have not arrived is still busy: a
   // send in that window would push onto an overlay the refetch is about to
   // duplicate.
@@ -693,9 +834,53 @@ export function Conversation({
   const waitingCount = streaming
     ? live.turns.filter((t) => t.queued === "waiting").length
     : 0
-  const liveKey = streaming
-    ? [...shownLive].reverse().find((t) => t.role === "assistant")?.key
-    : undefined
+  const liveKey =
+    voiceMerged.voiceLiveKey ??
+    (streaming
+      ? [...shownLive].reverse().find((t) => t.role === "assistant")?.key
+      : undefined)
+
+  async function toggleVoice() {
+    if (voiceActive) {
+      await voiceClientRef.current?.stop()
+      voiceClientRef.current = null
+      voiceThreadRef.current = ""
+      setVoiceSnap(INITIAL_VOICE_SNAPSHOT)
+      return
+    }
+    if (!agentId) return
+    await voiceClientRef.current?.stop()
+    voiceThreadRef.current = current
+    const vc = new ConsoleVoiceClient({
+      agent: agentId,
+      threadId: current || undefined,
+      onStateChange: (next) => {
+        setVoiceSnap(next)
+        if (next.threadId && next.threadId !== voiceThreadRef.current) {
+          voiceThreadRef.current = next.threadId
+          if (!current) {
+            setMinted(next.threadId)
+            onThreadRef.current(next.threadId)
+          }
+          void client.invalidateQueries({ queryKey: THREAD_LISTS_KEY })
+          void client.invalidateQueries({ queryKey: ["records"] })
+        }
+        if (
+          next.phase === "thinking" ||
+          next.phase === "listening" ||
+          next.mossSummary
+        ) {
+          void client.invalidateQueries({ queryKey: ["records"] })
+        }
+      },
+    })
+    voiceClientRef.current = vc
+    try {
+      await vc.start()
+    } catch {
+      // Error surfaced via voiceSnap.error.
+    }
+  }
 
   // The view follows the bottom of the conversation — as turns arrive and as
   // cards below them finish loading — until the reader scrolls up, and
@@ -1069,7 +1254,13 @@ export function Conversation({
   function send(text = draft, again?: SentRequest) {
     const message = text.trim()
     const to = again?.agent ?? agentId
-    if (!message || !to || keylessProvider) return
+    if (!message) return
+    if (voiceActive && !again) {
+      voiceClientRef.current?.sendText(message)
+      onDraft("")
+      return
+    }
+    if (!to || keylessProvider) return
     // While a turn runs, what is typed joins it; a message sent again is a
     // turn of its own and waits like one.
     if (!again && canQueue) {
@@ -1524,7 +1715,7 @@ export function Conversation({
           typeof threadRecord.properties.provider === "string"
             ? threadRecord.properties.provider
             : undefined
-        ) ?? unansweredOutcome(everyRow, name))
+        ) ?? (voiceActive ? undefined : unansweredOutcome(everyRow, name)))
       : undefined
   // A turn that was stopped, failed or ran out of room may have left a
   // message unread, one sent while it ran: the note says so, and that going
@@ -1659,6 +1850,19 @@ export function Conversation({
                 }
               />
             )}
+            {voiceSnap.phase === "error" && voiceSnap.error && (
+              <div
+                role="alert"
+                className="rounded-lg border border-destructive/30 bg-bad-soft px-3.5 py-2.5 text-[13px] text-destructive"
+              >
+                {voiceSnap.error}
+              </div>
+            )}
+            {voiceActive && voiceSnap.mossSummary && (
+              <p role="status" className="text-sm text-muted-foreground">
+                Moss is working: {voiceSnap.mossSummary}
+              </p>
+            )}
             {goOnError && outcome && (
               <div
                 role="alert"
@@ -1784,6 +1988,15 @@ export function Conversation({
             queues={canQueue}
             blockedReason={blockedReason}
             disabled={!agentId || Boolean(keylessProvider)}
+            voiceAvailable={voiceAvailable}
+            voiceActive={voiceActive}
+            voicePhase={voiceSnap.phase}
+            voiceMuted={voiceSnap.muted}
+            onVoiceToggle={() => void toggleVoice()}
+            onVoiceMuteToggle={() =>
+              voiceClientRef.current?.setMuted(!voiceSnap.muted)
+            }
+            onVoiceInterrupt={() => voiceClientRef.current?.bargeIn()}
           />
         </footer>
       </div>

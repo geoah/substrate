@@ -16,7 +16,6 @@ import { Link } from "@tanstack/react-router"
 import {
   BotIcon,
   MessageSquarePlusIcon,
-  MicIcon,
   PencilIcon,
 } from "lucide-react"
 
@@ -181,9 +180,6 @@ export function AgentPage() {
   const toolsFrom = agentToolsFrom(record)
   const offered = agentOfferedTools(record, functions.data ?? [])
   const hidden = record.properties.hiddenFromChat === true
-  const voiceEnabled =
-    typeof record.properties.voice === "object" &&
-    record.properties.voice !== null
   const agentKind = registry.data?.find((k) => k.identity === AGENT_KIND)
   const spendCap = agentSpendCap(record)
 
@@ -210,18 +206,6 @@ export function AgentPage() {
                   <Link to="/agents" search={{ agent: id }}>
                     <MessageSquarePlusIcon />
                     Start a chat
-                  </Link>
-                }
-              />
-            )}
-            {!hidden && voiceEnabled && (
-              <Button
-                size="sm"
-                variant="outline"
-                render={
-                  <Link to="/voice/$agent" params={{ agent: id }}>
-                    <MicIcon />
-                    Talk
                   </Link>
                 }
               />
