@@ -22,7 +22,8 @@ struct ProvenanceTests {
         #expect(dAbsent.memoryRelations == false)
         #expect(!dAbsent.linked.contains(TodayKinds.memoryRelation))
 
-        // When `mneme.rxtx.dev/memory/relation` is declared, `linked` includes it.
+        // When `mneme.rxtx.dev/memory/relation` is declared, discovery records `memoryRelations = true`
+        // without adding the high-volume knowledge-graph kind to `linked`.
         let present = StubTransport()
         let encodedID = "mneme.rxtx.dev%2Fmemory%2Frelation"
         present.on(
@@ -31,7 +32,7 @@ struct ProvenanceTests {
         let clientPresent = SubstrateClient(server: try #require(TodayFixtures.server), token: "test", transport: present)
         let dPresent = try await TodayReads.discover(clientPresent, now: TodayFixtures.at("09:00"))
         #expect(dPresent.memoryRelations == true)
-        #expect(dPresent.linked.contains(TodayKinds.memoryRelation))
+        #expect(!dPresent.linked.contains(TodayKinds.memoryRelation))
     }
 
     @Test func dayFiltersInactiveRelationsAndTaskCardPopulatesProvenanceChips() {

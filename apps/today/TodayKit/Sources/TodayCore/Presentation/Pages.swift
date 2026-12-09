@@ -712,12 +712,15 @@ public struct MeetingPage: Codable, Equatable, Sendable, Identifiable {
     public var eyebrow: String
     public var title: String
     public var card: MeetingCard
+    /// The underlying Substrate record path when known.
+    public var recordPath: String? = nil
 
-    public init(id: String, eyebrow: String, title: String, card: MeetingCard) {
+    public init(id: String, eyebrow: String, title: String, card: MeetingCard, recordPath: String? = nil) {
         self.id = id
         self.eyebrow = eyebrow
         self.title = title
         self.card = card
+        self.recordPath = recordPath
     }
 }
 

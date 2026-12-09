@@ -38,8 +38,8 @@ extension DayEngine {
         case .waiting: says(.waiting, of: task, with: facts) != nil
         case .suggested: task.isProposed
         case .flagged: task.list.map(facts.flagged.contains) == true
-        case .none: day.list(task.list) == nil
-        case .closed: day.list(task.list).map { !$0.active } == true
+        case .none: task.list.flatMap { listsByID[$0] } == nil
+        case .closed: task.list.flatMap { listsByID[$0] }.map { !$0.active } == true
         }
     }
 
@@ -91,11 +91,12 @@ extension DayEngine {
         return .later
     }
 
-    private func inlineBadges(for task: TaskItem, with facts: NextFacts) -> [InlineBadge] {
+    private func inlineBadges(for task: TaskItem, with facts: NextFacts, originKind: RecordKind? = nil) -> [InlineBadge] {
         var out: [InlineBadge] = []
-        let list = task.list.flatMap(day.list)
+        let list = task.list.flatMap { listsByID[$0] }
         let brief = list.flatMap(projectBrief(for:))
         let taskURLs = Set([task.origin, task.url].compactMap { $0 } + task.artifacts)
+        let resolvedOriginKind = originKind ?? taskEnrichment(task).originKind
 
         if let pr = brief?.openPRs.first(where: { pr in
             (pr.path.map(taskURLs.contains) ?? false) || (pr.url.map(taskURLs.contains) ?? false)
@@ -111,11 +112,11 @@ extension DayEngine {
                     ? .attention
                     : .ok
             out.append(InlineBadge(id: "pr:\(task.id)", kind: .pr, label: label, detail: detail, tone: tone, url: pr.url))
-        } else if taskEnrichment(task).originKind == .githubPR {
+        } else if resolvedOriginKind == .githubPR {
             out.append(InlineBadge(id: "pr:\(task.id)", kind: .pr, label: "PR", tone: .neutral, url: task.url))
         }
 
-        let holdingSessions = sessions.filter { !$0.putAway && $0.state != .finished && self.tasks(of: $0).contains { $0.id == task.id } }
+        let holdingSessions = (nonPutAwaySessionsByTaskID[task.id] ?? []).filter { $0.state != .finished }
         if let session = holdingSessions.first {
             let label = session.host ?? session.tool ?? "T3"
             let tone: InlineBadge.Tone = session.state == .waiting ? .attention : (session.state == .failed ? .warning : .ok)
@@ -133,7 +134,7 @@ extension DayEngine {
 
         if news(task) != nil {
             out.append(InlineBadge(id: "slack:\(task.id)", kind: .slack, label: "Reply ready", tone: .attention))
-        } else if taskEnrichment(task).originKind == .slack && (advice(task)?.waiting != nil || reply(task) != nil) {
+        } else if resolvedOriginKind == .slack && (advice(task)?.waiting != nil || reply(task) != nil) {
             out.append(InlineBadge(id: "slack:\(task.id)", kind: .slack, label: "Slack", tone: .neutral))
         }
         return Array(out.prefix(3))
@@ -162,7 +163,7 @@ extension DayEngine {
         let childTasks =
             task.isProposed
             ? []
-            : (steps.children[task.id] ?? []).compactMap(day.task).filter { $0.isOpen && !seen.contains($0.id) }
+            : (steps.children[task.id] ?? []).compactMap { tasksByID[$0] }.filter { $0.isOpen && !seen.contains($0.id) }
         let childUnder = under + ["task:\(task.id)"]
         let childRows = childTasks.map { openRow($0, with: facts, standing: standing, under: childUnder, visited: seen) }
         let disclosure: Disclosure? =
@@ -181,7 +182,8 @@ extension DayEngine {
             closure: closureProposal(for: task),
             menu: rowMenu(task), originKind: enriched.originKind, details: task.details, links: day.links(for: task.origin),
             related: enriched.related, actions: enriched.actions,
-            steps: childRows, nesting: nesting, horizon: horizon(of: task, with: facts), badges: inlineBadges(for: task, with: facts))
+            steps: childRows, nesting: nesting, horizon: horizon(of: task, with: facts),
+            badges: inlineBadges(for: task, with: facts, originKind: enriched.originKind))
     }
 
     /// The filter of the page, as the device holds it: every open task
@@ -209,14 +211,14 @@ extension DayEngine {
         var byList: [String: [TaskItem]] = [:]
         var loose: [TaskItem] = []
         for task in tasks {
-            if let list = day.list(task.list) { byList[list.id, default: []].append(task) } else { loose.append(task) }
+            if let list = task.list.flatMap({ listsByID[$0] }) { byList[list.id, default: []].append(task) } else { loose.append(task) }
         }
         func rows(_ tasks: [TaskItem]) -> [OpenTasksPage.Row] { tasks.sorted(by: before).map { openRow($0, with: facts, standing: standing) } }
         func group(_ list: ListItem) -> OpenTasksPage.Group {
             let groupRows = rows(byList[list.id] ?? [])
             let brief = projectBrief(for: list)
-            let activeSessions = sessions.filter { !$0.putAway && $0.state != .finished && (sessionProject($0)?.id == list.id || $0.list == list.id) }
-            let ancestors = projects.ancestors(of: list.id).reversed().compactMap { day.list($0)?.name }
+            let activeSessions = activeSessionsByListID[list.id] ?? []
+            let ancestors = projects.ancestors(of: list.id).reversed().compactMap { listsByID[$0]?.name }
             let parentPath = ancestors.isEmpty ? nil : ancestors.joined(separator: " › ")
             return OpenTasksPage.Group(
                 id: list.id, tile: tile(list), name: pathName(list), shortName: list.name, path: parentPath,

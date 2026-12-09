@@ -339,7 +339,7 @@ extension DayEngine {
     // MARK: - Task enrichment (origin kind + composable artifact actions)
 
     private static func artifactURLs(in text: String?) -> [String] {
-        guard let text, !text.isEmpty else { return [] }
+        guard let text, !text.isEmpty, text.contains("http") else { return [] }
         var out: [String] = []
         for raw in text.split(whereSeparator: { $0.isWhitespace || "()[]<>\"'".contains($0) }) {
             var candidate = String(raw)
@@ -433,7 +433,7 @@ extension DayEngine {
                     id: "step:" + step.id, kind: .task, title: step.name, subtitle: "Step", opens: .task(step.id)))
         }
 
-        let taskSessions = sessions.filter { !$0.putAway && self.tasks(of: $0).contains { $0.id == task.id } }
+        let taskSessions = nonPutAwaySessionsByTaskID[task.id] ?? []
         for session in taskSessions {
             let subtitle = [session.tool, session.host, session.state.rawValue].compactMap { $0 }.joined(separator: " · ")
             related.append(

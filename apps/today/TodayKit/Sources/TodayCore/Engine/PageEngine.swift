@@ -521,7 +521,8 @@ extension DayEngine: PageMaking {
             ? "over"
             : meeting.start <= now ? "now" : isToday(meeting.start) ? Words.until(meeting.start, now: now) : dated(meeting.start)
         return MeetingPage(
-            id: meeting.id, eyebrow: "\(clock(meeting.start)) to \(clock(meeting.end)), \(when)", title: meeting.title, card: meetingCard(meeting))
+            id: meeting.id, eyebrow: "\(clock(meeting.start)) to \(clock(meeting.end)), \(when)", title: meeting.title, card: meetingCard(meeting),
+            recordPath: meeting.path)
     }
 
     func taskPage(_ task: TaskItem) -> TaskPage {

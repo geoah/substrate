@@ -18,12 +18,229 @@ public struct DayEngine: Sendable {
     /// Every task under the task it is a step of, siblings by `position`.
     let steps: Tree
 
+    // Precomputed O(1) lookup indices built once per DayEngine instance.
+    let listsByID: [String: ListItem]
+    let tasksByID: [String: TaskItem]
+    let activeLists: [ListItem]
+    /// The projects the owner has flagged, in flag order, then by name.
+    let priorities: [ListItem]
+    let priorityOrderByListID: [String: Int]
+    let relationsByPath: [String: [MemoryRelation]]
+    let flagSuggestionsByTarget: [String: Suggestion]
+    let listSuggestionsByTarget: [String: Suggestion]
+    let scheduledActionsBySubjectKey: [String: [ScheduledActionItem]]
+    let attachmentsByTargetKey: [String: [ContextAttachment]]
+    let projectBriefsByListID: [String: ProjectBrief]
+    let taskPlaceKeysByID: [String: Set<String>]
+    let sessionPlaceKeysByID: [String: Set<String>]
+    let tasksBySessionID: [String: [TaskItem]]
+    let holdingSessionByTaskID: [String: AgentSession]
+    let nonPutAwaySessionsByTaskID: [String: [AgentSession]]
+    let sessionProjectByID: [String: ProjectChip]
+    let activeSessionsByListID: [String: [AgentSession]]
+
     public init(_ day: Day) {
         self.day = day
-        initials = DayEngine.initials(day.lists)
+        let builtInitials = DayEngine.initials(day.lists)
+        initials = builtInitials
         lists = Tree(day.lists.map { ($0.id, $0.parent) })
         projects = DayEngine.projects(day.lists, lists: lists)
         steps = DayEngine.steps(day.tasks)
+
+        let listsMap = Dictionary(day.lists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        listsByID = listsMap
+        tasksByID = Dictionary(day.tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+        let active = day.lists.filter(\.active)
+        activeLists = active
+        let priorityLists = active.filter { $0.flag != nil }.sorted {
+            (($0.flag?.rank ?? 3), $0.name.lowercased()) < (($1.flag?.rank ?? 3), $1.name.lowercased())
+        }
+        priorities = priorityLists
+        priorityOrderByListID = Dictionary(
+            priorityLists.enumerated().map { ($0.element.id, $0.offset) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        var relsByPath: [String: [MemoryRelation]] = [:]
+        for rel in day.relations {
+            relsByPath[rel.subject, default: []].append(rel)
+            if rel.object != rel.subject {
+                relsByPath[rel.object, default: []].append(rel)
+            }
+        }
+        relationsByPath = relsByPath
+
+        var flagSugs: [String: Suggestion] = [:]
+        var listSugs: [String: Suggestion] = [:]
+        for sug in day.suggestions {
+            if sug.flag != nil, flagSugs[sug.target] == nil { flagSugs[sug.target] = sug }
+            if sug.list != nil, listSugs[sug.target] == nil { listSugs[sug.target] = sug }
+        }
+        flagSuggestionsByTarget = flagSugs
+        listSuggestionsByTarget = listSugs
+
+        var actionsByKey: [String: [ScheduledActionItem]] = [:]
+        for action in day.scheduledActions {
+            guard let subject = action.subject, !subject.isEmpty else { continue }
+            let key = RecordReference(path: subject)?.recordID ?? subject
+            actionsByKey[key, default: []].append(action)
+        }
+        scheduledActionsBySubjectKey = actionsByKey
+
+        var attachByKey: [String: [ContextAttachment]] = [:]
+        for attachment in day.attachments {
+            guard let target = attachment.target, !target.isEmpty else { continue }
+            let key = RecordReference(path: target)?.recordID ?? target
+            attachByKey[key, default: []].append(attachment)
+        }
+        attachmentsByTargetKey = attachByKey
+
+        var briefsByList: [String: ProjectBrief] = [:]
+        for brief in day.projectBriefs.values {
+            guard let project = brief.project else { continue }
+            let refID = RecordReference(path: project)?.recordID
+            if briefsByList[project] == nil { briefsByList[project] = brief }
+            if let refID, briefsByList[refID] == nil { briefsByList[refID] = brief }
+        }
+        for (id, brief) in day.projectBriefs {
+            briefsByList[id] = brief
+        }
+        projectBriefsByListID = briefsByList
+
+        var tKeys: [String: Set<String>] = [:]
+        var openByPlace: [String: [Int]] = [:]
+        var holdingByPlace: [String: [Int]] = [:]
+        for (idx, task) in day.tasks.enumerated() where task.isOpen || task.isProposed {
+            let keys = DayEngine.placeKeys(of: task, in: day)
+            tKeys[task.id] = keys
+            guard !keys.isEmpty else { continue }
+            for key in keys {
+                holdingByPlace[key, default: []].append(idx)
+                if task.isOpen {
+                    openByPlace[key, default: []].append(idx)
+                }
+            }
+        }
+        taskPlaceKeysByID = tKeys
+
+        var sKeys: [String: Set<String>] = [:]
+        for session in day.starts.sessions {
+            sKeys[session.id] = Set(session.links.compactMap(DayEngine.placeKey))
+        }
+        sessionPlaceKeysByID = sKeys
+
+        var tBySession: [String: [TaskItem]] = [:]
+        var holdingByTask: [String: AgentSession] = [:]
+        var nonPutAwayByTask: [String: [AgentSession]] = [:]
+        for session in day.starts.sessions where session.holds {
+            guard let keys = sKeys[session.id], !keys.isEmpty else { continue }
+            var openIdxSet: Set<Int> = []
+            var holdIdxSet: Set<Int> = []
+            for key in keys {
+                if let matchedOpen = openByPlace[key] { openIdxSet.formUnion(matchedOpen) }
+                if let matchedHold = holdingByPlace[key] { holdIdxSet.formUnion(matchedHold) }
+            }
+            if !openIdxSet.isEmpty {
+                let orderedTasks = openIdxSet.sorted().map { day.tasks[$0] }
+                tBySession[session.id] = orderedTasks
+                if !session.putAway {
+                    for task in orderedTasks {
+                        nonPutAwayByTask[task.id, default: []].append(session)
+                    }
+                }
+            }
+            for idx in holdIdxSet {
+                let task = day.tasks[idx]
+                if let current = holdingByTask[task.id] {
+                    if (current.lastActive ?? .distantPast, current.id) < (session.lastActive ?? .distantPast, session.id) {
+                        holdingByTask[task.id] = session
+                    }
+                } else {
+                    holdingByTask[task.id] = session
+                }
+            }
+        }
+        tasksBySessionID = tBySession
+        holdingSessionByTaskID = holdingByTask
+        nonPutAwaySessionsByTaskID = nonPutAwayByTask
+
+        func makeChip(_ list: ListItem, suggested: Bool) -> ProjectChip {
+            let tile = Tile(
+                initials: builtInitials[list.id] ?? Words.initials(list.name, last: false),
+                hue: Words.hue(list.id),
+                suggested: suggested
+            )
+            return ProjectChip(id: list.id, name: list.name, tile: tile, suggested: suggested)
+        }
+        let activeMeta: [(list: ListItem, trimmedLowerName: String, lowerSummary: String?)] = active.map { list in
+            let trimmedName = list.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let lowerSummary = (list.summary?.isEmpty == false) ? list.summary!.lowercased() : nil
+            return (list: list, trimmedLowerName: trimmedName, lowerSummary: lowerSummary)
+        }
+        var regexBySlug: [String: NSRegularExpression] = [:]
+        var sProj: [String: ProjectChip] = [:]
+        var activeByList: [String: [AgentSession]] = [:]
+        for session in day.starts.sessions {
+            let resolvedChip: ProjectChip? = {
+                if let id = session.list, let explicit = listsMap[id] {
+                    return makeChip(explicit, suggested: false)
+                }
+                if let taskList = (tBySession[session.id] ?? []).first(where: { $0.list != nil })?.list,
+                    let linked = listsMap[taskList]
+                {
+                    return makeChip(linked, suggested: false)
+                }
+                guard let project = session.project?.trimmingCharacters(in: .whitespacesAndNewlines),
+                    !project.isEmpty
+                else { return nil }
+                let raw = project.lowercased()
+                guard raw != "no project" else { return nil }
+                let slug = raw.split(separator: "/").last.map(String.init) ?? raw
+
+                if let exact = activeMeta.first(where: { $0.trimmedLowerName == raw || $0.trimmedLowerName == slug }) {
+                    return makeChip(exact.list, suggested: true)
+                }
+
+                let regex: NSRegularExpression?
+                if slug.count >= 4 {
+                    if let cached = regexBySlug[slug] {
+                        regex = cached
+                    } else {
+                        let pattern = "(?<![a-z0-9])" + NSRegularExpression.escapedPattern(for: slug) + "(?![a-z0-9])"
+                        let compiled = try? NSRegularExpression(pattern: pattern)
+                        regexBySlug[slug] = compiled
+                        regex = compiled
+                    }
+                } else {
+                    regex = nil
+                }
+
+                if let mentioned = activeMeta.first(where: { entry in
+                    guard let summary = entry.lowerSummary else { return false }
+                    if summary.contains(raw) { return true }
+                    guard let regex else { return false }
+                    let range = NSRange(summary.startIndex ..< summary.endIndex, in: summary)
+                    return regex.firstMatch(in: summary, range: range) != nil
+                }) {
+                    return makeChip(mentioned.list, suggested: true)
+                }
+                return nil
+            }()
+            if let resolvedChip { sProj[session.id] = resolvedChip }
+            if !session.putAway && session.state != .finished {
+                if let chipID = resolvedChip?.id {
+                    activeByList[chipID, default: []].append(session)
+                    if let explicit = session.list, explicit != chipID {
+                        activeByList[explicit, default: []].append(session)
+                    }
+                } else if let explicit = session.list {
+                    activeByList[explicit, default: []].append(session)
+                }
+            }
+        }
+        sessionProjectByID = sProj
+        activeSessionsByListID = activeByList
     }
 
     /// The initials each project is drawn by. Two projects never share
@@ -54,7 +271,7 @@ public struct DayEngine: Sendable {
     }
 
     func chip(_ listID: String?, suggested: Bool = false) -> ProjectChip? {
-        guard let list = day.list(listID) else { return nil }
+        guard let list = listID.flatMap({ listsByID[$0] }) else { return nil }
         return ProjectChip(id: list.id, name: list.name, tile: tile(list, suggested: suggested), suggested: suggested)
     }
 
@@ -70,10 +287,10 @@ public struct DayEngine: Sendable {
     // MARK: Suggestions on what exists
 
     /// The open request that suggests a flag for a record.
-    func flagSuggestion(_ path: String) -> Suggestion? { day.suggestions.first { $0.target == path && $0.flag != nil } }
+    func flagSuggestion(_ path: String) -> Suggestion? { flagSuggestionsByTarget[path] }
 
     /// The open request that suggests a project for a task.
-    func listSuggestion(_ path: String) -> Suggestion? { day.suggestions.first { $0.target == path && $0.list != nil } }
+    func listSuggestion(_ path: String) -> Suggestion? { listSuggestionsByTarget[path] }
 
     // MARK: Flags
 
@@ -133,13 +350,8 @@ public struct DayEngine: Sendable {
 
     // MARK: The priorities
 
-    /// The projects the owner has flagged, in flag order, then by name.
-    var priorities: [ListItem] {
-        day.lists.filter { $0.active && $0.flag != nil }.sorted { (rank($0.flag), $0.name.lowercased()) < (rank($1.flag), $1.name.lowercased()) }
-    }
-
     /// A project's place among the priorities, for sorting; unflagged last.
-    func priorityOrder(_ listID: String?) -> Int { priorities.firstIndex { $0.id == listID } ?? Int.max }
+    func priorityOrder(_ listID: String?) -> Int { listID.flatMap { priorityOrderByListID[$0] } ?? Int.max }
 
     // MARK: Which tasks are today's
 
@@ -256,7 +468,7 @@ public struct DayEngine: Sendable {
 
     /// Living project brief for a list, if present.
     public func projectBrief(for list: ListItem) -> ProjectBrief? {
-        day.projectBrief(for: list.id)
+        projectBriefsByListID[list.id]
     }
 
     /// Emergent project brief (`id == "emergent"`), if present.
@@ -266,8 +478,28 @@ public struct DayEngine: Sendable {
 
     /// Scheduled actions bound to a task (`subject == task.path`, matching all or pending states).
     public func scheduledActions(for task: TaskItem, onlyScheduled: Bool = false) -> [ScheduledActionItem] {
-        let matching = day.scheduledActions(for: task.path)
+        let subjectPath = task.path
+        let subjectID = RecordReference(path: subjectPath)?.recordID ?? subjectPath
+        let candidates = scheduledActionsBySubjectKey[subjectID] ?? []
+        let matching = candidates.filter { action in
+            guard let subject = action.subject, !subject.isEmpty else { return false }
+            if subject == subjectPath { return true }
+            if let refID = RecordReference(path: subject)?.recordID, refID == subjectID, subjectPath.hasSuffix("/\(subjectID)") { return true }
+            return subject == subjectID
+        }
         return onlyScheduled ? matching.filter { $0.state == .scheduled } : matching
+    }
+
+    /// Contextual attachments targeting a record path (`~/tasks/task/<id>`, `~/tasks/list/<id>`, etc.).
+    func attachments(forTarget path: String) -> [ContextAttachment] {
+        let targetID = RecordReference(path: path)?.recordID ?? path
+        let candidates = attachmentsByTargetKey[targetID] ?? []
+        return candidates.filter { attachment in
+            guard let target = attachment.target, !target.isEmpty else { return false }
+            if target == path { return true }
+            if let refID = RecordReference(path: target)?.recordID, refID == targetID, path.hasSuffix("/\(targetID)") { return true }
+            return target == targetID
+        }
     }
 
     /// Upcoming scheduled actions across the workspace, earliest `runAt` first.

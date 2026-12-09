@@ -117,10 +117,17 @@ public extension DayEngine {
     /// one that did something last, where several do. Never one the owner
     /// put away.
     func session(holding task: TaskItem) -> AgentSession? {
+        if task.isOpen || task.isProposed {
+            return holdingSessionByTaskID[task.id]
+        }
         let keys = placeKeys(task)
         guard !keys.isEmpty else { return nil }
-        return day.starts.sessions.filter { session in session.holds && session.links.contains { DayEngine.placeKey($0).map(keys.contains) ?? false } }
-            .max { ($0.lastActive ?? .distantPast, $0.id) < ($1.lastActive ?? .distantPast, $1.id) }
+        return day.starts.sessions.filter { session in
+            guard session.holds else { return false }
+            let sessionKeys = sessionPlaceKeysByID[session.id] ?? []
+            return !keys.isDisjoint(with: sessionKeys)
+        }
+        .max { ($0.lastActive ?? .distantPast, $0.id) < ($1.lastActive ?? .distantPast, $1.id) }
     }
 
     /// Who has a task: a person the owner said they are waiting on, else a
@@ -236,36 +243,7 @@ public extension DayEngine {
     /// 2. Linked held task's project (`suggested: false`)
     /// 3. Deterministic match from `session.project` against active projects (`suggested: true`)
     internal func sessionProject(_ session: AgentSession) -> ProjectChip? {
-        if let id = session.list, let explicit = chip(id, suggested: false) { return explicit }
-        if let taskList = tasks(of: session).first(where: { $0.list != nil })?.list, let linked = chip(taskList, suggested: false) {
-            return linked
-        }
-        guard let project = session.project?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !project.isEmpty
-        else { return nil }
-        let raw = project.lowercased()
-        guard raw != "no project" else { return nil }
-        let slug = raw.split(separator: "/").last.map(String.init) ?? raw
-        let activeLists = day.lists.filter(\.active)
-
-        if let exact = activeLists.first(where: { list in
-            let name = list.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return name == raw || name == slug
-        }) {
-            return chip(exact.id, suggested: true)
-        }
-
-        if let mentioned = activeLists.first(where: { list in
-            guard let summary = list.summary?.lowercased(), !summary.isEmpty else { return false }
-            if summary.contains(raw) { return true }
-            guard slug.count >= 4 else { return false }
-            let pattern = "(?<![a-z0-9])" + NSRegularExpression.escapedPattern(for: slug) + "(?![a-z0-9])"
-            return summary.range(of: pattern, options: .regularExpression) != nil
-        }) {
-            return chip(mentioned.id, suggested: true)
-        }
-
-        return nil
+        sessionProjectByID[session.id]
     }
 
     /// The same as rows, each saying why it is back: "Asked you something
@@ -297,9 +275,7 @@ public extension DayEngine {
 
     /// The open tasks a session has, in the day's order of tasks.
     func tasks(of session: AgentSession) -> [TaskItem] {
-        let keys = Set(session.links.compactMap(DayEngine.placeKey))
-        guard !keys.isEmpty, session.holds else { return [] }
-        return day.tasks.filter { $0.isOpen && !placeKeys($0).isDisjoint(with: keys) }
+        tasksBySessionID[session.id] ?? []
     }
 
     func sessionRow(_ session: AgentSession) -> SessionRow {

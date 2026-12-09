@@ -141,6 +141,7 @@ public extension DayEngine {
     /// The addresses in a text that are a pull request's, in the order
     /// they stand: GitHub's, GitLab's and Bitbucket's shapes.
     static func pullRequests(in text: String) -> [String] {
+        guard text.contains("http") else { return [] }
         var out: [String] = []
         for word in text.split(whereSeparator: { $0.isWhitespace || "()[]<>\"'".contains($0) }) {
             var address = String(word)
@@ -187,7 +188,7 @@ public extension DayEngine {
 
     /// Every place a task stands at, as `placeKey` writes one: what a
     /// session's links are held against.
-    internal func placeKeys(_ task: TaskItem) -> Set<String> {
+    static func placeKeys(of task: TaskItem, in day: Day) -> Set<String> {
         var out: Set<String> = []
         if let page = task.origin.flatMap({ day.sources[$0] }), let key = DayEngine.placeKey(page.url) { out.insert(key) }
         for path in task.artifacts {
@@ -198,6 +199,10 @@ public extension DayEngine {
             if let key = DayEngine.placeKey(address) { out.insert(key) }
         }
         return out
+    }
+
+    internal func placeKeys(_ task: TaskItem) -> Set<String> {
+        taskPlaceKeysByID[task.id] ?? Self.placeKeys(of: task, in: day)
     }
 
     // MARK: The first step

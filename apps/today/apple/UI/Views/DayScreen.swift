@@ -301,7 +301,14 @@ struct DayScreen<Notices: View>: View {
             state.followed(sends: pane.sends, after: before.sends, reply: reply(of:))
         }
         // A task the island's Tasks tab ticked leaves the open ones in its own drawing, which is not the pane's.
+        // Proposed tasks accepted with thumbs-up leave `proposedTaskIDs`, and patch/tool approvals leave `moss.approvals`.
         .onChange(of: app.island.openTaskIDs) { _, _ in
+            state.followed(open: stillOpen(app.pane))
+        }
+        .onChange(of: app.island.proposedTaskIDs) { _, _ in
+            state.followed(open: stillOpen(app.pane))
+        }
+        .onChange(of: app.island.moss.approvals) { _, _ in
             state.followed(open: stillOpen(app.pane))
         }
         // Keep `asking` synchronized when the sheet stack replaces or closes `.chat`.
@@ -645,10 +652,29 @@ struct DayScreen<Notices: View>: View {
         .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
     }
 
-    /// What can still be finished, as a finish names it (`TodayCommand.finishing`, "task:" and the id): the day's
-    /// own, and every open task the island's tabs list, whichever tab ticked it.
+    /// What can still be finished, as a finish names it (`TodayCommand.finishing`,
+    /// `immediateKey`): the day's own, open tasks, suggested tasks, and pending approvals/requests.
     private func stillOpen(_ pane: PanePresentation) -> Set<String> {
-        pane.unfinished.union(app.island.openTaskIDs.map { "task:" + $0 })
+        var open = pane.unfinished
+        open.formUnion(app.island.openTaskIDs.map { "task:" + $0 })
+        open.formUnion(app.island.proposedTaskIDs.map { "suggested:" + $0 })
+        for approval in app.island.moss.approvals {
+            switch approval {
+            case let .patch(id, _, _, _, _, _, _, _, _):
+                open.insert("request:" + id)
+            case let .toolCall(id, _, _, _, _, _, _, _, _, _):
+                open.insert("approval:" + id)
+            }
+        }
+        for group in app.island.tasksPage?.everything ?? [] {
+            for row in group.rows {
+                if let key = row.closure?.accept.command?.immediateKey { open.insert(key) }
+                for step in row.steps {
+                    if let key = step.closure?.accept.command?.immediateKey { open.insert(key) }
+                }
+            }
+        }
+        return open
     }
 
     /// Persistent day chat or record-scoped conversation rendered inside `IslandSheetFrame` with stack push/pop.

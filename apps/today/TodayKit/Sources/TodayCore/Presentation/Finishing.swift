@@ -31,6 +31,19 @@ extension TodayCommand {
         default: nil
         }
     }
+
+    /// Key tracked optimistically while an immediate, non-countdown accept/decide
+    /// action is in flight (`row(.keep)`, `decideRequest`, `decideApproval`,
+    /// `decideTaskClosure`), so controls show confirmation and prevent double taps.
+    public var immediateKey: String? {
+        switch self {
+        case let .row(id, .keep): "suggested:" + id
+        case let .decideRequest(id, _, _): "request:" + id
+        case let .decideApproval(id, _): "approval:" + id
+        case let .decideTaskClosure(_, request, _, _): "request:" + request
+        default: nil
+        }
+    }
 }
 
 /// What the owner finished and can still take back. A frequent action that

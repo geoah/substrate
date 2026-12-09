@@ -197,7 +197,7 @@ extension DayEngine {
                     UpdateItem(
                         id: "urgent-" + task.id, time: clock(heldSince(task)), text: task.name + ".",
                         source: task.heldReason.map { "Moss thinks it can wait. \($0)" } ?? "Nobody has checked it yet.", pill: .urgent,
-                        marked: markedBlock(task, reasonSaid: task.heldReason != nil), at: heldSince(task))
+                        marked: markedBlock(task, reasonSaid: task.heldReason != nil), recordPath: task.path, recordKind: .task, at: heldSince(task))
                 ))
         }
         // An item is named by when it happened, so one that arrives moves the others and none changes its name.

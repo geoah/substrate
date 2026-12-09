@@ -342,13 +342,43 @@ struct IslandRowActionButton: View {
                 )
                 .environment(\.tickSide, sizes.tick)
                 .frame(width: IslandRowActionMetrics.slotWidth(sizes), height: IslandRowActionMetrics.slotHeight(sizes))
-                .help("Undo \(title.lowercased())")
+                .help(state.isWritten(key) ? title : "Undo \(title.lowercased())")
             } else {
                 plainButton.disabled(true)
             }
+        } else if let button, let key = button.command?.immediateKey, let state, let pending = state.waiting(key) {
+            if pending == button.command {
+                confirmedButton
+            } else {
+                plainButton.disabled(true)
+            }
+        } else if let button, case let .row(id, answer) = button.command, answer != .keep,
+            let state, state.isWritten("suggested:\(id)")
+        {
+            plainButton.disabled(true)
+        } else if let button, let takesBack = button.command?.takesBack, let state, state.isWritten(takesBack) {
+            plainButton.disabled(true)
         } else {
             plainButton
         }
+    }
+
+    private var confirmedButton: some View {
+        let box = TickMark.box(sizes)
+        return Image(systemName: role == .primary ? Symbol.tick.systemName : symbol)
+            .font(.system(size: sizes(role == .primary ? 12.5 : 12), weight: .bold))
+            .foregroundStyle(role == .primary ? .onAction : .inkSecond)
+            .frame(width: sizes.tick, height: sizes.tick)
+            .background(role == .primary ? Color.action : TodayLook.fillQuiet.color, in: box)
+            .overlay {
+                if role == .secondary {
+                    box.strokeBorder(TodayLook.inkQuiet.color.opacity(0.45), lineWidth: 1.5)
+                }
+            }
+            .frame(width: IslandRowActionMetrics.slotWidth(sizes), height: IslandRowActionMetrics.slotHeight(sizes))
+            .opacity(0.55)
+            .allowsHitTesting(false)
+            .accessibilityLabel(spokenLabel)
     }
 
     private var plainButton: some View {
@@ -620,8 +650,17 @@ struct IslandNestedSuggestionRow: View {
                 .disabled(onInspect == nil)
 
                 HStack(spacing: IslandRowActionMetrics.spacing(sizes)) {
-                    IslandRowActionButton(button: approval.no, symbol: Symbol.dismiss.systemName, role: .secondary)
-                    IslandRowActionButton(button: approval.yes, symbol: Symbol.tick.systemName, role: .primary)
+                    let isPatch: Bool = if case .patch = approval { true } else { false }
+                    IslandRowActionButton(
+                        button: approval.no,
+                        symbol: (isPatch ? Symbol.thumbsDown : Symbol.dismiss).systemName,
+                        role: .secondary
+                    )
+                    IslandRowActionButton(
+                        button: approval.yes,
+                        symbol: (isPatch ? Symbol.thumbsUp : Symbol.tick).systemName,
+                        role: .primary
+                    )
                 }
                 .padding(.leading, 8)
             }

@@ -373,7 +373,7 @@ extension DayEngine {
         var seenIDs = Set<String>()
         var picked: [MemoryRelation] = []
         for path in matchedPaths {
-            for rel in day.activeRelations(for: path) where seenIDs.insert(rel.id).inserted {
+            for rel in relationsByPath[path] ?? [] where seenIDs.insert(rel.id).inserted {
                 picked.append(rel)
                 if picked.count >= 3 { break }
             }

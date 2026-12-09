@@ -42,6 +42,8 @@ public struct TodayPresentation: Codable, Equatable, Sendable {
     /// What the island draws beside the pane: its tabs, the Moss page, the
     /// palette's items.
     public var island = IslandPresentation()
+    /// Connected Substrate server URL, used to build Console record links.
+    public var server: URL? = nil
 
     public init(
         pane: PanePresentation, pages: PageSource = PageSource(), notices: [NoticeLine] = [], problem: ProblemPresentation? = nil,
@@ -77,6 +79,7 @@ public struct TodayPresentation: Codable, Equatable, Sendable {
         writing = try values.decodeIfPresent(Bool.self, forKey: .writing) ?? false
         runs = try values.decodeIfPresent([AgentRunPresentation].self, forKey: .runs) ?? []
         island = try values.decodeIfPresent(IslandPresentation.self, forKey: .island) ?? IslandPresentation()
+        server = try values.decodeIfPresent(URL.self, forKey: .server)
     }
 
     /// The page a route names, as it stands now. Cheap and pure: a view
