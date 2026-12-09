@@ -53,7 +53,7 @@ struct SourceListView: View {
                     .font(ChatType.note)
                     .ink(.quiet, on: .page)
             } else {
-                WrapLayout(spacing: ChatSpace.words) {
+                VStack(alignment: .leading, spacing: ChatSpace.pair) {
                     ForEach(list.pills) { SourcePillView(pill: $0) }
                 }
             }

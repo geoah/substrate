@@ -562,6 +562,53 @@ public struct IslandCalendarClash: Codable, Equatable, Hashable, Sendable, Ident
     }
 }
 
+/// Existing conversation or coding thread linked to a task or meeting (Moss, T3 Code, etc.),
+/// rendered as a compact nested child row showing its summary or latest reply.
+public struct LinkedAgentThread: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public enum Provider: String, Codable, Hashable, Sendable {
+        case moss, t3, other
+
+        public var symbol: String {
+            switch self {
+            case .moss: "sparkles"
+            case .t3: "terminal"
+            case .other: "bubble.left.and.bubble.right"
+            }
+        }
+
+        public var label: String {
+            switch self {
+            case .moss: "Moss"
+            case .t3: "T3"
+            case .other: "Thread"
+            }
+        }
+    }
+
+    public var id: String
+    public var provider: Provider
+    public var title: String
+    public var preview: String?
+    public var status: String?
+    public var updatedAt: Date?
+    public var chatDoor: ChatDoor?
+    public var url: String?
+
+    public init(
+        id: String, provider: Provider, title: String, preview: String? = nil,
+        status: String? = nil, updatedAt: Date? = nil, chatDoor: ChatDoor? = nil, url: String? = nil
+    ) {
+        self.id = id
+        self.provider = provider
+        self.title = title
+        self.preview = preview
+        self.status = status
+        self.updatedAt = updatedAt
+        self.chatDoor = chatDoor
+        self.url = url
+    }
+}
+
 /// Inline pre/post-meeting context merged from `today/dossier` and `~/prep/attachment` records.
 public struct MeetingInlineContext: Codable, Equatable, Sendable, Identifiable {
     public var id: String
@@ -573,6 +620,7 @@ public struct MeetingInlineContext: Codable, Equatable, Sendable, Identifiable {
     public var actions: [ContextAttachment.Action] = []
     public var attachments: [ContextAttachment] = []
     public var dossierID: String?
+    public var conversations: [LinkedAgentThread] = []
 
     public init(
         id: String,
@@ -583,7 +631,8 @@ public struct MeetingInlineContext: Codable, Equatable, Sendable, Identifiable {
         sections: [ContextAttachment.Section] = [],
         actions: [ContextAttachment.Action] = [],
         attachments: [ContextAttachment] = [],
-        dossierID: String? = nil
+        dossierID: String? = nil,
+        conversations: [LinkedAgentThread] = []
     ) {
         self.id = id
         self.badge = badge
@@ -594,6 +643,21 @@ public struct MeetingInlineContext: Codable, Equatable, Sendable, Identifiable {
         self.actions = actions
         self.attachments = attachments
         self.dossierID = dossierID
+        self.conversations = conversations
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        badge = try values.decodeIfPresent(String.self, forKey: .badge)
+        badgeTone = try values.decodeIfPresent(InlineBadge.Tone.self, forKey: .badgeTone) ?? .neutral
+        summary = try values.decodeIfPresent(String.self, forKey: .summary)
+        links = try values.decodeIfPresent([ContextAttachment.Link].self, forKey: .links) ?? []
+        sections = try values.decodeIfPresent([ContextAttachment.Section].self, forKey: .sections) ?? []
+        actions = try values.decodeIfPresent([ContextAttachment.Action].self, forKey: .actions) ?? []
+        attachments = try values.decodeIfPresent([ContextAttachment].self, forKey: .attachments) ?? []
+        dossierID = try values.decodeIfPresent(String.self, forKey: .dossierID)
+        conversations = try values.decodeIfPresent([LinkedAgentThread].self, forKey: .conversations) ?? []
     }
 }
 
@@ -610,6 +674,7 @@ public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
     public var summary: String?
     public var badge: String?
     public var t3Project: String?
+    public var conversations: [LinkedAgentThread] = []
 
     public init(
         id: String,
@@ -621,7 +686,8 @@ public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
         actions: [ContextAttachment.Action] = [],
         summary: String? = nil,
         badge: String? = nil,
-        t3Project: String? = nil
+        t3Project: String? = nil,
+        conversations: [LinkedAgentThread] = []
     ) {
         self.id = id
         self.sessions = sessions
@@ -633,6 +699,22 @@ public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
         self.summary = summary
         self.badge = badge
         self.t3Project = t3Project
+        self.conversations = conversations
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        sessions = try values.decodeIfPresent([AgentSession].self, forKey: .sessions) ?? []
+        prep = try values.decodeIfPresent(PrepBrief.self, forKey: .prep)
+        attachments = try values.decodeIfPresent([ContextAttachment].self, forKey: .attachments) ?? []
+        links = try values.decodeIfPresent([ContextAttachment.Link].self, forKey: .links) ?? []
+        sections = try values.decodeIfPresent([ContextAttachment.Section].self, forKey: .sections) ?? []
+        actions = try values.decodeIfPresent([ContextAttachment.Action].self, forKey: .actions) ?? []
+        summary = try values.decodeIfPresent(String.self, forKey: .summary)
+        badge = try values.decodeIfPresent(String.self, forKey: .badge)
+        t3Project = try values.decodeIfPresent(String.self, forKey: .t3Project)
+        conversations = try values.decodeIfPresent([LinkedAgentThread].self, forKey: .conversations) ?? []
     }
 }
 

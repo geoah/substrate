@@ -10,16 +10,18 @@ import FoundationNetworking
 /// property arms beside them, and the wire's compact `orderBy`.
 public struct ListQuery: Sendable, Hashable {
     public var kinds: [String]
+    public var ids: [String]
     public var properties: [String: JSONValue]
     public var first: Int
     public var after: String?
     public var orderBy: String?
 
     public init(
-        kinds: [String], properties: [String: JSONValue] = [:], first: Int = 100, after: String? = nil,
+        kinds: [String], ids: [String] = [], properties: [String: JSONValue] = [:], first: Int = 100, after: String? = nil,
         orderBy: String? = nil
     ) {
         self.kinds = kinds
+        self.ids = ids
         self.properties = properties
         self.first = first
         self.after = after
@@ -28,6 +30,7 @@ public struct ListQuery: Sendable, Hashable {
 
     public var filter: JSONValue {
         var f: JSONObject = ["kinds": .array(kinds.map(JSONValue.string))]
+        if !ids.isEmpty { f["ids"] = .array(ids.map(JSONValue.string)) }
         if !properties.isEmpty { f["properties"] = .object(JSONObject(properties)) }
         return .object(f)
     }

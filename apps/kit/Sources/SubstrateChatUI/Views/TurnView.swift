@@ -228,7 +228,7 @@ struct ReplyTailView: View, Equatable {
                     Text(turn.linkedLabel)
                         .font(ChatType.label)
                         .ink(.quiet, on: .page)
-                    WrapLayout(spacing: ChatSpace.words) {
+                    VStack(alignment: .leading, spacing: ChatSpace.pair) {
                         ForEach(turn.linked) { RecordPill($0) }
                     }
                     .font(ChatType.note)

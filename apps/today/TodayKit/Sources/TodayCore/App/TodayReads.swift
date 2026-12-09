@@ -13,6 +13,10 @@ public struct Windows: Codable, Equatable, Sendable {
     public var calendars: [Record] = []
     /// The connected account's own address reference, keyed by account path.
     public var accountAddresses: [String: String] = [:]
+    /// Recent Moss chat threads (`llm/thread`), for previews and cross-device linking.
+    public var chatThreads: [Record] = []
+    /// Cross-device scope -> threadID bindings resolved from deterministic opening messages.
+    public var openingBindings: [String: String] = [:]
     public var readAt: Date?
 
     public init() {}
@@ -24,6 +28,8 @@ public struct Windows: Codable, Equatable, Sendable {
         meetings = try container.decodeIfPresent([Record].self, forKey: .meetings) ?? []
         calendars = try container.decodeIfPresent([Record].self, forKey: .calendars) ?? []
         accountAddresses = try container.decodeIfPresent([String: String].self, forKey: .accountAddresses) ?? [:]
+        chatThreads = try container.decodeIfPresent([Record].self, forKey: .chatThreads) ?? []
+        openingBindings = try container.decodeIfPresent([String: String].self, forKey: .openingBindings) ?? [:]
         readAt = try container.decodeIfPresent(Date.self, forKey: .readAt)
     }
 
@@ -224,8 +230,88 @@ enum TodayReads {
                 }
             }
         }
+        if !discovery.present.isEmpty || !discovery.calendars.isEmpty {
+            let chatContext = await Self.chatContext(client, meetings: out.meetings, now: now, calendar: calendar)
+            out.chatThreads = chatContext.threads
+            out.openingBindings = chatContext.bindings
+        }
         out.readAt = now
         return out
+    }
+
+    /// Reads recent Moss chat threads and deterministic opening message bindings (`today:task:<id>`,
+    /// `today:meeting:<id>`, `today:day:<date>`) so existing agent conversations appear as child rows
+    /// and open without duplicating seed drafts across devices. Tolerates missing kinds or scopes.
+    static func chatContext(
+        _ client: SubstrateClient, meetings: [Record], now: Date, calendar: Calendar
+    ) async -> (threads: [Record], bindings: [String: String]) {
+        async let recentThreadsTask: [Record] = {
+            let query = ListQuery(
+                kinds: [TodayKinds.thread],
+                properties: ["agent": ["eq": .string(TodayKinds.assistant)]],
+                first: 50,
+                orderBy: "updatedAt:desc"
+            )
+            return ((try? await client.list(query).records) ?? []).filter {
+                $0.deletedAt == nil && $0["mode"]?.text == "chat"
+            }
+        }()
+
+        async let openTaskIDsTask: [String] = {
+            let query = ListQuery(
+                kinds: [TodayKinds.task],
+                properties: ["status": ["eq": "open"]],
+                first: 100
+            )
+            return (try? await client.list(query).records.map(\.id)) ?? []
+        }()
+
+        var recentThreads = await recentThreadsTask
+        let openTaskIDs = await openTaskIDsTask
+
+        var scopes: [String] = []
+        var seenScopes: Set<String> = []
+        func addScope(_ scope: String) {
+            if seenScopes.insert(scope).inserted { scopes.append(scope) }
+        }
+        addScope(MossSubject.day.scope(on: CivilDay(now, in: calendar)))
+        for id in openTaskIDs where !id.isEmpty { addScope("task:\(id)") }
+        for meeting in meetings where !meeting.id.isEmpty { addScope("meeting:\(meeting.id)") }
+
+        var openingToScope: [String: String] = [:]
+        var openingIDs: [String] = []
+        for scope in scopes {
+            if let openingID = ChatDoor.opening(scope) {
+                openingToScope[openingID] = scope
+                openingIDs.append(openingID)
+            }
+        }
+
+        var bindings: [String: String] = [:]
+        if !openingIDs.isEmpty {
+            for start in stride(from: 0, to: openingIDs.count, by: 100) {
+                let batch = Array(openingIDs[start ..< min(start + 100, openingIDs.count)])
+                let messages = (try? await client.list(ListQuery(kinds: [TodayKinds.message], ids: batch, first: 100)).records) ?? []
+                for message in messages where message.deletedAt == nil {
+                    guard let scope = openingToScope[message.id],
+                        let threadID = message["thread"]?.referenceID, !threadID.isEmpty
+                    else { continue }
+                    bindings[scope] = threadID
+                }
+            }
+        }
+
+        let knownThreadIDs = Set(recentThreads.map(\.id))
+        let missingThreadIDs = Array(Set(bindings.values).subtracting(knownThreadIDs)).sorted()
+        if !missingThreadIDs.isEmpty {
+            for start in stride(from: 0, to: missingThreadIDs.count, by: 100) {
+                let batch = Array(missingThreadIDs[start ..< min(start + 100, missingThreadIDs.count)])
+                let extra = (try? await client.list(ListQuery(kinds: [TodayKinds.thread], ids: batch, first: 100)).records) ?? []
+                recentThreads += extra.filter { $0.deletedAt == nil }
+            }
+        }
+
+        return (recentThreads, bindings)
     }
 
     /// The calendars the meetings name in their `calendar` reference, every

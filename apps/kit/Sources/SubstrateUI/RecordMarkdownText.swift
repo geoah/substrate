@@ -12,6 +12,7 @@ import SubstrateChatCore
 public struct RecordMarkdownText: View {
     @Environment(\.recordDirectory) private var directory
     @Environment(\.openRecord) private var openRecord
+    @Environment(\.openURL) private var parentOpenURL
     let markdown: String
 
     public init(_ markdown: String) {
@@ -24,7 +25,10 @@ public struct RecordMarkdownText: View {
             .environment(
                 \.openURL,
                 OpenURLAction { url in
-                    guard let reference = RecordReference(link: url) else { return .systemAction }
+                    guard let reference = RecordReference(link: url) else {
+                        parentOpenURL(url)
+                        return .handled
+                    }
                     openRecord?(reference, title: directory?.title(for: reference))
                     return .handled
                 }

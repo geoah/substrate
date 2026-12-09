@@ -59,7 +59,7 @@ struct IslandNowTab: View {
 
     @ViewBuilder private func morningBriefSection() -> some View {
         if !now.dayBriefs.isEmpty {
-            IslandSection(id: "now:morning-brief", title: now.dayBriefs.first?.badge ?? "Morning brief") {
+            IslandSection(id: "now:morning-brief", title: "Daily brief") {
                 VStack(alignment: .leading, spacing: sizes.gap) {
                     ForEach(now.dayBriefs) { brief in
                         morningBriefCard(brief)
@@ -72,13 +72,12 @@ struct IslandNowTab: View {
     private func morningBriefCard(_ brief: ContextAttachment) -> some View {
         let detailsOpen = nav.isOpen("daybrief:\(brief.id)")
         let isRefreshing = brief.status == .requested || brief.status == .running
-        let pill: (String, InlineBadge.Tone) =
+        let statusPill: (String, InlineBadge.Tone)? =
             switch brief.status {
-            case .ready: (brief.badge ?? "Morning brief", .ok)
-            case .requested, .running: ("Preparing…", .neutral)
+            case .ready, .requested, .running: nil
             case .waiting: ("Waiting", .warning)
             case .error: ("Failed", .attention)
-            case .queued, .skipped: (brief.badge ?? brief.status.rawValue.capitalized, .neutral)
+            case .queued, .skipped: (brief.status.rawValue.capitalized, .neutral)
             }
 
         return VStack(alignment: .leading, spacing: 10) {
@@ -86,30 +85,29 @@ struct IslandNowTab: View {
                 Image(systemName: "sparkles")
                     .font(sizes.font(.caption, weight: .semibold))
                     .foregroundStyle(.mossWords)
-                Text(brief.title.isEmpty ? (brief.badge ?? "Morning brief") : brief.title)
+                Text(brief.title.isEmpty ? (brief.badge ?? "Daily brief") : brief.title)
                     .font(sizes.font(.subheadline, weight: .semibold))
                     .foregroundStyle(.ink)
                     .lineLimit(2)
                 Spacer(minLength: 4)
-                IslandInlinePillView(text: pill.0, tone: pill.1)
+                if let statusPill {
+                    IslandInlinePillView(text: statusPill.0, tone: statusPill.1)
+                }
                 if let updated = brief.updatedAt {
                     Text(updated.formatted(date: .omitted, time: .shortened))
                         .font(sizes.font(.caption2))
                         .foregroundStyle(.inkQuiet)
                 }
-                Button {
+                IslandActionButton(
+                    symbol: isRefreshing ? nil : "arrow.clockwise",
+                    label: isRefreshing ? "Refreshing…" : "Refresh",
+                    prominent: false,
+                    busy: isRefreshing
+                ) {
                     pane.send(.runAttachment(id: brief.id, version: brief.version))
-                } label: {
-                    Image(systemName: isRefreshing ? "hourglass" : "arrow.clockwise")
-                        .font(sizes.font(.caption2, weight: .semibold))
-                        .foregroundStyle(.inkSecond)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
-                .disabled(isRefreshing)
-                .help("Refresh morning brief")
-                .accessibilityLabel("Refresh morning brief")
+                .help("Refresh daily brief")
+                .accessibilityLabel("Refresh daily brief")
             }
 
             if brief.status == .error, let err = brief.error, !err.isEmpty {
@@ -120,7 +118,7 @@ struct IslandNowTab: View {
             }
 
             if let summary = brief.summary, !summary.isEmpty {
-                RecordMarkdownText(summary)
+                IslandCitedMarkdownText(text: summary, citations: brief.citations)
                     .font(sizes.text.footnote)
                     .foregroundStyle(.ink)
                     .fixedSize(horizontal: false, vertical: true)
@@ -136,11 +134,16 @@ struct IslandNowTab: View {
                 )
             }
 
-            if !brief.links.isEmpty || !brief.sections.isEmpty {
-                let parts: [String] = [
-                    brief.sections.isEmpty ? nil : "\(brief.sections.count) section\(brief.sections.count == 1 ? "" : "s")",
-                    brief.links.isEmpty ? nil : "\(brief.links.count) link\(brief.links.count == 1 ? "" : "s")",
-                ].compactMap { $0 }
+            if !brief.citations.isEmpty || !brief.links.isEmpty || !brief.sources.isEmpty {
+                IslandCitationsDisclosure(
+                    citations: brief.citations,
+                    links: brief.links,
+                    sources: brief.sources,
+                    sourceTab: .now
+                )
+            }
+
+            if !brief.sections.isEmpty {
                 Button {
                     nav.flip("daybrief:\(brief.id)")
                 } label: {
@@ -148,7 +151,7 @@ struct IslandNowTab: View {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 9, weight: .bold))
                             .rotationEffect(.degrees(detailsOpen ? 90 : 0))
-                        Text(detailsOpen ? "Hide details" : "Details · \(parts.joined(separator: " · "))")
+                        Text(detailsOpen ? "Hide details" : "Details (\(brief.sections.count))")
                             .font(sizes.font(.caption, weight: .semibold))
                     }
                     .foregroundStyle(.inkSecond)
@@ -157,16 +160,9 @@ struct IslandNowTab: View {
                 .buttonStyle(.plain)
 
                 if detailsOpen {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if !brief.links.isEmpty {
-                            IslandContextLinksStrip(links: brief.links, sourceTab: .now)
-                        }
-                        if !brief.sections.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                ForEach(brief.sections) { section in
-                                    IslandContextSectionView(section: section)
-                                }
-                            }
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(brief.sections) { section in
+                            IslandContextSectionView(section: section, citations: brief.citations)
                         }
                     }
                     .padding(.top, 2)
@@ -691,6 +687,7 @@ struct IslandNowTab: View {
             open: expanded,
             dim: done,
             badges: statusBadges,
+            conversations: context?.conversations ?? [],
             action: { nav.flip(rowID) },
             lead: {
                 IslandTypeBadge(

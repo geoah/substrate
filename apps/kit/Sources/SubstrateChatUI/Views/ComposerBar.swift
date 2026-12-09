@@ -292,20 +292,23 @@ struct ComposerBar: View {
                     .focused($focused)
                     .padding(.vertical, ChatSpace.blocks)
                     // What the press does is SubstrateChatCore's rule (`ComposerKeys`):
-                    // Command-Return sends, any other Return is a new line.
-                    // A held key repeats the new line and never the send.
-                    .onKeyPress(.return, phases: [.down, .repeat]) { press in
-                        switch ComposerKeys.onReturn(.init(press.modifiers), on: .current, composing: composingMarkedText()) {
-                        case .send:
-                            if press.phase == .down { send() }
-                            return .handled
-                        case .newline:
-                            insertNewline()
-                            return .handled
-                        case .fieldsOwn:
-                            return .ignored
-                        }
+                    // On macOS, Command-Return sends and Return inserts a new line.
+                    // On iOS/iPadOS, UITextView owns Return natively while the Send
+                    // button registers ⌘Return via `.sendShortcut(on:)`.
+                    #if os(macOS)
+                .onKeyPress(.return, phases: [.down, .repeat]) { press in
+                    switch ComposerKeys.onReturn(.init(press.modifiers), on: .current, composing: composingMarkedText()) {
+                    case .send:
+                        if press.phase == .down { send() }
+                        return .handled
+                    case .newline:
+                        insertNewline()
+                        return .handled
+                    case .fieldsOwn:
+                        return .ignored
                     }
+                }
+                    #endif
                 if !empty, !liveVoiceActive {
                     micButton
                 }

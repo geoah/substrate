@@ -49,42 +49,36 @@ struct IslandContextLinksStrip: View {
 
     var body: some View {
         if !links.isEmpty {
-            WrapLayout(spacing: 6) {
+            VStack(alignment: .leading, spacing: 6) {
                 ForEach(links) { link in
                     let targetRoute = route(for: link)
                     let urlText = link.url?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let enabled = targetRoute != nil || (urlText != nil && urlText?.isEmpty == false)
-                    Button {
-                        if let urlText, !urlText.isEmpty {
-                            pane.openURL(urlText)
-                        } else if let targetRoute {
-                            if let envNav {
-                                envNav.openDetail(.route(targetRoute), from: sourceTab)
-                            } else {
-                                pane.open(targetRoute)
+                    let hasURL = urlText != nil && urlText?.isEmpty == false
+                    if let record = link.record, !record.isEmpty, RecordReference(path: record) != nil {
+                        IslandRecordLinkPill(
+                            path: record,
+                            title: link.label,
+                            url: link.url,
+                            sourceTab: sourceTab
+                        )
+                    } else {
+                        IslandExternalLinkChip(
+                            label: link.label,
+                            symbol: link.kind.symbol,
+                            subtitle: link.subtitle ?? urlText,
+                            disabled: !hasURL && targetRoute == nil
+                        ) {
+                            if let urlText, !urlText.isEmpty {
+                                pane.openURL(urlText)
+                            } else if let targetRoute {
+                                if let envNav {
+                                    envNav.openDetail(.route(targetRoute), from: sourceTab)
+                                } else {
+                                    pane.open(targetRoute)
+                                }
                             }
                         }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: link.kind.symbol)
-                                .font(sizes.font(.caption2, weight: .semibold))
-                            Text(link.label)
-                                .font(sizes.font(.caption2, weight: .medium))
-                                .lineLimit(1)
-                            if urlText != nil && urlText?.isEmpty == false {
-                                Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(.inkQuiet)
-                            }
-                        }
-                        .foregroundStyle(.ink)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(TodayLook.fillQuiet.color, in: Capsule())
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!enabled)
-                    .help(link.subtitle ?? link.label)
                 }
             }
         }
@@ -108,11 +102,13 @@ struct IslandContextSectionView: View {
     @Environment(\.colorScheme) private var scheme
 
     var section: ContextAttachment.Section
+    var citations: [ProjectBrief.Citation] = []
     @State private var isOpen: Bool
     @State private var copied = false
 
-    init(section: ContextAttachment.Section) {
+    init(section: ContextAttachment.Section, citations: [ProjectBrief.Citation] = []) {
         self.section = section
+        self.citations = citations
         _isOpen = State(initialValue: section.defaultOpen)
     }
 
@@ -163,7 +159,7 @@ struct IslandContextSectionView: View {
             }
 
             if isOpen && !section.body.isEmpty {
-                RecordMarkdownText(section.body)
+                IslandCitedMarkdownText(text: section.body, citations: citations)
                     .font(sizes.text.footnote)
                     .foregroundStyle(.ink)
                     .fixedSize(horizontal: false, vertical: true)
@@ -193,6 +189,7 @@ struct IslandContextActionsBar: View {
     var defaultProject: String? = nil
     var primaryTaskID: String? = nil
     var primaryListID: String? = nil
+    var existingMossThread: String? = nil
 
     @State private var copiedID: String? = nil
     @State private var triggeredID: String? = nil
@@ -203,16 +200,14 @@ struct IslandContextActionsBar: View {
             WrapLayout(spacing: 6) {
                 ForEach(runnable) { attachment in
                     if attachment.status == .queued || attachment.status == .waiting || attachment.status == .error {
-                        actionPill(
-                            id: "run:\(attachment.id)",
+                        IslandActionButton(
                             symbol: "play.fill",
                             label: runnable.count > 1 ? "Run \(attachment.badge ?? attachment.title)" : "Run now",
                             prominent: true
                         ) {
                             pane.send(.runAttachment(id: attachment.id, version: attachment.version))
                         }
-                        actionPill(
-                            id: "skip:\(attachment.id)",
+                        IslandActionButton(
                             symbol: "forward.end",
                             label: "Skip",
                             prominent: false
@@ -223,45 +218,33 @@ struct IslandContextActionsBar: View {
                 }
 
                 ForEach(actions) { action in
-                    let isCopied = copiedID == action.id
-                    let isTriggered = triggeredID == action.id
-                    let label = isCopied ? "Copied" : (isTriggered ? "Started" : action.label)
-                    let prominent = action.kind == .t3send || action.kind == .draftreply || action.requiresApproval
-                    actionPill(
-                        id: action.id,
-                        symbol: isCopied || isTriggered ? "checkmark" : action.kind.symbol,
-                        label: label,
-                        prominent: prominent
-                    ) {
-                        execute(action)
+                    if action.kind == .openurl {
+                        let isPR = action.url?.contains("/pull/") == true
+                        IslandExternalLinkChip(
+                            label: action.displayLabel,
+                            symbol: isPR ? "arrow.triangle.pull" : "globe",
+                            subtitle: action.summary ?? action.url ?? action.displayLabel,
+                            disabled: (action.url ?? "").isEmpty
+                        ) {
+                            execute(action)
+                        }
+                    } else {
+                        let isCopied = copiedID == action.id
+                        let isTriggered = triggeredID == action.id
+                        let label = isCopied ? "Copied" : (isTriggered ? "Started" : action.displayLabel)
+                        let prominent = action.kind == .t3send || action.kind == .draftreply || action.requiresApproval
+                        IslandActionButton(
+                            symbol: isCopied || isTriggered ? "checkmark" : action.kind.symbol,
+                            label: label,
+                            prominent: prominent
+                        ) {
+                            execute(action)
+                        }
+                        .help(action.summary ?? action.displayLabel)
                     }
-                    .help(action.summary ?? action.label)
                 }
             }
         }
-    }
-
-    private func actionPill(
-        id: String,
-        symbol: String,
-        label: String,
-        prominent: Bool,
-        action: @escaping @MainActor () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(sizes.font(.caption2, weight: .semibold))
-                Text(label)
-                    .font(sizes.font(.caption2, weight: .medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(prominent ? Color.onAction : .ink)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(prominent ? AnyShapeStyle(Color.action) : AnyShapeStyle(TodayLook.fillQuiet.color), in: Capsule())
-        }
-        .buttonStyle(.plain)
     }
 
     private func execute(_ action: ContextAttachment.Action) {
@@ -282,14 +265,19 @@ struct IslandContextActionsBar: View {
         case .mnemechat, .draftreply:
             let about = [recordPath].compactMap { $0 }.filter { !$0.isEmpty }
             let baseDoor = app.pane.composer.chat
+            let existingThread = existingMossThread.flatMap { $0.isEmpty ? nil : $0 }
             let door = ChatDoor(
                 scope: defaultScope,
                 agent: baseDoor?.agent ?? TodayKinds.assistant,
-                thread: nil,
+                thread: existingThread,
                 name: title,
                 sends: true,
                 about: about
             )
+            if action.kind == .mnemechat, existingThread != nil, let openChat = pane.chat {
+                openChat(door, nil)
+                return
+            }
             let fallbackPrompt =
                 action.kind == .draftreply
                 ? "Draft a reply regarding \"\(title)\"."
@@ -348,23 +336,26 @@ struct IslandMeetingInlineBody: View {
     var context: MeetingInlineContext?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let links = context?.links, !links.isEmpty {
-                IslandContextLinksStrip(links: links, sourceTab: .now)
-            }
+        let citations = context?.attachments.flatMap(\.citations) ?? []
+        let existingMossThread = context?.conversations.first(where: { $0.provider == LinkedAgentThread.Provider.moss })?.chatDoor?.thread
 
+        VStack(alignment: .leading, spacing: 10) {
             let summary = context?.summary ?? meeting.card.purpose
             if let summary, !summary.isEmpty {
-                RecordMarkdownText(summary)
+                IslandCitedMarkdownText(text: summary, citations: citations)
                     .font(sizes.text.footnote)
                     .foregroundStyle(.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            if !citations.isEmpty || !(context?.links.isEmpty ?? true) {
+                IslandCitationsDisclosure(citations: citations, links: context?.links ?? [], sourceTab: .now)
+            }
+
             if let sections = context?.sections, !sections.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(sections) { section in
-                        IslandContextSectionView(section: section)
+                        IslandContextSectionView(section: section, citations: citations)
                     }
                 }
             }
@@ -381,7 +372,8 @@ struct IslandMeetingInlineBody: View {
                 queuedAttachments: context?.attachments ?? [],
                 recordPath: nil,
                 title: meeting.title,
-                defaultScope: "meeting:\(meeting.id)"
+                defaultScope: "meeting:\(meeting.id)",
+                existingMossThread: existingMossThread
             )
         }
     }
