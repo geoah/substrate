@@ -123,7 +123,9 @@ data:
   # 41: add `githubfetchurl` to fetch and hydrate one GitHub PR or issue URL on demand
   # with exact `githubsync` IDs, and enable `embed: true` on review/comment bodies.
   # 42: keep githubfetchurl callable by functions rather than offered to agents.
-  version: 42
+  # 43: reconcile open github/pullrequest rows (e.g. githubfetchurl-hydrated or
+  # review-requested PRs merged by others) via pullsOpen before pullsFetch.
+  version: 43
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members. No mapping: this
@@ -2762,6 +2764,13 @@ data:
   runtime: python
   timeout: PT60S
   permissions:
+    reads:
+      kinds:
+        - providers.substrate.reamde.dev/github/pullrequest
+        - providers.substrate.reamde.dev/github/repository
+      budgets:
+        calls: 64
+        rows: 1000
     writes:
       - providers.substrate.reamde.dev/github/user
       - providers.substrate.reamde.dev/github/repository
@@ -2890,6 +2899,8 @@ data:
     # searches every round and never moved.
     HYDRATE_BATCH = 400
     MAX_HYDRATE = 400
+    OPEN_PR_RECHECK = 80
+    OPEN_PR_PAGE = 50
     # The CHAIN's budget, measured from the first invocation of the drain. The
     # engine parks a chain whose middle page arrives past its two-minute drain
     # deadline (internal/engine/functions.go, `drainDeadline`) and drops that
@@ -3045,8 +3056,8 @@ data:
         if props.get("enabledIssues"):
             out.append("issues")
         if props.get("enabledPullRequests"):
-            out.extend(["pulls", "pullsReview", "pullsReviewed", "pullsFetch",
-                        "reviewsFetch"])
+            out.extend(["pulls", "pullsReview", "pullsReviewed", "pullsOpen",
+                        "pullsFetch", "reviewsFetch"])
         if props.get("enabledIssues"):
             # `graphFetch` follows `issuesFetch`: an issue's own read is what
             # states the summaries the graph reads are asked for, and the parent
@@ -5688,6 +5699,77 @@ data:
             _save_pending(host, acct, aid, cur)
             if cur["users"] or (cur.get("deferred") or {}).get("users"):
                 return _more(host, cur)
+            return _advance(host, acct, aid, cur, queue)
+
+        if stage == "pullsOpen":
+            # Reconcile open PRs already mirrored in Substrate (for example PRs
+            # hydrated via githubfetchurl or review-requested PRs merged by
+            # someone else so they drop out of the search queries), oldest
+            # updated first, without re-queuing PRs discovered in this run.
+            queued = set()
+            for entry in (list(cur.get("pulls") or [])
+                          + list((cur.get("deferred") or {}).get("pulls") or [])):
+                if (isinstance(entry, (list, tuple)) and len(entry) >= 2
+                        and entry[0] and entry[1] is not None):
+                    queued.add((str(entry[0]), int(entry[1])))
+            restricted_orgs = set(cur.get("restricted") or [])
+            repo_cache = {}
+            added = 0
+            after = None
+            while added < OPEN_PR_RECHECK and not budget.spent():
+                res = host.records.list(
+                    PULL_TYPE,
+                    where={"account": {"eq": aid}, "state": {"eq": "open"}},
+                    order="updatedAt:asc",
+                    first=OPEN_PR_PAGE,
+                    after=after,
+                ) or {}
+                recs = res.get("records") or []
+                for rec in recs:
+                    if added >= OPEN_PR_RECHECK:
+                        break
+                    props_pr = rec.get("properties") or {}
+                    number = props_pr.get("number")
+                    full = _repo_full(props_pr.get("url") or "")
+                    if not full:
+                        m_html = re.match(
+                            r"^https?://[^/]+/([^/]+/[^/]+)/pull/(\d+)(?:[/?#].*)?$",
+                            str(props_pr.get("htmlUrl") or "").strip(),
+                        )
+                        if m_html:
+                            full = m_html.group(1)
+                            if number is None:
+                                number = int(m_html.group(2))
+                    if not full and props_pr.get("repository"):
+                        repo_ref = props_pr.get("repository")
+                        repo_id = (repo_ref.get("ref")
+                                   if isinstance(repo_ref, dict)
+                                   else str(repo_ref))
+                        repo_id = repo_id.rsplit("/", 1)[-1]
+                        if repo_id and repo_id not in repo_cache:
+                            repo_rec = host.records.get(REPO_TYPE, repo_id) or {}
+                            repo_cache[repo_id] = str(
+                                (repo_rec.get("properties") or {}).get("fullName")
+                                or "").strip()
+                        full = repo_cache.get(repo_id, "")
+                    if not full or number is None:
+                        continue
+                    if full.split("/", 1)[0] in restricted_orgs:
+                        continue
+                    num_int = int(number)
+                    if (full, num_int) in queued:
+                        continue
+                    queued.add((full, num_int))
+                    _enqueue(cur, "pulls",
+                             [full, num_int, props_pr.get("pullRequestId")],
+                             "pullsFetch")
+                    added += 1
+                nxt_cursor = res.get("cursor")
+                if not nxt_cursor or len(recs) < OPEN_PR_PAGE:
+                    break
+                after = nxt_cursor
+            if added:
+                _save_pending(host, acct, aid, cur)
             return _advance(host, acct, aid, cur, queue)
 
         # issues | pulls | pullsReview | pullsReviewed: the four searches.
