@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.134.1](https://github.com/geoah/substrate/compare/v0.134.0...v0.134.1) (2026-12-09)
+
+
+### Fixed
+
+* **github:** reconcile open pull requests outside search window ([#1608](https://github.com/geoah/substrate/issues/1608)) ([177a75a](https://github.com/geoah/substrate/commit/177a75afedf9a6171c59396be2982f8aedad3351))
+* **today:** fix task/suggestion actions, runtime freeze, and watch storm ([#1607](https://github.com/geoah/substrate/issues/1607)) ([0df8114](https://github.com/geoah/substrate/commit/0df81145c74f7ad90213303748217f43553761a2))
+
 ## [0.134.0](https://github.com/geoah/substrate/compare/v0.133.0...v0.134.0) (2026-12-09)
 
 
