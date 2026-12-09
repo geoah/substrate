@@ -239,9 +239,12 @@ extension DayEngine {
                 start: clash.start,
                 end: clash.end)
         }
+        let dayBriefs = day.dayBriefAttachments(on: now, calendar: calendar)
+        let dayBriefIDs = Set(dayBriefs.map(\.id))
+        out.now.dayBriefs = dayBriefs
         out.now.emergentBrief = nil
         out.now.upcomingScheduledActions = upcomingScheduledActions()
-        out.now.queuedAttachments = day.queuedAttachments
+        out.now.queuedAttachments = day.queuedAttachments.filter { !dayBriefIDs.contains($0.id) }
         out.attachments = day.attachments
         out.playbooks = day.playbooks
         out.taskSuggestions = taskSuggestions

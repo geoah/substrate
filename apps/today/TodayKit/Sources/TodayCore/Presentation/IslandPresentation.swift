@@ -662,6 +662,8 @@ public struct IslandNowPresentation: Codable, Equatable, Sendable {
     public var upcomingScheduledActions: [ScheduledActionItem] = []
     /// Queued/waiting/running contextual attachments in the automation queue.
     public var queuedAttachments: [ContextAttachment] = []
+    /// Day-level digest / Morning brief attachments (`phase == .digest`, `target == nil`) for today.
+    public var dayBriefs: [ContextAttachment] = []
 
     public init() {}
 
@@ -679,6 +681,7 @@ public struct IslandNowPresentation: Codable, Equatable, Sendable {
         emergentBrief = try values.decodeIfPresent(ProjectBrief.self, forKey: .emergentBrief)
         upcomingScheduledActions = try values.decodeIfPresent([ScheduledActionItem].self, forKey: .upcomingScheduledActions) ?? []
         queuedAttachments = try values.decodeIfPresent([ContextAttachment].self, forKey: .queuedAttachments) ?? []
+        dayBriefs = try values.decodeIfPresent([ContextAttachment].self, forKey: .dayBriefs) ?? []
     }
 }
 
