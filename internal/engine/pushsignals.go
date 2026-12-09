@@ -41,19 +41,27 @@ const (
 	msgRoleAssistant   = "assistant"
 )
 
-// pushSignal hands s to the sink once this transaction commits. A replay, a
-// dry run, a bulk run, a kind move and a repository migration rewrite
-// history and hand out nothing.
+// pushSignal hands s to the sink and voice hub once this transaction commits.
+// A replay, a dry run, a bulk run, a kind move and a repository migration
+// rewrite history and hand out nothing.
 func (t *txn) pushSignal(s substrate.PushSignal) {
 	sink := t.ds.svc.pushSink
-	if sink == nil || t.replaying || t.dryRun || t.bulk != nil || t.movingRecords || t.migrating {
+	hub := t.ds.svc.voiceHub
+	if (sink == nil && hub == nil) || t.replaying || t.dryRun || t.bulk != nil || t.movingRecords || t.migrating {
 		return
 	}
 	s.Repository = t.ds.scope.Repository
 	if s.At.IsZero() {
 		s.At = t.now
 	}
-	t.afterCommit = append(t.afterCommit, func() { sink.PushSignal(s) })
+	t.afterCommit = append(t.afterCommit, func() {
+		if sink != nil {
+			sink.PushSignal(s)
+		}
+		if hub != nil {
+			hub.publishPushSignal(s)
+		}
+	})
 }
 
 // threadPushInfo is a thread row's mode and the id of the actor of the
@@ -79,7 +87,7 @@ func threadPushInfo(row *erow) (mode, person string) {
 // its settle names the requests and the message it wrote, which is what the
 // person reads the requests in.
 func (t *txn) signalSettle(thread, status string, wasLast eref, started time.Time, raised []substrate.PushItem) error {
-	if t.ds.svc.pushSink == nil {
+	if t.ds.svc.pushSink == nil && t.ds.svc.voiceHub == nil {
 		return nil
 	}
 	switch status {
@@ -127,7 +135,7 @@ func (t *txn) signalSettle(thread, status string, wasLast eref, started time.Tim
 // `waitingOnPerson` moved for: those that wait now when it rose, those that
 // no longer do when it fell.
 func (t *txn) signalWaiting(thread *erow, held, n int, rows []*erow) {
-	if t.ds.svc.pushSink == nil || held == n {
+	if (t.ds.svc.pushSink == nil && t.ds.svc.voiceHub == nil) || held == n {
 		return
 	}
 	mode, person := threadPushInfo(thread)
@@ -167,7 +175,7 @@ func (t *txn) signalWaiting(thread *erow, held, n int, rows []*erow) {
 // signalMark hands out a mark's write when it moved the person's position
 // forward, cleared `markedUnread` or set `archived`.
 func (t *txn) signalMark(before, row *erow, moved bool) {
-	if t.ds.svc.pushSink == nil || row == nil {
+	if (t.ds.svc.pushSink == nil && t.ds.svc.voiceHub == nil) || row == nil {
 		return
 	}
 	cleared := before != nil && before.Props[propMarkUnread] == true && row.Props[propMarkUnread] != true

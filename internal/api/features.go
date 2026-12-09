@@ -428,6 +428,14 @@ var featureTable = []feature{
 		"POST /api/v1/mcp/servers/{id}/refresh",
 		"POST /api/v1/mcp/servers/{id}/oauth/start",
 	}},
+	// Full-duplex low-latency live audio conversation with voice-enabled
+	// agents, sharing standard chat threads and async control events.
+	{name: "voice", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
+		"GET /api/v1/voice",
+		"POST /api/v1/voice/tickets",
+		"GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice",
+		"GET /api/v1/voice/control",
+	}},
 }
 
 // features is the feature list this server announces: the table's entries,

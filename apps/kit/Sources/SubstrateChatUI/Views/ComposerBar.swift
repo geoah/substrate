@@ -32,6 +32,7 @@ struct ComposerBar: View {
     let jump: JumpToLatest
     let onJump: () -> Void
     let onKey: (String) -> Void
+    var onLiveVoice: (() -> Void)? = nil
     @Environment(\.draftField) private var draftField
     @Environment(\.newChatTakesKeyboard) private var takesKeyboard
     @State private var text = ""
@@ -342,6 +343,9 @@ struct ComposerBar: View {
             .disabled(screen.stopping)
             .accessibilityHint(composer.queued ?? "")
         } else if dictation.active || empty {
+            if !dictation.active, let onLiveVoice {
+                round("waveform", tint: nil, label: "Live Voice", id: "live-voice") { onLiveVoice() }
+            }
             // One view while the field is empty or heard into, so a hold
             // that starts listening still hears its own release.
             microphone
@@ -535,6 +539,7 @@ extension ComposerBar: @MainActor Equatable {
             && lhs.screen.stopping == rhs.screen.stopping && lhs.screen.agent == rhs.screen.agent
             && lhs.screen.thread == rhs.screen.thread && lhs.atBottom == rhs.atBottom && lhs.jump == rhs.jump
             && lhs.dictation === rhs.dictation
+            && (lhs.onLiveVoice == nil) == (rhs.onLiveVoice == nil)
     }
 }
 

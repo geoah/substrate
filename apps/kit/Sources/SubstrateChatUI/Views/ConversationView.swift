@@ -32,6 +32,7 @@ struct ConversationView: View {
     @State private var keySheet: KeySheet?
     @State private var renaming = false
     @State private var newTitle = ""
+    @State private var liveVoiceOpen = false
 
     var body: some View {
         if let screen = host.conversation(key) {
@@ -43,7 +44,59 @@ struct ConversationView: View {
 
     private func transcript(_ screen: ConversationScreen) -> some View {
         let _ = Meter.shared.count(.body, "Transcript")
-        return TranscriptScroll(
+        return transcriptScroll(screen)
+            // The end of the chat is read once somebody looking at it has had
+            // it on screen for a second (SubstrateChatCore counts): the list is told
+            // whenever that starts or stops being so. The end is on screen
+            // where the transcript follows it and the scroll view shows it;
+            // somebody is looking where the window is in front and nothing
+            // stands over the chat. Never from onDisappear: a split view takes
+            // a detail away and puts the same one back, and this would not run
+            // again; a chat no window shows is no longer the window's current
+            // one, which the list knows by itself.
+            .onChange(of: atBottom && front && !covered && phase == .active, initial: true) { _, looking in
+                host.send(.end(scene: scene, key: key, shown: looking))
+            }
+            #if os(iOS)
+        .background { CoverProbe(covered: $covered) }
+            #endif
+            .environment(\.draftField, draftField)
+            .navigationTitle(screen.title)
+            #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        // The bar holds the way out of a sheet (Done) and says which conversation this is: it stays while the
+        // transcript scrolls. An iPhone Duo's outer screen put it away as a reply was written.
+        .toolbarVisibility(.visible, for: .navigationBar)
+        #endif
+        .toolbar { toolbar(screen) }
+        .pickingAgent(screen, key: key)
+        .focusedSceneValue(\.conversation, key)
+        .onAppear { host.send(.open, to: key) }
+        .onDisappear {
+            if dictation.active { dictation.cancel() }
+        }
+        .onChange(of: phase) { _, phase in
+            if phase != .active, dictation.active { Task { await stopListening(screen) } }
+        }
+        .sensoryFeedback(trigger: screen.failures.spoken) { _, spoken in spoken == nil ? nil : .error }
+        // VoiceOver hears a failure when it appears in the chat on screen.
+        .onChange(of: screen.failures.spoken) { _, spoken in
+            if let spoken { AccessibilityNotification.Announcement(spoken).post() }
+        }
+        .sheet(item: $keySheet) { ProviderKeySheet(sheet: $0) }
+        .sheet(isPresented: $liveVoiceOpen) { liveVoiceSheet(screen) }
+        .alert("Rename Chat", isPresented: $renaming) {
+            TextField("Title", text: $newTitle)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") {
+                if let thread = screen.thread { host.send(.rename(thread: thread, subject: newTitle)) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func transcriptScroll(_ screen: ConversationScreen) -> some View {
+        TranscriptScroll(
             opens: screen.opens, anchor: opening(screen), seeks: screen.seeks, sends: screen.sends, visit: screen.visit, above: screen.above,
             last: TranscriptRows.lastRow(of: screen),
             // Rows before the ones held are asked for by a row that comes
@@ -84,56 +137,24 @@ struct ConversationView: View {
                     key: key, screen: screen, dictation: dictation, atBottom: atEnd,
                     jump: JumpToLatest(below: atEnd ? 0 : screen.messages(below: TranscriptPiece.lastTurn(among: seen, of: screen.turns))),
                     onJump: jump,
-                    onKey: { keySheet = host.chats?.keys[$0] }
+                    onKey: { keySheet = host.chats?.keys[$0] },
+                    onLiveVoice: (host.sessions.load() != nil && screen.agent != nil) ? { liveVoiceOpen = true } : nil
                 )
                 .equatable()
             }
         }
-        // The end of the chat is read once somebody looking at it has had
-        // it on screen for a second (SubstrateChatCore counts): the list is told
-        // whenever that starts or stops being so. The end is on screen
-        // where the transcript follows it and the scroll view shows it;
-        // somebody is looking where the window is in front and nothing
-        // stands over the chat. Never from onDisappear: a split view takes
-        // a detail away and puts the same one back, and this would not run
-        // again; a chat no window shows is no longer the window's current
-        // one, which the list knows by itself.
-        .onChange(of: atBottom && front && !covered && phase == .active, initial: true) { _, looking in
-            host.send(.end(scene: scene, key: key, shown: looking))
-        }
-        #if os(iOS)
-        .background { CoverProbe(covered: $covered) }
-        #endif
-        .environment(\.draftField, draftField)
-        .navigationTitle(screen.title)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        // The bar holds the way out of a sheet (Done) and says which conversation this is: it stays while the
-        // transcript scrolls. An iPhone Duo's outer screen put it away as a reply was written.
-        .toolbarVisibility(.visible, for: .navigationBar)
-        #endif
-        .toolbar { toolbar(screen) }
-        .pickingAgent(screen, key: key)
-        .focusedSceneValue(\.conversation, key)
-        .onAppear { host.send(.open, to: key) }
-        .onDisappear {
-            if dictation.active { dictation.cancel() }
-        }
-        .onChange(of: phase) { _, phase in
-            if phase != .active, dictation.active { Task { await stopListening(screen) } }
-        }
-        .sensoryFeedback(trigger: screen.failures.spoken) { _, spoken in spoken == nil ? nil : .error }
-        // VoiceOver hears a failure when it appears in the chat on screen.
-        .onChange(of: screen.failures.spoken) { _, spoken in
-            if let spoken { AccessibilityNotification.Announcement(spoken).post() }
-        }
-        .sheet(item: $keySheet) { ProviderKeySheet(sheet: $0) }
-        .alert("Rename Chat", isPresented: $renaming) {
-            TextField("Title", text: $newTitle)
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") {
-                if let thread = screen.thread { host.send(.rename(thread: thread, subject: newTitle)) }
-            }
+    }
+
+    @ViewBuilder
+    private func liveVoiceSheet(_ screen: ConversationScreen) -> some View {
+        if let session = host.sessions.load() {
+            LiveVoiceView(
+                server: session.server,
+                token: session.secret,
+                agent: screen.agent ?? "substrate.reamde.dev/assistant/moss",
+                agentName: screen.agentName,
+                initialThreadId: screen.thread
+            )
         }
     }
 

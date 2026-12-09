@@ -138,7 +138,10 @@ func bearerSecret(r *http.Request) string {
 // set on a 503 alone, the service's error behind it, which is logged and never
 // shown.
 func (h *handler) authenticate(r *http.Request) (ctx context.Context, status int, code, msg string, cause error) {
-	secret := bearerSecret(r)
+	return h.authenticateSecret(r, bearerSecret(r))
+}
+
+func (h *handler) authenticateSecret(r *http.Request, secret string) (ctx context.Context, status int, code, msg string, cause error) {
 	if secret == "" {
 		return nil, http.StatusUnauthorized, codeAuth, "missing bearer token", nil
 	}
@@ -312,46 +315,57 @@ func (h *handler) bearer(next http.Handler, d door) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, status, code, msg, cause := h.authenticate(r)
 		if ctx == nil {
-			// The cause of a 503 is a database or an open failing, which the
-			// client is not shown, so the log is the only place it surfaces.
-			if status == http.StatusServiceUnavailable {
-				writeUnavailableCause(w, r, cause, unavailablePayload(cause, msg))
-				return
-			}
-			if status == http.StatusUnauthorized {
-				// RFC 9728 §5.1: a client that holds no token, or a dead one,
-				// learns where to get one from the refusal itself.
-				meta := `resource_metadata="` + h.issuerOf(r) + prMetadataPath + `"`
-				challenge := "Bearer " + meta
-				if bearerSecret(r) != "" {
-					challenge = `Bearer error="invalid_token", ` + meta
-				}
-				w.Header().Set("WWW-Authenticate", challenge)
-			}
-			writeError(w, status, code, msg)
+			h.writeAuthFailure(w, r, status, code, msg, cause, bearerSecret(r) != "")
 			return
 		}
-		if _, assistant := DatasetFrom(ctx).(*assistantDataset); assistant && !mcpRouteAllowed(r) {
-			writeError(w, http.StatusForbidden, codeForbidden,
-				"an assistant's token does not reach "+r.Method+" "+r.URL.Path)
-			return
-		}
-		if _, scoped := substrate.ScopesFrom(ctx); scoped && d != doorRules {
-			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
-			writeError(w, http.StatusForbidden, codeForbidden,
-				"an app's token does not reach "+r.Method+" "+r.URL.Path+": it is a person's alone")
-			return
-		}
-		if heldToRoles(ctx) && d == doorAdmin {
-			writeJSON(w, http.StatusForbidden, substrate.ErrorEnvelope{Error: substrate.ErrorPayload{
-				Code: codeForbidden, Reason: substrate.ReasonNotPermitted,
-				Message: r.Method + " " + r.URL.Path + " is for a person who holds the admin role",
-			}})
-			return
-		}
-		if h.paced(ctx, w, DatasetFrom(ctx).Repository().ID, ownTokenRequest(ctx, r)) {
+		if !h.completeDoorCheck(w, r, ctx, d) {
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+func (h *handler) writeAuthFailure(w http.ResponseWriter, r *http.Request, status int, code, msg string, cause error, hadCred bool) {
+	// The cause of a 503 is a database or an open failing, which the
+	// client is not shown, so the log is the only place it surfaces.
+	if status == http.StatusServiceUnavailable {
+		writeUnavailableCause(w, r, cause, unavailablePayload(cause, msg))
+		return
+	}
+	if status == http.StatusUnauthorized {
+		// RFC 9728 §5.1: a client that holds no token, or a dead one,
+		// learns where to get one from the refusal itself.
+		meta := `resource_metadata="` + h.issuerOf(r) + prMetadataPath + `"`
+		challenge := "Bearer " + meta
+		if hadCred {
+			challenge = `Bearer error="invalid_token", ` + meta
+		}
+		w.Header().Set("WWW-Authenticate", challenge)
+	}
+	writeError(w, status, code, msg)
+}
+
+func (h *handler) completeDoorCheck(w http.ResponseWriter, r *http.Request, ctx context.Context, d door) bool {
+	if _, assistant := DatasetFrom(ctx).(*assistantDataset); assistant && !mcpRouteAllowed(r) {
+		writeError(w, http.StatusForbidden, codeForbidden,
+			"an assistant's token does not reach "+r.Method+" "+r.URL.Path)
+		return false
+	}
+	if _, scoped := substrate.ScopesFrom(ctx); scoped && d != doorRules {
+		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+		writeError(w, http.StatusForbidden, codeForbidden,
+			"an app's token does not reach "+r.Method+" "+r.URL.Path+": it is a person's alone")
+		return false
+	}
+	if heldToRoles(ctx) && d == doorAdmin {
+		writeJSON(w, http.StatusForbidden, substrate.ErrorEnvelope{Error: substrate.ErrorPayload{
+			Code: codeForbidden, Reason: substrate.ReasonNotPermitted,
+			Message: r.Method + " " + r.URL.Path + " is for a person who holds the admin role",
+		}})
+		return false
+	}
+	if h.paced(ctx, w, DatasetFrom(ctx).Repository().ID, ownTokenRequest(ctx, r)) {
+		return false
+	}
+	return true
 }

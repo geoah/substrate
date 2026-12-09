@@ -23,8 +23,9 @@ import (
 // everything that acts (decision 0270); 5 makes a property's `writer:` name
 // types of actor, one or a list, and refuses the three words it took before
 // (decision 0290); 6 adds `retention` on a kind and on a package header
-// (decision 0282).
-const Dialect = 7
+// (decision 0282); 7 adds `mcp`, `tools` and `effect` on `agentToolsFromKeys`;
+// 8 adds `voice` on an agent declaration for live bidirectional audio sessions.
+const Dialect = 8
 
 // keyIntroducedAt is the dialect each declaration key arrived in, by the
 // closed key set that holds it, for every key after dialect 2; a key it does
@@ -45,6 +46,11 @@ var keyIntroducedAt = map[string]map[string]int64{
 	"referencePropKeys":  {"writer": 5},
 	"typeDataKeys":       {"retention": 6},
 	"agentToolsFromKeys": {"mcp": 7, "tools": 7, "effect": 7},
+	"agentDataKeys":      {"voice": 8},
+	"agentVoiceKeys": {
+		"fastTools": 8, "idleTimeoutSeconds": 8, "maxSessionSeconds": 8,
+		"mode": 8, "model": 8, "proactive": 8, "provider": 8, "storeAudio": 8, "voice": 8,
+	},
 }
 
 // closedKeySets are the closed key sets of the declaration documents, by the
@@ -71,7 +77,7 @@ var closedKeySets = map[string]map[string]bool{
 	"agentBudgetKeys": agentBudgetKeys, "agentCompactionKeys": agentCompactionKeys,
 	"agentToolKeys": agentToolKeys, "agentToolsFromKeys": agentToolsFromKeys,
 	"agentContextKeys": agentContextKeys, "agentPinKeys": agentPinKeys,
-	"agentParamKeys": agentParamKeys,
+	"agentParamKeys": agentParamKeys, "agentVoiceKeys": agentVoiceKeys,
 	"bundleDataKeys": bundleDataKeys, "bundleInputKeys": bundleInputKeys,
 	"featureScopeKeys": featureScopeKeys, "oauth2MetaKeys": oauth2MetaKeys,
 	"shippedRecordKeys": shippedRecordKeys, "shippedRecordMetadataKeys": shippedRecordMetadataKeys,

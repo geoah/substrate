@@ -621,3 +621,15 @@ func (a *assistantDataset) OpenSpeechSession(ctx context.Context, in substrate.S
 func (a *assistantDataset) ModelOffers(ctx context.Context) (map[string][]string, error) {
 	return a.inner.ModelOffers(ctx)
 }
+
+func (a *assistantDataset) VoiceCapabilities(context.Context) (substrate.VoiceCapabilities, error) {
+	return substrate.VoiceCapabilities{}, errScope("voice")
+}
+
+func (a *assistantDataset) OpenVoiceSession(context.Context, substrate.Actor, string, substrate.VoiceSessionRequest) (substrate.VoiceSession, error) {
+	return nil, errScope("voice")
+}
+
+func (a *assistantDataset) SubscribeVoiceControl(context.Context, substrate.Actor, string) (<-chan substrate.VoiceControlEvent, func(), error) {
+	return nil, nil, errScope("voice")
+}

@@ -35,6 +35,7 @@ import (
 	"github.com/geoah/substrate/internal/archive"
 	"github.com/geoah/substrate/internal/blobbytes"
 	"github.com/geoah/substrate/internal/changelogfile"
+	"github.com/geoah/substrate/internal/llm/live"
 	"github.com/geoah/substrate/internal/metrics"
 	"github.com/geoah/substrate/internal/oauthflow"
 	"github.com/geoah/substrate/internal/operatordefaults"
@@ -263,6 +264,8 @@ type options struct {
 	// provisionRoles stands in for ensureRoles, so a test can see whether a
 	// start provisions the roles. Tests only.
 	provisionRoles func(context.Context, *sql.DB) error
+	// liveDialer overrides outbound live voice dials. Tests only.
+	liveDialer live.DialFactory
 	// beforeLeaseRetake is the writer lease's test seam (writerlease.go): a
 	// hook run once a beat found the lease lost and before it retakes it.
 	// Tests only.
@@ -610,6 +613,12 @@ func WithRecordSeed(on bool) Option {
 	return func(o *options) { o.seedRecords, o.seedRecordsSet = on, true }
 }
 
+// WithTestLiveDialer overrides outbound live voice WebSocket dials for tests.
+// Inert in production unless explicitly supplied.
+func WithTestLiveDialer(fn live.DialFactory) Option {
+	return func(o *options) { o.liveDialer = fn }
+}
+
 type service struct {
 	outsideCode           string
 	unconfinedOutsideCode bool
@@ -710,6 +719,11 @@ type service struct {
 	chatTurnsPerPerson int
 	// pushSink receives the push signals; nil hands out none.
 	pushSink substrate.PushSink
+	// voiceHub distributes proactive alerts and pending approvals to active
+	// live voice sessions and idle /api/v1/voice/control WebSocket clients.
+	voiceHub *voiceControlHub
+	// testLiveDialer overrides live.Dial when set by WithTestLiveDialer.
+	testLiveDialer live.DialFactory
 	// deliverySlots is the process-wide semaphore every dispatcher pass
 	// takes a slot of for each delivery it runs, record trigger walks and
 	// schedule fires alike (functions.go takeDeliverySlot), so the
@@ -1269,6 +1283,8 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		laneWorkers:        o.laneWorkers,
 		chatTurnsPerPerson: o.chatTurnsPerPerson,
 		pushSink:           o.pushSink,
+		voiceHub:           newVoiceControlHub(),
+		testLiveDialer:     o.liveDialer,
 		deliverySlots:      make(chan struct{}, TriggerDeliverySlots),
 		totpDisabled:       o.insecureDisableTOTP,
 		operatorDefaults:   o.operatorDefaults,

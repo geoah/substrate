@@ -179,6 +179,14 @@ struct ChatSize: Sendable {
     /// The far side of a bubble: a message never runs the transcript's
     /// whole width.
     static let bubbleGutter: CGFloat = 48
+    /// The live voice sheet on a Mac: minimum size.
+    static let voiceSheet = CGSize(width: 440, height: 560)
+    /// The live voice orb: outer glow, main sphere, inner sheen, glow blur, and shadow.
+    static let voiceOrb = (halo: CGFloat(196), sphere: CGFloat(148), core: CGFloat(92), blur: CGFloat(26), shadow: CGFloat(18))
+    /// The live voice transcript scroll window's maximum height.
+    static let voiceTranscriptMax: CGFloat = 190
+    /// The live voice control buttons (mute circle, end-call capsule width).
+    static let voiceControl = (button: CGFloat(52), endWidth: CGFloat(60))
 }
 
 /// A `ChatSize` at the text's size.

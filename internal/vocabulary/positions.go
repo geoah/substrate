@@ -127,7 +127,12 @@ var declarationPositions = map[string]map[string]keyClass{
 		"params": atText, "permissions": atObject("agentPermissionKeys"), "prompt": atPrompt,
 		"provider": atRef, "providerInput": atText, "purpose": atWord, "resume": atWord,
 		"runsOn": atRef, "subagents": atRef, "tools": atObject("agentToolKeys"),
-		"toolsFrom": atObject("agentToolsFromKeys"),
+		"toolsFrom": atObject("agentToolsFromKeys"), "voice": atObject("agentVoiceKeys"),
+	},
+	"agentVoiceKeys": {
+		"fastTools": atText, "idleTimeoutSeconds": atWord, "maxSessionSeconds": atWord,
+		"mode": atWord, "model": atWord, "proactive": atWord, "provider": atWord,
+		"storeAudio": atWord, "voice": atWord,
 	},
 	"agentBudgetKeys": {
 		"deadlineSeconds": atWord, "depth": atWord, "maxParallelTools": atWord, "maxToolCalls": atWord,

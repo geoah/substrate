@@ -24,7 +24,9 @@ data:
   # list reads beside a person's mark (decision record 0313).
   # version 21: `cause` and `retryAfter`, which failure, budget or stop
   # settled the run, from a closed set (decision record 0315).
-  version: 21
+  # version 22: `liveProvider`, `liveModel`, `liveVoice` and `voiceDate`
+  # for live voice sessions sharing chat threads.
+  version: 22
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -101,6 +103,25 @@ data:
       type: string
       required: true
       description: the model id the run sent
+    liveProvider:
+      type: string
+      fts: false
+      description: the provider row id used by live voice turns in this thread
+    liveModel:
+      type: string
+      fts: false
+      description: the live audio model id used by live voice turns in this
+        thread
+    liveVoice:
+      type: string
+      fts: false
+      description: the synthetic voice name used by live voice turns in this
+        thread
+    voiceDate:
+      type: string
+      fts: false
+      description: calendar date (YYYY-MM-DD) in caller timezone for rolling
+        daily voice threads
     mode:
       type: enum
       required: true

@@ -1,6 +1,7 @@
 #if canImport(SwiftUI)
 import Foundation
 import SubstrateScreens
+import SubstrateSpeech
 import SubstrateUI
 import SwiftUI
 
@@ -502,6 +503,41 @@ extension ChatColours {
     static let pending = 0.7
     /// The outline of a mark on the selected row, of the row's own style.
     static let outline = 0.6
+
+    // MARK: Live voice
+
+    /// Positive action button fill (voice approval).
+    static let voiceApproveFill = DesignTokens.toneFill(.positive).color
+    /// Inner glass sheen of the live voice orb.
+    static var voiceOrbCoreStyle: AnyShapeStyle { AnyShapeStyle(.ultraThinMaterial.opacity(0.25)) }
+
+    static func voiceOrbGradient(for phase: LiveVoicePhase) -> LinearGradient {
+        let colors: [Color] =
+            switch phase {
+            case .idle, .connecting, .listening: [.purple, .indigo]
+            case .thinking: [.indigo, .blue]
+            case .working, .approval: [.orange, .pink]
+            case .speaking: [.mint, .purple]
+            case .error: [.red, .pink]
+            }
+        return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    static func voiceOrbHaloGradient(for phase: LiveVoicePhase) -> AnyShapeStyle {
+        AnyShapeStyle(voiceOrbGradient(for: phase).opacity(0.28))
+    }
+
+    static func voiceOrbShadowColor(for phase: LiveVoicePhase) -> Color {
+        let accent: Color =
+            switch phase {
+            case .idle, .connecting, .listening: .purple
+            case .thinking: .indigo
+            case .working, .approval: .orange
+            case .speaking: .mint
+            case .error: .red
+            }
+        return accent.opacity(0.35)
+    }
 }
 
 extension ShapeStyle where Self == Color {

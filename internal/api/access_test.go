@@ -77,6 +77,7 @@ var routeList = map[string]access{
 	"POST /api/v1/substrate.reamde.dev/applets/applet/{id}/render":           accessRules,
 	"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call":               accessAdmin,
 	"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat":               accessRules,
+	"GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice":               accessRules,
 	"GET /api/v1/substrate.reamde.dev/core/bundle/status":                    accessAdmin,
 	"POST /api/v1/substrate.reamde.dev/core/bundle/{id}/bind":                accessAdmin,
 	"GET /api/v1/substrate.reamde.dev/core/bundle/{id}/status":               accessAdmin,
@@ -98,6 +99,9 @@ var routeList = map[string]access{
 	"GET /api/v1/push/events/{eventId}":                                      accessRules,
 	"GET /api/v1/units":                                                      accessRules,
 	"GET /api/v1/units/convert":                                              accessRules,
+	"GET /api/v1/voice":                                                      accessRules,
+	"GET /api/v1/voice/control":                                              accessRules,
+	"POST /api/v1/voice/tickets":                                             accessRules,
 	"POST /api/v1/vocabulary/apply":                                          accessRules,
 	"POST /api/v1/vocabulary/plan":                                           accessAdmin,
 	"POST /api/v1/vocabulary/takeover":                                       accessAdmin,
@@ -144,7 +148,11 @@ func routeAccessIn(t *testing.T, h http.Handler) map[string]access {
 	}
 	var probe *handler
 	admin := reflect.ValueOf(probe.requireAuth).Pointer()
-	rules := []uintptr{reflect.ValueOf(probe.requireAuthAllowingApps).Pointer(), reflect.ValueOf(probe.requirePerson).Pointer()}
+	rules := []uintptr{
+		reflect.ValueOf(probe.requireAuthAllowingApps).Pointer(),
+		reflect.ValueOf(probe.requirePerson).Pointer(),
+		reflect.ValueOf(probe.requireVoiceWSAuth).Pointer(),
+	}
 	byPattern := map[string]map[string]access{}
 	err := chi.Walk(routes, func(method, pattern string, _ http.Handler, mws ...func(http.Handler) http.Handler) error {
 		a := accessPublic

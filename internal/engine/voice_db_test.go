@@ -1,0 +1,555 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/geoah/substrate/internal/llm"
+	"github.com/geoah/substrate/internal/llm/live"
+	"github.com/geoah/substrate/internal/operatordefaults"
+	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/vocabulary"
+)
+
+type fakeLiveSession struct {
+	mu       sync.Mutex
+	cfg      live.Config
+	audioIn  [][]byte
+	textsIn  []string
+	toolResp []live.ToolResponse
+	closed   bool
+	events   chan live.Event
+}
+
+func newFakeLiveSession(cfg live.Config) *fakeLiveSession {
+	ch := make(chan live.Event, 32)
+	ch <- live.Event{Kind: live.EventReady}
+	return &fakeLiveSession{
+		cfg:    cfg,
+		events: ch,
+	}
+}
+
+func (s *fakeLiveSession) SendAudio(_ context.Context, pcm16 []byte) error {
+	s.mu.Lock()
+	s.audioIn = append(s.audioIn, append([]byte(nil), pcm16...))
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *fakeLiveSession) SendAudioEnd(context.Context) error { return nil }
+
+func (s *fakeLiveSession) SendText(_ context.Context, text string, _ bool) error {
+	s.mu.Lock()
+	s.textsIn = append(s.textsIn, text)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *fakeLiveSession) SendToolResponse(_ context.Context, resp live.ToolResponse) error {
+	s.mu.Lock()
+	s.toolResp = append(s.toolResp, resp)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *fakeLiveSession) Events() <-chan live.Event { return s.events }
+
+func (s *fakeLiveSession) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed {
+		s.closed = true
+		close(s.events)
+	}
+	return nil
+}
+
+func (s *fakeLiveSession) push(ev live.Event) {
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if !closed {
+		s.events <- ev
+	}
+}
+
+func (s *fakeLiveSession) toolResponses() []live.ToolResponse {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]live.ToolResponse(nil), s.toolResp...)
+}
+
+func (s *fakeLiveSession) texts() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.textsIn...)
+}
+
+func readClientEventsUntil(t *testing.T, ch <-chan substrate.VoiceServerFrame, timeout time.Duration, pred func(ev map[string]any) bool) []map[string]any {
+	t.Helper()
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	var seen []map[string]any
+	for {
+		select {
+		case f, ok := <-ch:
+			if !ok {
+				t.Fatalf("voice session event channel closed before condition; seen=%v", seen)
+			}
+			if f.Binary {
+				continue
+			}
+			var m map[string]any
+			if err := json.Unmarshal(f.JSON, &m); err != nil {
+				continue
+			}
+			seen = append(seen, m)
+			if pred(m) {
+				return seen
+			}
+		case <-deadline.C:
+			t.Fatalf("timed out after %v waiting for client event; seen=%v", timeout, seen)
+		}
+	}
+}
+
+func TestVoiceDailyRollingThreadAndTextContinuation(t *testing.T) {
+	var dialMu sync.Mutex
+	var sessions []*fakeLiveSession
+	dialer := func(_ context.Context, cfg live.Config) (live.Session, error) {
+		fs := newFakeLiveSession(cfg)
+		dialMu.Lock()
+		sessions = append(sessions, fs)
+		dialMu.Unlock()
+		return fs, nil
+	}
+
+	fake := newFakeLLM(t)
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithTestLiveDialer(dialer))
+	ds.mu.Lock()
+	ds.skipThreadTitles = true
+	ds.mu.Unlock()
+
+	ctx := context.Background()
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, typeProvider, "gemini", substrate.PatchInput{
+		Properties: map[string]any{"apiKey": "owner-gemini-key"},
+	}); err != nil {
+		t.Fatalf("patch gemini: %v", err)
+	}
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, typeProvider, "anthropic", substrate.PatchInput{
+		Properties: map[string]any{
+			"wire":    "openai",
+			"baseURL": fake.srv.URL,
+			"apiKey":  "owner-anthropic-key",
+		},
+	}); err != nil {
+		t.Fatalf("patch anthropic: %v", err)
+	}
+
+	mossAg, err := ds.registry().ResolveAgent("substrate.reamde.dev/assistant/moss")
+	if err != nil {
+		t.Fatalf("resolve moss: %v", err)
+	}
+	primaryPC, primaryModel, err := ds.resolveAgentProvider(ctx, mossAg, "")
+	if err != nil {
+		t.Fatalf("resolve moss primary provider: %v", err)
+	}
+
+	// Open session 1: should create daily voice thread preserving Moss's primary text model.
+	s1, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossAg.Identity(), substrate.VoiceSessionRequest{
+		Timezone: "America/New_York",
+	})
+	if err != nil {
+		t.Fatalf("OpenVoiceSession 1: %v", err)
+	}
+	ready1 := s1.Ready()
+	if ready1.Resumed {
+		t.Fatalf("first session should not be resumed")
+	}
+	if ready1.Voice != "Aoede" {
+		t.Fatalf("ready1.Voice = %q, want Aoede", ready1.Voice)
+	}
+
+	dialMu.Lock()
+	up1 := sessions[0]
+	dialMu.Unlock()
+
+	up1.push(live.Event{Kind: live.EventInputTranscript, Text: "Morning Moss", Final: true})
+	up1.push(live.Event{Kind: live.EventOutputTranscript, Text: "Good morning! How can I help?", Final: true})
+	up1.push(live.Event{Kind: live.EventTurnComplete})
+	readClientEventsUntil(t, s1.Events(), 3*time.Second, func(ev map[string]any) bool {
+		return ev["type"] == "turn.complete"
+	})
+	_ = s1.Close()
+
+	th := threadProps(t, ds, ready1.ThreadID)
+	if th["mode"] != agentModeChat {
+		t.Fatalf("thread mode = %v, want chat", th["mode"])
+	}
+	if th["provider"] != primaryPC.id || th["model"] != primaryModel {
+		t.Fatalf("thread primary provider/model = (%v, %v), want (%s, %s)", th["provider"], th["model"], primaryPC.id, primaryModel)
+	}
+	if th["liveProvider"] != "gemini" || th["liveModel"] != defaultGeminiLiveAudioModel || th["liveVoice"] != "Aoede" {
+		t.Fatalf("thread live metadata unexpected: %+v", th)
+	}
+	if th["voiceDate"] == "" {
+		t.Fatal("thread voiceDate missing")
+	}
+
+	// Open session 2 same day with empty ThreadID: should reuse same ThreadID.
+	s2, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossAg.Identity(), substrate.VoiceSessionRequest{
+		Timezone: "America/New_York",
+	})
+	if err != nil {
+		t.Fatalf("OpenVoiceSession 2: %v", err)
+	}
+	ready2 := s2.Ready()
+	if !ready2.Resumed || ready2.ThreadID != ready1.ThreadID {
+		t.Fatalf("second session = (%v, %s), want resumed %s", ready2.Resumed, ready2.ThreadID, ready1.ThreadID)
+	}
+	dialMu.Lock()
+	up2 := sessions[1]
+	dialMu.Unlock()
+	if len(up2.cfg.History) < 2 {
+		t.Fatalf("expected hydrated history on reopened voice session, got %+v", up2.cfg.History)
+	}
+	_ = s2.Close()
+
+	// Continue the SAME thread in text chat via ChatAgent!
+	fake.scripts[primaryModel] = []fakeTurn{{content: "Sure, picking up right where we left off."}}
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, mossAg.Identity(), substrate.ChatInput{
+		Thread:  ready1.ThreadID,
+		Message: "Follow up in text",
+	}, nil)
+	if err != nil {
+		t.Fatalf("ChatAgent follow-up on voice thread: %v", err)
+	}
+	if res.Thread != ready1.ThreadID || !strings.Contains(res.Reply, "picking up right where we left off") {
+		t.Fatalf("unexpected ChatAgent result: %+v", res)
+	}
+}
+
+func TestVoiceAskMossDualBrain(t *testing.T) {
+	var up *fakeLiveSession
+	dialer := func(_ context.Context, cfg live.Config) (live.Session, error) {
+		up = newFakeLiveSession(cfg)
+		return up, nil
+	}
+
+	fake := newFakeLLM(t)
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithTestLiveDialer(dialer))
+	ds.mu.Lock()
+	ds.skipThreadTitles = true
+	ds.mu.Unlock()
+
+	ctx := context.Background()
+	_, _ = ds.Patch(ctx, substrate.ActorPerson, typeProvider, "gemini", substrate.PatchInput{
+		Properties: map[string]any{"apiKey": "owner-gemini-key"},
+	})
+	_, _ = ds.Patch(ctx, substrate.ActorPerson, typeProvider, "anthropic", substrate.PatchInput{
+		Properties: map[string]any{"wire": "openai", "baseURL": fake.srv.URL, "apiKey": "owner-anth-key"},
+	})
+
+	mossAg, _ := ds.registry().ResolveAgent("substrate.reamde.dev/assistant/moss")
+	_, primaryModel, err := ds.resolveAgentProvider(ctx, mossAg, "")
+	if err != nil {
+		t.Fatalf("resolve primary model: %v", err)
+	}
+	fake.scripts[primaryModel] = []fakeTurn{{content: "Analysis complete: three tasks due."}}
+
+	sess, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossAg.Identity(), substrate.VoiceSessionRequest{})
+	if err != nil {
+		t.Fatalf("OpenVoiceSession: %v", err)
+	}
+	defer func() { _ = sess.Close() }()
+
+	up.push(live.Event{
+		Kind: live.EventToolCall,
+		Calls: []live.ToolCall{{
+			ID:   "call-moss-1",
+			Name: "ask_moss",
+			Args: map[string]any{"task": "Check my tasks", "summary": "Checking tasks"},
+		}},
+	})
+
+	seen := readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
+		return ev["type"] == "moss.done"
+	})
+	var sawWorking bool
+	for _, ev := range seen {
+		if ev["type"] == "moss.working" {
+			sawWorking = true
+		}
+	}
+	if !sawWorking {
+		t.Fatalf("expected moss.working event, got %v", seen)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		resps := up.toolResponses()
+		if len(resps) > 0 {
+			if resps[0].Scheduling != live.ScheduleWhenIdle || resps[0].CallID != "call-moss-1" {
+				t.Fatalf("unexpected tool response: %+v", resps[0])
+			}
+			reply, _ := resps[0].Output["reply"].(string)
+			if !strings.Contains(reply, "Analysis complete") {
+				t.Fatalf("unexpected ask_moss output reply: %+v", resps[0].Output)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for upstream ask_moss tool response")
+}
+
+func TestVoiceSpokenApprovalAndDenial(t *testing.T) {
+	var up *fakeLiveSession
+	dialer := func(_ context.Context, cfg live.Config) (live.Session, error) {
+		up = newFakeLiveSession(cfg)
+		return up, nil
+	}
+
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithTestLiveDialer(dialer))
+	ctx := context.Background()
+	_, _ = ds.Patch(ctx, substrate.ActorPerson, typeProvider, "gemini", substrate.PatchInput{
+		Properties: map[string]any{"apiKey": "owner-gemini-key"},
+	})
+
+	mossAg, err := ds.registry().ResolveAgent("substrate.reamde.dev/assistant/moss")
+	if err != nil {
+		t.Fatalf("resolve moss: %v", err)
+	}
+
+	sess, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossAg.Identity(), substrate.VoiceSessionRequest{})
+	if err != nil {
+		t.Fatalf("OpenVoiceSession: %v", err)
+	}
+	defer func() { _ = sess.Close() }()
+	threadID := sess.Ready().ThreadID
+	threadPath := vocabulary.RecordPath(typeThread, threadID)
+
+	landApproval := func(id, note string) {
+		t.Helper()
+		txCtx := substrate.WithOnBehalfOf(ctx, substrate.ActorPerson)
+		err := ds.runRecordTx(txCtx, substrate.Actor(mossAg.Actor()), exemptConversation, func(t *txn) error {
+			t.approvalLoop = true
+			_, err := t.put(substrate.PutInput{
+				Kind: vocabulary.KindLLMApproval,
+				ID:   id,
+				Properties: map[string]any{
+					msgRelThread: threadPath,
+					"agent":      vocabulary.RecordPath(kindAgent, mossAg.Identity()),
+					"function":   vocabulary.RecordPath(kindFunction, vocabulary.HostFunctionWrite),
+					"tool":       "write",
+					"toolCallId": "tc-" + id,
+					"arguments": map[string]any{
+						"action":     "put",
+						"kind":       "substrate.reamde.dev/llm/memory",
+						"id":         "mem-" + id,
+						"properties": map[string]any{"title": "Voice test memory", "body": note},
+					},
+				},
+			})
+			return err
+		})
+		if err != nil {
+			t.Fatalf("land approval %s: %v", id, err)
+		}
+	}
+
+	// Land first pending approval -> client receives approval.pending.
+	landApproval("voice-appr-1", "Remember dentist at 3pm")
+	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
+		return ev["type"] == "approval.pending" && ev["id"] == "voice-appr-1"
+	})
+
+	// Unclear phrase must NOT approve!
+	up.push(live.Event{Kind: live.EventInputTranscript, Text: "maybe hold on a second", Final: true})
+	up.push(live.Event{Kind: live.EventTurnComplete})
+	readClientEventsUntil(t, sess.Events(), 3*time.Second, func(ev map[string]any) bool {
+		return ev["type"] == "turn.complete"
+	})
+	if st := approvalRow(t, ds, "voice-appr-1").States[propApprovalState]; st != approvalPending {
+		t.Fatalf("unclear phrase moved approval state to %q, want pending", st)
+	}
+
+	// Explicit spoken approval transitions llm/approval with approvedVia: "voice".
+	up.push(live.Event{Kind: live.EventInputTranscript, Text: "Yes, approve it!", Final: true})
+	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
+		return ev["type"] == "approval.resolved" && ev["id"] == "voice-appr-1" && ev["via"] == "voice"
+	})
+	row1 := approvalRow(t, ds, "voice-appr-1")
+	if row1.Props["approvedVia"] != "voice" {
+		t.Fatalf("approval 1 approvedVia = %v, want voice", row1.Props["approvedVia"])
+	}
+	if row1.States[propApprovalState] == approvalPending || row1.States[propApprovalState] == approvalDenied {
+		t.Fatalf("approval 1 unexpected state %q", row1.States[propApprovalState])
+	}
+
+	// Land second pending approval and deny it verbally.
+	landApproval("voice-appr-2", "Never mind this one")
+	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
+		return ev["type"] == "approval.pending" && ev["id"] == "voice-appr-2"
+	})
+	up.push(live.Event{Kind: live.EventInputTranscript, Text: "No, deny it.", Final: true})
+	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
+		return ev["type"] == "approval.resolved" && ev["id"] == "voice-appr-2" && ev["to"] == approvalDenied
+	})
+	row2 := approvalRow(t, ds, "voice-appr-2")
+	if row2.States[propApprovalState] != approvalDenied || row2.Props["approvedVia"] != "voice" {
+		t.Fatalf("approval 2 = (state=%q, approvedVia=%v), want (denied, voice)", row2.States[propApprovalState], row2.Props["approvedVia"])
+	}
+}
+
+func TestVoiceBargeInPersistsCutByAndSpokenMs(t *testing.T) {
+	var up *fakeLiveSession
+	dialer := func(_ context.Context, cfg live.Config) (live.Session, error) {
+		up = newFakeLiveSession(cfg)
+		return up, nil
+	}
+
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithTestLiveDialer(dialer))
+	ctx := context.Background()
+	_, _ = ds.Patch(ctx, substrate.ActorPerson, typeProvider, "gemini", substrate.PatchInput{
+		Properties: map[string]any{"apiKey": "owner-gemini-key"},
+	})
+
+	sess, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, "substrate.reamde.dev/assistant/moss", substrate.VoiceSessionRequest{})
+	if err != nil {
+		t.Fatalf("OpenVoiceSession: %v", err)
+	}
+	defer func() { _ = sess.Close() }()
+
+	// Stream long transcript and 48,000 bytes (1000ms at 24kHz PCM16).
+	up.push(live.Event{Kind: live.EventOutputTranscript, Text: "one two three four five six seven eight nine ten"})
+	up.push(live.Event{Kind: live.EventAudioOut, PCM: make([]byte, 48000), SampleRate: 24000})
+
+	// Wait for binary frame to arrive at client.
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case f := <-sess.Events():
+			if f.Binary && f.Epoch == 1 {
+				goto sendBargeIn
+			}
+		case <-deadline.C:
+			t.Fatal("timed out waiting for binary epoch-1 audio")
+		}
+	}
+
+sendBargeIn:
+	if err := sess.SendControl(map[string]any{"type": "barge_in", "playedMs": 500}); err != nil {
+		t.Fatalf("SendControl barge_in: %v", err)
+	}
+	readClientEventsUntil(t, sess.Events(), 3*time.Second, func(ev map[string]any) bool {
+		return ev["type"] == "turn.interrupted" && ev["epoch"] == float64(2) && ev["playedMs"] == float64(500)
+	})
+
+	rows, err := ds.threadRows(ctx, sess.Ready().ThreadID)
+	if err != nil {
+		t.Fatalf("threadRows: %v", err)
+	}
+	var found bool
+	for _, r := range rows {
+		if r.props["role"] == "assistant" && r.props["modality"] == "voice" {
+			found = true
+			if r.props["cutBy"] != "bargein" {
+				t.Fatalf("cutBy = %v, want bargein", r.props["cutBy"])
+			}
+			if voiceAnyInt(r.props["spokenMs"]) != 500 {
+				t.Fatalf("spokenMs = %v, want 500", r.props["spokenMs"])
+			}
+			content, _ := r.props["content"].(string)
+			if content == "" || strings.Contains(content, "ten") {
+				t.Fatalf("expected truncated transcript at ~50%%, got %q", content)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("expected interrupted assistant voice message in thread")
+	}
+}
+
+func TestVoiceOperatorBillingSlotVoice(t *testing.T) {
+	var up *fakeLiveSession
+	dialer := func(_ context.Context, cfg live.Config) (live.Session, error) {
+		up = newFakeLiveSession(cfg)
+		return up, nil
+	}
+
+	cfg := &operatordefaults.Config{
+		LLM: map[string]*operatordefaults.LLM{
+			"gemini": {
+				ID:          "gemini",
+				Wire:        llm.WireOpenAI,
+				LiveWire:    substrate.VoiceWireGeminiLive,
+				LiveBaseURL: "wss://example.invalid/live",
+				APIKey:      operatordefaults.NewSecret(operatorTestKey),
+				Models: []operatordefaults.Model{{
+					Model:            defaultGeminiLiveAudioModel,
+					Live:             true,
+					InputPer1M:       "0.50",
+					OutputPer1M:      "2.00",
+					InputAudioPer1M:  "10.00",
+					OutputAudioPer1M: "20.00",
+				}},
+				MaxLiveSeconds: 300,
+			},
+		},
+		Budget: operatordefaults.Budget{CentsPerDay: 1000},
+	}
+
+	ds := openInternalDataset(t,
+		WithLLMProviderSeed(true),
+		WithOperatorDefaults(cfg, "ExampleVoice"),
+		WithTestLiveDialer(dialer),
+	)
+	clock := &testClock{now: time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)}
+	ds.svc.operatorNow = clock.Now
+
+	ctx := context.Background()
+	caps, err := ds.VoiceCapabilities(ctx)
+	if err != nil {
+		t.Fatalf("VoiceCapabilities: %v", err)
+	}
+	var mossCap *substrate.VoiceAgentCapability
+	for i := range caps.Agents {
+		if caps.Agents[i].Agent == "substrate.reamde.dev/assistant/moss" {
+			mossCap = &caps.Agents[i]
+			break
+		}
+	}
+	if mossCap == nil || !mossCap.Ready || mossCap.Source != "operator" {
+		t.Fatalf("moss capability = %+v, want ready operator source", mossCap)
+	}
+
+	sess, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossCap.Agent, substrate.VoiceSessionRequest{})
+	if err != nil {
+		t.Fatalf("OpenVoiceSession operator: %v", err)
+	}
+	// Open reservation should exist under SlotVoice.
+	openLedger := operatorLedger(t, ds)
+	if len(openLedger) != 1 || openLedger[0].slot != substrate.SlotVoice || openLedger[0].settled != -1 {
+		t.Fatalf("open operator ledger = %+v, want 1 open SlotVoice reservation", openLedger)
+	}
+
+	// 100,000 audio input tokens ($1.00 = 100 cents) + 100,000 audio output tokens ($2.00 = 200 cents) = 300 cents.
+	up.push(live.Event{
+		Kind:  live.EventUsage,
+		Usage: &live.Usage{InputAudioTokens: 100000, OutputAudioTokens: 100000, InputTokens: 100000, OutputTokens: 100000},
+	})
+	time.Sleep(50 * time.Millisecond)
+	_ = sess.Close()
+
+	settledLedger := operatorLedger(t, ds)
+	if len(settledLedger) != 1 || settledLedger[0].slot != substrate.SlotVoice || settledLedger[0].settled < 299 || settledLedger[0].settled > 301 {
+		t.Fatalf("settled operator ledger = %+v, want SlotVoice ~300 cents", settledLedger)
+	}
+}

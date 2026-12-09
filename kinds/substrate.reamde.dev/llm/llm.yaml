@@ -52,7 +52,9 @@ data:
   # thread, and `lastMessage` and `waitingOnPerson` on a thread (decision
   # record 0313).
   # version 10: the `mcpserver` kind and `approval` v11 for remote MCP tools.
-  version: 10
+  # version 11: live bidirectional voice fields on provider, model, thread,
+  # message, approval (v12), and agentbudget, plus seeded Gemini Live model record.
+  version: 11
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

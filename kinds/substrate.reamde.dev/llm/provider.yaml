@@ -36,7 +36,8 @@ data:
     on a provider is one patch to this row.
   # 16: `pricing` is deprecated; a model's price is an llm/model record
   # (decision record 0242).
-  version: 16
+  # 17: `liveWire` and `liveBaseURL` for live bidirectional voice models.
+  version: 17
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -71,6 +72,20 @@ data:
       type: url
       description: the endpoint; only anthropic may leave it empty, for its
         official endpoint, and openai and azure both require it
+    liveWire:
+      type: enum
+      values:
+        - value: geminilive
+          label: Gemini Live
+        - value: openairealtime
+          label: OpenAI Realtime
+      description: the live bidirectional audio wire protocol the endpoint
+        speaks; inferred from the provider row id for gemini and openai when
+        absent
+    liveBaseURL:
+      type: url
+      description: the WebSocket endpoint for live audio sessions; defaults
+        to the vendor endpoint for liveWire when absent
     apiKey:
       type: secret
       description: the key the endpoint is called with; every row carries

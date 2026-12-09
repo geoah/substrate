@@ -52,6 +52,9 @@ data:
     label:
       type: string
       description: the model's name as people read it
+    live:
+      type: bool
+      description: whether this model serves live bidirectional voice sessions
     # The fields and their defaults are the row's `pricing` entry's, read by
     # the same function (pricingRow), so a price means the same thing in
     # either place. Absent cache rates take the default ratios; a stated
@@ -82,6 +85,16 @@ data:
           description: USD per 1M prompt tokens written to the provider's
             cache; absent means 1.25 times inputPer1M, or twice it for a call
             that asked for a one-hour cache
+        inputAudioPer1M:
+          type: decimal
+          min: 0
+          description: USD per 1M audio input tokens for live voice models;
+            absent falls back to inputPer1M
+        outputAudioPer1M:
+          type: decimal
+          min: 0
+          description: USD per 1M audio output tokens for live voice models;
+            absent falls back to outputPer1M
     contextWindow:
       type: int
       min: 1

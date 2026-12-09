@@ -128,17 +128,25 @@ type LLM struct {
 	// Embeddings, on at most one entry of the file, is the embeddings
 	// provider of a repository whose rows claim none.
 	Embeddings *Embeddings
+	// LiveWire, LiveBaseURL, and MaxLiveSeconds configure optional live
+	// bidirectional voice sessions on this provider row.
+	LiveWire       string
+	LiveBaseURL    string
+	MaxLiveSeconds int
 }
 
 // Model is one model an operator entry serves, with its prices in USD per million
 // tokens as exact digits. The cache rates are optional, as on a provider row.
 type Model struct {
-	Model           string
-	InputPer1M      string
-	OutputPer1M     string
-	CacheReadPer1M  string
-	CacheWritePer1M string
-	ContextWindow   int
+	Model            string
+	InputPer1M       string
+	OutputPer1M      string
+	CacheReadPer1M   string
+	CacheWritePer1M  string
+	InputAudioPer1M  string
+	OutputAudioPer1M string
+	Live             bool
+	ContextWindow    int
 }
 
 // ModelIDs lists the models an entry serves, in the file's order.
@@ -373,15 +381,21 @@ type llmDoc struct {
 	Cache           *cacheDoc      `yaml:"cache"`
 	Headers         []headerDoc    `yaml:"headers"`
 	Embeddings      *embeddingsDoc `yaml:"embeddings"`
+	LiveWire        string         `yaml:"liveWire"`
+	LiveBaseURL     string         `yaml:"liveBaseURL"`
+	MaxLiveSeconds  *int           `yaml:"maxLiveSeconds"`
 }
 
 type modelDoc struct {
-	Model           string   `yaml:"model"`
-	InputPer1M      *decimal `yaml:"inputPer1M"`
-	OutputPer1M     *decimal `yaml:"outputPer1M"`
-	CacheReadPer1M  *decimal `yaml:"cacheReadPer1M"`
-	CacheWritePer1M *decimal `yaml:"cacheWritePer1M"`
-	ContextWindow   int      `yaml:"contextWindow"`
+	Model            string   `yaml:"model"`
+	InputPer1M       *decimal `yaml:"inputPer1M"`
+	OutputPer1M      *decimal `yaml:"outputPer1M"`
+	CacheReadPer1M   *decimal `yaml:"cacheReadPer1M"`
+	CacheWritePer1M  *decimal `yaml:"cacheWritePer1M"`
+	InputAudioPer1M  *decimal `yaml:"inputAudioPer1M"`
+	OutputAudioPer1M *decimal `yaml:"outputAudioPer1M"`
+	Live             bool     `yaml:"live"`
+	ContextWindow    int      `yaml:"contextWindow"`
 }
 
 type cacheDoc struct {
@@ -657,7 +671,25 @@ func (d *llmDoc) validate(id, dir string) (*LLM, error) {
 	if d == nil {
 		return nil, errors.New("wire, apiKey, models and maxOutputTokens are required")
 	}
-	e := &LLM{ID: id, Wire: llm.Wire(d.Wire), TitleModel: d.TitleModel, Defaults: d.Defaults}
+	e := &LLM{
+		ID: id, Wire: llm.Wire(d.Wire), TitleModel: d.TitleModel, Defaults: d.Defaults,
+		LiveWire: strings.TrimSpace(d.LiveWire), LiveBaseURL: strings.TrimSpace(d.LiveBaseURL),
+	}
+	if e.LiveWire != "" && e.LiveWire != "geminilive" && e.LiveWire != "openairealtime" {
+		return nil, fmt.Errorf("liveWire %q is one of geminilive, openairealtime", e.LiveWire)
+	}
+	if e.LiveBaseURL != "" {
+		u, err := url.Parse(e.LiveBaseURL)
+		if err != nil || u.Scheme != "wss" || u.Host == "" || u.User != nil {
+			return nil, errors.New("liveBaseURL is a wss URL with a host and no credentials in it")
+		}
+	}
+	if d.MaxLiveSeconds != nil {
+		if *d.MaxLiveSeconds < 1 || *d.MaxLiveSeconds > MaxLiveSecondsCap {
+			return nil, fmt.Errorf("maxLiveSeconds is a whole number of seconds from 1 to %d", MaxLiveSecondsCap)
+		}
+		e.MaxLiveSeconds = *d.MaxLiveSeconds
+	}
 	policy, known := e.Wire.Policy()
 	if !known {
 		return nil, fmt.Errorf("wire %q is not one of %s", d.Wire, llm.WireNames())
@@ -696,7 +728,8 @@ func (d *llmDoc) validate(id, dir string) (*LLM, error) {
 		e.Models = append(e.Models, Model{
 			Model: m.Model, InputPer1M: m.InputPer1M.String(), OutputPer1M: m.OutputPer1M.String(),
 			CacheReadPer1M: m.CacheReadPer1M.String(), CacheWritePer1M: m.CacheWritePer1M.String(),
-			ContextWindow: m.ContextWindow,
+			InputAudioPer1M: m.InputAudioPer1M.String(), OutputAudioPer1M: m.OutputAudioPer1M.String(),
+			Live: m.Live, ContextWindow: m.ContextWindow,
 		})
 	}
 	if d.MaxOutputTokens < 1 {

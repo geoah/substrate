@@ -23,7 +23,8 @@ data:
   # (decision record 0327). The kind took its package's version, 9, until
   # then.
   # version 11: optional `function` and `mcp` target for approved MCP calls.
-  version: 11
+  # version 12: `approvedVia`, how the owner decided the approval.
+  version: 12
   purpose: internal
   names:
     singular: approval
@@ -133,6 +134,15 @@ data:
       description: the person who approved or declined the call, stamped by
         the engine from the hand that did; absent on one decided before this
         was kept
+    approvedVia:
+      type: enum
+      values:
+        - ui
+        - voice
+        - gesture
+        - api
+      description: the surface through which the owner approved or declined
+        the call
     finishedAt:
       type: datetime
       description: when the approved call finished running

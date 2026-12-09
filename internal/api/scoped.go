@@ -1650,3 +1650,52 @@ func (s *scopedDataset) ModelOffers(ctx context.Context) (map[string][]string, e
 	}
 	return s.inner.ModelOffers(ctx)
 }
+
+func (s *scopedDataset) VoiceCapabilities(ctx context.Context) (substrate.VoiceCapabilities, error) {
+	if !s.grant.Talks() {
+		return substrate.VoiceCapabilities{}, errScope("voice")
+	}
+	caps, err := s.inner.VoiceCapabilities(ctx)
+	if err != nil {
+		return substrate.VoiceCapabilities{}, err
+	}
+	var allowed []substrate.VoiceAgentCapability
+	for _, ag := range caps.Agents {
+		ok, err := s.talksTo(ctx, ag.Agent)
+		if err != nil {
+			return substrate.VoiceCapabilities{}, err
+		}
+		if ok {
+			allowed = append(allowed, ag)
+		}
+	}
+	return substrate.VoiceCapabilities{Agents: allowed}, nil
+}
+
+func (s *scopedDataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, name string, req substrate.VoiceSessionRequest) (substrate.VoiceSession, error) {
+	if !s.grant.Talks() {
+		return nil, errScope("voice")
+	}
+	if authority, _, _ := vocabulary.SplitKindRef(name); authority == "" {
+		return nil, fmt.Errorf("%w: an app's token names an agent in full, <authority>/<package>/<name>, not %q",
+			substrate.ErrValidation, name)
+	}
+	if ok, err := s.talksTo(ctx, name); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, fmt.Errorf("%w: agent %s", substrate.ErrNotFound, name)
+	}
+	if req.ThreadID != "" {
+		if err := s.requireThread(ctx, req.ThreadID); err != nil {
+			return nil, err
+		}
+	}
+	return s.inner.OpenVoiceSession(substrate.WithoutScopes(ctx), s.writer(actor), name, req)
+}
+
+func (s *scopedDataset) SubscribeVoiceControl(ctx context.Context, actor substrate.Actor, deviceID string) (<-chan substrate.VoiceControlEvent, func(), error) {
+	if !s.grant.Talks() {
+		return nil, nil, errScope("voice")
+	}
+	return s.inner.SubscribeVoiceControl(ctx, s.writer(actor), deviceID)
+}
