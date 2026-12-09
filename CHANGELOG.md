@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.134.0](https://github.com/geoah/substrate/compare/v0.133.0...v0.134.0) (2026-12-09)
+
+
+### Added
+
+* **today:** render day-level morning brief attachment in Today column ([#1605](https://github.com/geoah/substrate/issues/1605)) ([018ec9e](https://github.com/geoah/substrate/commit/018ec9e534ca8365ea9c5606b848a16429fff8c8))
+
 ## [0.133.0](https://github.com/geoah/substrate/compare/v0.132.0...v0.133.0) (2026-12-09)
 
 
