@@ -1,0 +1,33 @@
+@import "tailwindcss";
+@import "@substrate/react/theme.css";
+
+/* Chat's accent from apps/chat/app.json */
+:root {
+  --sx-accent: #6a3fe0;
+  --sx-accent-text: #6a3fe0;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --sx-accent: #a286ff;
+    --sx-accent-text: #a286ff;
+  }
+}
+
+@keyframes voice-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.045);
+  }
+}
+
+@keyframes voice-spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}

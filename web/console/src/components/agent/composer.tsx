@@ -8,7 +8,15 @@
  * the agent at its next step. On an older server Stop takes Send's place. */
 
 import { useEffect, useRef } from "react"
-import { ArrowUpIcon, ChevronDownIcon, SquareIcon } from "lucide-react"
+import {
+  ArrowUpIcon,
+  AudioLinesIcon,
+  ChevronDownIcon,
+  MicIcon,
+  MicOffIcon,
+  SquareIcon,
+  XIcon,
+} from "lucide-react"
 
 import { AgentMark } from "@/components/agent/agent-mark"
 import { Button } from "@/components/ui/button"
@@ -35,8 +43,18 @@ export function Composer({
   disabled,
   onStop,
   stopping = false,
+  /** Whether a running turn accepts queued messages mid-turn. */
   queues = false,
+  /** Puts the cursor in the box each time it changes to a new number: a
+   * card asked for the next message. */
   focusOn = 0,
+  voiceAvailable = false,
+  voiceActive = false,
+  voicePhase,
+  voiceMuted = false,
+  onVoiceToggle,
+  onVoiceMuteToggle,
+  onVoiceInterrupt,
 }: {
   value: string
   onChange: (value: string) => void
@@ -61,6 +79,13 @@ export function Composer({
   /** Puts the cursor in the box each time it changes to a new number: a
    * card asked for the next message. */
   focusOn?: number
+  voiceAvailable?: boolean
+  voiceActive?: boolean
+  voicePhase?: string
+  voiceMuted?: boolean
+  onVoiceToggle?: () => void
+  onVoiceMuteToggle?: () => void
+  onVoiceInterrupt?: () => void
 }) {
   const ref = useRef<HTMLTextAreaElement>(null)
 
@@ -78,7 +103,21 @@ export function Composer({
 
   const name = agentId ? agentName(agentId) : "an agent"
   const canSend =
-    !busy && !blockedReason && !disabled && value.trim().length > 0
+    (voiceActive || !busy) &&
+    !blockedReason &&
+    !disabled &&
+    value.trim().length > 0
+  const voiceStatusLabel = voiceMuted
+    ? "Muted"
+    : voicePhase === "speaking"
+      ? "Speaking"
+      : voicePhase === "thinking"
+        ? "Thinking"
+        : voicePhase === "working"
+          ? "Moss is working"
+          : voicePhase === "connecting"
+            ? "Connecting…"
+            : "Listening"
 
   return (
     <div className="px-4 pt-3 pb-4 md:px-6">
@@ -96,9 +135,11 @@ export function Composer({
             if (canSend) onSend()
           }}
           placeholder={
-            queues
-              ? `Add to what ${name} is working on…`
-              : `Ask ${name} anything about your data…`
+            voiceActive
+              ? "Speak or type a note…"
+              : queues
+                ? `Add to what ${name} is working on…`
+                : `Ask ${name} anything about your data…`
           }
           aria-label={`Message ${name}`}
           disabled={disabled}
@@ -135,7 +176,20 @@ export function Composer({
             </span>
           ) : null}
           <span className="flex-1" />
-          {blockedReason ? (
+          {voiceActive ? (
+            <span className="inline-flex items-center gap-2 text-muted-foreground">
+              <span>{voiceStatusLabel}</span>
+              {voicePhase === "speaking" && onVoiceInterrupt && (
+                <button
+                  type="button"
+                  onClick={onVoiceInterrupt}
+                  className="cursor-pointer font-medium text-foreground underline-offset-2 hover:underline"
+                >
+                  Interrupt
+                </button>
+              )}
+            </span>
+          ) : blockedReason ? (
             <span role="status" className="text-muted-foreground">
               {blockedReason}
             </span>
@@ -147,6 +201,37 @@ export function Composer({
             <span className="hidden sm:inline">
               Enter to send · Shift+Enter for a new line
             </span>
+          )}
+          {voiceActive && onVoiceMuteToggle && (
+            <Button
+              size="icon-sm"
+              variant={voiceMuted ? "destructive" : "outline"}
+              aria-label={voiceMuted ? "Unmute" : "Mute"}
+              onClick={onVoiceMuteToggle}
+            >
+              {voiceMuted ? <MicOffIcon /> : <MicIcon />}
+            </Button>
+          )}
+          {voiceActive && onVoiceToggle && (
+            <Button
+              size="icon-sm"
+              variant="destructive"
+              aria-label="End live voice"
+              onClick={onVoiceToggle}
+            >
+              <XIcon />
+            </Button>
+          )}
+          {!voiceActive && voiceAvailable && onVoiceToggle && (
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Start live voice"
+              disabled={!agentId || Boolean(blockedReason) || Boolean(disabled)}
+              onClick={onVoiceToggle}
+            >
+              <AudioLinesIcon />
+            </Button>
           )}
           {onStop && (
             <Button

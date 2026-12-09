@@ -264,3 +264,42 @@ func TestCheckPackages(t *testing.T) {
 		t.Fatalf("no defaults file = %v", err)
 	}
 }
+
+func TestParseReadsLiveLLMFields(t *testing.T) {
+	file := fmt.Sprintf(`llm:
+  gemini:
+    wire: openai
+    baseURL: https://generativelanguage.googleapis.com/v1beta/openai
+    liveWire: geminilive
+    liveBaseURL: wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent
+    maxLiveSeconds: 1800
+    apiKey: {file: %s}
+    models:
+      - {model: gemini-2.5-flash-native-audio-preview, live: true, inputPer1M: "0.50", outputPer1M: "2", inputAudioPer1M: "3", outputAudioPer1M: "12"}
+    maxOutputTokens: 8192
+budget:
+  centsPerDay: 200
+`, keyFile(t, "gemini-fixture"))
+	c, err := Parse([]byte(file), "/etc")
+	if err != nil {
+		t.Fatalf("parse live llm defaults: %v", err)
+	}
+	g := c.LLM["gemini"]
+	if g.LiveWire != "geminilive" || g.MaxLiveSeconds != 1800 || g.LiveBaseURL == "" {
+		t.Fatalf("gemini live config = %+v", g)
+	}
+	m, ok := g.Model("gemini-2.5-flash-native-audio-preview")
+	if !ok || !m.Live || m.InputAudioPer1M != "3" || m.OutputAudioPer1M != "12" {
+		t.Fatalf("gemini live model = %+v (ok=%v)", m, ok)
+	}
+
+	// Refuse bad liveWire and plain ws:// liveBaseURL.
+	badWire := strings.Replace(file, "liveWire: geminilive", "liveWire: bedrock", 1)
+	if _, err := Parse([]byte(badWire), "/etc"); err == nil || !strings.Contains(err.Error(), "liveWire") {
+		t.Fatalf("expected liveWire refusal, got %v", err)
+	}
+	badURL := strings.Replace(file, "wss://", "ws://", 1)
+	if _, err := Parse([]byte(badURL), "/etc"); err == nil || !strings.Contains(err.Error(), "liveBaseURL") {
+		t.Fatalf("expected liveBaseURL refusal, got %v", err)
+	}
+}

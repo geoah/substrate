@@ -48,9 +48,9 @@ enum ChatAppStep: Codable, Equatable, Sendable {
     case refreshAsked
     case refreshed(Refresh)
     case refreshFailed(Failure)
-    /// The `agents` and the `records` features' revisions, as the
-    /// discovery document says them.
-    case featuresRead(agents: Int, records: Int, push: Int = 0)
+    /// The `agents`, `records`, `push`, and `voice` features' revisions, as
+    /// the discovery document says them.
+    case featuresRead(agents: Int, records: Int, push: Int = 0, voice: Int = 0)
     /// An attempt to register with the publisher's push relay ended here.
     case pushSynced(PushFacts)
     /// The threads of the pushed notifications standing on the device.

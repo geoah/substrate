@@ -1,0 +1,480 @@
+import Foundation
+import Observation
+
+#if canImport(AVFoundation)
+@preconcurrency import AVFoundation
+#endif
+
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+public enum LiveVoicePhase: String, Equatable, Sendable {
+    case idle
+    case connecting
+    case listening
+    case thinking
+    case working
+    case speaking
+    case approval
+    case error
+
+    public var label: String {
+        switch self {
+        case .idle: "Ready"
+        case .connecting: "Connecting…"
+        case .listening: "Listening"
+        case .thinking: "Thinking"
+        case .working: "Moss is working"
+        case .speaking: "Speaking"
+        case .approval: "Needs approval"
+        case .error: "Connection issue"
+        }
+    }
+}
+
+@MainActor
+@Observable
+public final class LiveVoiceSession {
+    public private(set) var phase: LiveVoicePhase = .idle
+    public var active: Bool { phase != .idle && phase != .error }
+    public private(set) var isMuted = false
+    public private(set) var epoch: UInt32 = 1
+    public private(set) var playedMs = 0
+    public private(set) var audioLevel: Float = 0
+    public private(set) var threadId = ""
+    public private(set) var boundThreadId: String?
+    public private(set) var sessionId = ""
+    public private(set) var agent = ""
+    public private(set) var voiceName = ""
+    public private(set) var resumed = false
+    public private(set) var mossSummary: String?
+    public private(set) var mossActiveTool: String?
+    public private(set) var pendingApprovals: [LiveVoicePendingApproval] = []
+    public private(set) var transcript: [LiveVoiceTranscriptEntry] = []
+    public private(set) var liveUserText = ""
+    public private(set) var liveUserFinal = false
+    public private(set) var liveUserMessageId: String?
+    public private(set) var liveAssistantText = ""
+    public private(set) var liveAssistantFinal = false
+    public private(set) var liveAssistantInterrupted = false
+    public private(set) var liveAssistantMessageId: String?
+    public private(set) var liveRevision = 0
+    public private(set) var errorMessage: String?
+
+    private var urlSession: URLSession?
+    private var webSocketTask: URLSessionWebSocketTask?
+    private var receiveTask: Task<Void, Never>?
+    private var seq = 0
+
+    #if canImport(AVFoundation)
+    private var audioEngine: LiveVoiceAudioEngine?
+    #endif
+
+    public init() {}
+
+    public func start(
+        server: URL,
+        token: String,
+        agent agentIdentity: String,
+        threadId: String? = nil,
+        newThread: Bool = false,
+        timezone: String = TimeZone.current.identifier
+    ) async {
+        stop()
+        phase = .connecting
+        errorMessage = nil
+        agent = agentIdentity
+        boundThreadId = threadId
+
+        do {
+            #if canImport(AVFoundation)
+            guard await AVAudioApplication.requestRecordPermission() else {
+                throw SpeechProblem("Allow microphone access in Settings → Privacy & Security → Microphone.")
+            }
+            #endif
+            let ticket = try await mintTicket(server: server, token: token)
+            guard let wsURL = liveVoiceWebSocketURL(server: server, agentIdentity: agentIdentity, ticket: ticket.ticket) else {
+                throw SpeechProblem("Could not build the voice session WebSocket URL.")
+            }
+
+            let session = URLSession(configuration: .ephemeral)
+            var req = URLRequest(url: wsURL)
+            req.timeoutInterval = 15
+            let task = session.webSocketTask(with: req)
+            self.urlSession = session
+            self.webSocketTask = task
+            task.resume()
+
+            #if canImport(AVFoundation)
+            let audio = LiveVoiceAudioEngine()
+            self.audioEngine = audio
+            try audio.start(
+                onCapturePCM: { [weak self] data in
+                    Task { @MainActor [weak self] in
+                        self?.sendCapturePCM(data)
+                    }
+                },
+                onLevels: { [weak self] level, playing in
+                    Task { @MainActor [weak self] in
+                        self?.updateAudioLevel(level, playing: playing)
+                    }
+                }
+            )
+            #endif
+
+            var startPayload: [String: Any] = [
+                "type": "session.start",
+                "codec": "pcm16",
+                "timezone": timezone,
+            ]
+            if let threadId, !threadId.isEmpty, !newThread {
+                startPayload["threadId"] = threadId
+            }
+            if newThread {
+                startPayload["newThread"] = true
+            }
+            try await sendJSON(startPayload, on: task)
+
+            receiveTask = Task { [weak self, task] in
+                while !Task.isCancelled {
+                    do {
+                        let msg = try await task.receive()
+                        self?.handleWebSocketMessage(msg)
+                    } catch {
+                        if !Task.isCancelled {
+                            await MainActor.run { [weak self] in
+                                guard let self else { return }
+                                if self.phase != .idle {
+                                    self.phase = .error
+                                    self.errorMessage = error.localizedDescription
+                                }
+                            }
+                        }
+                        return
+                    }
+                }
+            }
+        } catch {
+            stop()
+            phase = .error
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func toggleMute() {
+        isMuted.toggle()
+        #if canImport(AVFoundation)
+        audioEngine?.setMuted(isMuted)
+        #endif
+    }
+
+    public func bargeIn() {
+        epoch &+= 1
+        var currentPlayed = playedMs
+        #if canImport(AVFoundation)
+        if let audioEngine {
+            currentPlayed = audioEngine.flushPlayback(nextEpoch: epoch)
+        }
+        #endif
+        playedMs = currentPlayed
+        phase = .listening
+        sendControlJSON(["type": "barge_in", "playedMs": currentPlayed])
+    }
+
+    public func decideApproval(_ approval: LiveVoicePendingApproval, approve: Bool) {
+        sendControlJSON([
+            "type": "approval.decide",
+            "id": approval.id,
+            "kind": approval.kind,
+            "decision": approve ? "approve" : "deny",
+        ])
+    }
+
+    public func clearError() {
+        errorMessage = nil
+        if phase == .error {
+            phase = .idle
+        }
+    }
+
+    public func sendText(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        liveUserText = trimmed
+        liveUserFinal = true
+        liveUserMessageId = nil
+        liveAssistantText = ""
+        liveAssistantFinal = false
+        liveAssistantInterrupted = false
+        liveAssistantMessageId = nil
+        if pendingApprovals.isEmpty {
+            phase = .thinking
+        }
+        liveRevision += 1
+        upsertTranscript(role: .user, text: trimmed, isFinal: true)
+        sendControlJSON(["type": "text", "text": trimmed, "turnComplete": true])
+    }
+
+    public func stop(preserveError: Bool = false) {
+        receiveTask?.cancel()
+        receiveTask = nil
+        webSocketTask?.cancel(with: .normalClosure, reason: nil)
+        webSocketTask = nil
+        urlSession?.invalidateAndCancel()
+        urlSession = nil
+        #if canImport(AVFoundation)
+        audioEngine?.stop()
+        audioEngine = nil
+        #endif
+        audioLevel = 0
+        isMuted = false
+        threadId = ""
+        boundThreadId = nil
+        sessionId = ""
+        resumed = false
+        mossSummary = nil
+        mossActiveTool = nil
+        pendingApprovals = []
+        transcript = []
+        liveUserText = ""
+        liveUserFinal = false
+        liveUserMessageId = nil
+        liveAssistantText = ""
+        liveAssistantFinal = false
+        liveAssistantInterrupted = false
+        liveAssistantMessageId = nil
+        if !preserveError {
+            errorMessage = nil
+            phase = .idle
+        } else if phase != .error {
+            phase = .idle
+        }
+    }
+
+    // Exposed cleanly for unit tests validating epoch fencing and event handling.
+    public func handleBinaryFrame(_ data: Data) -> Bool {
+        guard let frame = try? LiveVoiceBinaryFrame.decode(data),
+            frame.codec == .pcm16
+        else {
+            return false
+        }
+        guard frame.epoch >= epoch else {
+            return false
+        }
+        if frame.epoch > epoch {
+            epoch = frame.epoch
+            #if canImport(AVFoundation)
+            _ = audioEngine?.flushPlayback(nextEpoch: epoch)
+            #endif
+        }
+        #if canImport(AVFoundation)
+        audioEngine?.enqueuePCM16(frame.payload, epoch: frame.epoch)
+        #endif
+        return true
+    }
+
+    public func handleServerEvent(_ event: LiveVoiceServerEvent) {
+        switch event {
+        case let .sessionReady(sid, tid, ag, voice, _, isResumed):
+            sessionId = sid
+            threadId = tid
+            if !tid.isEmpty {
+                boundThreadId = tid
+            }
+            agent = ag
+            voiceName = voice
+            resumed = isResumed
+            phase = .listening
+            liveRevision += 1
+        case .sessionEnded:
+            stop()
+        case let .transcriptUser(text, isFinal, messageId):
+            if liveUserFinal, !liveAssistantText.isEmpty || liveAssistantFinal {
+                liveAssistantText = ""
+                liveAssistantFinal = false
+                liveAssistantInterrupted = false
+                liveAssistantMessageId = nil
+                liveUserMessageId = nil
+            }
+            liveUserText = text
+            liveUserFinal = isFinal
+            if let messageId, !messageId.isEmpty {
+                liveUserMessageId = messageId
+            } else if !isFinal {
+                liveUserMessageId = nil
+            }
+            upsertTranscript(role: .user, text: text, isFinal: isFinal)
+            if isFinal, phase == .listening {
+                phase = .thinking
+            }
+            liveRevision += 1
+        case let .transcriptAssistant(text, isFinal, interrupted, spoken, messageId):
+            liveAssistantText = text
+            liveAssistantFinal = isFinal
+            liveAssistantInterrupted = interrupted
+            if let messageId, !messageId.isEmpty {
+                liveAssistantMessageId = messageId
+            }
+            upsertTranscript(role: .assistant, text: text, isFinal: isFinal, interrupted: interrupted, spokenMs: spoken)
+            if !isFinal, phase == .thinking || phase == .listening {
+                phase = .speaking
+            }
+            liveRevision += 1
+        case let .turnInterrupted(nextEpoch, played):
+            epoch = nextEpoch
+            playedMs = played
+            liveAssistantInterrupted = true
+            liveAssistantFinal = true
+            #if canImport(AVFoundation)
+            _ = audioEngine?.flushPlayback(nextEpoch: nextEpoch)
+            #endif
+            phase = .listening
+            liveRevision += 1
+        case .turnComplete:
+            liveAssistantFinal = true
+            if !pendingApprovals.isEmpty {
+                phase = .approval
+            } else if mossSummary != nil {
+                phase = .working
+            } else {
+                phase = .listening
+            }
+            liveRevision += 1
+        case let .mossWorking(summary):
+            mossSummary = summary
+            mossActiveTool = nil
+            phase = .working
+            liveRevision += 1
+        case let .mossProgress(tool, state):
+            mossActiveTool = (state == "started" && !tool.isEmpty) ? tool : nil
+            liveRevision += 1
+        case .mossDone:
+            mossSummary = nil
+            mossActiveTool = nil
+            phase = pendingApprovals.isEmpty ? .listening : .approval
+            liveRevision += 1
+        case let .approvalPending(item):
+            pendingApprovals.removeAll { $0.id == item.id }
+            pendingApprovals.append(item)
+            phase = .approval
+            liveRevision += 1
+        case let .approvalResolved(kind, id, via, to):
+            pendingApprovals.removeAll { $0.id == id }
+            let short = kind.split(separator: "/").last.map(String.init) ?? "item"
+            upsertTranscript(role: .system, text: "\(short) \(to) via \(via)", isFinal: true)
+            if !pendingApprovals.isEmpty {
+                phase = .approval
+            } else if mossSummary != nil {
+                phase = .working
+            } else {
+                phase = .listening
+            }
+            liveRevision += 1
+        case let .proactiveNote(summary):
+            upsertTranscript(role: .system, text: summary, isFinal: true)
+            liveRevision += 1
+        case let .error(message, _, fatal):
+            if fatal {
+                errorMessage = message
+                phase = .error
+                stop(preserveError: true)
+            } else {
+                upsertTranscript(role: .system, text: message, isFinal: true)
+                liveRevision += 1
+            }
+        case .ignored:
+            break
+        }
+    }
+
+    private func handleWebSocketMessage(_ msg: URLSessionWebSocketTask.Message) {
+        switch msg {
+        case let .data(bytes):
+            _ = handleBinaryFrame(bytes)
+        case let .string(text):
+            handleServerEvent(LiveVoiceServerEvent.parse(Data(text.utf8)))
+        @unknown default:
+            break
+        }
+    }
+
+    private func updateAudioLevel(_ level: Float, playing: Bool) {
+        audioLevel = level
+        if playing, phase != .speaking, pendingApprovals.isEmpty {
+            phase = .speaking
+        }
+        #if canImport(AVFoundation)
+        if playing, let audioEngine {
+            playedMs = audioEngine.playedMs()
+        }
+        #endif
+    }
+
+    private func sendCapturePCM(_ pcm: Data) {
+        guard !isMuted, let task = webSocketTask else { return }
+        let frame = LiveVoiceBinaryFrame(codec: .pcm16, epoch: epoch, payload: pcm).encode()
+        Task {
+            try? await task.send(.data(frame))
+        }
+    }
+
+    private func sendControlJSON(_ payload: [String: Any]) {
+        guard let task = webSocketTask else { return }
+        Task {
+            try? await sendJSON(payload, on: task)
+        }
+    }
+
+    private func sendJSON(_ payload: [String: Any], on task: URLSessionWebSocketTask) async throws {
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        guard let text = String(data: data, encoding: .utf8) else { return }
+        try await task.send(.string(text))
+    }
+
+    private func mintTicket(server: URL, token: String) async throws -> LiveVoiceTicket {
+        let url = server.appendingPathComponent("api/v1/voice/tickets")
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 404 {
+                throw SpeechProblem("This server doesn't support live voice yet.")
+            }
+            throw SpeechProblem("Voice authentication ticket request failed (\(code)).")
+        }
+        return try JSONDecoder().decode(LiveVoiceTicket.self, from: data)
+    }
+
+    private func upsertTranscript(
+        role: LiveVoiceTranscriptEntry.Role,
+        text: String,
+        isFinal: Bool,
+        interrupted: Bool = false,
+        spokenMs: Int? = nil
+    ) {
+        guard !text.isEmpty else { return }
+        if let last = transcript.last, last.role == role, !last.isFinal {
+            transcript[transcript.count - 1].text = text
+            transcript[transcript.count - 1].isFinal = isFinal
+            transcript[transcript.count - 1].interrupted = interrupted
+            transcript[transcript.count - 1].spokenMs = spokenMs
+        } else {
+            seq += 1
+            transcript.append(
+                LiveVoiceTranscriptEntry(
+                    id: "\(role.rawValue)-\(seq)",
+                    role: role,
+                    text: text,
+                    isFinal: isFinal,
+                    interrupted: interrupted,
+                    spokenMs: spokenMs
+                ))
+        }
+        if transcript.count > 50 {
+            transcript.removeFirst(transcript.count - 50)
+        }
+    }
+}

@@ -8,6 +8,8 @@ public struct ChatPresentation: Codable, Equatable, Sendable {
     public var signedIn: Bool
     /// The owner left out talking to the agents: the one thing the app is for.
     public var canChat: Bool
+    /// Whether the connected server advertises the `voice` feature in discovery.
+    public var voiceEnabled: Bool = false
     /// The server, as a person reads its address.
     public var host: String
     public var list: ChatListPresentation

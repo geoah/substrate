@@ -74,3 +74,23 @@ data:
       managed: true
       description: when the install last wrote this record, stamped by the
         engine
+    voice:
+      type: object
+      description: optional voice endpoint preferences for a device
+      fields:
+        wakeMode:
+          type: enum
+          values:
+            - button
+            - wakeword
+            - alwayson
+          description: how this device initiates live voice turns
+        codec:
+          type: enum
+          values:
+            - pcm16
+            - adpcm
+          description: preferred upstream wire audio encoding
+        canReceiveProactive:
+          type: bool
+          description: whether the device accepts proactive voice prompts

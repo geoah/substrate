@@ -158,3 +158,20 @@ data:
       inputPer1M: "0.15"
       outputPer1M: "0.60"
     contextWindow: 1048576
+---
+kind: substrate.reamde.dev/llm/model
+metadata:
+  id: gemini:gemini-2.5-flash-native-audio-preview
+data:
+  properties:
+    provider:
+      ref: substrate.reamde.dev/llm/provider/gemini
+    model: gemini-2.5-flash-native-audio-preview
+    label: Gemini 2.5 Flash Live
+    live: true
+    pricing:
+      inputPer1M: "0.50"
+      outputPer1M: "2"
+      inputAudioPer1M: "3"
+      outputAudioPer1M: "12"
+    contextWindow: 131072

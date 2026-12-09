@@ -422,6 +422,10 @@ type providerConfig struct {
 	key keyID
 	// name is the row's vendor as a refusal names it (vendorName).
 	name string
+	// Live audio wire/endpoint fields (inferable when absent on gemini/openai).
+	liveWire       string
+	liveBaseURL    string
+	maxLiveSeconds int
 }
 
 // providerCacheTTLs maps the declared cache.ttl words onto the wire's TTLs:
@@ -434,6 +438,10 @@ var providerCacheTTLs = map[string]string{
 type modelPrice struct {
 	inPer1M  float64
 	outPer1M float64
+	// inAudioPer1M and outAudioPer1M price live voice audio tokens; 0 falls
+	// back to inPer1M / outPer1M.
+	inAudioPer1M  float64
+	outAudioPer1M float64
 	// cacheReadPer1M and cacheWritePer1M price the prompt tokens the provider
 	// served from, and wrote to, its cache (decision 0181).
 	cacheReadPer1M  float64
@@ -496,8 +504,17 @@ func pricingRow(entry map[string]any) modelPrice {
 	if !stated {
 		write = in * defaultCacheWriteFactor
 	}
+	inAudio, okInAudio := priceFloat(entry["inputAudioPer1M"])
+	if !okInAudio {
+		inAudio = in
+	}
+	outAudio, okOutAudio := priceFloat(entry["outputAudioPer1M"])
+	if !okOutAudio {
+		outAudio = out
+	}
 	return modelPrice{
-		inPer1M: in, outPer1M: out, cacheReadPer1M: read, cacheWritePer1M: write,
+		inPer1M: in, outPer1M: out, inAudioPer1M: inAudio, outAudioPer1M: outAudio,
+		cacheReadPer1M: read, cacheWritePer1M: write,
 		writeStated: stated, contextWindow: int(window),
 	}
 }
@@ -560,6 +577,8 @@ func (ds *dataset) resolveProvider(ctx context.Context, id string) (*providerCon
 	}
 	pc.defaults, _ = row.Props["defaults"].(map[string]any)
 	pc.titleModel, _ = row.Props["titleModel"].(string)
+	pc.liveWire, _ = row.Props["liveWire"].(string)
+	pc.liveBaseURL, _ = row.Props["liveBaseURL"].(string)
 	if cache, ok := row.Props["cache"].(map[string]any); ok {
 		ttl, _ := cache["ttl"].(string)
 		pc.cacheTTL = providerCacheTTLs[ttl]

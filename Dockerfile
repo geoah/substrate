@@ -212,6 +212,30 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/substrate-push-relay"]
 
+# ---- voice-pe -----------------------------------------------------------
+# Standalone Home Assistant Voice Preview Edition bridge
+# (cmd/substrate-voice-pe), built optionally via `docker build --target voice-pe .`.
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.24@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS voice-pe-build
+ARG TARGETOS TARGETARCH
+ARG VERSION=""
+ARG COMMIT=""
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w \
+      -X github.com/geoah/substrate/internal/build.version=${VERSION} \
+      -X github.com/geoah/substrate/internal/build.commit=${COMMIT}" \
+      -o /out/substrate-voice-pe ./cmd/substrate-voice-pe
+
+FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 AS voice-pe
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
+COPY --from=voice-pe-build /out/substrate-voice-pe /usr/local/bin/substrate-voice-pe
+EXPOSE 8095
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/substrate-voice-pe"]
+
 # ---- runtime ------------------------------------------------------------
 # The shared function runner executes inline bundle code as child processes, so
 # the image must carry the language it runs: python3, the host every function

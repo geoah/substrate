@@ -1,0 +1,12 @@
+# Substrate Chat (Web Voice)
+
+Browser live bidirectional voice client for Moss and other voice-enabled agents
+on a Substrate repository, built on the `@substrate/auth`, `@substrate/client`,
+and `@substrate/react` workspace libraries.
+
+- Mints a short-lived single-use ticket via `POST /api/v1/voice/tickets` so
+  bearer credentials never enter WebSocket URLs.
+- Streams 16 kHz mono PCM16 microphone audio and 24 kHz PCM16 playback via an
+  AudioWorklet with hardware echo cancellation (`echoCancellation: true`) and
+  epoch-fenced instant barge-in flushing.
+- Shares standard `mode: chat` `llm/thread` records with text chat.

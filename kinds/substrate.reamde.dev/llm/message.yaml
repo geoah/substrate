@@ -22,8 +22,9 @@ data:
     call's result.
   # version 23: `cutBy`, how an assistant turn's reply was cut short
   # (decision record 0317). Version 24: `ran`, when a tool row's call
-  # ran.
-  version: 24
+  # ran. Version 25: `modality`, `spokenMs`, `audioBlob` and `bargein` on
+  # `cutBy` for live voice turns.
+  version: 25
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -114,9 +115,26 @@ data:
         - filter
         - stop
         - failure
+        - bargein
       description: how the reply was cut short, absent when the model finished
         it; the model's output limit, the provider withholding the rest, the
-        run being stopped or out of time, or the call failing
+        run being stopped or out of time, the call failing, or a voice barge-in
+    modality:
+      type: enum
+      values:
+        - text
+        - voice
+      description: whether this message was produced or spoken over live voice
+        or text chat; absent reads as text
+    spokenMs:
+      type: int
+      min: 0
+      description: milliseconds of synthesized audio heard by the client before
+        the turn completed or was interrupted by barge-in
+    audioBlob:
+      type: blobref
+      description: optional stored audio recording when the agent enables
+        audio retention
     # Stamped by the ENGINE on an assistant row when the model streamed or
     # returned its thinking: the first 4000 runes, kept for people reading
     # the transcript and never replayed to a model (decision record 0171).

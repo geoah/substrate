@@ -65,15 +65,18 @@ func (ds *dataset) siteName() string {
 // attempt's ceiling.
 func operatorProviderConfig(e *operatordefaults.LLM) *providerConfig {
 	pc := &providerConfig{
-		id:         e.ID,
-		wire:       e.Wire,
-		operator:   e,
-		defaults:   e.Defaults,
-		titleModel: e.TitleModel,
-		pricing:    map[string]modelPrice{},
-		cfg:        llm.Config{BaseURL: e.BaseURL, APIKey: e.APIKey.Value(), RetryOnlyUnbilled: true},
-		key:        operatorKeyID(e.ID),
-		name:       vendorName("", e.ID),
+		id:             e.ID,
+		wire:           e.Wire,
+		operator:       e,
+		defaults:       e.Defaults,
+		titleModel:     e.TitleModel,
+		pricing:        map[string]modelPrice{},
+		cfg:            llm.Config{BaseURL: e.BaseURL, APIKey: e.APIKey.Value(), RetryOnlyUnbilled: true},
+		key:            operatorKeyID(e.ID),
+		name:           vendorName("", e.ID),
+		liveWire:       e.LiveWire,
+		liveBaseURL:    e.LiveBaseURL,
+		maxLiveSeconds: e.MaxLiveSeconds,
 	}
 	pc.cfg.Headers = operatorHeaders(e)
 	if e.Cache != nil {
@@ -99,6 +102,12 @@ func operatorModelPrice(m operatordefaults.Model) modelPrice {
 	}
 	if m.CacheWritePer1M != "" {
 		entry["cacheWritePer1M"] = m.CacheWritePer1M
+	}
+	if m.InputAudioPer1M != "" {
+		entry["inputAudioPer1M"] = m.InputAudioPer1M
+	}
+	if m.OutputAudioPer1M != "" {
+		entry["outputAudioPer1M"] = m.OutputAudioPer1M
 	}
 	return pricingRow(entry)
 }

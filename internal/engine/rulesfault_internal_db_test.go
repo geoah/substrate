@@ -525,6 +525,34 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		_, err = r.ds.drainSpooled(ctx, name)
 		return errRefused(err)
 	},
+	"voice.go:OpenVoiceSession": func(t *testing.T, r *runsRepository) (bool, string) {
+		if _, err := r.ds.Put(r.adaCtx(), substrate.ActorPerson, substrate.PutInput{
+			Kind: typeProvider, ID: "gemini",
+			Properties: map[string]any{
+				"wire":    "openai",
+				"baseURL": "https://generativelanguage.googleapis.com/v1beta/openai",
+				"apiKey":  "test-gemini-key",
+			},
+		}); err != nil {
+			return false, err.Error()
+		}
+		r.fail("roles")
+		defer r.heal()
+		_, err := r.ds.OpenVoiceSession(r.adaCtx(), substrate.ActorPerson, "substrate.reamde.dev/assistant/moss", substrate.VoiceSessionRequest{NewThread: true})
+		return errRefused(err)
+	},
+	"voice.go:resolveOrCreateVoiceThread": func(t *testing.T, r *runsRepository) (bool, string) {
+		thread := r.staged(t, "scribe", fakeTurn{content: "first."})
+		ag, err := r.ds.registry().ResolveAgent(r.pkg + "/scribe")
+		if err != nil {
+			return false, err.Error()
+		}
+		r.fail("holders")
+		defer r.heal()
+		bo := substrate.PersonActor(r.boID)
+		_, _, err = r.ds.resolveOrCreateVoiceThread(r.person(r.boID, bo), bo, ag, resolvedVoiceConfig{}, substrate.VoiceSessionRequest{ThreadID: thread}, time.UTC)
+		return errRefused(err)
+	},
 }
 
 func pinnedRefused(t *testing.T, r *runsRepository) (bool, string) {

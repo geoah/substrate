@@ -1,12 +1,14 @@
 package api
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"runtime/debug"
 	"slices"
@@ -484,6 +486,14 @@ func (s *startedWriter) Flush() {
 func (s *startedWriter) ReadFrom(src io.Reader) (int64, error) {
 	s.started = true
 	return io.Copy(s.ResponseWriter, src)
+}
+
+func (s *startedWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if hj, ok := s.ResponseWriter.(http.Hijacker); ok {
+		s.started = true
+		return hj.Hijack()
+	}
+	return nil, nil, http.ErrNotSupported
 }
 
 func (s *startedWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }

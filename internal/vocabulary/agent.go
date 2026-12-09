@@ -195,7 +195,30 @@ const (
 	MaxAgentSpendCentsPerDay = 1<<53 - 1
 	// AgentPromptMaxBytes bounds the inline prompt, like a function's source.
 	AgentPromptMaxBytes = 64 << 10
+
+	AgentVoiceModeDualBrain        = "dualbrain"
+	AgentVoiceModeDirect           = "direct"
+	DefaultAgentVoiceName          = "Aoede"
+	DefaultAgentVoiceIdleTimeout   = 60
+	MinAgentVoiceIdleTimeout       = 5
+	MaxAgentVoiceIdleTimeout       = 600
+	DefaultAgentVoiceMaxSessionSec = 1800
+	MinAgentVoiceMaxSessionSec     = 30
+	MaxAgentVoiceMaxSessionSec     = 7200
 )
+
+// AgentVoice is `data.voice` parsed: live bidirectional voice session configuration.
+type AgentVoice struct {
+	Provider           string
+	Model              string
+	Voice              string
+	Mode               string
+	IdleTimeoutSeconds int
+	MaxSessionSeconds  int
+	StoreAudio         bool
+	Proactive          bool
+	FastTools          []string
+}
 
 // The compaction bounds. ReserveTokens is the headroom kept free under the
 // model's context window for the next reply, KeepRecentTokens the newest
@@ -253,6 +276,9 @@ type Agent struct {
 	// Compaction says when a thread's replayed history is folded into a
 	// summary, and how much of it stays verbatim.
 	Compaction AgentCompaction
+	// Voice configures live bidirectional audio sessions for this agent; nil
+	// means no explicit live voice declaration.
+	Voice *AgentVoice
 	// Emit is `permissions.writes` parsed: every tool-call effect is held to it,
 	// and it names which request types `propose` may emit. Empty means the agent
 	// writes nothing.
@@ -436,7 +462,13 @@ var agentDataKeys = map[string]bool{
 	"provider": true, "model": true, "providerInput": true, "models": true, "runsOn": true, "params": true,
 	"tools": true, "toolsFrom": true, "subagents": true, "budgets": true, "permissions": true,
 	"hiddenFromChat": true, "resume": true, "purpose": true, "compaction": true,
-	"context": true,
+	"context": true, "voice": true,
+}
+
+var agentVoiceKeys = map[string]bool{
+	"provider": true, "model": true, "voice": true, "mode": true,
+	"idleTimeoutSeconds": true, "maxSessionSeconds": true,
+	"storeAudio": true, "proactive": true, "fastTools": true,
 }
 
 // deletedAgentKeys are the removed keys, each naming what replaced it. An
@@ -633,6 +665,9 @@ func (l *loader) parseAgent(d Document) *Agent {
 	}
 	a.Reads = fn.Caps.Reads
 	if !l.parseAgentContext(where, d.Data, a) {
+		return nil
+	}
+	if !l.parseAgentVoice(where, d.Data, a) {
 		return nil
 	}
 
@@ -1075,6 +1110,69 @@ func (l *loader) parseAgentCompaction(where string, data map[string]any, a *Agen
 		}
 		a.Compaction.ReplayTools = s
 	}
+	return true
+}
+
+func (l *loader) parseAgentVoice(where string, data map[string]any, a *Agent) bool {
+	raw, present := data["voice"]
+	if !present || raw == nil {
+		return true
+	}
+	vc, ok := raw.(map[string]any)
+	if !ok {
+		l.errf("%s: data.voice: %v is not an object", where, raw)
+		return false
+	}
+	l.checkKeys(where+": data.voice", vc, agentVoiceKeys)
+	v := &AgentVoice{
+		Provider: mstr(vc, "provider"),
+		Model:    mstr(vc, "model"),
+		Voice:    mstr(vc, "voice"),
+		Mode:     mstr(vc, "mode"),
+	}
+	if v.Voice == "" {
+		v.Voice = DefaultAgentVoiceName
+	}
+	if v.Mode == "" {
+		v.Mode = AgentVoiceModeDualBrain
+	}
+	if v.Mode != AgentVoiceModeDualBrain && v.Mode != AgentVoiceModeDirect {
+		l.errf("%s: data.voice.mode: %q — \"dualbrain\" or \"direct\"", where, v.Mode)
+		return false
+	}
+	if v.IdleTimeoutSeconds, ok = l.boundedIntFrom(where+": data.voice.idleTimeoutSeconds", vc, "idleTimeoutSeconds",
+		DefaultAgentVoiceIdleTimeout, MinAgentVoiceIdleTimeout, MaxAgentVoiceIdleTimeout); !ok {
+		return false
+	}
+	if v.MaxSessionSeconds, ok = l.boundedIntFrom(where+": data.voice.maxSessionSeconds", vc, "maxSessionSeconds",
+		DefaultAgentVoiceMaxSessionSec, MinAgentVoiceMaxSessionSec, MaxAgentVoiceMaxSessionSec); !ok {
+		return false
+	}
+	if bRaw, has := vc["storeAudio"]; has {
+		b, isBool := bRaw.(bool)
+		if !isBool {
+			l.errf("%s: data.voice.storeAudio: %v is not a bool", where, bRaw)
+			return false
+		}
+		v.StoreAudio = b
+	}
+	if pRaw, has := vc["proactive"]; has {
+		b, isBool := pRaw.(bool)
+		if !isBool {
+			l.errf("%s: data.voice.proactive: %v is not a bool", where, pRaw)
+			return false
+		}
+		v.Proactive = b
+	}
+	for i, ft := range mslice(vc, "fastTools") {
+		s, isStr := ft.(string)
+		if !isStr || strings.TrimSpace(s) == "" {
+			l.errf("%s: data.voice.fastTools[%d]: must be a non-empty tool name", where, i)
+			return false
+		}
+		v.FastTools = append(v.FastTools, s)
+	}
+	a.Voice = v
 	return true
 }
 

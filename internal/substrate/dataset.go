@@ -380,6 +380,18 @@ type Dataset interface {
 	// price. App approval offers a provider input only a row that prices a
 	// model of each of its agents.
 	ModelOffers(ctx context.Context) (map[string][]string, error)
+
+	// --- live bidirectional voice ---
+	// VoiceCapabilities lists every voice-enabled agent and whether its live
+	// provider credential resolves.
+	VoiceCapabilities(ctx context.Context) (VoiceCapabilities, error)
+	// OpenVoiceSession opens a full-duplex live voice session on agentName
+	// using a standard chat thread.
+	OpenVoiceSession(ctx context.Context, actor Actor, agentName string, req VoiceSessionRequest) (VoiceSession, error)
+	// SubscribeVoiceControl streams asynchronous voice alerts (pending
+	// approvals, interactions, background completions) for an idle client or
+	// hardware endpoint until the returned cancel func is called or ctx ends.
+	SubscribeVoiceControl(ctx context.Context, actor Actor, deviceID string) (<-chan VoiceControlEvent, func(), error)
 }
 
 // ReembedReport is what one Reembed enqueued: the pair every vector will name

@@ -1,0 +1,166 @@
+import Foundation
+import Testing
+
+@testable import SubstrateSpeech
+
+@Suite("LiveVoice")
+struct LiveVoiceTests {
+    @Test("Binary frame encode and decode roundtrip")
+    func binaryFrameRoundTrip() throws {
+        let payload = Data([0x10, 0x20, 0x30, 0x40])
+        let wire = LiveVoiceBinaryFrame(codec: .pcm16, epoch: 0x0102_0304, payload: payload).encode()
+        #expect(wire.count == 9)
+        #expect(wire[0] == LiveVoiceCodec.pcm16.rawValue)
+        #expect(wire[1] == 0x01)
+        #expect(wire[4] == 0x04)
+
+        let decoded = try LiveVoiceBinaryFrame.decode(wire)
+        #expect(decoded.codec == .pcm16)
+        #expect(decoded.epoch == 0x0102_0304)
+        #expect(decoded.payload == payload)
+    }
+
+    @Test("Malformed binary frames throw")
+    func malformedFrames() throws {
+        #expect(throws: LiveVoiceFrameError.tooShort(2)) {
+            _ = try LiveVoiceBinaryFrame.decode(Data([1, 2]))
+        }
+        #expect(throws: LiveVoiceFrameError.unknownCodec(0x99)) {
+            _ = try LiveVoiceBinaryFrame.decode(Data([0x99, 0, 0, 0, 1]))
+        }
+    }
+
+    @Test("WebSocket URL escapes agent slashes and preserveswss")
+    func webSocketURLBuilder() throws {
+        let url = liveVoiceWebSocketURL(
+            server: URL(string: "https://home.example.com")!,
+            agentIdentity: "substrate.reamde.dev/assistant/moss",
+            ticket: "tok-1"
+        )
+        #expect(
+            url?.absoluteString == "wss://home.example.com/api/v1/substrate.reamde.dev/core/agent/substrate.reamde.dev%2Fassistant%2Fmoss/voice?ticket=tok-1")
+    }
+
+    @Test("Session epoch fence drops stale frames and tracks state transitions")
+    @MainActor
+    func sessionStateAndEpochFence() throws {
+        let session = LiveVoiceSession()
+        session.handleServerEvent(
+            .sessionReady(
+                sessionId: "s1",
+                threadId: "th-1",
+                agent: "substrate.reamde.dev/assistant/moss",
+                voice: "Aoede",
+                codec: "pcm16",
+                resumed: true
+            ))
+        #expect(session.phase == .listening)
+        #expect(session.threadId == "th-1")
+        #expect(session.resumed)
+
+        let ep1 = LiveVoiceBinaryFrame(codec: .pcm16, epoch: 1, payload: Data([1, 2, 3, 4])).encode()
+        #expect(session.handleBinaryFrame(ep1))
+
+        session.bargeIn()
+        #expect(session.epoch == 2)
+        #expect(!session.handleBinaryFrame(ep1))
+
+        let ep2 = LiveVoiceBinaryFrame(codec: .pcm16, epoch: 2, payload: Data([5, 6, 7, 8])).encode()
+        #expect(session.handleBinaryFrame(ep2))
+
+        session.handleServerEvent(.mossWorking(summary: "Checking tasks"))
+        #expect(session.phase == .working)
+        session.handleServerEvent(
+            .approvalPending(
+                LiveVoicePendingApproval(
+                    id: "appr-1",
+                    kind: "substrate.reamde.dev/llm/approval",
+                    version: 1,
+                    threadId: "th-1",
+                    summary: "Send email?"
+                )))
+        #expect(session.phase == .approval)
+        #expect(session.pendingApprovals.count == 1)
+
+        session.handleServerEvent(
+            .approvalResolved(
+                kind: "substrate.reamde.dev/llm/approval",
+                id: "appr-1",
+                via: "voice",
+                to: "approved"
+            ))
+        #expect(session.pendingApprovals.isEmpty)
+        #expect(session.phase == .working)
+    }
+
+    @Test("Inline streaming fields track active turns, silent text, and reset cleanly on next turn and stop")
+    @MainActor
+    func inlineStreamingStateTransitions() throws {
+        let session = LiveVoiceSession()
+        #expect(!session.active)
+
+        session.handleServerEvent(
+            .sessionReady(
+                sessionId: "s1",
+                threadId: "th-1",
+                agent: "substrate.reamde.dev/assistant/moss",
+                voice: "Aoede",
+                codec: "pcm16",
+                resumed: false
+            ))
+        #expect(session.active)
+        #expect(session.boundThreadId == "th-1")
+
+        session.handleServerEvent(.transcriptUser(text: "Check my", isFinal: false, messageId: nil))
+        #expect(session.liveUserText == "Check my")
+        #expect(!session.liveUserFinal)
+
+        session.handleServerEvent(.transcriptUser(text: "Check my schedule", isFinal: true, messageId: "msg-u1"))
+        #expect(session.liveUserFinal)
+        #expect(session.liveUserMessageId == "msg-u1")
+        #expect(session.phase == .thinking)
+
+        session.handleServerEvent(.mossWorking(summary: "Checking schedule"))
+        session.handleServerEvent(.mossProgress(tool: "query", state: "started"))
+        #expect(session.mossActiveTool == "query")
+        session.handleServerEvent(.mossProgress(tool: "query", state: "finished"))
+        #expect(session.mossActiveTool == nil)
+        session.handleServerEvent(.mossDone(status: "ok"))
+        #expect(session.mossSummary == nil)
+
+        session.handleServerEvent(.transcriptAssistant(text: "You have two meetings.", isFinal: false, interrupted: false, spokenMs: nil, messageId: nil))
+        #expect(session.phase == .speaking)
+        #expect(session.liveAssistantText == "You have two meetings.")
+        #expect(!session.liveAssistantFinal)
+
+        session.handleServerEvent(.transcriptAssistant(text: "You have two meetings.", isFinal: true, interrupted: false, spokenMs: 900, messageId: "msg-a1"))
+        #expect(session.liveAssistantMessageId == "msg-a1")
+
+        session.handleServerEvent(.turnComplete(epoch: 1))
+        #expect(session.liveAssistantFinal)
+        #expect(session.phase == .listening)
+
+        // Starting the next spoken turn clears the completed assistant provisional text and ids.
+        session.handleServerEvent(.transcriptUser(text: "Thanks", isFinal: false, messageId: nil))
+        #expect(session.liveUserText == "Thanks")
+        #expect(session.liveUserMessageId == nil)
+        #expect(session.liveAssistantText.isEmpty)
+        #expect(session.liveAssistantMessageId == nil)
+        #expect(!session.liveAssistantFinal)
+
+        // Silent typed note sets user turn and clears assistant provisional text.
+        session.sendText("Follow up tomorrow")
+        #expect(session.liveUserText == "Follow up tomorrow")
+        #expect(session.liveUserFinal)
+        #expect(session.liveAssistantText.isEmpty)
+
+        session.stop()
+        #expect(!session.active)
+        #expect(session.boundThreadId == nil)
+        #expect(session.liveUserText.isEmpty)
+        #expect(session.liveUserMessageId == nil)
+        #expect(session.liveAssistantText.isEmpty)
+        #expect(session.liveAssistantMessageId == nil)
+        #expect(session.mossActiveTool == nil)
+    }
+}

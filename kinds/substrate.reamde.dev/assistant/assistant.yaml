@@ -66,7 +66,8 @@ data:
   #     and toolsFrom mcp: "*" for connected remote MCP servers.
   # 24: Moss prompt documents connected remote MCP servers, and secretary
   #     gains read-only MCP tool access.
-  version: 24
+  # 25: Moss enables live bidirectional voice via `voice:` (dualbrain).
+  version: 25
 ---
 # ---- Moss: the owner's assistant, with a name and a temperament ------------
 # Moss grows on what is already there, which is the job: an assistant that
@@ -367,6 +368,18 @@ data:
     depth: 2
     deadlineSeconds: 480
     spendCentsPerDay: 300
+  voice:
+    provider: gemini
+    model: gemini-2.5-flash-native-audio-preview
+    voice: Aoede
+    mode: dualbrain
+    idleTimeoutSeconds: 60
+    maxSessionSeconds: 1800
+    storeAudio: false
+    proactive: true
+    fastTools:
+      - query
+      - neighborhood
 ---
 # ---- Moss's architect: the one agent that writes declarations --------------
 # It holds `vocabulary` (decision record 0239) and a write grant naming the

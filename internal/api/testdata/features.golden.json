@@ -321,5 +321,16 @@
       "POST /api/v1/mcp/servers/{id}/oauth/start",
       "POST /api/v1/mcp/servers/{id}/refresh"
     ]
+  },
+  {
+    "name": "voice",
+    "stability": "experimental",
+    "revision": 1,
+    "routes": [
+      "GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice",
+      "GET /api/v1/voice",
+      "GET /api/v1/voice/control",
+      "POST /api/v1/voice/tickets"
+    ]
   }
 ]

@@ -23,7 +23,8 @@ data:
   # 33: `runsOn`, the llm/model records an agent runs on, best first
   # (decision record 0242).
   # 34: `toolsFrom` adds `mcp`, `tools`, and `effect` alongside `functions`.
-  version: 34
+  # 35: `voice`, optional live bidirectional audio configuration.
+  version: 35
   purpose: internal
   names:
     singular: agent
@@ -436,3 +437,44 @@ data:
         - never
       description: whether a resolution resumes this agent's thread; absent
         means always
+    voice:
+      type: object
+      description: optional live bidirectional audio session configuration
+      fields:
+        provider:
+          type: string
+          description: llm/provider record id for live audio sessions
+        model:
+          type: string
+          description: live audio model id on provider
+        voice:
+          type: string
+          description: prebuilt synthetic voice name
+        mode:
+          type: enum
+          values:
+            - dualbrain
+            - direct
+          description: dualbrain escalates deep work via ask_moss; direct
+            handles turns with fast tools alone
+        idleTimeoutSeconds:
+          type: int
+          min: 5
+          max: 600
+          description: close live session after this many silent idle seconds
+        maxSessionSeconds:
+          type: int
+          min: 30
+          max: 7200
+          description: maximum duration of one live session in seconds
+        storeAudio:
+          type: bool
+          description: whether to persist user/assistant audio blobs
+        proactive:
+          type: bool
+          description: allow proactive voice alerts and background handoffs
+        fastTools:
+          type: string
+          repeated: true
+          description: built-in or offered tool names exposed directly on
+            the live audio model

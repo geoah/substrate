@@ -225,8 +225,9 @@ type handler struct {
 	checkTurns *checkTurns
 	// mcp is the MCP door's protocol and tools (mcp.go), and router this
 	// server's own routes, which the door's tools request in process.
-	mcp    *mcp.Server
-	router http.Handler
+	mcp          *mcp.Server
+	router       http.Handler
+	voiceTickets *voiceTicketStore
 }
 
 // New builds the router. Every route it registers is in exactly one feature
@@ -263,6 +264,7 @@ func New(cfg Config) http.Handler {
 		refresher:    cfg.PackageRefresher,
 		setUpEnded:   cfg.setUpEnded,
 		checkTurns:   newCheckTurns(maxCheckPlans),
+		voiceTickets: newVoiceTicketStore(now),
 	}
 	h.operatorDefaults = cfg.OperatorDefaults
 	h.pushOff, h.pushDocs = cfg.PushOff, cfg.PushDocuments
@@ -551,6 +553,8 @@ func (h *handler) mountResources(r chi.Router) {
 			r.Get("/"+llmPackage+"/thread/{id}/events", h.getThreadEvents)
 			r.Post("/"+llmPackage+"/thread/{id}/stop", h.postThreadStop)
 			r.Post("/"+llmPackage+"/thread/{id}/continue", h.postThreadContinue)
+			r.Get("/voice", h.getVoiceCapabilities)
+			r.With(noStore).Post("/voice/tickets", h.postVoiceTicket)
 			// A webhook's parked deliveries, for the trigger an app's
 			// `webhook:` scope names (docs/plans/app-setup.md); the rest
 			// of the trigger verbs are the owner's (mountTriggerVerbs).
@@ -605,6 +609,12 @@ func (h *handler) mountResources(r chi.Router) {
 			// segments, so the record path above never shadows them.
 			r.Post("/{a1}/{a2}/{a3}/{a4}/pin", h.postPin)
 			r.Post("/{a1}/{a2}/{a3}/{a4}/release", h.postRelease)
+		})
+
+		r.Group(func(r chi.Router) {
+			r.Use(h.requireVoiceWSAuth)
+			r.Get("/"+corePackage+"/agent/{name}/voice", h.wsAgentVoice)
+			r.Get("/voice/control", h.wsVoiceControl)
 		})
 
 		r.Group(func(r chi.Router) {

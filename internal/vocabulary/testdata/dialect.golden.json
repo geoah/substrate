@@ -1,5 +1,5 @@
 {
-  "dialect": 7,
+  "dialect": 8,
   "keys": {
     "agentBudgetKeys": [
       "deadlineSeconds",
@@ -41,7 +41,8 @@
       "runsOn",
       "subagents",
       "tools",
-      "toolsFrom"
+      "toolsFrom",
+      "voice"
     ],
     "agentParamKeys": [
       "engineGuidance",
@@ -72,6 +73,17 @@
       "functions",
       "mcp",
       "tools"
+    ],
+    "agentVoiceKeys": [
+      "fastTools",
+      "idleTimeoutSeconds",
+      "maxSessionSeconds",
+      "mode",
+      "model",
+      "proactive",
+      "provider",
+      "storeAudio",
+      "voice"
     ],
     "authorityDataKeys": [
       "description",
@@ -380,10 +392,24 @@
     ]
   },
   "introducedAt": {
+    "agentDataKeys": {
+      "voice": 8
+    },
     "agentToolsFromKeys": {
       "effect": 7,
       "mcp": 7,
       "tools": 7
+    },
+    "agentVoiceKeys": {
+      "fastTools": 8,
+      "idleTimeoutSeconds": 8,
+      "maxSessionSeconds": 8,
+      "mode": 8,
+      "model": 8,
+      "proactive": 8,
+      "provider": 8,
+      "storeAudio": 8,
+      "voice": 8
     },
     "objectPropKeys": {
       "writer": 5

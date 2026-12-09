@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -21,9 +22,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 
 	"github.com/geoah/substrate/internal/engine"
 	"github.com/geoah/substrate/internal/substrate"
@@ -83,6 +87,8 @@ var leaseReaders = map[string]func(t *testing.T, f *faultedEnv, what string) boo
 	"export.go:Write":             faultExport,
 	"blobs.go:getBlob":            faultBlobRead,
 	"blobs.go:putBlob":            faultBlobUpload,
+	"voice.go:wsAgentVoice":       faultVoiceWS,
+	"voice.go:wsVoiceControl":     faultVoiceControlWS,
 }
 
 func TestEveryDoorAndStreamRefusesWhenItsRulesCannotBeRead(t *testing.T) {
@@ -279,4 +285,126 @@ func (f *faultedEnv) moveChangelog(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("move the changelog: %v", err)
 	}
+}
+
+type holdingVoiceDataset struct {
+	substrate.Dataset
+	started chan struct{}
+	once    sync.Once
+}
+
+func (h *holdingVoiceDataset) OpenVoiceSession(ctx context.Context, _ substrate.Actor, _ string, _ substrate.VoiceSessionRequest) (substrate.VoiceSession, error) {
+	h.once.Do(func() { close(h.started) })
+	return &holdingVoiceSession{done: ctx.Done(), events: make(chan substrate.VoiceServerFrame)}, nil
+}
+
+type holdingVoiceSession struct {
+	done   <-chan struct{}
+	events chan substrate.VoiceServerFrame
+}
+
+func (s *holdingVoiceSession) Ready() substrate.VoiceSessionReady {
+	return substrate.VoiceSessionReady{
+		SessionID:     "vs-fault",
+		ThreadID:      "thr-fault",
+		Agent:         "substrate.reamde.dev/assistant/moss",
+		Voice:         "Aoede",
+		Codec:         "pcm16",
+		SampleRateIn:  16000,
+		SampleRateOut: 24000,
+	}
+}
+
+func (s *holdingVoiceSession) SendAudio(byte, []byte) error              { return nil }
+func (s *holdingVoiceSession) SendControl(map[string]any) error          { return nil }
+func (s *holdingVoiceSession) Events() <-chan substrate.VoiceServerFrame { return s.events }
+func (s *holdingVoiceSession) Close() error                              { return nil }
+
+func faultVoiceWS(t *testing.T, f *faultedEnv, what string) bool {
+	started := make(chan struct{})
+	f.wrap = func(ds substrate.Dataset) substrate.Dataset {
+		return &holdingVoiceDataset{Dataset: ds, started: started}
+	}
+	srv := httptest.NewServer(f.h)
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/substrate.reamde.dev/core/agent/substrate.reamde.dev%2Fassistant%2Fmoss/voice"
+	hdr := http.Header{"Authorization": []string{"Bearer " + f.token}}
+	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, hdr)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		t.Fatalf("dial voice WS: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	if err := conn.WriteJSON(map[string]any{"type": "session.start", "codec": "pcm16"}); err != nil {
+		t.Fatalf("write session.start: %v", err)
+	}
+	_, readyRaw, err := conn.ReadMessage()
+	if err != nil || !strings.Contains(string(readyRaw), `"session.ready"`) {
+		t.Fatalf("read session.ready: %v (%s)", err, string(readyRaw))
+	}
+	<-started
+	f.fail(what)
+	f.moveChangelog(t)
+
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, errRaw, err := conn.ReadMessage()
+	if err != nil {
+		return false
+	}
+	var ev map[string]any
+	if uerr := json.Unmarshal(errRaw, &ev); uerr != nil {
+		return false
+	}
+	return ev["type"] == "error" && ev["code"] == codeUnavailable
+}
+
+type holdingVoiceControlDataset struct {
+	substrate.Dataset
+	started chan struct{}
+	once    sync.Once
+}
+
+func (h *holdingVoiceControlDataset) SubscribeVoiceControl(ctx context.Context, actor substrate.Actor, deviceID string) (<-chan substrate.VoiceControlEvent, func(), error) {
+	ch, cancel, err := h.Dataset.SubscribeVoiceControl(ctx, actor, deviceID)
+	h.once.Do(func() { close(h.started) })
+	return ch, cancel, err
+}
+
+func faultVoiceControlWS(t *testing.T, f *faultedEnv, what string) bool {
+	started := make(chan struct{})
+	f.wrap = func(ds substrate.Dataset) substrate.Dataset {
+		return &holdingVoiceControlDataset{Dataset: ds, started: started}
+	}
+	srv := httptest.NewServer(f.h)
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/voice/control"
+	hdr := http.Header{"Authorization": []string{"Bearer " + f.token}}
+	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, hdr)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		t.Fatalf("dial voice control WS: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	<-started
+	f.fail(what)
+	f.moveChangelog(t)
+
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, errRaw, err := conn.ReadMessage()
+	if err != nil {
+		return false
+	}
+	var ev map[string]any
+	if uerr := json.Unmarshal(errRaw, &ev); uerr != nil {
+		return false
+	}
+	return ev["type"] == "error" && ev["code"] == codeUnavailable
 }

@@ -16,14 +16,14 @@ extension ChatApp {
         case let .diskOpened(disk):
             lines.append(
                 Diagnostic("launch").with("platform", platform).with("folder_read", disk.state != nil).with("unsent", disk.unsent.count))
-        case let .featuresRead(agents, records, push):
+        case let .featuresRead(agents, records, push, voice):
             // Said when it moves: the document is read with every refresh.
             if previous.agentsRevision != agents || previous.recordsRevision != state.recordsRevision || previous.flags != state.flags
-                || previous.pushRevision != push
+                || previous.pushRevision != push || previous.voiceRevision != voice
             {
                 lines.append(
                     Diagnostic("features").with("agents", agents).with("records", records).with("flags", state.flags)
-                        .with("push", push > 0 ? push : nil))
+                        .with("push", push > 0 ? push : nil).with("voice", voice > 0 ? voice : nil))
             }
         case let .pushSynced(facts):
             // Said when it moves: where the registration stands, never its

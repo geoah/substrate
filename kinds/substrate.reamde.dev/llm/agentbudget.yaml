@@ -43,3 +43,9 @@ data:
       displayName: Daily spend cap
       description: what the runs the agent starts may spend in any 24 hours,
         in US cents; 0 holds every run
+    voiceMinutesPerDay:
+      type: int
+      min: 1
+      displayName: Daily voice minutes cap
+      description: the most live voice session minutes this agent may consume
+        in a rolling 24 hours
