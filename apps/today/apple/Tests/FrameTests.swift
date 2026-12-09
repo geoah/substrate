@@ -47,7 +47,7 @@ import TodayCore
     /// The day's screen in a window, in the arrangement that leads with
     /// Next, with a stand-in where the chat's own screen is.
     private func window(_ app: TodayPresentation, seen: Seen, size: CGSize) -> (NSWindow, NSView) {
-        let screen = ChatScreen { _, _, close, _, _ in
+        let screen = ChatScreen { _, _, _, close, _, _ in
             AnyView(
                 Color.clear
                     .onAppear {

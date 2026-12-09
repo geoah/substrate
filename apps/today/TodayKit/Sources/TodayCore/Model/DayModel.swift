@@ -1960,3 +1960,503 @@ public struct T3Dispatch: Codable, Equatable, Sendable {
         return "t3-\(p1)-\(p2)"
     }
 }
+
+/// Chief of Staff contextual attachment (`~/prep/attachment`).
+public struct ContextAttachment: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public enum Phase: String, Codable, Hashable, Sendable, CaseIterable {
+        case pre, post, live, brief, digest
+
+        public static func parse(_ raw: String?) -> Phase {
+            switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "pre": .pre
+            case "post": .post
+            case "live": .live
+            case "brief": .brief
+            case "digest": .digest
+            default: .brief
+            }
+        }
+    }
+
+    public enum Status: String, Codable, Hashable, Sendable, CaseIterable {
+        case queued, requested, running, ready, waiting, skipped, error
+
+        public static func parse(_ raw: String?) -> Status {
+            switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "queued": .queued
+            case "requested": .requested
+            case "running": .running
+            case "ready": .ready
+            case "waiting": .waiting
+            case "skipped": .skipped
+            case "error": .error
+            default: .ready
+            }
+        }
+    }
+
+    public struct Link: Codable, Equatable, Hashable, Sendable, Identifiable {
+        public enum Kind: String, Codable, Hashable, Sendable, CaseIterable {
+            case ashby, linkedin, guide, transcript, briefing, pr, thread, session, doc, email, other
+
+            public static func parse(_ raw: String?) -> Kind {
+                let normalized = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+                return Kind(rawValue: normalized) ?? .other
+            }
+
+            public var symbol: String {
+                switch self {
+                case .ashby: "person.badge.shield.checkmark"
+                case .linkedin: "person.crop.square"
+                case .guide: "book.closed"
+                case .transcript: "waveform.and.mic"
+                case .briefing: "sparkles"
+                case .pr: "arrow.triangle.pull"
+                case .thread: "bubble.left.and.bubble.right"
+                case .session: "terminal"
+                case .doc: "doc.text"
+                case .email: "envelope"
+                case .other: "link"
+                }
+            }
+        }
+
+        public var id: String
+        public var label: String
+        public var kind: Kind
+        public var url: String?
+        public var record: String?
+        public var subtitle: String?
+
+        public init(id: String, label: String, kind: Kind = .other, url: String? = nil, record: String? = nil, subtitle: String? = nil) {
+            self.id = id
+            self.label = label
+            self.kind = kind
+            self.url = url
+            self.record = record
+            self.subtitle = subtitle
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            id = try values.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString.lowercased()
+            label = try values.decodeIfPresent(String.self, forKey: .label) ?? "Link"
+            let rawKind = try? values.decodeIfPresent(String.self, forKey: .kind)
+            kind = Kind.parse(rawKind)
+            url = try values.decodeIfPresent(String.self, forKey: .url)
+            record = try values.decodeIfPresent(String.self, forKey: .record)
+            subtitle = try values.decodeIfPresent(String.self, forKey: .subtitle)
+        }
+
+        init?(_ value: JSONValue, index: Int) {
+            let label = pickValue(value, ["label", "title", "name"])?.text ?? ""
+            let url = pickValue(value, ["url", "href"])?.text
+            let record = pickValue(value, ["record", "path", "ref"])?.referencePath ?? pickValue(value, ["record", "path", "ref"])?.text
+            guard !label.isEmpty || !(url ?? "").isEmpty || !(record ?? "").isEmpty else { return nil }
+            self.id = pickValue(value, ["id"])?.text ?? "link-\(index)"
+            self.label = label.isEmpty ? (url ?? record ?? "Link") : label
+            self.kind = Kind.parse(pickValue(value, ["kind", "type"])?.text)
+            self.url = url
+            self.record = record
+            self.subtitle = pickValue(value, ["subtitle", "detail"])?.text
+        }
+    }
+
+    public struct Section: Codable, Equatable, Hashable, Sendable, Identifiable {
+        public var id: String
+        public var title: String
+        public var body: String
+        public var copyable: Bool
+        public var defaultOpen: Bool
+
+        public init(id: String, title: String, body: String, copyable: Bool = false, defaultOpen: Bool = false) {
+            self.id = id
+            self.title = title
+            self.body = body
+            self.copyable = copyable
+            self.defaultOpen = defaultOpen
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            id = try values.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString.lowercased()
+            title = try values.decodeIfPresent(String.self, forKey: .title) ?? "Section"
+            body = try values.decodeIfPresent(String.self, forKey: .body) ?? ""
+            copyable = try values.decodeIfPresent(Bool.self, forKey: .copyable) ?? false
+            defaultOpen = try values.decodeIfPresent(Bool.self, forKey: .defaultOpen) ?? false
+        }
+
+        init?(_ value: JSONValue, index: Int) {
+            let title = pickValue(value, ["title", "heading", "name"])?.text ?? ""
+            let body = pickValue(value, ["body", "content", "markdown", "text"])?.text ?? ""
+            guard !title.isEmpty || !body.isEmpty else { return nil }
+            self.id = pickValue(value, ["id"])?.text ?? "section-\(index)"
+            self.title = title.isEmpty ? "Notes" : title
+            self.body = body
+            self.copyable = pickValue(value, ["copyable"])?.bool ?? false
+            self.defaultOpen = pickValue(value, ["defaultOpen", "default_open", "open"])?.bool ?? false
+        }
+    }
+
+    public struct Action: Codable, Equatable, Hashable, Sendable, Identifiable {
+        public enum Kind: String, Codable, Hashable, Sendable, CaseIterable {
+            case t3start, t3send, mnemechat, draftreply, copytext, openurl, callfunction
+
+            public static func parse(_ raw: String?) -> Kind {
+                let normalized = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+                return Kind(rawValue: normalized) ?? .openurl
+            }
+
+            public var symbol: String {
+                switch self {
+                case .t3start, .t3send: "terminal"
+                case .mnemechat: "sparkles"
+                case .draftreply: "square.and.pencil"
+                case .copytext: "doc.on.doc"
+                case .openurl: "arrow.up.right"
+                case .callfunction: "play.circle"
+                }
+            }
+        }
+
+        public var id: String
+        public var kind: Kind
+        public var label: String
+        public var summary: String?
+        public var url: String?
+        public var callable: String?
+        public var prompt: String?
+        public var copyText: String?
+        public var payload: JSONObject?
+        public var requiresApproval: Bool
+
+        public init(
+            id: String, kind: Kind, label: String, summary: String? = nil, url: String? = nil, callable: String? = nil,
+            prompt: String? = nil, copyText: String? = nil, payload: JSONObject? = nil, requiresApproval: Bool = false
+        ) {
+            self.id = id
+            self.kind = kind
+            self.label = label
+            self.summary = summary
+            self.url = url
+            self.callable = callable
+            self.prompt = prompt
+            self.copyText = copyText
+            self.payload = payload
+            self.requiresApproval = requiresApproval
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            id = try values.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString.lowercased()
+            let rawKind = try? values.decodeIfPresent(String.self, forKey: .kind)
+            kind = Kind.parse(rawKind)
+            label = try values.decodeIfPresent(String.self, forKey: .label) ?? "Run"
+            summary = try values.decodeIfPresent(String.self, forKey: .summary)
+            url = try values.decodeIfPresent(String.self, forKey: .url)
+            callable = try values.decodeIfPresent(String.self, forKey: .callable)
+            prompt = try values.decodeIfPresent(String.self, forKey: .prompt)
+            copyText = try values.decodeIfPresent(String.self, forKey: .copyText)
+            payload = try values.decodeIfPresent(JSONObject.self, forKey: .payload)
+            requiresApproval = try values.decodeIfPresent(Bool.self, forKey: .requiresApproval) ?? false
+        }
+
+        init?(_ value: JSONValue, index: Int) {
+            let label = pickValue(value, ["label", "title", "name"])?.text ?? ""
+            guard !label.isEmpty else { return nil }
+            self.id = pickValue(value, ["id"])?.text ?? "action-\(index)"
+            self.kind = Kind.parse(pickValue(value, ["kind", "type"])?.text)
+            self.label = label
+            self.summary = pickValue(value, ["summary", "description"])?.text
+            self.url = pickValue(value, ["url", "href"])?.text
+            self.callable = pickValue(value, ["callable", "function"])?.referencePath ?? pickValue(value, ["callable", "function"])?.text
+            self.prompt = pickValue(value, ["prompt", "message"])?.text
+            self.copyText = pickValue(value, ["copyText", "copy_text", "text"])?.text
+            self.payload = pickValue(value, ["payload", "input", "arguments"])?.objectValue
+            self.requiresApproval = pickValue(value, ["requiresApproval", "requires_approval"])?.bool ?? false
+        }
+    }
+
+    public var id: String
+    public var kind: String
+    public var version: Int
+    public var target: String?
+    public var targetSlot: Date?
+    public var playbook: String?
+    public var phase: Phase
+    public var status: Status
+    public var scheduledFor: Date?
+    public var badge: String?
+    public var title: String
+    public var summary: String?
+    public var links: [Link]
+    public var sections: [Section]
+    public var actions: [Action]
+    public var sources: [String]
+    public var updatedAt: Date?
+    public var error: String?
+
+    public init(
+        id: String,
+        kind: String = TodayKinds.attachmentCandidates[0],
+        version: Int = 1,
+        target: String? = nil,
+        targetSlot: Date? = nil,
+        playbook: String? = nil,
+        phase: Phase = .pre,
+        status: Status = .ready,
+        scheduledFor: Date? = nil,
+        badge: String? = nil,
+        title: String,
+        summary: String? = nil,
+        links: [Link] = [],
+        sections: [Section] = [],
+        actions: [Action] = [],
+        sources: [String] = [],
+        updatedAt: Date? = nil,
+        error: String? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.version = version
+        self.target = target
+        self.targetSlot = targetSlot
+        self.playbook = playbook
+        self.phase = phase
+        self.status = status
+        self.scheduledFor = scheduledFor
+        self.badge = badge
+        self.title = title
+        self.summary = summary
+        self.links = links
+        self.sections = sections
+        self.actions = actions
+        self.sources = sources
+        self.updatedAt = updatedAt
+        self.error = error
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decodeIfPresent(String.self, forKey: .id) ?? ""
+        kind = try values.decodeIfPresent(String.self, forKey: .kind) ?? TodayKinds.attachmentCandidates[0]
+        version = try values.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        target = try values.decodeIfPresent(String.self, forKey: .target)
+        targetSlot = try values.decodeIfPresent(Date.self, forKey: .targetSlot)
+        playbook = try values.decodeIfPresent(String.self, forKey: .playbook)
+        let rawPhase = try? values.decodeIfPresent(String.self, forKey: .phase)
+        phase = Phase.parse(rawPhase)
+        let rawStatus = try? values.decodeIfPresent(String.self, forKey: .status)
+        status = Status.parse(rawStatus)
+        scheduledFor = try values.decodeIfPresent(Date.self, forKey: .scheduledFor)
+        badge = try values.decodeIfPresent(String.self, forKey: .badge)
+        title = try values.decodeIfPresent(String.self, forKey: .title) ?? ""
+        summary = try values.decodeIfPresent(String.self, forKey: .summary)
+        links = try values.decodeIfPresent([Link].self, forKey: .links) ?? []
+        sections = try values.decodeIfPresent([Section].self, forKey: .sections) ?? []
+        actions = try values.decodeIfPresent([Action].self, forKey: .actions) ?? []
+        sources = try values.decodeIfPresent([String].self, forKey: .sources) ?? []
+        updatedAt = try values.decodeIfPresent(Date.self, forKey: .updatedAt)
+        error = try values.decodeIfPresent(String.self, forKey: .error)
+    }
+
+    public init?(_ record: Record) {
+        guard record.deletedAt == nil,
+            TodayKinds.attachmentCandidates.contains(record.kind) || record.kind.hasSuffix("/attachment"),
+            !record.id.isEmpty
+        else { return nil }
+        id = record.id
+        kind = record.kind
+        version = record.version
+        let targetVal = pickValue(record, "target")
+        target = targetVal?.referencePath ?? targetVal?.text ?? targetVal?["ref"]?.referencePath ?? targetVal?["ref"]?.text
+        targetSlot = pickValue(record, "targetSlot", "target_slot")?.text.flatMap(Timestamp.parse)
+        let playbookVal = pickValue(record, "playbook")
+        playbook = playbookVal?.referencePath ?? playbookVal?.text ?? playbookVal?["ref"]?.referencePath ?? playbookVal?["ref"]?.text
+        phase = Phase.parse(pickValue(record, "phase")?.text)
+        status = Status.parse(pickValue(record, "status")?.text)
+        scheduledFor = pickValue(record, "scheduledFor", "scheduled_for")?.text.flatMap(Timestamp.parse)
+        badge = pickValue(record, "badge")?.text
+        title = pickValue(record, "title", "name")?.text ?? record.title ?? "Context"
+        summary = pickValue(record, "summary")?.text
+        links = (pickValue(record, "links")?.array ?? []).enumerated().compactMap { Link($0.element, index: $0.offset) }
+        sections = (pickValue(record, "sections")?.array ?? []).enumerated().compactMap { Section($0.element, index: $0.offset) }
+        actions = (pickValue(record, "actions")?.array ?? []).enumerated().compactMap { Action($0.element, index: $0.offset) }
+        sources = (pickValue(record, "sources")?.array ?? []).compactMap {
+            $0.referencePath ?? $0.text ?? pickValue($0, ["path", "ref"])?.referencePath ?? pickValue($0, ["path", "ref"])?.text
+        }
+        updatedAt = pickValue(record, "updatedAt", "updated_at")?.text.flatMap(Timestamp.parse) ?? record.updatedDate
+        error = pickValue(record, "error")?.text
+    }
+
+    public var isActionableQueue: Bool { status == .queued || status == .requested || status == .running || status == .waiting }
+}
+
+/// Chief of Staff automation playbook (`~/prep/playbook`).
+public struct Playbook: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public enum Autonomy: String, Codable, Hashable, Sendable, CaseIterable {
+        case prepare, propose, auto
+
+        public static func parse(_ raw: String?) -> Autonomy {
+            switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "propose": .propose
+            case "auto": .auto
+            default: .prepare
+            }
+        }
+
+        public var label: String {
+            switch self {
+            case .prepare: "Prepare"
+            case .propose: "Propose"
+            case .auto: "Auto"
+            }
+        }
+    }
+
+    public enum TriggerKind: String, Codable, Hashable, Sendable, CaseIterable {
+        case calendar, record, schedule
+
+        public static func parse(_ raw: String?) -> TriggerKind {
+            switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "record": .record
+            case "schedule": .schedule
+            default: .calendar
+            }
+        }
+
+        public var label: String {
+            switch self {
+            case .calendar: "Calendar"
+            case .record: "Record"
+            case .schedule: "Schedule"
+            }
+        }
+    }
+
+    public enum AttachesTo: String, Codable, Hashable, Sendable, CaseIterable {
+        case event, task, project, day
+
+        public static func parse(_ raw: String?) -> AttachesTo {
+            switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "task": .task
+            case "project": .project
+            case "day": .day
+            default: .event
+            }
+        }
+    }
+
+    public var id: String
+    public var kind: String
+    public var version: Int
+    public var title: String
+    public var enabled: Bool
+    public var autonomy: Autonomy
+    public var instructions: String
+    public var triggerKind: TriggerKind
+    public var matcher: JSONValue?
+    public var tools: [String]
+    public var attachesTo: AttachesTo
+    public var model: String?
+    public var lastRunAt: Date?
+    public var lastRunSummary: String?
+    public var runCount: Int
+
+    public var path: String { "\(kind)/\(id)" }
+
+    public var matcherSummary: String? {
+        guard let matcher else { return nil }
+        if let text = matcher.text, !text.isEmpty { return text }
+        guard let obj = matcher.object, !obj.isEmpty else { return nil }
+        return obj.keys.sorted().compactMap { key -> String? in
+            let val = obj[key]
+            if let s = val?.text, !s.isEmpty { return "\(key): \(s)" }
+            if let b = val?.bool { return "\(key): \(b ? "true" : "false")" }
+            if let i = val?.int { return "\(key): \(i)" }
+            if let arr = val?.array, !arr.isEmpty {
+                let items = arr.compactMap { $0.text }.joined(separator: ", ")
+                return items.isEmpty ? nil : "\(key): \(items)"
+            }
+            return nil
+        }.joined(separator: " · ")
+    }
+
+    public init(
+        id: String,
+        kind: String = TodayKinds.playbookCandidates[0],
+        version: Int = 1,
+        title: String,
+        enabled: Bool = true,
+        autonomy: Autonomy = .prepare,
+        instructions: String = "",
+        triggerKind: TriggerKind = .calendar,
+        matcher: JSONValue? = nil,
+        tools: [String] = [],
+        attachesTo: AttachesTo = .event,
+        model: String? = nil,
+        lastRunAt: Date? = nil,
+        lastRunSummary: String? = nil,
+        runCount: Int = 0
+    ) {
+        self.id = id
+        self.kind = kind
+        self.version = version
+        self.title = title
+        self.enabled = enabled
+        self.autonomy = autonomy
+        self.instructions = instructions
+        self.triggerKind = triggerKind
+        self.matcher = matcher
+        self.tools = tools
+        self.attachesTo = attachesTo
+        self.model = model
+        self.lastRunAt = lastRunAt
+        self.lastRunSummary = lastRunSummary
+        self.runCount = runCount
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decodeIfPresent(String.self, forKey: .id) ?? ""
+        kind = try values.decodeIfPresent(String.self, forKey: .kind) ?? TodayKinds.playbookCandidates[0]
+        version = try values.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        title = try values.decodeIfPresent(String.self, forKey: .title) ?? "Untitled playbook"
+        enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        let rawAutonomy = try? values.decodeIfPresent(String.self, forKey: .autonomy)
+        autonomy = Autonomy.parse(rawAutonomy)
+        instructions = try values.decodeIfPresent(String.self, forKey: .instructions) ?? ""
+        let rawTrigger = try? values.decodeIfPresent(String.self, forKey: .triggerKind)
+        triggerKind = TriggerKind.parse(rawTrigger)
+        matcher = try values.decodeIfPresent(JSONValue.self, forKey: .matcher)
+        tools = try values.decodeIfPresent([String].self, forKey: .tools) ?? []
+        let rawAttaches = try? values.decodeIfPresent(String.self, forKey: .attachesTo)
+        attachesTo = AttachesTo.parse(rawAttaches)
+        model = try values.decodeIfPresent(String.self, forKey: .model)
+        lastRunAt = try values.decodeIfPresent(Date.self, forKey: .lastRunAt)
+        lastRunSummary = try values.decodeIfPresent(String.self, forKey: .lastRunSummary)
+        runCount = try values.decodeIfPresent(Int.self, forKey: .runCount) ?? 0
+    }
+
+    public init?(_ record: Record) {
+        guard record.deletedAt == nil,
+            TodayKinds.playbookCandidates.contains(record.kind) || record.kind.hasSuffix("/playbook"),
+            !record.id.isEmpty
+        else { return nil }
+        id = record.id
+        kind = record.kind
+        version = record.version
+        title = pickValue(record, "title", "name")?.text ?? record.title ?? "Untitled playbook"
+        enabled = pickValue(record, "enabled")?.bool ?? true
+        autonomy = Autonomy.parse(pickValue(record, "autonomy")?.text)
+        instructions = pickValue(record, "instructions")?.text ?? ""
+        triggerKind = TriggerKind.parse(pickValue(record, "triggerKind", "trigger_kind")?.text)
+        matcher = pickValue(record, "matcher")
+        tools = (pickValue(record, "tools")?.array ?? []).compactMap(\.text)
+        attachesTo = AttachesTo.parse(pickValue(record, "attachesTo", "attaches_to")?.text)
+        model = pickValue(record, "model")?.text
+        lastRunAt = pickValue(record, "lastRunAt", "last_run_at")?.text.flatMap(Timestamp.parse)
+        lastRunSummary = pickValue(record, "lastRunSummary", "last_run_summary")?.text
+        runCount = pickValue(record, "runCount", "run_count")?.int ?? 0
+    }
+}

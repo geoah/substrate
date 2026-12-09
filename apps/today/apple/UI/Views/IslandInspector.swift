@@ -40,7 +40,7 @@ struct IslandDetailPanel: View {
 
     private var showsFooter: Bool {
         switch detail {
-        case .mossSettings, .route(.priorities): false
+        case .mossSettings, .playbooks, .route(.priorities): false
         default: true
         }
     }
@@ -257,6 +257,14 @@ struct IslandDetailPanel: View {
                 subtitle: "Instructions, attention rules, and memory",
                 lead: AnyView(IslandTypeBadge(symbol: "slider.horizontal.3", tone: .moss, size: 32, sparkle: true)),
                 trailing: AnyView(EmptyView()))
+
+        case .playbooks:
+            return HeaderInfo(
+                eyebrow: "Automations",
+                title: "Playbooks",
+                subtitle: "Triggered prep briefs, drafts, and scheduled actions",
+                lead: AnyView(IslandTypeBadge(symbol: "wand.and.stars", tone: .moss, size: 32, sparkle: true)),
+                trailing: AnyView(EmptyView()))
         }
     }
 
@@ -310,6 +318,8 @@ struct IslandDetailPanel: View {
             fittedSection { runDetail(liveRun(rawRun)) }
         case .mossSettings:
             fittedSection { IslandMossSettingsView(app: app) }
+        case .playbooks:
+            fittedSection { IslandPlaybooksSheet(app: app) }
         }
     }
 
@@ -1641,7 +1651,7 @@ struct IslandDetailPanel: View {
                 about: entry.item.recordPath.map { [$0] } ?? [])
         case let .run(rawRun):
             return liveRun(rawRun).chat
-        case .mossSettings:
+        case .mossSettings, .playbooks:
             return nil
         }
     }

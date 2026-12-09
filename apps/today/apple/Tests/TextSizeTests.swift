@@ -83,7 +83,7 @@ import TodayCore
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let seen = Seen()
-        let screen = ChatScreen { _, take, _, _, _ in AnyView(Conversation(seen: seen, take: take)) }
+        let screen = ChatScreen { _, take, _, _, _, _ in AnyView(Conversation(seen: seen, take: take)) }
         let day = DayScreen(app: working.app, path: [first], send: { seen.sent.append($0) })
             .testingColumnLayout()
             .environment(\.chatScreen, screen)

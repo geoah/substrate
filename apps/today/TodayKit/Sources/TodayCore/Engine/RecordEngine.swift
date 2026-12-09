@@ -519,7 +519,8 @@ extension DayEngine {
         let canStartT3 = day.discovery.t3Start == true || day.discovery.actionFunctions?[TodayKinds.t3Start] != nil
         if canStartT3 && (task.isOpen || task.isProposed) {
             let projectArg = t3ProjectName(for: task)
-            let promptArg = task.details?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            let promptArg =
+                task.details?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                 ? "\(task.name)\n\n\(task.details!)"
                 : task.name
             addAction(
@@ -547,7 +548,8 @@ extension DayEngine {
     }
 
     func t3ProjectName(for list: ListItem?) -> String {
-        let allowed = day.discovery.actionFunctions?[TodayKinds.t3Start]?.arguments
+        let allowed =
+            day.discovery.actionFunctions?[TodayKinds.t3Start]?.arguments
             .first(where: { $0.name == "project" })?.enumValues ?? []
         if let list {
             let root = projects.ancestors(of: list.id).last.flatMap(day.list) ?? list

@@ -616,7 +616,8 @@ extension DayEngine {
                     effectiveValue = rawValue ?? .null
                 } else {
                     let current = rawValue?.stringValue ?? ""
-                    let multiline = current.contains("\n") || current.count > 60
+                    let multiline =
+                        current.contains("\n") || current.count > 60
                         || multilineFieldNames.contains(arg.name.lowercased())
                     kind = .text(multiline: multiline)
                     effectiveValue = rawValue ?? .string("")
@@ -663,7 +664,10 @@ extension DayEngine {
         var current = ""
         for ch in name {
             if ch == "_" || ch == "-" {
-                if !current.isEmpty { words.append(current); current = "" }
+                if !current.isEmpty {
+                    words.append(current)
+                    current = ""
+                }
             } else if ch.isUppercase && !current.isEmpty && current.last?.isLowercase == true {
                 words.append(current)
                 current = String(ch)

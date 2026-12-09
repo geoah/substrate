@@ -8,6 +8,7 @@ import TodayCore
 struct IslandMossSettingsView: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
+    @Environment(IslandNav.self) private var envNav: IslandNav?
 
     var app: TodayPresentation
 
@@ -17,6 +18,22 @@ struct IslandMossSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: sizes.gap * 1.25) {
+            if let envNav {
+                let count = app.island.playbooks.count
+                IslandSection(id: "moss:playbooks", title: "Automations", count: countLabel(count), startsFolded: false) {
+                    IslandRow(
+                        title: "Playbooks & automations",
+                        line: count == 0 ? "Configure triggered prep & draft workflows" : "\(count) playbook\(count == 1 ? "" : "s") configured",
+                        tap: .page,
+                        action: { envNav.pushDetail(.playbooks) },
+                        lead: {
+                            IslandTypeBadge(symbol: "wand.and.stars", tone: .moss, sparkle: true)
+                        },
+                        accessory: { EmptyView() }
+                    )
+                    .islandCard()
+                }
+            }
             instructionsSection
             rulesSection
             memorySection

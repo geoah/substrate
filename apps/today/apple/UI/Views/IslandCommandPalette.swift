@@ -64,7 +64,15 @@ struct IslandCommandPalette: View {
                 note: "Open"
             ) {
                 envNav?.openDetail(.route(.priorities))
-            }
+            },
+            Entry(
+                id: "quick:playbooks",
+                symbol: "wand.and.stars",
+                title: "Automations & playbooks",
+                note: app.island.playbooks.isEmpty ? "Open" : "\(app.island.playbooks.count)"
+            ) {
+                envNav?.openDetail(.playbooks)
+            },
         ]
         if let islandAskMoss {
             items.append(

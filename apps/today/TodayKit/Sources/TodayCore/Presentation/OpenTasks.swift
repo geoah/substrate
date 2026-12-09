@@ -191,6 +191,10 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
         /// The project with the projects it is inside: "Home › Kitchen
         /// renovation". "On no project" for the tasks with none.
         public var name: String
+        /// Project name without ancestor prefix ("Security"), when available.
+        public var shortName: String? = nil
+        /// Muted parent breadcrumb excluding self ("Reflection › Platform"), when nested.
+        public var path: String? = nil
         public var stripe: Stripe
         /// "Closed", on a project that is closed and still holds open tasks.
         public var pill: Pill?
@@ -207,13 +211,16 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
         public var todayCount: Int = 0
 
         public init(
-            id: String, tile: Tile?, name: String, stripe: Stripe = .none, pill: Pill? = nil, opens: TodayRoute? = nil, rows: [Row],
+            id: String, tile: Tile?, name: String, shortName: String? = nil, path: String? = nil,
+            stripe: Stripe = .none, pill: Pill? = nil, opens: TodayRoute? = nil, rows: [Row],
             parentID: String? = nil, depth: Int = 0, briefSummary: String? = nil, stateBand: String? = nil, stateWord: String? = nil,
             openPRCount: Int = 0, sessionCount: Int = 0, todayCount: Int = 0
         ) {
             self.id = id
             self.tile = tile
             self.name = name
+            self.shortName = shortName
+            self.path = path
             self.stripe = stripe
             self.pill = pill
             self.opens = opens
@@ -233,6 +240,8 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
             id = try values.decode(String.self, forKey: .id)
             tile = try values.decodeIfPresent(Tile.self, forKey: .tile)
             name = try values.decode(String.self, forKey: .name)
+            shortName = try values.decodeIfPresent(String.self, forKey: .shortName)
+            path = try values.decodeIfPresent(String.self, forKey: .path)
             stripe = try values.decodeIfPresent(Stripe.self, forKey: .stripe) ?? .none
             pill = try values.decodeIfPresent(Pill.self, forKey: .pill)
             opens = try values.decodeIfPresent(TodayRoute.self, forKey: .opens)

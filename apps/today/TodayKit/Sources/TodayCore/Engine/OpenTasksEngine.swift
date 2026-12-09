@@ -105,9 +105,11 @@ extension DayEngine {
             let reviewLower = (pr.reviewState ?? "").lowercased()
             let detail = pr.checks ?? pr.reviewState ?? pr.state
             let tone: InlineBadge.Tone =
-                (checksLower.contains("fail") || reviewLower.contains("changes")) ? .warning
-                : (reviewLower.contains("review") || checksLower.contains("pend")) ? .attention
-                : .ok
+                (checksLower.contains("fail") || reviewLower.contains("changes"))
+                ? .warning
+                : (reviewLower.contains("review") || checksLower.contains("pend"))
+                    ? .attention
+                    : .ok
             out.append(InlineBadge(id: "pr:\(task.id)", kind: .pr, label: label, detail: detail, tone: tone, url: pr.url))
         } else if taskEnrichment(task).originKind == .githubPR {
             out.append(InlineBadge(id: "pr:\(task.id)", kind: .pr, label: "PR", tone: .neutral, url: task.url))
@@ -157,7 +159,8 @@ extension DayEngine {
             ? suggestedTick(task) : ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id))
         let enriched = taskEnrichment(task)
         let seen = visited.union([task.id])
-        let childTasks = task.isProposed
+        let childTasks =
+            task.isProposed
             ? []
             : (steps.children[task.id] ?? []).compactMap(day.task).filter { $0.isOpen && !seen.contains($0.id) }
         let childUnder = under + ["task:\(task.id)"]
@@ -213,11 +216,14 @@ extension DayEngine {
             let groupRows = rows(byList[list.id] ?? [])
             let brief = projectBrief(for: list)
             let activeSessions = sessions.filter { !$0.putAway && $0.state != .finished && (sessionProject($0)?.id == list.id || $0.list == list.id) }
+            let ancestors = projects.ancestors(of: list.id).reversed().compactMap { day.list($0)?.name }
+            let parentPath = ancestors.isEmpty ? nil : ancestors.joined(separator: " › ")
             return OpenTasksPage.Group(
-                id: list.id, tile: tile(list), name: pathName(list), stripe: Stripe(list.active ? list.flag : nil),
+                id: list.id, tile: tile(list), name: pathName(list), shortName: list.name, path: parentPath,
+                stripe: Stripe(list.active ? list.flag : nil),
                 pill: list.active ? nil : Pill(.neutral, "Closed"), opens: .project(list.id), rows: groupRows,
                 parentID: projects.parents[list.id],
-                depth: projects.ancestors(of: list.id).count,
+                depth: ancestors.count,
                 briefSummary: brief?.summary.flatMap(Self.briefOneLine),
                 stateBand: brief?.stateBand,
                 stateWord: brief?.stateWord,

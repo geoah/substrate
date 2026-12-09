@@ -169,7 +169,7 @@ extension GalleryTests {
         answered.composer.chat = ChatDoor(scope: "day:2026-11-19", agent: TodayKinds.assistant, name: "Thursday 19 November", sends: true)
         try await gallery.both("next-hand-answer") {
             DayScreen(app: h.app(answered))
-                .environment(\.chatScreen, ChatScreen { _, _, _, _, _ in AnyView(EmptyView()) })
+                .environment(\.chatScreen, ChatScreen { _, _, _, _, _, _ in AnyView(EmptyView()) })
                 .environment(\.chatColumn, false)
         }
     }

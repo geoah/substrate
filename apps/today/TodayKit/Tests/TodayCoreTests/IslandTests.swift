@@ -492,6 +492,8 @@ struct IslandSourceTests {
         fresh.memoryRelations = false
         fresh.prepBriefKind = ""
         fresh.projectBriefKind = ""
+        fresh.attachmentKind = ""
+        fresh.playbookKind = ""
         fresh.scheduledActions = false
         fresh.githubSubmitReview = false
         fresh.t3Start = false
@@ -1137,10 +1139,10 @@ struct IslandFeedTests {
         #expect(app.island.now.topNext.first?.id == "heard:s-today")
         #expect(app.island.now.topNext.first?.rule == .due)
         #expect(app.island.now.topNext.first?.row.line == "Due today")
-        let topNeedsYou = try #require(app.island.now.needsYou.first)
-        #expect(topNeedsYou.id == "next:s-today" && topNeedsYou.title == "Call British Airways" && topNeedsYou.subtitle.contains("Due today"))
-        // `w5` and `w6` are within the 7-day fresh window; `w4` and `w3` are demoted stale waiting tasks sorted newest-first.
-        #expect(app.island.now.needsYou.prefix(5).map(\.id) == ["next:s-today", "next:w5", "next:w6", "next:w4", "next:w3"])
+        // Non-urgent actionTask backlog no longer populates Needs you; topNext retains priority ordering.
+        #expect(app.island.now.needsYou.allSatisfy { $0.kind != .actionTask })
+        // Proposed task s-today surfaces in Updates proposals instead of cluttering Needs you.
+        #expect(app.island.updatesPage?.unfiledProposals.contains { $0.suggestedTask?.id == "s-today" } == true)
     }
 
     @Test func waitingSessionsNeverEvictSuggestedTasksFromNeedsYou() throws {
@@ -1199,11 +1201,10 @@ struct IslandFeedTests {
         for index in 1 ... 5 {
             #expect(app.island.now.needsYou.contains { $0.id == "session:wait-\(index)" })
         }
+        // Suggested tasks live as Updates proposals rather than non-urgent actionTask entries in Needs you.
+        #expect(app.island.now.needsYou.allSatisfy { $0.kind != .actionTask })
         for index in 1 ... 3 {
-            let item = try #require(app.island.now.needsYou.first { $0.id == "next:s\(index)" })
-            #expect(item.isSuggested)
-            #expect(item.primaryAction?.command == .row(task: "s\(index)", .keep))
-            #expect(item.secondaryAction?.command == .row(task: "s\(index)", .wontDo))
+            #expect(app.island.updatesPage?.unfiledProposals.contains { $0.suggestedTask?.id == "s\(index)" } == true)
         }
     }
 }

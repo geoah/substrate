@@ -24,7 +24,7 @@ enum IslandTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .now: "Now"
+        case .now: "Today"
         case .tasks: "Tasks"
         case .updates: "Updates"
         }
@@ -57,14 +57,13 @@ enum IslandTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// What the Tasks tab lists: the open tasks, the suggested ones that wait for an answer, or the ones waiting on someone.
+/// What the Tasks tab lists: the open tasks, or the ones waiting on someone (suggestions live in Updates).
 enum IslandTasksMode: String, CaseIterable, Identifiable {
-    case open, suggested, waiting
+    case open, waiting
     var id: String { rawValue }
     var title: String {
         switch self {
         case .open: "Open"
-        case .suggested: "Suggested"
         case .waiting: "Waiting"
         }
     }
@@ -203,6 +202,7 @@ enum IslandDetail: Equatable, Identifiable {
     case update(IslandUpdateEntry)
     case run(AgentRunPresentation)
     case mossSettings
+    case playbooks
 
     var id: String {
         switch self {
@@ -212,6 +212,7 @@ enum IslandDetail: Equatable, Identifiable {
         case let .update(entry): "update:\(entry.id)"
         case let .run(run): "run:\(run.id)"
         case .mossSettings: "moss-settings"
+        case .playbooks: "playbooks"
         }
     }
 }

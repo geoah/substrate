@@ -423,7 +423,7 @@ private enum ColumnTestDefaults {
 
     /// The day's screen in a window, in the arrangement kept in `defaults`.
     private func window(_ app: TodayPresentation, seen: Seen, defaults: UserDefaults, size: CGSize) -> (NSWindow, NSView) {
-        let screen = ChatScreen { _, _, close, _, _ in
+        let screen = ChatScreen { _, _, _, close, _, _ in
             AnyView(
                 Color.clear.onAppear {
                     seen.conversations += 1
@@ -580,7 +580,7 @@ private enum ColumnTestDefaults {
         let line = sizes.columnTop + sizes.target + sizes.gap
         // A part's head, and the gap between it and the part's first line.
         let head = sizes(28) + sizes.gap
-        let stand = ChatScreen { _, _, _, _, _ in AnyView(Color.white) }
+        let stand = ChatScreen { _, _, _, _, _, _ in AnyView(Color.white) }
         let scenes: [(name: String, app: TodayPresentation, path: [TodayRoute], asking: ChatDoor?)] = [
             ("a row's page", full, [], nil), ("a page with its way back", full, [.openTasks], nil),
             ("a page with a control in its bar", full, [.project("extapi")], nil), ("a conversation", full, [], door),
@@ -682,7 +682,7 @@ private enum ColumnTestDefaults {
         ) async throws -> ClosedRange<CGFloat>? {
             let day = DayScreen(app: app, path: path, showsDone: false, selected: selected).testingColumnLayout()
                 .environment(\.drawsGlass, false)
-                .environment(\.chatScreen, ChatScreen { _, _, _, _, _ in AnyView(Color.white) })
+                .environment(\.chatScreen, ChatScreen { _, _, _, _, _, _ in AnyView(Color.white) })
                 .environment(\.chatColumn, true)
                 .environment(\.arrangement, arrangement)
             let picture = try Picture(try await OffscreenDrawing.png(day, size: size, scheme: scheme), width: size.width)

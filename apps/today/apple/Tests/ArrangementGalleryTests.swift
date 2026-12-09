@@ -29,7 +29,7 @@ extension GalleryTests {
 
     /// What stands where the chat's own screen does in the app, where the
     /// conversation opens over the last column: its name, and what it is.
-    static let conversationOverAColumn = ChatScreen { door, _, close, _, _ in
+    static let conversationOverAColumn = ChatScreen { door, _, _, close, _, _ in
         AnyView(
             VStack(spacing: 8) {
                 Text(door.name).font(.headline)

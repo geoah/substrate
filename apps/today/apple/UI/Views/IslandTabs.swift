@@ -296,7 +296,7 @@ private func islandScopeAndPriorityParts(
     }
 
     var availableSources: [RecordKind] {
-        Set(page.everything.flatMap(\.rows).compactMap(\.originKind))
+        Set(page.everything.flatMap(\.rows).filter { !$0.suggested }.compactMap(\.originKind))
             .sorted { $0.label < $1.label }
     }
 
@@ -312,7 +312,6 @@ private func islandScopeAndPriorityParts(
 
     struct Counts {
         var open: Int
-        var suggested: Int
         var waiting: Int
         var total: Int
         var groups: [OpenTasksPage.Group]
@@ -323,10 +322,9 @@ private func islandScopeAndPriorityParts(
         let byID = treeByID
         let waiting = waitingIDs
         let matchingNonMode = page.everything.flatMap { group in
-            group.rows.filter { matchesNonModeFilters($0, projectID: group.id, byID: byID) }
+            group.rows.filter { !$0.suggested && matchesNonModeFilters($0, projectID: group.id, byID: byID) }
         }
-        let openCount = matchingNonMode.filter { !$0.suggested }.count
-        let suggestedCount = matchingNonMode.filter(\.suggested).count
+        let openCount = matchingNonMode.count
         let activeSessions: [AgentSession] =
             if nav.sourceFilter == nil || nav.sourceFilter == .agentRun {
                 app.island.sessions.filter { session in
@@ -346,7 +344,7 @@ private func islandScopeAndPriorityParts(
                 []
             }
         let waitingSessions = nav.tasksMode == .waiting ? activeSessions : []
-        let waitingCount = matchingNonMode.filter { !$0.suggested && waiting.contains($0.id) }.count + activeSessions.count
+        let waitingCount = matchingNonMode.filter { waiting.contains($0.id) }.count + activeSessions.count
 
         let groups = page.everything.compactMap { group -> OpenTasksPage.Group? in
             var kept = group
@@ -356,7 +354,6 @@ private func islandScopeAndPriorityParts(
         let total = groups.reduce(0) { $0 + $1.rows.count } + waitingSessions.count
         return Counts(
             open: openCount,
-            suggested: suggestedCount,
             waiting: waitingCount,
             total: total,
             groups: groups,
@@ -367,11 +364,10 @@ private func islandScopeAndPriorityParts(
     func subtitle(counts: Counts) -> String {
         if !hasNonModeHeaderFilters, nav.tasksMode == .open {
             var parts = ["\(counts.open) open"]
-            if counts.suggested > 0 { parts.append("\(counts.suggested) suggested") }
             if counts.waiting > 0 { parts.append("\(counts.waiting) waiting") }
             return parts.joined(separator: " · ")
         }
-        let modeWord = nav.tasksMode == .suggested ? "suggested" : nav.tasksMode == .waiting ? "waiting" : "open"
+        let modeWord = nav.tasksMode == .waiting ? "waiting" : "open"
         let scopeLabel: String
         if nav.selectedProjects.count == 1, let id = nav.selectedProjects.first {
             scopeLabel = treeByID[id]?.name ?? projects.first { $0.id == id }?.name ?? "1 project"
@@ -414,10 +410,10 @@ private func islandScopeAndPriorityParts(
     }
 
     func keeps(_ row: OpenTasksPage.Row, projectID: String, byID: [String: IslandProjectOption], waiting: Set<String>) -> Bool {
+        if row.suggested { return false }
         switch nav.tasksMode {
-        case .open: if row.suggested { return false }
-        case .suggested: if !row.suggested { return false }
-        case .waiting: if row.suggested || !waiting.contains(row.id) { return false }
+        case .open: break
+        case .waiting: if !waiting.contains(row.id) { return false }
         }
         return matchesNonModeFilters(row, projectID: projectID, byID: byID)
     }
@@ -540,8 +536,17 @@ private func islandScopeAndPriorityParts(
             let threads = brief?.activeThreads ?? []
             let sessions = sessionsByKey[option.id] ?? []
             let briefSessions = brief?.sessions ?? []
-            let tasks = tasksByKey[option.id] ?? []
-            guard brief != nil || !prs.isEmpty || !threads.isEmpty || !sessions.isEmpty || !briefSessions.isEmpty || !tasks.isEmpty else {
+            let allRows = tasksByKey[option.id] ?? []
+            let openTaskCount = allRows.filter { !$0.suggested }.count
+            let suggestedProposals = allRows.filter(\.suggested).map { row in
+                let buttons = OpenTasksPage.Row.suggestedButtons(taskID: row.id, title: row.title)
+                return UpdatesPage.ProjectStatus.Proposal(
+                    id: "suggested:\(row.id)", kind: .suggestedTask, title: row.title, subtitle: row.line,
+                    badge: "Suggested", recordPath: "\(TodayKinds.task)/\(row.id)", projectID: option.id,
+                    originKind: row.originKind, suggestedTask: row,
+                    primaryAction: buttons.keep, secondaryAction: buttons.dismiss)
+            }
+            guard brief != nil || !prs.isEmpty || !threads.isEmpty || !sessions.isEmpty || !briefSessions.isEmpty || !suggestedProposals.isEmpty else {
                 continue
             }
             out.append(
@@ -559,7 +564,9 @@ private func islandScopeAndPriorityParts(
                     activeThreads: threads,
                     sessions: sessions,
                     briefSessions: briefSessions,
-                    openTasks: tasks
+                    openTasks: [],
+                    openTaskCount: openTaskCount,
+                    proposals: suggestedProposals
                 )
             )
         }
@@ -572,9 +579,8 @@ private func islandScopeAndPriorityParts(
             if !status.openPRs.isEmpty { kinds.insert(.githubPR) }
             if !status.activeThreads.isEmpty { kinds.insert(.slack) }
             if status.distinctSessionCount > 0 { kinds.insert(.agentRun) }
-            kinds.formUnion(status.openTasks.compactMap(\.originKind))
-            if status.openTasks.contains(where: { !$0.suggested && $0.originKind == nil }) { kinds.insert(.task) }
-            if status.openTasks.contains(where: \.suggested) { kinds.insert(.suggestedTask) }
+            kinds.formUnion(status.proposals.compactMap(\.originKind))
+            if status.proposals.contains(where: { $0.kind == .suggestedTask }) { kinds.insert(.suggestedTask) }
         }
         return kinds.sorted { $0.label < $1.label }
     }
@@ -585,7 +591,7 @@ private func islandScopeAndPriorityParts(
         }
         for status in resolvedProjectStatuses {
             let key = IslandProjectOption.key(status.id)
-            let count = status.openItemCount + (status.brief != nil ? 1 : 0)
+            let count = status.openItemCount + status.proposals.count + (status.brief != nil ? 1 : 0)
             if count > 0 {
                 map[key, default: 0] += count
             }
@@ -611,18 +617,17 @@ private func islandScopeAndPriorityParts(
         matchesProjectAndSource(entry, byID: treeByID)
     }
 
-    private func taskMatchesPriority(_ row: OpenTasksPage.Row) -> Bool {
-        nav.tasksFlagFilters.contains { $0.matches(flag: row.stripe.flag, isUrgent: row.pill != nil) }
+    private func proposalMatchesPriority(_ proposal: UpdatesPage.ProjectStatus.Proposal) -> Bool {
+        guard let row = proposal.suggestedTask else { return false }
+        return nav.tasksFlagFilters.contains { $0.matches(flag: row.stripe.flag, isUrgent: row.pill != nil) }
     }
 
-    private func taskMatchesSource(_ row: OpenTasksPage.Row, source: RecordKind) -> Bool {
+    private func proposalMatchesSource(_ proposal: UpdatesPage.ProjectStatus.Proposal, source: RecordKind) -> Bool {
         switch source {
-        case .task:
-            !row.suggested && (row.originKind == nil || row.originKind == .task)
         case .suggestedTask:
-            row.suggested
+            proposal.kind == .suggestedTask
         default:
-            row.originKind == source
+            proposal.originKind == source
         }
     }
 
@@ -637,7 +642,7 @@ private func islandScopeAndPriorityParts(
             includeProjectPriority: nav.includeProjectPriority,
             itemMatchesPriority: nil
         )
-        let matchingTasks = status.openTasks.filter { row in
+        let matchingProposals = status.proposals.filter { proposal in
             islandMatchesProjectAndPriority(
                 projectID: status.id,
                 byID: byID,
@@ -646,10 +651,10 @@ private func islandScopeAndPriorityParts(
                 priorities: nav.tasksFlagFilters,
                 combineMode: nav.priorityCombineMode,
                 includeProjectPriority: nav.includeProjectPriority,
-                itemMatchesPriority: taskMatchesPriority(row)
+                itemMatchesPriority: proposalMatchesPriority(proposal)
             )
         }
-        guard projectMatches || !matchingTasks.isEmpty else { return nil }
+        guard projectMatches || !matchingProposals.isEmpty else { return nil }
 
         var filtered = status
         if !projectMatches {
@@ -658,14 +663,26 @@ private func islandScopeAndPriorityParts(
             filtered.activeThreads = []
             filtered.sessions = []
             filtered.briefSessions = []
+            filtered.deltas = []
+            filtered.feedItems = []
+            filtered.readyAttachments = []
         }
-        filtered.openTasks = matchingTasks
+        filtered.proposals = matchingProposals
         if let source = nav.sourceFilter {
             filtered.openPRs = source == .githubPR ? filtered.openPRs : []
             filtered.activeThreads = source == .slack ? filtered.activeThreads : []
             filtered.sessions = source == .agentRun ? filtered.sessions : []
             filtered.briefSessions = source == .agentRun ? filtered.briefSessions : []
-            filtered.openTasks = filtered.openTasks.filter { taskMatchesSource($0, source: source) }
+            filtered.deltas = filtered.deltas.filter { delta in
+                switch delta.kind {
+                case .pr: source == .githubPR
+                case .thread: source == .slack
+                case .session, .briefSession: source == .agentRun
+                case .activity: delta.feedItem?.recordKind == source
+                case .attachment: source == .agentRun || source == .summary
+                }
+            }
+            filtered.proposals = filtered.proposals.filter { proposalMatchesSource($0, source: source) }
             filtered.brief = nil
         }
         return filtered.hasContent ? filtered : nil
@@ -1160,7 +1177,7 @@ struct IslandFiltersSheet: View {
 
         let summaryParts: [String] = [
             "\(needsYouCount) needs you",
-            tasksCounts.map { "\($0.total) \(nav.tasksMode == .suggested ? "suggested" : nav.tasksMode == .waiting ? "waiting" : "open")" },
+            tasksCounts.map { "\($0.total) \(nav.tasksMode == .waiting ? "waiting" : "open")" },
             updatesInfo.map {
                 let count = nav.updatesUnreadOnly ? $0.unreadCount : $0.allCount
                 return "\(count) updates"
@@ -1284,7 +1301,6 @@ struct IslandFiltersSheet: View {
                     sectionTitle("Tasks")
                     WrapLayout(spacing: 6) {
                         taskStatusPill(.open, title: "Open", count: tasksCounts.open)
-                        taskStatusPill(.suggested, title: "Suggested", count: tasksCounts.suggested)
                         taskStatusPill(.waiting, title: "Waiting", count: tasksCounts.waiting)
                     }
                 }
@@ -1540,6 +1556,17 @@ struct IslandTasksTab: View {
             .help("Add task (⌘N)")
         }
 
+        HStack(spacing: 6) {
+            IslandFilterPill(title: "Open", count: counts.open, active: nav.tasksMode == .open) {
+                withAnimation(Island.motion) { nav.tasksMode = .open }
+            }
+            IslandFilterPill(title: "Waiting", count: counts.waiting, active: nav.tasksMode == .waiting) {
+                withAnimation(Island.motion) { nav.tasksMode = .waiting }
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(.horizontal, 4)
+
         taskGroups(counts.groups, tree: model.tree, waiting: model.waitingIDs)
         if !counts.waitingSessions.isEmpty {
             let sessionGroups = IslandProjectGroup.group(counts.waitingSessions, preserveItemOrder: true) {
@@ -1567,7 +1594,6 @@ struct IslandTasksTab: View {
         }
         switch nav.tasksMode {
         case .open: return page.empty ?? "No open task here."
-        case .suggested: return "No suggested task waits for an answer here."
         case .waiting: return "Nobody is holding a task here."
         }
     }
@@ -1624,14 +1650,13 @@ struct IslandTasksTab: View {
         )
         switch nav.tasksGroupBy {
         case .project:
-            let nodes = nestedProjectNodes(groups: groups, tree: tree)
+            let nodes = flatProjectNodes(groups: groups, tree: tree)
             if !nodes.isEmpty {
                 let rowCount = groups.reduce(0) { $0 + $1.rows.count }
                 IslandSection(id: "tasks:list:\(nav.tasksMode.rawValue)", title: nav.tasksMode.title, count: "\(rowCount)") {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
-                            nestedProjectCard(node, taskProjectByID: taskProjectByID, waiting: waiting)
-                                .padding(.top, index == 0 ? 0 : (node.depth > 0 ? 6 : sizes.gap))
+                    LazyVStack(alignment: .leading, spacing: sizes.gap) {
+                        ForEach(nodes) { node in
+                            flatProjectCard(node, taskProjectByID: taskProjectByID, waiting: waiting)
                         }
                     }
                 }
@@ -1642,13 +1667,12 @@ struct IslandTasksTab: View {
                 let bucket = rows.filter { ($0.horizon ?? .later) == horizon }
                 if !bucket.isEmpty {
                     IslandSection(id: "tasks:horizon:" + horizon.rawValue, title: horizon.title, count: "\(bucket.count)") {
-                        taskListWithSubtasks(bucket) { row, indent in
+                        taskListFlat(bucket) { row in
                             taskRow(
                                 row,
                                 project: taskProjectByID[row.id],
                                 showProjectInSubtitle: true,
                                 isWaiting: waiting.contains(row.id),
-                                indentLevel: indent,
                                 showHorizonBadge: false
                             )
                         }
@@ -1659,13 +1683,12 @@ struct IslandTasksTab: View {
             let rows = groups.flatMap(\.rows)
             ForEach(priorityBuckets(rows), id: \.title) { bucket in
                 IslandSection(id: "tasks:priority:" + bucket.title, title: bucket.title, count: "\(bucket.rows.count)") {
-                    taskListWithSubtasks(bucket.rows) { row, indent in
+                    taskListFlat(bucket.rows) { row in
                         taskRow(
                             row,
                             project: taskProjectByID[row.id],
                             showProjectInSubtitle: true,
                             isWaiting: waiting.contains(row.id),
-                            indentLevel: indent,
                             showHorizonBadge: true
                         )
                     }
@@ -1675,13 +1698,12 @@ struct IslandTasksTab: View {
             let rows = groups.flatMap(\.rows)
             if !rows.isEmpty {
                 IslandSection(id: "tasks:list:\(nav.tasksMode.rawValue)", title: nav.tasksMode.title, count: "\(rows.count)") {
-                    taskListWithSubtasks(rows) { row, indent in
+                    taskListFlat(rows) { row in
                         taskRow(
                             row,
                             project: taskProjectByID[row.id],
                             showProjectInSubtitle: true,
                             isWaiting: waiting.contains(row.id),
-                            indentLevel: indent,
                             showHorizonBadge: true
                         )
                     }
@@ -1690,18 +1712,16 @@ struct IslandTasksTab: View {
         }
     }
 
-    private struct NestedProjectNode: Identifiable {
+    private struct FlatProjectNode: Identifiable {
         var id: String
         var key: String
         var name: String
+        var path: String?
         var tile: Tile?
         var stripe: Stripe
         var route: TodayRoute?
-        var depth: Int
         var isClosed: Bool
-        var hasChildren: Bool
-        var directRows: [OpenTasksPage.Row]
-        var totalRowCount: Int
+        var rows: [OpenTasksPage.Row]
         var todayCount: Int
         var briefSummary: String?
         var stateBand: String?
@@ -1726,50 +1746,8 @@ struct IslandTasksTab: View {
         }
     }
 
-    private func nestedProjectNodes(groups: [OpenTasksPage.Group], tree: [IslandProjectOption]) -> [NestedProjectNode] {
+    private func flatProjectNodes(groups: [OpenTasksPage.Group], tree: [IslandProjectOption]) -> [FlatProjectNode] {
         let groupsByKey = Dictionary(uniqueKeysWithValues: groups.map { (IslandProjectOption.key($0.id), $0) })
-        let treeByID = Dictionary(uniqueKeysWithValues: tree.map { ($0.id, $0) })
-        let childrenMap = IslandProjectTreeHelper.childrenByParent(in: tree)
-        let matchingKeys = Set(groupsByKey.keys)
-
-        func hasMatchingSubtree(_ id: String) -> Bool {
-            if matchingKeys.contains(id) { return true }
-            return IslandProjectTreeHelper.descendants(of: id, children: childrenMap).contains(where: matchingKeys.contains)
-        }
-
-        func rollupCounts(_ id: String) -> (rows: Int, today: Int, prs: Int, sessions: Int) {
-            let ids = [id] + IslandProjectTreeHelper.descendants(of: id, children: childrenMap)
-            var totalRows = 0
-            var totalToday = 0
-            var totalPRs = 0
-            var totalSessions = 0
-            for itemID in ids {
-                if let group = groupsByKey[itemID] {
-                    totalRows += group.rows.count
-                    totalToday += group.todayCount
-                    totalPRs += group.openPRCount
-                    totalSessions += group.sessionCount
-                } else {
-                    let brief = app.island.projectBriefs[itemID]
-                    totalPRs += brief?.openPRs.count ?? 0
-                    let activeSess = app.island.sessions.filter {
-                        !$0.putAway && $0.state != .finished && (app.island.sessionProjects[$0.id]?.id == itemID || $0.list == itemID)
-                    }.count
-                    totalSessions += max(activeSess, brief?.sessions.count ?? 0)
-                }
-            }
-            return (totalRows, totalToday, totalPRs, totalSessions)
-        }
-
-        func hasFoldedAncestor(_ option: IslandProjectOption) -> Bool {
-            var cursor = option.parentID
-            var seen = Set<String>()
-            while let current = cursor, seen.insert(current).inserted {
-                if isProjectFolded(current) { return true }
-                cursor = treeByID[current]?.parentID
-            }
-            return false
-        }
 
         func horizonSorted(_ rows: [OpenTasksPage.Row]) -> [OpenTasksPage.Row] {
             rows.enumerated().sorted { lhs, rhs in
@@ -1779,67 +1757,63 @@ struct IslandTasksTab: View {
             }.map(\.element)
         }
 
-        var out: [NestedProjectNode] = []
+        func oneLineBrief(_ summary: String?) -> String? {
+            guard let summary else { return nil }
+            let line = summary.split(whereSeparator: \.isNewline).first.map(String.init) ?? summary
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : String(trimmed.prefix(140))
+        }
+
+        var out: [FlatProjectNode] = []
         var seenKeys = Set<String>()
 
-        for option in tree where hasMatchingSubtree(option.id) && !hasFoldedAncestor(option) {
-            seenKeys.insert(option.id)
-            let group = groupsByKey[option.id]
+        for option in tree {
+            guard let group = groupsByKey[option.id], !group.rows.isEmpty, seenKeys.insert(option.id).inserted else { continue }
+            let unlinked = option.id == TodayKinds.unfiled
             let brief = app.island.projectBriefs[option.id]
-            let counts = rollupCounts(option.id)
-            let directRows = horizonSorted(group?.rows ?? [])
-            let visibleKids = (childrenMap[option.id] ?? []).contains(where: hasMatchingSubtree)
-            let snippet =
-                group?.briefSummary
-                ?? brief?.summary.flatMap { text in
-                    let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
-                    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return trimmed.isEmpty ? nil : String(trimmed.prefix(140))
-                }
+            let parentPath = group.path ?? option.path
             out.append(
-                NestedProjectNode(
-                    id: group?.id ?? option.id,
+                FlatProjectNode(
+                    id: group.id,
                     key: option.id,
-                    name: option.name,
-                    tile: group?.tile ?? option.tile,
-                    stripe: group?.stripe ?? Stripe(option.flag),
-                    route: option.id == TodayKinds.unfiled ? nil : (group?.opens ?? option.opens),
-                    depth: min(option.depth, 3),
-                    isClosed: group?.pill != nil || !option.active,
-                    hasChildren: visibleKids,
-                    directRows: directRows,
-                    totalRowCount: counts.rows,
-                    todayCount: counts.today,
-                    briefSummary: snippet,
-                    stateBand: group?.stateBand ?? brief?.stateBand,
-                    stateWord: group?.stateWord ?? brief?.stateWord,
-                    openPRCount: counts.prs,
-                    sessionCount: counts.sessions
+                    name: unlinked ? "Unlinked" : (group.shortName ?? option.name),
+                    path: unlinked ? nil : parentPath,
+                    tile: unlinked ? nil : (group.tile ?? option.tile),
+                    stripe: group.stripe,
+                    route: unlinked ? nil : (group.opens ?? option.opens),
+                    isClosed: group.pill != nil || !option.active,
+                    rows: horizonSorted(group.rows),
+                    todayCount: group.todayCount,
+                    briefSummary: group.briefSummary ?? oneLineBrief(brief?.summary),
+                    stateBand: group.stateBand ?? brief?.stateBand,
+                    stateWord: group.stateWord ?? brief?.stateWord,
+                    openPRCount: group.openPRCount,
+                    sessionCount: group.sessionCount
                 )
             )
         }
 
-        for group in groups {
+        for group in groups where !group.rows.isEmpty {
             let key = IslandProjectOption.key(group.id)
             guard !seenKeys.contains(key) else { continue }
             seenKeys.insert(key)
             let unlinked = key == TodayKinds.unfiled
             let brief = app.island.projectBriefs[group.id]
+            let ancestors = group.name.components(separatedBy: " › ").dropLast()
+            let fallbackPath = ancestors.isEmpty ? nil : ancestors.joined(separator: " › ")
             out.append(
-                NestedProjectNode(
+                FlatProjectNode(
                     id: group.id,
                     key: key,
-                    name: unlinked ? "Unlinked" : IslandProjectOption.short(group.name),
+                    name: unlinked ? "Unlinked" : (group.shortName ?? IslandProjectOption.short(group.name)),
+                    path: unlinked ? nil : (group.path ?? fallbackPath),
                     tile: unlinked ? nil : group.tile,
                     stripe: group.stripe,
                     route: unlinked ? nil : (group.opens ?? .project(group.id)),
-                    depth: min(group.depth, 3),
                     isClosed: group.pill != nil,
-                    hasChildren: false,
-                    directRows: horizonSorted(group.rows),
-                    totalRowCount: group.rows.count,
+                    rows: horizonSorted(group.rows),
                     todayCount: group.todayCount,
-                    briefSummary: group.briefSummary ?? brief?.summary,
+                    briefSummary: group.briefSummary ?? oneLineBrief(brief?.summary),
                     stateBand: group.stateBand ?? brief?.stateBand,
                     stateWord: group.stateWord ?? brief?.stateWord,
                     openPRCount: group.openPRCount,
@@ -1850,13 +1824,12 @@ struct IslandTasksTab: View {
         return out
     }
 
-    private func nestedProjectCard(
-        _ node: NestedProjectNode,
+    private func flatProjectCard(
+        _ node: FlatProjectNode,
         taskProjectByID: [String: ProjectChip],
         waiting: Set<String>
     ) -> some View {
         let folded = isProjectFolded(node.key)
-        let indent = CGFloat(min(node.depth, 3)) * 12
         let hasSecondaryMeta = node.todayCount > 0 || node.openPRCount > 0 || node.sessionCount > 0 || node.isClosed
         let cleanSummary = node.briefSummary.map(stripInlineMarkdown)
         return VStack(alignment: .leading, spacing: 0) {
@@ -1894,7 +1867,7 @@ struct IslandTasksTab: View {
                     if let label = node.stateWord ?? ProjectBrief.bandDisplayLabel(node.stateBand), !label.isEmpty {
                         IslandProjectMetaBadge(text: label, tone: islandBriefBandTone(node.stateBand))
                     }
-                    Text("\(node.totalRowCount)")
+                    Text("\(node.rows.count)")
                         .font(sizes.font(.caption, weight: .semibold).monospacedDigit())
                         .foregroundStyle(.inkSecond)
                 }
@@ -1935,24 +1908,22 @@ struct IslandTasksTab: View {
             }
             .background(TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.55 : 0.72), in: Rectangle())
 
-            if !folded && !node.directRows.isEmpty {
-                taskRowsContent(node.directRows, showDividerBeforeFirst: true) { row, rowIndent in
+            if !folded && !node.rows.isEmpty {
+                taskRowsContent(node.rows, showDividerBeforeFirst: true) { row in
                     taskRow(
                         row,
                         project: taskProjectByID[row.id],
                         showProjectInSubtitle: false,
                         isWaiting: waiting.contains(row.id),
-                        indentLevel: rowIndent,
                         showHorizonBadge: true
                     )
                 }
             }
         }
         .islandCard()
-        .padding(.leading, indent)
     }
 
-    private func projectHeaderTitle(_ node: NestedProjectNode) -> some View {
+    private func projectHeaderTitle(_ node: FlatProjectNode) -> some View {
         let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.micro, style: .continuous)
         return HStack(spacing: 8) {
             if let tile = node.tile {
@@ -1967,34 +1938,25 @@ struct IslandTasksTab: View {
                     )
                     .accessibilityHidden(true)
             }
-            Text(node.name)
-                .font(sizes.text.footnote.weight(.bold))
-                .foregroundStyle(.ink)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                if let path = node.path, !path.isEmpty {
+                    Text(path)
+                        .font(sizes.font(.caption2))
+                        .foregroundStyle(.inkSecond)
+                        .lineLimit(1)
+                }
+                Text(node.name)
+                    .font(sizes.text.footnote.weight(.bold))
+                    .foregroundStyle(.ink)
+                    .lineLimit(1)
+            }
         }
         .contentShape(Rectangle())
     }
 
-    private struct FlattenedTaskItem: Identifiable {
-        var row: OpenTasksPage.Row
-        var indent: Int
-        var id: String { row.id }
-    }
-
-    private func flattenVisibleTasks(_ rows: [OpenTasksPage.Row], indent: Int = 0) -> [FlattenedTaskItem] {
-        var out: [FlattenedTaskItem] = []
-        for row in rows {
-            out.append(FlattenedTaskItem(row: row, indent: indent))
-            if !row.steps.isEmpty && nav.isOpen("tasks-task:\(row.id)") {
-                out.append(contentsOf: flattenVisibleTasks(row.steps, indent: min(indent + 1, 3)))
-            }
-        }
-        return out
-    }
-
-    private func taskListWithSubtasks<RowView: View>(
+    private func taskListFlat<RowView: View>(
         _ rows: [OpenTasksPage.Row],
-        @ViewBuilder row: @escaping (OpenTasksPage.Row, Int) -> RowView
+        @ViewBuilder row: @escaping (OpenTasksPage.Row) -> RowView
     ) -> some View {
         taskRowsContent(rows, showDividerBeforeFirst: false, row: row)
             .islandCard()
@@ -2003,19 +1965,18 @@ struct IslandTasksTab: View {
     private func taskRowsContent<RowView: View>(
         _ rows: [OpenTasksPage.Row],
         showDividerBeforeFirst: Bool,
-        @ViewBuilder row: @escaping (OpenTasksPage.Row, Int) -> RowView
+        @ViewBuilder row: @escaping (OpenTasksPage.Row) -> RowView
     ) -> some View {
-        let flat = flattenVisibleTasks(rows)
-        let firstID = flat.first?.id
+        let firstID = rows.first?.id
         return LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(flat) { item in
+            ForEach(rows) { item in
                 if showDividerBeforeFirst || item.id != firstID {
                     Rectangle()
                         .fill(TodayLook.line(scheme))
                         .frame(height: 0.5)
-                        .padding(.leading, item.id == firstID ? 0 : 16 + CGFloat(item.indent) * 14 + max(sizes.leadBox, 32) + 12)
+                        .padding(.leading, item.id == firstID ? 0 : 16 + max(sizes.leadBox, 32) + 12)
                 }
-                row(item.row, item.indent)
+                row(item)
             }
         }
     }
@@ -2041,7 +2002,6 @@ struct IslandTasksTab: View {
         project: ProjectChip?,
         showProjectInSubtitle: Bool,
         isWaiting: Bool,
-        indentLevel: Int = 0,
         showHorizonBadge: Bool = false
     ) -> some View {
         let priorityLabel: String? =
@@ -2052,6 +2012,7 @@ struct IslandTasksTab: View {
             } else {
                 nil
             }
+        let context = app.island.taskContexts[row.id]
         let baseSubtitle = [
             showProjectInSubtitle ? project.map { IslandProjectOption.short($0.name) } : nil,
             priorityLabel,
@@ -2061,17 +2022,7 @@ struct IslandTasksTab: View {
         .compactMap { $0 }
         .filter { !$0.isEmpty }
         .joined(separator: " · ")
-        let fallbackSubtitle = baseSubtitle.isEmpty ? row.originKind?.label : baseSubtitle
-        let subtitle: String? =
-            if row.suggested {
-                if let fallbackSubtitle, !fallbackSubtitle.isEmpty {
-                    fallbackSubtitle.hasPrefix("✨") ? fallbackSubtitle : "✨ " + fallbackSubtitle
-                } else {
-                    "✨ Suggested"
-                }
-            } else {
-                fallbackSubtitle
-            }
+        let subtitle: String? = baseSubtitle.isEmpty ? row.originKind?.label : baseSubtitle
         let suggestions = app.island.taskSuggestions[row.id] ?? []
         let hasClosureSuggestion = suggestions.contains {
             if case let .patch(_, _, _, _, _, _, isClosure, _, _) = $0 { isClosure } else { false }
@@ -2095,27 +2046,50 @@ struct IslandTasksTab: View {
             pane.send(.setProject(task: row.id, project: projectID))
         }
         let badge = badgeStyle(for: row, isWaiting: isWaiting)
+        var badges = row.badges
+        if let ctxBadge = context?.badge, !ctxBadge.isEmpty {
+            badges.append(InlineBadge(id: "ctx:\(row.id)", kind: .info, label: ctxBadge, tone: .ok))
+        }
+        if let session = context?.sessions.first, !badges.contains(where: { $0.kind == .session }) {
+            let sessLabel = [session.tool ?? "T3", session.state.rawValue.capitalized].joined(separator: " · ")
+            badges.append(
+                InlineBadge(
+                    id: "ctx-sess:\(session.id)",
+                    kind: .session,
+                    label: sessLabel,
+                    tone: session.state == .waiting ? .warning : (session.state == .failed ? .attention : .ok),
+                    url: session.url
+                )
+            )
+        }
+        let drawerID = "tasks-task:\(row.id)"
+        let isExpanded = nav.isOpen(drawerID)
         return IslandRow(
             title: row.title,
             line: subtitle,
             cautionLine: caution,
             stripe: row.stripe,
             assignProject: project == nil ? picker : nil,
-            tap: .page,
-            indentLevel: indentLevel,
-            badges: row.badges,
+            tap: .expand,
+            open: isExpanded,
+            indentLevel: 0,
+            badges: badges,
             horizonBadge: showHorizonBadge ? row.horizon : nil,
             subtaskCount: row.steps.count,
-            subtasksExpanded: nav.isOpen("tasks-task:\(row.id)"),
-            onToggleSubtasks: row.steps.isEmpty ? nil : { nav.flip("tasks-task:\(row.id)") },
+            subtasksExpanded: isExpanded,
+            onToggleSubtasks: row.steps.isEmpty ? nil : { nav.flip(drawerID) },
             suggestions: suggestions,
             onInspectSuggestion: { nav.openDetail(.approval($0), from: .tasks) },
-            action: { nav.openDetail(.route(row.opens), from: .tasks) },
+            action: { nav.flip(drawerID) },
             lead: {
-                IslandTypeBadge(symbol: badge.symbol, tone: badge.tone, sparkle: row.suggested || !suggestions.isEmpty)
+                IslandTypeBadge(symbol: badge.symbol, tone: badge.tone, sparkle: !suggestions.isEmpty || !(context?.attachments.isEmpty ?? true))
             },
             accessory: {
                 IslandTaskRowAccessory(row: row)
+            },
+            opened: {
+                taskInlineDrawer(row, project: project, context: context)
+                    .padding(.leading, max(sizes.leadBox, 32) + 12)
             }
         )
         .islandProjectContextMenu(
@@ -2128,6 +2102,164 @@ struct IslandTasksTab: View {
                 pane.send(.settleFlags)
             }
         )
+    }
+
+    @ViewBuilder private func taskInlineDrawer(
+        _ row: OpenTasksPage.Row,
+        project: ProjectChip?,
+        context: TaskInlineContext?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !row.steps.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("SUBTASKS (\(row.steps.count))")
+                        .font(sizes.font(.caption2, weight: .semibold))
+                        .foregroundStyle(.inkSecond)
+                    ForEach(row.steps) { step in
+                        HStack(spacing: 8) {
+                            IslandRowTick(button: step.tick)
+                            Button {
+                                nav.openDetail(.route(step.opens), from: .tasks)
+                            } label: {
+                                Text(step.title)
+                                    .font(sizes.text.footnote)
+                                    .foregroundStyle(.ink)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.5 : 0.7),
+                    in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous)
+                )
+            }
+
+            if let sessions = context?.sessions, !sessions.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(sessions) { session in
+                        HStack(alignment: .center, spacing: 8) {
+                            IslandTypeBadge(
+                                symbol: session.state == .failed ? "exclamationmark.triangle.fill" : "terminal.fill",
+                                tone: session.state == .waiting ? .caution : (session.state == .failed ? .urgent : .moss),
+                                size: 24
+                            )
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(session.name)
+                                    .font(sizes.font(.caption, weight: .semibold))
+                                    .foregroundStyle(.ink)
+                                    .lineLimit(1)
+                                let statusLine = [session.tool, session.state.rawValue.capitalized, session.question ?? session.lastLine]
+                                    .compactMap { $0 }
+                                    .filter { !$0.isEmpty }
+                                    .joined(separator: " · ")
+                                if !statusLine.isEmpty {
+                                    Text(statusLine)
+                                        .font(sizes.font(.caption2))
+                                        .foregroundStyle(.inkSecond)
+                                        .lineLimit(2)
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            if let threadID = session.resolvedThreadID, app.island.canSendT3 {
+                                Button("Continue T3") {
+                                    pane.send(
+                                        .sendT3Message(
+                                            threadID: threadID,
+                                            prompt: "Continue working on: \(row.title)",
+                                            taskID: row.id,
+                                            listID: project?.id
+                                        )
+                                    )
+                                }
+                                .buttonStyle(.today(.small))
+                            }
+                            if let url = session.url, !url.isEmpty {
+                                Button {
+                                    pane.openURL(url)
+                                } label: {
+                                    Label("Open in T3", systemImage: "arrow.up.right")
+                                        .font(sizes.font(.caption2, weight: .medium))
+                                }
+                                .buttonStyle(.today(.small))
+                            }
+                        }
+                        .padding(8)
+                        .background(
+                            TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.5 : 0.7),
+                            in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous)
+                        )
+                    }
+                }
+            }
+
+            if let links = context?.links, !links.isEmpty {
+                IslandContextLinksStrip(links: links, sourceTab: .tasks)
+            }
+
+            if let summary = context?.summary, !summary.isEmpty {
+                RecordMarkdownText(summary)
+                    .font(sizes.text.footnote)
+                    .foregroundStyle(.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let sections = context?.sections, !sections.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(sections) { section in
+                        IslandContextSectionView(section: section)
+                    }
+                }
+            }
+
+            if let prep = context?.prep, prep.status == .ready, !prep.actions.isEmpty {
+                HStack(spacing: 8) {
+                    Button {
+                        let payloads = Dictionary(uniqueKeysWithValues: prep.actions.map { ($0.id, $0.payload) })
+                        pane.send(.executeAllPrepActions(task: row.id, prepID: prep.id, payloads: payloads))
+                    } label: {
+                        Label("Approve", systemImage: "checkmark.seal.fill")
+                            .font(sizes.font(.caption2, weight: .semibold))
+                            .foregroundStyle(Color.onAction)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(Color.action, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    Text("\(prep.actions.count) drafted action\(prep.actions.count == 1 ? "" : "s")")
+                        .font(sizes.font(.caption2))
+                        .foregroundStyle(.inkSecond)
+                }
+            }
+
+            IslandContextActionsBar(
+                app: app,
+                actions: context?.actions ?? [],
+                queuedAttachments: context?.attachments ?? [],
+                recordPath: "\(TodayKinds.task)/\(row.id)",
+                title: row.title,
+                defaultScope: "task:\(row.id)",
+                defaultProject: context?.t3Project,
+                primaryTaskID: row.id,
+                primaryListID: project?.id
+            )
+
+            HStack {
+                Spacer()
+                Button {
+                    nav.openDetail(.route(row.opens), from: .tasks)
+                } label: {
+                    Label("Open task detail", systemImage: "arrow.up.right.square")
+                        .font(sizes.font(.caption2, weight: .medium))
+                        .foregroundStyle(.inkSecond)
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 
     private func badgeStyle(for row: OpenTasksPage.Row, isWaiting: Bool) -> (symbol: String, tone: IslandTypeBadge.Tone) {
@@ -2259,6 +2391,17 @@ struct IslandUpdatesTab: View {
             }
         }
 
+        if let emergent = page.emergentBrief,
+            emergent.summary?.isEmpty == false || emergent.nextMove?.isEmpty == false
+                || !emergent.openPRs.isEmpty || !emergent.activeThreads.isEmpty || emergent.status == .requested
+        {
+            emergentBriefCard(emergent)
+        }
+
+        if !page.unfiledProposals.isEmpty {
+            unfiledProposalsSection(page.unfiledProposals)
+        }
+
         switch nav.updatesGroupBy {
         case .project:
             let newGroups = groupedByProject(counts.newItems, tree: model.effectiveTree, treeByID: model.treeByID)
@@ -2271,7 +2414,7 @@ struct IslandUpdatesTab: View {
             if !counts.matchingStatuses.isEmpty {
                 IslandSection(
                     id: "updates:projects",
-                    title: newGroups.isEmpty && earlierGroups.isEmpty ? "Projects" : "Project briefs & open work",
+                    title: newGroups.isEmpty && earlierGroups.isEmpty ? "Projects" : "Project briefs & deltas",
                     count: "\(counts.matchingStatuses.count)"
                 ) {
                     LazyVStack(alignment: .leading, spacing: sizes.gap) {
@@ -2291,7 +2434,9 @@ struct IslandUpdatesTab: View {
                     groupedList(earlierGroups, gotItByProject: [:])
                 }
             }
-            if newGroups.isEmpty && earlierGroups.isEmpty && counts.matchingStatuses.isEmpty {
+            if newGroups.isEmpty && earlierGroups.isEmpty && counts.matchingStatuses.isEmpty
+                && page.emergentBrief == nil && page.unfiledProposals.isEmpty
+            {
                 emptyState(activeCount: model.activeCount)
             }
         case .time:
@@ -2303,7 +2448,7 @@ struct IslandUpdatesTab: View {
             if !counts.matchingStatuses.isEmpty {
                 IslandSection(
                     id: "updates:projects",
-                    title: "Project briefs & open work",
+                    title: "Project briefs & deltas",
                     count: "\(counts.matchingStatuses.count)"
                 ) {
                     LazyVStack(alignment: .leading, spacing: sizes.gap) {
@@ -2323,7 +2468,9 @@ struct IslandUpdatesTab: View {
                     IslandList(items: counts.earlierItems) { entry in updateRow(entry, showProjectInSubtitle: true) }
                 }
             }
-            if counts.newItems.isEmpty && counts.earlierItems.isEmpty && counts.matchingStatuses.isEmpty {
+            if counts.newItems.isEmpty && counts.earlierItems.isEmpty && counts.matchingStatuses.isEmpty
+                && page.emergentBrief == nil && page.unfiledProposals.isEmpty
+            {
                 emptyState(activeCount: model.activeCount)
             }
         }
@@ -2336,10 +2483,72 @@ struct IslandUpdatesTab: View {
         }
     }
 
+    @ViewBuilder private func emergentBriefCard(_ emergent: ProjectBrief) -> some View {
+        IslandSection(id: "updates:emergent", title: "Emergent · Needs attention") {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .center, spacing: 8) {
+                    Image(systemName: "sparkles")
+                        .font(sizes.font(.caption, weight: .semibold))
+                        .foregroundStyle(.mossWords)
+                    Text(emergent.stateWord ?? "Needs attention")
+                        .font(sizes.font(.caption, weight: .semibold))
+                        .foregroundStyle(.mossWords)
+                    Spacer(minLength: 4)
+                    if emergent.status == .requested {
+                        ProgressView().controlSize(.mini)
+                    }
+                    Button {
+                        pane.send(.refreshProjectBrief(project: emergent.id))
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(sizes.font(.caption, weight: .semibold))
+                            .foregroundStyle(.inkSecond)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(emergent.status == .requested)
+                    .accessibilityLabel("Refresh emergent brief")
+                }
+                IslandLivingBriefContent(brief: emergent, showUpdatedAndRefresh: false)
+                if !emergent.openPRs.isEmpty {
+                    ForEach(emergent.openPRs) { pr in
+                        IslandLinkedPRRow(pr: pr, padding: 8)
+                    }
+                }
+                if !emergent.activeThreads.isEmpty {
+                    ForEach(emergent.activeThreads) { thread in
+                        IslandLinkedThreadRow(thread: thread, padding: 8)
+                    }
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(TodayLook.mossFill.color.opacity(0.45))
+            .islandCard()
+        }
+    }
+
+    @ViewBuilder private func unfiledProposalsSection(_ proposals: [UpdatesPage.ProjectStatus.Proposal]) -> some View {
+        IslandSection(id: "updates:unfiled-proposals", title: "Proposed tasks", count: "\(proposals.count)") {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(proposals.enumerated()), id: \.element.id) { index, proposal in
+                    if index > 0 { statusRowHairline }
+                    proposalRow(proposal)
+                }
+            }
+            .islandCard()
+        }
+    }
+
     @ViewBuilder private func projectStatusCard(_ status: UpdatesPage.ProjectStatus) -> some View {
         let existingSessionIDs = Set(status.sessions.map(\.id))
         let extraBriefSessions = status.briefSessions.filter { !existingSessionIDs.contains($0.id) }
         let briefOnlyUpdated: Bool = status.brief?.updatedAt != nil
+        let activityItems = status.feedItems
+        let attachmentItems = status.readyAttachments
+        let hasDeltas =
+            !status.openPRs.isEmpty || !status.activeThreads.isEmpty || !status.sessions.isEmpty
+            || !extraBriefSessions.isEmpty || !activityItems.isEmpty || !attachmentItems.isEmpty
+
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
@@ -2365,10 +2574,23 @@ struct IslandUpdatesTab: View {
                     {
                         IslandProjectMetaBadge(text: label, tone: islandBriefBandTone(brief.stateBand))
                     }
-                    if status.openItemCount > 0 {
-                        Text("\(status.openItemCount)")
-                            .font(sizes.font(.caption, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(.inkSecond)
+                    if status.openTaskCount > 0 {
+                        Button {
+                            withAnimation(Island.motion) {
+                                nav.selectedProjects = [IslandProjectOption.key(status.id)]
+                                nav.tasksMode = .open
+                                nav.tab = .tasks
+                            }
+                        } label: {
+                            Text("\(status.openTaskCount) open")
+                                .font(sizes.font(.caption2, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(.ink)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(TodayLook.fillQuiet.color, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Filter Tasks column to \(status.name)")
                     }
                     if let refresh = status.refreshBrief {
                         Button {
@@ -2391,7 +2613,9 @@ struct IslandUpdatesTab: View {
                     !status.openPRs.isEmpty ? ("\(status.openPRs.count) PR", .neutral) : nil,
                     !status.activeThreads.isEmpty ? ("\(status.activeThreads.count) thread", .attention) : nil,
                     status.distinctSessionCount > 0 ? ("\(status.distinctSessionCount) T3", .neutral) : nil,
-                    !status.openTasks.isEmpty ? ("\(status.openTasks.count) task", .neutral) : nil,
+                    !activityItems.isEmpty ? ("\(activityItems.count) feed", .neutral) : nil,
+                    !attachmentItems.isEmpty ? ("\(attachmentItems.count) prepped", .ok) : nil,
+                    !status.proposals.isEmpty ? ("\(status.proposals.count) proposal\(status.proposals.count == 1 ? "" : "s")", .warning) : nil,
                     !status.active ? ("Closed", .neutral) : nil,
                 ].compactMap { $0 }
 
@@ -2429,39 +2653,58 @@ struct IslandUpdatesTab: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            if !status.openPRs.isEmpty {
-                statusSubsectionHeader("Open PRs", count: status.openPRs.count)
+            if hasDeltas {
+                let deltaCount =
+                    status.openPRs.count + status.activeThreads.count + status.distinctSessionCount
+                    + activityItems.count + attachmentItems.count
+                statusSubsectionHeader("What changed", count: deltaCount)
+
                 ForEach(Array(status.openPRs.enumerated()), id: \.element.id) { index, pr in
                     if index > 0 { statusRowHairline }
                     IslandLinkedPRRow(pr: pr, padding: 12)
                 }
-            }
 
-            if !status.activeThreads.isEmpty {
-                statusSubsectionHeader("Active threads", count: status.activeThreads.count)
                 ForEach(Array(status.activeThreads.enumerated()), id: \.element.id) { index, thread in
-                    if index > 0 { statusRowHairline }
+                    if !status.openPRs.isEmpty || index > 0 { statusRowHairline }
                     IslandLinkedThreadRow(thread: thread, padding: 12)
                 }
-            }
 
-            if !status.sessions.isEmpty || !extraBriefSessions.isEmpty {
-                statusSubsectionHeader("Active sessions", count: status.distinctSessionCount)
                 ForEach(Array(status.sessions.enumerated()), id: \.element.id) { index, session in
-                    if index > 0 { statusRowHairline }
+                    if !status.openPRs.isEmpty || !status.activeThreads.isEmpty || index > 0 { statusRowHairline }
                     statusSessionRow(session)
                 }
+
                 ForEach(Array(extraBriefSessions.enumerated()), id: \.element.id) { index, ref in
-                    if !status.sessions.isEmpty || index > 0 { statusRowHairline }
+                    if !status.openPRs.isEmpty || !status.activeThreads.isEmpty || !status.sessions.isEmpty || index > 0 {
+                        statusRowHairline
+                    }
                     statusBriefSessionRow(ref)
+                }
+
+                ForEach(Array(activityItems.enumerated()), id: \.element.id) { index, item in
+                    if !status.openPRs.isEmpty || !status.activeThreads.isEmpty || !status.sessions.isEmpty
+                        || !extraBriefSessions.isEmpty || index > 0
+                    {
+                        statusRowHairline
+                    }
+                    statusFeedItemRow(item)
+                }
+
+                ForEach(Array(attachmentItems.enumerated()), id: \.element.id) { index, attachment in
+                    if !status.openPRs.isEmpty || !status.activeThreads.isEmpty || !status.sessions.isEmpty
+                        || !extraBriefSessions.isEmpty || !activityItems.isEmpty || index > 0
+                    {
+                        statusRowHairline
+                    }
+                    statusAttachmentDeltaRow(attachment)
                 }
             }
 
-            if !status.openTasks.isEmpty {
-                statusSubsectionHeader("Open tasks", count: status.openTasks.count)
-                ForEach(Array(status.openTasks.enumerated()), id: \.element.id) { index, row in
+            if !status.proposals.isEmpty {
+                statusSubsectionHeader("Proposals", count: status.proposals.count)
+                ForEach(Array(status.proposals.enumerated()), id: \.element.id) { index, proposal in
                     if index > 0 { statusRowHairline }
-                    statusTaskRow(row)
+                    proposalRow(proposal)
                 }
             }
         }
@@ -2547,6 +2790,11 @@ struct IslandUpdatesTab: View {
         ) {
             IslandTypeBadge(symbol: session.state == .failed ? "exclamationmark.triangle.fill" : "terminal.fill", tone: tone)
         } accessory: {
+            if let threadID = session.resolvedThreadID, app?.island.canSendT3 == true {
+                IslandRowActionButton(symbol: "arrow.up.circle", label: "Continue in T3", role: .primary) {
+                    pane.send(.sendT3Message(threadID: threadID, prompt: "Continue on \(session.name)", taskID: nil, listID: session.list))
+                }
+            }
             if let url = session.url, !url.isEmpty {
                 IslandRowActionButton(
                     symbol: Symbol.leaves.systemName,
@@ -2576,33 +2824,122 @@ struct IslandUpdatesTab: View {
         }
     }
 
-    private func statusTaskRow(_ row: OpenTasksPage.Row) -> some View {
-        let subtitleParts = [row.context, row.line].compactMap { $0 }.filter { !$0.isEmpty }
-        let baseSubtitle = subtitleParts.isEmpty ? row.originKind?.label : subtitleParts.joined(separator: " · ")
-        let subtitle: String? =
-            if row.suggested {
-                if let baseSubtitle, !baseSubtitle.isEmpty {
-                    baseSubtitle.hasPrefix("✨") ? baseSubtitle : "✨ " + baseSubtitle
-                } else {
-                    "✨ Suggested"
-                }
-            } else {
-                baseSubtitle
-            }
-        let badgeSymbol = row.originKind?.symbol ?? Glyph.task.systemName
-        let tone: IslandTypeBadge.Tone = row.pill != nil ? .urgent : (row.suggested ? .moss : .accent)
+    private func statusFeedItemRow(_ item: UpdateItem) -> some View {
+        let subtitle = [item.source, item.day ?? item.time]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+        let firstURL = item.links.first?.url
+        let entry = IslandUpdateEntry(id: item.id, item: item, projectID: TodayKinds.unfiled)
         return IslandRow(
-            title: row.title,
-            line: subtitle,
-            stripe: row.stripe,
+            title: item.text,
+            line: subtitle.isEmpty ? nil : subtitle,
             tap: .page,
-            badges: row.badges,
-            horizonBadge: row.horizon,
-            action: { nav.openDetail(.route(row.opens), from: .updates) }
+            action: { nav.openDetail(.update(entry), from: .updates) }
         ) {
-            IslandTypeBadge(symbol: badgeSymbol, tone: tone, sparkle: row.suggested)
+            IslandTypeBadge(symbol: item.recordKind.symbol, tone: .neutral)
         } accessory: {
-            IslandTaskRowAccessory(row: row)
+            if let firstURL, !firstURL.isEmpty {
+                IslandRowActionButton(symbol: Symbol.leaves.systemName, label: "Open source", role: .secondary) {
+                    pane.openURL(firstURL)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func statusAttachmentDeltaRow(_ attachment: ContextAttachment) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                IslandTypeBadge(symbol: "sparkles", tone: .moss, sparkle: true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(attachment.title)
+                        .font(sizes.text.rowTitle)
+                        .foregroundStyle(.ink)
+                        .lineLimit(2)
+                    let meta = [attachment.badge, attachment.phase.rawValue.capitalized, attachment.updatedAt?.formatted(date: .omitted, time: .shortened)]
+                        .compactMap { $0 }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: " · ")
+                    if !meta.isEmpty {
+                        Text(meta)
+                            .font(sizes.text.footnote)
+                            .foregroundStyle(.inkSecond)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+            }
+            if !attachment.links.isEmpty {
+                IslandContextLinksStrip(links: attachment.links, sourceTab: .updates)
+            }
+            if let summary = attachment.summary, !summary.isEmpty {
+                RecordMarkdownText(summary)
+                    .font(sizes.text.footnote)
+                    .foregroundStyle(.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !attachment.sections.isEmpty {
+                ForEach(attachment.sections) { section in
+                    IslandContextSectionView(section: section)
+                }
+            }
+            if let app, !attachment.actions.isEmpty {
+                IslandContextActionsBar(
+                    app: app,
+                    actions: attachment.actions,
+                    queuedAttachments: [],
+                    recordPath: attachment.target,
+                    title: attachment.title,
+                    defaultScope: "attachment:\(attachment.id)"
+                )
+            }
+        }
+        .padding(12)
+    }
+
+    @ViewBuilder private func proposalRow(_ proposal: UpdatesPage.ProjectStatus.Proposal) -> some View {
+        switch proposal.kind {
+        case .suggestedTask:
+            if let row = proposal.suggestedTask {
+                let subtitleParts = [row.context, row.line].compactMap { $0 }.filter { !$0.isEmpty }
+                let subtitle = subtitleParts.isEmpty ? "✨ Suggested" : "✨ " + subtitleParts.joined(separator: " · ")
+                let badgeSymbol = row.originKind?.symbol ?? Glyph.task.systemName
+                IslandRow(
+                    title: row.title,
+                    line: subtitle,
+                    stripe: row.stripe,
+                    tap: .page,
+                    badges: row.badges,
+                    horizonBadge: row.horizon,
+                    action: { nav.openDetail(.route(row.opens), from: .updates) }
+                ) {
+                    IslandTypeBadge(symbol: badgeSymbol, tone: .moss, sparkle: true)
+                } accessory: {
+                    IslandTaskRowAccessory(row: row)
+                }
+            }
+
+        case .patchRequest:
+            let symbol = proposal.originKind?.symbol ?? "sparkles"
+            IslandRow(
+                title: proposal.title,
+                line: proposal.subtitle,
+                tap: proposal.patchApproval != nil ? .page : .none,
+                action: {
+                    if let approval = proposal.patchApproval {
+                        nav.openDetail(.approval(approval), from: .updates)
+                    }
+                }
+            ) {
+                IslandTypeBadge(symbol: symbol, tone: .moss, sparkle: true)
+            } accessory: {
+                if let reject = proposal.secondaryAction {
+                    IslandRowActionButton(button: reject, symbol: "xmark", role: .secondary)
+                }
+                if let accept = proposal.primaryAction {
+                    IslandRowActionButton(button: accept, symbol: "checkmark", role: .primary)
+                }
+            }
         }
     }
 

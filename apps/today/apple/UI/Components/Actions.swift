@@ -14,8 +14,19 @@ struct PaneActions: Sendable {
     /// a fixture): what is typed then goes to the assistant from the core,
     /// and is answered in place.
     var chat: (@MainActor @Sendable (ChatDoor, String?) -> Void)?
+    /// Opens a conversation with pre-populated draft text in the composer without auto-sending.
+    var draftChat: (@MainActor @Sendable (ChatDoor, String) -> Void)?
     /// The assistant is asked about one thing, from its box.
     @MainActor func ask(_ subject: MossSubject, _ text: String) { send(.ask(subject, text)) }
+
+    /// Opens Moss chat pre-loaded with draft prompt text (falling back to `chat` when `draftChat` is unset).
+    @MainActor func openChatDraft(_ door: ChatDoor, prompt: String) {
+        if let draftChat {
+            draftChat(door, prompt)
+        } else {
+            chat?(door, prompt)
+        }
+    }
 
     /// Does what a button says, all of it: sends its command, opens its
     /// page, opens its address. One button may say two: "Open the thread",
@@ -55,7 +66,11 @@ struct ChatScreen {
     ///   - bound: the thread the conversation is in, once it has one.
     var make:
         @MainActor (
-            _ door: ChatDoor, _ take: @escaping @MainActor () -> String?, _ close: (() -> Void)?, _ writes: Bool,
+            _ door: ChatDoor,
+            _ take: @escaping @MainActor () -> String?,
+            _ takeDraft: @escaping @MainActor () -> String?,
+            _ close: (() -> Void)?,
+            _ writes: Bool,
             _ bound: @escaping (String) -> Void
         ) -> AnyView
 }

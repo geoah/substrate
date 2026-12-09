@@ -283,7 +283,7 @@ public struct DayEngine: Sendable {
         guard timed.count > 1 else { return [] }
         var out: [(first: Meeting, second: Meeting, start: Date, end: Date)] = []
         for i in timed.indices {
-            for j in timed.index(after: i)..<timed.endIndex {
+            for j in timed.index(after: i) ..< timed.endIndex {
                 let first = timed[i]
                 let second = timed[j]
                 guard DayEngine.shareTime(first, second) else { continue }

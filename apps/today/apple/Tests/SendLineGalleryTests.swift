@@ -173,7 +173,7 @@ extension GalleryTests {
         func conversation(_ app: TodayPresentation) -> some View {
             let door = ChatDoor(scope: "day:2026-11-19", agent: TodayKinds.assistant, name: "Thursday 19 November")
             return NavigationStack {
-                Self.conversationStandIn.make(door, { nil }, {}, true) { _ in }
+                Self.conversationStandIn.make(door, { nil }, { nil }, {}, true) { _ in }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 SendLinesOver(sends: app.pane.sends, state: PaneViewState(showsDone: false), actions: PaneActions(), words: app.words)

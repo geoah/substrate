@@ -262,6 +262,10 @@ public struct Day: Sendable {
     public var preps: [String: PrepBrief] = [:]
     /// Chief of Staff living project briefs (`~/prep/projectbrief`), keyed by brief id (`listID` or `"emergent"`).
     public var projectBriefs: [String: ProjectBrief] = [:]
+    /// Chief of Staff contextual attachments (`~/prep/attachment`).
+    public var attachments: [ContextAttachment] = []
+    /// Chief of Staff automation playbooks (`~/prep/playbook`).
+    public var playbooks: [Playbook] = []
     /// Active UI execution/countdown state for prep actions, keyed by task id.
     public var prepRuns: [String: PrepRunDraft] = [:]
     /// Scheduled patch / follow-up actions (`substrate.reamde.dev/core/scheduledaction`).
@@ -417,6 +421,28 @@ public struct Day: Sendable {
                         projectBriefs[item.id] = item
                     }
                 }
+            case let kind where TodayKinds.attachmentCandidates.contains(kind) || kind == discovery.attachmentKind:
+                if let item = ContextAttachment(record) {
+                    if let idx = attachments.firstIndex(where: { $0.id == item.id }) {
+                        let existingDate = attachments[idx].updatedAt ?? .distantPast
+                        let nextDate = item.updatedAt ?? .distantPast
+                        if item.version >= attachments[idx].version && nextDate >= existingDate {
+                            attachments[idx] = item
+                        }
+                    } else {
+                        attachments.append(item)
+                    }
+                }
+            case let kind where TodayKinds.playbookCandidates.contains(kind) || kind == discovery.playbookKind:
+                if let item = Playbook(record) {
+                    if let idx = playbooks.firstIndex(where: { $0.id == item.id }) {
+                        if item.version >= playbooks[idx].version {
+                            playbooks[idx] = item
+                        }
+                    } else {
+                        playbooks.append(item)
+                    }
+                }
             case TodayKinds.scheduledAction:
                 if let item = ScheduledActionItem(record) {
                     if let idx = scheduledActions.firstIndex(where: { $0.id == item.id }) {
@@ -459,6 +485,12 @@ public struct Day: Sendable {
             return $0.id < $1.id
         }
         scheduledActions.sort { ($0.runAt, $0.id) < ($1.runAt, $1.id) }
+        attachments.sort {
+            let lhsDate = $0.scheduledFor ?? $0.updatedAt ?? .distantPast
+            let rhsDate = $1.scheduledFor ?? $1.updatedAt ?? .distantPast
+            return (lhsDate, $0.id) < (rhsDate, $1.id)
+        }
+        playbooks.sort { ($0.title.lowercased(), $0.id) < ($1.title.lowercased(), $1.id) }
     }
 
     /// Active knowledge-graph relations touching `path` as subject or object.
@@ -489,5 +521,52 @@ public struct Day: Sendable {
             if let refID = RecordReference(path: subject)?.recordID, refID == subjectID, subjectPath.hasSuffix("/\(subjectID)") { return true }
             return subject == subjectID
         }
+    }
+
+    /// Contextual attachments targeting a record path (`~/tasks/task/<id>`, `~/tasks/list/<id>`, etc.).
+    public func attachments(forTarget path: String) -> [ContextAttachment] {
+        let targetID = RecordReference(path: path)?.recordID ?? path
+        return attachments.filter { attachment in
+            guard let target = attachment.target, !target.isEmpty else { return false }
+            if target == path { return true }
+            if let refID = RecordReference(path: target)?.recordID, refID == targetID, path.hasSuffix("/\(targetID)") { return true }
+            return target == targetID
+        }
+    }
+
+    /// Contextual attachments targeting a calendar meeting, matching exact path, `also` alternates,
+    /// recurring series root IDs, and optional `targetSlot` occurrence start time.
+    public func attachments(for meeting: Meeting) -> [ContextAttachment] {
+        var exactPaths: Set<String> = [meeting.path]
+        var candidateIDs: Set<String> = [meeting.id]
+        for alt in meeting.also {
+            if alt.contains("/") {
+                exactPaths.insert(alt)
+                if let refID = RecordReference(path: alt)?.recordID { candidateIDs.insert(refID) }
+            } else {
+                exactPaths.insert("\(meeting.kind)/\(alt)")
+                candidateIDs.insert(alt)
+            }
+        }
+        return attachments.filter { attachment in
+            guard let target = attachment.target, !target.isEmpty else { return false }
+            if let slot = attachment.targetSlot, abs(slot.timeIntervalSince(meeting.start)) >= 60 {
+                return false
+            }
+            if exactPaths.contains(target) || candidateIDs.contains(target) {
+                return true
+            }
+            guard let refID = RecordReference(path: target)?.recordID, !refID.isEmpty else { return false }
+            if candidateIDs.contains(refID) { return true }
+            // Google/Apple recurring occurrence IDs frequently take `<seriesID>_<timestamp>`.
+            return candidateIDs.contains { id in
+                id.hasPrefix(refID + "_") || refID.hasPrefix(id + "_")
+            }
+        }
+    }
+
+    /// Contextual attachments that are queued/requested/running/waiting in the automation queue.
+    public var queuedAttachments: [ContextAttachment] {
+        attachments.filter(\.isActionableQueue)
     }
 }

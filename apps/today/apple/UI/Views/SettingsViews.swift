@@ -68,7 +68,8 @@ struct TodaySettingsScreen: View {
                 perform: { shell.perform($0, checkForUpdates: checkForUpdates, openURL: { openURL($0) }) }, send: { shell.send($0) },
                 edit: { editing = $0 }, columns: false,
                 rules: shell.presentation.app?.island.moss.rules ?? [],
-                memories: shell.presentation.app?.island.moss.memories ?? []
+                memories: shell.presentation.app?.island.moss.memories ?? [],
+                playbooks: shell.presentation.app?.island.playbooks ?? []
             ) {
                 SpeechSettingsSections(store: SpeechSettingsStore(), keys: .app(), substrate: Today.speech.substrate)
             }
@@ -108,6 +109,8 @@ struct TodaySettingsForm<Speech: View>: View {
     var rules: [RulePresentation] = []
     /// Memories surfaced under Moss settings.
     var memories: [MemoryPresentation] = []
+    /// Automation playbooks surfaced under Moss settings.
+    var playbooks: [Playbook] = []
     /// How speech becomes text: the kit's sections, which keep a store of their own.
     @ViewBuilder var speech: () -> Speech
 
@@ -124,6 +127,7 @@ struct TodaySettingsForm<Speech: View>: View {
         device: UserDefaults = .standard,
         rules: [RulePresentation] = [],
         memories: [MemoryPresentation] = [],
+        playbooks: [Playbook] = [],
         @ViewBuilder speech: @escaping () -> Speech
     ) {
         self.screen = screen
@@ -138,6 +142,7 @@ struct TodaySettingsForm<Speech: View>: View {
         self.device = device
         self.rules = rules
         self.memories = memories
+        self.playbooks = playbooks
         self.speech = speech
     }
 
@@ -163,6 +168,25 @@ struct TodaySettingsForm<Speech: View>: View {
                 }
             }
         case .moss:
+            if !playbooks.isEmpty {
+                Section("Automations & Playbooks") {
+                    ForEach(playbooks) { playbook in
+                        Toggle(
+                            isOn: Binding(
+                                get: { playbook.enabled },
+                                set: { enabled in send(.togglePlaybook(id: playbook.id, version: playbook.version, enabled: enabled)) }
+                            )
+                        ) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(playbook.title)
+                                Text("\(playbook.autonomy.label) · \(playbook.triggerKind.label)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
             if let moss, !moss.rows.isEmpty || moss.empty != nil {
                 MossSettingsSection(moss: moss, opened: opened, send: send, edit: edit)
             }

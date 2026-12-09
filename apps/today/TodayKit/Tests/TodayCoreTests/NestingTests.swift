@@ -636,6 +636,10 @@ struct StepWriteTests {
         fresh.prepBriefKind = ""
         #expect(fresh.stale(at: Date()) && fresh.projectBriefKind == nil)
         fresh.projectBriefKind = ""
+        #expect(fresh.stale(at: Date()) && fresh.attachmentKind == nil)
+        fresh.attachmentKind = ""
+        #expect(fresh.stale(at: Date()) && fresh.playbookKind == nil)
+        fresh.playbookKind = ""
         #expect(fresh.stale(at: Date()) && fresh.scheduledActions == nil)
         fresh.scheduledActions = false
         #expect(fresh.stale(at: Date()) && fresh.githubSubmitReview == nil)
