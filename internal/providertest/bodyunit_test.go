@@ -123,6 +123,22 @@ func TestBodyHelpersFirecrawl(t *testing.T) {
 	runBodyCases(t, bodyPython(t, dir), "py/test_firecrawl_api.py", dir)
 }
 
+// TestBodyHelpersGitHub runs internal/providertest/py/test_github_pulls_open.py
+// over the shipped githubsync body: open PR reconciliation (`pullsOpen`)
+// enqueues open records without duplicating search hits and respects the page
+// and recheck cap.
+func TestBodyHelpersGitHub(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	written := writeBodies(t, providersDir+"/github/bundle.yaml", dir, func(name string) bool {
+		return name == "githubsync"
+	})
+	if written != 1 {
+		t.Fatalf("wrote %d github bodies, want githubsync alone", written)
+	}
+	runBodyCases(t, bodyPython(t, dir), "py/test_github_pulls_open.py", dir)
+}
+
 // writeModules writes every shared module the bundle document ships into dir
 // under its own file name, and returns how many.
 func writeModules(t *testing.T, bundle, dir string) int {

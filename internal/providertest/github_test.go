@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -477,5 +478,140 @@ func assertFirstSearchFrom(t *testing.T, fake *fakeGitHub, from int, floor, whic
 	if first := searches[0]; !strings.HasSuffix(first.Get("q"), want) || first.Get("page") != "1" {
 		t.Fatalf("%s first searched q %q page %s, want page 1 of %s",
 			which, first.Get("q"), first.Get("page"), want)
+	}
+}
+
+// TestGitHubSyncReconcilesOpenPullsOutsideSearch hydrates an external PR via
+// githubfetchurl while open, then flips the PR to closed/merged upstream
+// (outside /search/issues) and verifies githubsync's pullsOpen stage reconciles
+// that exact record in place to closed/merged without duplicates.
+func TestGitHubSyncReconcilesOpenPullsOutsideSearch(t *testing.T) {
+	requireUV(t)
+	t.Parallel()
+	_, ds := newCoreDataset(t)
+	install(t, ds, githubDir, nil)
+
+	customFake := &fakeAPI{}
+	var isMerged atomic.Bool
+	mergedAt := "2026-12-09T07:41:11Z"
+	other := map[string]any{"login": "chris", "id": 99, "node_id": "U_99", "type": "User"}
+	extPull := githubPull{number: 116229, updated: "2026-12-09T07:42:40Z"}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /user", func(w http.ResponseWriter, r *http.Request) {
+		customFake.record(r)
+		if bearer(w, r) {
+			writeJSON(w, map[string]any{"login": githubLogin, "id": 1, "node_id": "U_1", "type": "User"})
+		}
+	})
+	mux.HandleFunc("GET /search/issues", func(w http.ResponseWriter, r *http.Request) {
+		customFake.record(r)
+		if bearer(w, r) {
+			writeJSON(w, map[string]any{"total_count": 0, "incomplete_results": false, "items": []any{}})
+		}
+	})
+	mux.HandleFunc("GET /repos/acme/widgets", func(w http.ResponseWriter, r *http.Request) {
+		customFake.record(r)
+		if bearer(w, r) {
+			writeJSON(w, map[string]any{
+				"id": 500, "node_id": "R_500", "name": "widgets", "full_name": "acme/widgets",
+				"private": false,
+				"owner":   map[string]any{"login": "acme", "id": 2, "type": "Organization"},
+			})
+		}
+	})
+	mux.HandleFunc("GET /repos/acme/widgets/pulls/116229", func(w http.ResponseWriter, r *http.Request) {
+		customFake.record(r)
+		if !bearer(w, r) {
+			return
+		}
+		if isMerged.Load() {
+			writeJSON(w, map[string]any{
+				"id": extPull.pullID(), "node_id": extPull.nodeID(), "number": extPull.number,
+				"title": "Delete default firewall rules", "state": "closed",
+				"merged": true, "merged_at": mergedAt, "closed_at": mergedAt,
+				"url":        extPull.apiURL("pulls"),
+				"html_url":   "https://github.com/acme/widgets/pull/116229",
+				"updated_at": extPull.updated, "created_at": "2026-12-08T22:03:15Z",
+				"user": other, "merged_by": other,
+				"requested_reviewers": []any{}, "requested_teams": []any{},
+			})
+			return
+		}
+		writeJSON(w, map[string]any{
+			"id": extPull.pullID(), "node_id": extPull.nodeID(), "number": extPull.number,
+			"title": "Delete default firewall rules", "state": "open",
+			"merged": false, "merged_at": nil, "closed_at": nil,
+			"url":        extPull.apiURL("pulls"),
+			"html_url":   "https://github.com/acme/widgets/pull/116229",
+			"updated_at": "2026-12-08T22:10:00Z", "created_at": "2026-12-08T22:03:15Z",
+			"user": other, "requested_reviewers": []any{}, "requested_teams": []any{},
+		})
+	})
+	mux.HandleFunc("GET /repos/acme/widgets/pulls/116229/reviews", func(w http.ResponseWriter, r *http.Request) {
+		customFake.record(r)
+		if bearer(w, r) {
+			writeJSON(w, []any{})
+		}
+	})
+	customFake.serve(t, mux)
+
+	mustPut(t, ds, substrate.PutInput{
+		Kind: githubAccountKind, ID: githubAccount,
+		Properties: syncProps(nil, "enabledPullRequests"),
+	})
+
+	row := mustGet(t, ds, githubAccountKind, githubAccount)
+	cfg := map[string]any{
+		"accounts": []any{map[string]any{
+			"id": githubAccount, "kind": githubAccountKind,
+			"properties": row.Properties, "token": fakeToken,
+		}},
+		"inputs": map[string]any{"client": map[string]any{
+			"properties": map[string]any{"apiBase": customFake.ts.URL},
+		}},
+	}
+
+	// 1. Hydrate PR #116229 via githubfetchurl while still open.
+	sFetch := newStepper(t, ds, githubPackage+"/githubfetchurl", cfg)
+	sFetch.s.SetArgs(map[string]any{
+		"url":     "https://github.com/acme/widgets/pull/116229",
+		"account": githubAccount,
+	})
+	_, _, cur := sFetch.step(nil)
+	if cur != nil {
+		t.Fatalf("githubfetchurl returned unexpected cursor %v", cur)
+	}
+	sFetch.apply()
+
+	initial := listLive(t, ds, githubPullKind)
+	if len(initial) != 1 {
+		t.Fatalf("expected 1 hydrated pull after githubfetchurl, got %d", len(initial))
+	}
+	if initial[0].Properties["state"] != "open" || initial[0].Properties["merged"] == true {
+		t.Fatalf("initial pull = %+v, want open/unmerged", initial[0].Properties)
+	}
+	initialID := initial[0].ID
+
+	// 2. Merge upstream (still excluded from /search/issues) and run githubsync.
+	isMerged.Store(true)
+	s := newStepper(t, ds, githubSyncFn, cfg)
+	s.drainApplying(nil)
+
+	pulls := listLive(t, ds, githubPullKind)
+	if len(pulls) != 1 {
+		t.Fatalf("expected 1 pull after sync (updated in place), got %d", len(pulls))
+	}
+	updated := pulls[0]
+	if updated.ID != initialID {
+		t.Fatalf("pull ID = %q, want %q", updated.ID, initialID)
+	}
+	if got := updated.Properties["state"]; got != "closed" {
+		t.Fatalf("pull 116229 state = %v, want closed", got)
+	}
+	if got, _ := updated.Properties["merged"].(bool); !got {
+		t.Fatalf("pull 116229 merged = %v, want true", updated.Properties["merged"])
+	}
+	if got := updated.Properties["mergedAt"]; got != mergedAt {
+		t.Fatalf("pull 116229 mergedAt = %v, want %q", got, mergedAt)
 	}
 }
