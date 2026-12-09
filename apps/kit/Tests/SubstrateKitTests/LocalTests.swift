@@ -155,6 +155,28 @@ struct RecordCacheTests {
         await cache.relist()
         #expect(await cache.cursor == nil)
     }
+
+    @Test func replacingAllListedPurgesRemovedKindsAndAdvancesCursor() async throws {
+        let cache = RecordCache(folder: try RepositoryFolder(root: temporaryFolder()))
+        let oldRelation = Record(id: "rel-1", kind: "example.com/memory/relation", properties: [:], version: 1)
+        await cache.listed(
+            RecordPage(records: [record("a", version: 1), oldRelation], head: 40, generation: "g1"),
+            kinds: ["example.com/tasks/task", "example.com/memory/relation"])
+        _ = await cache.apply(WatchRow(seq: 41, kind: "example.com/memory/relation", recordID: "rel-1", op: "patch"))
+        #expect(await cache.cursor == WatchCursor(seq: 41, generation: "g1"))
+        #expect(await cache.stale == ["example.com/memory/relation/rel-1"])
+
+        // Full relist of the narrowed kind set with `replacingAll: true` must purge removed kinds and NOT rewind cursor to 40.
+        await cache.listed(
+            RecordPage(records: [record("a", version: 2)], head: 500, generation: "g1"),
+            kinds: ["example.com/tasks/task"],
+            from: WatchCursor(seq: 500, generation: "g1"),
+            replacingAll: true)
+        #expect(await cache.cursor == WatchCursor(seq: 500, generation: "g1"))
+        #expect(await cache.records(of: "example.com/memory/relation").isEmpty)
+        #expect(await cache.stale.isEmpty)
+        #expect(await cache.records(of: "example.com/tasks/task").map(\.version) == [2])
+    }
 }
 
 @Suite("A package the repository holds", .timeLimit(.minutes(10)))

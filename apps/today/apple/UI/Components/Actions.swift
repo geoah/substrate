@@ -135,6 +135,17 @@ struct PaneButton: View {
             } else {
                 plain.disabled(true)
             }
+        } else if let key = button.command?.immediateKey, let state, let pending = state.waiting(key) {
+            if pending == button.command {
+                if button.iconOnly, let glyph = button.glyph {
+                    IconButton(glyph, label: button.spoken, small: small, look: .filled, action: {})
+                        .disabled(true)
+                } else {
+                    plain.disabled(true)
+                }
+            } else {
+                plain.disabled(true)
+            }
         } else {
             plain.disabled(!button.enabled)
         }
@@ -394,6 +405,7 @@ struct FinishingControl: View {
     @State private var left = 1.0
 
     private var phase: Finishing.Phase { state.phase(key) ?? .settled }
+    private var alreadySent: Bool { state.isWritten(key) }
 
     /// What waits is a choice of a row's menu that closes the row without
     /// finishing its task (Won't do, Bad suggestion, Not mine): its way
@@ -405,7 +417,9 @@ struct FinishingControl: View {
 
     var body: some View {
         Group {
-            if button.iconOnly {
+            if alreadySent {
+                sentControl
+            } else if button.iconOnly {
                 if phase == .counting || drops { ring } else { TickButton(label: "Undo", done: true, action: back) }
             } else {
                 Button(action: back) {
@@ -425,8 +439,43 @@ struct FinishingControl: View {
         .onChange(of: phase) { _, now in
             if now == .settled { left = 0 }
         }
-        .accessibilityLabel("Undo")
-        .accessibilityHint("\(button.title) in a few seconds unless you undo")
+        .accessibilityLabel(alreadySent ? button.spoken : "Undo")
+        .accessibilityHint(alreadySent ? "" : "\(button.title) in a few seconds unless you undo")
+    }
+
+    /// Non-interactive settled visual shown once the command has been delivered
+    /// while the next `DayEngine` presentation catches up.
+    @ViewBuilder private var sentControl: some View {
+        if button.iconOnly {
+            let side = tickSide ?? sizes.tick
+            let mark = Group {
+                if drops {
+                    ZStack {
+                        TickMark.box(sizes, side: tickSide).fill(TodayLook.ink.color.opacity(scheme == .dark ? 0.14 : 0.08))
+                        Image(systemName: button.glyph?.systemName ?? Symbol.thumbsDown.systemName)
+                            .font(.system(size: sizes(12) * side / sizes.tick, weight: .bold))
+                            .foregroundStyle(.inkSecond)
+                    }
+                    .frame(width: side, height: side)
+                } else {
+                    TickMark(done: true)
+                }
+            }
+            .opacity(0.65)
+            .allowsHitTesting(false)
+            if tickSide != nil {
+                mark.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+            } else {
+                mark.frame(minWidth: sizes.target, minHeight: sizes.target).contentShape(Rectangle())
+            }
+        } else {
+            Button {
+            } label: {
+                ButtonWord(text: button.title, glyph: button.wordGlyph, opensPage: button.opens != nil)
+            }
+            .buttonStyle(.today(kind, left: 0))
+            .disabled(true)
+        }
     }
 
     /// The tick while it counts: the undo arrow in the tick's box, and the

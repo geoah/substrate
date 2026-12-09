@@ -52,16 +52,24 @@ public actor RecordCache {
     /// The watch resumes from `bookmark`, the one it opened at before the
     /// list was read, else from the page's head (an app token's lists carry
     /// none), unless it already follows this history from earlier, so
-    /// nothing written between two reads is missed.
-    public func listed(_ page: RecordPage, kinds: [String], from bookmark: WatchCursor? = nil) {
+    /// nothing written between two reads is missed. When `replacingAll` is
+    /// true (a full relist of the active kind set), any cached records of
+    /// removed kinds are purged and the cursor advances to `start` instead of
+    /// rewinding to an older cursor from before `rekinded` / relist.
+    public func listed(_ page: RecordPage, kinds: [String], from bookmark: WatchCursor? = nil, replacingAll: Bool = false) {
         let replaced = Set(kinds)
-        file.records = file.records.filter { !replaced.contains($0.value.kind) }
+        if replacingAll {
+            file.records = [:]
+            file.stale = []
+        } else {
+            file.records = file.records.filter { !replaced.contains($0.value.kind) }
+            file.stale = file.stale.filter { key in !replaced.contains(where: { key.hasPrefix("\($0)/") }) }
+        }
         for record in page.records where record.deletedAt == nil {
             file.records["\(record.kind)/\(record.id)"] = record
         }
-        file.stale = file.stale.filter { key in !replaced.contains(where: { key.hasPrefix("\($0)/") }) }
         if let start = bookmark ?? (page.generation.isEmpty ? nil : WatchCursor(seq: page.head, generation: page.generation)) {
-            if let cursor = file.cursor, cursor.generation == start.generation {
+            if !replacingAll, let cursor = file.cursor, cursor.generation == start.generation {
                 file.cursor = WatchCursor(seq: min(cursor.seq, start.seq), generation: start.generation)
             } else {
                 file.cursor = start

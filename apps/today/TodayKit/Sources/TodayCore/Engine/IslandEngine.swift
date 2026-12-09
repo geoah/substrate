@@ -47,9 +47,9 @@ extension DayEngine {
         let reference = RecordReference(path: suggestion.target)
         var title = reference?.recordID ?? suggestion.target
         if let reference {
-            if reference.kind == TodayKinds.task, let task = day.task(reference.recordID) {
+            if reference.kind == TodayKinds.task, let task = tasksByID[reference.recordID] {
                 title = task.name
-            } else if reference.kind == TodayKinds.list, let list = day.list(reference.recordID) {
+            } else if reference.kind == TodayKinds.list, let list = listsByID[reference.recordID] {
                 title = pathName(list)
             }
         }
@@ -59,7 +59,7 @@ extension DayEngine {
         } else if let flag = suggestion.flag {
             summary = "Set the priority to \(flag.word)"
         } else if let list = suggestion.list {
-            summary = "Move to " + (day.list(list).map(pathName) ?? "another project")
+            summary = "Move to " + (listsByID[list].map(pathName) ?? "another project")
         } else {
             summary = "Change"
         }
@@ -144,9 +144,11 @@ extension DayEngine {
         out.tasksPage = tasks
         out.updatesPage = updates
         out.updates = feed
-        out.openTaskIDs = listedTasks.map(\.id)
+        let listed = listedTasks
+        out.openTaskIDs = listed.map(\.id)
+        out.proposedTaskIDs = proposed.map(\.id)
         out.canSetSessionProject = day.discovery.sessionList ?? false
-        out.activeProjects = self.projects.roots.flatMap { self.projects.branch($0).map(\.id) }.compactMap(day.list).filter(\.active).map {
+        out.activeProjects = self.projects.roots.flatMap { self.projects.branch($0).map(\.id) }.compactMap { listsByID[$0] }.filter(\.active).map {
             ProjectChip(id: $0.id, name: pathName($0), tile: tile($0))
         }
 
@@ -166,12 +168,12 @@ extension DayEngine {
             for index in options.indices {
                 let id = options[index].id
                 options[index].waitingCount = waiting[id] ?? 0
-                if let list = day.list(id) {
+                if let list = listsByID[id] {
                     options[index].flag = list.flag
                     options[index].important = list.flag != nil
                     options[index].active = list.active
                     options[index].parentID = self.projects.parents[id]
-                    let ancestors = self.projects.ancestors(of: id).reversed().compactMap { day.list($0)?.name }
+                    let ancestors = self.projects.ancestors(of: id).reversed().compactMap { listsByID[$0]?.name }
                     options[index].depth = ancestors.count
                     options[index].path = ancestors.isEmpty ? nil : ancestors.joined(separator: " › ")
                 }
@@ -349,13 +351,13 @@ extension DayEngine {
         guard let reference = RecordReference(path: suggestion.target) else { return true }
         switch reference.kind {
         case TodayKinds.task:
-            guard let task = day.task(reference.recordID), task.isOpen || task.isProposed else { return false }
+            guard let task = tasksByID[reference.recordID], task.isOpen || task.isProposed else { return false }
             if let flag = suggestion.flag, task.flag != flag { return true }
             if let list = suggestion.list, task.list != list { return true }
             if suggestion.closingStatus != nil { return true }
             return false
         case TodayKinds.list:
-            guard let list = day.list(reference.recordID), list.active else { return false }
+            guard let list = listsByID[reference.recordID], list.active else { return false }
             if let flag = suggestion.flag, list.flag != flag { return true }
             return false
         default:
@@ -439,9 +441,9 @@ extension DayEngine {
         var seenTaskIDs = Set<String>()
         for row in urgentTasks {
             seenTaskIDs.insert(row.id)
-            let task = day.task(row.id)
+            let task = tasksByID[row.id]
             let projectChip = task?.list.flatMap { chip($0) }
-            let project = projectChip?.name ?? task?.list.flatMap(day.list).map(pathName).map(IslandProjectOption.short)
+            let project = projectChip?.name ?? task?.list.flatMap { listsByID[$0] }.map(pathName).map(IslandProjectOption.short)
             let contextLine = row.context.flatMap { ctx in projectChip?.name == ctx ? nil : ctx }
             let detail = [projectChip == nil ? project : nil, contextLine, row.line].compactMap { $0 }.filter { !$0.isEmpty }
                 .joined(separator: " · ")
@@ -455,10 +457,10 @@ extension DayEngine {
         }
         for taskID in taskOrder where seenTaskIDs.insert(taskID).inserted {
             let patches = taskPatches[taskID] ?? []
-            let task = day.task(taskID)
+            let task = tasksByID[taskID]
             let open = task.map { openRow($0, with: facts) }
             let projectChip = task?.list.flatMap { chip($0) }
-            let project = projectChip?.name ?? task?.list.flatMap(day.list).map(pathName).map(IslandProjectOption.short)
+            let project = projectChip?.name ?? task?.list.flatMap { listsByID[$0] }.map(pathName).map(IslandProjectOption.short)
             let contextLine = open?.context.flatMap { ctx in projectChip?.name == ctx ? nil : ctx }
             let baseDetail = [projectChip == nil ? project : nil, contextLine, open?.line].compactMap { $0 }.filter { !$0.isEmpty }
                 .joined(separator: " · ")
@@ -487,9 +489,9 @@ extension DayEngine {
         }
         for listID in listOrder {
             let patches = listPatches[listID] ?? []
-            let list = day.list(listID)
+            let list = listsByID[listID]
             let projectName = list.map(pathName)
-            let parentName = list?.parent.flatMap(day.list).map(pathName)
+            let parentName = list?.parent.flatMap { listsByID[$0] }.map(pathName)
             let subtitle = parentName.map { "Project · \($0)" } ?? "Project"
             let fallbackTitle = if case let .patch(_, _, _, targetTitle, _, _, _, _, _) = patches.first { targetTitle } else { "Project" }
             let target: IslandNeedsYouTarget =
@@ -693,18 +695,20 @@ extension DayEngine {
         canSendT3: Bool
     ) -> TaskInlineContext {
         let taskKeys = placeKeys(task)
+        let taskArtifacts = Set(task.artifacts)
+        let hasDetails = task.details?.isEmpty == false
         let matchingSessions = orderedSessions.filter { session in
             guard !session.putAway else { return false }
-            let sessionKeys = Set(session.links.compactMap(DayEngine.placeKey))
+            let sessionKeys = sessionPlaceKeysByID[session.id] ?? []
             if !taskKeys.isEmpty && !taskKeys.isDisjoint(with: sessionKeys) { return true }
             if session.links.contains(where: { link in
                 link == task.path || link == task.id || link.hasSuffix("/\(task.id)")
                     || (task.origin != nil && link == task.origin)
-                    || task.artifacts.contains(link)
+                    || taskArtifacts.contains(link)
             }) {
                 return true
             }
-            if let details = task.details, !details.isEmpty {
+            if hasDetails, let details = task.details {
                 if details.contains(session.id) { return true }
                 if let tid = session.resolvedThreadID, !tid.isEmpty, details.contains(tid) { return true }
             }
@@ -715,7 +719,7 @@ extension DayEngine {
         }
 
         let prep = day.preps[task.path]
-        let attachments = day.attachments(forTarget: task.path)
+        let attachments = self.attachments(forTarget: task.path)
         let primaryAttachment = attachments.first(where: { $0.status == .ready }) ?? attachments.first(where: { $0.status != .skipped })
 
         var links: [ContextAttachment.Link] = []
@@ -928,20 +932,20 @@ extension DayEngine {
         }
         func branchBestRank(_ rootID: String) -> Int {
             ([rootID] + self.projects.descendants(of: rootID))
-                .compactMap { day.list($0)?.flag?.rank }
+                .compactMap { listsByID[$0]?.flag?.rank }
                 .min() ?? 3
         }
         let sortedRoots = self.projects.roots
             .filter { included.contains($0) }
-            .compactMap(day.list)
+            .compactMap { listsByID[$0] }
             .sorted { (branchBestRank($0.id), $0.name.lowercased(), $0.id) < (branchBestRank($1.id), $1.name.lowercased(), $1.id) }
 
         var result: [IslandProjectOption] = []
         for root in sortedRoots {
             for (id, depth) in self.projects.branch(root.id) where included.contains(id) {
-                guard let list = day.list(id) else { continue }
+                guard let list = listsByID[id] else { continue }
                 let existing = byID[id]
-                let ancestors = self.projects.ancestors(of: id).reversed().compactMap { day.list($0)?.name }
+                let ancestors = self.projects.ancestors(of: id).reversed().compactMap { listsByID[$0]?.name }
                 let path = ancestors.isEmpty ? nil : ancestors.joined(separator: " › ")
                 result.append(
                     IslandProjectOption(

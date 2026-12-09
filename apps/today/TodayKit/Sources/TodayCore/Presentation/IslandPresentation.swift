@@ -763,6 +763,9 @@ public struct IslandPresentation: Codable, Equatable, Sendable {
     /// The ids of every open task and every suggested task that waits for an
     /// answer, which the day's unfinished part counts whatever tab ticked it.
     public var openTaskIDs: [String] = []
+    /// The ids of every suggested (`proposed`) task that currently waits for
+    /// a decision (either in Next, Tasks, or Updates).
+    public var proposedTaskIDs: [String] = []
     /// Every unsettled external coding session (`today/session`), newest active first.
     public var sessions: [AgentSession] = []
     /// Resolved project chip for each agent session (`session.id` -> `ProjectChip`).
@@ -818,6 +821,7 @@ public struct IslandPresentation: Codable, Equatable, Sendable {
         activeProjectTree = try values.decodeIfPresent([IslandProjectOption].self, forKey: .activeProjectTree) ?? []
         commands = try values.decodeIfPresent([IslandCommandItem].self, forKey: .commands) ?? []
         openTaskIDs = try values.decodeIfPresent([String].self, forKey: .openTaskIDs) ?? []
+        proposedTaskIDs = try values.decodeIfPresent([String].self, forKey: .proposedTaskIDs) ?? []
         sessions = try values.decodeIfPresent([AgentSession].self, forKey: .sessions) ?? []
         sessionProjects = try values.decodeIfPresent([String: ProjectChip].self, forKey: .sessionProjects) ?? [:]
         sessionTasks = try values.decodeIfPresent([String: [TaskLine]].self, forKey: .sessionTasks) ?? [:]

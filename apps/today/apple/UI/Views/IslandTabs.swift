@@ -2934,10 +2934,10 @@ struct IslandUpdatesTab: View {
                 IslandTypeBadge(symbol: symbol, tone: .moss, sparkle: true)
             } accessory: {
                 if let reject = proposal.secondaryAction {
-                    IslandRowActionButton(button: reject, symbol: "xmark", role: .secondary)
+                    IslandRowActionButton(button: reject, symbol: Symbol.thumbsDown.systemName, role: .secondary)
                 }
                 if let accept = proposal.primaryAction {
-                    IslandRowActionButton(button: accept, symbol: "checkmark", role: .primary)
+                    IslandRowActionButton(button: accept, symbol: Symbol.thumbsUp.systemName, role: .primary)
                 }
             }
         }

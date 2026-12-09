@@ -27,12 +27,15 @@ import TodayCore
         state.takeBack("task:a")
         state.flush()
         #expect(sent.commands.count == 1 && state.waiting("task:a") == nil && state.sent == 0)
-        // An item ticked, then its whole row: leaving sends both at once, the item first.
+        // An item ticked, then its whole row: leaving sends both at once, the item first,
+        // and keeps both written in settled linger until the day follows.
         state.finish(.logOccurrence("o1", done: true)) { sent.commands.append($0) }
         state.finish(.log(row: "r", done: true)) { sent.commands.append($0) }
         state.flush()
         #expect(sent.commands.dropFirst() == [.logOccurrence("o1", done: true), .log(row: "r", done: true)] && state.sent == 2)
-        #expect(state.waiting("r") == nil && state.phase("o1") == nil)
+        #expect(state.isWritten("r") && state.isWritten("o1"))
+        #expect(state.phase("r") == .settled && state.phase("o1") == .settled)
+        state.followed(open: [])
     }
 
     /// A finish is sent before its record is in the day: between the two
@@ -221,6 +224,86 @@ import TodayCore
         state.frozen = began.addingTimeInterval(Finishing.countdown + Finishing.settle + 0.1)
         state.tick()
         #expect(sent.commands == [.row(task: "p-euai", .wontDo)] && state.sent == 1)
+    }
+
+    @Test func flushPreservesWrittenLingerUntilDayFollows() async throws {
+        let state = PaneViewState(showsDone: false)
+        let sent = Sent()
+        state.finish(.done("t-rent")) { sent.commands.append($0) }
+        #expect(state.phase("task:t-rent") == .counting && sent.commands.isEmpty)
+
+        // Switching windows flushes the pending finish immediately and keeps it drawn settled.
+        state.flush()
+        #expect(sent.commands == [.done("t-rent")] && state.sent == 1)
+        #expect(state.isWritten("task:t-rent") && state.phase("task:t-rent") == .settled)
+        #expect(state.waiting("task:t-rent") == .done("t-rent"))
+
+        // While the task is still in the open set, linger stays active.
+        state.followed(open: ["task:t-rent"])
+        #expect(state.isWritten("task:t-rent"))
+
+        // Once the task leaves openTaskIDs, linger clears after the leave transition.
+        state.followed(open: [])
+        try await Task.sleep(for: .milliseconds(900))
+        #expect(!state.isWritten("task:t-rent") && state.waiting("task:t-rent") == nil)
+    }
+
+    @Test func immediateActionsTrackOptimisticStatePreventDuplicatesAndClearWhenFollowed() async throws {
+        let state = PaneViewState(showsDone: false)
+        let sent = Sent()
+
+        // Thumbs-up on suggested task sets `suggested:` written key and suppresses duplicate clicks.
+        let keep = TodayCommand.row(task: "s1", .keep)
+        state.finish(keep) { sent.commands.append($0) }
+        state.finish(keep) { sent.commands.append($0) }
+        #expect(sent.commands == [keep])
+        #expect(state.isWritten("suggested:s1") && state.waiting("suggested:s1") == keep)
+        #expect(!state.isWritten("task:s1"))
+
+        // Patch approval sets `request:` key and blocks sibling accept/reject while in flight.
+        let accept = TodayCommand.decideRequest(id: "r1", version: 2, accept: true)
+        let reject = TodayCommand.decideRequest(id: "r1", version: 2, accept: false)
+        state.finish(accept) { sent.commands.append($0) }
+        state.finish(reject) { sent.commands.append($0) }
+        #expect(sent.commands == [keep, accept])
+        #expect(state.isWritten("request:r1") && state.waiting("request:r1") == accept)
+
+        // Tool approval sets `approval:` key cleanly.
+        let approve = TodayCommand.decideApproval(id: "a1", approve: true)
+        state.finish(approve) { sent.commands.append($0) }
+        #expect(state.isWritten("approval:a1") && state.waiting("approval:a1") == approve)
+
+        // Once items disappear from stillOpen, immediate optimistic keys clear.
+        state.followed(open: ["suggested:s1"])
+        #expect(state.isWritten("suggested:s1"))
+        state.followed(open: [])
+        try await Task.sleep(for: .milliseconds(900))
+        #expect(!state.isWritten("suggested:s1") && !state.isWritten("request:r1") && !state.isWritten("approval:a1"))
+    }
+
+    @Test func keepTakesBackCountdownAndIsIgnoredAfterDismissWasDelivered() {
+        let began = Date(timeIntervalSince1970: 1_800_000_000)
+        let state = PaneViewState(showsDone: false)
+        let sent = Sent()
+        state.frozen = began
+
+        state.send(.row(task: "t1", .wontDo)) { sent.commands.append($0) }
+        #expect(state.phase("task:t1") == .counting)
+
+        // Thumbs-up during countdown cancels the dismissal and marks suggested:t1 in flight.
+        state.send(.row(task: "t1", .keep)) { sent.commands.append($0) }
+        #expect(sent.commands == [.row(task: "t1", .keep)])
+        #expect(!state.isWritten("task:t1") && state.isWritten("suggested:t1"))
+
+        // If thumbs-down was already delivered (e.g. via flush), thumbs-up is ignored.
+        let state2 = PaneViewState(showsDone: false)
+        let sent2 = Sent()
+        state2.send(.row(task: "t2", .wontDo)) { sent2.commands.append($0) }
+        state2.flush()
+        #expect(sent2.commands == [.row(task: "t2", .wontDo)] && state2.isWritten("task:t2"))
+        state2.send(.row(task: "t2", .keep)) { sent2.commands.append($0) }
+        #expect(sent2.commands == [.row(task: "t2", .wontDo)])
+        #expect(!state2.isWritten("suggested:t2"))
     }
 }
 #endif

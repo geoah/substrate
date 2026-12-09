@@ -283,7 +283,7 @@ extension DayEngine {
         let gone = day.unrelated[dossier.path] ?? []
         var seen: Set<String> = []
         return (dossier.links.filter { !gone.contains($0.id) }.compactMap(\.task) + dossier.between).compactMap { id in
-            seen.insert(id).inserted ? day.task(id) : nil
+            seen.insert(id).inserted ? tasksByID[id] : nil
         }.filter { $0.isOpen || $0.isProposed }
     }
 

@@ -600,7 +600,7 @@ public struct LinkedRecords: Equatable, Sendable {
     ) async -> Bool {
         do {
             let page = try await client.listAll(ListQuery(kinds: kinds, first: 200), limit: limit)
-            await cache?.listed(page, kinds: kinds, from: bookmark)
+            await cache?.listed(page, kinds: kinds, from: bookmark, replacingAll: true)
             try? await outbox?.saw(Dictionary(page.records.map { (RecordFold.key($0.kind, $0.id), $0.version) }) { a, _ in a })
             var cursor: WatchCursor?
             if let bookmark { cursor = await cache?.cursor ?? bookmark }

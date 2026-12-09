@@ -163,7 +163,9 @@ public struct Discovery: Codable, Equatable, Sendable {
     public var linked: [String] {
         var out = TodayKinds.linkable.filter(present.contains)
         for kind in series.sorted() where !out.contains(kind) { out.append(kind) }
-        if memoryRelations == true && !out.contains(TodayKinds.memoryRelation) { out.append(TodayKinds.memoryRelation) }
+        // `mneme.rxtx.dev/memory/relation` is probed (`memoryRelations`) but intentionally omitted
+        // from `linked`: the knowledge graph holds 30k+ rows (exceeding `LinkedRecords.readLimit`)
+        // and generates continuous write traffic that floods the watch stream.
         if let prep = prepBriefKind, !prep.isEmpty, !out.contains(prep) { out.append(prep) }
         if let projectBrief = projectBriefKind, !projectBrief.isEmpty, !out.contains(projectBrief) { out.append(projectBrief) }
         if let attachment = attachmentKind, !attachment.isEmpty, !out.contains(attachment) { out.append(attachment) }

@@ -188,7 +188,7 @@ final class PaneViewState {
     /// seen open again between its command and its record.
     private var written: [String: TodayCommand] = [:]
     /// How long a thing stays drawn finished when the day does not follow.
-    private static let patience: Duration = .seconds(4)
+    private static let patience: Duration = .seconds(12)
     /// What the day has followed and is moving out of its place.
     @ObservationIgnored private var leaving: Set<String> = []
     /// How long a thing takes to leave its place (`Motion`), and a little more.
@@ -222,9 +222,18 @@ final class PaneViewState {
     /// over the task the owner just kept.
     func finish(_ command: TodayCommand, deliver: @escaping @MainActor (TodayCommand) -> Void) {
         self.deliver = deliver
-        if let kept = command.takesBack, finishing.command(kept) != nil { takeBack(kept) }
+        if let kept = command.takesBack {
+            if written[kept] != nil { return }
+            if finishing.command(kept) != nil { takeBack(kept) }
+        }
         // What finishes nothing goes at once, and moves nothing that is drawn from what waits.
-        guard command.finishing != nil else { return deliver(command) }
+        guard command.finishing != nil else {
+            if let key = command.immediateKey {
+                guard written[key] == nil else { return }
+                withAnimation(motion) { linger(key, command) }
+            }
+            return deliver(command)
+        }
         // The control becomes its countdown, and the other way of finishing the thing steps back.
         guard withAnimation(motion, { finishing.begin(command, at: now) }) else { return deliver(command) }
         begun += 1
@@ -243,6 +252,11 @@ final class PaneViewState {
         finishing.cancel(key)
         withAnimation(motion) { beat += 1 }
         schedule()
+    }
+
+    func isWritten(_ key: String) -> Bool {
+        _ = beat
+        return written[key] != nil
     }
 
     func phase(_ key: String) -> Finishing.Phase? {
@@ -293,6 +307,7 @@ final class PaneViewState {
         wake?.cancel()
         wake = nil
         for command in finishing.flush() {
+            if let key = command.finishing { linger(key, command) }
             deliver(command)
             sent += 1
         }

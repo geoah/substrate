@@ -75,7 +75,7 @@ extension DayEngine {
     // MARK: Steps
 
     /// The task a task is a step of, where it is among the records.
-    func parent(of task: TaskItem) -> TaskItem? { steps.parents[task.id].flatMap(day.task) }
+    func parent(of task: TaskItem) -> TaskItem? { steps.parents[task.id].flatMap { tasksByID[$0] } }
 
     func isStep(_ task: TaskItem) -> Bool { steps.parents[task.id] != nil }
 
@@ -86,7 +86,7 @@ extension DayEngine {
     /// A task's steps as they are drawn: open or done. A step dropped, or
     /// only suggested, is not one, and nor is what is under it.
     func stepsOf(_ task: TaskItem) -> [TaskItem] {
-        (steps.children[task.id] ?? []).compactMap(day.task).filter { $0.isOpen || $0.status == .done }
+        (steps.children[task.id] ?? []).compactMap { tasksByID[$0] }.filter { $0.isOpen || $0.status == .done }
     }
 
     /// A task and every step under it, each with how far under the task
