@@ -25,6 +25,17 @@ public enum TodayPresenter {
         if let notes = state.notes, notes.day == day.today { day.notes = notes }
         day.exchanges = state.exchanges
         day.threads = state.threads
+        var summaries: [String: ChatThreadSummary] = [:]
+        for record in state.windows.chatThreads {
+            if let summary = ChatThreadSummary(record) {
+                summaries[summary.id] = summary
+            }
+        }
+        day.chatThreads = summaries
+        for (scope, threadID) in state.windows.openingBindings where day.threads[scope] == nil {
+            let timestamp = summaries[threadID]?.updatedAt ?? state.windows.readAt ?? now
+            day.threads[scope] = MossThread(thread: threadID, at: timestamp)
+        }
         day.reachable = state.reachable && state.linked.link?.online != false
         // Read from the device, and not in the first read of a repository it kept nothing of: the read with no
         // bookmark to resume the watch from (`LinkedRecordsState.cursor`).

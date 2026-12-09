@@ -141,6 +141,10 @@ import FoundationNetworking
         posts.on("POST", "/api/v1/records", status: 429, json: #"{"error":{"code":"rate_limited","message":"slow down"}}"#)
         await #expect(throws: ServerError.self) { try await client(posts).create("a.example.com/tasks/task", properties: [:]) }
         #expect(posts.sent("POST", "/api/v1/records").count == 1)
+
+        let idQuery = ListQuery(kinds: ["a.example.com/llm/message"], ids: ["today:task:1", "today:meeting:2"], first: 50)
+        let filterObject = idQuery.filter.object ?? [:]
+        #expect(filterObject["ids"]?.array?.compactMap(\.text) == ["today:task:1", "today:meeting:2"])
     }
 
     /// One list page of tasks, as the server answers it.

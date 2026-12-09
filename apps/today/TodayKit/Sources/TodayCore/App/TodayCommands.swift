@@ -21,9 +21,16 @@ public extension TodayApp {
         var drafts = state.drafts
         var out: [Event] = []
 
-        /// A write goes to the outbox only where the repository holds its kind.
+        /// A write goes to the outbox only where the repository holds its kind
+        /// or the client already holds records of that kind.
         func wrote(_ write: LocalWrite) {
-            let entries = write.entries.filter { $0.kind == TodayKinds.patchRequest || $0.kind == TodayKinds.approval || day.discovery.holds($0.kind) }
+            let entries = write.entries.filter { entry in
+                entry.kind == TodayKinds.patchRequest
+                    || entry.kind == TodayKinds.approval
+                    || day.discovery.holds(entry.kind)
+                    || day.attachments.contains(where: { $0.kind == entry.kind })
+                    || day.playbooks.contains(where: { $0.kind == entry.kind })
+            }
             guard !entries.isEmpty else { return }
             out.append(.records(.wrote(LocalWrite(entries: entries, replacing: write.replacing))))
         }
@@ -679,12 +686,12 @@ public extension TodayApp {
                 day: day, state: state, out: &out)
         case let .runAttachment(id, version):
             let existing = day.attachments.first { $0.id == id }
-            let kind = (day.discovery.attachmentKind?.isEmpty == false ? day.discovery.attachmentKind : nil) ?? existing?.kind
+            let kind = existing?.kind ?? (day.discovery.attachmentKind?.isEmpty == false ? day.discovery.attachmentKind : nil)
             guard let kind, !kind.isEmpty, day.discovery.holds(kind) || existing != nil else { break }
             wrote(writes.runAttachment(kind: kind, id: id, version: existing?.version ?? version))
         case let .skipAttachment(id, version):
             let existing = day.attachments.first { $0.id == id }
-            let kind = (day.discovery.attachmentKind?.isEmpty == false ? day.discovery.attachmentKind : nil) ?? existing?.kind
+            let kind = existing?.kind ?? (day.discovery.attachmentKind?.isEmpty == false ? day.discovery.attachmentKind : nil)
             guard let kind, !kind.isEmpty, day.discovery.holds(kind) || existing != nil else { break }
             wrote(writes.skipAttachment(kind: kind, id: id, version: existing?.version ?? version))
         case let .togglePlaybook(id, version, enabled):

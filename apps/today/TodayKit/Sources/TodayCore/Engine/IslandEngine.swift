@@ -657,9 +657,11 @@ extension DayEngine {
         var seenActions: Set<String> = []
         for attachment in attachments where attachment.status != .skipped {
             for action in attachment.actions where seenActions.insert(action.id).inserted {
-                actions.append(action)
+                actions.append(enrichAction(action))
             }
         }
+        let meetingScope = "meeting:\(meeting.id)"
+        let existingMossThread = day.threads[meetingScope]?.thread
         if !actions.contains(where: { $0.kind == .mnemechat }) {
             let summaryText = primary?.summary ?? dossier?.purpose
             let prompt =
@@ -667,13 +669,22 @@ extension DayEngine {
                 ?? "Help me prepare for or follow up on \"\(meeting.title)\" (\(clock(meeting.start))–\(clock(meeting.end)))."
             actions.append(
                 ContextAttachment.Action(
-                    id: "default-mneme-meeting-\(meeting.id)", kind: .mnemechat, label: "Ask Mneme", prompt: prompt))
+                    id: "default-mneme-meeting-\(meeting.id)", kind: .mnemechat, label: "Ask Moss", prompt: prompt))
         }
 
         let summary =
             primary?.summary.flatMap { $0.isEmpty ? nil : $0 }
             ?? attachments.compactMap(\.summary).first(where: { !$0.isEmpty })
             ?? dossier?.purpose
+
+        let conversations = linkedConversations(
+            scope: meetingScope,
+            name: meeting.title,
+            about: [],
+            lead: "Meeting: \(meeting.title) (\(clock(meeting.start))–\(clock(meeting.end)))",
+            existingMossThread: existingMossThread,
+            sessions: []
+        )
 
         return MeetingInlineContext(
             id: meeting.id,
@@ -684,7 +695,8 @@ extension DayEngine {
             sections: sections,
             actions: actions,
             attachments: attachments,
-            dossierID: dossier?.id
+            dossierID: dossier?.id,
+            conversations: conversations
         )
     }
 
@@ -802,7 +814,7 @@ extension DayEngine {
         var seenActions: Set<String> = []
         for attachment in attachments where attachment.status != .skipped {
             for action in attachment.actions where seenActions.insert(action.id).inserted {
-                actions.append(action)
+                actions.append(enrichAction(action))
             }
         }
 
@@ -880,6 +892,8 @@ extension DayEngine {
             )
         }
 
+        let taskScope = "task:\(task.id)"
+        let existingMossThread = day.threads[taskScope]?.thread
         if !actions.contains(where: { $0.kind == .mnemechat }) {
             let prompt =
                 summary.map { "Help with task \"\(task.name)\".\n\nContext: \($0)" }
@@ -888,11 +902,20 @@ extension DayEngine {
                 ContextAttachment.Action(
                     id: "default-mneme-\(task.id)",
                     kind: .mnemechat,
-                    label: "Ask Mneme",
+                    label: "Ask Moss",
                     prompt: prompt
                 )
             )
         }
+
+        let conversations = linkedConversations(
+            scope: taskScope,
+            name: task.name,
+            about: [task.path],
+            lead: nil,
+            existingMossThread: existingMossThread,
+            sessions: matchingSessions
+        )
 
         return TaskInlineContext(
             id: task.id,
@@ -904,8 +927,94 @@ extension DayEngine {
             actions: actions,
             summary: summary,
             badge: primaryAttachment?.badge,
-            t3Project: projectName
+            t3Project: projectName,
+            conversations: conversations
         )
+    }
+
+    /// Resolves linked Moss threads and coding sessions into clickable child conversation summaries.
+    private func linkedConversations(
+        scope: String,
+        name: String,
+        about: [String],
+        lead: String?,
+        existingMossThread: String?,
+        sessions: [AgentSession]
+    ) -> [LinkedAgentThread] {
+        var result: [LinkedAgentThread] = []
+        if let threadID = existingMossThread, !threadID.isEmpty {
+            let summary = day.chatThreads[threadID]
+            let title = (summary?.subject.isEmpty == false ? summary?.subject : nil) ?? name
+            let preview = summary?.lastReply?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let door = ChatDoor(
+                scope: scope,
+                agent: TodayKinds.assistant,
+                thread: threadID,
+                name: name,
+                sends: day.reachable,
+                about: about,
+                lead: lead
+            )
+            result.append(
+                LinkedAgentThread(
+                    id: "moss:\(threadID)",
+                    provider: .moss,
+                    title: title,
+                    preview: preview?.isEmpty == false ? preview : "Open conversation with Moss",
+                    status: summary?.status,
+                    updatedAt: summary?.updatedAt ?? day.threads[scope]?.at,
+                    chatDoor: door
+                )
+            )
+        }
+        for session in sessions {
+            let preview = [session.question, session.lastLine]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            let provider: LinkedAgentThread.Provider =
+                (session.tool?.localizedCaseInsensitiveContains("t3") == true
+                    || session.url?.localizedCaseInsensitiveContains("t3") == true
+                    || session.resolvedThreadID != nil)
+                ? .t3 : .other
+            result.append(
+                LinkedAgentThread(
+                    id: "session:\(session.id)",
+                    provider: provider,
+                    title: session.name,
+                    preview: preview,
+                    status: session.state.rawValue,
+                    updatedAt: session.lastActive,
+                    url: session.url
+                )
+            )
+        }
+        return result
+    }
+
+    /// Normalizes action labels ("Ask Mneme" -> "Ask Moss") and adds truncated PR titles
+    /// onto bare `"Open PR #1234"` actions using `action.summary` or indexed PR records.
+    private func enrichAction(_ action: ContextAttachment.Action) -> ContextAttachment.Action {
+        var copy = action
+        copy.label = ContextAttachment.Action.normalizeLabel(action.label)
+        guard copy.kind == .openurl else { return copy }
+        var hint = copy.summary
+        if (hint ?? "").isEmpty, let url = copy.url,
+            let pullMatch = url.range(of: #"/pull/(\d+)"#, options: .regularExpression)
+        {
+            let numberText = url[pullMatch].replacingOccurrences(of: "/pull/", with: "")
+            let prNumber = Int(numberText)
+            if let briefMatch = day.projectBriefs.values.flatMap(\.openPRs).first(where: {
+                $0.url == url || (prNumber != nil && $0.number == prNumber)
+            }) {
+                hint = briefMatch.title
+            } else if let recordMatch = day.recentSources.first(where: {
+                $0["htmlUrl"]?.text == url || $0["url"]?.text == url || (prNumber != nil && $0["number"]?.int == prNumber)
+            }) {
+                hint = recordMatch["title"]?.text ?? recordMatch.title
+            }
+        }
+        copy.label = copy.displayLabel(titleHint: hint)
+        return copy
     }
 
     private func buildProjectTree(

@@ -1128,4 +1128,118 @@ struct ChiefOfStaffUITests {
         #expect(!app.island.now.queuedAttachments.contains { $0.id == "att-day-extra" })
         #expect(app.island.now.queuedAttachments.contains { $0.id == "att-day-queued" })
     }
+
+    @Test func citationsPRTitleTruncationAskMossNamingAndLinkedConversationsWork() throws {
+        var state = TodayFixtures.state(at: "11:30")
+        let taskRecord = TodayFixtures.task("t-pr", "Review ownership PR", created: TodayFixtures.at("09:00"))
+        state.linked.records[RecordFold.key(taskRecord.kind, taskRecord.id)] = taskRecord
+
+        let attachment = Record(
+            id: "att-pr",
+            kind: "~/prep/attachment",
+            properties: [
+                "target": .string("substrate.reamde.dev/tasks/task/t-pr"),
+                "phase": "brief",
+                "status": "ready",
+                "title": "PR brief",
+                "summary": "Review [1] and confirm [2] before merge.",
+                "citations": .array([
+                    .object([
+                        "index": 1,
+                        "title": "PR #116573",
+                        "kind": "pr",
+                        "url": "https://github.com/org/repo/pull/116573",
+                    ]),
+                    .object([
+                        "index": 2,
+                        "title": "Review ownership PR",
+                        "kind": "task",
+                        "path": "substrate.reamde.dev/tasks/task/t-pr",
+                    ]),
+                ]),
+                "actions": .array([
+                    .object([
+                        "id": "open-pr",
+                        "kind": "openurl",
+                        "label": "Open PR #116573",
+                        "summary": "Ownership: review the policy before merging this pull request into main",
+                        "url": "https://github.com/org/repo/pull/116573",
+                    ]),
+                    .object([
+                        "id": "ask-legacy",
+                        "kind": "mnemechat",
+                        "label": "Ask Mneme",
+                        "prompt": "Check PR status",
+                    ]),
+                ]),
+            ],
+            version: 1
+        )
+        state.linked.records[RecordFold.key(attachment.kind, attachment.id)] = attachment
+
+        let mossThread = Record(
+            id: "thr-moss-1",
+            kind: TodayKinds.thread,
+            properties: [
+                "agent": .string(TodayKinds.assistant),
+                "mode": "chat",
+                "subject": "Ownership PR check",
+                "lastReply": "Looks ready once CI is green.",
+                "status": "ok",
+            ],
+            version: 1
+        )
+        state.windows.chatThreads = [mossThread]
+        state.windows.openingBindings["task:t-pr"] = "thr-moss-1"
+
+        let app = TodayFixtures.present(state, at: "11:30")
+        let decodedAttachment = try #require(app.island.attachments.first { $0.id == "att-pr" })
+        #expect(decodedAttachment.citations.count == 2)
+        #expect(decodedAttachment.citations.first?.url == "https://github.com/org/repo/pull/116573")
+
+        let ctx = try #require(app.island.taskContexts["t-pr"])
+        let openPRAction = try #require(ctx.actions.first { $0.id == "open-pr" })
+        #expect(openPRAction.label.hasPrefix("PR #116573: Ownership:"))
+        #expect(openPRAction.label.hasSuffix("…"))
+        #expect(ctx.actions.contains { $0.id == "ask-legacy" && $0.label == "Ask Moss" })
+
+        let mossConv = try #require(ctx.conversations.first { $0.provider == LinkedAgentThread.Provider.moss })
+        #expect(mossConv.chatDoor?.thread == "thr-moss-1")
+        #expect(mossConv.preview == "Looks ready once CI is green.")
+    }
+
+    @Test func runAttachmentOptimisticWriteStampsUpdatedAtAndRequestedStatus() async throws {
+        let existingBrief = Record(
+            id: "att-day-20261119",
+            kind: "~/prep/attachment",
+            properties: [
+                "phase": "digest",
+                "status": "ready",
+                "badge": "Morning brief",
+                "title": "Morning brief",
+                "updatedAt": .string(TodayFixtures.stamp(TodayFixtures.at("07:31"))),
+            ],
+            version: 4
+        )
+        let harness = ControllerHarness(
+            TodayFixtures.app,
+            clock: TestClock(now: TodayFixtures.at("19:05")),
+            environment: AppEnvironment.testing(clock: TestClock(now: TodayFixtures.at("19:05"))),
+            performsEffects: false
+        )
+        await startLoad(harness, "19:05") { st in
+            st.discovery = TodayCore.Discovery(
+                present: TodayKinds.linkable,
+                attachmentKind: "~/prep/attachment",
+                playbookKind: "~/prep/playbook"
+            )
+            st.linked.records[RecordFold.key(existingBrief.kind, existingBrief.id)] = existingBrief
+        }
+        harness.clearTrace()
+        await harness.send(.runAttachment(id: "att-day-20261119", version: 4))
+        let entries = startWrites(harness).flatMap(\.entries)
+        let entry = try #require(entries.first { $0.kind == "~/prep/attachment" && $0.recordID == "att-day-20261119" })
+        #expect(entry.properties?["status"] == .string("requested"))
+        #expect(entry.properties?["updatedAt"] != nil)
+    }
 }

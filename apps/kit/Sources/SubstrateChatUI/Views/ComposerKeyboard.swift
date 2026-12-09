@@ -48,13 +48,26 @@ extension ComposerKeys.Device {
 
 extension View {
     /// On the Send button: its help and its hint name Command-Return where
-    /// a hardware keyboard is expected, a Mac and an iPad.
+    /// a hardware keyboard is expected, a Mac and an iPad. On iOS/iPadOS,
+    /// register ⌘Return as a keyboard shortcut on the Send button itself
+    /// so UIKit dispatches it while a multiline UITextView holds focus.
     @ViewBuilder func sendShortcut(on device: ComposerKeys.Device) -> some View {
+        #if os(iOS)
+        Group {
+            if let help = ComposerKeys.sendHelp(on: device), let hint = ComposerKeys.sendHint(on: device) {
+                self.help(help).accessibilityHint(hint)
+            } else {
+                self
+            }
+        }
+        .keyboardShortcut(.return, modifiers: .command)
+        #else
         if let help = ComposerKeys.sendHelp(on: device), let hint = ComposerKeys.sendHint(on: device) {
             self.help(help).accessibilityHint(hint)
         } else {
             self
         }
+        #endif
     }
 }
 #endif

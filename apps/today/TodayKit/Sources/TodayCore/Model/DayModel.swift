@@ -2130,13 +2130,76 @@ public struct ContextAttachment: Codable, Equatable, Hashable, Sendable, Identif
         public var payload: JSONObject?
         public var requiresApproval: Bool
 
+        /// Normalizes legacy assistant naming ("Ask Mneme" -> "Ask Moss").
+        public static func normalizeLabel(_ raw: String) -> String {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.caseInsensitiveCompare("Ask Mneme") == .orderedSame { return "Ask Moss" }
+            if trimmed.range(of: #"^Ask\s+Mneme\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
+                return trimmed.replacingOccurrences(
+                    of: "Mneme",
+                    with: "Moss",
+                    options: .caseInsensitive,
+                    range: trimmed.startIndex ..< trimmed.index(trimmed.startIndex, offsetBy: min(trimmed.count, 12))
+                )
+            }
+            return trimmed.isEmpty ? raw : trimmed
+        }
+
+        /// Formats a user-facing button/link label, enriching bare `"Open PR #1234"`
+        /// labels with a truncated PR title from `titleHint` or `summary`.
+        public func displayLabel(titleHint: String? = nil) -> String {
+            let base = Self.normalizeLabel(label)
+            guard kind == .openurl else { return base }
+            return Self.formatPRLabel(base: base, url: url, titleHint: titleHint ?? summary)
+        }
+
+        public var displayLabel: String {
+            displayLabel(titleHint: nil)
+        }
+
+        public static func formatPRLabel(base: String, url: String?, titleHint: String?) -> String {
+            let trimmedBase = base.trimmingCharacters(in: .whitespacesAndNewlines)
+            let isBarePR: Bool =
+                trimmedBase.range(of: #"^(?:open\s+)?pr(?:\s+#?\d+)?$"#, options: [.regularExpression, .caseInsensitive]) != nil
+            guard isBarePR else { return trimmedBase }
+
+            var numberPart: String?
+            if let range = trimmedBase.range(of: #"#\d+"#, options: .regularExpression) {
+                numberPart = String(trimmedBase[range])
+            } else if let url, let match = url.range(of: #"/pull/(\d+)"#, options: .regularExpression) {
+                let digits = url[match].replacingOccurrences(of: "/pull/", with: "")
+                if !digits.isEmpty { numberPart = "#\(digits)" }
+            }
+
+            let rawHint = titleHint?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            var cleanedHint = rawHint
+            if let numberPart {
+                let prefixPattern = #"^(?:open\s+)?pr\s*"# + NSRegularExpression.escapedPattern(for: numberPart) + #"\s*[:\-–—]?\s*"#
+                cleanedHint = cleanedHint.replacingOccurrences(of: prefixPattern, with: "", options: [.regularExpression, .caseInsensitive])
+            }
+            cleanedHint = cleanedHint.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanedHint.isEmpty, cleanedHint.caseInsensitiveCompare(trimmedBase) != .orderedSame else {
+                if let numberPart { return "PR \(numberPart)" }
+                return trimmedBase
+            }
+            let maxTitleLength = 34
+            let truncated =
+                cleanedHint.count > maxTitleLength
+                ? String(cleanedHint.prefix(maxTitleLength)).trimmingCharacters(in: .whitespacesAndNewlines) + "\u{2026}"
+                : cleanedHint
+            if let numberPart {
+                return "PR \(numberPart): \(truncated)"
+            }
+            return "PR: \(truncated)"
+        }
+
         public init(
             id: String, kind: Kind, label: String, summary: String? = nil, url: String? = nil, callable: String? = nil,
             prompt: String? = nil, copyText: String? = nil, payload: JSONObject? = nil, requiresApproval: Bool = false
         ) {
             self.id = id
             self.kind = kind
-            self.label = label
+            self.label = Self.normalizeLabel(label)
             self.summary = summary
             self.url = url
             self.callable = callable
@@ -2151,7 +2214,7 @@ public struct ContextAttachment: Codable, Equatable, Hashable, Sendable, Identif
             id = try values.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString.lowercased()
             let rawKind = try? values.decodeIfPresent(String.self, forKey: .kind)
             kind = Kind.parse(rawKind)
-            label = try values.decodeIfPresent(String.self, forKey: .label) ?? "Run"
+            label = Self.normalizeLabel(try values.decodeIfPresent(String.self, forKey: .label) ?? "Run")
             summary = try values.decodeIfPresent(String.self, forKey: .summary)
             url = try values.decodeIfPresent(String.self, forKey: .url)
             callable = try values.decodeIfPresent(String.self, forKey: .callable)
@@ -2166,7 +2229,7 @@ public struct ContextAttachment: Codable, Equatable, Hashable, Sendable, Identif
             guard !label.isEmpty else { return nil }
             self.id = pickValue(value, ["id"])?.text ?? "action-\(index)"
             self.kind = Kind.parse(pickValue(value, ["kind", "type"])?.text)
-            self.label = label
+            self.label = Self.normalizeLabel(label)
             self.summary = pickValue(value, ["summary", "description"])?.text
             self.url = pickValue(value, ["url", "href"])?.text
             self.callable = pickValue(value, ["callable", "function"])?.referencePath ?? pickValue(value, ["callable", "function"])?.text
@@ -2193,6 +2256,7 @@ public struct ContextAttachment: Codable, Equatable, Hashable, Sendable, Identif
     public var sections: [Section]
     public var actions: [Action]
     public var sources: [String]
+    public var citations: [ProjectBrief.Citation]
     public var updatedAt: Date?
     public var error: String?
 
@@ -2213,6 +2277,7 @@ public struct ContextAttachment: Codable, Equatable, Hashable, Sendable, Identif
         sections: [Section] = [],
         actions: [Action] = [],
         sources: [String] = [],
+        citations: [ProjectBrief.Citation] = [],
         updatedAt: Date? = nil,
         error: String? = nil
     ) {
@@ -2232,6 +2297,7 @@ public struct ContextAttachment: Codable, Equatable, Hashable, Sendable, Identif
         self.sections = sections
         self.actions = actions
         self.sources = sources
+        self.citations = citations
         self.updatedAt = updatedAt
         self.error = error
     }
@@ -2256,6 +2322,7 @@ public struct ContextAttachment: Codable, Equatable, Hashable, Sendable, Identif
         sections = try values.decodeIfPresent([Section].self, forKey: .sections) ?? []
         actions = try values.decodeIfPresent([Action].self, forKey: .actions) ?? []
         sources = try values.decodeIfPresent([String].self, forKey: .sources) ?? []
+        citations = try values.decodeIfPresent([ProjectBrief.Citation].self, forKey: .citations) ?? []
         updatedAt = try values.decodeIfPresent(Date.self, forKey: .updatedAt)
         error = try values.decodeIfPresent(String.self, forKey: .error)
     }
@@ -2285,11 +2352,49 @@ public struct ContextAttachment: Codable, Equatable, Hashable, Sendable, Identif
         sources = (pickValue(record, "sources")?.array ?? []).compactMap {
             $0.referencePath ?? $0.text ?? pickValue($0, ["path", "ref"])?.referencePath ?? pickValue($0, ["path", "ref"])?.text
         }
+        citations = (pickValue(record, "citations")?.array ?? []).enumerated().compactMap {
+            ProjectBrief.Citation($0.element, fallbackIndex: $0.offset + 1)
+        }
         updatedAt = pickValue(record, "updatedAt", "updated_at")?.text.flatMap(Timestamp.parse) ?? record.updatedDate
         error = pickValue(record, "error")?.text
     }
 
     public var isActionableQueue: Bool { status == .queued || status == .requested || status == .running || status == .waiting }
+}
+
+/// Persisted Moss chat thread summary (`substrate.reamde.dev/llm/thread`) for cross-device linking.
+public struct ChatThreadSummary: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var agent: String?
+    public var subject: String
+    public var lastReply: String?
+    public var status: String
+    public var updatedAt: Date?
+    public var waitingOnPerson: Int
+
+    public init(
+        id: String, agent: String? = nil, subject: String, lastReply: String? = nil,
+        status: String = "ok", updatedAt: Date? = nil, waitingOnPerson: Int = 0
+    ) {
+        self.id = id
+        self.agent = agent
+        self.subject = subject
+        self.lastReply = lastReply
+        self.status = status
+        self.updatedAt = updatedAt
+        self.waitingOnPerson = waitingOnPerson
+    }
+
+    public init?(_ record: Record) {
+        guard record.deletedAt == nil, record.kind == TodayKinds.thread, !record.id.isEmpty else { return nil }
+        id = record.id
+        agent = record["agent"]?.referencePath ?? record["agent"]?.text
+        subject = record["subject"]?.text ?? record.title ?? "Chat with Moss"
+        lastReply = record["lastReply"]?.text
+        status = record["status"]?.text ?? "ok"
+        updatedAt = record["finishedAt"]?.text.flatMap(Timestamp.parse) ?? record.updatedDate
+        waitingOnPerson = record["waitingOnPerson"]?.int ?? 0
+    }
 }
 
 /// Chief of Staff automation playbook (`~/prep/playbook`).

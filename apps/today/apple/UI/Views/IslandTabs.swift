@@ -1870,6 +1870,20 @@ struct IslandTasksTab: View {
                     Text("\(node.rows.count)")
                         .font(sizes.font(.caption, weight: .semibold).monospacedDigit())
                         .foregroundStyle(.inkSecond)
+                    let addProjectID: String? = (node.id == TodayKinds.unfiled || node.id == OpenTasksPage.noProject) ? nil : node.id
+                    Button {
+                        nav.openCommand(mode: .add, projectID: addProjectID)
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(sizes.font(.caption, weight: .semibold))
+                            .foregroundStyle(.inkSecond)
+                            .frame(width: 24, height: 24)
+                            .background(TodayLook.ink.color.opacity(scheme == .dark ? 0.12 : 0.06), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("New task in \(node.name)")
+                    .accessibilityLabel("New task in \(node.name)")
                 }
 
                 if hasSecondaryMeta {
@@ -2080,6 +2094,7 @@ struct IslandTasksTab: View {
             onToggleSubtasks: row.steps.isEmpty ? nil : { nav.flip(drawerID) },
             suggestions: suggestions,
             onInspectSuggestion: { nav.openDetail(.approval($0), from: .tasks) },
+            conversations: context?.conversations ?? [],
             action: { nav.flip(drawerID) },
             lead: {
                 IslandTypeBadge(symbol: badge.symbol, tone: badge.tone, sparkle: !suggestions.isEmpty || !(context?.attachments.isEmpty ?? true))
@@ -2197,39 +2212,34 @@ struct IslandTasksTab: View {
                 }
             }
 
-            if let links = context?.links, !links.isEmpty {
-                IslandContextLinksStrip(links: links, sourceTab: .tasks)
-            }
+            let citations = context?.attachments.flatMap(\.citations) ?? []
+            let existingMossThread = context?.conversations.first(where: { $0.provider == LinkedAgentThread.Provider.moss })?.chatDoor?.thread
 
             if let summary = context?.summary, !summary.isEmpty {
-                RecordMarkdownText(summary)
+                IslandCitedMarkdownText(text: summary, citations: citations)
                     .font(sizes.text.footnote)
                     .foregroundStyle(.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            if !citations.isEmpty || !(context?.links.isEmpty ?? true) {
+                IslandCitationsDisclosure(citations: citations, links: context?.links ?? [], sourceTab: .tasks)
+            }
+
             if let sections = context?.sections, !sections.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(sections) { section in
-                        IslandContextSectionView(section: section)
+                        IslandContextSectionView(section: section, citations: citations)
                     }
                 }
             }
 
             if let prep = context?.prep, prep.status == .ready, !prep.actions.isEmpty {
                 HStack(spacing: 8) {
-                    Button {
+                    IslandActionButton(symbol: "checkmark.seal.fill", label: "Approve", prominent: true) {
                         let payloads = Dictionary(uniqueKeysWithValues: prep.actions.map { ($0.id, $0.payload) })
                         pane.send(.executeAllPrepActions(task: row.id, prepID: prep.id, payloads: payloads))
-                    } label: {
-                        Label("Approve", systemImage: "checkmark.seal.fill")
-                            .font(sizes.font(.caption2, weight: .semibold))
-                            .foregroundStyle(Color.onAction)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(Color.action, in: Capsule())
                     }
-                    .buttonStyle(.plain)
                     Text("\(prep.actions.count) drafted action\(prep.actions.count == 1 ? "" : "s")")
                         .font(sizes.font(.caption2))
                         .foregroundStyle(.inkSecond)
@@ -2245,7 +2255,8 @@ struct IslandTasksTab: View {
                 defaultScope: "task:\(row.id)",
                 defaultProject: context?.t3Project,
                 primaryTaskID: row.id,
-                primaryListID: project?.id
+                primaryListID: project?.id,
+                existingMossThread: existingMossThread
             )
 
             HStack {
@@ -2869,18 +2880,23 @@ struct IslandUpdatesTab: View {
                 }
                 Spacer(minLength: 4)
             }
-            if !attachment.links.isEmpty {
-                IslandContextLinksStrip(links: attachment.links, sourceTab: .updates)
-            }
             if let summary = attachment.summary, !summary.isEmpty {
-                RecordMarkdownText(summary)
+                IslandCitedMarkdownText(text: summary, citations: attachment.citations)
                     .font(sizes.text.footnote)
                     .foregroundStyle(.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if !attachment.citations.isEmpty || !attachment.links.isEmpty || !attachment.sources.isEmpty {
+                IslandCitationsDisclosure(
+                    citations: attachment.citations,
+                    links: attachment.links,
+                    sources: attachment.sources,
+                    sourceTab: .updates
+                )
+            }
             if !attachment.sections.isEmpty {
                 ForEach(attachment.sections) { section in
-                    IslandContextSectionView(section: section)
+                    IslandContextSectionView(section: section, citations: attachment.citations)
                 }
             }
             if let app, !attachment.actions.isEmpty {

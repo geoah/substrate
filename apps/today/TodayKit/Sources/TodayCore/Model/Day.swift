@@ -290,6 +290,8 @@ public struct Day: Sendable {
     public var exchanges: [Exchange] = []
     /// The thread each conversation with the assistant is in, by its scope.
     public var threads: [String: MossThread] = [:]
+    /// Persisted chat thread metadata (`llm/thread`), keyed by thread id.
+    public var chatThreads: [String: ChatThreadSummary] = [:]
     /// False once the assistant could not be reached and until it answers.
     public var reachable = true
     /// Whether the records the day is drawn from were read: false while

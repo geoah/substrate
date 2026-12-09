@@ -273,8 +273,11 @@ public struct ChatSessionView: View {
     }
 
     /// Pre-populates the composer once without sending so the user can review and send.
+    /// Only applies to newly created threads; existing threads open directly to their history.
     private func prefill(to key: ChildKey) {
-        guard !drafted, let words = takeDraft?(), !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !drafted, thread == nil, !found, finding == nil,
+            let words = takeDraft?(), !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return }
         drafted = true
         host.send(.fill(words), to: key)
     }

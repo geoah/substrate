@@ -678,6 +678,100 @@ struct IslandNestedSuggestionRow: View {
     }
 }
 
+struct IslandNestedConversationRow: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.pane) private var pane
+
+    var conversation: LinkedAgentThread
+
+    #if os(macOS)
+    @State private var hovering = false
+    #else
+    private let hovering = false
+    #endif
+
+    private var leadWidth: CGFloat { max(sizes.leadBox, 32) }
+
+    var body: some View {
+        let accent: Color =
+            switch conversation.provider {
+            case .moss: .mossWords
+            case .t3, .other: .accentColor
+            }
+        let stripe: Color =
+            switch conversation.provider {
+            case .moss: TodayLook.moss.color.opacity(0.7)
+            case .t3, .other: Color.accentColor.opacity(0.6)
+            }
+        let trailingSymbol = conversation.chatDoor != nil ? "chevron.right" : "arrow.up.right.square"
+
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+            Button {
+                if let door = conversation.chatDoor {
+                    pane.chat?(door, nil)
+                } else if let url = conversation.url, !url.isEmpty {
+                    pane.openURL(url)
+                }
+            } label: {
+                HStack(alignment: .center, spacing: 12) {
+                    HStack(spacing: 5) {
+                        Capsule()
+                            .fill(stripe)
+                            .frame(width: 2, height: 18)
+                        Image(systemName: conversation.provider.symbol)
+                            .font(.system(size: 11 * min(sizes.scale, 1.2), weight: .semibold))
+                            .foregroundStyle(accent)
+                    }
+                    .frame(width: leadWidth, alignment: .trailing)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(conversation.provider.label)
+                                .font(sizes.font(.caption2, weight: .bold))
+                                .foregroundStyle(accent)
+                            if conversation.title.caseInsensitiveCompare(conversation.provider.label) != .orderedSame {
+                                Text(conversation.title)
+                                    .font(sizes.text.footnote.weight(.medium))
+                                    .foregroundStyle(.ink)
+                                    .lineLimit(1)
+                            }
+                        }
+                        if let preview = conversation.preview, !preview.isEmpty {
+                            Text(stripInlineMarkdown(preview))
+                                .font(sizes.text.footnote)
+                                .foregroundStyle(.inkSecond)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: trailingSymbol)
+                        .font(sizes.text.footnote.weight(.semibold))
+                        .foregroundStyle(.inkQuiet)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(
+                    hovering
+                        ? TodayLook.ink.color.opacity(0.035)
+                        : TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.35 : 0.45),
+                    in: Rectangle()
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(conversation.chatDoor == nil && (conversation.url ?? "").isEmpty)
+            #if os(macOS)
+            .onHover { hovering = $0 }
+            #endif
+        }
+    }
+}
+
 struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
     @Environment(\.sizes) private var sizes
     var title: String
@@ -699,6 +793,7 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
     var onToggleSubtasks: (() -> Void)? = nil
     var suggestions: [ApprovalPresentation] = []
     var onInspectSuggestion: ((ApprovalPresentation) -> Void)? = nil
+    var conversations: [LinkedAgentThread] = []
     var action: () -> Void = {}
     @ViewBuilder var lead: () -> Lead
     @ViewBuilder var accessory: () -> Accessory
@@ -798,6 +893,12 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
                     )
                 }
             }
+
+            if !conversations.isEmpty {
+                ForEach(conversations) { conversation in
+                    IslandNestedConversationRow(conversation: conversation)
+                }
+            }
         }
         .overlay(alignment: .leading) {
             StripeView(stripe: stripe)
@@ -841,13 +942,16 @@ extension IslandRow where Accessory == EmptyView {
         title: String, line: String?, cautionLine: String? = nil, stripe: Stripe = .none, assignProject: IslandRowProjectPicker? = nil,
         activity: String? = nil, preview: String? = nil, lines: Int = 2, tap: RowTap,
         open: Bool = false, dim: Bool = false, suggestions: [ApprovalPresentation] = [],
-        onInspectSuggestion: ((ApprovalPresentation) -> Void)? = nil, action: @escaping () -> Void = {},
+        onInspectSuggestion: ((ApprovalPresentation) -> Void)? = nil,
+        conversations: [LinkedAgentThread] = [],
+        action: @escaping () -> Void = {},
         @ViewBuilder lead: @escaping () -> Lead, @ViewBuilder opened: @escaping () -> Opened
     ) {
         self.init(
             title: title, line: line, cautionLine: cautionLine, stripe: stripe, assignProject: assignProject,
             activity: activity, preview: preview, lines: lines, tap: tap, open: open, dim: dim,
-            suggestions: suggestions, onInspectSuggestion: onInspectSuggestion, action: action,
+            suggestions: suggestions, onInspectSuggestion: onInspectSuggestion,
+            conversations: conversations, action: action,
             lead: lead, accessory: { EmptyView() }, opened: opened)
     }
 }
@@ -859,6 +963,7 @@ extension IslandRow where Opened == EmptyView {
         indentLevel: Int = 0, badges: [InlineBadge] = [], horizonBadge: Horizon? = nil,
         subtaskCount: Int = 0, subtasksExpanded: Bool = false, onToggleSubtasks: (() -> Void)? = nil,
         suggestions: [ApprovalPresentation] = [], onInspectSuggestion: ((ApprovalPresentation) -> Void)? = nil,
+        conversations: [LinkedAgentThread] = [],
         action: @escaping () -> Void = {}, @ViewBuilder lead: @escaping () -> Lead, @ViewBuilder accessory: @escaping () -> Accessory
     ) {
         self.init(
@@ -866,7 +971,8 @@ extension IslandRow where Opened == EmptyView {
             activity: activity, preview: preview, lines: lines, tap: tap, dim: dim,
             indentLevel: indentLevel, badges: badges, horizonBadge: horizonBadge,
             subtaskCount: subtaskCount, subtasksExpanded: subtasksExpanded, onToggleSubtasks: onToggleSubtasks,
-            suggestions: suggestions, onInspectSuggestion: onInspectSuggestion, action: action, lead: lead,
+            suggestions: suggestions, onInspectSuggestion: onInspectSuggestion,
+            conversations: conversations, action: action, lead: lead,
             accessory: accessory, opened: { EmptyView() })
     }
 }
@@ -2269,7 +2375,7 @@ struct IslandLivingBriefContent: View {
             }
 
             if let summary = brief.summary, !summary.isEmpty {
-                RecordMarkdownText(summary)
+                IslandCitedMarkdownText(text: summary, citations: brief.citations)
                     .font(sizes.text.body)
                     .foregroundStyle(.ink)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2294,26 +2400,7 @@ struct IslandLivingBriefContent: View {
             }
 
             if !brief.citations.isEmpty {
-                WrapLayout(spacing: 6) {
-                    ForEach(brief.citations) { citation in
-                        Button {
-                            islandOpenBriefTarget(path: citation.path, url: citation.url, nav: envNav, pane: pane)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text("[\(citation.index)]")
-                                    .font(sizes.font(.caption2, weight: .bold).monospacedDigit())
-                                Text(citation.title)
-                                    .font(sizes.font(.caption2))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(.inkSecond)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(TodayLook.fillQuiet.color, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
+                IslandCitationsDisclosure(citations: brief.citations, sources: brief.sources)
             }
 
             if showUpdatedAndRefresh && (brief.updatedAt != nil || refreshButton != nil) {
@@ -2325,11 +2412,14 @@ struct IslandLivingBriefContent: View {
                     }
                     Spacer(minLength: 4)
                     if let refreshButton {
-                        Button(refreshButton.title) {
+                        let isRefreshing = brief.status == .requested
+                        IslandActionButton(
+                            symbol: isRefreshing ? nil : "arrow.clockwise",
+                            label: isRefreshing ? "Refreshing\u{2026}" : refreshButton.title,
+                            busy: isRefreshing
+                        ) {
                             pane.perform(refreshButton)
                         }
-                        .buttonStyle(.today(.secondary))
-                        .disabled(brief.status == .requested)
                     }
                 }
             }

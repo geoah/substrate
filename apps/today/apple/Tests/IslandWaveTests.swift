@@ -2050,5 +2050,16 @@ private struct TestProjectPickerHarness: View {
             #expect(playbooksSize.width <= width && playbooksSize.height > 0)
         }
     }
+
+    @Test func citedMarkdownLinkingPreservesDisplayTextAndTargetsInvalidScheme() throws {
+        let linked = IslandCitedMarkdownText.linkingCitations(in: "Blocked on PR [1] and [2].", indices: [1, 2])
+        let attributed = try AttributedString(
+            markdown: linked,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )
+        #expect(String(attributed.characters) == "Blocked on PR [1] and [2].")
+        let urls = attributed.runs.compactMap { $0.link?.absoluteString }
+        #expect(urls == ["https://substrate.invalid/cite/1", "https://substrate.invalid/cite/2"])
+    }
 }
 #endif
