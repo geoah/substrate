@@ -14,80 +14,105 @@ struct PageView<Bottom: View>: View {
     /// The island prototype: Tasks and Updates are tabs, drawn to one pattern (IslandScreen.swift).
     @AppStorage(Island.key) private var island = true
 
-    var body: some View {
+    var body: AnyView {
         if island, case let .task(task) = page {
-            PageScaffold(back: nil, carded: false) {
-                IslandTaskPage(page: task, back: back)
-            } bottom: {
-                field()
-            }
-            .safeAreaInset(edge: .top, spacing: 0) { WindowControlsRoom() }
+            return AnyView(
+                PageScaffold(back: nil, carded: false) {
+                    IslandTaskPage(page: task, back: back)
+                } bottom: {
+                    field()
+                }
+                .safeAreaInset(edge: .top, spacing: 0) { WindowControlsRoom() }
+            )
         } else if island, case let .meeting(meeting) = page {
-            PageScaffold(back: nil, carded: false) {
-                IslandMeetingPage(page: meeting, back: back)
-            } bottom: {
-                field()
-            }
-            .safeAreaInset(edge: .top, spacing: 0) { WindowControlsRoom() }
+            return AnyView(
+                PageScaffold(back: nil, carded: false) {
+                    IslandMeetingPage(page: meeting, back: back)
+                } bottom: {
+                    field()
+                }
+                .safeAreaInset(edge: .top, spacing: 0) { WindowControlsRoom() }
+            )
         } else {
-            pages
+            return pages
         }
     }
 
-    @ViewBuilder private var pages: some View {
+    private var pages: AnyView {
         switch page {
         case let .plan(plan):
-            PageScaffold(back: back) {
-                PlanPageView(plan: plan)
-            } bottom: {
-                PlanBar(plan: plan)
-            }
+            return AnyView(
+                PageScaffold(back: back) {
+                    PlanPageView(plan: plan)
+                } bottom: {
+                    PlanBar(plan: plan)
+                }
+            )
         case let .suggested(suggested):
             // A title card, then the rows on the ground as the day's are, so the page is no one card.
-            PageScaffold(back: back, carded: false) {
-                SuggestedPageView(page: suggested)
-            } bottom: {
-                // A page with nothing to answer and nothing chosen has no Save: how it is answered is said in the
-                // page, so a bar there would hold one button that cannot be pressed.
-                if !suggested.groups.isEmpty || suggested.save.save.enabled { SaveBarView(bar: suggested.save) }
-            }
+            return AnyView(
+                PageScaffold(back: back, carded: false) {
+                    SuggestedPageView(page: suggested)
+                } bottom: {
+                    // A page with nothing to answer and nothing chosen has no Save: how it is answered is said in the
+                    // page, so a bar there would hold one button that cannot be pressed.
+                    if !suggested.groups.isEmpty || suggested.save.save.enabled { SaveBarView(bar: suggested.save) }
+                }
+            )
         case let .updates(updates):
             // A title card, then one row a project on the ground, as the day's own rows of updates are.
-            PageScaffold(back: back, carded: false) {
-                UpdatesPageView(page: updates)
-            } bottom: {
-                field()
-            }
+            return AnyView(
+                PageScaffold(back: back, carded: false) {
+                    UpdatesPageView(page: updates)
+                } bottom: {
+                    field()
+                }
+            )
         case let .projects(projects):
-            PageScaffold(back: back) {
-                ProjectsPageView(page: projects)
-            } bottom: {
-                field()
-            }
+            return AnyView(
+                PageScaffold(back: back) {
+                    ProjectsPageView(page: projects)
+                } bottom: {
+                    field()
+                }
+            )
         case let .project(project):
             // Its flag is changed from the bar: the options open at the top of the page.
-            PageScaffold(back: back, control: { top in AnyView(ProjectFlagButton(page: project, top: top)) }) {
-                ProjectPageView(page: project)
-            } bottom: {
-                field()
-            }
+            return AnyView(
+                PageScaffold(back: back, control: { top in AnyView(ProjectFlagButton(page: project, top: top)) }) {
+                    ProjectPageView(page: project)
+                } bottom: {
+                    field()
+                }
+            )
         default:
-            PageScaffold(back: back) {
-                switch page {
-                case let .priorities(priorities): PrioritiesPageView(page: priorities)
-                case let .person(person): PersonPageView(page: person)
-                case let .meeting(meeting): MeetingPageView(page: meeting)
-                case let .task(task): TaskPageView(page: task)
-                case let .openTasks(open): OpenTasksPageView(page: open)
-                case let .notWithYou(away): NotWithYouPageView(page: away)
-                case let .missing(missing):
+            return AnyView(
+                PageScaffold(back: back) {
+                    defaultPageBody
+                } bottom: {
+                    field()
+                }
+            )
+        }
+    }
+
+    private var defaultPageBody: AnyView {
+        switch page {
+        case let .priorities(priorities): return AnyView(PrioritiesPageView(page: priorities))
+        case let .person(person): return AnyView(PersonPageView(page: person))
+        case let .meeting(meeting): return AnyView(MeetingPageView(page: meeting))
+        case let .task(task): return AnyView(TaskPageView(page: task))
+        case let .openTasks(open): return AnyView(OpenTasksPageView(page: open))
+        case let .notWithYou(away): return AnyView(NotWithYouPageView(page: away))
+        case let .missing(missing):
+            return AnyView(
+                Group {
                     PageTitle(title: missing.title)
                     PageText(missing.line, quiet: true)
-                case .plan, .projects, .project, .suggested, .updates: EmptyView()
                 }
-            } bottom: {
-                field()
-            }
+            )
+        case .plan, .projects, .project, .suggested, .updates:
+            return AnyView(EmptyView())
         }
     }
 }

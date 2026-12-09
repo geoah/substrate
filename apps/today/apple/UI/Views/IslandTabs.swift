@@ -20,43 +20,7 @@ struct IslandTabsView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: sizes.gap * 1.5) {
-                switch tab {
-                case .now:
-                    IslandNowTab(app: app, scope: $scope, isSyncing: isSyncing)
-                case .tasks:
-                    let tasksPage: OpenTasksPage? =
-                        if let precomputed = app.island.tasksPage {
-                            precomputed
-                        } else if case let .openTasks(fallback) = app.page(.openTasks) {
-                            fallback
-                        } else {
-                            nil
-                        }
-                    if let tasksPage {
-                        IslandTasksTab(app: app, page: tasksPage, projects: app.island.taskProjects, scope: $scope, isSyncing: isSyncing)
-                    }
-                case .updates:
-                    let updatesPage: UpdatesPage? =
-                        if let precomputed = app.island.updatesPage {
-                            precomputed
-                        } else if case let .updates(fallback) = app.page(.updates) {
-                            fallback
-                        } else {
-                            nil
-                        }
-                    if let updatesPage {
-                        IslandUpdatesTab(
-                            app: app,
-                            page: updatesPage,
-                            feed: app.island.updates,
-                            projects: app.island.updateProjects,
-                            scope: $scope,
-                            projectTree: app.island.updateProjectTree,
-                            isLoading: app.island.isLoading,
-                            isSyncing: isSyncing
-                        )
-                    }
-                }
+                tabContent
             }
             .padding(.horizontal, sizes.side)
             .padding(.top, sizes.columnTop)
@@ -74,6 +38,50 @@ struct IslandTabsView: View {
             if addsWindowControlsRoom { WindowControlsRoom() }
         }
         .modifier(OptionalTopEdgeFade(enabled: addsTopEdgeFade))
+    }
+
+    private var tabContent: AnyView {
+        switch tab {
+        case .now:
+            return AnyView(IslandNowTab(app: app, scope: $scope, isSyncing: isSyncing))
+        case .tasks:
+            let tasksPage: OpenTasksPage? =
+                if let precomputed = app.island.tasksPage {
+                    precomputed
+                } else if case let .openTasks(fallback) = app.page(.openTasks) {
+                    fallback
+                } else {
+                    nil
+                }
+            if let tasksPage {
+                return AnyView(IslandTasksTab(app: app, page: tasksPage, projects: app.island.taskProjects, scope: $scope, isSyncing: isSyncing))
+            }
+            return AnyView(EmptyView())
+        case .updates:
+            let updatesPage: UpdatesPage? =
+                if let precomputed = app.island.updatesPage {
+                    precomputed
+                } else if case let .updates(fallback) = app.page(.updates) {
+                    fallback
+                } else {
+                    nil
+                }
+            if let updatesPage {
+                return AnyView(
+                    IslandUpdatesTab(
+                        app: app,
+                        page: updatesPage,
+                        feed: app.island.updates,
+                        projects: app.island.updateProjects,
+                        scope: $scope,
+                        projectTree: app.island.updateProjectTree,
+                        isLoading: app.island.isLoading,
+                        isSyncing: isSyncing
+                    )
+                )
+            }
+            return AnyView(EmptyView())
+        }
     }
 }
 

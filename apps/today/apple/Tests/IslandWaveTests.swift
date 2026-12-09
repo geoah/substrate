@@ -2,6 +2,7 @@
 import AppKit
 import Foundation
 import SubstrateCore
+import SubstrateScreens
 import SwiftUI
 import Testing
 import TodayCore
@@ -2060,6 +2061,32 @@ private struct TestProjectPickerHarness: View {
         #expect(String(attributed.characters) == "Blocked on PR [1] and [2].")
         let urls = attributed.runs.compactMap { $0.link?.absoluteString }
         #expect(urls == ["https://substrate.invalid/cite/1", "https://substrate.invalid/cite/2"])
+    }
+
+    @Test func islandDayScreenAndRootRenderAcrossCompactAndWideSizes() {
+        let app = TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30")
+        let shell = TodayShell(drawing: Today.configuration)
+        let link = LinkPresentation(
+            snapshot: shell.presentation.snapshot,
+            repository: nil,
+            banner: nil,
+            ended: nil,
+            status: shell.presentation.status,
+            signOutProblem: nil,
+            app: app
+        )
+        for size in [CGSize(width: 393, height: 852), CGSize(width: 834, height: 1194), CGSize(width: 1440, height: 900)] {
+            let screen = DayScreen(app: app, alwaysIsland: true)
+                .frame(width: size.width, height: size.height)
+            let screenSize = Self.size(screen)
+            #expect(screenSize.width <= size.width && screenSize.height <= size.height)
+
+            let root = DayRoot(link: link, app: app)
+                .environment(shell)
+                .frame(width: size.width, height: size.height)
+            let rootSize = Self.size(root)
+            #expect(rootSize.width <= size.width && rootSize.height <= size.height)
+        }
     }
 }
 #endif
