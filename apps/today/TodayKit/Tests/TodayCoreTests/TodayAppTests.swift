@@ -3514,4 +3514,25 @@ struct DossierTests {
         // A verdict this build does not know is read by its answer.
         #expect(advice(["verdict": "later", "answer": "task"])?.drops == false && advice(["verdict": "later"]) == nil)
     }
+
+    @Test func presentationCarriesServerAndInspectorRecordPaths() throws {
+        var state = TodayFixtures.state(at: "08:30")
+        state.linked.link = LinkSnapshot(phase: .signedIn, server: TodayFixtures.server, online: true)
+        let presentation = TodayFixtures.present(state, at: "08:30")
+        let encoded = try JSONEncoder().encode(presentation)
+        let decoded = try JSONDecoder().decode(TodayPresentation.self, from: encoded)
+        #expect(decoded.server == TodayFixtures.server)
+
+        if case let .meeting(meetingPage) = presentation.page(.meeting("tomas")) {
+            let recordPath = try #require(meetingPage.recordPath)
+            #expect(recordPath.hasSuffix("/tomas"))
+            #expect(SourcePages.console(decoded.server, path: recordPath) != nil)
+        } else {
+            Issue.record("expected tomas meeting page")
+        }
+
+        let urgentPresentation = TodayFixtures.present(TodayFixtures.state(at: "16:30"), at: "16:30")
+        let urgentEntry = urgentPresentation.island.updates.entries.first { $0.id == "urgent-t-wei" }
+        #expect(urgentEntry?.item.recordPath == "\(TodayKinds.task)/t-wei")
+    }
 }

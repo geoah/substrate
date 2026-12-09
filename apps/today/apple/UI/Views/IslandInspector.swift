@@ -16,6 +16,7 @@ struct IslandDetailPanel: View {
     @Environment(\.pane) private var pane
     @Environment(\.colorScheme) private var scheme
     @Environment(\.islandAskMoss) private var islandAskMoss
+    @Environment(\.copyText) private var copyText
     @Environment(IslandNav.self) private var envNav: IslandNav?
     @Environment(PaneViewState.self) private var envState: PaneViewState?
 
@@ -28,6 +29,9 @@ struct IslandDetailPanel: View {
     var close: () -> Void
 
     @State private var showsOverlapOptions = false
+    @State private var openedAsSuggestion = false
+    @State private var copiedFeedback = false
+    @State private var copiedResetTask: Task<Void, Never>? = nil
     @State private var fallbackState = PaneViewState()
     @State private var prepPayloads: [String: JSONObject] = [:]
     @State private var prepRawInputs: [String: String] = [:]
@@ -60,15 +64,35 @@ struct IslandDetailPanel: View {
             close: close,
             lead: { info.lead },
             headerTrailing: { info.trailing },
-            headerAction: { EmptyView() },
+            headerAction: { recordDebugHeaderActions },
             bodyContent: { content },
             bottomContent: { showsFooter ? footer : AnyView(EmptyView()) }
         )
         .environment(state)
+        .onAppear {
+            openedAsSuggestion = inspectedTaskState.hasPrefix("suggested:")
+        }
         .onChange(of: detail.id) { _, _ in
             showsOverlapOptions = false
+            openedAsSuggestion = inspectedTaskState.hasPrefix("suggested:")
+            copiedResetTask?.cancel()
+            copiedResetTask = nil
+            copiedFeedback = false
             prepPayloads = [:]
             prepRawInputs = [:]
+        }
+        .onChange(of: inspectedTaskState) { _, newState in
+            guard openedAsSuggestion else { return }
+            if newState.hasPrefix("closed:") || newState.hasPrefix("missing:") {
+                openedAsSuggestion = false
+                if canGoBack { back() } else { close() }
+            } else if newState.hasPrefix("open:") || newState.hasPrefix("told:") {
+                openedAsSuggestion = false
+            }
+        }
+        .onDisappear {
+            copiedResetTask?.cancel()
+            copiedResetTask = nil
         }
     }
 
@@ -2925,6 +2949,129 @@ struct IslandDetailPanel: View {
                     url: link.url))
         }
         return rows
+    }
+
+    private var inspectedTaskState: String {
+        guard case let .route(.task(id)) = detail else { return "none" }
+        switch app.page(.task(id)) {
+        case let .task(task):
+            if task.suggestion?.told != nil { return "told:\(id)" }
+            if task.suggestion != nil { return "suggested:\(id)" }
+            if app.island.openTaskIDs.contains(id) { return "open:\(id)" }
+            return "closed:\(id)"
+        default:
+            return "missing:\(id)"
+        }
+    }
+
+    private var inspectedRecord: (path: String, secondaryPath: String?)? {
+        switch detail {
+        case let .route(route):
+            switch route {
+            case let .task(id):
+                return ("\(TodayKinds.task)/\(id)", nil)
+            case let .meeting(id):
+                guard case let .meeting(meeting) = app.page(.meeting(id)),
+                    let path = meeting.recordPath, !path.isEmpty
+                else { return nil }
+                return (path, nil)
+            case let .project(id):
+                guard id != TodayKinds.unfiled, id != OpenTasksPage.noProject, id != "none" else { return nil }
+                return ("\(TodayKinds.list)/\(id)", nil)
+            case let .person(id):
+                return (id.contains("/") ? id : "\(TodayKinds.contact)/\(id)", nil)
+            default:
+                return nil
+            }
+        case let .approval(approval):
+            switch approval {
+            case let .toolCall(id, _, _, _, _, _, _, _, _, _):
+                return ("\(TodayKinds.approval)/\(id)", nil)
+            case let .patch(id, _, targetPath, _, _, _, _, _, _):
+                return ("\(TodayKinds.patchRequest)/\(id)", targetPath.isEmpty ? nil : targetPath)
+            }
+        case let .session(session):
+            return ("\(TodayKinds.session)/\(session.id)", nil)
+        case let .update(raw):
+            let entry = liveUpdate(raw)
+            let primary = entry.item.recordPath ?? entry.origin?.path
+            guard let primary, !primary.isEmpty else { return nil }
+            let secondary = entry.origin?.path.flatMap { $0 != primary && !$0.isEmpty ? $0 : nil }
+            return (primary, secondary)
+        case let .run(raw):
+            let run = liveRun(raw)
+            let threadPath = run.thread.flatMap { value -> String? in
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return nil }
+                return trimmed.contains("/") ? trimmed : "\(TodayKinds.thread)/\(trimmed)"
+            }
+            let originPath = run.origin?.path.flatMap { $0.isEmpty ? nil : $0 }
+            if let threadPath { return (threadPath, originPath) }
+            if let originPath { return (originPath, nil) }
+            return nil
+        case .mossSettings, .playbooks:
+            return nil
+        }
+    }
+
+    @ViewBuilder private var recordDebugHeaderActions: some View {
+        if let rec = inspectedRecord {
+            let consoleURL = SourcePages.console(app.server, path: rec.path)
+            let recordID = RecordReference(path: rec.path)?.recordID
+            HStack(spacing: 6) {
+                if let consoleURL {
+                    IslandSheetIconButton(
+                        symbol: "arrow.up.right.square",
+                        label: "Open in Console",
+                        tooltip: "Open record in Console"
+                    ) {
+                        pane.openURL(consoleURL)
+                    }
+                }
+                Menu {
+                    if let consoleURL {
+                        Button("Copy Console URL") { performRecordCopy(consoleURL) }
+                    }
+                    Button("Copy Record Path") { performRecordCopy(rec.path) }
+                    if let recordID, !recordID.isEmpty {
+                        Button("Copy Record ID") { performRecordCopy(recordID) }
+                    }
+                    if let secondary = rec.secondaryPath, !secondary.isEmpty, secondary != rec.path {
+                        Divider()
+                        if let secondaryURL = SourcePages.console(app.server, path: secondary) {
+                            Button("Open Target in Console") { pane.openURL(secondaryURL) }
+                        }
+                        Button("Copy Target Path") { performRecordCopy(secondary) }
+                        if let secondaryID = RecordReference(path: secondary)?.recordID, !secondaryID.isEmpty {
+                            Button("Copy Target ID") { performRecordCopy(secondaryID) }
+                        }
+                    }
+                } label: {
+                    Image(systemName: copiedFeedback ? "checkmark" : "doc.on.doc")
+                        .font(sizes.font(.caption, weight: .bold))
+                        .foregroundStyle(.ink)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Circle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .glassEffect(.regular.interactive(), in: Circle())
+                .help("Copy record URL, path, or ID")
+                .accessibilityLabel("Copy record info")
+            }
+        }
+    }
+
+    private func performRecordCopy(_ value: String) {
+        copyText(value)
+        copiedResetTask?.cancel()
+        copiedFeedback = true
+        copiedResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            copiedFeedback = false
+        }
     }
 }
 

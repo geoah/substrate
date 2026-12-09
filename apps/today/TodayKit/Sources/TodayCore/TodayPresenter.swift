@@ -56,6 +56,7 @@ public enum TodayPresenter {
         out.briefs = TodaySettings.briefs(day)
         out.writing = state.exchanges.contains { $0.state == .writing }
         out.runs = engine.agentRuns
+        out.server = day.server
         out.island = engine.island(pane: out.pane, runs: out.runs)
         out.island.isLoading = !day.read
         out.island.isSyncing =

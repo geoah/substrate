@@ -210,8 +210,9 @@ final class PaneViewState {
     func send(_ command: TodayCommand, deliver: @escaping @MainActor (TodayCommand) -> Void) {
         // What was typed under "Bad suggestion" is the view's until its Save: it goes with that Save, and is the view's no more.
         guard case let .saveSuggested(ids, _) = command else { return finish(command, deliver: deliver) }
-        deliver(.saveSuggested(ids, words: words.filter { ids.contains($0.key) }))
-        for id in ids { words[id] = nil }
+        let payload = words.filter { ids.contains($0.key) }
+        for id in ids { words.removeValue(forKey: id) }
+        deliver(.saveSuggested(ids, words: payload))
     }
 
     /// A control that finishes something was pressed: its command waits,
