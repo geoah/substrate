@@ -585,22 +585,21 @@ func unansweredRows(rows []threadRow) []threadRow {
 }
 
 // replayOrder puts a thread's rows, read in the order they were created, in
-// the order the model read them. Only a message sent while a turn ran is out
-// of place: its row is created at once, before the reply that was streaming
-// and could not have read it, and before the results of calls already under
-// way. Each of those rows drew its ordinal before the message did, so a user
-// row moves behind the last row created after it under a smaller ordinal,
-// whatever was written between them (a resolution's row, which draws a later
-// ordinal than the message). A user row sent to a settled thread has the
-// smallest ordinal of its turn and never moves. A row with no ordinal, from
-// before rows carried one, ends the search: nothing is moved past it.
+// the order the model read them. Both a user message sent while a turn ran
+// and a resolution's system row committed while a turn was streaming draw an
+// ordinal after the assistant/tool rows already allocated in that turn, yet
+// their rows can be created first; moving both `user` and `system` rows behind
+// any later-created rows with smaller ordinals keeps replay faithful to turn
+// order and prevents an assistant reply from landing after a pending system
+// resolution. A row with no ordinal, from before rows carried one, ends the
+// search: nothing is moved past it.
 func replayOrder(rows []threadRow) {
 	turnOf := func(r threadRow) (int, bool) {
 		t, ok := anyFloat(r.props["turn"])
 		return int(t), ok
 	}
 	for i := len(rows) - 2; i >= 0; i-- {
-		if rows[i].role() != "user" {
+		if role := rows[i].role(); role != "user" && role != msgRoleSystem {
 			continue
 		}
 		at, ok := turnOf(rows[i])

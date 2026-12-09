@@ -131,3 +131,20 @@ func TestAFinishedSubagentAnswersAsBefore(t *testing.T) {
 		t.Fatalf("ok result = %v, want reply, thread and status alone", got)
 	}
 }
+
+func TestSubagentDeadlineReservesParentsFinalTurn(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 9, 17, 33, 11, 0, time.UTC)
+	// Long window (8 min left): reserves 1 min, leaving 7 min for child.
+	longEnd := now.Add(8 * time.Minute)
+	if got := subagentDeadline(longEnd, now); !got.Equal(longEnd.Add(-time.Minute)) {
+		t.Fatalf("8m subagentDeadline = %v, want %v", got, longEnd.Add(-time.Minute))
+	}
+	// Short window (174 s left, as in Moss calling architect): reserves 34.8 s.
+	shortLeft := 174 * time.Second
+	shortEnd := now.Add(shortLeft)
+	want := shortEnd.Add(-deadlineReserve(shortLeft))
+	if got := subagentDeadline(shortEnd, now); !got.Equal(want) {
+		t.Fatalf("174s subagentDeadline = %v, want %v", got, want)
+	}
+}

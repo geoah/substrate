@@ -153,6 +153,21 @@ func deadlineReserve(window time.Duration) time.Duration {
 	return min(time.Minute, window/5)
 }
 
+// subagentDeadline reserves the caller's final-turn window so a synchronous
+// sub-agent running up to its caller-bound deadline still leaves the caller a
+// synthesis turn to report what happened instead of immediately timing out.
+func subagentDeadline(parentDeadline, now time.Time) time.Time {
+	left := parentDeadline.Sub(now)
+	if left <= 0 {
+		return parentDeadline
+	}
+	reserve := deadlineReserve(left)
+	if left <= reserve {
+		return parentDeadline
+	}
+	return parentDeadline.Add(-reserve)
+}
+
 // deadlineReason is the reason a deadline settles with, naming the final
 // phase when the run had one.
 func deadlineReason(final bool) string {
@@ -1051,8 +1066,17 @@ func (l *agentLoop) run(ctx context.Context) (res *substrate.AgentResult, err er
 	// before anything derives a context from this one.
 	ctx, joiners := withRunJoiners(ctx)
 	messages := l.compactAtOpen(ctx, l.opening)
-	if n := len(messages); l.in.continued && n > 0 && messages[n-1].Role == llm.RoleAssistant && len(messages[n-1].ToolCalls) == 0 {
-		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: continueNudge})
+	// A stale/duplicate resume whose replayed history already ends on a completed
+	// assistant turn has nothing new to answer: settle ok without making a
+	// prefill completion request.
+	skipResume := false
+	if n := len(messages); n > 0 && messages[n-1].Role == llm.RoleAssistant && len(messages[n-1].ToolCalls) == 0 {
+		switch {
+		case l.in.resume && !l.in.continued && !l.in.unanswered:
+			skipResume = true
+		case l.in.continued || l.in.resume:
+			messages = append(messages, llm.Message{Role: llm.RoleUser, Content: continueNudge})
+		}
 	}
 
 	started := nowUTC()
@@ -1083,6 +1107,10 @@ func (l *agentLoop) run(ctx context.Context) (res *substrate.AgentResult, err er
 	maxToolCalls := ag.Budgets.MaxToolCalls
 loop:
 	for {
+		if skipResume {
+			status = threadOK
+			break
+		}
 		left := deadline.Sub(nowUTC())
 		if left <= 0 {
 			reason = deadlineReason(final)
@@ -3781,13 +3809,16 @@ func (l *agentLoop) dispatchSubAgent(ctx context.Context, c *toolRun, sub *vocab
 	// after runAgent returns, so the stretch is complete whatever status the
 	// child ended in, an error path that skipped its settle included.
 	mark := l.in.tally.changesMark()
-	// ctx carries this loop's deadline. The child takes it as its own
-	// instead of running on it: a write or a settle on a context that
-	// deadline ended fails, and would leave the child `running` under its
-	// lease. A cancellation still reaches the child, before the deadline or
-	// after it, through the run's own context, which the deadline never
-	// ends; what that leaves is the caller's (decision 0169).
-	notAfter, _ := ctx.Deadline()
+	// ctx carries this loop's deadline. The child takes it as its own minus
+	// the parent's final-turn reserve instead of running up to the parent's
+	// exact deadline: a slow child (for instance an index build) then leaves
+	// the caller time to synthesize what happened instead of settling with no
+	// reply. A cancellation still reaches the child through the run's own
+	// context, which the deadline never ends (decision 0169).
+	notAfter, hasDeadline := ctx.Deadline()
+	if hasDeadline {
+		notAfter = subagentDeadline(notAfter, nowUTC())
+	}
 	cctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	defer context.AfterFunc(l.runCtx, cancel)()
