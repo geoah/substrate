@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.135.0](https://github.com/geoah/substrate/compare/v0.134.1...v0.135.0) (2026-12-09)
+
+
+### Added
+
+* **today,kit:** iPadOS chat shortcuts, canonical citations, living brief, and linked agent threads ([#1613](https://github.com/geoah/substrate/issues/1613)) ([a2ec71a](https://github.com/geoah/substrate/commit/a2ec71aff55450c9ab702faa21a78a522d65fae3))
+* **voice:** add inline live bidirectional voice for Moss ([#1610](https://github.com/geoah/substrate/issues/1610)) ([dc6c0d2](https://github.com/geoah/substrate/commit/dc6c0d29e7877915581ac00f3ecaf79152f13573))
+
+
+### Fixed
+
+* **engine:** prevent resume assistant prefill and reserve subagent synthesis turn ([#1612](https://github.com/geoah/substrate/issues/1612)) ([384f60f](https://github.com/geoah/substrate/commit/384f60f77a4da7de0429d2af7f4897ae99442b14))
+
 ## [0.134.1](https://github.com/geoah/substrate/compare/v0.134.0...v0.134.1) (2026-12-09)
 
 
