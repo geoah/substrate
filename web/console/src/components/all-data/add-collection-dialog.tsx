@@ -119,7 +119,7 @@ export function AddCollectionDialog({
               tabIndex={radioTabIndex<Way | null>(ADD_WAYS, way, w.value)}
               onClick={() => setWay(w.value)}
               className={cn(
-                "flex cursor-pointer flex-col items-start gap-1.5 rounded-[10px] border border-border-strong bg-background p-3 text-left transition-shadow outline-none focus-visible:border-ring",
+                "flex cursor-pointer flex-col items-start gap-1.5 rounded-surface border border-border-strong bg-background p-3 text-left transition-shadow outline-none focus-visible:border-ring",
                 way === w.value &&
                   "border-primary shadow-[0_0_0_3px_var(--primary-soft)]"
               )}

@@ -40,6 +40,7 @@ import { Pill } from "@/components/identity/pill"
 import { RecordRef } from "@/components/identity/record-ref"
 import { RecordCombobox } from "@/components/record/record-combobox"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { useAgentRuns, type AgentRunsRead } from "@/hooks/use-agent-runs"
@@ -190,12 +191,9 @@ function ProviderAndModel({ agent }: { agent: SubstrateRecord }) {
 function FormError({ error }: { error?: string }) {
   if (!error) return null
   return (
-    <p
-      role="alert"
-      className="rounded-md bg-bad-soft px-2.5 py-1.5 text-[12.5px] text-destructive"
-    >
+    <Callout tone="bad" size="compact">
       {error}
-    </p>
+    </Callout>
   )
 }
 

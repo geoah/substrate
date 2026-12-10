@@ -32,7 +32,7 @@ import { recordQueryOptions } from "@/lib/api/records"
 import { APPROVAL_KIND } from "@/lib/core-kinds"
 
 const CARD =
-  "flex flex-col gap-2.5 rounded-[10px] border border-border-strong bg-background px-3.5 py-3 text-sm"
+  "flex flex-col gap-2.5 rounded-surface border border-border-strong bg-background px-3.5 py-3 text-sm"
 
 const HEADINGS: Record<ApprovalState, string> = {
   pending: "Waiting for your approval",

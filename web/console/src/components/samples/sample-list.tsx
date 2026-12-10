@@ -96,7 +96,7 @@ export function SampleList({
     return <p className="text-muted-foreground">{empty}</p>
   }
   return (
-    <ul className="max-h-80 overflow-y-auto rounded-[10px] border border-border">
+    <ul className="max-h-80 overflow-y-auto rounded-surface border border-border">
       {samples.map((sample) => (
         <SampleRow
           key={sample.row.key}

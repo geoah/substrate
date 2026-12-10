@@ -2,6 +2,19 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
+function TableFrame({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="table-frame"
+      className={cn(
+        "overflow-x-auto rounded-surface border border-border",
+        className
+      )}
+      {...props}
+    />
+  )
+}
+
 function Table({ className, ...props }: React.ComponentProps<"table">) {
   return (
     <div
@@ -103,6 +116,7 @@ function TableCaption({
 }
 
 export {
+  TableFrame,
   Table,
   TableHeader,
   TableBody,

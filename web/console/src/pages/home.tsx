@@ -117,7 +117,7 @@ export function HomePage() {
         {registry.isPending ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5">
             {Array.from({ length: 6 }, (_, i) => (
-              <Skeleton key={i} className="h-[98px] rounded-[10px]" />
+              <Skeleton key={i} className="h-[98px] rounded-surface" />
             ))}
           </div>
         ) : registry.isError ? (

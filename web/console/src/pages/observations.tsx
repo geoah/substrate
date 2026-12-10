@@ -63,6 +63,7 @@ import { TimelinePanel } from "@/components/observations/timeline-panel"
 import { SearchBox } from "@/components/search-box"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { ToolbarToggle } from "@/components/ui/toolbar-toggle"
 import {
   useConsolePreferences,
   useDensity,
@@ -607,15 +608,13 @@ export function ObservationsPage() {
           GUTTER_MX
         )}
       >
-        <button
-          type="button"
-          aria-pressed={panel}
+        <ToolbarToggle
+          active={panel}
           title={
             panel
               ? "Hide the timeline of the selected streams"
               : "Draw the selected streams over time, in one chart"
           }
-          className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border-strong bg-background px-2.5 text-[12.5px] text-muted-foreground outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:border-transparent aria-pressed:bg-primary-soft aria-pressed:text-primary-text"
           onClick={() => void setPanel(panel ? null : true)}
         >
           <ChartLineIcon aria-hidden className="size-3.5" />
@@ -625,7 +624,7 @@ export function ObservationsPage() {
               {count} selected
             </span>
           )}
-        </button>
+        </ToolbarToggle>
         <GroupByMenu
           options={fields.filter((f) => isStreamGroup(f.name))}
           value={group ?? undefined}

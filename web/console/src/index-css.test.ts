@@ -22,6 +22,32 @@ function token(scope: string, name: string): string {
   return match[1]
 }
 
+function parseHex(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+
+function rgbaToken(
+  scope: string,
+  name: string
+): { rgb: [number, number, number]; a: number } {
+  const match = new RegExp(`--${name}:\\s*rgba\\(([^)]+)\\);`).exec(
+    block(scope)
+  )
+  if (!match) throw new Error(`--${name} is not an rgba colour in ${scope}`)
+  const [r, g, b, a] = match[1].split(",").map(Number)
+  return { rgb: [r, g, b], a }
+}
+
+function composite(
+  fg: [number, number, number],
+  alpha: number,
+  bg: [number, number, number]
+): string {
+  const channels = fg.map((c, i) => Math.round(c * alpha + bg[i] * (1 - alpha)))
+  return `#${channels.map((c) => c.toString(16).padStart(2, "0")).join("")}`
+}
+
 function luminance(hex: string): number {
   const [r, g, b] = [1, 3, 5].map((i) => {
     const c = parseInt(hex.slice(i, i + 2), 16) / 255
@@ -45,15 +71,26 @@ describe("the palette", () => {
     for (const scope of [":root", ".dark"]) {
       const text = token(scope, "faint-text")
       const deco = token(scope, "faint")
-      for (const surface of ["background", "sidebar", "panel"]) {
+      for (const surface of [
+        "background",
+        "sidebar",
+        "panel",
+        "muted",
+        "secondary",
+      ]) {
         const on = token(scope, surface)
-        expect(contrast(text, on)).toBeGreaterThan(contrast(deco, on))
-        expect(contrast(text, on)).toBeGreaterThanOrEqual(4.5)
+        expect(contrast(text, on), `${scope} on ${surface}`).toBeGreaterThan(
+          contrast(deco, on)
+        )
+        expect(
+          contrast(text, on),
+          `${scope} faint-text on ${surface}`
+        ).toBeGreaterThanOrEqual(4.5)
       }
     }
   })
 
-  it("keeps a light pill's word readable on its soft fill", () => {
+  it("keeps dark and light primary, destructive, and soft-pill pairs AA readable", () => {
     const pairs = [
       ["warning", "warn-soft"],
       ["ok", "ok-soft"],
@@ -62,8 +99,57 @@ describe("the palette", () => {
     ]
     for (const [ink, fill] of pairs) {
       expect(
-        contrast(token(":root", ink), token(":root", fill))
+        contrast(token(":root", ink), token(":root", fill)),
+        `light ${ink} on ${fill}`
       ).toBeGreaterThanOrEqual(4.5)
+      const { rgb, a } = rgbaToken(".dark", fill)
+      for (const surface of ["background", "card"]) {
+        const blended = composite(rgb, a, parseHex(token(".dark", surface)))
+        expect(
+          contrast(token(".dark", ink), blended),
+          `dark ${ink} on ${fill} over ${surface}`
+        ).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+    for (const scope of [":root", ".dark"]) {
+      expect(
+        contrast(
+          token(scope, "destructive-foreground"),
+          token(scope, "destructive")
+        ),
+        `${scope} destructive button text`
+      ).toBeGreaterThanOrEqual(4.5)
+      for (const surface of ["background", "panel"]) {
+        expect(
+          contrast(token(scope, "primary-text"), token(scope, surface)),
+          `${scope} primary-text on ${surface}`
+        ).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  })
+
+  it("reads every provider brand token cleanly on the page background in both modes", () => {
+    const brands = [
+      "google",
+      "linear",
+      "slack",
+      "beeper",
+      "whoop",
+      "applehealth",
+      "firecrawl",
+      "ashby",
+      "granola",
+      "wiz",
+      "datadog",
+    ]
+    for (const scope of [":root", ".dark"]) {
+      const bg = token(scope, "background")
+      for (const brand of brands) {
+        expect(
+          contrast(token(scope, `brand-${brand}`), bg),
+          `${scope} --brand-${brand}`
+        ).toBeGreaterThanOrEqual(4.5)
+      }
     }
   })
 

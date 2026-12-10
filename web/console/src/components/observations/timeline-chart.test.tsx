@@ -328,4 +328,37 @@ describe("a drag", () => {
       end: buckets[buckets.length - 1].end,
     })
   })
+
+  it("yields vertical scroll to touch browsers and clears drag state on pointercancel", () => {
+    const onZoom = vi.fn()
+    const { buckets, series } = seriesOf(WEIGHT.rows, "avg")
+    const view = render(
+      <TimelineChart
+        buckets={buckets}
+        series={series.map((s) => ({
+          key: s.key,
+          color: "var(--series-1)",
+          points: s.points,
+        }))}
+        domain={domain}
+        size="week"
+        label="Weight, Average"
+        tooltip={(b) => `bucket ${b}`}
+        onZoom={onZoom}
+      />
+    )
+    const svg = view.container.querySelector("svg")!
+    expect(svg.classList.contains("touch-pan-y")).toBe(true)
+    expect(svg.classList.contains("touch-none")).toBe(false)
+    fireEvent.pointerDown(svg, { clientX: 60, pointerId: 1 })
+    fireEvent.pointerMove(svg, { clientX: 690, pointerId: 1 })
+    expect(
+      view.container.querySelector("[data-slot=chart-selection]")
+    ).not.toBe(null)
+    fireEvent.pointerCancel(svg, { pointerId: 1 })
+    expect(view.container.querySelector("[data-slot=chart-selection]")).toBe(
+      null
+    )
+    expect(onZoom).not.toHaveBeenCalled()
+  })
 })

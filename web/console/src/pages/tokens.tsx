@@ -26,6 +26,7 @@ import { Pill } from "@/components/identity/pill"
 
 import { SettingRow } from "@/components/settings-page/setting-row"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import { ConfirmDialog, SignOutDialog } from "@/components/ui/confirm-dialog"
 import {
   Field,
@@ -41,6 +42,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableFrame,
   TableHead,
   TableHeader,
   TableRow,
@@ -350,7 +352,7 @@ function MintedPanel({
   onDismiss: () => void
 }) {
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-primary/40 bg-primary-soft p-3">
+    <Callout tone="accent" className="flex flex-col gap-2 p-3 text-sm">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <p className="font-medium">
@@ -383,7 +385,7 @@ function MintedPanel({
           Copy
         </Button>
       </div>
-    </div>
+    </Callout>
   )
 }
 
@@ -711,7 +713,7 @@ export function ApiTokens() {
           The tokens didn’t load: {tokens.error.message}
         </p>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-border">
+        <TableFrame>
           <Table>
             <TableHeader>
               <TableRow>
@@ -762,7 +764,7 @@ export function ApiTokens() {
               ))}
             </TableBody>
           </Table>
-        </div>
+        </TableFrame>
       )}
       {dialog}
     </div>

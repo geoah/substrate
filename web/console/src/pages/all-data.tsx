@@ -27,6 +27,7 @@ import { PurposeTag } from "@/components/identity/purpose-tag"
 import { SectionHead } from "@/components/identity/section-head"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { TableFrame } from "@/components/ui/table"
 import {
   useDensity,
   useTechnicalDetails,
@@ -92,7 +93,7 @@ function CollectionRow({
   )
   return (
     <tr
-      className="cursor-pointer hover:bg-hover"
+      className="cursor-pointer hover:bg-hover max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:items-baseline max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-3.5 max-sm:py-3"
       onClick={() =>
         void navigate({
           to: "/data/$authority/$pkg/$name",
@@ -100,7 +101,12 @@ function CollectionRow({
         })
       }
     >
-      <td className={cell}>
+      <td
+        className={cn(
+          cell,
+          "max-sm:col-start-1 max-sm:row-start-1 max-sm:h-auto max-sm:border-0 max-sm:p-0"
+        )}
+      >
         <Link
           to="/data/$authority/$pkg/$name"
           params={{ authority, pkg, name }}
@@ -113,21 +119,41 @@ function CollectionRow({
         </Link>
       </td>
       {technical && (
-        <td className={cn(cell, "border-l")}>
+        <td
+          className={cn(
+            cell,
+            "border-l max-sm:col-span-2 max-sm:h-auto max-sm:border-0 max-sm:p-0"
+          )}
+        >
           <KindPath reference={kind.identity} className="text-[12px]" />
         </td>
       )}
-      <td className={cn(cell, "border-l text-muted-foreground")}>
-        <span className="line-clamp-1">
+      <td
+        className={cn(
+          cell,
+          "border-l text-muted-foreground max-sm:col-span-2 max-sm:h-auto max-sm:border-0 max-sm:p-0 max-sm:text-[13px]"
+        )}
+      >
+        <span className="line-clamp-2 sm:line-clamp-1">
           {kindDescription(kind, technical) || "—"}
         </span>
       </td>
       {origin && (
-        <td className={cn(cell, "border-l text-muted-foreground")}>
+        <td
+          className={cn(
+            cell,
+            "border-l text-muted-foreground max-sm:col-span-2 max-sm:h-auto max-sm:border-0 max-sm:p-0"
+          )}
+        >
           <OriginMark origin={origin} className="max-w-full" />
         </td>
       )}
-      <td className={cn(cell, "border-l text-right tabular-nums")}>
+      <td
+        className={cn(
+          cell,
+          "border-l text-right tabular-nums max-sm:col-start-2 max-sm:row-start-1 max-sm:h-auto max-sm:border-0 max-sm:p-0 max-sm:text-xs max-sm:text-faint"
+        )}
+      >
         <RecordCount kind={kind} />
       </td>
     </tr>
@@ -172,16 +198,16 @@ function GroupTable({
           )
         }
       />
-      <div className="overflow-x-auto rounded-[10px] border border-border">
-        <table className="w-full min-w-[640px] table-fixed border-separate border-spacing-0 text-sm">
-          <colgroup>
-            <col className="w-[240px]" />
-            {technical && <col className="w-[400px]" />}
+      <TableFrame>
+        <table className="w-full border-separate border-spacing-0 text-sm max-sm:block sm:min-w-[640px] sm:table-fixed">
+          <colgroup className="max-sm:hidden">
+            <col className="w-[210px]" />
+            {technical && <col className="w-[28%]" />}
             <col />
-            {madeBy && <col className="w-[200px]" />}
+            {madeBy && <col className="w-[160px]" />}
             <col className="w-[90px]" />
           </colgroup>
-          <thead>
+          <thead className="max-sm:sr-only">
             <tr className="text-left text-[12.5px] text-faint">
               <th className="h-[34px] border-b border-border px-2.5 font-medium">
                 Collection
@@ -204,7 +230,7 @@ function GroupTable({
               </th>
             </tr>
           </thead>
-          <tbody className="[&>tr:last-child>td]:border-b-0">
+          <tbody className="max-sm:block max-sm:divide-y max-sm:divide-border [&>tr:last-child>td]:border-b-0">
             {shown.map((k) => (
               <CollectionRow
                 key={k.identity}
@@ -218,7 +244,7 @@ function GroupTable({
             ))}
           </tbody>
         </table>
-      </div>
+      </TableFrame>
       {hidden > 0 && (
         <p className="mx-0.5 mt-2 text-[12.5px] text-faint">
           {hidden} more {hidden === 1 ? "holds" : "hold"} supporting details

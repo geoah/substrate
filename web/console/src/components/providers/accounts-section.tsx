@@ -15,6 +15,7 @@ import {
 } from "@/components/providers/account-actions"
 import { ToneText } from "@/components/providers/provider-marks"
 import { PauseButton, SyncNowButton } from "@/components/sync/sync-panel"
+import { TableFrame } from "@/components/ui/table"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import { useNow } from "@/hooks/use-now"
 import { scrollIntoPage } from "@/hooks/use-page-scroll"
@@ -60,7 +61,7 @@ export function AccountsSection({
     !view.status?.installed || !view.status.enabled || !view.configured
 
   return (
-    <div className="overflow-x-auto rounded-[10px] border">
+    <TableFrame>
       <table className="w-full min-w-[640px] text-[13px]">
         <thead>
           <tr className="border-b text-left text-xs text-faint">
@@ -108,7 +109,7 @@ export function AccountsSection({
           })}
         </tbody>
       </table>
-    </div>
+    </TableFrame>
   )
 }
 

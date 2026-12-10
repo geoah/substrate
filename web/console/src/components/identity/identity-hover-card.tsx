@@ -62,7 +62,7 @@ export function IdentityHoverCard({
       <HoverCardContent
         align="start"
         side={side}
-        className="w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-[10px] border border-border-strong bg-background p-0 text-[12.5px] leading-[1.45] shadow-card ring-0"
+        className="w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-surface border border-border-strong bg-popover p-0 text-[12.5px] leading-[1.45] shadow-card ring-0"
       >
         {typeof card === "function" ? card(open) : card}
       </HoverCardContent>

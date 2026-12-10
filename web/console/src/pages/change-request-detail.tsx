@@ -44,6 +44,7 @@ import { DocPage } from "@/components/identity/page-layout"
 import { RecordRef } from "@/components/identity/record-ref"
 import { StateBadge } from "@/components/identity/state-badge"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import {
   Empty,
   EmptyContent,
@@ -119,14 +120,10 @@ function Warning({
   children: ReactNode
 }) {
   return (
-    <div
+    <Callout
+      tone={tone === "destructive" ? "bad" : "warn"}
       role="note"
-      className={cn(
-        "mt-5 flex items-start gap-3 rounded-lg border px-4 py-3 text-[13px]",
-        tone === "destructive"
-          ? "border-destructive/30 bg-bad-soft"
-          : "border-warning/30 bg-warn-soft"
-      )}
+      className="mt-5 flex items-start gap-3 px-4 py-3 text-foreground"
     >
       <AlertTriangleIcon
         className={cn(
@@ -135,7 +132,7 @@ function Warning({
         )}
       />
       <div className="min-w-0 space-y-1">{children}</div>
-    </div>
+    </Callout>
   )
 }
 

@@ -542,7 +542,25 @@ describe("ThreadList in technical mode", () => {
   })
 })
 
-function renderTechnical() {
+describe("ThreadList sheet spacing", () => {
+  it("reserves top-right space for the sheet close button when inSheet is true", async () => {
+    renderTechnical(true)
+    const agents = await screen.findByRole("navigation", { name: "Agents" })
+    expect(
+      within(agents).getByText("Agents").parentElement?.className
+    ).toContain("pr-9")
+  })
+
+  it("omits the sheet close clearance when inSheet is omitted", async () => {
+    renderTechnical()
+    const agents = await screen.findByRole("navigation", { name: "Agents" })
+    expect(
+      within(agents).getByText("Agents").parentElement?.className
+    ).not.toContain("pr-9")
+  })
+})
+
+function renderTechnical(inSheet?: boolean) {
   const rootRoute = createRootRoute({
     component: () => (
       <ConsolePreferencesContext.Provider
@@ -583,6 +601,7 @@ function renderTechnical() {
           onAgent={() => {}}
           onSelect={() => {}}
           onNewChat={() => {}}
+          inSheet={inSheet}
         />
       </ConsolePreferencesContext.Provider>
     ),

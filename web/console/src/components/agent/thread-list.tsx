@@ -28,6 +28,7 @@ import {
   PinOffIcon,
   PlusIcon,
   SearchIcon,
+  SquarePenIcon,
 } from "lucide-react"
 
 import { AgentRef } from "@/components/agent/agent-ref"
@@ -61,13 +62,13 @@ import { cn } from "@/lib/utils"
 import { CHAT_PAGE, visibleChats } from "./visible-chats"
 
 const AGENT_ROW =
-  "flex h-[30px] w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] text-muted-foreground no-underline hover:bg-hover hover:text-foreground aria-[current=true]:bg-selection aria-[current=true]:font-medium aria-[current=true]:text-foreground"
+  "flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-[13px] text-muted-foreground no-underline transition-colors hover:bg-hover hover:text-foreground aria-[current=true]:bg-selection aria-[current=true]:font-medium aria-[current=true]:text-foreground"
 const CHAT_ROW =
-  "flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-hover aria-[current=true]:bg-selection"
+  "flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2 pr-8 [@media(hover:none)]:pr-9 text-left transition-colors hover:bg-hover aria-[current=true]:bg-background aria-[current=true]:shadow-[0_1px_2px_rgba(0,0,0,0.05)] aria-[current=true]:ring-1 aria-[current=true]:ring-border dark:aria-[current=true]:bg-card"
 // Shown while the row is pointed at or holds the focus, while its menu is
 // open, and always where nothing hovers (a touch screen).
 const ROW_ACTION =
-  "absolute top-1 right-1 inline-flex size-6 cursor-pointer items-center justify-center rounded-md border bg-background text-muted-foreground opacity-0 group-focus-within/chat:opacity-100 group-hover/chat:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none aria-expanded:opacity-100 [@media(hover:none)]:opacity-100"
+  "absolute top-1 right-1 inline-flex size-7 [@media(hover:none)]:size-8 cursor-pointer items-center justify-center rounded-md border bg-background text-muted-foreground opacity-0 group-focus-within/chat:opacity-100 group-hover/chat:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none aria-expanded:opacity-100 [@media(hover:none)]:opacity-100"
 const DAY = "px-1.5 pt-2.5 pb-1 text-[11.5px] font-medium text-faint"
 
 /** Which part of the chats the column shows. */
@@ -131,6 +132,7 @@ export function ThreadList({
   archivedLoading = false,
   onArchivedNewer,
   onArchivedOlder,
+  inSheet = false,
 }: {
   rows: ChatRow[]
   loading: boolean
@@ -171,6 +173,8 @@ export function ThreadList({
    * page. */
   onArchivedNewer?: () => void
   onArchivedOlder?: () => void
+  /** Renders inside a mobile/tablet slide-over Sheet whose close button sits top-right. */
+  inSheet?: boolean
 }) {
   const [query, setQuery] = useState("")
   const [limit, setLimit] = useState(CHAT_PAGE)
@@ -238,9 +242,14 @@ export function ThreadList({
     <div className="flex h-full min-h-0 flex-col bg-panel">
       <nav
         aria-label="Agents"
-        className="max-h-[45%] shrink-0 overflow-y-auto border-b px-2 pt-1 pb-2"
+        className="max-h-[28%] shrink-0 overflow-y-auto border-b border-border/80 px-2.5 pt-2 pb-2"
       >
-        <div className="flex items-center justify-between gap-2">
+        <div
+          className={cn(
+            "flex items-center justify-between gap-2",
+            inSheet && "pr-9"
+          )}
+        >
           <div className={HEADING}>Agents</div>
           {onAddAgents && (
             <button
@@ -274,22 +283,25 @@ export function ThreadList({
               <span className="min-w-0 flex-1 truncate">All agents</span>
               <Count n={shown.length} />
             </button>
-            {[...listed, ...(showAll ? extra : [])].map((a) => (
-              <button
-                key={a.id}
-                ref={a.id === agent ? pickedRow : undefined}
-                type="button"
-                aria-current={a.id === agent}
-                onClick={() => onAgent(a.id)}
-                className={AGENT_ROW}
-              >
-                <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                  <AgentRef id={a.id} agent={a} className="text-inherit" />
-                  <PurposeTag purpose={agentPurpose(a)} />
-                </span>
-                <Count n={counts.get(a.id) ?? 0} />
-              </button>
-            ))}
+            {[...listed, ...(showAll ? extra : [])].map((a) => {
+              const purpose = agentPurpose(a)
+              return (
+                <button
+                  key={a.id}
+                  ref={a.id === agent ? pickedRow : undefined}
+                  type="button"
+                  aria-current={a.id === agent}
+                  onClick={() => onAgent(a.id)}
+                  className={AGENT_ROW}
+                >
+                  <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <AgentRef id={a.id} agent={a} className="text-inherit" />
+                    {purpose !== "primary" && <PurposeTag purpose={purpose} />}
+                  </span>
+                  <Count n={counts.get(a.id) ?? 0} />
+                </button>
+              )
+            })}
             {showAll && background.length > 0 && (
               <>
                 <div className={HEADING}>Runs on its own</div>
@@ -363,27 +375,26 @@ export function ThreadList({
               Archived
             </Button>
           )}
-          {!showArchived && (
-            <Button
-              size="icon-xs"
-              variant="outline"
-              onClick={() => onNewChat(agent || undefined)}
-              aria-label="New chat"
-              title={
-                picked ? `Start a chat with ${picked}` : "Start a new chat"
-              }
-            >
-              <PlusIcon />
-            </Button>
-          )}
         </div>
+        {!showArchived && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => onNewChat(agent || undefined)}
+            title={picked ? `Start a chat with ${picked}` : "Start a new chat"}
+            className="w-full justify-start gap-2 bg-background shadow-[0_1px_1px_rgba(0,0,0,0.03)]"
+          >
+            <SquarePenIcon />
+            <span>New chat</span>
+          </Button>
+        )}
         {showArchived && (
           <p className="text-xs text-muted-foreground">
             Archived chats stay out of your list. One that waits on you shows in
             Chats until it is answered.
           </p>
         )}
-        <label className="flex h-8 items-center gap-2 rounded-md border bg-background px-2.5 text-[13px] text-muted-foreground focus-within:ring-2 focus-within:ring-ring/40">
+        <label className="flex h-9 items-center gap-2 rounded-md border bg-background px-2.5 text-base text-muted-foreground focus-within:ring-2 focus-within:ring-ring/40 md:h-8 md:text-[13px]">
           <SearchIcon className="size-3.5 shrink-0 text-faint" />
           <input
             value={query}
@@ -557,7 +568,7 @@ export function ThreadList({
             {meta.join(" · ")}
           </span>
           {technical && (
-            <span className="truncate text-[11.5px] text-faint">
+            <span className="truncate text-[11.5px] text-faint tabular-nums">
               {tallyWords(threadTally(row.thread)).join(" · ") ||
                 "No tally recorded"}
             </span>

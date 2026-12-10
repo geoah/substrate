@@ -33,7 +33,7 @@ import type { SubstrateRecord } from "@/lib/api/types"
 import { cn } from "@/lib/utils"
 
 const CARD =
-  "flex flex-col gap-2 rounded-[10px] border border-border-strong bg-background px-3.5 py-3 text-sm"
+  "flex flex-col gap-2 rounded-surface border border-border-strong bg-background px-3.5 py-3 text-sm"
 
 // The collection segment is the kind name (decision 0033).
 const INTERACTION_KIND = "interaction"

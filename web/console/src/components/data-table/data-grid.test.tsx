@@ -4,18 +4,23 @@
  * never shows between the header and the scroller's edge. */
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   renderHook,
   screen,
 } from "@testing-library/react"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { DataGrid } from "./data-grid"
 import { useDataTable, type DataTableColumn } from "./data-table"
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 interface Row {
   id: string
@@ -218,5 +223,82 @@ describe("groups", () => {
         .getAttribute("aria-expanded")
     ).toBe("false")
     expect(container.querySelectorAll("[data-slot=grid-row]")).toHaveLength(1)
+  })
+})
+
+function mockGridWidth(width: number) {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  )
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      const w = this.getAttribute("data-slot") === "data-grid" ? width : 0
+      return {
+        width: w,
+        height: 600,
+        top: 0,
+        left: 0,
+        bottom: 600,
+        right: w,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }
+    }
+  )
+}
+
+describe("narrow pinned title column", () => {
+  const wideColumns: DataTableColumn<Row>[] = [
+    {
+      id: "name",
+      accessorFn: (r) => r.name,
+      header: "Name",
+      meta: { width: 300 },
+    },
+    { id: "other", accessorFn: (r) => r.id, header: "Other" },
+  ]
+
+  it("clamps the auto-sized pinned title column on narrow containers so scrollable columns stay visible", () => {
+    mockGridWidth(360)
+    const { result } = renderHook(() =>
+      useDataTable({
+        columns: wideColumns,
+        data: [{ id: "a", name: "A" }],
+        getRowId: (r) => r.id,
+      })
+    )
+    const { container } = render(
+      <DataGrid table={result.current} label="Tasks" />
+    )
+    const titleCol = container.querySelector("colgroup col") as HTMLElement
+    const titleWidth = parseFloat(titleCol.style.width)
+    expect(titleWidth).toBeLessThan(170)
+    expect(360 - titleWidth).toBeGreaterThan(190)
+  })
+
+  it("preserves an explicit user columnSizing resize on the pinned title column when narrow", () => {
+    mockGridWidth(360)
+    const { result } = renderHook(() =>
+      useDataTable({
+        columns: wideColumns,
+        data: [{ id: "a", name: "A" }],
+        getRowId: (r) => r.id,
+      })
+    )
+    const { container, rerender } = render(
+      <DataGrid table={result.current} label="Tasks" />
+    )
+    act(() => {
+      result.current.setColumnSizing({ name: 280 })
+    })
+    rerender(<DataGrid table={result.current} label="Tasks" />)
+    const titleCol = container.querySelector("colgroup col") as HTMLElement
+    expect(parseFloat(titleCol.style.width)).toBe(280)
   })
 })

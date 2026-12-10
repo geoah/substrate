@@ -29,6 +29,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableFrame,
   TableHead,
   TableHeader,
   TableRow,
@@ -258,7 +259,7 @@ export function ServerRows() {
             Each feature is a group of routes. Its stability says how far its
             shape is promised, and its revision goes up when it gains something.
           </p>
-          <div className="overflow-x-auto rounded-lg border border-border">
+          <TableFrame>
             <Table aria-label="Features">
               <TableHeader>
                 <TableRow>
@@ -289,7 +290,7 @@ export function ServerRows() {
                 ))}
               </TableBody>
             </Table>
-          </div>
+          </TableFrame>
         </div>
       ) : undefined}
     </SettingRow>

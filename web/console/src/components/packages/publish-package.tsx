@@ -15,6 +15,7 @@ import { DnsRecord } from "@/components/dns-record"
 import { Facts } from "@/components/identity/facts"
 import { Pill } from "@/components/identity/pill"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import {
   Dialog,
@@ -329,12 +330,12 @@ function PlanFacts({ plan }: { plan: PublishPlan }) {
           </ul>
         </div>
       )}
-      <p className="rounded-md bg-warn-soft px-3 py-2 text-[13px]">
+      <Callout tone="warn" size="compact" className="px-3 py-2 text-[13px]">
         <span className="font-medium">This is permanent.</span>{" "}
         <Ref>{plan.package}</Ref> leaves <Ref>~</Ref> and keeps the name{" "}
         <Ref>{plan.published}</Ref> for good. It can’t be unpublished, or
         published again under another name.
-      </p>
+      </Callout>
     </section>
   )
 }

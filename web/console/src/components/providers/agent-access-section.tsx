@@ -14,6 +14,7 @@ import { ToneText } from "@/components/providers/provider-marks"
 import type { ProviderEntry } from "@/components/providers/use-providers"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { TableFrame } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import { splitKind } from "@/lib/api/http"
@@ -43,10 +44,7 @@ export function AgentAccessSection({ entry }: { entry: ProviderEntry }) {
     (view.status?.features ?? []).map((f) => [f.toggle, f])
   )
   return (
-    <div
-      data-slot="agent-access"
-      className="overflow-x-auto rounded-[10px] border"
-    >
+    <TableFrame data-slot="agent-access">
       <table className="w-full min-w-[560px] text-[13px]">
         <thead>
           <tr className="border-b text-left text-xs text-faint">
@@ -82,7 +80,7 @@ export function AgentAccessSection({ entry }: { entry: ProviderEntry }) {
           })}
         </tbody>
       </table>
-    </div>
+    </TableFrame>
   )
 }
 

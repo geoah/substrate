@@ -24,6 +24,7 @@ import {
 } from "@/components/providers/provider-marks"
 import { SectionFilter } from "@/components/providers/section-filter"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import {
   Empty,
@@ -494,7 +495,7 @@ function MCPSetupForm({
             id="mcp-connection"
             title="Connection & authentication"
           />
-          <div className="space-y-4 rounded-[10px] border bg-background p-4">
+          <div className="space-y-4 rounded-surface border bg-background p-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="mcp-new-label">Name</Label>
@@ -719,7 +720,7 @@ function MCPSetupForm({
             title="Tool policy"
             hint="controls which discovered tools agents may invoke"
           />
-          <div className="space-y-4 rounded-[10px] border bg-background p-4">
+          <div className="space-y-4 rounded-surface border bg-background p-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="space-y-1.5">
                 <Label>Mode</Label>
@@ -782,14 +783,7 @@ function MCPSetupForm({
           </div>
         </section>
 
-        {errorText && (
-          <div
-            role="alert"
-            className="rounded-[10px] border border-destructive/40 bg-destructive/5 px-3.5 py-2.5 text-[13px] text-destructive"
-          >
-            {errorText}
-          </div>
-        )}
+        {errorText && <Callout tone="bad">{errorText}</Callout>}
 
         <div className="flex items-center gap-2">
           <Button type="submit" disabled={saveMutation.isPending}>
@@ -835,7 +829,7 @@ export function MCPServerNewPage() {
             <Skeleton className="h-4 w-72" />
           </div>
         </div>
-        <Skeleton className="mt-8 h-64 rounded-[10px]" />
+        <Skeleton className="mt-8 h-64 rounded-surface" />
       </DocPage>
     )
   }
@@ -1281,7 +1275,7 @@ function ConfiguredMCPServerView({
       {oauthFallbackURL && (
         <div
           role="status"
-          className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border bg-muted/30 px-3.5 py-2.5 text-[13px]"
+          className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-surface border bg-muted/30 px-3.5 py-2.5 text-[13px]"
         >
           <span>Your browser blocked the sign-in popup window.</span>
           <a
@@ -1296,15 +1290,12 @@ function ConfiguredMCPServerView({
       )}
 
       {(actionError || standing.tone === "attention") && (
-        <div
-          role="alert"
-          className="mt-4 flex items-start gap-2.5 rounded-[10px] border border-destructive/40 bg-destructive/5 px-3.5 py-2.5 text-[13px] text-destructive"
-        >
+        <Callout tone="bad" className="mt-4 flex items-start gap-2.5">
           <ShieldAlertIcon className="mt-0.5 size-4 shrink-0" />
           <p className="min-w-0 flex-1 [overflow-wrap:anywhere]">
             {actionError || details.lastError}
           </p>
-        </div>
+        </Callout>
       )}
 
       <section aria-labelledby="mcp-discovered-tools">
@@ -1326,14 +1317,14 @@ function ConfiguredMCPServerView({
           />
         )}
         {details.discoveredTools.length === 0 ? (
-          <div className="rounded-[10px] border bg-background px-4 py-6 text-[13px] text-muted-foreground">
+          <div className="rounded-surface border bg-background px-4 py-6 text-[13px] text-muted-foreground">
             No tools discovered yet.{" "}
             {details.authType === "oauth2" && details.status !== "connected"
               ? "Sign in with OAuth to discover and enable tools."
               : 'Click "Refresh tools" to inspect tools from this server.'}
           </div>
         ) : visibleTools.length === 0 ? (
-          <div className="rounded-[10px] border bg-background px-4 py-5 text-[13px] text-muted-foreground">
+          <div className="rounded-surface border bg-background px-4 py-5 text-[13px] text-muted-foreground">
             No tools match "{toolFilter}".
           </div>
         ) : (
@@ -1386,7 +1377,7 @@ function ConfiguredMCPServerView({
             e.preventDefault()
             saveConnectionMutation.mutate()
           }}
-          className="space-y-4 rounded-[10px] border bg-background p-4"
+          className="space-y-4 rounded-surface border bg-background p-4"
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
@@ -1611,7 +1602,7 @@ function ConfiguredMCPServerView({
             e.preventDefault()
             savePolicyMutation.mutate()
           }}
-          className="space-y-4 rounded-[10px] border bg-background p-4"
+          className="space-y-4 rounded-surface border bg-background p-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1.5">
@@ -1710,7 +1701,7 @@ export function MCPServerDetailPage() {
             <Skeleton className="h-4 w-72" />
           </div>
         </div>
-        <Skeleton className="mt-8 h-64 rounded-[10px]" />
+        <Skeleton className="mt-8 h-64 rounded-surface" />
       </DocPage>
     )
   }
@@ -1739,7 +1730,7 @@ export function MCPServerDetailPage() {
 
   return (
     <DocPage>
-      <Empty className="rounded-[10px] border py-12">
+      <Empty className="rounded-surface border py-12">
         <EmptyHeader>
           <EmptyMedia variant="icon">
             <SearchXIcon />

@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/identity/page-header"
 import { DocPage } from "@/components/identity/page-layout"
 import { RecordRef } from "@/components/identity/record-ref"
 import { OwnerNameForm } from "@/components/owner-name-form"
+import { Callout } from "@/components/ui/callout"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/toast"
 import { ownerContactQueryOptions } from "@/lib/api/owner-contact"
@@ -42,12 +43,9 @@ export function OwnerNamePage() {
         {owner.isPending ? (
           <Skeleton className="h-28 max-w-sm" />
         ) : owner.isError ? (
-          <p
-            role="alert"
-            className="rounded-lg bg-bad-soft px-3 py-2 text-sm text-destructive"
-          >
+          <Callout tone="bad" className="px-3 py-2 text-sm">
             Your contact didn’t load: {owner.error.message}
-          </p>
+          </Callout>
         ) : (
           <>
             {contact && (

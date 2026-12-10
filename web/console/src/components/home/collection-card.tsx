@@ -25,7 +25,7 @@ export function CollectionCard({ kind }: { kind: KindInfo }) {
     <Link
       to="/data/$authority/$pkg/$name"
       params={{ authority, pkg, name }}
-      className="flex min-w-0 flex-col gap-2.5 rounded-[10px] border border-border bg-background p-3.5 text-foreground no-underline transition-colors hover:border-border-strong hover:bg-panel"
+      className="flex min-w-0 flex-col gap-2.5 rounded-surface border border-border bg-background p-3.5 text-foreground no-underline transition-colors hover:border-border-strong hover:bg-panel"
     >
       <span className="flex min-w-0 items-center gap-2 font-semibold">
         <KindGlyph kind={kind} size="md" />

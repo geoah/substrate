@@ -45,6 +45,7 @@ import { RangePicker } from "@/components/observations/range-picker"
 import { Button } from "@/components/ui/button"
 import { Segmented } from "@/components/ui/segmented"
 import { Skeleton } from "@/components/ui/skeleton"
+import { ToolbarToggle } from "@/components/ui/toolbar-toggle"
 import { useConnectGaps } from "@/hooks/use-console-preferences"
 import { useFacetValues, useObservations } from "@/hooks/use-observations"
 import { useTimelineControls } from "@/hooks/use-timeline-controls"
@@ -348,22 +349,20 @@ export function ObservationsTimelinePage() {
             value={group}
             onChange={(next) => void setGroup(next === "metric" ? null : next)}
           />
-          <button
-            type="button"
-            aria-pressed={connect}
+          <ToolbarToggle
+            active={connect}
             title={
               connect
                 ? "Break each line where a bucket holds no value"
                 : "Draw each line on across buckets with no value, the gap dashed"
             }
-            className="inline-flex h-7 cursor-pointer items-center rounded-md border border-border-strong bg-background px-2.5 text-[12.5px] text-muted-foreground outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:border-transparent aria-pressed:bg-primary-soft aria-pressed:text-primary-text"
             onClick={() => {
               void setConnect(!connect)
               setConnectPref(!connect)
             }}
           >
             Connect gaps
-          </button>
+          </ToolbarToggle>
           <Labelled label="Read from">
             <Segmented
               label="Read from"

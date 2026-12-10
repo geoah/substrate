@@ -124,7 +124,7 @@ describe("providers", () => {
     expect(providerInfo("firecrawl")).toMatchObject({
       name: "Firecrawl",
       letter: "F",
-      color: "#FA5D19",
+      color: "var(--brand-firecrawl)",
     })
   })
 

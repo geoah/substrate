@@ -90,6 +90,14 @@ export function ActorRef({
   const [technical] = useTechnicalDetails()
   useActorDirectory()
   const identity = actorIdentity(actor)
+  const consoleSession = identity.cls === "you" && name === "console"
+  const label =
+    consoleSession && !technical ? identity.name : name || identity.name
+  const sub = consoleSession
+    ? "via this console"
+    : name
+      ? identity.name
+      : undefined
   const record = identity.record ? splitKind(identity.record.kind) : undefined
   const trigger =
     link === "record" && identity.record && record ? (
@@ -122,8 +130,8 @@ export function ActorRef({
       card={
         <IdentityCard
           mark={<ActorMark identity={identity} />}
-          title={name || identity.name}
-          sub={name ? identity.name : undefined}
+          title={label}
+          sub={sub}
           description={identity.description}
           reference={actor}
         />
@@ -131,7 +139,7 @@ export function ActorRef({
     >
       <ActorMark identity={identity} />
       <span className="truncate underline-offset-2 group-hover/actor:underline">
-        {name || identity.name}
+        {label}
       </span>
       {identity.cls === "agent" && <span className="text-faint">agent</span>}
       {technical && inlineId && (

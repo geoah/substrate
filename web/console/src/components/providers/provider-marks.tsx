@@ -78,7 +78,7 @@ export function RowList({
   return (
     <div
       className={cn(
-        "divide-y divide-border overflow-hidden rounded-[10px] border",
+        "divide-y divide-border overflow-hidden rounded-surface border",
         className
       )}
     >

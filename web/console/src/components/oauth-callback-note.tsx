@@ -6,6 +6,7 @@
  * sign-in step and the sign-in details dialog. */
 
 import { CopyButton } from "@/components/identity/copy-button"
+import { Callout } from "@/components/ui/callout"
 import { oauthCallbackURL } from "@/lib/api/catalog"
 import { cn } from "@/lib/utils"
 import { ExternalLink } from "@/components/external-link"
@@ -35,12 +36,11 @@ export function OAuthCallbackNote({
     ? PROVIDER_OAUTH_DOCS[providerId.slice(providerId.lastIndexOf("/") + 1)]
     : undefined
   return (
-    <div
+    <Callout
+      tone="neutral"
+      size="compact"
       data-slot="oauth-callback"
-      className={cn(
-        "rounded-lg border bg-panel px-3 py-2.5 text-[12.5px]",
-        className
-      )}
+      className={cn("rounded-lg px-3 py-2.5", className)}
     >
       <div className="font-medium text-foreground">
         Redirect address to register
@@ -65,6 +65,6 @@ export function OAuthCallbackNote({
           </>
         )}
       </p>
-    </div>
+    </Callout>
   )
 }

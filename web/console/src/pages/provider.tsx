@@ -63,6 +63,7 @@ import {
   SettingsForm,
   SetupItemRow,
 } from "@/components/providers/settings-section"
+import { Callout as UiCallout } from "@/components/ui/callout"
 import { SetupSteps } from "@/components/providers/setup-steps"
 import {
   useProviders,
@@ -175,7 +176,7 @@ export function ProviderPage() {
   if (data.error) {
     return (
       <DocPage>
-        <Empty className="rounded-[10px] border py-10">
+        <Empty className="rounded-surface border py-10">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <SearchXIcon />
@@ -203,7 +204,7 @@ export function ProviderPage() {
   if (!row) {
     return (
       <DocPage>
-        <Empty className="rounded-[10px] border py-10">
+        <Empty className="rounded-surface border py-10">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <SearchXIcon />
@@ -768,19 +769,17 @@ function Callout({
   className?: string
 }) {
   return (
-    <div
+    <UiCallout
+      tone="bad"
       role="note"
-      className={cn(
-        "flex items-start gap-2.5 rounded-lg bg-bad-soft px-3.5 py-3 text-[13px]",
-        className
-      )}
+      className={cn("flex items-start gap-2.5 py-3 text-foreground", className)}
     >
       <TriangleAlertIcon
         aria-hidden
         className="mt-0.5 size-4 shrink-0 text-destructive"
       />
       <div className="min-w-0 space-y-0.5">{children}</div>
-    </div>
+    </UiCallout>
   )
 }
 
@@ -795,7 +794,7 @@ function ProviderSkeleton() {
         </div>
       </div>
       <Skeleton className="mt-10 h-5 w-24" />
-      <Skeleton className="mt-3 h-56 w-full rounded-[10px]" />
+      <Skeleton className="mt-3 h-56 w-full rounded-surface" />
     </DocPage>
   )
 }

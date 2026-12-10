@@ -40,7 +40,7 @@ export function AllowanceBar({
   return (
     <div
       data-slot="allowance"
-      className="mb-3 rounded-[10px] border bg-panel px-3.5 py-3"
+      className="mb-3 rounded-surface border bg-panel px-3.5 py-3"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <div className="text-[13px]">

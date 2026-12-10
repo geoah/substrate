@@ -19,6 +19,7 @@ import {
 import { Pill, type PillTone } from "@/components/identity/pill"
 import { FailureText } from "@/components/sync/failure-text"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import { PauseDialog } from "@/components/ui/confirm-dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
@@ -276,7 +277,12 @@ export function SyncSummary({
       {fields.progress && <SyncProgressBar progress={fields.progress} />}
       <SyncStreams streams={fields.streams} />
       {syncErrorIsCurrent(fields) && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs">
+        <Callout
+          tone="bad"
+          size="compact"
+          role="note"
+          className="px-3 py-2 text-xs text-foreground"
+        >
           <div className="flex items-baseline justify-between gap-3">
             <span className="font-medium text-destructive">Last error</span>
             {fields.errorAt && (
@@ -288,7 +294,7 @@ export function SyncSummary({
           <div className="mt-1">
             <FailureText text={fields.error ?? ""} />
           </div>
-        </div>
+        </Callout>
       )}
       {parked && parked.count > 0 && <SyncParkedNote parked={parked} />}
     </div>
@@ -297,9 +303,12 @@ export function SyncSummary({
 
 function SyncParkedNote({ parked }: { parked: SyncParked }) {
   return (
-    <div
+    <Callout
+      tone="bad"
+      size="compact"
+      role="note"
       data-slot="sync-parked"
-      className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs"
+      className="px-3 py-2 text-xs text-foreground"
     >
       <div className="flex items-baseline justify-between gap-3">
         <span className="font-medium text-destructive">
@@ -317,7 +326,7 @@ function SyncParkedNote({ parked }: { parked: SyncParked }) {
           <dd className="break-words">{parked.error}</dd>
         </dl>
       )}
-    </div>
+    </Callout>
   )
 }
 

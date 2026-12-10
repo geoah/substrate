@@ -13,12 +13,12 @@ interface BrandStyle {
 }
 
 const MCP_BRANDS: Record<string, BrandStyle> = {
-  ashby: { name: "Ashby", color: "#4D3DF6" },
-  granola: { name: "Granola", color: "#2F855A" },
-  wiz: { name: "Wiz", color: "#0066FF" },
-  datadog: { name: "Datadog", color: "#632CA6" },
+  ashby: { name: "Ashby", color: "var(--brand-ashby)" },
+  granola: { name: "Granola", color: "var(--brand-granola)" },
+  wiz: { name: "Wiz", color: "var(--brand-wiz)" },
+  datadog: { name: "Datadog", color: "var(--brand-datadog)" },
   notion: { name: "Notion", color: "var(--foreground)" },
-  linear: { name: "Linear", color: "#5E6AD2" },
+  linear: { name: "Linear", color: "var(--brand-linear)" },
   custom: { name: "Custom MCP", letter: "M", color: "var(--muted-foreground)" },
 }
 

@@ -17,6 +17,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { ToolbarToggle } from "@/components/ui/toolbar-toggle"
 import type { KindInfo } from "@/lib/api/types"
 import { formatCount, type RecordCount } from "@/lib/api/records"
 import { kindByIdentity, type DeclaredProperty } from "@/lib/definition"
@@ -46,15 +47,7 @@ export function GroupByMenu({
   const current = options.find((p) => p.name === value)
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <button
-            type="button"
-            aria-pressed={Boolean(current)}
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border-strong bg-background px-2.5 text-[12.5px] text-muted-foreground outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:border-transparent aria-pressed:bg-primary-soft aria-pressed:text-primary-text"
-          />
-        }
-      >
+      <DropdownMenuTrigger render={<ToolbarToggle active={Boolean(current)} />}>
         <Rows3Icon aria-hidden className="size-3.5" />
         {current ? (
           <>

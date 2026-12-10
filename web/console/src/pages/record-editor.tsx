@@ -60,6 +60,7 @@ const YamlEditor = lazy(() =>
   }))
 )
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import {
   Empty,
   EmptyDescription,
@@ -669,7 +670,7 @@ function ProblemsList({
       </div>
 
       {serverError && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3">
+        <Callout tone="bad" size="compact" className="p-3 text-foreground">
           <div className="flex items-center gap-2 text-sm font-medium text-destructive">
             <AlertCircleIcon className="size-4 shrink-0" />
             Couldn’t save: {serverError.message}
@@ -683,7 +684,7 @@ function ProblemsList({
               ))}
             </ul>
           )}
-        </div>
+        </Callout>
       )}
 
       {!clean && (
@@ -714,9 +715,10 @@ function SaveRefusal({
 }) {
   if (!serverError && !problems.length) return null
   return (
-    <div
-      role="alert"
-      className="mt-4 flex flex-col gap-1 rounded-md bg-bad-soft px-3 py-2.5 text-[13px] text-destructive"
+    <Callout
+      tone="bad"
+      size="compact"
+      className="mt-4 flex flex-col gap-1 px-3 py-2.5 text-[13px]"
     >
       {serverError && <p>Couldn’t save: {serverError.message}</p>}
       {serverError?.problems.map((p, i) => (
@@ -727,7 +729,7 @@ function SaveRefusal({
       {problems.map((p, i) => (
         <p key={`p${i}`}>{p.message.replace(/`/g, "")}</p>
       ))}
-    </div>
+    </Callout>
   )
 }
 

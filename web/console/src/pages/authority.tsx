@@ -40,6 +40,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
+import { TableFrame } from "@/components/ui/table"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import { useHeldPackage } from "@/hooks/use-held-package"
 import {
@@ -86,15 +87,15 @@ function KindsList({ kinds }: { kinds: KindInfo[] }) {
   return (
     <>
       {shown.length > 0 && (
-        <div className="overflow-x-auto rounded-[10px] border border-border">
-          <table className="w-full min-w-[560px] table-fixed border-separate border-spacing-0 text-sm">
-            <colgroup>
-              <col className="w-[240px]" />
-              {technical && <col className="w-[340px]" />}
+        <TableFrame>
+          <table className="w-full border-separate border-spacing-0 text-sm max-sm:block sm:min-w-[560px] sm:table-fixed">
+            <colgroup className="max-sm:hidden">
+              <col className="w-[210px]" />
+              {technical && <col className="w-[28%]" />}
               <col />
               <col className="w-[90px]" />
             </colgroup>
-            <thead>
+            <thead className="max-sm:sr-only">
               <tr className="[&>th]:h-[34px] [&>th]:border-b [&>th]:border-border [&>th]:px-2.5 [&>th]:text-left [&>th]:text-[12.5px] [&>th]:font-medium [&>th]:text-faint [&>th+th]:border-l">
                 <th scope="col">Collection</th>
                 {technical && <th scope="col">Reference</th>}
@@ -104,7 +105,7 @@ function KindsList({ kinds }: { kinds: KindInfo[] }) {
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="max-sm:block max-sm:divide-y max-sm:divide-border">
               {shown.map((k) => {
                 const params = {
                   authority: k.authority,
@@ -115,7 +116,7 @@ function KindsList({ kinds }: { kinds: KindInfo[] }) {
                 return (
                   <tr
                     key={k.identity}
-                    className="cursor-pointer [&:hover>td]:bg-[color-mix(in_oklab,var(--background)_96%,var(--foreground))] [&:last-child>td]:border-b-0 [&>td]:h-[38px] [&>td]:overflow-hidden [&>td]:border-b [&>td]:border-border [&>td]:px-2.5 [&>td]:whitespace-nowrap [&>td+td]:border-l"
+                    className="cursor-pointer max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:items-baseline max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-3.5 max-sm:py-3 [&:hover>td]:bg-[color-mix(in_oklab,var(--background)_96%,var(--foreground))] sm:[&:last-child>td]:border-b-0 sm:[&>td]:h-[38px] sm:[&>td]:overflow-hidden sm:[&>td]:border-b sm:[&>td]:border-border sm:[&>td]:px-2.5 sm:[&>td]:whitespace-nowrap sm:[&>td+td]:border-l"
                     onClick={() =>
                       void navigate({
                         to: "/data/$authority/$pkg/$name",
@@ -123,7 +124,7 @@ function KindsList({ kinds }: { kinds: KindInfo[] }) {
                       })
                     }
                   >
-                    <td className="font-medium">
+                    <td className="font-medium max-sm:col-start-1 max-sm:row-start-1">
                       <span className="flex min-w-0 items-center gap-2">
                         <KindGlyph kind={k} size="sm" />
                         <Link
@@ -138,15 +139,15 @@ function KindsList({ kinds }: { kinds: KindInfo[] }) {
                       </span>
                     </td>
                     {technical && (
-                      <td>
+                      <td className="max-sm:col-span-2">
                         <span className="block truncate">
                           <KindPath reference={k.identity} />
                         </span>
                       </td>
                     )}
-                    <td className="text-muted-foreground">
+                    <td className="text-muted-foreground max-sm:col-span-2 max-sm:text-[13px]">
                       <span
-                        className="block truncate"
+                        className="line-clamp-2 sm:block sm:truncate"
                         title={k.description || undefined}
                       >
                         {kindDescription(k, technical) || (
@@ -154,7 +155,7 @@ function KindsList({ kinds }: { kinds: KindInfo[] }) {
                         )}
                       </span>
                     </td>
-                    <td className="text-right">
+                    <td className="text-right max-sm:col-start-2 max-sm:row-start-1 max-sm:text-xs max-sm:text-faint">
                       <CountCell kind={k} />
                     </td>
                   </tr>
@@ -162,7 +163,7 @@ function KindsList({ kinds }: { kinds: KindInfo[] }) {
               })}
             </tbody>
           </table>
-        </div>
+        </TableFrame>
       )}
       {hidden.length > 0 && (
         <p className="mx-0.5 mt-2 max-w-[80ch] text-[12.5px] text-faint">
@@ -478,7 +479,7 @@ export function PackagePage() {
             title="Tools"
             hint="what this package can do to your data"
           />
-          <ul className="flex flex-col overflow-hidden rounded-[10px] border border-border">
+          <ul className="flex flex-col overflow-hidden rounded-surface border border-border">
             {tools.map((t) => (
               <PackageTool key={t.ref} tool={t} technical={technical} />
             ))}
@@ -505,7 +506,7 @@ export function PackagePage() {
       {agentId && (
         <section>
           <SectionHead title="Made by" />
-          <div className="flex max-w-md flex-col overflow-hidden rounded-[10px] border border-border">
+          <div className="flex max-w-md flex-col overflow-hidden rounded-surface border border-border">
             <AgentCard id={agentId} />
             <div className="border-t border-border px-3 py-2">
               <Button

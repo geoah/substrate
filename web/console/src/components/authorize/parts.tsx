@@ -4,6 +4,7 @@
 import type { ReactNode } from "react"
 import { ChevronRightIcon, InfoIcon, TriangleAlertIcon } from "lucide-react"
 
+import { Callout } from "@/components/ui/callout"
 import {
   Collapsible,
   CollapsibleContent,
@@ -34,10 +35,7 @@ export function Warning({
   children: ReactNode
 }) {
   return (
-    <div
-      role="note"
-      className="flex gap-2.5 rounded-lg border border-warning/40 bg-warn-soft px-3 py-2.5 text-[13px]"
-    >
+    <Callout tone="warn" role="note" className="flex gap-2.5 px-3">
       <TriangleAlertIcon
         aria-hidden
         className="mt-0.5 size-4 shrink-0 text-warning"
@@ -46,7 +44,7 @@ export function Warning({
         {title && <p className="font-medium">{title}</p>}
         <div>{children}</div>
       </div>
-    </div>
+    </Callout>
   )
 }
 
@@ -78,10 +76,7 @@ export function Problem({
   children?: ReactNode
 }) {
   return (
-    <div
-      role="alert"
-      className="flex gap-2.5 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2.5 text-[13px]"
-    >
+    <Callout tone="bad" className="flex gap-2.5 px-3 text-foreground">
       <TriangleAlertIcon
         aria-hidden
         className="mt-0.5 size-4 shrink-0 text-destructive"
@@ -94,7 +89,7 @@ export function Problem({
           </div>
         )}
       </div>
-    </div>
+    </Callout>
   )
 }
 

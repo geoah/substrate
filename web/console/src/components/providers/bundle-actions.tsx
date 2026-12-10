@@ -27,6 +27,7 @@ import { CodeChanges } from "@/components/packages/outside-code"
 import { OUTSIDE_CODE_WORDS } from "@/lib/app-setup"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import { ConfirmDialog, PauseDialog } from "@/components/ui/confirm-dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
@@ -730,12 +731,10 @@ export function UpgradeBlockedNote({
         ? "An update is waiting, but what you hold could not be checked against the publisher’s document."
         : "An update is waiting. Some of your records still hold something it would drop."
   return (
-    <div
+    <Callout
+      tone="warn"
       role="note"
-      className={cn(
-        "flex items-start gap-2.5 rounded-lg bg-warn-soft px-3.5 py-3 text-[13px]",
-        className
-      )}
+      className={cn("flex items-start gap-2.5 py-3", className)}
     >
       <TriangleAlertIcon
         aria-hidden
@@ -765,7 +764,7 @@ export function UpgradeBlockedNote({
           </div>
         )}
       </div>
-    </div>
+    </Callout>
   )
 }
 
@@ -779,10 +778,7 @@ export function PendingUpgradeNotice({ item }: { item: ShippedUpgrade }) {
   const blockers = item.upgrade.blockers ?? []
   const refused = blockers.length > 0
   return (
-    <div
-      role="alert"
-      className="flex items-start gap-2.5 rounded-lg bg-warn-soft px-3.5 py-3 text-[13px]"
-    >
+    <Callout tone="warn" role="alert" className="flex items-start gap-2.5 py-3">
       <TriangleAlertIcon
         aria-hidden
         className="mt-0.5 size-4 shrink-0 text-warning"
@@ -804,7 +800,7 @@ export function PendingUpgradeNotice({ item }: { item: ShippedUpgrade }) {
           )
         )}
       </div>
-    </div>
+    </Callout>
   )
 }
 

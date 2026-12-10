@@ -38,7 +38,7 @@ export function PageError({
 }) {
   return (
     <div className="px-4 py-10 md:px-8">
-      <Empty className="rounded-[10px] border py-10">
+      <Empty className="rounded-surface border py-10">
         <EmptyHeader>
           <EmptyMedia variant="icon">
             <TriangleAlertIcon />

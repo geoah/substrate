@@ -21,8 +21,8 @@ export function Labelled({
   children: ReactNode
 }) {
   return (
-    <div className="flex items-center gap-1.5">
-      <span className="text-[12.5px] text-faint">{label}</span>
+    <div className="flex max-w-full flex-wrap items-center gap-1.5">
+      <span className="shrink-0 text-[12.5px] text-faint">{label}</span>
       {children}
     </div>
   )
@@ -59,7 +59,7 @@ export function Picker({
               variant="outline"
               size="sm"
               aria-label={`${label}: ${shown || "none"}`}
-              className="h-7 max-w-80 gap-1.5 text-[12.5px] font-normal"
+              className="h-7 max-w-[min(20rem,calc(100vw-4rem))] gap-1.5 text-[12.5px] font-normal"
             />
           }
         >

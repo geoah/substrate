@@ -25,6 +25,7 @@ import {
   type DataTableInstance,
 } from "@/components/data-table/data-table"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useContainerWidth } from "@/hooks/use-container-width"
 import { groupSegments } from "@/lib/grouping"
 import { cn } from "@/lib/utils"
 
@@ -99,18 +100,43 @@ export function DataGrid<TData extends RowData>({
   className?: string
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
+  const containerWidth = useContainerWidth(scrollRef)
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 })
   }, [scrollKey])
 
   const visible = table.getVisibleLeafColumns()
-  const widths = visible.map((col) => columnPx(table, col.id))
-  const total = widths.reduce((sum, px) => sum + px, 0)
+  const rawWidths = visible.map((col) => columnPx(table, col.id))
   // The leading control columns (a row's selection box) and the title column
   // after them are pinned, each at the sum of the widths before it, so the
   // title stays in view however far the sheet scrolls.
   const controls = visible.findIndex((col) => !col.columnDef.meta?.fixed)
   const title = controls < 0 ? visible.length - 1 : controls
+  const titleCol = visible[title]
+  const manualTitleResize = Boolean(
+    titleCol &&
+    typeof table.state.columnSizing[titleCol.id] === "number" &&
+    table.state.columnSizing[titleCol.id] > 0
+  )
+  const widths =
+    containerWidth !== null &&
+    containerWidth > 0 &&
+    containerWidth < 640 &&
+    title >= 0 &&
+    !manualTitleResize
+      ? rawWidths.map((px, i) => {
+          if (i !== title) return px
+          const leadingPx = rawWidths
+            .slice(0, title)
+            .reduce((sum, w) => sum + w, 0)
+          const capped = Math.max(
+            132,
+            Math.round(containerWidth * 0.45) - leadingPx
+          )
+          return Math.min(px, capped)
+        })
+      : rawWidths
+  const total = widths.reduce((sum, px) => sum + px, 0)
   const lefts = widths.map((_, i) =>
     widths.slice(0, i).reduce((sum, px) => sum + px, 0)
   )

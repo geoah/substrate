@@ -18,6 +18,7 @@ import type { SheetRow } from "@/components/property-sheet/sheet-rows"
 import { ActorRef } from "@/components/identity/actor-ref"
 import { Pill } from "@/components/identity/pill"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import { changeLabel } from "@/lib/agent-chat"
 import type { KindInfo, SubstrateRecord } from "@/lib/api/types"
@@ -277,15 +278,16 @@ export function ReviewComparison({
                 )}
               </span>
               {errors[row.key] && (
-                <p
-                  role="alert"
+                <Callout
+                  tone="bad"
+                  size="compact"
                   className={cn(
-                    "mb-1.5 rounded-md bg-bad-soft px-2.5 py-1.5 text-[12.5px] text-destructive",
+                    "mb-1.5",
                     cols === 3 ? "col-start-3" : "col-start-2"
                   )}
                 >
                   {errors[row.key]}
-                </p>
+                </Callout>
               )}
             </div>
           )

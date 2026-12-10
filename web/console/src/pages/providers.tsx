@@ -74,6 +74,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
+import { TableFrame } from "@/components/ui/table"
 import {
   Tooltip,
   TooltipContent,
@@ -121,7 +122,7 @@ const DESCRIPTION =
 
 /** The providers are a list, one full-width row each: a description and
  * whose sign-in it uses need the width a card cannot give them. */
-const LIST = "divide-y overflow-hidden rounded-[10px] border bg-background"
+const LIST = "divide-y overflow-hidden rounded-surface border bg-background"
 
 export function ProvidersPage() {
   const [technical] = useTechnicalDetails()
@@ -200,7 +201,7 @@ export function ProvidersPage() {
           hint="bring your data in and keep it up to date"
         />
         {data.error ? (
-          <Empty className="rounded-[10px] border py-10">
+          <Empty className="rounded-surface border py-10">
             <EmptyHeader>
               <EmptyMedia variant="icon">
                 <SearchXIcon />
@@ -217,7 +218,7 @@ export function ProvidersPage() {
         ) : data.pending ? (
           <div className="flex flex-col gap-1.5">
             {Array.from({ length: 4 }, (_, i) => (
-              <Skeleton key={i} className="h-[68px] rounded-[10px]" />
+              <Skeleton key={i} className="h-[68px] rounded-surface" />
             ))}
           </div>
         ) : groups.accounts.length === 0 ? (
@@ -233,7 +234,7 @@ export function ProvidersPage() {
               label="Filter accounts"
             />
             {filteredAccounts.length === 0 ? (
-              <div className="flex items-center justify-between gap-3 rounded-[10px] border bg-background px-4 py-5 text-[13px] text-muted-foreground">
+              <div className="flex items-center justify-between gap-3 rounded-surface border bg-background px-4 py-5 text-[13px] text-muted-foreground">
                 <span>No accounts match "{accountsFilter}".</span>
                 <Button
                   type="button"
@@ -265,7 +266,7 @@ export function ProvidersPage() {
             label="Filter tools"
           />
           {filteredTools.length === 0 ? (
-            <div className="flex items-center justify-between gap-3 rounded-[10px] border bg-background px-4 py-5 text-[13px] text-muted-foreground">
+            <div className="flex items-center justify-between gap-3 rounded-surface border bg-background px-4 py-5 text-[13px] text-muted-foreground">
               <span>No tools match "{toolsFilter}".</span>
               <Button
                 type="button"
@@ -358,7 +359,7 @@ function ModelsGroup({
   const unchecked = keys.readError && (
     <div
       role="alert"
-      className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[10px] border px-3.5 py-2.5 text-[13px]"
+      className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-surface border px-3.5 py-2.5 text-[13px]"
     >
       <span className="min-w-0 flex-1">
         Couldn’t check whose key each AI model uses: {keys.readError.message}
@@ -378,13 +379,13 @@ function ModelsGroup({
     body = (
       <div className="flex flex-col gap-1.5">
         {Array.from({ length: 3 }, (_, i) => (
-          <Skeleton key={i} className="h-[68px] rounded-[10px]" />
+          <Skeleton key={i} className="h-[68px] rounded-surface" />
         ))}
       </div>
     )
   } else if (filteredRows.length === 0 && filteredRemoved.length === 0) {
     body = (
-      <div className="flex items-center justify-between gap-3 rounded-[10px] border bg-background px-4 py-5 text-[13px] text-muted-foreground">
+      <div className="flex items-center justify-between gap-3 rounded-surface border bg-background px-4 py-5 text-[13px] text-muted-foreground">
         <span>No AI models match "{filter}".</span>
         <Button
           type="button"
@@ -634,9 +635,9 @@ function OtherPackages({
           This repository holds no other packages.
         </p>
       ) : (
-        <div className="overflow-x-auto rounded-[10px] border">
-          <table className="w-full min-w-[720px] text-[13px]">
-            <thead>
+        <TableFrame>
+          <table className="w-full text-[13px] max-sm:block sm:min-w-[720px]">
+            <thead className="max-sm:sr-only">
               <tr className="border-b text-left text-xs text-faint">
                 <th className="w-[30%] px-3 py-2 font-medium">Package</th>
                 <th className="w-[26%] px-3 py-2 font-medium">From</th>
@@ -648,7 +649,7 @@ function OtherPackages({
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="max-sm:block max-sm:divide-y max-sm:divide-border">
               {rows.map((row) => (
                 <OtherPackageRow
                   key={row.key}
@@ -659,7 +660,7 @@ function OtherPackages({
               ))}
             </tbody>
           </table>
-        </div>
+        </TableFrame>
       )}
       <LossyUpgradeDialog
         row={rows.find((r) => r.key === lossyID)}
@@ -688,9 +689,9 @@ function OtherPackageRow({
   return (
     <tr
       data-slot="other-package"
-      className="border-b align-top last:border-0 hover:bg-hover"
+      className="border-b align-top last:border-0 hover:bg-hover max-sm:flex max-sm:flex-col max-sm:gap-2 max-sm:border-0 max-sm:px-3.5 max-sm:py-3"
     >
-      <td className="px-3 py-2.5">
+      <td className="px-3 py-2.5 max-sm:block max-sm:p-0">
         <Link
           to="/providers/$authority/$pkg"
           params={bundleParams(row.id)}
@@ -707,7 +708,10 @@ function OtherPackageRow({
           </p>
         )}
       </td>
-      <td className="px-3 py-2.5 text-muted-foreground">
+      <td
+        data-label="From"
+        className="px-3 py-2.5 text-muted-foreground max-sm:block max-sm:p-0 max-sm:before:text-xs max-sm:before:text-faint max-sm:before:content-[attr(data-label)':_']"
+      >
         {packageRole(row).short}
         {status.origin && (
           <div>
@@ -718,10 +722,13 @@ function OtherPackageRow({
           </div>
         )}
       </td>
-      <td className="px-3 py-2.5 text-right text-muted-foreground tabular-nums">
+      <td
+        data-label="Version"
+        className="px-3 py-2.5 text-right text-muted-foreground tabular-nums max-sm:block max-sm:p-0 max-sm:text-left max-sm:before:text-xs max-sm:before:text-faint max-sm:before:content-[attr(data-label)':_']"
+      >
         {status.version ?? "—"}
       </td>
-      <td className="px-3 py-2.5">
+      <td className="px-3 py-2.5 max-sm:block max-sm:p-0">
         <div className="flex flex-wrap items-center gap-1.5">
           <Pill tone={state.tone}>{state.word}</Pill>
           {setup > 0 && (
@@ -731,7 +738,7 @@ function OtherPackageRow({
           )}
         </div>
       </td>
-      <td className="px-3 py-2.5">
+      <td className="px-3 py-2.5 max-sm:block max-sm:p-0">
         {upgradeBlocked(row) ? (
           <Tooltip>
             <TooltipTrigger
@@ -761,7 +768,7 @@ function OtherPackageRow({
           <span className="text-faint">Current</span>
         )}
       </td>
-      <td className="px-3 py-2.5 text-right">
+      <td className="px-3 py-2.5 text-right max-sm:block max-sm:p-0 max-sm:text-left">
         {status.quarantined && row.catalog ? (
           <TakeButton row={row} chain={chain} name={name} label="Add again" />
         ) : (

@@ -14,6 +14,7 @@ import {
 } from "@/components/providers/use-providers"
 import { SyncNowButton } from "@/components/sync/sync-panel"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import {
@@ -26,7 +27,6 @@ import type { RequirementNode } from "@/lib/bundles"
 import { scrollMotion } from "@/lib/motion"
 import type { ProblemFix, ProviderProblem } from "@/lib/providers"
 import { requestTriggers, triggersOnKind, type AccountView } from "@/lib/sync"
-import { cn } from "@/lib/utils"
 
 export function ProviderProblems({
   entry,
@@ -43,27 +43,30 @@ export function ProviderProblems({
     <section
       aria-label="Why it needs attention"
       data-slot="provider-problems"
-      className={cn(
-        "flex items-start gap-2.5 rounded-lg bg-bad-soft px-3.5 py-3 text-[13px]",
-        className
-      )}
+      className={className}
     >
-      <TriangleAlertIcon
-        aria-hidden
-        className="mt-0.5 size-4 shrink-0 text-destructive"
-      />
-      <div className="min-w-0 flex-1">
-        <p className="font-medium">
-          {problems.length === 1
-            ? "Why it needs attention"
-            : `${problems.length} things need your attention`}
-        </p>
-        <ul className="mt-1.5 flex flex-col divide-y divide-border/60">
-          {problems.map((p, i) => (
-            <ProblemRow key={i} problem={p} entry={entry} chain={chain} />
-          ))}
-        </ul>
-      </div>
+      <Callout
+        tone="bad"
+        role="note"
+        className="flex items-start gap-2.5 py-3 text-foreground"
+      >
+        <TriangleAlertIcon
+          aria-hidden
+          className="mt-0.5 size-4 shrink-0 text-destructive"
+        />
+        <div className="min-w-0 flex-1">
+          <p className="font-medium">
+            {problems.length === 1
+              ? "Why it needs attention"
+              : `${problems.length} things need your attention`}
+          </p>
+          <ul className="mt-1.5 flex flex-col divide-y divide-border/60">
+            {problems.map((p, i) => (
+              <ProblemRow key={i} problem={p} entry={entry} chain={chain} />
+            ))}
+          </ul>
+        </div>
+      </Callout>
     </section>
   )
 }

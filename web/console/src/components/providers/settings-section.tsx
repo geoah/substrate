@@ -16,6 +16,7 @@ import { IdText } from "@/components/identity/id-text"
 import { KindRef } from "@/components/identity/kind-ref"
 import { RecordConfigForm } from "@/components/record-config-form"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/toast"
 import {
@@ -41,7 +42,7 @@ import { untitled } from "@/lib/kind-names"
 
 export function SettingsForm({ fields }: { fields: SettingField[] }) {
   return (
-    <div className="rounded-[10px] border px-4 py-4">
+    <div className="rounded-surface border px-4 py-4">
       <BundleSettingsForm fields={fields} />
     </div>
   )
@@ -68,9 +69,10 @@ export function SetupItemRow({
   const pkg = item.code === "provider" ? LLM_PACKAGE_NAME : kind?.package
   const name = item.code === "provider" ? "provider" : kind?.name
   return (
-    <div
+    <Callout
+      tone="warn"
       data-slot="setup-item"
-      className="flex items-start justify-between gap-3 rounded-lg bg-warn-soft px-3.5 py-2.5 text-[13px]"
+      className="flex items-start justify-between gap-3"
     >
       <p className="flex min-w-0 items-start gap-2">
         <TriangleAlertIcon
@@ -89,7 +91,7 @@ export function SetupItemRow({
           <ArrowUpRightIcon aria-hidden className="size-3.5" />
         </Link>
       )}
-    </div>
+    </Callout>
   )
 }
 
@@ -153,7 +155,7 @@ export function InputCard({
     sole: "the only one there is",
   } as const
   return (
-    <div data-slot="input-card" className="rounded-[10px] border">
+    <div data-slot="input-card" className="rounded-surface border">
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 border-b px-3.5 py-2.5">
         <div className="min-w-0">
           <div className="font-medium">{input.name}</div>

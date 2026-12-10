@@ -206,7 +206,7 @@ export function SetupSteps({
     <>
       <ol
         data-slot="setup-steps"
-        className="overflow-hidden rounded-[10px] border"
+        className="overflow-hidden rounded-surface border"
       >
         {entry.steps.map((step) => {
           const { text, action } = body(step)

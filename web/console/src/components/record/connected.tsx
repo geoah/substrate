@@ -148,7 +148,7 @@ function Group({
   return (
     <div
       data-slot="connected-group"
-      className="overflow-hidden rounded-[10px] border"
+      className="overflow-hidden rounded-surface border"
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b bg-panel px-3 py-[9px] text-[12.5px] text-muted-foreground">
         <GroupHead group={group} record={record} kinds={kinds} />
@@ -300,7 +300,7 @@ export function ConnectedSection({
   return (
     <div data-slot="connected" className="flex flex-col gap-3">
       {referencing.isPending ? (
-        <Skeleton className="h-9 w-full rounded-[10px]" />
+        <Skeleton className="h-9 w-full rounded-surface" />
       ) : referencing.isError ? (
         <p role="alert" className="text-[13px] text-destructive">
           What points here didn’t load: {referencing.error.message}{" "}
@@ -367,7 +367,7 @@ export function ConnectedSection({
           <div className="mt-1.5 -mb-1 text-[11.5px] font-medium text-faint">
             This {lowerFirst(displayName(record.kind))} points to
           </div>
-          <div className="overflow-hidden rounded-[10px] border">
+          <div className="overflow-hidden rounded-surface border">
             {outgoing.map((o) => (
               <div
                 key={`${o.property} ${o.kind}/${o.id}`}

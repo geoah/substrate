@@ -7,6 +7,7 @@
 import { Link } from "@tanstack/react-router"
 
 import { IdText } from "@/components/identity/id-text"
+import { Callout } from "@/components/ui/callout"
 import { splitKind } from "@/lib/api/http"
 import type { KindInfo } from "@/lib/api/types"
 import { declaredProperties } from "@/lib/definition"
@@ -36,9 +37,10 @@ export function AdapterNotice({
     sourceKind && sourceKind !== "any" ? splitKind(sourceKind) : undefined
   const origin = splitRecordPath(adapter.origin)
   return (
-    <div
+    <Callout
+      tone="neutral"
       data-slot="adapter-output"
-      className="mt-4 flex flex-col gap-1.5 rounded-lg border bg-panel px-3 py-2.5 text-[13px] text-muted-foreground"
+      className="mt-4 flex flex-col gap-1.5 px-3"
     >
       <p>
         Written by {adapter.writer} from{" "}
@@ -79,6 +81,6 @@ export function AdapterNotice({
           </Link>
         )}
       </p>
-    </div>
+    </Callout>
   )
 }
