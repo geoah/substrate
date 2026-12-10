@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.136.1](https://github.com/geoah/substrate/compare/v0.136.0...v0.136.1) (2026-12-10)
+
+
+### Fixed
+
+* **today,engine:** pass meeting records in chat turn context and resolve recurring occurrences ([#1622](https://github.com/geoah/substrate/issues/1622)) ([5c41edc](https://github.com/geoah/substrate/commit/5c41edcb7e31194720087495e61dfa04f36a368c))
+* **today,voice,chat:** fix Gemini Live model, voice error banner, panel chrome/sizing, and multi-block selection ([6934090](https://github.com/geoah/substrate/commit/6934090e200d8d7760e8c0ac70fc703d5b93bcd3))
+* **today,voice,chat:** fix Gemini Live model, voice error banner, panel layout, and multi-block text selection ([#1620](https://github.com/geoah/substrate/issues/1620)) ([6934090](https://github.com/geoah/substrate/commit/6934090e200d8d7760e8c0ac70fc703d5b93bcd3))
+
 ## [0.136.0](https://github.com/geoah/substrate/compare/v0.135.2...v0.136.0) (2026-12-10)
 
 
