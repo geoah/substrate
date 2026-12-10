@@ -49,9 +49,13 @@ var changeReads = map[string]string{
 	"compactpass.go:startOverBelow":      "maintenance: the paged drains that start over below a forgetting",
 	"compactpass.go:windowRecords":       "maintenance: the pass's records inside the window it compacts",
 	"verify.go:scanChecksumPage":         "maintenance: the verify and the conversion walk every line, the whole table",
+	"verify.go:scanChecksumPageUpTo":     "maintenance: the verify walks every line up to the head read when it starts",
 	"verify.go:scanStampPage":            "maintenance: the verify reads every line's stamp, the whole table",
-	"verify.go:verifyArchive":            "maintenance: the verify asks its own snapshot for a line between two pieces of the archive, below a piece it skips",
-	"verify.go:verifyReplayable":         "maintenance: the verify reads every merge and split line, the whole table, in its own snapshot",
+	"verify.go:scanStampPageUpTo":        "maintenance: the verify reads every line's stamp up to the head read when it starts",
+	"verify.go:findCompactedUpTo":        "maintenance: the verify scans backwards by seq page to find the highest state entry when a gap is met",
+	"verify.go:recheckOpenTxn":           "maintenance: the verify re-checks a page-spanning transaction range by seq",
+	"verify.go:findTableSeqBetween":      "maintenance: the verify asks the table for a line between two pieces of the archive, below a piece it skips",
+	"verify.go:verifyReplayable":         "maintenance: the verify reads every merge and split line up to the table head",
 	"webhookspool.go:webhookRecordedSQL": "maintenance: the webhook spool asks whether its own delivery entry stands above the seq the ledger recorded",
 }
 

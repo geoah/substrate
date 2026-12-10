@@ -1,23 +1,32 @@
 package commands
 
-// The operator's hand in the archive (decision 0279): what a pass that
-// stopped leaves for a person to decide. Every command here is the
-// operator's hat: a DSN, the engine opened exclusively, never beside the
+// The operator's hand in the archive (decision 0279): verification and
+// settlement. `archive verify` reads SUBSTRATE_ARCHIVE directly without
+// Postgres or the engine and runs offline or beside a running server; the other
+// commands here take a DSN and open the engine exclusively, never beside the
 // server.
 
 import (
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/geoah/substrate/internal/changelogfile"
+	"github.com/geoah/substrate/internal/config"
+	"github.com/geoah/substrate/internal/engine"
+	"github.com/geoah/substrate/internal/vocabulary"
 )
 
 func (a *app) archiveCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "archive",
-		Short: "Operator: settle a repository whose archive is not as its database left it",
-		Long: `Settle a repository whose archive is not as its database left it.
+		Short: "Operator: verify or settle a repository's archive",
+		Long: `Verify or settle a repository's archive.
 
 A repository's archive is a copy of its database made after the commits
 (docs/operations.md, "The archive's contract"). Each pass first holds the
@@ -29,9 +38,125 @@ gone), the pass writes and deletes nothing, the server goes on serving, and
 decides between the two on its own: 'archive report' says what each side
 holds that the other lacks, and 'archive resolve' keeps one of them, whole.
 
-Every command here opens the database as its writer: stop the server first.`,
+'archive verify' reads the archive store directly without touching Postgres
+and runs offline or beside a running server. The other commands here open the
+database as the writer: stop the server first.`,
 	}
-	cmd.AddCommand(a.archiveReportCommand(), a.archiveResolveCommand(), a.archiveRemoveCommand(), a.archiveImportCommand())
+	cmd.AddCommand(a.archiveVerifyCommand(), a.archiveReportCommand(), a.archiveResolveCommand(), a.archiveRemoveCommand(), a.archiveImportCommand())
+	return cmd
+}
+
+func (a *app) archiveVerifyCommand() *cobra.Command {
+	var output string
+	cmd := &cobra.Command{
+		Use:   "verify <repository id> [archive id]",
+		Short: "Verify an archive directly in the store without connecting to Postgres",
+		Long: `Verify a repository's archive directly against SUBSTRATE_ARCHIVE without
+connecting to Postgres.
+
+It verifies the newest restorable archive (or the named archive id): the
+manifest, every sealed object (and opens each under SUBSTRATE_CREDENTIAL_KEY
+when set), every spooled request, every archived blob's digest, and every
+piece's checksum and line checksums up to headSum.
+
+Needs no DATABASE_URL, and needs SUBSTRATE_DATA_ROOT only when
+SUBSTRATE_ARCHIVE is unset (the default <data root>/archive directory). Safe
+offline against a backup store or beside a running server.
+
+Exits nonzero when anything does not verify.`,
+		Args: cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if output != "" && output != "text" && output != "json" {
+				return fmt.Errorf("unknown output format %q: use text or json", output)
+			}
+			repoID := args[0]
+			if !vocabulary.ValidRepositoryID(repoID) {
+				return fmt.Errorf("%q is not a repository id (e.g. rnd-...): `archive verify` reads the archive store directly without connecting to Postgres (`substratectl repository list` shows repository ids)", repoID)
+			}
+			var archiveID string
+			if len(args) == 2 {
+				archiveID = args[1]
+				if !changelogfile.ValidArchiveID(archiveID) {
+					return fmt.Errorf("%q is not an archive id (`archive report` or the store's manifests directory lists them)", archiveID)
+				}
+			}
+			credKey := os.Getenv(credentialKeyEnv)
+			if credKey != "" {
+				if err := config.ValidateCredentialKey(credKey); err != nil {
+					return err
+				}
+			}
+			archived, err := config.LoadArchive()
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(archived.Where) == config.ArchiveOff {
+				return errors.New("SUBSTRATE_ARCHIVE is off: no archive store is configured")
+			}
+			dataRoot := ""
+			if strings.TrimSpace(archived.Where) == "" {
+				data, err := config.LoadData()
+				if err != nil {
+					return err
+				}
+				dataRoot = data.Root
+			}
+			store, err := archived.Store(dataRoot)
+			if err != nil {
+				return err
+			}
+			log := slog.New(operatorHandler{slog.NewTextHandler(a.errOut, &slog.HandlerOptions{Level: slog.LevelInfo})})
+			report, err := engine.VerifyArchive(cmd.Context(), store, repoID, engine.VerifyArchiveOptions{
+				ArchiveID:     archiveID,
+				CredentialKey: credKey,
+				Logger:        log,
+			})
+			if err != nil {
+				return err
+			}
+			if output == "json" {
+				if err := printJSON(a.out, report); err != nil {
+					return err
+				}
+			} else {
+				fmt.Fprintf(a.out, "repository %s", report.Repository)
+				if report.Authority != "" {
+					fmt.Fprintf(a.out, " (%s)", report.Authority)
+				}
+				fmt.Fprintln(a.out)
+				fmt.Fprintf(a.out, "  store:    %s\n", report.Store)
+				if report.ArchiveID != "" {
+					fmt.Fprintf(a.out, "  archive:  %s, epoch %d (%s)\n", report.ArchiveID, report.Epoch, report.Manifest)
+				}
+				fmt.Fprintf(a.out, "  history:  %d entries across %d piece(s), head %d\n", report.Entries, report.Pieces, report.Head)
+				fmt.Fprintf(a.out, "  sealed:   %d object(s)\n", report.Sealed)
+				if report.SealedOpened > 0 || credKey != "" {
+					fmt.Fprintf(a.out, "  sealed:   %d object(s) opened under %s\n", report.SealedOpened, credentialKeyEnv)
+				} else {
+					fmt.Fprintf(a.out, "  sealed:   not opened (set %s to prove every object opens)\n", credentialKeyEnv)
+				}
+				fmt.Fprintf(a.out, "  spool:    %d object(s)\n", report.Spool)
+				fmt.Fprintf(a.out, "  blobs:    %d archived, %d bytes hashed\n", report.Blobs, report.BlobBytes)
+				if report.HeadHash != "" {
+					fmt.Fprintf(a.out, "  head checksum: %s\n", report.HeadHash)
+				}
+				for _, f := range report.Findings {
+					fmt.Fprintf(a.out, "  FINDING:  %s\n", f)
+				}
+				if report.Truncated {
+					fmt.Fprintln(a.out, "  ... more findings truncated")
+				}
+				if report.OK {
+					fmt.Fprintf(a.out, "  verified in %s\n", report.Took.Round(time.Millisecond))
+				}
+			}
+			if !report.OK {
+				return fmt.Errorf("archive of repository %s does not verify: %d finding(s)", report.Repository, len(report.Findings))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&output, "output", "o", "", "output format: text|json")
 	return cmd
 }
 

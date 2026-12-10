@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -654,5 +655,213 @@ func TestAVerifyOnOneConnectionReadsTheArchiveAgain(t *testing.T) {
 	}
 	if b.reading != 2 {
 		t.Fatalf("the verify read the archive %d times, want a second reading after the publish", b.reading)
+	}
+}
+
+// Verify holds no open Postgres transaction during its table walk, blob
+// checks, or archive I/O, so concurrent CREATE INDEX CONCURRENTLY never blocks
+// on Lock / virtualxid.
+func TestVerifyDoesNotBlockConcurrentIndexBuild(t *testing.T) {
+	t.Parallel()
+	b := newBesideServer(t)
+	ctx := context.Background()
+	raw := rawDBOf(t, b.dsn)
+
+	paused := make(chan string, 2)
+	resume := make(chan struct{})
+	var pausedBlob, pausedObject atomic.Bool
+	b.before = func(_ *besideServer, _ int, stage, key string) error {
+		switch {
+		case stage == "blob" && pausedBlob.CompareAndSwap(false, true):
+			paused <- "blob"
+			<-resume
+		case stage == "object" && strings.Contains(key, "/changelog/") && pausedObject.CompareAndSwap(false, true):
+			paused <- "object"
+			<-resume
+		}
+		return nil
+	}
+
+	type result struct {
+		report VerifyReport
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		r, err := b.op.VerifyRepository(ctx, b.repo)
+		done <- result{r, err}
+	}()
+
+	for _, wantStage := range []string{"blob", "object"} {
+		select {
+		case got := <-paused:
+			if got != wantStage {
+				close(resume)
+				t.Fatalf("paused at %q, want %q", got, wantStage)
+			}
+		case <-time.After(15 * time.Second):
+			close(resume)
+			t.Fatalf("timed out waiting for verify to pause at %s", wantStage)
+		}
+
+		var idleInTxn int
+		if err := raw.QueryRowContext(ctx, `
+			SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database()
+			  AND pid <> pg_backend_pid()
+			  AND state LIKE 'idle in transaction%'`).Scan(&idleInTxn); err != nil {
+			t.Fatalf("query pg_stat_activity at %s: %v", wantStage, err)
+		}
+		if idleInTxn != 0 {
+			t.Fatalf("found %d idle-in-transaction session(s) while verify paused at %s", idleInTxn, wantStage)
+		}
+
+		ddlCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		conn, err := raw.Conn(ddlCtx)
+		if err != nil {
+			cancel()
+			t.Fatalf("open ddl conn at %s: %v", wantStage, err)
+		}
+		idxName := "idx_verify_nonblock_" + wantStage
+		if _, err := conn.ExecContext(ddlCtx, `CREATE INDEX CONCURRENTLY `+idxName+` ON records (id)`); err != nil {
+			_ = conn.Close()
+			cancel()
+			t.Fatalf("CREATE INDEX CONCURRENTLY blocked while verify paused at %s: %v", wantStage, err)
+		}
+		if _, err := conn.ExecContext(ddlCtx, `DROP INDEX CONCURRENTLY IF EXISTS `+idxName); err != nil {
+			_ = conn.Close()
+			cancel()
+			t.Fatalf("DROP INDEX CONCURRENTLY failed at %s: %v", wantStage, err)
+		}
+		_ = conn.Close()
+		cancel()
+
+		resume <- struct{}{}
+	}
+	close(resume)
+
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("verify: %v", res.err)
+	}
+	if !res.report.OK || res.report.ArchiveUnverified != "" {
+		t.Fatalf("verify failed: %+v", res.report)
+	}
+}
+
+// A compaction that commits mid-archive walk (after readRewritten, without
+// publishing yet) triggers a re-check of archive_rewritten instead of reporting
+// false damage on the rewritten pieces.
+func TestVerifyHandlesConcurrentCompactionMidArchiveWalk(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	var compacted string
+	b := newBesideServerWith(t, func(b *besideServer) {
+		compacted = b.putContact(t, "compacted")
+		if _, err := b.server.Patch(ctx, substrate.ActorPerson, vocabulary.KindContact, compacted, substrate.PatchInput{Properties: map[string]any{"name": "compacted, again"}}); err != nil {
+			t.Fatal(err)
+		}
+		b.putContact(t, "after it")
+		b.putContact(t, "the head")
+	})
+	upTo := b.lineOf(t, compacted)
+
+	var compactedOnce atomic.Bool
+	b.before = func(b *besideServer, reading int, stage, key string) error {
+		if reading != 1 || stage != "object" || !strings.Contains(key, "/changelog/") || !compactedOnce.CompareAndSwap(false, true) {
+			return nil
+		}
+		report, err := b.server.svc.CompactRepository(ctx, b.repo, upTo)
+		if err == nil && report.Removed == 0 {
+			return fmt.Errorf("compaction removed nothing: %+v", report)
+		}
+		return err
+	}
+	report := b.verify(t)
+	if !compactedOnce.Load() {
+		t.Fatal("compaction hook did not fire")
+	}
+	if !report.OK || len(report.Findings) != 0 {
+		t.Fatalf("verify after mid-walk compaction reported findings: %+v", report.Findings)
+	}
+	if !strings.Contains(report.ArchiveUnverified, "a compaction rewrote lines") {
+		t.Fatalf("ArchiveUnverified = %q, want compaction rewrite notice", report.ArchiveUnverified)
+	}
+}
+
+// A blob uploaded by a concurrent write while verifyArchivedBlobs is running
+// moves the table head past src.Head(), so verify does not falsely report the
+// newly written blob as missing from the archive.
+func TestVerifyHandlesConcurrentWriteDuringArchivedBlobs(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	b := newBesideServer(t)
+
+	var uploaded atomic.Bool
+	b.before = func(b *besideServer, reading int, stage, _ string) error {
+		if reading != 1 || stage != "blob" || !uploaded.CompareAndSwap(false, true) {
+			return nil
+		}
+		_, err := b.server.PutBlob(ctx, substrate.ActorPerson, substrate.BlobUpload{MediaType: "text/plain"}, []byte("new blob during verify"), "")
+		return err
+	}
+	report := b.verify(t)
+	if !uploaded.Load() {
+		t.Fatal("blob upload hook did not fire")
+	}
+	if !report.OK || len(report.Findings) != 0 || report.ArchiveUnverified != "" {
+		t.Fatalf("verify during concurrent blob write failed: %+v", report)
+	}
+}
+
+// recheckOpenTxn resolves transactions straddling a page boundary when a
+// concurrent compaction re-frames them, while still rejecting genuine
+// corruption (missing closing row or broken txn framing).
+func TestVerifyHandlesConcurrentCompactionAcrossTablePageBoundary(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := openInternalDataset(t)
+	db := d.db
+
+	var startSeq, endSeq int64
+	if err := db.QueryRowContext(ctx, `
+		SELECT min(seq), txn FROM changelog
+		WHERE txn > seq
+		GROUP BY txn
+		HAVING count(*) >= 2
+		ORDER BY txn
+		LIMIT 1`).Scan(&startSeq, &endSeq); err != nil {
+		t.Fatalf("find multi-line transaction: %v", err)
+	}
+
+	settled, err := recheckOpenTxn(ctx, db, startSeq, endSeq)
+	if err != nil || !settled {
+		t.Fatalf("clean multi-line txn [%d..%d]: settled=%v err=%v, want true", startSeq, endSeq, settled, err)
+	}
+
+	// Simulate a compaction removing the closing row and re-framing the remaining
+	// rows of the transaction to a new earlier end seq.
+	var prevSeq int64
+	if err := db.QueryRowContext(ctx, `SELECT max(seq) FROM changelog WHERE txn = $1 AND seq < $1`, endSeq).Scan(&prevSeq); err != nil {
+		t.Fatalf("find previous seq in txn: %v", err)
+	}
+	raw := rawDBOf(t, d.svc.dsn)
+	if _, err := raw.ExecContext(ctx, `DELETE FROM changelog WHERE repository = $1 AND seq = $2`, d.info.ID, endSeq); err != nil {
+		t.Fatalf("delete endSeq: %v", err)
+	}
+
+	// Without re-framing, the transaction is genuinely broken (open at endSeq).
+	settled, err = recheckOpenTxn(ctx, db, startSeq, endSeq)
+	if err != nil || settled {
+		t.Fatalf("unframed truncated txn [%d..%d]: settled=%v err=%v, want false", startSeq, endSeq, settled, err)
+	}
+
+	// With compaction's re-frame to prevSeq, recheckOpenTxn sees it closes cleanly.
+	if _, err := raw.ExecContext(ctx, `UPDATE changelog SET txn = $2 WHERE repository = $1 AND txn = $3 AND seq <= $2`, d.info.ID, prevSeq, endSeq); err != nil {
+		t.Fatalf("reframe txn: %v", err)
+	}
+	settled, err = recheckOpenTxn(ctx, db, startSeq, endSeq)
+	if err != nil || !settled {
+		t.Fatalf("reframed txn [%d..%d]: settled=%v err=%v, want true", startSeq, endSeq, settled, err)
 	}
 }

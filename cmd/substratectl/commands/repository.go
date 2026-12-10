@@ -501,13 +501,14 @@ func (a *app) repositoryVerifyCommand() *cobra.Command {
 		Short: "Walk a repository's changelog table and archive and check every checksum",
 		Long: `Walk a repository's changelog table and its archive and hold them to each other.
 
-The table is walked from seq 1 to the head in one read-only snapshot: every
-transaction must be whole, every entry stamped with a checksum, and every seq
-must hold a line, but at or below the highest line a compaction's state entry
-stands at: a seq absent there is one a compaction may have taken, and it is
-counted, not a finding. Above it, a gap is damage, as in a history never
-compacted. With --recanonicalize every entry's checksum is also recomputed
-from the stored row and must equal the stamped one; that reads and
+The table is walked from seq 1 to the head in short auto-commit pages without
+holding an open transaction (so concurrent index builds and vacuuming do not
+block on it): every transaction must be whole, every entry stamped with a
+checksum, and every seq must hold a line, but at or below the highest line a
+compaction's state entry stands at: a seq absent there is one a compaction may
+have taken, and it is counted, not a finding. Above it, a gap is damage, as in a
+history never compacted. With --recanonicalize every entry's checksum is also
+recomputed from the stored row and must equal the stamped one; that reads and
 canonicalizes every payload the table holds, which on a long history takes
 hours, and it is the only check that finds a row edited in place with its
 checksum left alone.
