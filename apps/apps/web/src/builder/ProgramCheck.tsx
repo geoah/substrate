@@ -17,6 +17,7 @@ interface Job {
   program: string
   resolve: (errors: ProgramError[]) => void
   errors: ProgramError[]
+  ready: boolean
   quiet?: ReturnType<typeof setTimeout>
   longest?: ReturnType<typeof setTimeout>
 }
@@ -44,29 +45,48 @@ export function useProgramCheck(
     j.resolve(j.errors)
   }, [])
 
+  const scheduleQuiet = useCallback(
+    (j: Job) => {
+      clearTimeout(j.quiet)
+      j.quiet = setTimeout(() => finish(j), QUIET_MS)
+    },
+    [finish]
+  )
+
   const check = useCallback(
     (program: string) =>
       new Promise<ProgramError[]>((resolve) => {
         const before = current.current
         if (before) finish(before)
-        const j: Job = { key: ++seq.current, program, resolve, errors: [] }
+        const j: Job = {
+          key: ++seq.current,
+          program,
+          resolve,
+          errors: [],
+          ready: false,
+        }
         current.current = j
-        j.quiet = setTimeout(() => finish(j), QUIET_MS)
         j.longest = setTimeout(() => finish(j), LONGEST_MS)
         setJob({ key: j.key, program })
       }),
     [finish]
   )
 
+  const onReady = useCallback(() => {
+    const j = current.current
+    if (!j || j.ready) return
+    j.ready = true
+    scheduleQuiet(j)
+  }, [scheduleQuiet])
+
   const onErrors = useCallback(
     (errors: ProgramError[]) => {
       const j = current.current
       if (!j) return
       j.errors = errors
-      clearTimeout(j.quiet)
-      j.quiet = setTimeout(() => finish(j), QUIET_MS)
+      if (j.ready) scheduleQuiet(j)
     },
-    [finish]
+    [scheduleQuiet]
   )
 
   useEffect(
@@ -84,12 +104,15 @@ export function useProgramCheck(
         program={job.program}
         library={library}
         toolProvider={toolProvider}
+        onReady={onReady}
         onErrors={onErrors}
       />
     </div>
   ) : null
   return { check, element }
 }
+
+const UNSET = Symbol("unset")
 
 /** The problems of a program as the owner types it, drawn off screen: `[]`
  * while none is found. */
@@ -100,6 +123,7 @@ export function useLiveProblems(
   delayMs = 400
 ): { problems: ProgramError[]; checking: boolean; element: ReactNode } {
   const [settled, setSettled] = useState(program)
+  const [readyFor, setReadyFor] = useState<string | undefined | symbol>(UNSET)
   const [found, setFound] = useState<{
     program: string
     problems: ProgramError[]
@@ -108,10 +132,12 @@ export function useLiveProblems(
     const t = setTimeout(() => setSettled(program), delayMs)
     return () => clearTimeout(t)
   }, [program, delayMs])
+  const onReady = useCallback(() => setReadyFor(library), [library])
   const onErrors = useCallback(
     (problems: ProgramError[]) => setFound({ program: settled, problems }),
     [settled]
   )
+  const ready = readyFor === library
   const problems = found.program === settled ? found.problems : []
   const element = settled.trim() ? (
     <div aria-hidden inert className={offscreen} data-program-check="">
@@ -120,9 +146,14 @@ export function useLiveProblems(
         program={settled}
         library={library}
         toolProvider={toolProvider}
+        onReady={onReady}
         onErrors={onErrors}
       />
     </div>
   ) : null
-  return { problems, checking: settled !== program, element }
+  return {
+    problems,
+    checking: settled !== program || (Boolean(settled.trim()) && !ready),
+    element,
+  }
 }

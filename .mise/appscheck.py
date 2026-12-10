@@ -612,6 +612,8 @@ for app in apps:
     for key, kind in NATIVE_FIELDS.items():
         if native and not isinstance(doc.get(key), kind):
             flag(f"{rel(path)}: {key} is missing or not a {kind.__name__}")
+        elif not native and key in doc:
+            flag(f"{rel(path)}: {key} is there, and platforms names no native platform it is for")
     for key in sorted(set(doc) - set(FIELDS) - set(NATIVE_FIELDS) - set(PLATFORM_FIELDS) - {"accent", "push"}):
         flag(f"{rel(path)}: {key} is no app.json field (apps/README.md lists them)")
     if doc.get("id") != app:

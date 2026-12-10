@@ -459,7 +459,7 @@ manifest document is a record of a core kind whatever package it describes.
 
 The fifth seeded package (decision record
 [0241](decisions/0241-the-assistant-ships-with-the-binary-and-the-owner-shapes-it-through-instruction-records.md)):
-the owner's assistant, five agents and no kinds, written into every
+the owner's assistant, four agents and no kinds, written into every
 repository and upgraded at boot, so a prompt fix reaches every repository
 with the binary.
 

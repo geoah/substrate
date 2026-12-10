@@ -8,6 +8,7 @@ import { ProblemBox, Spinner, useMediaQuery } from "@substrate/react"
 import "./styles.css"
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -23,7 +24,12 @@ import {
   type Refusals,
 } from "./components/context"
 import { isFatal, type ProgramError } from "./errors"
-import { isLibraryId, libraryMetaOf, useLibrary } from "./libraries"
+import {
+  ThemeScopeContext,
+  isLibraryId,
+  libraryMetaOf,
+  useLibraryState,
+} from "./libraries"
 import { Provenance } from "./Provenance"
 import { useLiveRefresh } from "./refresh"
 import { toolActivity, type ToolProvider } from "./tools"
@@ -55,6 +61,8 @@ export interface AppRendererProps {
    * clicking components to trace their queries and formulas. */
   inspectSources?: boolean
   onInspectSourcesChange?: (open: boolean) => void
+  /** Fires once the target OpenUI component library finishes loading. */
+  onReady?: () => void
   className?: string
 }
 
@@ -77,8 +85,22 @@ function at(error: ProgramError): string {
 export function AppRenderer(props: AppRendererProps) {
   const mode = useMediaQuery("(prefers-color-scheme: dark)") ? "dark" : "light"
   const meta = libraryMetaOf(props.library)
-  const loaded = useLibrary(props.library)
-  const { onErrors, onAction, toolProvider, isStreaming = false } = props
+  const {
+    library: loaded,
+    error: libraryError,
+    retry: retryLibrary,
+  } = useLibraryState(props.library)
+  const scopedLibrary = useContext(ThemeScopeContext)
+  const {
+    onErrors,
+    onAction,
+    onReady,
+    toolProvider,
+    isStreaming = false,
+  } = props
+  useEffect(() => {
+    if (loaded) onReady?.()
+  }, [loaded, onReady])
   const [dock, setDock] = useState<HTMLElement | null>(null)
   const [body, setBody] = useState<HTMLDivElement | null>(null)
   const [frame, setFrame] = useState<HTMLElement | null>(null)
@@ -189,7 +211,22 @@ export function AppRenderer(props: AppRendererProps) {
     )
 
   if (!loaded)
-    return (
+    return libraryError ? (
+      <div
+        className={props.className}
+        data-app-renderer=""
+        data-app-library={meta.id}
+        data-app-notice="library-error"
+      >
+        <div className="overflow-hidden rounded-[10px] bg-grouped">
+          <ProblemBox
+            title="Could not load component library"
+            message={libraryError.message}
+            action={{ title: "Retry", onClick: retryLibrary }}
+          />
+        </div>
+      </div>
+    ) : (
       <div
         className={props.className}
         data-app-renderer=""
@@ -203,98 +240,101 @@ export function AppRenderer(props: AppRendererProps) {
     )
 
   const { library, Theme } = loaded
-
-  return (
-    <Theme mode={mode}>
-      <AppRuntimeContext.Provider value={runtime}>
-        <div
-          ref={mountFrame}
-          className={props.className}
-          data-app-renderer=""
-          data-app-library={loaded.id}
-          data-app-inspect={props.inspectSources ? "sources" : undefined}
-        >
-          {/* First in the document and last on the screen (components.css
-           * orders it): what moves between screens comes before the screen
-           * it moves to, for a keyboard and for a screen reader. */}
-          <div className="sa-dock" ref={setDock} data-app-dock="" />
-          {refusals &&
-            dock &&
-            createPortal(
-              <div
-                className="sa-dock-notice overflow-hidden rounded-[10px] bg-grouped"
-                data-app-notice="mutation"
-              >
-                <ProblemBox
-                  role="alert"
-                  title="That change wasn't saved"
-                  message={
-                    <ul className="space-y-1">
-                      {refusals.words.map((words, i) => (
-                        <li key={i}>{words}</li>
-                      ))}
-                    </ul>
-                  }
-                  action={{ title: "Dismiss", onClick: refusals.dismiss }}
-                />
-              </div>,
-              dock
-            )}
-          {fatal.length > 0 && (
+  const content = (
+    <AppRuntimeContext.Provider value={runtime}>
+      <div
+        ref={mountFrame}
+        className={props.className}
+        data-app-renderer=""
+        data-app-library={loaded.id}
+        data-app-inspect={props.inspectSources ? "sources" : undefined}
+      >
+        {/* First in the document and last on the screen (components.css
+         * orders it): what moves between screens comes before the screen
+         * it moves to, for a keyboard and for a screen reader. */}
+        <div className="sa-dock" ref={setDock} data-app-dock="" />
+        {refusals &&
+          dock &&
+          createPortal(
             <div
-              className="overflow-hidden rounded-[10px] bg-grouped"
-              data-app-notice="fatal"
+              className="sa-dock-notice overflow-hidden rounded-[10px] bg-grouped"
+              data-app-notice="mutation"
             >
               <ProblemBox
-                title="This app draws nothing"
+                role="alert"
+                title="That change wasn't saved"
                 message={
-                  <ul className="list-disc space-y-1 pl-5">
-                    {fatal.map((e, i) => (
-                      <li key={i}>{e.message}</li>
+                  <ul className="space-y-1">
+                    {refusals.words.map((words, i) => (
+                      <li key={i}>{words}</li>
                     ))}
                   </ul>
                 }
+                action={{ title: "Dismiss", onClick: refusals.dismiss }}
               />
-            </div>
+            </div>,
+            dock
           )}
-          <Renderer.Root
-            response={props.program}
-            library={library}
-            isStreaming={isStreaming}
-            toolProvider={tools ?? null}
-            onError={report}
-            onAction={act}
+        {fatal.length > 0 && (
+          <div
+            className="overflow-hidden rounded-[10px] bg-grouped"
+            data-app-notice="fatal"
           >
-            <QueryBridge onQuery={onQuery} />
-            <Renderer.QueryError>
-              <QueryProblem />
-            </Renderer.QueryError>
-            {props.inspectSources && (
-              <Provenance
-                surface={body}
-                onClose={
-                  props.onInspectSourcesChange
-                    ? () => props.onInspectSourcesChange?.(false)
-                    : undefined
-                }
+            <ProblemBox
+              title="This app draws nothing"
+              message={
+                <ul className="list-disc space-y-1 pl-5">
+                  {fatal.map((e, i) => (
+                    <li key={i}>{e.message}</li>
+                  ))}
+                </ul>
+              }
+            />
+          </div>
+        )}
+        <Renderer.Root
+          response={props.program}
+          library={library}
+          isStreaming={isStreaming}
+          toolProvider={tools ?? null}
+          onError={report}
+          onAction={act}
+        >
+          <QueryBridge onQuery={onQuery} />
+          <Renderer.QueryError>
+            <QueryProblem />
+          </Renderer.QueryError>
+          {props.inspectSources && (
+            <Provenance
+              surface={body}
+              onClose={
+                props.onInspectSourcesChange
+                  ? () => props.onInspectSourcesChange?.(false)
+                  : undefined
+              }
+            />
+          )}
+          <div className="sa-app-body" ref={setBody}>
+            {/* OpenUI's own mark is a ring in the corner, where an app
+             * has its head's icons: a line along the top instead. */}
+            <Renderer.QueryLoading>
+              <span
+                className="sa-loading"
+                role="status"
+                aria-label="Reading the records"
               />
-            )}
-            <div className="sa-app-body" ref={setBody}>
-              {/* OpenUI's own mark is a ring in the corner, where an app
-               * has its head's icons: a line along the top instead. */}
-              <Renderer.QueryLoading>
-                <span
-                  className="sa-loading"
-                  role="status"
-                  aria-label="Reading the records"
-                />
-              </Renderer.QueryLoading>
-              <Renderer.Content />
-            </div>
-          </Renderer.Root>
-        </div>
-      </AppRuntimeContext.Provider>
-    </Theme>
+            </Renderer.QueryLoading>
+            <Renderer.Content />
+          </div>
+        </Renderer.Root>
+      </div>
+    </AppRuntimeContext.Provider>
+  )
+
+  return scopedLibrary === loaded.id ? (
+    content
+  ) : (
+    <Theme mode={mode}>{content}</Theme>
   )
 }
 

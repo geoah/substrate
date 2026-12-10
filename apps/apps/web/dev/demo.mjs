@@ -317,8 +317,9 @@ try {
     await page.locator('[data-screen="apps"]').waitFor()
   }
   if (process.env.DEMO_AFTER_SIGN_IN) {
-    execFileSync("sh", ["-c", process.env.DEMO_AFTER_SIGN_IN], {
-      stdio: "inherit",
+    execFileSync("sh", ["-s"], {
+      input: process.env.DEMO_AFTER_SIGN_IN,
+      stdio: ["pipe", "inherit", "inherit"],
       env: { ...process.env, SUBSTRATE_TOKEN: tok, SUBSTRATE_URL: SERVER_URL },
     })
     await page.reload()
@@ -367,6 +368,8 @@ try {
   )
   if (!app) throw new Error("the build saved no app record")
   const program = app.properties.program
+  if (typeof program !== "string")
+    throw new Error("the build saved no program string")
   await writeFile(join(dir, "program-after-build.openui"), program)
   say(
     `saved ${app.properties.name} (${program.split("\n").length} lines, icon ${app.properties.icon})`
@@ -374,8 +377,9 @@ try {
   const kind = /kind:\s*"(~\/[a-z0-9]+\/[a-z0-9]+)"/i.exec(program)?.[1]
   if (!kind) say("the program names no kind under ~")
   else if (process.env.DEMO_AFTER_BUILD)
-    execFileSync("sh", ["-c", process.env.DEMO_AFTER_BUILD], {
-      stdio: "inherit",
+    execFileSync("sh", ["-s"], {
+      input: process.env.DEMO_AFTER_BUILD,
+      stdio: ["pipe", "inherit", "inherit"],
       env: {
         ...process.env,
         SUBSTRATE_TOKEN: tok,
@@ -435,6 +439,8 @@ try {
     await idle(page, TURN_MS)
     await shot(page, dir, "14-change-done")
     const changed = await api(tok, "GET", `/api/v1/~/apps/app/${appId}`)
+    if (typeof changed.properties.program !== "string")
+      throw new Error("the changed build saved no program string")
     await writeFile(
       join(dir, "program-after-change.openui"),
       changed.properties.program
@@ -501,6 +507,8 @@ try {
       await page.getByRole("button", { name: "Apps" }).click()
       continue
     }
+    if (typeof built.properties.program !== "string")
+      throw new Error("that build saved no program string")
     await writeFile(
       join(dir, `program-then-${i + 1}.openui`),
       built.properties.program

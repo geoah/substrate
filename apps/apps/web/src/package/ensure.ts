@@ -1,4 +1,4 @@
-import type { SubstrateClient } from "@substrate/client"
+import type { SubstrateClient, SubstrateRecord } from "@substrate/client"
 import {
   PACKAGE_DOCUMENT_SUMMARIES,
   PACKAGE_ID,
@@ -6,6 +6,60 @@ import {
   packageDocuments,
   type VocabularyDocument,
 } from "./documents"
+
+declare const __SUBSTRATE_APPS_PACKAGE_STAMP__: string | undefined
+
+const PACKAGE_CACHE_KEY = "substrate.apps.package.v1"
+
+interface CachedPackageState {
+  stamp: string
+  records: Record<string, string>
+}
+
+function recordSignature(record: SubstrateRecord): string {
+  const version =
+    typeof record.properties?.version === "number"
+      ? String(record.properties.version)
+      : ""
+  return `${version}:${record.createdAt ?? ""}:${record.updatedAt ?? ""}`
+}
+
+function readCachedPackageState(): CachedPackageState | null {
+  try {
+    if (typeof globalThis.localStorage === "undefined") return null
+    const raw = globalThis.localStorage.getItem(PACKAGE_CACHE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<CachedPackageState>
+    if (
+      typeof parsed?.stamp === "string" &&
+      parsed.records &&
+      typeof parsed.records === "object"
+    ) {
+      return { stamp: parsed.stamp, records: parsed.records }
+    }
+  } catch {
+    // Storage may be disabled or contain corrupt JSON.
+  }
+  return null
+}
+
+function writeCachedPackageState(entry: CachedPackageState): void {
+  try {
+    if (typeof globalThis.localStorage === "undefined") return
+    globalThis.localStorage.setItem(PACKAGE_CACHE_KEY, JSON.stringify(entry))
+  } catch {
+    // Ignore storage quota / private mode failures.
+  }
+}
+
+export function clearPackageStateCache(): void {
+  try {
+    if (typeof globalThis.localStorage === "undefined") return
+    globalThis.localStorage.removeItem(PACKAGE_CACHE_KEY)
+  } catch {
+    // Ignore storage failures.
+  }
+}
 
 /** How the repository's `~/apps` stands against the documents this build
  * carries. `missing` is a repository without the package header, which
@@ -73,7 +127,8 @@ export function declarationMatches(
  * update, not a second install to ask about. */
 export async function readPackageState(
   client: SubstrateClient,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { stamp?: string }
 ): Promise<PackageState> {
   const header = await client.record(PACKAGE_KIND, PACKAGE_ID, signal)
   if (!header) {
@@ -82,15 +137,47 @@ export async function readPackageState(
       ids: PACKAGE_DOCUMENT_SUMMARIES.map((d) => d.id),
     }
   }
+  const stamp =
+    options?.stamp ??
+    (typeof __SUBSTRATE_APPS_PACKAGE_STAMP__ === "string"
+      ? __SUBSTRATE_APPS_PACKAGE_STAMP__
+      : "")
+  const fetched = new Map<string, SubstrateRecord | null>([
+    [PACKAGE_ID, header],
+  ])
+  if (stamp) {
+    const cached = readCachedPackageState()
+    if (
+      cached &&
+      cached.stamp === stamp &&
+      cached.records[PACKAGE_ID] === recordSignature(header)
+    ) {
+      let allMatch = true
+      for (const summary of PACKAGE_DOCUMENT_SUMMARIES.slice(1)) {
+        const rec = await client.record(summary.kind, summary.id, signal)
+        fetched.set(summary.id, rec)
+        if (!rec || cached.records[summary.id] !== recordSignature(rec)) {
+          allMatch = false
+          break
+        }
+      }
+      if (allMatch) return { state: "current" }
+    }
+  }
+
   const docs = await packageDocuments()
   const differs: string[] = []
-  for (const [i, doc] of docs.entries()) {
-    const stored =
-      i === 0 ? header : await client.record(doc.kind, doc.metadata.id, signal)
-    if (!stored || !declarationMatches(doc, stored.properties))
-      differs.push(doc.metadata.id)
+  const signatures: Record<string, string> = {}
+  for (const doc of docs) {
+    const id = doc.metadata.id
+    const stored = fetched.has(id)
+      ? fetched.get(id)!
+      : await client.record(doc.kind, id, signal)
+    if (!stored || !declarationMatches(doc, stored.properties)) differs.push(id)
+    else signatures[id] = recordSignature(stored)
   }
   if (differs.length) return { state: "outdated", ids: differs }
+  if (stamp) writeCachedPackageState({ stamp, records: signatures })
   return { state: "current" }
 }
 
@@ -100,6 +187,7 @@ export async function applyPackage(
   client: SubstrateClient,
   signal?: AbortSignal
 ): Promise<void> {
+  clearPackageStateCache()
   await client.send("POST", "api/v1/vocabulary/apply", {
     body: { documents: await packageDocuments() },
     signal,

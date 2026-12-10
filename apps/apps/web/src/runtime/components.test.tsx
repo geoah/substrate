@@ -1,5 +1,5 @@
 import { SubstrateClient } from "@substrate/client"
-import { act } from "react"
+import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import {
   afterEach,
@@ -13,6 +13,7 @@ import {
 // eslint-disable-next-line no-restricted-imports -- apps-web does not depend on @substrate/testing, and adding it would change the lockfile
 import { FakeSubstrate, until } from "../../../../kit/web/testing/src/index"
 import { AppRenderer } from "./AppRenderer"
+import { Notice } from "./components/Notice"
 import { KIND_KIND } from "./declarations"
 import { loadLibrary } from "./libraries"
 import { createToolProvider } from "./tools"
@@ -915,9 +916,16 @@ book = Query("get_record", {kind: "${BOOK}", id: "b1"}, {cover: null, name: "…
     // straight from the other site.
     expect(fake.requests.every((r) => r.path.startsWith("/api/v1/"))).toBe(true)
     expect(
-      all<HTMLImageElement>("img").filter((i) =>
-        i.src.includes("covers.example.com")
-      )
+      all<HTMLImageElement>("img").filter((i) => {
+        try {
+          return (
+            new URL(i.src, window.location.href).hostname ===
+            "covers.example.com"
+          )
+        } catch {
+          return false
+        }
+      })
     ).toEqual([])
     // The fake has no such picture, so the placeholder says what it is.
     const frame = page.querySelector(".sa-image")!
@@ -940,5 +948,22 @@ describe("a program in a component library that is gone", () => {
     expect(text()).toContain("This app needs building again")
     expect(text()).not.toContain("old")
     expect(page.querySelector('[data-app-notice="library"]')).not.toBeNull()
+  })
+})
+
+describe("Notice", () => {
+  it("falls back to info tone for an unknown tone value", async () => {
+    const Comp = Notice.component
+    await act(async () => {
+      root.render(
+        createElement(Comp, {
+          props: { title: "Heads up", tone: "bogus" as never },
+          renderNode: () => null,
+        } as never)
+      )
+    })
+    const el = page.querySelector(".sa-notice")
+    expect(el?.className).toContain("sa-notice-info")
+    expect(el?.textContent).toContain("Heads up")
   })
 })

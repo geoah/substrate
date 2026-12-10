@@ -17,7 +17,7 @@ export const EXAMPLES: Readonly<Record<LibraryId, string>> = {
 }
 
 /** The app builder's worked example: a whole books app over
- * `~/library/book`, using all five tools. */
+ * `~/library/book`, using the tools. */
 export const BOOKS_EXAMPLE: string = BOOKS_PROGRAM
 
 const KIND_ARG = {
@@ -87,7 +87,7 @@ export const APP_TOOLS: ToolSpec[] = [
   {
     name: "aggregate_records",
     description:
-      'Server rollups on a numeric/money/quantity/duration property of kind, or metric ("health/heart_rate"). reducers: count, sum, avg, min, max, first, last; bucket: hour, day, week, month, or ISO duration. Default {rows: []}.',
+      'Server rollups on a property of kind (count, sum, avg, min, max, stddev, {percentile: 0.95}; anchor defaults to "at", or a date/datetime prop or "createdAt") or metric ("health/heart_rate"; count, avg, min, max, first, last, stddev, {percentile: 0.95}, sum on amounts). bucket: hour/day/week/month or ISO duration (range "all" skips bucket or uses "month"). Default {rows: []}.',
     inputSchema: {
       type: "object",
       properties: {
@@ -95,7 +95,8 @@ export const APP_TOOLS: ToolSpec[] = [
         property: { type: "string" },
         metric: { type: "string" },
         anchor: { type: "string" },
-        reducers: { type: "array", items: { type: "string" } },
+        date: { type: "string" },
+        reducers: { type: "array" },
         bucket: { type: "string" },
         timezone: { type: "string" },
         groupBy: { type: "array", items: { type: "string" } },

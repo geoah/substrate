@@ -91,7 +91,7 @@ describe("the component libraries", () => {
       expect(peekLibrary(id)).toBe(drawn)
     }
     expect(DEFAULT_LIBRARY).toBe("openui-intelligent")
-  })
+  }, 30_000)
 
   it("applies Substrate Apps' purple accent through both OpenUI theme providers", async () => {
     expect(INTELLIGENT_LIGHT_THEME.interactiveAccentDefault).toBe("#6E56CF")

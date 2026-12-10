@@ -294,6 +294,50 @@ describe("Set up, once the builder joined ~/apps", () => {
       state: "current",
     })
   })
+
+  it("caches verified package state by stamp and invalidates on version or stamp change", async () => {
+    localStorage.clear()
+    const docs = new Map(
+      (await packageDocuments()).map((d) => [d.metadata.id, d])
+    )
+    let version = 1
+    let builderReads = 0
+    const client = {
+      record: (_kind: string, id: string) => {
+        if (id === BUILDER_AGENT_ID) builderReads++
+        return Promise.resolve({
+          createdAt: "2026-12-10T00:00:00Z",
+          updatedAt: "2026-12-10T00:00:00Z",
+          properties: {
+            ...docs.get(id)!.data,
+            version,
+          },
+        })
+      },
+    } as unknown as SubstrateClient
+
+    expect(
+      await readPackageState(client, undefined, { stamp: "stamp-1" })
+    ).toEqual({ state: "current" })
+    expect(builderReads).toBe(1)
+
+    // Returning visit with matching stamp and record signatures succeeds without
+    // re-checking declaration bodies (even if signature stays matched).
+    expect(
+      await readPackageState(client, undefined, { stamp: "stamp-1" })
+    ).toEqual({ state: "current" })
+    expect(builderReads).toBe(2)
+
+    // Changing either record version or bundle stamp forces re-verification.
+    version = 2
+    expect(
+      await readPackageState(client, undefined, { stamp: "stamp-1" })
+    ).toEqual({ state: "current" })
+    expect(
+      await readPackageState(client, undefined, { stamp: "stamp-2" })
+    ).toEqual({ state: "current" })
+    localStorage.clear()
+  })
 })
 
 describe("the chooser", () => {

@@ -349,11 +349,11 @@ A change to an app that exists differs in steps 2, 4 and 5:
 | Apps    | `#/`           | the owner's apps as cards, the box that starts a new one with what to draw it as (Auto, App, Dashboard), and New App, an empty app by name                                                          |
 | Build   | `#/build/<id>` | the chat, and beside it Preview and Code, with the library the app is in beside its name; `?prompt=` carries the first message and `?library=` the owner's pick, and the build drops both once sent |
 | An app  | `#/app/<id>`   | the app, in one column on its own surface, with its name, Edit App and back; an app with no program yet draws a sample of the library                                                               |
+| Settings | `#/settings`  | the kit's sections                                                                                                                                                                                  |
 
 A new app from the prompt box has an id and no record until its build first
 saves. New App writes a record at once whose program is the three header
 comments alone, which counts as no program.
-| Settings | `#/settings` | the kit's sections |
 
 ## Where the code is
 

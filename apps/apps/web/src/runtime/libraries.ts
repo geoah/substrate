@@ -1,5 +1,12 @@
 import type { Library, PromptOptions } from "@openuidev/react-lang"
-import { useEffect, useState, type ComponentType, type ReactNode } from "react"
+import {
+  createContext,
+  useCallback,
+  useEffect,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react"
 import {
   DEFAULT_LIBRARY,
   isLibraryId,
@@ -69,29 +76,67 @@ export function loadLibrary(
   return pending
 }
 
+/** Library id whose `<Theme>` already wraps the subtree (from `<AppFrame>`),
+ * so `<AppRenderer>` does not mount a duplicate theme provider. */
+export const ThemeScopeContext = createContext<LibraryId | null>(null)
+
+export interface LibraryState {
+  library?: AppLibrary
+  error?: Error
+  retry: () => void
+}
+
+/** Subscribes to the dynamically loaded OpenUI library for `id`, returning
+ * synchronously when it is already cached and exposing any load error. */
+export function useLibraryState(id: string | null | undefined): LibraryState {
+  const target: LibraryId = isLibraryId(id) ? id : DEFAULT_LIBRARY
+  const cached = peekLibrary(target)
+  const [attempt, setAttempt] = useState(0)
+  const [state, setState] = useState<
+    | { id: LibraryId; attempt: number; lib: AppLibrary; error?: undefined }
+    | { id: LibraryId; attempt: number; lib?: undefined; error: Error }
+    | null
+  >(() => (cached ? { id: target, attempt: 0, lib: cached } : null))
+
+  useEffect(() => {
+    let live = true
+    void loadLibrary(target).then(
+      (lib) => {
+        if (live) setState({ id: target, attempt, lib })
+      },
+      (err: unknown) => {
+        if (!live) return
+        const error =
+          err instanceof Error
+            ? err
+            : new Error(
+                typeof err === "string" && err
+                  ? err
+                  : "Could not load component library"
+              )
+        setState({ id: target, attempt, error })
+      }
+    )
+    return () => {
+      live = false
+    }
+  }, [target, attempt])
+
+  const retry = useCallback(() => {
+    setState(null)
+    setAttempt((n) => n + 1)
+  }, [])
+
+  if (cached) return { library: cached, retry }
+  if (state?.id === target && state.attempt === attempt)
+    return { library: state.lib, error: state.error, retry }
+  return { retry }
+}
+
 /** Subscribes to the dynamically loaded OpenUI library for `id`, returning
  * synchronously when it is already cached. */
 export function useLibrary(
   id: string | null | undefined
 ): AppLibrary | undefined {
-  const target: LibraryId = isLibraryId(id) ? id : DEFAULT_LIBRARY
-  const cached = peekLibrary(target)
-  const [state, setState] = useState<{
-    id: LibraryId
-    lib: AppLibrary
-  } | null>(() => (cached ? { id: target, lib: cached } : null))
-
-  useEffect(() => {
-    if (peekLibrary(target)) return
-    let live = true
-    void loadLibrary(target).then((lib) => {
-      if (live) setState({ id: target, lib })
-    })
-    return () => {
-      live = false
-    }
-  }, [target])
-
-  if (cached) return cached
-  return state?.id === target ? state.lib : undefined
+  return useLibraryState(id).library
 }

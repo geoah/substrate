@@ -19,8 +19,14 @@
  * dark. Its theme provider sets the variables once a program is drawn;
  * the fallbacks are its light defaults, for the moment before. */
 .app-surface {
-  background: var(--openui-foreground, oklch(0.994 0 89.876));
-  color: var(--openui-text-neutral-primary, oklch(0.097 0 0));
+  background: var(
+    --openui-dashboard-page,
+    var(--openui-foreground, oklch(0.994 0 89.876))
+  );
+  color: var(
+    --openui-dashboard-ink,
+    var(--openui-text-neutral-primary, oklch(0.097 0 0))
+  );
 }
 
 /* The renderer is a container named app, so a component lays itself out
@@ -121,7 +127,7 @@ ul.openui-intelligent-markdown-list {
 }
 
 .sa-provenance-btn:hover {
-  border-color: var(--sx-accent, #6e56cf);
+  border-color: var(--openui-dashboard-accent, var(--sx-accent, #6e56cf));
 }
 
 .sa-provenance-body {
@@ -182,14 +188,34 @@ ul.openui-intelligent-markdown-list {
   cursor: crosshair;
 }
 
-[data-app-inspect="sources"] .sa-app-body [data-openui-source]:hover {
-  outline: 1px dashed var(--sx-accent, #6e56cf);
+[data-app-inspect="sources"]
+  .sa-app-body
+  :is(
+    button,
+    a,
+    select,
+    [role="button"],
+    [role="combobox"],
+    [role="option"],
+    [role="tab"],
+    [role="menuitem"]
+  ) {
+  cursor: pointer;
+}
+
+[data-app-inspect="sources"] .sa-app-body :is(input, textarea) {
+  cursor: auto;
+}
+
+[data-app-inspect="sources"] .sa-app-body [data-openui-source]:hover,
+[data-app-inspect="sources"] .sa-app-body [data-sa-source-hover] {
+  outline: 1px dashed var(--openui-dashboard-accent, var(--sx-accent, #6e56cf));
   outline-offset: 2px;
   border-radius: 8px;
 }
 
 [data-sa-source-selected] {
-  outline: 2px solid var(--sx-accent, #6e56cf) !important;
+  outline: 2px solid var(--openui-dashboard-accent, var(--sx-accent, #6e56cf)) !important;
   outline-offset: 2px;
   border-radius: 8px;
 }

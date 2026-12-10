@@ -2,7 +2,6 @@
 status: accepted
 date: 2026-12-10
 decision-makers: George Antoniadis
-supersedes: 0243, 0244
 ---
 
 # 0339. OpenUI Substrate Apps replace server-rendered A2UI applets
@@ -72,3 +71,10 @@ seeded assistant package, while retaining the outbound image proxy
 - Bad, because repositories written under the unreleased A2UI proof of concept
   no longer have a UI or server runtime for old `substrate.reamde.dev/applets/applet`
   records, whose data remains readable through `/api/v1/records`.
+
+### Confirmation
+
+- `TestEveryRouteIsInOneFeature`, `TestFeatureTableEntriesAreReadable`, and `mise run features:check` verify `applets` moves to `removedFeatures` while `GET /api/v1/images` stays discovered under `images` at revision 1.
+- `TestTheImageProxy*` holds auth, HTTPS-only egress, and MIME restrictions on `GET /api/v1/images`.
+- `TestRepositoryMigrationNamesTheRuntimeOfEveryApplet` and `TestKeptDirectories` verify frozen repository migration 4 and historical repository upgrades remain intact.
+- `mise run ci:apps:web` and `mise run lint` hold Substrate Apps tests, typechecking, formatting, bundle checks, and console route removal.

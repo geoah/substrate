@@ -1,5 +1,5 @@
 // The page builder's worked example over records: flashcards of
-// ~/language/word, which reads and writes through the five tools.
+// ~/language/word, which reads and writes through the record tools.
 // builder.test.ts parses it with OpenUI's own parser.
 export const WORD_CARDS = String.raw`# name: Word cards
 # icon: languages

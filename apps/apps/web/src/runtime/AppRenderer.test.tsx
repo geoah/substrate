@@ -285,6 +285,54 @@ lead = Section("Overview", [Kpis([Kpi("Total books", total, "number")])])
     await act(async () => allBtn.click())
     expect(panel.textContent).toContain("Data sources")
 
+    // Clicking an interactive button inside the surface must NOT be hijacked by inspect mode.
+    const filterProgram = `root = Dashboard([filters, lead])
+$range = "12m"
+$status = "all"
+books = Query("list_records", {kind: "${BOOK}", range: $range}, {rows: [], count: 0})
+total = @Count(books.rows)
+filters = FilterBar([ChipFilter($status, [{value: "all", label: "All"}, {value: "read", label: "Read"}], "Status")])
+lead = Section("Overview", [Kpis([Kpi("Total books", total, "number")])])
+`
+    await act(async () => {
+      root.render(
+        <AppRenderer
+          program={filterProgram}
+          library="openui-dashboard"
+          toolProvider={tools}
+          inspectSources={true}
+          onInspectSourcesChange={onInspectSourcesChange}
+        />
+      )
+    })
+    await waitFor(() => text().includes("Read"), "filtered dashboard")
+    const chipBtn = [
+      ...host.querySelectorAll<HTMLButtonElement>(".sa-app-body button"),
+    ].find((b) => b.textContent?.includes("Read"))!
+    expect(chipBtn).toBeDefined()
+    await act(async () => chipBtn.click())
+    expect(panel.textContent).toContain("Data sources")
+    expect(panel.textContent).toContain('$status = "read"')
+
+    // Re-select a source, press Escape once to clear selection, twice to close inspector.
+    const nextTarget = [
+      ...host.querySelectorAll<HTMLElement>(
+        ".sa-app-body [data-openui-source]"
+      ),
+    ].find((el) => el.textContent?.includes("Total books"))!
+    await act(async () => {
+      nextTarget.click()
+    })
+    expect(panel.textContent).toContain("Source:")
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
+    })
+    expect(panel.textContent).toContain("Data sources")
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
+    })
+    expect(onInspectSourcesChange).toHaveBeenCalledWith(false)
+
     const closeBtn = [...panel.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("Close")
     )!

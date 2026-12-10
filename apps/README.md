@@ -1480,4 +1480,5 @@ today/apple/                        Substrate Today: Sources/ (the app), UI/ (Su
 today/TodayKit/                     its Swift package: TodayCore (the day's model, the order of the day, its presentations and commands, its root under the link) and TodayGlance (the day as a widget draws it, over Foundation alone), with its tests; portable
 today/docs/                         the records it reads and writes, and the seam between its core and its views
 template/                           what `mise run apps:new` copies: a whole app named `template` (app.json, TemplateKit/, apple/, package/), released by nothing
+apps/web/                           Substrate Apps: OpenUI-based apps built and run in the browser over the owner's repository
 ```

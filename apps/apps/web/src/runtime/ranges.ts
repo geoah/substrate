@@ -126,6 +126,58 @@ export function rangeInstants(range: DayRange): { gte: string; lt: string } {
   }
 }
 
+/** Half-open RFC 3339 instants `[gte, lt)` at UTC midnight covering
+ * every day in `range` (`gte` at `from` 00:00Z, `lt` at `to + 1` 00:00Z). */
+export function rangeUtcInstants(range: DayRange): { gte: string; lt: string } {
+  return {
+    gte: `${range.from}T00:00:00Z`,
+    lt: `${iso(plusDays(parse(range.to), 1))}T00:00:00Z`,
+  }
+}
+
+function startOfDayInZone(day: string, timeZone: string): string | null {
+  try {
+    // Probe the zone's GMT offset around noon UTC on that day (safe from
+    // local midnight DST transitions in almost all zones; refine once if the
+    // offset at midnight differs).
+    const fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      timeZoneName: "longOffset",
+    })
+    const offsetAt = (ms: number): string | null => {
+      const part = fmt
+        .formatToParts(new Date(ms))
+        .find((p) => p.type === "timeZoneName")?.value
+      if (!part) return null
+      if (part === "GMT" || part === "UTC") return "Z"
+      const m = /^GMT([+-]\d{2}:\d{2})$/.exec(part)
+      return m ? m[1] : null
+    }
+    const utcNoon = Date.parse(`${day}T12:00:00Z`)
+    const rough = offsetAt(utcNoon)
+    if (!rough) return null
+    const midnightMs = Date.parse(`${day}T00:00:00${rough}`)
+    const exact = offsetAt(midnightMs) ?? rough
+    return `${day}T00:00:00${exact}`
+  } catch {
+    return null
+  }
+}
+
+/** Half-open RFC 3339 instants `[gte, lt)` on `timeZone`'s clock covering
+ * every day in `range`. */
+export function rangeInstantsInZone(
+  range: DayRange,
+  timeZone: string
+): { gte: string; lt: string } {
+  if (timeZone === "UTC" || timeZone === "Etc/UTC")
+    return rangeUtcInstants(range)
+  const gte = startOfDayInZone(range.from, timeZone)
+  const lt = startOfDayInZone(iso(plusDays(parse(range.to), 1)), timeZone)
+  if (gte && lt) return { gte, lt }
+  return rangeInstants(range)
+}
+
 /** Whole-day ISO string (`YYYY-MM-DD`) on the local calendar for `today`. */
 export function todayIso(today: Date): string {
   return iso(today)
@@ -144,7 +196,9 @@ export function rangeCondition(
     throw new ToolRefusal(
       "A range needs date: the date or datetime property that says when a record happened."
     )
-  const property = declaration.properties[date]
+  const property = Object.hasOwn(declaration.properties, date)
+    ? declaration.properties[date]
+    : undefined
   if (!property) return { unknown: date }
   if (property.type === "date")
     return { name: date, condition: { gte: range.from, lte: range.to } }

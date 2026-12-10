@@ -112,7 +112,7 @@ function sorted(rows: Row[], orderBy: unknown): Row[] {
   })
 }
 
-/** The five tools over rows in memory, close enough to the real ones to
+/** The six tools over rows in memory, close enough to the real ones to
  * draw with: no declarations, no refusals. */
 function memoryTools(start: Record<string, Row[]>): ToolProvider {
   const store = new Map<string, Row[]>(
@@ -154,6 +154,90 @@ function memoryTools(start: Record<string, Row[]>): ToolProvider {
     },
     get_record: (args) =>
       Promise.resolve(of(args.kind).find((r) => r.id === args.id) ?? null),
+    aggregate_records: (args) => {
+      const property =
+        typeof args.property === "string" ? args.property : undefined
+      const anchor =
+        typeof args.anchor === "string"
+          ? args.anchor
+          : typeof args.date === "string"
+            ? args.date
+            : "createdAt"
+      const days = rangeFor(args.range, args.period, new Date())
+      if (days === "empty") return Promise.resolve({ rows: [] })
+      const where = Object.entries((args.where ?? {}) as Row).filter(
+        ([, test]) => !blank(test)
+      )
+      const matched = of(args.kind).filter(
+        (row) =>
+          (!days ||
+            (typeof row[anchor] === "string" &&
+              row[anchor].slice(0, 10) >= days.from &&
+              row[anchor].slice(0, 10) <= days.to)) &&
+          where.every(([name, test]) => holds(row, name, test))
+      )
+      const groupBy = Array.isArray(args.groupBy)
+        ? args.groupBy.filter((g): g is string => typeof g === "string")
+        : []
+      const reducers = Array.isArray(args.reducers)
+        ? args.reducers.filter((r): r is string => typeof r === "string")
+        : ["count"]
+      const bucket = typeof args.bucket === "string" ? args.bucket : ""
+      const bucketOf = (row: Row) => {
+        const raw = row[anchor] ?? row.createdAt
+        const day = typeof raw === "string" ? raw.slice(0, 10) : ""
+        if (!bucket || !day) return days?.from ?? "1970-01-01"
+        if (bucket === "month") return `${day.slice(0, 7)}-01`
+        return day
+      }
+      const groups = new Map<string, { b: string; g: Row; items: Row[] }>()
+      for (const row of matched) {
+        const b = bucketOf(row)
+        const g: Row = {}
+        for (const k of groupBy) g[k] = row[k]
+        const key = `${b}\0${JSON.stringify(g)}`
+        let entry = groups.get(key)
+        if (!entry) {
+          entry = { b, g, items: [] }
+          groups.set(key, entry)
+        }
+        entry.items.push(row)
+      }
+      const rows = [...groups.values()]
+        .sort((a, c) => a.b.localeCompare(c.b))
+        .map(({ b, g, items }) => {
+          const out: Row = {
+            start: `${b}T00:00:00Z`,
+            end: `${b}T23:59:59Z`,
+            date: b,
+            count: items.length,
+            ...g,
+          }
+          const nums = property
+            ? items
+                .map((r) => Number(r[property]))
+                .filter((n) => Number.isFinite(n))
+            : []
+          for (const r of reducers) {
+            if (r === "count") out.count = items.length
+            else if (r === "sum")
+              out.sum = nums.reduce((acc, n) => acc + n, 0)
+            else if (r === "avg")
+              out.avg = nums.length
+                ? nums.reduce((acc, n) => acc + n, 0) / nums.length
+                : null
+            else if (r === "min")
+              out.min = nums.length ? Math.min(...nums) : null
+            else if (r === "max")
+              out.max = nums.length ? Math.max(...nums) : null
+          }
+          return out
+        })
+      return Promise.resolve({
+        rows,
+        ...(days ? { from: days.from, to: days.to } : {}),
+      })
+    },
     create_record: (args) => {
       const kind = String(args.kind)
       const id = `new-${++minted}`

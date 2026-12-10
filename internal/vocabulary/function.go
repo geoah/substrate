@@ -61,7 +61,7 @@ var retiredFunctionRuntimes = map[string]string{
 	"go": "write the body in python",
 }
 
-// The eight host functions the engine implements, by identity. They are ordinary
+// The nine host functions the engine implements, by identity. They are ordinary
 // function records — seeded, browsable, pickable as agent tools by reference —
 // and these constants are what the dispatch switch and the grant checks key on.
 const (

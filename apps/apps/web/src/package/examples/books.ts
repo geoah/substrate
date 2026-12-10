@@ -1,5 +1,5 @@
 // The app builder's worked example and the scripted model's first program:
-// a whole books app over ~/library/book, using all five tools and the
+// a whole books app over ~/library/book, using the record tools and the
 // components an app is made of (a bar of screens, a wall of covers that is
 // also a list, one segmented control to filter by, pills between two views
 // of a screen, islands for the head's icons and the floating main action,

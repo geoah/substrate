@@ -23,7 +23,8 @@ export const Notice = defineComponent({
   description:
     "A message in a tinted box: a warning, a limit reached, something overdue. children are its buttons. Draw it only while it has something to say, never for a write that worked.",
   component: function NoticeView({ props, renderNode }) {
-    const tone = props.tone ?? "info"
+    const tone =
+      props.tone && Object.hasOwn(ICON, props.tone) ? props.tone : "info"
     const Icon = ICON[tone]
     return (
       <div

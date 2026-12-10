@@ -14,7 +14,7 @@ export interface KindInfo {
   label?: { singular: string; plural: string }
   definition: Record<string, unknown>
   /** The control class of a control kind (`triggers`, `policies`,
-   * `providers`, `settings`, `applets`, `declarations`, `actors`, `roles`),
+   * `providers`, `settings`, `declarations`, `actors`, `roles`),
    * `sign-in` for sign-in material, absent for every other kind. */
   control?: string
 }

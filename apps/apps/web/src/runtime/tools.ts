@@ -20,7 +20,14 @@ import {
   declarationOf,
   type KindDeclaration,
 } from "./declarations"
-import { rangeCondition, rangeFor, rangeInstants, todayIso } from "./ranges"
+import {
+  rangeCondition,
+  rangeFor,
+  rangeInstants,
+  rangeInstantsInZone,
+  rangeUtcInstants,
+  todayIso,
+} from "./ranges"
 import { toRow, withNumbers, type Row } from "./rows"
 
 /** What the renderer calls a program's `Query` and `Mutation` tools with:
@@ -204,7 +211,7 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
         if (days) {
           const dated = rangeCondition(input.date, days, d)
           if ("unknown" in dated) return dated
-          if (dated.name in properties)
+          if (Object.hasOwn(properties, dated.name))
             throw new ToolRefusal(
               `where and range both filter ${dated.name}: use one of them.`
             )
@@ -320,7 +327,9 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
       properties &&
       typeof properties === "object" &&
       !Array.isArray(properties) &&
-      Object.keys(properties).some((k) => !(k in declaration.properties))
+      Object.keys(properties).some(
+        (k) => !Object.hasOwn(declaration.properties, k)
+      )
     ) {
       return declarationOf(client, kind, tool, { fresh: true })
     }
@@ -422,6 +431,7 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
     }
 
     let watchedKind: string
+    let anchorIsDate = false
     const agg: Record<string, unknown> = { reducers }
     const filter: Record<string, unknown> = {}
 
@@ -430,10 +440,18 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
         input.kind,
         "aggregate_records",
         (d) => {
-          if (!d.properties[property]) return { unknown: property }
-          if (anchor && !d.properties[anchor]) return { unknown: anchor }
+          if (!Object.hasOwn(d.properties, property))
+            return { unknown: property }
+          if (anchor && !BUILTIN_ANCHORS.has(anchor)) {
+            if (!Object.hasOwn(d.properties, anchor)) return { unknown: anchor }
+            const anchorType = d.properties[anchor].type
+            if (anchorType !== "date" && anchorType !== "datetime")
+              throw new ToolRefusal(
+                `anchor takes a date or datetime property, and ${anchor} is ${anchorType}.`
+              )
+          }
           for (const g of groupBy) {
-            if (!d.properties[g]) return { unknown: g }
+            if (!Object.hasOwn(d.properties, g)) return { unknown: g }
           }
           const where = whereToFilter(input.where, d)
           if ("unknown" in where) return where
@@ -442,6 +460,10 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
       )
       if (spanOrEmpty === "empty") return { rows: [] }
       watchedKind = shaped.declaration.kind
+      anchorIsDate =
+        !!anchor &&
+        !BUILTIN_ANCHORS.has(anchor) &&
+        shaped.declaration.properties[anchor]?.type === "date"
       filter.kinds = [watchedKind]
       if (Object.keys(shaped.value.properties).length)
         filter.properties = shaped.value.properties
@@ -450,10 +472,23 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
       if (groupBy.length) propBody.groupBy = groupBy
       agg.property = propBody
     } else {
-      const kindArg =
+      const rawMetricParts = metric.split("/")
+      if (rawMetricParts.length >= 4) {
+        const metricKind = rawMetricParts.slice(0, 3).join("/")
+        await declarationOf(client, metricKind, "aggregate_records")
+      } else if (
+        rawMetricParts.length !== 2 ||
+        rawMetricParts.some((s) => !s)
+      ) {
+        throw new ToolRefusal(
+          `metric "${metric}" is not a metric reference (<package>/<name> or <authority>/<package>/<kind>/<id>).`
+        )
+      }
+      const hasKind =
         input.kind !== undefined && input.kind !== null && input.kind !== ""
-          ? input.kind
-          : "substrate.reamde.dev/observations/observation"
+      const kindArg = hasKind
+        ? input.kind
+        : "substrate.reamde.dev/observations/observation"
       const declaration = await declarationOf(
         client,
         kindArg,
@@ -462,12 +497,11 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
       const streamProperties = streamWhereToFilter(input.where)
       if (spanOrEmpty === "empty") return { rows: [] }
       watchedKind = declaration.kind
-      if (input.kind !== undefined && input.kind !== null && input.kind !== "")
-        filter.kinds = [watchedKind]
+      if (hasKind) filter.kinds = [watchedKind]
       if (Object.keys(streamProperties).length)
         filter.properties = streamProperties
       const metricRef =
-        metric.split("/").length === 2
+        rawMetricParts.length === 2
           ? `substrate.reamde.dev/observations/metric/${metric}`
           : metric
       agg.metric = { ref: metricRef }
@@ -476,14 +510,32 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
 
     const days = spanOrEmpty
     if (days) {
-      agg.range = rangeInstants(days)
-    } else {
+      if (anchorIsDate && (!bucket || !("calendar" in bucket))) {
+        agg.range = rangeUtcInstants(days)
+      } else if (
+        bucket &&
+        "calendar" in bucket &&
+        typeof bucket.timezone === "string"
+      ) {
+        agg.range = rangeInstantsInZone(days, bucket.timezone)
+      } else {
+        agg.range = rangeInstants(days)
+      }
+    } else if (bucket) {
+      const calendar =
+        "calendar" in bucket && typeof bucket.calendar === "string"
+          ? bucket.calendar
+          : undefined
+      if (calendar !== "month") {
+        throw new ToolRefusal(
+          `aggregate_records cannot use range "all" with bucket ${JSON.stringify(input.bucket)}: pick a bounded range (such as "30d", "90d", or "12m") or bucket by "month".`
+        )
+      }
       const today = todayIso(now)
       const tomorrow = rangeInstants({ from: today, to: today }).lt
-      agg.range = {
-        gte: bucket ? "1970-01-01T00:00:00Z" : "0001-01-01T00:00:00Z",
-        lt: tomorrow,
-      }
+      agg.range = { gte: "1970-01-01T00:00:00Z", lt: tomorrow }
+    } else {
+      agg.range = { gte: "0001-01-01T00:00:00Z", lt: "9999-12-31T23:59:59Z" }
     }
     if (bucket) agg.bucket = bucket
     if (unit) agg.unit = unit
@@ -509,6 +561,7 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
           reducer: string | Record<string, unknown>
           value: string | null
           code?: string
+          comparator?: string
         }[]
       }[]
       head?: { changelog?: number; generation?: string }
@@ -541,7 +594,11 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
         count: r.count,
       }
       if (r.group) {
-        if (r.group.properties) Object.assign(out, r.group.properties)
+        if (r.group.properties) {
+          for (const [k, val] of Object.entries(r.group.properties)) {
+            if (!RESERVED_ROW_KEYS.has(k)) out[k] = val
+          }
+        }
         for (const k of [
           "source",
           "about",
@@ -554,8 +611,10 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
           if (r.group[k] !== undefined) out[k] = r.group[k]
         }
       }
+      const usedKeys = new Set<string>()
       for (const v of r.values ?? []) {
-        const key = reducerKey(v.reducer)
+        const key = reducerKey(v.reducer, usedKeys)
+        usedKeys.add(key)
         if (v.value !== null && v.value !== undefined) {
           const n = Number(v.value)
           out[key] = Number.isNaN(n) ? v.value : n
@@ -564,6 +623,7 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
         } else {
           out[key] = null
         }
+        if (v.comparator) out[`${key}_comparator`] = v.comparator
       }
       return out
     })
@@ -606,6 +666,31 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
   Object.defineProperty(provider, ACTIVITY, { value: activity })
   return provider
 }
+
+const BUILTIN_ANCHORS = new Set([
+  "at",
+  "endsAt",
+  "dueAt",
+  "createdAt",
+  "updatedAt",
+])
+
+const RESERVED_ROW_KEYS = new Set([
+  "start",
+  "end",
+  "date",
+  "count",
+  "source",
+  "about",
+  "code",
+  "metric",
+  "channel",
+  "statistic",
+  "currency",
+  "__proto__",
+  "constructor",
+  "prototype",
+])
 
 function isUnknown(value: unknown): value is { unknown: string } {
   return (
@@ -670,15 +755,39 @@ function parseReducers(reducers: unknown): unknown[] {
   return out.length ? out : ["count"]
 }
 
-function reducerKey(reducer: unknown): string {
-  if (typeof reducer === "string") return reducer
-  if (reducer && typeof reducer === "object") {
-    if ("percentile" in reducer) {
-      const p = Number(reducer.percentile)
-      if (!Number.isNaN(p)) return `p${Math.round(p * 100)}`
+function reducerKey(reducer: unknown, usedKeys: ReadonlySet<string>): string {
+  let base = "value"
+  if (typeof reducer === "string") {
+    base = reducer
+  } else if (reducer && typeof reducer === "object") {
+    const obj = reducer as Record<string, unknown>
+    if (Object.hasOwn(obj, "percentile")) {
+      const p = Number(obj.percentile)
+      if (!Number.isNaN(p)) {
+        const pct = Number((p * 100).toFixed(4))
+        base = `p${String(pct).replace(".", "_")}`
+      }
+    } else if (
+      Object.hasOwn(obj, "durationIn") &&
+      Array.isArray(obj.durationIn)
+    ) {
+      base = !usedKeys.has("durationIn")
+        ? "durationIn"
+        : `durationIn_${obj.durationIn.map((x) => String(x).replace(".", "_")).join("_")}`
+    } else if (
+      Object.hasOwn(obj, "timeInState") &&
+      Array.isArray(obj.timeInState)
+    ) {
+      base = !usedKeys.has("timeInState")
+        ? "timeInState"
+        : `timeInState_${obj.timeInState.map(String).join("_")}`
+    } else {
+      const first = Object.keys(obj)[0]
+      if (first) base = first
     }
-    const first = Object.keys(reducer)[0]
-    if (first) return first
   }
-  return "value"
+  if (!usedKeys.has(base)) return base
+  let i = 2
+  while (usedKeys.has(`${base}_${i}`)) i++
+  return `${base}_${i}`
 }

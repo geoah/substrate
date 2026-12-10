@@ -788,6 +788,160 @@ describe("aggregate_records", () => {
       tools.aggregate_records({ kind: EXPENSE, property: "missing" })
     ).rejects.toThrow(/declares no property missing/)
   })
+
+  it("supports built-in anchors, date UTC anchoring, all-range guards, 4-segment metric checks, and safe row flattening", async () => {
+    const EXPENSE_AT = "~/scratch/datedexpense"
+    fake.seed(KIND_KIND, EXPENSE_AT, {
+      properties: {
+        spentAt: { type: "date" },
+        amount: { type: "decimal" },
+        count: { type: "string" },
+      },
+    })
+    fake.seed(KIND_KIND, "~/secret/token", {
+      purpose: "internal",
+      properties: { name: { type: "string" } },
+    })
+    const seen: Record<string, unknown>[] = []
+    vi.stubGlobal(
+      "fetch",
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = input instanceof Request ? input : new Request(input, init)
+        const url = new URL(req.url)
+        if (
+          url.pathname === "/api/v1/records" &&
+          url.searchParams.has("aggregate")
+        ) {
+          seen.push(JSON.parse(url.searchParams.get("aggregate")!))
+          return new Response(
+            JSON.stringify({
+              rows: [
+                {
+                  start: "2026-10-10T00:00:00Z",
+                  end: "2026-10-11T00:00:00Z",
+                  count: 3,
+                  group: {
+                    properties: { count: "group-count", tag: "coffee" },
+                  },
+                  values: [
+                    { reducer: { percentile: 0.995 }, value: "42.5" },
+                    { reducer: { durationIn: [10, 20] }, value: "5" },
+                    { reducer: { durationIn: [20, 30] }, value: "8" },
+                    { reducer: "min", value: "0.01", comparator: "<" },
+                  ],
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        return fake.fetch(input, init)
+      }
+    )
+
+    const tools = createToolProvider(client)
+    const builtIn = (await tools.aggregate_records({
+      kind: EXPENSE_AT,
+      property: "amount",
+      anchor: "createdAt",
+      reducers: [
+        { percentile: 0.995 },
+        { durationIn: [10, 20] },
+        { durationIn: [20, 30] },
+        "min",
+      ],
+      groupBy: ["count"],
+      range: "all",
+    })) as { rows: Record<string, unknown>[] }
+
+    expect(seen[0]).toMatchObject({
+      property: { name: "amount", anchor: "createdAt", groupBy: ["count"] },
+      range: { gte: "0001-01-01T00:00:00Z", lt: "9999-12-31T23:59:59Z" },
+    })
+    expect(builtIn.rows[0]).toMatchObject({
+      count: 3,
+      tag: "coffee",
+      p99_5: 42.5,
+      durationIn: 5,
+      durationIn_20_30: 8,
+      min: 0.01,
+      min_comparator: "<",
+    })
+
+    // date-typed anchor without calendar bucket uses UTC midnight range bounds.
+    await tools.aggregate_records({
+      kind: EXPENSE_AT,
+      property: "amount",
+      anchor: "spentAt",
+      range: "2026-10-01..2026-10-07",
+    })
+    expect(seen[1]).toMatchObject({
+      range: { gte: "2026-10-01T00:00:00Z", lt: "2026-10-08T00:00:00Z" },
+    })
+
+    // range "all" permits calendar month but refuses day buckets before hitting 1440 cap.
+    await tools.aggregate_records({
+      kind: EXPENSE_AT,
+      property: "amount",
+      bucket: "month",
+      range: "all",
+    })
+    await expect(
+      tools.aggregate_records({
+        kind: EXPENSE_AT,
+        property: "amount",
+        bucket: "day",
+        range: "all",
+      })
+    ).rejects.toThrow(/cannot use range "all" with bucket/)
+
+    // 4-segment internal metric kind and Object.prototype keys are refused.
+    await expect(
+      tools.aggregate_records({ metric: "~/secret/token/m1" })
+    ).rejects.toThrow(/internal/)
+    await expect(
+      tools.aggregate_records({ kind: EXPENSE_AT, property: "toString" })
+    ).rejects.toThrow(/declares no property toString/)
+    await expect(
+      tools.aggregate_records({
+        kind: EXPENSE_AT,
+        property: "amount",
+        where: { constructor: "x" },
+      })
+    ).rejects.toThrow(/declares no property constructor/)
+    fake.seed(KIND_KIND, OBS, {
+      properties: { recordedAt: { type: "datetime" } },
+    })
+    await expect(
+      tools.aggregate_records({
+        metric: "health/heart_rate",
+        where: { source: { eq: { nested: "bad" } } },
+      })
+    ).rejects.toThrow(/takes a string, number, boolean/)
+  })
+
+  it("reads negative ISO durations and skips blank quantity strings in withNumbers", async () => {
+    const READING = "~/scratch/reading"
+    fake.seed(KIND_KIND, READING, {
+      properties: {
+        name: { type: "string" },
+        delta: { type: "duration" },
+        weight: { type: "quantity" },
+      },
+    })
+    fake.seed(READING, "r1", {
+      name: "Offset",
+      delta: "-PT15M",
+      weight: { value: "  ", unit: "kg" },
+    })
+    const tools = createToolProvider(client)
+    const row = (await tools.get_record({ kind: READING, id: "r1" })) as Record<
+      string,
+      unknown
+    >
+    expect(row.deltaNumber).toBe(-900)
+    expect(row).not.toHaveProperty("weightNumber")
+  })
 })
 
 describe("get_record", () => {

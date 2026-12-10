@@ -1,6 +1,11 @@
 import { useMediaQuery } from "@substrate/react"
 import type { ReactNode } from "react"
-import { libraryMetaOf, useLibrary, type LibraryId } from "./libraries"
+import {
+  ThemeScopeContext,
+  libraryMetaOf,
+  useLibrary,
+  type LibraryId,
+} from "./libraries"
 
 // How wide each library's programs are drawn, and whether the surface pads
 // them: an app reads as one column, wide enough for a list beside nothing
@@ -41,7 +46,13 @@ export function AppFrame(props: {
       data-app-frame=""
     >
       {props.above}
-      {loaded ? <loaded.Theme mode={mode}>{surface}</loaded.Theme> : surface}
+      {loaded ? (
+        <ThemeScopeContext.Provider value={loaded.id}>
+          <loaded.Theme mode={mode}>{surface}</loaded.Theme>
+        </ThemeScopeContext.Provider>
+      ) : (
+        surface
+      )}
       {props.below}
     </div>
   )

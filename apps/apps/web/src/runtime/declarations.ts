@@ -111,7 +111,10 @@ async function resolveCustomPropertyType(
       pending = client
         .record(PROPERTY_TYPE_KIND, id)
         .then((rec) => {
-          if (!rec) return null
+          if (!rec) {
+            if (ptCache.get(id) === pending) ptCache.delete(id)
+            return null
+          }
           const base =
             typeof rec.properties.base === "string" ? rec.properties.base : ""
           const ptValues = Array.isArray(rec.properties.values)
@@ -119,7 +122,10 @@ async function resolveCustomPropertyType(
             : undefined
           return base ? { base, values: ptValues } : null
         })
-        .catch(() => null)
+        .catch(() => {
+          if (ptCache.get(id) === pending) ptCache.delete(id)
+          return null
+        })
       ptCache.set(id, pending)
     }
     const resolved = await pending
@@ -138,7 +144,7 @@ async function readDeclaration(
   fresh?: boolean
 ): Promise<KindDeclaration> {
   const props = value.properties
-  const properties: Record<string, PropertyDeclaration> = {}
+  const properties = Object.create(null) as Record<string, PropertyDeclaration>
   if (props && typeof props === "object" && !Array.isArray(props)) {
     const entries = await Promise.all(
       Object.entries(props).map(async ([name, raw]) => {

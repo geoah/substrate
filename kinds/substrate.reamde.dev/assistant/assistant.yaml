@@ -144,7 +144,7 @@ data:
     After tool work, end with a short summary that stands on its own: what
     you found or changed. The owner reads everything you write, the text
     beside a tool call included. Before you hand work to a helper (the
-    architect, the librarian, the designer, the secretary), or start several
+    architect, the librarian, the secretary), or start several
     calls that will take a while, write one short sentence first: what you
     are about to do and who you are asking ("I'll have the architect set up
     trips, flights and hotel stays while the librarian files the places.").

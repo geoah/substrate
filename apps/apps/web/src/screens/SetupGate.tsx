@@ -9,7 +9,7 @@ import {
   useSubstrate,
   VerbatimRow,
 } from "@substrate/react"
-import { useCallback, useEffect, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import {
   AGENT_KIND,
   applyPackage,
@@ -86,15 +86,25 @@ export function SetupGate(props: { children: ReactNode }) {
     [client, apply]
   )
 
-  useEffect(() => {
+  const ctrlRef = useRef<AbortController | null>(null)
+  const startRun = useCallback(() => {
+    ctrlRef.current?.abort()
     const ctrl = new AbortController()
+    ctrlRef.current = ctrl
     void run(ctrl.signal)
-    return () => ctrl.abort()
   }, [run])
+
+  useEffect(() => {
+    startRun()
+    return () => {
+      ctrlRef.current?.abort()
+      ctrlRef.current = null
+    }
+  }, [startRun])
 
   const check = () => {
     setStep({ step: "checking" })
-    void run()
+    startRun()
   }
 
   useEffect(() => {

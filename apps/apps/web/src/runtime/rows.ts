@@ -77,18 +77,20 @@ export function toRow(
 }
 
 const DURATION =
-  /^P(?:(\d+(?:\.\d+)?)W)?(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$/
+  /^(-)?P(?:(\d+(?:\.\d+)?)W)?(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$/
 
 /** An ISO 8601 duration as the server stores one (weeks, days, hours,
  * minutes, seconds; a day is 24 hours), in seconds. */
 function seconds(value: unknown): number | undefined {
   if (typeof value !== "string") return undefined
   const m = DURATION.exec(value)
-  if (!m || value === "P" || value.endsWith("T")) return undefined
+  if (!m || value === "P" || value === "-P" || value.endsWith("T"))
+    return undefined
+  const sign = m[1] === "-" ? -1 : 1
   const [w = 0, d = 0, h = 0, min = 0, sec = 0] = m
-    .slice(1)
+    .slice(2)
     .map((part) => (part ? Number(part) : 0))
-  return w * 604_800 + d * 86_400 + h * 3600 + min * 60 + sec
+  return sign * (w * 604_800 + d * 86_400 + h * 3600 + min * 60 + sec)
 }
 
 const exponents = new Map<string, number>()
@@ -134,7 +136,8 @@ function plainNumber(type: string, value: unknown): number | undefined {
     return finite(held.amount / 10 ** exponent(held.currency))
   }
   if (type === "quantity")
-    return typeof held.value === "string" || typeof held.value === "number"
+    return (typeof held.value === "string" && held.value.trim() !== "") ||
+      typeof held.value === "number"
       ? finite(Number(held.value))
       : undefined
   return undefined
@@ -150,7 +153,7 @@ export function withNumbers(
 ): Row {
   for (const [name, declared] of Object.entries(types)) {
     const key = `${name}Number`
-    if (key in row || key in types) continue
+    if (Object.hasOwn(row, key) || Object.hasOwn(types, key)) continue
     const n = plainNumber(declared.type, row[name])
     if (n !== undefined) row[key] = n
   }

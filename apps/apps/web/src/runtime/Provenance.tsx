@@ -8,7 +8,45 @@ import { useEffect, useState } from "react"
 interface SelectedSource {
   id: string
   prop?: string
-  element: Element
+  fallbackEl?: Element
+}
+
+const INTERACTIVE_SELECTOR =
+  'button, a, input, select, textarea, label, [role="button"], [role="combobox"], [role="listbox"], [role="option"], [role="tab"], [role="menuitem"], [contenteditable="true"]'
+
+function escapeAttr(value: string): string {
+  return typeof CSS !== "undefined" && typeof CSS.escape === "function"
+    ? CSS.escape(value)
+    : value.replace(/["\\]/g, "\\$&")
+}
+
+function findSourceElement(
+  surface: HTMLElement | null,
+  selection: SelectedSource | null
+): Element | null {
+  if (!selection) return null
+  if (surface) {
+    const id = escapeAttr(selection.id)
+    const selector = selection.prop
+      ? `[data-openui-source="${id}"][data-openui-prop="${escapeAttr(selection.prop)}"]`
+      : `[data-openui-source="${id}"]`
+    const found = surface.querySelector(selector)
+    if (found) return found
+  }
+  return selection.fallbackEl?.isConnected ? selection.fallbackEl : null
+}
+
+function formatArgValue(val: unknown): string | null {
+  if (val === null || val === undefined || val === "") return null
+  if (typeof val === "string") return val
+  if (typeof val === "number" || typeof val === "boolean") return String(val)
+  if (Array.isArray(val)) {
+    const items = val
+      .map((item) => (typeof item === "string" ? item : JSON.stringify(item)))
+      .filter(Boolean)
+    return items.length > 0 ? items.join(", ") : null
+  }
+  return null
 }
 
 function summarizeArgs(args: unknown): string {
@@ -17,14 +55,24 @@ function summarizeArgs(args: unknown): string {
   const parts: string[] = []
   for (const key of [
     "kind",
+    "id",
     "metric",
     "property",
+    "anchor",
+    "date",
     "range",
     "period",
     "bucket",
+    "groupBy",
+    "reducers",
+    "search",
+    "orderBy",
+    "first",
+    "unit",
+    "fill",
   ] as const) {
-    const val = obj[key]
-    if (typeof val === "string" && val !== "") parts.push(`${key}: ${val}`)
+    const formatted = formatArgValue(obj[key])
+    if (formatted !== null) parts.push(`${key}: ${formatted}`)
   }
   if (obj.where && typeof obj.where === "object" && !Array.isArray(obj.where)) {
     const active = Object.entries(obj.where as Record<string, unknown>).filter(
@@ -106,7 +154,11 @@ export function Provenance(props: {
     if (!surface) return
     const onClick = (e: MouseEvent) => {
       const target = e.target
-      if (target instanceof Element && target.closest("[data-app-provenance]"))
+      if (
+        !(target instanceof Element) ||
+        target.closest("[data-app-provenance]") ||
+        target.closest(INTERACTIVE_SELECTOR)
+      )
         return
       const hit = readSourceTarget(target, surface)
       if (!hit || !sources?.components[hit.id]) return
@@ -115,19 +167,65 @@ export function Provenance(props: {
       setSelected({
         id: hit.id,
         prop: hit.prop,
-        element: hit.propElement ?? hit.element,
+        fallbackEl: hit.propElement ?? hit.element,
       })
     }
+    let hovered: Element | null = null
+    const clearHover = () => {
+      if (hovered) {
+        hovered.removeAttribute("data-sa-source-hover")
+        hovered = null
+      }
+    }
+    const onMove = (e: PointerEvent) => {
+      const target = e.target
+      if (
+        !(target instanceof Element) ||
+        target.closest("[data-app-provenance]") ||
+        target.closest(INTERACTIVE_SELECTOR)
+      ) {
+        clearHover()
+        return
+      }
+      const hit = readSourceTarget(target, surface)
+      const next =
+        hit && sources?.components[hit.id]
+          ? (hit.propElement ?? hit.element)
+          : null
+      if (next === hovered) return
+      clearHover()
+      if (next) {
+        next.setAttribute("data-sa-source-hover", "")
+        hovered = next
+      }
+    }
     surface.addEventListener("click", onClick, true)
-    return () => surface.removeEventListener("click", onClick, true)
+    surface.addEventListener("pointermove", onMove)
+    surface.addEventListener("pointerleave", clearHover)
+    return () => {
+      surface.removeEventListener("click", onClick, true)
+      surface.removeEventListener("pointermove", onMove)
+      surface.removeEventListener("pointerleave", clearHover)
+      clearHover()
+    }
   }, [surface, sources])
 
   useEffect(() => {
-    const el = currentSelection?.element
-    if (!el) return
-    el.setAttribute("data-sa-source-selected", "")
-    return () => el.removeAttribute("data-sa-source-selected")
-  }, [currentSelection])
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return
+      if (currentSelection) setSelected(null)
+      else onClose?.()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [currentSelection, onClose])
+
+  const highlighted = findSourceElement(surface, currentSelection)
+  useEffect(() => {
+    if (!highlighted) return
+    highlighted.setAttribute("data-sa-source-selected", "")
+    return () => highlighted.removeAttribute("data-sa-source-selected")
+  }, [highlighted])
 
   const comp = currentSelection
     ? sources?.components[currentSelection.id]
@@ -136,13 +234,7 @@ export function Provenance(props: {
     currentSelection?.prop && comp
       ? comp.props[currentSelection.prop]
       : undefined
-  const active =
-    propSources &&
-    (propSources.queries.length > 0 ||
-      propSources.via.length > 0 ||
-      propSources.state.length > 0)
-      ? propSources
-      : comp
+  const active = currentSelection?.prop ? propSources : comp
 
   const queryEntries = Object.entries(sources?.queries ?? {})
   const stateEntries = Object.entries(sources?.state ?? {})

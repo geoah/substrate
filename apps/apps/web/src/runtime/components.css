@@ -19,15 +19,24 @@
 .sa-empty {
   --sa-ink: var(
     --openui-intelligent-ink,
-    var(--openui-text-neutral-primary, oklch(0.097 0 0))
+    var(
+      --openui-dashboard-ink,
+      var(--openui-text-neutral-primary, oklch(0.097 0 0))
+    )
   );
   --sa-muted: var(
     --openui-intelligent-muted,
-    var(--openui-text-neutral-secondary, oklch(0.097 0 0 / 0.6))
+    var(
+      --openui-dashboard-ink-secondary,
+      var(--openui-text-neutral-secondary, oklch(0.097 0 0 / 0.6))
+    )
   );
   --sa-canvas: var(
     --openui-intelligent-canvas,
-    var(--openui-foreground, oklch(0.994 0 89.876))
+    var(
+      --openui-dashboard-surface,
+      var(--openui-foreground, oklch(0.994 0 89.876))
+    )
   );
   --sa-line: color-mix(in srgb, var(--sa-ink) 9%, transparent);
   --sa-wash: color-mix(in srgb, var(--sa-ink) 5%, transparent);
@@ -233,7 +242,10 @@
   border-radius: inherit;
   background: var(
     --openui-intelligent-ink,
-    var(--openui-text-neutral-primary, currentColor)
+    var(
+      --openui-dashboard-ink,
+      var(--openui-text-neutral-primary, currentColor)
+    )
   );
   opacity: 0.55;
   animation: sa-loading-run 1.1s ease-in-out infinite;
@@ -1464,6 +1476,38 @@
 
 .sa-notice-danger .sa-notice-icon {
   color: var(--openui-text-danger-primary, oklch(0.505 0.19 27.518));
+}
+
+[data-dashboard-mode="dark"] .sa-notice-success {
+  background: color-mix(
+    in srgb,
+    var(--openui-dashboard-good, #7fe0b1) 16%,
+    transparent
+  );
+}
+
+[data-dashboard-mode="dark"] .sa-notice-success .sa-notice-icon {
+  color: var(--openui-dashboard-good, #7fe0b1);
+}
+
+[data-dashboard-mode="dark"] .sa-notice-warning {
+  background: var(--openui-dashboard-warning-soft, rgba(255, 199, 0, 0.16));
+}
+
+[data-dashboard-mode="dark"] .sa-notice-warning .sa-notice-icon {
+  color: var(--openui-dashboard-warning, #ffd84d);
+}
+
+[data-dashboard-mode="dark"] .sa-notice-danger {
+  background: color-mix(
+    in srgb,
+    var(--openui-dashboard-bad, #f1838c) 16%,
+    transparent
+  );
+}
+
+[data-dashboard-mode="dark"] .sa-notice-danger .sa-notice-icon {
+  color: var(--openui-dashboard-bad, #f1838c);
 }
 
 .sa-empty {

@@ -150,7 +150,8 @@ export const BOOK_DOCUMENTS = [
 ]
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-const say = (line) => console.log(`[fake-provider] ${line}`)
+const say = (line) =>
+  console.log(`[fake-provider] ${String(line).replace(/[\r\n]+/g, " ")}`)
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -649,7 +650,7 @@ const server = createServer(async (req, res) => {
     say(`failed: ${e instanceof Error ? e.message : String(e)}`)
     if (!res.headersSent)
       res.writeHead(500, { "content-type": "application/json" })
-    res.end(JSON.stringify({ error: { message: String(e) } }))
+    res.end(JSON.stringify({ error: { message: "fake provider error" } }))
   }
 })
 

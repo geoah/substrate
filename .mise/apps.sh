@@ -1833,7 +1833,7 @@ release() {
 		fi
 		for app in "${RELEASE_APPS[@]}"; do
 			[ -f "$(app_json "$app")" ] || die "$app is no app: apps/$app/app.json is not there"
-			[ -n "$(app_platforms "$app")" ] || die "$app has no UI on any platform its app.json names, so there is nothing of it to release"
+			[ -n "$(app_platforms "$app")" ] || die "$app has no native UI on any platform its app.json names, so there is nothing of it to release"
 		done
 		push_relay_env "${RELEASE_APPS[@]}"
 		stamp "$channel"

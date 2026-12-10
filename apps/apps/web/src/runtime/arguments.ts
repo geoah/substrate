@@ -56,7 +56,9 @@ export function propertyOf(
   builtIn: ReadonlySet<string>
 ): PropertyDeclaration | "built-in" | null {
   if (builtIn.has(name)) return "built-in"
-  return declaration.properties[name] ?? null
+  return Object.hasOwn(declaration.properties, name)
+    ? declaration.properties[name]
+    : null
 }
 
 /** One value as a property of this type takes it: a reference as the
@@ -168,6 +170,26 @@ export function whereToFilter(
   return { properties }
 }
 
+function streamScalar(
+  value: unknown,
+  field: string
+): string | number | boolean {
+  const ref = refOf(value)
+  const v = ref ?? value
+  if (
+    typeof v === "string" ||
+    typeof v === "number" ||
+    typeof v === "boolean"
+  ) {
+    if (typeof v === "number" && !Number.isFinite(v))
+      throw new ToolRefusal(`where.${field} takes a finite number.`)
+    return v
+  }
+  throw new ToolRefusal(
+    `where.${field} takes a string, number, boolean, or record reference.`
+  )
+}
+
 /** Stream-property `where` for metric `aggregate_records` queries (no
  * declaration lookup; passes `source`, `about`, `metric`, `channel`,
  * `code`, `statistic` through to the server). */
@@ -184,15 +206,15 @@ export function streamWhereToFilter(where: unknown): Record<string, unknown> {
       const condition = parseWhereCondition(raw, name, "built-in")
       for (const [op, operand] of Object.entries(condition)) {
         if (op === "in" && Array.isArray(operand))
-          condition[op] = operand.map((v: unknown) => refOf(v) ?? v)
-        else condition[op] = refOf(operand) ?? operand
+          condition[op] = operand.map((v: unknown) => streamScalar(v, name))
+        else condition[op] = streamScalar(operand, name)
       }
       if (Object.keys(condition).length) properties[name] = condition
       continue
     }
     properties[name] = Array.isArray(raw)
-      ? { in: raw.map((v: unknown) => refOf(v) ?? v) }
-      : { eq: refOf(raw) ?? raw }
+      ? { in: raw.map((v: unknown) => streamScalar(v, name)) }
+      : { eq: streamScalar(raw, name) }
   }
   return properties
 }
@@ -286,7 +308,9 @@ export function writeProperties(
   const out: Record<string, unknown> = {}
   for (const [name, value] of Object.entries(properties)) {
     if (value === undefined) continue
-    const property = declaration.properties[name]
+    const property = Object.hasOwn(declaration.properties, name)
+      ? declaration.properties[name]
+      : undefined
     // An undeclared name goes to the server as written: its refusal names
     // the property in its own words.
     if (!property) {
