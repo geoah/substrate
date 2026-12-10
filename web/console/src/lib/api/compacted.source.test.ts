@@ -90,9 +90,6 @@ const READERS: Record<string, Partial<Record<Used, Use[]>>> = {
       },
     ],
   },
-  "src/hooks/use-applet-runtime.ts": {
-    followChanges: [{ by: "followChanges", why: "an applet screen's watch" }],
-  },
   "src/hooks/use-history-feed.ts": {
     watchChanges: [{ by: "watchChanges", why: "History's live tail" }],
   },

@@ -13,7 +13,7 @@ import (
 	"github.com/geoah/substrate/internal/egress"
 )
 
-// imagesRoute is the image proxy (docs/plans/applets.md): an applet draws the
+// imagesRoute is the image proxy: a web app or client draws the
 // images its records name (a book's cover) wherever they are hosted, and the
 // console fetches each through here with its token rather than from the
 // browser, so the image's host never learns who is looking and the console's
@@ -21,9 +21,9 @@ import (
 // client, public addresses alone, checked at every connect, a redirect
 // included.
 //
-// It hides the viewer, and nothing more: a URL an applet builds from a record's
+// It hides the viewer, and nothing more: a URL an app builds from a record's
 // values still carries them to the host it names, so an image host policy is
-// owed before anyone but the owner and their assistant writes an applet.
+// owed before untrusted code runs in the origin.
 const imagesRoute = "/images"
 
 const (

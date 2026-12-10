@@ -48,7 +48,6 @@ const WORDS = new Set([
   "analyte",
   "api",
   "app",
-  "applet",
   "appointment",
   "approval",
   "attachment",

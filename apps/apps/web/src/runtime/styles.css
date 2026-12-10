@@ -1,0 +1,221 @@
+/* OpenUI's two libraries style themselves (their components write their
+ * own rules at run time), so no stylesheet of theirs is loaded here. What
+ * is: the face their type tokens name, the surface a program is drawn on,
+ * and Substrate Apps' own components. */
+
+/* Inter, from the app's own files and no font host. The static weights,
+ * not the variable font: OpenUI's components set the weight axis to
+ * regular on text whose token asks for a heavy weight, which a variable
+ * font obeys and a static one ignores, so only the static files draw a
+ * heading heavy. */
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/inter/700.css";
+
+@import "./components.css";
+
+/* The surface a program is drawn on: OpenUI's own, in its light and its
+ * dark. Its theme provider sets the variables once a program is drawn;
+ * the fallbacks are its light defaults, for the moment before. */
+.app-surface {
+  background: var(
+    --openui-dashboard-page,
+    var(--openui-foreground, oklch(0.994 0 89.876))
+  );
+  color: var(
+    --openui-dashboard-ink,
+    var(--openui-text-neutral-primary, oklch(0.097 0 0))
+  );
+}
+
+/* The renderer is a container named app, so a component lays itself out
+ * for the width a program is drawn at (a phone, the build screen's
+ * preview) and not for the window's. */
+[data-app-renderer] {
+  container: app / inline-size;
+  /* A column, so that the dock (components.css) can be first in the
+   * document and last on the screen, and at the foot of a renderer taller
+   * than its program. */
+  display: flex;
+  flex-direction: column;
+}
+
+[data-app-renderer] > * {
+  min-width: 0;
+}
+
+/* OpenUI's heading may break inside a word, and a head row squeezes an
+ * app's name into pieces beside its capsule of icons on a narrow phone
+ * ("Subscrip", "tions"). A heading keeps its words whole, and a row that
+ * holds an Island lets it go to a line of its own, at the row's end,
+ * where the name leaves no room beside it. A sheet is drawn in the page's
+ * body, outside the renderer, and holds to the same. */
+[data-app-renderer] .openui-intelligent-title,
+.sa-dialog .openui-intelligent-title {
+  overflow-wrap: break-word;
+}
+
+/* OpenUI's Markdown leaves a list's markers to the browser, and the app
+ * shell's reset takes them off every list: a recipe's numbered steps were
+ * drawn as bare lines. A list in Markdown keeps its numbers and its
+ * bullets, in a sheet and in a popover's panel alike. */
+ol.openui-intelligent-markdown-list {
+  list-style: decimal;
+}
+
+ul.openui-intelligent-markdown-list {
+  list-style: disc;
+}
+
+[data-app-renderer] .openui-intelligent-row:has(> .sa-island),
+.sa-dialog .openui-intelligent-row:has(> .sa-island) {
+  flex-wrap: wrap;
+}
+
+[data-app-renderer] .openui-intelligent-row > .sa-island,
+.sa-dialog .openui-intelligent-row > .sa-island {
+  margin-inline-start: auto;
+}
+
+/* Dashboard Data Provenance ("Sources" inspect view). */
+.sa-provenance {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid
+    var(--openui-dashboard-border-strong, rgba(110, 86, 207, 0.25));
+  background: var(--openui-dashboard-surface-subtle, rgba(110, 86, 207, 0.05));
+  color: var(
+    --openui-dashboard-ink,
+    var(--openui-text-neutral-primary, inherit)
+  );
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+[data-app-library="openui-dashboard"] .sa-provenance {
+  margin: 16px 20px 0;
+}
+
+.sa-provenance-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sa-provenance-title {
+  font-weight: 600;
+}
+
+.sa-provenance-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.sa-provenance-btn {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--openui-dashboard-border-strong, rgba(0, 0, 0, 0.14));
+  background: var(--openui-dashboard-surface, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sa-provenance-btn:hover {
+  border-color: var(--openui-dashboard-accent, var(--sx-accent, #6e56cf));
+}
+
+.sa-provenance-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sa-provenance-hint,
+.sa-provenance-empty,
+.sa-provenance-meta,
+.sa-provenance-sub,
+.sa-provenance-expr {
+  margin: 0;
+  color: var(--openui-dashboard-ink-secondary, rgba(128, 128, 128, 0.9));
+  font-size: 12px;
+}
+
+.sa-provenance-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--openui-dashboard-ink-muted, rgba(128, 128, 128, 0.8));
+  margin-bottom: 4px;
+}
+
+.sa-provenance-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sa-provenance-item {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--openui-dashboard-surface, rgba(255, 255, 255, 0.6));
+  border: 1px solid var(--openui-dashboard-border, rgba(0, 0, 0, 0.08));
+}
+
+.sa-provenance-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sa-provenance code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+[data-app-inspect="sources"] .sa-app-body {
+  cursor: crosshair;
+}
+
+[data-app-inspect="sources"]
+  .sa-app-body
+  :is(
+    button,
+    a,
+    select,
+    [role="button"],
+    [role="combobox"],
+    [role="option"],
+    [role="tab"],
+    [role="menuitem"]
+  ) {
+  cursor: pointer;
+}
+
+[data-app-inspect="sources"] .sa-app-body :is(input, textarea) {
+  cursor: auto;
+}
+
+[data-app-inspect="sources"] .sa-app-body [data-openui-source]:hover,
+[data-app-inspect="sources"] .sa-app-body [data-sa-source-hover] {
+  outline: 1px dashed var(--openui-dashboard-accent, var(--sx-accent, #6e56cf));
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+[data-sa-source-selected] {
+  outline: 2px solid var(--openui-dashboard-accent, var(--sx-accent, #6e56cf)) !important;
+  outline-offset: 2px;
+  border-radius: 8px;
+}

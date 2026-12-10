@@ -96,7 +96,16 @@ type removedFeature struct {
 // never only dropped from the table, and neither its name nor an address it
 // held is given to anything else: a client that asks for it finds it absent,
 // not something else in its place. The list only grows.
-var removedFeatures = []removedFeature{}
+var removedFeatures = []removedFeature{
+	{
+		name: "applets",
+		routes: []string{
+			"POST /api/v1/substrate.reamde.dev/applets/applet/{id}/render",
+			"POST /api/v1/substrate.reamde.dev/applets/applet/{id}/act",
+			"POST /api/v1/substrate.reamde.dev/applets/applet/{id}/preview",
+		},
+	},
+}
 
 // featureTable is every feature, strongest promise first. An entry's surfaces
 // are the doors that exist today for the feature's own verbs.
@@ -363,14 +372,8 @@ var featureTable = []feature{
 		"* /mcp",
 		"GET /.well-known/oauth-protected-resource/mcp",
 	}},
-	// Applets (docs/plans/applets.md): records of the seeded applets package
-	// rendered as A2UI v1.0 screens, and the image proxy that draws the
-	// images they name. Experimental: the record's format, its steps and its
-	// data model grow with the first applets people keep.
-	{name: "applets", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST, surfaceMCP}, routes: []string{
-		"POST /api/v1/substrate.reamde.dev/applets/applet/{id}/render",
-		"POST /api/v1/substrate.reamde.dev/applets/applet/{id}/act",
-		"POST /api/v1/substrate.reamde.dev/applets/applet/{id}/preview",
+	// The outbound image proxy for records and web apps.
+	{name: "images", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
 		"GET /api/v1/images",
 	}},
 	// The read is served everywhere, and the entry is listed only where the

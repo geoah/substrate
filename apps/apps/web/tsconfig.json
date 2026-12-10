@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "types": ["vite/client"], "resolveJsonModule": true },
+  "include": ["src", "dev/gallery.tsx"]
+}

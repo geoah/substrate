@@ -1,10 +1,11 @@
 # The apps
 
-Six apps: the console in a native shell, Substrate Chat, Substrate Sync,
+Seven apps: the console in a native shell, Substrate Chat, Substrate Sync,
 Substrate Workouts, Substrate Tasks and Substrate Today (each below), all on
-Apple systems and Tasks on Android too; and the template `mise run apps:new`
+Apple systems and Tasks on Android too, and Substrate Apps, on the web
+alone; and the template `mise run apps:new`
 copies, a whole app that nothing releases ([A new app](#a-new-app)). Each is a folder
-here named by its [app.json](#an-apps-appjson), seven in all, beside the kit
+here named by its [app.json](#an-apps-appjson), eight in all, beside the kit
 they share ([kit/](kit/README.md)) and the two build roots, `xcode/` and
 `gradle/`. Tasks is on the web too ([tasks/web](tasks/web/README.md)), on the
 web kit ([kit/web](kit/web/README.md)) in the pnpm workspace rooted here
@@ -1198,6 +1199,25 @@ mise run apple:build:today   # the Mac app and the simulator app, registering no
 mise run apple:test:today    # TodayKit's tests, then the views and the design guide's components drawn on the Mac
 ```
 
+## Substrate Apps
+
+A web app alone, on the web kit ([apps/web](apps/web/README.md)): the owner
+asks for a small app over their own records, an agent of their substrate
+writes it as one [OpenUI Lang](https://www.openui.com) program, and the app
+draws it with OpenUI's page or dashboard library and components of its
+own. It asks for `full`,
+alone, since the builder declares kinds and a built app reaches whatever
+kinds it is about; a full request installs no package, so the app applies
+its own, `~/apps`, in the repository's local namespace the first time it
+opens, after asking. Each app the owner builds is a record of `~/apps/app`.
+It names one platform, `web`, so no feed releases it. The plan is
+[docs/plans/substrate-apps.md](../docs/plans/substrate-apps.md).
+
+```bash
+cd apps && pnpm install
+pnpm --filter @substrate/apps-web dev   # http://127.0.0.1:5181, a local app
+```
+
 ## A new app
 
 `mise run apps:new <id>` makes `apps/<id>/` from `template/`, and every app
@@ -1348,7 +1368,7 @@ app folder without one, or one missing a field below.
 | --- | --- |
 | `id` | the app's folder name, which is also its bundle id's last label and the name `.mise/apps.sh` knows it by |
 | `name` | its display name, the manifest's `appName`, the feeds' and the client document's |
-| `platforms` | where it runs: `ios`, `macos`, `android`. A release ships a platform once its UI folder exists (`apple/`, `android/`) |
+| `platforms` | where it runs: `ios`, `macos`, `android`, `web`. A release ships a native platform once its UI folder exists (`apple/`, `android/`); `web` is an app served as a site from its `web/` folder, which no feed releases, and an app that names `web` alone carries no `apple`, `android` or `feed` |
 | `apple` | for an app that names `ios` or `macos`, the five fields below |
 | `apple.bundleID` | the app's bundle id |
 | `apple.scheme` | the scheme a release archives, a target of its `apple/targets.yml`; also its artifacts' name (`<scheme>-<version>-iOS.ipa`) |
@@ -1361,7 +1381,7 @@ app folder without one, or one missing a field below.
 | `scopes` | the scopes it asks for, in the manifest's order |
 | `icon` | its 1024-pixel icon, relative to the app's folder |
 | `accent` | its accent and the accent's text tone, `{"light": "#RRGGBB", "dark": "#RRGGBB", "text": {"light": "#RRGGBB", "dark": "#RRGGBB"}}`. The accent is the app's colour as its icon has it, which its own fills and graphics are drawn in; the text tone is what the system draws its text, links and controls in, so it reads at 4.5:1 on every background they sit on: the accent itself where it does, else the accent's hue a tone darker in light mode and lighter in dark (`lint:apps` holds Apple's backgrounds and names the tone, `KitSchemeTest` Android's surfaces). Every `AccentColor` in its asset catalogs holds the text tone and every `BrandAccent` the accent, which an app whose two differ has beside each `AccentColor` (SubstrateUI's `Color.brandAccent`); the light text tone is also what a prominent button is filled with in both modes (`Color.accentFill`), since white on it is the same 4.5:1 it holds on white and white on the dark text tone is under 3:1; the Android build writes them as `substrate_accent_text`, Material's primary, and `substrate_accent` (kit-ui's `KitTheme`, `MaterialTheme.brandAccent`). Required on Android; an app with no `AccentColor` and no Android has none and is drawn in the system's blue |
-| `feed` | the folder `.mise/apps.sh` publishes its releases and feeds under, relative to `SUBSTRATE_APPLE_RELEASE_URL`; empty is the root, where the console's are, and no two apps share one |
+| `feed` | for an app that names a native platform: the folder `.mise/apps.sh` publishes its releases and feeds under, relative to `SUBSTRATE_APPLE_RELEASE_URL`; empty is the root, where the console's are, and no two apps share one |
 | `push` | optional, `true` for an app that takes pushes from its publisher's relay ([Pushes](#pushes)); `lint:apps` holds it to `aps-environment` in the app's iOS release entitlements, both ways, to a notification service extension in `apple.extensions`, and to the `remote-notification` background mode |
 
 An app publishes a package and asks for one apart: Workouts asks for
@@ -1460,4 +1480,5 @@ today/apple/                        Substrate Today: Sources/ (the app), UI/ (Su
 today/TodayKit/                     its Swift package: TodayCore (the day's model, the order of the day, its presentations and commands, its root under the link) and TodayGlance (the day as a widget draws it, over Foundation alone), with its tests; portable
 today/docs/                         the records it reads and writes, and the seam between its core and its views
 template/                           what `mise run apps:new` copies: a whole app named `template` (app.json, TemplateKit/, apple/, package/), released by nothing
+apps/web/                           Substrate Apps: OpenUI-based apps built and run in the browser over the owner's repository
 ```

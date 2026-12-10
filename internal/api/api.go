@@ -579,12 +579,6 @@ func (h *handler) mountResources(r chi.Router) {
 			// over every kind with a status learns them without reading every
 			// declaration (docs/plans/tasks-sources.md). Five segments.
 			r.Get("/"+corePackage+"/trait/{id}/implementors", h.getTraitImplementors)
-			// An applet's runtime (applets.go): its reads and writes are the
-			// token's own, so an app's token reaches the applets its scopes
-			// read, held by the scopedDataset like every route here.
-			r.Post(appletRenderRoute, h.postAppletRender)
-			r.Post(appletActRoute, h.postAppletAct)
-			r.Post(appletPreviewRoute, h.postAppletPreview)
 			// Whether an app is still set up, asked with its own token
 			// (appsetup.go). The static segment wins over the owner's
 			// /authorizations/{request} below, whichever group holds it.

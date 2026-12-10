@@ -61,7 +61,7 @@ var retiredFunctionRuntimes = map[string]string{
 	"go": "write the body in python",
 }
 
-// The eight host functions the engine implements, by identity. They are ordinary
+// The nine host functions the engine implements, by identity. They are ordinary
 // function records — seeded, browsable, pickable as agent tools by reference —
 // and these constants are what the dispatch switch and the grant checks key on.
 const (
@@ -92,10 +92,6 @@ const (
 	// HostFunctionNeighborhood returns a 1- or 2-hop temporally filtered subgraph
 	// around explicit seeds or a bounded search query.
 	HostFunctionNeighborhood = PackageCore + "/neighborhood"
-	// HostFunctionAppletPreview renders one screen of an applet against the
-	// live records, for the agent that designs it. It is the applets
-	// package's, not core's (docs/plans/applets.md).
-	HostFunctionAppletPreview = PackageApplets + "/preview"
 	// HostFunctionSchedule schedules a future or recurring patch or agent
 	// follow-up on the agent's behalf within its own grants.
 	HostFunctionSchedule = PackageCore + "/schedule"

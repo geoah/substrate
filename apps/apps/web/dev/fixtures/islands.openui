@@ -1,0 +1,25 @@
+# name: Islands
+# icon: library
+# description: A hand-written test of pill tabs and islands of glass, over the gallery's books.
+root = Col([head, screens, add], 4)
+$screen = "Library"
+$shelf = "All"
+$q = ""
+$sort = "title"
+$layout = "grid"
+$open = ""
+$year = "This year"
+shelves = {All: null, Reading: "reading", Read: "read", Want: "want"}
+books = Query("list_records", {kind: "~/library/book", where: {status: shelves[$shelf]}, search: $q, orderBy: $sort, first: 60}, {rows: [], count: 0})
+all = Query("list_records", {kind: "~/library/book", first: 5000}, {rows: [], count: 0})
+readRows = @Filter(all.rows, "status", "==", "read")
+readingRows = @Filter(all.rows, "status", "==", "reading")
+head = Row([Col([Title("Library", "3xl"), Caption(@Plural(all.count, "book"))], 1), Spacer(), Island([Popover([Icon("arrow-up-down", "md", "muted")], [RadioGroup($sort, [{value: "title", label: "Title"}, {value: "author", label: "Author"}, {value: "createdAt:desc", label: "Newest first"}], "Sort by", "list")]), IconButton($layout == "grid" ? "list" : "layout-grid", @Set($layout, $layout == "grid" ? "list" : "grid"), $layout == "grid" ? "Show as a list" : "Show as covers", "ghost")])], 2)
+screens = Tabs([Tab("Library", [search, shelf], "library"), Tab("Reading", [reading], "book-open", @Count(readingRows)), Tab("Numbers", [numbers, total], "chart-pie")], $screen, "bar")
+search = Input($q, null, "text", "Title or author")
+shelf = Tabs([Tab("All", [wall]), Tab("Reading", [wall]), Tab("Read", [wall]), Tab("Want", [wall])], $shelf, "pill")
+wall = books.count == 0 ? Empty("No books match", "Try another shelf or search.", "search") : Records(@Each(books.rows, "b", RecordItem(b.name, b.author, [Image(b.cover, b.name, 0.66, "md")], b.status == "reading" ? [Badge("Reading", "warning", "book-open")] : b.status == "read" ? [Badge("Read", "success", "check")] : null, @Set($open, b.id))), $layout)
+reading = Tabs([Tab("Reading now", [Records(@Each(readingRows, "b", RecordItem(b.name, b.author, [Image(b.cover, b.name, 0.66, "sm")], null, @Set($open, b.id))))]), Tab("Finished", [Records(@Each(readRows, "b", RecordItem(b.name, b.author, [Image(b.cover, b.name, 0.66, "sm")], b.finishedDate == null ? null : @FormatDate(b.finishedDate, "short"), @Set($open, b.id))))])], $year, "pill")
+numbers = Grid([Card([Caption("Reading"), Title("" + @Count(readingRows), "2xl")], "soft"), Card([Caption("Read"), Title("" + @Count(readRows), "2xl")], "soft"), Card([Caption("All"), Title("" + all.count, "2xl")], "soft")], 3, 120, 3)
+total = Island([Text(@Plural(@Count(readRows), "book") + " read", "sm", null, "medium"), Button("Share", @Set($open, "share"), "solid", "primary", "sm", "share")], "bottom")
+add = Island([IconButton("plus", @Set($open, "new"), "Add a book", "solid")], "bottom-end")

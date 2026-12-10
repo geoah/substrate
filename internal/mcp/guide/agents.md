@@ -6,17 +6,17 @@ The owner's agents (Moss and its helpers), when to hand work to one with `chat`,
 
 - An agent is a record of `substrate.reamde.dev/core/agent`, id `<authority>/<package>/<name>`; list them with `query {kinds: ["substrate.reamde.dev/core/agent"]}`.
 - Every repository ships **Moss**, `substrate.reamde.dev/assistant/moss`: the owner's assistant, with the host functions below, every offered bundle function, pinned memories and a `*` reads and writes grant.
-- Its helpers are `hiddenFromChat: true`, so `chat` refuses them and only Moss calls them: `substrate.reamde.dev/assistant/architect` (the only one with `core/vocabulary`), `…/assistant/librarian` (bulk record work) and `…/assistant/designer` (builds applets), those two in the background, and `…/assistant/secretary` (Google's tools).
-- All five run on the seeded `anthropic` provider row and refuse at dispatch until its `apiKey` is written (below).
+- Its helpers are `hiddenFromChat: true`, so `chat` refuses them and only Moss calls them: `substrate.reamde.dev/assistant/architect` (the only one with `core/vocabulary`), `…/assistant/librarian` (bulk record work, in the background) and `…/assistant/secretary` (Google's tools).
+- All four run on the seeded `anthropic` provider row and refuse at dispatch until its `apiKey` is written (below).
 
 ## When to use `chat`
 
-Prefer doing the work yourself with `query`, `write` and `apply`: a chat turn costs the owner money on a model you cannot watch. Hand to Moss when the owner asks, when the job needs its helpers (an applet, a collection, a bulk cleanup), or when its instructions and memories should apply.
+Prefer doing the work yourself with `query`, `write` and `apply`: a chat turn costs the owner money on a model you cannot watch. Hand to Moss when the owner asks, when the job needs its helpers (a collection, a bulk cleanup), or when its instructions and memories should apply.
 
 - `chat {agent, message, thread?, timezone?}` answers `{thread, reply, status, tools?, error?}`.
 - The 50 second bound is yours alone: `status: "running"` means the turn runs on detached; read the thread's messages (below), and continue it with the same `thread` once settled. One turn per thread.
 - `timezone` is the IANA zone "today" resolves in (default: the `substrate.reamde.dev/llm/timezone` setting, then UTC). `chat {thread, stop: true}` stops a turn.
-- A background helper reports into the thread later as a `toolCompleted` message: "the designer has started" is not the end.
+- A background helper reports into the thread later as a `toolCompleted` message: "the librarian has started" is not the end.
 
 ## Threads, messages, interactions
 
@@ -65,7 +65,7 @@ Prefer doing the work yourself with `query`, `write` and `apply`: a chat turn co
 
 ## Host functions an agent may name
 
-`runtime: host`, in core: `substrate.reamde.dev/core/query` (every read), `…/core/write` (put, patch, delete), `…/core/propose` (a change request: `op` patch | create | delete, `target`, `kind`, `id`, `diff: {properties}`, `rationale`), `…/core/ask`, `…/core/wait` (hold on background jobs), `…/core/edit` (view or replace lines of a long text), `…/core/vocabulary` (`documents`, `plan`); and `substrate.reamde.dev/applets/preview` (one applet screen, with its problems).
+`runtime: host`, in core: `substrate.reamde.dev/core/query` (every read), `…/core/write` (put, patch, delete), `…/core/propose` (a change request: `op` patch | create | delete, `target`, `kind`, `id`, `diff: {properties}`, `rationale`), `…/core/ask`, `…/core/wait` (hold on background jobs), `…/core/edit` (view or replace lines of a long text), `…/core/vocabulary` (`documents`, `plan`).
 
 ## Providers and models
 

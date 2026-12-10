@@ -48,7 +48,6 @@ import {
   packageTitle,
 } from "@/lib/collections"
 import {
-  APPLET_KIND,
   isMachinery,
   isSeededOwnerData,
   sharedOwnerDataGroup,
@@ -240,18 +239,6 @@ export function crumbsFor(pathname: string, technical = false): Crumb[] {
         { label: provider.name, provider: provider.key },
       ]
     }
-    case "applets": {
-      if (!rest.length) return [{ label: "Applets" }]
-      const id = rest.join("/")
-      return [
-        { label: "Applets", to: "/applets" },
-        {
-          label: technical ? id : untitled(APPLET_KIND),
-          ...(technical && { mono: true }),
-          record: { kind: APPLET_KIND, id },
-        },
-      ]
-    }
     case "merge-requests":
     case "change-requests": {
       // The queue is the kind's own collection, so the parent crumbs walk back
@@ -387,8 +374,7 @@ function usePageTitle(pathname: string): string {
 /** A record crumb reads as its title; technical mode keeps the id, which is
  * what the reader came to copy. Until the title lands the crumb holds its
  * place: "Untitled" names a record that has no title, not one still
- * loading. A page that already knows the title (an applet's runtime) writes
- * it into the same query. */
+ * loading. */
 function RecordCrumbLabel({ crumb }: { crumb: Crumb }) {
   const [technical] = useTechnicalDetails()
   const kinds = useQuery(kindsQueryOptions)

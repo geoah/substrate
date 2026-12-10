@@ -1,0 +1,27 @@
+# name: Tip splitter
+# icon: receipt
+# description: Work out the tip and split the bill between friends.
+root = Col([head, inputs, result])
+$bill = 60
+$tip = 15
+$people = 2
+$cur = "EUR"
+$roundUp = false
+billN = @Clamp(@Default($bill, 0), 0, 1000000)
+tipAmt = billN * $tip / 100
+total = billN + tipAmt
+rawShare = total / $people
+share = $roundUp ? @Ceil(rawShare) : @Round(rawShare, 2)
+collected = share * $people
+extra = collected - total
+head = Col([Title("Tip calculator", "xl"), Text("Enter the bill, pick a tip and split it between friends.", "md", "muted")], 2)
+inputs = Card([billRow, tipBlock, peopleRow, Checkbox($roundUp, "Round each share up to a whole amount")])
+billRow = Row([Input($bill, "Bill", "number", "60"), SegmentedControl($cur, ["EUR", "USD", "GBP"])], 3, "end", null, true)
+tipBlock = Col([Slider($tip, 0, 30, 1, "Tip", "%"), Row(@Each([0, 10, 15, 18, 20], "p", Button(p + "%", @Set($tip, p), $tip == p ? "solid" : "outline", null, "sm")), 2, null, null, true)], 2)
+peopleRow = Row([Col([Label("Friends splitting"), Caption(@Plural($people, "person", "people"))], 1), Spacer(), IconButton("minus", @Set($people, @Clamp($people - 1, 1, 50)), "Fewer people", "outline"), Text($people + "", "lg", null, "semibold", false, false, true), IconButton("plus", @Set($people, @Clamp($people + 1, 1, 50)), "More people", "outline")], 3, null, null, true)
+result = Card([Col([Caption("Each person pays"), Title(@Format(share, "currency", 2, $cur), "3xl")], 1), breakdown], "soft")
+breakdown = Col([line1, line2, line3, $roundUp ? line4 : null], 1)
+line1 = Row([Caption("Bill"), Spacer(), Text(@Format(billN, "currency", 2, $cur), "sm", null, null, false, false, true)])
+line2 = Row([Caption("Tip (" + $tip + "%)"), Spacer(), Text(@Format(tipAmt, "currency", 2, $cur), "sm", null, null, false, false, true)])
+line3 = Row([Caption("Total"), Spacer(), Text(@Format(total, "currency", 2, $cur), "sm", null, "semibold", false, false, true)])
+line4 = Row([Caption("Extra from rounding"), Spacer(), Text(@Format(extra, "currency", 2, $cur), "sm", "muted", null, false, false, true)])

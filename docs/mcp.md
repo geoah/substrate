@@ -82,7 +82,7 @@ read apart by their names. Its token works at `/mcp` alone.
 
 | Tool | What it does |
 | --- | --- |
-| `overview` | start here: the owner's authority (their own packages are under `~`), each package with its source and kinds, the agents, applets and LLM providers, what waits on the owner, and the guide's topics |
+| `overview` | start here: the owner's authority (their own packages are under `~`), each package with its source and kinds, the agents and LLM providers, what waits on the owner, and the guide's topics |
 | `guide` | the documentation, one topic at a time (below) |
 | `kinds` | the kinds the repository holds, grouped by package, each with its purpose and first sentence; narrowed by package, purpose or words |
 | `describe_kind` | one kind's declaration |
@@ -98,7 +98,6 @@ read apart by their names. Its token works at `/mcp` alone.
 | `files` | read a blob in chunks, or store one |
 | `units` | the unit table a page at a time, and conversions |
 | `merge` | merge two records, or split a merge by its id |
-| `applets` | the guide to building an applet, and a preview that checks one and draws a screen ([applets](applets.md)) |
 
 ## The guide
 
@@ -119,10 +118,8 @@ them, each with what it covers:
 | `automation` | functions, triggers and policies |
 | `observations` | metrics, measured values and units |
 | `console` | the console's record pages and saved views |
-| `applets` | building an applet ([applets](applets.md)) |
 
-The topics are files under `internal/mcp/guide/` (the applets topic is
-`internal/applet/guide.md`), and the same text is each topic's resource,
+The topics are files under `internal/mcp/guide/`, and the same text is each topic's resource,
 `substrate://guide/<topic>`, which Claude Code attaches with
 `@substrate:substrate://guide/<topic>`. Tests hold the topics to the door's
 tool names, the vocabulary topic to every property type the parser takes,
@@ -139,7 +136,6 @@ optional argument, since a client may split arguments on whitespace:
 | --- | --- |
 | `tour` | what the substrate holds and what waits on the owner |
 | `new_collection` | designs a collection, plans it and applies it on the owner's word |
-| `new_applet` | builds an applet and previews every screen |
 | `inbox` | the change requests and questions waiting on the owner, and what is due |
 | `tidy` | finds duplicates, gaps and inconsistent values in one collection |
 

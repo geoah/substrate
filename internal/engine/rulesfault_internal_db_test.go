@@ -171,9 +171,6 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		out := r.ds.executeScheduledAction(context.Background(), row, nowUTC())
 		return out.failed && strings.Contains(out.errMsg, errRulesFault.Error()), out.errMsg
 	},
-	"applets.go:dispatchAppletPreview": func(t *testing.T, r *runsRepository) (bool, string) {
-		return r.toolRefused(t, "previewer", fakeCall{"preview", toolArgs(t, map[string]any{"id": "an-applet"})})
-	},
 	"agentpinned.go:takePinned": pinnedRefused,
 	// The cached branch, asked on the grant of the app whose work took the
 	// block: no model request of the resume carries it.

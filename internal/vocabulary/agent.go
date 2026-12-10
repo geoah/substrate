@@ -45,8 +45,6 @@ const (
 	AgentToolEdit = "edit"
 	// AgentToolNeighborhood reads a 1- or 2-hop temporal subgraph from seeds or search.
 	AgentToolNeighborhood = "neighborhood"
-	// AgentToolAppletPreview renders one screen of an applet, reading only.
-	AgentToolAppletPreview = "preview"
 	// AgentToolSchedule schedules a deferred or recurring patch or follow-up.
 	AgentToolSchedule = "schedule"
 )
@@ -64,11 +62,10 @@ var agentBuiltinByIdentity = map[string]string{
 	HostFunctionAsk:     AgentToolAsk,
 	HostFunctionWait:    AgentToolWait,
 
-	HostFunctionVocabulary:    AgentToolVocabulary,
-	HostFunctionEdit:          AgentToolEdit,
-	HostFunctionNeighborhood:  AgentToolNeighborhood,
-	HostFunctionAppletPreview: AgentToolAppletPreview,
-	HostFunctionSchedule:      AgentToolSchedule,
+	HostFunctionVocabulary:   AgentToolVocabulary,
+	HostFunctionEdit:         AgentToolEdit,
+	HostFunctionNeighborhood: AgentToolNeighborhood,
+	HostFunctionSchedule:     AgentToolSchedule,
 }
 
 // The request params an agent may name in `params:`. The set is closed on
@@ -519,7 +516,7 @@ var deletedAgentToolKeys = map[string]string{
 // errors name them.
 var agentBuiltinIdentities = []string{
 	HostFunctionQuery, HostFunctionPropose, HostFunctionWrite, HostFunctionAsk, HostFunctionWait,
-	HostFunctionVocabulary, HostFunctionEdit, HostFunctionNeighborhood, HostFunctionAppletPreview,
+	HostFunctionVocabulary, HostFunctionEdit, HostFunctionNeighborhood,
 	HostFunctionSchedule,
 }
 
@@ -697,11 +694,6 @@ func (l *loader) parseAgent(d Document) *Agent {
 		case AgentToolEdit:
 			if a.Reads == nil || len(a.Emit) == 0 {
 				l.errf("%s: data.tools: edit needs data.permissions.reads and data.permissions.writes, since it reads the text it changes", where)
-				return nil
-			}
-		case AgentToolAppletPreview:
-			if a.Reads == nil {
-				l.errf("%s: data.tools: preview needs data.permissions.reads, since it reads what the applet's sources read", where)
 				return nil
 			}
 		case AgentToolVocabulary:

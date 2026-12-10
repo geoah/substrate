@@ -254,14 +254,11 @@
     ]
   },
   {
-    "name": "applets",
+    "name": "images",
     "stability": "experimental",
     "revision": 1,
     "routes": [
-      "GET /api/v1/images",
-      "POST /api/v1/substrate.reamde.dev/applets/applet/{id}/act",
-      "POST /api/v1/substrate.reamde.dev/applets/applet/{id}/preview",
-      "POST /api/v1/substrate.reamde.dev/applets/applet/{id}/render"
+      "GET /api/v1/images"
     ]
   },
   {
@@ -332,5 +329,15 @@
       "GET /api/v1/voice/control",
       "POST /api/v1/voice/tickets"
     ]
+  },
+  {
+    "name": "applets",
+    "routes": [],
+    "removed": [
+      "POST /api/v1/substrate.reamde.dev/applets/applet/{id}/act",
+      "POST /api/v1/substrate.reamde.dev/applets/applet/{id}/preview",
+      "POST /api/v1/substrate.reamde.dev/applets/applet/{id}/render"
+    ],
+    "gone": true
   }
 ]

@@ -88,8 +88,7 @@ GET /api/v1/substrate.reamde.dev/core/package/substrate.reamde.dev%2Fcore
   and dropping the key from the header clears the label from the record.
 
 Of the packages the binary ships, `substrate.reamde.dev/core` states
-`stable`, the other seeded packages (`llm`, `console`, `observations`,
-`assistant` and `applets`) state `experimental`, and the catalogues, the
+`stable`, the other seeded packages (`llm`, `console`, `observations` and `assistant`) state `experimental`, and the catalogues, the
 providers and the samples state none
 ([built-in kinds](builtin-kinds.md)). The console shows a package's label on
 its page, as **Stability**, with Technical details on.
@@ -367,8 +366,6 @@ Any release may change these, whatever label stands near them:
 - **Vendor mappings**: the nine contact mappings `core` ships, which map the
   people of Apple, Google, Slack, GitHub, Linear and Beeper onto
   `core/contact`.
-- **Applets**: the `applets` package and its routes, both labelled
-  `experimental`.
 
 What becomes of a person's own changes depends on what the shipped thing is:
 

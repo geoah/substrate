@@ -402,8 +402,8 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0240](0240-an-agent-changes-long-text-by-exact-replacement-against-the-version-it-read.md) | An agent changes long text by exact replacement against the version it read | accepted |
 | [0241](0241-the-assistant-ships-with-the-binary-and-the-owner-shapes-it-through-instruction-records.md) | The assistant ships with the binary, and the owner shapes it through instruction records | accepted |
 | [0242](0242-a-model-a-provider-offers-is-a-record-and-an-agent-may-run-on-a-list-of-them.md) | A model a provider offers is a record, and an agent may run on a list of them | accepted |
-| [0243](0243-an-applet-is-a2ui-screens-the-server-runs-and-the-console-gives-applets-a-place.md) | An applet is A2UI screens the server runs, seeded in every repository, and the console gives applets a place | accepted |
-| [0244](0244-an-applet-names-its-runtime-and-a2ui-is-the-one-the-server-runs.md) | An applet names its runtime, and a2ui is the one the server runs | accepted |
+| [0243](0243-an-applet-is-a2ui-screens-the-server-runs-and-the-console-gives-applets-a-place.md) | An applet is A2UI screens the server runs, seeded in every repository, and the console gives applets a place | superseded |
+| [0244](0244-an-applet-names-its-runtime-and-a2ui-is-the-one-the-server-runs.md) | An applet names its runtime, and a2ui is the one the server runs | superseded |
 | [0245](0245-a-stale-revision-is-a-validation-refusal-narrowed-by-the-reason-stale-revision.md) | A stale revision is a validation refusal narrowed by the reason `stale_revision` | accepted |
 | [0246](0246-a-declared-property-a-derived-only-token-shadows-is-spelled-with-a-leading-dot.md) | A declared property a derived-only token shadows is spelled with a leading dot | accepted |
 | [0247](0247-a-status-names-the-open-states-a-record-waits-in-until-its-owner-accepts-it.md) | A status names the open states a record waits in until its owner accepts it | accepted |
@@ -480,3 +480,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0336](0336-an-install-that-takes-pushes-is-a-device-record-named-by-its-token-and-dies-with-it.md) | An install that takes pushes is a device record named by its token, and dies with it | accepted |
 | [0337](0337-a-server-calls-out-on-its-own-initiative-only-to-push-only-through-the-relay-its-apps-verified-publisher-names.md) | A server calls out on its own initiative only to push, only through the relay its app's verified publisher names | accepted |
 | [0338](0338-a-function-writes-its-own-packages-internal-kinds-under-the-calling-agents-glob.md) | A function writes its own package's internal kinds under the calling agent's glob | accepted |
+| [0339](0339-openui-substrate-apps-replace-a2ui-applets.md) | OpenUI Substrate Apps replace server-rendered A2UI applets | accepted |

@@ -1,7 +1,5 @@
 package vocabulary
 
-import "strings"
-
 // THE CONTROL KINDS (decision 0276): the kinds whose records decide what code
 // runs, what it may do, what the vocabulary is, and who may do what. A rule
 // of a role reaches one only by naming it exactly, never by a glob or a
@@ -29,9 +27,6 @@ const (
 	// ControlSettings are a package's settings: its setting records, the
 	// kinds its bundle takes as inputs, and the accounts that connect it.
 	ControlSettings ControlClass = "settings"
-	// ControlApplets are the applets, which run reads and writes under the
-	// token of whoever opens them.
-	ControlApplets ControlClass = "applets"
 	// ControlDeclarations are the vocabulary and the code it installs.
 	ControlDeclarations ControlClass = "declarations"
 	// ControlActors are the hands that write.
@@ -43,11 +38,11 @@ const (
 // ControlClasses are every class, in the order the docs list them.
 var ControlClasses = []ControlClass{
 	ControlTriggers, ControlPolicies, ControlProviders, ControlSettings,
-	ControlApplets, ControlDeclarations, ControlActors, ControlRoles,
+	ControlDeclarations, ControlActors, ControlRoles,
 }
 
 // controlKinds are the control kinds named one by one; the settings a
-// package's bundle takes as inputs, the accounts and every applets kind are
+// package's bundle takes as inputs and the accounts are
 // found by what they are (ControlClassOf).
 var controlKinds = map[string]ControlClass{
 	CoreKind("trigger"):         ControlTriggers,
@@ -86,8 +81,6 @@ func ControlClassOf(k *Kind, bundleInput bool) ControlClass {
 		return c
 	}
 	switch {
-	case strings.HasPrefix(k.Identity, PackageApplets+"/"):
-		return ControlApplets
 	case bundleInput, k.Implements(TraitAccountConfigCore):
 		return ControlSettings
 	}

@@ -1,0 +1,41 @@
+# name: Edges
+# icon: bug
+# description: A hand-written test of the app library's own components at their edges: five screens, long labels, many chips, a row with a button of its own, floating islands in a sheet, a refused write.
+root = Col([head, screens, sheet, tabSheet, add, total], 4)
+$screen = "Lists"
+$inner = "One"
+$many = "Alpha"
+$chip = "k"
+$open = false
+$tabsOpen = false
+$pick = "a"
+$day = ""
+$sheetTab = "Details"
+$stars = 3
+$layout = "grid"
+$cols = "4"
+$tags = ["science fiction", "a tag whose name is long enough to need a line to itself on a narrow phone"]
+books = Query("list_records", {kind: "~/library/book", first: 60}, {rows: [], count: 0})
+bump = Mutation("update_record", {kind: "~/library/book", id: "b1", properties: {rating: 5}})
+fail = Mutation("update_record", {kind: "~/library/book", id: "nope", properties: {rating: 5}})
+rename = Mutation("update_record", {kind: "~/library/book", id: "b1", properties: {name: "Renamed by a write"}})
+head = Row([Col([Title("Edges", "3xl"), Caption("Edge cases")], 1), Spacer(), Island([IconButton("panel-bottom", @Set($open, true), "Open the sheet", "ghost"), IconButton("panel-top", @Set($tabsOpen, true), "Open the tabbed sheet", "ghost"), IconButton("bomb", @Run(fail), "Fail a write", "ghost"), IconButton("pencil", @Run(rename), "Rename a book", "ghost")])], 2)
+screens = Tabs([Tab("Lists", [chips, pills, lines, list], "list", 128), Tab("Tiles", [colPick, tiles], "layout-grid"), Tab("Facts", [progress, tags, facts, steps, pressed, rating, empty], "info", "new"), Tab("A fourth screen", [Text("Four")], "star"), Tab("Fifth", [Text("Five")], "circle")], $screen, "bar")
+chips = Chips($chip, [{value: "a", label: "Alpha", count: 3}, {value: "b", label: "Beta"}, "Gamma", {value: "d", label: "Delta with a long label", count: 1200}, {value: "e", label: "Epsilon"}, {value: "f", label: "Zeta"}, {value: "g", label: "Eta"}, {value: "h", label: "Theta"}, {value: "i", label: "Iota"}, {value: "k", label: "Kappa", count: 0}, {value: "l", label: "Lambda"}])
+pills = Tabs([Tab("One", [Caption("Pill one")]), Tab("A longer second", [Caption("Pill two")]), Tab("Third view", [Caption("Pill three")], null, 12), Tab("Four", [Caption("Pill four")])], $inner, "pill")
+lines = Tabs([Tab("Alpha", [Caption("Line alpha")]), Tab("Beta", [Caption("Line beta")], null, 4), Tab("Gamma", [Caption("g")]), Tab("Delta", [Caption("d")]), Tab("Epsilon", [Caption("e")]), Tab("Zeta", [Caption("z")]), Tab("Eta", [Caption("eta")]), Tab("Theta", [Caption("theta")])], $many)
+list = Records([RecordItem("A row with an action and a button in its trailing slot, and a title long enough to wrap onto a second line", "Its second line is also long, to see it clamp after two lines of text in a narrow row", [Icon("book", "md", "muted")], [IconButton("trash-2", @Run(bump), "Delete", "ghost")], @Set($open, true)), RecordItem("Number trailing", "A number, not text", [Icon("hash", "md", "muted")], 42, @Set($open, true)), RecordItem("No action", "Plain row", null, "Nov 2"), RecordItem("Badge and switch", null, [Image(none.value, "none", 1, "full")], [Badge("Overdue", "danger"), Rating(4)], @Set($open, true)), RecordItem("Last row", "Can it be reached above the dock?", [Icon("flag", "md", "muted")], "end", @Set($open, true))])
+colPick = SegmentedControl($cols, [{value: "2", label: "2"}, {value: "3", label: "3"}, {value: "4", label: "4"}, {value: "5", label: "5"}], true)
+tiles = Records(@Each(books.rows, "b", RecordItem(b.name, b.author, [Image(b.cover, b.name, 0.66, "md")], [IconButton("heart", @Run(bump), "Like", "ghost")], @Set($open, true))), "grid", $cols == "2" ? 2 : $cols == "3" ? 3 : $cols == "4" ? 4 : 5)
+none = {value: null}
+progress = Col([Progress(120, 300, "Page 120 of 300"), Progress(none.value, 300, "Not started"), Progress(40), Progress(5, null, "No whole"), Progress(900, 300, "Past the end")], 3)
+facts = Facts([{label: "Tags", value: ["history", "science"]}, {label: "Lent to", value: {ref: "x/y/z/1", title: "Ada Lovelace"}}, {label: "Text", value: "A value"}, {label: "A long label that goes on", value: "A long value that should wrap rather than push the label off the row entirely"}, {label: "Number", value: 0}, {label: "Bool", value: true}, {label: "Object", value: {ref: "~/library/book/b1"}}, {label: "Null", value: null}, {label: "Components", value: [Badge("Read", "success"), Rating(4)]}])
+tags = Tags($tags, "Tags", [["fantasy", "classic"], "a tag whose name is long enough to need a line to itself on a narrow phone", "history"], "Add a tag")
+rating = Row([Rating($stars, 5), Rating(2.5), Rating(11, 12)], 3, "center", null, true)
+pressed = Card([Pressable([Col([Row([Text("A chosen tile", "md", null, "semibold"), Spacer(), Badge("Done today", "success", "check")], 2), Caption("Its corner check leaves the badge alone")], 2)], @Set($open, true), true, 1, null, "lg")], "outline", 0, 2)
+steps = Markdown("1. Boil the water\n2. Salt it\n\nYou need:\n\n- A pot\n- A lid")
+empty = Empty("Nothing here", "A second line that explains what to do next.", "inbox", [Button("Add one", @Set($open, true), "solid", "primary", "md", "plus")])
+sheet = Dialog("A sheet whose title is long enough that it cannot fit on one line of a phone", $open, [Button("Fail a write here", @Run(fail), "outline", "danger", "sm"), Select($pick, [{value: "a", label: "First choice"}, {value: "b", label: "Second choice"}, {value: "c", label: "Third choice"}], "Pick one"), DatePicker($day, "A day"), Text("Picked " + $pick), Text("A long body, so the island at the foot has something to float over."), facts, Text("More."), list, Island([Text("3 chosen", "sm", null, "medium"), Button("Apply", @Set($open, false), "solid", "primary", "sm")], "bottom")])
+tabSheet = Dialog("Tabs in a sheet", $tabsOpen, [Tabs([Tab("Details", [Text("Details panel")], "info"), Tab("History", [Text("History panel")], "history")], $sheetTab, "bar"), Tabs([Tab("One", [Text("1")]), Tab("Two", [Text("2")])], $inner, "pill"), Island([IconButton("check", @Set($tabsOpen, false), "Done", "solid")], "bottom-end")], "sm")
+add = Island([IconButton("plus", @Set($open, true), "Add", "solid")], "bottom-end")
+total = Island([Text("12 of 40 chosen", "sm", null, "medium"), Button("Share", @Set($open, true), "solid", "primary", "sm", "share")], "bottom")

@@ -91,7 +91,8 @@ all_apps() {
 	done
 }
 
-# The UI folder a platform is drawn in.
+# The UI folder a platform is drawn in. `web` has none here: a web app is
+# served as a site, never released through a feed.
 ui_folder() {
 	case "$1" in
 	ios | macos) echo apple ;;
@@ -103,9 +104,10 @@ ui_folder() {
 # folder exists. An app's package can come before its UI (Substrate Tasks'
 # did), and a platform it names but has not drawn yet is not one it ships.
 app_platforms() {
-	local app="$1" platform
+	local app="$1" platform folder
 	for platform in $(app_get "$app" '.platforms[]'); do
-		[ -d "$APPS_DIR/$app/$(ui_folder "$platform")" ] && echo "$platform"
+		folder="$(ui_folder "$platform")"
+		[ -n "$folder" ] && [ -d "$APPS_DIR/$app/$folder" ] && echo "$platform"
 	done
 	return 0
 }
@@ -1831,7 +1833,7 @@ release() {
 		fi
 		for app in "${RELEASE_APPS[@]}"; do
 			[ -f "$(app_json "$app")" ] || die "$app is no app: apps/$app/app.json is not there"
-			[ -n "$(app_platforms "$app")" ] || die "$app has no UI on any platform its app.json names, so there is nothing of it to release"
+			[ -n "$(app_platforms "$app")" ] || die "$app has no native UI on any platform its app.json names, so there is nothing of it to release"
 		done
 		push_relay_env "${RELEASE_APPS[@]}"
 		stamp "$channel"

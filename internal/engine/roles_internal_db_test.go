@@ -101,11 +101,8 @@ func (rr *rolesRepository) columnWrites() map[string]columnWrite {
 		string(vocabulary.ControlPolicies): {kind: vocabulary.KindRecordPatchPolicy, props: map[string]any{
 			"selector": map[string]any{"kinds": []any{"x.example.com/p/k"}}, "action": "refuse",
 		}},
-		string(vocabulary.ControlProviders): {kind: typeProvider, props: map[string]any{"wire": "openai"}},
-		string(vocabulary.ControlSettings):  {kind: kindSetting, id: timezoneSettingID, props: map[string]any{"value": "Europe/Athens"}},
-		string(vocabulary.ControlApplets): {kind: vocabulary.PackageApplets + "/applet", props: map[string]any{
-			"name": "a screen", "runtime": "a2ui",
-		}},
+		string(vocabulary.ControlProviders):    {kind: typeProvider, props: map[string]any{"wire": "openai"}},
+		string(vocabulary.ControlSettings):     {kind: kindSetting, id: timezoneSettingID, props: map[string]any{"value": "Europe/Athens"}},
 		string(vocabulary.ControlDeclarations): {kind: kindKind, props: map[string]any{}},
 		string(vocabulary.ControlActors):       {kind: kindActor, props: map[string]any{"type": "person", "name": "nobody"}},
 		string(vocabulary.ControlRoles):        {kind: kindRole, props: map[string]any{"name": "a role of the table's"}},
@@ -194,25 +191,25 @@ func (rr *rolesRepository) rows() []tableRow {
 	cy := substrate.PersonActor(rr.cyID)
 	// Installed code never writes a policy, whatever it names: a fixed rule
 	// beside the one check (write.go refuseInstalledPolicyWrite).
-	//                      triggers policies providers settings applets declarations actors roles sign-in
+	//                      triggers policies providers settings declarations actors roles sign-in
 	return []tableRow{
-		{name: "an admin", typ: substrate.ActorTypePerson, writes: "YYYYYYNNY", write: person(rr.adaID)},
-		{name: "an editor", typ: substrate.ActorTypePerson, writes: "NNNNNNNNN", write: person(rr.boID)},
-		{name: "a viewer", typ: substrate.ActorTypePerson, writes: "NNNNNNNNN", write: person(rr.cyID)},
-		{name: "an app's token for an admin, writing everything", typ: substrate.ActorTypeApp, writes: "NNNNNNNNN", write: app(rr.adaID, []string{"write:*"})},
-		{name: "an assistant for an admin", typ: substrate.ActorTypeApp, writes: "YYYYYYNNN", write: app(rr.adaID, nil)},
-		{name: "an assistant for an editor", typ: substrate.ActorTypeApp, writes: "NNNNNNNNN", write: app(rr.boID, nil)},
-		{name: "a function a trigger runs, naming the kind", typ: substrate.ActorTypeFunction, writes: "YNYYYNNNN", write: function("", naming)},
-		{name: "a function a trigger runs, by a glob", typ: substrate.ActorTypeFunction, writes: "NNNNNNNNN", write: function("", glob)},
-		{name: "a function an admin runs, naming the kind", typ: substrate.ActorTypeFunction, writes: "YNYYYNNNN", write: function(substrate.ActorPerson, naming)},
-		{name: "a function an editor runs, naming the kind", typ: substrate.ActorTypeFunction, writes: "NNNNNNNNN", write: function(bo, naming)},
-		{name: "an agent a trigger runs, naming the kind", typ: substrate.ActorTypeAgent, writes: "YNYYYYNNN", write: agent("", naming)},
-		{name: "an agent a trigger runs, by a glob", typ: substrate.ActorTypeAgent, writes: "NNNNNNNNN", write: agent("", glob)},
-		{name: "an agent an admin starts, naming the kind", typ: substrate.ActorTypeAgent, writes: "YNYYYYNNN", write: agent(substrate.ActorPerson, naming)},
-		{name: "an agent an editor starts, naming the kind", typ: substrate.ActorTypeAgent, writes: "NNNNNNNNN", write: agent(bo, naming)},
-		{name: "an agent a viewer starts, naming the kind", typ: substrate.ActorTypeAgent, writes: "NNNNNNNNN", write: agent(cy, naming)},
-		{name: "a package's own hand", typ: substrate.ActorTypePackage, writes: "YNYYYYNNN", write: plain(substrate.BundleActor("x.example.com", "p"))},
-		{name: "the system", typ: substrate.ActorTypeSystem, writes: "YYYYYYNNY", write: plain(substrate.ActorSystem)},
+		{name: "an admin", typ: substrate.ActorTypePerson, writes: "YYYYYNNY", write: person(rr.adaID)},
+		{name: "an editor", typ: substrate.ActorTypePerson, writes: "NNNNNNNN", write: person(rr.boID)},
+		{name: "a viewer", typ: substrate.ActorTypePerson, writes: "NNNNNNNN", write: person(rr.cyID)},
+		{name: "an app's token for an admin, writing everything", typ: substrate.ActorTypeApp, writes: "NNNNNNNN", write: app(rr.adaID, []string{"write:*"})},
+		{name: "an assistant for an admin", typ: substrate.ActorTypeApp, writes: "YYYYYNNN", write: app(rr.adaID, nil)},
+		{name: "an assistant for an editor", typ: substrate.ActorTypeApp, writes: "NNNNNNNN", write: app(rr.boID, nil)},
+		{name: "a function a trigger runs, naming the kind", typ: substrate.ActorTypeFunction, writes: "YNYYNNNN", write: function("", naming)},
+		{name: "a function a trigger runs, by a glob", typ: substrate.ActorTypeFunction, writes: "NNNNNNNN", write: function("", glob)},
+		{name: "a function an admin runs, naming the kind", typ: substrate.ActorTypeFunction, writes: "YNYYNNNN", write: function(substrate.ActorPerson, naming)},
+		{name: "a function an editor runs, naming the kind", typ: substrate.ActorTypeFunction, writes: "NNNNNNNN", write: function(bo, naming)},
+		{name: "an agent a trigger runs, naming the kind", typ: substrate.ActorTypeAgent, writes: "YNYYYNNN", write: agent("", naming)},
+		{name: "an agent a trigger runs, by a glob", typ: substrate.ActorTypeAgent, writes: "NNNNNNNN", write: agent("", glob)},
+		{name: "an agent an admin starts, naming the kind", typ: substrate.ActorTypeAgent, writes: "YNYYYNNN", write: agent(substrate.ActorPerson, naming)},
+		{name: "an agent an editor starts, naming the kind", typ: substrate.ActorTypeAgent, writes: "NNNNNNNN", write: agent(bo, naming)},
+		{name: "an agent a viewer starts, naming the kind", typ: substrate.ActorTypeAgent, writes: "NNNNNNNN", write: agent(cy, naming)},
+		{name: "a package's own hand", typ: substrate.ActorTypePackage, writes: "YNYYYNNN", write: plain(substrate.BundleActor("x.example.com", "p"))},
+		{name: "the system", typ: substrate.ActorTypeSystem, writes: "YYYYYNNY", write: plain(substrate.ActorSystem)},
 	}
 }
 

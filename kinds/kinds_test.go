@@ -344,7 +344,6 @@ func TestEverySeededPackageStatesItsStability(t *testing.T) {
 		kinds.SeedConsolePackage:      substrate.StabilityExperimental,
 		kinds.SeedObservationsPackage: substrate.StabilityExperimental,
 		kinds.SeedAssistantPackage:    substrate.StabilityExperimental,
-		kinds.SeedAppletsPackage:      substrate.StabilityExperimental,
 	}
 	for _, name := range kinds.SeedPackages {
 		g, ok := reg.PackageByName(name)

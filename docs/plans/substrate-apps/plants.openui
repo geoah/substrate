@@ -1,0 +1,72 @@
+# name: House Plants
+# icon: sprout
+# description: Your house plants, which ones need water today, and when each was last watered.
+root = Stack([header, stats, todaySection, filters, views, addModal, editModal, savedNote], "column", "l")
+$search = ""
+$showAdd = false
+$showEdit = false
+$saved = false
+$waterId = ""
+$name = ""
+$room = ""
+$every = ""
+$last = ""
+$notes = ""
+$editId = ""
+$editName = ""
+$editRoom = ""
+$editEvery = ""
+$editLast = ""
+$editNotes = ""
+plants = Query("list_records", {kind: "~/garden/plant", search: $search, orderBy: "name"}, {rows: [], count: 0})
+allPlants = Query("list_records", {kind: "~/garden/plant", first: 5000, orderBy: "name"}, {rows: [], count: 0})
+waterPlant = Mutation("update_record", {kind: "~/garden/plant", id: $waterId, properties: {lastWatered: @Today()}})
+createPlant = Mutation("create_record", {kind: "~/garden/plant", properties: {name: $name, room: $room, waterEveryDays: $every * 1, lastWatered: $last == "" ? @Today() : $last, notes: $notes == "" ? null : $notes}})
+updatePlant = Mutation("update_record", {kind: "~/garden/plant", id: $editId, properties: {name: $editName, room: $editRoom, waterEveryDays: $editEvery * 1, lastWatered: $editLast == "" ? null : $editLast, notes: $editNotes == "" ? null : $editNotes}})
+deletePlant = Mutation("delete_record", {kind: "~/garden/plant", id: $editId})
+header = Stack([CardHeader("House Plants", "Which plants need water today, and when each was last watered."), Button("Add a plant", @Set($showAdd, true), "primary")], "row", "m", "center", "between")
+dueFlags = @Each(allPlants.rows, "p", p.lastWatered == null || @DaysBetween(p.lastWatered, @Today()) >= p.waterEveryDays ? 1 : 0)
+dueCount = @Sum(dueFlags)
+wateredTodayCount = @Count(@Filter(allPlants.rows, "lastWatered", "==", @Today()))
+stats = OverviewCardBlock([totalCard, dueCard, wateredCard], "grid", true)
+totalCard = OverviewCardItem("total", IconText(Icon("sprout", "nature"), "neutral", "m", "Plants", "In your home", false, "horizontal"), MetricIndicatorInline("" + allPlants.count, allPlants.count == 1 ? "plant" : "plants"))
+dueCard = OverviewCardItem("due", IconText(Icon("droplet", "weather"), "warning", "m", "Need water", "Today", false, "horizontal"), MetricIndicatorInline("" + dueCount, dueCount == 1 ? "plant" : "plants"))
+wateredCard = OverviewCardItem("watered", IconText(Icon("circle-check", "shapes"), "success", "m", "Watered", "Today", false, "horizontal"), MetricIndicatorInline("" + wateredTodayCount, wateredTodayCount == 1 ? "plant" : "plants"))
+todaySection = Card([InlineHeader("Needs water today", "Plants that are due or overdue"), todayBody])
+todayBody = allPlants.count == 0 ? noPlantsYet : dueCount == 0 ? allWatered : dueList
+noPlantsYet = TextCallout("neutral", "No plants yet", "Add a plant to start tracking its watering.")
+allWatered = TextCallout("success", "All watered", "No plant needs water today.")
+dueList = Stack(@Each(allPlants.rows, "p", p.lastWatered == null || @DaysBetween(p.lastWatered, @Today()) >= p.waterEveryDays ? Card([Stack([TextContent("**" + p.name + "**" + (p.room == null ? "" : " in " + p.room) + (p.lastWatered == null ? ", never watered" : ", last watered " + @FormatDate(p.lastWatered, "short") + " (" + @Plural(@DaysBetween(p.lastWatered, @Today()), "day") + " ago)")), Button("Watered", Action([@Set($waterId, p.id), @Run(waterPlant), @Run(plants), @Run(allPlants), @Set($saved, true)]), "primary", "normal", "small")], "row", "m", "center", "between", true)], "sunk") : null), "column", "s")
+filters = Stack([searchField], "row", "m", "end", "start", true)
+searchField = FormControl("Search", Input("search", "Name or room", "text", null, $search))
+views = Tabs([TabItem("list", "All plants", [listBody]), TabItem("rooms", "By room", [roomChart])])
+listBody = allPlants.count == 0 ? noPlantsYet : plants.count == 0 ? noMatch : plantTable
+noMatch = TextCallout("neutral", "No plants match", "Try another name or room.")
+plantTable = Table([Col("Plant", plants.rows.name), Col("Room", rooms), Col("Water every", everyText), Col("Last watered", lastText), Col("Status", statusTags), Col("", rowActions, "action")])
+rooms = @Each(plants.rows, "p", p.room == null ? "" : p.room)
+everyText = @Each(plants.rows, "p", p.waterEveryDays == null ? "" : @Plural(p.waterEveryDays, "day"))
+lastText = @Each(plants.rows, "p", p.lastWatered == null ? "" : @FormatDate(p.lastWatered))
+statusTags = @Each(plants.rows, "p", p.lastWatered == null ? Tag("Never watered", null, "sm", "danger") : @DaysBetween(p.lastWatered, @Today()) >= p.waterEveryDays ? Tag("Needs water", null, "sm", "warning") : Tag("Next " + @FormatDate(@AddDays(p.lastWatered, p.waterEveryDays), "short"), null, "sm", "success"))
+rowActions = @Each(plants.rows, "p", Buttons([Button("Watered", Action([@Set($waterId, p.id), @Run(waterPlant), @Run(plants), @Run(allPlants), @Set($saved, true)]), "secondary", "normal", "small"), Button("Edit", Action([@Set($editId, p.id), @Set($editName, "" + p.name), @Set($editRoom, p.room == null ? "" : p.room), @Set($editEvery, p.waterEveryDays == null ? "" : "" + p.waterEveryDays), @Set($editLast, p.lastWatered == null ? "" : p.lastWatered), @Set($editNotes, p.notes == null ? "" : p.notes), @Set($showEdit, true)]), "tertiary", "normal", "small"), Button("Delete", Action([@Set($editId, p.id), @Run(deletePlant), @Run(plants), @Run(allPlants)]), "tertiary", "destructive", "small")]))
+roomGroups = @GroupBy(allPlants.rows, "room")
+roomChart = HorizontalBarChart(roomGroups.key, [Series("Plants", roomGroups.value)])
+waterError = waterPlant.status == "error" ? Callout("error", "Couldn't mark it watered", waterPlant.error) : null
+addModal = Modal("Add a plant", $showAdd, [addError, addForm])
+addError = createPlant.status == "error" ? Callout("error", "Couldn't add the plant", createPlant.error) : null
+addForm = Form("add", addButtons, [nameField, roomField, everyField, lastField, notesField])
+nameField = FormControl("Name", Input("name", "The plant's name", "text", {required: true}, $name))
+roomField = FormControl("Room", Input("room", "Where it lives", "text", null, $room))
+everyField = FormControl("Water every (days)", Input("every", "7", "number", {required: true, numeric: true, min: 1}, $every))
+lastField = FormControl("Last watered", Input("last", "YYYY-MM-DD", "text", {pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, $last), "Leave empty for today")
+notesField = FormControl("Notes", TextArea("notes", "Anything to remember", 3, null, $notes))
+addButtons = Buttons([Button("Add", Action([@Run(createPlant), @Run(plants), @Run(allPlants), @Reset($name, $room, $every, $last, $notes), @Set($showAdd, false), @Set($saved, true)]), "primary"), Button("Cancel", @Set($showAdd, false), "secondary")])
+editModal = Modal("Edit plant", $showEdit, [editError, editForm])
+editError = updatePlant.status == "error" ? Callout("error", "Couldn't save the plant", updatePlant.error) : null
+editForm = Form("edit", editButtons, [editNameField, editRoomField, editEveryField, editLastField, editNotesField])
+editNameField = FormControl("Name", Input("name", "The plant's name", "text", {required: true}, $editName))
+editRoomField = FormControl("Room", Input("room", "Where it lives", "text", null, $editRoom))
+editEveryField = FormControl("Water every (days)", Input("every", "7", "number", {required: true, numeric: true, min: 1}, $editEvery))
+editLastField = FormControl("Last watered", Input("last", "YYYY-MM-DD", "text", {pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, $editLast))
+editNotesField = FormControl("Notes", TextArea("notes", "Anything to remember", 3, null, $editNotes))
+editButtons = Buttons([Button("Save", Action([@Run(updatePlant), @Run(plants), @Run(allPlants), @Set($showEdit, false), @Set($saved, true)]), "primary"), Button("Delete", Action([@Run(deletePlant), @Run(plants), @Run(allPlants), @Set($showEdit, false)]), "secondary", "destructive"), Button("Cancel", @Set($showEdit, false), "tertiary")])
+savedNote = Stack([waterError, Callout("success", "Saved", "Your plants are up to date.", $saved)], "column", "s")

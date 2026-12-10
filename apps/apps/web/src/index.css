@@ -1,0 +1,14 @@
+@import "tailwindcss";
+@import "@substrate/react/theme.css";
+
+/* The app's accent, app.json's `accent`. */
+:root {
+  --sx-accent: #6e56cf;
+  --sx-accent-text: #6e56cf;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --sx-accent: #a594f9;
+    --sx-accent-text: #a594f9;
+  }
+}

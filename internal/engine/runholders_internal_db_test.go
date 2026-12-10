@@ -134,10 +134,6 @@ def main(input, host):
 			"tools":       []any{tool(vocabulary.HostFunctionVocabulary)},
 			"permissions": map[string]any{"writes": []any{vocabulary.CoreKind("package"), vocabulary.CoreKind("kind")}},
 		}),
-		agent("previewer", map[string]any{
-			"tools":       []any{tool(vocabulary.HostFunctionAppletPreview)},
-			"permissions": map[string]any{"reads": reads(note)},
-		}),
 		vocabulary.FunctionManifest(pkg, "reader", map[string]any{
 			"description": "reader under test",
 			"runtime":     vocabulary.RuntimePython,

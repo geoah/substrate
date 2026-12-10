@@ -1,0 +1,21 @@
+{
+  "id": "apps",
+  "name": "Substrate Apps",
+  "platforms": [
+    "web"
+  ],
+  "publishes": [],
+  "asks": [],
+  "scopes": [
+    "full"
+  ],
+  "icon": "web/public/icon-512.png",
+  "accent": {
+    "light": "#6E56CF",
+    "dark": "#A594F9",
+    "text": {
+      "light": "#6E56CF",
+      "dark": "#A594F9"
+    }
+  }
+}

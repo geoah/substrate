@@ -4,14 +4,13 @@ Shape collection tabs, record pages and display preferences with records, while 
 
 ## Start with the existing records
 
-The console presents the owner's collections and record pages, provider connections, agents and applets. An assistant can shape these views through records; it does not need to change the console's code. Use `describe_kind` to inspect the current declarations, then `query` to find views already written for the collection. Preserve existing choices and use `ifVersion` when updating a record.
+The console presents the owner's collections and record pages, provider connections and agents. An assistant can shape these views through records; it does not need to change the console's code. Use `describe_kind` to inspect the current declarations, then `query` to find views already written for the collection. Preserve existing choices and use `ifVersion` when updating a record.
 
 The main records are:
 
 - `substrate.reamde.dev/console/recordview`: a record page's layout.
 - `substrate.reamde.dev/console/collectionview`: a saved collection view displayed as a tab.
 - `substrate.reamde.dev/core/consolepreference`: repository-owned navigation and display preferences.
-- `substrate.reamde.dev/applets/applet`: a dedicated applet, opened at `/applets/<id>`.
 
 These are data records. The console package's declaration protection does not prohibit writing a view record. Use `write` with `properties`, not a vocabulary declaration, to create or edit one.
 
@@ -97,5 +96,3 @@ A kind's `purpose` is `primary`, `supporting` or `internal`; absent means primar
 A kind's `displayTemplate` derives a record's title from declared properties. Write those properties, such as `name`, rather than trying to override the derived title. Enum entries may carry a `label`; the console uses that human-readable label while the stored value remains the enum's declared value. Filters and writes must use the value, not its display label.
 
 Change these declaration details only in an owner-writable package; use `guide` topic `vocabulary` for admission rules. A view record cannot change a published kind's purpose or rename its properties.
-
-For a dedicated interactive surface, use an applet record instead of forcing a collection tab to serve as an application. Applets open within the console at `/applets/<id>`. Read `guide` topic `applets` and call `applets` with `op: "guide"` before building its screens.
