@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.137.0](https://github.com/geoah/substrate/compare/v0.136.1...v0.137.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **apps,api,console:** The A2UI applets runtime, /api/v1/applets routes, seeded substrate.reamde.dev/applets package, MCP applets tool/guide, Moss's designer subagent, and console /applets and /a/ views are removed (applets is listed in removedFeatures; GET /api/v1/images remains as the images feature). Use Substrate Apps (apps/apps/web) against ~/apps instead.
+
+### Added
+
+* **apps,api,console:** replace A2UI applets with OpenUI Substrate Apps ([#1623](https://github.com/geoah/substrate/issues/1623)) ([467bda8](https://github.com/geoah/substrate/commit/467bda84ad2fa933d8d5867c1bfd13a8bea6d335))
+* **engine,cli:** verify repositories without holding a Postgres transaction and add offline archive verify ([#1625](https://github.com/geoah/substrate/issues/1625)) ([935260d](https://github.com/geoah/substrate/commit/935260d47add69a9da7464ea955b74409aad5702))
+
+
+### Fixed
+
+* **console:** link inline recordview table rows and separate views from properties ([#1626](https://github.com/geoah/substrate/issues/1626)) ([27838f8](https://github.com/geoah/substrate/commit/27838f8259022551178f0ab610fa502a35ec1ad9))
+
 ## [0.136.1](https://github.com/geoah/substrate/compare/v0.136.0...v0.136.1) (2026-12-10)
 
 
