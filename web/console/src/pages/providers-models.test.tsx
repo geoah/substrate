@@ -43,8 +43,9 @@ import {
   type ConsolePreferences,
 } from "@/lib/console-preferences"
 
+const navigate = vi.hoisted(() => vi.fn())
 vi.mock("@tanstack/react-router", () => ({
-  useNavigate: () => vi.fn(),
+  useNavigate: () => navigate,
   Link: ({
     to,
     params,
@@ -288,6 +289,7 @@ beforeEach(() => {
   holdDefaults = undefined
   writes.length = 0
   actions.length = 0
+  navigate.mockClear()
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: string, init?: RequestInit) => {
@@ -1595,5 +1597,85 @@ describe("the welcome", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: "Providers" })
     ).toBeTruthy()
+  })
+})
+
+describe("adding a custom provider", () => {
+  it("validates fields, submits via putRecord without leaking the key, and focuses the new row", async () => {
+    const client = renderPage()
+    await modelCard("OpenAI")
+
+    fireEvent.click(screen.getByRole("button", { name: "Add custom provider" }))
+    const dialog = await screen.findByRole("dialog")
+
+    // Empty provider id is refused before hitting the wire.
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Add provider" })
+    )
+    expect(within(dialog).getByText("Provider id is required.")).toBeTruthy()
+    expect(writes).toEqual([])
+
+    // Invalid slug is refused.
+    fireEvent.change(within(dialog).getByLabelText("Provider id"), {
+      target: { value: "Bad Slug!" },
+    })
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Add provider" })
+    )
+    expect(
+      within(dialog).getByText(
+        /Use lowercase letters, numbers, and hyphens only/
+      )
+    ).toBeTruthy()
+
+    // OpenAI wire requires baseURL.
+    fireEvent.change(within(dialog).getByLabelText("Display name"), {
+      target: { value: "Reflection" },
+    })
+    fireEvent.change(within(dialog).getByLabelText("Provider id"), {
+      target: { value: "reflection" },
+    })
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Add provider" })
+    )
+    expect(
+      within(dialog).getByText(
+        "Base URL is required for OpenAI and Azure OpenAI."
+      )
+    ).toBeTruthy()
+
+    // Valid custom provider submits once and focuses ?model=reflection.
+    fireEvent.change(within(dialog).getByLabelText("Base URL"), {
+      target: { value: "https://api.reflection.ai/openai/v1" },
+    })
+    const secret = "rk-test-custom-key"
+    fireEvent.change(within(dialog).getByLabelText(/API key/), {
+      target: { value: secret },
+    })
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Add provider" })
+    )
+
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]).toEqual({
+      method: "PUT",
+      url: `/api/v1/${LLM_PROVIDER}/reflection`,
+      body: {
+        properties: {
+          wire: "openai",
+          label: "Reflection",
+          baseURL: "https://api.reflection.ai/openai/v1",
+          apiKey: secret,
+        },
+      },
+    })
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expectNoTrace(client, secret)
+    expect(document.body.textContent ?? "").not.toContain(secret)
+    expect(navigate).toHaveBeenCalledWith({
+      to: "/providers",
+      search: { model: "reflection" },
+      replace: true,
+    })
   })
 })

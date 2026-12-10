@@ -29,7 +29,12 @@ import { PublisherDetails } from "@/components/packages/publisher"
 import { useCallback, useMemo, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
-import { ChevronRightIcon, SearchXIcon, TriangleAlertIcon } from "lucide-react"
+import {
+  ChevronRightIcon,
+  PlusIcon,
+  SearchXIcon,
+  TriangleAlertIcon,
+} from "lucide-react"
 
 import { IdText } from "@/components/identity/id-text"
 import { PageHeader } from "@/components/identity/page-header"
@@ -45,6 +50,7 @@ import {
 import { Pill, type PillTone } from "@/components/identity/pill"
 import { SectionHead } from "@/components/identity/section-head"
 import { AllowanceBar } from "@/components/providers/allowance"
+import { AddCustomModelDialog } from "@/components/providers/add-custom-model-dialog"
 import { AddModelCard, ModelCard } from "@/components/providers/model-card"
 import { MCPServersSection } from "@/components/providers/mcp-servers"
 import { SectionFilter } from "@/components/providers/section-filter"
@@ -321,6 +327,8 @@ function ModelsGroup({
   focused?: string
 }) {
   const [filter, setFilter] = useState("")
+  const [addingCustom, setAddingCustom] = useState(false)
+  const navigate = useNavigate()
   const allowance = keys.read?.operator?.allowance
   const models = useQuery(llmModelsQueryOptions())
   const rows = keys.rows ? modelOrder(keys.rows) : undefined
@@ -432,6 +440,28 @@ function ModelsGroup({
         id="ai-models"
         title="AI models"
         hint="what your agents think with"
+        actions={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setAddingCustom(true)}
+          >
+            <PlusIcon className="size-3.5" />
+            Add custom provider
+          </Button>
+        }
+      />
+      <AddCustomModelDialog
+        open={addingCustom}
+        onOpenChange={setAddingCustom}
+        onCreated={(id) =>
+          void navigate({
+            to: "/providers",
+            search: { model: id },
+            replace: true,
+          })
+        }
       />
       {allowance && operatorServesAny(items) && (
         <AllowanceBar allowance={allowance} words={words} />
