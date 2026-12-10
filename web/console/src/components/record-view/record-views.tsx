@@ -5,7 +5,7 @@
  * The blocks read what the view names and nothing else; a section the
  * console cannot draw says why where it would be. */
 
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { ChartLineIcon } from "lucide-react"
@@ -42,8 +42,7 @@ import { readerTimezone, type TimeRange } from "@/lib/observations-time"
 import { splitRecordPath } from "@/lib/record-path"
 import {
   boundOf,
-  readsWindow,
-  viewNeedsWindow,
+  drawnSectionsOf,
   viewTimelineSearch,
   type Block,
   type HeadingBlock,
@@ -59,11 +58,14 @@ export function RecordViews({
   record,
   kind,
   kinds,
+  onFilledChange,
 }: {
   views: readonly RecordView[]
   record: SubstrateRecord
   kind?: KindInfo
   kinds: readonly KindInfo[]
+  /** Reports whether an all-hide view has at least one filled block. */
+  onFilledChange?: (viewId: string, filled: boolean) => void
 }) {
   return views.map((view) => (
     <RecordViewSection
@@ -74,6 +76,7 @@ export function RecordViews({
       record={record}
       kind={kind}
       kinds={kinds}
+      onFilledChange={onFilledChange}
     />
   ))
 }
@@ -83,11 +86,13 @@ function RecordViewSection({
   record,
   kind,
   kinds,
+  onFilledChange,
 }: {
   view: RecordView
   record: SubstrateRecord
   kind?: KindInfo
   kinds: readonly KindInfo[]
+  onFilledChange?: (viewId: string, filled: boolean) => void
 }) {
   const noun = lowerFirst(displayName(kind ?? record.kind))
   // An open window ends at the time of reading; read once per mount, so a
@@ -115,45 +120,7 @@ function RecordViewSection({
   }
   const search = bound ? viewTimelineSearch(bound, view, record) : undefined
   const title = view.name ?? `${displayName(kind ?? record.kind)} view`
-  // A view binding a window the record does not hold (no end yet, say)
-  // leaves out the blocks that read it, and is left out itself where
-  // nothing else remains, as a page with no view would be. A window the
-  // view cannot bind as written is said once, where the first of those
-  // blocks would be.
-  const windowless = viewNeedsWindow(view) && !bound?.window
-  const broken = view.windowProblem
-  const drawn = view.sections.flatMap((s, i) =>
-    "block" in s && readsWindow(s.block) && (broken || windowless)
-      ? []
-      : [{ section: s, i }]
-  )
-  const firstWindowed = view.sections.findIndex(
-    (s) => "block" in s && readsWindow(s.block)
-  )
-  const sections =
-    broken && firstWindowed >= 0
-      ? [
-          ...drawn.filter((d) => d.i < firstWindowed),
-          { section: { problem: broken }, i: firstWindowed },
-          ...drawn.filter((d) => d.i > firstWindowed),
-        ]
-      : drawn
-  // A view whose every block hides when empty (a table that holds rows
-  // on a few records of its kind, a vendor's stats and trends on the
-  // records another source wrote, a chart of samples a source never
-  // writes) stays hidden until one of them draws something, so the other
-  // records' pages are unchanged.
-  const hiders = sections.flatMap(({ section, i }) =>
-    "block" in section &&
-    (section.block.type === "table" ||
-      section.block.type === "stats" ||
-      section.block.type === "trend" ||
-      section.block.type === "chart") &&
-    section.block.empty === "hide"
-      ? [i]
-      : []
-  )
-  const allHide = sections.length > 0 && hiders.length === sections.length
+  const { sections, allHide } = drawnSectionsOf(view, bound)
   const [filled, setFilled] = useState<ReadonlySet<number>>(() => new Set())
   const onEmpty = useCallback((i: number, hidden: boolean) => {
     setFilled((held) => {
@@ -164,6 +131,11 @@ function RecordViewSection({
       return next
     })
   }, [])
+  const hasFilled = filled.size > 0
+  useEffect(() => {
+    if (!allHide || !onFilledChange) return
+    onFilledChange(view.id, hasFilled)
+  }, [allHide, onFilledChange, view.id, hasFilled])
   if (!sections.length) return null
   return (
     <section

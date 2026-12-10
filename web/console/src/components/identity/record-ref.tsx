@@ -36,6 +36,9 @@ export interface RecordRefProps {
   id: string
   /** The title, when the caller has it; otherwise it is read. */
   title?: string
+  /** The caller already holds the record, so an absent title means untitled
+   * and needs no read. */
+  resolved?: boolean
   /** `mention` is inline text; `chip` sits on a soft pill. */
   variant?: "mention" | "chip"
   link?: boolean
@@ -45,7 +48,7 @@ export interface RecordRefProps {
 export function RecordRef(props: RecordRefProps) {
   const client = useHasQueryClient()
   const { authority, pkg, name } = splitKind(props.kind)
-  if (!props.title && client && authority && pkg && name) {
+  if (!props.title && !props.resolved && client && authority && pkg && name) {
     return <ResolvingRecordRef {...props} />
   }
   return <RecordRefView {...props} />
@@ -113,6 +116,8 @@ function RecordRefView({
         className={cn(
           "truncate",
           variant === "mention" &&
+            link &&
+            routable &&
             "border-b border-border-strong leading-tight group-hover/rref:border-muted-foreground",
           !title && "text-muted-foreground"
         )}

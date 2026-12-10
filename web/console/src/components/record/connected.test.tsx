@@ -146,7 +146,13 @@ function preferences(
   }
 }
 
-function renderSection(technical = false) {
+function renderSection(
+  technical = false,
+  elsewhere?: {
+    slots: readonly { kind: string; property: string }[]
+    where: string
+  }
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -155,7 +161,12 @@ function renderSection(technical = false) {
   return render(
     <ConsolePreferencesContext.Provider value={preferences(technical)}>
       <QueryClientProvider client={client}>
-        <ConnectedSection record={grace} kind={person} kinds={[task, person]} />
+        <ConnectedSection
+          record={grace}
+          kind={person}
+          kinds={[task, person]}
+          elsewhere={elsewhere}
+        />
       </QueryClientProvider>
     </ConsolePreferencesContext.Provider>
   )
@@ -270,5 +281,34 @@ describe("ConnectedSection", () => {
     paging.more = true
     renderSection()
     expect(await screen.findByText("3 of the first 12 done")).toBeTruthy()
+  })
+
+  it("folds incoming groups already listed by a view above and expands them on click", async () => {
+    renderSection(false, {
+      slots: [{ kind: TASK, property: "assignee" }],
+      where: "Person overview",
+    })
+    const fold = await waitFor(() => {
+      const btn = document.querySelector<HTMLButtonElement>(
+        "[data-slot=connected-elsewhere]"
+      )
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    expect(fold.getAttribute("aria-expanded")).toBe("false")
+    expect(fold.textContent).toContain("12 shown under Person overview")
+    expect(fold.textContent).toContain("Tasks")
+    expect(document.body.textContent).not.toContain(
+      "Nothing else points to this yet."
+    )
+    expect(
+      document.querySelectorAll("[data-slot=connected-group]")
+    ).toHaveLength(0)
+    fireEvent.click(fold)
+    expect(fold.getAttribute("aria-expanded")).toBe("true")
+    expect(
+      document.querySelectorAll("[data-slot=connected-group]")
+    ).toHaveLength(1)
+    expect(screen.getAllByRole("link", { name: /Task \d+/ })).toHaveLength(10)
   })
 })

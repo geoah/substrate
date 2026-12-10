@@ -30,6 +30,7 @@ import type { TimeRange } from "@/lib/observations-time"
 import { indexPending } from "@/lib/observations-reads"
 import { splitRecordPath } from "@/lib/record-path"
 import type { Bound } from "@/lib/record-view"
+import { cn } from "@/lib/utils"
 
 /** Why a block that reads a window has nothing to read: its view binds
  * none. A view that binds one the record does not hold leaves these blocks
@@ -69,14 +70,36 @@ export function Notice({ children }: { children: ReactNode }) {
 /** A block's own heading and what it holds. */
 export function Part({
   title,
+  heading,
+  meta,
+  className,
   children,
 }: {
   title?: string
+  /** Rendered inside `h3` in place of plain `title` text when a block heads
+   * itself with a collection mark and link. */
+  heading?: ReactNode
+  /** Quiet metadata beside the heading, such as a table's row count. */
+  meta?: ReactNode
+  className?: string
   children: ReactNode
 }) {
   return (
-    <div className="mt-3 flex flex-col gap-1.5" role="group" aria-label={title}>
-      {title && <h3 className="text-[13px] font-medium">{title}</h3>}
+    <div
+      className={cn("mt-4 flex flex-col gap-1.5 first:mt-3", className)}
+      role="group"
+      aria-label={title}
+    >
+      {(heading || title || meta) && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {(heading || title) && (
+            <h3 className="min-w-0 text-[13.5px] font-medium">
+              {heading ?? title}
+            </h3>
+          )}
+          {meta}
+        </div>
+      )}
       {children}
     </div>
   )

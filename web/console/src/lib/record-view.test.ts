@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest"
 
 import type { KindInfo, SubstrateRecord } from "@/lib/api/types"
 import { METRIC_TRAIT, OBSERVED_TRAIT } from "@/lib/core-kinds"
+import { propSpecsByName } from "@/lib/record-schema"
 import { isoWithOffset, type TimeRange } from "@/lib/observations-time"
 import {
   amountOf,
@@ -43,6 +44,7 @@ import {
   spansOf,
   spansTotalsRead,
   statsReads,
+  tableIdentityColumn,
   tableParams,
   tileHistoryParams,
   toneColor,
@@ -51,6 +53,7 @@ import {
   trendAnchor,
   trendRead,
   valueAt,
+  viaShownBy,
   viewNeedsWindow,
   readsWindow,
   viewTimelineSearch,
@@ -2342,5 +2345,170 @@ describe("summaries a chart draws where its line has no value", () => {
     )
     expect(endless.records).toHaveLength(CHART_SUMMARIES_PAGES)
     expect(endless.truncated).toBe(true)
+  })
+})
+
+describe("tableIdentityColumn and viaShownBy", () => {
+  const kindWith = (
+    identity: string,
+    definition: Record<string, unknown>
+  ): KindInfo => {
+    const [authority, pkg, name] = identity.split("/")
+    return {
+      identity,
+      name,
+      authority,
+      package: pkg,
+      version: 1,
+      source: "installed",
+      description: "",
+      definition,
+    }
+  }
+
+  const FLIGHT = kindWith("example.com/trips/flight", {
+    displayTemplate: "{name}",
+    properties: {
+      name: { type: "string" },
+      optionRole: { type: "enum", values: ["primary", "backup"] },
+      bookingStatus: { type: "string" },
+    },
+  })
+
+  const MULTI = kindWith("example.com/trips/segment", {
+    displayTemplate: "{flightNumber}: {name}",
+    properties: {
+      flightNumber: { type: "string" },
+      name: { type: "string" },
+      carrier: { type: "string" },
+    },
+  })
+
+  const RESULT = kindWith("example.com/lab/result", {
+    traits: [`${OBSERVED_TRAIT}(single)`],
+    properties: {
+      metric: { type: "reference" },
+      value: { type: "quantity" },
+      specimen: { type: "string" },
+    },
+  })
+
+  it("picks title, the template property, or an identity/handle string column", () => {
+    expect(
+      tableIdentityColumn(
+        ["name", "optionRole", "bookingStatus"],
+        FLIGHT,
+        propSpecsByName(FLIGHT)
+      )
+    ).toBe("name")
+
+    expect(
+      tableIdentityColumn(["title", "name"], FLIGHT, propSpecsByName(FLIGHT))
+    ).toBe("title")
+
+    // Multi-slot template prefers the identity-named property among template parts.
+    expect(
+      tableIdentityColumn(
+        ["carrier", "flightNumber", "name"],
+        MULTI,
+        propSpecsByName(MULTI)
+      )
+    ).toBe("name")
+
+    // Non-identity string column (specimen) and observed trait columns are not identity columns.
+    expect(
+      tableIdentityColumn(
+        ["metric", "value", "specimen"],
+        RESULT,
+        propSpecsByName(RESULT)
+      )
+    ).toBeUndefined()
+
+    // Falls back to handle fields when no template or identity name is listed.
+    const HANDLED = kindWith("example.com/app/item", {
+      properties: {
+        code: { type: "string" },
+        notes: { type: "string" },
+      },
+    })
+    expect(
+      tableIdentityColumn(["notes", "code"], HANDLED, propSpecsByName(HANDLED))
+    ).toBe("code")
+  })
+
+  it("collects incoming via slots shown by list-mode related and table blocks for installed kinds", () => {
+    const viewWith = (
+      id: string,
+      name: string | undefined,
+      sections: unknown[]
+    ) =>
+      recordViewOf({
+        id,
+        kind: RECORD_VIEW_KIND,
+        properties: { ...(name ? { name } : {}), sections },
+        labels: {},
+        version: 1,
+        createdAt: "",
+        updatedAt: "",
+      })
+
+    const v1 = viewWith("v1", "Trip overview", [
+      {
+        table: {
+          kind: { ref: `substrate.reamde.dev/core/kind/${FLIGHT.identity}` },
+          via: "trip",
+        },
+      },
+      {
+        related: {
+          kind: { ref: `substrate.reamde.dev/core/kind/${MULTI.identity}` },
+          via: "trip",
+          show: "list",
+        },
+      },
+      {
+        related: {
+          kind: { ref: `substrate.reamde.dev/core/kind/${RESULT.identity}` },
+          via: "trip",
+          show: "count",
+        },
+      },
+      {
+        table: {
+          kind: "substrate.reamde.dev/core/kind/example.com/trips/missing",
+          via: "trip",
+        },
+      },
+      {
+        table: {
+          kind: { ref: `substrate.reamde.dev/core/kind/${MULTI.identity}` },
+          via: "parent",
+          chart: true,
+        },
+      },
+    ])
+
+    expect(viaShownBy([v1], [FLIGHT, MULTI, RESULT])).toEqual({
+      slots: [
+        { kind: FLIGHT.identity, property: "trip" },
+        { kind: MULTI.identity, property: "trip" },
+      ],
+      where: "Trip overview",
+    })
+
+    const unnamed = viewWith("v2", undefined, [
+      {
+        table: {
+          kind: { ref: `substrate.reamde.dev/core/kind/${FLIGHT.identity}` },
+          via: "trip",
+        },
+      },
+    ])
+    expect(viaShownBy([unnamed], [FLIGHT])).toEqual({
+      slots: [{ kind: FLIGHT.identity, property: "trip" }],
+      where: "the view above",
+    })
+
+    expect(viaShownBy([], [FLIGHT])).toBeUndefined()
   })
 })

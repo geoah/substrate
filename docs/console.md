@@ -503,9 +503,9 @@ kind has a body property, reads under the sheet and edits in place the same
 way.
 
 Where the record's kind has [record views](#record-views), they sit above
-the properties, and the properties a view shows are folded into one line
-under the sheet ("2 shown under During this workout"), which opens them for
-editing.
+the properties under a **Properties** heading, and the properties a view
+shows are folded into one line under the sheet ("2 shown under During
+this workout"), which opens them for editing.
 
 **Who holds each value** is read off the record's
 [marks](projection.md#where-a-value-came-from-the-marks). Where every
@@ -563,10 +563,12 @@ Under the properties, in order:
   [`referencing`](api.md#who-points-at-a-record-referencing) filter arm and
   grouped by the kind they are and the property they point through ("Tasks
   with this as their Assignee"), a group whose kind has a done-like state
-  saying how much of it is done; then what this record points to. The slots a
-  provider's copies point through are left to the next section. In everyday
-  mode the substrate's machinery is left out except the merge and change
-  requests that name the record, which open their review pages.
+  saying how much of it is done; then what this record points to. Groups
+  already listed in a `via` table or list-mode `related` block of a record
+  view above fold into one expandable line ("3 shown under Trip overview").
+  The slots a provider's copies point through are left to the next section.
+  In everyday mode the substrate's machinery is left out except the merge and
+  change requests that name the record, which open their review pages.
 - **Where it comes from**: the provider copies that fill this record in, read
   from [`linkedFrom`](projection.md#reading-the-links-back-linkedfrom) and
   grouped by the mapping that links them ("Google contact fills in Name,
@@ -740,7 +742,13 @@ section of its own. Then come its
   form), `line` or `bars`. With `empty: hide` a block where no strip holds a
   value is left out.
 - **table**: records of one `kind` (a reference to its declaration) as rows,
-  with the `columns` it names. The rows are the records pointing here
+  with the `columns` it names. A labelled table opens with the listed
+  kind's glyph, links to its collection and shows its row count beside it.
+  Every row links to its record: `title` or the listed kind's title/name
+  column renders as a record mention (`RecordRef`), an observed single-value
+  row links its `value` cell when no title column is named, and a custom
+  column list that omits both adds a trailing open-record link. The rows are
+  the records pointing here
   through `via`, those holding the same values as this record in every
   property `sharing` lists (such as `metric` and `channel`; a property this
   record holds none of narrows to the records holding none either), or,

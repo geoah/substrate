@@ -32,7 +32,10 @@ import {
   MAX_METRICS,
 } from "@/lib/aggregate-rules"
 import { OBSERVED_TRAIT } from "@/lib/core-kinds"
+import { titleProperties } from "@/lib/grid-values"
 import { splitRecordPath } from "@/lib/record-path"
+import { titleProperty, type PropSpec } from "@/lib/record-schema"
+import { kindHasTrait } from "@/lib/traits"
 import { groupDigits, isTimeUnit, roundDigits } from "@/lib/units"
 import {
   addressValue,
@@ -1070,6 +1073,164 @@ export function collapsedBy(views: readonly RecordView[]): string[] {
 /** The views in the order a page draws them: by id. */
 export function viewsOf(records: readonly SubstrateRecord[]): RecordView[] {
   return records.map(recordViewOf).sort((a, b) => a.id.localeCompare(b.id))
+}
+
+/** The sections a view actually draws for `bound` (leaving out windowed
+ * blocks when the view's window is broken or unbound on the record), and
+ * whether every drawn block hides when empty. */
+export function drawnSectionsOf(
+  view: RecordView,
+  bound: Bound | undefined
+): { sections: { section: Section; i: number }[]; allHide: boolean } {
+  const windowless = viewNeedsWindow(view) && !bound?.window
+  const broken = view.windowProblem
+  const drawn = view.sections.flatMap((s, i) =>
+    "block" in s && readsWindow(s.block) && (broken || windowless)
+      ? []
+      : [{ section: s, i }]
+  )
+  const firstWindowed = view.sections.findIndex(
+    (s) => "block" in s && readsWindow(s.block)
+  )
+  const sections =
+    broken && firstWindowed >= 0
+      ? [
+          ...drawn.filter((d) => d.i < firstWindowed),
+          { section: { problem: broken }, i: firstWindowed },
+          ...drawn.filter((d) => d.i > firstWindowed),
+        ]
+      : drawn
+  const hiders = sections.flatMap(({ section, i }) =>
+    "block" in section &&
+    (section.block.type === "table" ||
+      section.block.type === "stats" ||
+      section.block.type === "trend" ||
+      section.block.type === "chart") &&
+    section.block.empty === "hide"
+      ? [i]
+      : []
+  )
+  return {
+    sections,
+    allHide: sections.length > 0 && hiders.length === sections.length,
+  }
+}
+
+const RESULT_TRAIT = `${CORE_PACKAGE}/result`
+
+function observedSingle(kind: KindInfo | undefined): boolean {
+  const traits: unknown = kind?.definition?.traits
+  return Array.isArray(traits) && traits.includes(`${OBSERVED_TRAIT}(single)`)
+}
+
+const IDENTITY_NAMES = [
+  "name",
+  "title",
+  "label",
+  "displayName",
+  "display",
+  "subject",
+  "summary",
+] as const
+
+const HANDLE_NAMES = ["key", "id", "code", "slug"] as const
+
+/** The column in a table's custom `columns` list that names each row's
+ * record and should render as a `RecordRef` link, or undefined when the
+ * listed columns carry no identity property. */
+export function tableIdentityColumn(
+  columns: readonly string[],
+  kind: KindInfo | undefined,
+  specs: readonly PropSpec[]
+): string | undefined {
+  if (!columns.length) return undefined
+  const bindsTraitCell = (name: string) =>
+    ((name === "metric" || name === "at" || name === "source") &&
+      kindHasTrait(kind, OBSERVED_TRAIT)) ||
+    (name === "value" && observedSingle(kind)) ||
+    ((name === "interpretation" || name === "referenceRanges") &&
+      kindHasTrait(kind, RESULT_TRAIT))
+  const isPlainString = (name: string) => {
+    if (bindsTraitCell(name)) return false
+    const s = specs.find((x) => x.name === name)
+    if (name === "title") {
+      return (
+        !s ||
+        (s.kind === "string" && !s.values?.length && !s.repeated && !s.keyed)
+      )
+    }
+    return Boolean(
+      s && s.kind === "string" && !s.values?.length && !s.repeated && !s.keyed
+    )
+  }
+  if (columns.includes("title") && isPlainString("title")) return "title"
+  const primary = titleProperty(kind)
+  if (primary && columns.includes(primary) && isPlainString(primary)) {
+    return primary
+  }
+  const templateProps = kind ? titleProperties(kind) : []
+  const inTemplate = columns.filter(
+    (c) => templateProps.includes(c) && isPlainString(c)
+  )
+  if (inTemplate.length > 0) {
+    return (
+      inTemplate.find((c) =>
+        (IDENTITY_NAMES as readonly string[]).includes(c)
+      ) ?? inTemplate[0]
+    )
+  }
+  const named = columns.find(
+    (c) => (IDENTITY_NAMES as readonly string[]).includes(c) && isPlainString(c)
+  )
+  if (named) return named
+  return columns.find(
+    (c) => (HANDLE_NAMES as readonly string[]).includes(c) && isPlainString(c)
+  )
+}
+
+/** Incoming `(kind, property)` fan-in groups already listed by `views`
+ * (through `table` or list-mode `related` blocks naming `via`), so
+ * **Connected to** can fold them under one expandable line. */
+export function viaShownBy(
+  views: readonly RecordView[],
+  kinds: readonly KindInfo[]
+): { slots: { kind: string; property: string }[]; where: string } | undefined {
+  const byIdentity = new Map(kinds.map((k) => [k.identity, k]))
+  const seen = new Set<string>()
+  const slots: { kind: string; property: string }[] = []
+  let where: string | undefined
+  for (const view of views) {
+    for (const section of view.sections) {
+      if (!("block" in section)) continue
+      const block = section.block
+      let kind: string | undefined
+      let property: string | undefined
+      if (block.type === "table" && block.via) {
+        const listed = byIdentity.get(block.kind)
+        if (listed && (!block.chart || observedSingle(listed))) {
+          kind = block.kind
+          property = block.via
+        }
+      } else if (
+        block.type === "related" &&
+        block.kind &&
+        block.via &&
+        block.show === "list" &&
+        byIdentity.has(block.kind)
+      ) {
+        kind = block.kind
+        property = block.via
+      }
+      if (!kind || !property) continue
+      const key = `${kind}\u0000${property}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        slots.push({ kind, property })
+      }
+      where ??= view.name ?? "the view above"
+    }
+  }
+  return slots.length ? { slots, where: where ?? "the view above" } : undefined
 }
 
 // ── the window a view binds on one record ─────────────────────────────────
