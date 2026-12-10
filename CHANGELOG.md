@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.135.1](https://github.com/geoah/substrate/compare/v0.135.0...v0.135.1) (2026-12-09)
+
+
+### Fixed
+
+* **today:** type-erase DayScreen and Island subtrees to prevent iOS launch stack overflow ([#1614](https://github.com/geoah/substrate/issues/1614)) ([e8cc162](https://github.com/geoah/substrate/commit/e8cc16287d6fe2d643c0d2f6e7e834d5e2e43f4e))
+
 ## [0.135.0](https://github.com/geoah/substrate/compare/v0.134.1...v0.135.0) (2026-12-09)
 
 
