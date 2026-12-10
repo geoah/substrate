@@ -234,8 +234,9 @@ this tree. [docs/testing.md](docs/testing.md) has the rest.
 ## Talk to a substrate
 
 `substratectl` wears **two hats** and they do not meet. The user's hat speaks
-HTTP and carries a token; the operator's hat speaks the DSN and the engine,
-never HTTP, and refuses before touching anything without one.
+HTTP and carries a token; the operator's hat speaks the DSN and the engine
+(except `archive verify`, which reads `SUBSTRATE_ARCHIVE` directly without
+Postgres), never HTTP, and refuses before touching anything without one.
 
 ```bash
 # the user's hat — HTTP + a token
@@ -251,9 +252,10 @@ bin/substratectl watch                       # resumable change stream
 bin/substratectl sync status                 # every connected account's sync state, joined with its triggers (the core `sync` trait)
 bin/substratectl export                      # the recovery export: the repository's archive as one tar, as of one committed point
 
-# the operator's hat — a DSN, no HTTP
+# the operator's hat — a DSN (or SUBSTRATE_ARCHIVE alone for archive verify), no HTTP
 bin/substratectl --dsn "$DATABASE_URL" repository list
 bin/substratectl --dsn "$DATABASE_URL" repository verify <repository>  # walk the changelog table, hold the archive's every line to it, check sealed rows and blobs
+SUBSTRATE_ARCHIVE=… bin/substratectl archive verify <repository id>  # verify an archive directly in the store without Postgres
 bin/substratectl --dsn "$DATABASE_URL" repository rebuild <repository>  # replay the changelog table into a fresh fold
 bin/substratectl --dsn "$DATABASE_URL" user reset <name>   # needs SUBSTRATE_CREDENTIAL_KEY; the server may keep running
 ```

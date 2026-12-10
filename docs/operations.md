@@ -669,6 +669,12 @@ server stopped:
   restores it under another name than its manifest gives
   ([restore under another name](#restore-under-another-name)).
 
+**Verifying the archive without Postgres.** `archive verify <repository id> [archive id]`
+verifies the archive in `SUBSTRATE_ARCHIVE` directly (its manifest, pieces and
+line checksums, sealed objects and, with `SUBSTRATE_CREDENTIAL_KEY`, decryption
+under its DEK, spooled requests, and archived blobs) without connecting to
+Postgres, either offline against a backup or beside a running server.
+
 **The first copy of a long history, and a restart.** An object no manifest
 selected is only ever deleted after a restart (rule 1), so a process stopped
 in the middle of a pass loses what that pass put. A pass copies blobs 1 GiB
@@ -2995,13 +3001,17 @@ and the database does not is a restore.
 ## Operator recovery
 
 These are the [operator hat](substratectl.md#two-hats): no token, `--dsn` (or
-`DATABASE_URL`), and a refusal before touching anything without it. The
+`DATABASE_URL`), and a refusal before touching anything without it (except
+`archive verify`, which reads `SUBSTRATE_ARCHIVE` directly without Postgres).
+The
 commands that open the engine also read `SUBSTRATE_DATA_ROOT`, and the
 `SUBSTRATE_ARCHIVE` settings the server runs with, so they read the archive
 the server writes; none of them runs an archive pass.
 
-**Six of them run beside a live server; four need it stopped.** `repository list` and `repository inspect` read the tables
-directly; `repository verify`, `repository history`, `repository reembed`
+**Seven of them run beside a live server; four need it stopped.** `repository list` and `repository inspect` read the tables
+directly; `archive verify` reads `SUBSTRATE_ARCHIVE` directly without connecting
+to Postgres (it needs no `DATABASE_URL`, and needs `SUBSTRATE_DATA_ROOT` only
+when `SUBSTRATE_ARCHIVE` is unset); `repository verify`, `repository history`, `repository reembed`
 and `user reset` open the engine read-only, so they apply no migration, run
 no boot check and append nothing: `verify` reports what it finds instead of
 repairing it, `reembed` writes queue rows, which are not changelog entries,
@@ -3020,6 +3030,7 @@ refuses beside a running server too.
 DATABASE_URL=… substratectl repository list
 DATABASE_URL=… substratectl repository inspect ada.example.com
 SUBSTRATE_CREDENTIAL_KEY=… DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratectl repository verify ada.example.com
+SUBSTRATE_CREDENTIAL_KEY=… SUBSTRATE_ARCHIVE=… substratectl archive verify rnd-0vrkvsgbs6bnz2sjy4196kccck
 DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratectl repository rebuild ada.example.com
 DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratectl repository compact ada.example.com
 DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratectl repository history ada.example.com
@@ -3028,8 +3039,9 @@ DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratectl repository rotate-generati
 SUBSTRATE_CREDENTIAL_KEY=… DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratectl user reset ada.example.com
 ```
 
-Every command that takes a repository takes its name, as above, or its id;
-`repository list` prints both.
+Every command that connects to Postgres takes a repository by its name, as above,
+or its id (`repository list` prints both); `archive verify` does not connect to
+Postgres, so it takes the repository id alone.
 
 **On the compose deployment, run them inside the container.** The image
 carries `substratectl` beside the server, because `compose.yaml`
@@ -3067,9 +3079,11 @@ the exec path needs nothing open at all.
   tombstoned record counts, and the declaration versions per package. It is
   the first thing to run when something looks wrong.
 - **`repository verify <repository>`** walks the `changelog` table from seq 1
-  to the head in one read-only snapshot: every row must name a transaction
-  that fits the rows around it and carry its stamped checksum, and every seq
-  must hold a line, but where a compaction may have taken it. A compaction
+  to the head in short auto-commit pages without holding an open transaction,
+  so concurrent index builds (`CREATE INDEX CONCURRENTLY`) and vacuuming do
+  not block on it: every row must name a transaction that fits the rows around
+  it and carry its stamped checksum, and every seq must hold a line, but where
+  a compaction may have taken it. A compaction
   removes a line only below a [state entry](stored-format.md#state-entries)
   that stands for it, so a seq with no line at or below the highest line a
   state stands at is counted (`absent`, beside `compactedUpTo`) and is no
@@ -3085,7 +3099,7 @@ the exec path needs nothing open at all.
   store. Where a pass published since, what a publish explains (the store's
   newest manifest is not the one the record names, the published manifest
   or an object it selects is gone) is dropped, and verify reads the archive
-  again in a snapshot taken then, at most five times, until a reading is not
+  again, at most five times, until a reading is not
   overtaken. A later reading reads only what the earlier ones did not prove:
   no object name in an archive ever holds two contents, so a piece, a blob or
   a sealed value held whole once is not read again, and a piece's lines held
@@ -3142,6 +3156,16 @@ the exec path needs nothing open at all.
   undamaged, the archive agrees with the table and the side stores hold what
   the fold needs; it does not prove who wrote them
   ([the checksum](changelog.md#the-checksum-and-the-archive)).
+- **`archive verify <repository id> [archive id]`** verifies the archive in
+  `SUBSTRATE_ARCHIVE` directly without connecting to Postgres (needs no
+  `DATABASE_URL`, and needs `SUBSTRATE_DATA_ROOT` only when
+  `SUBSTRATE_ARCHIVE` is unset): it picks the newest restorable archive or the
+  named one, checks the manifest, every sealed object (and opens each under
+  `SUBSTRATE_CREDENTIAL_KEY` when set), every spooled request, every blob
+  object against its digest, and every piece and line checksum in its chain
+  up to `headSum`. Safe to run offline against an archive store or beside a
+  running server, and exits nonzero on any finding. (`-o json` prints the
+  report.)
 - **`repository rebuild <repository>`** replays the `changelog` table into a
   fresh fold, in one transaction, under that repository's own lock. That
   lock is the changelog's, so every write to the repository waits for the

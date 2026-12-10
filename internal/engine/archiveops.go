@@ -144,19 +144,14 @@ func (s *service) ArchiveReport(ctx context.Context, repository string) (Archive
 		report.NotRestorable = err.Error()
 		return report, nil
 	}
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		return report, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if report.DatabaseHead, err = tableChangelogHead(ctx, tx); err != nil {
+	if report.DatabaseHead, err = tableChangelogHead(ctx, db); err != nil {
 		return report, err
 	}
 	report.ArchiveHead = src.Head()
-	if err := compareWithArchive(ctx, tx, src, &report); err != nil {
+	if err := compareWithArchive(ctx, db, src, &report); err != nil {
 		return report, err
 	}
-	sealed, err := readSealedTable(ctx, tx)
+	sealed, err := readSealedTable(ctx, db)
 	if err != nil {
 		return report, err
 	}
@@ -179,7 +174,7 @@ func (s *service) ArchiveReport(ctx context.Context, repository string) (Archive
 			report.SealedOnlyArchive = append(report.SealedOnlyArchive, ref)
 		}
 	}
-	stored, err := storedBlobs(ctx, tx)
+	stored, err := storedBlobs(ctx, db)
 	if err != nil {
 		return report, err
 	}
@@ -212,8 +207,8 @@ func (s *service) ArchiveReport(ctx context.Context, repository string) (Archive
 // compareWithArchive counts the lines the table and the archive's manifest
 // hold apart, every seq both reach, in one dialect only: lines are never
 // converted to compare.
-func compareWithArchive(ctx context.Context, tx *sql.Tx, src *archiveSource, report *ArchiveReport) error {
-	dialect, err := readChangelogDialect(ctx, tx)
+func compareWithArchive(ctx context.Context, db dbx, src *archiveSource, report *ArchiveReport) error {
+	dialect, err := readChangelogDialect(ctx, db)
 	if err != nil {
 		return err
 	}
@@ -223,39 +218,52 @@ func compareWithArchive(ctx context.Context, tx *sql.Tx, src *archiveSource, rep
 		report.NotCompared = fmt.Sprintf("the archive's lines are in changelog dialect %d and the database's in %d", src.Dialect(), max(dialect, 1))
 		return nil
 	}
-	cur, err := src.Cursor(ctx, 0)
-	if err != nil {
-		return err
+	if both == 0 {
+		return nil
 	}
-	defer func() { _ = cur.Close() }()
-	for after := int64(0); after < both; {
-		entries, err := cur.Next(verifyTableBatch)
-		if err != nil {
-			report.NotCompared = err.Error()
-			return nil
-		}
-		if len(entries) == 0 {
+	var after int64
+	for _, p := range src.chain {
+		if p.First > both {
 			break
 		}
-		stamps, err := scanStampPage(ctx, tx, after, len(entries))
-		if err != nil {
-			return err
+		vp := verifyPieceStream(ctx, src.store, p, src.sums[p.Key], true)
+		switch {
+		case vp.readErr != nil:
+			report.NotCompared = vp.readErr.Error()
+			return nil
+		case vp.sumBad:
+			report.NotCompared = fmt.Errorf("%w: %s is not the piece its manifest selects", ErrChangelogDiverged, p.Key).Error()
+			return nil
+		case vp.parseErr != nil:
+			report.NotCompared = fmt.Errorf("%w: %s: %w", ErrChangelogDiverged, p.Key, vp.parseErr).Error()
+			return nil
 		}
-		for i, e := range entries {
-			if e.Seq > both {
+		lines := vp.lines
+		for len(lines) > 0 && lines[0].seq <= both {
+			chunk := lines[:min(len(lines), verifyTableBatch)]
+			for k, ls := range chunk {
+				if ls.seq > both {
+					chunk = chunk[:k]
+					break
+				}
+			}
+			if len(chunk) == 0 {
 				break
 			}
-			_, sum, err := changelogfile.Encode(e)
+			lines = lines[len(chunk):]
+			stamps, err := scanStampPage(ctx, db, after, len(chunk))
 			if err != nil {
 				return err
 			}
-			if i >= len(stamps) || stamps[i].entry.Seq != e.Seq || string(stamps[i].hash) != string(sum[:]) {
-				report.Differing++
-				if report.FirstDiffering == 0 {
-					report.FirstDiffering = e.Seq
+			for i, ls := range chunk {
+				if i >= len(stamps) || stamps[i].entry.Seq != ls.seq || !bytes.Equal(stamps[i].hash, ls.sum[:]) {
+					report.Differing++
+					if report.FirstDiffering == 0 {
+						report.FirstDiffering = ls.seq
+					}
 				}
+				after = ls.seq
 			}
-			after = e.Seq
 		}
 	}
 	return nil

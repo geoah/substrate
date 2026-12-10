@@ -617,6 +617,7 @@ var directGoroutines = map[string]launches{
 	"voice.go (*dataset).OpenVoiceSession":                    {3, "the upstream pump, thread/hub watcher, and timeout monitor of one live voice session, tied to its context and waited for in Close; every write goes through the engine"},
 	"voice_control.go (*dataset).SubscribeVoiceControl":       {1, "ends one voice control hub subscription when its context ends; it writes nothing"},
 	"voice_dualbrain.go (*voiceSession).dispatchLiveToolCall": {1, "one live voice tool call or ask_moss escalation, waited for by the session's WaitGroup; every write goes through the engine"},
+	"verify.go runPool":                                       {1, "bounded worker pool for read-only archive verification; waited for before returning and writes nothing"},
 	"writerlease.go newWriterLease":                           {1, "the lease's own heartbeat, which retakes the leases and keeps every write refused until the passes are reset"},
 }
 

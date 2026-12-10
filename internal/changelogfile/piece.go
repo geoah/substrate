@@ -36,15 +36,17 @@ func EncodePiece(lines []Line) ([]byte, error) {
 	}
 	var buf bytes.Buffer
 	var frame txnFrame
+	var prevSeq int64
 	for i, l := range lines {
-		if i > 0 && l.Seq <= lines[i-1].Seq {
-			return nil, fmt.Errorf("changelogfile: seq %d follows %d in a piece", l.Seq, lines[i-1].Seq)
+		if i > 0 && l.Seq <= prevSeq {
+			return nil, fmt.Errorf("changelogfile: seq %d follows %d in a piece", l.Seq, prevSeq)
 		}
 		if _, err := frame.next(l.Seq, l.Txn); err != nil {
 			return nil, err
 		}
 		buf.Write(l.Bytes)
 		buf.WriteByte('\n')
+		prevSeq = l.Seq
 	}
 	if frame.open != 0 {
 		return nil, ErrTxnIncomplete
@@ -63,6 +65,47 @@ var ErrPieceDamaged = errors.New("changelogfile: the piece is not the lines its 
 // and checksum. A piece is checked whole: fn has seen every line before
 // ReadPiece reports that the piece ended short.
 func ReadPiece(r io.Reader, first, last int64, fn func(e Entry, line []byte, sum [32]byte) error) error {
+	var e Entry
+	var curLine []byte
+	var sum [32]byte
+	return walkPiece(r, first, last, func(line []byte) (int64, int64, error) {
+		var err error
+		e, sum, err = Decode(line)
+		if err != nil {
+			return 0, 0, err
+		}
+		curLine = line
+		return e.Seq, e.Txn, nil
+	}, func() error {
+		if fn == nil {
+			return nil
+		}
+		return fn(e, curLine, sum)
+	})
+}
+
+// VerifyPiece reads the piece covering first to last, verifying every line's
+// checksum and its place without decoding canonical JSON lines, and hands each
+// verified seq and checksum to fn. A piece is checked whole: fn has seen every
+// line before VerifyPiece reports that the piece ended short.
+func VerifyPiece(r io.Reader, first, last int64, fn func(seq int64, sum [32]byte) error) error {
+	lc := newLineChecker()
+	var seq int64
+	var sum [32]byte
+	return walkPiece(r, first, last, func(line []byte) (int64, int64, error) {
+		var txn int64
+		var err error
+		seq, txn, sum, err = lc.check(line)
+		return seq, txn, err
+	}, func() error {
+		if fn == nil {
+			return nil
+		}
+		return fn(seq, sum)
+	})
+}
+
+func walkPiece(r io.Reader, first, last int64, decode func(line []byte) (seq, txn int64, err error), emit func() error) error {
 	br := bufio.NewReaderSize(r, 1<<20)
 	var frame txnFrame
 	prev := first - 1
@@ -74,20 +117,20 @@ func ReadPiece(r io.Reader, first, last int64, fn func(e Entry, line []byte, sum
 		if err != nil {
 			return err
 		}
-		e, sum, err := Decode(line)
+		seq, txn, err := decode(line)
 		if err != nil {
 			return fmt.Errorf("%w: the line after seq %d: %w", ErrPieceDamaged, prev, err)
 		}
-		if e.Seq <= prev || e.Seq > last {
-			return fmt.Errorf("%w: seq %d after %d, in a piece of %d to %d", ErrPieceDamaged, e.Seq, prev, first, last)
+		if seq <= prev || seq > last {
+			return fmt.Errorf("%w: seq %d after %d, in a piece of %d to %d", ErrPieceDamaged, seq, prev, first, last)
 		}
-		if _, err := frame.next(e.Seq, e.Txn); err != nil {
+		if _, err := frame.next(seq, txn); err != nil {
 			return fmt.Errorf("%w: %w", ErrPieceDamaged, err)
 		}
-		if err := fn(e, line, sum); err != nil {
+		if err := emit(); err != nil {
 			return err
 		}
-		prev = e.Seq
+		prev = seq
 	}
 	if prev != last || frame.open != 0 {
 		return fmt.Errorf("%w: it ends at seq %d, its name says %d", ErrPieceDamaged, prev, last)

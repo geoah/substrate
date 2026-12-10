@@ -32,21 +32,24 @@ substratectl export                       # the recovery export, the repository'
 **The operator's hat** speaks to the box's Postgres directly and holds no token
 at all: `user reset`, `repository list`, `repository inspect`, `repository
 verify`, `repository rebuild`, `repository compact`, `repository history`,
-`repository rotate-generation`, `repository reembed`, `repository reindex`, and `archive report`, `archive resolve`,
-`archive remove` and `archive import`, which settle an archive that is not
+`repository rotate-generation`, `repository reembed`, `repository reindex`, and `archive verify`, `archive report`, `archive resolve`,
+`archive remove` and `archive import`, which verify and settle an archive that is not
 as the database left it
-([the archive's contract](operations.md#the-archives-contract)). Every one of
-them needs `--dsn` (or `DATABASE_URL`, or `SUBSTRATE_DATABASE_URL` when that
-is unset) and refuses without it before touching anything. The ones that
-open the engine (`verify`, `rebuild`, `compact`, `reembed`, `reindex`,
-`rotate-generation`, `user reset` and the `archive` ones) also need
-`SUBSTRATE_DATA_ROOT`, and read the `SUBSTRATE_ARCHIVE`
+([the archive's contract](operations.md#the-archives-contract)). Except for
+`archive verify` — which reads `SUBSTRATE_ARCHIVE` directly without connecting
+to Postgres and only needs `SUBSTRATE_DATA_ROOT` when `SUBSTRATE_ARCHIVE` is
+unset — every one of them needs `--dsn` (or `DATABASE_URL`, or
+`SUBSTRATE_DATABASE_URL` when that is unset) and refuses without it before
+touching anything. The ones that open the engine (`verify`, `rebuild`,
+`compact`, `reembed`, `reindex`, `rotate-generation`, `user reset` and the other
+`archive` ones) also need `SUBSTRATE_DATA_ROOT`, and read the `SUBSTRATE_ARCHIVE`
 settings the server runs with, so `verify` holds the same archive to the
 table; `repository inspect` reads the database alone, and `repository list`
 reads it, and the data root and the archive when `SUBSTRATE_DATA_ROOT` is
-set. Each takes the repository by its name or by its id, and `repository list`
-prints both: the directory under the data root and the archive's prefix are
-named by the id. `repository list` also shows each repository's archive mark
+set. Every command that connects to Postgres takes the repository by its name or by
+its id, and `repository list` prints both (`archive verify` does not connect to
+Postgres, so it takes the repository id alone); the directory under the data
+root and the archive's prefix are named by the id. `repository list` also shows each repository's archive mark
 (`ARCHIVED`: the seq the archive holds every line up to and its age, `never`
 before the first pass), and `repository inspect` how far that is behind the
 head. Its `STATE` is `serving`, `set aside` (the running server's start found
