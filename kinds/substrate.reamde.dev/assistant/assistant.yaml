@@ -69,7 +69,9 @@ data:
   # 25: Moss enables live bidirectional voice via `voice:` (dualbrain).
   # 26: instruct Moss not to retry the architect immediately when a vocabulary
   #     index build timed out.
-  version: 26
+  # 27: raise Moss turn budgets (deadlineSeconds: 600, maxTurns: 16,
+  #     maxToolCalls: 48) for long multi-tool and sub-agent chat turns.
+  version: 27
 ---
 # ---- Moss: the owner's assistant, with a name and a temperament ------------
 # Moss grows on what is already there, which is the job: an assistant that
@@ -367,11 +369,11 @@ data:
       - "*"
   # The architect's run is inside Moss's deadline, so Moss's is the longer.
   budgets:
-    maxTurns: 12
-    maxToolCalls: 32
+    maxTurns: 16
+    maxToolCalls: 48
     maxParallelTools: 4
     depth: 2
-    deadlineSeconds: 480
+    deadlineSeconds: 600
     spendCentsPerDay: 300
   voice:
     provider: gemini
