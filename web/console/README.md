@@ -88,10 +88,9 @@ calls `fail`. The readers:
   changelog table drops its pages, the head and generation it kept and a
   kept time seek, and says the same. The Agents chat list's watch resumes a
   read its caller caches, so its drop records that read (`dropPosition`) and
-  a later stream opens at the head instead. The unit graph's watch, a
-  page's live re-reads and an applet screen's watch open at the head and
-  save nothing (`nothingSaved`). An applet says its failure over the screen
-  still drawn; a reader whose surface has no status line yet (Home's recent
+  a later stream opens at the head instead. The unit graph's watch and a
+  page's live re-reads open at the head and
+  save nothing (`nothingSaved`). A reader whose surface has no status line yet (Home's recent
   changes, the collection and record pages, the Agents pages: issue #1378)
   keeps its failure where the shell can read it (`reportUnshown`,
   `unshownFailures`), which nothing renders yet.

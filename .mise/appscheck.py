@@ -563,6 +563,9 @@ for app in apps:
 # the release reads each platform's ids from them; the scheme the release
 # archives is a target of the app's own apple/targets.yml; and two apps
 # never share a feed folder, where one's releases would replace the other's.
+# `web` is a platform too, for an app that is a web app alone: it is served
+# as a site rather than released through a feed, so it carries no platform
+# block and an app that names no native platform needs no `feed`.
 # `accent` is optional here and held below, with the asset catalogs.
 
 FIELDS = {
@@ -573,14 +576,15 @@ FIELDS = {
     "asks": list,
     "scopes": list,
     "icon": str,
-    "feed": str,
 }
+# The fields only an app with a native build carries: the release reads them.
+NATIVE_FIELDS = {"feed": str}
 # By platform, the object an app that names it carries.
 PLATFORM_FIELDS = {
     "apple": {"bundleID": str, "scheme": str, "extensions": list, "clientIDKey": str, "redirectKey": str},
     "android": {"applicationID": str},
 }
-PLATFORMS = {"ios": "apple", "macos": "apple", "android": "android"}
+PLATFORMS = {"ios": "apple", "macos": "apple", "android": "android", "web": None}
 # An Android application id: two or more dot-separated Java identifiers.
 APPLICATION_ID = re.compile(r"[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+")
 feeds = {}
@@ -603,16 +607,20 @@ for app in apps:
     for key, kind in FIELDS.items():
         if not isinstance(doc.get(key), kind):
             flag(f"{rel(path)}: {key} is missing or not a {kind.__name__}")
-    for key in sorted(set(doc) - set(FIELDS) - set(PLATFORM_FIELDS) - {"accent", "push"}):
+    platforms = doc.get("platforms") if isinstance(doc.get("platforms"), list) else []
+    native = any(PLATFORMS.get(p) for p in platforms)
+    for key, kind in NATIVE_FIELDS.items():
+        if native and not isinstance(doc.get(key), kind):
+            flag(f"{rel(path)}: {key} is missing or not a {kind.__name__}")
+    for key in sorted(set(doc) - set(FIELDS) - set(NATIVE_FIELDS) - set(PLATFORM_FIELDS) - {"accent", "push"}):
         flag(f"{rel(path)}: {key} is no app.json field (apps/README.md lists them)")
     if doc.get("id") != app:
         flag(f"{rel(path)}: id is {doc.get('id')!r}, and the app's folder is {app}")
     if isinstance(doc.get("name"), str) and not doc["name"].strip():
         flag(f"{rel(path)}: name is empty")
-    platforms = doc.get("platforms") if isinstance(doc.get("platforms"), list) else []
     if not platforms or set(platforms) - set(PLATFORMS):
         flag(f"{rel(path)}: platforms is {platforms}, and each is one of {sorted(PLATFORMS)}")
-    named = {PLATFORMS[p] for p in platforms if p in PLATFORMS}
+    named = {PLATFORMS[p] for p in platforms if PLATFORMS.get(p)}
     for block, fields in PLATFORM_FIELDS.items():
         if block not in named:
             if block in doc:
@@ -666,7 +674,7 @@ for app in apps:
     # An app whose UI is not written yet (its package first) has no icon to
     # point at; the icon is held once a UI folder exists.
     icon = doc.get("icon")
-    has_ui = any(os.path.isdir(os.path.join(APPS, app, ui)) for ui in ("apple", "android"))
+    has_ui = any(os.path.isdir(os.path.join(APPS, app, ui)) for ui in ("apple", "android", "web"))
     if isinstance(icon, str) and has_ui and not os.path.isfile(os.path.join(APPS, app, icon)):
         flag(f"{rel(path)}: icon {icon} is not a file in apps/{app}")
 

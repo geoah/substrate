@@ -25,12 +25,8 @@ func TestEveryTopicHasATitleASummaryAndAReadableSize(t *testing.T) {
 		if tp.Summary == "" || utf8.RuneCountInString(tp.Summary) > 200 || !strings.HasSuffix(strings.TrimSuffix(tp.Summary, "…"), ".") {
 			t.Errorf("%s: summary %q is not one sentence of at most 200 characters", tp.Name, tp.Summary)
 		}
-		limit := 9000
-		if tp.Name == "applets" {
-			limit = 12000
-		}
-		if n := utf8.RuneCountInString(tp.Text); n > limit {
-			t.Errorf("%s: %d characters, past the %d one topic may hold", tp.Name, n, limit)
+		if n := utf8.RuneCountInString(tp.Text); n > 9000 {
+			t.Errorf("%s: %d characters, past the %d one topic may hold", tp.Name, n, 9000)
 		}
 	}
 }
@@ -94,10 +90,6 @@ func TestTheGuideListsItsTopicsAndReadsOne(t *testing.T) {
 	if text, isErr = call(t, &fakeAPI{}, "guide", `{"topic":"nope"}`); !isErr || !strings.Contains(text, "records") {
 		t.Fatalf("an unknown topic = %s", text)
 	}
-	text, _ = call(t, &fakeAPI{}, "applets", `{"op":"guide"}`)
-	if !strings.HasPrefix(text, "# Building an applet") {
-		t.Fatalf("the applets tool's guide = %.100s", text)
-	}
 }
 
 func TestTheTopicsAreResources(t *testing.T) {
@@ -156,7 +148,7 @@ func TestThePromptsAreTheOwnersWorkflows(t *testing.T) {
 	}
 	for _, p := range Prompts {
 		text := p.Text("x")
-		for _, name := range []string{"overview", "describe_kind", "kinds", "query", "apply", "write", "applets"} {
+		for _, name := range []string{"overview", "describe_kind", "kinds", "query", "apply", "write"} {
 			if strings.Contains(text, name) && !served[name] {
 				t.Errorf("prompt %s names %s", p.Name, name)
 			}
@@ -166,8 +158,9 @@ func TestThePromptsAreTheOwnersWorkflows(t *testing.T) {
 
 // overviewAPI answers each list by the kind its filter names.
 type overviewAPI struct {
-	pages map[string]string
-	got   []Request
+	pages        map[string]string
+	failCountFor string
+	got          []Request
 }
 
 func (o *overviewAPI) Do(_ context.Context, req Request) Response {
@@ -181,6 +174,9 @@ func (o *overviewAPI) Do(_ context.Context, req Request) Response {
 		kind = f.Kinds[0]
 	}
 	if req.Query.Get("count") == "1" {
+		if kind == o.failCountFor {
+			return Response{Status: http.StatusNotFound, Body: []byte(`{"error":{"code":"not_found"}}`)}
+		}
 		return Response{Status: http.StatusOK, Body: []byte(`{"records":[],"count":3}`)}
 	}
 	body, ok := o.pages[kind]
@@ -191,19 +187,22 @@ func (o *overviewAPI) Do(_ context.Context, req Request) Response {
 }
 
 func TestTheOverviewNamesTheAuthorityAndWhatTheOwnerHas(t *testing.T) {
-	api := &overviewAPI{pages: map[string]string{
-		kindRepository: `{"records":[{"id":"ada.example.com","properties":{"authority":"ada.example.com"}}]}`,
-		kindKind: `{"records":[` +
-			`{"id":"ada.example.com/garden/plant","properties":{"description":"A plant. It grows."}},` +
-			`{"id":"ada.example.com/garden/bed","properties":{"purpose":"supporting"}},` +
-			`{"id":"substrate.reamde.dev/core/kind","properties":{"purpose":"internal"}}]}`,
-		kindPackage: `{"records":[{"id":"substrate.reamde.dev/core","properties":{"source":"builtin"}},` +
-			`{"id":"ada.example.com/garden","properties":{"source":"installed"}}]}`,
-		kindAgent: `{"records":[{"id":"substrate.reamde.dev/assistant/moss","properties":{"description":"Your assistant. More."}},` +
-			`{"id":"substrate.reamde.dev/assistant/architect","properties":{"hiddenFromChat":true}}]}`,
-		kindProvider: `{"records":[{"id":"anthropic","properties":{"apiKey":"<redacted>"}},{"id":"openai","properties":{}}]}`,
-		// The applets list fails: the rest stands, and the failure is named.
-	}}
+	api := &overviewAPI{
+		pages: map[string]string{
+			kindRepository: `{"records":[{"id":"ada.example.com","properties":{"authority":"ada.example.com"}}]}`,
+			kindKind: `{"records":[` +
+				`{"id":"ada.example.com/garden/plant","properties":{"description":"A plant. It grows."}},` +
+				`{"id":"ada.example.com/garden/bed","properties":{"purpose":"supporting"}},` +
+				`{"id":"substrate.reamde.dev/core/kind","properties":{"purpose":"internal"}}]}`,
+			kindPackage: `{"records":[{"id":"substrate.reamde.dev/core","properties":{"source":"builtin"}},` +
+				`{"id":"ada.example.com/garden","properties":{"source":"installed"}}]}`,
+			kindAgent: `{"records":[{"id":"substrate.reamde.dev/assistant/moss","properties":{"description":"Your assistant. More."}},` +
+				`{"id":"substrate.reamde.dev/assistant/architect","properties":{"hiddenFromChat":true}}]}`,
+			kindProvider: `{"records":[{"id":"anthropic","properties":{"apiKey":"<redacted>"}},{"id":"openai","properties":{}}]}`,
+		},
+		// The triggers count fails: the rest stands, and the failure is named.
+		failCountFor: kindTrigger,
+	}
 	s := NewServer("substrate", "test")
 	_, m := handle(t, s, api, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"overview","arguments":{}}}`, "")
 	text := m["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
@@ -235,7 +234,7 @@ func TestTheOverviewNamesTheAuthorityAndWhatTheOwnerHas(t *testing.T) {
 	if got.Waiting["changeRequests"] != float64(3) {
 		t.Fatalf("waiting = %v", got.Waiting)
 	}
-	if len(got.Unread) != 1 || !strings.HasPrefix(got.Unread[0], "applets:") {
+	if len(got.Unread) != 1 || !strings.HasPrefix(got.Unread[0], "triggers:") {
 		t.Fatalf("unread = %v", got.Unread)
 	}
 	for _, req := range api.got {

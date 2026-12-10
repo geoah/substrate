@@ -117,7 +117,6 @@
   "samples.substrate.reamde.dev/tasks/project": "all",
   "samples.substrate.reamde.dev/tasks/task": "all",
   "samples.substrate.reamde.dev/tasks/tasklog": "all",
-  "substrate.reamde.dev/applets/applet": "all",
   "substrate.reamde.dev/clinical/allergy": "all",
   "substrate.reamde.dev/clinical/appointment": "all",
   "substrate.reamde.dev/clinical/communication": "all",

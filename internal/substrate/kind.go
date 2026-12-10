@@ -32,7 +32,7 @@ type KindInfo struct {
 	// map it always was.
 	Definition map[string]any `json:"definition"`
 	// Control is the control class of a control kind (decision 0276):
-	// `triggers`, `policies`, `providers`, `settings`, `applets`,
+	// `triggers`, `policies`, `providers`, `settings`,
 	// `declarations`, `actors` or `roles`, which a role's rule reaches only
 	// by naming the kind; `sign-in` for sign-in material, held the same way.
 	// Absent for every other kind.

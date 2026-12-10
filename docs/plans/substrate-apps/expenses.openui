@@ -1,0 +1,103 @@
+# name: Expenses
+# icon: wallet
+# description: What you paid for, in euros, by category and month, and what was paid back.
+root = Stack([header, monthBar, stats, quickAdd, filters, views, addModal, editModal, savedNote], "column", "l")
+$monthOffset = 0
+$search = ""
+$category = "all"
+$qSummary = ""
+$qAmount = ""
+$qCategory = "groceries"
+$showAdd = false
+$showEdit = false
+$saved = false
+$summary = ""
+$amount = ""
+$newCategory = "groceries"
+$paid = ""
+$reimbursed = "no"
+$notes = ""
+$editId = ""
+$editSummary = ""
+$editAmount = ""
+$editCategory = ""
+$editPaid = ""
+$editReimbursed = "no"
+$editNotes = ""
+monthStart = @AddMonths(@StartOf(@Today(), "month"), $monthOffset)
+monthEnd = @AddMonths(monthStart, 1)
+monthList = Query("list_records", {kind: "~/money/expense", where: {category: $category == "all" ? null : $category, paidDate: {gte: monthStart, lt: monthEnd}}, search: $search, orderBy: "paidDate:desc", first: 500}, {rows: [], count: 0})
+monthAll = Query("list_records", {kind: "~/money/expense", where: {paidDate: {gte: monthStart, lt: monthEnd}}, orderBy: "paidDate", first: 5000}, {rows: [], count: 0})
+quickCreate = Mutation("create_record", {kind: "~/money/expense", properties: {summary: $qSummary, amount: $qAmount * 1, category: $qCategory, paidDate: @Today(), reimbursed: false}})
+createExpense = Mutation("create_record", {kind: "~/money/expense", properties: {summary: $summary, amount: $amount * 1, category: $newCategory, paidDate: $paid == "" ? @Today() : $paid, reimbursed: $reimbursed == "yes", notes: $notes == "" ? null : $notes}})
+updateExpense = Mutation("update_record", {kind: "~/money/expense", id: $editId, properties: {summary: $editSummary, amount: $editAmount * 1, category: $editCategory, paidDate: $editPaid == "" ? @Today() : $editPaid, reimbursed: $editReimbursed == "yes", notes: $editNotes == "" ? null : $editNotes}})
+deleteExpense = Mutation("delete_record", {kind: "~/money/expense", id: $editId})
+header = Stack([CardHeader("Expenses", "What you paid for, in euros, and what was paid back."), Button("Add expense", @Set($showAdd, true), "primary")], "row", "m", "center", "between")
+monthBar = Stack([InlineHeader(@FormatDate(monthStart, "month"), $monthOffset == 0 ? "This month" : "An earlier or later month"), Buttons([Button("Previous", @Set($monthOffset, $monthOffset - 1), "secondary", "normal", "small"), Button("This month", @Set($monthOffset, 0), "tertiary", "normal", "small"), Button("Next", @Set($monthOffset, $monthOffset + 1), "secondary", "normal", "small")])], "row", "m", "center", "between", true)
+spent = @Sum(monthAll.rows.amountNumber)
+paidBack = @Sum(@Filter(monthAll.rows, "reimbursed", "==", true).amountNumber)
+stats = OverviewCardBlock([spentCard, backCard, netCard, countCard], "grid", true)
+spentCard = OverviewCardItem("spent", IconText(Icon("wallet", "finance"), "info", "m", "Spent", "This month", false, "horizontal"), MetricIndicatorInline(@Format(spent, "currency", 2, "EUR"), "in total"))
+backCard = OverviewCardItem("back", IconText(Icon("undo-2", "arrows"), "success", "m", "Paid back", "Reimbursed", false, "horizontal"), MetricIndicatorInline(@Format(paidBack, "currency", 2, "EUR"), "returned"))
+netCard = OverviewCardItem("net", IconText(Icon("calculator", "finance"), "warning", "m", "Your cost", "Spent less paid back", false, "horizontal"), MetricIndicatorInline(@Format(spent - paidBack, "currency", 2, "EUR"), "net"))
+countCard = OverviewCardItem("count", IconText(Icon("receipt", "finance"), "neutral", "m", "Expenses", "Recorded", false, "horizontal"), MetricIndicatorInline("" + monthAll.count, monthAll.count == 1 ? "expense" : "expenses"))
+quickAdd = Card([InlineHeader("Quick add", "Saved as paid today"), quickError, quickForm], "sunk")
+quickError = quickCreate.status == "error" ? Callout("error", "Couldn't add the expense", quickCreate.error) : null
+quickForm = Form("quick", quickButtons, [qSummaryField, qAmountField, qCategoryField])
+qSummaryField = FormControl("What for", Input("qSummary", "Coffee, train ticket...", "text", {required: true}, $qSummary))
+qAmountField = FormControl("Amount (EUR)", Input("qAmount", "0.00", "number", {required: true, numeric: true, min: 0}, $qAmount))
+qCategoryField = FormControl("Category", Select("qCategory", categoryItems, null, {required: true}, $qCategory))
+quickButtons = Buttons([Button("Add", Action([@Run(quickCreate), @Run(monthList), @Run(monthAll), @Reset($qSummary, $qAmount), @Set($saved, true)]), "primary")])
+catGroceries = SelectItem("groceries", "Groceries")
+catEatingout = SelectItem("eatingout", "Eating out")
+catTransport = SelectItem("transport", "Transport")
+catHousing = SelectItem("housing", "Housing")
+catUtilities = SelectItem("utilities", "Utilities")
+catHealth = SelectItem("health", "Health")
+catShopping = SelectItem("shopping", "Shopping")
+catEntertainment = SelectItem("entertainment", "Entertainment")
+catTravel = SelectItem("travel", "Travel")
+catOther = SelectItem("other", "Other")
+categoryItems = [catGroceries, catEatingout, catTransport, catHousing, catUtilities, catHealth, catShopping, catEntertainment, catTravel, catOther]
+filters = Stack([searchField, categoryField], "row", "m", "end", "start", true)
+searchField = FormControl("Search", Input("search", "What you paid for", "text", null, $search))
+categoryField = FormControl("Category", Select("categoryFilter", [SelectItem("all", "All categories"), catGroceries, catEatingout, catTransport, catHousing, catUtilities, catHealth, catShopping, catEntertainment, catTravel, catOther], null, null, $category))
+views = Tabs([TabItem("list", "List", [listBody]), TabItem("category", "By category", [categoryBody]), TabItem("day", "By day", [dayBody])])
+listBody = monthAll.count == 0 ? emptyState : monthList.count == 0 ? noMatch : expenseTable
+emptyState = TextCallout("neutral", "No expenses this month", "Use Quick add or Add expense to record what you paid.")
+noMatch = TextCallout("neutral", "No expenses match", "Try another category or search.")
+expenseTable = Table([Col("What for", monthList.rows.summary), Col("Amount", amounts), Col("Category", categoryTags), Col("Paid", paidDays), Col("Paid back", backTags), Col("", rowActions, "action")])
+amounts = @Each(monthList.rows, "e", @Format(e.amountNumber, "currency", 2, "EUR"))
+categoryTags = @Each(monthList.rows, "e", Tag(e.category == "groceries" ? "Groceries" : e.category == "eatingout" ? "Eating out" : e.category == "transport" ? "Transport" : e.category == "housing" ? "Housing" : e.category == "utilities" ? "Utilities" : e.category == "health" ? "Health" : e.category == "shopping" ? "Shopping" : e.category == "entertainment" ? "Entertainment" : e.category == "travel" ? "Travel" : e.category == "other" ? "Other" : "", null, "sm", "info"))
+paidDays = @Each(monthList.rows, "e", e.paidDate == null ? "" : @FormatDate(e.paidDate, "short"))
+backTags = @Each(monthList.rows, "e", Tag(e.reimbursed == true ? "Paid back" : "No", null, "sm", e.reimbursed == true ? "success" : "neutral"))
+rowActions = @Each(monthList.rows, "e", Buttons([Button("Edit", Action([@Set($editId, e.id), @Set($editSummary, "" + e.summary), @Set($editAmount, e.amountNumber == null ? "" : "" + e.amountNumber), @Set($editCategory, e.category), @Set($editPaid, e.paidDate == null ? "" : "" + e.paidDate), @Set($editReimbursed, e.reimbursed == true ? "yes" : "no"), @Set($editNotes, e.notes == null ? "" : "" + e.notes), @Set($showEdit, true)]), "secondary", "normal", "small"), Button("Delete", Action([@Set($editId, e.id), @Run(deleteExpense), @Run(monthList), @Run(monthAll)]), "tertiary", "destructive", "small")]))
+byCategory = @Sort(@GroupBy(monthAll.rows, "category", "amountNumber", "sum"), "value", "desc")
+categoryLabels = @Each(byCategory, "g", g.key == "groceries" ? "Groceries" : g.key == "eatingout" ? "Eating out" : g.key == "transport" ? "Transport" : g.key == "housing" ? "Housing" : g.key == "utilities" ? "Utilities" : g.key == "health" ? "Health" : g.key == "shopping" ? "Shopping" : g.key == "entertainment" ? "Entertainment" : g.key == "travel" ? "Travel" : "Other")
+categoryBody = monthAll.count == 0 ? emptyState : categoryChart
+categoryChart = HorizontalBarChart(categoryLabels, [Series("Euros", @Round(byCategory.value, 2))])
+byDay = @Bucket(monthAll.rows, "paidDate", "day", "amountNumber", "sum")
+dayBody = monthAll.count == 0 ? emptyState : dayChart
+dayChart = BarChart(@Each(byDay, "d", @FormatDate(d.key, "short")), [Series("Euros", @Round(byDay.value, 2))])
+addModal = Modal("Add expense", $showAdd, [addError, addForm])
+addError = createExpense.status == "error" ? Callout("error", "Couldn't add the expense", createExpense.error) : null
+addForm = Form("add", addButtons, [summaryField, amountField, newCategoryField, paidField, reimbursedField, notesField])
+summaryField = FormControl("What for", Input("summary", "What you paid for", "text", {required: true}, $summary))
+amountField = FormControl("Amount (EUR)", Input("amount", "0.00", "number", {required: true, numeric: true, min: 0}, $amount))
+newCategoryField = FormControl("Category", Select("category", categoryItems, null, {required: true}, $newCategory))
+paidField = FormControl("Day paid", Input("paid", "YYYY-MM-DD", "text", {pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, $paid), "Leave empty for today")
+reimbursedField = FormControl("Paid back", Select("reimbursed", backItems, null, {required: true}, $reimbursed))
+backItems = [SelectItem("no", "Not paid back"), SelectItem("yes", "Paid back")]
+notesField = FormControl("Notes", TextArea("notes", "Anything else to remember", 3, null, $notes))
+addButtons = Buttons([Button("Add", Action([@Run(createExpense), @Run(monthList), @Run(monthAll), @Reset($summary, $amount, $newCategory, $paid, $reimbursed, $notes), @Set($showAdd, false), @Set($saved, true)]), "primary"), Button("Cancel", @Set($showAdd, false), "secondary")])
+editModal = Modal("Edit expense", $showEdit, [editError, editForm])
+editError = updateExpense.status == "error" ? Callout("error", "Couldn't save the expense", updateExpense.error) : null
+editForm = Form("edit", editButtons, [editSummaryField, editAmountField, editCategoryField, editPaidField, editReimbursedField, editNotesField])
+editSummaryField = FormControl("What for", Input("summary", "What you paid for", "text", {required: true}, $editSummary))
+editAmountField = FormControl("Amount (EUR)", Input("amount", "0.00", "number", {required: true, numeric: true, min: 0}, $editAmount))
+editCategoryField = FormControl("Category", Select("category", categoryItems, null, {required: true}, $editCategory))
+editPaidField = FormControl("Day paid", Input("paid", "YYYY-MM-DD", "text", {pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, $editPaid), "Leave empty for today")
+editReimbursedField = FormControl("Paid back", Select("reimbursed", backItems, null, {required: true}, $editReimbursed))
+editNotesField = FormControl("Notes", TextArea("notes", "Anything else to remember", 3, null, $editNotes))
+editButtons = Buttons([Button("Save", Action([@Run(updateExpense), @Run(monthList), @Run(monthAll), @Set($showEdit, false), @Set($saved, true)]), "primary"), Button("Delete", Action([@Run(deleteExpense), @Run(monthList), @Run(monthAll), @Set($showEdit, false)]), "secondary", "destructive"), Button("Cancel", @Set($showEdit, false), "tertiary")])
+savedNote = Callout("success", "Saved", "Your expenses are up to date.", $saved)

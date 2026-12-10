@@ -448,7 +448,7 @@ vocabulary is and who may do what
 ([0276](decisions/0276-one-check-holds-every-hand-that-writes-and-one-list-names-the-control-kinds.md)):
 triggers; policies; AI providers and the
 models they offer; a package's settings, the kinds its bundle takes as
-inputs, and the accounts that connect it; applets; declarations, with
+inputs, and the accounts that connect it; declarations, with
 the overrides that stand in for a key of one (a kind's `core/retention`, an
 agent's `llm/agentbudget`); actors; and roles. A kind's description says its class (`control`, with `sign-in`
 for sign-in material). A rule reaches one only by naming that kind; `*`
@@ -604,7 +604,6 @@ for that token once the answer has begun:
 | `POST …/core/function/{name}/call` | answered from its start | the function's reply, one frame of at most 8 MiB |
 | `POST …/core/agent/{name}/call` | answered from its start | one turn's result |
 | `* /mcp` | answered from its start | one buffered answer; a tool's result at most 32 KiB |
-| `POST …/applets/applet/{id}/render`, `/preview`, `/act` | answered from its start | one render or one act |
 | `GET /tokens`, `GET …/core/trigger/status`, `GET …/core/trigger/{id}/parked`, `GET /api/v1/sync/status`, `GET …/core/bundle/status`, `GET …/core/trait/{id}/implementors`, `GET /api/v1/units` | answered from its start | one list, unpaged, read whole when the request starts |
 | `GET /api/v1/catalog`, `GET /api/v1/catalog/{id}`, `GET /api/v1/vocabulary/upgrade` | answered from its start | the catalog this server ships |
 | Every other route that takes a token | answered from its start | one answer to one request: a write, a mint, an approval, an apply |

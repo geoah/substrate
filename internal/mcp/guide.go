@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/geoah/substrate/internal/applet"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
@@ -29,12 +28,10 @@ type Topic struct {
 }
 
 // topicNames is the guide's order: the data first, then the shape, then the
-// machinery. Every name but applets is a file under guide/; applets is the
-// applet package's own guide, so the format it describes and the checks that
-// hold it ship together.
+// machinery. Each name is a file under guide/.
 var topicNames = []string{
 	"records", "query", "vocabulary", "traits", "packages",
-	"agents", "automation", "observations", "console", "applets",
+	"agents", "automation", "observations", "console",
 }
 
 // guideScheme prefixes a topic's resource URI.
@@ -44,15 +41,11 @@ const guideScheme = "substrate://guide/"
 var Topics = func() []Topic {
 	out := make([]Topic, 0, len(topicNames))
 	for _, name := range topicNames {
-		text := applet.Guide
-		if name != "applets" {
-			b, err := guideFiles.ReadFile("guide/" + name + ".md")
-			if err != nil {
-				panic("mcp: the guide names " + name + " and ships no file for it")
-			}
-			text = string(b)
+		b, err := guideFiles.ReadFile("guide/" + name + ".md")
+		if err != nil {
+			panic("mcp: the guide names " + name + " and ships no file for it")
 		}
-		out = append(out, parseTopic(name, text))
+		out = append(out, parseTopic(name, string(b)))
 	}
 	return out
 }()
@@ -99,7 +92,7 @@ func guideTool() Tool {
 			"agents ask. query: filters, search, windows, aggregates. vocabulary: declaring packages and kinds, property types, " +
 			"changing a kind safely. traits: what each trait gives a kind. packages: the catalog, samples, providers, inputs. " +
 			"agents: Moss, the owner's agents, LLM providers. automation: functions, triggers, policies. observations: metrics " +
-			"and units. console: the console's views. applets: building an applet.",
+			"and units. console: the console's views.",
 		Input: object(map[string]any{
 			"topic": enum("the topic to read; absent lists them", topicNames...),
 		}),
@@ -142,7 +135,7 @@ func overviewTool() Tool {
 		Title: "Start here",
 		Description: "Start here: one read of the owner's substrate. It answers the repository's name and its own namespace, ~ " +
 			"(the home of every package the owner declares), each package with its source (builtin and published ones are read-only, installed ones are the owner's) and " +
-			"how many kinds it holds, the agents (Moss, substrate.reamde.dev/assistant/moss, is the owner's assistant), the applets, the " +
+			"how many kinds it holds, the agents (Moss, substrate.reamde.dev/assistant/moss, is the owner's assistant), the " +
 			"LLM providers and whether each has its key, how many functions and triggers there are, what waits on the owner, and the " +
 			"guide's topics.",
 		Input: object(map[string]any{}),
@@ -225,13 +218,6 @@ func overview(ctx context.Context, api API) map[string]any {
 		agents = append(agents, entry)
 	}
 	out["agents"] = agents
-
-	applets := []map[string]any{}
-	for _, a := range page("applets", applet.Kind, nil, 100) {
-		name, _ := a.Properties["name"].(string)
-		applets = append(applets, map[string]any{"applet": a.ID, "name": name, "link": "/applets/" + a.ID})
-	}
-	out["applets"] = applets
 
 	providers := []map[string]any{}
 	for _, p := range page("providers", kindProvider, nil, 50) {
@@ -368,7 +354,7 @@ var Prompts = []Prompt{
 		Text: func(string) string {
 			return "Call overview, then tell me in a few short lines what my substrate holds: my own collections " +
 				"(the packages under my authority and the catalogues I installed, with their primary kinds), the agents " +
-				"and applets I have, and anything waiting on me (change requests to decide, questions agents asked). " +
+				"I have, and anything waiting on me (change requests to decide, questions agents asked). " +
 				"Then offer two or three things you could do next."
 		},
 	},
@@ -382,17 +368,6 @@ var Prompts = []Prompt{
 				"describe_kind for any that might fit). Prefer extending a kind that fits, or importing a sample from the " +
 				"catalog, over a near-duplicate. Ask me any choice that changes the shape. Then preview the batch with " +
 				"apply plan true, show me the kinds and properties in plain words, and apply only when I say so."
-		},
-	},
-	{
-		Name: "new_applet", Title: "Build an applet",
-		Description: "Build an applet, a small phone-first app over the owner's records.",
-		Argument:    "what", ArgumentDescription: "what the applet is for, such as logging my runs",
-		Text: func(what string) string {
-			return "Build me an applet for " + orAsk(what, "something I do often") + ". Read the guide topic applets " +
-				"first, then the kinds it shows (describe_kind) and a few of their records (query). Ask me what I will " +
-				"mostly do with it if that is not clear. Write it with write, preview every screen with applets op " +
-				"preview against real records, fix every problem, and give me its link, /applets/<id>."
 		},
 	},
 	{

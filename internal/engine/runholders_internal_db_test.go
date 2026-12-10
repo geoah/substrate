@@ -135,7 +135,7 @@ def main(input, host):
 			"permissions": map[string]any{"writes": []any{vocabulary.CoreKind("package"), vocabulary.CoreKind("kind")}},
 		}),
 		agent("previewer", map[string]any{
-			"tools":       []any{tool(vocabulary.HostFunctionAppletPreview)},
+			"tools":       []any{tool(vocabulary.HostFunctionQuery)},
 			"permissions": map[string]any{"reads": reads(note)},
 		}),
 		vocabulary.FunctionManifest(pkg, "reader", map[string]any{

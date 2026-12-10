@@ -2706,8 +2706,6 @@ func (l *agentLoop) dispatch(ctx context.Context, c *toolRun) (string, bool) {
 		return l.dispatchVocabulary(ctx, c, args)
 	case tool.builtin == vocabulary.AgentToolEdit:
 		return l.dispatchEdit(ctx, c, args)
-	case tool.builtin == vocabulary.AgentToolAppletPreview:
-		return l.dispatchAppletPreview(ctx, args)
 	case tool.builtin == vocabulary.AgentToolSchedule:
 		return l.dispatchSchedule(ctx, c, args)
 	case tool.mcp != nil && tool.mcp.approval == vocabulary.FunctionApprovalRequired:

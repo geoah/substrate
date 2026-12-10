@@ -1,0 +1,258 @@
+import {
+  BarButton,
+  NavBar,
+  ProblemBox,
+  Spinner,
+  useRecord,
+  useSubstrate,
+} from "@substrate/react"
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react"
+import { AppKind, appTitle, hasProgram } from "../package"
+import {
+  AppFrame,
+  AppRenderer,
+  createToolProvider,
+  isFatal,
+  isLibraryId,
+  libraryMetaOf,
+  SAMPLE_PROGRAM,
+  type ProgramError,
+} from "../runtime"
+import { AppIcon } from "./AppIcon"
+
+function Notice(props: {
+  tone: "informative" | "caution"
+  title: string
+  message: React.ReactNode
+}) {
+  return (
+    <div className="overflow-hidden rounded-[10px] bg-card">
+      <ProblemBox
+        tone={props.tone}
+        title={props.title}
+        message={props.message}
+      />
+    </div>
+  )
+}
+
+/** How much of the window's top the bar covers: a heading under it is not
+ * on the screen. */
+const BAR_PX = 60
+
+/** Whether the app draws its own name as a heading that is on the screen
+ * now. An app's head is its name in large type, and the bar above would
+ * say it a second time: the bar leaves its copy out while the app's own is
+ * in sight, and shows it once that has scrolled away, as a large title
+ * and its bar do. An app with no such heading keeps the bar's. */
+function useNameOnScreen(
+  screen: RefObject<HTMLElement | null>,
+  name: string
+): boolean {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    const root = screen.current
+    const want = name.trim().toLowerCase()
+    if (!root || want === "" || typeof IntersectionObserver === "undefined")
+      return
+    let seen: IntersectionObserver | undefined
+    let watched: Element | null = null
+    // The program draws after its queries answer, and again as it is
+    // used: the heading is looked for each time what is drawn changes.
+    const look = () => {
+      const heading =
+        [
+          ...root.querySelectorAll(
+            '[data-app-renderer] [role="heading"], [data-app-renderer] :is(h1, h2)'
+          ),
+        ].find(
+          (h) =>
+            !h.closest("dialog") && h.textContent?.trim().toLowerCase() === want
+        ) ?? null
+      if (heading === watched) return
+      seen?.disconnect()
+      watched = heading
+      if (!heading) {
+        setShown(false)
+        return
+      }
+      seen = new IntersectionObserver(
+        (entries) => setShown(entries.some((e) => e.isIntersecting)),
+        { rootMargin: `-${BAR_PX}px 0px 0px 0px` }
+      )
+      seen.observe(heading)
+    }
+    look()
+    const drawn = new MutationObserver(look)
+    drawn.observe(root, { childList: true, subtree: true })
+    return () => {
+      drawn.disconnect()
+      seen?.disconnect()
+    }
+  }, [screen, name])
+  return shown
+}
+
+/** One app, full width under a slim bar: its icon and name, Edit App (its
+ * build, named so it never reads as a row's own Edit) and back. An app with no program yet draws the library's sample,
+ * said as such; one saved under another library version says so. */
+export function AppScreen(props: {
+  id: string
+  onBack: () => void
+  onEdit: () => void
+}) {
+  const read = useRecord(AppKind, props.id)
+  const { client } = useSubstrate()
+  const tools = useMemo(() => createToolProvider(client), [client])
+  const [errors, setErrors] = useState<ProgramError[]>([])
+  const [inspectSources, setInspectSources] = useState(false)
+  const screen = useRef<HTMLDivElement>(null)
+  const named = useNameOnScreen(screen, read.value ? appTitle(read.value) : "")
+
+  const app = read.value
+  const showSources =
+    !!app &&
+    hasProgram(app.program) &&
+    isLibraryId(app.library) &&
+    libraryMetaOf(app.library).id === "openui-dashboard"
+
+  if (!app) {
+    return (
+      <div className="w-full" data-screen="app">
+        <NavBar onBack={props.onBack} backLabel="Apps" />
+        <div className="mx-auto max-w-2xl px-4">
+          {read.state === "loading" ? (
+            <div className="flex justify-center py-16 text-secondary">
+              <Spinner />
+            </div>
+          ) : read.state === "failed" ? (
+            <div className="py-8">
+              <div className="overflow-hidden rounded-[10px] bg-card">
+                <ProblemBox
+                  title="Couldn't read this app"
+                  message={read.words}
+                  action={{ title: "Try Again", onClick: read.retry }}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="py-16 text-center">
+              <p className="text-[17px] font-semibold">No such app</p>
+              <p className="mt-1 text-[15px] text-secondary">
+                This app is not in your repository: it was deleted, or the
+                address is wrong.
+              </p>
+              <button
+                type="button"
+                onClick={props.onBack}
+                className="mt-4 min-h-11 text-[15px] font-semibold text-accent-text"
+              >
+                Back to Apps
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  const built = hasProgram(app.program)
+  const drawnWith = libraryMetaOf(app.library)
+  // A library this build does not draw at all is said by the renderer, in
+  // place of the program; Edit App builds the app again.
+  const gone = built && !isLibraryId(app.library)
+  const otherLibrary =
+    built && !gone && app.libraryVersion !== drawnWith.version
+  // Data problems the renderer says itself, beside the program; a fatal
+  // one it says in place of the program. These are what is wrong with the
+  // program's text.
+  const programProblems = errors.filter(
+    (e) => (e.source === "parser" || e.source === "runtime") && !isFatal(e)
+  )
+
+  return (
+    // Less room under an app than under the other screens: what floats in
+    // an app (its bar of screens) rests this far above the window's foot.
+    <div ref={screen} className="w-full pb-4" data-screen="app">
+      <NavBar
+        title={
+          // Still the page's heading for a screen reader while the app's
+          // own name is in sight: only what is seen is left out.
+          <span
+            className={`inline-flex max-w-full items-center gap-2 transition-opacity duration-200 ${named ? "opacity-0" : ""}`}
+            data-app-title={named ? "under" : "bar"}
+          >
+            <AppIcon name={app.icon} />
+            <span className="truncate">{appTitle(app)}</span>
+          </span>
+        }
+        onBack={props.onBack}
+        backLabel="Apps"
+        actions={
+          <div className="flex items-center gap-2">
+            {showSources && (
+              <BarButton
+                prominent={inspectSources}
+                aria-pressed={inspectSources}
+                onClick={() => setInspectSources((open) => !open)}
+              >
+                Sources
+              </BarButton>
+            )}
+            <BarButton onClick={props.onEdit}>Edit App</BarButton>
+          </div>
+        }
+      />
+      <AppFrame
+        library={built ? app.library : undefined}
+        above={
+          (!built || otherLibrary) && (
+            <>
+              {!built && (
+                <Notice
+                  tone="informative"
+                  title="Not built yet"
+                  message="This app has no program yet, so this is a sample of what the component library draws, over no records of yours. Edit App builds it."
+                />
+              )}
+              {otherLibrary && (
+                <Notice
+                  tone="caution"
+                  title="Saved for another library version"
+                  message={`This app was written for ${app.library || "(no library)"} ${app.libraryVersion || "(no version)"}, and this is ${drawnWith.id} ${drawnWith.version}. A component whose arguments moved may draw differently; Edit App rebuilds it.`}
+                />
+              )}
+            </>
+          )
+        }
+        below={
+          programProblems.length > 0 && (
+            <Notice
+              tone="caution"
+              title="The program has problems"
+              message={
+                <ul className="list-disc space-y-1 pl-5">
+                  {programProblems.map((e, i) => (
+                    <li key={i}>
+                      {e.statementId ? `${e.statementId}: ` : ""}
+                      {e.message}
+                    </li>
+                  ))}
+                </ul>
+              }
+            />
+          )
+        }
+      >
+        <AppRenderer
+          program={built ? app.program : SAMPLE_PROGRAM}
+          library={built ? app.library || "none" : undefined}
+          toolProvider={tools}
+          inspectSources={showSources && inspectSources}
+          onInspectSourcesChange={setInspectSources}
+          onErrors={setErrors}
+        />
+      </AppFrame>
+    </div>
+  )
+}

@@ -78,8 +78,6 @@ API call that completes a task.
 - [Functions and the host SDK](functions.md)
 - [Agents](agents.md) — assistants that read your records and write back
   through the same API; this part is experimental
-- [Applets](applets.md) — small apps over your records that Moss builds when
-  you ask, drawn as A2UI screens the substrate runs; experimental
 - [The bundles catalog](bundles-catalog.md)
 - [Publishing a package](publishing.md): one of your packages under a domain
   you control, served for another server to install

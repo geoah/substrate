@@ -1,6 +1,6 @@
 /** The sidebar: the repository at the top (the one account menu: settings,
  * theme, sign out), the search that opens ⌘K, the places (Home, All data,
- * Applets, Agents, Tools, Providers, and Observations after Applets where a kind
+ * Agents, Tools, Providers, and Observations where a kind
  * records measurements), then the collections grouped the way a
  * person meets them (one group per package, one "From <Provider>" per
  * provider) and, at the foot, History, Settings and the Technical details
@@ -24,7 +24,6 @@ import {
 } from "@tanstack/react-router"
 import {
   ActivityIcon,
-  AppWindowIcon,
   ArrowDownIcon,
   ArrowUpIcon,
   BotIcon,
@@ -117,7 +116,6 @@ function useCloseOnPhone(): () => void {
 type Place =
   | "/"
   | "/data"
-  | "/applets"
   | "/observations"
   | "/agents"
   | "/tools"
@@ -697,12 +695,6 @@ export function AppSidebar({
         <nav aria-label="Places" className="flex flex-col">
           <NavRow to="/" icon={HomeIcon} label="Home" />
           <NavRow to="/data" icon={DatabaseIcon} label="All data" />
-          <NavRow
-            to="/applets"
-            icon={AppWindowIcon}
-            label="Applets"
-            stage="alpha"
-          />
           <ObservationsRow />
           <NavRow to="/agents" icon={BotIcon} label="Agents" stage="beta" />
           <NavRow to="/tools" icon={WrenchIcon} label="Tools" />

@@ -4,34 +4,92 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
 	"testing"
 
 	"github.com/geoah/substrate/internal/applet"
 	"github.com/geoah/substrate/internal/engine"
-	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/testdb"
-	"github.com/geoah/substrate/internal/vocabulary"
 )
 
-// preRuntimeTree is the shipped tree with the applets package as its first
-// version declared it: no runtime, so every applet was A2UI screens.
-func preRuntimeTree(t *testing.T) string {
+const appletsV1YAML = `kind: substrate.reamde.dev/core/package
+metadata:
+  id: substrate.reamde.dev/applets
+data:
+  authority: substrate.reamde.dev
+  package: applets
+  stability: experimental
+  version: 1
+---
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/applets/applet
+data:
+  authority: substrate.reamde.dev
+  package: applets
+  description: >-
+    An applet over the owner's records.
+  purpose: internal
+  names:
+    singular: applet
+  displayTemplate: "{name}"
+  properties:
+    name:
+      type: string
+      required: true
+      description: the applet's name
+    screens:
+      type: json
+      description: the applet's screens
+`
+
+const appletsV2YAML = `kind: substrate.reamde.dev/core/package
+metadata:
+  id: substrate.reamde.dev/applets
+data:
+  authority: substrate.reamde.dev
+  package: applets
+  stability: experimental
+  version: 2
+---
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/applets/applet
+data:
+  authority: substrate.reamde.dev
+  package: applets
+  description: >-
+    An applet over the owner's records.
+  purpose: internal
+  names:
+    singular: applet
+  displayTemplate: "{name}"
+  properties:
+    name:
+      type: string
+      required: true
+      description: the applet's name
+    runtime:
+      type: enum
+      required: true
+      values:
+        - value: a2ui
+          label: A2UI
+      description: what draws the applet's screens
+    screens:
+      type: json
+      description: the applet's screens
+`
+
+// appletMigrationTree returns a copy of the shipped tree with the legacy
+// applets package installed at either v1 (pre-runtime) or v2 (required runtime).
+func appletMigrationTree(t *testing.T, appletsYAML string) string {
 	t.Helper()
 	tree := shippedTree(t)
-	path := filepath.Join(tree, vocabulary.PackageApplets, "applets.yaml")
-	raw, err := os.ReadFile(path)
-	if err != nil {
+	dir := filepath.Join(tree, "substrate.reamde.dev", "applets")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	doc := regexp.MustCompile(`(?m)^  version: \d+$`).ReplaceAllString(string(raw), "  version: 1")
-	start := strings.Index(doc, "    runtime:\n")
-	end := strings.Index(doc, "    description:\n      type: text")
-	if start < 0 || end < start {
-		t.Fatal("the shipped applet kind declares no runtime to take away")
-	}
-	if err := os.WriteFile(path, []byte(doc[:start]+doc[end:]), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "applets.yaml"), []byte(appletsYAML), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return tree
@@ -46,7 +104,7 @@ func TestRepositoryMigrationNamesTheRuntimeOfEveryApplet(t *testing.T) {
 	dsn, root := engine.MigratedDSN(t), t.TempDir()
 	repo := testdb.Repository(t)
 
-	svc := openTree(t, dsn, preRuntimeTree(t), engine.WithDataRoot(root))
+	svc := openTree(t, dsn, appletMigrationTree(t, appletsV1YAML), engine.WithDataRoot(root))
 	if _, err := svc.CreateRepository(ctx, repo); err != nil {
 		t.Fatalf("create on binary N: %v", err)
 	}
@@ -71,7 +129,7 @@ func TestRepositoryMigrationNamesTheRuntimeOfEveryApplet(t *testing.T) {
 	_ = svc.Close()
 
 	// Binary N+1.
-	svc = openTree(t, dsn, shippedTree(t), engine.WithDataRoot(root))
+	svc = openTree(t, dsn, appletMigrationTree(t, appletsV2YAML), engine.WithDataRoot(root))
 	ds, err = svc.Dataset(ctx, repo)
 	if err != nil {
 		t.Fatalf("open on binary N+1: %v", err)
@@ -95,13 +153,8 @@ func TestRepositoryMigrationNamesTheRuntimeOfEveryApplet(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, st := range statuses {
-		if st.ID == vocabulary.PackageApplets && st.Quarantined {
+		if st.ID == "substrate.reamde.dev/applets" && st.Quarantined {
 			t.Fatalf("the applets package is quarantined: %s", st.QuarantineReason)
 		}
-	}
-	// The applet renders on the runtime it now names.
-	frame, err := (&applet.Runtime{Data: ds}).Render(ctx, mustGet(t, ds, applet.Kind, "books"), substrate.AppletRenderInput{})
-	if err != nil || frame.Applet.Runtime != applet.RuntimeA2UI {
-		t.Fatalf("render: %+v %v", frame, err)
 	}
 }

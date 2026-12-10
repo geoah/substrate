@@ -1,0 +1,23 @@
+# name: Spending
+# icon: wallet
+# description: How much you spend, on what, month by month, and your biggest expenses.
+root = Dashboard([filters, lead, trends, detail])
+$range = "12m"
+read = Query("list_records", {kind: "~/money/expense", date: "paidDate", range: $range, orderBy: "paidDate:desc", first: 5000}, {rows: [], count: 0})
+before = Query("list_records", {kind: "~/money/expense", date: "paidDate", range: $range, period: "previous", first: 5000}, {rows: [], count: 0})
+eur = {type: "currency", currency: "EUR"}
+eurPrecise = {type: "currency-precise", currency: "EUR"}
+total = @Sum(read.rows.amountNumber)
+totalBefore = @Sum(before.rows.amountNumber)
+reimbursedRows = @Filter(read.rows, "reimbursed", "==", true)
+reimbursedBefore = @Filter(before.rows, "reimbursed", "==", true)
+unit = $range == "7d" || $range == "30d" ? "day" : ($range == "90d" ? "week" : "month")
+byTime = @Bucket(read.rows, "paidDate", unit, "amountNumber", "sum")
+timeLabels = @Each(byTime, "m", unit == "month" ? @FormatDate(m.key + "-01", "month") : @FormatDate(m.key, "short"))
+byCategory = @Sort(@GroupBy(read.rows, "category", "amountNumber", "sum"), "value", "desc")
+catLabels = {groceries: "Groceries", eatingout: "Eating out", transport: "Transport", housing: "Housing", utilities: "Utilities", health: "Health", shopping: "Shopping", entertainment: "Entertainment", travel: "Travel", other: "Other"}
+biggest = @Top(read.rows, "amountNumber", 10)
+filters = FilterBar([DateRangeFilter($range, [{value: "7d", label: "Last 7 days"}, {value: "30d", label: "Last 30 days"}, {value: "90d", label: "Last 90 days"}, {value: "12m", label: "Last 12 months"}, {value: "ytd", label: "This year"}], "Paid"), CompareToggle("Previous period", true)])
+lead = Section("", [Kpis([Kpi("Total spent", total, eur, totalBefore, "down"), Kpi("Expenses", @Count(read.rows), "number", @Count(before.rows), "down"), Kpi("Average expense", @Count(read.rows) == 0 ? null : @Avg(read.rows.amountNumber), eurPrecise, @Count(before.rows) == 0 ? null : @Avg(before.rows.amountNumber), "down"), Kpi("Reimbursed", @Sum(reimbursedRows.amountNumber), eur, @Sum(reimbursedBefore.amountNumber), "up", "Paid back to you")])])
+trends = Section("Where the money goes", [Row([Card("Spending over time", [TimeSeries(timeLabels, [Series("Spent", byTime.value)], "bar", eur)], "two-thirds", "EUR"), Card("By category", [Bars(@Each(byCategory, "c", catLabels[c.category == null ? c.key : c.key]), [Series("Spent", byCategory.value)], eur, "horizontal")], "third", "EUR")])])
+detail = Section("Biggest expenses", [Row([Card("Top 10 expenses", [Table([Column("Expense", biggest.title, "primary"), Column("Category", @Each(biggest, "e", catLabels[e.category]), "chip"), Column("Paid", biggest.paidDate, "date"), Column("Amount", biggest.amountNumber, "bar", eurPrecise), Column("Reimbursed", @Each(biggest, "e", e.reimbursed ? "Yes" : "No"), "badge", null, {Yes: "good", No: "neutral"})], 10)], "full", "Largest single payments in the period")])])

@@ -1,0 +1,1500 @@
+/* Substrate Apps' own components (src/runtime/components). They read the
+ * theme OpenUI's kits set, ThemeProvider's --openui-* variables, so they
+ * follow its light and dark and sit beside the kits' components without a
+ * seam. The tokens are declared on each component's own root, not on the
+ * renderer: a custom property is computed where it is declared, and the
+ * theme's variables are set on an element inside the renderer. */
+.sa-tabs,
+.sa-dock,
+.sa-island,
+.sa-dialog,
+.sa-records,
+.sa-chips,
+.sa-image,
+.sa-rating,
+.sa-tags,
+.sa-progress,
+.sa-facts,
+.sa-notice,
+.sa-empty {
+  --sa-ink: var(
+    --openui-intelligent-ink,
+    var(--openui-text-neutral-primary, oklch(0.097 0 0))
+  );
+  --sa-muted: var(
+    --openui-intelligent-muted,
+    var(--openui-text-neutral-secondary, oklch(0.097 0 0 / 0.6))
+  );
+  --sa-canvas: var(
+    --openui-intelligent-canvas,
+    var(--openui-foreground, oklch(0.994 0 89.876))
+  );
+  --sa-line: color-mix(in srgb, var(--sa-ink) 9%, transparent);
+  --sa-wash: color-mix(in srgb, var(--sa-ink) 5%, transparent);
+  --sa-wash-strong: color-mix(in srgb, var(--sa-ink) 10%, transparent);
+  /* The tint of glass. Enough of the surface that a label on it reads
+   * over a bright picture even where the blur behind it is not drawn. */
+  --sa-glass: color-mix(in srgb, var(--sa-canvas) 76%, transparent);
+  --sa-font: var(--openui-font-body, "Inter", sans-serif);
+  box-sizing: border-box;
+  font-family: var(--sa-font);
+  color: var(--sa-ink);
+}
+
+.sa-tabs *,
+.sa-dock *,
+.sa-dialog *,
+.sa-records *,
+.sa-tags *,
+.sa-progress *,
+.sa-facts *,
+.sa-notice *,
+.sa-empty * {
+  box-sizing: border-box;
+}
+
+.sa-tab:focus-visible,
+.sa-chip:focus-visible,
+.sa-star-button:focus-visible,
+.sa-tag-remove:focus-visible,
+.sa-tag-offer:focus-visible,
+.sa-notice-dismiss:focus-visible,
+.sa-dialog-close:focus-visible {
+  outline: 2px solid var(--sa-ink);
+  outline-offset: 2px;
+}
+
+/* What a finger presses is at least 44 pixels tall, though what is drawn
+ * is smaller: the reach of each is stretched past its edges. */
+@media (pointer: coarse) {
+  .sa-chip,
+  .sa-star-button,
+  .sa-dialog-close {
+    position: relative;
+  }
+
+  .sa-chip::after,
+  .sa-star-button::after,
+  .sa-tabpills .sa-tab::after,
+  .sa-dialog-close::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+  }
+
+  .sa-tabpills .sa-tab::after {
+    inset: -8px 0;
+  }
+
+  .sa-dialog-close::after {
+    inset: -6px;
+  }
+}
+
+/* A row that scrolls sideways (chips, tabs on a line) fades at the end
+ * that has more beyond it, which the component marks: what the edge cuts
+ * through reads as more to come, and not as a label cut short. */
+.sa-chips[data-more],
+.sa-tablist[data-more] {
+  --sa-fade: 32px;
+}
+
+.sa-chips[data-more="right"],
+.sa-tablist[data-more="right"] {
+  -webkit-mask-image: linear-gradient(
+    to left,
+    transparent,
+    #000 var(--sa-fade)
+  );
+  mask-image: linear-gradient(to left, transparent, #000 var(--sa-fade));
+}
+
+.sa-chips[data-more="left"],
+.sa-tablist[data-more="left"] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--sa-fade)
+  );
+  mask-image: linear-gradient(to right, transparent, #000 var(--sa-fade));
+}
+
+.sa-chips[data-more="both"],
+.sa-tablist[data-more="both"] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--sa-fade),
+    #000 calc(100% - var(--sa-fade)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--sa-fade),
+    #000 calc(100% - var(--sa-fade)),
+    transparent
+  );
+}
+
+/* --- Glass ---------------------------------------------------------- */
+
+/* What floats over a screen: a phone's bar of screens and an Island. A
+ * tint of the surface that what is behind shows through, blurred and
+ * richer in colour; a light edge above, as a pane catches light; and a
+ * shadow that lifts it off the screen. The look of glass and not its
+ * bending of what is behind, which no browser but one can draw. */
+.sa-glass {
+  position: relative;
+  isolation: isolate;
+  border-radius: 999px;
+  background: var(--sa-glass);
+  box-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 0.3),
+    inset 0 0 0 1px rgb(255 255 255 / 0.07),
+    0 0 0 1px var(--sa-line),
+    0 2px 6px -2px rgb(0 0 0 / 0.14),
+    0 14px 32px -12px rgb(0 0 0 / 0.42);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  backdrop-filter: blur(24px) saturate(1.4);
+}
+
+/* The sheen: lighter at the top, a little light again at the foot. */
+.sa-glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: linear-gradient(
+    180deg,
+    rgb(255 255 255 / 0.12),
+    transparent 48%,
+    rgb(255 255 255 / 0.04)
+  );
+  pointer-events: none;
+}
+
+/* Glass that is not see-through: for a person who asked for less
+ * transparency or more contrast, and in a browser that cannot blur what
+ * is behind, where a tint alone would leave it to read through. The tint
+ * is changed where it is declared, so every piece of glass follows. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .sa-tabs,
+  .sa-dock,
+  .sa-island {
+    --sa-glass: var(--sa-canvas);
+  }
+
+  .sa-glass {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@supports not (
+  (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))
+) {
+  .sa-tabs,
+  .sa-dock,
+  .sa-island {
+    --sa-glass: color-mix(in srgb, var(--sa-canvas) 94%, transparent);
+  }
+}
+
+/* --- The dock ------------------------------------------------------- */
+
+.sa-app-body {
+  position: relative;
+}
+
+/* While the program's queries are out: a line along the top of the
+ * program that fills from one end to the other, and only once a read has
+ * taken long enough to be noticed. Every write is followed by a read, so
+ * a mark that showed at once would flicker at each. */
+.sa-loading {
+  position: absolute;
+  top: -6px;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 999px;
+  opacity: 0;
+  animation: sa-loading-in 0.2s 0.35s forwards;
+}
+
+.sa-loading::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  border-radius: inherit;
+  background: var(
+    --openui-intelligent-ink,
+    var(--openui-text-neutral-primary, currentColor)
+  );
+  opacity: 0.55;
+  animation: sa-loading-run 1.1s ease-in-out infinite;
+}
+
+@keyframes sa-loading-in {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sa-loading-run {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(250%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sa-loading::after {
+    width: 100%;
+    animation: none;
+  }
+}
+
+/* The one layer that stays at the foot of the window as a program
+ * scrolls. It is first in the document, so that a keyboard and a screen
+ * reader come to the bar of screens before the screen it switches, and
+ * last on the screen, after the program, so the end of a screen is never
+ * under it. The bar of screens is first on its line; a middle Island and
+ * then a corner one share the line where they fit and go to the line
+ * above where they do not. --sa-tail is what stands between the renderer
+ * and the foot of the page (AppRenderer measures it): the dock holds that
+ * far from the window's foot while a screen scrolls, which is where it
+ * comes to rest at the end, so it never moves. */
+.sa-dock {
+  position: sticky;
+  bottom: max(12px, env(safe-area-inset-bottom), var(--sa-tail, 0px));
+  z-index: 5;
+  order: 1;
+  display: flex;
+  flex-wrap: wrap-reverse;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 16px;
+  pointer-events: none;
+}
+
+.sa-dock:empty {
+  display: none;
+}
+
+.sa-dock > * {
+  pointer-events: auto;
+}
+
+/* With something floating, a short screen still reaches the foot of the
+ * window, and the dock with it (--sa-fill, measured like --sa-tail; half
+ * a window until it is). */
+[data-app-renderer]:has(> .sa-dock > *) {
+  min-height: var(--sa-fill, 50dvh);
+}
+
+/* A write the server refused, said where it is seen wherever the screen
+ * has scrolled to: a line of its own above whatever else floats. */
+.sa-dock-notice {
+  order: 3;
+  flex: 1 0 100%;
+  box-shadow:
+    0 0 0 1px var(--sa-line),
+    0 14px 32px -12px rgb(0 0 0 / 0.42);
+}
+
+/* --- Island --------------------------------------------------------- */
+
+.sa-island {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  align-self: center;
+  gap: 2px;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 4px;
+  box-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 0.3),
+    inset 0 0 0 1px rgb(255 255 255 / 0.07),
+    0 0 0 1px var(--sa-line),
+    0 1px 3px -1px rgb(0 0 0 / 0.12);
+}
+
+/* The kit's buttons place themselves at the top of a row; in a capsule
+ * everything sits on its middle line. */
+.sa-island.sa-glass > * {
+  flex: 0 0 auto;
+  align-self: center;
+  margin-block: 0;
+}
+
+/* The kit's round buttons lose their own outline in the capsule, which is
+ * the outline of the group. */
+.sa-island .openui-intelligent-icon-button {
+  --openui-border-interactive: transparent;
+}
+
+/* The Popover that names its trigger (components/Popover.tsx) wraps the
+ * kit's own in an element with no box, so the trigger is laid out as a
+ * child of whatever holds the Popover. */
+.sa-popover {
+  display: contents;
+}
+
+/* A Popover's trigger is only as large as its icon. In a capsule it takes
+ * the room and the reach of the round buttons beside it, or two icons
+ * side by side read as one and are hard to press apart. */
+.sa-island .openui-intelligent-popover-trigger {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+}
+
+.sa-island .openui-intelligent-popover-trigger:hover {
+  background: var(--sa-wash);
+}
+
+.sa-island[data-float] .openui-intelligent-popover-trigger {
+  width: 48px;
+  height: 48px;
+}
+
+.sa-island[data-float] {
+  gap: 6px;
+  min-height: 60px;
+  padding: 6px;
+  box-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 0.3),
+    inset 0 0 0 1px rgb(255 255 255 / 0.07),
+    0 0 0 1px var(--sa-line),
+    0 2px 6px -2px rgb(0 0 0 / 0.14),
+    0 14px 32px -12px rgb(0 0 0 / 0.42);
+}
+
+.sa-island[data-float] .openui-intelligent-icon-button {
+  width: 48px;
+  height: 48px;
+}
+
+/* In the middle of the room its line has left, and the corner one at
+ * the line's end: with both on a line the middle one is midway between
+ * the line's start and the corner one. */
+.sa-island[data-float="bottom"] {
+  order: 1;
+  margin-inline: auto;
+  padding-inline: 14px;
+}
+
+.sa-island[data-float="bottom-end"] {
+  order: 2;
+  margin-inline-start: auto;
+}
+
+/* Floating with no dock to be drawn in, which is inside a Dialog: it
+ * holds to the foot of the sheet. */
+.sa-dialog .sa-island[data-float] {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+}
+
+/* --- Tabs ----------------------------------------------------------- */
+
+.sa-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.sa-tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* A panel of words alone is a stop for Tab (the component says which). */
+.sa-tabpanel:focus-visible {
+  outline: 2px solid var(--sa-ink);
+  outline-offset: 4px;
+  border-radius: 8px;
+}
+
+.sa-tab {
+  appearance: none;
+  margin: 0;
+  border: 0;
+  background: none;
+  color: var(--sa-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sa-tab-badge {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--sa-wash-strong);
+  color: var(--sa-ink);
+  font: 500 11px/17px var(--sa-font);
+  font-variant-numeric: tabular-nums;
+}
+
+.sa-tablist {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--sa-line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sa-tablist::-webkit-scrollbar {
+  display: none;
+}
+
+.sa-tablist .sa-tab {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: -1px;
+  padding: 8px 12px;
+  border-bottom: 2px solid transparent;
+  font: 500 14px/20px var(--sa-font);
+}
+
+.sa-tablist .sa-tab[aria-selected="true"] {
+  border-bottom-color: var(--sa-ink);
+  color: var(--sa-ink);
+}
+
+/* Pills and the bar share one build: a track of segments and a marker
+ * under the open one that slides to the next. The component measures the
+ * open segment and says where it is (--sa-x) and how wide (--sa-w), so a
+ * segment may be as wide as its own label. Until it has, the marker is
+ * placed for segments of one width, from how many there are (--sa-count)
+ * and which is open (--sa-at). */
+.sa-tabpills,
+.sa-tabbar {
+  --sa-pad: 3px;
+  --sa-gap: 2px;
+  position: relative;
+  isolation: isolate;
+  gap: var(--sa-gap);
+  max-width: 100%;
+  padding: var(--sa-pad);
+  border-radius: 999px;
+}
+
+.sa-tabpills::before,
+.sa-tabbar::before {
+  content: "";
+  position: absolute;
+  top: var(--sa-pad);
+  bottom: var(--sa-pad);
+  left: 0;
+  z-index: -1;
+  width: var(
+    --sa-w,
+    calc(
+      (100% - 2 * var(--sa-pad) - (var(--sa-count) - 1) * var(--sa-gap)) /
+        var(--sa-count)
+    )
+  );
+  border-radius: 999px;
+  background: var(--sa-canvas);
+  box-shadow:
+    0 0 0 1px var(--sa-line),
+    0 1px 3px -1px rgb(0 0 0 / 0.14),
+    0 2px 5px -2px rgb(0 0 0 / 0.1);
+  transform: translateX(
+    var(--sa-x, calc(var(--sa-pad) + var(--sa-at) * (100% + var(--sa-gap))))
+  );
+}
+
+/* It slides once it has been placed, and not into its first place. */
+.sa-tabpills[data-placed]::before,
+.sa-tabbar[data-placed]::before {
+  transition:
+    transform 0.28s cubic-bezier(0.3, 0.7, 0.2, 1),
+    width 0.28s cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+
+/* On a dark surface a raised pill is a lighter one, as the kit's own
+ * segmented control has it. The kit's theme says which it is. */
+[data-openui-intelligent-mode="dark"] .sa-tabpills::before,
+[data-openui-intelligent-mode="dark"] .sa-tabbar::before {
+  background: var(--sa-wash-strong);
+}
+
+.sa-tabpills .sa-tab,
+.sa-tabbar .sa-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  border-radius: 999px;
+  transition: color 0.2s;
+}
+
+.sa-tabpills .sa-tab[aria-selected="true"],
+.sa-tabbar .sa-tab[aria-selected="true"] {
+  color: var(--sa-ink);
+}
+
+.sa-tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Views inside a screen, as the kit's own segmented control is drawn: a
+ * sunk track the width of the screen and a raised pill on the open one.
+ * Each segment is as wide as its label and a share of what room is
+ * left, so a long label is not cut short while a short one has room to
+ * spare. */
+.sa-tabpills {
+  display: flex;
+  background: var(--sa-wash);
+}
+
+/* On a desk the track stops at a width a hand would make it, and does
+ * not stretch a choice of two across the page. */
+@container app (min-width: 640px) {
+  .sa-tabpills {
+    width: min(100%, calc(var(--sa-count) * 150px));
+  }
+}
+
+/* Where the labels are too many for the track the long ones give way,
+ * down to the few letters --sa-len counts. */
+.sa-tabpills .sa-tab {
+  flex: 1 1 auto;
+  min-width: calc(var(--sa-len, 0) * 0.7em + 12px);
+  padding: 6px;
+  font: 500 13px/1.4 var(--sa-font);
+}
+
+/* An app's main screens on a wide screen: above them, each segment as
+ * wide as the widest label. */
+.sa-tabbar {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  align-self: flex-start;
+  background: var(--sa-wash);
+}
+
+.sa-tabbar .sa-tab {
+  padding: 6px 16px;
+  font: 500 13px/18px var(--sa-font);
+}
+
+/* And on a phone: glass, floating in the dock at the foot of the window,
+ * the icon over the label. It is as wide as its screens need and never
+ * wider than the phone: five share a narrow one in equal parts, and a
+ * label that does not fit its part is cut short. */
+.sa-tabbar-docked {
+  --sa-pad: 5px;
+  order: 0;
+  flex: 0 1 auto;
+  align-self: auto;
+  min-width: min(100%, calc(var(--sa-count) * 68px));
+  background: var(--sa-glass);
+}
+
+.sa-tabbar-docked::before {
+  background: var(--sa-wash-strong);
+  box-shadow: inset 0 1px 0 0 rgb(255 255 255 / 0.16);
+}
+
+.sa-tabbar-docked .sa-tab {
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 2px;
+  font: 500 11px/14px var(--sa-font);
+}
+
+.sa-tabbar-docked .sa-tab-label {
+  max-width: 100%;
+}
+
+/* The count rides the icon's corner, wherever the segment's edges are. */
+.sa-tabbar-docked .sa-tab-badge {
+  position: absolute;
+  top: 2px;
+  inset-inline-start: calc(50% + 5px);
+  max-width: calc(50% + 8px);
+  padding: 0 4px;
+  overflow: hidden;
+  font: 600 10px/15px var(--sa-font);
+  text-overflow: ellipsis;
+}
+
+/* Five screens on the narrowest phone: smaller letters, before a label
+ * is cut short. */
+@container app (max-width: 340px) {
+  .sa-tabbar-docked .sa-tab {
+    font-size: 10px;
+    letter-spacing: -0.01em;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sa-tabpills::before,
+  .sa-tabbar::before {
+    transition: none;
+  }
+}
+
+/* --- Dialog --------------------------------------------------------- */
+
+/* The sheet's layer, drawn in the page's body over the whole window
+ * (Dialog.tsx): the dimmed backdrop is the layer itself, and the sheet
+ * sits at its foot. Over the app shell's bars, and under what a control in
+ * the sheet opens in the body after it: OpenUI's menus, calendars, panels
+ * and chart notes, which are all higher. */
+.sa-dialog {
+  position: fixed;
+  z-index: 100;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgb(0 0 0 / 0.45);
+  animation: sa-dim 0.2s ease-out;
+}
+
+/* OpenUI's calendar is drawn in the body as low as the app shell's bars,
+ * under a sheet and under its own Popover's panel. Over both. */
+.openui-date-picker-content {
+  z-index: 2100;
+}
+
+.sa-dialog-sheet {
+  /* What is drawn in a sheet is laid out for the sheet's width, as what
+   * is drawn in the renderer is for the renderer's. */
+  container: app / inline-size;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: 92dvh;
+  border-radius: 22px 22px 0 0;
+  background: var(--sa-canvas);
+  color: var(--sa-ink);
+  box-shadow: 0 -10px 44px -14px rgb(0 0 0 / 0.5);
+  animation: sa-rise 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* The sheet takes the focus when it opens (Dialog.tsx), to be read out
+ * and not to be ringed. */
+.sa-dialog-sheet:focus {
+  outline: none;
+}
+
+.sa-dialog-head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 14px 10px 20px;
+}
+
+/* A record's sheet is headed by the record's own name, which is often
+ * the only place the whole of it is written: two lines before it is cut
+ * short. The first line sits level with the close button. */
+.sa-dialog-title {
+  display: -webkit-box;
+  margin: 0;
+  padding-top: 5px;
+  overflow: hidden;
+  font: 600 17px/22px var(--sa-font);
+  letter-spacing: -0.01em;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.sa-dialog-close {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--sa-wash-strong);
+  color: var(--sa-ink);
+  cursor: pointer;
+}
+
+/* What the program drew in the sheet, apart from the sheet's own notice
+ * of a refused write: no box of its own, so each thing in it is laid out
+ * as the sheet's. */
+.sa-dialog-own {
+  display: contents;
+}
+
+.sa-dialog-refusal[hidden] {
+  display: none;
+}
+
+.sa-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  padding: 4px 20px max(20px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (min-width: 640px) {
+  .sa-dialog {
+    align-items: center;
+    padding: 24px;
+  }
+
+  .sa-dialog-sheet {
+    max-width: 560px;
+    max-height: min(86dvh, 900px);
+    border-radius: 22px;
+    box-shadow: 0 24px 64px -16px rgb(0 0 0 / 0.5);
+    animation-name: sa-pop;
+  }
+
+  .sa-dialog-sm .sa-dialog-sheet {
+    max-width: 400px;
+  }
+
+  .sa-dialog-lg .sa-dialog-sheet {
+    max-width: 760px;
+  }
+
+  .sa-dialog-body {
+    padding-bottom: 20px;
+  }
+}
+
+@keyframes sa-dim {
+  from {
+    background: transparent;
+  }
+}
+
+@keyframes sa-rise {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+
+@keyframes sa-pop {
+  from {
+    transform: scale(0.97);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sa-dialog,
+  .sa-dialog-sheet {
+    animation: none;
+  }
+}
+
+/* --- Records -------------------------------------------------------- */
+
+.sa-records {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sa-record {
+  min-width: 0;
+}
+
+.sa-record + .sa-record {
+  border-top: 1px solid var(--sa-line);
+}
+
+.sa-record-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 0;
+}
+
+/* A row with an action: its words are the button, and the button's reach
+ * is the whole row. */
+.sa-record-tap {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.sa-record-tap:disabled {
+  cursor: default;
+}
+
+.sa-record-tap::after {
+  content: "";
+  position: absolute;
+  inset: 0 -8px;
+  border-radius: 10px;
+}
+
+.sa-record-tap:focus-visible {
+  outline: none;
+}
+
+.sa-record-tap:focus-visible::after {
+  outline: 2px solid var(--sa-ink);
+  outline-offset: -2px;
+}
+
+.sa-record-tap:active::after {
+  background: var(--sa-wash);
+}
+
+.sa-record-tap:hover .sa-record-title {
+  text-decoration: underline;
+  text-decoration-color: var(--sa-line);
+  text-underline-offset: 3px;
+}
+
+/* What a row holds that takes a tap of its own (a button it trails with)
+ * stands over the row's reach. Written with no weight at all, so that a
+ * control which places itself keeps its own placing. */
+:where(.sa-record-tappable)
+  :where(.sa-record-leading, .sa-record-trailing)
+  :where(button, a, input, select, textarea, label, summary, [tabindex]) {
+  position: relative;
+  z-index: 1;
+}
+
+.sa-record-leading {
+  display: flex;
+  flex: 0 0 44px;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  color: var(--sa-muted);
+}
+
+.sa-record-leading > * {
+  width: 100%;
+}
+
+.sa-record-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sa-record-title,
+.sa-record-subtitle {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.sa-record-title {
+  font: 500 15px/20px var(--sa-font);
+}
+
+.sa-record-subtitle {
+  color: var(--sa-muted);
+  font: 400 13px/18px var(--sa-font);
+}
+
+/* What trails a row is never squeezed short: a badge and stars that do
+ * not fit on a line take two, and the title beside them gives way. */
+.sa-record-trailing {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 55%;
+  color: var(--sa-muted);
+  font: 400 13px/18px var(--sa-font);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.sa-record-trailing > * {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+.sa-record-chevron {
+  flex: 0 0 auto;
+  color: var(--sa-muted);
+  opacity: 0.7;
+}
+
+/* It points the way a row leads, which is the other way where text runs
+ * right to left. */
+.sa-record-chevron:dir(rtl) {
+  transform: scaleX(-1);
+}
+
+/* Tiles. `columns` is how many fit across a phone; a tile never grows
+ * much past the size it has there, so a wider screen fits more of them
+ * and a cover stays a cover, not a poster. Nor is it drawn under
+ * --sa-tile, which the component sets from `columns`: a phone too narrow
+ * for that many draws one fewer, with room for the words. */
+.sa-records-grid {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(
+      clamp(
+        var(--sa-tile, 92px),
+        calc(100% / var(--sa-columns, 3) - 14px),
+        132px
+      ),
+      1fr
+    )
+  );
+  gap: 20px 14px;
+}
+
+.sa-records-grid .sa-record + .sa-record {
+  border-top: 0;
+}
+
+.sa-records-grid .sa-record-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 0;
+}
+
+.sa-records-grid .sa-record-leading {
+  flex: none;
+  width: 100%;
+}
+
+.sa-records-grid .sa-record-trailing {
+  justify-content: flex-start;
+  max-width: none;
+  text-align: start;
+}
+
+/* A tile is pressed as a whole: it dims, where a row takes a wash. */
+.sa-records-grid .sa-record-tap::after {
+  inset: 0;
+}
+
+.sa-records-grid .sa-record-tap:active::after {
+  background: none;
+}
+
+.sa-records-grid .sa-record-tappable:has(.sa-record-tap:active) {
+  opacity: 0.72;
+}
+
+/* A tile's text is smaller and firmer than a row's: the picture is what
+ * is looked at, and three tiles share a phone's width. That width holds
+ * two words a line, so a title has three lines before it is cut short. */
+.sa-records-grid .sa-record-title {
+  font: 600 13px/17px var(--sa-font);
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.sa-records-grid .sa-record-subtitle {
+  font: 400 12px/16px var(--sa-font);
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.sa-records-grid .sa-record-text {
+  gap: 3px;
+}
+
+/* --- Chips ---------------------------------------------------------- */
+
+/* One line however many choices: it scrolls sideways and never wraps, so
+ * a filter of six values costs the screen what one of three does. */
+.sa-chips {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  /* Room inside the row for a chip's focus ring and a finger's reach,
+   * which a row that scrolls would cut off, taken back outside it. */
+  margin: -4px;
+  padding: 6px 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.sa-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.sa-chip {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  margin: 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--sa-wash);
+  box-shadow: inset 0 0 0 1px var(--sa-line);
+  color: var(--sa-ink);
+  font: 500 14px/20px var(--sa-font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sa-chip-count {
+  color: var(--sa-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sa-chip[aria-checked="true"] {
+  background: var(--sa-ink);
+  box-shadow: none;
+  color: var(--sa-canvas);
+}
+
+.sa-chip[aria-checked="true"] .sa-chip-count {
+  color: inherit;
+  opacity: 0.7;
+}
+
+/* --- Image ---------------------------------------------------------- */
+
+.sa-image {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  background: var(--sa-wash);
+  color: var(--sa-muted);
+}
+
+.sa-image > img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.sa-image-empty {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  opacity: 0.5;
+}
+
+/* --- Rating --------------------------------------------------------- */
+
+.sa-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.sa-star {
+  color: var(--sa-muted);
+  opacity: 0.45;
+}
+
+.sa-star-on {
+  color: #e2a400;
+  fill: currentColor;
+  opacity: 1;
+}
+
+.sa-star-button {
+  appearance: none;
+  margin: 0;
+  padding: 5px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  line-height: 0;
+  cursor: pointer;
+}
+
+.sa-star-button:hover {
+  background: var(--sa-wash);
+}
+
+/* --- Tags ----------------------------------------------------------- */
+
+.sa-tags {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* As the kit labels its own fields. */
+.sa-tags-label {
+  font: 600 14px/1.4 var(--sa-font);
+}
+
+/* The field: what is chosen, each a pill with its own remove, and after
+ * them the place to type the next. It grows by lines, since a value is
+ * never cut short to fit. */
+.sa-tags-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  /* As the kit's own text field is drawn, beside which it stands in a
+   * form: its height, corners, fill and edge. */
+  min-height: 40px;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--sa-ink) 12%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--sa-ink) 2%, transparent);
+  cursor: text;
+}
+
+.sa-tags-box:focus-within {
+  border-color: var(--sa-ink);
+}
+
+.sa-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding-inline-start: 10px;
+  border-radius: 999px;
+  background: var(--sa-wash-strong);
+  font: 500 13px/20px var(--sa-font);
+}
+
+.sa-tag-text {
+  min-width: 0;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+}
+
+.sa-tag-remove {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 26px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--sa-muted);
+  cursor: pointer;
+}
+
+.sa-tag-remove:hover {
+  color: var(--sa-ink);
+}
+
+.sa-tags-input {
+  flex: 1 1 96px;
+  min-width: 96px;
+  height: 30px;
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--sa-ink);
+  /* Sixteen pixels, or a phone zooms the page in when the field is
+   * tapped. */
+  font: 400 16px/22px var(--sa-font);
+}
+
+.sa-tags-input::placeholder {
+  color: var(--sa-muted);
+}
+
+/* What is offered: other records' values, a tap away. */
+.sa-tags-offers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sa-tag-offer {
+  appearance: none;
+  margin: 0;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--sa-line);
+  color: var(--sa-muted);
+  font: 500 13px/20px var(--sa-font);
+  cursor: pointer;
+}
+
+.sa-tag-offer:hover {
+  color: var(--sa-ink);
+}
+
+@media (pointer: coarse) {
+  .sa-tag-remove,
+  .sa-tag-offer {
+    position: relative;
+  }
+
+  .sa-tag-remove::after,
+  .sa-tag-offer::after {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+  }
+}
+
+/* --- Progress ------------------------------------------------------- */
+
+.sa-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sa-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font: 500 14px/20px var(--sa-font);
+}
+
+.sa-progress-share {
+  flex: 0 0 auto;
+  color: var(--sa-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sa-progress-track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--sa-wash-strong);
+}
+
+.sa-progress-fill {
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--sa-ink);
+  transition: inline-size 0.3s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sa-progress-fill {
+    transition: none;
+  }
+}
+
+/* --- Facts ---------------------------------------------------------- */
+
+.sa-facts {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 2px 14px;
+  border: 1px solid var(--sa-line);
+  border-radius: 12px;
+}
+
+.sa-fact {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+}
+
+.sa-fact + .sa-fact {
+  border-top: 1px solid var(--sa-line);
+}
+
+.sa-fact dt {
+  flex: 0 0 auto;
+  max-width: 45%;
+  color: var(--sa-muted);
+  font: 400 14px/20px var(--sa-font);
+}
+
+.sa-fact dd {
+  min-width: 0;
+  margin: 0;
+  font: 500 14px/20px var(--sa-font);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+/* --- Notice and Empty ----------------------------------------------- */
+
+.sa-notice {
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--sa-wash);
+  font: 400 14px/20px var(--sa-font);
+}
+
+.sa-notice-icon {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.sa-notice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sa-notice strong {
+  font-weight: 600;
+}
+
+/* The button of the notice a Dialog draws itself, for a refused write. */
+.sa-notice-dismiss {
+  appearance: none;
+  margin: 0;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--sa-wash-strong);
+  color: var(--sa-ink);
+  font: 500 13px/20px var(--sa-font);
+  cursor: pointer;
+}
+
+.sa-notice-actions,
+.sa-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.sa-notice-success {
+  background: var(
+    --openui-success-background,
+    oklch(0.627 0.17 149.214 / 0.12)
+  );
+}
+
+.sa-notice-success .sa-notice-icon {
+  color: var(--openui-text-success-primary, oklch(0.448 0.108 151.328));
+}
+
+.sa-notice-warning {
+  background: var(--openui-alert-background, oklch(0.795 0.162 86.047 / 0.16));
+}
+
+.sa-notice-warning .sa-notice-icon {
+  color: var(--openui-text-alert-primary, oklch(0.476 0.103 61.907));
+}
+
+.sa-notice-danger {
+  background: var(--openui-danger-background, oklch(0.577 0.215 27.325 / 0.12));
+}
+
+.sa-notice-danger .sa-notice-icon {
+  color: var(--openui-text-danger-primary, oklch(0.505 0.19 27.518));
+}
+
+.sa-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 36px 20px;
+  border-radius: 14px;
+  background: var(--sa-wash);
+  color: var(--sa-muted);
+  font: 400 14px/20px var(--sa-font);
+  text-align: center;
+}
+
+.sa-empty strong {
+  color: var(--sa-ink);
+  font: 600 15px/22px var(--sa-font);
+}
+
+.sa-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 8px;
+  border-radius: 999px;
+  background: var(--sa-wash-strong);
+  color: var(--sa-ink);
+}
+
+.sa-empty-actions {
+  justify-content: center;
+}

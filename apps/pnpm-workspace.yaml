@@ -3,3 +3,9 @@
 packages:
   - kit/web/*
   - "*/web"
+
+# A dependency's install script never runs. @openuidev/lang-core's sends
+# install telemetry to a third party, so it is named here as refused rather
+# than left to pnpm's default.
+ignoredBuiltDependencies:
+  - "@openuidev/lang-core"

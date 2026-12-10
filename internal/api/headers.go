@@ -21,8 +21,8 @@ import (
 // cannot run code.
 //
 // img-src and font-src take data: because the bundler inlines an asset under
-// 4 KiB as a data URI. img-src takes blob: because an applet's images arrive
-// through the image proxy (images.go) as bytes the console fetched with its
+// 4 KiB as a data URI. img-src takes blob: because proxied external images arrive
+// through the image proxy (images.go) as bytes the client fetched with its
 // token, so no image on a page is fetched from another origin.
 // frame-ancestors 'none' is the reason the policy exists
 // at all: the console's bearer token sits in same-origin localStorage, so no

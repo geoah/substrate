@@ -1251,7 +1251,7 @@ them:
 | `units` | `experimental` | `GET /api/v1/units` and `GET /api/v1/units/convert` ([units](#units-and-conversions)). |
 | `agents` | `experimental` | The agent chat and call routes, and a thread's `events`, `stop` and `continue` ([agents](agents.md)). Since revision 6 a message sent while a chat turn runs joins it ([a message while a turn runs](agents.md#a-message-while-a-turn-runs)). Since revision 7 a chat message may name the question it answers, `repliesTo` ([a message that answers a question](agents.md#a-message-that-answers-a-question)), and a resolved question, approval and change request link whose hand resolved it ([who resolved it](agents.md#who-resolved-it)). Since revision 8 the tool events and a tool row say when the call ran, `startedAt` and `finishedAt` ([when a call ran](agents.md#when-a-call-ran)). |
 | `mcp` | `experimental` | The MCP door at `/mcp` and its protected-resource metadata ([connecting an assistant](mcp.md)). |
-| `applets` | `experimental` | An applet's `render`, `act` and `preview`, and the image proxy ([applets](#applets)). |
+| `images` | `experimental` | The outbound image proxy `GET /api/v1/images` ([image proxy](#image-proxy)). |
 | `operatorDefaults` | `experimental` | `GET /api/v1/operator/defaults` ([operator defaults](#operator-defaults)). |
 | `speech` | `experimental` | `GET /api/v1/speech`, `POST /api/v1/speech/transcriptions` and `POST /api/v1/speech/sessions`: speech to text on the operator's keys ([speech to text](speech.md)). |
 | `push` | `experimental` | `GET /api/v1/push/key`, `GET /api/v1/push/badge` and `GET /api/v1/push/events/{eventId}`, the `core/device` kind, and pushes for `reply`, `failed`, `request` and `read` ([push](#push)). Listed only while the operator leaves push on. |
@@ -1260,8 +1260,7 @@ them:
 | `mcpClients` | `experimental` | Remote MCP client presets, tool discovery refresh, and OAuth start: `GET /api/v1/mcp/presets`, `POST /api/v1/mcp/servers/{id}/refresh`, and `POST /api/v1/mcp/servers/{id}/oauth/start`. |
 | `voice` | `experimental` | `GET /api/v1/voice`, `POST /api/v1/voice/tickets`, `GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice` and `GET /api/v1/voice/control`: live bidirectional audio sessions and proactive control events. |
 
-Every entry lists the `rest` surface but two: `mcp` lists `mcp`, and
-`applets` lists both.
+Every entry lists the `rest` surface except `mcp`, which lists `mcp` alone.
 
 The list is the same for every deployment of a given build, with one
 exception. `operatorDefaults` is listed only where the server booted with an
@@ -2823,54 +2822,16 @@ resets an HTTP/2 stream. It logs `export aborted mid-stream` with the error.
 The client sees a failed transfer and a tar with no manifest, which the
 archive writes last, never a complete `200`.
 
-## Applets
+## Image proxy
 
-An applet ([applets](applets.md), decision
-[0243](decisions/0243-an-applet-is-a2ui-screens-the-server-runs-and-the-console-gives-applets-a-place.md))
-is a record of `substrate.reamde.dev/applets/applet`, written like any record
-by the owner's token, the MCP door or the assistant's designer; no app scope
-writes one. Three routes run it, each under the caller's own token, so an
-applet reads and writes what that token may. The wire is
-`internal/substrate/applets.go`. Applets are experimental (the `applets`
-feature in [discovery](#discovery)).
-
-| Route | Body | Answers |
-| --- | --- | --- |
-| `POST /api/v1/substrate.reamde.dev/applets/applet/{id}/render` | `{state?, shown?}` | the frame for the state's screen |
-| `POST …/applets/applet/{id}/act` | `{state, shown?, action: {name, context, sourceComponentId, userMessage}, confirmed?}` | the frame after the action |
-| `POST …/applets/applet/{id}/preview` | `{applet?, screen?, params?, ui?}` | the check's problems and one screen's outline; writes nothing |
-
-The three run the `a2ui` runtime, the one there is: an applet names its
-`runtime`, required and with no default
-([0244](decisions/0244-an-applet-names-its-runtime-and-a2ui-is-the-one-the-server-runs.md)),
-and a write naming another is refused. A frame is `{applet, state, shown,
-messages, notice?, confirm?, confirmLabel?, confirmDanger?}`, its `applet`
-header carrying the `runtime`: `messages` are A2UI v1.0
-agent-to-renderer messages (`createSurface` when the screen or the applet's
-version changes, else `updateDataModel` of `/data`, `/counts`, `/params`,
-`/applet`, and of `/ui` only when an action changed it), and `applet` names the
-kinds whose changes re-render the screen (`watch`), the `/ui` paths whose
-edits do (`refreshOn`), the start screen and the actions that delete. The
-server keeps no session: the renderer sends its state on every call.
-
-An action whose steps ask a question answers `confirm` and runs nothing; the
-same request with `confirmed: true` runs it. An action is **not replayed**:
-the route takes no `Idempotency-Key`, its steps carry none, a retried tap
-runs them again (a retried create makes a second record), and a step
-that wrote stays written when a later one is refused, whose problems answer
-`422` naming the action and the step
-([#1265](https://github.com/geoah/substrate/issues/1265)).
-
-### The image proxy
-
-`GET /api/v1/images?url=<https address>` answers the image an applet names
-on another site, fetched by the server for the owner's token or a full-access
-one (a scoped app token is refused): https only, public addresses only, checked at every connect and
+`GET /api/v1/images?url=<https address>` fetches an image an app or client names
+on another site for the owner's token or a full-access one (a scoped app token
+is refused): https only, public addresses only, checked at every connect and
 redirect, PNG, JPEG, GIF, WebP and AVIF and never SVG, at most 8 MiB, eight
 fetches at a time. The answer carries `Cache-Control: private, max-age=86400`
 and a sandboxing CSP. Every way the address fails to give an image is a `404`
-saying which. The console draws applets' images through it, so its own
-`img-src` stays its origin.
+saying which, keeping the origin's `img-src` locked down and hiding the viewer
+from the image host.
 
 ## Webhooks
 

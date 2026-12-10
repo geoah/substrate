@@ -23,7 +23,7 @@ is the map and the repository is the source of truth.
 
 A package states how much its kinds may change in its header's `stability`
 ([stability](stability.md#on-a-package-for-its-kinds)). Of the packages on
-this page, `core` states `stable`; `llm`, `assistant`, `applets`, `console`
+this page, `core` states `stable`; `llm`, `assistant`, `console`
 and `observations` state `experimental`; and the catalogues and the samples
 state none, which reads as `experimental`.
 
@@ -470,9 +470,6 @@ with the binary.
   the owner's kinds and applies only what the owner asked for. Its writes
   name `core/package` and `core/kind` alone, and it never converts records.
 - `librarian`, which Moss calls as a background job for bulk record work.
-- `designer`, which Moss calls as a background job to build or change one
-  of the owner's applets: its writes name `applets/applet` alone, and it checks each
-  screen with `preview` ([the applets plan](plans/applets.md)).
 - `secretary`, which Moss calls for the owner's mail, calendar and Drive
   files over several steps. It takes the Google provider's offered tools by
   pattern, so it has them once the provider is installed and none before; it
@@ -485,22 +482,8 @@ single step, and hands the secretary anything longer.
 
 The owner shapes them without editing them: `llm/instruction` records
 naming one of them ride its system prompt, and Moss proposes one when asked
-to change how it works. All five name the seeded `anthropic` row. The
+to change how it works. All four name the seeded `anthropic` row. The
 design and the recorded sessions are in [docs/plans/moss.md](plans/moss.md).
-
-## substrate.reamde.dev/applets
-
-The sixth seeded package, a proof of concept
-([the applets plan](plans/applets.md)): the applets the owner and their
-assistant make over the owner's records.
-
-| Kind  | What it is |
-| ----- | ---------- |
-| `applet` | One applet: `name`, `runtime` (required, `a2ui` today: what draws its screens, decision 0244), `description`, `icon`, `start`, and four `json` properties, `state` (the initial UI state), `sources` (the reads that fill the data model), `actions` (the steps a button runs) and `screens` (each a list of [A2UI](https://a2ui.org) v1.0 components). `internal`, so an agent writes one only where its writes name the kind. Every write is checked against the A2UI catalog and the repository's kinds and functions, one problem per path. |
-
-It also ships the `preview` host function: one screen of an applet rendered
-against the owner's records as an outline, with every binding that resolved
-to nothing, for the agent that designs it.
 
 ## substrate.reamde.dev/console
 
