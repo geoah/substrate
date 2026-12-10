@@ -677,11 +677,12 @@ extension DayEngine {
             ?? attachments.compactMap(\.summary).first(where: { !$0.isEmpty })
             ?? dossier?.purpose
 
+        let meetingContext = Assistant.context(.meeting(meeting.id), day: day)
         let conversations = linkedConversations(
             scope: meetingScope,
             name: meeting.title,
-            about: [],
-            lead: "Meeting: \(meeting.title) (\(clock(meeting.start))–\(clock(meeting.end)))",
+            about: meetingContext,
+            lead: meetingContext.isEmpty ? "Meeting: \(meeting.title) (\(clock(meeting.start))–\(clock(meeting.end)))" : nil,
             existingMossThread: existingMossThread,
             sessions: []
         )
@@ -911,7 +912,7 @@ extension DayEngine {
         let conversations = linkedConversations(
             scope: taskScope,
             name: task.name,
-            about: [task.path],
+            about: Assistant.context(.task(task.id), day: day),
             lead: nil,
             existingMossThread: existingMossThread,
             sessions: matchingSessions

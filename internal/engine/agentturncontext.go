@@ -11,12 +11,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
+	"github.com/geoah/substrate/internal/window"
 )
 
 const (
@@ -224,6 +226,13 @@ func (ds *dataset) contextRecord(ctx context.Context, ag *vocabulary.Agent, path
 			substrate.ErrValidation, path, ag.Identity(), ty.Identity)
 	}
 	rec, err := ds.Get(ctx, ty.Identity, id)
+	if errors.Is(err, substrate.ErrNotFound) {
+		// Computed recurring occurrences have no stored row, so fall back to
+		// window expansion after the agent's kind-level read check passes.
+		if computed, ok := window.Occurrence(ctx, ds, ty.Identity, id); ok {
+			return computed, nil
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("context %s: %w", path, err)
 	}
