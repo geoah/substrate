@@ -2868,26 +2868,39 @@ struct IslandUpdatesTab: View {
 
     @ViewBuilder private func statusAttachmentDeltaRow(_ attachment: ContextAttachment) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 8) {
-                IslandTypeBadge(symbol: "sparkles", tone: .moss, sparkle: true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(attachment.title)
-                        .font(sizes.text.rowTitle)
-                        .foregroundStyle(.ink)
-                        .lineLimit(2)
-                    let meta = [attachment.badge, attachment.phase.rawValue.capitalized, attachment.updatedAt?.formatted(date: .omitted, time: .shortened)]
-                        .compactMap { $0 }
-                        .filter { !$0.isEmpty }
-                        .joined(separator: " · ")
-                    if !meta.isEmpty {
-                        Text(meta)
-                            .font(sizes.text.footnote)
-                            .foregroundStyle(.inkSecond)
-                            .lineLimit(1)
-                    }
+            Button {
+                if let targetRoute = islandRoute(forRecordPath: attachment.target), islandHasPage(targetRoute, in: app) {
+                    nav.openDetail(.route(targetRoute), from: .updates)
+                } else {
+                    nav.openDetail(.attachment(attachment), from: .updates)
                 }
-                Spacer(minLength: 4)
+            } label: {
+                HStack(alignment: .center, spacing: 8) {
+                    IslandTypeBadge(symbol: "sparkles", tone: attachment.status == .error ? .urgent : .moss, sparkle: true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(attachment.title)
+                            .font(sizes.text.rowTitle)
+                            .foregroundStyle(.ink)
+                            .lineLimit(2)
+                        let meta = [attachment.badge, attachment.phase.rawValue.capitalized, attachment.updatedAt?.formatted(date: .omitted, time: .shortened)]
+                            .compactMap { $0 }
+                            .filter { !$0.isEmpty }
+                            .joined(separator: " · ")
+                        if !meta.isEmpty {
+                            Text(meta)
+                                .font(sizes.text.footnote)
+                                .foregroundStyle(.inkSecond)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(sizes.font(.caption2, weight: .semibold))
+                        .foregroundStyle(.inkQuiet)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             if let summary = attachment.summary, !summary.isEmpty {
                 IslandCitedMarkdownText(text: summary, citations: attachment.citations)
                     .font(sizes.text.footnote)

@@ -2088,5 +2088,181 @@ private struct TestProjectPickerHarness: View {
             #expect(rootSize.width <= size.width && rootSize.height <= size.height)
         }
     }
+
+    @Test func attachmentDetailAndFallbackRoutingNeverRenderNotHerePanel() throws {
+        var state = TodayFixtures.state(at: "11:30")
+        let evtKind = "providers.substrate.reamde.dev/google/calendarevent"
+        let yesterdayEvt = Record(
+            id: "gcal-event-josh-yesterday",
+            kind: evtKind,
+            properties: [
+                "summary": "Debrief - Josh Liburdi - MTS, Defense",
+                "at": .string(TodayFixtures.stamp(TodayFixtures.at("20:00", day: -1))),
+                "endsAt": .string(TodayFixtures.stamp(TodayFixtures.at("20:15", day: -1))),
+            ],
+            version: 1
+        )
+        let preJosh = Record(
+            id: "att-pre-josh",
+            kind: "~/prep/attachment",
+            properties: [
+                "target": .string("\(evtKind)/gcal-event-josh-yesterday"),
+                "phase": "pre",
+                "status": "ready",
+                "badge": "Prepped",
+                "scheduledFor": .string(TodayFixtures.stamp(TodayFixtures.at("18:00", day: -1))),
+                "title": "Prep · Debrief - Josh Liburdi - MTS, Defense",
+                "summary": "Strong systems candidate; check [1] before debrief.",
+                "citations": .array([
+                    .object(["index": 1, "title": "Ashby Briefing", "kind": "ashby", "url": "https://app.ashbyhq.com/interview-briefings/josh"])
+                ]),
+                "links": .array([
+                    .object(["id": "li", "label": "LinkedIn", "kind": "linkedin", "url": "https://www.linkedin.com/in/jliburdi"])
+                ]),
+                "sections": .array([
+                    .object(["id": "q-1", "title": "Questions to ask", "body": "- Architecture trade-offs", "copyable": true, "defaultOpen": true])
+                ]),
+            ],
+            version: 1
+        )
+        let postJoshRunning = Record(
+            id: "att-post-josh",
+            kind: "~/prep/attachment",
+            properties: [
+                "target": .string("\(evtKind)/gcal-event-josh-yesterday"),
+                "phase": "post",
+                "status": "running",
+                "scheduledFor": .string(TodayFixtures.stamp(TodayFixtures.at("20:30", day: -1))),
+                "title": "Follow-up · Debrief - Josh Liburdi - MTS, Defense",
+            ],
+            version: 1
+        )
+        let unloadedAttachmentRec = Record(
+            id: "att-pre-far-past",
+            kind: "~/prep/attachment",
+            properties: [
+                "target": .string("\(evtKind)/gcal-event-far-past"),
+                "phase": "pre",
+                "status": "ready",
+                "badge": "Prepped",
+                "scheduledFor": .string(TodayFixtures.stamp(TodayFixtures.at("17:00", day: -5))),
+                "title": "Prep · Debrief - Far Past Event",
+                "summary": "Prepared notes for an older event outside the calendar window.",
+            ],
+            version: 1
+        )
+        state.windows.meetings.append(yesterdayEvt)
+        for rec in [preJosh, postJoshRunning, unloadedAttachmentRec] {
+            state.linked.records["\(rec.kind)/\(rec.id)"] = rec
+        }
+
+        let app = TodayFixtures.present(state, at: "11:30")
+        let unloadedAttachment = try #require(app.island.attachments.first { $0.id == "att-pre-far-past" })
+
+        // Verify page resolution, helper lookup, and `islandDetailOrFallback` routing invariants.
+        guard case let .meeting(joshPage) = app.page(.meeting("gcal-event-josh-yesterday")) else {
+            Issue.record("Expected yesterday meeting to resolve cleanly")
+            return
+        }
+        #expect(joshPage.title == "Debrief - Josh Liburdi - MTS, Defense")
+        #expect(app.island.meetingContexts["gcal-event-josh-yesterday"]?.attachments.count == 2)
+        #expect(islandHasPage(.meeting("gcal-event-josh-yesterday"), in: app) == true)
+        #expect(islandHasPage(.meeting("gcal-event-far-past"), in: app) == false)
+        #expect(islandBestAttachment(matchingRecordID: "gcal-event-far-past", path: nil, in: app)?.id == "att-pre-far-past")
+
+        let nav = IslandNav()
+        var openedURLs: [String] = []
+        let pane = PaneActions(
+            openURL: { url in openedURLs.append(url) }
+        )
+
+        // 1. Loaded yesterday meeting opens `.route(.meeting(...))`.
+        islandDetailOrFallback(
+            forPath: "\(evtKind)/gcal-event-josh-yesterday",
+            url: nil,
+            app: app,
+            nav: nav,
+            pane: pane,
+            sourceTab: .now
+        )
+        #expect(nav.sheet == .detail(.route(.meeting("gcal-event-josh-yesterday"))))
+        #expect(openedURLs.isEmpty)
+
+        // 2. Unloaded meeting with matching attachment opens `.attachment(...)`, never a missing route.
+        nav.closeSheet()
+        islandDetailOrFallback(
+            forPath: "\(evtKind)/gcal-event-far-past",
+            url: nil,
+            app: app,
+            nav: nav,
+            pane: pane,
+            sourceTab: .now
+        )
+        #expect(nav.sheet == .detail(.attachment(unloadedAttachment)))
+        #expect(openedURLs.isEmpty)
+
+        // 3. Target pill inside attachment detail (`allowAttachmentFallback: false`) opens Console URL instead of self-pushing.
+        islandDetailOrFallback(
+            forPath: "\(evtKind)/gcal-event-far-past",
+            url: nil,
+            app: app,
+            nav: nav,
+            pane: pane,
+            sourceTab: .now,
+            push: true,
+            allowAttachmentFallback: false
+        )
+        #expect(nav.sheetStack.count == 1)
+        #expect(openedURLs.last?.contains("gcal-event-far-past") == true)
+
+        // 4. Unloaded meeting with no matching attachment opens Console URL rather than `.route(.meeting(...))`.
+        nav.closeSheet()
+        islandDetailOrFallback(
+            forPath: "\(evtKind)/gcal-event-orphan",
+            url: nil,
+            app: app,
+            nav: nav,
+            pane: pane,
+            sourceTab: .now
+        )
+        #expect(nav.sheet == nil)
+        #expect(openedURLs.last?.contains("gcal-event-orphan") == true)
+
+        // Render all panels and tabs to confirm clean sizing & presentation, and verify the missing-route fallback renders attachment UI instead of MissingPage.
+        let paneState = PaneViewState(showsDone: false)
+        let details: [IslandDetail] = [
+            .route(.meeting("gcal-event-josh-yesterday")),
+            .attachment(unloadedAttachment),
+            .route(.meeting("gcal-event-far-past")),
+        ]
+        for width: CGFloat in [375, 480] {
+            for detail in details {
+                let panel = IslandDetailPanel(app: app, detail: detail, presentation: .popup, close: {})
+                    .environment(paneState)
+                    .environment(nav)
+                let size = Self.size(panel, width: width)
+                #expect(size.width <= width && size.height > 120)
+            }
+            let fallbackSize = Self.size(
+                IslandDetailPanel(app: app, detail: .route(.meeting("gcal-event-far-past")), presentation: .popup, close: {})
+                    .environment(paneState)
+                    .environment(nav),
+                width: width
+            )
+            let directSize = Self.size(
+                IslandDetailPanel(app: app, detail: .attachment(unloadedAttachment), presentation: .popup, close: {})
+                    .environment(paneState)
+                    .environment(nav),
+                width: width
+            )
+            #expect(abs(fallbackSize.height - directSize.height) < 1.0)
+            let nowView = IslandNowTab(app: app, scope: .constant(.all))
+                .padding(.horizontal, 14)
+                .environment(paneState)
+                .environment(nav)
+            let nowSize = Self.size(nowView, width: width)
+            #expect(nowSize.width <= width && nowSize.height > 0)
+        }
+    }
 }
 #endif

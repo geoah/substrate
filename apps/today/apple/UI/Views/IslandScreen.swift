@@ -113,6 +113,10 @@ private struct InsideIslandSheetKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct IslandPresentationKey: EnvironmentKey {
+    static let defaultValue: TodayPresentation? = nil
+}
+
 extension EnvironmentValues {
     /// Opens Settings, where the screen has a way to; nil in a drawing.
     var islandOpenSettings: (() -> Void)? {
@@ -136,6 +140,12 @@ extension EnvironmentValues {
     var insideIslandSheet: Bool {
         get { self[InsideIslandSheetKey.self] }
         set { self[InsideIslandSheetKey.self] = newValue }
+    }
+
+    /// Current Island presentation snapshot used to validate target routes before opening `"Not here"`.
+    var islandPresentation: TodayPresentation? {
+        get { self[IslandPresentationKey.self] }
+        set { self[IslandPresentationKey.self] = newValue }
     }
 }
 
@@ -197,6 +207,7 @@ enum IslandSheetDismissal: Equatable {
 /// What opens in the bottom sliding detail panel over any tab.
 enum IslandDetail: Equatable, Identifiable {
     case route(TodayRoute)
+    case attachment(ContextAttachment)
     case approval(ApprovalPresentation)
     case session(AgentSession)
     case update(IslandUpdateEntry)
@@ -207,6 +218,7 @@ enum IslandDetail: Equatable, Identifiable {
     var id: String {
         switch self {
         case let .route(route): "route:\(route)"
+        case let .attachment(attachment): "attachment:\(attachment.id)"
         case let .approval(approval): approval.id
         case let .session(session): "session:\(session.id)"
         case let .update(entry): "update:\(entry.id)"

@@ -260,7 +260,7 @@ extension DayEngine {
         out.canStartT3 = day.discovery.t3Start == true || day.discovery.actionFunctions?[TodayKinds.t3Start] != nil
         out.canSendT3 = day.discovery.t3Send == true
         out.meetingContexts = Dictionary(
-            todaysMeetings.map { ($0.id, meetingInlineContext(for: $0)) },
+            day.meetings.map { ($0.id, meetingInlineContext(for: $0)) },
             uniquingKeysWith: { first, _ in first }
         )
         let activeSessions = sessions.sorted { ($0.lastActive ?? .distantPast, $0.id) > ($1.lastActive ?? .distantPast, $1.id) }

@@ -57,10 +57,13 @@ struct IslandActionButton: View {
 }
 
 /// Capsule link for Substrate records, matching `RecordPillStyle` (`KindGlyph` + record name)
-/// with an optional `[N]` citation badge. Opens in-app when a route exists or Console otherwise.
+/// with an optional `[N]` citation badge. Opens in-app when a route exists or falls back to
+/// matching attachment / URL / Console — never `"Not here"`.
 struct IslandRecordLinkPill: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
+    @Environment(\.islandPresentation) private var envApp
+    @Environment(\.insideIslandSheet) private var insideIslandSheet
     @Environment(IslandNav.self) private var envNav: IslandNav?
 
     var index: Int? = nil
@@ -68,37 +71,21 @@ struct IslandRecordLinkPill: View {
     var title: String
     var url: String? = nil
     var sourceTab: IslandTab = .now
+    var allowAttachmentFallback: Bool = true
 
     var body: some View {
         let reference = RecordReference(path: path)
         Button {
-            if let reference {
-                switch reference.kind {
-                case TodayKinds.task:
-                    if let envNav { envNav.openDetail(.route(.task(reference.recordID)), from: sourceTab) } else { pane.open(.task(reference.recordID)) }
-                    return
-                case TodayKinds.list:
-                    if let envNav { envNav.openDetail(.route(.project(reference.recordID)), from: sourceTab) } else { pane.open(.project(reference.recordID)) }
-                    return
-                case TodayKinds.contact:
-                    if let envNav { envNav.openDetail(.route(.person(reference.recordID)), from: sourceTab) } else { pane.open(.person(reference.recordID)) }
-                    return
-                default:
-                    if reference.kind == TodayKinds.appleEvent || reference.kind.contains("/calendarevent") {
-                        if let envNav {
-                            envNav.openDetail(.route(.meeting(reference.recordID)), from: sourceTab)
-                        } else {
-                            pane.open(.meeting(reference.recordID))
-                        }
-                        return
-                    }
-                }
-            }
-            if let url, !url.isEmpty {
-                pane.openURL(url)
-            } else {
-                islandOpenBriefTarget(path: path, url: url, nav: envNav, pane: pane)
-            }
+            islandDetailOrFallback(
+                forPath: path,
+                url: url,
+                app: envApp,
+                nav: envNav,
+                pane: pane,
+                sourceTab: sourceTab,
+                push: insideIslandSheet,
+                allowAttachmentFallback: allowAttachmentFallback
+            )
         } label: {
             HStack(spacing: RecordPillStyle.spacing) {
                 if let index {
@@ -182,6 +169,8 @@ struct IslandExternalLinkChip: View {
 /// bound to `citations`, opening internal records or external URLs without browser hops.
 struct IslandCitedMarkdownText: View {
     @Environment(\.pane) private var pane
+    @Environment(\.islandPresentation) private var envApp
+    @Environment(\.insideIslandSheet) private var insideIslandSheet
     @Environment(IslandNav.self) private var envNav: IslandNav?
 
     var text: String
@@ -200,7 +189,14 @@ struct IslandCitedMarkdownText: View {
                         let index = Int(url.pathComponents[2]),
                         let citation = byIndex[index]
                     {
-                        islandOpenBriefTarget(path: citation.path, url: citation.url, nav: envNav, pane: pane)
+                        islandDetailOrFallback(
+                            forPath: citation.path,
+                            url: citation.url,
+                            app: envApp,
+                            nav: envNav,
+                            pane: pane,
+                            push: insideIslandSheet
+                        )
                         return .handled
                     }
                     pane.openURL(url.absoluteString)

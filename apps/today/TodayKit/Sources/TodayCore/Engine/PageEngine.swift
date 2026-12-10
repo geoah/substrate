@@ -516,10 +516,16 @@ extension DayEngine: PageMaking {
     // MARK: A meeting and a task
 
     func meetingPage(_ meeting: Meeting) -> MeetingPage {
-        let when =
-            meeting.end <= now
-            ? "over"
-            : meeting.start <= now ? "now" : isToday(meeting.start) ? Words.until(meeting.start, now: now) : dated(meeting.start)
+        let when: String =
+            if meeting.end <= now {
+                isToday(meeting.start) ? "over" : "\(dated(meeting.start)), over"
+            } else if meeting.start <= now {
+                "now"
+            } else if isToday(meeting.start) {
+                Words.until(meeting.start, now: now)
+            } else {
+                dated(meeting.start)
+            }
         return MeetingPage(
             id: meeting.id, eyebrow: "\(clock(meeting.start)) to \(clock(meeting.end)), \(when)", title: meeting.title, card: meetingCard(meeting),
             recordPath: meeting.path)

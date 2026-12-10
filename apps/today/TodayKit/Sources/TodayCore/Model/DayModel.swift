@@ -2260,6 +2260,8 @@ public struct ContextAttachment: Codable, Equatable, Hashable, Sendable, Identif
     public var updatedAt: Date?
     public var error: String?
 
+    public var path: String { "\(kind)/\(id)" }
+
     public init(
         id: String,
         kind: String = TodayKinds.attachmentCandidates[0],

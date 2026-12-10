@@ -358,8 +358,18 @@ public struct Day: Sendable {
         SourcePages.label(for: path, page: path.flatMap { sources[$0] })
     }
 
-    /// A meeting by its id, or by the id another calendar gave it.
-    public func meeting(_ id: String) -> Meeting? { meetings.first { $0.id == id } ?? meetings.first { $0.also.contains(id) } }
+    /// A meeting by its id or record path, or by the id/path another calendar gave it.
+    public func meeting(_ id: String) -> Meeting? {
+        let targetID = RecordReference(path: id)?.recordID ?? id
+        if let direct = meetings.first(where: { $0.id == targetID || $0.path == id }) {
+            return direct
+        }
+        return meetings.first { meeting in
+            meeting.also.contains { alt in
+                alt == id || alt == targetID || RecordReference(path: alt)?.recordID == targetID
+            }
+        }
+    }
 
     /// What belongs on a meeting, kept under any of its ids: a dossier
     /// that was checked against its sources (today 5) for a meeting that

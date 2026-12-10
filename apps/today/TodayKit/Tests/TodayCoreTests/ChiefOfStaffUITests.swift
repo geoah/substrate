@@ -1242,4 +1242,123 @@ struct ChiefOfStaffUITests {
         #expect(entry.properties?["status"] == .string("requested"))
         #expect(entry.properties?["updatedAt"] != nil)
     }
+
+    @Test func yesterdayAndFutureMeetingsIncludeContextsWithoutLeakingIntoTodaysSchedule() throws {
+        var state = TodayFixtures.state(at: "11:30")
+        let evtKind = "providers.substrate.reamde.dev/google/calendarevent"
+        let yesterdayEvt = Record(
+            id: "gcal-event-josh-debrief",
+            kind: evtKind,
+            properties: [
+                "summary": "Debrief - Josh Liburdi - MTS, Defense",
+                "at": .string(TodayFixtures.stamp(TodayFixtures.at("20:00", day: -1))),
+                "endsAt": .string(TodayFixtures.stamp(TodayFixtures.at("20:15", day: -1))),
+                "also": .array([
+                    .string("alt-series-josh"),
+                    .string("\(evtKind)/alt-path-josh"),
+                ]),
+            ],
+            version: 1
+        )
+        let futureEvt = Record(
+            id: "gcal-event-future-debrief",
+            kind: evtKind,
+            properties: [
+                "summary": "Debrief - Future Candidate",
+                "at": .string(TodayFixtures.stamp(TodayFixtures.at("15:00", day: 5))),
+                "endsAt": .string(TodayFixtures.stamp(TodayFixtures.at("15:30", day: 5))),
+            ],
+            version: 1
+        )
+        let preJosh = Record(
+            id: "att-pre-josh",
+            kind: "~/prep/attachment",
+            properties: [
+                "target": .string("\(evtKind)/gcal-event-josh-debrief"),
+                "phase": "pre",
+                "status": "ready",
+                "badge": "Prepped",
+                "scheduledFor": .string(TodayFixtures.stamp(TodayFixtures.at("18:00", day: -1))),
+                "title": "Prep · Debrief - Josh Liburdi - MTS, Defense",
+                "summary": "Strong defense infra background; review scorecard notes.",
+                "links": .array([
+                    .object(["id": "ashby", "label": "Ashby Brief", "kind": "ashby", "url": "https://app.ashbyhq.com/interview-briefings/josh"])
+                ]),
+                "sections": .array([
+                    .object(["id": "qs", "title": "Discussion prompts", "body": "- Discuss systems ownership", "copyable": true, "defaultOpen": true])
+                ]),
+            ],
+            version: 1
+        )
+        let postJosh = Record(
+            id: "att-post-josh",
+            kind: "~/prep/attachment",
+            properties: [
+                "target": .string("\(evtKind)/gcal-event-josh-debrief"),
+                "phase": "post",
+                "status": "running",
+                "scheduledFor": .string(TodayFixtures.stamp(TodayFixtures.at("20:30", day: -1))),
+                "title": "Follow-up · Debrief - Josh Liburdi - MTS, Defense",
+            ],
+            version: 1
+        )
+        let unloadedQueued = Record(
+            id: "att-unloaded-past",
+            kind: "~/prep/attachment",
+            properties: [
+                "target": .string("\(evtKind)/gcal-event-unloaded"),
+                "phase": "post",
+                "status": "waiting",
+                "scheduledFor": .string(TodayFixtures.stamp(TodayFixtures.at("16:00", day: -4))),
+                "title": "Follow-up · Debrief - Older Event",
+            ],
+            version: 1
+        )
+        state.windows.meetings.append(contentsOf: [yesterdayEvt, futureEvt])
+        for rec in [preJosh, postJosh, unloadedQueued] {
+            state.linked.records[RecordFold.key(rec.kind, rec.id)] = rec
+        }
+
+        // Day.meeting(_:) resolves primary ID, full path, and normalized `also` aliases.
+        let now = TodayFixtures.at("11:30")
+        var day = Day(now: now, calendar: TodayFixtures.calendar)
+        day.meetings = Meeting.merged(state.windows.meetings.compactMap(Meeting.init))
+        // Keep distinct test meetings readable directly if merge left both.
+        #expect(day.meeting("gcal-event-josh-debrief")?.title == "Debrief - Josh Liburdi - MTS, Defense")
+        #expect(day.meeting("\(evtKind)/gcal-event-josh-debrief")?.id == "gcal-event-josh-debrief")
+        var aliasMeeting = try #require(day.meeting("gcal-event-josh-debrief"))
+        aliasMeeting.also = ["alt-series-josh", "\(evtKind)/alt-path-josh"]
+        day.meetings = [aliasMeeting]
+        #expect(day.meeting("alt-series-josh")?.id == "gcal-event-josh-debrief")
+        #expect(day.meeting("\(evtKind)/alt-path-josh")?.id == "gcal-event-josh-debrief")
+        #expect(day.meeting("alt-path-josh")?.id == "gcal-event-josh-debrief")
+
+        let app = TodayFixtures.present(state, at: "11:30")
+        // Yesterday meeting resolves to a real MeetingPage (never MissingPage) and states its date alongside `over`.
+        guard case let .meeting(yesterdayPage) = app.page(.meeting("gcal-event-josh-debrief")) else {
+            Issue.record("Expected yesterday meeting page to resolve instead of .missing")
+            return
+        }
+        #expect(yesterdayPage.eyebrow.contains("over"))
+        #expect(yesterdayPage.eyebrow.contains("18") || yesterdayPage.eyebrow.contains("Wed"))
+
+        // Meeting inline context is built for yesterday and future meetings, while Today's timeline remains today-only.
+        let joshCtx = try #require(app.island.meetingContexts["gcal-event-josh-debrief"])
+        #expect(joshCtx.summary == "Strong defense infra background; review scorecard notes.")
+        #expect(joshCtx.links.contains { $0.kind == .ashby })
+        #expect(joshCtx.attachments.map(\.id).contains("att-pre-josh"))
+        #expect(app.island.meetingContexts["gcal-event-future-debrief"] != nil)
+
+        let timelineMeetingIDs: Set<String> = Set(
+            app.island.now.timeline.compactMap { item in
+                if case let .meeting(row) = item { return row.id }
+                return nil
+            }
+        )
+        #expect(!timelineMeetingIDs.contains("gcal-event-josh-debrief"))
+        #expect(!timelineMeetingIDs.contains("gcal-event-future-debrief"))
+
+        let decodedUnloaded = try #require(app.island.now.queuedAttachments.first { $0.id == "att-unloaded-past" })
+        #expect(decodedUnloaded.path == "~/prep/attachment/att-unloaded-past")
+    }
 }

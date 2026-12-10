@@ -228,13 +228,26 @@ struct IslandNowTab: View {
                         let timeWord = action.runAt.formatted(date: .omitted, time: .shortened)
                         let rruleCue = action.rrule != nil ? "Recurring" : nil
                         let detail = [timeWord, rruleCue, action.actionSummary].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-                        let targetRoute = route(forTargetPath: action.subject)
+                        let targetRoute = islandRoute(forRecordPath: action.subject)
+                        let targetLoaded = targetRoute.map { islandHasPage($0, in: app) } ?? false
+                        let fallbackAttachment: ContextAttachment? = {
+                            guard !targetLoaded, let subject = action.subject, let ref = RecordReference(path: subject) else { return nil }
+                            return islandBestAttachment(matchingRecordID: ref.recordID, path: subject, in: app)
+                        }()
+                        let consoleURL = action.subject.flatMap { SourcePages.console(app.server, path: $0) }
+                        let canTap = targetLoaded || fallbackAttachment != nil || consoleURL != nil
                         IslandRow(
                             title: action.label,
                             line: detail,
-                            tap: targetRoute != nil ? .page : .none,
+                            tap: canTap ? .page : .none,
                             action: {
-                                if let targetRoute { nav.openDetail(.route(targetRoute), from: .now) }
+                                if let targetRoute, targetLoaded {
+                                    nav.openDetail(.route(targetRoute), from: .now)
+                                } else if let fallbackAttachment {
+                                    nav.openDetail(.attachment(fallbackAttachment), from: .now)
+                                } else if let consoleURL {
+                                    pane.openURL(consoleURL)
+                                }
                             },
                             lead: {
                                 IslandTypeBadge(symbol: "clock.arrow.circlepath", tone: action.enabled ? .accent : .neutral)
@@ -247,19 +260,28 @@ struct IslandNowTab: View {
                         )
 
                     case let .attachment(attachment):
-                        let timeWord = attachment.scheduledFor?.formatted(date: .omitted, time: .shortened)
+                        let timeWord = attachment.scheduledFor.map { date in
+                            Calendar.current.isDateInToday(date)
+                                ? date.formatted(date: .omitted, time: .shortened)
+                                : date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
+                        }
                         let statusWord = attachment.badge ?? attachment.status.rawValue.capitalized
                         let detail = [timeWord, statusWord, attachment.phase.rawValue.capitalized, attachment.error ?? attachment.summary]
                             .compactMap { $0 }
                             .filter { !$0.isEmpty }
                             .joined(separator: " · ")
-                        let targetRoute = route(forTargetPath: attachment.target)
+                        let targetRoute = islandRoute(forRecordPath: attachment.target)
+                        let targetLoaded = targetRoute.map { islandHasPage($0, in: app) } ?? false
                         IslandRow(
                             title: attachment.title,
                             line: detail,
-                            tap: targetRoute != nil ? .page : .none,
+                            tap: .page,
                             action: {
-                                if let targetRoute { nav.openDetail(.route(targetRoute), from: .now) }
+                                if let targetRoute, targetLoaded {
+                                    nav.openDetail(.route(targetRoute), from: .now)
+                                } else {
+                                    nav.openDetail(.attachment(attachment), from: .now)
+                                }
                             },
                             lead: {
                                 IslandTypeBadge(
@@ -282,18 +304,6 @@ struct IslandNowTab: View {
                     }
                 }
             }
-        }
-    }
-
-    private func route(forTargetPath path: String?) -> TodayRoute? {
-        guard let path, let ref = RecordReference(path: path) else { return nil }
-        switch ref.kind {
-        case TodayKinds.task: return .task(ref.recordID)
-        case TodayKinds.list: return .project(ref.recordID)
-        case TodayKinds.appleEvent: return .meeting(ref.recordID)
-        default:
-            if ref.kind.contains("/calendarevent") { return .meeting(ref.recordID) }
-            return nil
         }
     }
 

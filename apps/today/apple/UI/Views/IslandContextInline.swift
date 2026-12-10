@@ -42,6 +42,8 @@ struct IslandInlinePillView: View {
 struct IslandContextLinksStrip: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
+    @Environment(\.islandPresentation) private var envApp
+    @Environment(\.insideIslandSheet) private var insideIslandSheet
     @Environment(IslandNav.self) private var envNav: IslandNav?
 
     var links: [ContextAttachment.Link]
@@ -51,7 +53,7 @@ struct IslandContextLinksStrip: View {
         if !links.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(links) { link in
-                    let targetRoute = route(for: link)
+                    let targetRoute = islandRoute(forRecordPath: link.record)
                     let urlText = link.url?.trimmingCharacters(in: .whitespacesAndNewlines)
                     let hasURL = urlText != nil && urlText?.isEmpty == false
                     if let record = link.record, !record.isEmpty, RecordReference(path: record) != nil {
@@ -68,29 +70,19 @@ struct IslandContextLinksStrip: View {
                             subtitle: link.subtitle ?? urlText,
                             disabled: !hasURL && targetRoute == nil
                         ) {
-                            if let urlText, !urlText.isEmpty {
-                                pane.openURL(urlText)
-                            } else if let targetRoute {
-                                if let envNav {
-                                    envNav.openDetail(.route(targetRoute), from: sourceTab)
-                                } else {
-                                    pane.open(targetRoute)
-                                }
-                            }
+                            islandDetailOrFallback(
+                                forPath: link.record,
+                                url: urlText,
+                                app: envApp,
+                                nav: envNav,
+                                pane: pane,
+                                sourceTab: sourceTab,
+                                push: insideIslandSheet
+                            )
                         }
                     }
                 }
             }
-        }
-    }
-
-    private func route(for link: ContextAttachment.Link) -> TodayRoute? {
-        guard let record = link.record, let ref = RecordReference(path: record) else { return nil }
-        switch ref.kind {
-        case TodayKinds.task: return .task(ref.recordID)
-        case TodayKinds.list: return .project(ref.recordID)
-        case TodayKinds.contact: return .person(ref.recordID)
-        default: return nil
         }
     }
 }
