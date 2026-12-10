@@ -69,6 +69,8 @@ struct IslandDetailPanel: View {
             bottomContent: { showsFooter ? footer : AnyView(EmptyView()) }
         )
         .environment(state)
+        .environment(\.islandPresentation, app)
+        .environment(\.insideIslandSheet, true)
         .onAppear {
             openedAsSuggestion = inspectedTaskState.hasPrefix("suggested:")
         }
@@ -168,6 +170,9 @@ struct IslandDetailPanel: View {
                     trailing: AnyView(EmptyView()))
 
             default:
+                if case .missing = page, let fallback = fallbackAttachment(for: route) {
+                    return attachmentHeader(fallback)
+                }
                 let meta = routeMeta(route)
                 return HeaderInfo(
                     eyebrow: "Record",
@@ -176,6 +181,9 @@ struct IslandDetailPanel: View {
                     lead: AnyView(IslandTypeBadge(symbol: meta.symbol, tone: meta.tone, size: 32)),
                     trailing: AnyView(EmptyView()))
             }
+
+        case let .attachment(raw):
+            return attachmentHeader(liveAttachment(raw))
 
         case let .approval(approval):
             switch approval {
@@ -332,6 +340,8 @@ struct IslandDetailPanel: View {
         switch detail {
         case let .route(route):
             routeView(route)
+        case let .attachment(raw):
+            fittedSection { attachmentDetail(liveAttachment(raw)) }
         case let .approval(approval):
             fittedSection { approvalDetail(approval) }
         case let .session(rawSession):
@@ -372,13 +382,20 @@ struct IslandDetailPanel: View {
                     PersonPageView(page: person, head: false, showMoss: false)
                 }
             default:
-                AnyView(
-                    PageView(page: page, back: nil) { EmptyView() }
-                        .frame(minHeight: 320)
-                        .id(detail.id)
-                )
+                missingOrFallbackView(route: route, page: page)
             }
         return AnyView(body.environment(\.cardPlace, .page(route)))
+    }
+
+    private func missingOrFallbackView(route: TodayRoute, page: PagePresentation) -> AnyView {
+        if case .missing = page, let fallback = fallbackAttachment(for: route) {
+            return fittedSection { attachmentDetail(fallback) }
+        }
+        return AnyView(
+            PageView(page: page, back: nil) { EmptyView() }
+                .frame(minHeight: 320)
+                .id(detail.id)
+        )
     }
 
     private func fittedSection<Content: View>(@ViewBuilder _ content: () -> Content) -> AnyView {
@@ -557,6 +574,10 @@ struct IslandDetailPanel: View {
                 }
             }
 
+            if let context = app.island.meetingContexts[page.id] {
+                meetingContextSection(context, page: page)
+            }
+
             // 2. Related records
             if !relatedRows.isEmpty || !heldRows.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -597,6 +618,271 @@ struct IslandDetailPanel: View {
                 }
             }
         }
+    }
+
+    private func liveAttachment(_ raw: ContextAttachment) -> ContextAttachment {
+        app.island.attachments.first { $0.id == raw.id } ?? raw
+    }
+
+    private func fallbackAttachment(for route: TodayRoute) -> ContextAttachment? {
+        guard case .missing = app.page(route) else { return nil }
+        let recordID: String? =
+            switch route {
+            case let .meeting(id): id
+            case let .task(id): id
+            case let .project(id): id
+            default: nil
+            }
+        guard let recordID else { return nil }
+        return islandBestAttachment(matchingRecordID: recordID, path: nil, in: app)
+    }
+
+    private func attachmentHeader(_ attachment: ContextAttachment) -> HeaderInfo {
+        let phaseLabel = attachment.phase.rawValue.capitalized
+        let badgeText = attachment.badge ?? attachment.status.rawValue.capitalized
+        let eyebrow = "✨ \(phaseLabel) · \(badgeText)"
+        let dateRef = attachment.scheduledFor ?? attachment.updatedAt
+        let timeWord = dateRef?.formatted(date: .abbreviated, time: .shortened)
+        let subtitle = [timeWord, attachment.error == nil ? nil : "Error"]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+        let tone: IslandTypeBadge.Tone = attachment.status == .error ? .urgent : .moss
+        return HeaderInfo(
+            eyebrow: eyebrow,
+            title: attachment.title.isEmpty ? "Preparation brief" : attachment.title,
+            subtitle: subtitle.isEmpty ? nil : subtitle,
+            lead: AnyView(IslandTypeBadge(symbol: "sparkles", tone: tone, size: 32, sparkle: true)),
+            trailing: AnyView(EmptyView())
+        )
+    }
+
+    private func meetingContextSection(_ context: MeetingInlineContext, page: MeetingPage) -> AnyView {
+        let citations = context.attachments.flatMap(\.citations)
+        var sources: [String] = []
+        var seenSources: Set<String> = []
+        for attachment in context.attachments {
+            for source in attachment.sources where !source.isEmpty && seenSources.insert(source).inserted {
+                sources.append(source)
+            }
+        }
+        let errorText = context.attachments.compactMap(\.error).first { !$0.isEmpty }
+        let distinctSummary: String? = {
+            guard let summary = context.summary, !summary.isEmpty, summary != page.card.purpose else { return nil }
+            return summary
+        }()
+        let hasContent =
+            context.badge != nil
+            || distinctSummary != nil
+            || errorText != nil
+            || !context.links.isEmpty
+            || !citations.isEmpty
+            || !sources.isEmpty
+            || !context.sections.isEmpty
+            || !context.actions.isEmpty
+            || context.attachments.contains(where: \.isActionableQueue)
+        guard hasContent else { return AnyView(EmptyView()) }
+
+        let primaryTitle =
+            context.attachments.first(where: { $0.status != .skipped })?.title
+            ?? context.attachments.first?.title
+        let calloutTitle =
+            primaryTitle.flatMap { $0.isEmpty ? nil : "✨ \($0)" }
+            ?? "✨ Prep & follow-up"
+        let existingMossThread = context.conversations
+            .first(where: { $0.provider == LinkedAgentThread.Provider.moss })?
+            .chatDoor?
+            .thread
+
+        return agentCallout(title: calloutTitle) {
+            VStack(alignment: .leading, spacing: 10) {
+                if let badge = context.badge, !badge.isEmpty {
+                    IslandInlinePillView(text: badge, tone: context.badgeTone)
+                }
+
+                if let errorText {
+                    Text(errorText)
+                        .font(sizes.text.footnote)
+                        .foregroundStyle(.urgentWords)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let distinctSummary {
+                    IslandCitedMarkdownText(text: distinctSummary, citations: citations)
+                        .font(sizes.text.body)
+                        .foregroundStyle(.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if let waiting = context.attachments.first(where: { $0.status == .waiting || $0.status == .running || $0.status == .requested }) {
+                    Text(attachmentEmptySummaryText(waiting))
+                        .font(sizes.text.footnote)
+                        .foregroundStyle(.inkSecond)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if !context.sections.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(context.sections) { section in
+                            IslandContextSectionView(section: section, citations: citations)
+                        }
+                    }
+                }
+
+                if !citations.isEmpty || !context.links.isEmpty || !sources.isEmpty {
+                    IslandCitationsDisclosure(
+                        citations: citations,
+                        links: context.links,
+                        sources: sources,
+                        sourceTab: .now,
+                        defaultOpen: true
+                    )
+                }
+
+                IslandContextActionsBar(
+                    app: app,
+                    actions: context.actions,
+                    queuedAttachments: context.attachments,
+                    recordPath: page.recordPath,
+                    title: page.title,
+                    defaultScope: "meeting:\(page.id)",
+                    existingMossThread: existingMossThread
+                )
+            }
+        }
+    }
+
+    private func attachmentStatusTone(_ status: ContextAttachment.Status) -> InlineBadge.Tone {
+        switch status {
+        case .ready: .ok
+        case .waiting: .warning
+        case .error: .attention
+        case .queued, .requested, .running, .skipped: .neutral
+        }
+    }
+
+    private func attachmentEmptySummaryText(_ attachment: ContextAttachment) -> String {
+        switch attachment.status {
+        case .ready:
+            return "Ready."
+        case .running, .requested:
+            return "Preparing this brief now…"
+        case .waiting:
+            return attachment.phase == .post ? "Waiting for the meeting transcript or notes before generating the follow-up." : "Waiting on inputs."
+        case .queued:
+            if let scheduled = attachment.scheduledFor {
+                return "Scheduled for \(scheduled.formatted(date: .abbreviated, time: .shortened))."
+            }
+            return "Queued to run automatically."
+        case .error:
+            return attachment.error ?? "Preparation failed."
+        case .skipped:
+            return "Skipped."
+        }
+    }
+
+    private func attachmentTargetLabel(_ attachment: ContextAttachment, targetPath: String) -> String {
+        let stripped = attachment.title
+            .replacingOccurrences(of: #"^(?:Prep|Follow-up|Live|Brief|Digest)\s*[·:\-–—]\s*"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !stripped.isEmpty { return stripped }
+        return RecordReference(path: targetPath)?.recordID ?? targetPath
+    }
+
+    private func attachmentDetail(_ attachment: ContextAttachment) -> AnyView {
+        let statusText = attachment.badge ?? attachment.status.rawValue.capitalized
+        let calloutTitle = "✨ \(attachment.phase.rawValue.capitalized) · \(statusText)"
+        let hasActionBar = !attachment.actions.isEmpty || attachment.isActionableQueue || attachment.status == .error
+
+        return AnyView(
+            VStack(alignment: .leading, spacing: 16) {
+                WrapLayout(spacing: sizes.betweenChips) {
+                    IslandInlinePillView(text: attachment.phase.rawValue.capitalized, tone: .neutral)
+                    IslandInlinePillView(text: statusText, tone: attachmentStatusTone(attachment.status))
+                    if let scheduled = attachment.scheduledFor {
+                        PillView(Pill(.neutral, scheduled.formatted(date: .abbreviated, time: .shortened)), symbol: "clock")
+                    } else if let updated = attachment.updatedAt {
+                        PillView(Pill(.neutral, updated.formatted(date: .abbreviated, time: .shortened)), symbol: "clock")
+                    }
+                }
+
+                if let error = attachment.error, !error.isEmpty {
+                    Text(error)
+                        .font(sizes.text.footnote)
+                        .foregroundStyle(.urgentWords)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            TodayLook.urgentFill.color.opacity(0.45),
+                            in: RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
+                                .strokeBorder(TodayLook.urgentWords.color.opacity(0.24), lineWidth: 0.5)
+                        )
+                }
+
+                agentCallout(title: calloutTitle) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let summary = attachment.summary, !summary.isEmpty {
+                            IslandCitedMarkdownText(text: summary, citations: attachment.citations)
+                                .font(sizes.text.body)
+                                .foregroundStyle(.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text(attachmentEmptySummaryText(attachment))
+                                .font(sizes.text.footnote)
+                                .foregroundStyle(.inkSecond)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+
+                if !attachment.sections.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(attachment.sections) { section in
+                            IslandContextSectionView(section: section, citations: attachment.citations)
+                        }
+                    }
+                }
+
+                if (attachment.target?.isEmpty == false) || !attachment.citations.isEmpty || !attachment.links.isEmpty || !attachment.sources.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        sectionHeading("Related & references")
+                        if let target = attachment.target, !target.isEmpty {
+                            IslandRecordLinkPill(
+                                path: target,
+                                title: attachmentTargetLabel(attachment, targetPath: target),
+                                sourceTab: .now,
+                                allowAttachmentFallback: false
+                            )
+                        }
+                        if !attachment.citations.isEmpty || !attachment.links.isEmpty || !attachment.sources.isEmpty {
+                            IslandCitationsDisclosure(
+                                citations: attachment.citations,
+                                links: attachment.links,
+                                sources: attachment.sources,
+                                sourceTab: .now,
+                                defaultOpen: true
+                            )
+                        }
+                    }
+                }
+
+                if hasActionBar {
+                    VStack(alignment: .leading, spacing: 8) {
+                        sectionHeading("Actions")
+                        IslandContextActionsBar(
+                            app: app,
+                            actions: attachment.actions,
+                            queuedAttachments: [attachment],
+                            recordPath: attachment.target ?? attachment.path,
+                            title: attachment.title,
+                            defaultScope: "attachment:\(attachment.id)"
+                        )
+                    }
+                }
+            }
+        )
     }
 
     private func timelineOverlaps(for meetingID: String) -> [String] {
@@ -1640,8 +1926,13 @@ struct IslandDetailPanel: View {
                         sends: true,
                         about: ["\(TodayKinds.contact)/\(id)"])
             default:
+                if case .missing = page, let fallback = fallbackAttachment(for: route) {
+                    return attachmentChatDoor(fallback)
+                }
                 return app.pane.composer.chat
             }
+        case let .attachment(raw):
+            return attachmentChatDoor(liveAttachment(raw))
         case let .session(rawSession):
             let session = liveSession(rawSession)
             return ChatDoor(
@@ -1678,6 +1969,30 @@ struct IslandDetailPanel: View {
         case .mossSettings, .playbooks:
             return nil
         }
+    }
+
+    private func attachmentChatDoor(_ attachment: ContextAttachment) -> ChatDoor {
+        let about = [attachment.path, attachment.target].compactMap { $0 }.filter { !$0.isEmpty }
+        for action in attachment.actions where action.kind == .mnemechat {
+            let existingThread = action.payload?["threadId"]?.text ?? action.payload?["thread"]?.text
+            return ChatDoor(
+                scope: "attachment:\(attachment.id)",
+                agent: TodayKinds.assistant,
+                thread: existingThread,
+                name: attachment.title,
+                sends: true,
+                about: about,
+                lead: action.prompt ?? attachment.summary
+            )
+        }
+        return ChatDoor(
+            scope: "attachment:\(attachment.id)",
+            agent: TodayKinds.assistant,
+            name: attachment.title,
+            sends: true,
+            about: about,
+            lead: attachment.summary
+        )
     }
 
     // MARK: - Helpers & Provenance Building Blocks
@@ -1801,7 +2116,11 @@ struct IslandDetailPanel: View {
                         if let detail = item.detail {
                             envNav?.pushDetail(detail)
                         } else if let route = item.route {
-                            pane.open(route)
+                            if islandHasPage(route, in: app) || fallbackAttachment(for: route) != nil {
+                                pane.open(route)
+                            } else if let url = item.url, !url.isEmpty {
+                                pane.openURL(url)
+                            }
                         } else if let url = item.url {
                             pane.openURL(url)
                         }
@@ -2163,7 +2482,7 @@ struct IslandDetailPanel: View {
     }
 
     private func openBriefTarget(path: String?, url: String?) {
-        islandOpenBriefTarget(path: path, url: url, nav: envNav, pane: pane)
+        islandOpenBriefTarget(path: path, url: url, app: app, nav: envNav, pane: pane)
     }
 
     private func projectClashesSection(_ clashes: [ProjectBrief.CalendarClash]) -> some View {
@@ -2969,20 +3288,34 @@ struct IslandDetailPanel: View {
         case let .route(route):
             switch route {
             case let .task(id):
+                if let fallback = fallbackAttachment(for: .task(id)) {
+                    return (fallback.path, fallback.target)
+                }
                 return ("\(TodayKinds.task)/\(id)", nil)
             case let .meeting(id):
-                guard case let .meeting(meeting) = app.page(.meeting(id)),
+                if case let .meeting(meeting) = app.page(.meeting(id)),
                     let path = meeting.recordPath, !path.isEmpty
-                else { return nil }
-                return (path, nil)
+                {
+                    return (path, nil)
+                }
+                if let fallback = fallbackAttachment(for: .meeting(id)) {
+                    return (fallback.path, fallback.target)
+                }
+                return nil
             case let .project(id):
                 guard id != TodayKinds.unfiled, id != OpenTasksPage.noProject, id != "none" else { return nil }
+                if let fallback = fallbackAttachment(for: .project(id)) {
+                    return (fallback.path, fallback.target)
+                }
                 return ("\(TodayKinds.list)/\(id)", nil)
             case let .person(id):
                 return (id.contains("/") ? id : "\(TodayKinds.contact)/\(id)", nil)
             default:
                 return nil
             }
+        case let .attachment(raw):
+            let attachment = liveAttachment(raw)
+            return (attachment.path, attachment.target)
         case let .approval(approval):
             switch approval {
             case let .toolCall(id, _, _, _, _, _, _, _, _, _):

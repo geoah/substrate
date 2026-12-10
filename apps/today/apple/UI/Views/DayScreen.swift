@@ -503,6 +503,7 @@ struct DayScreen<Notices: View>: View {
                 .environment(nav)
                 .environment(\.islandOpenSettings, openSettings)
                 .environment(\.islandAskMoss, chatScreen == nil ? nil : islandAsk)
+                .environment(\.islandPresentation, app)
                 .environment(\.pane, actions)
                 .environment(\.words, app.words)
                 .environment(\.ground, app.pane.ground)
@@ -559,6 +560,7 @@ struct DayScreen<Notices: View>: View {
                                 .environment(\.ground, app.pane.ground)
                                 .environment(\.islandAskMoss, chatScreen == nil ? nil : islandAsk)
                                 .environment(\.islandOpenSettings, openSettings)
+                                .environment(\.islandPresentation, app)
                                 .environment(\.insideIslandSheet, true)
                         )
                     }

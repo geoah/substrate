@@ -2262,31 +2262,110 @@ struct IslandDetailHeader<Trailing: View>: View {
 
 // MARK: - Shared Brief, PR, Thread & Task Row Helpers
 
-@MainActor
-func islandOpenBriefTarget(path: String?, url: String?, nav: IslandNav?, pane: PaneActions) {
-    if let path, let ref = RecordReference(path: path) {
-        switch ref.kind {
-        case TodayKinds.task:
-            if let nav {
-                nav.pushDetail(.route(.task(ref.recordID)))
-            } else {
-                pane.open(.task(ref.recordID))
-            }
-            return
-        case TodayKinds.list:
-            if let nav {
-                nav.pushDetail(.route(.project(ref.recordID)))
-            } else {
-                pane.open(.project(ref.recordID))
-            }
-            return
-        default:
-            break
+/// Maps a Substrate record path (`~/tasks/task/<id>`, `providers.../calendarevent/<id>`, etc.)
+/// to its in-app `TodayRoute` when one exists.
+func islandRoute(forRecordPath path: String?) -> TodayRoute? {
+    guard let path, let ref = RecordReference(path: path) else { return nil }
+    switch ref.kind {
+    case TodayKinds.task: return .task(ref.recordID)
+    case TodayKinds.list: return .project(ref.recordID)
+    case TodayKinds.contact: return .person(ref.recordID)
+    default:
+        if ref.kind == TodayKinds.appleEvent || ref.kind.contains("/calendarevent") {
+            return .meeting(ref.recordID)
         }
+        return nil
+    }
+}
+
+/// Returns `false` when `app` explicitly resolves `route` to `.missing` ("Not here").
+func islandHasPage(_ route: TodayRoute, in app: TodayPresentation?) -> Bool {
+    guard let app else { return true }
+    if case .missing = app.page(route) { return false }
+    return true
+}
+
+/// Picks the highest-priority `ContextAttachment` targeting `recordID` or `path` when the
+/// underlying record itself is outside the loaded window.
+func islandBestAttachment(matchingRecordID recordID: String, path: String?, in app: TodayPresentation) -> ContextAttachment? {
+    let statusRank: [ContextAttachment.Status: Int] = [
+        .ready: 0, .running: 1, .requested: 2, .waiting: 3, .queued: 4, .error: 5, .skipped: 6,
+    ]
+    let phaseRank: [ContextAttachment.Phase: Int] = [
+        .pre: 0, .post: 1, .live: 2, .brief: 3, .digest: 4,
+    ]
+    let normalizedID = path.flatMap { RecordReference(path: $0)?.recordID } ?? recordID
+    let matches = app.island.attachments.filter { attachment in
+        guard let target = attachment.target, !target.isEmpty else { return false }
+        if let path, target == path { return true }
+        if target == normalizedID { return true }
+        return RecordReference(path: target)?.recordID == normalizedID
+    }
+    return matches.min { lhs, rhs in
+        let l = (statusRank[lhs.status] ?? 9, phaseRank[lhs.phase] ?? 9, -(lhs.updatedAt?.timeIntervalSince1970 ?? 0), lhs.id)
+        let r = (statusRank[rhs.status] ?? 9, phaseRank[rhs.phase] ?? 9, -(rhs.updatedAt?.timeIntervalSince1970 ?? 0), rhs.id)
+        return l < r
+    }
+}
+
+/// Opens an in-app record detail when loaded, otherwise falls back to a matching
+/// `ContextAttachment` detail panel, `url`, or Substrate Console — never `"Not here"`.
+@MainActor
+func islandDetailOrFallback(
+    forPath path: String?,
+    url: String?,
+    app: TodayPresentation?,
+    nav: IslandNav?,
+    pane: PaneActions,
+    sourceTab: IslandTab = .now,
+    push: Bool = false,
+    allowAttachmentFallback: Bool = true
+) {
+    @MainActor func present(_ detail: IslandDetail) {
+        guard let nav else {
+            if case let .route(route) = detail { pane.open(route) }
+            return
+        }
+        if push {
+            nav.pushDetail(detail)
+        } else {
+            nav.openDetail(detail, from: sourceTab)
+        }
+    }
+
+    if let path, let ref = RecordReference(path: path), let mappedRoute = islandRoute(forRecordPath: path) {
+        if islandHasPage(mappedRoute, in: app) {
+            present(.route(mappedRoute))
+            return
+        }
+        if allowAttachmentFallback,
+            let app,
+            nav != nil,
+            let attachment = islandBestAttachment(matchingRecordID: ref.recordID, path: path, in: app)
+        {
+            present(.attachment(attachment))
+            return
+        }
+        if let url, !url.isEmpty {
+            pane.openURL(url)
+            return
+        }
+        if let consoleURL = SourcePages.console(app?.server, path: path) {
+            pane.openURL(consoleURL)
+            return
+        }
+        return
     }
     if let url, !url.isEmpty {
         pane.openURL(url)
+    } else if let path, !path.isEmpty, let consoleURL = SourcePages.console(app?.server, path: path) {
+        pane.openURL(consoleURL)
     }
+}
+
+@MainActor
+func islandOpenBriefTarget(path: String?, url: String?, app: TodayPresentation? = nil, nav: IslandNav?, pane: PaneActions) {
+    islandDetailOrFallback(forPath: path, url: url, app: app, nav: nav, pane: pane, push: true)
 }
 
 func islandPRTone(_ pr: ProjectBrief.LinkedPR) -> IslandTypeBadge.Tone {

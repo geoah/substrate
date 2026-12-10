@@ -4,8 +4,8 @@ import SubstrateCore
 
 /// What the window reads returned, kept on the device so the pane draws
 /// offline: the occurrences of every series from yesterday to seven days
-/// ahead, the meetings of today and the two days after, and the calendars
-/// those meetings name, which say whose each is.
+/// ahead, the meetings from two days ago through seven days ahead, and the
+/// calendars those meetings name, which say whose each is.
 public struct Windows: Codable, Equatable, Sendable {
     public var occurrences: [Record] = []
     public var meetings: [Record] = []
@@ -200,14 +200,14 @@ enum TodayReads {
             out.occurrences = try await window(client, filter: ["implements": .string(TodayKinds.series)], from: day(-1), to: day(8))
         }
         if !discovery.calendars.isEmpty {
-            out.meetings = try await window(client, filter: ["kinds": .array(discovery.calendars.map(JSONValue.string))], from: day(0), to: day(3))
+            out.meetings = try await window(client, filter: ["kinds": .array(discovery.calendars.map(JSONValue.string))], from: day(-2), to: day(8))
         }
         // The device calendar's events (EventKit), where the repository holds them: read beside the others and
         // kept with them. A repository that refuses the read says no events, and the others stand.
         if discovery.appleEvents == true {
             do {
                 out.meetings += try await window(
-                    client, filter: ["kinds": .array([.string(TodayKinds.appleEvent)])], from: day(0), to: day(3), property: "startDate")
+                    client, filter: ["kinds": .array([.string(TodayKinds.appleEvent)])], from: day(-2), to: day(8), property: "startDate")
             } catch is InsufficientScope {
             } catch let error as ServerError where error.status == 403 || error.status == 404 {
             }
