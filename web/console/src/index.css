@@ -27,6 +27,7 @@
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-warning: var(--warning);
   --color-warn-soft: var(--warn-soft);
   --color-ok: var(--ok);
@@ -71,6 +72,7 @@
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
@@ -81,6 +83,7 @@
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) * 1.4);
+  --radius-surface: 0.625rem;
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
@@ -98,6 +101,7 @@
   --popover: #ffffff;
   --popover-foreground: #252420;
   --primary: #2f6bdb;
+  --primary-hover: #2358bf;
   --primary-foreground: #ffffff;
   --primary-text: #2358bf;
   --primary-soft: #eaf1fd;
@@ -106,13 +110,14 @@
   --muted: #f5f4f1;
   --muted-foreground: #5d5c56;
   --faint: #9a9892;
-  --faint-text: #73716a;
+  --faint-text: #6a6861;
   --accent: rgba(55, 53, 47, 0.055);
   --accent-foreground: #252420;
   --panel: #fbfaf8;
   --hover: rgba(55, 53, 47, 0.055);
   --selection: rgba(47, 107, 219, 0.09);
   --destructive: #b94033;
+  --destructive-foreground: #ffffff;
   --bad-soft: #fbe9e6;
   /* Transient trouble is amber, never the red of "action required". Both
      inks are a step darker than the guide's so a pill's word reads on its
@@ -171,6 +176,17 @@
   --kind-pink-fg: #b03a72;
   --kind-red-bg: #fbe6e3;
   --kind-red-fg: #be3b2e;
+  --brand-google: #2563cc;
+  --brand-linear: #4a55bd;
+  --brand-slack: #c4164c;
+  --brand-beeper: #5848e3;
+  --brand-whoop: #117c76;
+  --brand-applehealth: #c8193c;
+  --brand-firecrawl: #bd410b;
+  --brand-ashby: #4838d9;
+  --brand-granola: #216e47;
+  --brand-wiz: #0056d6;
+  --brand-datadog: #632ca6;
 }
 
 .dark {
@@ -181,6 +197,7 @@
   --popover: #202020;
   --popover-foreground: #e8e7e3;
   --primary: #5b92f0;
+  --primary-hover: #4a82e6;
   --primary-foreground: #0e1420;
   --primary-text: #8ab2f6;
   --primary-soft: rgba(91, 146, 240, 0.16);
@@ -189,13 +206,14 @@
   --muted: #222222;
   --muted-foreground: #a9a8a3;
   --faint: #74736e;
-  --faint-text: #8a8983;
+  --faint-text: #94938d;
   --accent: rgba(255, 255, 255, 0.055);
   --accent-foreground: #e8e7e3;
   --panel: #1d1d1d;
   --hover: rgba(255, 255, 255, 0.055);
   --selection: rgba(91, 146, 240, 0.16);
   --destructive: #ea7a6d;
+  --destructive-foreground: #0e1420;
   --bad-soft: rgba(234, 122, 109, 0.14);
   --warning: #e0a84a;
   --warn-soft: rgba(224, 168, 74, 0.14);
@@ -206,11 +224,11 @@
   --input: #3a3a37;
   --ring: #5b92f0;
   --elevation: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 30px rgba(0, 0, 0, 0.5);
-  --chart-1: oklch(0.87 0.005 250);
-  --chart-2: oklch(0.556 0.01 250);
-  --chart-3: oklch(0.439 0.01 250);
-  --chart-4: oklch(0.371 0.01 250);
-  --chart-5: oklch(0.269 0.01 250);
+  --chart-1: oklch(0.42 0.01 250);
+  --chart-2: oklch(0.54 0.01 250);
+  --chart-3: oklch(0.65 0.01 250);
+  --chart-4: oklch(0.76 0.008 250);
+  --chart-5: oklch(0.87 0.005 250);
   /* The same eight hues stepped for the dark page (adjacent CVD 8.4,
      normal-vision 19.3, all 3:1 or better on #191919). */
   --series-1: #3987e5;
@@ -249,6 +267,17 @@
   --kind-pink-fg: #f08dba;
   --kind-red-bg: #3c211d;
   --kind-red-fg: #f28b7e;
+  --brand-google: #6da6ff;
+  --brand-linear: #8d97f5;
+  --brand-slack: #f56b96;
+  --brand-beeper: #9b8fff;
+  --brand-whoop: #3fd4cb;
+  --brand-applehealth: #ff6b86;
+  --brand-firecrawl: #ff844d;
+  --brand-ashby: #9b8fff;
+  --brand-granola: #5cc890;
+  --brand-wiz: #6ea8ff;
+  --brand-datadog: #ba8ef0;
 }
 
 @layer base {
@@ -275,11 +304,15 @@
   }
 }
 
-/* A small control's hit area grown to 24px (WCAG 2.5.8) without growing
-   what it draws: an invisible square centred on it takes the pointer. Needs
-   a free ::after and no clipping ancestor within 12px. */
+/* A small control's hit area grown to 24px (WCAG 2.5.8) on fine pointers and
+   44px on coarse touch pointers without growing what it draws: an invisible
+   square centred on it takes the pointer. Needs a free ::after and no clipping
+   ancestor within 12px–22px. Keeps existing `absolute`/`fixed`/`sticky`
+   positioning intact. */
 @utility hit-area {
-  position: relative;
+  &:where(:not(.absolute, .fixed, .sticky)) {
+    position: relative;
+  }
   &::after {
     content: "";
     position: absolute;
@@ -288,6 +321,12 @@
     width: max(100%, 24px);
     height: max(100%, 24px);
     transform: translate(-50%, -50%);
+  }
+  @media (pointer: coarse) {
+    &::after {
+      width: max(100%, 44px);
+      height: max(100%, 44px);
+    }
   }
 }
 

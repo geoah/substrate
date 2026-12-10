@@ -83,6 +83,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
+import { ToolbarToggle } from "@/components/ui/toolbar-toggle"
 import {
   useConsolePreferences,
   useDensity,
@@ -1056,15 +1057,13 @@ export function KindBrowsePage() {
         )}
       >
         {nestProperty && (
-          <button
-            type="button"
-            aria-pressed={nest}
+          <ToolbarToggle
+            active={nest}
             title={
               hasFilters
                 ? `While filtered, a match sits under the ${lowerFirst(singular)} it belongs to when that one matches too. Otherwise it shows at the top level, with the ${lowerFirst(singular)} it's in beside its name`
                 : `The top level is the ${lowerFirst(plural)} with no ${lowerFirst(propertyLabel(nestProperty.name))}; each opens onto the ones that name it`
             }
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border-strong bg-background px-2.5 text-[12.5px] text-muted-foreground outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:border-transparent aria-pressed:bg-primary-soft aria-pressed:text-primary-text"
             onClick={() => {
               void setNest(!nest)
               resetPages()
@@ -1082,7 +1081,7 @@ export function KindBrowsePage() {
             ) : (
               `Show ${noun} nested`
             )}
-          </button>
+          </ToolbarToggle>
         )}
         <GroupByMenu
           options={groupOptions}

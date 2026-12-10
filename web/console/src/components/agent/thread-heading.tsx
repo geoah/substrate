@@ -5,7 +5,7 @@
 
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { PencilIcon } from "lucide-react"
+import { CheckIcon, PencilIcon, XIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -61,13 +61,16 @@ export function ThreadHeading({
   if (draft === null) {
     return (
       <div className="flex min-w-0 flex-col">
-        <div className="flex min-w-0 items-center gap-1">
-          <h1 className="truncate font-semibold">{title}</h1>
+        <div className="group/heading flex min-w-0 items-center gap-1">
+          <h1 className="truncate text-[16px] leading-snug font-semibold tracking-[-0.01em]">
+            {title}
+          </h1>
           {thread && (
             <Button
               size="icon-xs"
               variant="ghost"
               aria-label="Rename this chat"
+              className="text-muted-foreground opacity-0 transition-opacity group-hover/heading:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-60"
               onClick={() => {
                 setError(null)
                 setDraft(full)
@@ -83,27 +86,53 @@ export function ThreadHeading({
   }
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <Input
-        autoFocus
-        aria-label="Chat name"
-        value={draft}
-        disabled={saving}
-        maxLength={200}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault()
-            void save()
-          } else if (e.key === "Escape") {
-            e.preventDefault()
+      <div className="flex min-w-0 items-center gap-1">
+        <Input
+          autoFocus
+          aria-label="Chat name"
+          value={draft}
+          disabled={saving}
+          maxLength={200}
+          className="h-8 text-base md:h-7 md:text-sm"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault()
+              void save()
+            } else if (e.key === "Escape") {
+              e.preventDefault()
+              setDraft(null)
+              setError(null)
+            }
+          }}
+          onBlur={() => {
+            if (!saving) setDraft(null)
+          }}
+        />
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label="Save name"
+          disabled={saving}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => void save()}
+        >
+          <CheckIcon />
+        </Button>
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label="Cancel rename"
+          disabled={saving}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
             setDraft(null)
             setError(null)
-          }
-        }}
-        onBlur={() => {
-          if (!saving) setDraft(null)
-        }}
-      />
+          }}
+        >
+          <XIcon />
+        </Button>
+      </div>
       {failure}
     </div>
   )

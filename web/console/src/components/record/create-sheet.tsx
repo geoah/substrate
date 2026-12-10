@@ -24,6 +24,7 @@ import { pageTitleClass } from "@/components/identity/page-title"
 import { PropertySheet } from "@/components/property-sheet/property-sheet"
 import type { SheetRow } from "@/components/property-sheet/sheet-rows"
 import { RecordBody } from "@/components/record/record-body"
+import { Callout } from "@/components/ui/callout"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import { grantHints } from "@/lib/agent-grants"
 import { AGENT_KIND } from "@/lib/core-kinds"
@@ -62,12 +63,9 @@ const same = (a: unknown, b: unknown) =>
 /** The one error line under a row or the heading, in the sheet's style. */
 function RowError({ children }: { children: ReactNode }) {
   return (
-    <p
-      role="alert"
-      className="mt-1 rounded-md bg-bad-soft px-2.5 py-1.5 text-[12.5px] text-destructive"
-    >
+    <Callout tone="bad" size="compact" className="mt-1">
       {children}
-    </p>
+    </Callout>
   )
 }
 

@@ -47,7 +47,7 @@ export function StandardPackageSection({
   return (
     <section>
       <SectionHead title="Updates" />
-      <div className="flex max-w-md flex-col gap-2 overflow-hidden rounded-[10px] border border-border px-3 py-2.5">
+      <div className="flex max-w-md flex-col gap-2 overflow-hidden rounded-surface border border-border px-3 py-2.5">
         <p className="text-sm text-muted-foreground">
           {row.authority} keeps this package up to date for you, so apps and
           providers can fill it in. You add the records; its collections’

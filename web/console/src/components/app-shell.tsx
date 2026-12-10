@@ -515,6 +515,7 @@ function useActorRecords() {
 function ShellBody() {
   useActorRecords()
   const [commandOpen, setCommandOpen] = useState(false)
+  const { open: sidebarOpen, isMobile } = useSidebar()
   // The shell outlives every page, so a part of it that failed tries again
   // on the next address.
   const pathname = useRouterState({ select: (s) => s.location.pathname })
@@ -566,25 +567,29 @@ function ShellBody() {
           <SectionBoundary name="Where you are" resetKey={pathname}>
             <ShellBreadcrumb />
           </SectionBoundary>
-          <Button
-            variant="outline"
-            size="sm"
-            className="hidden h-7 w-48 shrink-0 justify-start gap-2 px-2 font-normal text-faint sm:inline-flex"
-            onClick={() => setCommandOpen(true)}
-          >
-            <SearchIcon className="size-3.5" />
-            <span>Search…</span>
-            <Kbd className="ml-auto">⌘K</Kbd>
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Search"
-            className="sm:hidden"
-            onClick={() => setCommandOpen(true)}
-          >
-            <SearchIcon />
-          </Button>
+          {(!sidebarOpen || isMobile) && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                className="hidden h-7 w-48 shrink-0 justify-start gap-2 px-2 font-normal text-faint sm:inline-flex"
+                onClick={() => setCommandOpen(true)}
+              >
+                <SearchIcon className="size-3.5" />
+                <span>Search…</span>
+                <Kbd className="ml-auto">⌘K</Kbd>
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Search"
+                className="sm:hidden"
+                onClick={() => setCommandOpen(true)}
+              >
+                <SearchIcon />
+              </Button>
+            </>
+          )}
         </header>
         <div
           ref={pageRef}

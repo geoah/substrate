@@ -202,7 +202,7 @@ function StarButton({ identity }: { identity: string }) {
       aria-pressed={starred}
       title={starred ? "Remove from favorites" : "Add to favorites"}
       className={cn(
-        "absolute top-1/2 right-1 grid size-6 -translate-y-1/2 cursor-pointer place-items-center rounded bg-sidebar text-faint opacity-0 group-hover/kind:opacity-100 hover:text-foreground focus-visible:opacity-100 disabled:opacity-0",
+        "hit-area absolute top-1/2 right-1 grid size-6 -translate-y-1/2 cursor-pointer place-items-center rounded bg-sidebar text-faint opacity-0 group-hover/kind:opacity-100 hover:text-foreground focus-visible:opacity-100 disabled:opacity-0 [@media(hover:none)]:opacity-100",
         starred && "text-primary"
       )}
       onClick={() =>
@@ -247,7 +247,11 @@ function KindRow({ kind, technical }: { kind: KindInfo; technical: boolean }) {
             aria-current={active ? "page" : undefined}
           />
         }
-        className={cn(ROW, "pr-2 pl-3.5", active && ACTIVE)}
+        className={cn(
+          ROW,
+          "pr-2 pl-3.5 [@media(hover:none)]:pr-8",
+          active && ACTIVE
+        )}
         card={(open) => open && <KindCard kind={kind} />}
       >
         <KindGlyph kind={kind} size="xs" />
@@ -315,31 +319,34 @@ export function CollectionGroupNav({ group }: { group: CollectionGroup }) {
           <>
             {group.authorities
               .filter((a) => a.packages.some((p) => p.kinds.some(visible)))
-              .map((a) => (
-                <div key={a.authority}>
-                  <Link
-                    to="/data/$authority"
-                    params={{ authority: a.authority }}
-                    onClick={close}
-                    className={cn(
-                      "block truncate rounded-md px-2 pt-2.5 pb-0.5 font-mono text-[11.5px] text-faint no-underline hover:text-foreground",
-                      params.authority === a.authority &&
-                        !params.pkg &&
-                        "text-foreground"
-                    )}
-                  >
-                    {a.authority}
-                  </Link>
-                  {a.packages
-                    .filter((p) => p.kinds.some(visible))
-                    .map((p) => (
-                      <div key={p.identity}>
+              .map((a) =>
+                a.packages
+                  .filter((p) => p.kinds.some(visible))
+                  .map((p) => (
+                    <div key={p.identity}>
+                      <div className="flex min-w-0 items-center gap-1 px-2 pt-1.5 pb-0.5 font-mono text-[11.5px] text-faint">
+                        <Link
+                          to="/data/$authority"
+                          params={{ authority: a.authority }}
+                          onClick={close}
+                          className={cn(
+                            "truncate rounded px-0.5 no-underline hover:text-foreground",
+                            params.authority === a.authority &&
+                              !params.pkg &&
+                              "text-foreground"
+                          )}
+                        >
+                          {a.authority}
+                        </Link>
+                        <span aria-hidden className="shrink-0 text-faint-deco">
+                          /
+                        </span>
                         <Link
                           to="/data/$authority/$pkg"
                           params={{ authority: p.authority, pkg: p.package }}
                           onClick={close}
                           className={cn(
-                            "flex items-center gap-1.5 rounded-md py-1 pr-2 pl-2.5 text-[11.5px] text-faint no-underline before:h-px before:w-1.5 before:bg-border-strong hover:text-foreground",
+                            "shrink-0 rounded px-0.5 no-underline hover:text-foreground",
                             params.authority === p.authority &&
                               params.pkg === p.package &&
                               !params.name &&
@@ -348,13 +355,13 @@ export function CollectionGroupNav({ group }: { group: CollectionGroup }) {
                         >
                           {p.package}
                         </Link>
-                        {p.kinds.filter(visible).map((k) => (
-                          <KindRow key={k.identity} kind={k} technical />
-                        ))}
                       </div>
-                    ))}
-                </div>
-              ))}
+                      {p.kinds.filter(visible).map((k) => (
+                        <KindRow key={k.identity} kind={k} technical />
+                      ))}
+                    </div>
+                  ))
+              )}
             {group.hidden.length > 0 && (
               <button
                 type="button"
@@ -452,7 +459,11 @@ export function Favorites() {
                   aria-current={active ? "page" : undefined}
                 />
               }
-              className={cn(ROW, active && ACTIVE)}
+              className={cn(
+                ROW,
+                "[@media(hover:none)]:pr-20",
+                active && ACTIVE
+              )}
               card={(open) => open && <KindCard kind={declared ?? identity} />}
             >
               <KindGlyph kind={identity} size="xs" />
@@ -461,10 +472,10 @@ export function Favorites() {
                 {technical && <RawName name={parts.name} />}
               </span>
             </IdentityHoverCard>
-            <div className="absolute top-1/2 right-1 flex -translate-y-1/2 rounded bg-sidebar opacity-0 group-hover/fav:opacity-100 focus-within:opacity-100">
+            <div className="absolute top-1/2 right-1 flex -translate-y-1/2 rounded bg-sidebar opacity-0 group-hover/fav:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
               <button
                 type="button"
-                className="grid size-6 cursor-pointer place-items-center rounded text-faint hover:text-foreground disabled:opacity-30"
+                className="hit-area grid size-6 cursor-pointer place-items-center rounded text-faint hover:text-foreground disabled:opacity-30"
                 disabled={busy || index === 0}
                 aria-label={`Move ${plural} up`}
                 onClick={() =>
@@ -475,7 +486,7 @@ export function Favorites() {
               </button>
               <button
                 type="button"
-                className="grid size-6 cursor-pointer place-items-center rounded text-faint hover:text-foreground disabled:opacity-30"
+                className="hit-area grid size-6 cursor-pointer place-items-center rounded text-faint hover:text-foreground disabled:opacity-30"
                 disabled={busy || index === preferences.favorites.length - 1}
                 aria-label={`Move ${plural} down`}
                 onClick={() =>
@@ -486,7 +497,7 @@ export function Favorites() {
               </button>
               <button
                 type="button"
-                className="grid size-6 cursor-pointer place-items-center rounded text-primary"
+                className="hit-area grid size-6 cursor-pointer place-items-center rounded text-primary"
                 disabled={busy}
                 aria-label={`Unstar ${plural}`}
                 onClick={() =>

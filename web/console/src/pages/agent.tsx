@@ -34,6 +34,7 @@ import { SectionHead } from "@/components/identity/section-head"
 import { AlertsPanel } from "@/components/alerts/alerts-panel"
 import { FailingBadge } from "@/components/alerts/failing-badge"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import {
   Empty,
   EmptyDescription,
@@ -42,6 +43,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
+import { TableFrame } from "@/components/ui/table"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import { useAgentRuns } from "@/hooks/use-agent-runs"
 import {
@@ -114,6 +116,45 @@ const STATUS_TONE: Record<RunStatus, PillTone> = {
 
 /** How many runs the table shows at first, and adds per "Show more". */
 const RUNS_PAGE = 50
+
+const TOOL_CHIP =
+  "inline-flex items-center rounded-md border border-border bg-panel px-2 py-0.5 text-[12.5px] text-foreground"
+const TOOL_CHIP_LINK = cn(
+  TOOL_CHIP,
+  "transition-colors hover:border-border-strong hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+)
+
+function ToolChipList({
+  tools,
+  labelOf,
+}: {
+  tools: Array<{ function: string; name?: string }>
+  labelOf: (tool: { function: string; name?: string }) => string
+}) {
+  return (
+    <ul className="flex flex-wrap gap-1.5">
+      {tools.map((tool) => {
+        const route = toolRoute(tool.function)
+        const label = labelOf(tool)
+        return (
+          <li key={tool.function}>
+            {route ? (
+              <Link
+                to="/tools/$authority/$pkg/$name"
+                params={route}
+                className={TOOL_CHIP_LINK}
+              >
+                {label}
+              </Link>
+            ) : (
+              <span className={TOOL_CHIP}>{label}</span>
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
 
 export function AgentPage() {
   const { id } = agentRoute.useParams()
@@ -238,9 +279,10 @@ export function AgentPage() {
       </PageHeader>
 
       {on.canRun === false && (on.keyRow || on.runsOn) && (
-        <div
+        <Callout
+          tone="warn"
           role="note"
-          className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-warning/30 bg-warn-soft px-3.5 py-2.5 text-[13px]"
+          className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2"
         >
           {on.runsOn ? (
             <span className="min-w-0 flex-1">
@@ -263,7 +305,7 @@ export function AgentPage() {
           {on.keyRow && (
             <AddKeyButton providerId={on.keyRow} name={nameOf(on.keyRow)} />
           )}
-        </div>
+        </Callout>
       )}
 
       <FailingBadge callables={[id]} />
@@ -291,26 +333,10 @@ export function AgentPage() {
                 None. It answers from what you tell it.
               </span>
             ) : (
-              <ul className="flex flex-wrap gap-x-3 gap-y-1">
-                {tools.map((tool) => {
-                  const route = toolRoute(tool.function)
-                  return (
-                    <li key={tool.function}>
-                      {route ? (
-                        <Link
-                          to="/tools/$authority/$pkg/$name"
-                          params={route}
-                          className="underline-offset-2 hover:underline"
-                        >
-                          {toolName(tool.function)}
-                        </Link>
-                      ) : (
-                        toolName(tool.function)
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
+              <ToolChipList
+                tools={tools}
+                labelOf={(t) => toolName(t.function)}
+              />
             ),
           ],
           ...(toolsFrom.length
@@ -322,26 +348,10 @@ export function AgentPage() {
                       None yet. It takes the tools installed bundles offer.
                     </span>
                   ) : (
-                    <ul className="flex flex-wrap gap-x-3 gap-y-1">
-                      {offered.map((tool) => {
-                        const route = toolRoute(tool.function)
-                        return (
-                          <li key={tool.function}>
-                            {route ? (
-                              <Link
-                                to="/tools/$authority/$pkg/$name"
-                                params={route}
-                                className="underline-offset-2 hover:underline"
-                              >
-                                {tool.name}
-                              </Link>
-                            ) : (
-                              tool.name
-                            )}
-                          </li>
-                        )
-                      })}
-                    </ul>
+                    <ToolChipList
+                      tools={offered}
+                      labelOf={(t) => t.name ?? toolName(t.function)}
+                    />
                   ),
                 ],
               ] as Array<[string, ReactNode]>)
@@ -677,7 +687,7 @@ function Spend({
   const cell = "px-3 py-2 text-right tabular-nums"
   return (
     <>
-      <div className="overflow-x-auto rounded-[10px] border">
+      <TableFrame>
         <table aria-label="What it spent" className="w-full text-[13px]">
           <thead className="bg-panel text-xs text-faint">
             <tr>
@@ -729,7 +739,7 @@ function Spend({
             </tbody>
           ))}
         </table>
-      </div>
+      </TableFrame>
       <div className="mt-2 flex flex-col gap-0.5 text-[12.5px] text-faint">
         <p>
           Cost is what each run recorded. A run records no cost for tokens on a
@@ -785,7 +795,7 @@ function Failures({
       {groups.map((group) => (
         <li
           key={`${group.status}:${group.reason ?? ""}`}
-          className="rounded-[10px] border px-3 py-2.5 text-[13.5px]"
+          className="rounded-surface border px-3 py-2.5 text-[13.5px]"
         >
           <div className="flex flex-wrap items-center gap-2">
             <Pill tone={STATUS_TONE[group.status]}>
@@ -826,7 +836,7 @@ function RunsTable({ threads }: { threads: SubstrateRecord[] }) {
     "grid grid-cols-[100px_minmax(0,1.2fr)_minmax(0,1.6fr)_76px_64px_84px] items-center gap-2.5 px-3 max-md:grid-cols-[84px_minmax(0,1fr)_minmax(0,1fr)]"
   return (
     <div
-      className="overflow-hidden rounded-[10px] border"
+      className="overflow-hidden rounded-surface border"
       role="table"
       aria-label="Recent runs"
     >

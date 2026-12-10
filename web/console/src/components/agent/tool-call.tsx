@@ -35,6 +35,7 @@ import { ProposalCard } from "@/components/agent/proposal-card"
 import { ChangeChips, RecordChips } from "@/components/agent/tool-records"
 import { ToolResultView } from "@/components/agent/tool-views"
 import { CodeBlock } from "@/components/code-block"
+import { IdText } from "@/components/identity/id-text"
 import { KindPath } from "@/components/identity/kind-ref"
 import { RecordRef } from "@/components/identity/record-ref"
 import { Spinner } from "@/components/ui/spinner"
@@ -289,53 +290,59 @@ function ToolCall({
   // the write for review, and the line says so instead of crying red.
   const held = failed && proposed !== undefined
   const opens = technical || details.length > 0
+  const callable = technical ? callableOf(call, resolved) : ""
 
   const line = (
-    <>
-      <WrenchIcon className="size-3.5 shrink-0 text-faint" />
-      <span className="min-w-0 [overflow-wrap:anywhere]">{summary}</span>
-      {working ? (
-        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-          <Spinner className="size-3" />
-          Working in the background
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <div className="flex min-w-0 items-center gap-2">
+        <WrenchIcon className="size-3.5 shrink-0 text-faint" />
+        <span className="min-w-0 [overflow-wrap:anywhere]">{summary}</span>
+        {working ? (
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
+            <Spinner className="size-3" />
+            Working in the background
+          </span>
+        ) : running ? (
+          <Spinner className="size-3 shrink-0" />
+        ) : held ? (
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-warning">
+            <HourglassIcon className="size-3.5" />
+            Waiting for you
+          </span>
+        ) : approval ? (
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
+            <HourglassIcon className="size-3.5" />
+            Asked for your approval
+          </span>
+        ) : failed ? (
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-destructive">
+            <CircleAlertIcon className="size-3.5" />
+            Didn’t work
+          </span>
+        ) : (
+          <CheckIcon aria-label="Done" className="size-3.5 shrink-0 text-ok" />
+        )}
+        {opens && (
+          <ChevronRightIcon
+            className={cn(
+              "size-3 shrink-0 text-faint transition-transform",
+              open && "rotate-90"
+            )}
+          />
+        )}
+      </div>
+      {technical && callable && (
+        <span
+          title={callable}
+          className="block max-w-full truncate pl-5.5 font-mono text-[11.5px] text-faint"
+        >
+          {callable}
         </span>
-      ) : running ? (
-        <Spinner className="size-3 shrink-0" />
-      ) : held ? (
-        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-warning">
-          <HourglassIcon className="size-3.5" />
-          Waiting for you
-        </span>
-      ) : approval ? (
-        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-          <HourglassIcon className="size-3.5" />
-          Asked for your approval
-        </span>
-      ) : failed ? (
-        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-destructive">
-          <CircleAlertIcon className="size-3.5" />
-          Didn’t work
-        </span>
-      ) : (
-        <CheckIcon aria-label="Done" className="size-3.5 shrink-0 text-ok" />
       )}
-      {technical && (
-        <span className="font-mono text-[11.5px] [overflow-wrap:anywhere] text-faint">
-          {callableOf(call, resolved)}
-        </span>
-      )}
-      {opens && (
-        <ChevronRightIcon
-          className={cn(
-            "size-3 shrink-0 text-faint transition-transform",
-            open && "rotate-90"
-          )}
-        />
-      )}
-    </>
+    </div>
   )
   const lineClass =
-    "inline-flex max-w-full items-center gap-2 self-start rounded-lg border bg-background px-2.5 py-1 text-left text-[12.5px] text-muted-foreground"
+    "inline-flex max-w-full flex-col self-start rounded-lg border bg-background px-2.5 py-1 text-left text-[12.5px] text-muted-foreground"
 
   return (
     <div className="flex min-w-0 flex-col gap-2">
@@ -358,6 +365,14 @@ function ToolCall({
           ))}
           {technical && (
             <>
+              {callable && (
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-[11.5px] font-medium text-faint">
+                    Callable
+                  </span>
+                  <IdText value={callable} copy />
+                </div>
+              )}
               <Payload label="Request" raw={call.arguments} />
               {running && call.output === undefined ? (
                 <span className="flex items-center gap-1.5 text-xs">

@@ -65,7 +65,7 @@ function Group({
   return (
     <div
       data-slot="source-group"
-      className="overflow-hidden rounded-[10px] border"
+      className="overflow-hidden rounded-surface border"
     >
       <div className="flex flex-col gap-1.5 border-b bg-panel px-3 py-[9px] text-[12.5px] text-muted-foreground">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -227,7 +227,7 @@ export function MergedSection({ record }: { record: SubstrateRecord }) {
       {unmatched.map((id) => (
         <div
           key={id}
-          className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-[10px] border px-3.5 py-3 text-[13px]"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-surface border px-3.5 py-3 text-[13px]"
         >
           <RecordRef kind={record.kind} id={id} />
           <span className="text-muted-foreground">
@@ -266,7 +266,7 @@ function MergedRow({
   return (
     <div
       data-slot="merge"
-      className="flex flex-col gap-2 rounded-[10px] border px-3.5 py-3 text-[13px]"
+      className="flex flex-col gap-2 rounded-surface border px-3.5 py-3 text-[13px]"
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
         <RecordRef kind={record.kind} id={loser?.id ?? merge.id} />

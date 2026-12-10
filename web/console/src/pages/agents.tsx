@@ -24,13 +24,13 @@
  * provider shows on its panel, and a provider without a key says so where the
  * conversation would otherwise fail. */
 
-import { useMemo, useState, useSyncExternalStore } from "react"
+import { useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { useQuery } from "@tanstack/react-query"
 import {
   ArchiveRestoreIcon,
+  InfoIcon,
   MessagesSquareIcon,
-  PanelRightIcon,
-  PlusIcon,
+  SquarePenIcon,
 } from "lucide-react"
 import { parseAsString, useQueryStates } from "nuqs"
 
@@ -42,6 +42,7 @@ import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { toast } from "@/components/ui/toast"
 import { useAgentRuns } from "@/hooks/use-agent-runs"
+import { useContainerWidth } from "@/hooks/use-container-width"
 import { useLiveRecords } from "@/hooks/use-live-records"
 import { earliestRead, useThreadMarks } from "@/hooks/use-thread-marks"
 import {
@@ -70,7 +71,7 @@ import {
 } from "@/lib/api/thread-marks"
 import type { SubstrateRecord } from "@/lib/api/types"
 
-/** A media query as state, for the two column breakpoints. */
+/** A media query as state, fallback until container width is measured. */
 function useMedia(query: string): boolean {
   return useSyncExternalStore(
     (notify) => {
@@ -106,9 +107,14 @@ const SEARCH = {
 
 export function AgentsPage() {
   const [search, setSearch] = useQueryStates(SEARCH, { history: "push" })
-  const wide = useMedia("(min-width: 1100px)")
-  const roomy = useMedia("(min-width: 900px)")
-  const [panelOpen, setPanelOpen] = useState(true)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const containerWidth = useContainerWidth(containerRef)
+  const mediaRoomy = useMedia("(min-width: 900px)")
+  // Enforce a 2-pane maximum inside <SidebarInset>: measure container width
+  // when available (falling back to matchMedia in jsdom) so Chats docks only
+  // when >= 720px of real workspace is available, and Agent Info opens on
+  // demand as a clean slide-over drawer.
+  const roomy = containerWidth !== null ? containerWidth >= 720 : mediaRoomy
   const [panelSheet, setPanelSheet] = useState(false)
   const [chatsSheet, setChatsSheet] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -324,11 +330,6 @@ export function AgentsPage() {
     if (next && next !== agentId) startChat(next)
   }
 
-  function togglePanel() {
-    if (wide) setPanelOpen((v) => !v)
-    else setPanelSheet(true)
-  }
-
   const titleOf = (thread: string) =>
     rows.find((r) => r.thread.id === thread)?.title ?? "This chat"
 
@@ -414,24 +415,28 @@ export function AgentsPage() {
           ? () => setArchivedPage((n) => n + 1)
           : undefined
       }
+      inSheet={!roomy}
     />
   )
   const panel = agent ? (
-    <AgentPanel agent={agent} policies={agentPolicies} />
+    <AgentPanel
+      agent={agent}
+      policies={agentPolicies}
+      threadId={threadId}
+      threadRecord={threadRecord}
+    />
   ) : (
     <p className="p-4 text-[13px] text-muted-foreground">
       {agents.isPending ? "Loading the agent…" : "No agent is selected."}
     </p>
   )
-  const showPanel = wide && panelOpen
 
   return (
     <div
+      ref={containerRef}
       className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]"
       style={{
-        gridTemplateColumns: roomy
-          ? `${wide ? 250 : 220}px minmax(0,1fr)${showPanel ? " 290px" : ""}`
-          : "minmax(0,1fr)",
+        gridTemplateColumns: roomy ? "264px minmax(0,1fr)" : "minmax(0,1fr)",
       }}
     >
       {roomy && <aside className="min-h-0 border-r">{list}</aside>}
@@ -443,6 +448,20 @@ export function AgentsPage() {
           thread={threadId}
           threadRecord={threadRecord}
           title={title}
+          leading={
+            !roomy ? (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Chats"
+                title="Chats"
+                className="-ml-1 shrink-0 text-muted-foreground"
+                onClick={() => setChatsSheet(true)}
+              >
+                <MessagesSquareIcon />
+              </Button>
+            ) : undefined
+          }
           onThread={(minted) => {
             setAdopted({ from: conversationKey, to: minted })
             void setSearch(
@@ -501,58 +520,48 @@ export function AgentsPage() {
                   onClick={() => void archive(threadId, false)}
                 >
                   <ArchiveRestoreIcon />
-                  Unarchive
+                  <span className="hidden sm:inline">Unarchive</span>
                 </Button>
               )}
-              {!roomy && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setChatsSheet(true)}
-                >
-                  <MessagesSquareIcon />
-                  Chats
-                </Button>
-              )}
-              <Button size="sm" variant="outline" onClick={() => startChat()}>
-                <PlusIcon />
-                New chat
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="New chat"
+                title="New chat"
+                className="text-muted-foreground"
+                onClick={() => startChat()}
+              >
+                <SquarePenIcon />
               </Button>
               <Button
                 size="icon-sm"
                 variant="ghost"
                 aria-label={
-                  showPanel ? "Hide about this agent" : "About this agent"
+                  panelSheet ? "Hide about this agent" : "About this agent"
                 }
-                aria-pressed={showPanel}
-                onClick={togglePanel}
+                title="Agent details"
+                aria-pressed={panelSheet}
+                className="text-muted-foreground"
+                onClick={() => setPanelSheet((v) => !v)}
               >
-                <PanelRightIcon />
+                <InfoIcon />
               </Button>
             </>
           }
         />
       </div>
-      {showPanel && (
-        <aside
-          aria-label="About this agent"
-          className="min-h-0 overflow-y-auto border-l bg-panel"
-        >
-          {panel}
-        </aside>
-      )}
 
       <AddSampleDialog plane="agents" open={adding} onOpenChange={setAdding} />
       <Sheet open={chatsSheet && !roomy} onOpenChange={setChatsSheet}>
-        <SheetContent side="left" className="w-[280px] gap-0 p-0">
+        <SheetContent side="left" className="!w-[min(320px,88vw)] gap-0 p-0">
           <SheetTitle className="sr-only">Chats</SheetTitle>
           {list}
         </SheetContent>
       </Sheet>
-      <Sheet open={panelSheet && !wide} onOpenChange={setPanelSheet}>
+      <Sheet open={panelSheet} onOpenChange={setPanelSheet}>
         <SheetContent
           side="right"
-          className="w-[300px] gap-0 overflow-y-auto bg-panel p-0"
+          className="!w-[min(380px,92vw)] gap-0 overflow-y-auto bg-panel p-0"
         >
           <SheetTitle className="sr-only">About this agent</SheetTitle>
           {panel}

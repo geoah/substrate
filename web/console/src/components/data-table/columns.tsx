@@ -72,7 +72,7 @@ export function timeColumn<T extends RowData>(opts: {
         // hover shows the wire ISO verbatim — one convention everywhere
         <span
           className={cn(
-            "block truncate data text-muted-foreground",
+            "block truncate text-muted-foreground tabular-nums",
             opts.align === "right" && "text-right"
           )}
           title={iso}
@@ -226,7 +226,7 @@ export function changeOpColumn(opts?: {
       <DataTableColumnHeader column={column} title="action" />
     ),
     cell: ({ row }) => (
-      <span className="block truncate data text-muted-foreground">
+      <span className="block truncate text-muted-foreground">
         {verbOf(row.original)}
       </span>
     ),
@@ -338,10 +338,7 @@ export function changeSummaryColumn(): DataTableColumn<ChangeRow> {
       const text = changeSummary(row.original)
       if (!text) return <EmptyValue />
       return (
-        <span
-          className="block truncate data text-muted-foreground"
-          title={text}
-        >
+        <span className="block truncate text-muted-foreground" title={text}>
           {text}
         </span>
       )

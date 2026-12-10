@@ -57,14 +57,14 @@ const LOOK = {
   /** A boxed row; the choice is filled in. */
   boxed: {
     group:
-      "inline-flex gap-0.5 rounded-[7px] border border-border-strong p-0.5",
-    item: "rounded-[5px] px-2.5 py-1 text-[12.5px]",
+      "no-scrollbar inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-[7px] border border-border-strong p-0.5",
+    item: "shrink-0 whitespace-nowrap rounded-[5px] px-2.5 py-1 text-[12.5px] [@media(pointer:coarse)]:min-h-9 [@media(pointer:coarse)]:px-3",
     chosen: "bg-foreground text-background",
   },
   /** Words in a row, for a filter above a list; the choice is tinted. */
   plain: {
     group: "flex flex-wrap gap-0.5",
-    item: "rounded-md px-2 py-1 text-[13px] hover:text-foreground",
+    item: "rounded-md px-2 py-1 text-[13px] hover:text-foreground [@media(pointer:coarse)]:min-h-9",
     chosen: "bg-hover font-medium text-foreground",
   },
 } as const

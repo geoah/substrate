@@ -38,6 +38,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableFrame,
   TableHead,
   TableHeader,
   TableRow,
@@ -296,7 +297,7 @@ function SideBySide({
   const [showEqual, setShowEqual] = useState(false)
 
   return (
-    <div className="mb-4 overflow-x-auto rounded-md border">
+    <TableFrame className="mb-4">
       <Table className="table-fixed [&_td]:py-2.5" style={{ minWidth: 640 }}>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
@@ -382,7 +383,7 @@ function SideBySide({
           {showEqual && <DiffRows rows={equal} specs={specs} />}
         </TableBody>
       </Table>
-    </div>
+    </TableFrame>
   )
 }
 

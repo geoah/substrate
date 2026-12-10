@@ -29,7 +29,7 @@ export function AddonsSection({
         title="Add-ons"
         hint={`extras for ${providerName}, each added on its own`}
       />
-      <ul className="divide-y overflow-hidden rounded-[10px] border bg-background">
+      <ul className="divide-y overflow-hidden rounded-surface border bg-background">
         {addons.map((addon) => (
           <AddonRow
             key={addon.row.key}

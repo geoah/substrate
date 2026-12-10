@@ -11,6 +11,7 @@
 import { useState } from "react"
 
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import {
   Field,
   FieldDescription,
@@ -113,12 +114,9 @@ export function OwnerNameForm({
     >
       <FieldGroup>
         {error && (
-          <p
-            role="alert"
-            className="rounded-lg bg-bad-soft px-3 py-2 text-sm text-destructive"
-          >
+          <Callout tone="bad" className="px-3 py-2 text-sm">
             {error}
-          </p>
+          </Callout>
         )}
         <Field>
           <FieldLabel htmlFor="owner-name">Your name</FieldLabel>

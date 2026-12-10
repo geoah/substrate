@@ -41,7 +41,7 @@ export function RecentChats() {
     return (
       <div className="flex flex-col gap-2">
         {Array.from({ length: SHOWN_CHATS }, (_, i) => (
-          <Skeleton key={i} className="h-[52px] w-full rounded-[10px]" />
+          <Skeleton key={i} className="h-[52px] w-full rounded-surface" />
         ))}
       </div>
     )
@@ -69,7 +69,7 @@ export function RecentChats() {
     )
   }
   return (
-    <ul className="overflow-hidden rounded-[10px] border border-border">
+    <ul className="overflow-hidden rounded-surface border border-border">
       {rows.map((row) => {
         const agent = row.agentId ? agentIdentity(row.agentId) : undefined
         const at = threadActiveAt(row.thread)

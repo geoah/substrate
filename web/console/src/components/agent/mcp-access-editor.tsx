@@ -104,7 +104,7 @@ function MCPChip({
             ? "Switch to full server policy"
             : "Restrict to read-only MCP tools"
         }
-        className="rounded px-1.5 py-0.5 text-[11.5px] text-muted-foreground transition-colors hover:bg-background hover:text-foreground disabled:opacity-50"
+        className="hit-area rounded px-1.5 py-0.5 text-[11.5px] text-muted-foreground transition-colors hover:bg-background hover:text-foreground disabled:opacity-50"
       >
         {entryEffectLabel(entry)}
       </button>
@@ -113,7 +113,7 @@ function MCPChip({
         aria-label={`Remove ${label}`}
         disabled={disabled}
         onClick={onRemove}
-        className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-faint hover:bg-background hover:text-foreground disabled:opacity-50"
+        className="hit-area inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-faint hover:bg-background hover:text-foreground disabled:opacity-50"
       >
         <XIcon className="size-3" />
       </button>

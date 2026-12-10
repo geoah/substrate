@@ -22,16 +22,16 @@ export interface ProviderInfo {
 }
 
 const BRANDS: Record<string, { name?: string; color: string }> = {
-  google: { color: "#4285F4" },
-  linear: { color: "#5E6AD2" },
+  google: { color: "var(--brand-google)" },
+  linear: { color: "var(--brand-linear)" },
   github: { name: "GitHub", color: "var(--foreground)" },
   notion: { color: "var(--foreground)" },
-  slack: { color: "#E01E5A" },
-  slacklive: { name: "Slack live events", color: "#E01E5A" },
-  beeper: { color: "#6D5DFC" },
-  whoop: { color: "#1CB5AC" },
-  applehealth: { color: "#FF2D55" },
-  firecrawl: { color: "#FA5D19" },
+  slack: { color: "var(--brand-slack)" },
+  slacklive: { name: "Slack live events", color: "var(--brand-slack)" },
+  beeper: { color: "var(--brand-beeper)" },
+  whoop: { color: "var(--brand-whoop)" },
+  applehealth: { color: "var(--brand-applehealth)" },
+  firecrawl: { color: "var(--brand-firecrawl)" },
 }
 
 function capitalise(text: string): string {

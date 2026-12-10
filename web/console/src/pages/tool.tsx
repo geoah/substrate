@@ -49,6 +49,7 @@ import {
   type ToolsModel,
 } from "@/components/tools/use-tools"
 import { Button } from "@/components/ui/button"
+import { Callout as UiCallout } from "@/components/ui/callout"
 import { PauseDialog } from "@/components/ui/confirm-dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/toast"
@@ -328,7 +329,7 @@ function ToolDoc({
 
       <Section title="When it runs">
         {starts.length ? (
-          <div className="overflow-hidden rounded-[10px] border">
+          <div className="overflow-hidden rounded-surface border">
             {starts.map((s, i) => (
               <div
                 key={`${s.kind}:${s.trigger ?? i}`}
@@ -430,9 +431,10 @@ function Callout({
   children: ReactNode
 }) {
   return (
-    <div
+    <UiCallout
+      tone="warn"
       role="note"
-      className="mt-5 flex items-start gap-2.5 rounded-[8px] bg-warn-soft px-3.5 py-3 text-[13px]"
+      className="mt-5 flex items-start gap-2.5 py-3"
     >
       <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" />
       <div>
@@ -441,7 +443,7 @@ function Callout({
           {children} {action}
         </div>
       </div>
-    </div>
+    </UiCallout>
   )
 }
 
@@ -465,7 +467,7 @@ function Capabilities({ words }: { words: PermissionWords }) {
           <div
             key={key}
             data-slot="capability"
-            className="flex flex-col gap-1 rounded-[10px] border px-3.5 py-3"
+            className="flex flex-col gap-1 rounded-surface border px-3.5 py-3"
           >
             <div className="flex items-center gap-2 text-xs font-medium text-faint">
               <Icon className="size-3.5" />
@@ -518,7 +520,7 @@ function InputsOutputs({
   const row =
     "grid grid-cols-[minmax(0,160px)_minmax(0,1fr)_auto] items-center gap-3 border-b px-3 py-2.5 text-[13px] last:border-b-0 max-sm:grid-cols-[minmax(0,110px)_minmax(0,1fr)]"
   return (
-    <div className="overflow-hidden rounded-[10px] border">
+    <div className="overflow-hidden rounded-surface border">
       {tool.arguments.map((a) => (
         <div key={`in:${a.name}`} className={row}>
           <span className="font-medium break-words">
@@ -610,7 +612,7 @@ function RunsTable({
     "grid grid-cols-[110px_minmax(0,1.2fr)_minmax(0,2fr)_70px_100px] items-center gap-2.5 px-3 max-md:grid-cols-[90px_minmax(0,1fr)_100px]"
   return (
     <div
-      className="overflow-hidden rounded-[10px] border"
+      className="overflow-hidden rounded-surface border"
       role="table"
       aria-label="Recent runs"
     >

@@ -91,11 +91,7 @@ export function DoorLayout({
 }) {
   const site = useSite()
   return (
-    <div className="relative min-h-svh overflow-hidden bg-background">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[radial-gradient(60%_100%_at_50%_0%,var(--primary-soft),transparent)]"
-      />
+    <div className="relative min-h-svh overflow-hidden bg-panel">
       <ColorSchemeMenu className="absolute top-3 right-3 z-10 sm:top-4 sm:right-4" />
       <main className="relative mx-auto flex min-h-svh w-full max-w-[600px] flex-col px-4 pt-10 pb-10 sm:justify-center sm:px-6 sm:pt-10">
         <div className="mb-6 flex justify-center sm:mb-8">
@@ -103,7 +99,7 @@ export function DoorLayout({
             <DoorBrand site={site} showProvider />
           </Link>
         </div>
-        <section className="rounded-2xl border bg-card p-5 shadow-card sm:p-8">
+        <section className="rounded-surface border border-border-strong bg-card p-5 shadow-card sm:p-8">
           <header className="mb-6 flex flex-col gap-1.5">
             {eyebrow && (
               <p className="text-xs font-medium tracking-wide text-primary-text uppercase">

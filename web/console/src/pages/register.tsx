@@ -12,6 +12,7 @@ import { DnsRecord } from "@/components/dns-record"
 import { DoorLayout, doorLinkClass } from "@/components/door/door-layout"
 import { OwnerNameForm } from "@/components/owner-name-form"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import {
   Field,
   FieldDescription,
@@ -409,12 +410,9 @@ export function RegisterPage() {
     ? `the people who run ${site.name}`
     : "whoever runs this server"
   const errorNote = error && (
-    <p
-      role="alert"
-      className="mb-5 rounded-lg bg-bad-soft px-3 py-2 text-sm text-destructive"
-    >
+    <Callout tone="bad" className="mb-5 px-3 py-2 text-sm">
       {error}
-    </p>
+    </Callout>
   )
 
   if (recoveryKey !== null) {

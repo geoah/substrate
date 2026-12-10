@@ -85,7 +85,7 @@ export function TryIt({
     <div className="flex flex-col gap-3">
       <form
         onSubmit={submit}
-        className="flex flex-col gap-3.5 rounded-[10px] border bg-panel p-3.5"
+        className="flex flex-col gap-3.5 rounded-surface border bg-panel p-3.5"
         aria-label="Try it"
       >
         {[...required, ...shown].map((a) => (
@@ -249,7 +249,7 @@ function RunResult({
   return (
     <div
       role="status"
-      className="flex flex-col gap-2.5 rounded-[10px] border p-3.5"
+      className="flex flex-col gap-2.5 rounded-surface border p-3.5"
     >
       <div className="flex items-center gap-2 text-[13px]">
         <CircleCheck className="size-4 text-ok" />

@@ -72,7 +72,7 @@ export function PageHeader({
         </div>
       )}
       {description && (
-        <p className="mt-1.5 max-w-[68ch] text-muted-foreground">
+        <p className="mt-1.5 max-w-[68ch] text-pretty text-muted-foreground">
           {description}
         </p>
       )}

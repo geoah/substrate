@@ -272,7 +272,7 @@ export function TimelineChart({
     anchor !== null && active !== null
       ? { lo: Math.min(anchor, active), hi: Math.max(anchor, active) }
       : null
-  const tipWidth = 288
+  const tipWidth = Math.min(288, Math.max(180, width - 16))
   const tipLeft =
     active !== null
       ? windows[active].mid > width - tipWidth - 16
@@ -296,7 +296,7 @@ export function TimelineChart({
         width={width}
         height={height}
         aria-hidden
-        className="block touch-none select-none"
+        className="block touch-pan-y select-none"
         onPointerMove={(e) => {
           const at = bucketOf(e)
           if (at >= 0) setActive(at)
@@ -312,10 +312,22 @@ export function TimelineChart({
           setActive(at)
         }}
         onPointerUp={(e) => {
+          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+            e.currentTarget.releasePointerCapture?.(e.pointerId)
+          }
           const at = bucketOf(e)
           // Released outside every window, the run is the one highlighted:
           // the anchor to the last bucket the drag reached.
           if (anchor !== null) zoom(anchor, at >= 0 ? at : (active ?? anchor))
+          setAnchor(null)
+        }}
+        onPointerCancel={(e) => {
+          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+            e.currentTarget.releasePointerCapture?.(e.pointerId)
+          }
+          setAnchor(null)
+        }}
+        onLostPointerCapture={() => {
           setAnchor(null)
         }}
       >

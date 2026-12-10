@@ -36,7 +36,7 @@ import {
   type Tool,
 } from "@/lib/tools"
 
-const LIST = "divide-y overflow-hidden rounded-[10px] border bg-background"
+const LIST = "divide-y overflow-hidden rounded-surface border bg-background"
 
 export function ToolsPage() {
   const model = useTools()
@@ -82,7 +82,7 @@ export function ToolsPage() {
       {model.isPending ? (
         <div className="mt-8 flex flex-col gap-1.5">
           {Array.from({ length: 4 }, (_, i) => (
-            <Skeleton key={i} className="h-[68px] rounded-[10px]" />
+            <Skeleton key={i} className="h-[68px] rounded-surface" />
           ))}
         </div>
       ) : model.error ? (
@@ -104,7 +104,7 @@ export function ToolsPage() {
             className="mt-6 mb-0"
           />
           {filteredGroups.length === 0 ? (
-            <div className="mt-4 flex items-center justify-between gap-3 rounded-[10px] border bg-background px-4 py-5 text-[13px] text-muted-foreground">
+            <div className="mt-4 flex items-center justify-between gap-3 rounded-surface border bg-background px-4 py-5 text-[13px] text-muted-foreground">
               <span>No tools match "{filter}".</span>
               <Button
                 type="button"

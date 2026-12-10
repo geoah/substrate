@@ -27,7 +27,7 @@ export function SettingsSection({
       <SectionHead title={title} hint={hint} className="mt-0" />
       <div
         className={cn(
-          "overflow-hidden rounded-[10px] border",
+          "overflow-hidden rounded-surface border",
           danger ? "border-destructive/40" : "border-border"
         )}
       >

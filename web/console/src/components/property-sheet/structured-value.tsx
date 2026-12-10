@@ -47,6 +47,7 @@ import {
 } from "./use-record-patch"
 import { PropertyField } from "@/components/record/property-field"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import {
   DropdownMenu,
@@ -2173,11 +2174,8 @@ function KeyedMap({
 
 function ErrorLine({ message }: { message: string }) {
   return (
-    <p
-      role="alert"
-      className="rounded-md bg-bad-soft px-2.5 py-1.5 text-[12.5px] text-destructive"
-    >
+    <Callout tone="bad" size="compact">
       {message}
-    </p>
+    </Callout>
   )
 }

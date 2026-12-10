@@ -6,6 +6,7 @@ import { z } from "zod"
 
 import { DoorLayout, doorLinkClass } from "@/components/door/door-layout"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import {
   Field,
   FieldDescription,
@@ -256,12 +257,9 @@ export function LoginPage() {
             </Field>
           )}
           {apiError && (
-            <p
-              role="alert"
-              className="rounded-lg bg-bad-soft px-3 py-2 text-sm text-destructive"
-            >
+            <Callout tone="bad" className="px-3 py-2 text-sm">
               {apiError}
-            </p>
+            </Callout>
           )}
           <Field>
             <Button

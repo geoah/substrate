@@ -110,7 +110,7 @@ export function DataTableViewOptions<TData extends RowData>({
               compact || toolbar
                 ? "min-w-8 px-0 text-muted-foreground"
                 : "text-muted-foreground",
-              toolbar && hiddenCount > 0 && "px-2"
+              toolbar && (hiddenCount > 0 ? "px-2" : "sm:px-2")
             )}
           />
         }
@@ -120,7 +120,11 @@ export function DataTableViewOptions<TData extends RowData>({
         ) : (
           <Settings2Icon className="size-3.5" />
         )}
-        {!compact && !toolbar && "Columns"}
+        {toolbar ? (
+          <span className="hidden sm:inline">Columns</span>
+        ) : (
+          !compact && "Columns"
+        )}
         {toolbar && hiddenCount > 0 && (
           <span
             data-slot="hidden-count"

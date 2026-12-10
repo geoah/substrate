@@ -114,14 +114,14 @@ export function Composer({
       : voicePhase === "thinking"
         ? "Thinking"
         : voicePhase === "working"
-          ? "Moss is working"
+          ? `${name} is working`
           : voicePhase === "connecting"
             ? "Connecting…"
             : "Listening"
 
   return (
-    <div className="px-4 pt-3 pb-4 md:px-6">
-      <div className="flex flex-col gap-2 rounded-xl border border-border-strong bg-background px-3 py-2.5 focus-within:ring-2 focus-within:ring-ring/30">
+    <div className="px-3.5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-4 md:px-6">
+      <div className="flex flex-col gap-2 rounded-2xl border border-border-strong bg-background px-3.5 py-2.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)] transition-shadow focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/15">
         <textarea
           ref={ref}
           value={value}
@@ -143,7 +143,7 @@ export function Composer({
           }
           aria-label={`Message ${name}`}
           disabled={disabled}
-          className="min-h-[22px] resize-none bg-transparent text-sm leading-relaxed outline-none placeholder:text-faint disabled:cursor-not-allowed"
+          className="min-h-[22px] resize-none bg-transparent text-base leading-relaxed outline-none placeholder:text-faint disabled:cursor-not-allowed md:text-[14.5px]"
         />
         <div className="flex items-center gap-2 text-xs text-faint">
           {agents && onPickAgent ? (
@@ -240,6 +240,7 @@ export function Composer({
               aria-label={stopping ? "Stopping" : "Stop"}
               disabled={stopping}
               onClick={onStop}
+              className="rounded-xl"
             >
               {stopping ? <Spinner className="size-3.5" /> : <SquareIcon />}
             </Button>
@@ -250,6 +251,7 @@ export function Composer({
               aria-label="Send"
               disabled={!canSend}
               onClick={onSend}
+              className="rounded-xl"
             >
               {busy || blockedReason ? (
                 <Spinner className="size-3.5" />

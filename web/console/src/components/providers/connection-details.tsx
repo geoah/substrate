@@ -64,7 +64,7 @@ export function ConnectionDetails({ accounts }: { accounts: AccountView[] }) {
           <div
             key={account.record.id}
             data-slot="connection-details"
-            className="flex flex-col gap-4 rounded-[10px] border p-4"
+            className="flex flex-col gap-4 rounded-surface border p-4"
           >
             <div className="flex flex-wrap items-baseline gap-x-2">
               <span className="font-medium">{account.label}</span>

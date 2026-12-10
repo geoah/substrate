@@ -12,8 +12,10 @@
 
 import {
   CheckCircle2Icon,
+  CheckIcon,
   ChevronRightIcon,
   FoldVerticalIcon,
+  WrenchIcon,
   XCircleIcon,
 } from "lucide-react"
 
@@ -23,6 +25,7 @@ import { MessageText } from "@/components/agent/message-text"
 import { Reasoning } from "@/components/agent/reasoning"
 import { ToolCallCard } from "@/components/agent/tool-call"
 import { TriggerContext } from "@/components/agent/trigger-context"
+import { CopyButton } from "@/components/identity/copy-button"
 import { IdText } from "@/components/identity/id-text"
 import { RecordRef } from "@/components/identity/record-ref"
 import {
@@ -32,18 +35,25 @@ import {
 } from "@/components/ui/collapsible"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import { agentName, resolveTool } from "@/lib/agent-chat"
+import { HOST_FUNCTIONS } from "@/lib/agent-grants"
+import { thinkingLabel } from "@/lib/thinking-time"
 import {
+  approvalIdOf,
   approvalNoticeOf,
   decisionNoticeOf,
   deliveryNoticeOf,
+  interactionIdOf,
   interactionNoticeOf,
   jobNoticeOf,
+  requestIdOf,
   type CompactionView,
   type JobNotice,
+  type ToolCallView,
   type TurnView,
 } from "@/lib/api/transcript"
 import type { SubstrateRecord } from "@/lib/api/types"
 import { splitRecordPath } from "@/lib/record-path"
+import { toolResult } from "@/lib/tool-views"
 import { toolName } from "@/lib/tools"
 import { cn } from "@/lib/utils"
 import { ReplySources } from "@/components/agent/reply-sources"
@@ -90,10 +100,10 @@ function SystemTurn({
           {approval ? (
             <span className="[overflow-wrap:anywhere]">
               {approval.decision === "denied"
-                ? `You declined ${approval.tool}`
+                ? `You declined ${toolName(approval.tool) || approval.tool}`
                 : approval.ok === false
-                  ? `You approved ${approval.tool}, but it didn’t work${approval.error ? `: ${approval.error}` : ""}`
-                  : `You approved ${approval.tool}, and it ran`}
+                  ? `You approved ${toolName(approval.tool) || approval.tool}, but it didn’t work${approval.error ? `: ${approval.error}` : ""}`
+                  : `You approved ${toolName(approval.tool) || approval.tool}, and it ran`}
             </span>
           ) : ended ? (
             <span>
@@ -235,10 +245,10 @@ function UserTurn({ turn }: { turn: TurnView }) {
       data-slot="user-message"
       data-queued={waiting ? "" : undefined}
       className={cn(
-        "max-w-[70%] self-end rounded-[14px_14px_4px_14px] bg-hover px-3.5 py-2 leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap",
+        "max-w-[85%] self-end rounded-2xl rounded-br-md border border-border/90 bg-secondary px-4 py-2.5 text-[14.5px] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap shadow-[0_1px_1px_rgba(0,0,0,0.02)] sm:max-w-[75%]",
         // Its width is the column's that holds it and its mark.
         waiting &&
-          "max-w-full border border-dashed border-border-strong bg-transparent text-muted-foreground"
+          "max-w-full border-dashed border-border-strong bg-transparent text-muted-foreground"
       )}
     >
       {turn.content}
@@ -300,6 +310,24 @@ export function ContextChips({
   )
 }
 
+function isRoutineToolCall(
+  call: ToolCallView,
+  agent?: SubstrateRecord
+): boolean {
+  if (call.ok !== true || call.job === "working") return false
+  if (requestIdOf(call) || interactionIdOf(call) || approvalIdOf(call))
+    return false
+  const resolved = resolveTool(agent, call.name, call.callable)
+  if (
+    resolved.function &&
+    !HOST_FUNCTIONS.includes(resolved.function) &&
+    toolResult(call)
+  ) {
+    return false
+  }
+  return true
+}
+
 /** One agent reply: the run of assistant turns between two of yours. */
 function AgentReply({
   turns,
@@ -312,43 +340,88 @@ function AgentReply({
   agent?: SubstrateRecord
   liveKey?: string
 }) {
+  const [technical] = useTechnicalDetails()
+  const streaming = turns.some((t) => t.key === liveKey)
+  const replyText = turns
+    .map((t) => t.content.trim())
+    .filter(Boolean)
+    .join("\n\n")
   return (
     <div
       data-slot="agent-message"
-      className="grid max-w-[680px] grid-cols-[26px_minmax(0,1fr)] gap-2.5 leading-relaxed"
+      className="group/reply grid max-w-[740px] grid-cols-[26px_minmax(0,1fr)] gap-2.5 leading-relaxed"
     >
       <span className="mt-0.5">
         {agentId && <AgentMark id={agentId} size="md" />}
       </span>
       <div className="flex min-w-0 flex-col gap-2.5">
-        {turns.map((turn) => (
-          <div key={turn.key} className="flex min-w-0 flex-col gap-2.5">
-            {turn.reasoning && <Reasoning turn={turn} />}
-            {turn.tools.map((call, i) => (
-              <ToolCallCard
-                key={call.id || `${turn.key}:${i}`}
-                call={call}
-                agent={agent}
-              />
-            ))}
-            {(turn.content || turn.key === liveKey) && (
-              <div>
-                {turn.content && (
-                  <MessageText text={turn.content} mentions={turn.mentions} />
-                )}
-                {turn.content && turn.key !== liveKey && (
-                  <ReplySources text={turn.content} />
-                )}
-                {turn.key === liveKey && (
-                  <span
-                    aria-label="Still writing"
-                    className="ml-0.5 inline-block h-3.5 w-1 animate-pulse bg-current align-middle"
+        {turns.map((turn) => {
+          const canGroupTools =
+            !technical &&
+            turn.tools.length >= 2 &&
+            turn.tools.every((call) => isRoutineToolCall(call, agent))
+          return (
+            <div key={turn.key} className="flex min-w-0 flex-col gap-2.5">
+              {turn.reasoning && !canGroupTools && <Reasoning turn={turn} />}
+              {canGroupTools ? (
+                <Collapsible className="group/steps flex min-w-0 flex-col gap-1.5">
+                  <CollapsibleTrigger className="-ml-1.5 inline-flex max-w-full cursor-pointer items-center gap-1.5 self-start rounded-md px-1.5 py-1 text-left text-[12.5px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground">
+                    <WrenchIcon className="size-3.5 shrink-0 text-faint" />
+                    <span className="truncate">
+                      {turn.reasoning
+                        ? `${thinkingLabel(turn, 0)} · Checked ${turn.tools.length} steps`
+                        : `Checked ${turn.tools.length} steps`}
+                    </span>
+                    <CheckIcon
+                      aria-label="Done"
+                      className="size-3.5 shrink-0 text-ok"
+                    />
+                    <ChevronRightIcon className="size-3 shrink-0 text-faint transition-transform group-data-open/steps:rotate-90" />
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="mt-1 flex min-w-0 flex-col gap-2 border-l-2 border-border pl-3">
+                    {turn.reasoning && <Reasoning turn={turn} />}
+                    {turn.tools.map((call, i) => (
+                      <ToolCallCard
+                        key={call.id || `${turn.key}:${i}`}
+                        call={call}
+                        agent={agent}
+                      />
+                    ))}
+                  </CollapsibleContent>
+                </Collapsible>
+              ) : (
+                turn.tools.map((call, i) => (
+                  <ToolCallCard
+                    key={call.id || `${turn.key}:${i}`}
+                    call={call}
+                    agent={agent}
                   />
-                )}
-              </div>
-            )}
+                ))
+              )}
+              {(turn.content || turn.key === liveKey) && (
+                <div>
+                  {turn.content && (
+                    <MessageText text={turn.content} mentions={turn.mentions} />
+                  )}
+                  {turn.content && turn.key !== liveKey && (
+                    <ReplySources text={turn.content} />
+                  )}
+                  {turn.key === liveKey && (
+                    <span
+                      aria-label="Still writing"
+                      className="ml-0.5 inline-block h-3.5 w-1 animate-pulse bg-current align-middle"
+                    />
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        })}
+        {replyText && !streaming && (
+          <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover/reply:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-70">
+            <CopyButton value={replyText} label="Copy reply" />
           </div>
-        ))}
+        )}
       </div>
     </div>
   )

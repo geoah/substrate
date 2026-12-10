@@ -31,6 +31,7 @@ import { PageHeader } from "@/components/identity/page-header"
 import { pageTitleClass } from "@/components/identity/page-title"
 import { ProviderBadge } from "@/components/identity/provider-badge"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import {
   DropdownMenu,
@@ -361,13 +362,13 @@ export function RecordHeader({
       }
     >
       {provider && (
-        <div className="mt-4 flex items-center gap-2.5 rounded-lg border bg-panel px-3 py-2.5 text-[13px] text-muted-foreground">
+        <Callout tone="neutral" className="mt-4 flex items-center gap-2.5 px-3">
           <ProviderBadge provider={provider} />
           <span>
             A copy of what {provider.name} has. Change it in {provider.name} and
             it updates here.
           </span>
-        </div>
+        </Callout>
       )}
       {adapter && (
         <AdapterNotice adapter={adapter} recordKind={record.kind} kind={kind} />

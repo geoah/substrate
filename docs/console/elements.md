@@ -292,7 +292,7 @@ at the reader's table width. Both take `children` and `className`.
 
 ## Controls
 
-In `components/ui/`, the three the console wrote for itself.
+In `components/ui/`, the shared controls the console wrote for itself.
 
 ### ChoiceList
 
@@ -353,6 +353,24 @@ option is in the tab order, and arrows, Home and End move the choice.
 `radioKeys` and `radioTabIndex` are the same keys for a row of radio items
 that is not a `Segmented`. Used by Settings, Search, History, the actor page
 and the record's source view. **Rule:** no hand-copied segmented buttons.
+
+### Callout
+
+An inline bordered banner for errors, warnings, operational notices, and
+accented confirmations. Five semantic tones (`neutral`, `accent`, `ok`, `warn`,
+`bad`) and two padding scales (`default`, `compact`); `tone="bad"` sets
+`role="alert"` by default unless overridden (`role="note"` on grouped attention
+blocks). Used across auth forms, property sheets, conversation notices, provider
+problems, sync status cards, and token reveals.
+
+### ToolbarToggle and TableFrame
+
+`ToolbarToggle` renders a bordered `28px` toolbar toggle pill button with
+`aria-pressed` state styling (`--primary-soft` / `--primary-text` when active);
+used for `GroupByMenu`, collection nesting, and observation timeline toggles.
+`TableFrame` (exported beside `Table` in `components/ui/table.tsx`) renders a
+horizontally scrollable `rounded-surface` (`10px`) bordered frame around wide
+data tables.
 
 ### The primitives
 

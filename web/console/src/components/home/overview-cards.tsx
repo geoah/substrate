@@ -51,7 +51,7 @@ function OverviewCard({
   return (
     <Link
       to={to}
-      className="flex min-w-0 flex-col gap-1.5 rounded-[10px] border border-border bg-background p-3.5 text-foreground no-underline transition-colors hover:border-border-strong hover:bg-panel"
+      className="flex min-w-0 flex-col gap-1.5 rounded-surface border border-border bg-background p-3.5 text-foreground no-underline transition-colors hover:border-border-strong hover:bg-panel"
     >
       <span className="flex items-center gap-2 font-semibold">
         <Icon className="size-4 text-faint" strokeWidth={1.8} />

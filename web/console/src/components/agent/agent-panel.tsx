@@ -6,7 +6,13 @@
  * declaration itself. */
 
 import { Link } from "@tanstack/react-router"
-import { BotIcon, GaugeIcon, PencilIcon, WrenchIcon } from "lucide-react"
+import {
+  BotIcon,
+  ChevronRightIcon,
+  GaugeIcon,
+  PencilIcon,
+  WrenchIcon,
+} from "lucide-react"
 
 import { AgentManifest } from "@/components/agent/agent-manifest"
 import { AllowRules } from "@/components/agent/always-allow"
@@ -16,12 +22,19 @@ import { AddKeyButton, RunsOnLine } from "@/components/agent/model-key-link"
 import { AgentMark } from "@/components/agent/agent-mark"
 import { IdText } from "@/components/identity/id-text"
 import { Button } from "@/components/ui/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import { useAgentRuns } from "@/hooks/use-agent-runs"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import {
   agentName,
   agentSubagents,
   agentTools,
+  tallyWords,
+  threadTally,
   toolRoute,
 } from "@/lib/agent-chat"
 import { standingAllows } from "@/lib/agent-rules"
@@ -66,10 +79,16 @@ function policyWords(policy: SubstrateRecord): string {
 export function AgentPanel({
   agent,
   policies,
+  threadId,
+  threadRecord,
 }: {
   agent: SubstrateRecord
   /** The write policies that speak for this agent. */
   policies: SubstrateRecord[]
+  /** Active thread id when inspected from an open chat. */
+  threadId?: string
+  /** Active thread record when inspected from an open chat. */
+  threadRecord?: SubstrateRecord
 }) {
   const [technical] = useTechnicalDetails()
   const read = useAgentRuns([agent])
@@ -82,14 +101,19 @@ export function AgentPanel({
   const tools = agentTools(agent)
   const subagents = agentSubagents(agent)
   const allowed = standingAllows(policies, agent.id)
+  const threadTallyText = threadRecord
+    ? tallyWords(threadTally(threadRecord)).join(" · ")
+    : ""
 
   return (
     <div className="flex flex-col gap-5 p-4">
-      <section className="flex flex-col gap-2">
+      <section className="flex flex-col gap-2 pr-9">
         <div className="flex items-center gap-2.5">
           <AgentMark id={agent.id} size="lg" />
           <div className="min-w-0">
-            <div className="font-semibold">{agentName(agent.id)}</div>
+            <div className="text-[15px] font-semibold">
+              {agentName(agent.id)}
+            </div>
             <div className="text-[12.5px] text-muted-foreground">
               <RunsOnLine
                 providerId={runs.row}
@@ -120,23 +144,28 @@ export function AgentPanel({
         )}
       </section>
 
-      <GrantsEditor agent={agent} layout="stacked" />
-      <MCPAccessEditor agent={agent} layout="stacked" />
-      {allowed.length > 0 && (
-        <Section label="Always allowed">
-          <AllowRules agent={agent.id} rules={allowed} />
-        </Section>
-      )}
+      <div className="flex flex-col gap-3.5 rounded-xl border border-border/80 bg-background p-3.5">
+        <GrantsEditor agent={agent} layout="stacked" />
+        <MCPAccessEditor agent={agent} layout="stacked" />
+        {allowed.length > 0 && (
+          <Section label="Always allowed">
+            <AllowRules agent={agent.id} rules={allowed} />
+          </Section>
+        )}
+      </div>
       {subagents.length > 0 && (
         <Section label="Can ask">
-          <ul className="flex flex-col gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             {subagents.map((id) => (
-              <li key={id} className="flex items-center gap-2">
+              <span
+                key={id}
+                className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-background px-2.5 py-0.5 text-[12.5px]"
+              >
                 <AgentMark id={id} size="xs" />
                 <span>{agentName(id)}</span>
-              </li>
+              </span>
             ))}
-          </ul>
+          </div>
         </Section>
       )}
       <Section label="Tools it can use">
@@ -145,44 +174,78 @@ export function AgentPanel({
             None. It answers from what you tell it.
           </p>
         ) : (
-          <ul className="flex flex-col gap-1.5">
-            {tools.map((tool) => {
-              const route = toolRoute(tool.function)
-              return (
-                <li key={tool.function} className="flex items-start gap-2">
-                  <WrenchIcon className="mt-[3px] size-3.5 shrink-0 text-faint" />
-                  <span className="min-w-0">
-                    {route ? (
-                      <Link
-                        to="/tools/$authority/$pkg/$name"
-                        params={route}
-                        className="underline-offset-2 hover:underline"
-                      >
-                        {toolName(tool.function)}
-                      </Link>
-                    ) : (
-                      toolName(tool.function)
-                    )}
-                    {technical && (
-                      <span className="block font-mono text-[11.5px] [overflow-wrap:anywhere] text-faint">
-                        {tool.function}
+          <Collapsible
+            defaultOpen={false}
+            className="group/tools flex flex-col gap-2"
+          >
+            <CollapsibleTrigger className="inline-flex cursor-pointer items-center gap-1.5 self-start text-[12.5px] text-muted-foreground hover:text-foreground">
+              <WrenchIcon className="size-3.5 text-faint" />
+              <span>
+                {tools.length} {tools.length === 1 ? "tool" : "tools"}
+              </span>
+              <ChevronRightIcon className="size-3.5 text-faint transition-transform group-data-open/tools:rotate-90" />
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <ul className="flex flex-col gap-1.5 pt-0.5">
+                {tools.map((tool) => {
+                  const route = toolRoute(tool.function)
+                  return (
+                    <li key={tool.function} className="flex items-start gap-2">
+                      <WrenchIcon className="mt-[3px] size-3.5 shrink-0 text-faint" />
+                      <span className="min-w-0">
+                        {route ? (
+                          <Link
+                            to="/tools/$authority/$pkg/$name"
+                            params={route}
+                            className="underline-offset-2 hover:underline"
+                          >
+                            {toolName(tool.function)}
+                          </Link>
+                        ) : (
+                          toolName(tool.function)
+                        )}
+                        {technical && (
+                          <span className="block font-mono text-[11.5px] [overflow-wrap:anywhere] text-faint">
+                            {tool.function}
+                          </span>
+                        )}
                       </span>
-                    )}
-                  </span>
-                </li>
-              )
-            })}
-          </ul>
+                    </li>
+                  )
+                })}
+              </ul>
+            </CollapsibleContent>
+          </Collapsible>
         )}
       </Section>
 
-      {technical && (
-        <section className="flex flex-col gap-2.5 rounded-lg border bg-background p-3">
-          <h3 className="flex items-center gap-1.5 text-[11.5px] font-medium text-faint">
-            <BotIcon className="size-3.5" />
-            Technical details
-          </h3>
-          <div className="flex flex-col gap-1 text-[12px]">
+      <Collapsible
+        defaultOpen={technical}
+        className="group/dev rounded-xl border border-border/80 bg-background"
+      >
+        <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left text-[12.5px] font-medium text-muted-foreground hover:text-foreground">
+          <span className="inline-flex items-center gap-1.5">
+            <BotIcon className="size-3.5 text-faint" />
+            Developer details
+          </span>
+          <ChevronRightIcon className="size-3.5 shrink-0 text-faint transition-transform group-data-open/dev:rotate-90" />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="flex flex-col gap-3 border-t border-border/70 px-3.5 py-3">
+          <div className="flex flex-col gap-1.5 text-[12px]">
+            {threadId && (
+              <>
+                <span className="text-faint">Thread</span>
+                <IdText value={`${LLM_PACKAGE}/thread/${threadId}`} copy />
+              </>
+            )}
+            {threadTallyText && (
+              <>
+                <span className="text-faint">Run tally</span>
+                <span className="text-[12px] text-muted-foreground tabular-nums">
+                  {threadTallyText}
+                </span>
+              </>
+            )}
             <span className="text-faint">Agent</span>
             <IdText
               value={`${CORE_AUTHORITY}/${CORE_PACKAGE_NAME}/agent/${agent.id}`}
@@ -227,35 +290,36 @@ export function AgentPanel({
             )}
           </div>
           <AgentManifest agent={agent} />
-        </section>
-      )}
+          <Button
+            size="sm"
+            variant="outline"
+            render={
+              <Link
+                to="/data/$authority/$pkg/$name/$id"
+                params={{
+                  authority: CORE_AUTHORITY,
+                  pkg: CORE_PACKAGE_NAME,
+                  name: "agent",
+                  id: agent.id,
+                }}
+              >
+                <PencilIcon />
+                Edit agent
+              </Link>
+            }
+          />
+        </CollapsibleContent>
+      </Collapsible>
 
       <div className="flex flex-wrap gap-1.5">
         <Button
           size="sm"
           variant="outline"
+          className="w-full justify-center"
           render={
             <Link to="/agents/$id" params={{ id: agent.id }}>
               <GaugeIcon />
               Runs and permissions
-            </Link>
-          }
-        />
-        <Button
-          size="sm"
-          variant="outline"
-          render={
-            <Link
-              to="/data/$authority/$pkg/$name/$id"
-              params={{
-                authority: CORE_AUTHORITY,
-                pkg: CORE_PACKAGE_NAME,
-                name: "agent",
-                id: agent.id,
-              }}
-            >
-              <PencilIcon />
-              Edit agent
             </Link>
           }
         />

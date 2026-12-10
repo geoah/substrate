@@ -39,7 +39,7 @@ interface DataTablePaginationProps {
 }
 
 const PAGE_BUTTON =
-  "inline-grid h-[26px] min-w-[26px] cursor-pointer place-items-center rounded-[5px] border border-border-strong bg-background px-[7px] text-xs text-muted-foreground tabular-nums outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-background aria-[current=page]:border-foreground aria-[current=page]:bg-foreground aria-[current=page]:text-background"
+  "hit-area inline-grid h-[26px] min-w-[26px] cursor-pointer place-items-center rounded-[5px] border border-border-strong bg-background px-[7px] text-xs text-muted-foreground tabular-nums outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-background aria-[current=page]:border-foreground aria-[current=page]:bg-foreground aria-[current=page]:text-background [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:min-w-10"
 
 export function DataTablePagination({
   page,
@@ -88,7 +88,7 @@ export function DataTablePagination({
       {paged && (
         <nav
           aria-label="Pages"
-          className="ml-auto flex shrink-0 items-center gap-1"
+          className="ml-auto flex shrink-0 items-center gap-1 [@media(pointer:coarse)]:gap-1.5"
         >
           <button
             type="button"

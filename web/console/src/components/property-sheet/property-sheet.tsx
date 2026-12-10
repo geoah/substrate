@@ -32,6 +32,7 @@ import {
 } from "@/components/identity/identity-hover-card"
 import { LazyMarkdownEditor } from "@/components/markdown/lazy-markdown-editor"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import type { KindInfo, SubstrateRecord } from "@/lib/api/types"
 import {
@@ -75,8 +76,8 @@ function Label({
   const holder = row.filled && row.meta ? holderOf(row.meta) : undefined
   return (
     <IdentityHoverCard
-      trigger={<div />}
-      className="flex min-h-9 min-w-0 items-center gap-[7px] self-start pr-1.5 pl-0.5 text-[13.5px] text-muted-foreground"
+      trigger={<button type="button" />}
+      className="flex min-h-9 min-w-0 cursor-pointer items-center gap-[7px] self-start rounded-sm pr-1.5 pl-0.5 text-left text-[13.5px] text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
       card={
         <IdentityCard
           title={row.spec.label}
@@ -244,12 +245,13 @@ function StructuredRow({
         />
       </div>
       {error && (
-        <p
-          role="alert"
-          className="col-span-full -mt-0.5 mb-1.5 rounded-md bg-bad-soft px-2.5 py-1.5 text-[12.5px] text-destructive"
+        <Callout
+          tone="bad"
+          size="compact"
+          className="col-span-full -mt-0.5 mb-1.5"
         >
           {error}
-        </p>
+        </Callout>
       )}
       {detailOpen && marked(row.meta) && (
         <OwnershipDetail
@@ -570,12 +572,13 @@ export function PropertySheet({
               </div>
             )}
             {rowErrors[row.name] && (
-              <p
-                role="alert"
-                className="col-span-full -mt-0.5 mb-1.5 rounded-md bg-bad-soft px-2.5 py-1.5 text-[12.5px] text-destructive sm:col-start-2 sm:col-end-4"
+              <Callout
+                tone="bad"
+                size="compact"
+                className="col-span-full -mt-0.5 mb-1.5 sm:col-start-2 sm:col-end-4"
               >
                 {rowErrors[row.name]}
-              </p>
+              </Callout>
             )}
             {detailOpen && marked(row.meta) && (
               <OwnershipDetail

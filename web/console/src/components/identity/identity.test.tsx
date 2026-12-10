@@ -272,6 +272,27 @@ describe("ActorRef", () => {
     expect(link.textContent).toBe("GGoogle Contacts sync")
     expect(link.querySelector("[data-slot=provider-badge]")).not.toBeNull()
   })
+
+  it("reads the console token as You in everyday mode and console in technical mode", async () => {
+    renderWith(<ActorRef actor="act-person" name="console" />)
+    const everyday = await screen.findByRole("link")
+    expect(everyday.textContent).toBe("You")
+    cleanup()
+    renderWith(<ActorRef actor="act-person" name="console" />, {
+      technical: true,
+    })
+    const tech = await screen.findByRole("link")
+    expect(tech.textContent).toContain("console")
+    cleanup()
+    renderWith(<ActorRef actor="act-person" name="console" inlineId={false} />)
+    expect((await screen.findByRole("link")).textContent).toBe("You")
+  })
+
+  it("keeps named app token labels in everyday mode", async () => {
+    renderWith(<ActorRef actor="act-local-app" name="Claude Code" />)
+    const link = await screen.findByRole("link")
+    expect(link.textContent).toBe("Claude Code")
+  })
 })
 
 describe("KindRef", () => {

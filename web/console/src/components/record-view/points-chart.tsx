@@ -263,7 +263,7 @@ export function PointsChart({
   }
 
   const shown = active !== null ? placed[active] : undefined
-  const tipWidth = 240
+  const tipWidth = Math.min(240, Math.max(160, width - 16))
   const tipLeft = shown
     ? shown.cx > width - tipWidth - 16
       ? Math.max(0, shown.cx - tipWidth - 8)
@@ -282,7 +282,7 @@ export function PointsChart({
       <svg
         width={width}
         height={svgHeight}
-        className="block touch-none select-none"
+        className="block touch-pan-y select-none"
         onPointerMove={(e) => setActive(nearest(e))}
         onPointerLeave={() => setActive(null)}
       >

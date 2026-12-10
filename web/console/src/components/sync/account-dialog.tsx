@@ -16,6 +16,7 @@ import { KeyRoundIcon, TriangleAlertIcon } from "lucide-react"
 
 import { PropertyField } from "@/components/record/property-field"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import {
   Dialog,
   DialogContent,
@@ -290,9 +291,11 @@ export function AccountDialog({
         )}
 
         {!record && !configured && (
-          <div
+          <Callout
+            tone="warn"
+            size="compact"
             role="note"
-            className="flex items-start gap-2 rounded-md border border-warning/40 px-3 py-2 text-xs"
+            className="flex items-start gap-2 px-3 py-2 text-xs"
           >
             <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0 text-warning" />
             <div className="flex flex-col gap-1.5">
@@ -313,7 +316,7 @@ export function AccountDialog({
                 </Button>
               )}
             </div>
-          </div>
+          </Callout>
         )}
 
         <form

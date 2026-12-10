@@ -25,7 +25,7 @@ import {
 } from "@/lib/mcp-providers"
 import { cn } from "@/lib/utils"
 
-const LIST = "divide-y overflow-hidden rounded-[10px] border bg-background"
+const LIST = "divide-y overflow-hidden rounded-surface border bg-background"
 
 interface MCPListRow {
   key: string
@@ -214,14 +214,14 @@ export function MCPServersSection() {
       {serversQuery.error ? (
         <div
           role="alert"
-          className="rounded-[10px] border px-3.5 py-2.5 text-[13px] text-destructive"
+          className="rounded-surface border px-3.5 py-2.5 text-[13px] text-destructive"
         >
           MCP servers didn’t load: {serversQuery.error.message}
         </div>
       ) : serversQuery.isPending && presetsQuery.isPending ? (
         <div className="flex flex-col gap-1.5">
           {Array.from({ length: 3 }, (_, i) => (
-            <Skeleton key={i} className="h-[68px] rounded-[10px]" />
+            <Skeleton key={i} className="h-[68px] rounded-surface" />
           ))}
         </div>
       ) : (
@@ -235,12 +235,12 @@ export function MCPServersSection() {
             />
           )}
           {rows.length === 0 ? (
-            <div className="rounded-[10px] border bg-background px-4 py-6 text-[13px] text-muted-foreground">
+            <div className="rounded-surface border bg-background px-4 py-6 text-[13px] text-muted-foreground">
               No MCP servers configured yet. Add a custom MCP server to expose
               remote tools to your agents.
             </div>
           ) : filteredRows.length === 0 ? (
-            <div className="flex items-center justify-between gap-3 rounded-[10px] border bg-background px-4 py-5 text-[13px] text-muted-foreground">
+            <div className="flex items-center justify-between gap-3 rounded-surface border bg-background px-4 py-5 text-[13px] text-muted-foreground">
               <span>No MCP servers match "{filter}".</span>
               <Button
                 type="button"

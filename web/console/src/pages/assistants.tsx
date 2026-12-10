@@ -20,6 +20,7 @@ import {
   SettingsSection,
 } from "@/components/settings-page/setting-row"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -139,7 +140,7 @@ function TokenOnce({
   onDismiss: () => void
 }) {
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-primary/40 bg-primary-soft p-3">
+    <Callout tone="accent" className="flex flex-col gap-2 p-3 text-sm">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <p className="font-medium [overflow-wrap:anywhere]">
@@ -172,7 +173,7 @@ function TokenOnce({
           Copy
         </Button>
       </div>
-    </div>
+    </Callout>
   )
 }
 
@@ -286,7 +287,7 @@ function ClientTabs({ address }: { address: string }) {
           </TabsTrigger>
         ))}
       </TabsList>
-      <div className="rounded-[10px] border border-border p-4">
+      <div className="rounded-surface border border-border p-4">
         <TabsContent value="claude-code" className="flex flex-col gap-3">
           <Steps>
             <Step>
@@ -444,7 +445,7 @@ function Reach() {
   return (
     <section aria-label="What an assistant can do">
       <SectionHead title="What an assistant can do" />
-      <div className="flex flex-col gap-4 rounded-[10px] border border-border p-4">
+      <div className="flex flex-col gap-4 rounded-surface border border-border p-4">
         <div className="flex flex-col gap-1.5">
           <h3 className="font-medium">It can</h3>
           <ul aria-label="It can" className="flex flex-col gap-1">

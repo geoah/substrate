@@ -8,6 +8,7 @@
 import { Fragment } from "react"
 
 import { ExternalLink } from "@/components/external-link"
+import { CopyButton } from "@/components/identity/copy-button"
 import { RecordRef } from "@/components/identity/record-ref"
 import type { AgentMention } from "@/lib/api/agents"
 import { chatBlocks, type Inline } from "@/lib/chat-text"
@@ -34,7 +35,7 @@ function Runs({ runs, missing }: { runs: Inline[]; missing: Set<string> }) {
             return (
               <code
                 key={i}
-                className="rounded-[4px] bg-hover px-1 py-px font-mono text-[0.9em]"
+                className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[12.5px]"
               >
                 {run.text}
               </code>
@@ -82,18 +83,25 @@ export function MessageText({
         switch (block.type) {
           case "heading":
             return (
-              <p key={i} className="font-semibold">
+              <p
+                key={i}
+                className="mt-2 text-[15px] font-semibold tracking-[-0.01em] text-foreground first:mt-0"
+              >
                 <Runs runs={block.runs} missing={missing} />
               </p>
             )
           case "code":
             return (
-              <pre
-                key={i}
-                className="overflow-x-auto rounded-lg border bg-panel px-3 py-2 font-mono text-[12.5px] leading-relaxed"
-              >
-                {block.text}
-              </pre>
+              <div key={i} className="group/code relative">
+                <pre className="overflow-x-auto rounded-xl border bg-panel px-3.5 py-2.5 pr-9 font-mono text-[12.5px] leading-relaxed">
+                  {block.text}
+                </pre>
+                <CopyButton
+                  value={block.text}
+                  label="Copy code"
+                  className="absolute top-1.5 right-1.5 bg-panel opacity-0 transition-opacity group-hover/code:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-80"
+                />
+              </div>
             )
           case "list": {
             const List = block.ordered ? "ol" : "ul"
