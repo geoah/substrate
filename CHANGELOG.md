@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.135.2](https://github.com/geoah/substrate/compare/v0.135.1...v0.135.2) (2026-12-10)
+
+
+### Fixed
+
+* **today:** show meeting prep context and attachment fallback instead of "Not here" ([#1616](https://github.com/geoah/substrate/issues/1616)) ([3ebc3e1](https://github.com/geoah/substrate/commit/3ebc3e1b8d7879cbe2932a481c52aefedcb4a699))
+
 ## [0.135.1](https://github.com/geoah/substrate/compare/v0.135.0...v0.135.1) (2026-12-09)
 
 
