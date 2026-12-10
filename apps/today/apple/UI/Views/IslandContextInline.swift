@@ -255,7 +255,15 @@ struct IslandContextActionsBar: View {
                 pane.openURL(url)
             }
         case .mnemechat, .draftreply:
-            let about = [recordPath].compactMap { $0 }.filter { !$0.isEmpty }
+            let attachmentPaths = queuedAttachments.filter { $0.status != .skipped }.map(\.path)
+            var about: [String] = []
+            var seen: Set<String> = []
+            for candidate in [recordPath].compactMap({ $0 }) + attachmentPaths {
+                let path = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !path.isEmpty, seen.insert(path).inserted else { continue }
+                about.append(path)
+                if about.count >= 8 { break }
+            }
             let baseDoor = app.pane.composer.chat
             let existingThread = existingMossThread.flatMap { $0.isEmpty ? nil : $0 }
             let door = ChatDoor(
@@ -358,11 +366,14 @@ struct IslandMeetingInlineBody: View {
                     .foregroundStyle(.urgentWords)
             }
 
+            let meetingRecordPath =
+                meeting.card.moss?.chat?.about.first
+                ?? context?.conversations.first(where: { $0.provider == LinkedAgentThread.Provider.moss })?.chatDoor?.about.first
             IslandContextActionsBar(
                 app: app,
                 actions: context?.actions ?? [],
                 queuedAttachments: context?.attachments ?? [],
-                recordPath: nil,
+                recordPath: meetingRecordPath,
                 title: meeting.title,
                 defaultScope: "meeting:\(meeting.id)",
                 existingMossThread: existingMossThread

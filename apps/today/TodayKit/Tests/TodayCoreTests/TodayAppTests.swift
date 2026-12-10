@@ -2153,10 +2153,11 @@ struct ConversationTests {
         // The thread the device kept for the thing is the door's.
         let at = TodayFixtures.at("09:00")
         #expect(door(.task("p-vendor"), kept: ["task:p-vendor": MossThread(thread: "t-vendor", at: at)])?.thread == "t-vendor")
-        // A meeting's occurrence holds no row: the words say what it is.
+        // A meeting carries its event record, its dossier, and any non-skipped attachments in `about`.
         let meeting = try #require(door(.meeting("tomas")))
-        #expect(meeting.scope == "meeting:tomas" && meeting.about.isEmpty && meeting.lead?.hasPrefix("About the meeting \"") == true)
-        #expect(meeting.lead?.hasSuffix(": ") == true)
+        #expect(meeting.scope == "meeting:tomas")
+        #expect(meeting.about == [TodayFixtures.invite("tomas"), "\(TodayKinds.dossier)/tomas"])
+        #expect(meeting.lead == nil)
         // A person's scope is their record's path, slashes and all: a legal id still.
         let person = try #require(door(.person(TodayFixtures.person("tomas"))))
         #expect(person.about == [TodayFixtures.person("tomas")] && person.opening == "today:person:" + TodayFixtures.person("tomas"))
@@ -2230,6 +2231,46 @@ struct ConversationTests {
                 SubstrateClient(server: origin, token: "secret", transport: kept), message: "And then?", context: [], timezone: "UTC",
                 messageID: "m5", thread: "t-day", opening: opening, app: TodayApp.appName))
         #expect(events == [.thread("t-day"), .done("Yes.")] && kept.requests.count == 1)
+    }
+
+    @Test func meetingChatContextIncludesEventDossierAndNonSkippedAttachmentsWithinLimit() async throws {
+        let targetPath = TodayFixtures.invite("tomas")
+        let eng = engine("11:30") { state in
+            func putAttachment(_ id: String, status: String) {
+                let kind = TodayKinds.attachmentCandidates[0]
+                state.linked.records["\(kind)/\(id)"] = Record(
+                    id: id, kind: kind,
+                    properties: [
+                        "target": .string(targetPath),
+                        "phase": "pre",
+                        "status": .string(status),
+                        "title": .string(id),
+                    ],
+                    version: 1)
+            }
+            putAttachment("att-ready", status: "ready")
+            putAttachment("att-skip", status: "skipped")
+            for i in 0 ..< 10 {
+                putAttachment("att-extra-\(i)", status: "waiting")
+            }
+            state.threads["meeting:tomas"] = MossThread(thread: "t-tomas", at: TodayFixtures.at("11:00"))
+        }
+        let day = eng.day
+
+        let ctx = Assistant.context(.meeting("tomas"), day: day)
+        #expect(ctx.count == Assistant.contextLimit)
+        #expect(ctx[0] == targetPath)
+        #expect(ctx[1] == "\(TodayKinds.dossier)/tomas")
+        #expect(ctx[2] == "\(TodayKinds.attachmentCandidates[0])/att-ready")
+        #expect(!ctx.contains("\(TodayKinds.attachmentCandidates[0])/att-skip"))
+        #expect(Set(ctx).count == ctx.count)
+        #expect(Assistant.lead(.meeting("tomas"), day: day) == nil)
+
+        let tomasMeeting = try #require(day.meeting("tomas"))
+        let inline = eng.meetingInlineContext(for: tomasMeeting)
+        let door = try #require(inline.conversations.first?.chatDoor)
+        #expect(door.about == ctx)
+        #expect(door.lead == nil)
     }
 }
 

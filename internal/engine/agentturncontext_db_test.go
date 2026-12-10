@@ -258,3 +258,99 @@ func TestTheZoneSettingIsHeldToTheIANASpellingWhereAWriteNamesIt(t *testing.T) {
 		t.Fatalf("the stored zone became %v, want it left as it was", patched.Properties["value"])
 	}
 }
+
+func TestTurnContextResolvesComputedRecurringOccurrence(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, fake := openAgentDataset(t)
+	const timelinePkg = "turnctx.example.com/timeline"
+	const seriesKind = timelinePkg + "/series"
+	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
+		vocabulary.PackageManifest(timelinePkg, 1),
+		{
+			"kind":     "substrate.reamde.dev/core/kind",
+			"metadata": map[string]any{"id": seriesKind},
+			"data": map[string]any{
+				"authority": "turnctx.example.com",
+				"package":   "timeline",
+				"names":     map[string]any{"singular": "series"},
+				"traits": []any{
+					"substrate.reamde.dev/core/temporal(range)",
+					"substrate.reamde.dev/core/recurring",
+				},
+				"properties": map[string]any{
+					"name":       map[string]any{"type": "string"},
+					"recurrence": map[string]any{"type": "recurrence"},
+					"rdates":     map[string]any{"type": "datetime", "repeated": true},
+					"exdates":    map[string]any{"type": "datetime", "repeated": true},
+					"timezone":   map[string]any{"type": "timezone"},
+				},
+			},
+		},
+		vocabulary.AgentManifest(timelinePkg, "calendarreader", map[string]any{
+			"description": "reads calendar series under test",
+			"prompt":      "You are calendarreader.",
+			"provider":    "libllm",
+			"model":       "lib",
+			"permissions": map[string]any{"reads": map[string]any{"kinds": []any{seriesKind}}},
+		}),
+	}); err != nil {
+		t.Fatalf("declare recurring kind & agent: %v", err)
+	}
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+		Kind: seriesKind, ID: fid("standup"),
+		Properties: map[string]any{
+			"name": "Weekly Standup", "recurrence": "RRULE:FREQ=WEEKLY", "timezone": "UTC",
+			"at": "2026-07-01T08:00:00Z", "endsAt": "2026-07-01T08:30:00Z",
+		},
+	}); err != nil {
+		t.Fatalf("put series: %v", err)
+	}
+
+	occID := fid("standup") + "_20260708T080000Z"
+	occPath := vocabulary.RecordPath(seriesKind, occID)
+
+	// An agent that does not read the recurring kind is still refused.
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, crewPackage+"/librarian", substrate.ChatInput{
+		Message: "what is this?", Context: []string{occPath},
+	}, nil); !errors.Is(err, substrate.ErrValidation) {
+		t.Fatalf("librarian err = %v, want ErrValidation", err)
+	}
+
+	// A slot the series does not produce returns not found.
+	missingPath := vocabulary.RecordPath(seriesKind, fid("standup")+"_20260702T080000Z")
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, timelinePkg+"/calendarreader", substrate.ChatInput{
+		Message: "what is this?", Context: []string{missingPath},
+	}, nil); !errors.Is(err, substrate.ErrNotFound) {
+		t.Fatalf("non-occurrence slot err = %v, want ErrNotFound", err)
+	}
+
+	fake.script("lib", fakeTurn{content: "that is the weekly standup"})
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, timelinePkg+"/calendarreader", substrate.ChatInput{
+		Message: "what should I cover here?", Timezone: "Europe/London", Context: []string{occPath},
+	}, nil)
+	if err != nil {
+		t.Fatalf("chat about computed occurrence: %v", err)
+	}
+	reqs := fake.requestsOf("lib")
+	users := userMessagesOf(reqs[len(reqs)-1])
+	parts := messageParts(users[len(users)-1])
+	if len(parts) != 2 {
+		t.Fatalf("user parts = %q, want text + turn_context", parts)
+	}
+	block := parts[1]
+	wantAbout := "about: substrate://" + occPath
+	if !strings.Contains(block, wantAbout) || !strings.Contains(block, `"name":"Weekly Standup"`) || !strings.Contains(block, `"at":"2026-07-08T08:00:00Z"`) {
+		t.Fatalf("turn_context missing computed occurrence:\n%s", block)
+	}
+	var userRow map[string]any
+	for _, r := range threadMessages(t, ds, res.Thread) {
+		if r["role"] == "user" {
+			userRow = r
+		}
+	}
+	wantRefs := []any{map[string]any{"kind": seriesKind, "id": occID}}
+	if !reflect.DeepEqual(userRow[propMsgContextRecords], wantRefs) {
+		t.Fatalf("contextRecords = %v, want %v", userRow[propMsgContextRecords], wantRefs)
+	}
+}

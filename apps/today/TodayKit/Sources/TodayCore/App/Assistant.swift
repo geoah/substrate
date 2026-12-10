@@ -243,17 +243,53 @@ enum Assistant {
     /// The records that go with a question, by what it is about.
     static func context(_ subject: MossSubject, day: Day) -> [String] {
         switch subject {
-        case let .task(id): return [day.task(id)?.path].compactMap { $0 }
-        case let .project(id): return [day.list(id)?.path].compactMap { $0 }
-        case let .person(path): return day.person(path) == nil ? [] : [path]
-        // A meeting's occurrence is computed and holds no row of its own:
-        // the question names it in words instead.
-        case .meeting, .update, .day: return []
+        case let .task(id):
+            guard let task = day.task(id) else { return [] }
+            let attachments = prioritizedAttachments(day.attachments(forTarget: task.path)).map { Optional($0.path) }
+            return uniqueContextPaths([task.path] + attachments)
+        case let .project(id):
+            guard let list = day.list(id) else { return [] }
+            let attachments = prioritizedAttachments(day.attachments(forTarget: list.path)).map { Optional($0.path) }
+            return uniqueContextPaths([list.path] + attachments)
+        case let .person(path):
+            return day.person(path) == nil ? [] : [path]
+        // Computed recurring meeting occurrences are resolved server-side via
+        // `window.Occurrence`, so the meeting record, its dossier, and any
+        // non-skipped prep attachments ride directly in `context`.
+        case let .meeting(id):
+            guard let meeting = day.meeting(id) else { return [] }
+            let attachments = prioritizedAttachments(day.attachments(for: meeting)).map { Optional($0.path) }
+            return uniqueContextPaths([meeting.path, day.dossier(meeting)?.path] + attachments)
+        case .update, .day:
+            return []
         }
     }
 
-    /// The message as it is sent: the owner's words, and for a meeting what
-    /// it is, since no record goes with it.
+    private static func prioritizedAttachments(_ attachments: [ContextAttachment]) -> [ContextAttachment] {
+        let statusOrder: [ContextAttachment.Status: Int] = [
+            .ready: 0, .running: 1, .requested: 2, .waiting: 3, .queued: 4, .error: 5, .skipped: 6,
+        ]
+        return attachments.filter { $0.status != .skipped }.sorted { lhs, rhs in
+            let lRank = (statusOrder[lhs.status] ?? 9, -(lhs.updatedAt?.timeIntervalSince1970 ?? 0), lhs.id)
+            let rRank = (statusOrder[rhs.status] ?? 9, -(rhs.updatedAt?.timeIntervalSince1970 ?? 0), rhs.id)
+            return lRank < rRank
+        }
+    }
+
+    private static func uniqueContextPaths(_ candidates: [String?]) -> [String] {
+        var out: [String] = []
+        var seen: Set<String> = []
+        for candidate in candidates {
+            guard let path = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty else { continue }
+            guard seen.insert(path).inserted else { continue }
+            out.append(path)
+            if out.count >= contextLimit { break }
+        }
+        return out
+    }
+
+    /// The message as it is sent: the owner's words, and for a meeting without
+    /// a resolved record path, its name and time in words.
     static func message(_ subject: MossSubject, _ text: String, day: Day) -> String {
         (lead(subject, day: day) ?? "") + text
     }
@@ -261,6 +297,7 @@ enum Assistant {
     /// What stands before the owner's words where no record says what they
     /// are about: a meeting's name and time.
     static func lead(_ subject: MossSubject, day: Day) -> String? {
+        guard context(subject, day: day).isEmpty else { return nil }
         guard case let .meeting(id) = subject, let meeting = day.meeting(id) else { return nil }
         return
             "About the meeting \"\(meeting.title)\" at \(Words.clock(meeting.start, day.calendar)) \(Words.day(meeting.start, now: day.now, day.calendar)): "

@@ -14,6 +14,7 @@ import (
 	"github.com/geoah/substrate/internal/scope"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
+	"github.com/geoah/substrate/internal/window"
 )
 
 // scopedDataset is the dataset an app's token reaches (decision 0194): the
@@ -1426,6 +1427,13 @@ func (s *scopedDataset) ChatAgent(ctx context.Context, actor substrate.Actor, na
 			return nil, fmt.Errorf("%w: context %q is not a record path, <authority>/<package>/<kind>/<id>", substrate.ErrValidation, path)
 		}
 		if _, err := s.Get(ctx, kind, id); err != nil {
+			if errors.Is(err, substrate.ErrNotFound) {
+				// Computed recurring occurrences resolve through the scoped reader
+				// so unreadable kinds return the same not-found answer without leaking.
+				if _, ok := window.Occurrence(ctx, s, s.local(kind), id); ok {
+					continue
+				}
+			}
 			return nil, err
 		}
 	}

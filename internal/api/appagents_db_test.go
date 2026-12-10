@@ -964,3 +964,72 @@ func TestAScopedChatRefusedForTheKeyOrTheAllowanceIsNoScopeFailure(t *testing.T)
 		t.Fatalf("the allowance answered WWW-Authenticate %q", wa)
 	}
 }
+
+func TestAnAppsChatContextResolvesComputedRecurringOccurrence(t *testing.T) {
+	e := newAppAgentsEnv(t, false)
+	appAgentsLLM(t, e.dbEnv)
+	const calPkg = "appcal.example.com/calendar"
+	const seriesKind = calPkg + "/series"
+	calAgent := e.repository + "/chat/calendar"
+	appAgentsApply(t, e.dbEnv,
+		vocabulary.PackageManifest(calPkg, 1),
+		map[string]any{
+			"kind":     "substrate.reamde.dev/core/kind",
+			"metadata": map[string]any{"id": seriesKind},
+			"data": map[string]any{
+				"authority": "appcal.example.com",
+				"package":   "calendar",
+				"names":     map[string]any{"singular": "series"},
+				"traits": []any{
+					"substrate.reamde.dev/core/temporal(range)",
+					"substrate.reamde.dev/core/recurring",
+				},
+				"properties": map[string]any{
+					"name":       map[string]any{"type": "string"},
+					"recurrence": map[string]any{"type": "recurrence"},
+					"rdates":     map[string]any{"type": "datetime", "repeated": true},
+					"exdates":    map[string]any{"type": "datetime", "repeated": true},
+					"timezone":   map[string]any{"type": "timezone"},
+				},
+			},
+		},
+		vocabulary.AgentManifest(e.repository+"/chat", "calendar", map[string]any{
+			"description": "calendar assistant under test",
+			"prompt":      "You are calendar.",
+			"provider":    appAgentsLLMProvider,
+			"model":       "calendar",
+			"permissions": map[string]any{"reads": map[string]any{"kinds": []any{seriesKind}}},
+		}),
+	)
+	e.put(t, seriesKind, "standup", map[string]any{
+		"name": "Sync", "recurrence": "RRULE:FREQ=WEEKLY", "timezone": "UTC",
+		"at": "2026-07-01T08:00:00Z", "endsAt": "2026-07-01T08:30:00Z",
+	})
+	occPath := vocabulary.RecordPath(seriesKind, "standup_20260708T080000Z")
+	chat := func(tok, agent, body string) *httptest.ResponseRecorder {
+		return appScopedDo(t, e.dbEnv, http.MethodPost, "/api/v1/"+corePackage+"/agent/"+url.PathEscape(agent)+"/chat", tok, []byte(body), "application/json")
+	}
+
+	// Token without read:<seriesKind> receives the same 404 as a read and never reveals existence.
+	noRead := appScopedToken(t, e.dbEnv, "agents:"+e.repository+"/chat/*")
+	gotNoRead := chat(noRead, calAgent, `{"message":"hi","context":["`+occPath+`"]}`)
+	wantStatus(t, gotNoRead, http.StatusNotFound)
+	readResp := e.read(t, recordPath(seriesKind, "standup_20260708T080000Z"), noRead)
+	if decodeJSON[substrate.ErrorEnvelope](t, gotNoRead).Error.Code != decodeJSON[substrate.ErrorEnvelope](t, readResp).Error.Code {
+		t.Fatalf("error code mismatch: chat=%s read=%s", gotNoRead.Body.String(), readResp.Body.String())
+	}
+
+	// Token with read:<seriesKind> resolves the computed occurrence and injects it into turn_context.
+	withRead := appScopedToken(t, e.dbEnv, "agents:"+e.repository+"/chat/*", "read:"+seriesKind)
+	wantStatus(t, chat(withRead, calAgent, `{"message":"hi","context":["`+vocabulary.RecordPath(seriesKind, "standup_20260702T080000Z")+`"]}`), http.StatusNotFound)
+
+	gotOK := chat(withRead, calAgent, `{"message":"hi","context":["`+occPath+`"]}`)
+	wantStatus(t, gotOK, http.StatusOK)
+	var first substrate.AgentEvent
+	if err := json.Unmarshal([]byte(strings.SplitN(gotOK.Body.String(), "\n", 2)[0]), &first); err != nil || first.Thread == "" {
+		t.Fatalf("first line = %s, want thread", gotOK.Body.String())
+	}
+	if raw, _ := json.Marshal(appAgentsUserMessage(t, e, first.Thread).Properties); !strings.Contains(string(raw), occPath) {
+		t.Fatalf("user message lacks computed context record %s: %s", occPath, raw)
+	}
+}

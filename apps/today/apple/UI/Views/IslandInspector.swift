@@ -1905,12 +1905,24 @@ struct IslandDetailPanel: View {
                 for action in meeting.card.actions {
                     if case let .askMoss(door) = action.kind { return door }
                 }
+                let attachmentPaths = (app.island.meetingContexts[id]?.attachments ?? [])
+                    .filter { $0.status != .skipped }
+                    .map(\.path)
+                var about: [String] = []
+                var seen: Set<String> = []
+                for candidate in [meeting.recordPath].compactMap({ $0 }) + attachmentPaths where !candidate.isEmpty {
+                    if seen.insert(candidate).inserted {
+                        about.append(candidate)
+                        if about.count >= 8 { break }
+                    }
+                }
                 return ChatDoor(
                     scope: "meeting:\(id)",
                     agent: TodayKinds.assistant,
                     name: meeting.title,
                     sends: true,
-                    lead: "Meeting: \(meeting.title) (\(meeting.eyebrow))")
+                    about: about,
+                    lead: about.isEmpty ? "Meeting: \(meeting.title) (\(meeting.eyebrow))" : nil)
             case let (.task(id), .task(task)):
                 if let door = task.card.moss?.chat { return door }
                 for action in task.card.actions {
