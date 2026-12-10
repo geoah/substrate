@@ -6,7 +6,7 @@
  * left-aligned page. Technical mode adds the record's own facts and a
  * Source toggle that shows the YAML envelope or the JSON. */
 
-import { useMemo, useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { FileQuestionIcon } from "lucide-react"
 
@@ -52,7 +52,13 @@ import { displayName, lowerFirst } from "@/lib/kind-names"
 import { METRIC_TRAIT, SYNC_TRAIT } from "@/lib/core-kinds"
 import { OBSERVED_SHOWN, observedVariant } from "@/lib/observations"
 import { readOnlyReason } from "@/lib/provenance"
-import { collapsedBy, foldedBy } from "@/lib/record-view"
+import {
+  boundOf,
+  collapsedBy,
+  drawnSectionsOf,
+  foldedBy,
+  viaShownBy,
+} from "@/lib/record-view"
 import { inkPlan, inkPlanNames } from "@/lib/ink-record"
 import { propSpecs } from "@/lib/record-schema"
 import { kindHasTrait } from "@/lib/sync"
@@ -60,6 +66,7 @@ import { recordRoute } from "@/router"
 import { useUnits } from "@/hooks/use-units"
 
 const NO_KINDS: KindInfo[] = []
+const EMPTY_FILLED: ReadonlySet<string> = new Set()
 
 export function RecordPage() {
   const { authority, pkg, name, id } = recordRoute.useParams()
@@ -168,6 +175,47 @@ export function RecordDocument({
   }, [variant, views, inkNames])
   const collapsed = useMemo(() => collapsedBy(views), [views])
   const noun = lowerFirst(displayName(kind ?? record.kind))
+  const recordKey = `${record.kind}/${record.id}`
+  const [filledViews, setFilledViews] = useState<{
+    record: string
+    ids: ReadonlySet<string>
+  }>(() => ({ record: recordKey, ids: new Set() }))
+  const onViewFilledChange = useCallback(
+    (viewId: string, filled: boolean) => {
+      setFilledViews((prev) => {
+        const currentIds =
+          prev.record === recordKey ? prev.ids : new Set<string>()
+        if (prev.record === recordKey && currentIds.has(viewId) === filled) {
+          return prev
+        }
+        const next = new Set(currentIds)
+        if (filled) next.add(viewId)
+        else next.delete(viewId)
+        return { record: recordKey, ids: next }
+      })
+    },
+    [recordKey]
+  )
+  const filledAllHide =
+    filledViews.record === recordKey ? filledViews.ids : EMPTY_FILLED
+  const viewsShown = useMemo(
+    () =>
+      views.some((v) => {
+        const bound = boundOf(v, record, kinds)
+        const { sections, allHide } = drawnSectionsOf(v, bound)
+        return sections.length > 0 && (!allHide || filledAllHide.has(v.id))
+      }),
+    [views, record, kinds, filledAllHide]
+  )
+  const hasAboveSheet =
+    Boolean(variant) ||
+    viewsShown ||
+    inkNames.length > 0 ||
+    kindHasTrait(kind, METRIC_TRAIT)
+  const connectedElsewhere = useMemo(
+    () => viaShownBy(views, kinds),
+    [views, kinds]
+  )
 
   return (
     <DocPage>
@@ -195,10 +243,17 @@ export function RecordDocument({
             record={record}
             kind={kind}
             kinds={kinds}
+            onFilledChange={onViewFilledChange}
           />
           <InkSections record={record} kind={kind} readOnly={readOnly} />
           {kindHasTrait(kind, METRIC_TRAIT) && (
             <MetricRollups record={record} readOnly={readOnly} />
+          )}
+          {hasAboveSheet && (
+            <SectionHead
+              title="Properties"
+              hint={`this ${noun}’s own values`}
+            />
           )}
           <PropertySheet
             record={record}
@@ -210,6 +265,7 @@ export function RecordDocument({
             elsewhere={elsewhere}
             collapsed={collapsed}
             moved={moved}
+            className={hasAboveSheet ? "mt-0 mb-[18px]" : undefined}
           />
           {body && (
             <RecordBody
@@ -229,7 +285,13 @@ export function RecordDocument({
             title="Connected to"
             hint="what points here, and what this points to"
           />
-          <ConnectedSection record={record} kind={kind} kinds={kinds} />
+          <ConnectedSection
+            key={recordKey}
+            record={record}
+            kind={kind}
+            kinds={kinds}
+            elsewhere={connectedElsewhere}
+          />
           <SectionHead
             title="Where it comes from"
             hint="providers that fill this in"

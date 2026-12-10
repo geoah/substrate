@@ -12,6 +12,8 @@
 
 import { useEffect, useMemo, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
+import { ArrowUpRightIcon } from "lucide-react"
 
 import {
   Failed,
@@ -24,9 +26,13 @@ import {
 } from "./parts"
 import { PointsChart, type ChartPoint } from "./points-chart"
 import { StatTile } from "./stat-tile"
-import { RecordRef } from "@/components/identity/record-ref"
+import { IdentityHoverCard } from "@/components/identity/identity-hover-card"
+import { KindGlyph } from "@/components/identity/kind-glyph"
+import { KindCard, KindPath } from "@/components/identity/kind-ref"
+import { RecordCard, RecordRef } from "@/components/identity/record-ref"
 import { DeclaredValue } from "@/components/property-sheet/property-value"
 import { recordLink } from "@/components/record/record-model"
+import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import {
   recordsQueryOptions,
   referenceTitlesQueryOptions,
@@ -37,11 +43,12 @@ import {
   type KindInfo,
   type SubstrateRecord,
 } from "@/lib/api/types"
-import { CORE_PACKAGE } from "@/lib/api/http"
+import { CORE_PACKAGE, splitKind } from "@/lib/api/http"
 import { OBSERVED_TRAIT } from "@/lib/core-kinds"
 import { kindByIdentity } from "@/lib/definition"
-import { recordTitle } from "@/lib/format"
-import { displayName } from "@/lib/kind-names"
+import { cleanTitle, recordTitle, scalarText } from "@/lib/format"
+import { titleProperties } from "@/lib/grid-values"
+import { displayName, untitled } from "@/lib/kind-names"
 import {
   codeWords,
   DEFAULT_PRECISION,
@@ -59,11 +66,13 @@ import { splitRecordPath } from "@/lib/record-path"
 import {
   humanizeName,
   propSpecsByName,
+  systemSpecs,
   type PropSpec,
 } from "@/lib/record-schema"
 import {
   cellFraction,
   changeSinceWords,
+  tableIdentityColumn,
   tableParams,
   tileHistoryParams,
   type TableBlock,
@@ -71,6 +80,7 @@ import {
 import { kindHasTrait } from "@/lib/traits"
 import { useUnits } from "@/hooks/use-units"
 import type { UnitReader } from "@/lib/unit-reader"
+import { cn } from "@/lib/utils"
 
 /** Core's `result` trait: a lab's flags and reference ranges. */
 const RESULT_TRAIT = `${CORE_PACKAGE}/result`
@@ -161,7 +171,151 @@ function rangesText(units: UnitReader, v: unknown): string {
 interface Column {
   key: string
   label: string
+  srLabel?: string
+  narrow?: boolean
   cell: (r: SubstrateRecord) => ReactNode
+}
+
+function fallbackTemplateTitle(p: Props, kind: KindInfo | undefined): string {
+  if (!kind) return ""
+  for (const name of titleProperties(kind)) {
+    const s = cleanTitle(scalarText(p[name]))
+    if (s) return s
+  }
+  return ""
+}
+
+function rowTitle(p: Props, kind: KindInfo | undefined): string | undefined {
+  return recordTitle(p) || fallbackTemplateTitle(p, kind) || undefined
+}
+
+function RecordValueLink({
+  record,
+  own,
+  text,
+}: {
+  record: SubstrateRecord
+  own: string
+  text: string
+}) {
+  const { authority, pkg, name } = splitKind(record.kind)
+  const routable = Boolean(authority && pkg && name)
+  const linked = pathOf(record) !== own && routable
+  const trigger = linked ? (
+    <Link
+      to="/data/$authority/$pkg/$name/$id"
+      params={{ authority, pkg, name, id: record.id }}
+      onClick={(e) => e.stopPropagation()}
+    />
+  ) : (
+    <span />
+  )
+  return (
+    <IdentityHoverCard
+      trigger={trigger}
+      className="group/rref inline-flex max-w-full min-w-0 items-center text-foreground no-underline outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+      card={(open) =>
+        open && (
+          <RecordCard
+            kind={record.kind}
+            id={record.id}
+            title={recordTitle(record.properties ?? {}) || text || undefined}
+          />
+        )
+      }
+    >
+      <span
+        className={cn(
+          "truncate",
+          linked &&
+            "border-b border-border-strong leading-tight group-hover/rref:border-muted-foreground",
+          !text && "text-muted-foreground"
+        )}
+      >
+        {text || "—"}
+      </span>
+    </IdentityHoverCard>
+  )
+}
+
+function OpenRecordLink({
+  record,
+  own,
+  kind,
+}: {
+  record: SubstrateRecord
+  own: string
+  kind: KindInfo | undefined
+}) {
+  const { authority, pkg, name } = splitKind(record.kind)
+  const routable = Boolean(authority && pkg && name)
+  if (pathOf(record) === own || !routable) return null
+  const label = rowTitle(record.properties ?? {}, kind) ?? untitled(record.kind)
+  return (
+    <IdentityHoverCard
+      trigger={
+        <Link
+          to="/data/$authority/$pkg/$name/$id"
+          params={{ authority, pkg, name, id: record.id }}
+          onClick={(e) => e.stopPropagation()}
+        />
+      }
+      label={`Open ${label}`}
+      className="hit-area inline-flex items-center justify-center rounded text-faint outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+      card={(open) =>
+        open && (
+          <RecordCard
+            kind={record.kind}
+            id={record.id}
+            title={rowTitle(record.properties ?? {}, kind)}
+          />
+        )
+      }
+    >
+      <ArrowUpRightIcon aria-hidden className="size-3.5" />
+    </IdentityHoverCard>
+  )
+}
+
+function TableHeading({
+  label,
+  kind,
+  count,
+}: {
+  label: string
+  kind: KindInfo
+  count?: number
+}) {
+  const [technical] = useTechnicalDetails()
+  const { authority, pkg, name } = splitKind(kind.identity)
+  const routable = Boolean(authority && pkg && name)
+  const trigger = routable ? (
+    <Link
+      to="/data/$authority/$pkg/$name"
+      params={{ authority, pkg, name }}
+      onClick={(e) => e.stopPropagation()}
+    />
+  ) : (
+    <span />
+  )
+  return (
+    <IdentityHoverCard
+      trigger={trigger}
+      className="group/thead inline-flex max-w-full min-w-0 items-center gap-1.5 text-foreground no-underline outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+      card={(open) => open && <KindCard kind={kind} count={count} />}
+    >
+      <KindGlyph kind={kind} size="xs" />
+      <span className="truncate underline-offset-2 group-hover/thead:underline">
+        {label}
+      </span>
+      {technical && (
+        <KindPath
+          reference={kind.identity}
+          className="text-[11.5px] font-normal"
+        />
+      )}
+    </IdentityHoverCard>
+  )
 }
 
 /** The cells of the columns a view may name that the console reads by the
@@ -201,9 +355,19 @@ const NAMED: Record<
 function columnsOf(
   units: UnitReader,
   block: TableBlock,
-  kind: KindInfo | undefined
+  kind: KindInfo | undefined,
+  own: string
 ): Column[] {
-  const specs = kind ? propSpecsByName(kind) : []
+  const declared = kind ? propSpecsByName(kind) : []
+  const declaredNames = new Set(declared.map((s) => s.name))
+  const specs = kind
+    ? [
+        ...declared,
+        ...systemSpecs(kind).filter(
+          (s) => s.name !== "title" && !declaredNames.has(s.name)
+        ),
+      ]
+    : []
   const spec = (name: string): PropSpec | undefined =>
     specs.find((s) => s.name === name)
   const labelOf = (name: string) => spec(name)?.label ?? humanizeName(name)
@@ -219,7 +383,13 @@ function columnsOf(
         {
           key: "value",
           label: "Value",
-          cell: (r) => valueText(units, r.properties ?? {}),
+          cell: (r) => (
+            <RecordValueLink
+              record={r}
+              own={own}
+              text={valueText(units, r.properties ?? {})}
+            />
+          ),
         },
         ...(result
           ? [
@@ -252,14 +422,19 @@ function columnsOf(
           <RecordRef
             kind={r.kind}
             id={r.id}
-            title={recordTitle(r.properties ?? {}) || undefined}
+            title={rowTitle(r.properties ?? {}, kind)}
+            link={pathOf(r) !== own}
+            resolved
           />
         ),
       },
       { key: "when", label: "When", cell: (r) => whenWords(r.properties?.at) },
     ]
   }
-  return block.columns.map((name) => {
+  const identityCol = tableIdentityColumn(block.columns, kind, specs)
+  const linkObservedValue =
+    !identityCol && observedSingle(kind) && block.columns.includes("value")
+  const cols: Column[] = block.columns.map((name) => {
     const s = spec(name)
     const named =
       Object.hasOwn(NAMED, name) && NAMED[name].binds(kind)
@@ -270,6 +445,26 @@ function columnsOf(
       label: labelOf(name),
       cell: (r: SubstrateRecord) => {
         const p = r.properties ?? {}
+        if (name === identityCol) {
+          const cellTitle =
+            name === "title"
+              ? rowTitle(p, kind)
+              : cleanTitle(scalarText(p[name])) || recordTitle(p) || undefined
+          return (
+            <RecordRef
+              kind={r.kind}
+              id={r.id}
+              title={cellTitle}
+              link={pathOf(r) !== own}
+              resolved
+            />
+          )
+        }
+        if (linkObservedValue && name === "value") {
+          return (
+            <RecordValueLink record={r} own={own} text={valueText(units, p)} />
+          )
+        }
         if (named) return named(p, units)
         if (s?.kind === "reference") return <Ref path={referenceAt(p, name)} />
         if (s && !s.repeated && !s.keyed) {
@@ -292,6 +487,18 @@ function columnsOf(
       },
     }
   })
+  if (!identityCol && !linkObservedValue) {
+    cols.push({
+      key: "_open",
+      label: "",
+      srLabel: "Open record",
+      narrow: true,
+      cell: (r: SubstrateRecord) => (
+        <OpenRecordLink record={r} own={own} kind={kind} />
+      ),
+    })
+  }
+  return cols
 }
 
 /** The rows in drawing order: a row whose `nest` reference names another
@@ -382,8 +589,33 @@ export function TableBlockView({
   if (problem) return <Notice>{problem}</Notice>
   if (hidden) return null
   const name = block.label ?? displayName(listedKind)
+  const rowCount =
+    !page.isPending && !page.error && records.length > 0 ? (
+      <span
+        data-slot="table-count"
+        className="text-[12.5px] text-faint tabular-nums"
+      >
+        {page.data?.count !== undefined
+          ? page.data.count.toLocaleString("en")
+          : page.data?.cursor
+            ? `${records.length.toLocaleString("en")}+`
+            : records.length.toLocaleString("en")}
+      </span>
+    ) : undefined
   return (
-    <Part title={block.label}>
+    <Part
+      title={block.label}
+      heading={
+        block.label ? (
+          <TableHeading
+            label={block.label}
+            kind={listedKind}
+            count={page.data?.count}
+          />
+        ) : undefined
+      }
+      meta={block.label ? rowCount : undefined}
+    >
       {block.chart && !observedSingle(listedKind) ? (
         <Notice>
           This table draws a chart of an observed single-value kind, and{" "}
@@ -458,16 +690,24 @@ function Rows({
   label: string
 }) {
   const units = useUnits()
-  const columns = columnsOf(units, block, kind)
   const own = pathOf(ctx.record)
+  const columns = columnsOf(units, block, kind, own)
   const rows = nestedOrder(records, block.nest)
   return (
     <div className="max-w-full overflow-x-auto">
-      <table aria-label={label} className="w-full text-[13px]">
+      <table aria-label={label} className="w-full border-collapse text-[13px]">
         <thead>
-          <tr className="text-left text-muted-foreground">
-            {columns.map((c) => (
-              <th key={c.key} scope="col" className="px-2 py-1 font-normal">
+          <tr className="border-b text-left text-[12.5px] text-faint">
+            {columns.map((c, i) => (
+              <th
+                key={c.key}
+                scope="col"
+                aria-label={c.srLabel}
+                className={cn(
+                  "py-1.5 font-normal whitespace-nowrap",
+                  c.narrow ? "w-7 pr-1 pl-2" : i === 0 ? "pr-3 pl-1" : "px-3"
+                )}
+              >
                 {c.label}
               </th>
             ))}
@@ -482,14 +722,45 @@ function Rows({
                 data-record={pathOf(record)}
                 data-nest-ref={refers ? "true" : undefined}
                 aria-current={mine ? "true" : undefined}
-                className={mine ? "bg-selection" : undefined}
+                className={cn(
+                  "border-b border-border/70 transition-colors last:border-b-0",
+                  mine ? "bg-selection" : "hover:bg-hover"
+                )}
               >
                 {columns.map((c, i) => (
                   <td
                     key={c.key}
-                    className={`px-2 py-1 align-top ${i === 0 && nested ? "pl-6" : ""}`}
+                    className={cn(
+                      "py-1.5 align-top",
+                      c.narrow
+                        ? "w-7 pr-1 pl-2 text-right"
+                        : i === 0
+                          ? "pr-3 pl-1"
+                          : "px-3",
+                      i === 0 && nested && "pl-6"
+                    )}
                   >
-                    {c.cell(record)}
+                    {i === 0 && nested ? (
+                      <span className="inline-flex max-w-full min-w-0 items-center gap-1.5">
+                        <svg
+                          aria-hidden
+                          viewBox="0 0 10 12"
+                          className="size-2.5 shrink-0 text-faint-deco"
+                        >
+                          <path
+                            d="M2 1v7h7"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                        <span className="min-w-0">{c.cell(record)}</span>
+                      </span>
+                    ) : (
+                      c.cell(record)
+                    )}
                   </td>
                 ))}
               </tr>

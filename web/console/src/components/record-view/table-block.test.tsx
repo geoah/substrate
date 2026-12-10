@@ -31,7 +31,32 @@ import {
 import { RECORD_VIEW_KIND, viewsOf } from "@/lib/record-view"
 
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
+  Link: ({
+    children,
+    to,
+    params,
+    search: _search,
+    ...rest
+  }: {
+    children?: ReactNode
+    to?: string
+    params?: Record<string, string>
+    search?: unknown
+    [k: string]: unknown
+  }) => {
+    void _search
+    let href = to ?? "#"
+    if (params) {
+      for (const [k, v] of Object.entries(params)) {
+        href = href.replace(`$${k}`, encodeURIComponent(v))
+      }
+    }
+    return (
+      <a href={href} {...rest}>
+        {children}
+      </a>
+    )
+  },
 }))
 
 import { RecordViews } from "./record-views"
@@ -271,6 +296,12 @@ it("lists the records pointing here with the view's columns, a twin under the ro
   expect(rows[2].textContent).toContain("3.9 to 5.6 mmol/L +1 more")
   expect(rows[0].textContent).toContain("serum")
   expect(group.textContent).toContain("and more")
+  // Each observed single-value row links its value to the result record.
+  expect(
+    rows[0].querySelector(
+      `a[href*="/data/${RESULT.identity.split("/").map(encodeURIComponent).join("/")}/march"]`
+    )?.textContent
+  ).toBe("5.1 mmol/L")
   // The records whose report is this one, about the owner.
   const read = seen.find((f) => f.kinds?.includes(RESULT.identity))!
   expect(read.properties).toEqual({
@@ -305,10 +336,21 @@ it("draws the results sharing this one's metric as points, its own ringed and th
   expect([...table.querySelectorAll("th")].map((th) => th.textContent)).toEqual(
     ["When", "Value", "Flag", "Range", "Source"]
   )
-  // The page's own result is current.
+  // The page's own result is current and does not self-link; other rows link.
   const own = table.querySelector<HTMLElement>("tr[aria-current=true]")!
   expect(own.getAttribute("data-record")).toBe(pathOf(MARCH))
   expect(own.className).toContain("bg-selection")
+  expect(within(own).queryByRole("link", { name: "5.1 mmol/L" })).toBe(null)
+  const septRow = table.querySelector<HTMLElement>(
+    `tr[data-record="${pathOf(SEPTEMBER)}"]`
+  )!
+  expect(
+    within(septRow)
+      .getByRole("link", { name: "6.2 mmol/L" })
+      .getAttribute("href")
+  ).toBe(
+    `/data/${RESULT.identity.split("/").map(encodeURIComponent).join("/")}/september`
+  )
   // Three points in mmol/L, the converted copy hollow; the mg/dL twin is
   // listed and not drawn.
   const chart = section.querySelector("[data-slot=points-chart]")!
@@ -501,9 +543,22 @@ it("draws a kind's own value and nests its rows with no word of the lab's where 
   )
   expect(cells[0][1]).toContain("120.5")
   expect(cells[1][1]).toContain("30")
-  // Nested under Boil by indentation alone.
+  // Nested under Boil by indentation alone, with both title cells linked.
   expect(cells[1][0]).toBe("Primer")
   expect(rows[1].querySelector("td")!.className).toContain("pl-6")
+  expect(rows[1].querySelector("td svg")).toBeTruthy()
+  expect(
+    within(rows[0]).getByRole("link", { name: /Boil/ }).getAttribute("href")
+  ).toBe(
+    `/data/${TASK.identity.split("/").map(encodeURIComponent).join("/")}/boil`
+  )
+  expect(
+    within(rows[1])
+      .getByRole("link", { name: /Primer/ })
+      .getAttribute("href")
+  ).toBe(
+    `/data/${TASK.identity.split("/").map(encodeURIComponent).join("/")}/primer`
+  )
   // Its `about` is a topic, not who the record is about: no narrowing.
   const read = seen.find((f) => f.kinds?.includes(TASK.identity))!
   expect(read.properties).toEqual({ report: { eq: pathOf(THE_REPORT) } })
@@ -708,4 +763,181 @@ it("draws a report's results as tiles, a flagged one first, each against its ran
     at: { lt: "2026-03-02T08:00:00.000Z" },
     about: { exists: false },
   })
+})
+
+it("links relational via table rows on the kind's title property with a collection-marked heading", async () => {
+  const TRIP = kindOf("trip", [], { name: { type: "string" } })
+  const FLIGHT = {
+    ...kindOf("flight", [], {
+      name: { type: "string" },
+      trip: { type: "reference", kind: TRIP.identity },
+      alternativeTo: { type: "reference", kind: `${AUTHORITY}/lab/flight` },
+      optionRole: { type: "enum", values: ["primary", "alternative"] },
+      bookingStatus: { type: "string" },
+    }),
+    definition: {
+      authority: AUTHORITY,
+      package: "lab",
+      names: { singular: "flight" },
+      displayTemplate: "{name}",
+      traits: [],
+      properties: {
+        name: { type: "string" },
+        trip: { type: "reference", kind: TRIP.identity },
+        alternativeTo: { type: "reference", kind: `${AUTHORITY}/lab/flight` },
+        optionRole: { type: "enum", values: ["primary", "alternative"] },
+        bookingStatus: { type: "string" },
+      },
+    },
+  }
+  const theTrip = record(TRIP.identity, "la-trip", { name: "LA 2026" })
+  const f1 = record(FLIGHT.identity, "f1", {
+    name: "BA 283 LHR-LAX",
+    trip: { ref: pathOf(theTrip) },
+    optionRole: "primary",
+    bookingStatus: "booked",
+  })
+  const f2 = record(FLIGHT.identity, "f2", {
+    name: "VS 7 LHR-LAX",
+    trip: { ref: pathOf(theTrip) },
+    alternativeTo: { ref: pathOf(f1) },
+    optionRole: "alternative",
+    bookingStatus: "considering",
+  })
+  const f3 = record(FLIGHT.identity, "f3", {
+    name: "AA 109 LHR-LAX",
+    trip: { ref: pathOf(theTrip) },
+    optionRole: "primary",
+    bookingStatus: "draft",
+  })
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://test")
+      if (url.pathname !== "/api/v1/records") {
+        return new Response("{}", { status: 404 })
+      }
+      const filter = JSON.parse(
+        url.searchParams.get("filter") ?? "{}"
+      ) as RecordFilter
+      if (filter.kinds?.includes(FLIGHT.identity)) {
+        return new Response(
+          JSON.stringify({
+            records: [f2, f1, f3],
+            head: 1,
+            generation: "g",
+          }),
+          { status: 200 }
+        )
+      }
+      return new Response(
+        JSON.stringify({ records: [], head: 1, generation: "g" }),
+        { status: 200 }
+      )
+    })
+  )
+
+  const v = record(RECORD_VIEW_KIND, "lab/trip-overview", {
+    appliesTo: { ref: `substrate.reamde.dev/core/kind/${TRIP.identity}` },
+    name: "Trip overview",
+    sections: [
+      {
+        table: {
+          label: "Flights",
+          kind: { ref: `substrate.reamde.dev/core/kind/${FLIGHT.identity}` },
+          via: "trip",
+          nest: "alternativeTo",
+          columns: ["name", "optionRole", "bookingStatus"],
+        },
+      },
+    ],
+  })
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <RecordViews
+        views={viewsOf([v])}
+        record={theTrip}
+        kind={TRIP}
+        kinds={[...ALL, TRIP, FLIGHT]}
+      />
+    </QueryClientProvider>
+  )
+
+  const group = await screen.findByRole("group", { name: "Flights" })
+  const table = await within(group).findByRole("table")
+  // Heading carries KindGlyph, links to the collection, and shows count.
+  const heading = within(group).getByRole("heading", { level: 3 })
+  expect(heading.querySelector("[data-slot=kind-glyph]")).toBeTruthy()
+  expect(
+    within(heading).getByRole("link", { name: "Flights" }).getAttribute("href")
+  ).toBe(
+    `/data/${FLIGHT.identity.split("/").map(encodeURIComponent).join("/")}`
+  )
+  expect(group.querySelector("[data-slot=table-count]")?.textContent).toBe("3")
+
+  // Rows order f1 -> f2 (nested under f1) -> f3, each linked via RecordRef.
+  expect(ids(table)).toEqual(["f1", "f2", "f3"])
+  const rows = [...table.querySelectorAll<HTMLElement>("tbody tr")]
+  const f1Link = within(rows[0]).getByRole("link", { name: /BA 283 LHR-LAX/ })
+  expect(f1Link.getAttribute("href")).toBe(
+    `/data/${FLIGHT.identity.split("/").map(encodeURIComponent).join("/")}/f1`
+  )
+  expect(f1Link.querySelector("[data-slot=kind-glyph]")).toBeTruthy()
+
+  // Nested row keeps indentation, elbow mark, and RecordRef without altering cell text.
+  expect(rows[1].querySelector("td")!.className).toContain("pl-6")
+  expect(rows[1].querySelector("td svg")).toBeTruthy()
+  const f2Link = within(rows[1]).getByRole("link", { name: /VS 7 LHR-LAX/ })
+  expect(f2Link.getAttribute("href")).toBe(
+    `/data/${FLIGHT.identity.split("/").map(encodeURIComponent).join("/")}/f2`
+  )
+  expect(rows[1].querySelector("td")!.textContent).toBe("VS 7 LHR-LAX")
+})
+
+it("adds an open-record link column when custom columns omit title and identity fields", async () => {
+  const task = (id: string, more: Record<string, unknown>) =>
+    record(TASK.identity, id, { report: { ref: pathOf(THE_REPORT) }, ...more })
+  mount(
+    {
+      name: "This report",
+      sections: [
+        {
+          table: {
+            label: "Tasks",
+            kind: { ref: `substrate.reamde.dev/core/kind/${TASK.identity}` },
+            via: "report",
+            columns: ["strain", "count"],
+          },
+        },
+      ],
+    },
+    THE_REPORT,
+    REPORT,
+    [
+      task("run", { title: "Morning run", strain: 8.4, count: 7 }),
+      task("walk", { title: "Evening walk", strain: 3.1, count: 2 }),
+    ],
+    false,
+    TASK
+  )
+  const group = await screen.findByRole("group", { name: "Tasks" })
+  const table = await within(group).findByRole("table")
+  expect(
+    within(table).getByRole("columnheader", { name: "Open record" })
+  ).toBeTruthy()
+  const openRun = within(table).getByRole("link", { name: "Open Morning run" })
+  expect(openRun.getAttribute("href")).toBe(
+    `/data/${TASK.identity.split("/").map(encodeURIComponent).join("/")}/run`
+  )
+  const openWalk = within(table).getByRole("link", {
+    name: "Open Evening walk",
+  })
+  expect(openWalk.getAttribute("href")).toBe(
+    `/data/${TASK.identity.split("/").map(encodeURIComponent).join("/")}/walk`
+  )
 })

@@ -11,6 +11,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { afterEach, expect, it, vi } from "vitest"
@@ -21,7 +22,32 @@ import { DEFAULT_SETTINGS } from "@/lib/console-preferences"
 import { RECORD_VIEW_KIND } from "@/lib/record-view"
 
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children }: { children?: ReactNode }) => <a>{children}</a>,
+  Link: ({
+    children,
+    to,
+    params,
+    search: _search,
+    ...rest
+  }: {
+    children?: ReactNode
+    to?: string
+    params?: Record<string, string>
+    search?: unknown
+    [k: string]: unknown
+  }) => {
+    void _search
+    let href = to ?? "#"
+    if (params) {
+      for (const [k, v] of Object.entries(params)) {
+        href = href.replace(`$${k}`, encodeURIComponent(v))
+      }
+    }
+    return (
+      <a href={href} {...rest}>
+        {children}
+      </a>
+    )
+  },
   useNavigate: () => () => undefined,
 }))
 vi.mock("@/router", () => ({ recordRoute: { useParams: () => ({}) } }))
@@ -92,7 +118,15 @@ function view(properties: Record<string, unknown>): SubstrateRecord {
 function mount(
   views: SubstrateRecord[],
   record: SubstrateRecord = RUN,
-  technical = false
+  technical = false,
+  opts: {
+    kinds?: KindInfo[]
+    extraRecords?: Record<string, SubstrateRecord[]>
+    referencing?: {
+      records: SubstrateRecord[]
+      matches: Record<string, Array<{ property: string }>>
+    }
+  } = {}
 ) {
   vi.stubGlobal(
     "fetch",
@@ -101,9 +135,36 @@ function mount(
       const filter = JSON.parse(
         url.searchParams.get("filter") ?? "{}"
       ) as RecordFilter
-      const records = filter.kinds?.includes(RECORD_VIEW_KIND) ? views : []
+      if (filter.referencing && opts.referencing) {
+        return new Response(
+          JSON.stringify({
+            records: opts.referencing.records,
+            matches: opts.referencing.matches,
+            head: 1,
+            generation: "g",
+          }),
+          { status: 200 }
+        )
+      }
+      if (filter.kinds?.includes(RECORD_VIEW_KIND)) {
+        return new Response(
+          JSON.stringify({
+            records: views,
+            changes: [],
+            head: 1,
+            generation: "g",
+          }),
+          { status: 200 }
+        )
+      }
+      const extra = filter.kinds?.flatMap((k) => opts.extraRecords?.[k] ?? [])
       return new Response(
-        JSON.stringify({ records, changes: [], head: 1, generation: "g" }),
+        JSON.stringify({
+          records: extra ?? [],
+          changes: [],
+          head: 1,
+          generation: "g",
+        }),
         { status: 200 }
       )
     })
@@ -111,6 +172,7 @@ function mount(
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
+  const allKinds = opts.kinds ?? [SESSION]
   return render(
     <ConsolePreferencesContext.Provider
       value={{
@@ -127,7 +189,7 @@ function mount(
       }}
     >
       <QueryClientProvider client={client}>
-        <RecordDocument record={record} kind={SESSION} kinds={[SESSION]} />
+        <RecordDocument record={record} kind={SESSION} kinds={allKinds} />
       </QueryClientProvider>
     </ConsolePreferencesContext.Provider>
   )
@@ -143,10 +205,15 @@ function sheetRows(): string[] {
 it("folds what a view shows out of the sheet, under the view's name", async () => {
   mount([view({ name: "This session" })])
   const section = await screen.findByRole("region", { name: "This session" })
+  // A Properties section head separates the view from the sheet below.
+  const heading = screen.getByRole("heading", { name: "Properties" })
   // The view draws above the sheet.
   const sheet = document.querySelector("[data-slot=property-sheet]")!
   expect(
-    section.compareDocumentPosition(sheet) & Node.DOCUMENT_POSITION_FOLLOWING
+    section.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy()
+  expect(
+    heading.compareDocumentPosition(sheet) & Node.DOCUMENT_POSITION_FOLLOWING
   ).toBeTruthy()
   await waitFor(() => expect(sheetRows()).toEqual(["coach"]))
   expect(sheet.textContent).toContain("1 shown under This session")
@@ -165,6 +232,7 @@ it("keeps what a view collapses closed, and a view of nothing else draws no sect
   mount([view({ name: "Raw", fold: [], sections: [], collapsed: ["coach"] })])
   await waitFor(() => expect(sheetRows()).toEqual(["sport"]))
   expect(screen.queryByRole("region", { name: "Raw" })).toBe(null)
+  expect(screen.queryByRole("heading", { name: "Properties" })).toBe(null)
   const sheet = document.querySelector("[data-slot=property-sheet]")!
   expect(sheet.textContent).toContain("1 more")
   expect(sheet.textContent).not.toContain("shown under")
@@ -174,9 +242,93 @@ it("draws the generic sheet, nothing folded, for a kind with no view", async () 
   mount([])
   await waitFor(() => expect(sheetRows().sort()).toEqual(["coach", "sport"]))
   expect(screen.queryByRole("region")).toBe(null)
+  expect(screen.queryByRole("heading", { name: "Properties" })).toBe(null)
   expect(
     document.querySelector("[data-slot=property-sheet]")!.textContent
   ).not.toContain("shown under")
+})
+
+it("folds incoming via groups already shown by a view's table in Connected to", async () => {
+  const LAP: KindInfo = {
+    identity: `${AUTHORITY}/fitness/lap`,
+    name: "lap",
+    authority: AUTHORITY,
+    package: "fitness",
+    version: 1,
+    source: "installed",
+    description: "",
+    definition: {
+      authority: AUTHORITY,
+      package: "fitness",
+      names: { singular: "lap" },
+      properties: {
+        name: { type: "string" },
+        session: {
+          type: "reference",
+          kind: SESSION.identity,
+          displayName: "Session",
+        },
+      },
+      displayTemplate: "{name}",
+    },
+  }
+  const lap1: SubstrateRecord = {
+    id: "l1",
+    kind: LAP.identity,
+    properties: {
+      name: "Lap 1",
+      title: "Lap 1",
+      session: { ref: `${SESSION.identity}/run-1` },
+    },
+    labels: {},
+    version: 1,
+    createdAt: "",
+    updatedAt: "",
+  }
+  mount(
+    [
+      view({
+        name: "Session overview",
+        fold: [],
+        sections: [
+          {
+            table: {
+              label: "Laps",
+              kind: { ref: `substrate.reamde.dev/core/kind/${LAP.identity}` },
+              via: "session",
+              columns: ["name"],
+            },
+          },
+        ],
+      }),
+    ],
+    RUN,
+    false,
+    {
+      kinds: [SESSION, LAP],
+      extraRecords: { [LAP.identity]: [lap1] },
+      referencing: {
+        records: [lap1],
+        matches: { [`${LAP.identity}/l1`]: [{ property: "session" }] },
+      },
+    }
+  )
+  await screen.findByRole("heading", { name: "Properties" })
+  const fold = await waitFor(() => {
+    const el = document.querySelector<HTMLButtonElement>(
+      "[data-slot=connected-elsewhere]"
+    )
+    expect(el).not.toBeNull()
+    return el!
+  })
+  expect(fold.textContent).toContain("1 shown under Session overview")
+  expect(fold.textContent).toContain("Laps")
+  const connected = document.querySelector<HTMLElement>(
+    "[data-slot=connected]"
+  )!
+  expect(within(connected).queryByRole("link", { name: /Lap 1/ })).toBeNull()
+  fireEvent.click(fold)
+  expect(within(connected).getByRole("link", { name: /Lap 1/ })).toBeTruthy()
 })
 
 it("shows who wrote an adapter's output and offers no edit, only how to correct it", async () => {

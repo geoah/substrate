@@ -284,6 +284,7 @@ export interface PropertySheetProps {
   collapsed?: readonly string[]
   /** Properties that just changed under the reader: marked briefly. */
   moved?: ReadonlySet<string>
+  className?: string
 }
 
 export function PropertySheet({
@@ -296,6 +297,7 @@ export function PropertySheet({
   elsewhere,
   collapsed = NONE_COLLAPSED,
   moved = NONE_MOVED,
+  className,
 }: PropertySheetProps) {
   const units = useUnits()
   const draft = useSheetDraft()
@@ -385,7 +387,10 @@ export function PropertySheet({
   return (
     <div
       data-slot="property-sheet"
-      className="my-[18px] grid grid-cols-[minmax(96px,120px)_minmax(0,1fr)] gap-y-0.5 sm:grid-cols-[minmax(120px,170px)_minmax(0,1fr)_auto]"
+      className={cn(
+        "my-[18px] grid grid-cols-[minmax(96px,120px)_minmax(0,1fr)] gap-y-0.5 sm:grid-cols-[minmax(120px,170px)_minmax(0,1fr)_auto]",
+        className
+      )}
     >
       {rows.map((row) => {
         if (isStructured(row.spec) && row.lock !== "undeclared") {

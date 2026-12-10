@@ -8,6 +8,7 @@
 import { useMemo, useState } from "react"
 import { useInfiniteQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
 
 import { friendlyDay } from "@/components/property-sheet/dates"
 import { KindGlyph } from "@/components/identity/kind-glyph"
@@ -245,12 +246,20 @@ export function ConnectedSection({
   record,
   kind,
   kinds,
+  elsewhere,
 }: {
   record: SubstrateRecord
   kind?: KindInfo
   kinds: KindInfo[]
+  /** Incoming `(kind, property)` groups a record view already lists above,
+   * folded into one line naming the view and opened on asking. */
+  elsewhere?: {
+    slots: readonly { kind: string; property: string }[]
+    where: string
+  }
 }) {
   const [technical] = useTechnicalDetails()
+  const [showElsewhere, setShowElsewhere] = useState(false)
   const referencing = useInfiniteQuery(
     referencingInfiniteOptions(recordPath(record.kind, record.id), 200)
   )
@@ -266,6 +275,27 @@ export function ConnectedSection({
       : everydayGroups(all, new Map(kinds.map((k) => [k.identity, k])))
   }, [referencing.data, record, technical, kinds])
   const outgoing = useMemo(() => outgoingOf(record, kind), [record, kind])
+  const away = useMemo(
+    () =>
+      elsewhere
+        ? groups.filter((g) =>
+            elsewhere.slots.some(
+              (s) => s.kind === g.kind && s.property === g.property
+            )
+          )
+        : [],
+    [groups, elsewhere]
+  )
+  const shown = useMemo(
+    () => (showElsewhere ? groups : groups.filter((g) => !away.includes(g))),
+    [showElsewhere, groups, away]
+  )
+  const awayCount = away.reduce((n, g) => n + g.rows.length, 0)
+  const awayNames = [
+    ...new Set(
+      away.map((g) => displayPlural(kindByIdentity(kinds, g.kind) ?? g.kind))
+    ),
+  ]
 
   return (
     <div data-slot="connected" className="flex flex-col gap-3">
@@ -282,15 +312,38 @@ export function ConnectedSection({
           </button>
         </p>
       ) : groups.length ? (
-        groups.map((group) => (
-          <Group
-            key={`${group.kind} ${group.property}`}
-            group={group}
-            record={record}
-            kinds={kinds}
-            partial={Boolean(referencing.hasNextPage)}
-          />
-        ))
+        <>
+          {shown.map((group) => (
+            <Group
+              key={`${group.kind} ${group.property}`}
+              group={group}
+              record={record}
+              kinds={kinds}
+              partial={Boolean(referencing.hasNextPage)}
+            />
+          ))}
+          {away.length > 0 && elsewhere && (
+            <button
+              type="button"
+              data-slot="connected-elsewhere"
+              onClick={() => setShowElsewhere((v) => !v)}
+              aria-expanded={showElsewhere}
+              className="flex items-center gap-1.5 px-0.5 py-1 text-left text-[13px] text-faint hover:text-muted-foreground"
+            >
+              {showElsewhere ? (
+                <ChevronRightIcon aria-hidden className="size-3.5" />
+              ) : (
+                <ChevronDownIcon aria-hidden className="size-3.5" />
+              )}
+              <span className="truncate">
+                {awayCount} shown under {elsewhere.where}
+                <span className="hidden min-[480px]:inline">
+                  : {awayNames.join(", ")}
+                </span>
+              </span>
+            </button>
+          )}
+        </>
       ) : (
         <p className="py-0.5 text-[13px] text-faint">
           Nothing else points to this yet.
