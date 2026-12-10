@@ -391,6 +391,19 @@ struct IslandDetailPanel: View {
         if case .missing = page, let fallback = fallbackAttachment(for: route) {
             return fittedSection { attachmentDetail(fallback) }
         }
+        if case let .missing(missing) = page {
+            return fittedSection {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(missing.title)
+                        .font(sizes.font(.headline, weight: .bold))
+                        .foregroundStyle(.ink)
+                    Text(missing.line)
+                        .font(sizes.text.footnote)
+                        .foregroundStyle(.inkSecond)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
         return AnyView(
             PageView(page: page, back: nil) { EmptyView() }
                 .frame(minHeight: 320)
@@ -405,7 +418,7 @@ struct IslandDetailPanel: View {
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
             .id(detail.id)
         )
     }
@@ -3351,48 +3364,42 @@ struct IslandDetailPanel: View {
         if let rec = inspectedRecord {
             let consoleURL = SourcePages.console(app.server, path: rec.path)
             let recordID = RecordReference(path: rec.path)?.recordID
-            HStack(spacing: 6) {
+            let copyItems: [IslandSheetMenuItem] = {
+                var items: [IslandSheetMenuItem] = []
                 if let consoleURL {
-                    IslandSheetIconButton(
-                        symbol: "arrow.up.right.square",
-                        label: "Open in Console",
-                        tooltip: "Open record in Console"
-                    ) {
-                        pane.openURL(consoleURL)
+                    items.append(.action(title: "Copy Console URL") { performRecordCopy(consoleURL) })
+                }
+                items.append(.action(title: "Copy Record Path") { performRecordCopy(rec.path) })
+                if let recordID, !recordID.isEmpty {
+                    items.append(.action(title: "Copy Record ID") { performRecordCopy(recordID) })
+                }
+                if let secondary = rec.secondaryPath, !secondary.isEmpty, secondary != rec.path {
+                    items.append(.divider)
+                    if let secondaryURL = SourcePages.console(app.server, path: secondary) {
+                        items.append(.action(title: "Open Target in Console") { pane.openURL(secondaryURL) })
+                    }
+                    items.append(.action(title: "Copy Target Path") { performRecordCopy(secondary) })
+                    if let secondaryID = RecordReference(path: secondary)?.recordID, !secondaryID.isEmpty {
+                        items.append(.action(title: "Copy Target ID") { performRecordCopy(secondaryID) })
                     }
                 }
-                Menu {
-                    if let consoleURL {
-                        Button("Copy Console URL") { performRecordCopy(consoleURL) }
-                    }
-                    Button("Copy Record Path") { performRecordCopy(rec.path) }
-                    if let recordID, !recordID.isEmpty {
-                        Button("Copy Record ID") { performRecordCopy(recordID) }
-                    }
-                    if let secondary = rec.secondaryPath, !secondary.isEmpty, secondary != rec.path {
-                        Divider()
-                        if let secondaryURL = SourcePages.console(app.server, path: secondary) {
-                            Button("Open Target in Console") { pane.openURL(secondaryURL) }
-                        }
-                        Button("Copy Target Path") { performRecordCopy(secondary) }
-                        if let secondaryID = RecordReference(path: secondary)?.recordID, !secondaryID.isEmpty {
-                            Button("Copy Target ID") { performRecordCopy(secondaryID) }
-                        }
-                    }
-                } label: {
-                    Image(systemName: copiedFeedback ? "checkmark" : "doc.on.doc")
-                        .font(sizes.font(.caption, weight: .bold))
-                        .foregroundStyle(.ink)
-                        .frame(width: 30, height: 30)
-                        .contentShape(Circle())
+                return items
+            }()
+            if let consoleURL {
+                IslandSheetIconButton(
+                    symbol: "arrow.up.right.square",
+                    label: "Open in Console",
+                    tooltip: "Open record in Console"
+                ) {
+                    pane.openURL(consoleURL)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .glassEffect(.regular.interactive(), in: Circle())
-                .help("Copy record URL, path, or ID")
-                .accessibilityLabel("Copy record info")
             }
+            IslandSheetIconMenu(
+                symbol: copiedFeedback ? "checkmark" : "doc.on.doc",
+                label: "Copy record info",
+                tooltip: "Copy record URL, path, or ID",
+                items: copyItems
+            )
         }
     }
 

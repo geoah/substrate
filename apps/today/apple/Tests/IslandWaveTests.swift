@@ -1226,6 +1226,63 @@ private struct TestProjectPickerHarness: View {
         testDefaults.removePersistentDomain(forName: suiteName)
     }
 
+    @Test func islandSheetFrameFittedHugsContentInsideFullHeightContainer() throws {
+        var sheetSize: CGSize = .zero
+        var bodyFrame: CGRect = .zero
+        let frame = IslandSheetFrame(
+            eyebrow: "Test",
+            title: "A wrapped title that takes multiple lines inside the sheet header",
+            canGoBack: false,
+            presentation: .popup,
+            bodyMode: .fitted(),
+            availableHeight: 760,
+            hasBottom: true,
+            close: {},
+            lead: { IslandTypeBadge(symbol: "checkmark.circle", tone: .neutral, size: 32) },
+            headerTrailing: { EmptyView() },
+            headerAction: { EmptyView() },
+            bodyContent: {
+                Text("Short body line")
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .background(
+                        GeometryReader { proxy in
+                            Color.clear
+                                .onAppear { bodyFrame = proxy.frame(in: .named("sheet-space")) }
+                                .onChange(of: proxy.frame(in: .named("sheet-space"))) { _, frame in bodyFrame = frame }
+                        }
+                    )
+            },
+            bottomContent: {
+                Text("Footer")
+                    .padding(12)
+            }
+        )
+        .coordinateSpace(name: "sheet-space")
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { sheetSize = proxy.size }
+                    .onChange(of: proxy.size) { _, size in sheetSize = size }
+            }
+        )
+
+        let host = NSHostingView(
+            rootView: ZStack(alignment: .bottom) {
+                Color.clear.frame(width: 900, height: 900)
+                frame
+            }
+        )
+        host.frame = NSRect(x: 0, y: 0, width: 900, height: 900)
+        for _ in 0 ..< 4 {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        #expect(sheetSize.height > 120 && sheetSize.height < 320)
+        #expect(bodyFrame.height > 20 && bodyFrame.height < 90)
+        #expect(bodyFrame.minY < 160)
+    }
+
     @Test func unifiedColumnHeadersAndFilterPrioritiesNavigation() throws {
         let headers: [(String, AnyView)] = [
             ("Now", AnyView(IslandHeader(title: "Now", line: "Sunday 6 December"))),

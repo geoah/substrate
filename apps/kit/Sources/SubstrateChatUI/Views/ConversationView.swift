@@ -73,6 +73,10 @@ struct ConversationView: View {
         .onAppear { host.send(.open, to: key) }
         .onDisappear {
             if dictation.active { dictation.cancel() }
+            if !host.liveVoice.active { host.liveVoice.clearError() }
+        }
+        .onChange(of: screen.thread) { _, _ in
+            if !host.liveVoice.active { host.liveVoice.clearError() }
         }
         .onChange(of: phase) { _, phase in
             if phase != .active, dictation.active { Task { await stopListening(screen) } }

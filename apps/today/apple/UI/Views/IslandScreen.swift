@@ -812,6 +812,12 @@ struct IslandBar: View {
     }
 }
 
+/// Item displayed inside `IslandSheetIconMenu`.
+enum IslandSheetMenuItem {
+    case action(title: String, action: () -> Void)
+    case divider
+}
+
 /// Unified 30pt circular Liquid Glass chrome button used inside `IslandSheetFrame` headers (`←`, `⚙`, `✕`).
 struct IslandSheetIconButton: View {
     @Environment(\.sizes) private var sizes
@@ -834,6 +840,112 @@ struct IslandSheetIconButton: View {
         .accessibilityLabel(label)
     }
 }
+
+/// Unified 30pt circular Liquid Glass menu trigger inside `IslandSheetFrame` headers.
+/// On macOS, SwiftUI `Menu` does not render `.glassEffect(..., in: Circle())`, so
+/// `IslandSheetIconButton` triggers a native `NSMenu` popup anchored below it.
+struct IslandSheetIconMenu: View {
+    @Environment(\.sizes) private var sizes
+    var symbol: String
+    var label: String
+    var tooltip: String? = nil
+    var items: [IslandSheetMenuItem]
+
+    #if os(macOS)
+    @State private var anchor = IslandMenuAnchor()
+    #endif
+
+    var body: some View {
+        #if os(macOS)
+        IslandSheetIconButton(symbol: symbol, label: label, tooltip: tooltip ?? label) {
+            anchor.present(items)
+        }
+        .background(IslandMenuAnchorView(anchor: anchor))
+        #else
+        Menu {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                switch item {
+                case .divider:
+                    Divider()
+                case let .action(title, action):
+                    Button(title, action: action)
+                }
+            }
+        } label: {
+            Image(systemName: symbol)
+                .font(sizes.font(.caption, weight: .bold))
+                .foregroundStyle(.ink)
+                .frame(width: 30, height: 30)
+                .contentShape(Circle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .glassEffect(.regular.interactive(), in: Circle())
+        .help(tooltip ?? label)
+        .accessibilityLabel(label)
+        #endif
+    }
+}
+
+#if os(macOS)
+@MainActor
+private final class IslandMenuTarget: NSObject {
+    private let action: () -> Void
+
+    init(action: @escaping () -> Void) {
+        self.action = action
+    }
+
+    @objc func invoke(_ sender: Any?) {
+        action()
+    }
+}
+
+@MainActor
+private final class IslandMenuAnchor {
+    weak var view: NSView?
+    private var retainedTargets: [IslandMenuTarget] = []
+
+    func present(_ items: [IslandSheetMenuItem]) {
+        guard let view else { return }
+        let menu = NSMenu()
+        var targets: [IslandMenuTarget] = []
+        for item in items {
+            switch item {
+            case .divider:
+                menu.addItem(.separator())
+            case let .action(title, action):
+                let target = IslandMenuTarget(action: action)
+                targets.append(target)
+                let menuItem = NSMenuItem(title: title, action: #selector(IslandMenuTarget.invoke(_:)), keyEquivalent: "")
+                menuItem.target = target
+                menu.addItem(menuItem)
+            }
+        }
+        retainedTargets = targets
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 4), in: view)
+    }
+}
+
+private final class FlippedMenuAnchorNSView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+private struct IslandMenuAnchorView: NSViewRepresentable {
+    let anchor: IslandMenuAnchor
+
+    func makeNSView(context: Context) -> NSView {
+        let view = FlippedMenuAnchorNSView()
+        anchor.view = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        anchor.view = nsView
+    }
+}
+#endif
 
 /// Shared shell for every transient surface in Today (`detail`, `chat`, `command`, `filters`, `projectPicker`).
 /// Renders as a content-hugging (`.fitted`) or fixed-height (`.filled`) 16pt floating popup above `IslandBar`
@@ -860,6 +972,8 @@ struct IslandSheetFrame<Lead: View, HeaderTrailing: View, HeaderAction: View, To
     @ViewBuilder var topContent: () -> TopContent
     @ViewBuilder var bodyContent: () -> BodyContent
     @ViewBuilder var bottomContent: () -> BottomContent
+
+    @State private var fittedContentHeight: CGFloat? = nil
 
     private var containerHeight: CGFloat {
         availableHeight ?? windowHeight ?? 760
@@ -933,12 +1047,16 @@ struct IslandSheetFrame<Lead: View, HeaderTrailing: View, HeaderAction: View, To
 
                 Spacer(minLength: 4)
 
-                headerAction()
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        headerAction()
 
-                IslandSheetIconButton(symbol: "xmark", label: "Close", action: close)
+                        IslandSheetIconButton(symbol: "xmark", label: "Close", action: close)
+                    }
+                }
             }
 
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
                 lead()
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -954,7 +1072,7 @@ struct IslandSheetFrame<Lead: View, HeaderTrailing: View, HeaderAction: View, To
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
 
                 headerTrailing()
             }
@@ -967,17 +1085,21 @@ struct IslandSheetFrame<Lead: View, HeaderTrailing: View, HeaderAction: View, To
     @ViewBuilder private var bodyRegion: some View {
         switch (presentation, bodyMode) {
         case let (.popup, .fitted(anchor)):
-            ViewThatFits(in: .vertical) {
+            let resolvedHeight = fittedContentHeight.map { min($0, maxBodyHeight) }
+            ScrollView {
                 bodyContent()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                ScrollView {
-                    bodyContent()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .defaultScrollAnchor(anchor)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .onGeometryChange(for: CGFloat.self) {
+                        $0.size.height
+                    } action: { height in
+                        if abs((fittedContentHeight ?? -1) - height) > 0.5 {
+                            fittedContentHeight = height
+                        }
+                    }
             }
-            .frame(maxWidth: .infinity)
-            .frame(maxHeight: maxBodyHeight)
+            .scrollBounceBehavior(.basedOnSize)
+            .defaultScrollAnchor(anchor)
+            .frame(maxWidth: .infinity, idealHeight: resolvedHeight, maxHeight: resolvedHeight ?? maxBodyHeight, alignment: .top)
 
         case (.popup, .filled), (.nativeSheet, .filled):
             bodyContent()
@@ -986,10 +1108,10 @@ struct IslandSheetFrame<Lead: View, HeaderTrailing: View, HeaderAction: View, To
         case let (.nativeSheet, .fitted(anchor)):
             ScrollView {
                 bodyContent()
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .defaultScrollAnchor(anchor)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 }

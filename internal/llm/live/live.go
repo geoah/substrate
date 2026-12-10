@@ -155,11 +155,12 @@ func Dial(ctx context.Context, cfg Config) (Session, error) {
 type DialFactory func(ctx context.Context, cfg Config) (Session, error)
 
 // normalizeGeminiModel ensures a bare model id carries the `models/` prefix
-// expected by BidiGenerateContent.
+// expected by BidiGenerateContent, and upgrades the retired preview name.
 func normalizeGeminiModel(model string) string {
 	model = strings.TrimSpace(model)
-	if model == "" {
-		return "models/gemini-2.5-flash-native-audio-preview"
+	switch model {
+	case "", "gemini-2.5-flash-native-audio-preview", "models/gemini-2.5-flash-native-audio-preview":
+		return "models/gemini-2.5-flash-native-audio-latest"
 	}
 	if strings.HasPrefix(model, "models/") {
 		return model

@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	defaultGeminiLiveAudioModel = "gemini-2.5-flash-native-audio-preview"
+	defaultGeminiLiveAudioModel = "gemini-2.5-flash-native-audio-latest"
 	defaultLiveInputSampleRate  = 16000
 	defaultLiveOutputSampleRate = 24000
 	voiceEventChannelBuffer     = 128
@@ -105,7 +105,7 @@ func (ds *dataset) resolveVoiceConfig(ctx context.Context, ag *vocabulary.Agent)
 		}
 	}
 	out.wire = wire
-	if out.model == "" && wire == substrate.VoiceWireGeminiLive {
+	if (out.model == "" || out.model == "gemini-2.5-flash-native-audio-preview") && wire == substrate.VoiceWireGeminiLive {
 		out.model = defaultGeminiLiveAudioModel
 	}
 
