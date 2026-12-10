@@ -71,7 +71,9 @@ data:
   #     index build timed out.
   # 27: raise Moss turn budgets (deadlineSeconds: 600, maxTurns: 16,
   #     maxToolCalls: 48) for long multi-tool and sub-agent chat turns.
-  version: 27
+  # 28: point Moss voice.model at gemini-2.5-flash-native-audio-latest after
+  #     Google retired gemini-2.5-flash-native-audio-preview on v1beta.
+  version: 28
 ---
 # ---- Moss: the owner's assistant, with a name and a temperament ------------
 # Moss grows on what is already there, which is the job: an assistant that
@@ -377,7 +379,7 @@ data:
     spendCentsPerDay: 300
   voice:
     provider: gemini
-    model: gemini-2.5-flash-native-audio-preview
+    model: gemini-2.5-flash-native-audio-latest
     voice: Aoede
     mode: dualbrain
     idleTimeoutSeconds: 60

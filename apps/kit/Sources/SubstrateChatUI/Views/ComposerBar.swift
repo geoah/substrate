@@ -215,7 +215,10 @@ struct ComposerBar: View {
             liveVoiceLine
                 .arrives()
         } else if let problem = liveVoice.errorMessage {
-            line(Text(problem).ink(.tone(.critical), on: .field))
+            ComposerErrorBanner(problem: problem) {
+                liveVoice.clearError()
+            }
+            .arrives()
         }
         if let status = composer.status {
             ComposerStatusLine(status: status)
@@ -228,7 +231,9 @@ struct ComposerBar: View {
             line(Text(reason).ink(.quiet, on: .field)).arrives()
         }
         if let problem = dictation.problem {
-            line(Text(problem).ink(.tone(.critical), on: .field))
+            ComposerErrorBanner(problem: problem) {
+                dictation.problem = nil
+            }
         } else if dictation.active, let notice = dictation.notice {
             line(Text(notice).ink(.quiet, on: .field))
         }
@@ -478,6 +483,7 @@ struct ComposerBar: View {
     }
 
     private func send() {
+        liveVoice.clearError()
         if liveVoiceActive {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return }
@@ -520,6 +526,7 @@ struct ComposerBar: View {
 
     private func startListening() async {
         focused = false
+        liveVoice.clearError()
         if liveVoiceActive {
             onStopLiveVoice()
         }
@@ -612,6 +619,68 @@ extension ComposerBar: @MainActor Equatable {
             && lhs.liveVoice === rhs.liveVoice
             && lhs.liveVoiceActive == rhs.liveVoiceActive
             && lhs.canLiveVoice == rhs.canLiveVoice
+    }
+}
+
+/// An error line over the composer field with selectable text and explicit Copy + Dismiss actions.
+private struct ComposerErrorBanner: View {
+    let problem: String
+    let dismiss: () -> Void
+    @Scaled(.markColumn) private var controlSide
+    @State private var copied = false
+    @State private var presses = 0
+
+    var body: some View {
+        HStack(alignment: .top, spacing: ChatSpace.words) {
+            Text(problem)
+                .font(ChatType.caption)
+                .ink(.tone(.critical), on: .field)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contextMenu {
+                    Button("Copy", systemImage: "doc.on.doc") { copyError() }
+                }
+
+            HStack(spacing: ChatSpace.mark) {
+                Button(action: copyError) {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .changes(.mark)
+                        .font(ChatType.caption)
+                        .ink(.quiet, on: .field)
+                        .frame(width: controlSide, height: controlSide)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.borderless)
+                .sensoryFeedback(.impact(weight: .light), trigger: presses)
+                .accessibilityLabel(copied ? "Copied" : "Copy error")
+                .help(copied ? "Copied" : "Copy error")
+
+                Button(action: dismiss) {
+                    Image(systemName: "xmark")
+                        .font(ChatType.caption)
+                        .ink(.quiet, on: .field)
+                        .frame(width: controlSide, height: controlSide)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Dismiss error")
+                .help("Dismiss")
+            }
+        }
+        .padding(.horizontal, ChatSpace.edge)
+    }
+
+    private func copyError() {
+        copyToPasteboard(problem)
+        presses += 1
+        copied = true
+        AccessibilityNotification.Announcement("Copied").post()
+        let press = presses
+        Task {
+            try? await Task.sleep(for: ChatMotion.confirms)
+            if press == presses { copied = false }
+        }
     }
 }
 

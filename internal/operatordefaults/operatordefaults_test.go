@@ -275,7 +275,7 @@ func TestParseReadsLiveLLMFields(t *testing.T) {
     maxLiveSeconds: 1800
     apiKey: {file: %s}
     models:
-      - {model: gemini-2.5-flash-native-audio-preview, live: true, inputPer1M: "0.50", outputPer1M: "2", inputAudioPer1M: "3", outputAudioPer1M: "12"}
+      - {model: gemini-2.5-flash-native-audio-latest, live: true, inputPer1M: "0.50", outputPer1M: "2", inputAudioPer1M: "3", outputAudioPer1M: "12"}
     maxOutputTokens: 8192
 budget:
   centsPerDay: 200
@@ -288,7 +288,7 @@ budget:
 	if g.LiveWire != "geminilive" || g.MaxLiveSeconds != 1800 || g.LiveBaseURL == "" {
 		t.Fatalf("gemini live config = %+v", g)
 	}
-	m, ok := g.Model("gemini-2.5-flash-native-audio-preview")
+	m, ok := g.Model("gemini-2.5-flash-native-audio-latest")
 	if !ok || !m.Live || m.InputAudioPer1M != "3" || m.OutputAudioPer1M != "12" {
 		t.Fatalf("gemini live model = %+v (ok=%v)", m, ok)
 	}

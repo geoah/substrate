@@ -113,7 +113,7 @@ func TestVoiceTicketsCapabilitiesAndWebSockets(t *testing.T) {
 					Name:     "moss",
 					Provider: "gemini",
 					Wire:     substrate.VoiceWireGeminiLive,
-					Model:    "gemini-2.5-flash-native-audio-preview",
+					Model:    "gemini-2.5-flash-native-audio-latest",
 					Voice:    "Aoede",
 					Mode:     "dualbrain",
 					Source:   "owner",

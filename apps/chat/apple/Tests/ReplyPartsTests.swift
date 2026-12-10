@@ -371,5 +371,45 @@ import Testing
         }
         #expect(links == [URL(string: "https://example.com/n")!] && bold)
     }
+
+    @Test func flowableMarkdownCoalescesAcrossHeadingsParagraphsAndListsForInlineSelection() async throws {
+        let md = """
+            # Plan
+            First paragraph with [Q4 budget](substrate://ada.example.com/tasks/task/q4).
+
+            - First bullet
+            - Second bullet with [docs](https://example.com/d)
+
+            1. Step one
+            2. Step two
+
+            ```swift
+            let x = 1
+            ```
+
+            Closing note.
+            """
+        let rows = Markdown.rows(md, open: false)
+        let segments = markdownSegments(from: rows, block: \.block)
+        #expect(segments.count == 3)
+        if case let .prose(blocks) = segments[0] {
+            #expect(blocks.count == 4)  // heading + paragraph + bullet list + ordered list
+        } else {
+            Issue.record("Expected leading prose segment")
+        }
+        if case .block = segments[1] {} else { Issue.record("Expected code block segment") }
+        if case let .prose(tail) = segments[2] {
+            #expect(tail.count == 1)
+        } else {
+            Issue.record("Expected trailing prose segment")
+        }
+
+        let hosted = try await Hosted(MarkdownView(text: md).textSelection(.enabled).replyTools(wraps: false))
+        #expect(hosted.links == ["Q4 budget", "docs"])
+        let combinedWords = hosted.words.map(Self.plain).joined(separator: " ")
+        for expected in ["Plan", "First paragraph", "First bullet", "Second bullet", "Step one", "Step two", "Closing note."] {
+            #expect(combinedWords.contains(expected), "missing \(expected)")
+        }
+    }
 }
 #endif

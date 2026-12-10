@@ -54,7 +54,9 @@ data:
   # version 10: the `mcpserver` kind and `approval` v11 for remote MCP tools.
   # version 11: live bidirectional voice fields on provider, model, thread,
   # message, approval (v12), and agentbudget, plus seeded Gemini Live model record.
-  version: 11
+  # version 12: update seeded Gemini Live model record to
+  # gemini-2.5-flash-native-audio-latest.
+  version: 12
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

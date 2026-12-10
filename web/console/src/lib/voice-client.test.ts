@@ -55,7 +55,7 @@ describe("console voice client", () => {
               agent: "substrate.reamde.dev/assistant/moss",
               name: "moss",
               provider: "gemini",
-              model: "gemini-2.5-flash-native-audio-preview",
+              model: "gemini-2.5-flash-native-audio-latest",
               voice: "Aoede",
               mode: "dualbrain",
               source: "owner",

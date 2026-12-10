@@ -20,7 +20,7 @@ func TestMossVoiceManifestLoads(t *testing.T) {
 		t.Fatal("moss.Voice is nil")
 	}
 	if moss.Voice.Provider != "gemini" ||
-		moss.Voice.Model != "gemini-2.5-flash-native-audio-preview" ||
+		moss.Voice.Model != "gemini-2.5-flash-native-audio-latest" ||
 		moss.Voice.Voice != "Aoede" ||
 		moss.Voice.Mode != vocabulary.AgentVoiceModeDualBrain ||
 		moss.Voice.IdleTimeoutSeconds != 60 ||

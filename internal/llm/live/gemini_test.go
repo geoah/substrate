@@ -127,7 +127,7 @@ func TestGeminiLiveRoundTripAndGoAwayReconnect(t *testing.T) {
 		Wire:         WireGeminiLive,
 		BaseURL:      wsURL,
 		APIKey:       "test-secret-key",
-		Model:        "gemini-2.5-flash-native-audio-preview",
+		Model:        "gemini-2.5-flash-native-audio-latest",
 		Voice:        "Aoede",
 		SystemPrompt: "Be concise.",
 		Tools: []ToolDecl{{
@@ -212,5 +212,20 @@ func TestGeminiLiveRoundTripAndGoAwayReconnect(t *testing.T) {
 	trBytes, _ := json.Marshal(seenToolResponses[0])
 	if !strings.Contains(string(trBytes), `"WHEN_IDLE"`) {
 		t.Fatalf("toolResponse missing WHEN_IDLE scheduling: %s", trBytes)
+	}
+}
+
+func TestNormalizeGeminiModel(t *testing.T) {
+	cases := map[string]string{
+		"":                                      "models/gemini-2.5-flash-native-audio-latest",
+		"gemini-2.5-flash-native-audio-preview": "models/gemini-2.5-flash-native-audio-latest",
+		"models/gemini-2.5-flash-native-audio-preview": "models/gemini-2.5-flash-native-audio-latest",
+		"gemini-2.5-flash-native-audio-latest":         "models/gemini-2.5-flash-native-audio-latest",
+		"models/gemini-3.1-flash-live-preview":         "models/gemini-3.1-flash-live-preview",
+	}
+	for in, want := range cases {
+		if got := normalizeGeminiModel(in); got != want {
+			t.Errorf("normalizeGeminiModel(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
