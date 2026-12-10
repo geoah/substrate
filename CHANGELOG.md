@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.136.0](https://github.com/geoah/substrate/compare/v0.135.2...v0.136.0) (2026-12-10)
+
+
+### Added
+
+* **console,assistant:** unify Tools row list, add custom AI provider dialog, and raise Moss turn deadline ([#1618](https://github.com/geoah/substrate/issues/1618)) ([4ad2b40](https://github.com/geoah/substrate/commit/4ad2b40255946d282f2f57b2fabe25f47be5c85c))
+
 ## [0.135.2](https://github.com/geoah/substrate/compare/v0.135.1...v0.135.2) (2026-12-10)
 
 
