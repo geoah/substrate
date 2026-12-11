@@ -1,0 +1,400 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-10T19:49:38Z",
+  "title": "Design System: Substrate Console (Paper)",
+  "extensions": {
+    "colorMeta": {
+      "cobalt-ink": {
+        "role": "primary",
+        "displayName": "Cobalt Ink",
+        "canonical": "#2f6bdb",
+        "tonalRamp": ["#0b1a34", "#173161", "#244c96", "#3269cf", "#568cee", "#86b1fd", "#bfd5fc", "#ebf2fe"]
+      },
+      "cobalt-deep": {
+        "role": "primary",
+        "displayName": "Cobalt Deep",
+        "canonical": "#2358bf",
+        "tonalRamp": ["#0b1a34", "#173161", "#244c96", "#3269cf", "#568cee", "#86b1fd", "#bfd5fc", "#ebf2fe"]
+      },
+      "cobalt-soft": {
+        "role": "primary",
+        "displayName": "Cobalt Soft",
+        "canonical": "#eaf1fd",
+        "tonalRamp": ["#0b1a34", "#173161", "#244c96", "#3269cf", "#568cee", "#86b1fd", "#bfd5fc", "#ebf2fe"]
+      },
+      "sheet-white": {
+        "role": "neutral",
+        "displayName": "Sheet White",
+        "canonical": "#ffffff",
+        "tonalRamp": ["#191919", "#323232", "#4e4e4e", "#6e6e6e", "#8e8e8e", "#b0b0b0", "#d4d4d4", "#f4f4f4"]
+      },
+      "warm-stone": {
+        "role": "neutral",
+        "displayName": "Warm Stone",
+        "canonical": "#fbfaf8",
+        "tonalRamp": ["#1b1b19", "#343330", "#51504b", "#706f68", "#918f89", "#b2b1ac", "#d5d4d1", "#f2f2ef"]
+      },
+      "sidebar-paper": {
+        "role": "neutral",
+        "displayName": "Sidebar Paper",
+        "canonical": "#f8f7f5",
+        "tonalRamp": ["#1b1b19", "#343330", "#51504b", "#706f68", "#918f89", "#b2b1ac", "#d5d4d1", "#f2f2ef"]
+      },
+      "stone-muted": {
+        "role": "neutral",
+        "displayName": "Stone Muted",
+        "canonical": "#f5f4f1",
+        "tonalRamp": ["#1b1b19", "#343330", "#51504b", "#706f68", "#918f89", "#b2b1ac", "#d5d4d1", "#f2f2ef"]
+      },
+      "stone-secondary": {
+        "role": "neutral",
+        "displayName": "Stone Secondary",
+        "canonical": "#f3f2ef",
+        "tonalRamp": ["#1b1b19", "#343330", "#51504b", "#706f68", "#918f89", "#b2b1ac", "#d5d4d1", "#f2f2ef"]
+      },
+      "rule-hairline": {
+        "role": "neutral",
+        "displayName": "Rule Hairline",
+        "canonical": "#ecebe7",
+        "tonalRamp": ["#1b1b19", "#343330", "#51504b", "#706f68", "#918f89", "#b2b1ac", "#d5d4d1", "#f2f2ef"]
+      },
+      "rule-strong": {
+        "role": "neutral",
+        "displayName": "Rule Strong",
+        "canonical": "#dedcd6",
+        "tonalRamp": ["#1b1b19", "#343330", "#51504b", "#706f68", "#918f89", "#b2b1ac", "#d5d4d1", "#f2f2ef"]
+      },
+      "charcoal-ink": {
+        "role": "neutral",
+        "displayName": "Charcoal Ink",
+        "canonical": "#252420",
+        "tonalRamp": ["#1b1b19", "#343330", "#51504b", "#706f68", "#918f89", "#b2b1ac", "#d5d4d1", "#f2f2ef"]
+      },
+      "slate-muted": {
+        "role": "neutral",
+        "displayName": "Slate Muted",
+        "canonical": "#5d5c56",
+        "tonalRamp": ["#1b1b19", "#343330", "#51504b", "#706f68", "#918f89", "#b2b1ac", "#d5d4d1", "#f2f2ef"]
+      },
+      "faint-text": {
+        "role": "neutral",
+        "displayName": "Faint Text",
+        "canonical": "#73716a",
+        "tonalRamp": ["#1b1b19", "#343330", "#51504b", "#706f68", "#918f89", "#b2b1ac", "#d5d4d1", "#f2f2ef"]
+      },
+      "faint-deco": {
+        "role": "neutral",
+        "displayName": "Faint Deco",
+        "canonical": "#9a9892",
+        "tonalRamp": ["#1b1b19", "#343330", "#51504b", "#706f68", "#918f89", "#b2b1ac", "#d5d4d1", "#f2f2ef"]
+      },
+      "moss-ok": {
+        "role": "tertiary",
+        "displayName": "Moss Green",
+        "canonical": "#256f46",
+        "tonalRamp": ["#0e1f14", "#1c3a28", "#2c5b3f", "#3d7e57", "#639f79", "#91bea0", "#beddc8", "#e4f8ea"]
+      },
+      "moss-soft": {
+        "role": "tertiary",
+        "displayName": "Moss Soft",
+        "canonical": "#e6f4ec",
+        "tonalRamp": ["#0e1f14", "#1c3a28", "#2c5b3f", "#3d7e57", "#639f79", "#91bea0", "#beddc8", "#e4f8ea"]
+      },
+      "ochre-warn": {
+        "role": "tertiary",
+        "displayName": "Ochre Amber",
+        "canonical": "#94600f",
+        "tonalRamp": ["#241808", "#442e10", "#6b4818", "#936321", "#b4854b", "#ceaa7f", "#e9d0b2", "#feefde"]
+      },
+      "ochre-soft": {
+        "role": "tertiary",
+        "displayName": "Ochre Soft",
+        "canonical": "#fbf1de",
+        "tonalRamp": ["#241808", "#442e10", "#6b4818", "#936321", "#b4854b", "#ceaa7f", "#e9d0b2", "#feefde"]
+      },
+      "terracotta-bad": {
+        "role": "tertiary",
+        "displayName": "Terracotta Red",
+        "canonical": "#b94033",
+        "tonalRamp": ["#2e110d", "#54201a", "#833229", "#b44639", "#d66b5c", "#ec988a", "#fbc5bc", "#ffedea"]
+      },
+      "terracotta-soft": {
+        "role": "tertiary",
+        "displayName": "Terracotta Soft",
+        "canonical": "#fbe9e6",
+        "tonalRamp": ["#2e110d", "#54201a", "#833229", "#b44639", "#d66b5c", "#ec988a", "#fbc5bc", "#ffedea"]
+      },
+      "dark-sheet": {
+        "role": "neutral",
+        "displayName": "Dark Sheet",
+        "canonical": "#191919",
+        "tonalRamp": ["#191919", "#323232", "#4e4e4e", "#6e6e6e", "#8e8e8e", "#b0b0b0", "#d4d4d4", "#f4f4f4"]
+      },
+      "dark-panel": {
+        "role": "neutral",
+        "displayName": "Dark Panel",
+        "canonical": "#1d1d1d",
+        "tonalRamp": ["#191919", "#323232", "#4e4e4e", "#6e6e6e", "#8e8e8e", "#b0b0b0", "#d4d4d4", "#f4f4f4"]
+      },
+      "dark-sidebar": {
+        "role": "neutral",
+        "displayName": "Dark Sidebar",
+        "canonical": "#202020",
+        "tonalRamp": ["#191919", "#323232", "#4e4e4e", "#6e6e6e", "#8e8e8e", "#b0b0b0", "#d4d4d4", "#f4f4f4"]
+      },
+      "dark-rule": {
+        "role": "neutral",
+        "displayName": "Dark Rule",
+        "canonical": "#2b2b29",
+        "tonalRamp": ["#1b1b19", "#343330", "#51504b", "#706f68", "#918f89", "#b2b1ac", "#d5d4d1", "#f2f2ef"]
+      },
+      "dark-rule-strong": {
+        "role": "neutral",
+        "displayName": "Dark Rule Strong",
+        "canonical": "#3a3a37",
+        "tonalRamp": ["#1b1b19", "#343330", "#51504b", "#706f68", "#918f89", "#b2b1ac", "#d5d4d1", "#f2f2ef"]
+      },
+      "dark-ink": {
+        "role": "neutral",
+        "displayName": "Dark Charcoal Ink",
+        "canonical": "#e8e7e3",
+        "tonalRamp": ["#1b1b19", "#343330", "#51504b", "#706f68", "#918f89", "#b2b1ac", "#d5d4d1", "#f2f2ef"]
+      },
+      "dark-slate": {
+        "role": "neutral",
+        "displayName": "Dark Slate Muted",
+        "canonical": "#a9a8a3",
+        "tonalRamp": ["#1b1b19", "#343330", "#51504b", "#706f68", "#918f89", "#b2b1ac", "#d5d4d1", "#f2f2ef"]
+      },
+      "dark-faint-text": {
+        "role": "neutral",
+        "displayName": "Dark Faint Text",
+        "canonical": "#8a8983",
+        "tonalRamp": ["#1b1b19", "#343330", "#51504b", "#706f68", "#918f89", "#b2b1ac", "#d5d4d1", "#f2f2ef"]
+      },
+      "dark-cobalt": {
+        "role": "primary",
+        "displayName": "Dark Cobalt Ink",
+        "canonical": "#5b92f0",
+        "tonalRamp": ["#0b1a34", "#173161", "#244c96", "#3269cf", "#568cee", "#86b1fd", "#bfd5fc", "#ebf2fe"]
+      },
+      "dark-cobalt-deep": {
+        "role": "primary",
+        "displayName": "Dark Cobalt Deep",
+        "canonical": "#4a82e6",
+        "tonalRamp": ["#0b1a34", "#173161", "#244c96", "#3269cf", "#568cee", "#86b1fd", "#bfd5fc", "#ebf2fe"]
+      },
+      "dark-cobalt-text": {
+        "role": "primary",
+        "displayName": "Dark Cobalt Text",
+        "canonical": "#8ab2f6",
+        "tonalRamp": ["#0b1a34", "#173161", "#244c96", "#3269cf", "#568cee", "#86b1fd", "#bfd5fc", "#ebf2fe"]
+      },
+      "dark-ok": {
+        "role": "tertiary",
+        "displayName": "Dark Moss Green",
+        "canonical": "#5bc08a",
+        "tonalRamp": ["#0e1f14", "#1c3a28", "#2c5b3f", "#3d7e57", "#639f79", "#91bea0", "#beddc8", "#e4f8ea"]
+      },
+      "dark-warn": {
+        "role": "tertiary",
+        "displayName": "Dark Ochre Amber",
+        "canonical": "#e0a84a",
+        "tonalRamp": ["#241808", "#442e10", "#6b4818", "#936321", "#b4854b", "#ceaa7f", "#e9d0b2", "#feefde"]
+      },
+      "dark-bad": {
+        "role": "tertiary",
+        "displayName": "Dark Terracotta Red",
+        "canonical": "#ea7a6d",
+        "tonalRamp": ["#2e110d", "#54201a", "#833229", "#b44639", "#d66b5c", "#ec988a", "#fbc5bc", "#ffedea"]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display — Record Title", "purpose": "Individual record, change request, and merge headers stacked below KindGlyph (32px)." },
+      "headline": { "displayName": "Headline — Page Title", "purpose": "Collection, Providers, Agents, Tools, History, Search, and Settings titles (26px)." },
+      "title": { "displayName": "Title — Section Heading", "purpose": "SectionHead h2 section dividers across document and table pages (15px)." },
+      "body": { "displayName": "Body", "purpose": "Default reading prose, property sheet values, chat transcripts, and grid cells (14px)." },
+      "label": { "displayName": "Label & Meta", "purpose": "Status pills, metadata lines, column headers, and sidebar navigation labels (12px–13.5px; 11.5px floor)." },
+      "mono": { "displayName": "Copyable Mono", "purpose": "Strictly for copyable record IDs, kind references, YAML/JSON source, and URLs." }
+    },
+    "shadows": [
+      {
+        "name": "floating-overlay-light",
+        "value": "0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.08)",
+        "purpose": "Ambient lift strictly for light-mode popovers, IdentityHoverCard, dropdown menus, and dialogs."
+      },
+      {
+        "name": "floating-overlay-dark",
+        "value": "0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 30px rgba(0, 0, 0, 0.5)",
+        "purpose": "Ambient lift strictly for dark-mode floating overlays (--elevation in .dark)."
+      }
+    ],
+    "motion": [
+      {
+        "name": "default-transition",
+        "value": "150ms cubic-bezier(0.4, 0, 0.2, 1)",
+        "purpose": "Color, border, and hover transitions on controls and navigation rows."
+      },
+      {
+        "name": "overlay-enter",
+        "value": "100ms ease-out",
+        "purpose": "Subtle fade/scale entry on dialogs, popovers, and hover cards."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "0.01ms",
+        "purpose": "Collapses transitions and animations under prefers-reduced-motion: reduce while keeping .animate-spin active."
+      }
+    ],
+    "breakpoints": [
+      { "name": "sm", "value": "640px" },
+      { "name": "md", "value": "768px" },
+      { "name": "mobile-shell", "value": "1024px" },
+      { "name": "xl", "value": "1280px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Cobalt Ink primary commitment button for creating, saving, or applying.",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\">Create task</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem; height: 2rem; padding: 0 0.625rem; border-radius: var(--radius-xl, 0.525rem); border: 1px solid transparent; background: var(--primary, #2f6bdb); color: var(--primary-foreground, #ffffff); font-family: var(--font-sans, \"Geist Variable\", sans-serif); font-size: 0.875rem; font-weight: 500; white-space: nowrap; cursor: pointer; outline: none; transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1), transform 150ms ease; } .ds-btn-primary:hover { background: var(--primary-hover, #2358bf); } .ds-btn-primary:active { transform: translateY(1px); } .ds-btn-primary:focus-visible { box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #2f6bdb) 50%, transparent); }"
+    },
+    {
+      "name": "Outline Button",
+      "kind": "button",
+      "refersTo": "button-outline",
+      "description": "Flat Sheet White secondary action button with hairline Rule Hairline border.",
+      "html": "<button type=\"button\" class=\"ds-btn-outline\">Edit properties</button>",
+      "css": ".ds-btn-outline { display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem; height: 2rem; padding: 0 0.625rem; border-radius: var(--radius-xl, 0.525rem); border: 1px solid var(--border, #ecebe7); background: var(--background, #ffffff); color: var(--foreground, #252420); font-family: var(--font-sans, \"Geist Variable\", sans-serif); font-size: 0.875rem; font-weight: 500; white-space: nowrap; cursor: pointer; outline: none; transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1); } .ds-btn-outline:hover { background: var(--muted, #f5f4f1); } .ds-btn-outline:active { transform: translateY(1px); } .ds-btn-outline:focus-visible { border-color: var(--ring, #2f6bdb); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #2f6bdb) 50%, transparent); }"
+    },
+    {
+      "name": "Destructive Button",
+      "kind": "button",
+      "refersTo": "button-destructive",
+      "description": "Soft Terracotta warning button paired with ConfirmDialog consequences.",
+      "html": "<button type=\"button\" class=\"ds-btn-destructive\">Delete record</button>",
+      "css": ".ds-btn-destructive { display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem; height: 2rem; padding: 0 0.625rem; border-radius: var(--radius-xl, 0.525rem); border: 1px solid transparent; background: var(--bad-soft, #fbe9e6); color: var(--destructive, #b94033); font-family: var(--font-sans, \"Geist Variable\", sans-serif); font-size: 0.875rem; font-weight: 500; white-space: nowrap; cursor: pointer; outline: none; transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1); } .ds-btn-destructive:hover { background: color-mix(in oklab, var(--destructive, #b94033) 18%, transparent); } .ds-btn-destructive:active { transform: translateY(1px); } .ds-btn-destructive:focus-visible { box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, #b94033) 25%, transparent); }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Hairline-bordered single-line field with immediate Cobalt focus ring.",
+      "html": "<input class=\"ds-input\" type=\"text\" value=\"Weekly groceries\" placeholder=\"Title\" />",
+      "css": ".ds-input { width: 100%; height: 2rem; padding: 0.25rem 0.625rem; border-radius: var(--radius-xl, 0.525rem); border: 1px solid var(--input, #dedcd6); background: transparent; color: var(--foreground, #252420); font-family: var(--font-sans, \"Geist Variable\", sans-serif); font-size: 0.875rem; outline: none; transition: border-color 150ms ease, box-shadow 150ms ease; } .ds-input::placeholder { color: var(--faint-text, #73716a); } .ds-input:focus-visible { border-color: var(--ring, #2f6bdb); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #2f6bdb) 50%, transparent); }"
+    },
+    {
+      "name": "Paper Card",
+      "kind": "card",
+      "refersTo": "card-paper",
+      "description": "Flat-at-rest Paper container with subtle 1px hairline separation and recessed Warm Stone footer.",
+      "html": "<div class=\"ds-card\"><div class=\"ds-card-head\"><div class=\"ds-card-title\">Google Contacts</div><div class=\"ds-card-desc\">Last synced 2 min ago</div></div><div class=\"ds-card-foot\">Kept up to date by Google</div></div>",
+      "css": ".ds-card { display: flex; flex-direction: column; overflow: hidden; border-radius: 0.75rem; background: var(--card, #ffffff); color: var(--card-foreground, #252420); border: 1px solid var(--border, #ecebe7); font-family: var(--font-sans, \"Geist Variable\", sans-serif); } .ds-card-head { display: flex; flex-direction: column; gap: 0.25rem; padding: 1rem; } .ds-card-title { font-size: 0.9375rem; font-weight: 600; letter-spacing: -0.01em; } .ds-card-desc { font-size: 0.875rem; color: var(--muted-foreground, #5d5c56); } .ds-card-foot { padding: 0.75rem 1rem; border-top: 1px solid var(--border, #ecebe7); background: var(--panel, #fbfaf8); font-size: 0.75rem; color: var(--faint-text, #73716a); }"
+    },
+    {
+      "name": "Status Pill",
+      "kind": "chip",
+      "refersTo": "pill-status",
+      "description": "Operational health pill for providers, tools, tokens, and sync runs.",
+      "html": "<span class=\"ds-pill\"><span class=\"ds-pill-dot\" aria-hidden=\"true\"></span>On</span>",
+      "css": ".ds-pill { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.0625rem 0.5rem; border-radius: 9999px; background: var(--ok-soft, #e6f4ec); color: var(--ok, #256f46); font-family: var(--font-sans, \"Geist Variable\", sans-serif); font-size: 0.75rem; font-weight: 500; line-height: 1.4; white-space: nowrap; } .ds-pill-dot { width: 0.375rem; height: 0.375rem; border-radius: 9999px; background: currentColor; }"
+    },
+    {
+      "name": "State Badge",
+      "kind": "chip",
+      "refersTo": "state-badge",
+      "description": "Collection record lifecycle mark pairing a semantic dot with plain Charcoal Ink.",
+      "html": "<span class=\"ds-state\"><span class=\"ds-state-dot\" aria-hidden=\"true\"></span><span class=\"ds-state-word\">Open</span></span>",
+      "css": ".ds-state { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.0625rem 0.5rem; border-radius: 5px; background: var(--primary-soft, #eaf1fd); color: var(--primary-text, #2358bf); font-family: var(--font-sans, \"Geist Variable\", sans-serif); font-size: 0.875rem; font-weight: 500; white-space: nowrap; } .ds-state-dot { width: 0.5rem; height: 0.5rem; border-radius: 9999px; background: currentColor; } .ds-state-word { color: inherit; }"
+    },
+    {
+      "name": "Segmented Control",
+      "kind": "custom",
+      "refersTo": "segmented-control",
+      "description": "Boxed radio-group switcher with inverted Charcoal Ink active selection.",
+      "html": "<div class=\"ds-segmented\" role=\"radiogroup\" aria-label=\"Density\"><button type=\"button\" class=\"ds-seg-item ds-seg-active\" role=\"radio\" aria-checked=\"true\">Comfortable</button><button type=\"button\" class=\"ds-seg-item\" role=\"radio\" aria-checked=\"false\">Compact</button></div>",
+      "css": ".ds-segmented { display: inline-flex; gap: 0.125rem; padding: 0.125rem; border-radius: 7px; border: 1px solid var(--border-strong, #dedcd6); background: var(--background, #ffffff); font-family: var(--font-sans, \"Geist Variable\", sans-serif); } .ds-seg-item { border: none; border-radius: 5px; background: transparent; padding: 0.25rem 0.625rem; font-size: 0.78125rem; color: var(--muted-foreground, #5d5c56); cursor: pointer; outline: none; transition: color 150ms ease, background-color 150ms ease; } .ds-seg-item:hover { color: var(--foreground, #252420); } .ds-seg-item:focus-visible { box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring, #2f6bdb) 50%, transparent); } .ds-seg-active { background: var(--foreground, #252420); color: var(--background, #ffffff); } .ds-seg-active:hover { color: var(--background, #ffffff); }"
+    },
+    {
+      "name": "Kind Glyph & Ref",
+      "kind": "custom",
+      "refersTo": "kind-glyph",
+      "description": "Canonical KindRef mark pairing a deterministic KindGlyph tile with its collection display plural.",
+      "html": "<a class=\"ds-kind-ref\" href=\"#/tasks\"><span class=\"ds-kind-glyph\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" width=\"13\" height=\"13\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m9 11 3 3L22 4\"/><path d=\"M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11\"/></svg></span><span>Tasks</span></a>",
+      "css": ".ds-kind-ref { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.125rem 0.375rem 0.125rem 0.125rem; border-radius: var(--radius-lg, 0.375rem); color: var(--foreground, #252420); text-decoration: none; font-family: var(--font-sans, \"Geist Variable\", sans-serif); font-size: 0.875rem; font-weight: 500; outline: none; transition: background-color 150ms ease; } .ds-kind-ref:hover { background: var(--hover, rgba(55, 53, 47, 0.055)); } .ds-kind-ref:focus-visible { box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring, #2f6bdb) 50%, transparent); } .ds-kind-glyph { display: inline-grid; place-items: center; width: 1.25rem; height: 1.25rem; border-radius: 5px; background: var(--kind-blue-bg, #e3edfb); color: var(--kind-blue-fg, #2f63c0); }"
+    },
+    {
+      "name": "Sidebar Nav Item",
+      "kind": "nav",
+      "refersTo": "sidebar-nav-item",
+      "description": "Sidebar Paper navigation row showing default muted and active hovered states.",
+      "html": "<nav class=\"ds-nav\"><a class=\"ds-nav-item ds-nav-active\" href=\"#/agents\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 8V4H8\"/><rect width=\"16\" height=\"12\" x=\"4\" y=\"8\" rx=\"2\"/><path d=\"M2 14h2\"/><path d=\"M20 14h2\"/><path d=\"M15 13v2\"/><path d=\"M9 13v2\"/></svg><span>Agents</span></a><a class=\"ds-nav-item\" href=\"#/data\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z\"/></svg><span>All data</span></a></nav>",
+      "css": ".ds-nav { display: flex; flex-direction: column; gap: 2px; padding: 0.5rem; border-radius: var(--radius-xl, 0.525rem); background: var(--sidebar, #f8f7f5); font-family: var(--font-sans, \"Geist Variable\", sans-serif); } .ds-nav-item { display: flex; align-items: center; gap: 0.5rem; height: 2rem; padding: 0 0.5rem; border-radius: var(--radius-lg, 0.375rem); color: var(--sidebar-foreground, #5d5c56); text-decoration: none; font-size: 0.84375rem; outline: none; transition: background-color 150ms ease, color 150ms ease; } .ds-nav-item:hover { background: var(--sidebar-accent, rgba(55, 53, 47, 0.055)); color: var(--sidebar-accent-foreground, #252420); } .ds-nav-item:focus-visible { box-shadow: 0 0 0 2px color-mix(in oklab, var(--sidebar-ring, #2f6bdb) 50%, transparent); } .ds-nav-active { background: var(--sidebar-accent, rgba(55, 53, 47, 0.055)); color: var(--sidebar-accent-foreground, #252420); font-weight: 500; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Calm Reference Desk",
+    "overview": "Substrate Console uses the Paper system (web/console/src/index.css, docs/console/design-guide.md): a quiet, archival, precise, and approachable workspace built for personal records, external providers, tools, and agent conversations. Instead of competing for attention with bright chrome or ornamental widgets, Paper puts warm stone surfaces and crisp ink first so a reader can scan structured grids at 30–38px density or read long prose and agent transcripts without fatigue.\n\nEvery visual decision favors editorial clarity and restrained precision over novelty. Information leads with everyday language for non-developers while keeping technical references, record identifiers, and schemas cleanly isolated behind the Technical details mode and expandable inspectors. We explicitly reject dark-glass AI gradients, neon glows, heavy card shadows, and dense DevTools clutter.",
+    "keyCharacteristics": [
+      "Warm archival paper surfaces anchored by #ffffff / #fbfaf8 in light mode and #191919 / #1d1d1d in dark mode.",
+      "One disciplined cobalt accent reserved for primary commitments, active states, and keyboard focus rings.",
+      "High-legibility Geist Variable typography with a strict 11.5px size floor and monospace reserved strictly for copyable identifiers.",
+      "Flat, hairline-bordered inline containers that preserve calm scanning density, reserving elevation solely for floating overlays.",
+      "One canonical identity component per concept (KindGlyph, KindRef, RecordRef, ActorRef, StateBadge, EnumTag, Pill)."
+    ],
+    "rules": [
+      {
+        "name": "The One Accent Rule",
+        "body": "Cobalt marks primary commitments, focus rings, and active navigation/selection states only — never decorative backgrounds or multi-color marketing gradients.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two-Faints Rule",
+        "body": "Readable quiet copy (counts, meta lines, empty markers, headers) uses --faint-text to clear WCAG AA contrast; decorative icons and separator hairlines use --faint.",
+        "section": "colors"
+      },
+      {
+        "name": "The Semantic Token Rule",
+        "body": "Pages and components reference semantic Paper CSS variables (index.css), never raw hex values or static color palettes, so light and dark modes stay tuned together.",
+        "section": "colors"
+      },
+      {
+        "name": "The Copyable Mono Rule",
+        "body": "Monospace is strictly for what a reader would copy — record IDs, kind references, YAML/JSON payloads, and URLs — never timestamps, verbs, status badges, or numeric counts.",
+        "section": "typography"
+      },
+      {
+        "name": "The 11.5px Type Floor Rule",
+        "body": "No interface copy, badge letter, or metadata label renders smaller than 11.5px (type-floor.test.ts).",
+        "section": "typography"
+      },
+      {
+        "name": "The Left-Anchored Spine Rule",
+        "body": "Both DocPage and TablePage flush-align from the left edge of the content inset; neither full-page documents nor tables float in wide centered dead space.",
+        "section": "layout"
+      },
+      {
+        "name": "The Flat-At-Rest Rule",
+        "body": "Inline containers stay flat with tonal fills and 1px hairline borders; shadows appear strictly on floating overlays and transient elevated pills.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do enforce WCAG AA contrast (>= 4.5:1 body/meta text via --faint-text, >= 3:1 UI borders/controls) across both light and dark Paper modes.",
+      "Do route every kind, record, actor, agent, status, state, enum, and empty cell (EmptyValue) through its single canonical component in components/identity/.",
+      "Do give interactive touch controls >= 44×44px hit areas on coarse pointers (pointer: coarse), wrap dense tables/grids safely without horizontal trap peepholes, and ensure keyboard/touch equivalents exist for every hover-only disclosure or card.",
+      "Do keep technical internals (record IDs, kind paths, YAML source, budgets, tool schemas, write policies) tucked inside Technical details mode or collapsed Developer details drawers that preserve outer layout stability.",
+      "Do confirm irreversible or destructive actions with ConfirmDialog using second-person plain English (Apply/Dismiss, never Accept/Reject) that states the exact consequence."
+    ],
+    "donts": [
+      "Don't invent dark-glass gradients, neon focus glows, multi-accent palettes, or heavy card drop shadows on inline surfaces.",
+      "Don't style timestamps, verbs, status badges, or numeric counts in monospace — monospace belongs solely to copyable identifiers, references, YAML/JSON, and URLs.",
+      "Don't render any label or badge smaller than 11.5px, or place < 16px inputs on touch/mobile screens where focus triggers browser zoom.",
+      "Don't center full-page documents (DocPage) or data tables (TablePage), and never open more than two inline side-by-side workspace panes inside <SidebarInset>.",
+      "Don't hand-draw custom collection icons, use native <select> dropdowns instead of ChoiceList, or use deprecated vocabulary (entity, tenant, relationship, singleton, configType, integration) in UI copy."
+    ]
+  }
+}

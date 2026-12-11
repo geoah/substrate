@@ -79,3 +79,14 @@ __pycache__/
 # The tree's own Python environment, which .mise/python.sh makes from
 # .mise/python/uv.lock on its first run.
 /.mise/python/.venv/
+
+# Impeccable (the design skill under .claude/, .agents/ and .gemini/): its
+# per-machine consent, the live session's app roots (absolute paths), the
+# question roll's state, and dated audit and critique reports. config.json and
+# design.json are the project's and are kept.
+/.impeccable/config.local.json
+/.impeccable/live/
+/.impeccable/questions/
+/.impeccable/audit/
+/.impeccable/critique/
+/.impeccable/wiring/
