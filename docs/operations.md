@@ -1412,11 +1412,13 @@ Every file in the directory is served at `GET /site/<path>` (and `HEAD`),
 `site.yaml` included, so keep nothing there that is not public. Only regular
 files are served: a directory, a dotfile or dot directory, a path with `..`
 or an empty segment, and a symlink out of the directory are all a `404`, and
-so is any other method. A file's `Content-Type` comes from its extension
-alone (`application/octet-stream` without one), and each answer carries
-`Cache-Control: no-cache` with an `ETag` and a `Last-Modified`, so an edit is
-seen at once and an unchanged file answers `304`. A site file is served under
-its own `Content-Security-Policy` with `sandbox`: opened at its own URL, a
+so is any other method. A servable path with no extension that names no regular
+file falls back to `<path>.html` (so `privacy.html` can be linked as
+`/site/privacy`). An extensionless file itself is never sniffed and keeps
+`application/octet-stream`, and every answer carries its extension's
+`Content-Type`, `Cache-Control: no-cache`, an `ETag` and a `Last-Modified`, so an
+edit is seen at once and an unchanged file answers `304`. A site file is served
+under its own `Content-Security-Policy` with `sandbox`: opened at its own URL, a
 page in the directory runs no script and cannot read the console's storage.
 
 Discovery announces the site, so a client finds it before anyone signs in.
