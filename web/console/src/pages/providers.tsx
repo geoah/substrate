@@ -236,7 +236,7 @@ export function ProvidersPage() {
               <Skeleton key={i} className="h-[68px] rounded-surface" />
             ))}
           </div>
-        ) : groups.accounts.length === 0 && !catalogPending ? (
+        ) : groups.accounts.length === 0 && !catalogPending && !data.error ? (
           <p className="text-muted-foreground">
             This substrate ships no providers that bring data in.
           </p>

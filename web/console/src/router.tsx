@@ -450,7 +450,7 @@ export const tokensRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/account/tokens",
   beforeLoad: () => {
-    throw redirect({ to: "/settings", replace: true })
+    throw redirect({ to: "/settings/developer", replace: true })
   },
 })
 

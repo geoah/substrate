@@ -406,6 +406,42 @@ describe("ThreadList", () => {
     }
   })
 
+  it("keeps a pinned chat with a supporting agent in Pinned", async () => {
+    const primary = row(0, HELPER, "Primary chat")
+    const support = row(1, EDITOR, "Pinned supporting chat")
+    renderList({
+      rows: [primary, support],
+      pinned: new Set([support.thread.id]),
+      onPin: vi.fn(),
+    })
+    const chats = await screen.findByRole("navigation", { name: "Chats" })
+    const section = within(chats).getByRole("region", { name: "Pinned" })
+    expect(
+      within(section).getAllByRole("button", { name: /Pinned supporting chat/ })
+        .length
+    ).toBeGreaterThan(0)
+  })
+
+  it("leaves an archived run out of the Automated view", async () => {
+    const run = row(0, HELPER, "Scheduled run")
+    const archivedRun = row(1, HELPER, "Archived run")
+    renderList({
+      rows: [run, archivedRun],
+      view: "automated",
+      archived: new Set([archivedRun.thread.id]),
+      onArchive: vi.fn(),
+    })
+    const chats = await screen.findByRole("navigation", {
+      name: "Automated runs",
+    })
+    expect(
+      within(chats).getAllByRole("button", { name: /Scheduled run/ }).length
+    ).toBeGreaterThan(0)
+    expect(
+      within(chats).queryByRole("button", { name: /Archived run/ })
+    ).toBeNull()
+  })
+
   it("filters out supporting and internal agent chats by default unless waiting, selected, or explicitly picked", async () => {
     const primary = row(0, HELPER, "Primary chat")
     const support = row(1, EDITOR, "Supporting quiet chat")

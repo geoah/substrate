@@ -203,15 +203,20 @@ export function ThreadList({
     () => chatSections(rows, { pinned, archived }),
     [rows, pinned, archived]
   )
+  // An automated run the person archived goes to Archived, not here.
+  const automated = useMemo(
+    () => (showAutomated ? rows.filter((r) => !archived.has(r.thread.id)) : []),
+    [rows, archived, showAutomated]
+  )
   // What this view lists: automated runs, archived chats, or pinned + listed.
   const shown = useMemo(
     () =>
       showAutomated
-        ? rows
+        ? automated
         : showArchived
           ? sections.archived
           : [...sections.pinned, ...sections.listed],
-    [rows, sections, showArchived, showAutomated]
+    [automated, sections, showArchived, showAutomated]
   )
   const primaryAgents = useMemo(() => agentListing(agents, "").listed, [agents])
   const primaryIds = useMemo(
@@ -222,8 +227,9 @@ export function ThreadList({
     () => (selected ? new Set([selected]) : undefined),
     [selected]
   )
-  // Every pinned chat that matches shows, however old; the page of recent
-  // chats is cut from the rest.
+  // Every pinned chat that matches shows, however old and whichever agent it
+  // is with: a pin is the person's own choice, so the primary-agent default
+  // does not hide it. The page of recent chats is cut from the rest.
   const pins = useMemo(
     () =>
       showArchived || showAutomated
@@ -232,16 +238,14 @@ export function ThreadList({
             agent,
             query,
             limit: sections.pinned.length,
-            primaryAgents: primaryIds,
-            keepIds,
           }).chats,
-    [sections, showArchived, showAutomated, agent, query, primaryIds, keepIds]
+    [sections, showArchived, showAutomated, agent, query]
   )
   const { chats, matched, more } = useMemo(
     () =>
       visibleChats(
         showAutomated
-          ? rows
+          ? automated
           : showArchived
             ? sections.archived
             : sections.listed,
@@ -253,7 +257,7 @@ export function ThreadList({
         }
       ),
     [
-      rows,
+      automated,
       sections,
       showArchived,
       showAutomated,
