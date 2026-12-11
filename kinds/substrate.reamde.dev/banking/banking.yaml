@@ -11,7 +11,7 @@ metadata:
 data:
   authority: substrate.reamde.dev
   package: banking
-  # 1: institutions, bank accounts, balances and transactions.
+  # 1: institutions, bank accounts, balances, transactions and counterparties.
   version: 1
 ---
 # ---- the bundle document: the install unit -----------------------------------
@@ -29,3 +29,4 @@ data:
     - substrate.reamde.dev/banking/account
     - substrate.reamde.dev/banking/balance
     - substrate.reamde.dev/banking/transaction
+    - substrate.reamde.dev/banking/counterparty

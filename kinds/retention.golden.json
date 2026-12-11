@@ -125,6 +125,7 @@
   "samples.substrate.reamde.dev/tasks/tasklog": "all",
   "substrate.reamde.dev/banking/account": "all",
   "substrate.reamde.dev/banking/balance": "all",
+  "substrate.reamde.dev/banking/counterparty": "all",
   "substrate.reamde.dev/banking/institution": "all",
   "substrate.reamde.dev/banking/transaction": "all",
   "substrate.reamde.dev/clinical/allergy": "all",

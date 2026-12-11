@@ -32,6 +32,12 @@ data:
       type: string
       displayName: Product name
       description: the bank's product name for this account
+    parent:
+      type: reference
+      kind: substrate.reamde.dev/banking/account
+      displayName: Belongs to
+      description: the account this one sits inside, such as the current account
+        a savings pot belongs to
     institution:
       type: reference
       kind: substrate.reamde.dev/banking/institution

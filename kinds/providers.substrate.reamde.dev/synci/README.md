@@ -48,3 +48,22 @@ of `synci/connection`, `synci/financialaccount`, `synci/balance` and
 `synci/transaction`, populates `substrate.reamde.dev/banking/institution`,
 `banking/account`, `banking/balance` and `banking/transaction` using exact
 `money` amounts and ISO 20022 classifications.
+
+It also links what belongs together:
+
+- **Counterparties.** A transaction with someone outside the person's own
+  accounts names a `banking/counterparty`, one per payee name (YouTube
+  Premium, Waitrose & Partners), which gathers the raw statement lines banks
+  used for it. The adapter creates it once and only adds spellings after, so
+  the owner may rename it or point its `contact` at a person or an
+  organisation, such as one Google contact for YouTube Premium and YouTube
+  Membership.
+- **Transfers.** Synci leaves its own pairing empty for Monzo, so the adapter
+  links the two sides itself: a pot move by the pot id both sides carry, and
+  a payment between the person's own accounts by the opposite amount within a
+  day, only when each side is the other's sole match. Both sides then name
+  the other in `counterpartyAccount` and `counterpartyTransaction`, carry no
+  counterparty, and a pot names the account it belongs to in `parent`.
+- **The statement line.** Monzo's structured remittance is a string of
+  `declined` and the raw line; the line becomes `bankDescription`, and a
+  declined payment the `declined` status.

@@ -168,7 +168,7 @@ func TestFirstPartyCataloguesArePublished(t *testing.T) {
 		{id: clinicalPackage, kinds: clinicalKindRefs(), requires: []string{labsPackage}},
 		{
 			id:    bankingPackage,
-			kinds: []string{bankingPackage + "/institution", bankingPackage + "/account", bankingPackage + "/balance", bankingPackage + "/transaction"},
+			kinds: []string{bankingPackage + "/institution", bankingPackage + "/account", bankingPackage + "/balance", bankingPackage + "/transaction", bankingPackage + "/counterparty"},
 		},
 	} {
 		b := shippedBundle(t, cat, c.id)

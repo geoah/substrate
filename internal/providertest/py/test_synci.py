@@ -134,13 +134,21 @@ class _FakeRecords:
                 props = row.get("properties") or {}
                 ok = True
                 for prop, cond in where.items():
-                    if isinstance(cond, dict) and "eq" in cond:
-                        val = props.get(prop)
-                        if isinstance(val, dict) and "ref" in val:
-                            val = val["ref"]
-                        if val != cond["eq"]:
-                            ok = False
-                            break
+                    if not isinstance(cond, dict):
+                        continue
+                    val = props.get(prop)
+                    if isinstance(val, dict) and "ref" in val:
+                        val = val["ref"]
+                    if "eq" in cond and val != cond["eq"]:
+                        ok = False
+                    if "in" in cond and val not in cond["in"]:
+                        ok = False
+                    if "gte" in cond and (val is None or str(val) < cond["gte"]):
+                        ok = False
+                    if "lte" in cond and (val is None or str(val) > cond["lte"]):
+                        ok = False
+                    if not ok:
+                        break
                 if ok:
                     filtered.append(row)
             rows = filtered
@@ -163,10 +171,12 @@ class _FakeEffects:
         self.patches = []
         self.deletes = []
 
-    def put(self, kind, rid, properties=None):
+    def put(self, kind, rid, properties=None, if_absent=False):
         props = dict(properties or {})
-        self.puts.append((kind, rid, props))
         rows = self._records.rows_by_kind.setdefault(kind, [])
+        if if_absent and any(r.get("id") == rid for r in rows):
+            return
+        self.puts.append((kind, rid, props))
         row = {"id": rid, "kind": kind, "properties": props}
         for i, existing in enumerate(rows):
             if existing.get("id") == rid:
@@ -208,6 +218,7 @@ class _FakeHost:
         )
         self.ids = types.SimpleNamespace(
             external=self._external_id,
+            minted=lambda *parts: "m-" + hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:20],
         )
 
     @staticmethod
@@ -988,6 +999,155 @@ class AdaptSynciTest(unittest.TestCase):
         self.assertIn("kept shared institution", del_conn["output"]["skipped"])
         self.assertIsNotNone(host.records.get(ADAPTSYNCI["BANK_INST"], "bic-monzgb2l"))
 
+
+def _monzo_txn(tid, fa, amount, day, code, payee=None, line="", mcc=None, declined=False):
+    # Monzo through GoCardless: `structured_array` is ONE string of
+    # `key: value` pairs, despite its name.
+    raw = {
+        "id": tid,
+        "financial_account_id": fa,
+        "amount": amount,
+        "currency": "GBP",
+        "booked": True,
+        "origin": "PROVIDER",
+        "booking_date": day,
+        "booking_datetime": day + "T09:00:00.000000Z",
+        "mapped_fields": {"date": day, "payee": payee, "description": payee},
+        "remittance_information": {
+            "structured_array": "declined: %s | rawTransactionDescription: %s" % (declined, line),
+            "unstructured": payee,
+        },
+        "codes": {"proprietary_bank_transaction_code": code},
+        "created_at": day + "T09:00:05Z",
+        "updated_at": day + "T09:00:05Z",
+    }
+    if payee:
+        raw["creditor"] = {"name": payee}
+    if mcc:
+        raw["codes"]["merchant_category_code"] = mcc
+    return raw
+
+
+class AdaptSynciLinksTest(unittest.TestCase):
+    AID = "acct-synci-1"
+
+    def setUp(self):
+        self.host = _FakeHost()
+        _conn, acct1, acct2, _bal1, _t1, _t2 = _sample_fixtures()
+        joint = dict(acct1, id=104, name="Joint", details="Joint Account")
+        for raw in (acct1, acct2, joint):
+            self._adapt(SYNCI_API.FIN_ACCOUNT_KIND, "financialaccount", raw, SYNCISYNC["_map_fin_account"](self.host, self.AID, raw))
+
+    def _adapt(self, kind, what, raw, props):
+        rid = SYNCISYNC["_row_id"](self.host, self.AID, what, raw["id"])
+        self.host.effects.put(kind, rid, props)
+        return ADAPTSYNCI["main"]({"envelope": {
+            "change": {"kind": kind, "id": rid},
+            "record": {"id": rid, "kind": kind, "properties": props},
+        }}, self.host)["output"]
+
+    def _txn(self, raw):
+        out = self._adapt(SYNCI_API.TXN_KIND, "transaction", raw, SYNCISYNC["_map_transaction"](self.host, self.AID, raw))
+        return out
+
+    def _bank_txn(self, tid):
+        rid = self.host.ids.external("synci", self.AID, "transaction/%s" % tid)
+        return self.host.records.get(ADAPTSYNCI["BANK_TXN"], rid)["properties"]
+
+    def _bank_acct_ref(self, fa):
+        return ADAPTSYNCI["BANK_ACCT"] + "/" + self.host.ids.external("synci", self.AID, "account/%s" % fa)
+
+    def test_structured_remittance_is_one_string_and_names_the_statement_line(self):
+        raw = _monzo_txn(1, 101, "-215.40", "2025-12-17", "mastercard", "Numan",
+                         "Vir Health Ltd         London        GBR", mcc="5912")
+        mirror = SYNCISYNC["_map_transaction"](self.host, self.AID, raw)
+        self.assertEqual(mirror["remittanceStructured"],
+                         "declined: False | rawTransactionDescription: Vir Health Ltd         London        GBR")
+        listed = dict(raw, remittance_information={"structured_array": ["INV-77", "ORDER 9"]})
+        self.assertEqual(SYNCISYNC["_map_transaction"](self.host, self.AID, listed)["remittanceStructured"],
+                         "INV-77 | ORDER 9")
+        self._txn(raw)
+        bank = self._bank_txn(1)
+        self.assertEqual(bank["bankDescription"], "Vir Health Ltd London GBR")
+        self.assertNotIn("remittanceStructured", bank)
+        self.assertEqual(bank["status"], "booked")
+
+        self._txn(_monzo_txn(2, 101, "-9.99", "2025-12-18", "mastercard", "Numan", "Vir Health Ltd", declined=True))
+        self.assertEqual(self._bank_txn(2)["status"], "declined")
+
+    def test_one_counterparty_per_name_gathers_its_spellings_and_keeps_owner_edits(self):
+        self._txn(_monzo_txn(1, 101, "-12.99", "2026-01-14", "mastercard", "YouTube Premium",
+                             "GOOGLE*YouTubePremium LON", mcc="5818"))
+        cp_ref = self._bank_txn(1)["counterparty"]
+        cp_id = cp_ref.rsplit("/", 1)[-1]
+        # The owner names it and links it to their Google contact.
+        self.host.effects.patch(ADAPTSYNCI["BANK_CP"], cp_id, properties={
+            "name": "YouTube", "contact": "substrate.reamde.dev/core/contact/google"})
+        self._txn(_monzo_txn(2, 101, "-12.99", "2026-02-14", "mastercard", "youtube  premium",
+                             "GOOGLE*YouTubePremium LONDON", mcc="4899"))
+        self.assertEqual(self._bank_txn(2)["counterparty"], cp_ref)
+        cps = self.host.records.rows_by_kind[ADAPTSYNCI["BANK_CP"]]
+        self.assertEqual(len(cps), 1)
+        cp = cps[0]["properties"]
+        self.assertEqual(cp["name"], "YouTube")
+        self.assertEqual(cp["contact"], "substrate.reamde.dev/core/contact/google")
+        self.assertEqual(cp["aliases"], ["GOOGLE*YouTubePremium LON", "GOOGLE*YouTubePremium LONDON"])
+        self.assertEqual(cp["merchantCategoryCode"], "5818")
+
+    def test_a_pot_move_links_both_sides_and_the_pot_to_its_account(self):
+        self._txn(_monzo_txn(1, 101, "-100", "2026-10-02", "uk_retail_pot", line="pot_0000AAA"))
+        self.assertNotIn("counterpartyAccount", self._bank_txn(1))
+        self._txn(_monzo_txn(2, 102, "100", "2026-10-02", "uk_retail_pot", line="pot_0000AAA"))
+        out_leg, in_leg = self._bank_txn(1), self._bank_txn(2)
+        self.assertEqual(out_leg["counterpartyAccount"], self._bank_acct_ref(102))
+        self.assertEqual(in_leg["counterpartyAccount"], self._bank_acct_ref(101))
+        self.assertTrue(out_leg["counterpartyTransaction"].endswith(
+            self.host.ids.external("synci", self.AID, "transaction/2")))
+        self.assertTrue(in_leg["counterpartyTransaction"].endswith(
+            self.host.ids.external("synci", self.AID, "transaction/1")))
+        pot = self.host.records.get(ADAPTSYNCI["BANK_ACCT"], self._bank_acct_ref(102).rsplit("/", 1)[-1])
+        self.assertEqual(pot["properties"]["parent"], self._bank_acct_ref(101))
+        current = self.host.records.get(ADAPTSYNCI["BANK_ACCT"], self._bank_acct_ref(101).rsplit("/", 1)[-1])
+        self.assertNotIn("parent", current["properties"])
+        # Another pot's move the same day is not this one's other side.
+        self._txn(_monzo_txn(3, 104, "100", "2026-10-02", "uk_retail_pot", line="pot_0000BBB"))
+        self.assertNotIn("counterpartyAccount", self._bank_txn(3))
+
+    def test_a_deleted_record_is_never_patched(self):
+        # `get` answers a deleted record with `deletedAt`; a patch onto it is
+        # refused and parks the delivery.
+        pot_id = self._bank_acct_ref(102).rsplit("/", 1)[-1]
+        self.host.records.get(ADAPTSYNCI["BANK_ACCT"], pot_id)["deletedAt"] = "2026-12-11T21:46:36Z"
+        self._txn(_monzo_txn(1, 101, "-100", "2026-10-02", "uk_retail_pot", line="pot_0000AAA"))
+        self._txn(_monzo_txn(2, 102, "100", "2026-10-02", "uk_retail_pot", line="pot_0000AAA"))
+        self.assertEqual(self._bank_txn(1)["counterpartyAccount"], self._bank_acct_ref(102))
+        self.assertFalse([p for p in self.host.effects.patches
+                          if p[0] == ADAPTSYNCI["BANK_ACCT"] and p[1] == pot_id])
+
+    def test_a_payment_between_own_accounts_links_only_a_single_match(self):
+        self._txn(_monzo_txn(1, 101, "-500", "2026-11-01", "p2p_payment", "G Antoniadis & A Example", "Joint"))
+        self.assertTrue(self._bank_txn(1).get("counterparty"))
+        self._txn(_monzo_txn(2, 104, "500", "2026-11-02", "payport_faster_payments", "Antoniadis G", "Personal"))
+        out_leg, in_leg = self._bank_txn(1), self._bank_txn(2)
+        self.assertEqual(out_leg["counterpartyAccount"], self._bank_acct_ref(104))
+        self.assertEqual(in_leg["counterpartyAccount"], self._bank_acct_ref(101))
+        self.assertNotIn("counterparty", out_leg)
+        self.assertNotIn("counterparty", in_leg)
+
+        # Two candidates on the other side: no guess, each keeps its counterparty.
+        self._txn(_monzo_txn(4, 104, "40", "2026-11-05", "p2p_payment", "Other Friend", "x"))
+        self._txn(_monzo_txn(5, 102, "40", "2026-11-05", "p2p_payment", "Third Friend", "y"))
+        self._txn(_monzo_txn(3, 101, "-40", "2026-11-05", "p2p_payment", "A Friend", "Friend"))
+        for tid in (3, 4, 5):
+            self.assertNotIn("counterpartyAccount", self._bank_txn(tid))
+            self.assertTrue(self._bank_txn(tid).get("counterparty"))
+
+        # A side already linked is not taken by a later match.
+        self._txn(_monzo_txn(6, 102, "500", "2026-11-01", "p2p_payment", "Late", "z"))
+        self.assertNotIn("counterpartyAccount", self._bank_txn(6))
+        self.assertEqual(self._bank_txn(1)["counterpartyAccount"], self._bank_acct_ref(104))
+        self.assertTrue(self._bank_txn(1)["counterpartyTransaction"].endswith(
+            self.host.ids.external("synci", self.AID, "transaction/2")))
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

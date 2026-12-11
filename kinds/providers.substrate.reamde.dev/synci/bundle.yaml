@@ -1208,9 +1208,11 @@ data:
       description: unstructured remittance narrative
     remittanceStructured:
       type: string
-      repeated: true
       displayName: Structured remittance
-      description: structured remittance lines
+      description: >-
+        structured remittance as Synci sent it; for a Monzo account, pairs
+        of a key and a value joined by a bar, such as declined and the raw
+        statement line
     merchantCategoryCode:
       type: string
       displayName: MCC
@@ -1771,7 +1773,12 @@ data:
         enr = raw.get("enriched") if isinstance(raw.get("enriched"), dict) else {}
 
         inst_amt = fx.get("instructed_amount") if isinstance(fx.get("instructed_amount"), dict) else {}
-        rem_struct = [str(x).strip() for x in (rem.get("structured_array") or []) if x is not None and str(x).strip()]
+        # Synci's `structured_array` is one string for GoCardless-backed banks
+        # despite its name; a list is joined so neither shape is split apart.
+        rem_raw = rem.get("structured_array")
+        if isinstance(rem_raw, (list, tuple)):
+            rem_raw = " | ".join(str(x).strip() for x in rem_raw if x is not None and str(x).strip())
+        rem_struct = _opt_str(rem_raw)
         return _compact({
             "account": aid,
             "financialAccount": _row_id(host, aid, "financialaccount", fa_id) if fa_id else None,
@@ -1798,7 +1805,7 @@ data:
             "debtorBban": _opt_str(debt.get("bban")),
             "debtorMaskedPan": _opt_str(debt.get("masked_pan")),
             "remittanceUnstructured": _opt_str(rem.get("unstructured")),
-            "remittanceStructured": rem_struct or None,
+            "remittanceStructured": rem_struct,
             "merchantCategoryCode": _opt_str(codes.get("merchant_category_code")),
             "bankTransactionCode": _opt_str(codes.get("bank_transaction_code")),
             "proprietaryBankTransactionCode": _opt_str(codes.get("proprietary_bank_transaction_code")),
@@ -2321,6 +2328,7 @@ data:
         - substrate.reamde.dev/banking/account
         - substrate.reamde.dev/banking/balance
         - substrate.reamde.dev/banking/transaction
+        - substrate.reamde.dev/banking/counterparty
       budgets:
         calls: 100
         rows: 500
@@ -2329,9 +2337,11 @@ data:
       - substrate.reamde.dev/banking/account
       - substrate.reamde.dev/banking/balance
       - substrate.reamde.dev/banking/transaction
+      - substrate.reamde.dev/banking/counterparty
   source: |
     """Adapt Synci mirror rows into canonical `substrate.reamde.dev/banking`."""
 
+    import datetime
     import decimal
 
     from synci_api import (
@@ -2349,6 +2359,16 @@ data:
     BANK_ACCT = "substrate.reamde.dev/banking/account"
     BANK_BAL = "substrate.reamde.dev/banking/balance"
     BANK_TXN = "substrate.reamde.dev/banking/transaction"
+    BANK_CP = "substrate.reamde.dev/banking/counterparty"
+
+    # Monzo's codes for money moving between accounts and pots. Synci leaves its
+    # own pairing fields empty for them, so the two sides are found here: a pot
+    # move by the pot id both sides carry, a payment by the opposite amount on
+    # another of the person's accounts within a day, and only when exactly one
+    # row matches.
+    POT_CODE = "uk_retail_pot"
+    PAYMENT_CODES = ("p2p_payment", "payport_faster_payments")
+    TRANSFER_WINDOW_DAYS = 1
 
     CASH_TYPES = frozenset({
         "cacc", "svgs", "card", "loan", "cash", "char", "comm", "llsv", "mgld",
@@ -2379,6 +2399,15 @@ data:
         return s.rsplit("/", 1)[-1]
 
 
+    def _live(host, kind, rid):
+        """A record the adapter may build on: `get` answers a deleted record
+        too, with `deletedAt`, and a patch onto one is refused."""
+        rec = host.records.get(kind, rid)
+        if rec is None or rec.get("deletedAt"):
+            return None
+        return rec
+
+
     def _compact(props):
         return {k: v for k, v in props.items() if v is not None}
 
@@ -2388,7 +2417,7 @@ data:
 
 
     def _safe_put(host, kind, rid, props):
-        existing = host.records.get(kind, rid)
+        existing = _live(host, kind, rid)
         if existing is not None:
             old_rev = (existing.get("properties") or {}).get("revision")
             if isinstance(old_rev, int) and isinstance(props.get("revision"), int) and props["revision"] < old_rev:
@@ -2469,7 +2498,7 @@ data:
         inst_ref = None
         conn_rid = _ref_id(p.get("connection"))
         if conn_rid:
-            conn_rec = host.records.get(CONNECTION_KIND, conn_rid)
+            conn_rec = _live(host, CONNECTION_KIND, conn_rid)
             if conn_rec is not None:
                 cprops = conn_rec.get("properties") or {}
                 if cprops.get("institutionName"):
@@ -2588,6 +2617,127 @@ data:
         return obj or None
 
 
+    def _structured_pairs(text):
+        out = {}
+        for part in str(text or "").split("|"):
+            key, sep, val = part.partition(":")
+            if sep and key.strip():
+                out[key.strip()] = val.strip()
+        return out
+
+
+    def _squash(text):
+        return " ".join(str(text or "").split()) or None
+
+
+    def _dec(val):
+        try:
+            return decimal.Decimal(str(val))
+        except (decimal.InvalidOperation, ValueError, TypeError):
+            return None
+
+
+    def _bank_line(p):
+        pairs = _structured_pairs(p.get("remittanceStructured"))
+        if pairs:
+            return _squash(pairs.get("rawTransactionDescription")), pairs.get("declined", "").lower() == "true"
+        return _squash(p.get("remittanceStructured")), False
+
+
+    def _pot_id(p, line):
+        if p.get("proprietaryBankTransactionCode") == POT_CODE and line and line.startswith("pot_"):
+            return line
+        return None
+
+
+    def _leg_candidates(host, rid, p, amount, pot_id):
+        day = str(p.get("bookingDate") or "")[:10]
+        try:
+            d = datetime.date.fromisoformat(day)
+        except ValueError:
+            return []
+        span = datetime.timedelta(days=0 if pot_id else TRANSFER_WINDOW_DAYS)
+        codes = [POT_CODE] if pot_id else list(PAYMENT_CODES)
+        page = host.records.list([TXN_KIND], where={
+            "bookingDate": {"gte": (d - span).isoformat(), "lte": (d + span).isoformat()},
+            "proprietaryBankTransactionCode": {"in": codes},
+        }, first=200)
+        found = []
+        for rec in page.get("records") or []:
+            q = rec.get("properties") or {}
+            if rec.get("id") == rid or not q.get("transactionId"):
+                continue
+            if str(q.get("financialAccountId") or "") == str(p.get("financialAccountId") or ""):
+                continue
+            if _ref_id(q.get("account")) != _ref_id(p.get("account")):
+                continue
+            if _dec(q.get("amount")) != -amount:
+                continue
+            line, declined = _bank_line(q)
+            if declined or (pot_id and _pot_id(q, line) != pot_id):
+                continue
+            found.append((rec.get("id"), q))
+        return found
+
+
+    def _other_leg(host, rid, p, amount, pot_id, acct_ref):
+        """The other side, only when each side is the other's sole match and the
+        other is not already linked elsewhere: rows arrive one at a time, and a
+        guess made before a second candidate lands is never taken back."""
+        found = _leg_candidates(host, rid, p, amount, pot_id)
+        if len(found) != 1:
+            return None
+        q_rid, q = found[0]
+        back = _leg_candidates(host, q_rid, q, -amount, pot_id)
+        if [b_rid for b_rid, _ in back] != [rid]:
+            return None
+        mine = BANK_TXN + "/" + host.ids.external("synci", acct_ref, "transaction/" + str(p.get("transactionId")))
+        q_bank = _live(host, BANK_TXN, host.ids.external("synci", acct_ref, "transaction/" + str(q["transactionId"])))
+        linked = _ref_id((q_bank or {}).get("properties", {}).get("counterpartyTransaction"))
+        if linked and linked != mine.rsplit("/", 1)[-1]:
+            return None
+        return q
+
+
+    def _link_pot(host, acct_id, other_acct_id):
+        """A pot move names its pot; the savings side belongs to the other."""
+        mine = _live(host, BANK_ACCT, acct_id)
+        theirs = _live(host, BANK_ACCT, other_acct_id)
+        if mine is None or theirs is None:
+            return
+        for pot, other, owner in ((mine, theirs, other_acct_id), (theirs, mine, acct_id)):
+            pp = pot.get("properties") or {}
+            if pp.get("cashAccountType") == "svgs" and (other.get("properties") or {}).get("cashAccountType") != "svgs":
+                if not pp.get("parent"):
+                    host.effects.patch(BANK_ACCT, pot["id"], properties={"parent": BANK_ACCT + "/" + owner})
+                return
+
+
+    def _counterparty(host, name, line, mcc):
+        """The one counterparty a name resolves to: created once, never rewritten,
+        so the owner's name and contact stay; a new spelling is added to it."""
+        key = " ".join(str(name).casefold().split())
+        cid = host.ids.minted(BANK_CP, key)
+        rec = _live(host, BANK_CP, cid)
+        if rec is None:
+            host.effects.put(BANK_CP, cid, properties=_compact({
+                "name": name,
+                "aliases": [line] if line else None,
+                "merchantCategoryCode": mcc,
+            }), if_absent=True)
+        else:
+            cp = rec.get("properties") or {}
+            aliases = list(cp.get("aliases") or [])
+            patch = {}
+            if line and line not in aliases:
+                patch["aliases"] = aliases + [line]
+            if mcc and not cp.get("merchantCategoryCode"):
+                patch["merchantCategoryCode"] = mcc
+            if patch:
+                host.effects.patch(BANK_CP, cid, properties=patch)
+        return BANK_CP + "/" + cid
+
+
     def _adapt_transaction(host, rid, row):
         origin = TXN_KIND + "/" + rid
         if not row or row.get("deletedAt"):
@@ -2603,7 +2753,11 @@ data:
             return {"skipped": "transaction amount or currency cannot convert to money"}
         amt_dec = decimal.Decimal(str(p["amount"]))
         direction = "debit" if amt_dec < 0 else "credit"
-        status = "booked" if p.get("booked") else "pending"
+        line, declined = _bank_line(p)
+        if declined:
+            status = "declined"
+        else:
+            status = "booked" if p.get("booked") else "pending"
         target_id = host.ids.external("synci", acct_ref, "transaction/" + txn_id)
         acct_target = _acct_target_id(host, acct_ref, fin_id)
 
@@ -2640,6 +2794,21 @@ data:
             cp_txn = BANK_TXN + "/" + host.ids.external(
                 "synci", acct_ref, "transaction/" + str(p["counterpartyTransactionId"])
             )
+        pot_id = _pot_id(p, line)
+        other = None
+        if cp_acct is None and not declined and (
+            pot_id or p.get("proprietaryBankTransactionCode") in PAYMENT_CODES
+        ):
+            other = _other_leg(host, rid, p, amt_dec, pot_id, acct_ref)
+        if other is not None:
+            other_acct = _acct_target_id(host, acct_ref, other["financialAccountId"])
+            cp_acct = BANK_ACCT + "/" + other_acct
+            cp_txn = BANK_TXN + "/" + host.ids.external(
+                "synci", acct_ref, "transaction/" + str(other["transactionId"])
+            )
+        counterparty = None
+        if cp_acct is None and party:
+            counterparty = _counterparty(host, party, line, p.get("merchantCategoryCode"))
 
         props = _compact({
             "at": at,
@@ -2651,12 +2820,13 @@ data:
             "bookingDatetime": p.get("bookingDatetime"),
             "valueDate": p.get("valueDate"),
             "valueDatetime": p.get("valueDatetime"),
+            "counterparty": counterparty,
             "counterpartyName": party,
             "description": desc,
             "creditor": cred,
             "debtor": debt,
             "remittanceInfo": p.get("remittanceUnstructured"),
-            "remittanceStructured": p.get("remittanceStructured"),
+            "bankDescription": line,
             "currencyExchange": fx_obj,
             "merchantCategoryCode": p.get("merchantCategoryCode"),
             "bankTransactionCode": p.get("bankTransactionCode"),
@@ -2673,7 +2843,23 @@ data:
             "adapter": ADAPTER,
         })
         wrote = _safe_put(host, BANK_TXN, target_id, props)
-        return {"transaction": target_id, "written": 1 if wrote else 0}
+        if wrote and cp_acct is not None:
+            # A put merges, so a counterparty written before the other side
+            # arrived is taken off here; the other side learns of this one.
+            mine = _live(host, BANK_TXN, target_id)
+            if mine is not None and (mine.get("properties") or {}).get("counterparty"):
+                host.effects.patch(BANK_TXN, target_id, properties={"counterparty": None})
+            if other is not None:
+                other_id = cp_txn.rsplit("/", 1)[-1]
+                if _live(host, BANK_TXN, other_id) is not None:
+                    host.effects.patch(BANK_TXN, other_id, properties={
+                        "counterparty": None,
+                        "counterpartyAccount": BANK_ACCT + "/" + acct_target,
+                        "counterpartyTransaction": BANK_TXN + "/" + target_id,
+                    })
+                if pot_id:
+                    _link_pot(host, acct_target, cp_acct.rsplit("/", 1)[-1])
+        return {"transaction": target_id, "written": 1 if wrote else 0, "transfer": other is not None}
 
 
     def main(input, host):

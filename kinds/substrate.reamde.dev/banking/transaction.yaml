@@ -24,6 +24,9 @@ data:
     - properties:
         - account
         - at
+    - properties:
+        - counterparty
+        - at
   properties:
     account:
       type: reference
@@ -60,6 +63,8 @@ data:
           label: Pending
         - value: reversed
           label: Reversed
+        - value: declined
+          label: Declined
     bookingDate:
       type: date
       displayName: Booking date
@@ -76,10 +81,18 @@ data:
       type: datetime
       displayName: Value time
       description: timestamp when funds became available or effective
+    counterparty:
+      type: reference
+      kind: substrate.reamde.dev/banking/counterparty
+      displayName: Counterparty
+      description: who the money went to or came from; absent on a transfer
+        between the owner's own accounts, which names the other account in
+        `counterpartyAccount`
     counterpartyName:
       type: string
-      displayName: Counterparty
-      description: merchant, payee or counterparty name
+      displayName: Counterparty name
+      description: the merchant, payee or payer name as this transaction reported
+        it
     description:
       type: string
       displayName: Description
@@ -130,11 +143,11 @@ data:
       type: string
       displayName: Remittance info
       description: unstructured remittance narrative from the bank
-    remittanceStructured:
+    bankDescription:
       type: string
-      repeated: true
-      displayName: Structured remittance
-      description: structured remittance reference lines
+      displayName: Bank statement line
+      description: the line as the bank printed it, such as Vir Health Ltd
+        London GBR
     currencyExchange:
       type: object
       displayName: Currency exchange
@@ -188,14 +201,14 @@ data:
     counterpartyAccount:
       type: reference
       kind: substrate.reamde.dev/banking/account
-      displayName: Counterparty account
-      description: paired internal account when this transaction is an internal
-        transfer
+      displayName: Other account
+      description: the owner's other account, when this is a transfer between
+        their own accounts or pots
     counterpartyTransaction:
       type: reference
       kind: substrate.reamde.dev/banking/transaction
-      displayName: Counterparty transaction
-      description: matching leg of a paired internal transfer
+      displayName: Other side
+      description: the same transfer as the other account booked it
     sourceOrigin:
       type: enum
       displayName: Source origin
