@@ -241,8 +241,7 @@ binary, so the stored declarations stay old until the server starts again.
 The boot upgrade has nobody to confirm a lossy plan, so it never runs a lossy
 step: a shipped change whose plan is lossy here is refused, and the step is
 among the `blockers` with its count, cleared by rewriting the records it
-names. The console's Providers page states both with Technical details on
-(the guard lines, or "lands when the server starts again"), and `substratectl catalog` prints
+names. `substratectl catalog` prints
 every package's motion with `blocked` or, for core, `lands at restart`, and
 the steps each upgrade would run beneath.
 

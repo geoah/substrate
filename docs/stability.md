@@ -90,8 +90,7 @@ GET /api/v1/substrate.reamde.dev/core/package/substrate.reamde.dev%2Fcore
 Of the packages the binary ships, `substrate.reamde.dev/core` states
 `stable`, the other seeded packages (`llm`, `console`, `observations` and `assistant`) state `experimental`, and the catalogues, the
 providers and the samples state none
-([built-in kinds](builtin-kinds.md)). The console shows a package's label on
-its page, as **Stability**, with Technical details on.
+([built-in kinds](builtin-kinds.md)).
 
 ### On a feature, for its routes
 
@@ -118,8 +117,7 @@ takes the feature away is refused before it merges (`mise run
 features:check`), because a stable feature gives nothing up before 2.0. The list is not repeated on this page, because the server
 is the place it is true: read it from the server you talk to.
 [Discovery](api.md#discovery) describes every key of an entry and names the
-features, and the console shows the list under Settings, Developer, with
-Technical details on.
+features, and the console shows the list under **Settings → Developer**.
 
 The two labels answer different questions about one request. Reading a
 thread through the records route uses a stable feature and an experimental

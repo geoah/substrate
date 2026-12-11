@@ -24,7 +24,7 @@ the build. The console's favicon follows the
 
 1. **Your data first, the system when you ask for it.** A page leads with
    what the person keeps and what acts on it; the substrate's own machinery
-   waits for Technical details.
+   waits behind a quiet control on the page it belongs to.
 2. **One element per idea.** A kind, a record, an actor, a state, an enum
    value, a status, an origin and an id each have exactly one component, and a
    page shows one only through it. Never hand-draw a kind.
@@ -35,9 +35,9 @@ the build. The console's favicon follows the
    run 30 to 38px rows; descriptions and prose get room.
 5. **Monospace only for what you would copy.** Ids, references, YAML, URLs
    and code. Never times, verbs, statuses or counts.
-6. **Everyday words, technical details on a switch.** Every label is one a
-   person who is not a developer understands; the switch adds the exact
-   facts.
+6. **Everyday words, technical details in their place.** Every label is one
+   a person who is not a developer understands; the exact facts sit one
+   click away, on the page they belong to.
 7. **Every destructive action confirms and names the consequence.** Errors
    say what went wrong and what to do.
 
@@ -57,49 +57,54 @@ ordinary collections, so an app needs no place of its own.
 
 ## Two readers
 
-Everyday copy, for a person who is not a developer, is the default. One
-per-person switch, **Technical details**, reveals what a developer or an
-agent author needs, without taking anything away:
+Everyday copy, for a person who is not a developer, is the only voice: there
+is no switch ([0340](../decisions/0340-the-console-drops-the-technical-details-switch-and-a-developer-fact-sits-where-it-is-used.md), which supersedes
+[0131](../decisions/0131-the-console-writes-for-two-readers-behind-one-switch.md)).
+What a developer or an agent author needs sits on the page it belongs to,
+behind one quiet control:
 
-- full kind references, record ids, actor ids and property keys;
-- holding tiers, mappings, permissions and changelog sequence numbers;
-- the YAML (and JSON) source of a record and a kind's definition;
-- the authority and package tree in the sidebar, the supporting and internal
-  kinds, and the **Substrate** group.
+- a record's **⋯** menu (**Copy reference**, **View YAML**) and its
+  **Advanced** tab (connections, sources, merges, history, record details);
+- a collection's **⋯** menu (**View definition (YAML)**, **Copy kind
+  reference**, **Open package**);
+- **Show _N_ supporting** where supporting kinds are left out, and **Browse
+  system collections** for the substrate's own;
+- **Settings → Developer** (system kinds, API tokens, this server);
+- a folded **Developer details** on an agent's panel and a change or merge
+  request, and **Show raw details** in an opened tool call;
+- the hover card every identity mark opens, whose footer carries the full
+  reference.
 
-Everything technical stays reachable in everyday mode: every identity mark
-opens a hover card whose footer carries the full reference. A page asks one
-question, `useTechnicalDetails()`, and the identity components ask it for
-themselves, so a page built from them is right in both modes
-([0131](../decisions/0131-the-console-writes-for-two-readers-behind-one-switch.md)).
+A new developer fact goes in one of those places, never inline on every
+page.
 
 ## Navigation
 
 The sidebar, top to bottom:
 
-- the repository's name, which is the one account menu: **Account and
-  settings**, **Appearance** (system, light, dark), the **Technical details**
-  switch and **Sign out…**;
+- the repository's name, which is the one account menu: **Appearance**
+  (system, light, dark) and **Sign out…**;
 - **Search or jump to…**, which opens ⌘K;
-- the five places: **Home**, **All data**, **Agents**, **Tools**,
-  **Providers**;
-- **Favorites**, then the collections grouped the way a person meets them:
-  **Your data**, then one **From _Provider_** group per provider (folded at
-  first), then, with Technical details on, **Substrate**;
-- at the foot, **History**, **Settings** and the **Technical details**
-  switch.
+- the places: **Home**, **Agents** and, where something records
+  measurements, **Observations**;
+- **Favorites**;
+- **Data**: **All data**, then the collections grouped the way a person
+  meets them, one group per package that holds your records, then one
+  **From _Provider_** group per provider (folded at first);
+- at the foot, **Manage**: **Providers**, **Tools**, **History** and
+  **Settings**, which unfolds its five sections.
 
 What a group lists is decided by each kind's declared `purpose`
-([0133](../decisions/0133-a-kind-declares-its-purpose.md)): everyday mode
-lists `primary` kinds by display plural; technical mode lists the authority,
-package and kind tree, each kind by its display plural with its own name in
-faint mono beside it, supporting and internal kinds tagged. Every kind under
+([0133](../decisions/0133-a-kind-declares-its-purpose.md)): a group lists
+its `primary` kinds by display plural. Every kind under
 `substrate.reamde.dev` reads as internal. A row opens the kind's hover card
 beside the sidebar. Collapsed, the sidebar peeks as an
 overlay while the pointer rests at the page's left side or on the toggle.
 
-The breadcrumb above every page reads where the page sits ("Your data /
-Tasks / Test the landing page"); the browser tab reads the same words, the
+The breadcrumb above every page reads where the page sits ("Tasks / Tasks /
+Test the landing page"); a parent crumb keeps its label up to a cap and the
+page's own crumb is cut first, and on a phone the trail is the parent and the
+page. The browser tab reads the same words, the
 page first ("Test the landing page · Tasks", "Google · Providers",
 "Settings"), and a polite live region announces each move.
 
@@ -120,16 +125,18 @@ column (the title), rows of 38px (comfortable) or 30px (compact) from the
 
 Every page's head is one `PageHeader`: the title, one quiet meta line, a
 description, the actions. A record, a merge, a change request and a new
-record use its `record` layout, the kind's glyph above a 32px title; every
-other page uses `page`, a 26px title with the glyph beside it. Under 560px
-the actions drop below the title, so a long title wraps between words. Every
+record use its `record` layout: one row of the kind's glyph, a 32px title
+held to one line and the actions, with **More** to show a title the line
+cuts. Every other page uses `page`, a 26px title with the glyph beside it.
+Under 560px the page layout's actions drop below the title, so a long title
+wraps between words. Every
 section inside a page opens with one `SectionHead`.
 
 ### Preferences
 
 The display settings follow the person: record width (default wide), table
-width (default full), table rows (default comfortable), Technical details
-(default off) and appearance (default system) are properties of the
+width (default full), table rows (default comfortable) and appearance
+(default system) are properties of the
 `substrate.reamde.dev/core/consolepreference/navigation` record, beside the
 favorites, the folded groups and each collection's saved views. Whether the
 sidebar is open is a fact about one window and is kept in this browser's
@@ -292,8 +299,8 @@ One word per job, everywhere:
 | collection (everyday) | kind |
 
 The contract's live words (record, kind, package, authority, provider,
-sample, bundle, agent, trigger, reference) stay the truth in the API and in
-technical mode; a function is labelled a **tool**. The dead words in
+sample, bundle, agent, trigger, reference) stay the truth in the API, the
+YAML and the hover card's footer; a function is labelled a **tool**. The dead words in
 [terms](../terms.md) never appear in UI copy: `relationship` is a sample
 property's name, which is data and fine, and nowhere else.
 
@@ -311,8 +318,8 @@ a kind is identified
 ([0101](../decisions/0101-a-kind-trait-or-callable-is-named-in-full-on-every-surface.md)).
 
 A state's words come from `lib/state-words.ts`: `proposed` reads
-**Suggested**, `abandoned` **Dropped**, any other state its name capitalised;
-technical mode appends the stored value.
+**Suggested**, `abandoned` **Dropped**, any other state its name
+capitalised.
 
 ## Accessibility
 
@@ -349,8 +356,8 @@ technical mode appends the stored value.
 
 Tests hold some of it: the type floor (`lib/type-floor.test.ts`), the
 preference split (`lib/console-preferences.test.ts`), display names
-(`lib/kind-names.test.ts`), the identity marks in both modes
+(`lib/kind-names.test.ts`), the identity marks
 (`components/identity/identity.test.tsx`), `Segmented`, `ChoiceList` and
 `ConfirmDialog` (their tests beside them in `components/ui/`). The rest (one
-element per idea, the word list, mono only for what you copy, no reference
-outside technical mode) is held by review.
+element per idea, the word list, mono only for what you copy, a developer
+fact only in its place) is held by review.

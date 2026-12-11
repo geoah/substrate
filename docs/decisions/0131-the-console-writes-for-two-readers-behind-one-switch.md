@@ -1,6 +1,7 @@
 ---
-status: accepted
-date: 2026-09-26
+status: superseded
+superseded-by: 0340
+date: 2026-12-11
 decision-makers: George Antoniadis
 ---
 

@@ -13,9 +13,9 @@ component's own doc comment is the full contract.
 
 ## Identity marks
 
-In `components/identity/`. Every mark reads Technical details for itself, so
-a page that uses it is right in both modes, and every mark that names
-something opens the one hover card.
+In `components/identity/`. Every mark speaks in everyday words, and every
+mark that names something opens the one hover card, whose footer carries the
+full reference ([0340](../decisions/0340-the-console-drops-the-technical-details-switch-and-a-developer-fact-sits-where-it-is-used.md)).
 
 ### KindGlyph
 
@@ -32,8 +32,7 @@ never marked by an icon of a page's own choosing.
 ### KindRef and KindPath
 
 A kind, named: its glyph and its display plural ("People") in `label` mode,
-or its full reference in `reference` mode. With Technical details on, label
-mode shows the reference beside the label. Links to the collection; its hover
+or its full reference in `reference` mode. Links to the collection; its hover
 card gives the display name, where the collection comes from (an
 `OriginMark`: "Made by _agent_" where an agent declared its package), the
 everyday description, how many records it holds, how it is listed (its
@@ -63,8 +62,8 @@ A record, named: its kind's glyph and its title, in the mention style
 is read, batched with every other mark on the page. Its hover card
 (`RecordCard`) gives the title, the collection (and "from Google" for a
 provider's copy), up to three property values under their declared labels (a
-reference as its referent's title, through the same batched read; the key
-under the label only in technical mode) and the full reference.
+reference as its referent's title, through the same batched read) and the
+full reference.
 
 - `kind`: the record's kind reference
 - `id`: the record id
@@ -93,21 +92,16 @@ prints as its `{ref}` shape.
 Who did something: **You** (a person on a neutral disc, never a letter), an
 agent (a bot on purple), a provider's function or bundle (the provider's
 badge), a tool of the repository's own (a bolt), the substrate itself (a
-shield). Plain names on the page; the raw actor id is in the hover card
-and, with Technical details on, inline.
+shield). Plain names on the page; the raw actor id is in the hover card.
 
 - `actor`: the id of the [actor record](../api.md#actors) a change, a manager or a stored value links
 - `link`: `actor` (the actor's History, default), `record` (its declaration), or `false`
-- `inlineId`: show the raw actor inline in technical mode (default true); off where a copyable id sits elsewhere
 
 `ActorMark` is the mark alone (`identity`, `size` `xs` to `lg`), for a place
 that names the actor another way. Used by History, the record's history and
 details, the ownership detail, the grid's row detail, the tool page, merge
 and change requests, Home's recent chats. **Rule:** an actor is never a raw
-id in everyday mode, and every actor mark opens the same card. Where a
-sentence names the actor ("You changed Home"), `inlineId` is off and the raw
-id sits after the sentence, on its faint technical line with a copy button,
-so the sentence still reads as one.
+id on the page, and every actor mark opens the same card.
 
 ### AgentRef and AgentMark
 
@@ -154,8 +148,7 @@ card, All data's **Made by** column, the package page and the ownership chip.
 ### StateBadge
 
 A record's state: a dot coloured by what the state means and the state in
-plain words ("Suggested", "Dropped"); technical mode appends the stored
-value.
+plain words ("Suggested", "Dropped").
 
 - `value`: the stored state
 - `label`: a surface's own word for the state, where it names it its own way
@@ -223,8 +216,8 @@ row.
   would cover the next row (the sidebar)
 
 `IdentityCard`: `mark`, `title`, `sub`, `description`, `facts` (each a
-`label`, a `value` and an optional `detail`, the quiet line under the label
-that technical mode fills with a property key), `reference` (the footer, with
+`label`, a `value` and an optional `detail`, a quiet line under the label),
+`reference` (the footer, with
 a copy button), `loading`. Used by every mark above and by the property sheet's labels and
 the ownership chip. **Rule:** one hover card design; a new mark uses it.
 
@@ -244,10 +237,10 @@ actor) in the mono voice, wrapping rather than truncating.
 - `children`: what shows, when not the value itself
 - `copy`: add a `CopyButton`
 
-Used wherever technical mode shows an id: the record head and details, the
-source view, History's technical line, providers' connection details, the
-tool page, the request pages. **Rule:** an id shows only in technical mode or
-where the reader must copy it, and always in this voice.
+Used wherever an id shows: a record's details on its Advanced tab, the
+source view, the developer details of an agent and a request, the hover
+card's footer. **Rule:** an id shows only where the reader must copy it, and
+always in this voice.
 
 ## Page structure
 
@@ -299,7 +292,7 @@ In `components/ui/`, the shared controls the console wrote for itself.
 One keyboard-driven list for every place a reader picks from a declared set:
 a filter's states and enum values, a property's value on the sheet and in the
 create sheet, a state's moves. Rows read in display words, with the stored
-value beside them in technical mode; arrows move, Enter picks, and a list of
+value beside them where `showValues` asks; arrows move, Enter picks, and a list of
 eight or more offers a filter box.
 
 - `options`: `{value, label, display?, hint?, disabled?}` each; the value is what a write sends
@@ -307,7 +300,7 @@ eight or more offers a filter box.
 - `onChange`: the next set (multiple) or the one value picked (single)
 - `multiple`: toggle membership and stay open, a box at each row's end
 - `label`: the list's accessible name ("Status")
-- `showValues`: show stored values (follows Technical details by default)
+- `showValues`: show stored values (off by default)
 - `filter`: offer the filter box (by default from eight choices)
 - `heading`, `footer`: a quiet line above or under the choices
 - `clearLabel`: a last row that clears the choice
@@ -390,7 +383,7 @@ sheet's.
 
 ### PropertySheet
 
-One row per property: its label (and its key in technical mode) on the left,
+One row per property: its label on the left,
 its value on the right, 36px rows, empty properties folded into one "N empty"
 line. Read and edit are the same row: a click on a value edits it in place,
 with the control its datatype earns, and a save is a single-property `patch`
