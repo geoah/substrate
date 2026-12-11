@@ -430,14 +430,31 @@ function ShellBreadcrumb() {
       <ol className="flex min-w-0 items-center gap-1 text-[13px] text-muted-foreground">
         {crumbs.map((crumb, i) => {
           const last = i === crumbs.length - 1
+          // The page's own crumb gives way first: an ancestor keeps its label
+          // up to a cap, and a phone shows only the parent and the page.
+          const narrowHidden = i < crumbs.length - 2
           return (
             <Fragment key={`${crumb.label}-${i}`}>
               {i > 0 && (
-                <li aria-hidden className="shrink-0 text-faint-deco">
+                <li
+                  aria-hidden
+                  className={cn(
+                    "shrink-0 text-faint-deco",
+                    i <= crumbs.length - 2 && "max-sm:hidden"
+                  )}
+                >
                   /
                 </li>
               )}
-              <li className="flex min-w-0 items-center">
+              <li
+                className={cn(
+                  "flex items-center",
+                  last
+                    ? "min-w-0 flex-1"
+                    : "max-w-[10rem] shrink-0 sm:max-w-[14rem]",
+                  narrowHidden && "max-sm:hidden"
+                )}
+              >
                 {crumb.to && !last ? (
                   <Link
                     to={crumb.to}
