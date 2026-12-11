@@ -109,7 +109,7 @@ func TestTextPlacedByPositionReproducesTheStoredRows(t *testing.T) {
 func TestReasoningIsPlacedApartFromTheReply(t *testing.T) {
 	t.Parallel()
 	ds, fake := openAgentDataset(t)
-	fake.script("think", fakeTurn{reasoning: "weighing it 🤔 twice", pieces: []string{"The ans", "wer."}})
+	fake.script("claude-think", fakeTurn{reasoning: "weighing it 🤔 twice", pieces: []string{"The ans", "wer."}})
 	log := newEventLog()
 	res, err := ds.ChatAgent(context.Background(), substrate.ActorPerson, crewPackage+"/thinker", substrate.ChatInput{Message: "well?"}, log.emit)
 	if err != nil {

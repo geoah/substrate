@@ -189,7 +189,7 @@ func TestAnAgentAskingForAReasoningSummarySendsTheThinkingKey(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	ds, fake := openAgentDataset(t)
-	fake.script("think", fakeTurn{reasoning: "Summarized.", content: "done"})
+	fake.script("claude-think", fakeTurn{reasoning: "Summarized.", content: "done"})
 	fake.script("chat", fakeTurn{content: "done"})
 	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, crewPackage+"/thinker", substrate.ChatInput{Message: "hi"}, func(substrate.AgentEvent) {}); err != nil {
 		t.Fatalf("chat thinker: %v", err)
@@ -197,7 +197,7 @@ func TestAnAgentAskingForAReasoningSummarySendsTheThinkingKey(t *testing.T) {
 	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, crewPackage+"/chatter", substrate.ChatInput{Message: "hi"}, func(substrate.AgentEvent) {}); err != nil {
 		t.Fatalf("chat chatter: %v", err)
 	}
-	asked := fake.requestsOf("think")[0]
+	asked := fake.requestsOf("claude-think")[0]
 	thinking, _ := asked["thinking"].(map[string]any)
 	if thinking["type"] != "adaptive" || thinking["display"] != "summarized" || asked["reasoning_effort"] != "low" {
 		t.Fatalf("request = %v", asked)

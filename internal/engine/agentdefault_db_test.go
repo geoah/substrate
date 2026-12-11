@@ -17,7 +17,7 @@ import (
 func TestDefaultAgentPinsMemoriesAndTakesOfferedTools(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	ds := openInternalDataset(t)
+	ds := openInternalDataset(t, WithRecordSeed(true))
 	fake := provisionAgents(t, ds)
 	// Moss names the `anthropic` row; point it at the fake server, on the
 	// wire the fake speaks.

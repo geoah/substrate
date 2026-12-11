@@ -578,6 +578,9 @@ func TestTheArchitectAnEditorStartsDeclaresNothing(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	putModelRecord(t, ds, "anthropic:"+mossModel, map[string]any{
+		"provider": "anthropic", "model": mossModel, "label": "Claude Opus 5.5",
+	})
 	plant := ds.Repository().Authority + "/garden/plant"
 	for _, run := range []struct {
 		who    substrate.Actor

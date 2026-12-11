@@ -24,7 +24,7 @@ import (
 // one. opts reach the engine's open.
 func openMossDataset(t *testing.T, opts ...Option) (*dataset, *fakeLLM, string) {
 	t.Helper()
-	ds := openInternalDataset(t, opts...)
+	ds := openInternalDataset(t, append([]Option{WithRecordSeed(true)}, opts...)...)
 	fake := newFakeLLM(t)
 	ds.mu.Lock()
 	ds.skipThreadTitles = true

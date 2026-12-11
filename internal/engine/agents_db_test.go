@@ -531,7 +531,7 @@ def main(input, host):
 		// namer chats for the thread title tests (agenttitle_db_test.go).
 		agent("namer", map[string]any{"provider": "namellm", "model": "name"}),
 		agent("thinker", map[string]any{
-			"provider": "chatllm", "model": "think",
+			"provider": "chatllm", "model": "claude-think",
 			"params": map[string]any{"reasoningEffort": "low", "reasoningSummary": true},
 		}),
 		// compactor chats on the one provider row with a context window, and
