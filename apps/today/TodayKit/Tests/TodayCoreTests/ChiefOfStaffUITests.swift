@@ -1302,7 +1302,7 @@ struct ChiefOfStaffUITests {
             ],
             version: 1
         )
-        let unloadedQueued = Record(
+        let unloadedPast = Record(
             id: "att-unloaded-past",
             kind: "~/prep/attachment",
             properties: [
@@ -1314,8 +1314,20 @@ struct ChiefOfStaffUITests {
             ],
             version: 1
         )
+        let unloadedUpcoming = Record(
+            id: "att-unloaded-upcoming",
+            kind: "~/prep/attachment",
+            properties: [
+                "target": .string("\(evtKind)/gcal-event-unloaded-upcoming"),
+                "phase": "pre",
+                "status": "queued",
+                "scheduledFor": .string(TodayFixtures.stamp(TodayFixtures.at("16:00", day: 0))),
+                "title": "Prep · Debrief - Upcoming Event",
+            ],
+            version: 1
+        )
         state.windows.meetings.append(contentsOf: [yesterdayEvt, futureEvt])
-        for rec in [preJosh, postJosh, unloadedQueued] {
+        for rec in [preJosh, postJosh, unloadedPast, unloadedUpcoming] {
             state.linked.records[RecordFold.key(rec.kind, rec.id)] = rec
         }
 
@@ -1358,7 +1370,11 @@ struct ChiefOfStaffUITests {
         #expect(!timelineMeetingIDs.contains("gcal-event-josh-debrief"))
         #expect(!timelineMeetingIDs.contains("gcal-event-future-debrief"))
 
-        let decodedUnloaded = try #require(app.island.now.queuedAttachments.first { $0.id == "att-unloaded-past" })
-        #expect(decodedUnloaded.path == "~/prep/attachment/att-unloaded-past")
+        // Stale past waiting attachments (>6h) are excluded from Upcoming automations, while upcoming queued attachments remain.
+        #expect(app.island.now.queuedAttachments.first { $0.id == "att-unloaded-past" } == nil)
+        let decodedPast = try #require(app.island.attachments.first { $0.id == "att-unloaded-past" })
+        #expect(decodedPast.path == "~/prep/attachment/att-unloaded-past")
+        let decodedUpcoming = try #require(app.island.now.queuedAttachments.first { $0.id == "att-unloaded-upcoming" })
+        #expect(decodedUpcoming.path == "~/prep/attachment/att-unloaded-upcoming")
     }
 }

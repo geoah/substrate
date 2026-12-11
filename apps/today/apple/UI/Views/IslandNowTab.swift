@@ -221,7 +221,18 @@ struct IslandNowTab: View {
             + now.queuedAttachments.map(UpcomingAutomationRow.attachment)).sorted { ($0.sortDate, $0.id) < ($1.sortDate, $1.id) }
 
         if !items.isEmpty {
-            IslandSection(id: "now:automations", title: "Upcoming automations", count: "\(items.count)") {
+            let hasActiveRun = items.contains { item in
+                if case let .attachment(attachment) = item {
+                    return attachment.status == .running || attachment.status == .requested || attachment.status == .error
+                }
+                return false
+            }
+            IslandSection(
+                id: "now:automations",
+                title: "Upcoming automations",
+                count: "\(items.count)",
+                startsFolded: !hasActiveRun
+            ) {
                 IslandList(items: items) { item in
                     switch item {
                     case let .scheduled(action):
@@ -265,8 +276,25 @@ struct IslandNowTab: View {
                                 ? date.formatted(date: .omitted, time: .shortened)
                                 : date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
                         }
-                        let statusWord = attachment.badge ?? attachment.status.rawValue.capitalized
-                        let detail = [timeWord, statusWord, attachment.phase.rawValue.capitalized, attachment.error ?? attachment.summary]
+                        let statusText: String =
+                            switch attachment.status {
+                            case .queued:
+                                timeWord.map { "Runs automatically at \($0)" } ?? "Runs automatically"
+                            case .requested:
+                                "Starting run"
+                            case .running:
+                                "Running now"
+                            case .waiting:
+                                timeWord.map { "Waiting on transcript · \($0)" } ?? "Waiting on transcript"
+                            case .error:
+                                timeWord.map { "Failed · \($0)" } ?? "Failed"
+                            case .ready:
+                                timeWord.map { "Ready · \($0)" } ?? "Ready"
+                            case .skipped:
+                                timeWord.map { "Skipped · \($0)" } ?? "Skipped"
+                            }
+                        let note = attachment.error ?? attachment.summary
+                        let detail = [statusText, note]
                             .compactMap { $0 }
                             .filter { !$0.isEmpty }
                             .joined(separator: " · ")
@@ -292,7 +320,11 @@ struct IslandNowTab: View {
                             },
                             accessory: {
                                 if attachment.status == .queued || attachment.status == .waiting || attachment.status == .error {
-                                    IslandRowActionButton(symbol: "play.fill", label: "Run now", role: .primary) {
+                                    IslandRowActionButton(
+                                        symbol: "play.fill",
+                                        label: "Run now",
+                                        role: attachment.status == .error ? .primary : .secondary
+                                    ) {
                                         pane.send(.runAttachment(id: attachment.id, version: attachment.version))
                                     }
                                     IslandRowActionButton(symbol: "forward.end", label: "Skip", role: .secondary) {
