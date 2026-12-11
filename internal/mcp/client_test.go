@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/geoah/substrate/internal/egress"
@@ -147,17 +148,30 @@ func TestClientStreamableHTTPJSONAndSSEAndScrubbing(t *testing.T) {
 func TestClientLegacySSEAndCrossOriginRefusal(t *testing.T) {
 	t.Setenv(egress.AllowVar, "127.0.0.1/32")
 
-	var msgCh chan string
+	var mu sync.Mutex
+	sessions := map[string]chan string{}
+	nextSID := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/sse":
 			w.Header().Set("Content-Type", "text/event-stream")
 			fl, _ := w.(http.Flusher)
-			_, _ = fmt.Fprint(w, "event: endpoint\ndata: /messages\n\n")
+			ch := make(chan string, 4)
+			mu.Lock()
+			nextSID++
+			sid := fmt.Sprintf("%d", nextSID)
+			sessions[sid] = ch
+			mu.Unlock()
+			defer func() {
+				mu.Lock()
+				delete(sessions, sid)
+				mu.Unlock()
+			}()
+			_, _ = fmt.Fprintf(w, "event: endpoint\ndata: /messages?sid=%s\n\n", sid)
 			fl.Flush()
 			for {
 				select {
-				case line := <-msgCh:
+				case line := <-ch:
 					_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", line)
 					fl.Flush()
 				case <-r.Context().Done():
@@ -184,12 +198,19 @@ func TestClientLegacySSEAndCrossOriginRefusal(t *testing.T) {
 				res = map[string]any{"content": []map[string]any{{"type": "text", "text": "pong"}}}
 			}
 			line, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": res})
-			msgCh <- string(line)
+			mu.Lock()
+			ch := sessions[r.URL.Query().Get("sid")]
+			mu.Unlock()
+			if ch != nil {
+				select {
+				case ch <- string(line):
+				case <-r.Context().Done():
+				}
+			}
 		}
 	}))
 	defer srv.Close()
 
-	msgCh = make(chan string, 4)
 	c, err := NewClient(ClientConfig{URL: srv.URL + "/sse", Transport: TransportSSE})
 	if err != nil {
 		t.Fatalf("NewClient sse: %v", err)
