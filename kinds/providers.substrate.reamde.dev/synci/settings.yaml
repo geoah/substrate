@@ -1,0 +1,12 @@
+# Optional webhook signing secret (`whsec_...`) verified at the HTTP door
+# before synciwebhook runs. Empty by default; not required for polling syncs.
+kind: substrate.reamde.dev/core/secret
+metadata:
+  id: providers.substrate.reamde.dev/synci/webhookSecret
+data:
+  properties:
+    displayName: Webhook signing secret
+    description: >-
+      Synci webhook signing key (`whsec_...`) used to verify X-Synci-Signature
+      HMAC-SHA256 headers at the webhook door. Sealed at rest.
+    required: false

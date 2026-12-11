@@ -1,0 +1,98 @@
+# Synci delivery wiring:
+#   - synci-on-connect: first sync when an account has a toggle on and no
+#     lastSyncedAt yet (syncisync leaves lastSyncedAt unset if Managed User
+#     registration hasn't happened yet, so patching managedUserId later triggers
+#     it cleanly).
+#   - synci-on-request: owner "Sync now" (`syncRequestedAt != syncRequestedAck`)
+#     or webhook trigger (`webhookRequestedAt != webhookAck`).
+#   - synci-scheduled: hourly sweep respecting each account's syncFrequency and
+#     pending walks.
+#   - synci-webhook: host-verified X-Synci-Signature HMAC-SHA256 webhook intake.
+#   - synci-to-banking: canonical adapter into substrate.reamde.dev/banking.
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: synci-on-connect
+data:
+  properties:
+    enabled: true
+    label: Synci first sync
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/synci/account]
+        ops: [create, update]
+        when: >-
+          record != null && !("lastSyncedAt" in record.properties) && (("enabledConnections"
+          in record.properties && record.properties.enabledConnections ==
+          true) || ("enabledAccounts" in record.properties && record.properties.enabledAccounts
+          == true) || ("enabledBalances" in record.properties && record.properties.enabledBalances
+          == true) || ("enabledTransactions" in record.properties && record.properties.enabledTransactions
+          == true))
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/synci/syncisync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: synci-on-request
+data:
+  properties:
+    enabled: true
+    label: Synci sync now
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/synci/account]
+        ops: [create, update]
+        when: >-
+          record != null && (("syncRequestedAt" in record.properties && (!("syncRequestedAck"
+          in record.properties) || string(record.properties.syncRequestedAck)
+          != string(record.properties.syncRequestedAt))) || ("webhookRequestedAt"
+          in record.properties && (!("webhookAck" in record.properties) ||
+          string(record.properties.webhookAck) != string(record.properties.webhookRequestedAt))))
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/synci/syncisync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: synci-scheduled
+data:
+  properties:
+    enabled: true
+    label: Synci scheduled sync
+    source:
+      schedule:
+        recurrence: FREQ=HOURLY
+        timezone: Europe/London
+        startsAt: "2025-01-06T09:30:00Z"
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/synci/syncisync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: synci-webhook
+data:
+  properties:
+    enabled: true
+    label: Synci webhook
+    source:
+      webhook:
+        signature:
+          algorithm: hmac-sha256
+          signatureHeader: X-Synci-Signature
+          encoding: hex
+          message: "{body}"
+          secret: substrate.reamde.dev/core/secret/providers.substrate.reamde.dev/synci/webhookSecret
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/synci/synciwebhook
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: synci-to-banking
+data:
+  properties:
+    enabled: true
+    label: Synci to banking
+    source:
+      record:
+        kinds:
+          - providers.substrate.reamde.dev/synci/connection
+          - providers.substrate.reamde.dev/synci/financialaccount
+          - providers.substrate.reamde.dev/synci/balance
+          - providers.substrate.reamde.dev/synci/transaction
+        ops: [create, update, delete]
+        fromStart: true
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/synci/adaptsynci

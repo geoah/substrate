@@ -1,0 +1,185 @@
+# A bank, card, loan or investment account, shaped on ISO 20022 and Open Banking
+# OBAccount. Multi-currency wallets or pots are separate account rows.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/banking/account
+data:
+  authority: substrate.reamde.dev
+  package: banking
+  description: >-
+    One financial account, pot, card or wallet: its institution, ISO 4217
+    currency, account type, identifiers and latest balances.
+  purpose: primary
+  names:
+    singular: account
+  label:
+    singular: Bank account
+    plural: Bank accounts
+  traits:
+    - substrate.reamde.dev/core/revised
+  displayTemplate: "{name|details|mask}"
+  properties:
+    name:
+      type: string
+      displayName: Name
+      description: the account's primary name or nickname
+    details:
+      type: string
+      displayName: Details
+      description: secondary product or pot label, such as Joint Account or
+        Personal Pot
+    productName:
+      type: string
+      displayName: Product name
+      description: the bank's product name for this account
+    institution:
+      type: reference
+      kind: substrate.reamde.dev/banking/institution
+      displayName: Institution
+      description: the bank or institution holding this account
+    category:
+      type: enum
+      displayName: Category
+      description: broad account category
+      values:
+        - value: bank
+          label: Bank
+        - value: card
+          label: Card
+        - value: loan
+          label: Loan
+        - value: investment
+          label: Investment
+        - value: other
+          label: Other
+    cashAccountType:
+      type: enum
+      displayName: Account type
+      description: ISO 20022 ExternalCashAccountType1Code
+      values:
+        - value: cacc
+          label: Current account
+        - value: svgs
+          label: Savings
+        - value: card
+          label: Card
+        - value: loan
+          label: Loan
+        - value: cash
+          label: Cash
+        - value: char
+          label: Charges
+        - value: comm
+          label: Commission
+        - value: llsv
+          label: Limited liquidity savings
+        - value: mgld
+          label: Marginal lending
+        - value: moma
+          label: Money market
+        - value: nrex
+          label: Non-resident external
+        - value: odft
+          label: Overdraft
+        - value: ondp
+          label: Overnight deposit
+        - value: othr
+          label: Other
+        - value: sacc
+          label: Settlement
+        - value: slry
+          label: Salary
+        - value: taxe
+          label: Tax
+        - value: trad
+          label: Trading
+        - value: tran
+          label: Transacting
+        - value: trry
+          label: Cash trading
+    usage:
+      type: enum
+      displayName: Usage
+      description: ISO 20022 account usage classification
+      values:
+        - value: priv
+          label: Personal
+        - value: orga
+          label: Business
+    currency:
+      type: string
+      displayName: Currency
+      description: ISO 4217 3-letter currency code, such as GBP
+    status:
+      type: enum
+      displayName: Status
+      description: whether this account is currently enabled and syncing
+      values:
+        - value: enabled
+          label: Enabled
+        - value: disabled
+          label: Disabled
+        - value: closed
+          label: Closed
+        - value: pending
+          label: Pending
+    mask:
+      type: string
+      displayName: Account suffix
+      description: last digits of the account or card number, when provided
+    identifiers:
+      type: object
+      repeated: true
+      displayName: Identifiers
+      description: account identifiers such as IBAN, BBAN, sort code/account
+        number or masked PAN
+      fields:
+        scheme:
+          type: string
+          displayName: Scheme
+          description: identifier scheme, such as iban, bban, sortcodeaccountnumber
+            or maskedpan
+        value:
+          type: string
+          displayName: Value
+          description: the account identifier value
+        label:
+          type: string
+          displayName: Label
+          description: display label for the identifier
+    ownerName:
+      type: string
+      displayName: Owner name
+      description: account holder name reported by the bank
+    availableBalance:
+      type: money
+      displayName: Available balance
+      description: latest available balance on this account
+    bookedBalance:
+      type: money
+      displayName: Booked balance
+      description: latest cleared or booked balance on this account
+    balanceAsOf:
+      type: datetime
+      displayName: Balance as of
+      description: timestamp of the latest balance snapshot
+    about:
+      type: reference
+      kind: any
+      displayName: About
+      description: who holds this account; absent means the repository's owner
+    origin:
+      type: reference
+      kind: any
+      displayName: Origin
+      description: the provider record this account was built from
+    revision:
+      type: int
+      min: 0
+      displayName: Revision
+      description: rises with each rewrite from the upstream; a lower one
+        is refused
+    adapter:
+      type: string
+      displayName: Adapter
+      description: the function and version that wrote this row, `<package>@<version>`

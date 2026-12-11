@@ -139,6 +139,21 @@ func TestBodyHelpersGitHub(t *testing.T) {
 	runBodyCases(t, bodyPython(t, dir), "py/test_github_pulls_open.py", dir)
 }
 
+func TestBodyHelpersSynci(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if mods := writeModules(t, providersDir+"/synci/bundle.yaml", dir); mods != 1 {
+		t.Fatalf("wrote %d synci modules, want synci_api.py alone", mods)
+	}
+	written := writeBodies(t, providersDir+"/synci/bundle.yaml", dir, func(name string) bool {
+		return name == "synciportal" || name == "syncisync" || name == "synciwebhook" || name == "adaptsynci"
+	})
+	if written != 4 {
+		t.Fatalf("wrote %d synci bodies, want 4", written)
+	}
+	runBodyCases(t, bodyPython(t, dir), "py/test_synci.py", dir)
+}
+
 // writeModules writes every shared module the bundle document ships into dir
 // under its own file name, and returns how many.
 func writeModules(t *testing.T, bundle, dir string) int {

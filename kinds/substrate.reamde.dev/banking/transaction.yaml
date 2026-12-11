@@ -1,0 +1,234 @@
+# One financial transaction, shaped on ISO 20022 (camt.053 Ntry) and Open
+# Banking OBTransaction. `at` rides on `temporal(point)`.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/banking/transaction
+data:
+  authority: substrate.reamde.dev
+  package: banking
+  description: >-
+    One posted or pending financial transaction on an account: signed monetary
+    amount, direction, status, counterparty details, foreign exchange data
+    and ISO 20022/18245 bank and merchant codes.
+  purpose: primary
+  names:
+    singular: transaction
+  label:
+    singular: Transaction
+    plural: Transactions
+  traits:
+    - substrate.reamde.dev/core/temporal(point)
+    - substrate.reamde.dev/core/revised
+  displayTemplate: "{counterpartyName|description|entryReference}"
+  indices:
+    - properties:
+        - account
+        - at
+  properties:
+    account:
+      type: reference
+      kind: substrate.reamde.dev/banking/account
+      required: true
+      onDelete: cascade
+      displayName: Account
+      description: the account this transaction belongs to
+    amount:
+      type: money
+      required: true
+      displayName: Amount
+      description: signed transaction amount in minor units (negative outflow,
+        positive inflow)
+    direction:
+      type: enum
+      required: true
+      displayName: Direction
+      description: whether money left or entered the account
+      values:
+        - value: debit
+          label: Debit
+        - value: credit
+          label: Credit
+    status:
+      type: enum
+      required: true
+      displayName: Status
+      description: booking state of the transaction
+      values:
+        - value: booked
+          label: Booked
+        - value: pending
+          label: Pending
+        - value: reversed
+          label: Reversed
+    bookingDate:
+      type: date
+      displayName: Booking date
+      description: civil date the transaction was booked or initiated
+    bookingDatetime:
+      type: datetime
+      displayName: Booking time
+      description: timestamp when the transaction was booked or initiated
+    valueDate:
+      type: date
+      displayName: Value date
+      description: civil date funds became available or effective
+    valueDatetime:
+      type: datetime
+      displayName: Value time
+      description: timestamp when funds became available or effective
+    counterpartyName:
+      type: string
+      displayName: Counterparty
+      description: merchant, payee or counterparty name
+    description:
+      type: string
+      displayName: Description
+      description: transaction narrative or payment reference
+    creditor:
+      type: object
+      displayName: Creditor
+      description: receiving party details, when reported by the bank
+      fields:
+        name:
+          type: string
+          displayName: Name
+          description: creditor name
+        iban:
+          type: string
+          displayName: IBAN
+          description: creditor IBAN
+        bban:
+          type: string
+          displayName: BBAN
+          description: creditor BBAN / local account identifier
+        maskedPan:
+          type: string
+          displayName: Masked PAN
+          description: creditor masked card number
+    debtor:
+      type: object
+      displayName: Debtor
+      description: sending party details, when reported by the bank
+      fields:
+        name:
+          type: string
+          displayName: Name
+          description: debtor name
+        iban:
+          type: string
+          displayName: IBAN
+          description: debtor IBAN
+        bban:
+          type: string
+          displayName: BBAN
+          description: debtor BBAN / local account identifier
+        maskedPan:
+          type: string
+          displayName: Masked PAN
+          description: debtor masked card number
+    remittanceInfo:
+      type: string
+      displayName: Remittance info
+      description: unstructured remittance narrative from the bank
+    remittanceStructured:
+      type: string
+      repeated: true
+      displayName: Structured remittance
+      description: structured remittance reference lines
+    currencyExchange:
+      type: object
+      displayName: Currency exchange
+      description: foreign exchange breakdown when settled in another currency
+      fields:
+        sourceCurrency:
+          type: string
+          displayName: Source currency
+          description: ISO 4217 currency code of the original transaction
+        targetCurrency:
+          type: string
+          displayName: Target currency
+          description: ISO 4217 currency code of the settled account
+        unitCurrency:
+          type: string
+          displayName: Unit currency
+          description: ISO 4217 currency code in which the exchange rate is
+            expressed
+        exchangeRate:
+          type: decimal
+          displayName: Exchange rate
+          description: exact conversion rate reported by the bank
+        instructedAmount:
+          type: money
+          displayName: Original amount
+          description: original amount before currency conversion
+    merchantCategoryCode:
+      type: string
+      displayName: MCC
+      description: ISO 18245 four-digit merchant category code
+    bankTransactionCode:
+      type: string
+      displayName: Bank transaction code
+      description: ISO 20022 bank transaction code (domain/family/subfamily)
+    proprietaryBankTransactionCode:
+      type: string
+      displayName: Proprietary bank code
+      description: bank-specific proprietary transaction code
+    entryReference:
+      type: string
+      displayName: Entry reference
+      description: bank's unique entry reference for this posting
+    endToEndId:
+      type: string
+      displayName: End-to-end ID
+      description: ISO 20022 EndToEndId
+    mandateId:
+      type: string
+      displayName: Mandate ID
+      description: Direct Debit mandate identifier
+    counterpartyAccount:
+      type: reference
+      kind: substrate.reamde.dev/banking/account
+      displayName: Counterparty account
+      description: paired internal account when this transaction is an internal
+        transfer
+    counterpartyTransaction:
+      type: reference
+      kind: substrate.reamde.dev/banking/transaction
+      displayName: Counterparty transaction
+      description: matching leg of a paired internal transfer
+    sourceOrigin:
+      type: enum
+      displayName: Source origin
+      description: how this transaction entered the repository
+      values:
+        - value: provider
+          label: Bank sync
+        - value: import
+          label: Statement import
+        - value: manual
+          label: Manual
+    category:
+      type: string
+      displayName: Category
+      description: transaction category label, if classified
+    about:
+      type: reference
+      kind: any
+      displayName: About
+      description: who owns this transaction; absent means the repository's
+        owner
+    origin:
+      type: reference
+      kind: any
+      displayName: Origin
+      description: the provider record this transaction was built from
+    revision:
+      type: int
+      min: 0
+      displayName: Revision
+      description: rises with each rewrite from the upstream; a lower one
+        is refused
+    adapter:
+      type: string
+      displayName: Adapter
+      description: the function and version that wrote this row, `<package>@<version>`

@@ -1,0 +1,2697 @@
+# The Synci bundle: mirrors financial connections, accounts, balances and
+# transactions from Synci (synci.io) and adapts them into the canonical
+# `substrate.reamde.dev/banking` kinds.
+#
+# Supports both:
+#   - Managed Apps (`clientId` + `clientSecret` on `synci/config`, per-user
+#     portal links via `synciportal` + `POST /managed/v1/users/{id}/tokens`), and
+#   - Personal Access Tokens (`apiToken` on `synci/config`).
+#
+# This file is the SCHEMA closure (the atomic install unit). The optional
+# webhook signing secret sits in `settings.yaml`, and the delivery wiring lives
+# beside it in `triggers.yaml`.
+kind: substrate.reamde.dev/core/package
+metadata:
+  id: providers.substrate.reamde.dev/synci
+data:
+  authority: providers.substrate.reamde.dev
+  package: synci
+  dialect: 6
+  # 1: connections, financial accounts, balances, transactions, synciportal,
+  # syncisync, synciwebhook, and adaptsynci into substrate.reamde.dev/banking.
+  version: 1
+---
+kind: substrate.reamde.dev/core/bundle
+metadata:
+  id: providers.substrate.reamde.dev/synci
+data:
+  authority: providers.substrate.reamde.dev
+  package: synci
+  description: >-
+    Connect UK, European, and global bank accounts through Synci: mirrors
+    accounts, balances, and transactions into canonical banking records.
+  requires:
+    - substrate.reamde.dev/banking
+  inputs:
+    connector:
+      kind: providers.substrate.reamde.dev/synci/config
+      inject: functions
+      description: the Synci Managed App credentials or personal access token,
+        and the pinned API origin
+  installs:
+    - providers.substrate.reamde.dev/synci/config
+    - providers.substrate.reamde.dev/synci/account
+    - providers.substrate.reamde.dev/synci/connection
+    - providers.substrate.reamde.dev/synci/financialaccount
+    - providers.substrate.reamde.dev/synci/balance
+    - providers.substrate.reamde.dev/synci/transaction
+    - providers.substrate.reamde.dev/synci/synciportal
+    - providers.substrate.reamde.dev/synci/syncisync
+    - providers.substrate.reamde.dev/synci/synciwebhook
+    - providers.substrate.reamde.dev/synci/adaptsynci
+  modules:
+    synci_api.py: |
+      """Shared HTTP, origin-pinning, ISO 4217 money and date helpers for Synci."""
+
+      import base64
+      import datetime as _dt
+      import decimal
+      import email.utils
+      import ipaddress
+      import json
+      import urllib.error
+      import urllib.parse
+      import urllib.request
+
+      DEFAULT_API = "https://api.synci.io"
+      ORIGIN_HOST = "api.synci.io"
+      USER_AGENT = "substrate-synci/1.0"
+      SEALED_PREFIX = "substrate:sealsecret:v1:"
+
+      ACCOUNT_KIND = "providers.substrate.reamde.dev/synci/account"
+      CONNECTION_KIND = "providers.substrate.reamde.dev/synci/connection"
+      FIN_ACCOUNT_KIND = "providers.substrate.reamde.dev/synci/financialaccount"
+      BALANCE_KIND = "providers.substrate.reamde.dev/synci/balance"
+      TXN_KIND = "providers.substrate.reamde.dev/synci/transaction"
+
+      ZERO_DECIMALS = frozenset({
+          "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW",
+          "PYG", "RWF", "UGX", "UYI", "VND", "VUV", "XAF", "XOF", "XPF",
+      })
+      THREE_DECIMALS = frozenset({
+          "BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND",
+      })
+
+
+      class SynciAPIError(RuntimeError):
+          """Non-retryable Synci API response."""
+
+          def __init__(self, status, message):
+              super().__init__(message)
+              self.status = status
+
+
+      class SynciAuthError(SynciAPIError):
+          """401/403 from Synci: bad credentials or revoked/insufficient access."""
+
+
+      class SynciConflictError(SynciAPIError):
+          """409 from Synci: duplicate email or external_user_id."""
+
+
+      class SynciRateLimitError(SynciAPIError):
+          """429 from Synci: carries retry_at RFC 3339 string."""
+
+          def __init__(self, retry_at, message):
+              super().__init__(429, message)
+              self.retry_at = retry_at
+
+
+      class SynciTemporaryError(RuntimeError):
+          """Transient 408/5xx or network failure that may succeed on retry."""
+
+
+      class _NoRedirect(urllib.request.HTTPRedirectHandler):
+          def redirect_request(self, req, fp, code, msg, headers, newurl):
+              raise RuntimeError(
+                  "synci: unexpected redirect (%s) from %s; refused so "
+                  "credentials never leave the pinned origin" % (code, req.full_url)
+              )
+
+
+      _OPENER = urllib.request.build_opener(_NoRedirect())
+
+
+      def _is_loopback(host):
+          if not host:
+              return False
+          h = host.strip("[]").lower()
+          if h == "localhost":
+              return True
+          try:
+              return ipaddress.ip_address(h).is_loopback
+          except ValueError:
+              return False
+
+
+      def resolve_base(conf):
+          """Return the pinned Synci API origin with no trailing slash."""
+          raw = str((conf or {}).get("apiBase") or "").strip()
+          if not raw:
+              return DEFAULT_API
+          parsed = urllib.parse.urlparse(raw)
+          if parsed.username or parsed.password:
+              raise ValueError("synci: apiBase embeds credentials, which is refused")
+          if (parsed.path not in ("", "/")) or parsed.params or parsed.query or parsed.fragment:
+              raise ValueError("synci: apiBase carries a path or query (%s); name the origin alone" % raw)
+          scheme = (parsed.scheme or "").lower()
+          host = (parsed.hostname or "").lower()
+          port = parsed.port
+          if scheme == "https" and host == ORIGIN_HOST and port in (None, 443):
+              return DEFAULT_API
+          if scheme in ("http", "https") and _is_loopback(host):
+              netloc = "[%s]" % host if ":" in host else host
+              if port is not None:
+                  netloc = "%s:%d" % (netloc, port)
+              return "%s://%s" % (scheme, netloc)
+          raise ValueError(
+              "synci: apiBase %r is not the pinned provider origin (%s) or a loopback host"
+              % (raw, DEFAULT_API)
+          )
+
+
+      def basic_header(client_id, client_secret):
+          raw = ("%s:%s" % (client_id, client_secret)).encode("utf-8")
+          return "Basic " + base64.b64encode(raw).decode("ascii")
+
+
+      def now_iso():
+          return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+      def parse_iso(value):
+          """Parse an ISO 8601 / RFC 3339 date or datetime string into aware UTC datetime."""
+          if not value or not isinstance(value, str):
+              return None
+          s = value.strip()
+          if not s:
+              return None
+          if len(s) == 10 and s[4] == "-" and s[7] == "-":
+              s += "T00:00:00+00:00"
+          elif s.endswith("Z") or s.endswith("z"):
+              s = s[:-1] + "+00:00"
+          # Trim sub-microsecond digits for Python 3.9 compatibility.
+          dot = s.find(".")
+          if dot >= 0:
+              tz_pos = len(s)
+              for sep in ("+", "-"):
+                  idx = s.find(sep, dot)
+                  if idx > 0:
+                      tz_pos = min(tz_pos, idx)
+              frac = s[dot + 1:tz_pos]
+              if len(frac) > 6:
+                  s = s[:dot + 1] + frac[:6] + s[tz_pos:]
+          try:
+              dt = _dt.datetime.fromisoformat(s)
+          except ValueError:
+              return None
+          if dt.tzinfo is None:
+              dt = dt.replace(tzinfo=_dt.timezone.utc)
+          return dt.astimezone(_dt.timezone.utc)
+
+
+      def parse_revision(value):
+          """Convert an RFC 3339 timestamp to non-negative Unix milliseconds."""
+          dt = parse_iso(value)
+          if dt is None:
+              return None
+          ms = int(dt.timestamp() * 1000)
+          return max(ms, 1)
+
+
+      def _parse_retry_after(raw):
+          now = _dt.datetime.now(_dt.timezone.utc)
+          if raw:
+              s = str(raw).strip()
+              try:
+                  secs = max(int(float(s)), 1)
+                  return (now + _dt.timedelta(seconds=secs)).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+              except ValueError:
+                  try:
+                      dt = email.utils.parsedate_to_datetime(s)
+                      if dt is not None:
+                          if dt.tzinfo is None:
+                              dt = dt.replace(tzinfo=_dt.timezone.utc)
+                          return dt.astimezone(_dt.timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+                  except (TypeError, ValueError):
+                      pass
+          return (now + _dt.timedelta(seconds=60)).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+      def _error_detail(raw_bytes):
+          text = raw_bytes.decode("utf-8", errors="replace").strip()
+          if not text:
+              return ""
+          try:
+              obj = json.loads(text)
+          except ValueError:
+              return text[:300]
+          if isinstance(obj, dict):
+              parts = []
+              for key in ("code", "error", "message", "hint"):
+                  v = obj.get(key)
+                  if isinstance(v, str) and v.strip():
+                      parts.append(v.strip())
+              if parts:
+                  return ": ".join(parts)[:300]
+          return text[:300]
+
+
+      def request_json(method, url, headers=None, payload=None, timeout=30):
+          hdrs = {"Accept": "application/json", "User-Agent": USER_AGENT}
+          if headers:
+              hdrs.update(headers)
+          data = None
+          if payload is not None:
+              data = json.dumps(payload).encode("utf-8")
+              hdrs.setdefault("Content-Type", "application/json")
+          req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+          try:
+              with _OPENER.open(req, timeout=timeout) as resp:
+                  raw = resp.read()
+                  parsed = json.loads(raw.decode("utf-8")) if raw else {}
+                  return resp.status, dict(resp.headers.items()), parsed
+          except urllib.error.HTTPError as exc:
+              raw = exc.read()
+              detail = _error_detail(raw)
+              msg = "Synci returned HTTP %d%s" % (exc.code, (": " + detail) if detail else "")
+              if exc.code in (401, 403):
+                  raise SynciAuthError(exc.code, msg) from None
+              if exc.code == 409:
+                  raise SynciConflictError(exc.code, msg) from None
+              if exc.code == 429:
+                  retry_at = _parse_retry_after(exc.headers.get("Retry-After") if exc.headers else None)
+                  raise SynciRateLimitError(
+                      retry_at,
+                      "Synci rate limited requests until %s%s" % (retry_at, (": " + detail) if detail else ""),
+                  ) from None
+              if exc.code == 408 or exc.code >= 500:
+                  raise SynciTemporaryError(msg) from None
+              raise SynciAPIError(exc.code, msg) from None
+          except (urllib.error.URLError, TimeoutError, OSError) as exc:
+              raise SynciTemporaryError("Could not reach Synci: %s" % exc) from None
+          except ValueError as exc:
+              raise SynciTemporaryError("Synci returned invalid JSON: %s" % exc) from None
+
+
+      def ensure_managed_user(base, client_id, client_secret, email, external_user_id, name=None):
+          """Register a Managed App user or return the existing user_id on 409."""
+          auth = {"Authorization": basic_header(client_id, client_secret)}
+          body = {"email": email}
+          if external_user_id:
+              body["external_user_id"] = external_user_id
+          if name:
+              body["name"] = name
+          try:
+              _, _, res = request_json("POST", base + "/managed/v1/users", headers=auth, payload=body)
+              uid = res.get("user_id") or ((res.get("data") or {}).get("user_id") if isinstance(res.get("data"), dict) else None)
+              if not uid:
+                  raise SynciAPIError(500, "Synci user registration returned no user_id")
+              return str(uid)
+          except SynciConflictError:
+              for param, val in (("external_user_id", external_user_id), ("email", email)):
+                  if not val:
+                      continue
+                  q = urllib.parse.urlencode({param: val})
+                  _, _, listed = request_json("GET", base + "/managed/v1/users?" + q, headers=auth)
+                  rows = listed.get("data") or []
+                  if rows and isinstance(rows[0], dict):
+                      uid = rows[0].get("user_id") or rows[0].get("id")
+                      if uid:
+                          return str(uid)
+              raise SynciAPIError(409, "Synci reported a conflicting user but lookup returned no match") from None
+
+
+      def mint_user_token(base, client_id, client_secret, user_id):
+          """Mint a fresh short-lived Bearer access token for a Managed App user."""
+          auth = {"Authorization": basic_header(client_id, client_secret)}
+          _, _, res = request_json(
+              "POST",
+              base + "/managed/v1/users/%s/tokens" % urllib.parse.quote(str(user_id), safe=""),
+              headers=auth,
+          )
+          data = res.get("data") if isinstance(res.get("data"), dict) else res
+          tok = (data or {}).get("access_token")
+          if not tok:
+              raise SynciAPIError(500, "Synci token mint returned no access_token")
+          return str(tok)
+
+
+      def create_portal_session(base, client_id, client_secret, user_id, return_url=None,
+                                connection_id=None, institution_id=None, locale=None, theme=None):
+          """Create a 10-minute single-use hosted bank connection portal session."""
+          auth = {"Authorization": basic_header(client_id, client_secret)}
+          body = {}
+          if return_url:
+              body["return_url"] = str(return_url)
+          if connection_id:
+              body["connection_id"] = int(connection_id) if str(connection_id).isdigit() else str(connection_id)
+          if institution_id:
+              body["institution_id"] = int(institution_id) if str(institution_id).isdigit() else str(institution_id)
+          if locale:
+              body["locale"] = str(locale)
+          if theme:
+              body["theme"] = str(theme)
+          _, _, res = request_json(
+              "POST",
+              base + "/managed/v1/users/%s/portal-sessions" % urllib.parse.quote(str(user_id), safe=""),
+              headers=auth,
+              payload=body,
+          )
+          data = res.get("data") if isinstance(res.get("data"), dict) else res
+          url = (data or {}).get("url")
+          expires_at = (data or {}).get("expires_at")
+          if not url:
+              raise SynciAPIError(500, "Synci portal session returned no URL")
+          return {"url": str(url), "expires_at": str(expires_at or "")}
+
+
+      def decimal_str(value):
+          """Normalize numeric or string input to an exact non-scientific decimal string."""
+          if value is None or isinstance(value, bool):
+              return None
+          s = str(value).strip()
+          if not s:
+              return None
+          try:
+              d = decimal.Decimal(s)
+          except decimal.InvalidOperation:
+              return None
+          if not d.is_finite():
+              return None
+          txt = format(d, "f")
+          if "." in txt:
+              txt = txt.rstrip("0").rstrip(".")
+          return txt or "0"
+
+
+      def decimal_to_money(value, currency):
+          """Convert an exact decimal amount and ISO 4217 code to Substrate money."""
+          if value is None or isinstance(value, bool) or not currency:
+              return None
+          cur = str(currency).strip().upper()
+          if len(cur) != 3 or not cur.isalpha():
+              return None
+          s = str(value).strip()
+          if not s:
+              return None
+          try:
+              d = decimal.Decimal(s)
+          except decimal.InvalidOperation:
+              return None
+          if not d.is_finite():
+              return None
+          exp = 0 if cur in ZERO_DECIMALS else (3 if cur in THREE_DECIMALS else 2)
+          quant = decimal.Decimal(10) ** (-exp)
+          scaled = d.quantize(quant, rounding=decimal.ROUND_HALF_UP) * (10 ** exp)
+          return {"amount": int(scaled), "currency": cur}
+---
+# ---- config kind: connector input --------------------------------------------
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: providers.substrate.reamde.dev/synci/config
+data:
+  authority: providers.substrate.reamde.dev
+  package: synci
+  description: >-
+    Your Synci connection credentials and API origin. Supports Managed App
+    credentials (`clientId` and `clientSecret`) or a Personal Access Token
+    (`apiToken`) with the pinned API base URL.
+  purpose: internal
+  names:
+    singular: config
+  displayTemplate: Synci connection
+  properties:
+    clientId:
+      type: string
+      writer: person
+      displayName: Client ID
+      description: your Synci Managed App client UUID from Developers -> Apps
+    clientSecret:
+      type: secret
+      writer: person
+      displayName: Client secret
+      description: your Synci Managed App client secret (`oac_...`); sealed
+        at rest, injected only into Synci functions
+    apiToken:
+      type: secret
+      writer: person
+      displayName: Personal access token
+      description: optional Synci Personal Access Token for non-Managed personal
+        use; sealed at rest
+    apiBase:
+      type: url
+      default: https://api.synci.io
+      writer: person
+      displayName: API base URL
+      description: Synci API origin (`https://api.synci.io`, or a loopback
+        host for tests); any other origin is refused
+---
+# ---- account kind: one connected Synci user ----------------------------------
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: providers.substrate.reamde.dev/synci/account
+data:
+  authority: providers.substrate.reamde.dev
+  package: synci
+  description: >-
+    One Synci user account: owner toggles, cadence, hosted portal link state,
+    and sync cursors and health.
+  purpose: internal
+  names:
+    singular: account
+  traits:
+    - substrate.reamde.dev/core/accountconfig
+    - substrate.reamde.dev/core/sync
+  displayTemplate: "{displayName|email|managedUserId}"
+  properties:
+    # ---- accountconfig trait contract (dormant here) ------------------------
+    tokenRef:
+      type: secret
+      writer: system
+      displayName: Token reference
+      description: accountconfig trait contract; unused because Managed App
+        tokens are minted on demand or read from config.apiToken
+    tokenStatus:
+      type: string
+      writer: system
+      displayName: Connection status
+      description: accountconfig trait contract; sync health is tracked in
+        syncState and syncMessage
+    grantedScopes:
+      type: string
+      repeated: true
+      writer: system
+      displayName: Granted scopes
+      description: accountconfig trait contract; unused for Managed Apps
+    # ---- owner-controlled settings ------------------------------------------
+    displayName:
+      type: string
+      writer: person
+      displayName: Name
+      description: display name for this Synci user connection
+    email:
+      type: email
+      writer: person
+      displayName: Email
+      description: user email passed when registering a Synci Managed User
+    externalUserId:
+      type: string
+      writer: person
+      displayName: External user ID
+      description: optional caller correlation ID for Synci Managed Users
+    enabledConnections:
+      type: bool
+      default: true
+      writer: person
+      displayName: Connections
+      description: mirror financial bank connections and institution status
+    enabledAccounts:
+      type: bool
+      default: true
+      writer: person
+      displayName: Financial accounts
+      description: mirror bank, card, loan and investment accounts
+    enabledBalances:
+      type: bool
+      default: true
+      writer: person
+      displayName: Balances
+      description: mirror account balance snapshots
+    enabledTransactions:
+      type: bool
+      default: true
+      writer: person
+      displayName: Transactions
+      description: mirror posted and pending transactions
+    syncFrequency:
+      type: enum
+      values:
+        - value: "off"
+          label: Off
+        - value: hourly
+          label: Every hour
+        - value: every6h
+          label: Every 6 hours
+        - value: daily
+          label: Once a day
+      required: true
+      default: every6h
+      writer: person
+      displayName: Sync frequency
+      description: scheduled sync cadence (default every 6 hours)
+    backfillDepth:
+      type: enum
+      values:
+        - value: last30d
+          label: Last 30 days
+        - value: last90d
+          label: Last 90 days
+        - value: last1y
+          label: Last year
+        - value: all
+          label: Everything
+      required: true
+      default: all
+      writer: person
+      displayName: Backfill depth
+      description: how far back the initial transaction sync requests
+    syncRequestedAt:
+      type: datetime
+      writer: person
+      displayName: Sync requested
+      description: stamp this to request an immediate sync
+    syncPaused:
+      type: bool
+      writer: person
+      displayName: Paused
+      description: while true, scheduled and triggered syncs skip this account
+    # ---- connector-managed state and sync trait ------------------------------
+    managedUserId:
+      type: string
+      writer:
+        - function
+        - agent
+      displayName: Managed user ID
+      description: Synci Managed User UUID assigned by synciportal
+    portalUrl:
+      type: url
+      writer:
+        - function
+        - agent
+      displayName: Portal URL
+      description: most recent single-use Synci connection portal URL
+    portalExpiresAt:
+      type: datetime
+      writer:
+        - function
+        - agent
+      displayName: Portal expires at
+      description: expiry timestamp of the most recent portal session URL
+    webhookRequestedAt:
+      type: datetime
+      writer:
+        - function
+        - agent
+      displayName: Webhook sync requested
+      description: generation timestamp written by synciwebhook to queue an
+        immediate incremental sync
+    webhookAck:
+      type: datetime
+      writer:
+        - function
+        - agent
+      displayName: Webhook request acknowledged
+      description: last webhookRequestedAt acted on by syncisync
+    lastCompletedAt:
+      type: datetime
+      writer:
+        - function
+        - agent
+      displayName: Last completed
+      description: when a full sync walk last finished without parking
+    retryNotBefore:
+      type: datetime
+      writer:
+        - function
+        - agent
+      displayName: Retry not before
+      description: rate-limit hold timestamp from Synci Retry-After headers
+    syncCursors:
+      type: datetime
+      keyed: true
+      keyPattern: camel
+      writer:
+        - function
+        - agent
+      displayName: Sync cursors
+      description: per-stage watermark timestamps
+    syncPending:
+      type: json
+      writer:
+        - function
+        - agent
+      displayName: Pending walk
+      description: checkpoint of an unfinished multi-page walk
+    syncStatus:
+      type: string
+      writer:
+        - function
+        - agent
+      displayName: Sync status
+      description: human-readable status summary from the last sync attempt
+    syncState:
+      type: string
+      writer:
+        - function
+        - agent
+      displayName: Sync state
+      description: "never | running | ok | erroring | throttled"
+    syncMessage:
+      type: string
+      writer:
+        - function
+        - agent
+      displayName: Sync message
+      description: summary sentence of the latest sync outcome or warning
+    lastSyncedAt:
+      type: datetime
+      writer:
+        - function
+        - agent
+      displayName: Last synced
+      description: when the last sync attempt finished
+    lastSyncStartedAt:
+      type: datetime
+      writer:
+        - function
+        - agent
+      displayName: Last sync started
+      description: when the latest sync run started
+    lastSyncDurationMs:
+      type: int
+      writer:
+        - function
+        - agent
+      displayName: Last sync duration (ms)
+      description: duration of the last sync run in milliseconds
+    syncRequestedAck:
+      type: datetime
+      writer:
+        - function
+        - agent
+      displayName: Sync request acknowledged
+      description: last syncRequestedAt acted on by syncisync
+    syncProgress:
+      type: json
+      writer:
+        - function
+        - agent
+      displayName: Sync progress
+      description: progress phase and stage counts for the active walk
+    syncError:
+      type: string
+      writer:
+        - function
+        - agent
+      displayName: Sync error
+      description: error message from the last failed sync
+    syncErrorAt:
+      type: datetime
+      writer:
+        - function
+        - agent
+      displayName: Sync error at
+      description: timestamp when syncError was recorded
+    syncStreams:
+      type: json
+      writer:
+        - function
+        - agent
+      displayName: Sync streams
+      description: per-stream status map
+---
+# ---- mirror: financial connection --------------------------------------------
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: providers.substrate.reamde.dev/synci/connection
+data:
+  authority: providers.substrate.reamde.dev
+  package: synci
+  description: >-
+    A bank or brokerage connection held in Synci. Carries institution metadata,
+    Open Banking consent expiry, link health and sync state.
+  purpose: supporting
+  names:
+    singular: connection
+  label:
+    singular: Synci connection
+    plural: Synci connections
+  displayTemplate: "{institutionName|connectionId}"
+  properties:
+    account:
+      type: reference
+      kind: providers.substrate.reamde.dev/synci/account
+      required: true
+      onDelete: cascade
+      displayName: Synci account
+      description: the connected Synci account owning this connection
+    connectionId:
+      type: string
+      required: true
+      displayName: Connection ID
+      description: Synci financial_connection ID
+    institutionId:
+      type: string
+      displayName: Institution ID
+      description: Synci institution ID
+    institutionName:
+      type: string
+      displayName: Institution
+      description: bank or institution display name
+    institutionBic:
+      type: string
+      displayName: Institution BIC
+      description: ISO 9362 BIC of the connected institution
+    institutionCountry:
+      type: string
+      displayName: Country
+      description: ISO 3166-1 alpha-2 country code of the institution
+    institutionExternalId:
+      type: string
+      displayName: External institution ID
+      description: upstream integrator identifier, such as MONZO_MONZGB2L
+    institutionLogo:
+      type: url
+      displayName: Institution logo
+      description: institution logo URL reported by Synci
+    integrator:
+      type: string
+      displayName: Integrator
+      description: upstream Open Banking rail (GOCARDLESS, SNAPTRADE, DEMO,
+        etc.)
+    region:
+      type: string
+      displayName: Region
+      description: integrator region reported by Synci
+    enabled:
+      type: bool
+      displayName: Enabled
+      description: whether this connection is enabled in Synci
+    status:
+      type: string
+      displayName: Status
+      description: connection status reported by Synci (CONNECTED, EXPIRED,
+        etc.)
+    statusMessage:
+      type: string
+      displayName: Status message
+      description: detailed status message from Synci or the bank
+    healthStatus:
+      type: string
+      displayName: Health
+      description: connection health state reported by Synci
+    healthMessage:
+      type: string
+      displayName: Health message
+      description: upstream integrator health message, if unhealthy
+    failureCount:
+      type: int
+      displayName: Failure count
+      description: consecutive sync failure count reported by Synci
+    consentExpiresAt:
+      type: datetime
+      displayName: Consent expires at
+      description: when the Open Banking consent must be renewed
+    maxHistoricalDays:
+      type: int
+      displayName: Max historical days
+      description: maximum transaction history depth permitted by the institution
+    accessValidForDays:
+      type: int
+      displayName: Consent validity (days)
+      description: length of one bank consent window in days
+    accountsLastSyncedAt:
+      type: datetime
+      displayName: Accounts last synced
+      description: when Synci last refreshed accounts under this connection
+    activatedAt:
+      type: datetime
+      displayName: Activated at
+      description: when user authorization succeeded
+    setupPending:
+      type: bool
+      displayName: Setup pending
+      description: whether initial account selection/setup is still pending
+    renewalPending:
+      type: bool
+      displayName: Renewal pending
+      description: whether a consent renewal is currently in flight
+    createdAt:
+      type: datetime
+      displayName: Created at
+      description: when Synci created the connection record
+    updatedAt:
+      type: datetime
+      displayName: Updated at
+      description: when Synci last updated the connection record
+---
+# ---- mirror: financial account -----------------------------------------------
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: providers.substrate.reamde.dev/synci/financialaccount
+data:
+  authority: providers.substrate.reamde.dev
+  package: synci
+  description: >-
+    A financial account mirrored from Synci. Covers current accounts, savings,
+    pots, credit cards and brokerage accounts.
+  purpose: primary
+  names:
+    singular: financialaccount
+  label:
+    singular: Synci account
+    plural: Synci accounts
+  displayTemplate: "{customName|displayName|name|details|mask|financialAccountId}"
+  properties:
+    account:
+      type: reference
+      kind: providers.substrate.reamde.dev/synci/account
+      required: true
+      onDelete: cascade
+      displayName: Synci account
+      description: the connected Synci user owning this financial account
+    connection:
+      type: reference
+      kind: providers.substrate.reamde.dev/synci/connection
+      displayName: Connection
+      description: mirrored Synci connection supplying this account
+    financialAccountId:
+      type: string
+      required: true
+      displayName: Financial account ID
+      description: Synci financial_account ID
+    financialConnectionId:
+      type: string
+      displayName: Financial connection ID
+      description: upstream Synci financial_connection_id
+    integrator:
+      type: string
+      displayName: Integrator
+      description: upstream Open Banking rail
+    accountCategory:
+      type: string
+      displayName: Category
+      description: Synci account category (BANK, CARD, LOAN, INVESTMENT)
+    rawType:
+      type: string
+      displayName: Raw type
+      description: provider sub-type label when supplied
+    cashAccountType:
+      type: string
+      displayName: Cash account type
+      description: ISO 20022 cash account code reported by bank (e.g. CACC,
+        SVGS)
+    accountUsage:
+      type: string
+      displayName: Account usage
+      description: ISO 20022 usage code (PRIV or ORGA)
+    currency:
+      type: string
+      displayName: Currency
+      description: ISO 4217 currency code
+    name:
+      type: string
+      displayName: Name
+      description: account or pot name reported by the bank
+    customName:
+      type: string
+      displayName: Custom name
+      description: custom label set in Synci
+    displayName:
+      type: string
+      displayName: Display name
+      description: formatted display name reported by Synci
+    institutionName:
+      type: string
+      displayName: Institution name
+      description: bank name when provided on the account row
+    productName:
+      type: string
+      displayName: Product name
+      description: bank product name
+    details:
+      type: string
+      displayName: Details
+      description: secondary label such as Joint Account or Personal Pot
+    mask:
+      type: string
+      displayName: Account mask
+      description: trailing digits of the account or card number
+    iban:
+      type: string
+      displayName: IBAN
+      description: IBAN when sensitive:read scope is granted
+    bban:
+      type: string
+      displayName: BBAN
+      description: BBAN when sensitive:read scope is granted
+    scan:
+      type: string
+      displayName: Sort code & account number
+      description: UK SCAN (sort code + account number) when sensitive:read
+        is granted
+    ownerName:
+      type: string
+      displayName: Owner name
+      description: account holder name when sensitive:read is granted
+    enabled:
+      type: bool
+      displayName: Enabled
+      description: whether this account is enabled for syncing
+    live:
+      type: bool
+      displayName: Live
+      description: true for real bank accounts, false for demo or manual
+    leftOutOfConsent:
+      type: bool
+      displayName: Left out of consent
+      description: true if excluded by the user during bank consent
+    healthStatus:
+      type: string
+      displayName: Health
+      description: account sync health reported by Synci
+    healthMessage:
+      type: string
+      displayName: Health message
+      description: upstream integrator message if unhealthy
+    failureCount:
+      type: int
+      displayName: Failure count
+      description: consecutive account sync failure count
+    availableBalance:
+      type: decimal
+      displayName: Available balance
+      description: latest available balance summary reported on the account
+    availableBalanceType:
+      type: string
+      displayName: Available balance type
+      description: ISO balance type for availableBalance
+    clearedBalance:
+      type: decimal
+      displayName: Cleared balance
+      description: latest cleared/booked balance summary reported on the account
+    clearedBalanceType:
+      type: string
+      displayName: Cleared balance type
+      description: ISO balance type for clearedBalance
+    balanceReferenceDate:
+      type: date
+      displayName: Balance date
+      description: reference date of the account summary balance
+    detailsLastSyncedAt:
+      type: datetime
+      displayName: Details last synced
+      description: when account details last synced
+    balancesLastSyncedAt:
+      type: datetime
+      displayName: Balances last synced
+      description: when account balances last synced
+    transactionsLastSyncedAt:
+      type: datetime
+      displayName: Transactions last synced
+      description: when transactions last synced
+    transactionsBackfillCursor:
+      type: date
+      displayName: Backfill cursor
+      description: earliest date reached so far during historical backfill
+    createdAt:
+      type: datetime
+      displayName: Created at
+      description: when Synci created this account row
+    updatedAt:
+      type: datetime
+      displayName: Updated at
+      description: when Synci last updated this account row
+---
+# ---- mirror: balance snapshot ------------------------------------------------
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: providers.substrate.reamde.dev/synci/balance
+data:
+  authority: providers.substrate.reamde.dev
+  package: synci
+  description: >-
+    An account balance entry mirrored from Synci. Synced from `/api/v1/finance/accounts/{id}/balances`.
+  purpose: supporting
+  names:
+    singular: balance
+  label:
+    singular: Synci balance
+    plural: Synci balances
+  displayTemplate: "{balanceType|balanceId}"
+  properties:
+    account:
+      type: reference
+      kind: providers.substrate.reamde.dev/synci/account
+      required: true
+      onDelete: cascade
+      displayName: Synci account
+      description: the connected Synci user owning this balance
+    financialAccount:
+      type: reference
+      kind: providers.substrate.reamde.dev/synci/financialaccount
+      displayName: Financial account
+      description: mirrored Synci financial account
+    balanceId:
+      type: string
+      required: true
+      displayName: Balance ID
+      description: Synci balance record ID
+    financialAccountId:
+      type: string
+      displayName: Financial account ID
+      description: upstream Synci financial_account_id
+    amount:
+      type: decimal
+      displayName: Amount
+      description: exact signed balance amount reported by Synci
+    currency:
+      type: string
+      displayName: Currency
+      description: ISO 4217 currency code
+    balanceType:
+      type: string
+      displayName: Balance type
+      description: raw Synci/ISO balance type (e.g. INTERIM_AVAILABLE)
+    category:
+      type: string
+      displayName: Category
+      description: balance category (AVAILABLE, CLEARED, INFORMATIONAL, OTHER)
+    referenceDate:
+      type: datetime
+      displayName: Reference date
+      description: effective timestamp or date of this balance
+    creditLimitIncluded:
+      type: bool
+      displayName: Credit limit included
+      description: whether an overdraft or credit limit is included
+    lastCommittedEntryRef:
+      type: string
+      displayName: Last committed entry ref
+      description: reference of the last transaction included in this balance
+    integratorLastChangedAt:
+      type: datetime
+      displayName: Provider updated at
+      description: timestamp reported by the bank or integrator
+    createdAt:
+      type: datetime
+      displayName: Created at
+      description: when Synci created this balance entry
+    updatedAt:
+      type: datetime
+      displayName: Updated at
+      description: when Synci last updated this balance entry
+---
+# ---- mirror: transaction -----------------------------------------------------
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: providers.substrate.reamde.dev/synci/transaction
+data:
+  authority: providers.substrate.reamde.dev
+  package: synci
+  description: >-
+    A posted or pending transaction mirrored from Synci. Synced from `/api/v1/finance/transactions`.
+  purpose: primary
+  names:
+    singular: transaction
+  label:
+    singular: Synci transaction
+    plural: Synci transactions
+  displayTemplate: "{mappedPayee|creditorName|debtorName|mappedDescription|transactionId}"
+  properties:
+    account:
+      type: reference
+      kind: providers.substrate.reamde.dev/synci/account
+      required: true
+      onDelete: cascade
+      displayName: Synci account
+      description: the connected Synci user owning this transaction
+    financialAccount:
+      type: reference
+      kind: providers.substrate.reamde.dev/synci/financialaccount
+      displayName: Financial account
+      description: mirrored Synci financial account
+    transactionId:
+      type: string
+      required: true
+      displayName: Transaction ID
+      description: Synci transaction ID
+    financialAccountId:
+      type: string
+      displayName: Financial account ID
+      description: upstream Synci financial_account_id
+    amount:
+      type: decimal
+      displayName: Amount
+      description: exact signed transaction amount (negative outflow, positive
+        inflow)
+    currency:
+      type: string
+      displayName: Currency
+      description: ISO 4217 currency code
+    booked:
+      type: bool
+      displayName: Booked
+      description: true when booked/settled, false when pending
+    origin:
+      type: string
+      displayName: Origin
+      description: Synci origin (PROVIDER, IMPORT, MANUAL, etc.)
+    entryType:
+      type: string
+      displayName: Entry type
+      description: Synci entry type for investment/loan entries
+    bookingDate:
+      type: date
+      displayName: Booking date
+      description: civil booking date (YYYY-MM-DD)
+    bookingDatetime:
+      type: datetime
+      displayName: Booking time
+      description: RFC 3339 booking timestamp
+    valueDate:
+      type: date
+      displayName: Value date
+      description: civil value date (YYYY-MM-DD)
+    valueDatetime:
+      type: datetime
+      displayName: Value time
+      description: RFC 3339 value timestamp
+    mappedDate:
+      type: date
+      displayName: Mapped date
+      description: date resolved by Synci field mapping
+    mappedPayee:
+      type: string
+      displayName: Mapped payee
+      description: counterparty name resolved by Synci field mapping
+    mappedDescription:
+      type: string
+      displayName: Mapped description
+      description: description resolved by Synci field mapping
+    creditorName:
+      type: string
+      displayName: Creditor name
+      description: creditor name reported by the bank
+    creditorIban:
+      type: string
+      displayName: Creditor IBAN
+      description: creditor IBAN when available
+    creditorBban:
+      type: string
+      displayName: Creditor BBAN
+      description: creditor BBAN when available
+    creditorMaskedPan:
+      type: string
+      displayName: Creditor masked PAN
+      description: creditor masked card number
+    debtorName:
+      type: string
+      displayName: Debtor name
+      description: debtor name reported by the bank
+    debtorIban:
+      type: string
+      displayName: Debtor IBAN
+      description: debtor IBAN when available
+    debtorBban:
+      type: string
+      displayName: Debtor BBAN
+      description: debtor BBAN when available
+    debtorMaskedPan:
+      type: string
+      displayName: Debtor masked PAN
+      description: debtor masked card number
+    remittanceUnstructured:
+      type: string
+      displayName: Remittance text
+      description: unstructured remittance narrative
+    remittanceStructured:
+      type: string
+      repeated: true
+      displayName: Structured remittance
+      description: structured remittance lines
+    merchantCategoryCode:
+      type: string
+      displayName: MCC
+      description: ISO 18245 merchant category code
+    bankTransactionCode:
+      type: string
+      displayName: Bank transaction code
+      description: ISO 20022 bank transaction code
+    proprietaryBankTransactionCode:
+      type: string
+      displayName: Proprietary bank code
+      description: bank proprietary transaction code
+    exchangeSourceCurrency:
+      type: string
+      displayName: FX source currency
+      description: ISO 4217 source currency before FX conversion
+    exchangeTargetCurrency:
+      type: string
+      displayName: FX target currency
+      description: ISO 4217 settled currency
+    exchangeUnitCurrency:
+      type: string
+      displayName: FX unit currency
+      description: ISO 4217 base unit currency for exchangeRate
+    exchangeRate:
+      type: decimal
+      displayName: FX rate
+      description: exact exchange rate reported by the bank
+    instructedAmount:
+      type: decimal
+      displayName: Instructed amount
+      description: original amount before FX conversion
+    instructedCurrency:
+      type: string
+      displayName: Instructed currency
+      description: ISO 4217 currency of instructedAmount
+    institutionTransactionId:
+      type: string
+      displayName: Institution transaction ID
+      description: bank-assigned transaction identifier
+    integratorTransactionId:
+      type: string
+      displayName: Integrator transaction ID
+      description: Open Banking integrator transaction ID
+    endToEndId:
+      type: string
+      displayName: End-to-end ID
+      description: ISO 20022 EndToEndId
+    entryReference:
+      type: string
+      displayName: Entry reference
+      description: bank entry reference
+    mandateId:
+      type: string
+      displayName: Mandate ID
+      description: Direct Debit mandate ID
+    counterpartyFinancialAccountId:
+      type: string
+      displayName: Counterparty account ID
+      description: paired Synci financial_account_id for internal transfers
+    counterpartyTransactionId:
+      type: string
+      displayName: Counterparty transaction ID
+      description: paired Synci transaction_id for internal transfers
+    counterpartyPairingStatus:
+      type: string
+      displayName: Pairing status
+      description: internal transfer pairing status (PENDING, PAIRED, EXPIRED)
+    enrichedMerchantName:
+      type: string
+      displayName: Enriched merchant
+      description: enriched merchant name when Synci enrichment is active
+    enrichedCategory:
+      type: string
+      displayName: Enriched category
+      description: enriched category when Synci enrichment is active
+    createdAt:
+      type: datetime
+      displayName: Created at
+      description: when Synci created this transaction row
+    updatedAt:
+      type: datetime
+      displayName: Updated at
+      description: when Synci last updated this transaction row
+---
+# ---- function 1: register managed user & mint hosted portal URL -------------
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: providers.substrate.reamde.dev/synci/synciportal
+data:
+  authority: providers.substrate.reamde.dev
+  package: synci
+  description: >-
+    Register a Synci Managed User if needed and mint a 10-minute single-use
+    hosted bank connection portal URL (`portalUrl`) for connecting or renewing
+    bank accounts.
+  runtime: python
+  timeout: PT30S
+  effect: write
+  arguments:
+    - name: account
+      type: string
+      description: ID of the synci/account record; optional when only one
+        account exists
+    - name: connectionId
+      type: string
+      description: optional Synci connection ID to jump directly into consent
+        renewal
+    - name: institutionId
+      type: string
+      description: optional Synci institution ID to skip the bank picker
+    - name: returnUrl
+      type: string
+      description: optional return URL overriding the Managed App default
+    - name: locale
+      type: string
+      description: optional BCP 47 language tag for the portal UI
+    - name: theme
+      type: string
+      description: optional portal theme (light, dark or system)
+  returns:
+    - name: userId
+      type: string
+      required: true
+    - name: url
+      type: string
+      required: true
+    - name: expiresAt
+      type: string
+      required: true
+  permissions:
+    reads:
+      kinds:
+        - providers.substrate.reamde.dev/synci/account
+    writes:
+      - providers.substrate.reamde.dev/synci/account
+    network:
+      - "api.synci.io"
+      - "127.0.0.1"
+      - "localhost"
+  source: |
+    """Register a Synci Managed User and mint a hosted portal URL."""
+
+    from synci_api import (
+        ACCOUNT_KIND,
+        SEALED_PREFIX,
+        create_portal_session,
+        ensure_managed_user,
+        resolve_base,
+    )
+
+
+    def _pick_account(host, account_id):
+        if account_id:
+            rec = host.records.get(ACCOUNT_KIND, account_id)
+            if rec is None:
+                raise RuntimeError("synciportal: no synci/account found at %r" % account_id)
+            return rec
+        page = host.records.list([ACCOUNT_KIND], first=2)
+        rows = page.get("records") or []
+        if not rows:
+            raise RuntimeError(
+                "synciportal: create a synci/account record with your email first"
+            )
+        if len(rows) > 1:
+            raise RuntimeError(
+                "synciportal: more than one synci/account exists; pass `account`"
+            )
+        return rows[0]
+
+
+    def main(input, host):
+        cfg = input.get("config") or {}
+        conf = (((cfg.get("inputs") or {}).get("connector") or {}).get("properties")) or {}
+        client_id = str(conf.get("clientId") or "").strip()
+        client_secret = str(conf.get("clientSecret") or "").strip()
+        if not client_id or not client_secret:
+            raise RuntimeError(
+                "synciportal: clientId and clientSecret must be set on synci/config"
+            )
+        if client_secret.startswith(SEALED_PREFIX):
+            raise RuntimeError(
+                "synciportal: clientSecret arrived sealed; store it on synci/config"
+            )
+        base = resolve_base(conf)
+        args = input.get("args") or {}
+        acct = _pick_account(host, str(args.get("account") or "").strip())
+        aid = acct["id"]
+        props = acct.get("properties") or {}
+        user_id = str(props.get("managedUserId") or "").strip()
+        if not user_id:
+            email = str(props.get("email") or "").strip()
+            if not email:
+                raise RuntimeError(
+                    "synciportal: set `email` on synci/account %s before opening a portal" % aid
+                )
+            ext_id = str(props.get("externalUserId") or aid).strip()
+            name = str(props.get("displayName") or "").strip() or None
+            user_id = ensure_managed_user(base, client_id, client_secret, email, ext_id, name=name)
+
+        session = create_portal_session(
+            base,
+            client_id,
+            client_secret,
+            user_id,
+            return_url=str(args.get("returnUrl") or "").strip() or None,
+            connection_id=str(args.get("connectionId") or "").strip() or None,
+            institution_id=str(args.get("institutionId") or "").strip() or None,
+            locale=str(args.get("locale") or "").strip() or None,
+            theme=str(args.get("theme") or "").strip() or None,
+        )
+        host.effects.patch(
+            ACCOUNT_KIND,
+            aid,
+            properties={
+                "managedUserId": user_id,
+                "portalUrl": session["url"],
+                "portalExpiresAt": session["expires_at"] or None,
+            },
+        )
+        return {
+            "output": {
+                "userId": user_id,
+                "url": session["url"],
+                "expiresAt": session["expires_at"],
+            }
+        }
+---
+# ---- function 2: paged sync of connections, accounts, balances & transactions
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: providers.substrate.reamde.dev/synci/syncisync
+data:
+  authority: providers.substrate.reamde.dev
+  package: synci
+  description: >-
+    Sync Synci connections, financial accounts, balances and transactions
+    in bounded paged hops into the `synci` mirror kinds.
+  runtime: python
+  timeout: PT60S
+  permissions:
+    reads:
+      kinds:
+        - providers.substrate.reamde.dev/synci/account
+        - providers.substrate.reamde.dev/synci/connection
+        - providers.substrate.reamde.dev/synci/financialaccount
+      budgets:
+        calls: 200
+        rows: 2000
+    writes:
+      - providers.substrate.reamde.dev/synci/account
+      - providers.substrate.reamde.dev/synci/connection
+      - providers.substrate.reamde.dev/synci/financialaccount
+      - providers.substrate.reamde.dev/synci/balance
+      - providers.substrate.reamde.dev/synci/transaction
+    network:
+      - "api.synci.io"
+      - "127.0.0.1"
+      - "localhost"
+  source: |
+    """Synci mirror sync — bounded multi-stage paged walk per account."""
+
+    import datetime as _dt
+    import time as _time
+    import urllib.parse
+
+    from synci_api import (
+        ACCOUNT_KIND,
+        BALANCE_KIND,
+        CONNECTION_KIND,
+        FIN_ACCOUNT_KIND,
+        SEALED_PREFIX,
+        TXN_KIND,
+        SynciAPIError,
+        SynciRateLimitError,
+        SynciTemporaryError,
+        decimal_str,
+        mint_user_token,
+        parse_iso,
+        request_json,
+    )
+    from synci_api import (
+        resolve_base as _resolve_base,
+    )
+
+    CADENCE_SECONDS = {
+        "off": None,
+        "hourly": 3600,
+        "every6h": 21600,
+        "daily": 86400,
+    }
+    BACKFILL_DAYS = {
+        "last30d": 30,
+        "last90d": 90,
+        "last1y": 365,
+        "all": None,
+    }
+    OVERLAP_DAYS = 14
+    REASON_MAX = 500
+    HOP_REQUESTS = 10
+    HOP_SECONDS = 20.0
+    # Synci refuses page numbers past about 20 with `page_too_deep`, and offers
+    # no cursor, so a transaction walk sorts newest first and, every
+    # TXN_WINDOW_PAGES pages, closes its window at the oldest booking date seen
+    # and starts again at page 1. The boundary day is read twice; ids are stable.
+    TXN_WINDOW_PAGES = 10
+    # A wait Synci names within this many seconds is the host's to retry: the
+    # delivery resumes from its last continuation after 15s, 30s, 1m and on.
+    # A longer one is stamped on the account for the schedule to honour, so a
+    # long throttle never spends the host's retries and parks the delivery.
+    SHORT_THROTTLE_SECONDS = 600
+
+
+    def _raise_if_short_throttle(host, exc):
+        retry_at = parse_iso(exc.retry_at) if exc.retry_at else None
+        now_dt = _dt.datetime.now(_dt.timezone.utc)
+        if retry_at is None or (retry_at - now_dt).total_seconds() <= SHORT_THROTTLE_SECONDS:
+            raise host.Temporary(str(exc)) from None
+
+
+    def _opt_str(val):
+        if val is None or isinstance(val, bool):
+            return None
+        s = str(val).strip()
+        return s or None
+
+
+    def _opt_date(val):
+        s = _opt_str(val)
+        if not s:
+            return None
+        return s[:10] if len(s) >= 10 and s[4] == "-" and s[7] == "-" else None
+
+
+    def _opt_int(val):
+        if val is None or isinstance(val, bool):
+            return None
+        try:
+            return int(val)
+        except (TypeError, ValueError):
+            return None
+
+
+    def _compact(props):
+        return {k: v for k, v in props.items() if v is not None}
+
+
+    def _row_id(host, aid, kind_word, upstream_id):
+        return host.ids.external("synci", aid, "%s/%s" % (kind_word, upstream_id))
+
+
+    def _has_more(resp, current_page):
+        links = resp.get("links") or {}
+        if links.get("next"):
+            return True
+        meta = resp.get("meta") or {}
+        last_page = _opt_int(meta.get("last_page"))
+        curr = _opt_int(meta.get("current_page")) or current_page
+        return bool(last_page is not None and curr < last_page)
+
+
+    def _due(props, now_dt):
+        if props.get("syncPaused"):
+            return False
+        if props.get("syncPending"):
+            return True
+        retry_at = parse_iso(props.get("retryNotBefore"))
+        if retry_at and retry_at > now_dt:
+            return False
+        freq = props.get("syncFrequency") or "every6h"
+        secs = CADENCE_SECONDS.get(freq)
+        if secs is None:
+            return False
+        last = parse_iso(props.get("lastSyncedAt"))
+        if last is None:
+            return True
+        return (now_dt - last).total_seconds() >= secs
+
+
+    def _stages_for(props):
+        stages = []
+        if props.get("enabledConnections", True):
+            stages.append("connections")
+        if props.get("enabledAccounts", True):
+            stages.append("accounts")
+        if props.get("enabledBalances", True):
+            stages.append("balances")
+        if props.get("enabledTransactions", True):
+            stages.append("transactions")
+        return stages
+
+
+    def _booking_date_after(props, now_dt):
+        last_done = parse_iso(props.get("lastCompletedAt"))
+        if last_done is not None:
+            since = (last_done - _dt.timedelta(days=OVERLAP_DAYS)).date()
+            return since.strftime("%Y-%m-%d")
+        depth = props.get("backfillDepth") or "all"
+        days = BACKFILL_DAYS.get(depth)
+        if days is None:
+            return None
+        return (now_dt - _dt.timedelta(days=days)).date().strftime("%Y-%m-%d")
+
+
+    def _auth_token(base, conf, acct_props):
+        api_token = _opt_str(conf.get("apiToken"))
+        if api_token and api_token.startswith(SEALED_PREFIX):
+            raise RuntimeError("synci: apiToken arrived sealed; set it on synci/config")
+        client_id = _opt_str(conf.get("clientId"))
+        client_secret = _opt_str(conf.get("clientSecret"))
+        if client_secret and client_secret.startswith(SEALED_PREFIX):
+            raise RuntimeError("synci: clientSecret arrived sealed; set it on synci/config")
+        managed_user_id = _opt_str(acct_props.get("managedUserId"))
+        if client_id and client_secret and managed_user_id:
+            return mint_user_token(base, client_id, client_secret, managed_user_id)
+        if api_token:
+            return api_token
+        return None
+
+
+    def _map_connection(aid, raw):
+        inst = raw.get("institution") if isinstance(raw.get("institution"), dict) else {}
+        health = raw.get("health") if isinstance(raw.get("health"), dict) else {}
+        return _compact({
+            "account": aid,
+            "connectionId": str(raw["id"]),
+            "institutionId": _opt_str(raw.get("institution_id") or inst.get("id")),
+            "institutionName": _opt_str(inst.get("name") or raw.get("institution_name")),
+            "institutionBic": _opt_str(inst.get("bic")),
+            "institutionCountry": _opt_str(inst.get("country")),
+            "institutionExternalId": _opt_str(inst.get("external_id")),
+            "institutionLogo": _opt_str(inst.get("logo")),
+            "integrator": _opt_str(raw.get("integrator") or inst.get("integrator")),
+            "region": _opt_str(raw.get("region") or inst.get("region")),
+            "enabled": raw.get("enabled") if isinstance(raw.get("enabled"), bool) else None,
+            "status": _opt_str(raw.get("status")),
+            "statusMessage": _opt_str(raw.get("status_message")),
+            "healthStatus": _opt_str(health.get("status")),
+            "healthMessage": _opt_str(health.get("integrator_message") or health.get("transient_message")),
+            "failureCount": _opt_int(health.get("failure_count")),
+            "consentExpiresAt": _opt_str(raw.get("consent_expires_at")),
+            "maxHistoricalDays": _opt_int(raw.get("max_historical_days") or inst.get("max_historical_days")),
+            "accessValidForDays": _opt_int(raw.get("access_valid_for_days") or inst.get("max_access_valid_for_days")),
+            "accountsLastSyncedAt": _opt_str(raw.get("accounts_last_synced_at")),
+            "activatedAt": _opt_str(raw.get("activated_at")),
+            "setupPending": raw.get("setup_pending") if isinstance(raw.get("setup_pending"), bool) else None,
+            "renewalPending": raw.get("renewal_pending") if isinstance(raw.get("renewal_pending"), bool) else None,
+            "createdAt": _opt_str(raw.get("created_at")),
+            "updatedAt": _opt_str(raw.get("updated_at")),
+        })
+
+
+    def _pick_cleared_balance(bal_obj):
+        if not isinstance(bal_obj, dict):
+            return None, None, None
+        cleared_type = _opt_str(bal_obj.get("cleared_type"))
+        cleared_amt = bal_obj.get("cleared")
+        ref_date = None
+        for entry in bal_obj.get("by_type") or []:
+            if not isinstance(entry, dict):
+                continue
+            if ref_date is None:
+                ref_date = _opt_date(entry.get("reference_date"))
+            if cleared_amt is None and str(entry.get("category") or "").upper() == "CLEARED":
+                cleared_amt = entry.get("amount")
+                if not cleared_type:
+                    cleared_type = _opt_str(entry.get("type"))
+                ref_date = _opt_date(entry.get("reference_date")) or ref_date
+        return decimal_str(cleared_amt), cleared_type, ref_date
+
+
+    def _map_fin_account(host, aid, raw):
+        health = raw.get("health") if isinstance(raw.get("health"), dict) else {}
+        bal = raw.get("balance") if isinstance(raw.get("balance"), dict) else {}
+        conn_id = _opt_str(raw.get("financial_connection_id"))
+        conn_ref = _row_id(host, aid, "connection", conn_id) if conn_id else None
+        cleared_amt, cleared_type, ref_date = _pick_cleared_balance(bal)
+        if not ref_date:
+            for entry in bal.get("by_type") or []:
+                if isinstance(entry, dict) and _opt_date(entry.get("reference_date")):
+                    ref_date = _opt_date(entry.get("reference_date"))
+                    break
+        avail_amt = decimal_str(bal.get("available"))
+        if avail_amt is None and isinstance(raw.get("cash_balance"), dict):
+            avail_amt = decimal_str(raw["cash_balance"].get("amount"))
+        return _compact({
+            "account": aid,
+            "connection": conn_ref,
+            "financialAccountId": str(raw["id"]),
+            "financialConnectionId": conn_id,
+            "integrator": _opt_str(raw.get("integrator")),
+            "accountCategory": _opt_str(raw.get("account_category")),
+            "rawType": _opt_str(raw.get("raw_type")),
+            "cashAccountType": _opt_str(raw.get("cash_account_type")),
+            "accountUsage": _opt_str(raw.get("account_usage")),
+            "currency": _opt_str(raw.get("currency") or bal.get("currency")),
+            "name": _opt_str(raw.get("name")),
+            "customName": _opt_str(raw.get("custom_name")),
+            "displayName": _opt_str(raw.get("display_name")),
+            "institutionName": _opt_str(raw.get("institution_name")),
+            "productName": _opt_str(raw.get("product_name")),
+            "details": _opt_str(raw.get("details")),
+            "mask": _opt_str(raw.get("mask") or raw.get("account_number_masked")),
+            "iban": _opt_str(raw.get("iban")),
+            "bban": _opt_str(raw.get("bban")),
+            "scan": _opt_str(raw.get("scan")),
+            "ownerName": _opt_str(raw.get("owner_name")),
+            "enabled": raw.get("enabled") if isinstance(raw.get("enabled"), bool) else None,
+            "live": raw.get("live") if isinstance(raw.get("live"), bool) else None,
+            "leftOutOfConsent": raw.get("left_out_of_consent") if isinstance(raw.get("left_out_of_consent"), bool) else None,
+            "healthStatus": _opt_str(health.get("status")),
+            "healthMessage": _opt_str(health.get("integrator_message") or health.get("transient_message")),
+            "failureCount": _opt_int(health.get("failure_count")),
+            "availableBalance": avail_amt,
+            "availableBalanceType": _opt_str(bal.get("available_type")),
+            "clearedBalance": cleared_amt,
+            "clearedBalanceType": cleared_type,
+            "balanceReferenceDate": ref_date,
+            "detailsLastSyncedAt": _opt_str(raw.get("details_last_synced_at")),
+            "balancesLastSyncedAt": _opt_str(raw.get("balances_last_synced_at")),
+            "transactionsLastSyncedAt": _opt_str(raw.get("transactions_last_synced_at")),
+            "transactionsBackfillCursor": _opt_date(raw.get("transactions_backfill_cursor")),
+            "createdAt": _opt_str(raw.get("created_at")),
+            "updatedAt": _opt_str(raw.get("updated_at")),
+        })
+
+
+    def _map_balance(host, aid, fin_id, raw):
+        fa_id = _opt_str(raw.get("financial_account_id")) or str(fin_id)
+        return _compact({
+            "account": aid,
+            "financialAccount": _row_id(host, aid, "financialaccount", fa_id),
+            "balanceId": str(raw["id"]),
+            "financialAccountId": fa_id,
+            "amount": decimal_str(raw.get("amount")),
+            "currency": _opt_str(raw.get("currency")),
+            "balanceType": _opt_str(raw.get("type")),
+            "category": _opt_str(raw.get("category")),
+            "referenceDate": _opt_str(raw.get("reference_date")),
+            "creditLimitIncluded": raw.get("credit_limit_included") if isinstance(raw.get("credit_limit_included"), bool) else None,
+            "lastCommittedEntryRef": _opt_str(raw.get("last_committed_transaction_entry_ref")),
+            "integratorLastChangedAt": _opt_str(raw.get("integrator_last_changed_at")),
+            "createdAt": _opt_str(raw.get("created_at")),
+            "updatedAt": _opt_str(raw.get("updated_at")),
+        })
+
+
+    def _map_transaction(host, aid, raw):
+        fa_id = _opt_str(raw.get("financial_account_id"))
+        mapped = raw.get("mapped_fields") if isinstance(raw.get("mapped_fields"), dict) else {}
+        cred = raw.get("creditor") if isinstance(raw.get("creditor"), dict) else {}
+        debt = raw.get("debtor") if isinstance(raw.get("debtor"), dict) else {}
+        rem = raw.get("remittance_information") if isinstance(raw.get("remittance_information"), dict) else {}
+        codes = raw.get("codes") if isinstance(raw.get("codes"), dict) else {}
+        fx = raw.get("currency_exchange") if isinstance(raw.get("currency_exchange"), dict) else {}
+        ext = raw.get("external_identifiers") if isinstance(raw.get("external_identifiers"), dict) else {}
+        cp = raw.get("counterparty") if isinstance(raw.get("counterparty"), dict) else {}
+        enr = raw.get("enriched") if isinstance(raw.get("enriched"), dict) else {}
+
+        inst_amt = fx.get("instructed_amount") if isinstance(fx.get("instructed_amount"), dict) else {}
+        rem_struct = [str(x).strip() for x in (rem.get("structured_array") or []) if x is not None and str(x).strip()]
+        return _compact({
+            "account": aid,
+            "financialAccount": _row_id(host, aid, "financialaccount", fa_id) if fa_id else None,
+            "transactionId": str(raw["id"]),
+            "financialAccountId": fa_id,
+            "amount": decimal_str(raw.get("amount")),
+            "currency": _opt_str(raw.get("currency")),
+            "booked": raw.get("booked") if isinstance(raw.get("booked"), bool) else None,
+            "origin": _opt_str(raw.get("origin")),
+            "entryType": _opt_str(raw.get("entry_type")),
+            "bookingDate": _opt_date(raw.get("booking_date")),
+            "bookingDatetime": _opt_str(raw.get("booking_datetime")),
+            "valueDate": _opt_date(raw.get("value_date")),
+            "valueDatetime": _opt_str(raw.get("value_datetime")),
+            "mappedDate": _opt_date(mapped.get("date")),
+            "mappedPayee": _opt_str(mapped.get("payee")),
+            "mappedDescription": _opt_str(mapped.get("description")),
+            "creditorName": _opt_str(cred.get("name")),
+            "creditorIban": _opt_str(cred.get("iban")),
+            "creditorBban": _opt_str(cred.get("bban")),
+            "creditorMaskedPan": _opt_str(cred.get("masked_pan")),
+            "debtorName": _opt_str(debt.get("name")),
+            "debtorIban": _opt_str(debt.get("iban")),
+            "debtorBban": _opt_str(debt.get("bban")),
+            "debtorMaskedPan": _opt_str(debt.get("masked_pan")),
+            "remittanceUnstructured": _opt_str(rem.get("unstructured")),
+            "remittanceStructured": rem_struct or None,
+            "merchantCategoryCode": _opt_str(codes.get("merchant_category_code")),
+            "bankTransactionCode": _opt_str(codes.get("bank_transaction_code")),
+            "proprietaryBankTransactionCode": _opt_str(codes.get("proprietary_bank_transaction_code")),
+            "exchangeSourceCurrency": _opt_str(fx.get("source_currency")),
+            "exchangeTargetCurrency": _opt_str(fx.get("target_currency")),
+            "exchangeUnitCurrency": _opt_str(fx.get("unit_currency")),
+            "exchangeRate": decimal_str(fx.get("exchange_rate")),
+            "instructedAmount": decimal_str(inst_amt.get("amount") if inst_amt else fx.get("instructed_amount")),
+            "instructedCurrency": _opt_str(inst_amt.get("currency") if inst_amt else fx.get("instructed_currency")),
+            "institutionTransactionId": _opt_str(ext.get("institution_transaction_id")),
+            "integratorTransactionId": _opt_str(ext.get("integrator_transaction_id")),
+            "endToEndId": _opt_str(ext.get("end_to_end_id")),
+            "entryReference": _opt_str(ext.get("entry_reference")),
+            "mandateId": _opt_str(ext.get("mandate_id")),
+            "counterpartyFinancialAccountId": _opt_str(cp.get("financial_account_id")),
+            "counterpartyTransactionId": _opt_str(cp.get("transaction_id")),
+            "counterpartyPairingStatus": _opt_str(cp.get("pairing_status")),
+            "enrichedMerchantName": _opt_str(enr.get("merchant_name")),
+            "enrichedCategory": _opt_str(enr.get("category")),
+            "createdAt": _opt_str(raw.get("created_at")),
+            "updatedAt": _opt_str(raw.get("updated_at")),
+        })
+
+
+    def _elapsed_ms(start_iso, end_iso):
+        a, b = parse_iso(start_iso), parse_iso(end_iso)
+        if a is None or b is None:
+            return None
+        return max(int((b - a).total_seconds() * 1000), 0)
+
+
+    def _list_fin_account_ids(host, aid):
+        ids = []
+        after = None
+        while True:
+            page = host.records.list(
+                [FIN_ACCOUNT_KIND],
+                where={"account": {"eq": aid}},
+                first=100,
+                after=after,
+            )
+            for rec in page.get("records") or []:
+                fid = _opt_str((rec.get("properties") or {}).get("financialAccountId"))
+                if fid:
+                    ids.append(fid)
+            if not page.get("hasNextPage"):
+                break
+            after = page.get("endCursor")
+        return ids
+
+
+    def _finish_account(host, cur, acct, now, state, message, error=False,
+                        retry_at=None, completed=False):
+        aid = acct["id"]
+        props = acct.get("properties") or {}
+        patch = {
+            "syncState": state,
+            "syncMessage": message[:REASON_MAX],
+            "syncStatus": message[:REASON_MAX],
+            "lastSyncedAt": now,
+            "syncPending": None if completed else cur.get("work"),
+            "syncProgress": {
+                "phase": "done" if completed else (cur["work"]["stage"] if cur.get("work") else state),
+                "done": cur.get("done", 0),
+                "total": cur.get("total", 0),
+                "pending": 0 if completed else 1,
+            },
+        }
+        if error:
+            patch["syncError"] = message[:REASON_MAX]
+            patch["syncErrorAt"] = now
+        else:
+            patch["syncError"] = None
+            patch["syncErrorAt"] = None
+        if retry_at is not None:
+            patch["retryNotBefore"] = retry_at
+        elif completed:
+            patch["retryNotBefore"] = None
+        if completed:
+            patch["lastCompletedAt"] = now
+        if props.get("syncRequestedAt"):
+            patch["syncRequestedAck"] = props["syncRequestedAt"]
+        if props.get("webhookRequestedAt"):
+            patch["webhookAck"] = props["webhookRequestedAt"]
+        if cur.get("sched") and cur.get("startedAt"):
+            patch["lastSyncStartedAt"] = cur["startedAt"]
+            ms = _elapsed_ms(cur["startedAt"], now)
+            if ms is not None:
+                patch["lastSyncDurationMs"] = ms
+        host.effects.patch(ACCOUNT_KIND, aid, properties=patch)
+
+
+    def main(input, host):
+        cfg = input.get("config") or {}
+        conf = (((cfg.get("inputs") or {}).get("connector") or {}).get("properties")) or {}
+        base = _resolve_base(conf)
+        accounts = {a["id"]: a for a in (cfg.get("accounts") or []) if a.get("id")}
+        args = input.get("args")
+        if not isinstance(args, dict):
+            args = {}
+        now_dt = _dt.datetime.now(_dt.timezone.utc)
+        now = now_dt.replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        cur = host.page.resume() or None
+        if cur is None:
+            record = (input.get("envelope") or {}).get("record") or {}
+            sched = not record
+            named = args.get("accounts") or ([args["account"]] if args.get("account") else [])
+            if (record.get("kind") or "") == ACCOUNT_KIND and record.get("id"):
+                queue = [record["id"]]
+                accounts[record["id"]] = record
+            elif named:
+                queue = [aid for aid in named if aid in accounts]
+            else:
+                queue = [
+                    aid for aid, acct in accounts.items()
+                    if _due(acct.get("properties") or {}, now_dt)
+                ]
+            if not queue:
+                return {"output": {"accounts": [], "skipped": "no Synci account due"}}
+            cur = {
+                "queue": queue,
+                "sched": sched,
+                "startedAt": now,
+                "work": None,
+                "done": 0,
+                "total": 0,
+                "counts": {"connections": 0, "accounts": 0, "balances": 0, "transactions": 0},
+            }
+
+        aid = cur["queue"][0]
+        acct = accounts.get(aid) or host.records.get(ACCOUNT_KIND, aid)
+        if acct is None:
+            cur["queue"].pop(0)
+            cur["work"] = None
+            if cur["queue"]:
+                return {"more": host.page.more(cur), "output": cur["counts"]}
+            return {"output": cur["counts"]}
+
+        props = acct.get("properties") or {}
+        if props.get("syncPaused") and not args.get("account") and not args.get("accounts"):
+            cur["queue"].pop(0)
+            cur["work"] = None
+            if cur["queue"]:
+                return {"more": host.page.more(cur), "output": cur["counts"]}
+            return {"output": {"skipped": "paused"}}
+
+        try:
+            token = _auth_token(base, conf, props)
+        except SynciRateLimitError as exc:
+            _raise_if_short_throttle(host, exc)
+            err_now = _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+            _finish_account(host, cur, acct, err_now, "throttled", str(exc), error=True, retry_at=exc.retry_at)
+            cur["queue"].pop(0)
+            cur["work"] = None
+            if cur["queue"]:
+                return {"more": host.page.more(cur), "output": cur["counts"]}
+            return {"output": cur["counts"]}
+        if not token:
+            host.log(
+                "synci: account %s has no apiToken or managedUserId yet; skipping "
+                "without stamping lastSyncedAt" % aid
+            )
+            cur["queue"].pop(0)
+            cur["work"] = None
+            if cur["queue"]:
+                return {"more": host.page.more(cur), "output": cur["counts"]}
+            return {"output": {"skipped": "unconfigured"}}
+
+        if cur.get("work") is None:
+            saved = props.get("syncPending")
+            if isinstance(saved, dict) and saved.get("stages"):
+                cur["work"] = saved
+            else:
+                stages = _stages_for(props)
+                if not stages:
+                    _finish_account(host, cur, acct, now, "ok", "No Synci sync streams enabled", completed=True)
+                    cur["queue"].pop(0)
+                    if cur["queue"]:
+                        return {"more": host.page.more(cur), "output": cur["counts"]}
+                    return {"output": cur["counts"]}
+                cur["work"] = {
+                    "stages": stages,
+                    "idx": 0,
+                    "stage": stages[0],
+                    "page": 1,
+                    "balAccounts": [],
+                    "balIdx": 0,
+                    "txnAfter": _booking_date_after(props, now_dt),
+                    "txnBefore": None,
+                    "txnOldest": None,
+                }
+                cur["total"] = len(stages)
+                cur["done"] = 0
+
+        work = cur["work"]
+        headers = {"Authorization": "Bearer " + token}
+        hop_reqs = 0
+        hop_start = _time.monotonic()
+        done_account = False
+
+        try:
+            while True:
+                cur["total"] = len(work["stages"])
+                cur["done"] = work["idx"]
+                stage = work["stage"]
+                page_num = int(work.get("page") or 1)
+                advanced = False
+
+                if stage == "connections":
+                    q = urllib.parse.urlencode({"page[number]": page_num, "page[size]": 50})
+                    _, _, res = request_json("GET", base + "/api/v1/finance/connections?" + q, headers=headers)
+                    hop_reqs += 1
+                    for row in res.get("data") or []:
+                        if not isinstance(row, dict) or row.get("id") is None:
+                            continue
+                        host.effects.put(CONNECTION_KIND, _row_id(host, aid, "connection", row["id"]),
+                                         properties=_map_connection(aid, row))
+                        cur["counts"]["connections"] += 1
+                    more_pages = _has_more(res, page_num)
+                elif stage == "accounts":
+                    q = urllib.parse.urlencode({"page[number]": page_num, "page[size]": 50})
+                    _, _, res = request_json("GET", base + "/api/v1/finance/accounts?" + q, headers=headers)
+                    hop_reqs += 1
+                    for row in res.get("data") or []:
+                        if not isinstance(row, dict) or row.get("id") is None:
+                            continue
+                        fid = str(row["id"])
+                        host.effects.put(FIN_ACCOUNT_KIND, _row_id(host, aid, "financialaccount", fid),
+                                         properties=_map_fin_account(host, aid, row))
+                        if row.get("enabled", True) and fid not in work["balAccounts"]:
+                            work["balAccounts"].append(fid)
+                        cur["counts"]["accounts"] += 1
+                    more_pages = _has_more(res, page_num)
+                elif stage == "balances":
+                    if not work["balAccounts"]:
+                        work["balAccounts"] = _list_fin_account_ids(host, aid)
+                    b_idx = int(work.get("balIdx") or 0)
+                    if b_idx >= len(work["balAccounts"]):
+                        more_pages = False
+                    else:
+                        fid = work["balAccounts"][b_idx]
+                        q = urllib.parse.urlencode({"page[number]": page_num, "page[size]": 50})
+                        _, _, res = request_json(
+                            "GET",
+                            base + "/api/v1/finance/accounts/%s/balances?%s" % (urllib.parse.quote(fid, safe=""), q),
+                            headers=headers,
+                        )
+                        hop_reqs += 1
+                        for row in res.get("data") or []:
+                            if not isinstance(row, dict) or row.get("id") is None:
+                                continue
+                            host.effects.put(BALANCE_KIND, _row_id(host, aid, "balance", row["id"]),
+                                             properties=_map_balance(host, aid, fid, row))
+                            cur["counts"]["balances"] += 1
+                        if _has_more(res, page_num):
+                            more_pages = True
+                        elif b_idx + 1 < len(work["balAccounts"]):
+                            work["balIdx"] = b_idx + 1
+                            work["page"] = 1
+                            advanced = True
+                            more_pages = False
+                        else:
+                            more_pages = False
+                elif stage == "transactions":
+                    if page_num > TXN_WINDOW_PAGES:
+                        # A checkpoint saved past the window, by a walk that
+                        # paged without one, is a page Synci refuses.
+                        if work.get("txnOldest"):
+                            work["txnBefore"] = work["txnOldest"]
+                        page_num = 1
+                        work["page"] = 1
+                    params = {"page[number]": page_num, "page[size]": 100, "sort": "-booking_date"}
+                    if work.get("txnAfter"):
+                        params["filter[booking_date_after]"] = work["txnAfter"]
+                    if work.get("txnBefore"):
+                        params["filter[booking_date_before]"] = work["txnBefore"]
+                    q = urllib.parse.urlencode(params)
+                    _, _, res = request_json("GET", base + "/api/v1/finance/transactions?" + q, headers=headers)
+                    hop_reqs += 1
+                    for row in res.get("data") or []:
+                        if not isinstance(row, dict) or row.get("id") is None:
+                            continue
+                        host.effects.put(TXN_KIND, _row_id(host, aid, "transaction", row["id"]),
+                                         properties=_map_transaction(host, aid, row))
+                        cur["counts"]["transactions"] += 1
+                        booked = _opt_date(row.get("booking_date"))
+                        if booked and (not work.get("txnOldest") or booked < work["txnOldest"]):
+                            work["txnOldest"] = booked
+                    more_pages = _has_more(res, page_num)
+                    if more_pages and page_num >= TXN_WINDOW_PAGES:
+                        edge = work.get("txnOldest")
+                        if not edge:
+                            raise SynciAPIError(400, "synci: a full transaction window carried no booking date")
+                        if edge == work.get("txnBefore"):
+                            # One day holds more than a window: step past it
+                            # rather than walk the same pages forever.
+                            edge = (_dt.date.fromisoformat(edge) - _dt.timedelta(days=1)).isoformat()
+                            host.log("synci: more than %d pages booked on %s; stepping to %s"
+                                     % (TXN_WINDOW_PAGES, work["txnBefore"], edge))
+                        work["txnBefore"] = edge
+                        work["page"] = 1
+                        advanced = True
+                        more_pages = False
+                else:
+                    more_pages = False
+
+                if more_pages:
+                    work["page"] = page_num + 1
+                elif not advanced:
+                    next_idx = work["idx"] + 1
+                    if next_idx < len(work["stages"]):
+                        work["idx"] = next_idx
+                        work["stage"] = work["stages"][next_idx]
+                        work["page"] = 1
+                        work["balIdx"] = 0
+                    else:
+                        done_account = True
+                        break
+
+                if hop_reqs >= HOP_REQUESTS or (_time.monotonic() - hop_start) >= HOP_SECONDS:
+                    host.effects.patch(ACCOUNT_KIND, aid, properties={
+                        "syncPending": work,
+                        "syncState": "running",
+                        "syncProgress": {"phase": work["stage"], "done": work["idx"], "total": len(work["stages"]), "pending": 1},
+                    })
+                    return {"more": host.page.more(cur), "output": cur["counts"]}
+        except SynciRateLimitError as exc:
+            _raise_if_short_throttle(host, exc)
+            err_now = _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+            _finish_account(host, cur, acct, err_now, "throttled", str(exc), error=True, retry_at=exc.retry_at)
+            cur["queue"].pop(0)
+            cur["work"] = None
+            if cur["queue"]:
+                return {"more": host.page.more(cur), "output": cur["counts"]}
+            return {"output": cur["counts"]}
+        except SynciTemporaryError as exc:
+            raise host.Temporary(str(exc)) from None
+        except SynciAPIError as exc:
+            err_now = _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+            _finish_account(host, cur, acct, err_now, "erroring", str(exc), error=True)
+            cur["queue"].pop(0)
+            cur["work"] = None
+            if cur["queue"]:
+                return {"more": host.page.more(cur), "output": cur["counts"]}
+            return {"output": cur["counts"]}
+
+        if done_account:
+            cur["done"] = len(work["stages"])
+        end_now = _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+        c = cur["counts"]
+        summary = "Synced %d connections, %d accounts, %d balances, %d transactions" % (
+            c["connections"], c["accounts"], c["balances"], c["transactions"],
+        )
+        _finish_account(host, cur, acct, end_now, "ok", summary, completed=True)
+        cur["queue"].pop(0)
+        cur["work"] = None
+        if cur["queue"]:
+            return {"more": host.page.more(cur), "output": cur["counts"]}
+        return {"output": cur["counts"]}
+---
+# ---- function 3: verified webhook receiver -----------------------------------
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: providers.substrate.reamde.dev/synci/synciwebhook
+data:
+  authority: providers.substrate.reamde.dev
+  package: synci
+  description: >-
+    Handle verified Synci webhook deliveries: update consent/health status
+    on connection events and queue an incremental sync via `webhookRequestedAt`.
+  runtime: python
+  timeout: PT30S
+  permissions:
+    reads:
+      kinds:
+        - providers.substrate.reamde.dev/synci/account
+        - providers.substrate.reamde.dev/synci/connection
+    writes:
+      - providers.substrate.reamde.dev/synci/account
+      - providers.substrate.reamde.dev/synci/connection
+  source: |
+    """Receive host-verified Synci webhooks and route them to synci/account."""
+
+    import base64
+    import json
+
+    from synci_api import ACCOUNT_KIND, now_iso
+
+    TEST_SENTINEL = "00000000-0000-4000-8000-000000000000"
+    SYNC_EVENTS = frozenset({
+        "connection.activated",
+        "connection.backfill.completed",
+        "connection.reauthorized",
+        "connection.recovered",
+        "connection.failing",
+        "connection.disabled",
+        "connection.expired",
+        "connection.deleted",
+        "account.created",
+        "account.updated",
+        "account.deleted",
+        "account.backfill.completed",
+        "balance.updated",
+        "balances.changed",
+        "transactions.created",
+        "transactions.updated",
+    })
+
+
+    def _body_bytes(request):
+        body = request.get("body")
+        if isinstance(body, dict) and isinstance(body.get("text"), str):
+            return body["text"].encode("utf-8")
+        if isinstance(body, dict) and isinstance(body.get("base64"), str):
+            return base64.b64decode(body["base64"])
+        raise RuntimeError("synci webhook: the delivery carries no request body")
+
+
+    def _match_accounts(cfg, managed_user):
+        accounts = [a for a in (cfg.get("accounts") or []) if a.get("id")]
+        if not accounts:
+            return []
+        if not isinstance(managed_user, dict):
+            return accounts if len(accounts) == 1 else []
+        uid = str(managed_user.get("id") or "").strip()
+        ext = str(managed_user.get("external_user_id") or "").strip()
+        matched = []
+        for acct in accounts:
+            props = acct.get("properties") or {}
+            if uid and str(props.get("managedUserId") or "").strip() == uid:
+                matched.append(acct)
+            elif ext and (str(props.get("externalUserId") or "").strip() == ext or acct["id"] == ext):
+                matched.append(acct)
+        return matched
+
+
+    def main(input, host):
+        cfg = input.get("config") or {}
+        envelope = input.get("envelope") or {}
+        request = envelope.get("request")
+        if not isinstance(request, dict):
+            raise RuntimeError("synci webhook: the delivery carries no request")
+        try:
+            event = json.loads(_body_bytes(request).decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise RuntimeError("synci webhook: body is not valid UTF-8 JSON") from None
+        if not isinstance(event, dict):
+            raise RuntimeError("synci webhook: body is not a JSON object")
+
+        event_type = str(event.get("event_type") or "").strip()
+        managed_user = event.get("managed_user")
+        if isinstance(managed_user, dict) and str(managed_user.get("id") or "") == TEST_SENTINEL:
+            return {"output": {"ignored": "test-delivery", "eventType": event_type}}
+
+        matched = _match_accounts(cfg, managed_user)
+        if not matched:
+            return {"output": {"skipped": "no matching synci/account", "eventType": event_type}}
+
+        data = event.get("data") if isinstance(event.get("data"), dict) else {}
+        conn = data.get("financial_connection") if isinstance(data.get("financial_connection"), dict) else {}
+        inst = conn.get("institution") if isinstance(conn.get("institution"), dict) else {}
+        inst_name = str(inst.get("name") or "Bank")
+        now = now_iso()
+        updated = []
+
+        for acct in matched:
+            aid = acct["id"]
+            props = acct.get("properties") or {}
+            if props.get("syncPaused"):
+                continue
+            patch = {}
+            if event_type in SYNC_EVENTS:
+                patch["webhookRequestedAt"] = now
+            if event_type == "connection.expiring":
+                days = data.get("days_remaining")
+                patch["syncMessage"] = "%s consent expires in %s days; renew via synciportal" % (inst_name, days)
+            elif event_type == "connection.expired":
+                patch["syncState"] = "erroring"
+                patch["syncMessage"] = "%s consent expired; re-authorize via synciportal" % inst_name
+                patch["syncError"] = patch["syncMessage"]
+                patch["syncErrorAt"] = now
+            elif event_type == "connection.failing":
+                msg = str(data.get("integrator_message") or "repeated sync failures")
+                patch["syncState"] = "erroring"
+                patch["syncMessage"] = "%s connection failing: %s" % (inst_name, msg[:200])
+            elif event_type == "connection.disabled":
+                reason = str(data.get("reason") or "disabled")
+                patch["syncState"] = "erroring"
+                patch["syncMessage"] = "%s connection disabled (%s)" % (inst_name, reason)
+            elif event_type == "connection.recovered":
+                patch["syncMessage"] = "%s connection recovered" % inst_name
+
+            if patch:
+                host.effects.patch(ACCOUNT_KIND, aid, properties=patch)
+                updated.append(aid)
+
+        return {"output": {"eventType": event_type, "accounts": updated}}
+---
+# ---- function 4: canonical adapter into substrate.reamde.dev/banking ---------
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: providers.substrate.reamde.dev/synci/adaptsynci
+data:
+  authority: providers.substrate.reamde.dev
+  package: synci
+  description: >-
+    Transform Synci mirror rows (connection, financialaccount, balance, transaction)
+    into canonical `substrate.reamde.dev/banking` records.
+  runtime: python
+  timeout: PT30S
+  permissions:
+    reads:
+      kinds:
+        - providers.substrate.reamde.dev/synci/connection
+        - providers.substrate.reamde.dev/synci/financialaccount
+        - providers.substrate.reamde.dev/synci/balance
+        - providers.substrate.reamde.dev/synci/transaction
+        - substrate.reamde.dev/banking/institution
+        - substrate.reamde.dev/banking/account
+        - substrate.reamde.dev/banking/balance
+        - substrate.reamde.dev/banking/transaction
+      budgets:
+        calls: 100
+        rows: 500
+    writes:
+      - substrate.reamde.dev/banking/institution
+      - substrate.reamde.dev/banking/account
+      - substrate.reamde.dev/banking/balance
+      - substrate.reamde.dev/banking/transaction
+  source: |
+    """Adapt Synci mirror rows into canonical `substrate.reamde.dev/banking`."""
+
+    import decimal
+
+    from synci_api import (
+        BALANCE_KIND,
+        CONNECTION_KIND,
+        FIN_ACCOUNT_KIND,
+        TXN_KIND,
+        decimal_str,
+        decimal_to_money,
+        parse_revision,
+    )
+
+    ADAPTER = "synci@1"
+    BANK_INST = "substrate.reamde.dev/banking/institution"
+    BANK_ACCT = "substrate.reamde.dev/banking/account"
+    BANK_BAL = "substrate.reamde.dev/banking/balance"
+    BANK_TXN = "substrate.reamde.dev/banking/transaction"
+
+    CASH_TYPES = frozenset({
+        "cacc", "svgs", "card", "loan", "cash", "char", "comm", "llsv", "mgld",
+        "moma", "nrex", "odft", "ondp", "othr", "sacc", "slry", "taxe", "trad",
+        "tran", "trry",
+    })
+    BALANCE_TYPES = frozenset({
+        "interimavailable", "interimbooked", "closingbooked", "closingavailable",
+        "openingbooked", "openingavailable", "expected", "forwardavailable",
+        "information", "previouslyclosedbooked", "other",
+    })
+    ACCOUNT_CATEGORIES = {
+        "BANK": "bank",
+        "CARD": "card",
+        "LOAN": "loan",
+        "INVESTMENT": "investment",
+    }
+    BAL_CATEGORIES = frozenset({"available", "cleared", "informational", "other"})
+    ORIGINS = {"PROVIDER": "provider", "IMPORT": "import", "MANUAL": "manual"}
+
+
+    def _ref_id(val):
+        if isinstance(val, dict):
+            val = val.get("ref")
+        s = str(val or "").strip()
+        if not s:
+            return ""
+        return s.rsplit("/", 1)[-1]
+
+
+    def _compact(props):
+        return {k: v for k, v in props.items() if v is not None}
+
+
+    def _rev(props):
+        return parse_revision(props.get("updatedAt") or props.get("createdAt")) or 1
+
+
+    def _safe_put(host, kind, rid, props):
+        existing = host.records.get(kind, rid)
+        if existing is not None:
+            old_rev = (existing.get("properties") or {}).get("revision")
+            if isinstance(old_rev, int) and isinstance(props.get("revision"), int) and props["revision"] < old_rev:
+                return False
+        host.effects.put(kind, rid, properties=props)
+        return True
+
+
+    def _delete_by_origin(host, kind, origin):
+        deleted = 0
+        page = host.records.list([kind], where={"origin": {"eq": origin}}, first=25)
+        for rec in page.get("records") or []:
+            if rec.get("id"):
+                host.effects.delete(kind, rec["id"])
+                deleted += 1
+        return deleted
+
+
+    def _inst_id(conn_props):
+        bic = str(conn_props.get("institutionBic") or "").strip().lower()
+        if bic:
+            return "bic-" + "".join(ch for ch in bic if ch.isalnum())
+        iid = str(conn_props.get("institutionId") or conn_props.get("connectionId") or "").strip()
+        return "synci-inst-" + "".join(ch for ch in iid if ch.isalnum())
+
+
+    def _adapt_connection(host, rid, row):
+        origin = CONNECTION_KIND + "/" + rid
+        if not row or row.get("deletedAt"):
+            # Shared institution rows may be referenced across connections; keep them on delete.
+            return {"skipped": "connection deleted; kept shared institution"}
+        p = row.get("properties") or {}
+        name = str(p.get("institutionName") or "").strip()
+        if not name:
+            return {"skipped": "connection has no institutionName"}
+        inst_rid = _inst_id(p)
+        identifiers = []
+        if p.get("institutionExternalId"):
+            identifiers.append({
+                "system": "synci:aspsp",
+                "value": str(p["institutionExternalId"]),
+                "label": "Synci ASPSP ID",
+            })
+        if p.get("institutionId"):
+            identifiers.append({
+                "system": "synci:institution",
+                "value": str(p["institutionId"]),
+                "label": "Synci Institution ID",
+            })
+        props = _compact({
+            "name": name,
+            "bic": p.get("institutionBic"),
+            "country": p.get("institutionCountry"),
+            "logoUrl": p.get("institutionLogo"),
+            "identifiers": identifiers or None,
+            "origin": origin,
+            "revision": _rev(p),
+        })
+        wrote = _safe_put(host, BANK_INST, inst_rid, props)
+        return {"institution": inst_rid, "written": 1 if wrote else 0}
+
+
+    def _acct_target_id(host, acct_ref, fin_id):
+        return host.ids.external("synci", acct_ref, "account/" + str(fin_id))
+
+
+    def _adapt_fin_account(host, rid, row):
+        origin = FIN_ACCOUNT_KIND + "/" + rid
+        if not row or row.get("deletedAt"):
+            return {"deleted": _delete_by_origin(host, BANK_ACCT, origin)}
+        p = row.get("properties") or {}
+        acct_ref = _ref_id(p.get("account"))
+        fin_id = str(p.get("financialAccountId") or "").strip()
+        if not acct_ref or not fin_id:
+            return {"skipped": "financialaccount missing account or financialAccountId"}
+        target_id = _acct_target_id(host, acct_ref, fin_id)
+
+        inst_ref = None
+        conn_rid = _ref_id(p.get("connection"))
+        if conn_rid:
+            conn_rec = host.records.get(CONNECTION_KIND, conn_rid)
+            if conn_rec is not None:
+                cprops = conn_rec.get("properties") or {}
+                if cprops.get("institutionName"):
+                    inst_ref = BANK_INST + "/" + _inst_id(cprops)
+
+        currency = str(p.get("currency") or "").strip().upper() or None
+        cash_raw = str(p.get("cashAccountType") or "").strip().lower()
+        cash_type = cash_raw if cash_raw in CASH_TYPES else ("othr" if cash_raw else None)
+        usage_raw = str(p.get("accountUsage") or "").strip().lower()
+        usage = usage_raw if usage_raw in ("priv", "orga") else None
+        cat_raw = str(p.get("accountCategory") or "").strip().upper()
+        category = ACCOUNT_CATEGORIES.get(cat_raw, "other" if cat_raw else None)
+        if p.get("enabled") is True:
+            status = "enabled"
+        elif p.get("enabled") is False:
+            status = "disabled"
+        else:
+            status = None
+
+        identifiers = []
+        for scheme, field, label in (
+            ("iban", "iban", "IBAN"),
+            ("bban", "bban", "BBAN"),
+            ("sortcodeaccountnumber", "scan", "Sort code & account number"),
+            ("mask", "mask", "Account suffix"),
+        ):
+            val = p.get(field)
+            if val:
+                identifiers.append({"scheme": scheme, "value": str(val), "label": label})
+
+        avail_money = decimal_to_money(p.get("availableBalance"), currency)
+        booked_money = decimal_to_money(p.get("clearedBalance"), currency)
+        bal_as_of = p.get("balancesLastSyncedAt")
+        if not bal_as_of and p.get("balanceReferenceDate"):
+            bal_as_of = str(p["balanceReferenceDate"])[:10] + "T00:00:00Z"
+
+        props = _compact({
+            "name": p.get("customName") or p.get("displayName") or p.get("name"),
+            "details": p.get("details"),
+            "productName": p.get("productName"),
+            "institution": inst_ref,
+            "category": category,
+            "cashAccountType": cash_type,
+            "usage": usage,
+            "currency": currency,
+            "status": status,
+            "mask": p.get("mask"),
+            "identifiers": identifiers or None,
+            "ownerName": p.get("ownerName"),
+            "availableBalance": avail_money,
+            "bookedBalance": booked_money,
+            "balanceAsOf": bal_as_of,
+            "origin": origin,
+            "revision": _rev(p),
+            "adapter": ADAPTER,
+        })
+        wrote = _safe_put(host, BANK_ACCT, target_id, props)
+        return {"account": target_id, "written": 1 if wrote else 0}
+
+
+    def _adapt_balance(host, rid, row):
+        origin = BALANCE_KIND + "/" + rid
+        if not row or row.get("deletedAt"):
+            return {"deleted": _delete_by_origin(host, BANK_BAL, origin)}
+        p = row.get("properties") or {}
+        acct_ref = _ref_id(p.get("account"))
+        bal_id = str(p.get("balanceId") or "").strip()
+        fin_id = str(p.get("financialAccountId") or "").strip()
+        if not acct_ref or not bal_id or not fin_id:
+            return {"skipped": "balance missing account, financialAccountId or balanceId"}
+        money = decimal_to_money(p.get("amount"), p.get("currency"))
+        if money is None:
+            return {"skipped": "balance amount or currency cannot convert to money"}
+        target_id = host.ids.external("synci", acct_ref, "balance/" + bal_id)
+        acct_target = _acct_target_id(host, acct_ref, fin_id)
+
+        raw_type = str(p.get("balanceType") or "").strip()
+        norm_type = raw_type.replace("_", "").lower()
+        bal_type = norm_type if norm_type in BALANCE_TYPES else ("other" if raw_type else None)
+        cat_raw = str(p.get("category") or "").strip().lower()
+        category = cat_raw if cat_raw in BAL_CATEGORIES else ("other" if cat_raw else None)
+
+        at = (
+            p.get("integratorLastChangedAt")
+            or p.get("referenceDate")
+            or p.get("updatedAt")
+            or p.get("createdAt")
+        )
+        ref_date = str(p["referenceDate"])[:10] if p.get("referenceDate") else None
+
+        props = _compact({
+            "at": at,
+            "account": BANK_ACCT + "/" + acct_target,
+            "amount": money,
+            "balanceType": bal_type,
+            "sourceBalanceType": raw_type or None,
+            "category": category,
+            "creditLimitIncluded": p.get("creditLimitIncluded"),
+            "referenceDate": ref_date,
+            "lastCommittedEntryRef": p.get("lastCommittedEntryRef"),
+            "origin": origin,
+            "revision": _rev(p),
+            "adapter": ADAPTER,
+        })
+        wrote = _safe_put(host, BANK_BAL, target_id, props)
+        return {"balance": target_id, "written": 1 if wrote else 0}
+
+
+    def _party_obj(name, iban, bban, masked_pan):
+        obj = _compact({
+            "name": name,
+            "iban": iban,
+            "bban": bban,
+            "maskedPan": masked_pan,
+        })
+        return obj or None
+
+
+    def _adapt_transaction(host, rid, row):
+        origin = TXN_KIND + "/" + rid
+        if not row or row.get("deletedAt"):
+            return {"deleted": _delete_by_origin(host, BANK_TXN, origin)}
+        p = row.get("properties") or {}
+        acct_ref = _ref_id(p.get("account"))
+        txn_id = str(p.get("transactionId") or "").strip()
+        fin_id = str(p.get("financialAccountId") or "").strip()
+        if not acct_ref or not txn_id or not fin_id:
+            return {"skipped": "transaction missing account, financialAccountId or transactionId"}
+        money = decimal_to_money(p.get("amount"), p.get("currency"))
+        if money is None:
+            return {"skipped": "transaction amount or currency cannot convert to money"}
+        amt_dec = decimal.Decimal(str(p["amount"]))
+        direction = "debit" if amt_dec < 0 else "credit"
+        status = "booked" if p.get("booked") else "pending"
+        target_id = host.ids.external("synci", acct_ref, "transaction/" + txn_id)
+        acct_target = _acct_target_id(host, acct_ref, fin_id)
+
+        at = p.get("bookingDatetime") or p.get("valueDatetime")
+        if not at:
+            d = p.get("bookingDate") or p.get("valueDate") or p.get("mappedDate")
+            at = (str(d)[:10] + "T00:00:00Z") if d else (p.get("createdAt") or p.get("updatedAt"))
+
+        party = (
+            p.get("enrichedMerchantName")
+            or p.get("mappedPayee")
+            or (p.get("creditorName") if direction == "debit" else p.get("debtorName"))
+            or p.get("creditorName")
+            or p.get("debtorName")
+        )
+        desc = p.get("mappedDescription") or p.get("remittanceUnstructured")
+
+        cred = _party_obj(p.get("creditorName"), p.get("creditorIban"), p.get("creditorBban"), p.get("creditorMaskedPan"))
+        debt = _party_obj(p.get("debtorName"), p.get("debtorIban"), p.get("debtorBban"), p.get("debtorMaskedPan"))
+
+        fx_obj = _compact({
+            "sourceCurrency": p.get("exchangeSourceCurrency"),
+            "targetCurrency": p.get("exchangeTargetCurrency"),
+            "unitCurrency": p.get("exchangeUnitCurrency"),
+            "exchangeRate": decimal_str(p.get("exchangeRate")),
+            "instructedAmount": decimal_to_money(p.get("instructedAmount"), p.get("instructedCurrency")),
+        }) or None
+
+        cp_acct = None
+        if p.get("counterpartyFinancialAccountId"):
+            cp_acct = BANK_ACCT + "/" + _acct_target_id(host, acct_ref, p["counterpartyFinancialAccountId"])
+        cp_txn = None
+        if p.get("counterpartyTransactionId"):
+            cp_txn = BANK_TXN + "/" + host.ids.external(
+                "synci", acct_ref, "transaction/" + str(p["counterpartyTransactionId"])
+            )
+
+        props = _compact({
+            "at": at,
+            "account": BANK_ACCT + "/" + acct_target,
+            "amount": money,
+            "direction": direction,
+            "status": status,
+            "bookingDate": p.get("bookingDate"),
+            "bookingDatetime": p.get("bookingDatetime"),
+            "valueDate": p.get("valueDate"),
+            "valueDatetime": p.get("valueDatetime"),
+            "counterpartyName": party,
+            "description": desc,
+            "creditor": cred,
+            "debtor": debt,
+            "remittanceInfo": p.get("remittanceUnstructured"),
+            "remittanceStructured": p.get("remittanceStructured"),
+            "currencyExchange": fx_obj,
+            "merchantCategoryCode": p.get("merchantCategoryCode"),
+            "bankTransactionCode": p.get("bankTransactionCode"),
+            "proprietaryBankTransactionCode": p.get("proprietaryBankTransactionCode"),
+            "entryReference": p.get("entryReference") or p.get("institutionTransactionId"),
+            "endToEndId": p.get("endToEndId"),
+            "mandateId": p.get("mandateId"),
+            "counterpartyAccount": cp_acct,
+            "counterpartyTransaction": cp_txn,
+            "sourceOrigin": ORIGINS.get(str(p.get("origin") or "").upper()),
+            "category": p.get("enrichedCategory"),
+            "origin": origin,
+            "revision": _rev(p),
+            "adapter": ADAPTER,
+        })
+        wrote = _safe_put(host, BANK_TXN, target_id, props)
+        return {"transaction": target_id, "written": 1 if wrote else 0}
+
+
+    def main(input, host):
+        envelope = input.get("envelope") or {}
+        change = envelope.get("change") or {}
+        kind = str(change.get("kind") or "")
+        rid = str(change.get("id") or "")
+        row = envelope.get("record")
+        if not rid:
+            return {"output": {"skipped": "no record id in change"}}
+        if kind == CONNECTION_KIND:
+            out = _adapt_connection(host, rid, row)
+        elif kind == FIN_ACCOUNT_KIND:
+            out = _adapt_fin_account(host, rid, row)
+        elif kind == BALANCE_KIND:
+            out = _adapt_balance(host, rid, row)
+        elif kind == TXN_KIND:
+            out = _adapt_transaction(host, rid, row)
+        else:
+            out = {"skipped": "not a Synci mirror kind"}
+        return {"output": out}
