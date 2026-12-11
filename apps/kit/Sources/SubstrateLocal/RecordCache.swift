@@ -89,25 +89,48 @@ public actor RecordCache {
     /// be read again. Answers whether it now waits for that read.
     @discardableResult
     public func apply(_ row: WatchRow) -> Bool {
-        let key = "\(row.kind)/\(row.recordID)"
-        if row.removes {
-            file.records[key] = nil
-            file.stale.remove(key)
-        } else {
-            file.stale.insert(key)
+        !applyBatch([row]).isEmpty
+    }
+
+    /// Applies a burst of watch rows atomically with a single disk write.
+    /// Returns the `kind/id` keys that still need to be re-read.
+    @discardableResult
+    public func applyBatch(_ rows: [WatchRow]) -> Set<String> {
+        guard !rows.isEmpty else { return [] }
+        var needsRead: Set<String> = []
+        var maxSeq = file.cursor?.seq ?? 0
+        for row in rows {
+            let key = "\(row.kind)/\(row.recordID)"
+            if row.removes {
+                file.records[key] = nil
+                file.stale.remove(key)
+                needsRead.remove(key)
+            } else {
+                file.stale.insert(key)
+                needsRead.insert(key)
+            }
+            if row.seq > maxSeq { maxSeq = row.seq }
         }
         if let cursor = file.cursor {
-            file.cursor = WatchCursor(seq: max(cursor.seq, row.seq), generation: cursor.generation)
+            file.cursor = WatchCursor(seq: max(cursor.seq, maxSeq), generation: cursor.generation)
         }
         save()
-        return !row.removes
+        return needsRead
     }
 
     /// A record read again: stored, or removed when the read found none.
     public func refreshed(_ kind: String, _ id: String, as record: Record?) {
-        let key = "\(kind)/\(id)"
-        file.records[key] = record.flatMap { $0.deletedAt == nil ? $0 : nil }
-        file.stale.remove(key)
+        refreshedBatch([(kind, id, record)])
+    }
+
+    /// Stores a batch of re-read records atomically with a single disk write.
+    public func refreshedBatch(_ updates: [(kind: String, id: String, record: Record?)]) {
+        guard !updates.isEmpty else { return }
+        for (kind, id, record) in updates {
+            let key = "\(kind)/\(id)"
+            file.records[key] = record.flatMap { $0.deletedAt == nil ? $0 : nil }
+            file.stale.remove(key)
+        }
         save()
     }
 

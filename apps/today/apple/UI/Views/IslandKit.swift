@@ -2423,6 +2423,7 @@ struct IslandLivingBriefContent: View {
     var brief: ProjectBrief
     var refreshButton: ButtonPresentation? = nil
     var showUpdatedAndRefresh = true
+    var showNextMove = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -2460,7 +2461,7 @@ struct IslandLivingBriefContent: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if let nextMove = brief.nextMove, !nextMove.isEmpty {
+            if showNextMove, let nextMove = brief.nextMove, !nextMove.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("NEXT MOVE")
                         .font(sizes.font(.caption2, weight: .semibold))
@@ -2560,20 +2561,21 @@ struct IslandLinkedThreadRow: View {
     @Environment(\.pane) private var pane
     var thread: ProjectBrief.LinkedThread
     var padding: CGFloat = 12
+    var showWaitingBadge = true
 
     var body: some View {
         Button {
             if let url = thread.url, !url.isEmpty { pane.openURL(url) }
         } label: {
             HStack(alignment: .center, spacing: 10) {
-                IslandTypeBadge(symbol: "bubble.left.fill", tone: thread.waitingOnMe ? .caution : .neutral, size: 28)
+                IslandTypeBadge(symbol: "bubble.left.fill", tone: (showWaitingBadge && thread.waitingOnMe) ? .caution : .neutral, size: 28)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(thread.title)
                             .font(sizes.text.rowTitle)
                             .foregroundStyle(.ink)
                             .lineLimit(1)
-                        if thread.waitingOnMe {
+                        if showWaitingBadge && thread.waitingOnMe {
                             PillView(Pill(.caution, "Waiting on you"))
                         }
                     }

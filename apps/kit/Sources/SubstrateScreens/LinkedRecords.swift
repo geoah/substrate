@@ -36,6 +36,16 @@ import SubstrateRuntime
 /// and `notice` puts it in the app's words, so a repository larger than the
 /// read is never shown as complete.
 public struct LinkedRecords: Equatable, Sendable {
+    public struct RecordChange: Codable, Equatable, Sendable {
+        public var key: String
+        public var record: Record?
+
+        public init(key: String, record: Record?) {
+            self.key = key
+            self.record = record
+        }
+    }
+
     public enum Event: Codable, Equatable, Sendable {
         /// The app opened: the device's copy is read, and the outbox followed.
         case opened
@@ -50,6 +60,8 @@ public struct LinkedRecords: Equatable, Sendable {
         case readFailed(String, LinkReport?)
         /// A record read again, or removed by the watch, by `kind/id`.
         case changed(String, Record?)
+        /// A batch of records read again, or removed by the watch, applied atomically.
+        case changedBatch([RecordChange])
         case rereadFailed([String])
         case watchOpened(WatchCursor)
         case watchInterrupted(String)
@@ -187,8 +199,13 @@ public struct LinkedRecords: Equatable, Sendable {
         case let .readFailed(words, report):
             next.phase = .stopped(Self.stop(report), words)
         case let .changed(key, record):
-            next.server[key] = record.flatMap { $0.deletedAt == nil && kinds(in: state).contains($0.kind) ? $0 : nil }
-            next.stale.remove(key)
+            applyChange(key: key, record: record, kinds: kinds(in: state), into: &next)
+            fold(&next)
+        case let .changedBatch(changes):
+            let activeKinds = kinds(in: state)
+            for change in changes {
+                applyChange(key: change.key, record: change.record, kinds: activeKinds, into: &next)
+            }
             fold(&next)
         case let .rereadFailed(keys):
             next.stale.formUnion(keys)
@@ -280,6 +297,20 @@ public struct LinkedRecords: Equatable, Sendable {
             out[RecordFold.key(record.kind, record.id)] = record
         }
         return out
+    }
+
+    private func applyChange(key: String, record: Record?, kinds: [String], into state: inout State) {
+        if let record, record.deletedAt == nil, kinds.contains(record.kind) {
+            // Never let a delayed/reordered watch read regress a newer server version already in memory.
+            if let existing = state.server[key], existing.deletedAt == nil, existing.version > record.version {
+                state.stale.remove(key)
+                return
+            }
+            state.server[key] = record
+        } else {
+            state.server[key] = nil
+        }
+        state.stale.remove(key)
     }
 
     private func fold(_ state: inout State) {
@@ -441,7 +472,7 @@ public struct LinkedRecords: Equatable, Sendable {
     /// A burst of watch rows or outbox reports is drawn once per window.
     public func coalescing(of event: Event) -> Coalescing {
         switch event {
-        case .changed, .queueReported: .within(.milliseconds(100))
+        case .changed, .changedBatch, .queueReported: .within(.milliseconds(100))
         default: .now
         }
     }
@@ -516,35 +547,129 @@ public struct LinkedRecords: Equatable, Sendable {
                 _ = await list(bookmark)
             }
         case let .follow(cursor, kinds):
+            let limit = limit
             return .relay { continuation in
                 guard let client = await source.current() else { return }
-                let follower = WatchFollower(client: client, kinds: kinds, app: words.app)
-                for await event in follower.follow(from: cursor) {
-                    switch event {
-                    case let .opened(cursor):
-                        await cache?.bookmark(cursor)
-                        continuation.yield(.watchOpened(cursor))
-                    case let .row(row):
-                        await cache?.apply(row)
-                        let key = RecordFold.key(row.kind, row.recordID)
-                        if row.removes {
-                            continuation.yield(.changed(key, nil))
-                        } else {
-                            switch await Self.read(row.kind, row.recordID, client: client, cache: cache, outbox: outbox, words: words) {
-                            case let .read(event): continuation.yield(event)
-                            case .failed: continuation.yield(.rereadFailed([key]))
-                            }
+                var activeCursor = cursor
+                var lastBulkRelistAt: Date?
+                followLoop: while !Task.isCancelled {
+                    let startCursor = activeCursor
+                    let queue = WatchBurstQueue()
+                    let follower = WatchFollower(client: client, kinds: kinds, app: words.app)
+                    let producer = Task {
+                        for await event in follower.follow(from: startCursor) {
+                            await queue.push(event)
                         }
-                    case .relist:
-                        // Dropped here, or the read would resume from the
-                        // cursor the server just refused.
-                        await cache?.relist()
-                        continuation.yield(.relistNeeded(at: clock.now))
-                    case let .interrupted(reason):
-                        continuation.yield(.watchInterrupted(reason))
-                    case let .ended(end):
-                        continuation.yield(Self.stopped(end, words: words))
+                        await queue.finish()
                     }
+                    defer { producer.cancel() }
+
+                    while await queue.waitForNext() {
+                        guard let first = await queue.popNext() else { continue }
+                        switch first {
+                        case let .opened(openedCursor):
+                            activeCursor = openedCursor
+                            await cache?.bookmark(openedCursor)
+                            continuation.yield(.watchOpened(openedCursor))
+                        case let .row(firstRow):
+                            var rows = [firstRow] + (await queue.drainRows(limit: 499))
+                            if rows.count < 120, !(await queue.hasControlEventNext), !(await queue.isClosed) {
+                                try? await Task.sleep(for: .milliseconds(80))
+                                let more = await queue.drainRows(limit: 500 - rows.count)
+                                if !more.isEmpty { rows += more }
+                            }
+                            var latestByKey: [String: WatchRow] = [:]
+                            var keyOrder: [String] = []
+                            var maxSeq = firstRow.seq
+                            for row in rows {
+                                if row.seq > maxSeq { maxSeq = row.seq }
+                                let key = RecordFold.key(row.kind, row.recordID)
+                                if latestByKey[key] == nil { keyOrder.append(key) }
+                                if let prev = latestByKey[key], prev.seq > row.seq { continue }
+                                latestByKey[key] = row
+                            }
+                            var removalChanges: [RecordChange] = []
+                            var fetchRefs: [RecordReference] = []
+                            for key in keyOrder {
+                                guard let row = latestByKey[key] else { continue }
+                                if row.removes {
+                                    removalChanges.append(RecordChange(key: key, record: nil))
+                                } else if let reference = RecordReference(path: key) {
+                                    fetchRefs.append(reference)
+                                }
+                            }
+
+                            // Catching up across dozens of changes: relist atomically once from a fresh live-head
+                            // bookmark instead of issuing hundreds of serial GETs + full-cache disk rewrites.
+                            let canBulkRelist =
+                                lastBulkRelistAt.map { clock.now.timeIntervalSince($0) >= 30 } ?? true
+                            if fetchRefs.count >= 40, canBulkRelist {
+                                producer.cancel()
+                                var freshBookmark: WatchCursor?
+                                var listedOnInterrupt = false
+                                opening: for await event in WatchFollower(client: client, kinds: kinds, app: words.app).follow(from: nil) {
+                                    switch event {
+                                    case let .opened(nextCursor):
+                                        freshBookmark = nextCursor
+                                        break opening
+                                    case let .interrupted(reason):
+                                        if !listedOnInterrupt {
+                                            guard
+                                                await Self.list(
+                                                    kinds, limit: limit, from: nil, client: client, cache: cache, outbox: outbox, words: words,
+                                                    into: continuation)
+                                            else { return }
+                                            listedOnInterrupt = true
+                                        }
+                                        continuation.yield(.watchInterrupted(reason))
+                                    case let .ended(end):
+                                        continuation.yield(Self.stopped(end, words: words))
+                                        return
+                                    case .relist:
+                                        await cache?.relist()
+                                        continuation.yield(.relistNeeded(at: clock.now))
+                                        return
+                                    case .row:
+                                        continue
+                                    }
+                                }
+                                guard let freshBookmark else { return }
+                                guard
+                                    await Self.list(
+                                        kinds, limit: limit, from: freshBookmark, client: client, cache: cache, outbox: outbox, words: words,
+                                        into: continuation)
+                                else { return }
+                                lastBulkRelistAt = clock.now
+                                activeCursor = freshBookmark
+                                continue followLoop
+                            }
+
+                            if let existingCursor = activeCursor {
+                                activeCursor = WatchCursor(seq: max(existingCursor.seq, maxSeq), generation: existingCursor.generation)
+                            }
+                            await cache?.applyBatch(rows)
+                            let batch = await Self.fetchBatch(
+                                fetchRefs, client: client, cache: cache, outbox: outbox, words: words, removalChanges: removalChanges)
+                            if !batch.changes.isEmpty { continuation.yield(.changedBatch(batch.changes)) }
+                            if !batch.failed.isEmpty { continuation.yield(.rereadFailed(batch.failed)) }
+                            if let authStop = batch.authStop {
+                                continuation.yield(authStop)
+                                return
+                            }
+                        case .relist:
+                            // Dropped here, or the read would resume from the
+                            // cursor the server just refused.
+                            await cache?.relist()
+                            continuation.yield(.relistNeeded(at: clock.now))
+                            return
+                        case let .interrupted(reason):
+                            continuation.yield(.watchInterrupted(reason))
+                        case let .ended(end):
+                            continuation.yield(Self.stopped(end, words: words))
+                            return
+                        }
+                    }
+                    return
                 }
             }
         case .stopFollowing:
@@ -555,15 +680,15 @@ public struct LinkedRecords: Equatable, Sendable {
                     continuation.yield(.rereadFailed(keys))
                     return
                 }
-                var failed: [String] = []
-                for key in keys {
-                    guard let reference = RecordReference(path: key) else { continue }
-                    switch await Self.read(reference.kind, reference.recordID, client: client, cache: cache, outbox: outbox, words: words) {
-                    case let .read(event): continuation.yield(event)
-                    case .failed: failed.append(key)
-                    }
+                var seen: Set<String> = []
+                var refs: [RecordReference] = []
+                for key in keys where seen.insert(key).inserted {
+                    if let reference = RecordReference(path: key) { refs.append(reference) }
                 }
-                if !failed.isEmpty { continuation.yield(.rereadFailed(failed)) }
+                let batch = await Self.fetchBatch(refs, client: client, cache: cache, outbox: outbox, words: words)
+                if !batch.changes.isEmpty { continuation.yield(.changedBatch(batch.changes)) }
+                if !batch.failed.isEmpty { continuation.yield(.rereadFailed(batch.failed)) }
+                if let authStop = batch.authStop { continuation.yield(authStop) }
             }
         case let .enqueue(write):
             guard let outbox else { return .none }
@@ -612,31 +737,77 @@ public struct LinkedRecords: Equatable, Sendable {
         }
     }
 
-    private enum Read {
-        case read(Event)
-        /// Not read now (the network, the server): the record is read again
-        /// at the next chance.
-        case failed
-    }
-
-    /// One record read again after the watch named it, or a write of it
-    /// landed: kept in the cache, its version told to the outbox.
-    private static func read(
-        _ kind: String, _ id: String, client: SubstrateClient, cache: RecordCache?, outbox: Outbox?,
-        words: StatusWords
-    ) async -> Read {
-        do {
-            let record = try await client.record(kind, id)
-            await cache?.refreshed(kind, id, as: record)
-            if let record { try? await outbox?.saw([RecordFold.key(kind, id): record.version]) }
-            return .read(.changed(RecordFold.key(kind, id), record))
-        } catch is SessionExpired {
-            return .read(stopped(.signedOut, words: words))
-        } catch is InsufficientScope {
-            return .read(stopped(.needsApproval, words: words))
-        } catch {
-            return .failed
+    private static func fetchBatch(
+        _ refs: [RecordReference],
+        client: SubstrateClient,
+        cache: RecordCache?,
+        outbox: Outbox?,
+        words: StatusWords,
+        removalChanges: [RecordChange] = [],
+        maxConcurrent: Int = 8
+    ) async -> (changes: [RecordChange], failed: [String], authStop: Event?) {
+        guard !refs.isEmpty else {
+            return (removalChanges, [], nil)
         }
+        enum ItemResult: Sendable {
+            case ok(key: String, kind: String, id: String, record: Record?)
+            case failed(String)
+            case authStop(Event)
+        }
+        var refreshed: [(kind: String, id: String, record: Record?)] = []
+        var saw: [String: Int] = [:]
+        var changes = removalChanges
+        var failed: [String] = []
+        var authStop: Event?
+
+        await withTaskGroup(of: ItemResult.self) { group in
+            var iterator = refs.makeIterator()
+            func enqueueNext() -> Bool {
+                guard let ref = iterator.next() else { return false }
+                let key = RecordFold.key(ref.kind, ref.recordID)
+                group.addTask {
+                    do {
+                        let record = try await client.record(ref.kind, ref.recordID)
+                        return .ok(key: key, kind: ref.kind, id: ref.recordID, record: record)
+                    } catch is SessionExpired {
+                        return .authStop(stopped(.signedOut, words: words))
+                    } catch is InsufficientScope {
+                        return .authStop(stopped(.needsApproval, words: words))
+                    } catch {
+                        return .failed(key)
+                    }
+                }
+                return true
+            }
+            for _ in 0 ..< maxConcurrent {
+                if !enqueueNext() { break }
+            }
+            while let result = await group.next() {
+                switch result {
+                case let .ok(key, kind, id, record):
+                    refreshed.append((kind, id, record))
+                    if let record { saw[key] = record.version }
+                    changes.append(RecordChange(key: key, record: record))
+                case let .failed(key):
+                    failed.append(key)
+                case let .authStop(event):
+                    if authStop == nil { authStop = event }
+                }
+                if authStop != nil {
+                    group.cancelAll()
+                    break
+                }
+                _ = enqueueNext()
+            }
+        }
+
+        if !refreshed.isEmpty {
+            await cache?.refreshedBatch(refreshed)
+        }
+        if !saw.isEmpty {
+            try? await outbox?.saw(saw)
+        }
+        return (changes, failed, authStop)
     }
 
     private static func stopped(_ end: WatchEnd, words: StatusWords) -> Event {
@@ -665,4 +836,74 @@ public struct LinkedRecords: Equatable, Sendable {
             "Only the first \(limit) of your \(words.kept) are shown: \(words.app) reads no more.", symbol: .warning,
             tone: .caution)
     }
+}
+
+/// Coordinates a background `WatchFollower` stream so bursts of `.row` events can be
+/// drained together without delaying control frames or hanging on cancellation.
+private actor WatchBurstQueue {
+    private var buffer: [WatchEvent] = []
+    private var finished = false
+    private var waiter: CheckedContinuation<Void, Never>?
+
+    func push(_ event: WatchEvent) {
+        guard !finished else { return }
+        buffer.append(event)
+        resumeWaiter()
+    }
+
+    func finish() {
+        finished = true
+        resumeWaiter()
+    }
+
+    private func cancelWaiter() {
+        finished = true
+        resumeWaiter()
+    }
+
+    private func resumeWaiter() {
+        guard let continuation = waiter else { return }
+        waiter = nil
+        continuation.resume()
+    }
+
+    func waitForNext() async -> Bool {
+        while buffer.isEmpty && !finished {
+            if Task.isCancelled { return false }
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    if !buffer.isEmpty || finished || Task.isCancelled {
+                        continuation.resume()
+                    } else {
+                        waiter = continuation
+                    }
+                }
+            } onCancel: {
+                Task { await self.cancelWaiter() }
+            }
+        }
+        return !buffer.isEmpty
+    }
+
+    func popNext() -> WatchEvent? {
+        guard !buffer.isEmpty else { return nil }
+        return buffer.removeFirst()
+    }
+
+    func drainRows(limit: Int) -> [WatchRow] {
+        var rows: [WatchRow] = []
+        while rows.count < limit, let first = buffer.first, case let .row(row) = first {
+            buffer.removeFirst()
+            rows.append(row)
+        }
+        return rows
+    }
+
+    var hasControlEventNext: Bool {
+        guard let first = buffer.first else { return false }
+        if case .row = first { return false }
+        return true
+    }
+
+    var isClosed: Bool { finished }
 }

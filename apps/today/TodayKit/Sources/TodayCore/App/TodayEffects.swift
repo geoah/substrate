@@ -59,6 +59,13 @@ public extension TodayApp {
                 if let discovery = state.discovery, let kind = RecordReference(path: key)?.kind, discovery.series.contains(kind), signedIn {
                     out.append(.readWindows(discovery))
                 }
+            case let .changedBatch(changes):
+                // Any changed series triggers a window recompute once per batch.
+                if let discovery = state.discovery, signedIn,
+                    changes.contains(where: { RecordReference(path: $0.key).map { discovery.series.contains($0.kind) } ?? false })
+                {
+                    out.append(.readWindows(discovery))
+                }
             default:
                 break
             }

@@ -1141,8 +1141,71 @@ struct IslandFeedTests {
         #expect(app.island.now.topNext.first?.row.line == "Due today")
         // Non-urgent actionTask backlog no longer populates Needs you; topNext retains priority ordering.
         #expect(app.island.now.needsYou.allSatisfy { $0.kind != .actionTask })
-        // Proposed task s-today surfaces in Updates proposals instead of cluttering Needs you.
-        #expect(app.island.updatesPage?.unfiledProposals.contains { $0.suggestedTask?.id == "s-today" } == true)
+        // Suggested tasks surface in Needs you with .suggestedTask (not .actionTask).
+        #expect(app.island.now.needsYou.allSatisfy { $0.kind != .actionTask })
+        #expect(app.island.now.needsYou.contains { $0.id == "suggested:s-today" && $0.kind == .suggestedTask })
+    }
+
+    @Test func suggestedTasksGroupBySharedOriginIntoNestedNeedsYouRows() throws {
+        let originPath = "providers.substrate.reamde.dev/slack/message/m-chris-asks"
+        let app = present("11:30") { state in
+            for (key, record) in state.linked.records
+            where record.kind == TodayKinds.task || record.kind == TodayKinds.advice || record.kind == TodayKinds.session {
+                state.linked.records[key] = nil
+            }
+            state.approvals = []
+            state.requests = []
+            state.recentRecords = [
+                Record(
+                    id: "m-chris-asks",
+                    kind: "providers.substrate.reamde.dev/slack/message",
+                    properties: ["text": "I have two asks: 1. Cloudflare http->https policy 2. Evaluate intranode controls"],
+                    version: 1
+                )
+            ]
+            state.sources[originPath] = SourcePage(
+                name: "Slack",
+                url: "https://reflection-ai.slack.com/archives/C1/p1",
+                group: "#mpdm-chris",
+                author: "Christopher Vanderschueren"
+            )
+            let records: [Record] = [
+                TodayFixtures.list("l-soc2", "SOC 2 Compliance", "high"),
+                TodayFixtures.task(
+                    "t-ask-1", "Change Cloudflare http->https policy", list: "l-soc2", status: "proposed",
+                    created: TodayFixtures.at("10:00", day: 0),
+                    extra: ["origin": .string(originPath)]),
+                TodayFixtures.advice(
+                    "t-ask-1", "task", "Update policy per audit ask.",
+                    check: ["verdict": "show", "quote": "Change our Cloudflare policy"]),
+                TodayFixtures.task(
+                    "t-ask-2", "Evaluate Kubernetes intranode compensating controls", list: "l-soc2", status: "proposed",
+                    created: TodayFixtures.at("10:01", day: 0),
+                    extra: ["origin": .string(originPath)]),
+                TodayFixtures.advice(
+                    "t-ask-2", "task", "Document compensating controls.",
+                    check: ["verdict": "show"]),
+                TodayFixtures.task(
+                    "t-solo", "Send Miriam SOC 2 video clip", list: "l-soc2", status: "proposed",
+                    created: TodayFixtures.at("09:30", day: 0),
+                    extra: ["origin": "providers.substrate.reamde.dev/slack/message/m-miriam"]),
+                TodayFixtures.advice("t-solo", "task", "Upload screen recording.", check: ["verdict": "show"]),
+            ]
+            for record in records { state.linked.records[RecordFold.key(record.kind, record.id)] = record }
+        }
+
+        let groupRow = try #require(app.island.now.needsYou.first { $0.id == "origin-group:\(originPath)" })
+        #expect(groupRow.kind == .suggestedTask)
+        #expect(groupRow.originKind == .slack)
+        #expect(groupRow.title.contains("I have two asks"))
+        #expect(groupRow.subtitle.contains("2 suggested tasks"))
+        #expect(groupRow.originURL == "https://reflection-ai.slack.com/archives/C1/p1")
+        #expect(groupRow.project?.id == "l-soc2")
+        #expect(groupRow.nestedItems.count == 2)
+        #expect(Set(groupRow.nestedItems.map(\.id)) == Set(["suggested:t-ask-1", "suggested:t-ask-2"]))
+        #expect(groupRow.nestedItems.allSatisfy { $0.primaryAction?.command != nil && $0.secondaryAction?.command != nil })
+        #expect(app.island.now.needsYou.contains { $0.id == "suggested:t-solo" && $0.nestedItems.isEmpty })
+        #expect(app.island.now.totalSuggestedCount == 3)
     }
 
     @Test func waitingSessionsNeverEvictSuggestedTasksFromNeedsYou() throws {
@@ -1201,10 +1264,10 @@ struct IslandFeedTests {
         for index in 1 ... 5 {
             #expect(app.island.now.needsYou.contains { $0.id == "session:wait-\(index)" })
         }
-        // Suggested tasks live as Updates proposals rather than non-urgent actionTask entries in Needs you.
+        // Suggested tasks surface as .suggestedTask entries (not .actionTask) in Needs you as well.
         #expect(app.island.now.needsYou.allSatisfy { $0.kind != .actionTask })
         for index in 1 ... 3 {
-            #expect(app.island.updatesPage?.unfiledProposals.contains { $0.suggestedTask?.id == "s\(index)" } == true)
+            #expect(app.island.now.needsYou.contains { $0.id == "suggested:s\(index)" && $0.kind == .suggestedTask })
         }
     }
 }
@@ -1214,6 +1277,7 @@ struct IslandOptimizationTests {
     @Test func inheritsLinkedRecordCoalescingWithoutDelayingChainedReads() {
         let app = TodayFixtures.app
         #expect(app.coalescing(of: .records(.changed("k/1", nil))) == .within(.milliseconds(100)))
+        #expect(app.coalescing(of: .records(.changedBatch([]))) == .within(.milliseconds(100)))
         #expect(app.coalescing(of: .records(.queueReported([], landed: []))) == .within(.milliseconds(100)))
         #expect(app.coalescing(of: .sourcesRead([:], none: [], failed: [])) == .now)
         #expect(app.coalescing(of: .start(.placesRead([:], none: [], failed: []))) == .now)
