@@ -32,18 +32,20 @@ const sitePolicy = "sandbox; default-src 'none'; img-src 'self' data:; style-src
 const cacheRevalidate = "no-cache"
 
 // serveSite serves GET and HEAD of a file in the site directory
-// (SUBSTRATE_SITE_DIR) at /site/<path>. Everything else under /site/ is a
-// 404: a directory, a dotfile, a path with `..` or an empty segment, a
-// symlink out of the directory, a missing file and any other method. Mounted
-// only where a site is configured; without one /site/ is the console's like
-// any other path.
+// (SUBSTRATE_SITE_DIR) at /site/<path>. When a servable path with no extension
+// names no regular file, it falls back to <path>.html so HTML pages have clean
+// URLs without sniffing extensionless files. Everything else under /site/ is a
+// 404: a directory (without a sibling .html), a dotfile, a path with `..` or
+// an empty segment, a symlink out of the directory, a missing file and any
+// other method. Mounted only where a site is configured; without one /site/ is
+// the console's like any other path.
 func (h *handler) serveSite(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.NotFound(w, r)
 		return
 	}
 	rel := strings.TrimPrefix(r.URL.Path, strings.TrimSuffix(site.URLPrefix, "/"))
-	h.serveSiteFile(w, r, strings.TrimPrefix(rel, "/"))
+	h.serveSiteFile(w, r, strings.TrimPrefix(rel, "/"), true)
 }
 
 // serveTabIcon answers /favicon.ico with the site's tab icon, under the
@@ -55,12 +57,20 @@ func (h *handler) serveTabIcon(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	h.serveSiteFile(w, r, rel)
+	h.serveSiteFile(w, r, rel, false)
 }
 
-// serveSiteFile serves the site file at the slash-separated path rel.
-func (h *handler) serveSiteFile(w http.ResponseWriter, r *http.Request, rel string) {
+// serveSiteFile serves the site file at the slash-separated path rel. When
+// htmlFallback is true and rel has no extension and names no regular file, it
+// tries rel+".html" before answering 404.
+func (h *handler) serveSiteFile(w http.ResponseWriter, r *http.Request, rel string, htmlFallback bool) {
 	f, info, err := h.site.Open(rel)
+	if err != nil && htmlFallback && site.Servable(rel) && path.Ext(rel) == "" {
+		if f2, info2, err2 := h.site.Open(rel + ".html"); err2 == nil {
+			f, info, err = f2, info2, nil
+			rel += ".html"
+		}
+	}
 	if err != nil {
 		http.NotFound(w, r)
 		return
