@@ -76,6 +76,52 @@ describe("the transcript", () => {
     expect(screen.getByText("Two things.")).toBeTruthy()
   })
 
+  it("collapses consecutive single-tool assistant turns into one Checked N steps disclosure", () => {
+    render(
+      <Transcript
+        agentId="ada.localhost/llm/substrate"
+        turns={[
+          turn({ content: "Check my week" }),
+          turn({
+            key: "a1",
+            role: "assistant",
+            tools: [
+              {
+                id: "c1",
+                name: "query",
+                arguments: '{"q":"events"}',
+                ok: true,
+              },
+            ],
+          }),
+          turn({
+            key: "a2",
+            role: "assistant",
+            tools: [
+              { id: "c2", name: "query", arguments: '{"q":"tasks"}', ok: true },
+            ],
+          }),
+          turn({
+            key: "a3",
+            role: "assistant",
+            tools: [
+              { id: "c3", name: "query", arguments: '{"q":"notes"}', ok: true },
+            ],
+            content: "You have three items.",
+          }),
+        ]}
+      />
+    )
+    const disclosure = screen.getByRole("button", { name: /Checked 3 steps/ })
+    expect(disclosure).toBeTruthy()
+    expect(screen.queryByText("Searched for “events”")).toBeNull()
+    fireEvent.click(disclosure)
+    expect(screen.getByText("Searched for “events”")).toBeTruthy()
+    expect(screen.getByText("Searched for “tasks”")).toBeTruthy()
+    expect(screen.getByText("Searched for “notes”")).toBeTruthy()
+    expect(screen.getByText("You have three items.")).toBeTruthy()
+  })
+
   it("renders the records a reply names as their marks", () => {
     const { container } = render(
       <Transcript

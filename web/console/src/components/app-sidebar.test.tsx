@@ -130,6 +130,10 @@ function renderTree(tree: ReactNode) {
       "/providers",
       "/history",
       "/settings",
+      "/settings/sessions",
+      "/settings/apps",
+      "/settings/assistants",
+      "/settings/developer",
       "/login",
       "/data/$authority",
       "/data/$authority/$pkg",
@@ -262,45 +266,74 @@ describe("everyday groups", () => {
   })
 })
 
-describe("technical groups", () => {
+describe("the sidebar navigation structure", () => {
   beforeEach(() => {
-    localStorage.setItem("substrate.console.technicalDetails", "true")
+    saveSession("secret", "ada.example.com", "token-1")
   })
 
-  it("lists the authority and package tree, linked to their pages", async () => {
-    renderGroups()
-    // Each package's group names its authority again: a group is one package.
-    const authorities = await screen.findAllByRole("link", {
-      name: "~",
-    })
-    expect(authorities.map((a) => a.getAttribute("href"))).toEqual([
-      "/data/~",
-      "/data/~",
-    ])
-    expect(await href("tasks")).toBe("/data/~/tasks")
-    expect(await href("Tasks task")).toBe("/data/~/tasks/task")
-  })
-
-  it("names a kind by its label first, its own name beside it", async () => {
-    renderGroups()
-    const row = await screen.findByRole("link", { name: "Tasks task" })
-    const raw = row.querySelector(".font-mono")
-    expect(raw?.textContent).toBe("task")
-    expect(row.textContent?.indexOf("Tasks")).toBeLessThan(
-      row.textContent?.indexOf("task", 5) ?? -1
+  it("groups places, Data (with All data first), and Manage in the footer without a technical switch", async () => {
+    renderTree(
+      <SidebarProvider>
+        <AppSidebar onSearch={() => {}} />
+      </SidebarProvider>
     )
-  })
+    const places = await screen.findByRole("navigation", { name: "Places" })
+    expect(within(places).getByRole("link", { name: "Home" })).toBeTruthy()
+    expect(within(places).getByRole("link", { name: /Agents/ })).toBeTruthy()
+    expect(within(places).queryByRole("link", { name: "All data" })).toBeNull()
 
-  it("shows the supporting kinds on request, tagged", async () => {
-    renderGroups()
-    await screen.findByRole("link", { name: "Tasks task" })
-    expect(screen.queryByRole("link", { name: /tasklog/ })).toBeNull()
-    await press("Show 1 supporting and internal")
-    const tasklog = await screen.findByRole("link", { name: /tasklog/ })
-    expect(tasklog.textContent).toContain("supporting")
+    const dataNav = screen.getByRole("navigation", { name: "Data" })
     expect(
-      screen.getByRole("button", { name: "Hide 1 supporting and internal" })
-    ).toBeTruthy()
+      within(dataNav)
+        .getByRole("link", { name: "All data" })
+        .getAttribute("href")
+    ).toBe("/data")
+
+    const manage = screen.getByRole("navigation", { name: "Manage" })
+    expect(
+      within(manage)
+        .getByRole("link", { name: /Providers/ })
+        .getAttribute("href")
+    ).toBe("/providers")
+    expect(
+      within(manage).getByRole("link", { name: "Tools" }).getAttribute("href")
+    ).toBe("/tools")
+    expect(
+      within(manage).getByRole("link", { name: "History" }).getAttribute("href")
+    ).toBe("/history")
+    expect(
+      within(manage)
+        .getByRole("link", { name: "Settings" })
+        .getAttribute("href")
+    ).toBe("/settings")
+    expect(
+      screen.queryByRole("switch", { name: "Show technical details" })
+    ).toBeNull()
+
+    fireEvent.click(
+      within(manage).getByRole("button", { name: "Toggle settings sections" })
+    )
+    expect(
+      within(manage).getByRole("link", { name: "General" }).getAttribute("href")
+    ).toBe("/settings")
+    expect(
+      within(manage)
+        .getByRole("link", { name: "Sessions" })
+        .getAttribute("href")
+    ).toBe("/settings/sessions")
+    expect(
+      within(manage).getByRole("link", { name: "Apps" }).getAttribute("href")
+    ).toBe("/settings/apps")
+    expect(
+      within(manage)
+        .getByRole("link", { name: "AI assistants" })
+        .getAttribute("href")
+    ).toBe("/settings/assistants")
+    expect(
+      within(manage)
+        .getByRole("link", { name: "Developer" })
+        .getAttribute("href")
+    ).toBe("/settings/developer")
   })
 })
 
@@ -309,7 +342,7 @@ describe("the repository", () => {
     saveSession("secret", "ada.example.com", "token-1")
   })
 
-  it("is named once, and its name opens the account menu", async () => {
+  it("names the repository once and opens a clean account menu without duplicate settings or technical toggle", async () => {
     renderTree(
       <SidebarProvider>
         <AppSidebar onSearch={() => {}} />
@@ -319,35 +352,20 @@ describe("the repository", () => {
       name: "ada.example.com: account menu",
     })
     expect(screen.getAllByText("ada.example.com")).toHaveLength(1)
-    // The foot keeps History, Settings and the switch, and no second chip.
-    expect(await href("History")).toBe("/history")
-    expect(await href("Settings")).toBe("/settings")
-    expect(
-      screen.getByRole("switch", { name: "Show technical details" })
-    ).toBeTruthy()
 
     fireEvent.click(trigger)
-    expect(
-      await screen.findByRole("menuitem", { name: /Account and settings/ })
-    ).toBeTruthy()
-    expect(screen.getByText("Appearance")).toBeTruthy()
+    expect(await screen.findByText("Appearance")).toBeTruthy()
     for (const theme of ["System", "Light", "Dark"])
       expect(
         screen.getByRole("menuitemradio", { name: new RegExp(theme) })
       ).toBeTruthy()
     expect(screen.getByRole("menuitem", { name: /Sign out/ })).toBeTruthy()
-
-    // The switch is in the menu too, for a sidebar that is tucked away.
-    const item = screen.getByRole("menuitemcheckbox", {
-      name: /Technical details/,
-    })
-    expect(item.getAttribute("aria-checked")).toBe("false")
-    fireEvent.click(item)
-    await waitFor(() =>
-      expect(localStorage.getItem("substrate.console.technicalDetails")).toBe(
-        "true"
-      )
-    )
+    expect(
+      screen.queryByRole("menuitem", { name: /Account and settings/ })
+    ).toBeNull()
+    expect(
+      screen.queryByRole("menuitemcheckbox", { name: /Technical details/ })
+    ).toBeNull()
   })
 })
 

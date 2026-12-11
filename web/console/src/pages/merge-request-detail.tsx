@@ -16,6 +16,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   CheckIcon,
   ChevronRightIcon,
+  CodeIcon,
   FileQuestionIcon,
   GitMergeIcon,
   XIcon,
@@ -34,6 +35,11 @@ import { SectionHead } from "@/components/identity/section-head"
 import { StateBadge } from "@/components/identity/state-badge"
 import { ReferenceValue } from "@/components/identity/reference-value"
 import { Button } from "@/components/ui/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import {
   Table,
   TableBody,
@@ -795,6 +801,48 @@ export function MergeRequestDetailPage() {
           )}
         </>
       )}
+
+      <Collapsible
+        defaultOpen={technical}
+        className="group/dev mt-9 rounded-lg border bg-panel"
+      >
+        <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-left text-[12.5px] font-medium text-muted-foreground hover:text-foreground">
+          <span className="inline-flex items-center gap-1.5">
+            <CodeIcon className="size-3.5 text-faint" />
+            Developer details
+          </span>
+          <ChevronRightIcon className="size-3.5 shrink-0 text-faint transition-transform group-data-open/dev:rotate-90" />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="border-t border-border/70 p-4">
+          <dl className="grid grid-cols-[minmax(90px,130px)_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[13px]">
+            <div className="contents">
+              <dt className="text-faint">Request</dt>
+              <dd className="min-w-0 [overflow-wrap:anywhere]">
+                <IdText
+                  value={`${CORE_PACKAGE}/recordmergerequest/${request.id}`}
+                  copy
+                />
+              </dd>
+            </div>
+            {proposer && (
+              <div className="contents">
+                <dt className="text-faint">Suggested by</dt>
+                <dd className="min-w-0 [overflow-wrap:anywhere]">
+                  <IdText value={proposer} copy />
+                </dd>
+              </div>
+            )}
+            {decider && (
+              <div className="contents">
+                <dt className="text-faint">Decided by</dt>
+                <dd className="min-w-0 [overflow-wrap:anywhere]">
+                  <IdText value={decider} copy />
+                </dd>
+              </div>
+            )}
+          </dl>
+        </CollapsibleContent>
+      </Collapsible>
 
       {confirming && (
         <VerdictDialog

@@ -9,9 +9,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 import {
   CodeIcon,
+  CopyIcon,
   CopyPlusIcon,
   LinkIcon,
-  MessageSquareIcon,
   MoreHorizontalIcon,
   Trash2Icon,
   UserRoundIcon,
@@ -24,9 +24,14 @@ import {
 } from "@/components/property-sheet/use-record-patch"
 import { useFocusReturn } from "@/components/property-sheet/focus-return"
 import { AdapterNotice } from "@/components/record/adapter-notice"
-import { CopyButton } from "@/components/identity/copy-button"
+import { ActorMark } from "@/components/identity/actor-ref"
+import { ExpandableHeading } from "@/components/identity/expandable-heading"
+import {
+  IdentityCard,
+  IdentityHoverCard,
+} from "@/components/identity/identity-hover-card"
 import { KindGlyph } from "@/components/identity/kind-glyph"
-import { KindPath, KindRef } from "@/components/identity/kind-ref"
+import { KindRef } from "@/components/identity/kind-ref"
 import { PageHeader } from "@/components/identity/page-header"
 import { pageTitleClass } from "@/components/identity/page-title"
 import { ProviderBadge } from "@/components/identity/provider-badge"
@@ -42,15 +47,16 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { toast } from "@/components/ui/toast"
-import { useTechnicalDetails } from "@/hooks/use-console-preferences"
-import { providerOfKind } from "@/lib/actor-identity"
+import { useActorDirectory } from "@/lib/actor-directory"
+import { actorIdentity, providerOfKind } from "@/lib/actor-identity"
 import { splitKind } from "@/lib/api/http"
 import { createRecord } from "@/lib/api/records"
 import { deleteRecord } from "@/lib/api/sync"
 import type { ChangeRow, KindInfo, SubstrateRecord } from "@/lib/api/types"
 import { recordTitle } from "@/lib/format"
 import { displayPlural, untitled } from "@/lib/kind-names"
-import { adapterOutput, everyValueYours } from "@/lib/provenance"
+import { adapterOutput } from "@/lib/provenance"
+import { bundleParams } from "@/lib/providers"
 import { fieldOf } from "@/lib/record-form"
 import { titleEditor } from "@/lib/record-schema"
 import { cn } from "@/lib/utils"
@@ -66,6 +72,19 @@ async function copyLink(record: SubstrateRecord) {
       type: "error",
       title: "The link couldn’t be copied",
       description: recordLink(record),
+    })
+  }
+}
+
+async function copyReference(path: string) {
+  try {
+    await navigator.clipboard.writeText(path)
+    toast.add({ type: "success", title: "Reference copied" })
+  } catch {
+    toast.add({
+      type: "error",
+      title: "The reference couldn’t be copied",
+      description: path,
     })
   }
 }
@@ -118,7 +137,7 @@ function Title({
     }
   }
 
-  const heading = cn(pageTitleClass("record"), "mt-2.5")
+  const heading = pageTitleClass("record", true)
   if (editing && spec) {
     return (
       <>
@@ -156,26 +175,79 @@ function Title({
   }
   const shown = title || untitled(record.kind)
   return (
-    <h1 className={cn(heading, !title && "text-faint")}>
-      {editable ? (
-        <button
-          ref={button}
-          type="button"
-          data-slot="record-title"
-          onClick={() => {
-            const stored = record.properties[name]
-            setText(typeof stored === "string" ? stored : title)
-            setBase(record.version)
-          }}
-          className="-mx-1 w-[calc(100%+0.5rem)] cursor-text rounded-md px-1 text-left outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {shown}
-          <span className="sr-only">, edit</span>
-        </button>
-      ) : (
-        shown
-      )}
-    </h1>
+    <ExpandableHeading
+      text={shown}
+      size="record"
+      muted={!title}
+      buttonRef={editable ? button : undefined}
+      editSlot={editable ? "record-title" : undefined}
+      onEdit={
+        editable
+          ? () => {
+              const stored = record.properties[name]
+              setText(typeof stored === "string" ? stored : title)
+              setBase(record.version)
+            }
+          : undefined
+      }
+    />
+  )
+}
+
+function HeaderActor({ actor }: { actor: string }) {
+  const identity = actorIdentity(actor)
+  if (identity.cls === "you") return <>you</>
+
+  const target = identity.record
+  let trigger = (
+    <Link
+      to="/actors/$actorId"
+      params={{ actorId: actor }}
+      onClick={(e) => e.stopPropagation()}
+    />
+  )
+  if (identity.cls === "function" && target) {
+    trigger = (
+      <Link
+        to="/tools/$authority/$pkg/$name"
+        params={splitKind(target.id)}
+        onClick={(e) => e.stopPropagation()}
+      />
+    )
+  } else if (identity.cls === "agent" && target) {
+    trigger = (
+      <Link
+        to="/agents/$id"
+        params={{ id: target.id }}
+        onClick={(e) => e.stopPropagation()}
+      />
+    )
+  } else if (identity.cls === "bundle" && identity.provider && target) {
+    trigger = (
+      <Link
+        to="/providers/$authority/$pkg"
+        params={bundleParams(target.id)}
+        onClick={(e) => e.stopPropagation()}
+      />
+    )
+  }
+
+  return (
+    <IdentityHoverCard
+      trigger={trigger}
+      className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full bg-hover py-px pr-2 pl-[3px] align-middle text-[12px] font-medium text-foreground no-underline transition-colors hover:bg-border-strong focus-visible:ring-2 focus-visible:ring-ring/50"
+      card={
+        <IdentityCard
+          mark={<ActorMark identity={identity} />}
+          title={identity.name}
+          description={identity.description}
+          reference={actor}
+        />
+      }
+    >
+      <ActorMark identity={identity} size="xs" />
+      <span className="truncate">{identity.name}</span>
+    </IdentityHoverCard>
   )
 }
 
@@ -199,8 +271,8 @@ export function RecordHeader({
   holders: boolean
   onHolders: (on: boolean) => void
 }) {
+  useActorDirectory()
   const units = useUnits()
-  const [technical] = useTechnicalDetails()
   const provider = providerOfKind(record.kind)
   // An adapter's output is read only too: the owner corrects it with a
   // record of their own (`AdapterNotice`).
@@ -236,129 +308,106 @@ export function RecordHeader({
   return (
     <PageHeader
       size="record"
-      glyph={<KindGlyph kind={kind ?? record.kind} size="lg" />}
+      glyph={<KindGlyph kind={kind ?? record.kind} size="md" />}
       heading={<Title record={record} kind={kind} readOnly={locked} />}
       actions={
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            title="Open a chat about this record"
+        <DropdownMenu>
+          <DropdownMenuTrigger
             render={
-              <Link
-                to="/agents"
-                search={{ about: `${record.kind}/${record.id}` }}
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="More"
+                title="More"
               />
             }
           >
-            <MessageSquareIcon /> Ask about this
-          </Button>
-          {technical && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="View source"
-              title="View source (YAML)"
-              aria-pressed={source}
-              className={cn(source && "bg-selection text-primary-text")}
-              onClick={() => onSource(!source)}
-            >
-              <CodeIcon />
-            </Button>
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="More"
-                  title="More"
-                />
-              }
-            >
-              <MoreHorizontalIcon />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-52">
-              <DropdownMenuItem onClick={() => void copyLink(record)}>
-                <LinkIcon /> Copy link
-              </DropdownMenuItem>
-              {!locked && (
-                <DropdownMenuItem
-                  disabled={duplicate.isPending}
-                  onClick={() => duplicate.mutate()}
-                >
-                  <CopyPlusIcon /> Duplicate
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuCheckboxItem
-                checked={holders}
-                onCheckedChange={(on) => onHolders(on)}
+            <MoreHorizontalIcon />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-52">
+            <DropdownMenuItem onClick={() => void copyLink(record)}>
+              <LinkIcon /> Copy link
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void copyReference(path)}>
+              <CopyIcon /> Copy reference
+            </DropdownMenuItem>
+            {!locked && (
+              <DropdownMenuItem
+                disabled={duplicate.isPending}
+                onClick={() => duplicate.mutate()}
               >
-                <UserRoundIcon /> Who holds each value
-              </DropdownMenuCheckboxItem>
-              {technical && (
-                <DropdownMenuItem onClick={() => onSource(true)}>
-                  <CodeIcon /> Open in YAML
+                <CopyPlusIcon /> Duplicate
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuCheckboxItem
+              checked={holders}
+              onCheckedChange={(on) => onHolders(on)}
+            >
+              <UserRoundIcon /> Who holds each value
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => onSource(!source)}>
+              <CodeIcon /> {source ? "Back to record" : "View YAML"}
+            </DropdownMenuItem>
+            {provider ? (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem disabled>
+                  Change it in {provider.name}
                 </DropdownMenuItem>
-              )}
-              {provider ? (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem disabled>
-                    Change it in {provider.name}
-                  </DropdownMenuItem>
-                </>
-              ) : adapter ? (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem disabled>
-                    Written by {adapter.writer}
-                  </DropdownMenuItem>
-                </>
-              ) : (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onClick={() => setDeleting(true)}
-                  >
-                    <Trash2Icon /> Delete
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+              </>
+            ) : adapter ? (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem disabled>
+                  Written by {adapter.writer}
+                </DropdownMenuItem>
+              </>
+            ) : (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={() => setDeleting(true)}
+                >
+                  <Trash2Icon /> Delete
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       }
       meta={
-        technical ? (
-          <span className="inline-flex min-w-0 flex-wrap items-center gap-1">
-            <KindPath reference={record.kind} className="text-[12px]" />
-            <span className="font-mono text-[12px] text-muted-foreground">
-              / {record.id}
-            </span>
-            <CopyButton value={path} label="Copy the record’s reference" />
+        <>
+          <KindRef kind={kind ?? record.kind} />
+          <span
+            title={record.createdAt}
+            className="inline-flex flex-wrap items-center gap-1"
+          >
+            <span>{provider ? "Brought in" : "Added"}</span>
+            {facts.addedByActor && (
+              <>
+                <span>by</span>
+                <HeaderActor actor={facts.addedByActor} />
+              </>
+            )}
+            <span>{ago(record.createdAt)}</span>
           </span>
-        ) : (
-          <>
-            <KindRef kind={kind ?? record.kind} />
-            <span title={record.createdAt}>
-              {provider ? "Brought in" : "Added"}
-              {facts.addedBy ? ` by ${facts.addedBy}` : ""}{" "}
-              {ago(record.createdAt)}
+          {facts.changed && (
+            <span
+              title={record.updatedAt}
+              className="inline-flex flex-wrap items-center gap-1"
+            >
+              <span>Changed {ago(record.updatedAt)}</span>
+              {facts.changedByActor && (
+                <>
+                  <span>by</span>
+                  <HeaderActor actor={facts.changedByActor} />
+                </>
+              )}
             </span>
-            {facts.changed && (
-              <span title={record.updatedAt}>
-                Changed {ago(record.updatedAt)}
-                {facts.changedBy ? ` by ${facts.changedBy}` : ""}
-              </span>
-            )}
-            {!locked && everyValueYours(record) && (
-              <span data-slot="all-yours">Every value is yours</span>
-            )}
-          </>
-        )
+          )}
+        </>
       }
     >
       {provider && (

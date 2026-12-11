@@ -47,7 +47,7 @@ describe("SectionHead", () => {
 })
 
 describe("PageHeader", () => {
-  it("sets the glyph above the title in the record layout, on one row with the actions", () => {
+  it("sets the glyph to the left of the title and the actions to the right on one row in the record layout", () => {
     const { container } = render(
       <PageHeader
         size="record"
@@ -61,10 +61,10 @@ describe("PageHeader", () => {
     expect(header.getAttribute("data-layout")).toBe("record")
     const row = header.firstElementChild!
     expect(row.contains(screen.getByTestId("glyph"))).toBe(true)
+    expect(row.contains(screen.getByRole("heading", { level: 1 }))).toBe(true)
     expect(row.contains(screen.getByRole("button", { name: "More" }))).toBe(
       true
     )
-    expect(row.contains(screen.getByRole("heading", { level: 1 }))).toBe(false)
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
       "Buy milk"
     )

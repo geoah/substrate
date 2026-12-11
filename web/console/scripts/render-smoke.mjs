@@ -390,18 +390,14 @@ const routes = [
       await page.locator("#owner-name").fill(owner)
       await page.getByRole("button", { name: "Continue", exact: true }).click()
       await at(page, "/")
-      await shows(
-        page,
-        '"Your substrate" heading',
-        pageTitle(page, "Your substrate")
-      )
+      await shows(page, '"Home" heading', pageTitle(page, "Home"))
       const named = await ownerContactName(page)
       if (named !== owner) {
         throw new Error(
           `the owner's contact is named ${JSON.stringify(named)}, not ${JSON.stringify(owner)}`
         )
       }
-      return `registered ${repository}, named the owner's contact, "Your substrate"`
+      return `registered ${repository}, named the owner's contact, "Home"`
     },
   },
   {

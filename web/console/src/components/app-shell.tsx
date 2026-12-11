@@ -175,11 +175,17 @@ export function crumbsFor(pathname: string, technical = false): Crumb[] {
     // A bundle's own settings, the account and its tokens all redirect: the
     // first to its provider, the others here.
     case "settings":
+      if (rest[0] === "sessions")
+        return [{ label: "Settings", to: "/settings" }, { label: "Sessions" }]
+      if (rest[0] === "apps")
+        return [{ label: "Settings", to: "/settings" }, { label: "Apps" }]
       if (rest[0] === "assistants")
         return [
           { label: "Settings", to: "/settings" },
           { label: "AI assistants" },
         ]
+      if (rest[0] === "developer")
+        return [{ label: "Settings", to: "/settings" }, { label: "Developer" }]
       if (rest[0] === "name")
         return [{ label: "Settings", to: "/settings" }, { label: "Your name" }]
       return [{ label: "Settings" }]
@@ -495,7 +501,7 @@ export function useSidebarPeek(): SidebarPeek & {
 
 export function AppShell() {
   return (
-    <ConsolePreferencesProvider>
+    <ConsolePreferencesProvider everyday>
       <UnitsProvider>
         <ShellBody />
       </UnitsProvider>

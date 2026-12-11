@@ -227,10 +227,13 @@ describe("headerFacts", () => {
     ]
     expect(headerFacts(t, rows)).toEqual({
       addedBy: "you",
+      addedByActor: "act-person",
       changedBy: "Helper",
+      changedByActor: "act-agent-llm-helper",
       changed: true,
     })
     expect(headerFacts(t, rows.slice(0, 1)).addedBy).toBeUndefined()
+    expect(headerFacts(t, rows.slice(0, 1)).addedByActor).toBeUndefined()
     expect(headerFacts(rec("t1", {}), rows.slice(1)).changed).toBe(false)
   })
 })

@@ -19,6 +19,7 @@ import {
   SettingRow,
   SettingsSection,
 } from "@/components/settings-page/setting-row"
+import { SettingsSubNav } from "@/components/settings-page/settings-nav"
 import { Button } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -680,6 +681,7 @@ export function AssistantsPage() {
         title="AI assistants"
         description="Let Claude Code, Codex, Claude, Cursor or another AI assistant work with your data, through the address below."
       />
+      <SettingsSubNav active="/settings/assistants" />
       <SettingsSection title="Address">
         <AddressRow address={address} />
       </SettingsSection>

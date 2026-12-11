@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils"
 
 /** The switch's look alone, for a control that carries the state itself (a
  * menu's checkbox item). */
-export function SwitchMark({
+function SwitchMark({
   checked,
   className,
 }: {

@@ -247,6 +247,7 @@ function ToolCall({
   onOpen: (open: boolean) => void
 }) {
   const [technical] = useTechnicalDetails()
+  const [showRaw, setShowRaw] = useState(false)
   const summary = toolSummary(call, { ...resolved, title })
   // A background job still working reads as a running call: its handle is
   // not its result.
@@ -291,6 +292,10 @@ function ToolCall({
   const held = failed && proposed !== undefined
   const opens = technical || details.length > 0
   const callable = technical ? callableOf(call, resolved) : ""
+  const rawCallable = callableOf(call, resolved)
+  const hasRaw = Boolean(
+    rawCallable || call.arguments || call.output !== undefined
+  )
 
   const line = (
     <div className="flex min-w-0 flex-col gap-0.5">
@@ -363,14 +368,24 @@ function ToolCall({
           {details.map((detail, i) => (
             <Detail key={`${detail.type}:${i}`} detail={detail} />
           ))}
-          {technical && (
+          {!technical && hasRaw && (
+            <button
+              type="button"
+              aria-expanded={showRaw}
+              onClick={() => setShowRaw((v) => !v)}
+              className="cursor-pointer self-start text-[12px] text-faint underline-offset-2 hover:text-foreground hover:underline"
+            >
+              {showRaw ? "Hide raw details" : "Show raw details"}
+            </button>
+          )}
+          {(technical || showRaw) && (
             <>
-              {callable && (
+              {rawCallable && (
                 <div className="flex flex-col gap-0.5">
                   <span className="text-[11.5px] font-medium text-faint">
                     Callable
                   </span>
-                  <IdText value={callable} copy />
+                  <IdText value={rawCallable} copy />
                 </div>
               )}
               <Payload label="Request" raw={call.arguments} />

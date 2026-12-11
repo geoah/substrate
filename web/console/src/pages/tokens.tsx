@@ -17,14 +17,17 @@
  * A minted secret is shown ONCE. Nothing can show it again, which is why the
  * panel that carries it stays until it is dismissed. */
 
-import { useState } from "react"
+import { Fragment, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
-import { CopyIcon, XIcon } from "lucide-react"
+import { ChevronDownIcon, CopyIcon, XIcon } from "lucide-react"
 
 import { Pill } from "@/components/identity/pill"
-
-import { SettingRow } from "@/components/settings-page/setting-row"
+import { SectionHead } from "@/components/identity/section-head"
+import {
+  SettingRow,
+  SettingsSection,
+} from "@/components/settings-page/setting-row"
 import { Button } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
 import { ConfirmDialog, SignOutDialog } from "@/components/ui/confirm-dialog"
@@ -258,22 +261,33 @@ function TokensError({
   )
 }
 
-/** Settings' "Signed in" rows: this browser first, then every other token,
- * newest first, each one "Sign out…" away. */
+const DEFAULT_VISIBLE_SESSIONS = 5
+
+function sessionSubtitle(t: TokenInfo): string | undefined {
+  if (!t.label.startsWith("substratectl")) return undefined
+  const host = t.label.split("@")[1]
+  return host ? `substratectl on ${host}` : "substratectl"
+}
+
+/** Settings' "Signed in" view: current session on top, followed by a compact
+ * table of every other browser and command-line session (folded past 5 rows). */
 export function SignedInRows() {
   const tokens = useTokens()
   const { ask, busy, dialog, currentId } = useSignOut()
+  const [showAll, setShowAll] = useState(false)
   if (tokens.isPending) {
     return (
-      <div className="flex flex-col gap-2 p-4">
-        <Skeleton className="h-9 w-full" />
-        <Skeleton className="h-9 w-full" />
+      <div className="mt-6 flex flex-col gap-3">
+        <Skeleton className="h-14 w-full rounded-surface" />
+        <Skeleton className="h-32 w-full rounded-surface" />
       </div>
     )
   }
   if (tokens.isError) {
     return (
-      <TokensError error={tokens.error} retry={() => void tokens.refetch()} />
+      <SettingsSection title="Sessions">
+        <TokensError error={tokens.error} retry={() => void tokens.refetch()} />
+      </SettingsSection>
     )
   }
   const rows = tokens.data
@@ -283,37 +297,121 @@ export function SignedInRows() {
         Number(b.id === currentId) - Number(a.id === currentId) ||
         b.createdAt.localeCompare(a.createdAt)
     )
+  const currentToken = rows.find((t) => t.id === currentId)
+  const otherRows = rows.filter((t) => t.id !== currentId)
+  const visibleOther = showAll
+    ? otherRows
+    : otherRows.slice(0, DEFAULT_VISIBLE_SESSIONS)
+  const currentWords = currentToken ? tokenWords(currentToken, true) : undefined
+
   return (
     <>
-      {rows.map((t) => {
-        const current = t.id === currentId
-        const words = tokenWords(t, current)
-        return (
+      {currentToken && currentWords && (
+        <SettingsSection title="Current session">
           <SettingRow
-            key={t.id}
-            title={words.title}
-            description={<span title={t.createdAt}>{words.description}</span>}
+            title={currentWords.title}
+            description={
+              <span title={currentToken.createdAt}>
+                {currentWords.description}
+              </span>
+            }
             control={
               <>
-                {current && (
-                  <Pill tone="ok" dot={false}>
-                    You are here
-                  </Pill>
-                )}
+                <Pill tone="ok" dot={false}>
+                  You are here
+                </Pill>
                 <Button
                   variant="outline"
                   size="sm"
                   disabled={busy}
-                  aria-label={`Sign out ${current ? "this browser" : t.label}`}
-                  onClick={() => ask(t)}
+                  aria-label="Sign out this browser"
+                  onClick={() => ask(currentToken)}
                 >
                   Sign out…
                 </Button>
               </>
             }
           />
-        )
-      })}
+        </SettingsSection>
+      )}
+      {otherRows.length > 0 && (
+        <section aria-labelledby="other-sign-ins" className="mt-8 first:mt-6">
+          <SectionHead
+            id="other-sign-ins"
+            title="Other sign-ins"
+            hint={String(otherRows.length)}
+            className="mt-0"
+          />
+          <TableFrame>
+            <Table aria-label="Other sign-ins">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Session</TableHead>
+                  <TableHead>Signed in</TableHead>
+                  <TableHead className="hidden sm:table-cell">
+                    Expires
+                  </TableHead>
+                  <TableHead className="text-right">
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visibleOther.map((t) => {
+                  const words = tokenWords(t, false)
+                  const detail = sessionSubtitle(t)
+                  return (
+                    <TableRow key={t.id}>
+                      <TableCell>
+                        <div className="font-medium">{words.title}</div>
+                        {detail && (
+                          <div className="text-[12px] text-faint">{detail}</div>
+                        )}
+                      </TableCell>
+                      <TableCell
+                        className="text-muted-foreground tabular-nums"
+                        title={t.createdAt}
+                      >
+                        {relativeTime(t.createdAt)}
+                      </TableCell>
+                      <TableCell
+                        className="hidden text-muted-foreground tabular-nums sm:table-cell"
+                        title={
+                          t.expiresAt ? shortDateTime(t.expiresAt) : undefined
+                        }
+                      >
+                        {t.expiresAt ? relativeTime(t.expiresAt) : "Never"}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          aria-label={`Sign out ${t.label}`}
+                          onClick={() => ask(t)}
+                        >
+                          Sign out…
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          </TableFrame>
+          {otherRows.length > DEFAULT_VISIBLE_SESSIONS && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="mt-2 -ml-2 text-muted-foreground hover:text-foreground"
+              onClick={() => setShowAll((v) => !v)}
+            >
+              {showAll ? "Show fewer" : `Show all ${otherRows.length} sessions`}
+            </Button>
+          )}
+        </section>
+      )}
       {dialog}
     </>
   )
@@ -469,30 +567,33 @@ function MintForm({ onMinted }: { onMinted: (m: MintedToken) => void }) {
   )
 }
 
-/** Settings' Apps rows: every app token but an AI assistant's, newest
- * first, headed by the app's name, with where it runs, who publishes it,
- * what it writes as, the scopes the owner approved, when and until when,
- * and "Revoke…". A retired token
- * (its grant holds a scope a later decision retired) says first that it
- * stopped working: its scopes are what the owner once approved, not access
- * it holds. */
+/** Settings' Apps table: every app token but an AI assistant's, newest
+ * first, showing concise columns with expandable row details for publisher,
+ * client id, writes-as actor, packages, and permissions. */
 export function AppTokenRows() {
   const tokens = useTokens()
   const { ask, busy, dialog } = useSignOut()
+  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(
+    () => new Set()
+  )
+  const toggleExpanded = (id: string) =>
+    setExpandedIds((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
   if (tokens.isPending) {
-    return (
-      <div className="flex flex-col gap-2 p-4">
-        <Skeleton className="h-9 w-full" />
-      </div>
-    )
+    return <Skeleton className="mt-6 h-32 w-full rounded-surface" />
   }
   if (tokens.isError) {
     return (
-      <TokensError
-        error={tokens.error}
-        retry={() => void tokens.refetch()}
-        title="Your apps didn’t load"
-      />
+      <SettingsSection title="Approved apps">
+        <TokensError
+          error={tokens.error}
+          retry={() => void tokens.refetch()}
+          title="Your apps didn’t load"
+        />
+      </SettingsSection>
     )
   }
   const apps = tokens.data
@@ -500,196 +601,308 @@ export function AppTokenRows() {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   if (apps.length === 0) {
     return (
-      <SettingRow
-        title="No apps"
-        description="An app you approve is listed here, with what it can reach and until when."
-      />
+      <div className="mt-6 overflow-hidden rounded-surface border border-border">
+        <SettingRow
+          title="No apps"
+          description="An app you approve is listed here, with what it can reach and until when."
+        />
+      </div>
     )
   }
   return (
-    <>
-      {apps.map((t) => {
-        const name = appName(t)
-        const host = appHost(t)
-        return (
-          <SettingRow
-            key={t.id}
-            title={name}
-            description={
-              t.retired ? (
-                <span role="status" className="text-destructive">
-                  Stopped working: its access was approved under a rule this
-                  server no longer honours. Revoke it, and approve the app again
-                  if you still use it.
-                </span>
-              ) : undefined
-            }
-            control={
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                aria-label={`Revoke ${name}`}
-                onClick={() => ask(t)}
-              >
-                Revoke…
-              </Button>
-            }
-          >
-            <dl
-              aria-label={`What ${name} can do`}
-              className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[12.5px]"
-            >
-              {t.clientName && (
-                <>
-                  <dt className="text-faint">Name</dt>
-                  <dd className="flex flex-col">
-                    <span className="[overflow-wrap:anywhere]">
-                      {t.clientName}
-                    </span>
-                    <span className="text-muted-foreground">
-                      {t.appAuthority
-                        ? "The name its verified publisher gives it."
-                        : "The name the app gave itself when you approved it."}
-                    </span>
-                  </dd>
-                </>
-              )}
-              {t.clientId && (
-                <>
-                  <dt className="text-faint">Runs at</dt>
-                  <dd className="[overflow-wrap:anywhere]">{host}</dd>
-                  <dt className="text-faint">Client id</dt>
-                  <dd className="font-mono [overflow-wrap:anywhere]">
-                    {t.clientId}
-                  </dd>
-                </>
-              )}
-              <dt className="text-faint">Publisher</dt>
-              <dd className="flex flex-col">
-                <span className="[overflow-wrap:anywhere]">
-                  {appPublisher(t).who}
-                </span>
-                <span className="text-muted-foreground">
-                  {appPublisher(t).how}
-                </span>
-              </dd>
-              <dt className="text-faint">Writes as</dt>
-              <dd className="flex flex-col">
-                <span className="font-mono [overflow-wrap:anywhere]">
-                  {appActor(t)}
-                </span>
-                <Link
-                  to="/actors/$actorId"
-                  params={{ actorId: appActor(t) }}
-                  className="text-muted-foreground underline underline-offset-2"
-                >
-                  See what it changed
-                </Link>
-              </dd>
-              {(t.appSoftwareVersion || t.appCheckedAt) && (
-                <>
-                  <dt className="text-faint">Build</dt>
-                  <dd className="flex flex-col">
-                    <span className="font-mono [overflow-wrap:anywhere]">
-                      {t.appSoftwareVersion ?? "not reported"}
-                    </span>
-                    {t.appCheckedAt && (
-                      <span
-                        className="text-muted-foreground"
-                        title={shortDateTime(t.appCheckedAt)}
-                      >
-                        last checked in {relativeTime(t.appCheckedAt)}
-                      </span>
-                    )}
-                  </dd>
-                </>
-              )}
-              {t.appPackages && Object.keys(t.appPackages).length > 0 && (
-                <>
-                  <dt className="text-faint">Packages</dt>
-                  <dd>
-                    <ul
-                      aria-label={`Packages ${name} needs`}
-                      className="flex flex-col gap-0.5"
+    <div className="mt-6">
+      <TableFrame>
+        <Table aria-label="Approved apps">
+          <TableHeader>
+            <TableRow>
+              <TableHead>App</TableHead>
+              <TableHead className="hidden md:table-cell">Publisher</TableHead>
+              <TableHead>Access</TableHead>
+              <TableHead className="hidden sm:table-cell">Approved</TableHead>
+              <TableHead className="hidden lg:table-cell">Expires</TableHead>
+              <TableHead className="text-right">
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {apps.map((t) => {
+              const name = appName(t)
+              const host = appHost(t)
+              const publisher = appPublisher(t)
+              const isExpanded = expandedIds.has(t.id)
+              const accessSummary =
+                t.scopes === undefined
+                  ? "Full access"
+                  : `${t.scopes.length} ${t.scopes.length === 1 ? "permission" : "permissions"}`
+              return (
+                <Fragment key={t.id}>
+                  <TableRow>
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium">{name}</span>
+                        {t.retired && (
+                          <Pill tone="bad" dot={false}>
+                            Stopped working
+                          </Pill>
+                        )}
+                      </div>
+                      {t.clientId && host !== name && (
+                        <div className="text-[12px] text-faint">{host}</div>
+                      )}
+                    </TableCell>
+                    <TableCell
+                      className="hidden text-muted-foreground md:table-cell"
+                      title={publisher.how}
                     >
-                      {Object.entries(t.appPackages)
-                        .sort(([a], [b]) => a.localeCompare(b))
-                        .map(([pkg, floor]) => (
-                          <li key={pkg} className="flex flex-col">
-                            {/* Its page is where a package the app set up is
-                                updated, paused and removed (decision record
-                                0238). */}
-                            <Link
-                              to="/data/$authority/$pkg"
-                              params={bundleParams(pkg)}
-                              className="font-mono [overflow-wrap:anywhere] underline-offset-2 hover:underline"
+                      {publisher.who}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {accessSummary}
+                    </TableCell>
+                    <TableCell
+                      className="hidden text-muted-foreground tabular-nums sm:table-cell"
+                      title={shortDateTime(t.createdAt)}
+                    >
+                      {relativeTime(t.createdAt)}
+                    </TableCell>
+                    <TableCell
+                      className="hidden text-muted-foreground tabular-nums lg:table-cell"
+                      title={
+                        t.expiresAt ? shortDateTime(t.expiresAt) : undefined
+                      }
+                    >
+                      {t.expiresAt ? relativeTime(t.expiresAt) : "Never"}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          aria-expanded={isExpanded}
+                          aria-label={`Details for ${name}`}
+                          onClick={() => toggleExpanded(t.id)}
+                          className="gap-1 text-muted-foreground hover:text-foreground"
+                        >
+                          <span>Details</span>
+                          <ChevronDownIcon
+                            aria-hidden
+                            className={`size-3.5 transition-transform ${isExpanded ? "rotate-180" : ""}`}
+                          />
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          aria-label={`Revoke ${name}`}
+                          onClick={() => ask(t)}
+                        >
+                          Revoke…
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                  {isExpanded && (
+                    <TableRow className="bg-panel/40 hover:bg-panel/40">
+                      <TableCell
+                        colSpan={6}
+                        className="px-4 py-3.5 whitespace-normal"
+                      >
+                        <div className="flex flex-col gap-3">
+                          {t.retired && (
+                            <p
+                              role="status"
+                              className="text-[12.5px] text-destructive"
                             >
-                              {pkg}
-                            </Link>
-                            <span className="text-muted-foreground">
-                              version {floor} or later
-                            </span>
-                          </li>
-                        ))}
-                    </ul>
-                  </dd>
-                </>
-              )}
-              {t.appAddons && t.appAddons.length > 0 && (
-                <>
-                  <dt className="text-faint">Waiting add-ons</dt>
-                  <dd>
-                    <ul className="flex flex-col gap-0.5">
-                      {t.appAddons.map((a) => (
-                        <li key={a.package} className="flex flex-col">
-                          <span className="font-mono [overflow-wrap:anywhere]">
-                            {a.package}
-                          </span>
-                          <span className="text-muted-foreground">
-                            version {a.version} or later; waits for{" "}
-                            <span className="font-mono">{a.addonFor}</span> to
-                            be installed
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </dd>
-                </>
-              )}
-              <dt className="text-faint">
-                {t.retired ? "Was approved for" : "Access"}
-              </dt>
-              <dd>
-                {t.scopes === undefined && <p>{FULL_ACCESS_SENTENCE}.</p>}
-                <ul className="flex flex-col gap-0.5">
-                  {(t.scopes ?? []).map((scope) => {
-                    const words = scopeWords(scope)
-                    return (
-                      <li key={scope} className="flex flex-col">
-                        {words.action && <span>{words.action}</span>}
-                        <span className="font-mono [overflow-wrap:anywhere] text-muted-foreground">
-                          {words.pattern}
-                        </span>
-                      </li>
-                    )
-                  })}
-                </ul>
-              </dd>
-              <dt className="text-faint">Approved</dt>
-              <dd title={shortDateTime(t.createdAt)}>
-                {relativeTime(t.createdAt)}
-              </dd>
-              <dt className="text-faint">Expires</dt>
-              <dd title={t.expiresAt ? shortDateTime(t.expiresAt) : undefined}>
-                {t.expiresAt ? relativeTime(t.expiresAt) : "never"}
-              </dd>
-            </dl>
-          </SettingRow>
-        )
-      })}
+                              Stopped working: its access was approved under a
+                              rule this server no longer honours. Revoke it, and
+                              approve the app again if you still use it.
+                            </p>
+                          )}
+                          <dl
+                            aria-label={`What ${name} can do`}
+                            className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[12.5px]"
+                          >
+                            {t.clientName && (
+                              <>
+                                <dt className="text-faint">Name</dt>
+                                <dd className="flex flex-col">
+                                  <span className="[overflow-wrap:anywhere]">
+                                    {t.clientName}
+                                  </span>
+                                  <span className="text-muted-foreground">
+                                    {t.appAuthority
+                                      ? "The name its verified publisher gives it."
+                                      : "The name the app gave itself when you approved it."}
+                                  </span>
+                                </dd>
+                              </>
+                            )}
+                            {t.clientId && (
+                              <>
+                                <dt className="text-faint">Runs at</dt>
+                                <dd className="[overflow-wrap:anywhere]">
+                                  {host}
+                                </dd>
+                                <dt className="text-faint">Client id</dt>
+                                <dd className="font-mono [overflow-wrap:anywhere]">
+                                  {t.clientId}
+                                </dd>
+                              </>
+                            )}
+                            <dt className="text-faint">Publisher</dt>
+                            <dd className="flex flex-col">
+                              <span className="[overflow-wrap:anywhere]">
+                                {publisher.who}
+                              </span>
+                              <span className="text-muted-foreground">
+                                {publisher.how}
+                              </span>
+                            </dd>
+                            <dt className="text-faint">Writes as</dt>
+                            <dd className="flex flex-col">
+                              <span className="font-mono [overflow-wrap:anywhere]">
+                                {appActor(t)}
+                              </span>
+                              <Link
+                                to="/actors/$actorId"
+                                params={{ actorId: appActor(t) }}
+                                className="text-muted-foreground underline underline-offset-2"
+                              >
+                                See what it changed
+                              </Link>
+                            </dd>
+                            {(t.appSoftwareVersion || t.appCheckedAt) && (
+                              <>
+                                <dt className="text-faint">Build</dt>
+                                <dd className="flex flex-col">
+                                  <span className="font-mono [overflow-wrap:anywhere]">
+                                    {t.appSoftwareVersion ?? "not reported"}
+                                  </span>
+                                  {t.appCheckedAt && (
+                                    <span
+                                      className="text-muted-foreground"
+                                      title={shortDateTime(t.appCheckedAt)}
+                                    >
+                                      last checked in{" "}
+                                      {relativeTime(t.appCheckedAt)}
+                                    </span>
+                                  )}
+                                </dd>
+                              </>
+                            )}
+                            {t.appPackages &&
+                              Object.keys(t.appPackages).length > 0 && (
+                                <>
+                                  <dt className="text-faint">Packages</dt>
+                                  <dd>
+                                    <ul
+                                      aria-label={`Packages ${name} needs`}
+                                      className="flex flex-col gap-0.5"
+                                    >
+                                      {Object.entries(t.appPackages)
+                                        .sort(([a], [b]) => a.localeCompare(b))
+                                        .map(([pkg, floor]) => (
+                                          <li
+                                            key={pkg}
+                                            className="flex flex-col"
+                                          >
+                                            <Link
+                                              to="/data/$authority/$pkg"
+                                              params={bundleParams(pkg)}
+                                              className="font-mono [overflow-wrap:anywhere] underline-offset-2 hover:underline"
+                                            >
+                                              {pkg}
+                                            </Link>
+                                            <span className="text-muted-foreground">
+                                              version {floor} or later
+                                            </span>
+                                          </li>
+                                        ))}
+                                    </ul>
+                                  </dd>
+                                </>
+                              )}
+                            {t.appAddons && t.appAddons.length > 0 && (
+                              <>
+                                <dt className="text-faint">Waiting add-ons</dt>
+                                <dd>
+                                  <ul className="flex flex-col gap-0.5">
+                                    {t.appAddons.map((a) => (
+                                      <li
+                                        key={a.package}
+                                        className="flex flex-col"
+                                      >
+                                        <span className="font-mono [overflow-wrap:anywhere]">
+                                          {a.package}
+                                        </span>
+                                        <span className="text-muted-foreground">
+                                          version {a.version} or later; waits
+                                          for{" "}
+                                          <span className="font-mono">
+                                            {a.addonFor}
+                                          </span>{" "}
+                                          to be installed
+                                        </span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </dd>
+                              </>
+                            )}
+                            <dt className="text-faint">
+                              {t.retired ? "Was approved for" : "Access"}
+                            </dt>
+                            <dd>
+                              {t.scopes === undefined && (
+                                <p>{FULL_ACCESS_SENTENCE}.</p>
+                              )}
+                              <ul className="flex flex-col gap-0.5">
+                                {(t.scopes ?? []).map((scope) => {
+                                  const words = scopeWords(scope)
+                                  return (
+                                    <li key={scope} className="flex flex-col">
+                                      {words.action && (
+                                        <span>{words.action}</span>
+                                      )}
+                                      <span className="font-mono [overflow-wrap:anywhere] text-muted-foreground">
+                                        {words.pattern}
+                                      </span>
+                                    </li>
+                                  )
+                                })}
+                              </ul>
+                            </dd>
+                            <dt className="text-faint">Approved</dt>
+                            <dd title={shortDateTime(t.createdAt)}>
+                              {relativeTime(t.createdAt)}
+                            </dd>
+                            <dt className="text-faint">Expires</dt>
+                            <dd
+                              title={
+                                t.expiresAt
+                                  ? shortDateTime(t.expiresAt)
+                                  : undefined
+                              }
+                            >
+                              {t.expiresAt
+                                ? relativeTime(t.expiresAt)
+                                : "never"}
+                            </dd>
+                          </dl>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </Fragment>
+              )
+            })}
+          </TableBody>
+        </Table>
+      </TableFrame>
       {dialog}
-    </>
+    </div>
   )
 }
 

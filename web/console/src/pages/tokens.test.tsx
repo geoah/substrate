@@ -120,6 +120,29 @@ describe("Signed in and API tokens", () => {
     expect(
       screen.queryByRole("button", { name: "Sign out notes.example.com" })
     ).toBeNull()
+    const table = screen.getByRole("table", { name: "Other sign-ins" })
+    expect(within(table).getByText("ci runner")).toBeTruthy()
+  })
+
+  it("folds other sessions past 5 rows with a Show all control", async () => {
+    const many = [
+      { id: "tok-1", label: "this browser", createdAt: "2026-08-12T00:00:00Z" },
+      ...Array.from({ length: 7 }, (_, i) => ({
+        id: `tok-cli-${i}`,
+        label: `cli-${i}`,
+        createdAt: `2026-08-0${7 - i}T00:00:00Z`,
+      })),
+    ]
+    fetchMock.mockImplementation(async () => jsonResponse(200, { items: many }))
+    renderWithClient(<SignedInRows />)
+    await screen.findByRole("table", { name: "Other sign-ins" })
+    expect(screen.getByText("cli-0")).toBeTruthy()
+    expect(screen.getByText("cli-4")).toBeTruthy()
+    expect(screen.queryByText("cli-5")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Show all 7 sessions" }))
+    expect(screen.getByText("cli-6")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Show fewer" }))
+    expect(screen.queryByText("cli-6")).toBeNull()
   })
 
   it("marks this session in the developer table", async () => {
@@ -133,12 +156,18 @@ describe("Signed in and API tokens", () => {
     expect(screen.queryByText("tok-app")).toBeNull()
   })
 
-  it("heads an app by its name, with its host, client id, scopes and dates as labelled facts", async () => {
+  it("lists approved apps in a table and reveals host, client id, scopes and dates in Details", async () => {
     renderWithClient(<AppTokenRows />)
-    // The row is titled by the name, never by the host: four apps one
-    // publisher ships would otherwise all read as its host.
-    // It appears twice: the title, and the labelled fact under it.
-    expect(await screen.findAllByText("Notes for Ada")).toHaveLength(2)
+    const table = await screen.findByRole("table", { name: "Approved apps" })
+    expect(within(table).getByText("Notes for Ada")).toBeTruthy()
+    expect(within(table).getByText("5 permissions")).toBeTruthy()
+    expect(
+      within(table).queryByLabelText("What Notes for Ada can do")
+    ).toBeNull()
+
+    fireEvent.click(
+      within(table).getByRole("button", { name: "Details for Notes for Ada" })
+    )
     expect(
       screen.getByText("https://notes.example.com/oauth/client.json")
     ).toBeTruthy()
@@ -199,6 +228,10 @@ describe("Signed in and API tokens", () => {
       jsonResponse(200, { items: [...TOKENS, full] })
     )
     renderWithClient(<AppTokenRows />)
+    expect(await screen.findByText("Full access")).toBeTruthy()
+    fireEvent.click(
+      screen.getByRole("button", { name: "Details for Substrate Console" })
+    )
     const facts = await screen.findByLabelText("What Substrate Console can do")
     expect(
       within(facts).getByText(/^Do everything you can do when you sign in/)
@@ -234,6 +267,11 @@ describe("Signed in and API tokens", () => {
       jsonResponse(200, { items: [workouts] })
     )
     renderWithClient(<AppTokenRows />)
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Details for Substrate Workouts",
+      })
+    )
     const facts = await screen.findByLabelText("What Substrate Workouts can do")
     expect(
       within(facts).getByText("The name its verified publisher gives it.")
@@ -264,12 +302,15 @@ describe("Signed in and API tokens", () => {
       jsonResponse(200, { items: [{ ...APP_TOKEN, clientName: undefined }] })
     )
     renderWithClient(<AppTokenRows />)
+    expect(
+      await screen.findByRole("button", { name: "Revoke notes.example.com" })
+    ).toBeTruthy()
+    fireEvent.click(
+      screen.getByRole("button", { name: "Details for notes.example.com" })
+    )
     const facts = await screen.findByLabelText("What notes.example.com can do")
     expect(within(facts).queryByText("Name")).toBeNull()
     expect(within(facts).getByText("Runs at")).toBeTruthy()
-    expect(
-      screen.getByRole("button", { name: "Revoke notes.example.com" })
-    ).toBeTruthy()
   })
 
   it("says a retired token stopped working, and lists its scopes as what it was approved for", async () => {
@@ -277,6 +318,10 @@ describe("Signed in and API tokens", () => {
       jsonResponse(200, { items: [{ ...APP_TOKEN, retired: true }] })
     )
     renderWithClient(<AppTokenRows />)
+    expect(await screen.findByText("Stopped working")).toBeTruthy()
+    fireEvent.click(
+      screen.getByRole("button", { name: "Details for Notes for Ada" })
+    )
     const facts = await screen.findByLabelText("What Notes for Ada can do")
     // The status has a role of its own: it is not folded into the access.
     const status = screen.getByRole("status")

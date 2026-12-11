@@ -2100,6 +2100,51 @@ describe("a message sent while a turn runs", () => {
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
     expect(calls).toHaveLength(1)
   })
+
+  it("loads earlier messages when a transcript page returns a continuation cursor", async () => {
+    const fetchMock = vi.fn(async (input: string) => {
+      const url = String(input)
+      if (url.includes("llm%2Fmessage") && !url.includes("after=")) {
+        return new Response(
+          JSON.stringify({
+            records: [
+              message("m3", 3, "assistant", "Newest answer"),
+              message("m2", 2, "user", "Newest question"),
+            ],
+            cursor: "cur-older",
+          }),
+          { status: 200 }
+        )
+      }
+      if (url.includes("llm%2Fmessage") && url.includes("after=cur-older")) {
+        return new Response(
+          JSON.stringify({
+            records: [
+              message("m1", 1, "assistant", "Earlier answer"),
+              message("m0", 0, "user", "Earlier question"),
+            ],
+          }),
+          { status: 200 }
+        )
+      }
+      return new Response(JSON.stringify({ records: [] }), { status: 200 })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    mount("t-paged")
+    await screen.findByText("Newest answer")
+    const loadMore = screen.getByRole("button", {
+      name: "Load earlier messages",
+    })
+    fireEvent.click(loadMore)
+    await screen.findByText("Earlier question")
+    expect(screen.getByText("Earlier answer")).toBeTruthy()
+    expect(
+      screen.queryByRole("button", { name: "Load earlier messages" })
+    ).toBeNull()
+    expect(page().indexOf("Earlier question")).toBeLessThan(
+      page().indexOf("Newest answer")
+    )
+  })
 })
 
 /** A conversation the page remounts by thread, as the agents page does. */

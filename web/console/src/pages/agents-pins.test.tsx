@@ -339,8 +339,8 @@ describe("the chats page, pinned and archived", () => {
       ])
     )
     expect(server.threadReads).toHaveLength(3)
-    // The chat opened by default is one in the list, never one put away.
-    expect(screen.getByTestId("thread").textContent).toBe("t-new")
+    // Visiting /agents without ?thread opens a fresh new chat rather than auto-selecting a thread.
+    expect(screen.getByTestId("thread").textContent).toBe("")
   })
 
   it("pins a chat from its menu and unpins it", async () => {

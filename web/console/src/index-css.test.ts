@@ -87,6 +87,21 @@ describe("the palette", () => {
           `${scope} faint-text on ${surface}`
         ).toBeGreaterThanOrEqual(4.5)
       }
+      if (scope === ":root") {
+        expect(
+          contrast(text, token(":root", "primary-soft")),
+          ":root faint-text on primary-soft"
+        ).toBeGreaterThanOrEqual(4.5)
+      } else {
+        const { rgb, a } = rgbaToken(".dark", "primary-soft")
+        for (const base of ["background", "card"]) {
+          const blended = composite(rgb, a, parseHex(token(".dark", base)))
+          expect(
+            contrast(text, blended),
+            `.dark faint-text on primary-soft over ${base}`
+          ).toBeGreaterThanOrEqual(4.5)
+        }
+      }
     }
   })
 

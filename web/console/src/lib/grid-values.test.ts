@@ -213,7 +213,7 @@ describe("hiddenKindsNote", () => {
       name,
     })
     expect(hiddenKindsNote([k("label"), k("attachment"), k("address")])).toBe(
-      "3 more hold supporting details (like labels and attachments). You see them from the records they belong to, or here with Technical details on."
+      "3 more hold supporting details (like labels and attachments)."
     )
     expect(hiddenKindsNote([])).toBe("")
   })

@@ -28,7 +28,6 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
 import { useAgentRuns } from "@/hooks/use-agent-runs"
-import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import {
   agentName,
   agentSubagents,
@@ -90,7 +89,6 @@ export function AgentPanel({
   /** Active thread record when inspected from an open chat. */
   threadRecord?: SubstrateRecord
 }) {
-  const [technical] = useTechnicalDetails()
   const read = useAgentRuns([agent])
   const runs = read.of(agent)
   const nameOf = (rowId: string) => rowName(read.keys.rows, rowId)
@@ -204,11 +202,6 @@ export function AgentPanel({
                         ) : (
                           toolName(tool.function)
                         )}
-                        {technical && (
-                          <span className="block font-mono text-[11.5px] [overflow-wrap:anywhere] text-faint">
-                            {tool.function}
-                          </span>
-                        )}
                       </span>
                     </li>
                   )
@@ -220,7 +213,7 @@ export function AgentPanel({
       </Section>
 
       <Collapsible
-        defaultOpen={technical}
+        defaultOpen={false}
         className="group/dev rounded-xl border border-border/80 bg-background"
       >
         <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left text-[12.5px] font-medium text-muted-foreground hover:text-foreground">

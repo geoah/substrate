@@ -1,19 +1,10 @@
-/** Home (`/`): what the substrate holds and what just happened. The four
- * things the console is for (data, providers, agents, tools) as cards, a
- * count of the open alerts linking to the pages they live on (decision
- * 0148; shown only while one is open), the main collections with their
- * sizes, the latest chats with your agents, and the latest changes to your
- * data in History's sentences. No inbox (decision 0130): an alert is read
- * and handled on its agent's, tool's or provider's page, not here. */
+/** Home (`/`): a calm overview of what needs attention, your favorites and
+ * collections, and recent agent chats, topped by a compact status strip. */
 
-import { useMemo, type ReactNode } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import { useQueries, useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 
-import {
-  HistorySentences,
-  HistorySkeleton,
-} from "@/components/changelog/history-feed"
 import { CollectionCard } from "@/components/home/collection-card"
 import { OverviewCards } from "@/components/home/overview-cards"
 import { NeedsAttention } from "@/components/home/needs-attention"
@@ -24,40 +15,53 @@ import { ProviderBadge } from "@/components/identity/provider-badge"
 import { SectionHead } from "@/components/identity/section-head"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useEverydayChanges, useHistoryFeed } from "@/hooks/use-history-feed"
+import { useSidebarPreferences } from "@/hooks/use-console-preferences"
 import { useListedGroups } from "@/hooks/use-listed-groups"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import { glanceCountQueryOptions } from "@/lib/api/records"
+import type { KindInfo } from "@/lib/api/types"
 import { collectionGroups } from "@/lib/collections"
+import { kindByIdentity } from "@/lib/definition"
 import { homeSections } from "@/lib/home-summary"
 
-/** The collections Home shows before "All data" takes over: yours first,
- * then what providers bring in, each group under its own heading; a
- * provider's once it is set up or holds a record (`useListedGroups`). */
-const SHOWN_COLLECTIONS = 9
+/** The collections Home shows before expanding in place or opening "All data":
+ * yours first, then what providers bring in, each group under its own
+ * heading; a provider's once it is set up or holds a record (`useListedGroups`). */
+const SHOWN_COLLECTIONS = 12
 const SHOWN_YOURS = 6
-/** The newest changes Home shows, as sentences. */
-const SHOWN_CHANGES = 6
 
 function Section({
   title,
+  hint,
   action,
   children,
 }: {
   title: string
+  hint?: string
   action?: ReactNode
   children: ReactNode
 }) {
   return (
     <section>
-      <SectionHead title={title} actions={action} />
+      <SectionHead title={title} hint={hint} actions={action} />
       {children}
     </section>
   )
 }
 
 export function HomePage() {
+  const {
+    preferences: { favorites },
+  } = useSidebarPreferences()
+  const [showAllCollections, setShowAllCollections] = useState(false)
   const registry = useQuery(kindsQueryOptions)
+  const favoriteKinds = useMemo(
+    () =>
+      favorites
+        .map((id) => kindByIdentity(registry.data ?? [], id))
+        .filter((k): k is KindInfo => Boolean(k)),
+    [favorites, registry.data]
+  )
   const groups = useMemo(
     () => (registry.data ? collectionGroups(registry.data) : undefined),
     [registry.data]
@@ -76,33 +80,43 @@ export function HomePage() {
   const heldBy = new Map(
     yourKinds.map((k, i) => [k.identity, (counts[i]?.data?.value ?? 0) > 0])
   )
+  const totalListed = (listed ?? []).reduce((n, g) => n + g.primary.length, 0)
   const sections = homeSections(
     listed ?? [],
     (k) => heldBy.get(k.identity) ?? false,
-    SHOWN_COLLECTIONS,
-    SHOWN_YOURS
+    showAllCollections ? Infinity : SHOWN_COLLECTIONS,
+    showAllCollections ? Infinity : SHOWN_YOURS
   )
-  const everyday = useEverydayChanges()
-  const recent = useHistoryFeed(everyday ?? {}, {
-    enabled: everyday !== undefined,
-    first: SHOWN_CHANGES,
-    rows: SHOWN_CHANGES * 10,
-  })
+  const shownCount = sections.reduce((n, s) => n + s.kinds.length, 0)
+  const collectionsHint =
+    totalListed > shownCount
+      ? `Showing ${shownCount} of ${totalListed}`
+      : totalListed > 0
+        ? String(totalListed)
+        : undefined
 
   return (
-    <DocPage>
-      <PageHeader
-        title="Your substrate"
-        description="Everything you keep here, the services that fill it, the agents that work on it, and the tools they use."
-      />
-      <div className="mt-[22px]">
+    <DocPage className="pb-16">
+      <PageHeader title="Home" />
+      <div className="mt-4">
         <OverviewCards groups={groups} />
       </div>
 
       <NeedsAttention />
 
+      {favoriteKinds.length > 0 && (
+        <Section title="Favorites" hint={String(favoriteKinds.length)}>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2">
+            {favoriteKinds.map((k) => (
+              <CollectionCard key={k.identity} kind={k} />
+            ))}
+          </div>
+        </Section>
+      )}
+
       <Section
         title="Collections"
+        hint={collectionsHint}
         action={
           <Button
             variant="ghost"
@@ -115,9 +129,9 @@ export function HomePage() {
         }
       >
         {registry.isPending ? (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2">
             {Array.from({ length: 6 }, (_, i) => (
-              <Skeleton key={i} className="h-[98px] rounded-surface" />
+              <Skeleton key={i} className="h-11 rounded-surface" />
             ))}
           </div>
         ) : registry.isError ? (
@@ -138,25 +152,42 @@ export function HomePage() {
             <Link to="/providers">Providers</Link>.
           </p>
         ) : (
-          <div className="flex flex-col gap-4">
-            {sections.map((section) => (
-              <section key={section.id} aria-label={section.label}>
-                {sections.length > 1 && (
-                  <h3 className="mb-2 flex items-center gap-1.5 text-[12.5px] font-semibold text-muted-foreground">
-                    {section.provider && (
-                      <ProviderBadge provider={section.provider} size="xs" />
-                    )}
-                    {section.label}
-                  </h3>
-                )}
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5">
-                  {section.kinds.map((k) => (
-                    <CollectionCard key={k.identity} kind={k} />
-                  ))}
-                </div>
-              </section>
-            ))}
-          </div>
+          <>
+            <div className="flex flex-col gap-3.5">
+              {sections.map((section) => (
+                <section key={section.id} aria-label={section.label}>
+                  {sections.length > 1 && (
+                    <h3 className="mb-1.5 flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
+                      {section.provider && (
+                        <ProviderBadge provider={section.provider} size="xs" />
+                      )}
+                      {section.label}
+                    </h3>
+                  )}
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2">
+                    {section.kinds.map((k) => (
+                      <CollectionCard key={k.identity} kind={k} />
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </div>
+            {totalListed > SHOWN_COLLECTIONS && (
+              <div className="mt-3">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="-ml-2 text-muted-foreground hover:text-foreground"
+                  onClick={() => setShowAllCollections((v) => !v)}
+                >
+                  {showAllCollections
+                    ? "Show fewer"
+                    : `Show all ${totalListed} collections`}
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </Section>
 
@@ -174,39 +205,6 @@ export function HomePage() {
         }
       >
         <RecentChats />
-      </Section>
-
-      <Section
-        title="Recent changes"
-        action={
-          <Button
-            variant="ghost"
-            size="sm"
-            render={<Link to="/history" />}
-            nativeButton={false}
-          >
-            See all
-          </Button>
-        }
-      >
-        {recent.isPending ? (
-          <HistorySkeleton rows={4} />
-        ) : recent.error ? (
-          <p className="text-muted-foreground">
-            Recent changes didn’t load: {recent.error.message}
-          </p>
-        ) : recent.entries.length === 0 ? (
-          <p className="text-muted-foreground">
-            None of your data has changed yet. Changes show up here as they
-            happen.
-          </p>
-        ) : (
-          <HistorySentences
-            entries={recent.entries}
-            runRecovery={recent.runRecovery}
-            limit={SHOWN_CHANGES}
-          />
-        )}
       </Section>
     </DocPage>
   )

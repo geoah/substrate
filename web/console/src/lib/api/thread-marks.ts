@@ -17,6 +17,7 @@ import { queryOptions } from "@tanstack/react-query"
 import {
   CHAT_LIST_WINDOW,
   CONVERSATION_MODES,
+  INTERACTIVE_MODES,
   conversationsQueryOptions,
 } from "./agents"
 import { CORE_AUTHORITY, LLM_PACKAGE, LLM_PACKAGE_NAME } from "./http"
@@ -94,7 +95,9 @@ export function chatListQueryOptions(part: ChatListPart, page = 0) {
     ...(page > 0 && { offset: page * CHAT_LIST_WINDOW }),
     filter: {
       properties: {
-        mode: { in: CONVERSATION_MODES },
+        mode: {
+          in: part === "waiting" ? CONVERSATION_MODES : INTERACTIVE_MODES,
+        },
         ...(part === "waiting" && { waitingOnPerson: { gt: 0 } }),
       },
       ...(part !== "waiting" && {

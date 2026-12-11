@@ -293,6 +293,15 @@ describe("views, grouping and the star", () => {
     expect(actions).toEqual([{ type: "favorite", key: TEAM, starred: true }])
   })
 
+  it("opens the kind Definition (YAML) from the More menu without Technical details", async () => {
+    await renderPage("")
+    fireEvent.click(screen.getByRole("button", { name: "More" }))
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "View definition (YAML)" })
+    )
+    expect(await screen.findByRole("tab", { name: "Definition" })).toBeTruthy()
+  })
+
   // Codex P2: under a tree a child sits in its top-level row's group, so a
   // count of the records holding the value would not be what the head draws.
   const record = (id: string, size: string, parent?: string) => ({

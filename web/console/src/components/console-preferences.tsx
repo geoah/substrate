@@ -30,12 +30,16 @@ interface Pending {
 export function ConsolePreferencesProvider({
   children,
   sidebar = true,
+  everyday = false,
 }: {
   children: ReactNode
   /** Whether the shell's sidebar is mounted with the preferences. A page
    * outside the shell leaves it out: the sidebar's keyboard shortcut would
    * take the browser's own and fold the console's sidebar where none shows. */
   sidebar?: boolean
+  /** Force everyday mode (technicalDetails: false), ignoring any stored
+   * preference, now that developer details live in inline disclosures. */
+  everyday?: boolean
 }) {
   const client = useQueryClient()
   const options = consolePreferencesOptions()
@@ -104,14 +108,13 @@ export function ConsolePreferencesProvider({
     () => (theme ? { ...local, theme: theme.theme } : local),
     [local, theme]
   )
-  const preferences = useMemo(
-    () =>
-      pending.reduce(
-        (prefs, p) => applyConsoleAction(prefs, p.action),
-        preferencesOf(query.data, localWithTheme)
-      ),
-    [pending, query.data, localWithTheme]
-  )
+  const preferences = useMemo(() => {
+    const resolved = pending.reduce(
+      (prefs, p) => applyConsoleAction(prefs, p.action),
+      preferencesOf(query.data, localWithTheme)
+    )
+    return everyday ? { ...resolved, technicalDetails: false } : resolved
+  }, [pending, query.data, localWithTheme, everyday])
 
   // A theme the record holds outranks this browser's: another session chose
   // it, and this one follows. A signed-out choice not yet saved is the one

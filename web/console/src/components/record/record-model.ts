@@ -199,14 +199,23 @@ function who(actor: string): string {
 export function headerFacts(
   record: SubstrateRecord,
   rows: ChangeRow[]
-): { addedBy?: string; changedBy?: string; changed: boolean } {
+): {
+  addedBy?: string
+  addedByActor?: string
+  changedBy?: string
+  changedByActor?: string
+  changed: boolean
+} {
   const created = rows.find((r) => r.payload?.created === true)
   const latest = rows[0]
   const changed = record.updatedAt !== record.createdAt
+  const changedRow =
+    changed && latest && latest !== created ? latest : undefined
   return {
     addedBy: created ? who(created.actor) : undefined,
-    changedBy:
-      changed && latest && latest !== created ? who(latest.actor) : undefined,
+    addedByActor: created?.actor,
+    changedBy: changedRow ? who(changedRow.actor) : undefined,
+    changedByActor: changedRow?.actor,
     changed,
   }
 }

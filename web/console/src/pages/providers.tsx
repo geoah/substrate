@@ -74,6 +74,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
 import { TableFrame } from "@/components/ui/table"
 import {
   Tooltip,
@@ -89,6 +90,7 @@ import { llmModelsQueryOptions } from "@/lib/api/agents"
 import { bundleState, setupCount } from "@/lib/api/bundles"
 import type { OperatorDefault, SubstrateRecord } from "@/lib/api/types"
 import {
+  accountKindOf,
   isProvider,
   packageRole,
   upgradeAvailable,
@@ -136,16 +138,28 @@ export function ProvidersPage() {
   const items = keys.read?.items
   const words = keys.words
 
+  const rowsPending = data.rowsPending ?? data.pending
+  const catalogPending = data.catalogPending ?? false
+  const registryPending = data.registry?.isPending ?? false
+
   const groups = useMemo(() => {
     const out: Record<"accounts" | "tools", ProviderEntry[]> = {
       accounts: [],
       tools: [],
     }
     for (const entry of data.listed) {
-      out[providerGroup(entry.row.catalog?.brings)].push(entry)
+      const group = entry.row.catalog?.brings
+        ? providerGroup(entry.row.catalog.brings)
+        : !registryPending &&
+            entry.row.status &&
+            entry.row.status.functions > 0 &&
+            !accountKindOf(data.kinds, entry.row.id)
+          ? "tools"
+          : "accounts"
+      out[group].push(entry)
     }
     return out
-  }, [data.listed])
+  }, [data.listed, data.kinds, registryPending])
 
   const showWelcome =
     keys.offered && Boolean(keys.read) && !welcome.busy && !welcome.dismissed
@@ -156,6 +170,7 @@ export function ProvidersPage() {
       entry={p}
       chain={data.chains(p.row)}
       technical={technical}
+      catalogPending={catalogPending}
       items={items}
       words={words}
     />
@@ -200,7 +215,7 @@ export function ProvidersPage() {
           title="Accounts you connect"
           hint="bring your data in and keep it up to date"
         />
-        {data.error ? (
+        {data.error && data.listed.length === 0 ? (
           <Empty className="rounded-surface border py-10">
             <EmptyHeader>
               <EmptyMedia variant="icon">
@@ -215,38 +230,64 @@ export function ProvidersPage() {
               </Button>
             </EmptyContent>
           </Empty>
-        ) : data.pending ? (
+        ) : rowsPending ? (
           <div className="flex flex-col gap-1.5">
             {Array.from({ length: 4 }, (_, i) => (
               <Skeleton key={i} className="h-[68px] rounded-surface" />
             ))}
           </div>
-        ) : groups.accounts.length === 0 ? (
+        ) : groups.accounts.length === 0 && !catalogPending ? (
           <p className="text-muted-foreground">
             This substrate ships no providers that bring data in.
           </p>
         ) : (
           <>
-            <SectionFilter
-              value={accountsFilter}
-              onChange={setAccountsFilter}
-              placeholder="Filter accounts by name, description, or id"
-              label="Filter accounts"
-            />
-            {filteredAccounts.length === 0 ? (
-              <div className="flex items-center justify-between gap-3 rounded-surface border bg-background px-4 py-5 text-[13px] text-muted-foreground">
-                <span>No accounts match "{accountsFilter}".</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setAccountsFilter("")}
-                >
-                  Clear filter
+            {data.error && (
+              <div
+                role="alert"
+                className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-surface border px-3.5 py-2.5 text-[13px]"
+              >
+                <span className="min-w-0 flex-1 text-destructive">
+                  Some provider details didn’t load: {data.error.message}
+                </span>
+                <Button variant="outline" size="sm" onClick={data.refetch}>
+                  Try again
                 </Button>
               </div>
-            ) : (
-              <ul className={LIST}>{filteredAccounts.map(providerRow)}</ul>
+            )}
+            {groups.accounts.length > 0 && (
+              <>
+                <SectionFilter
+                  value={accountsFilter}
+                  onChange={setAccountsFilter}
+                  placeholder="Filter accounts by name, description, or id"
+                  label="Filter accounts"
+                />
+                {filteredAccounts.length === 0 ? (
+                  <div className="flex items-center justify-between gap-3 rounded-surface border bg-background px-4 py-5 text-[13px] text-muted-foreground">
+                    <span>No accounts match "{accountsFilter}".</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setAccountsFilter("")}
+                    >
+                      Clear filter
+                    </Button>
+                  </div>
+                ) : (
+                  <ul className={LIST}>{filteredAccounts.map(providerRow)}</ul>
+                )}
+              </>
+            )}
+            {catalogPending && (
+              <p
+                role="status"
+                className="mt-2 flex items-center gap-2 px-1 text-[12.5px] text-faint"
+              >
+                <Spinner className="size-3.5" />
+                Loading available providers…
+              </p>
             )}
           </>
         )}
@@ -493,12 +534,14 @@ function ProviderRow({
   entry,
   chain,
   technical,
+  catalogPending,
   items,
   words,
 }: {
   entry: ProviderEntry
   chain: RequirementNode[]
   technical: boolean
+  catalogPending: boolean
   items: readonly OperatorDefault[] | undefined
   words: OperatorWords
 }) {
@@ -532,24 +575,43 @@ function ProviderRow({
             </span>
           )}
         </div>
-        {(purpose || row.catalog?.description) && (
-          <p className="text-[13px] text-muted-foreground">
+        {purpose || row.catalog?.description ? (
+          <p className="text-[13px] text-pretty text-muted-foreground">
             {purpose
               ? `${sentenceCase(purpose)} for your agents.`
               : firstSentence(row.catalog?.description)}
           </p>
-        )}
+        ) : catalogPending ? (
+          <Skeleton
+            aria-hidden
+            data-slot="provider-description-skeleton"
+            className="my-0.5 h-3.5 w-60 max-w-full"
+          />
+        ) : null}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
-          <span className={LINE_TONE[standing.tone]}>{standing.line}</span>
-          {standing.tone === "add" && takeRunsOutsideCode(row, chain) && (
-            <span title={OUTSIDE_CODE_WORDS}>
-              Code <span className="text-muted-foreground">experimental</span>
+          {entry.statusPending ? (
+            <span
+              role="status"
+              aria-label="Checking status"
+              className="inline-flex items-center"
+            >
+              <Skeleton className="h-3.5 w-28" />
             </span>
-          )}
-          {entry.updateAvailable && (
-            <Pill tone="accent" dot={false}>
-              Update available
-            </Pill>
+          ) : (
+            <>
+              <span className={LINE_TONE[standing.tone]}>{standing.line}</span>
+              {standing.tone === "add" && takeRunsOutsideCode(row, chain) && (
+                <span title={OUTSIDE_CODE_WORDS}>
+                  Code{" "}
+                  <span className="text-muted-foreground">experimental</span>
+                </span>
+              )}
+              {entry.updateAvailable && (
+                <Pill tone="accent" dot={false}>
+                  Update available
+                </Pill>
+              )}
+            </>
           )}
         </div>
         {whose && <p className="text-[12.5px]">{whose.line}</p>}
@@ -570,7 +632,9 @@ function ProviderRow({
         {technical && <IdText value={row.id} />}
       </div>
       <div className="flex shrink-0 items-center gap-1.5 self-center">
-        {standing.tone === "add" ? (
+        {entry.statusPending ? (
+          <Skeleton className="h-5 w-16 rounded-full" />
+        ) : standing.tone === "add" ? (
           <TakeButton
             row={row}
             chain={chain}

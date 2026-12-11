@@ -15,7 +15,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { useProvidersInUse } from "@/hooks/use-model-keys"
 import { PROVIDERS_AUTHORITY } from "@/lib/actor-identity"
-import { agentName } from "@/lib/agent-chat"
+import { agentListing, agentName } from "@/lib/agent-chat"
 import { agentsQueryOptions } from "@/lib/api/agents"
 import { CORE_AUTHORITY, CORE_PACKAGE_NAME, splitKind } from "@/lib/api/http"
 import { recordsQueryOptions } from "@/lib/api/records"
@@ -51,23 +51,25 @@ function OverviewCard({
   return (
     <Link
       to={to}
-      className="flex min-w-0 flex-col gap-1.5 rounded-surface border border-border bg-background p-3.5 text-foreground no-underline transition-colors hover:border-border-strong hover:bg-panel"
+      className="flex min-w-0 flex-col gap-0.5 rounded-surface border border-border bg-background px-3 py-2.5 text-foreground no-underline transition-colors hover:border-border-strong hover:bg-panel"
     >
-      <span className="flex items-center gap-2 font-semibold">
-        <Icon className="size-4 text-faint" strokeWidth={1.8} />
+      <span className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
+        <Icon className="size-3.5 text-faint" strokeWidth={1.8} />
         {title}
       </span>
       {summary ? (
         <>
-          <span className="text-[22px] font-semibold tracking-[-0.02em] tabular-nums">
+          <span className="truncate text-[16px] font-semibold tracking-[-0.015em] tabular-nums">
             {summary.big}
           </span>
-          <span className="text-[12.5px] text-faint">{summary.sub}</span>
+          <span className="truncate text-[12px] text-faint" title={summary.sub}>
+            {summary.sub}
+          </span>
         </>
       ) : (
         <>
-          <Skeleton className="h-7 w-24" />
-          <Skeleton className="h-3.5 w-32" />
+          <Skeleton className="mt-0.5 h-5 w-20" />
+          <Skeleton className="mt-0.5 h-3.5 w-24" />
         </>
       )}
     </Link>
@@ -99,7 +101,8 @@ export function OverviewCards({
     : inUse.packages && inUse.models
       ? providersSummary(inUse.packages, inUse.models)
       : undefined
-  const agentNames = (agents.data?.records ?? []).map((r) => agentName(r.id))
+  const listedAgents = agentListing(agents.data?.records ?? []).listed
+  const agentNames = listedAgents.map((r) => agentName(r.id))
   const agentSummary = agents.data
     ? {
         big: plural(agentNames.length, "agent", "agents"),
@@ -116,13 +119,13 @@ export function OverviewCards({
     ? {
         big: plural(tools.length, "tool", "tools"),
         sub: fromProviders
-          ? `${fromProviders.toLocaleString()} from your providers`
+          ? `${fromProviders.toLocaleString()} from providers`
           : "for you and your agents",
       }
     : undefined
 
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-2.5">
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       <OverviewCard
         to="/data"
         icon={DatabaseIcon}

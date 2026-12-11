@@ -231,13 +231,11 @@ export function CreateSheet({
                   onChange={(e) => setTitle(e.target.value)}
                   className={cn(
                     pageTitleClass("record"),
-                    "mt-2.5 w-full border-0 bg-transparent outline-none placeholder:text-faint"
+                    "w-full border-0 bg-transparent outline-none placeholder:text-faint"
                   )}
                 />
               ) : (
-                <h1
-                  className={cn(pageTitleClass("record"), "mt-2.5 text-faint")}
-                >
+                <h1 className={cn(pageTitleClass("record"), "text-faint")}>
                   {untitled(kind)}
                 </h1>
               )}

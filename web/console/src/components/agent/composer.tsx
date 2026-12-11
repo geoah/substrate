@@ -24,10 +24,13 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
 import { agentName } from "@/lib/agent-chat"
+import { cn } from "@/lib/utils"
 
 const MAX_HEIGHT = 200
 
@@ -37,6 +40,7 @@ export function Composer({
   onSend,
   agentId,
   agents,
+  secondaryAgents,
   onPickAgent,
   busy,
   blockedReason,
@@ -55,13 +59,16 @@ export function Composer({
   onVoiceToggle,
   onVoiceMuteToggle,
   onVoiceInterrupt,
+  variant = "docked",
 }: {
   value: string
   onChange: (value: string) => void
   onSend: () => void
   agentId?: string
-  /** The agents a new chat may go to; absent on an existing thread. */
+  /** Primary agents a new chat may go to; absent on an existing thread. */
   agents?: string[]
+  /** Supporting agents offered under "Other agents" in the picker. */
+  secondaryAgents?: string[]
   onPickAgent?: (agent: string) => void
   /** A run is in flight. */
   busy: boolean
@@ -86,6 +93,8 @@ export function Composer({
   onVoiceToggle?: () => void
   onVoiceMuteToggle?: () => void
   onVoiceInterrupt?: () => void
+  /** `landing` renders a spacious centered card without outer viewport chrome. */
+  variant?: "docked" | "landing"
 }) {
   const ref = useRef<HTMLTextAreaElement>(null)
 
@@ -119,13 +128,30 @@ export function Composer({
             ? "Connecting…"
             : "Listening"
 
+  const canPickAgent = Boolean(
+    agents && onPickAgent && agents.length + (secondaryAgents?.length ?? 0) > 1
+  )
+
   return (
-    <div className="px-3.5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-4 md:px-6">
-      <div className="flex flex-col gap-2 rounded-2xl border border-border-strong bg-background px-3.5 py-2.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)] transition-shadow focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/15">
+    <div
+      className={cn(
+        variant === "landing"
+          ? "w-full"
+          : "px-3.5 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-4 md:px-6"
+      )}
+    >
+      <div
+        className={cn(
+          "flex flex-col gap-2 rounded-2xl border border-border-strong bg-background transition-shadow focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/15",
+          variant === "landing"
+            ? "px-4 py-3 shadow-card"
+            : "px-3.5 py-2.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)]"
+        )}
+      >
         <textarea
           ref={ref}
           value={value}
-          rows={1}
+          rows={variant === "landing" ? 2 : 1}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={(e) => {
             // A composition in progress (an IME) owns its own Enter.
@@ -143,10 +169,13 @@ export function Composer({
           }
           aria-label={`Message ${name}`}
           disabled={disabled}
-          className="min-h-[22px] resize-none bg-transparent text-base leading-relaxed outline-none placeholder:text-faint disabled:cursor-not-allowed md:text-[14.5px]"
+          className={cn(
+            "resize-none bg-transparent text-base leading-relaxed outline-none placeholder:text-faint disabled:cursor-not-allowed md:text-[14.5px]",
+            variant === "landing" ? "min-h-[44px]" : "min-h-[22px]"
+          )}
         />
         <div className="flex items-center gap-2 text-xs text-faint">
-          {agents && onPickAgent ? (
+          {canPickAgent && agents && onPickAgent ? (
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
@@ -167,9 +196,26 @@ export function Composer({
                     {agentName(id)}
                   </DropdownMenuItem>
                 ))}
+                {secondaryAgents && secondaryAgents.length > 0 && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuLabel className="text-[11.5px] font-normal text-faint">
+                      Other agents
+                    </DropdownMenuLabel>
+                    {secondaryAgents.map((id) => (
+                      <DropdownMenuItem
+                        key={id}
+                        onClick={() => onPickAgent(id)}
+                      >
+                        <AgentMark id={id} size="xs" />
+                        {agentName(id)}
+                      </DropdownMenuItem>
+                    ))}
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
-          ) : agentId ? (
+          ) : variant === "docked" && agentId ? (
             <span className="inline-flex items-center gap-1.5">
               <AgentMark id={agentId} size="xs" />
               {agentName(agentId)}
@@ -197,11 +243,7 @@ export function Composer({
             <span className="hidden sm:inline">
               {name} reads a message you send now at its next step
             </span>
-          ) : (
-            <span className="hidden sm:inline">
-              Enter to send · Shift+Enter for a new line
-            </span>
-          )}
+          ) : null}
           {voiceActive && onVoiceMuteToggle && (
             <Button
               size="icon-sm"

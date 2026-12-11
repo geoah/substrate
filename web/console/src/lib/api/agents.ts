@@ -28,7 +28,7 @@ import {
   envelopeError,
   request,
 } from "./http"
-import { walkPages } from "./compacted"
+import { startOverWhenRefused, walkPages } from "./compacted"
 import { getToken, sessionExpired } from "./session"
 import {
   ApiError,
@@ -75,17 +75,14 @@ export function providerHasKey(record: SubstrateRecord): boolean {
   return typeof key === "string" && key !== ""
 }
 
-/** The modes a person reads as a conversation: every run of a root agent.
- * A sub-agent's thread and a judge's verdict are parts of another run, and
- * they stay under Data. */
-export const CONVERSATION_MODES = [
-  "chat",
-  "manual",
-  "call",
-  "record",
-  "schedule",
-  "webhook",
-]
+/** Interactive conversations a person opened directly or resumed. */
+export const INTERACTIVE_MODES = ["chat", "manual"]
+
+/** Background runs started by triggers, schedules, webhooks, or API calls. */
+export const AUTOMATED_MODES = ["call", "record", "schedule", "webhook"]
+
+/** Every agent run a person may inspect, interactive or automated. */
+export const CONVERSATION_MODES = [...INTERACTIVE_MODES, ...AUTOMATED_MODES]
 
 /** How many conversations the chat list reads. */
 export const CHAT_LIST_WINDOW = 100
@@ -96,16 +93,29 @@ export const CHAT_LIST_WINDOW = 100
  * messages. */
 export const THREAD_LISTS_KEY = ["records", [`${LLM_PACKAGE}/thread`]] as const
 
-/** Every agent's conversations, most recently active first: the chat list.
- * Ordered by `updatedAt`, which every settle moves, so a continued chat
- * rises to the top. */
+/** Interactive conversations, most recently active first: Home's recent chats
+ * and the fallback chat list before pin/archive marks. */
 export function conversationsQueryOptions(first = CHAT_LIST_WINDOW) {
   return recordsQueryOptions({
     authority: CORE_AUTHORITY,
     package: LLM_PACKAGE_NAME,
     name: "thread",
     first,
-    filter: { properties: { mode: { in: CONVERSATION_MODES } } },
+    filter: { properties: { mode: { in: INTERACTIVE_MODES } } },
+    orderBy: "updatedAt:desc",
+  })
+}
+
+/** Background runs started by triggers, schedules, webhooks, or API calls,
+ * shown under the Automated runs view on request. */
+export function automatedRunsQueryOptions(page = 0) {
+  return recordsQueryOptions({
+    authority: CORE_AUTHORITY,
+    package: LLM_PACKAGE_NAME,
+    name: "thread",
+    first: CHAT_LIST_WINDOW,
+    ...(page > 0 && { offset: page * CHAT_LIST_WINDOW }),
+    filter: { properties: { mode: { in: AUTOMATED_MODES } } },
     orderBy: "updatedAt:desc",
   })
 }
@@ -183,7 +193,7 @@ export function openingMessagesQueryOptions(threadIds: string[]) {
       authority: CORE_AUTHORITY,
       package: LLM_PACKAGE_NAME,
       name: "message",
-      first: TRANSCRIPT_WINDOW,
+      first: Math.min(TRANSCRIPT_WINDOW, Math.max(threadIds.length * 2, 50)),
       filter: {
         properties: { role: { eq: "user" }, thread: { in: threadIds } },
       },
@@ -362,12 +372,19 @@ export function policiesForAgent(
   })
 }
 
+/** How many recent turns a thread reads on initial open so long threads
+ * appear immediately without pulling hundreds of bulky tool rows up front. */
+export const INITIAL_TRANSCRIPT_WINDOW = 80
+
 /** One thread's turns, in loop order — the transcript the chat surface
  * re-reads. Ordered by `turn` then created, so tool rows sit after the
  * assistant turn that dispatched them. */
-export function threadMessagesQueryOptions(threadId: string) {
+export function threadMessagesQueryOptions(
+  threadId: string,
+  first = INITIAL_TRANSCRIPT_WINDOW
+) {
   return queryOptions({
-    ...recordsQueryOptions(threadMessagesParams(threadId)),
+    ...recordsQueryOptions(threadMessagesParams(threadId, first)),
     // A live chat re-reads the settled transcript once the stream ends.
     enabled: Boolean(threadId),
     // NOT the list default: `placeholderData: (prev) => prev` would hold the
@@ -377,24 +394,58 @@ export function threadMessagesQueryOptions(threadId: string) {
   })
 }
 
-function threadMessagesParams(threadId: string): FirstPageParams {
+function threadMessagesParams(
+  threadId: string,
+  first = INITIAL_TRANSCRIPT_WINDOW
+): FirstPageParams {
   return {
     authority: CORE_AUTHORITY,
     package: LLM_PACKAGE_NAME,
     name: "message",
-    first: TRANSCRIPT_WINDOW,
+    first,
     // `thread` is a REFERENCE property on the message.
     filter: { properties: { thread: { eq: threadId } } },
     // DESCENDING, then reversed by the reader: the page cap is a cap, and a
-    // long conversation must lose its oldest turns rather than the reply
-    // that just streamed. `turn` is int-typed, so this is a numeric sort.
+    // long conversation loads its newest turns first and pages older ones on
+    // demand. `turn` is int-typed, so this is a numeric sort.
     orderBy: "turn:desc,createdAt:desc",
   }
 }
 
-/** How many turns of one thread the surface reads. The wire caps a page at
- * 500, and nothing here pages further: past this a conversation shows its most
- * recent window. */
+/** Reads an older keyset page of messages for a thread when the initial
+ * window ended with a `cursor`. Recovers from a `compacted` refusal by
+ * clearing the saved cursor and reading the newest window again (RULE W). */
+export function fetchEarlierThreadMessages(
+  threadId: string,
+  after: string,
+  onDrop?: () => void,
+  first = 100,
+  signal?: AbortSignal
+): Promise<{ page: Page; restarted: boolean }> {
+  let cursor: string | undefined = after
+  let restarted = false
+  return startOverWhenRefused(
+    {
+      key: `thread-messages ${threadId}`,
+      drop: () => {
+        cursor = undefined
+        restarted = true
+        onDrop?.()
+      },
+    },
+    async (resuming) => {
+      if (cursor) resuming()
+      const page = await fetchRecordsPage(
+        { ...threadMessagesParams(threadId, first), after: cursor },
+        signal
+      )
+      return { page, restarted }
+    }
+  )
+}
+
+/** How many turns of one thread the surface's full window covers. The wire
+ * caps a page at 500. */
 export const TRANSCRIPT_WINDOW = 500
 
 /** The transcript in loop order, from the newest-first page the wire returns. */

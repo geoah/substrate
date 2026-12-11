@@ -14,16 +14,28 @@ import {
   waitFor,
 } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { seedActors } from "@/lib/actors.test-fixtures"
+import { actorLink, seedActors } from "@/lib/actors.test-fixtures"
 
 const nav = vi.hoisted(() => ({ to: [] as unknown[] }))
 
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children, ...rest }: { children?: ReactNode }) => (
-    <a href="#" {...rest}>
-      {children}
-    </a>
-  ),
+  Link: ({
+    to,
+    params,
+    children,
+  }: {
+    to?: string
+    params?: Record<string, string>
+    children?: ReactNode
+  }) => {
+    let href = to ?? "#"
+    if (params) {
+      for (const [k, v] of Object.entries(params)) {
+        href = href.replace(`$${k}`, v)
+      }
+    }
+    return <a href={href}>{children}</a>
+  },
   useNavigate: () => (to: unknown) => nav.to.push(to),
 }))
 
@@ -50,9 +62,8 @@ import {
   ConsolePreferencesContext,
   type ConsolePreferencesContextValue,
 } from "@/hooks/use-console-preferences"
-import type { KindInfo, SubstrateRecord } from "@/lib/api/types"
+import type { ChangeRow, KindInfo, SubstrateRecord } from "@/lib/api/types"
 import { DEFAULT_SETTINGS } from "@/lib/console-preferences"
-import { actorLink } from "@/lib/actors.test-fixtures"
 
 beforeEach(() => seedActors())
 
@@ -109,7 +120,12 @@ function preferences(
 
 function renderHeader(
   r: SubstrateRecord,
-  opts: { technical?: boolean; onSource?: (on: boolean) => void } = {}
+  opts: {
+    technical?: boolean
+    onSource?: (on: boolean) => void
+    kind?: KindInfo
+    rows?: ChangeRow[]
+  } = {}
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -121,8 +137,8 @@ function renderHeader(
       <QueryClientProvider client={client}>
         <RecordHeader
           record={at}
-          kind={task}
-          rows={[]}
+          kind={opts.kind ?? task}
+          rows={opts.rows ?? []}
           source={false}
           onSource={opts.onSource ?? (() => {})}
           holders={false}
@@ -144,24 +160,86 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-describe("RecordHeader meta line", () => {
-  it("says once that every value is yours", () => {
-    renderHeader(rec())
-    expect(screen.getByText("Every value is yours")).toBeTruthy()
+describe("RecordHeader layout and meta line", () => {
+  it("places the icon, title, and menu on one horizontal row without Ask about this or Every value is yours", () => {
+    const { container } = renderHeader(rec())
+    const header = container.querySelector('[data-slot="page-header"]')!
+    const topRow = header.firstElementChild!
+    expect(topRow.querySelector('[data-slot="kind-glyph"]')).not.toBeNull()
+    expect(topRow.contains(screen.getByRole("heading", { level: 1 }))).toBe(
+      true
+    )
+    expect(topRow.contains(screen.getByRole("button", { name: "More" }))).toBe(
+      true
+    )
+    expect(screen.queryByText(/Ask about this/)).toBeNull()
+    expect(screen.queryByText("Every value is yours")).toBeNull()
   })
 
-  it("says nothing of the kind when a provider holds a value", () => {
-    renderHeader(
-      rec({
-        marks: {
-          name: { pinned: true, setBy: actorLink("act-person") },
-          location: {
-            setBy: actorLink("act-fn-google-sync"),
-          },
+  it("renders non-you actors as clickable pills to their tool or agent page while keeping you plain", () => {
+    const r = rec({
+      createdAt: "2026-09-01T00:00:00Z",
+      updatedAt: "2026-09-02T00:00:00Z",
+    })
+    renderHeader(r, {
+      rows: [
+        {
+          seq: 2,
+          ts: "2026-09-02T00:00:00Z",
+          actor: "act-fn-people-promotecontact",
+          op: "patch",
+          recordId: r.id,
+          kind: r.kind,
         },
-      })
+        {
+          seq: 1,
+          ts: "2026-09-01T00:00:00Z",
+          actor: "act-person",
+          op: "put",
+          recordId: r.id,
+          kind: r.kind,
+          payload: { created: true },
+        },
+      ],
+    })
+    const fnLink = screen.getByRole("link", { name: "promotecontact" })
+    expect(fnLink.getAttribute("href")).toBe(
+      "/tools/example.com/people/promotecontact"
     )
-    expect(screen.queryByText("Every value is yours")).toBeNull()
+    expect(screen.queryByRole("link", { name: "you" })).toBeNull()
+    expect(screen.getByText("you")).toBeTruthy()
+  })
+
+  it("links agent actors directly to their agent page", () => {
+    const r = rec({
+      createdAt: "2026-09-01T00:00:00Z",
+      updatedAt: "2026-09-02T00:00:00Z",
+    })
+    renderHeader(r, {
+      rows: [
+        {
+          seq: 2,
+          ts: "2026-09-02T00:00:00Z",
+          actor: "act-agent-llm-helper",
+          op: "patch",
+          recordId: r.id,
+          kind: r.kind,
+        },
+        {
+          seq: 1,
+          ts: "2026-09-01T00:00:00Z",
+          actor: "act-person",
+          op: "put",
+          recordId: r.id,
+          kind: r.kind,
+          payload: { created: true },
+        },
+      ],
+    })
+    const agentLink = screen.getByRole("link", { name: "Helper" })
+    expect(agentLink.getAttribute("href")).toBe(
+      "/agents/ada.example.com/llm/helper"
+    )
   })
 })
 
@@ -169,8 +247,9 @@ describe("RecordHeader menu", () => {
   const open = () =>
     fireEvent.click(screen.getByRole("button", { name: "More" }))
 
-  it("offers the link, a duplicate, the holders and a separate Delete", async () => {
+  it("offers link, reference, duplicate, holders, YAML, and a separate Delete unconditionally", async () => {
     renderHeader(rec())
+    expect(screen.queryByRole("button", { name: "View source" })).toBeNull()
     open()
     await screen.findByRole("menuitem", { name: "Copy link" })
     const items = [
@@ -178,18 +257,21 @@ describe("RecordHeader menu", () => {
     ].map((el) => el.textContent?.trim() || "—")
     expect(items).toEqual([
       "Copy link",
+      "Copy reference",
       "Duplicate",
       "Who holds each value",
+      "—",
+      "View YAML",
       "—",
       "Delete",
     ])
   })
 
-  it("opens the YAML from the menu in technical mode", async () => {
+  it("opens the YAML from the menu without needing a technical mode switch", async () => {
     const onSource = vi.fn()
-    renderHeader(rec(), { technical: true, onSource })
+    renderHeader(rec(), { technical: false, onSource })
     open()
-    fireEvent.click(await screen.findByRole("menuitem", { name: /YAML/ }))
+    fireEvent.click(await screen.findByRole("menuitem", { name: "View YAML" }))
     expect(onSource).toHaveBeenCalledWith(true)
   })
 
@@ -211,6 +293,73 @@ describe("RecordHeader menu", () => {
 })
 
 describe("RecordHeader title", () => {
+  it("truncates long titles onto a single line without text-balance and omits expand affordance on short titles", () => {
+    renderHeader(
+      rec({
+        properties: {
+          name: "A very long single line heading",
+          title: "A very long single line heading",
+        },
+      })
+    )
+    const button = screen.getByRole("button", {
+      name: /^A very long single line heading\s*, edit$/,
+    })
+    const h1 = screen.getByRole("heading", { level: 1 })
+    expect(button.className).toContain("truncate")
+    expect(h1.className).toContain("truncate")
+    expect(h1.className).not.toContain("text-balance")
+    expect(button.getAttribute("title")).toBe("A very long single line heading")
+    expect(screen.queryByRole("button", { name: "Show full title" })).toBeNull()
+  })
+
+  it("clamps multi-line instruction titles to one line and expands/collapses on click", () => {
+    const instructionKind: KindInfo = {
+      identity: "substrate.reamde.dev/llm/instruction",
+      name: "instruction",
+      authority: "substrate.reamde.dev",
+      package: "llm",
+      version: 1,
+      source: "installed",
+      description: "",
+      definition: {
+        displayTemplate: "{text}",
+        properties: { text: { type: "text" } },
+      },
+    }
+    const longInstruction =
+      "Always cite exact sources.\nCheck every calendar event before rescheduling meetings.\nKeep replies concise."
+    renderHeader(
+      rec({
+        id: "inst1",
+        kind: instructionKind.identity,
+        properties: {
+          text: longInstruction,
+          title: longInstruction,
+        },
+      }),
+      { kind: instructionKind }
+    )
+    const h1 = screen.getByRole("heading", { level: 1 })
+    expect(h1.className).toContain("truncate")
+    expect(h1.className).not.toContain("text-balance")
+    expect(h1.textContent).toBe(
+      "Always cite exact sources. Check every calendar event before rescheduling meetings. Keep replies concise."
+    )
+    const more = screen.getByRole("button", { name: "Show full title" })
+    expect(more.getAttribute("aria-expanded")).toBe("false")
+    fireEvent.click(more)
+    const expandedHeading = screen.getByRole("heading", { level: 1 })
+    expect(expandedHeading.className).toContain("whitespace-pre-wrap")
+    expect(expandedHeading.textContent).toBe(longInstruction)
+    const less = screen.getByRole("button", { name: "Collapse title" })
+    expect(less.getAttribute("aria-expanded")).toBe("true")
+    fireEvent.click(less)
+    expect(screen.getByRole("heading", { level: 1 }).className).toContain(
+      "truncate"
+    )
+  })
+
   it("is edited from the keyboard, and focus comes back to it", () => {
     renderHeader(rec())
     const title = screen.getByRole("button", { name: /^Plan\s*, edit$/ })

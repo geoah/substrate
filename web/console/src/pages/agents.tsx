@@ -8,10 +8,11 @@
  * prefills the composer of a new chat (other pages link here with a question),
  * and `?send=1` beside it sends that question as soon as the agent can take
  * it, once (Add a collection's Ask an agent hands its request over this way).
- * A bare `/agents` opens the most recent conversation, or a new chat when
- * there is none. The chats column can be narrowed to one agent; `?agent=`
- * narrows it too, and New chat starts with the agent it is narrowed to. `/agents/<agent id>` is the old per-agent address and
- * redirects to `?agent=` (its `?thread=` carried along).
+ * A bare `/agents` opens a new chat, rather than auto-selecting an existing
+ * thread. The chats column filters to primary agents by default and can be
+ * narrowed to one agent; `?agent=` narrows it too, and New chat starts with
+ * the agent it is narrowed to. `/agents/<agent id>` is the old per-agent
+ * address and redirects to `?agent=` (its `?thread=` carried along).
  *
  * THE CHATS. The column is read in parts: every chat that waits on a person,
  * and three lists of threads the server narrows by the person's own marks
@@ -30,6 +31,7 @@ import {
   ArchiveRestoreIcon,
   InfoIcon,
   MessagesSquareIcon,
+  PanelLeftOpenIcon,
   SquarePenIcon,
 } from "lucide-react"
 import { parseAsString, useQueryStates } from "nuqs"
@@ -52,10 +54,12 @@ import {
   chatRows,
   openingMessages,
   threadAgentId,
+  threadSubject,
   threadTitle,
 } from "@/lib/agent-chat"
 import {
   agentsQueryOptions,
+  automatedRunsQueryOptions,
   openingMessagesQueryOptions,
   policiesForAgent,
   THREAD_LISTS_KEY,
@@ -115,6 +119,8 @@ export function AgentsPage() {
   // when >= 720px of real workspace is available, and Agent Info opens on
   // demand as a clean slide-over drawer.
   const roomy = containerWidth !== null ? containerWidth >= 720 : mediaRoomy
+  const [chatsOpen, setChatsOpen] = useState(true)
+  const showDockedChats = roomy && chatsOpen
   const [panelSheet, setPanelSheet] = useState(false)
   const [chatsSheet, setChatsSheet] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -137,9 +143,10 @@ export function AgentsPage() {
   }
 
   // Which part of the chats the column shows, and which page of the
-  // archived ones: facts of this window.
+  // archived or automated ones: facts of this window.
   const [view, setView] = useState<ChatsView>("chats")
   const [archivedPage, setArchivedPage] = useState(0)
+  const [automatedPage, setAutomatedPage] = useState(0)
 
   const agents = useQuery(agentsQueryOptions())
   // Whether the server keeps pins and archives, and narrows a list by them.
@@ -167,12 +174,16 @@ export function AgentsPage() {
     ...chatListQueryOptions("archived", archivedPage),
     enabled: flags && view === "archived",
   })
+  const automatedRuns = useQuery({
+    ...automatedRunsQueryOptions(automatedPage),
+    enabled: asked && view === "automated",
+  })
   const policies = useQuery(writePoliciesQueryOptions())
 
   const allAgents = useMemo(() => agents.data?.records ?? [], [agents.data])
   const runs = useAgentRuns(allAgents)
   // Primary agents first: a new chat defaults to the first of them, and the
-  // picker offers them before the helpers.
+  // composer offers them above secondary supporting agents.
   const talkable = useMemo(
     () =>
       allAgents
@@ -184,6 +195,19 @@ export function AgentsPage() {
         ),
     [allAgents]
   )
+  const hasPrimary = talkable.some((a) => agentPurpose(a) === "primary")
+  const primaryPickable = useMemo(
+    () =>
+      hasPrimary
+        ? talkable.filter((a) => agentPurpose(a) === "primary")
+        : talkable,
+    [talkable, hasPrimary]
+  )
+  const secondaryPickable = useMemo(
+    () =>
+      hasPrimary ? talkable.filter((a) => agentPurpose(a) !== "primary") : [],
+    [talkable, hasPrimary]
+  )
   // The chats to open and to start from: the ones in the list, never one
   // the person put away, the one that last happened first.
   const recent = useMemo(
@@ -192,13 +216,22 @@ export function AgentsPage() {
   )
   const threads = useMemo(
     () =>
-      mergeChats(
-        recent,
-        pinnedChats.data?.records,
-        waitingChats.data?.records,
-        view === "archived" ? archivedChats.data?.records : undefined
-      ),
-    [recent, pinnedChats.data, waitingChats.data, archivedChats.data, view]
+      view === "automated"
+        ? byActivity(automatedRuns.data?.records ?? [])
+        : mergeChats(
+            recent,
+            pinnedChats.data?.records,
+            waitingChats.data?.records,
+            view === "archived" ? archivedChats.data?.records : undefined
+          ),
+    [
+      view,
+      automatedRuns.data,
+      recent,
+      pinnedChats.data,
+      waitingChats.data,
+      archivedChats.data,
+    ]
   )
   // A listed chat stays marked Working until its thread row is read again,
   // and the open conversation re-reads only at its own run's settle: without
@@ -230,8 +263,12 @@ export function AgentsPage() {
     undefined,
     listsFrom
   )
-  const threadIds = useMemo(() => threads.map((t) => t.id), [threads])
-  const openings = useQuery(openingMessagesQueryOptions(threadIds))
+  // Only threads without a `subject` need their opening message to be read.
+  const untitledThreadIds = useMemo(
+    () => threads.filter((t) => !threadSubject(t)).map((t) => t.id),
+    [threads]
+  )
+  const openings = useQuery(openingMessagesQueryOptions(untitledThreadIds))
   const openingByThread = useMemo(
     () => openingMessages(openings.data?.records ?? []),
     [openings.data]
@@ -241,17 +278,17 @@ export function AgentsPage() {
     [threads, openingByThread]
   )
 
-  // Which conversation: the addressed thread; else a new chat when one was
-  // asked for; else the most recent.
-  const newChat = Boolean(search.agent || search.prompt)
-  const threadId = search.thread || (newChat ? "" : (recent[0]?.id ?? ""))
+  // Which conversation: the addressed thread, or a fresh new chat when
+  // visiting `/agents` without `?thread=`.
+  const threadId = search.thread || ""
   const listed = threads.find((t) => t.id === threadId)
-  // A deep link past the loaded window reads its thread on its own.
+  // A deep link reads its thread right away without waiting for the chat list.
   const single = useQuery({
     ...recordQueryOptions(CORE_AUTHORITY, LLM_PACKAGE_NAME, "thread", threadId),
-    enabled: Boolean(threadId) && !listed && !conversations.isPending,
+    enabled: Boolean(threadId) && !listed,
   })
-  const threadRecord = listed ?? single.data
+  const threadRecord =
+    listed ?? (single.data?.properties ? single.data : undefined)
   // How far the person has read each chat: the dots in the list, and the
   // write that follows reading the one that is open.
   const marks = useThreadMarks(threads, threadRecord, listsFrom, counts)
@@ -272,12 +309,17 @@ export function AgentsPage() {
     return out
   }, [marks.known, marks.archived, archivedChats.data, view])
   const threadAgent = threadRecord ? threadAgentId(threadRecord) : undefined
-  // A new chat's agent: the one asked for, else whoever you talked to last
-  // (when you still can), else the first you can talk to.
-  const lastAgent = recent[0] ? threadAgentId(recent[0]) : undefined
-  const defaultAgent = talkable.some((a) => a.id === lastAgent)
-    ? lastAgent
-    : talkable[0]?.id
+  // A new chat's agent: the one asked for, else the last primary agent you
+  // chatted with, else the first primary agent.
+  const primaryIds = useMemo(
+    () => new Set(primaryPickable.map((a) => a.id)),
+    [primaryPickable]
+  )
+  const lastPrimaryAgent = recent
+    .map((t) => threadAgentId(t))
+    .find((id): id is string => Boolean(id && primaryIds.has(id)))
+  const defaultAgent =
+    lastPrimaryAgent ?? primaryPickable[0]?.id ?? talkable[0]?.id
   const agentId = threadId ? threadAgent : search.agent || defaultAgent
   const agent = allAgents.find((a) => a.id === agentId)
 
@@ -313,12 +355,15 @@ export function AgentsPage() {
     void setSearch({ thread: id, agent: null, prompt: null, send: null })
   }
 
-  function startChat(agent?: string) {
+  function startChat(nextAgent?: string) {
     setChatsSheet(false)
     setDraft("")
     void setSearch({
       thread: null,
-      agent: agent ?? (narrowed || agentId) ?? talkable[0]?.id ?? null,
+      agent:
+        nextAgent ??
+        (narrowed || agentId || primaryPickable[0]?.id || talkable[0]?.id) ??
+        null,
       prompt: null,
     })
   }
@@ -405,6 +450,7 @@ export function AgentsPage() {
       onView={(next) => {
         setView(next)
         setArchivedPage(0)
+        setAutomatedPage(0)
       }}
       archivedLoading={archivedChats.isPending}
       onArchivedNewer={
@@ -415,6 +461,16 @@ export function AgentsPage() {
           ? () => setArchivedPage((n) => n + 1)
           : undefined
       }
+      automatedLoading={automatedRuns.isPending}
+      onAutomatedNewer={
+        automatedPage > 0 ? () => setAutomatedPage((n) => n - 1) : undefined
+      }
+      onAutomatedOlder={
+        automatedRuns.data?.cursor && !automatedRuns.isPlaceholderData
+          ? () => setAutomatedPage((n) => n + 1)
+          : undefined
+      }
+      onCollapse={roomy ? () => setChatsOpen(false) : undefined}
       inSheet={!roomy}
     />
   )
@@ -436,10 +492,14 @@ export function AgentsPage() {
       ref={containerRef}
       className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]"
       style={{
-        gridTemplateColumns: roomy ? "264px minmax(0,1fr)" : "minmax(0,1fr)",
+        gridTemplateColumns: showDockedChats
+          ? "252px minmax(0,1fr)"
+          : "minmax(0,1fr)",
       }}
     >
-      {roomy && <aside className="min-h-0 border-r">{list}</aside>}
+      {showDockedChats && (
+        <aside className="min-h-0 border-r border-border/70">{list}</aside>
+      )}
       <div className="min-h-0 min-w-0">
         <Conversation
           key={conversationKey}
@@ -449,16 +509,18 @@ export function AgentsPage() {
           threadRecord={threadRecord}
           title={title}
           leading={
-            !roomy ? (
+            !showDockedChats ? (
               <Button
                 size="icon-sm"
                 variant="ghost"
-                aria-label="Chats"
-                title="Chats"
+                aria-label={roomy ? "Show chats" : "Chats"}
+                title={roomy ? "Show chats" : "Chats"}
                 className="-ml-1 shrink-0 text-muted-foreground"
-                onClick={() => setChatsSheet(true)}
+                onClick={() =>
+                  roomy ? setChatsOpen(true) : setChatsSheet(true)
+                }
               >
-                <MessagesSquareIcon />
+                {roomy ? <PanelLeftOpenIcon /> : <MessagesSquareIcon />}
               </Button>
             ) : undefined
           }
@@ -477,7 +539,8 @@ export function AgentsPage() {
           }}
           draft={draft}
           onDraft={setDraft}
-          pickable={talkable.map((a) => a.id)}
+          pickable={primaryPickable.map((a) => a.id)}
+          secondaryPickable={secondaryPickable.map((a) => a.id)}
           onPickAgent={(next) => void setSearch({ agent: next, prompt: null })}
           keylessProvider={
             nextTurn?.canRun === false ? nextTurn.keyRow : undefined
@@ -523,16 +586,18 @@ export function AgentsPage() {
                   <span className="hidden sm:inline">Unarchive</span>
                 </Button>
               )}
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="New chat"
-                title="New chat"
-                className="text-muted-foreground"
-                onClick={() => startChat()}
-              >
-                <SquarePenIcon />
-              </Button>
+              {!showDockedChats && (
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="New chat"
+                  title="New chat"
+                  className="text-muted-foreground"
+                  onClick={() => startChat()}
+                >
+                  <SquarePenIcon />
+                </Button>
+              )}
               <Button
                 size="icon-sm"
                 variant="ghost"

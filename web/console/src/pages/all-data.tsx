@@ -6,7 +6,7 @@
  * what; technical mode lists every kind with its reference, the
  * substrate's own included. */
 
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 import { PlusIcon } from "lucide-react"
@@ -32,7 +32,7 @@ import {
   useDensity,
   useTechnicalDetails,
 } from "@/hooks/use-console-preferences"
-import { splitKind } from "@/lib/api/http"
+import { CORE_AUTHORITY, splitKind } from "@/lib/api/http"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import { formatCount, recordCountQueryOptions } from "@/lib/api/records"
 import type { KindInfo } from "@/lib/api/types"
@@ -169,8 +169,11 @@ function GroupTable({
   technical: boolean
   compact: boolean
 }) {
-  const shown = technical ? [...group.primary, ...group.hidden] : group.primary
-  const hidden = technical ? 0 : group.hidden.length
+  const [showSupporting, setShowSupporting] = useState(false)
+  const shown =
+    technical || showSupporting
+      ? [...group.primary, ...group.hidden]
+      : group.primary
   const packages = useQuery(packagesQueryOptions)
   // The column earns its place only where an agent made something here.
   const madeBy = shown.some((k) =>
@@ -245,12 +248,23 @@ function GroupTable({
           </tbody>
         </table>
       </TableFrame>
-      {hidden > 0 && (
-        <p className="mx-0.5 mt-2 text-[12.5px] text-faint">
-          {hidden} more {hidden === 1 ? "holds" : "hold"} supporting details
-          (like {hiddenExamples(group)}). You see them from the records they
-          belong to, or here with Technical details on.
-        </p>
+      {!technical && group.hidden.length > 0 && (
+        <div className="mx-0.5 mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-faint">
+          <span>
+            {group.hidden.length} more{" "}
+            {group.hidden.length === 1 ? "holds" : "hold"} supporting details
+            (like {hiddenExamples(group)}).
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowSupporting((v) => !v)}
+            className="cursor-pointer font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+          >
+            {showSupporting
+              ? "Hide supporting"
+              : `Show ${group.hidden.length} supporting`}
+          </button>
+        </div>
       )}
     </section>
   )
@@ -315,6 +329,18 @@ export function AllDataPage() {
             compact={density === "compact"}
           />
         ))
+      )}
+      {!technical && groups.length > 0 && (
+        <p className="mt-8 text-[12.5px] text-faint">
+          Looking for internal system data?{" "}
+          <Link
+            to="/data/$authority"
+            params={{ authority: CORE_AUTHORITY }}
+            className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+          >
+            Browse system collections
+          </Link>
+        </p>
       )}
       <AddCollectionDialog
         way={adding}
