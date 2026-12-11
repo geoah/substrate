@@ -862,6 +862,15 @@ dir = "web/console"
 depends = ["console:install"]
 run = "pnpm fmt:check"
 
+[tasks."console:design"]
+description = "Impeccable's design detector over the console's sources: fixed rules, no model"
+# The launcher in the vendored skill fetches the engine pinned in its
+# engine-checksums.txt and verifies it before running. In Actions, --github
+# annotates each finding on the pull request; any finding exits non-zero.
+# An intended exception is an inline `impeccable-disable` comment beside it.
+env = { IMPECCABLE_NO_TELEMETRY = "1" }
+run = ".claude/skills/impeccable/scripts/impeccable detect ${GITHUB_ACTIONS:+--github} web/console/src"
+
 [tasks."console:browser"]
 description = "Find the Chrome the render check drives, or download Playwright's chromium where none is installed"
 # `ci:image` and `image:smoke` depend on this because .mise/imagesmoke.sh ends
@@ -1433,13 +1442,14 @@ description = "CI job `audit image`: grype over the built image, on main and wee
 depends = ["audit:image"]
 
 [tasks."ci:console"]
-description = "CI job `console`: typecheck, lint, format, build"
+description = "CI job `console`: typecheck, lint, format, design, build"
 # The tests are `console test`, a job of their own: all five on one 4 vCPU
 # runner took 67 seconds, the tests alone 63 of them.
 depends = [
   "console:typecheck",
   "console:lint",
   "console:fmt:check",
+  "console:design",
   "console:build",
 ]
 
