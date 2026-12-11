@@ -47,3 +47,5 @@ exclude:
   # format, not ours.
   - "web/console/pnpm-lock.yaml"
   - "apps/pnpm-lock.yaml"
+  # Vendored: Impeccable's skill, rewritten whole by `impeccable update`.
+  - ".agents/skills/impeccable/agents/openai.yaml"

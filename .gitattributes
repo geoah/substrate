@@ -23,3 +23,6 @@ kinds/** linguist-detectable=true
 # carry checksums, so nothing may normalize them, and a diff of one is
 # machine output (docs/stored-format.md).
 internal/testenv/testdata/kept/** -text -diff linguist-generated=true
+
+# cmd.exe reads a batch file line by line and wants CRLF: Impeccable's Windows launcher.
+*.cmd text eol=crlf
