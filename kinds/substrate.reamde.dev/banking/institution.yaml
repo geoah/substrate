@@ -1,0 +1,67 @@
+# A financial institution (ASPSP / bank / brokerage), keyed by BIC where known
+# so multiple providers naming the same bank converge onto one institution row.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/banking/institution
+data:
+  authority: substrate.reamde.dev
+  package: banking
+  description: >-
+    A bank, building society or financial institution: its name, ISO 9362
+    BIC, country and provider identifiers.
+  purpose: supporting
+  names:
+    singular: institution
+  label:
+    singular: Institution
+    plural: Institutions
+  traits:
+    - substrate.reamde.dev/core/revised
+  displayTemplate: "{name}"
+  properties:
+    name:
+      type: string
+      required: true
+      displayName: Name
+      description: the institution's display name, such as Monzo or Barclays
+    bic:
+      type: string
+      displayName: BIC
+      description: the ISO 9362 Business Identifier Code, such as MONZGB2L
+    country:
+      type: string
+      displayName: Country
+      description: ISO 3166-1 alpha-2 country code, such as GB
+    logoUrl:
+      type: url
+      displayName: Logo URL
+      description: URL of the institution's icon or logo
+    identifiers:
+      type: object
+      repeated: true
+      displayName: Identifiers
+      description: provider-specific identifiers for this institution
+      fields:
+        system:
+          type: string
+          displayName: System
+          description: identifier namespace, such as synci:aspsp
+        value:
+          type: string
+          displayName: Value
+          description: the institution identifier in that system
+        label:
+          type: string
+          displayName: Label
+          description: human-readable label for this identifier
+    origin:
+      type: reference
+      kind: any
+      displayName: Origin
+      description: the provider record this institution was built from
+    revision:
+      type: int
+      min: 0
+      displayName: Revision
+      description: rises with each rewrite from the upstream; a lower one
+        is refused

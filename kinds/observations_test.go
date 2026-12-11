@@ -31,6 +31,7 @@ const (
 	clinicalPackage    = kinds.SeedAuthority + "/clinical"
 	routinesPackage    = kinds.SeedAuthority + "/routines"
 	todayPackage       = kinds.SeedAuthority + "/today"
+	bankingPackage     = kinds.SeedAuthority + "/banking"
 	metricKind         = kinds.SeedObservationsPackage + "/metric"
 	analyteKind        = labsPackage + "/analyte"
 )
@@ -165,6 +166,10 @@ func TestFirstPartyCataloguesArePublished(t *testing.T) {
 		},
 		{id: environmentPackage},
 		{id: clinicalPackage, kinds: clinicalKindRefs(), requires: []string{labsPackage}},
+		{
+			id:    bankingPackage,
+			kinds: []string{bankingPackage + "/institution", bankingPackage + "/account", bankingPackage + "/balance", bankingPackage + "/transaction"},
+		},
 	} {
 		b := shippedBundle(t, cat, c.id)
 		if b.KeptBy != substrate.KeptByPublisher || b.Authority != kinds.SeedAuthority {
@@ -307,6 +312,56 @@ func TestProviderAdaptersRequireHealth(t *testing.T) {
 			if pkg != c.provider && !vocabulary.SeededPackage(pkg) && !slices.Contains(b.Requires, pkg) {
 				t.Errorf("%s names %s, whose package %s neither ships with nor is required by %s", fnID, k, pkg, c.provider)
 			}
+		}
+	}
+}
+
+// synci bridges into substrate.reamde.dev/banking rather than health, so
+// its adapter requires banking and emits canonical banking records.
+func TestSynciAdapterRequiresBanking(t *testing.T) {
+	cat := shippedCatalog(t)
+	banking := shippedBundle(t, cat, bankingPackage)
+	const (
+		provider = "providers.substrate.reamde.dev/synci"
+		adapter  = "adaptsynci"
+		trigger  = "synci-to-banking"
+	)
+	b := shippedBundle(t, cat, provider)
+	if !slices.Contains(b.Requires, bankingPackage) {
+		t.Errorf("%s requires %v, not %s", provider, b.Requires, bankingPackage)
+	}
+	if floor, ok := b.RequiresAtLeast[bankingPackage]; ok && (floor < 1 || floor > banking.Version) {
+		t.Errorf("%s's floor on %s is %d; the shipped one is version %d", provider, bankingPackage, floor, banking.Version)
+	}
+	fnID := provider + "/" + adapter
+	if !slices.Contains(b.Closure.Functions, fnID) {
+		t.Errorf("%s does not ship %s: its functions are %v", provider, fnID, b.Closure.Functions)
+	}
+	if got, want := b.Closure.TriggerCallables[trigger], vocabulary.CoreKind(vocabulary.DocFunction)+"/"+fnID; got != want {
+		t.Errorf("%s's trigger %s calls %q, want %s", provider, trigger, got, want)
+	}
+	reg := loadSeed(t)
+	if err := installClosure(reg, bundlesByID(cat), b, map[string]bool{}); err != nil {
+		t.Fatal(err)
+	}
+	fn, err := reg.ResolveFunction(fnID)
+	if err != nil {
+		t.Fatalf("%s did not install: %v", fnID, err)
+	}
+	for _, wantKind := range []string{"institution", "account", "balance", "transaction"} {
+		full := bankingPackage + "/" + wantKind
+		if !slices.Contains(fn.Caps.Emit, full) {
+			t.Errorf("%s writes %v, want %s", fnID, fn.Caps.Emit, full)
+		}
+	}
+	touched := slices.Clone(fn.Caps.Emit)
+	if fn.Caps.Reads != nil {
+		touched = append(touched, fn.Caps.Reads.Kinds...)
+	}
+	for _, k := range touched {
+		pkg := vocabulary.KindPackage(k)
+		if pkg != provider && !vocabulary.SeededPackage(pkg) && !slices.Contains(b.Requires, pkg) {
+			t.Errorf("%s names %s, whose package %s neither ships with nor is required by %s", fnID, k, pkg, provider)
 		}
 	}
 }
