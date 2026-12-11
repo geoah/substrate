@@ -606,7 +606,6 @@ struct IslandNestedSuggestionRow: View {
     var body: some View {
         let info = details
         VStack(alignment: .leading, spacing: 0) {
-            Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
             HStack(alignment: .center, spacing: 0) {
                 Button {
                     onInspect?()
@@ -707,7 +706,6 @@ struct IslandNestedConversationRow: View {
         let trailingSymbol = conversation.chatDoor != nil ? "chevron.right" : "arrow.up.right.square"
 
         VStack(alignment: .leading, spacing: 0) {
-            Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
             Button {
                 if let door = conversation.chatDoor {
                     pane.chat?(door, nil)
@@ -810,66 +808,59 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .center, spacing: 8) {
-                    Button(action: action) {
-                        HStack(alignment: .center, spacing: 12) {
-                            lead().frame(width: leadWidth, height: leadWidth)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(title).font(sizes.text.rowTitle).foregroundStyle(.ink).lineLimit(open ? nil : lines)
-                                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                                if let line, !line.isEmpty {
-                                    Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(2)
-                                        .multilineTextAlignment(.leading)
-                                }
-                                if let cautionLine, !cautionLine.isEmpty {
-                                    Text(cautionLine).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.cautionWords).lineLimit(1)
-                                        .multilineTextAlignment(.leading)
-                                }
-                                if horizonBadge != nil || !badges.isEmpty {
-                                    IslandRowInlineMetaView(horizon: horizonBadge, badges: badges)
-                                        .padding(.top, 2)
-                                }
-                                if let activity, !open {
-                                    Label(activity, systemImage: "sparkles")
-                                        .font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.inkSecond)
-                                        .multilineTextAlignment(.leading)
-                                    if let text = preview?.split(whereSeparator: \.isNewline).first {
-                                        let snippet = stripInlineMarkdown(String(text.prefix(240)))
-                                        Text(snippet)
-                                            .font(sizes.text.footnote).foregroundStyle(.ink).lineLimit(2).multilineTextAlignment(.leading)
-                                    }
-                                }
-                            }
-                            Spacer(minLength: 4)
-                            if subtaskCount > 0, let onToggleSubtasks {
-                                Button(action: onToggleSubtasks) {
-                                    HStack(spacing: 3) {
-                                        Text("\(subtaskCount)")
-                                            .font(sizes.font(.caption2, weight: .semibold).monospacedDigit())
-                                        Image(systemName: "chevron.right")
-                                            .font(sizes.font(.caption2, weight: .bold))
-                                            .rotationEffect(.degrees(subtasksExpanded ? 90 : 0))
-                                    }
-                                    .foregroundStyle(.inkSecond)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(TodayLook.fillQuiet.color, in: Capsule())
-                                    .contentShape(Capsule())
+                Group {
+                    if hasTrailing {
+                        // Two lines: the title takes the row's whole width, and the
+                        // tags (left) share the line under it with the buttons (right),
+                        // so the buttons never squeeze the words.
+                        HStack(alignment: .top, spacing: 12) {
+                            Button(action: action) { lead().frame(width: leadWidth, height: leadWidth) }
+                                .buttonStyle(.plain)
+                                .disabled(tap == .none)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 6) {
+                                Button(action: action) {
+                                    words.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel(subtasksExpanded ? "Hide \(subtaskCount) subtasks" : "Show \(subtaskCount) subtasks")
-                            }
-                            mark
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(tap == .none)
+                                .disabled(tap == .none)
 
-                    if assignProject != nil || Accessory.self != EmptyView.self {
-                        HStack(spacing: IslandRowActionMetrics.spacing(sizes)) {
-                            trailingActions
+                                HStack(alignment: .center, spacing: 8) {
+                                    if horizonBadge != nil || !badges.isEmpty {
+                                        IslandRowInlineMetaView(horizon: horizonBadge, badges: badges)
+                                    }
+                                    Spacer(minLength: 4)
+                                    subtaskPill
+                                    if tap != .none {
+                                        Button(action: action) { mark.frame(minWidth: 24, minHeight: 24).contentShape(Rectangle()) }
+                                            .buttonStyle(.plain)
+                                            .accessibilityHidden(true)
+                                    }
+                                    HStack(spacing: IslandRowActionMetrics.spacing(sizes)) {
+                                        trailingActions
+                                    }
+                                }
+                            }
                         }
+                    } else {
+                        Button(action: action) {
+                            HStack(alignment: .center, spacing: 12) {
+                                lead().frame(width: leadWidth, height: leadWidth)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    words
+                                    if horizonBadge != nil || !badges.isEmpty {
+                                        IslandRowInlineMetaView(horizon: horizonBadge, badges: badges)
+                                            .padding(.top, 2)
+                                    }
+                                }
+                                Spacer(minLength: 4)
+                                subtaskPill
+                                mark
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(tap == .none)
                     }
                 }
                 .padding(.vertical, 12)
@@ -907,6 +898,55 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
         }
         .clipped()
         .accessibilityHint(hint)
+    }
+
+    private var hasTrailing: Bool { assignProject != nil || Accessory.self != EmptyView.self }
+
+    /// The title and the lines under it: what the row says.
+    @ViewBuilder private var words: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(sizes.text.rowTitle).foregroundStyle(.ink).lineLimit(open ? nil : lines)
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            if let line, !line.isEmpty {
+                Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            if let cautionLine, !cautionLine.isEmpty {
+                Text(cautionLine).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.cautionWords).lineLimit(1)
+                    .multilineTextAlignment(.leading)
+            }
+            if let activity, !open {
+                Label(activity, systemImage: "sparkles")
+                    .font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.inkSecond)
+                    .multilineTextAlignment(.leading)
+                if let text = preview?.split(whereSeparator: \.isNewline).first {
+                    let snippet = stripInlineMarkdown(String(text.prefix(240)))
+                    Text(snippet)
+                        .font(sizes.text.footnote).foregroundStyle(.ink).lineLimit(2).multilineTextAlignment(.leading)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var subtaskPill: some View {
+        if subtaskCount > 0, let onToggleSubtasks {
+            Button(action: onToggleSubtasks) {
+                HStack(spacing: 3) {
+                    Text("\(subtaskCount)")
+                        .font(sizes.font(.caption2, weight: .semibold).monospacedDigit())
+                    Image(systemName: "chevron.right")
+                        .font(sizes.font(.caption2, weight: .bold))
+                        .rotationEffect(.degrees(subtasksExpanded ? 90 : 0))
+                }
+                .foregroundStyle(.inkSecond)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(TodayLook.fillQuiet.color, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(subtasksExpanded ? "Hide \(subtaskCount) subtasks" : "Show \(subtaskCount) subtasks")
+        }
     }
 
     @ViewBuilder private var trailingActions: some View {
@@ -1037,6 +1077,50 @@ private struct IslandRowInlineMetaView: View {
     }
 }
 
+/// The line between two rows on a card: the card's whole width, one device
+/// pixel tall. A row above it is snapped to whole pixels (`pixelSnapped()`),
+/// so the line never straddles two pixels and fades away, as half-point lines
+/// at fractional offsets did on every other row.
+struct IslandRowSeparator: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        Rectangle()
+            .fill(TodayLook.line(scheme))
+            .frame(maxWidth: .infinity)
+            .frame(height: 1 / max(displayScale, 1))
+            .accessibilityHidden(true)
+    }
+}
+
+/// Rounds a view's height up to whole device pixels, so what is stacked under
+/// it (a separator, the next row) starts on a pixel boundary.
+private struct PixelSnap: Layout {
+    var scale: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let size = child.sizeThatFits(proposal)
+        let s = max(scale, 1)
+        return CGSize(width: size.width, height: (size.height * s).rounded(.up) / s)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
+}
+
+private struct PixelSnapped: ViewModifier {
+    @Environment(\.displayScale) private var displayScale
+    func body(content: Content) -> some View { PixelSnap(scale: displayScale) { content } }
+}
+
+extension View {
+    /// See `PixelSnap`.
+    func pixelSnapped() -> some View { modifier(PixelSnapped()) }
+}
+
 /// Rows on one card: a hairline between two rows, none above the first.
 struct IslandList<Item: Identifiable, Row: View>: View {
     @Environment(\.sizes) private var sizes
@@ -1049,12 +1133,9 @@ struct IslandList<Item: Identifiable, Row: View>: View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(items) { item in
                 if item.id != firstID {
-                    Rectangle()
-                        .fill(TodayLook.line(scheme))
-                        .frame(height: 0.5)
-                        .padding(.leading, 16 + max(sizes.leadBox, 32) + 12)
+                    IslandRowSeparator()
                 }
-                row(item)
+                row(item).pixelSnapped()
             }
         }
         .islandCard()
@@ -1166,16 +1247,12 @@ struct IslandGroupedList<Item: Identifiable, GroupTrailing: View, Row: View>: Vi
     var body: some View {
         LazyVStack(alignment: .leading, spacing: sizes.gap) {
             ForEach(groups) { group in
-                let firstID = group.items.first?.id
                 VStack(alignment: .leading, spacing: 0) {
                     IslandGroupHeader(group: group, trailing: groupTrailing)
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(group.items) { item in
-                            Rectangle()
-                                .fill(TodayLook.line(scheme))
-                                .frame(height: 0.5)
-                                .padding(.leading, item.id == firstID ? 0 : 16 + max(sizes.leadBox, 32) + 12)
-                            row(item)
+                            IslandRowSeparator()
+                            row(item).pixelSnapped()
                         }
                     }
                 }
@@ -2603,8 +2680,10 @@ struct IslandLinkedThreadRow: View {
     }
 }
 
-/// Trailing accessory for an `OpenTasksPage.Row`: thumbs-down (with countdown/undo) + thumbs-up on
-/// suggested tasks, and open-link + tick completion control on regular open tasks.
+/// Trailing accessory for an `OpenTasksPage.Row`. A suggested task is a task
+/// that can be done as it is: thumbs-down (with countdown/undo) to dismiss it,
+/// its source, and the tick, which finishes it without accepting it first.
+/// An open task has its source and its tick.
 struct IslandTaskRowAccessory: View {
     @Environment(\.pane) private var pane
     var row: OpenTasksPage.Row
@@ -2613,14 +2692,12 @@ struct IslandTaskRowAccessory: View {
         if row.suggested {
             let actions = OpenTasksPage.Row.suggestedButtons(taskID: row.id, title: row.title)
             IslandRowActionButton(button: actions.dismiss, symbol: Symbol.thumbsDown.systemName, role: .secondary)
-            IslandRowActionButton(button: actions.keep, symbol: Symbol.thumbsUp.systemName, role: .primary)
-        } else {
-            if let link = row.links.first {
-                IslandRowActionButton(symbol: Symbol.leaves.systemName, label: "Open in \(link.title)", role: .secondary) {
-                    pane.openURL(link.url)
-                }
-            }
-            IslandRowTick(button: row.tick)
         }
+        if let link = row.links.first {
+            IslandRowActionButton(symbol: Symbol.leaves.systemName, label: "Open in \(link.title)", role: .secondary) {
+                pane.openURL(link.url)
+            }
+        }
+        IslandRowTick(button: row.tick)
     }
 }

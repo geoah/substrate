@@ -305,7 +305,7 @@ extension DayEngine {
                     target.run(
                         "draft-reply", "Draft reply", symbol: "arrowshape.turn.up.left", agent: .secretary,
                         prompt: "\(lead)\n\nDraft a concise, ready-to-send reply for me to review."))
-            case .episode, .summary, .googleDoc, .notionPage, .calendarEvent, .task, .suggestedTask, .routine, .agentRun, .record:
+            case .episode, .summary, .googleDoc, .notionPage, .calendarEvent, .meeting, .task, .suggestedTask, .routine, .agentRun, .record:
                 actions.append(
                     target.run(
                         "extract-actions", "Extract action items", symbol: "checklist",

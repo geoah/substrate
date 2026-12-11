@@ -1909,6 +1909,7 @@ struct IslandTasksTab: View {
                     .padding(.vertical, 6)
             }
             .background(TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.55 : 0.72), in: Rectangle())
+            .pixelSnapped()
 
             if !folded && !node.rows.isEmpty {
                 let openRows = node.rows.filter { !$0.suggested }
@@ -1924,7 +1925,7 @@ struct IslandTasksTab: View {
                         )
                     }
                     VStack(alignment: .leading, spacing: 0) {
-                        Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+                        IslandRowSeparator()
                         HStack(spacing: 6) {
                             Text("SUGGESTED")
                                 .font(sizes.font(.caption2, weight: .semibold))
@@ -1936,7 +1937,8 @@ struct IslandTasksTab: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+                        .pixelSnapped()
+                        IslandRowSeparator()
                     }
                     taskRowsContent(suggestedRows, showDividerBeforeFirst: false) { row in
                         taskRow(
@@ -2011,12 +2013,9 @@ struct IslandTasksTab: View {
         return LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(rows) { item in
                 if showDividerBeforeFirst || item.id != firstID {
-                    Rectangle()
-                        .fill(TodayLook.line(scheme))
-                        .frame(height: 0.5)
-                        .padding(.leading, item.id == firstID ? 0 : 16 + max(sizes.leadBox, 32) + 12)
+                    IslandRowSeparator()
                 }
-                row(item)
+                row(item).pixelSnapped()
             }
         }
     }
@@ -2305,8 +2304,11 @@ struct IslandTasksTab: View {
             return (row.originKind?.symbol ?? Glyph.urgent.systemName, .urgent)
         }
         if row.suggested {
+            // A suggestion is a task the owner has not taken on yet: the same
+            // icon an open task would have, in grey, with the assistant's
+            // sparkles on its corner (drawn by the badge).
             let symbol = row.originKind.flatMap { $0 != .record && $0 != .summary ? $0.symbol : nil } ?? Glyph.task.systemName
-            return (symbol, .moss)
+            return (symbol, .neutral)
         }
         if isWaiting {
             return (row.originKind?.symbol ?? "hourglass", .caution)
