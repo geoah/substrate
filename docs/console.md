@@ -55,17 +55,24 @@ from.
 
 ## Navigation
 
-The sidebar holds, top to bottom: the repository name, which opens the account
-menu (**Account and settings**, **Appearance**, the **Technical details**
-switch, and **Sign out…**, which asks first), a search button that opens ⌘K,
-the five places (**Home**, **All data**, **Agents**,
-**Tools**, **Providers**, with the provider packages added plus the AI models
-with a key counted beside the last, and
-[**Observations**](#observations) after All data where some kind records
-measurements),
-**Favorites**, the collections, and at the foot **History**, **Settings** and
-the **Technical details** switch. Collapsed, it peeks over the page while the
-pointer rests at the window's left side or on its toggle.
+The sidebar holds, top to bottom:
+
+- the repository name, which opens the account menu: **Appearance** and
+  **Sign out…**, which asks first;
+- a search button that opens ⌘K;
+- the places: **Home**, **Agents** and
+  [**Observations**](#observations), the last only where some kind records
+  measurements;
+- **Favorites**;
+- **Data**: **All data**, then the collections;
+- at the foot, **Manage**: **Providers**, with the provider packages added
+  plus the AI models with a key counted beside it, **Tools**, **History** and
+  **Settings**. Settings opens General and unfolds its five sections
+  (General, Sessions, Apps, AI assistants, Developer) beneath it; its chevron
+  folds them.
+
+Collapsed, the sidebar peeks over the page while the pointer rests at the
+window's left side or on its toggle.
 
 The collections are sorted by the package that declares them, and every
 surface that lists collections (the sidebar, ⌘K, All data, Home) uses the
@@ -91,9 +98,8 @@ same sections:
   and Home list it once the provider's four set-up steps on
   [Providers](#providers) are done, or while any of its collections holds a
   record, so a set-up started and left adds no empty collections there and
-  what a disconnected provider brought in stays listed. All data, ⌘K, the
-  provider's own page and the sidebar with Technical details on list it
-  either way.
+  what a disconnected provider brought in stays listed. All data, ⌘K and the
+  provider's own page list it either way.
 - **Contacts** and **Assistant**: the kinds of the substrate's machinery
   packages that hold your own data (`core/contact`, `llm/memory` and
   `llm/instruction`,
@@ -104,9 +110,9 @@ same sections:
   agents keep and the standing direction you give one of them, and their
   pages read "Assistant / Memories".
 - **Substrate**: the substrate's own machinery, the `core`, `llm` and
-  `console` packages under `substrate.reamde.dev`, listed only with
-  Technical details on. Every other kind in them reads as `internal`,
-  whatever it declares.
+  `console` packages under `substrate.reamde.dev`. The sidebar does not list
+  it; **Settings → Developer → System kinds** does. Every other kind in them
+  reads as `internal`, whatever it declares.
 
 What a section lists is decided by each kind's declared
 [`purpose`](vocabulary.md#the-reserved-keys)
@@ -115,8 +121,8 @@ you browse and open directly, `supporting` is a detail of another kind,
 reached from the records it belongs to, and `internal` is machinery. A kind
 that declares none reads as `primary`, so a kind you or an agent declares is
 listed without anyone classifying it, and every kind of the substrate's
-machinery reads as `internal`. In everyday mode a section lists
-its primary collections only. A section heading folds its section away and
+machinery reads as `internal`. A section lists its primary collections
+only. A section heading folds its section away and
 remembers it; provider sections start folded, the others open. Resting on a
 collection opens its card beside the sidebar: what it holds, where it comes
 from ("Made by _agent_" for an agent's app), how many records it has and its
@@ -127,45 +133,36 @@ reference. Hovering a collection also shows a star that adds it to
 what you typed to the [Search page](#search) as a records query. Typing runs
 the ranked read (words, five hits) after a short pause and lists the records
 it finds first; like the Search page it reaches what you keep and its
-details (`filter.purposes` `primary` and `supporting`), and with Technical
-details on a switch, **Include the substrate's own records**, widens it to
-every purpose and travels to the Search page with the query. Collections and
+details (`filter.purposes` `primary` and `supporting`). Collections and
 pages match when every word typed starts a word of their name. It lists
-collections the way the sidebar does: primary ones in everyday mode, every
-kind with its purpose labelled with Technical details on.
+collections the way the sidebar does: the primary ones.
 
 The header above every page is a breadcrumb that reads as where the page sits:
 `Health / Workouts` or `From Google / Contacts` for a collection, its first
-crumb opening the package's page, then the record's title; with Technical
-details on it spells the kind reference segment by segment and ends in the
-record id.
+crumb opening the package's page, then the record's title. A parent crumb
+keeps its label up to a cap and the page's own crumb is cut first; on a phone
+the trail shows only the parent and the page.
 
 ### Technical details
 
-The **Technical details** switch, at the foot of the sidebar, in the account
-menu and on the Settings page, is one setting for the whole console
-([0131](decisions/0131-the-console-writes-for-two-readers-behind-one-switch.md)).
-Off, the console speaks in everyday words. On, it adds what a developer or an
-agent author needs, without taking anything away:
+There is no switch: the console always speaks in everyday words, and each
+fact a developer or an agent author needs sits on the page it belongs to
+([0340](decisions/0340-the-console-drops-the-technical-details-switch-and-a-developer-fact-sits-where-it-is-used.md),
+which supersedes
+[0131](decisions/0131-the-console-writes-for-two-readers-behind-one-switch.md)):
 
-- every kind, supporting and internal ones included, and the **Substrate**
-  section; each section of the sidebar becomes its authority → package →
-  kind tree, each kind by its label with its own name in faint mono beside
-  it, and tagged with its purpose when that is not `primary`;
-- full kind references, record ids and actor ids beside the names, with a
-  copy button, and the declaration's own description of a kind instead of the
-  one-line summary;
-- property keys beside their labels, a kind's **Definition**, a record's
-  **Record** section and its YAML source;
-- History's system changes, sequence numbers and table view;
-- the substrate's own host functions filed among the other tools, and each
-  tool's runtime, permissions, source and triggers;
-- on Providers, every other package the repository holds, bundle ids and
-  versions, which record each declared input uses, and each account's
-  connection details;
-- on Search, each hit's raw per-arm scores, and on Search and ⌘K the switch
-  that includes the substrate's own records;
-- on Settings, the **Developer** section.
+- a record's **⋯** menu: **Copy reference** and **View YAML**; its
+  **Advanced** tab: what it is connected to, where it comes from, merges,
+  history and the **Record details**;
+- a collection's **⋯** menu: **View definition (YAML)**, **Copy kind
+  reference** and **Open package**;
+- **Show _N_ supporting** on All data and an authority's page, and **Browse
+  system collections** at the foot of All data;
+- **Settings → Developer**: the system kinds, API tokens and this server;
+- **Developer details**, folded, on an agent's panel and on a change or
+  merge request, and **Show raw details** inside an expanded tool call;
+- the hover card every identity mark opens, whose footer carries the full
+  reference.
 
 ### Display names
 
@@ -182,8 +179,7 @@ Display names are labels only. The console never sends one to the API and
 never lets one stand where a kind is identified: the identifier is always the
 full reference `{authority}/{package}/{name}`
 ([0101](decisions/0101-a-kind-trait-or-callable-is-named-in-full-on-every-surface.md)),
-which is what every address, every copy button and every technical-mode label
-carries.
+which is what every address and every copy button carries.
 
 ### Layout preferences
 
@@ -193,9 +189,12 @@ signed in to the repository looks the same
 ([0132](decisions/0132-console-preferences-follow-the-person-and-a-window-fact-stays-in-the-browser.md)).
 It carries the sidebar's folded groups and favorites (`collapsed`,
 `favorites`), each collection's saved views (`views`), the layout settings (`recordWidth`, `tableWidth`, `density`,
-`technicalDetails`, `theme`, and the timeline's `connectGaps`) and whether
-the [Providers](#providers) welcome was dismissed (`welcomeDismissed`), each
-optional, so an absent one is the console's own default. Whether the sidebar is open is a fact about one window, so it is
+`theme`, and the timeline's `connectGaps`) and whether the
+[Providers](#providers) welcome was dismissed (`welcomeDismissed`), each
+optional, so an absent one is the console's own default.
+`technicalDetails` is read only by the app approval page's **Show technical
+details** ([apps](apps.md)); the console itself always speaks in everyday
+words ([0340](decisions/0340-the-console-drops-the-technical-details-switch-and-a-developer-fact-sits-where-it-is-used.md)). Whether the sidebar is open is a fact about one window, so it is
 kept in this browser alone and never written to the record, and a
 `sidebarOpen` an older console stored there is ignored. A change is a
 read-modify-write under `ifVersion`, retried against fresh state after a
@@ -215,17 +214,18 @@ nesting and grouping, its columns, and the Search page's ranking choice.
 
 ## Home
 
-**Home** (`/`) is what the substrate holds and what just happened: the four
-cards (how many collections, the provider packages added that Providers
-lists, add-ons and standard collections left out, plus the AI models with a
-key, the agents by name, how many tools and how many of them came from your
-providers), up to nine **Collections**
-with their record counts and where each comes from ("Yours", "From Google",
-"Made by _agent_" where an agent declared its package; yours first, those
-holding something leading, then what providers bring in), and **Recent
-changes**, the newest six of [History](#history)'s sentences from one read.
-Against a server that cannot count a collection, a card reads at most 100 of
-its records once and says **many** past that.
+**Home** (`/`) is what the substrate holds, at a glance. Four compact cards
+come first, **Data**, **Providers**, **Agents** and **Tools**, each one
+line of what it counts (the collections; the provider packages added and the
+AI models with a key; the agents you chat with; the tools, and how many came
+from your providers) and a link to its page. Then **Favorites**, the
+collections you starred, and **Collections**: small tiles in the sidebar's
+sections, each with its record count, yours first and those holding
+something leading, up to twelve (six of your own). Where there are more, the
+heading says how many it shows and **Show all _N_ collections** lists the
+rest. **Recent chats** closes the page. Against a server that cannot count a
+collection, a tile reads at most 100 of its records once and says **many**
+past that.
 
 While an [alert](functions.md#driving-triggers) is open, **Needs attention**
 sits under the cards: how many alerts are open, and up to five of them, each
@@ -244,11 +244,11 @@ for this).
 **All data** (`/data`) is every collection, in the sidebar's sections, one
 table each: the collection, what it holds and how many records. A package's
 section is yours to change; a **From _Provider_** section holds copies that
-provider keeps up to date. In everyday mode a section lists its primary
-collections and says how many supporting ones it leaves out and where they are
-reached from; with Technical details on it lists every kind with its full
-reference and its purpose, the **Substrate** section included. A section
-holding a package an agent declared adds a **Made by** column.
+provider keeps up to date. A section lists its primary collections, and
+**Show _N_ supporting** lists the supporting ones it leaves out.
+**Browse system collections**, at the foot, opens the substrate's own
+machinery. A section holding a package an agent declared adds a **Made by**
+column.
 
 The two segments above a kind each have a page too: `/data/{authority}`
 tables every kind that authority publishes, package by package, each package
@@ -258,13 +258,7 @@ naming the agent that made it where one did, and
 **Made by** with that agent's card and a way to ask it. Who declared a
 package is the `package` row's `declaredBy`, stamped by the engine
 ([0109](decisions/0109-a-package-row-names-the-actor-that-declared-it.md));
-a package created before the stamp names no one. With Technical details on,
-the head also says the package's **Stability**, beside its id: the label its
-`package` row states for its kinds, and `experimental` where the row states
-none ([stability](stability.md#on-a-package-for-its-kinds)), and, for a
-package that ships tools, its **Function interface**: the version its code
-is written against, 1 where the row names none
-([functions](functions.md#the-interface)). A standard collection's package (below) adds **Updates**: who keeps it
+a package created before the stamp names no one. A standard collection's package (below) adds **Updates**: who keeps it
 up to date, **Update** when
 the catalog offers one (or why it is blocked), **Pause** and **Remove**,
 which a provider has on its own page
@@ -323,11 +317,11 @@ another page can link straight to it:
 
 A collection lives at `/data/{authority}/{package}/{kind}`: a data address is
 the kind reference, segment for segment. The header carries the kind's glyph,
-its display name and its everyday description, and, with Technical details
-on, the full reference with a copy button; a provider's collection says its records are read-only copies kept up to date by
+its display name and its everyday description; a provider's collection says its records are read-only copies kept up to date by
 that provider, and has no **New** button. The star beside **New** adds the
-collection to the sidebar's **Favorites**, or takes it off. With Technical details on,
-**Definition** (`?tab=definition`) shows the declaration.
+collection to the sidebar's **Favorites**, or takes it off. Its **⋯** menu
+offers **View definition (YAML)** (`?tab=definition`, the declaration),
+**Copy kind reference** and **Open package**.
 
 The records are a grid that fills the page, with a pinned header row and a
 pinned title column. The columns come from the declaration: the title first,
@@ -437,13 +431,18 @@ top level both.
 ## A record
 
 A record lives at `/data/{authority}/{package}/{kind}/{id}` and reads like a
-document, top to bottom on one page. The head is the kind's glyph, the title
-(edited in place where the kind titles itself from a property you write), and
-one line saying what it is, who added and last changed it, and, where it is
-so, that every value is yours; with Technical details on, the line is its full
-reference with a copy button. The **⋯** menu holds **Copy link**,
-**Duplicate**, **Who holds each value**, **Open in YAML** (with Technical
-details on) and **Delete**, which asks first. A provider's copy is read-only
+document. The head is one row: the kind's glyph, the title on one line
+(edited in place where the kind titles itself from a property you write; a
+title too long for the line gets **More**, and **Show less** folds it again)
+and the **⋯** menu. Under it, one line says what it is and who added and last
+changed it; an actor other than you is a link to its tool, agent or provider.
+The **⋯** menu holds **Copy link**, **Copy reference**, **Duplicate**, **Who
+holds each value**, **View YAML** and **Delete**, which asks first.
+
+The page has two tabs. **Overview** is the record itself: its views, its
+properties, its prose and, on an account, its sync. **Advanced** is how it
+sits among the rest: what it is connected to, where it comes from, what was
+merged into it, its history and its record details. A provider's copy is read-only
 here throughout, and says to change it at the provider. So is an adapter's
 output, a record naming the provider record it was built from in `origin`
 (a packed period's `origins`): it says who wrote it (the function managing
@@ -461,8 +460,8 @@ the metric (`15m`, `1h` and `1d` where it lists none, none where it lists
 an empty list), what a tier is for, and that a change, made under Rollups
 in the sheet, re-derives the metric's rollups in the background.
 
-**The properties** are a sheet: one row per property, its label (and
-its key, with Technical details on) on the left and its value on the right,
+**The properties** are a sheet: one row per property, its label on the left
+and its value on the right,
 with empty properties folded into one line that expands. A duration reads in
 words (`1h 51m 31s`), the stored text on hover. A date reads as every
 table, chart and record section says one, month first: Today, Tomorrow,
@@ -470,7 +469,7 @@ a weekday within the coming week, else `Oct 5` (`Oct 5, 2025` outside
 this year), with its clock where it has one. A quantity reads to two
 decimal places (`97.18 %`, a kind's property declaring none of its own),
 or to its first two significant digits where it is under one (`0.004
-mIU/L`), the stored digits on hover; with Technical details on, as stored.
+mIU/L`), the stored digits on hover.
 A value with a comparator is a bound and reads every digit (`<0.005
 ng/mL`). Clicking a value
 edits it in place, with the control its datatype earns: a text box, a number,
@@ -508,8 +507,8 @@ shows are folded into one line under the sheet ("2 shown under During
 this workout"), which opens them for editing.
 
 **Who holds each value** is read off the record's
-[marks](projection.md#where-a-value-came-from-the-marks). Where every
-value is yours the head says so once; otherwise a chip at the end of a row
+[marks](projection.md#where-a-value-came-from-the-marks). A chip at the end
+of a row
 marks a value someone else holds (the provider's badge and name, or an
 agent), and an amber **_Provider_ differs** marks one a live source offers
 differently. **Who holds each value** in the ⋯ menu puts a chip on every row.
@@ -523,7 +522,7 @@ records and it follows them; **Keep this value** pins a value sync wrote;
 **Use my own value** opens the editor. Each write asks first and names the
 consequence.
 
-Under the properties, in order:
+Under the properties, on Overview:
 
 - **Sync**, on a record of any kind binding the core `sync` trait (a
   provider's account): the trait rendered whole, with **Sync now** and
@@ -559,6 +558,9 @@ Under the properties, in order:
   on its own statistic. A `form` reads in the same words everywhere the
   console shows it: **Level**, **Amount**, **Running total** or **Vendor
   summary**.
+
+On Advanced, in order:
+
 - **Connected to**: the records that point here, read through the
   [`referencing`](api.md#who-points-at-a-record-referencing) filter arm and
   grouped by the kind they are and the property they point through ("Tasks
@@ -567,16 +569,15 @@ Under the properties, in order:
   already listed in a `via` table or list-mode `related` block of a record
   view above fold into one expandable line ("3 shown under Trip overview").
   The slots a provider's copies point through are left to the next section.
-  In everyday mode the substrate's machinery is left out except the merge and
-  change requests that name the record, which open their review pages.
+  The substrate's machinery is left out except the merge and change requests
+  that name the record, which open their review pages.
 - **Where it comes from**: the provider copies that fill this record in, read
   from [`linkedFrom`](projection.md#reading-the-links-back-linkedfrom) and
   grouped by the mapping that links them ("Google contact fills in Name,
   Emails"), each copy with when it last filled anything in. A record nothing
   maps onto says only you have added to it.
 - **Merged**, where anything was: each record combined into this one, when,
-  and whether you confirmed it through a merge request; with Technical details
-  on, the `recordmerge`, the request and the former id.
+  and whether you confirmed it through a merge request.
 - **History**: this record's own slice of [the changelog](changelog.md) as
   sentences, newest first: who did what, and what each change did to the
   values ("Priority: High → Urgent", "Emails: + grace@example.com"), a
@@ -588,13 +589,14 @@ Under the properties, in order:
   it, a row names the properties it touched instead. A merged record's history under its former
   ids is stitched in, and where the retained changelog does not reach the
   creation, the last row says so from the record's own `createdAt`.
-- **Record**, with Technical details on: the full reference, the kind and the
-  version it was written under, the id and any former ids, and who created and
-  last changed it, raw actor ids included.
+- **Record details**: the full reference, the kind with the version it was
+  written under and its purpose, the id and any former ids, and who created
+  and last changed it.
 
-With Technical details on, the **source** button in the head swaps the page
-for the record's [envelope](data-model.md#the-envelope) as YAML, every kind
-reference and record reference a link, and **Edit YAML** opens the editor.
+**View YAML**, in the **⋯** menu or beside Record details, swaps the page for
+the record's [envelope](data-model.md#the-envelope) as YAML, every kind
+reference and record reference a link, with **Back to record** above it, and
+**Edit YAML** opens the editor.
 
 ### Record views
 
@@ -884,8 +886,8 @@ over one document**, and the document is the apply-able envelope.
   property line shows what the kind says about it. **Format** reformats the
   document.
 
-A new record opens on the form, and **Write YAML** (with Technical details on)
-switches lens; the edit page opens on YAML, with **Form** beside it. Both
+A new record opens on the form; the edit page opens on YAML, with **Use the
+form** beside it. Both
 lenses edit the same text, so switching loses nothing and a hand-written
 comment survives being edited on the form. Everything is checked against the
 declaration **as you type** — the datatypes, required properties, unknown
@@ -904,7 +906,9 @@ A proposed [merge](projection.md#merge-requests) is an ordinary
 comparison of the two records that says what the merge will do to each row
 (**Kept** or **Combined**), and **Combine them** or **Keep them apart**, each
 behind a confirmation, with an optional note. Combining is an ordinary state
-transition, and performing the merge is what that transition does.
+transition, and performing the merge is what that transition does. A folded
+**Developer details** at the foot holds the request's reference and who
+suggested and decided it.
 
 A [gated](agents.md#the-policy-door) agent write lands as a
 `substrate.reamde.dev/core/recordpatchrequest` instead of applying, and one
@@ -921,29 +925,32 @@ editors, and a value can be left out and put back; nothing is stored until
 ([0115](decisions/0115-an-owner-adjusts-a-change-request-on-the-accepting-write.md)),
 checked against the version of the record the page showed. A decided request
 the owner adjusted shows what was suggested beside what was applied, and the
-chat card and the thread say it was applied with your edits. With Technical
-details on the page adds the ids, the op and versions, the policy that held
-the write, the thread it came from, a judge's verdict, the raw diff and the
-adjusted one.
+chat card and the thread say it was applied with your edits. A folded
+**Developer details** at the foot holds the ids, the op and versions, the
+policy that held the write, the thread it came from, a judge's verdict, the
+raw diff and the adjusted one.
 
-Both queues are their collections, under **Substrate** with Technical details
-on. A request is also reached from the records it names (their **Connected
+Both queues are collections of the substrate's own `core` package, reached
+from **Settings → Developer → System kinds**. A request is also reached from the records it names (their **Connected
 to**), and a change request from the agent's thread, as a card.
 
 ## Agents
 
-**Agents** (`/agents`) is a chat over your [agents](agents.md): every
-conversation on the left, the one being read in the middle, and the agent's
-panel on the right.
+**Agents** (`/agents`) is a chat over your [agents](agents.md): the chats on
+the left and the one being read beside them. **Hide chats** folds the column
+away on a wide screen; on a narrow one it opens as a sheet. The **ⓘ** button
+opens the agent's panel as a sheet.
 
-- **The chats column** has **New chat**, a search over the chats' titles,
-  every conversation under Today, Yesterday and Earlier by when it was last
-  active (a continued chat moves to the top), each with the start of its last
-  reply under its name, and the agents
-  themselves. It lists the primary agents you talk to; **Show more agents**
-  adds the supporting and internal ones, each tagged with its
-  [purpose](agents.md), and the ones that only work for other agents. One you
-  can talk to starts a chat, and one that only works for other agents says so. **Add agents** lists the shipped samples that bring
+- **The chats column** has one **New chat**, a search over the chats'
+  titles, and the chats under Today, Yesterday and Earlier by when each was
+  last active (a continued chat moves to the top). It lists the chats with
+  the primary agents you talk to, every chat waiting on you, and the one
+  open. With more than one primary agent, **Primary agents** narrows the
+  list to one of them, and **More agents…** opens the rest. Its **⋯** menu
+  holds **Automated runs**, the threads triggers, schedules, webhooks and
+  calls started; **All agents**, a searchable list of the primary,
+  supporting and background agents, each tagged with its
+  [purpose](agents.md); and **Add agents**, the shipped samples that bring
   agents, each with **Add**, the same add as
   [Add a collection](#add-a-collection)'s samples.
 - **Unread chats** carry a dot and a heavier name. A chat is unread when it
@@ -987,9 +994,10 @@ panel on the right.
   **Sources** row under it. Every link that leaves the console carries the
   external-link mark. Opening the line shows the rest of what came back: a
   sub-agent's reply, a function's output, or why the call failed. A call
-  with nothing more to say than its check mark does not open. With Technical
-  details on, every line opens and adds the function and the request and
-  response verbatim. Only what you act on sits under the line whether it is
+  with nothing more to say than its check mark does not open. An opened line
+  offers **Show raw details**: the function and the request and response
+  verbatim. Several routine calls in a row fold into one line, **Checked _N_
+  steps**, which opens them. Only what you act on sits under the line whether it is
   open or not: a suggested change and a batch of questions. A batch of
   questions offers its options with **Answer**, **Dismiss**, and **Answer
   in your own words**: that puts the cursor in the message box, which says
@@ -1099,15 +1107,17 @@ panel on the right.
   AI model linking to its card on [Providers](#providers)), what it can see,
   change and ask, what it is always allowed to do (each rule with
   **Revoke**) and which tools it uses, and links **Runs and permissions** to
-  the agent's page and **Edit agent** to its record; with Technical details on it adds
-  the system prompt, each tool's reference, the grants and the budgets.
+  the agent's page and **Edit agent** to its record. **Developer details**,
+  folded, holds the thread and agent references, the run tally, the model
+  and provider rows, the write policies and the agent's declaration.
 
 The address names what is open: `?thread=<id>` opens one conversation,
 `?agent=<id>` opens a new chat with that agent, and `?prompt=<text>` fills a
 new chat's message box, which is how other pages hand over a question;
 `?send=1` beside it sends that question as soon as the agent can take it,
-once. A bare `/agents` opens the most recent conversation, or a new chat when
-there is none.
+once. A bare `/agents` opens a new chat with the primary agent, never the last
+conversation. A conversation loads its newest 80 messages; **Load earlier
+messages** at the top reads the next hundred.
 
 **An agent's page** (`/agents/{id}`; a `?thread=` there still opens the
 chat) is what the agent is and may do: **Can see** and **Can change**,
@@ -1117,8 +1127,7 @@ it uses and the agents it can ask; **Always allowed**, each rule with
 **Revoke**; the other rules its changes go through, in words; its **Daily
 spend cap**; and its last fifty **Recent runs**, with how many there were, how many didn't finish, the
 tokens and the cost, and per run what started it, how it ended (and why, when
-it failed), its tokens and its cost. With Technical details on it adds the
-references and the declaration.
+it failed), its tokens and its cost.
 
 **Daily spend cap** says what holds the agent's runs and who set it, beside
 what its runs spent in the last 24 hours
@@ -1146,9 +1155,8 @@ write that adds a card.
 
 **Tools** (`/tools`) lists everything that can act on your data besides you,
 as cards: **Tools your agents use**, **Syncs** (the functions your providers'
-triggers run), **Other tools** that nothing uses yet, and, in everyday mode,
-**Built in**, the substrate's own host functions, which technical mode files
-with the rest. Each card says what the tool is for and when it runs.
+triggers run), **Other tools** that nothing uses yet, and **Built in**, the
+substrate's own host functions. Each card says what the tool is for and when it runs.
 **Add tools** lists the shipped samples that bring functions (Notes, the
 reading list and Pebble), each by the tools it adds and with **Add**, the same
 add as [Add a collection](#add-a-collection)'s samples.
@@ -1163,9 +1171,7 @@ tool a trigger runs has **Pause** and **Resume**, and a sync **Sync now**.
 **Try it** is a form built from the declared arguments that runs the tool
 once, now, through the call API and shows what it gave back; it is offered
 where a direct call can run it, which a sync (started with Sync now) and a
-host function that writes (bounded by a calling agent's grant) cannot. With
-Technical details on, **Developer** adds the runtime, what the model reads,
-the permissions, the source and the triggers.
+host function that writes (bounded by a calling agent's grant) cannot.
 
 [Triggers](functions.md#triggers) have no page of their own: they are
 ordinary records, so `substrate.reamde.dev/core/trigger` is their collection,
@@ -1227,10 +1233,9 @@ refused rather than overwritten, and the typed key is kept nowhere once it is
 sent. Where the operator serves a row, the card names the models its key
 allows: "Using _Site_'s key, for gpt-5 and gpt-5-mini." The card that search by meaning runs
 through adds "Search by meaning: _Site_'s key" or "Search by meaning: your
-key"; choosing another row for it is a Technical details action, on the
-row's record. A seeded row you deleted is an **Add** card, which writes it
-back with the fields it was seeded with and no key. The row's record page is
-linked only with Technical details on. `?model=<row id>` scrolls to one card
+key"; choosing another row for it is done on the row's record. A seeded row
+you deleted is an **Add** card, which writes it back with the fields it was
+seeded with and no key. `?model=<row id>` scrolls to one card
 and opens its key form where it has no key.
 
 Where the operator pays for any of them, the **AI models** heading carries
@@ -1279,13 +1284,10 @@ now dates its request by the server's clock, read from the `Date` header of
 the console's last response, so a browser clock running ahead cannot date it
 after the run that answers it.
 
-With Technical details on, **Other packages** lists every other bundle the
-repository holds (standard collections' packages, added samples, the
-seeded `llm` and `console` packages, anything applied directly) with its
-version, state, update and removal, and
-states any pending upgrade of the seeded packages. The `llm` package is
-listed there too: its rows are the AI model cards, but the package itself is
-machinery.
+The cards a repository already holds show as soon as their status is read,
+before the catalog answers; each card's description and what the catalog
+alone knows fill in after, in a space held for them, and a card still waiting
+on its status says **Checking status** rather than offering **Add**.
 
 A provider's page, `/providers/{authority}/{package}` (a provider is a bundle,
 and a bundle's id is its package), is where it is set up and where you come
@@ -1330,11 +1332,6 @@ back to it:
 - **Settings**: its `setting` and `secret` records as one form
   ([Settings](bundles.md#settings)), a secret write-only, and anything else it
   still needs, in the server's words.
-- With Technical details on, **Connection details** for each account (the
-  core `sync` trait whole; the record triggers on its kind with cursor, lag,
-  last fire, parked and pending, and **Wake** and **Run**; the newest
-  `triggerrun` rows; the parked deliveries, each with **Retry**) and **Needs
-  these packages**.
 
 **Pause** and **Remove** sit in the header, each confirmed in plain words.
 Remove walks the lifecycle the server enforces: pause, delete what it brought
@@ -1393,8 +1390,7 @@ again under the same filters. Each row shows:
   coded stream. Under it are the statistics its vendor summaries keep, such
   as "Summaries: average, highest".
 - **Latest**: that value in its unit, to the metric's places. Hover shows
-  the stored digits, and with Technical details on the value is shown as
-  stored. A category shows the code a coded `last` answers. A summary's
+  the stored digits. A category shows the code a coded `last` answers. A summary's
   value follows the statistic it is: "Average 74 /min". A folded row shows
   the newest value across its sources and says whose it is ("from Garmin
   Forerunner 265"); its **Reading** and **When** are that value's.
@@ -1538,8 +1534,6 @@ groups of three (`12,008 kJ`). A time of a minute or more in seconds,
 minutes or hours reads in words, as a record view reads it (`4h 42m 36s`
 for `282.6 min`). The covered time is to the minute from an hour up. The
 table shows up to a dozen rows whole and scrolls past that.
-With Technical details on, each request follows it, as JSON and as a `curl`
-command.
 
 **One chart, several metrics.** Above the chart, one row per metric holds
 its name, how it reads (**Reading**: Level, Amount and so on), which axis
@@ -1551,10 +1545,8 @@ unit converts to through the repository's linear conversions
 **Unit** names each unit by its symbol (`°C`, not `Cel`).
 Where the stored unit has a list of units it is read in day to day,
 **Unit** offers that list (kilograms, pounds and stones for a weight in
-kilograms). With Technical details on, it offers every unit the server
-converts to, each with its id where the two differ. A quantity's hover
-gives its symbol and stored digits (`37 °C`), and the text a write takes
-(`37 Cel`) only with Technical details on.
+kilograms). A quantity's hover gives its symbol and stored digits
+(`37 °C`).
 **Show** offers every reducer the metric's form takes
 ([the table](api.md#reducers-by-form)). For a level or an amount these
 include the median and the 90th percentile, and for an angle the circular
@@ -1627,8 +1619,7 @@ its read lands with no rows beside a metric that draws, that nothing was
 measured in the range, with no axis claimed for it. A refusal sits on the
 one metric it concerns, and the others draw. A read the server turns away
 while it re-indexes the metric's kind (a `503`, [readiness](api.md#readiness))
-says so with **Read again**, not as a failure. With Technical details on, a
-metric whose answer is not exact says so under the chart. A value written
+says so with **Read again**, not as a failure. A value written
 as a bound keeps its comparator (`<0.01 ng/mL`), and a bucket whose reducer
 has no number because some of its values are bounds says so in the table,
 the tooltip and a note under the chart.
@@ -1661,14 +1652,14 @@ source record's `priorities` for the metric, then by kind and record path
 after every named one, so a scale's weight wins over a typed one. The chart
 says which source wins in that order ("Where sources overlap, My scale is
 used first, then Entered by hand"). It reads each source
-record's `priorities` from the batch that reads its title, and gives the
-ranking rule itself only with Technical details on. Grouped by source,
+record's `priorities` from the batch that reads its title. Grouped by
+source,
 each keeps its own rows, and a source's channels stay apart
 (`groupBy: ["source", "channel"]`). Until you pick where to read from, a
 metric reads raw points, summaries where every one of its streams keeps
 vendor summaries alone, and `prefer-raw` where some keep summaries, since a
 raw read takes no summary and WHOOP's summary-only heart rate would draw
-nothing; with Technical details on, the chart says so. Where one line then
+nothing. Where one line then
 reads a summary in some buckets and raw points in others (a watch's
 nightly HRV average on one day, its five-minute trace on the next), the
 chart says the line mixes the two. Where every bucket is one summary of
@@ -1715,16 +1706,10 @@ said without a count. Four views narrow it by who made the change:
 **Everything**, **By you**, **By agents** and **By providers**, each an actor
 filter the change feed applies server-side.
 
-In everyday mode, changes to internal kinds (trigger runs, tokens,
-preferences) are system changes and are left out server-side
-(`excludeKinds`), so a run is whole across them; a line says they are hidden,
-and **Show** brings them back (`?system=true`). With Technical details on they
-are shown, each sentence carries its sequence numbers and raw actor id after
-it, and **Table view** is the full changelog table: filters for authority,
-kind, actor, op, a time range and free text, all in the URL, and the same
-live tail. Its rows read the date on the first row of each day and the clock
-after, name the kind by its display name (the full reference on hover), and
-open their detail from anywhere on the row. An actor opens at `/actors/{id}`:
+Changes to internal kinds (trigger runs, tokens, preferences) are system
+changes and are left out server-side (`excludeKinds`), so a run is whole
+across them; a line says they are hidden, and **Show** brings them back
+(`?system=true`). An actor opens at `/actors/{id}`:
 who it is, and History narrowed to it. The old address `/changelog` redirects
 here with its filters.
 
@@ -1758,30 +1743,29 @@ every one), and the hits best first, each with its collection. Each typed
 word also matches as the start of a longer one (`ans` finds `Ansel`), and the
 server ranks the word itself above its completions. The page searches what
 you keep and its details (`filter.purposes` `primary` and `supporting`,
-[0136](decisions/0136-search-ranks-by-bm25f-and-a-kinds-purpose.md)); with
-Technical details on, **Include the substrate's own records** searches every
-purpose (`?system=true`), and picking a collection searches it whatever its
-purpose. How to rank is
+[0136](decisions/0136-search-ranks-by-bm25f-and-a-kinds-purpose.md)), and
+picking a collection searches it whatever its purpose. How to rank is
 the reader's choice and it sticks: **Words** (the default: full-text over
 every indexed text, free, and it answers on every repository), **Words +
 meaning** (the fused hybrid ranking, which falls back to words alone where no
 embeddings provider is configured) or **Meaning** alone (embedding similarity
 over the properties that opted in, which needs a provider and spends an
-embedding call per search). With Technical details on, each hit adds its full
-reference and its raw per-arm score, labelled: `words` is the lexical rank,
-`meaning` the embedding similarity. A search the server refuses — a mode with
+embedding call per search). A search the server refuses — a mode with
 no provider behind it, a query with no word in it — shows the server's own
 problem, verbatim. When the semantic index is still being built, the page says
 how many values are pending.
 
 ## Settings
 
-**Settings** (`/settings`):
+**Settings** has five sections, each its own page with the same tabs across
+its head and listed under Settings in the sidebar.
+
+**General** (`/settings`):
 
 - **Layout**: record page width (narrow, wide, full; it also sizes tool and
   provider pages), table width (wide, full), table rows (comfortable,
-  compact; the height of a collection's rows and All data's), Technical
-  details, and appearance (system, light, dark), saved as
+  compact; the height of a collection's rows and All data's), and
+  appearance (system, light, dark), saved as
   [layout preferences](#layout-preferences).
 - **Agents**: the daily spend cap every agent's runs share, in US dollars,
   and what they spent in the last 24 hours. It is your own cap and separate
@@ -1796,34 +1780,44 @@ how many values are pending.
   current password (and code, where the account has one) in the form, because
   [the password-factor rule](auth.md#the-credential-and-the-password-factor-rule)
   refuses a bearer token here.
-- **Signed in**: this browser first, then every other browser and script
-  holding a token, newest first, each one **Sign out…** away. A session is a
-  token record, and signing one out deletes it.
-- **Apps**: each app you approved through [app authorization](apps.md), with
-  its client id, the name it claims, its scopes, the packages it set up (each
-  a link to its package page, where it is updated, paused and removed), when
-  you approved it and when it expires, each **Revoke…** away. An assistant is listed under AI
-  assistants instead.
-- **AI assistants** (`/settings/assistants`): this server's MCP address, how
-  to connect Claude Code, Codex, Claude, Cursor or another client, what an
-  assistant can and cannot do, and the connected ones, each **Revoke…** away.
-  The Cursor and Other tabs make a token for a client that takes a pasted
-  header and show it once ([connecting an assistant](mcp.md)).
 - **Your data**: **Download everything**, the recovery export of the
   repository as of now ([backups](operations.md#backups)).
-- **Developer**, with Technical details on: the system kinds under
-  `substrate.reamde.dev`, **API tokens** (label, created, expiry; mint one for
-  a script or a device, each with full access, and revoke), and what this
-  server says about itself at `/.well-known/substrate/server.json`: its
-  version, its API endpoint and its features. The features are a table, one
-  row per group of routes, with the feature's name, its **Stability**
-  (`stable`, `beta` or `experimental`) and its **Revision**, the number that
-  goes up when the feature gains something. A **Notice** column appears where
-  a feature carries one, which is where the server announces a coming break.
-  A server from before revisions were counted shows a dash there.
-  [Stability](stability.md) says what each label promises.
 
-The old addresses `/account` and `/account/tokens` redirect here.
+**Sessions** (`/settings/sessions`): **Current session**, this browser, as
+one card with **Sign out…**; **Other sign-ins**, a table of every other
+browser and script holding a token, newest first, each with when it signed
+in, when it expires and **Sign out…**, folded after five behind **Show all
+_N_ sessions**; and **Sign out everywhere**. A session is a token record, and
+signing one out deletes it.
+
+**Apps** (`/settings/apps`): a table of each app you approved through
+[app authorization](apps.md): the app, its publisher, its access, when you
+approved it and when it expires. **Details** on a row adds its client id, the
+name it claims, its scopes and the packages it set up (each a link to its
+package page, where it is updated, paused and removed), and **Revoke…**
+ends it. An assistant is listed under AI assistants instead.
+
+**AI assistants** (`/settings/assistants`): this server's MCP address, how
+to connect Claude Code, Codex, Claude, Cursor or another client, what an
+assistant can and cannot do, and the connected ones, each **Revoke…** away.
+The Cursor and Other tabs make a token for a client that takes a pasted
+header and show it once ([connecting an assistant](mcp.md)).
+
+**Developer** (`/settings/developer`): **System kinds**, which browses the
+substrate's own machinery under `substrate.reamde.dev`; **API tokens**, under
+**Manage** (label, created, expiry; mint one for a script or a device, each
+with full access, and revoke); and what this
+server says about itself at `/.well-known/substrate/server.json`: its
+version, its API endpoint and its features. The features are a table, one
+row per group of routes, with the feature's name, its **Stability**
+(`stable`, `beta` or `experimental`) and its **Revision**, the number that
+goes up when the feature gains something. A **Notice** column appears where
+a feature carries one, which is where the server announces a coming break.
+A server from before revisions were counted shows a dash there.
+[Stability](stability.md) says what each label promises.
+
+The old address `/account` redirects to General, and `/account/tokens` to
+Developer.
 
 Next: [running one locally](running-locally.md), the substrate on your own
 machine.

@@ -2015,8 +2015,8 @@ choice dispatch makes.
 ### Registering a provider
 
 A provider is a record, so adding one is a write: `apply -f`, or the console at
-`/data/substrate.reamde.dev/llm/provider/new` (with Technical details on, the
-sidebar lists the collection under **Substrate**). The Agents page does not
+`/data/substrate.reamde.dev/llm/provider/new` (**Settings → Developer →
+System kinds** reaches the collection). The Agents page does not
 list providers: an agent names one by id, and its panel shows which. All four below are ordinary data documents,
 `data.properties`, never a declaration.
 

@@ -67,11 +67,11 @@ already covers folds under **Already allowed**, and denying leaves it
 working; access that ended covers nothing, so everything is asked for in
 full.
 
-**Show technical details**, at the card's foot, is the console's one
-Technical details switch
-([0131](decisions/0131-the-console-writes-for-two-readers-behind-one-switch.md)),
-so the choice follows you, and flipping it keeps every choice made on the
-page. It adds the full client id; what the app's own document claims, with a
+**Show technical details**, at the card's foot, is stored as the
+`technicalDetails` preference, so the choice follows you to the next approval,
+and flipping it keeps every choice made on the page. The console itself has
+no such switch
+([0340](decisions/0340-the-console-drops-the-technical-details-switch-and-a-developer-fact-sits-where-it-is-used.md)). It adds the full client id; what the app's own document claims, with a
 warning when the site it names is on another host; the publisher check: the
 authority the app names, the `_substrate` record the server read, the
 authority document it names and whether that document lists the client id; the address your browser
