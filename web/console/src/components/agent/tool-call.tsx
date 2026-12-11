@@ -337,10 +337,7 @@ function ToolCall({
         )}
       </div>
       {technical && callable && (
-        <span
-          title={callable}
-          className="block max-w-full truncate pl-5.5 font-mono text-[11.5px] text-faint"
-        >
+        <span className="block max-w-full pl-5.5 font-mono text-[11.5px] [overflow-wrap:anywhere] text-faint">
           {callable}
         </span>
       )}

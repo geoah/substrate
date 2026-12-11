@@ -96,7 +96,9 @@ export function chatListQueryOptions(part: ChatListPart, page = 0) {
     filter: {
       properties: {
         mode: {
-          in: part === "waiting" ? CONVERSATION_MODES : INTERACTIVE_MODES,
+          // Only the unarchived list is cut to chats: a pin or an archive is
+          // the person's own mark, and it holds on an automated run too.
+          in: part === "unarchived" ? INTERACTIVE_MODES : CONVERSATION_MODES,
         },
         ...(part === "waiting" && { waitingOnPerson: { gt: 0 } }),
       },

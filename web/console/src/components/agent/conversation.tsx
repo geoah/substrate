@@ -785,21 +785,18 @@ export function Conversation({
   // decision or a background job resumes claims the thread, and the page
   // attaches to it as it would to a turn it sent; a turn running elsewhere
   // (a triggered run) settles and the page reads it.
-  // Invalidate only the thread record, lists, approvals, and (when voice or a
-  // background run is active) this thread's messages rather than refetching
-  // every message query across the app.
+  // Invalidate the thread record, lists, approvals and this thread's
+  // messages rather than every message query across the app: a turn that
+  // settles through a path this page did not drive must still be read.
   const liveInvalidate = useMemo<QueryKey[]>(() => {
     if (!current) return []
-    const keys: QueryKey[] = [
+    return [
       ["records", [APPROVAL_KIND]],
       [...THREAD_LISTS_KEY],
       ["record", CORE_AUTHORITY, LLM_PACKAGE_NAME, "thread", current],
+      threadMessagesQueryOptions(current).queryKey,
     ]
-    if (voiceActive || background) {
-      keys.push(threadMessagesQueryOptions(current).queryKey)
-    }
-    return keys
-  }, [current, voiceActive, background])
+  }, [current])
   useLiveRecords(
     current
       ? voiceActive
@@ -817,9 +814,19 @@ export function Conversation({
     records: SubstrateRecord[]
     cursor?: string
     loaded: boolean
+    // The oldest row of the newest window the older pages were read after.
+    // Once a refetched window no longer holds it, new turns have pushed rows
+    // out of the window that no older page holds, so the older pages are
+    // dropped rather than shown with a hole in the middle.
+    anchor?: string
   }>({ forThread: "", records: [], loaded: false })
   const [loadingEarlier, setLoadingEarlier] = useState(false)
-  const currentEarlier = earlier.forThread === current ? earlier : undefined
+  const currentEarlier =
+    earlier.forThread === current &&
+    (!earlier.loaded ||
+      (messages.data?.records ?? []).some((r) => r.id === earlier.anchor))
+      ? earlier
+      : undefined
   const earlierCursor = currentEarlier?.loaded
     ? currentEarlier.cursor
     : messages.data?.cursor
@@ -835,6 +842,9 @@ export function Conversation({
     if (!current || !earlierCursor || loadingEarlier) return
     const targetThread = current
     const afterCursor = earlierCursor
+    const anchor = currentEarlier?.loaded
+      ? currentEarlier.anchor
+      : messages.data?.records?.at(-1)?.id
     const el = scrollRef.current
     const prevHeight = el?.scrollHeight ?? 0
     const wasStuck = stickRef.current
@@ -867,6 +877,7 @@ export function Conversation({
           records: nextRecords,
           cursor: page.cursor || undefined,
           loaded: true,
+          anchor,
         }
       })
       if (!wasStuck && el && typeof requestAnimationFrame === "function") {
@@ -999,10 +1010,11 @@ export function Conversation({
   // picks it up again once they scroll back down.
   const stickRef = useRef(true)
   const [scrolledUp, setScrolledUp] = useState(false)
-  const contentRef = useRef<HTMLDivElement>(null)
+  // State, not a ref: the landing view and the docked transcript each mount
+  // their own content element, and the observer must move to the one shown.
+  const [content, setContent] = useState<HTMLDivElement | null>(null)
   useEffect(() => {
     const el = scrollRef.current
-    const content = contentRef.current
     if (!el || !content || typeof ResizeObserver === "undefined") return
     const onScroll = () => {
       const distanceFromBottom =
@@ -1019,7 +1031,7 @@ export function Conversation({
       el.removeEventListener("scroll", onScroll)
       follow.disconnect()
     }
-  }, [])
+  }, [content])
 
   function update(next: LiveOverlay) {
     liveRef.current = next
@@ -1991,7 +2003,7 @@ export function Conversation({
           <div ref={scrollRef} className="h-full overflow-y-auto">
             {isLanding ? (
               <div
-                ref={contentRef}
+                ref={setContent}
                 className="mx-auto flex min-h-full w-full max-w-[660px] flex-col justify-center gap-5 px-4 py-8 sm:px-6"
               >
                 {agentId ? (
@@ -2039,7 +2051,7 @@ export function Conversation({
               </div>
             ) : (
               <div
-                ref={contentRef}
+                ref={setContent}
                 className="mx-auto flex w-full max-w-[720px] flex-col gap-5 px-4 pt-5 pb-6 sm:px-6"
               >
                 {loading && (
