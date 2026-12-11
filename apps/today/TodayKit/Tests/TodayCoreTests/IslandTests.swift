@@ -1147,7 +1147,7 @@ struct IslandFeedTests {
     }
 
     @Test func suggestedTasksGroupBySharedOriginIntoNestedNeedsYouRows() throws {
-        let originPath = "providers.substrate.reamde.dev/slack/message/m-chris-asks"
+        let originPath = "providers.substrate.reamde.dev/slack/message/m-ada-asks"
         let app = present("11:30") { state in
             for (key, record) in state.linked.records
             where record.kind == TodayKinds.task || record.kind == TodayKinds.advice || record.kind == TodayKinds.session {
@@ -1157,38 +1157,38 @@ struct IslandFeedTests {
             state.requests = []
             state.recentRecords = [
                 Record(
-                    id: "m-chris-asks",
+                    id: "m-ada-asks",
                     kind: "providers.substrate.reamde.dev/slack/message",
-                    properties: ["text": "I have two asks: 1. Cloudflare http->https policy 2. Evaluate intranode controls"],
+                    properties: ["text": "I have two asks: 1. Edge redirect policy 2. Evaluate node isolation controls"],
                     version: 1
                 )
             ]
             state.sources[originPath] = SourcePage(
                 name: "Slack",
-                url: "https://reflection-ai.slack.com/archives/C1/p1",
-                group: "#mpdm-chris",
-                author: "Christopher Vanderschueren"
+                url: "https://acme.slack.example/archives/C1/p1",
+                group: "#mpdm-ada",
+                author: "Ada Example"
             )
             let records: [Record] = [
-                TodayFixtures.list("l-soc2", "SOC 2 Compliance", "high"),
+                TodayFixtures.list("l-audit", "Audit readiness", "high"),
                 TodayFixtures.task(
-                    "t-ask-1", "Change Cloudflare http->https policy", list: "l-soc2", status: "proposed",
+                    "t-ask-1", "Change the edge redirect policy", list: "l-audit", status: "proposed",
                     created: TodayFixtures.at("10:00", day: 0),
                     extra: ["origin": .string(originPath)]),
                 TodayFixtures.advice(
                     "t-ask-1", "task", "Update policy per audit ask.",
-                    check: ["verdict": "show", "quote": "Change our Cloudflare policy"]),
+                    check: ["verdict": "show", "quote": "Change our edge redirect policy"]),
                 TodayFixtures.task(
-                    "t-ask-2", "Evaluate Kubernetes intranode compensating controls", list: "l-soc2", status: "proposed",
+                    "t-ask-2", "Evaluate node isolation controls", list: "l-audit", status: "proposed",
                     created: TodayFixtures.at("10:01", day: 0),
                     extra: ["origin": .string(originPath)]),
                 TodayFixtures.advice(
                     "t-ask-2", "task", "Document compensating controls.",
                     check: ["verdict": "show"]),
                 TodayFixtures.task(
-                    "t-solo", "Send Miriam SOC 2 video clip", list: "l-soc2", status: "proposed",
+                    "t-solo", "Send Ada the audit video clip", list: "l-audit", status: "proposed",
                     created: TodayFixtures.at("09:30", day: 0),
-                    extra: ["origin": "providers.substrate.reamde.dev/slack/message/m-miriam"]),
+                    extra: ["origin": "providers.substrate.reamde.dev/slack/message/m-ada"]),
                 TodayFixtures.advice("t-solo", "task", "Upload screen recording.", check: ["verdict": "show"]),
             ]
             for record in records { state.linked.records[RecordFold.key(record.kind, record.id)] = record }
@@ -1199,8 +1199,8 @@ struct IslandFeedTests {
         #expect(groupRow.originKind == .slack)
         #expect(groupRow.title.contains("I have two asks"))
         #expect(groupRow.subtitle.contains("2 suggested tasks"))
-        #expect(groupRow.originURL == "https://reflection-ai.slack.com/archives/C1/p1")
-        #expect(groupRow.project?.id == "l-soc2")
+        #expect(groupRow.originURL == "https://acme.slack.example/archives/C1/p1")
+        #expect(groupRow.project?.id == "l-audit")
         #expect(groupRow.nestedItems.count == 2)
         #expect(Set(groupRow.nestedItems.map(\.id)) == Set(["suggested:t-ask-1", "suggested:t-ask-2"]))
         #expect(groupRow.nestedItems.allSatisfy { $0.primaryAction?.command != nil && $0.secondaryAction?.command != nil })
@@ -1253,7 +1253,7 @@ struct IslandFeedTests {
                 records.append(
                     TodayFixtures.advice(
                         id, "task", "Due today.",
-                        check: ["verdict": "show", "waiting": "Miriam Shlimovich, since Thursday 19 November"]))
+                        check: ["verdict": "show", "waiting": "Ada Example, since Thursday 19 November"]))
             }
             for record in records { state.linked.records[RecordFold.key(record.kind, record.id)] = record }
         }

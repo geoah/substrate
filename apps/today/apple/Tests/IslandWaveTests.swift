@@ -1782,8 +1782,8 @@ private struct TestProjectPickerHarness: View {
             id: "l-sec", kind: TodayKinds.list,
             properties: ["name": "Security", "active": true, "flag": "high"], version: 1)
         let soc2 = Record(
-            id: "l-soc2", kind: TodayKinds.list,
-            properties: ["name": "SOC 2", "active": true, "parent": .string("\(TodayKinds.list)/l-sec")], version: 1)
+            id: "l-audit", kind: TodayKinds.list,
+            properties: ["name": "Audit", "active": true, "parent": .string("\(TodayKinds.list)/l-sec")], version: 1)
         let euai = Record(
             id: "l-euai", kind: TodayKinds.list,
             properties: ["name": "EU AI", "active": true], version: 1)
@@ -1793,7 +1793,7 @@ private struct TestProjectPickerHarness: View {
 
         let socTask = Record(
             id: "t-soc2", kind: TodayKinds.task,
-            properties: ["name": "Finalize SOC 2 evidence pack", "status": "open", "list": .string("\(TodayKinds.list)/l-soc2")],
+            properties: ["name": "Finalize SOC 2 evidence pack", "status": "open", "list": .string("\(TodayKinds.list)/l-audit")],
             version: 1)
         let euSuggestion = Record(
             id: "p-euai", kind: TodayKinds.task,
@@ -1803,9 +1803,9 @@ private struct TestProjectPickerHarness: View {
             ],
             version: 1)
         let socBrief = Record(
-            id: "l-soc2", kind: "~/prep/projectbrief",
+            id: "l-audit", kind: "~/prep/projectbrief",
             properties: [
-                "project": .string("\(TodayKinds.list)/l-soc2"),
+                "project": .string("\(TodayKinds.list)/l-audit"),
                 "status": "ready",
                 "stateBand": "needs_you",
                 "stateWord": "Needs review",
@@ -1864,11 +1864,11 @@ private struct TestProjectPickerHarness: View {
             scope: .all
         )
         let allCounts = modelAll.computeCounts()
-        #expect(Set(allCounts.matchingStatuses.map(\.id)).isSuperset(of: ["l-soc2", "l-euai", "l-extapi"]))
+        #expect(Set(allCounts.matchingStatuses.map(\.id)).isSuperset(of: ["l-audit", "l-euai", "l-extapi"]))
         #expect(modelAll.subtitle(counts: allCounts)?.contains("project") == true)
 
         // Filtering Updates specifically to SOC 2 keeps SOC 2's living brief, non-owner PR, thread & task.
-        nav.selectProject("l-soc2")
+        nav.selectProject("l-audit")
         let socCounts = IslandUpdatesFilterModel(
             app: app,
             page: updatesPage,
@@ -1878,7 +1878,7 @@ private struct TestProjectPickerHarness: View {
             nav: nav,
             scope: .all
         ).computeCounts()
-        #expect(socCounts.matchingStatuses.map(\.id) == ["l-soc2"])
+        #expect(socCounts.matchingStatuses.map(\.id) == ["l-audit"])
 
         for width: CGFloat in [375, 480] {
             for grouping in [IslandUpdatesGrouping.project, .time] {
@@ -1919,10 +1919,10 @@ private struct TestProjectPickerHarness: View {
 
     @Test func projectPickerTopSearchAndTopAlignedTreeLayoutCleanly() {
         let tree = [
-            IslandProjectOption(id: "l-soc2", name: "SOC 2", active: true, opens: .project("l-soc2")),
+            IslandProjectOption(id: "l-audit", name: "SOC 2", active: true, opens: .project("l-audit")),
             IslandProjectOption(id: "l-euai", name: "EU AI", active: true, opens: .project("l-euai")),
         ]
-        var picked: String? = "l-soc2"
+        var picked: String? = "l-audit"
         let request = IslandProjectPickerRequest(
             title: "Choose project",
             eyebrow: "New task",
@@ -2363,24 +2363,24 @@ private struct TestProjectPickerHarness: View {
             Record(
                 id: "m-multi",
                 kind: "providers.substrate.reamde.dev/slack/message",
-                properties: ["text": "I have two asks for SOC 2 today"],
+                properties: ["text": "I have two asks for the audit today"],
                 version: 1
             )
         ]
         state.sources[originPath] = SourcePage(
             name: "Slack",
-            url: "https://reflection-ai.slack.com/archives/C1/p9",
-            group: "#soc2-dm",
-            author: "Chris"
+            url: "https://acme.slack.example/archives/C1/p9",
+            group: "#audit-dm",
+            author: "Ada Example"
         )
         let socList = Record(
-            id: "l-soc2", kind: TodayKinds.list, properties: ["name": "SOC 2", "priority": "high", "status": "active"], version: 1)
+            id: "l-audit", kind: TodayKinds.list, properties: ["name": "Audit", "priority": "high", "status": "active"], version: 1)
         let stamp = TodayFixtures.stamp(TodayFixtures.at("10:00"))
         let t1 = Record(
             id: "t-prop-1", kind: TodayKinds.task,
             properties: [
-                "name": "First ask from Chris",
-                "list": .string("\(TodayKinds.list)/l-soc2"),
+                "name": "First ask from Ada",
+                "list": .string("\(TodayKinds.list)/l-audit"),
                 "status": "proposed",
                 "origin": .string(originPath),
                 "originAt": .string(stamp),
@@ -2388,8 +2388,8 @@ private struct TestProjectPickerHarness: View {
         let t2 = Record(
             id: "t-prop-2", kind: TodayKinds.task,
             properties: [
-                "name": "Second ask from Chris",
-                "list": .string("\(TodayKinds.list)/l-soc2"),
+                "name": "Second ask from Ada",
+                "list": .string("\(TodayKinds.list)/l-audit"),
                 "status": "proposed",
                 "origin": .string(originPath),
                 "originAt": .string(stamp),
