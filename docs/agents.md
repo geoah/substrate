@@ -575,7 +575,7 @@ What it takes:
 - **Named tools win.** A function the agent already names under `tools:` is
   not offered twice, and an offered function whose tool name a named tool, a
   sub-agent or an earlier offered function holds is left out and logged.
-- **At most 32.** Past that the run keeps the first 32 by reference and logs
+- **At most 64.** Past that the run keeps the first 64 by reference and logs
   the rest.
 
 The tool name is the offer's `name`, else `<package>_<name>` (the `today`

@@ -35,7 +35,10 @@ func TestOfferedToolsCapAndCollisions(t *testing.T) {
 	if want := []string{"b.example.com/feeds/f00"}; !reflect.DeepEqual(shadowed, want) {
 		t.Fatalf("shadowed = %v, want %v", shadowed, want)
 	}
-	if want := []string{"a.example.com/feeds/f32", "a.example.com/feeds/f33"}; !reflect.DeepEqual(over, want) {
+	if want := []string{
+		fmt.Sprintf("a.example.com/feeds/f%02d", vocabulary.MaxAgentOfferedTools),
+		fmt.Sprintf("a.example.com/feeds/f%02d", vocabulary.MaxAgentOfferedTools+1),
+	}; !reflect.DeepEqual(over, want) {
 		t.Fatalf("over = %v, want %v", over, want)
 	}
 

@@ -457,7 +457,7 @@ export function agentSubagents(agent: SubstrateRecord | undefined): string[] {
 
 /** The most offered functions one run takes (vocabulary
  * MaxAgentOfferedTools). */
-export const MAX_OFFERED_TOOLS = 32
+export const MAX_OFFERED_TOOLS = 64
 
 /** One `toolsFrom` entry naming offered functions. */
 export function agentToolsFrom(agent: SubstrateRecord | undefined): string[] {

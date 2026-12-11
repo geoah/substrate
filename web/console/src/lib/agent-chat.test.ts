@@ -21,6 +21,7 @@ import {
   isReplayed,
   judgeVerdictOf,
   lastChatAgent,
+  MAX_OFFERED_TOOLS,
   newestReplyTurn,
   persistedTurns,
   openingMessages,
@@ -907,5 +908,30 @@ describe("offered tools", () => {
     expect(agentOfferedTools(narrow, functions)).toEqual([
       { function: "feeds.example.com/feeds/today", name: "feeds_today" },
     ])
+  })
+
+  it("caps offered functions at MAX_OFFERED_TOOLS (64)", () => {
+    const agent = record({
+      ...assistant,
+      properties: {
+        ...assistant.properties,
+        toolsFrom: [{ functions: "*" }],
+      },
+    })
+    const many = Array.from({ length: MAX_OFFERED_TOOLS + 1 }, (_, i) => {
+      const suffix = String(i).padStart(2, "0")
+      return offering(`feeds.example.com/feeds/f${suffix}`, { agents: true })
+    })
+    const picked = agentOfferedTools(agent, many)
+    expect(MAX_OFFERED_TOOLS).toBe(64)
+    expect(picked).toHaveLength(MAX_OFFERED_TOOLS)
+    expect(picked[0]).toEqual({
+      function: "feeds.example.com/feeds/f00",
+      name: "feeds_f00",
+    })
+    expect(picked[picked.length - 1]).toEqual({
+      function: "feeds.example.com/feeds/f63",
+      name: "feeds_f63",
+    })
   })
 })
