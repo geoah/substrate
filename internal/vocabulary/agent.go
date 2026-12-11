@@ -338,7 +338,7 @@ type AgentTool struct {
 // `toolsFrom`. Past it the run keeps the first by identity and logs the rest:
 // a tool block the size of every installed bundle costs every turn of every
 // run, and a model picks worse from a longer list.
-const MaxAgentOfferedTools = 32
+const MaxAgentOfferedTools = 64
 
 // MaxAgentMCPTools caps how many remote MCP tools one run exposes from
 // cached server discoveries, separate from MaxAgentOfferedTools.
