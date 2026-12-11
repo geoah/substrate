@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.138.1](https://github.com/geoah/substrate/compare/v0.138.0...v0.138.1) (2026-12-11)
+
+
+### Fixed
+
+* **agents:** raise offered tools cap per run from 32 to 64 ([#1629](https://github.com/geoah/substrate/issues/1629)) ([8def731](https://github.com/geoah/substrate/commit/8def73177827b2b555c19c5db2e4e9eeb03a00b3))
+
 ## [0.138.0](https://github.com/geoah/substrate/compare/v0.137.0...v0.138.0) (2026-12-11)
 
 
