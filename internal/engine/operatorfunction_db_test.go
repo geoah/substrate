@@ -507,7 +507,7 @@ func TestOperatorDefaultsReportsAFailedFunctionInstall(t *testing.T) {
 func TestDefaultAgentTakesFirecrawlsTools(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	ds := openInternalDataset(t)
+	ds := openInternalDataset(t, WithRecordSeed(true))
 	fake := provisionAgents(t, ds)
 	// Moss names the `anthropic` row; the fake speaks the openai wire.
 	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{

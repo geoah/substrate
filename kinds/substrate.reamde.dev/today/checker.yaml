@@ -302,6 +302,7 @@ data:
     shows: say where it is and leave it out.
   providerInput: model
   models:
+    - Beam-1.0-501B-A23B
     - claude-sonnet-5-5
     - claude-sonnet-5
     - gpt-5

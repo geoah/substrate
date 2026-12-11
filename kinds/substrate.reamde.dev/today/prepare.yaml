@@ -462,8 +462,9 @@ data:
         """Whether an event is a meeting to prepare, by what the event itself
         says: not cancelled, an ordinary event (not a birthday, focus time,
         out of office or a working location), not declined by the owner,
-        with at least one other attendee that is not a room, starting within
-        AHEAD and not ended."""
+        with at least one other attendee that is not a room (or a structured
+        solo interview booking via extendedProperties.shared), starting
+        within AHEAD and not ended."""
         props = event.get("properties") or {}
         if props.get("status") == "cancelled" or (props.get("eventType") or "default") != "default":
             return False
@@ -481,7 +482,16 @@ data:
                     return False
                 continue
             others += 1
-        return others > 0
+        if others > 0:
+            return True
+        ext = props.get("extendedProperties")
+        shared = ext.get("shared") if isinstance(ext, dict) else None
+        if isinstance(shared, dict):
+            if str(shared.get("isAshbyInvite") or "").strip().lower() == "true":
+                return True
+            if str(shared.get("ashbyEventId") or "").strip():
+                return True
+        return False
 
 
     def need(host, event, dossier, now, before=None):

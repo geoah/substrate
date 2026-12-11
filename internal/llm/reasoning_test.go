@@ -257,7 +257,7 @@ func TestReasoningSummarySendsTheThinkingKey(t *testing.T) {
 	})
 	openaiClient, _ := New(WireOpenAI, Config{BaseURL: oa.srv.URL, APIKey: "k", Headers: map[string]string{"X-Title": "substrate"}})
 	req := Request{
-		Model: "m", Messages: []Message{{Role: RoleUser, Content: "hi"}},
+		Model: "anthropic/claude-opus-5-5", Messages: []Message{{Role: RoleUser, Content: "hi"}},
 		Params: Params{ReasoningEffort: "low", ReasoningSummary: true},
 	}
 	for _, onDelta := range []func(Delta){nil, func(Delta) {}} {
@@ -270,6 +270,14 @@ func TestReasoningSummarySendsTheThinkingKey(t *testing.T) {
 		if oa.last["reasoning_effort"] != "low" || oa.hdr.Get("X-Title") != "substrate" {
 			t.Fatalf("the extra key displaced the rest of the request: %v %v", oa.last, oa.hdr)
 		}
+	}
+	nonClaude := req
+	nonClaude.Model = "Beam-1.0-501B-A23B"
+	if _, err := openaiClient.Complete(context.Background(), nonClaude, nil); err != nil {
+		t.Fatalf("openai complete (Beam): %v", err)
+	}
+	if _, sent := oa.last["thinking"]; sent {
+		t.Fatalf("openai thinking sent for non-Claude model: %v", oa.last["thinking"])
 	}
 	plain := req
 	plain.Params = Params{ReasoningEffort: "low"}

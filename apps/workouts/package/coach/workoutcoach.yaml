@@ -338,6 +338,7 @@ data:
     substrate.reamde.dev/training/exercise: name*; aliases[]; measurement*: weightreps|repsonly|bodyweightreps|weightedbodyweightreps|bodyweightassistedreps|duration|weightduration|distanceduration|shortdistanceweight; equipment: none|barbell|dumbbell|kettlebell|machine|plateloaded|cable|plate|resistanceband|suspension|other; laterality: bilateral|unilateral|alternating; loadBasis: total|perimplement|perside; implements: int; primaryMuscles[]: abdominals|abductors|adductors|biceps|calves|cardio|chest|forearms|fullbody|glutes|hamstrings|lats|lowerback|neck|quadriceps|shoulders|traps|triceps|upperback|other; secondaryMuscles[]: as primaryMuscles; restClass: heavycompound|compound|isolation|highrep|timed|carry|power; variationOf: ref substrate.reamde.dev/training/exercise; movement: ref substrate.reamde.dev/training/movement; loadBase: quantity; loadStep: quantity; loadMax: quantity; bodyShare: decimal; defaultRepsMin: int; defaultRepsMax: int
   providerInput: model
   models:
+    - Beam-1.0-501B-A23B
     - claude-sonnet-5-5
     - claude-sonnet-5
     - gpt-5

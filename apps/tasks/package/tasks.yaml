@@ -55,7 +55,9 @@ data:
   # 7: task gains optional `artifacts` (repeated any-kind references to what
   # the task acts on, beside `origin` where the ask came from); `description`
   # on task and list enables semantic indexing (`embed: true`).
-  version: 7
+  # 8: list gains optional `people`, `keywords` and `exclusions` for project
+  # routing and attribution.
+  version: 8
 ---
 # ---- the bundle document -----------------------------------------------------
 #

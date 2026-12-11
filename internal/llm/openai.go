@@ -355,6 +355,12 @@ func signedBlocks(blocks []json.RawMessage) []json.RawMessage {
 	return out
 }
 
+// isClaudeModel reports whether an OpenAI-wire model name targets a Claude
+// model (via LiteLLM or similar gateways that forward Anthropic's thinking key).
+func isClaudeModel(model string) bool {
+	return strings.Contains(strings.ToLower(model), "claude")
+}
+
 func rawArray(blocks []json.RawMessage) json.RawMessage {
 	if len(blocks) == 0 {
 		return nil
@@ -401,7 +407,7 @@ func (c *openaiClient) complete(ctx context.Context, req Request, onDelta func(D
 	// gpt-5.6 model here — that family reasons by default and refuses
 	// function tools for any effort but none on /v1/chat/completions.
 	oreq.ReasoningEffort = req.Params.ReasoningEffort
-	if req.Params.ReasoningSummary {
+	if req.Params.ReasoningSummary && isClaudeModel(req.Model) {
 		patch.extra = map[string]any{"thinking": thinkingSummarized()}
 	}
 	for _, t := range req.Tools {

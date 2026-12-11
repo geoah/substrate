@@ -559,8 +559,9 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	// version 13 resolves the owner's `@you` tags unconditionally past MAX_TAGS and clarifies direct `@you` group asks in checker.prompt.txt;
 	// version 14 adds read-only MCP `toolsFrom` to `checker` and project linking + same-day clashes to `gather`.
 	// version 15 adds read-only MCP `toolsFrom` to `preparer`.
-	if version != 15 {
-		t.Errorf("the today package is at version %v, want 15", version)
+	// version 16 prefers Beam-1.0-501B-A23B in today agents and prepares solo Ashby interview invites.
+	if version != 16 {
+		t.Errorf("the today package is at version %v, want 16", version)
 	}
 	property := func(kind, name string) map[string]any {
 		t.Helper()
@@ -1435,6 +1436,11 @@ assert len(prepare._all(host, [EVENT], limit=600)) == 2 and host.records.calls =
 assert not prepare.a_meeting(host, meeting("past", "2026-11-21T08:00:00Z"), instant(NOW))
 assert prepare.a_meeting(host, meeting("running", "2026-11-21T08:50:00Z"), instant(NOW))
 assert not prepare.a_meeting(host, meeting("day", "2026-11-22T09:00:00Z"), instant(NOW))
+# A solo room booking is not prepared unless structured interview metadata marks it.
+solo_ashby = meeting("ashby", "2026-11-21T14:35:00Z", attendees=[ME, {"value": "room-4@example.com", "resource": True}], extendedProperties={"shared": {"isAshbyInvite": "true"}})
+assert prepare.a_meeting(host, solo_ashby, instant(NOW))
+solo_ashby_declined = meeting("ashby_declined", "2026-11-21T14:35:00Z", attendees=[dict(ME, responseStatus="declined"), {"value": "room-4@example.com", "resource": True}], extendedProperties={"shared": {"isAshbyInvite": "true"}})
+assert not prepare.a_meeting(host, solo_ashby_declined, instant(NOW))
 # The day is the owner's: 16:00 UTC is the next day in Tokyo.
 host = Host(day({"timezone": "Asia/Tokyo"}, events=[meeting("late", "2026-11-21T16:00:00Z")]))
 prepare.main(fire(NOW), host)

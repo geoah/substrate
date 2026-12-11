@@ -107,3 +107,22 @@ data:
       mustExist: true
       description: the task list this one sits under; absent for a list at
         the top
+    # ---- declared project routing signals (version 8) ------------------------
+    # Optional fields used by downstream project attribution and digests; no
+    # defaults so existing lists require no backfill.
+    people:
+      type: reference
+      kind: substrate.reamde.dev/core/contact
+      repeated: true
+      description: key people or stakeholders associated with this list or
+        project
+    keywords:
+      type: string
+      repeated: true
+      description: distinctive terms or identifiers that belong to this list
+        or project
+    exclusions:
+      type: string
+      repeated: true
+      description: terms or patterns that should not be attributed to this
+        list or project

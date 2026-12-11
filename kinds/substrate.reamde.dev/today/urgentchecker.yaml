@@ -57,6 +57,7 @@ data:
     marks, no dash used as punctuation.
   providerInput: model
   models:
+    - Beam-1.0-501B-A23B
     - claude-sonnet-5-5
     - claude-sonnet-5
     - gpt-5

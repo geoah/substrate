@@ -226,6 +226,9 @@ title `{name}`, trait `substrate.reamde.dev/core/lifecycle` (version 3).
 | `priority` | enum: `none`, `low`, `medium`, `high` | How much the list's work matters now; absent means none. Version 4. |
 | `sources` | repeated reference to any kind | Where the list's work happens, such as a tracker's project, a channel or a repository. Version 4. |
 | `parent` | reference to `list`, `mustExist` | The list this one sits under; absent for a list at the top. Version 6. |
+| `people` | repeated reference to `core/contact` | Key people or stakeholders associated with this list or project. Version 8. |
+| `keywords` | repeated string | Distinctive terms or identifiers that belong to this list or project. Version 8. |
+| `exclusions` | repeated string | Terms or patterns that should not be attributed to this list or project. Version 8. |
 
 Notes:
 
