@@ -57,13 +57,14 @@ enum IslandTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// What the Tasks tab lists: the open tasks, or the ones waiting on someone (suggestions live in Updates).
+/// What the Tasks tab lists: open & suggested tasks, suggested only, or tasks waiting on someone.
 enum IslandTasksMode: String, CaseIterable, Identifiable {
-    case open, waiting
+    case open, suggested, waiting
     var id: String { rawValue }
     var title: String {
         switch self {
         case .open: "Open"
+        case .suggested: "Suggested"
         case .waiting: "Waiting"
         }
     }

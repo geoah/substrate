@@ -1176,7 +1176,7 @@ private struct TestProjectPickerHarness: View {
                 if case let .openTasks(p) = app.page(.openTasks) { p } else { nil }
             }()
         )
-        #expect(IslandTasksMode.allCases == [.open, .waiting])
+        #expect(IslandTasksMode.allCases == [.open, .suggested, .waiting])
         nav.tasksMode = .waiting
         nav.tasksFlagFilters = [.high]
         let tasksModel = IslandTasksFilterModel(app: app, page: tasksPage, projects: app.island.taskProjects, nav: nav, scope: .important)
@@ -1942,7 +1942,7 @@ private struct TestProjectPickerHarness: View {
 
     @Test func redesignThreeColumnsPlaybooksAndInlineContextsLayoutAndFilterCleanly() throws {
         #expect(IslandTab.now.rawValue == "now" && IslandTab.now.title == "Today")
-        #expect(IslandTasksMode.allCases == [.open, .waiting])
+        #expect(IslandTasksMode.allCases == [.open, .suggested, .waiting])
 
         var state = TodayFixtures.state(at: "11:30")
         state.discovery = Discovery(
@@ -2073,6 +2073,41 @@ private struct TestProjectPickerHarness: View {
         #expect(secStatus.proposals.count == 1 && secStatus.deltas.count == 1)
         #expect(updatesPage.projectStatuses.allSatisfy { $0.openTasks.isEmpty })
 
+        let openRowIDs = counts.groups.flatMap(\.rows).map(\.id)
+        #expect(openRowIDs.contains("t-sec-open"))
+        #expect(openRowIDs.contains("t-sec-prop"))
+        #expect(counts.suggested >= 1)
+
+        nav.tasksMode = .suggested
+        let suggestedCounts = IslandTasksFilterModel(
+            app: app, page: tasksPage, projects: app.island.taskProjects, nav: nav, scope: .all
+        ).computeCounts()
+        let suggestedRowIDs = suggestedCounts.groups.flatMap(\.rows).map(\.id)
+        #expect(suggestedRowIDs.contains("t-sec-prop"))
+        #expect(!suggestedRowIDs.contains("t-sec-open"))
+        #expect(suggestedCounts.groups.flatMap(\.rows).allSatisfy { $0.suggested })
+
+        nav.tasksMode = .waiting
+        let waitingCounts = IslandTasksFilterModel(
+            app: app, page: tasksPage, projects: app.island.taskProjects, nav: nav, scope: .all
+        ).computeCounts()
+        #expect(!waitingCounts.groups.flatMap(\.rows).contains { $0.id == "t-sec-prop" })
+        nav.tasksMode = .open
+
+        nav.updatesUnreadOnly = true
+        let unreadUpdatesCounts = IslandUpdatesFilterModel(
+            app: app,
+            page: updatesPage,
+            feed: app.island.updates,
+            projects: app.island.updateProjects,
+            projectTree: app.island.updateProjectTree,
+            nav: nav,
+            scope: .all
+        ).computeCounts()
+        let unreadSecStatus = try #require(unreadUpdatesCounts.matchingStatuses.first { $0.id == "l-sec" })
+        #expect(unreadSecStatus.proposals.count == 1)
+        #expect(unreadSecStatus.brief == nil && unreadSecStatus.deltas.isEmpty)
+        nav.updatesUnreadOnly = false
         nav.selectedProjects = []
 
         for width: CGFloat in [375, 480] {

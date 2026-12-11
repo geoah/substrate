@@ -246,7 +246,10 @@ extension DayEngine {
         out.now.dayBriefs = dayBriefs
         out.now.emergentBrief = nil
         out.now.upcomingScheduledActions = upcomingScheduledActions()
-        out.now.queuedAttachments = day.queuedAttachments.filter { !dayBriefIDs.contains($0.id) }
+        out.now.queuedAttachments = day.queuedAttachments.filter { attachment in
+            guard !dayBriefIDs.contains(attachment.id) else { return false }
+            return isUpcomingAutomation(attachment, now: now)
+        }
         out.attachments = day.attachments
         out.playbooks = day.playbooks
         out.taskSuggestions = taskSuggestions
@@ -1091,6 +1094,26 @@ extension DayEngine {
             result.append(option)
         }
         return result
+    }
+
+    private func isUpcomingAutomation(_ attachment: ContextAttachment, now: Date) -> Bool {
+        switch attachment.status {
+        case .running, .requested:
+            return true
+        case .queued:
+            if let scheduledFor = attachment.scheduledFor {
+                return scheduledFor >= now.addingTimeInterval(-3600)
+            }
+            return true
+        case .waiting:
+            let anchor = attachment.targetSlot ?? attachment.scheduledFor ?? attachment.updatedAt
+            if let anchor {
+                return anchor >= now.addingTimeInterval(-6 * 3600)
+            }
+            return true
+        case .ready, .skipped, .error:
+            return false
+        }
     }
 
     static func capitalised(_ word: String) -> String { word.prefix(1).uppercased() + word.dropFirst() }
