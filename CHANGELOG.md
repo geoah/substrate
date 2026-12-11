@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.138.0](https://github.com/geoah/substrate/compare/v0.137.0...v0.138.0) (2026-12-11)
+
+
+### Added
+
+* **assistant,today,mcp,tasks:** prefer Beam models, MCP globs, solo Ashby prep, and list routing fields ([#1627](https://github.com/geoah/substrate/issues/1627)) ([4087f60](https://github.com/geoah/substrate/commit/4087f60a9bdac3a8631e3f9eba65529d071d4b9a))
+
 ## [0.137.0](https://github.com/geoah/substrate/compare/v0.136.1...v0.137.0) (2026-12-10)
 
 
