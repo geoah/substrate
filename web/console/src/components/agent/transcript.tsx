@@ -328,6 +328,106 @@ function isRoutineToolCall(
   return true
 }
 
+interface RoutineStep {
+  key: string
+  reasoning?: string
+  reasoningMillis?: number
+  reasoningStartedAt?: number
+  thinking?: boolean
+  tools: ToolCallView[]
+}
+
+type ReplyBlock =
+  | { kind: "steps"; key: string; steps: RoutineStep[] }
+  | { kind: "reasoning"; key: string; turn: TurnView }
+  | { kind: "tools"; key: string; turn: TurnView }
+  | { kind: "text"; key: string; turn: TurnView }
+
+/** Collapses adjacent routine-tool assistant turns across turn boundaries
+ * into one expandable step summary in everyday mode while leaving single-tool
+ * calls, failures, active runs, and user-facing interactions inline. */
+function segmentAgentTurns(
+  turns: TurnView[],
+  agent: SubstrateRecord | undefined,
+  technical: boolean
+): ReplyBlock[] {
+  const blocks: ReplyBlock[] = []
+  let buffer: RoutineStep[] = []
+
+  const flush = () => {
+    if (buffer.length === 0) return
+    const totalTools = buffer.reduce((sum, s) => sum + s.tools.length, 0)
+    if (!technical && totalTools >= 2) {
+      blocks.push({
+        kind: "steps",
+        key: `steps:${buffer[0].key}`,
+        steps: buffer,
+      })
+    } else {
+      for (const step of buffer) {
+        if (step.reasoning || step.thinking) {
+          blocks.push({
+            kind: "reasoning",
+            key: `reasoning:${step.key}`,
+            turn: {
+              key: step.key,
+              role: "assistant",
+              content: "",
+              tools: [],
+              reasoning: step.reasoning,
+              reasoningMillis: step.reasoningMillis,
+              reasoningStartedAt: step.reasoningStartedAt,
+              thinking: step.thinking,
+            },
+          })
+        }
+        blocks.push({
+          kind: "tools",
+          key: `tools:${step.key}`,
+          turn: {
+            key: step.key,
+            role: "assistant",
+            content: "",
+            tools: step.tools,
+          },
+        })
+      }
+    }
+    buffer = []
+  }
+
+  for (const turn of turns) {
+    const routineOnly =
+      !technical &&
+      turn.tools.length > 0 &&
+      turn.tools.every((call) => isRoutineToolCall(call, agent))
+    if (routineOnly) {
+      buffer.push({
+        key: turn.key,
+        reasoning: turn.reasoning,
+        reasoningMillis: turn.reasoningMillis,
+        reasoningStartedAt: turn.reasoningStartedAt,
+        thinking: turn.thinking,
+        tools: turn.tools,
+      })
+    } else {
+      flush()
+      if (turn.reasoning || turn.thinking) {
+        blocks.push({ kind: "reasoning", key: `reasoning:${turn.key}`, turn })
+      }
+      if (turn.tools.length > 0) {
+        blocks.push({ kind: "tools", key: `tools:${turn.key}`, turn })
+      }
+    }
+    if (turn.content) {
+      flush()
+      blocks.push({ kind: "text", key: `text:${turn.key}`, turn })
+    }
+  }
+  flush()
+  return blocks
+}
+
 /** One agent reply: the run of assistant turns between two of yours. */
 function AgentReply({
   turns,
@@ -346,6 +446,7 @@ function AgentReply({
     .map((t) => t.content.trim())
     .filter(Boolean)
     .join("\n\n")
+  const blocks = segmentAgentTurns(turns, agent, technical)
   return (
     <div
       data-slot="agent-message"
@@ -355,68 +456,109 @@ function AgentReply({
         {agentId && <AgentMark id={agentId} size="md" />}
       </span>
       <div className="flex min-w-0 flex-col gap-2.5">
-        {turns.map((turn) => {
-          const canGroupTools =
-            !technical &&
-            turn.tools.length >= 2 &&
-            turn.tools.every((call) => isRoutineToolCall(call, agent))
-          return (
-            <div key={turn.key} className="flex min-w-0 flex-col gap-2.5">
-              {turn.reasoning && !canGroupTools && <Reasoning turn={turn} />}
-              {canGroupTools ? (
-                <Collapsible className="group/steps flex min-w-0 flex-col gap-1.5">
-                  <CollapsibleTrigger className="-ml-1.5 inline-flex max-w-full cursor-pointer items-center gap-1.5 self-start rounded-md px-1.5 py-1 text-left text-[12.5px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground">
-                    <WrenchIcon className="size-3.5 shrink-0 text-faint" />
-                    <span className="truncate">
-                      {turn.reasoning
-                        ? `${thinkingLabel(turn, 0)} · Checked ${turn.tools.length} steps`
-                        : `Checked ${turn.tools.length} steps`}
-                    </span>
-                    <CheckIcon
-                      aria-label="Done"
-                      className="size-3.5 shrink-0 text-ok"
-                    />
-                    <ChevronRightIcon className="size-3 shrink-0 text-faint transition-transform group-data-open/steps:rotate-90" />
-                  </CollapsibleTrigger>
-                  <CollapsibleContent className="mt-1 flex min-w-0 flex-col gap-2 border-l-2 border-border pl-3">
-                    {turn.reasoning && <Reasoning turn={turn} />}
-                    {turn.tools.map((call, i) => (
-                      <ToolCallCard
-                        key={call.id || `${turn.key}:${i}`}
-                        call={call}
-                        agent={agent}
-                      />
-                    ))}
-                  </CollapsibleContent>
-                </Collapsible>
-              ) : (
-                turn.tools.map((call, i) => (
+        {blocks.map((block) => {
+          if (block.kind === "steps") {
+            const totalTools = block.steps.reduce(
+              (sum, s) => sum + s.tools.length,
+              0
+            )
+            const hasReasoning = block.steps.some((s) => Boolean(s.reasoning))
+            const totalMillis = block.steps.reduce(
+              (sum, s) => sum + (s.reasoningMillis ?? 0),
+              0
+            )
+            return (
+              <Collapsible
+                key={block.key}
+                className="group/steps flex min-w-0 flex-col gap-1.5"
+              >
+                <CollapsibleTrigger className="-ml-1.5 inline-flex max-w-full cursor-pointer items-center gap-1.5 self-start rounded-md px-1.5 py-1 text-left text-[12.5px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground">
+                  <WrenchIcon className="size-3.5 shrink-0 text-faint" />
+                  <span className="truncate">
+                    {hasReasoning
+                      ? `${thinkingLabel({ reasoningMillis: totalMillis > 0 ? totalMillis : undefined }, 0)} · Checked ${totalTools} steps`
+                      : `Checked ${totalTools} steps`}
+                  </span>
+                  <CheckIcon
+                    aria-label="Done"
+                    className="size-3.5 shrink-0 text-ok"
+                  />
+                  <ChevronRightIcon className="size-3 shrink-0 text-faint transition-transform group-data-open/steps:rotate-90" />
+                </CollapsibleTrigger>
+                <CollapsibleContent className="mt-1 flex min-w-0 flex-col gap-2 border-l-2 border-border pl-3">
+                  {block.steps.map((step) => (
+                    <div key={step.key} className="flex min-w-0 flex-col gap-2">
+                      {step.reasoning && (
+                        <Reasoning
+                          turn={{
+                            key: step.key,
+                            role: "assistant",
+                            content: "",
+                            tools: [],
+                            reasoning: step.reasoning,
+                            reasoningMillis: step.reasoningMillis,
+                            reasoningStartedAt: step.reasoningStartedAt,
+                            thinking: step.thinking,
+                          }}
+                        />
+                      )}
+                      {step.tools.map((call, i) => (
+                        <ToolCallCard
+                          key={call.id || `${step.key}:${i}`}
+                          call={call}
+                          agent={agent}
+                        />
+                      ))}
+                    </div>
+                  ))}
+                </CollapsibleContent>
+              </Collapsible>
+            )
+          }
+          if (block.kind === "reasoning") {
+            return <Reasoning key={block.key} turn={block.turn} />
+          }
+          if (block.kind === "tools") {
+            return (
+              <div key={block.key} className="flex min-w-0 flex-col gap-2.5">
+                {block.turn.tools.map((call, i) => (
                   <ToolCallCard
-                    key={call.id || `${turn.key}:${i}`}
+                    key={call.id || `${block.turn.key}:${i}`}
                     call={call}
                     agent={agent}
                   />
-                ))
+                ))}
+              </div>
+            )
+          }
+          return (
+            <div key={block.key}>
+              {block.turn.content && (
+                <MessageText
+                  text={block.turn.content}
+                  mentions={block.turn.mentions}
+                />
               )}
-              {(turn.content || turn.key === liveKey) && (
-                <div>
-                  {turn.content && (
-                    <MessageText text={turn.content} mentions={turn.mentions} />
-                  )}
-                  {turn.content && turn.key !== liveKey && (
-                    <ReplySources text={turn.content} />
-                  )}
-                  {turn.key === liveKey && (
-                    <span
-                      aria-label="Still writing"
-                      className="ml-0.5 inline-block h-3.5 w-1 animate-pulse bg-current align-middle"
-                    />
-                  )}
-                </div>
+              {block.turn.content && block.turn.key !== liveKey && (
+                <ReplySources text={block.turn.content} />
+              )}
+              {block.turn.key === liveKey && (
+                <span
+                  aria-label="Still writing"
+                  className="ml-0.5 inline-block h-3.5 w-1 animate-pulse bg-current align-middle"
+                />
               )}
             </div>
           )
         })}
+        {streaming && !turns.some((t) => t.key === liveKey && t.content) && (
+          <div>
+            <span
+              aria-label="Still writing"
+              className="ml-0.5 inline-block h-3.5 w-1 animate-pulse bg-current align-middle"
+            />
+          </div>
+        )}
         {replyText && !streaming && (
           <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover/reply:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-70">
             <CopyButton value={replyText} label="Copy reply" />

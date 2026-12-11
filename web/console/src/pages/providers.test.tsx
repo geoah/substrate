@@ -656,6 +656,61 @@ describe("ProvidersPage", () => {
     expect(doors()).toEqual([])
   })
 
+  it("shows installed providers immediately with a description skeleton while catalog is still loading", async () => {
+    fetchMock.mockImplementation(async (url) => {
+      const path = String(url)
+      if (path === STATUS_PATH) {
+        return jsonResponse(200, { items: [googleStatus({ provider: true })] })
+      }
+      if (listedKinds(path).includes("substrate.reamde.dev/core/kind")) {
+        return jsonResponse(200, { kinds: KINDS })
+      }
+      if (path === CATALOG_PATH) return new Promise(() => {})
+      if (path === SHIPPED_PATH) return jsonResponse(200, { items: [] })
+      if (path === "/api/v1/substrate.reamde.dev/core/trigger/status") {
+        return jsonResponse(200, { items: [] })
+      }
+      return jsonResponse(200, { records: [], items: [] })
+    })
+    renderPage(<ProvidersPage />)
+    const google = await card("Google")
+    expect(within(google).getByText("Set up")).toBeTruthy()
+    expect(
+      google.querySelector('[data-slot="provider-description-skeleton"]')
+    ).not.toBeNull()
+    expect(screen.getByText("Loading available providers…")).toBeTruthy()
+  })
+
+  it("shows catalog rows immediately with per-row status loading while statuses are pending", async () => {
+    fetchMock.mockImplementation(async (url) => {
+      const path = String(url)
+      if (path === STATUS_PATH) return new Promise(() => {})
+      if (listedKinds(path).includes("substrate.reamde.dev/core/kind")) {
+        return jsonResponse(200, { kinds: KINDS })
+      }
+      if (path === CATALOG_PATH) {
+        return jsonResponse(200, {
+          items: [{ ...GOOGLE, installed: true }, LINEAR],
+        })
+      }
+      if (path === SHIPPED_PATH) return jsonResponse(200, { items: [] })
+      if (path === "/api/v1/substrate.reamde.dev/core/trigger/status") {
+        return jsonResponse(200, { items: [] })
+      }
+      return jsonResponse(200, { records: [], items: [] })
+    })
+    renderPage(<ProvidersPage />)
+    const google = await card("Google")
+    expect(
+      within(google).getByRole("status", { name: "Checking status" })
+    ).toBeTruthy()
+    expect(within(google).queryByRole("button", { name: "Add" })).toBeNull()
+    expect(within(google).queryByText("Not added")).toBeNull()
+    const linear = await card("Linear")
+    expect(within(linear).getByText("Not added")).toBeTruthy()
+    expect(within(linear).getByRole("button", { name: "Add" })).toBeTruthy()
+  })
+
   it("says an update is available on the card", async () => {
     serve({
       statuses: [googleStatus()],

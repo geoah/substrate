@@ -88,14 +88,18 @@ export function useTools(only?: string): ToolsModel {
 
   const label = useMemo(() => kindLabeler(kinds.data), [kinds.data])
 
+  // Only count calls on a single tool's page (`only`), because firing one
+  // unindexed `count=1` scan over `llm/message` per tool saturates the list.
   const counted = useMemo(
     () =>
-      tools
-        .filter((t) => !only || t.ref === only)
-        .flatMap((t) => {
-          const names = usageNames(t, tools)
-          return names ? [{ ref: t.ref, names }] : []
-        }),
+      only
+        ? tools
+            .filter((t) => t.ref === only)
+            .flatMap((t) => {
+              const names = usageNames(t, tools)
+              return names ? [{ ref: t.ref, names }] : []
+            })
+        : [],
     [tools, only]
   )
   const usageReads = useQueries({

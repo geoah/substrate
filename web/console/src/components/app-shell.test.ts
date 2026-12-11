@@ -22,13 +22,32 @@ describe("crumbsFor", () => {
     expect(crumbsFor("/observations")).toEqual([{ label: "Observations" }])
   })
 
-  it("keeps AI assistants under Settings", () => {
+  it("keeps AI assistants and other Settings sub-pages under Settings", () => {
+    expect(crumbsFor("/settings/sessions")).toEqual([
+      { label: "Settings", to: "/settings" },
+      { label: "Sessions" },
+    ])
+    expect(pageTitle(crumbsFor("/settings/sessions"))).toBe(
+      "Sessions · Settings"
+    )
+    expect(crumbsFor("/settings/apps")).toEqual([
+      { label: "Settings", to: "/settings" },
+      { label: "Apps" },
+    ])
+    expect(pageTitle(crumbsFor("/settings/apps"))).toBe("Apps · Settings")
     expect(crumbsFor("/settings/assistants")).toEqual([
       { label: "Settings", to: "/settings" },
       { label: "AI assistants" },
     ])
     expect(pageTitle(crumbsFor("/settings/assistants"))).toBe(
       "AI assistants · Settings"
+    )
+    expect(crumbsFor("/settings/developer")).toEqual([
+      { label: "Settings", to: "/settings" },
+      { label: "Developer" },
+    ])
+    expect(pageTitle(crumbsFor("/settings/developer"))).toBe(
+      "Developer · Settings"
     )
   })
 

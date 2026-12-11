@@ -8,7 +8,7 @@
  * paging. */
 
 import { OUTSIDE_CODE_WORDS } from "@/lib/app-setup"
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 import { FileCode2Icon, MessageSquareIcon } from "lucide-react"
@@ -79,11 +79,13 @@ function CountCell({ kind }: { kind: KindInfo }) {
 
 function KindsList({ kinds }: { kinds: KindInfo[] }) {
   const [technical] = useTechnicalDetails()
+  const [showSupporting, setShowSupporting] = useState(false)
   const navigate = useNavigate()
-  const shown = technical
-    ? kinds
-    : kinds.filter((k) => kindPurpose(k) === "primary")
-  const hidden = kinds.filter((k) => !shown.includes(k))
+  const hidden = kinds.filter((k) => kindPurpose(k) !== "primary")
+  const shown =
+    technical || showSupporting
+      ? kinds
+      : kinds.filter((k) => kindPurpose(k) === "primary")
   return (
     <>
       {shown.length > 0 && (
@@ -165,10 +167,19 @@ function KindsList({ kinds }: { kinds: KindInfo[] }) {
           </table>
         </TableFrame>
       )}
-      {hidden.length > 0 && (
-        <p className="mx-0.5 mt-2 max-w-[80ch] text-[12.5px] text-faint">
-          {hiddenKindsNote(hidden)}
-        </p>
+      {!technical && hidden.length > 0 && (
+        <div className="mx-0.5 mt-2 flex max-w-[80ch] flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-faint">
+          <span>{hiddenKindsNote(hidden)}</span>
+          <button
+            type="button"
+            onClick={() => setShowSupporting((v) => !v)}
+            className="cursor-pointer font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+          >
+            {showSupporting
+              ? "Hide supporting"
+              : `Show ${hidden.length} supporting`}
+          </button>
+        </div>
       )}
     </>
   )

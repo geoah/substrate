@@ -40,8 +40,11 @@ import { Link } from "@tanstack/react-router"
 import type { SortingState, Updater } from "@tanstack/react-table"
 import {
   CodeIcon,
+  CopyIcon,
   InboxIcon,
+  LayersIcon,
   ListTreeIcon,
+  MoreHorizontalIcon,
   PlusIcon,
   SearchXIcon,
   StarIcon,
@@ -75,6 +78,13 @@ import { KindDefinition } from "@/components/record/definition"
 import { SearchBox } from "@/components/search-box"
 import { Button } from "@/components/ui/button"
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import {
   Empty,
   EmptyContent,
   EmptyDescription,
@@ -83,6 +93,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
+import { toast } from "@/components/ui/toast"
 import { ToolbarToggle } from "@/components/ui/toolbar-toggle"
 import {
   useConsolePreferences,
@@ -140,6 +151,7 @@ import {
   groupedOrderBy,
   treeGroupKeys,
 } from "@/lib/grouping"
+import { isSeededOwnerData } from "@/lib/core-kinds"
 import { typeaheadQuery } from "@/lib/identities"
 import { displayName, displayPlural, lowerFirst } from "@/lib/kind-names"
 import { nestingProperty, rootsFilter } from "@/lib/record-tree"
@@ -830,6 +842,67 @@ export function KindBrowsePage() {
                 className={cn("size-4", starred && "fill-current")}
               />
             </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="More"
+                    title="More"
+                    className="text-muted-foreground"
+                  />
+                }
+              >
+                <MoreHorizontalIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-52">
+                <DropdownMenuItem
+                  onClick={() =>
+                    void setTab(tab === "definition" ? "records" : "definition")
+                  }
+                >
+                  <CodeIcon />
+                  {tab === "definition"
+                    ? "View records"
+                    : "View definition (YAML)"}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => {
+                    void navigator.clipboard.writeText(kindInfo.identity).then(
+                      () =>
+                        toast.add({
+                          type: "success",
+                          title: "Reference copied",
+                        }),
+                      () =>
+                        toast.add({
+                          type: "error",
+                          title: "The reference couldn’t be copied",
+                          description: kindInfo.identity,
+                        })
+                    )
+                  }}
+                >
+                  <CopyIcon /> Copy kind reference
+                </DropdownMenuItem>
+                {!isSeededOwnerData(kindInfo.identity) && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      render={
+                        <Link
+                          to="/data/$authority/$pkg"
+                          params={{ authority, pkg }}
+                        />
+                      }
+                    >
+                      <LayersIcon /> Open package
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
             {!provider && (
               <Button
                 size="sm"

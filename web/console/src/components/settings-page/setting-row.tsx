@@ -64,7 +64,7 @@ export function SettingRow({
         <div className="min-w-0">
           <div className="font-medium [overflow-wrap:anywhere]">{title}</div>
           {description && (
-            <div className="mt-0.5 max-w-[60ch] text-[12.5px] text-faint">
+            <div className="mt-0.5 max-w-[54ch] text-[12.5px] text-pretty text-faint">
               {description}
             </div>
           )}

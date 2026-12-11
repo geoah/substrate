@@ -244,7 +244,7 @@ function Tab({
       aria-pressed={pressed}
       aria-disabled={unavailable ? true : undefined}
       title={unavailable}
-      className="-mb-px max-w-56 shrink-0 cursor-pointer truncate border-b-2 border-transparent px-2 pt-1 pb-2 text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring/50 aria-disabled:cursor-default aria-disabled:text-faint aria-disabled:hover:text-faint aria-pressed:border-foreground aria-pressed:font-medium aria-pressed:text-foreground"
+      className="-mb-px max-w-56 shrink-0 cursor-pointer truncate border-b-2 border-transparent px-2 pt-1 pb-2 text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-disabled:cursor-default aria-disabled:text-faint aria-disabled:hover:text-faint aria-pressed:border-foreground aria-pressed:font-medium aria-pressed:text-foreground"
       onClick={unavailable ? undefined : onClick}
     >
       {children}

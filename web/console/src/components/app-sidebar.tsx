@@ -1,21 +1,10 @@
-/** The sidebar: the repository at the top (the one account menu: settings,
- * theme, sign out), the search that opens ⌘K, the places (Home, All data,
- * Agents, Tools, Providers, and Observations where a kind
- * records measurements), then the collections grouped the way a
- * person meets them (one group per package, one "From <Provider>" per
- * provider) and, at the foot, History, Settings and the Technical details
- * switch. The repository's name appears once: a second chip for it is a
- * second door to the same menu.
- *
- * Everyday mode lists each group's primary collections by display plural,
- * and a provider's only once it is set up or holds a record, so a set-up
- * started and left adds no empty entries. Technical mode lists each group's
- * authority / package tree with each kind's own name, can show the
- * supporting and internal kinds too, and adds the substrate's own machinery
- * as a last group; it lists every provider. */
+/** The sidebar: the workspace menu at the top (appearance, sign out), global
+ * search (⌘K), top-level places (Home, Agents, and Observations where
+ * measured), favorites, the Data section (All data immediately above collection
+ * groups), and a single Manage footer (Providers, Tools, History, Settings). */
 
 import { useMemo, useState, type ReactNode } from "react"
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   Link,
   useNavigate,
@@ -29,7 +18,6 @@ import {
   BotIcon,
   ChevronDownIcon,
   ChevronsUpDownIcon,
-  CodeIcon,
   DatabaseIcon,
   HistoryIcon,
   HomeIcon,
@@ -49,13 +37,11 @@ import { IdentityHoverCard } from "@/components/identity/identity-hover-card"
 import { KindGlyph } from "@/components/identity/kind-glyph"
 import { KindCard } from "@/components/identity/kind-ref"
 import { ProviderBadge } from "@/components/identity/provider-badge"
-import { PurposeTag } from "@/components/identity/purpose-tag"
 import { StageTag } from "@/components/nav/stage-tag"
-import { SwitchMark, ToggleSwitch } from "@/components/nav/toggle-switch"
+import { SETTINGS_NAV_ITEMS } from "@/components/settings-page/settings-routes"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
@@ -78,11 +64,11 @@ import { Skeleton } from "@/components/ui/skeleton"
 import {
   useConsolePreferences,
   useSidebarPreferences,
-  useTechnicalDetails,
 } from "@/hooks/use-console-preferences"
 import { useListedGroups } from "@/hooks/use-listed-groups"
 import { useProvidersInUse } from "@/hooks/use-model-keys"
 import { logout } from "@/lib/api/auth"
+import { catalogQueryOptions } from "@/lib/api/catalog"
 import { splitKind } from "@/lib/api/http"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import { formatCount, recordCountQueryOptions } from "@/lib/api/records"
@@ -94,7 +80,7 @@ import {
   isGroupOpen,
   type CollectionGroup,
 } from "@/lib/collections"
-import { kindByIdentity, kindPurpose } from "@/lib/definition"
+import { kindByIdentity } from "@/lib/definition"
 import { displayPlural } from "@/lib/kind-names"
 import { OBSERVED_TRAIT } from "@/lib/core-kinds"
 import { stageNote, type Stage } from "@/lib/stage"
@@ -129,12 +115,14 @@ function NavRow({
   label,
   stage,
   extra,
+  onPrefetch,
 }: {
   to: Place
   icon: LucideIcon
   label: string
   stage?: Stage
   extra?: ReactNode
+  onPrefetch?: () => void
 }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const close = useCloseOnPhone()
@@ -147,6 +135,8 @@ function NavRow({
     <Link
       to={to}
       onClick={close}
+      onMouseEnter={onPrefetch}
+      onFocus={onPrefetch}
       aria-current={active ? "page" : undefined}
       aria-description={stage && stageNote(stage)}
       className={cn(ROW, active && ACTIVE)}
@@ -214,27 +204,14 @@ function StarButton({ identity }: { identity: string }) {
   )
 }
 
-/** A kind's own name beside its label, in technical mode: what a developer
- * copies, quiet enough that the label still leads. */
-function RawName({ name }: { name: string }) {
-  return (
-    <>
-      {" "}
-      <span className="ml-0.5 font-mono text-[11.5px] text-faint">{name}</span>
-    </>
-  )
-}
-
-/** One collection in a group: glyph and display plural; technical mode adds
- * the kind's own name beside it and tags a collection that is not primary.
- * Its hover card says what the collection holds and where it comes from. */
-function KindRow({ kind, technical }: { kind: KindInfo; technical: boolean }) {
+/** One collection in a group: glyph and display plural. Its hover card
+ * says what the collection holds and where it comes from. */
+function KindRow({ kind }: { kind: KindInfo }) {
   const params = useParams({ strict: false })
   const close = useCloseOnPhone()
   const { authority, pkg, name } = splitKind(kind.identity)
   const active =
     params.authority === authority && params.pkg === pkg && params.name === name
-  const purpose = kindPurpose(kind)
   return (
     <div className="group/kind relative">
       <IdentityHoverCard
@@ -255,16 +232,7 @@ function KindRow({ kind, technical }: { kind: KindInfo; technical: boolean }) {
         card={(open) => open && <KindCard kind={kind} />}
       >
         <KindGlyph kind={kind} size="xs" />
-        <span
-          className={cn(
-            "min-w-0 truncate",
-            purpose !== "primary" && !active && "text-faint"
-          )}
-        >
-          {displayPlural(kind)}
-          {technical && <RawName name={name} />}
-        </span>
-        {technical && <PurposeTag purpose={purpose} />}
+        <span className="min-w-0 truncate">{displayPlural(kind)}</span>
         <CachedCount kind={kind} />
       </IdentityHoverCard>
       <StarButton identity={kind.identity} />
@@ -272,16 +240,11 @@ function KindRow({ kind, technical }: { kind: KindInfo; technical: boolean }) {
   )
 }
 
-/** One group: a folding heading and its collections. */
+/** One group: a folding heading and its primary collections. */
 export function CollectionGroupNav({ group }: { group: CollectionGroup }) {
-  const [technical] = useTechnicalDetails()
   const { preferences, busy, change } = useSidebarPreferences()
-  const params = useParams({ strict: false })
-  const close = useCloseOnPhone()
-  const [showAll, setShowAll] = useState(false)
   const open = isGroupOpen(group, preferences.collapsed)
   const key = groupToggleKey(group)
-  const visible = (k: KindInfo) => showAll || kindPurpose(k) === "primary"
   return (
     <div data-slot="collection-group" data-group={group.id}>
       <button
@@ -295,7 +258,7 @@ export function CollectionGroupNav({ group }: { group: CollectionGroup }) {
             collapsed: !preferences.collapsed.includes(key),
           })
         }
-        className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 pt-3.5 pb-1 text-left text-[11.5px] font-medium text-faint hover:text-muted-foreground disabled:cursor-default"
+        className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 pt-2 pb-1 text-left text-[11.5px] font-medium text-faint hover:text-muted-foreground disabled:cursor-default"
       >
         <ChevronDownIcon
           aria-hidden
@@ -310,80 +273,16 @@ export function CollectionGroupNav({ group }: { group: CollectionGroup }) {
         <span className="truncate">{group.label}</span>
         {!open && (
           <span className="ml-auto font-normal tabular-nums">
-            {technical ? group.kinds.length : group.primary.length}
+            {group.primary.length}
           </span>
         )}
       </button>
-      {open &&
-        (technical ? (
-          <>
-            {group.authorities
-              .filter((a) => a.packages.some((p) => p.kinds.some(visible)))
-              .map((a) =>
-                a.packages
-                  .filter((p) => p.kinds.some(visible))
-                  .map((p) => (
-                    <div key={p.identity}>
-                      <div className="flex min-w-0 items-center gap-1 px-2 pt-1.5 pb-0.5 font-mono text-[11.5px] text-faint">
-                        <Link
-                          to="/data/$authority"
-                          params={{ authority: a.authority }}
-                          onClick={close}
-                          className={cn(
-                            "truncate rounded px-0.5 no-underline hover:text-foreground",
-                            params.authority === a.authority &&
-                              !params.pkg &&
-                              "text-foreground"
-                          )}
-                        >
-                          {a.authority}
-                        </Link>
-                        <span aria-hidden className="shrink-0 text-faint-deco">
-                          /
-                        </span>
-                        <Link
-                          to="/data/$authority/$pkg"
-                          params={{ authority: p.authority, pkg: p.package }}
-                          onClick={close}
-                          className={cn(
-                            "shrink-0 rounded px-0.5 no-underline hover:text-foreground",
-                            params.authority === p.authority &&
-                              params.pkg === p.package &&
-                              !params.name &&
-                              "text-foreground"
-                          )}
-                        >
-                          {p.package}
-                        </Link>
-                      </div>
-                      {p.kinds.filter(visible).map((k) => (
-                        <KindRow key={k.identity} kind={k} technical />
-                      ))}
-                    </div>
-                  ))
-              )}
-            {group.hidden.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowAll((v) => !v)}
-                className="w-full cursor-pointer rounded-md py-1 pr-2 pl-[30px] text-left text-xs text-faint hover:text-muted-foreground"
-              >
-                {showAll ? "Hide" : "Show"} {group.hidden.length} supporting and
-                internal
-              </button>
-            )}
-          </>
-        ) : (
-          group.primary.map((k) => (
-            <KindRow key={k.identity} kind={k} technical={false} />
-          ))
-        ))}
+      {open && group.primary.map((k) => <KindRow key={k.identity} kind={k} />)}
     </div>
   )
 }
 
 function CollectionGroups() {
-  const [technical] = useTechnicalDetails()
   const registry = useQuery(kindsQueryOptions)
   const groups = useMemo(
     () => collectionGroups(registry.data ?? []),
@@ -393,7 +292,7 @@ function CollectionGroups() {
 
   if (registry.isPending) {
     return (
-      <div className="flex flex-col gap-2 px-2 pt-4">
+      <div className="flex flex-col gap-2 px-2 pt-3">
         {Array.from({ length: 4 }, (_, i) => (
           <Skeleton key={i} className="h-5 w-full" />
         ))}
@@ -402,7 +301,7 @@ function CollectionGroups() {
   }
   if (registry.isError) {
     return (
-      <div className="flex flex-col items-start gap-1.5 px-2 pt-4 text-xs text-faint">
+      <div className="flex flex-col items-start gap-1.5 px-2 pt-3 text-xs text-faint">
         <span>Your collections didn’t load.</span>
         <Button
           variant="outline"
@@ -416,10 +315,8 @@ function CollectionGroups() {
   }
   return (
     <>
-      {(technical ? groups : (listed ?? []))
-        .filter((g) =>
-          technical ? true : g.type !== "system" && g.primary.length > 0
-        )
+      {(listed ?? [])
+        .filter((g) => g.type !== "system" && g.primary.length > 0)
         .map((g) => (
           <CollectionGroupNav key={g.id} group={g} />
         ))}
@@ -429,7 +326,6 @@ function CollectionGroups() {
 
 export function Favorites() {
   const { preferences, busy, change } = useSidebarPreferences()
-  const [technical] = useTechnicalDetails()
   const registry = useQuery(kindsQueryOptions)
   const params = useParams({ strict: false })
   const close = useCloseOnPhone()
@@ -469,7 +365,6 @@ export function Favorites() {
               <KindGlyph kind={identity} size="xs" />
               <span className="min-w-0 truncate">
                 {declared ? displayPlural(declared) : plural}
-                {technical && <RawName name={parts.name} />}
               </span>
             </IdentityHoverCard>
             <div className="absolute top-1/2 right-1 flex -translate-y-1/2 rounded bg-sidebar opacity-0 group-hover/fav:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
@@ -537,28 +432,12 @@ function RepositoryMark({ repository }: { repository: string }) {
   )
 }
 
-export function TechnicalSwitchRow() {
-  const [technical, setTechnical] = useTechnicalDetails()
-  return (
-    <div className="flex items-center gap-2 px-2 py-1.5 text-[12.5px] text-muted-foreground">
-      <CodeIcon className="size-4 shrink-0" strokeWidth={1.8} />
-      <span className="flex-1">Technical details</span>
-      <ToggleSwitch
-        checked={technical}
-        onChange={setTechnical}
-        label="Show technical details"
-      />
-    </div>
-  )
-}
-
 /** The repository's name and the menu behind it. It is the only place the
  * sidebar names the repository. */
 export function RepositoryMenu() {
   const { isMobile } = useSidebar()
   const navigate = useNavigate()
   const { preferences, set } = useConsolePreferences()
-  const [technical, setTechnical] = useTechnicalDetails()
   const repository = getRepository() ?? "substrate"
 
   const [confirming, setConfirming] = useState(false)
@@ -600,10 +479,6 @@ export function RepositoryMenu() {
             </DropdownMenuLabel>
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
-          <DropdownMenuItem render={<Link to="/settings" />}>
-            <SlidersHorizontalIcon /> Account and settings
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
           <DropdownMenuRadioGroup
             value={preferences.theme}
             onValueChange={(value) =>
@@ -623,17 +498,6 @@ export function RepositoryMenu() {
               <MoonIcon /> Dark
             </DropdownMenuRadioItem>
           </DropdownMenuRadioGroup>
-          <DropdownMenuSeparator />
-          {/* The same switch as the sidebar's foot, reachable while the
-            sidebar is tucked away. */}
-          <DropdownMenuCheckboxItem
-            checked={technical}
-            onCheckedChange={(on) => setTechnical(on)}
-            className="pr-1.5 [&_[data-slot=dropdown-menu-checkbox-item-indicator]]:hidden"
-          >
-            <CodeIcon /> Technical details
-            <SwitchMark checked={technical} className="ml-auto" />
-          </DropdownMenuCheckboxItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem
             variant="destructive"
@@ -662,6 +526,81 @@ export interface SidebarPeek {
   hide: () => void
 }
 
+/** Expandable Settings item in the Manage footer: clicking Settings opens
+ * General (`/settings`) and auto-expands the five Settings sub-pages; the
+ * chevron folds or reveals them explicitly. */
+function SettingsNav() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
+  const close = useCloseOnPhone()
+  const inSettings =
+    pathname === "/settings" || pathname.startsWith("/settings/")
+  const [trackedInSettings, setTrackedInSettings] = useState(inSettings)
+  const [open, setOpen] = useState(inSettings)
+  if (trackedInSettings !== inSettings) {
+    setTrackedInSettings(inSettings)
+    if (inSettings) setOpen(true)
+  }
+  const headerActive = pathname === "/settings" || (!open && inSettings)
+  return (
+    <div data-slot="settings-nav" className="flex flex-col">
+      <div className="flex items-center gap-0.5">
+        <Link
+          to="/settings"
+          onClick={close}
+          aria-current={headerActive ? "page" : undefined}
+          className={cn(ROW, "flex-1", headerActive && ACTIVE)}
+        >
+          <SlidersHorizontalIcon
+            className="size-4 shrink-0"
+            strokeWidth={1.8}
+          />
+          <span className="min-w-0 truncate">Settings</span>
+        </Link>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label="Toggle settings sections"
+          title={open ? "Hide settings sections" : "Show settings sections"}
+          onClick={() => setOpen((v) => !v)}
+          className="grid size-[30px] shrink-0 cursor-pointer place-items-center rounded-md text-faint outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <ChevronDownIcon
+            aria-hidden
+            className={cn(
+              "size-3.5 transition-transform duration-150",
+              !open && "-rotate-90"
+            )}
+          />
+        </button>
+      </div>
+      {open && (
+        <div className="flex flex-col">
+          {SETTINGS_NAV_ITEMS.map((item) => {
+            const active = item.exact
+              ? pathname === item.to
+              : pathname === item.to || pathname.startsWith(`${item.to}/`)
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                onClick={close}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  ROW,
+                  "h-[28px] pl-8 text-[13px]",
+                  active && ACTIVE
+                )}
+              >
+                <span className="min-w-0 truncate">{item.label}</span>
+              </Link>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function AppSidebar({
   onSearch,
   peek,
@@ -669,6 +608,10 @@ export function AppSidebar({
   onSearch: () => void
   peek?: SidebarPeek
 }) {
+  const queryClient = useQueryClient()
+  const prefetchProviders = () => {
+    void queryClient.prefetchQuery(catalogQueryOptions)
+  }
   return (
     <Sidebar
       collapsible="offcanvas"
@@ -705,27 +648,35 @@ export function AppSidebar({
       <SidebarContent className="gap-0 px-2 pb-3">
         <nav aria-label="Places" className="flex flex-col">
           <NavRow to="/" icon={HomeIcon} label="Home" />
-          <NavRow to="/data" icon={DatabaseIcon} label="All data" />
-          <ObservationsRow />
           <NavRow to="/agents" icon={BotIcon} label="Agents" stage="beta" />
-          <NavRow to="/tools" icon={WrenchIcon} label="Tools" />
+          <ObservationsRow />
+        </nav>
+        <Favorites />
+        <nav aria-label="Data" className="flex flex-col">
+          <div className="px-2 pt-4 pb-1 text-[11.5px] font-medium text-faint">
+            Data
+          </div>
+          <NavRow to="/data" icon={DatabaseIcon} label="All data" />
+          <CollectionGroups />
+        </nav>
+      </SidebarContent>
+      <SidebarFooter className="max-h-[50vh] gap-0 overflow-y-auto border-t border-sidebar-border p-2">
+        <nav aria-label="Manage" className="flex flex-col">
+          <div className="px-2 pt-0.5 pb-1 text-[11.5px] font-medium text-faint">
+            Manage
+          </div>
           <NavRow
             to="/providers"
             icon={PlugIcon}
             label="Providers"
             stage="beta"
             extra={<ProviderCount />}
+            onPrefetch={prefetchProviders}
           />
+          <NavRow to="/tools" icon={WrenchIcon} label="Tools" />
+          <NavRow to="/history" icon={HistoryIcon} label="History" />
+          <SettingsNav />
         </nav>
-        <Favorites />
-        <nav aria-label="Collections" className="flex flex-col">
-          <CollectionGroups />
-        </nav>
-      </SidebarContent>
-      <SidebarFooter className="gap-0 border-t border-sidebar-border p-2">
-        <NavRow to="/history" icon={HistoryIcon} label="History" />
-        <NavRow to="/settings" icon={SlidersHorizontalIcon} label="Settings" />
-        <TechnicalSwitchRow />
       </SidebarFooter>
     </Sidebar>
   )

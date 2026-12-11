@@ -1,7 +1,7 @@
 /** The lines Home's overview cards read, from the reads the other pages
  * already make. Pure, so the words are checked without a page. */
 
-import { providerInfo, type ProviderInfo } from "@/lib/actor-identity"
+import { type ProviderInfo } from "@/lib/actor-identity"
 import { listedProvider } from "@/lib/bundles"
 import type { BundleStatus, KindInfo } from "@/lib/api/types"
 import type { CollectionGroup } from "@/lib/collections"
@@ -20,20 +20,9 @@ export function plural(n: number, one: string, many: string): string {
   return `${n.toLocaleString()} ${n === 1 ? one : many}`
 }
 
-/** Where each provider stands, in a phrase: connected, waiting for an
- * account, not set up yet, or turned off. */
-export function providerState(b: BundleStatus): string {
-  const name = providerInfo(b.package).name
-  if (!b.enabled) return `${name} turned off`
-  if ((b.setup ?? []).length > 0) return `${name} not set up yet`
-  if (b.accounts > 0) return `${name} connected`
-  return `${name} needs an account`
-}
-
 /** Home's Providers card: what the Providers page shows as set up, counted
- * as the sidebar counts it (the installed packages each status says is a
- * provider and no add-on, decision record 0238, and the AI models whose key
- * resolves), each provider's state and the models by name. */
+ * concisely by connection status and AI model count so many providers never
+ * turn into a wall of text. */
 export function providersSummary(
   statuses: BundleStatus[],
   models: string[] = []
@@ -46,8 +35,18 @@ export function providersSummary(
       sub: "Bring in your mail, calendar or contacts",
     }
   }
-  const sub = providers.map(providerState)
-  if (models.length) sub.push(`AI models: ${namesSummary(models)}`)
+  const connected = providers.filter(
+    (b) => b.enabled && (b.setup ?? []).length === 0 && b.accounts > 0
+  ).length
+  const attention = providers.length - connected
+  const sub: string[] = []
+  if (connected) sub.push(`${connected.toLocaleString()} connected`)
+  if (attention) {
+    sub.push(
+      `${attention.toLocaleString()} ${attention === 1 ? "needs" : "need"} attention`
+    )
+  }
+  if (models.length) sub.push(plural(models.length, "AI model", "AI models"))
   return { big: `${count.toLocaleString()} in use`, sub: sub.join(" · ") }
 }
 
@@ -89,6 +88,7 @@ export function homeSections(
   cap = 9,
   yoursAtLeast = 6
 ): HomeSection[] {
+  const unlimited = !Number.isFinite(cap)
   const yours = groups
     .filter((g) => g.type === "package")
     .flatMap((g) => g.primary)
@@ -97,19 +97,18 @@ export function homeSections(
     .map(({ k }) => k)
   const providers = groups.filter((g) => g.type === "provider")
   const provided = providers.reduce((n, g) => n + g.primary.length, 0)
-  const shownYours = yours.slice(
-    0,
-    Math.min(cap, Math.max(yoursAtLeast, cap - provided))
-  )
+  const shownYours = unlimited
+    ? yours
+    : yours.slice(0, Math.min(cap, Math.max(yoursAtLeast, cap - provided)))
   const out: HomeSection[] = []
   if (shownYours.length) {
     out.push({ id: "group:yours", label: "Your data", kinds: shownYours })
   }
-  let left = cap - shownYours.length
+  let left = unlimited ? Infinity : cap - shownYours.length
   for (const g of providers) {
-    if (left <= 0) break
-    const kinds = g.primary.slice(0, left)
-    left -= kinds.length
+    if (!unlimited && left <= 0) break
+    const kinds = unlimited ? g.primary : g.primary.slice(0, left)
+    if (!unlimited) left -= kinds.length
     if (kinds.length) {
       out.push({ id: g.id, label: g.label, provider: g.provider, kinds })
     }

@@ -1,9 +1,9 @@
 /** Every page's head, in one of two layouts. `page`: the glyph beside the
- * title, the actions on the right. `record`: the glyph above, on one row with
- * the actions, and the larger title under it — the head of a record, a merge,
- * a change request and a new record alike. Either way one place holds the
- * title, one meta line, a description and the actions. Left-aligned; the
- * breadcrumb is the shell's, never the page's.
+ * title, the actions on the right. `record`: the glyph to the left of the
+ * title and the actions to the right of it on one row, with the meta line and
+ * description below — the head of a record, a merge, a change request and a
+ * new record alike. Left-aligned; the breadcrumb is the shell's, never the
+ * page's.
  *
  * On a phone (under 560px) the page layout's actions drop below the title,
  * so a long title keeps the full width and wraps between words; it breaks
@@ -11,6 +11,7 @@
 
 import type { ReactNode } from "react"
 
+import { ExpandableHeading } from "./expandable-heading"
 import { pageTitleClass } from "./page-title"
 import { StageTag } from "@/components/nav/stage-tag"
 import type { Stage } from "@/lib/stage"
@@ -43,30 +44,43 @@ export function PageHeader({
   glyph?: ReactNode
   /** The place's release stage, as a pill after the title. */
   stage?: Stage
-  /** `record` sets the glyph above the larger title. */
+  /** `record` sets the glyph to the left of the larger title and actions to
+   * the right. */
   size?: "page" | "record"
   /** What else belongs to the head, under the description: a callout. */
   children?: ReactNode
   className?: string
 }) {
-  const h1 = heading ?? (
-    <h1 className={cn(pageTitleClass(size), size === "record" && "mt-2.5")}>
-      {title}
-      {stage && (
-        <StageTag
-          stage={stage}
-          className="ml-2.5 inline-block align-middle leading-[18px]"
-        />
-      )}
-    </h1>
-  )
-  const text = (
+  const h1 =
+    heading ??
+    (typeof title === "string" ? (
+      <ExpandableHeading
+        text={title}
+        size={size}
+        trailing={
+          stage && <StageTag stage={stage} className="leading-[18px]" />
+        }
+      />
+    ) : (
+      <h1 className={pageTitleClass(size)}>
+        {title}
+        {stage && (
+          <StageTag
+            stage={stage}
+            className="ml-2.5 inline-block align-middle leading-[18px]"
+          />
+        )}
+      </h1>
+    ))
+  const metaAndDescription = (
     <>
-      {h1}
       {meta && (
         <div
           data-slot="page-meta"
-          className="mt-1.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[12.5px] text-faint"
+          className={cn(
+            "flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[12.5px] text-faint",
+            size === "record" ? "mt-2" : "mt-1.5"
+          )}
         >
           {meta}
         </div>
@@ -76,6 +90,12 @@ export function PageHeader({
           {description}
         </p>
       )}
+    </>
+  )
+  const text = (
+    <>
+      {h1}
+      {metaAndDescription}
     </>
   )
   const actionRow = actions && (
@@ -89,15 +109,14 @@ export function PageHeader({
       <header
         data-slot="page-header"
         data-layout="record"
-        className={className}
+        className={cn("min-w-0", className)}
       >
-        {(glyph || actions) && (
-          <div className="flex items-start justify-between gap-3">
-            {glyph ?? <span />}
-            {actionRow}
-          </div>
-        )}
-        {text}
+        <div className="flex items-start gap-3">
+          {glyph && <div className="shrink-0 pt-0.5 sm:pt-1">{glyph}</div>}
+          <div className="min-w-0 flex-1">{h1}</div>
+          {actionRow && <div className="shrink-0 pt-0.5">{actionRow}</div>}
+        </div>
+        {metaAndDescription}
         {children}
       </header>
     )

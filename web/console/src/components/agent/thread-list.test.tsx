@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
-/** The chats column: agents sit above the chats, so a long history never
- * buries them; picking one narrows the chats; the chats show the most recent
- * page with "Show more"; only primary agents are listed until "Show more
- * agents", which opens the helpers and, under their own caption, the agents
- * that only work for other agents; technical mode prints each thread's
- * tally. */
+/** The chats column: a single New chat button, optional compact agent
+ * filter when multiple primary agents exist, scannable two-line chat rows,
+ * plus Automated runs and All agents directory tucked behind the options menu. */
 
 import {
   createMemoryHistory,
@@ -121,6 +118,11 @@ function renderList(props: Partial<Parameters<typeof ThreadList>[0]> = {}) {
     ),
   })
   const routeTree = rootRoute.addChildren([
+    createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/agents/$id",
+      component: () => null,
+    }),
     createRoute({
       getParentRoute: () => rootRoute,
       path: "/data/$authority/$pkg/$name/$id",
@@ -266,9 +268,13 @@ describe("ThreadList", () => {
     expect(asking.textContent).toContain("Waiting on you")
     expect(asking.textContent).toContain("Archived")
     expect(within(chats).queryByRole("region", { name: "Pinned" })).toBeNull()
-    // The agents' counts are of what the list shows.
+    // The agent filter dropdown shows the narrowed count when opened.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Filter chats by agent" })
+    )
     expect(
-      screen.getByRole("button", { name: /All agents/ }).textContent
+      (await screen.findByRole("menuitem", { name: /Primary agents/ }))
+        .textContent
     ).toContain("2")
     await pick(chats, "Put away and asking", "Unarchive")
   })
@@ -400,19 +406,56 @@ describe("ThreadList", () => {
     }
   })
 
-  it("lists the agents above the chats, one line each", async () => {
-    renderList()
-    const agents = await screen.findByRole("navigation", { name: "Agents" })
-    const chats = screen.getByRole("navigation", { name: "Chats" })
+  it("filters out supporting and internal agent chats by default unless waiting, selected, or explicitly picked", async () => {
+    const primary = row(0, HELPER, "Primary chat")
+    const support = row(1, EDITOR, "Supporting quiet chat")
+    const supportWaiting = row(2, EDITOR, "Supporting waiting chat")
+    supportWaiting.thread.properties.waitingOnPerson = 1
+    renderList({ rows: [primary, support, supportWaiting] })
+    const chats = await screen.findByRole("navigation", { name: "Chats" })
     expect(
-      agents.compareDocumentPosition(chats) & Node.DOCUMENT_POSITION_FOLLOWING
+      within(chats).getByRole("button", { name: /Primary chat/ })
     ).toBeTruthy()
-    const all = within(agents).getByRole("button", { name: /All agents/ })
-    expect(all.getAttribute("aria-current")).toBe("true")
-    expect(all.textContent).toContain("33")
     expect(
-      within(agents).getByRole("button", { name: /Helper/ }).textContent
+      within(chats).getByRole("button", { name: /Supporting waiting chat/ })
+    ).toBeTruthy()
+    expect(
+      within(chats).queryByRole("button", { name: /Supporting quiet chat/ })
+    ).toBeNull()
+
+    cleanup()
+    renderList({ rows: [primary, support], agent: EDITOR })
+    const narrowed = await screen.findByRole("navigation", { name: "Chats" })
+    expect(
+      within(narrowed).getByRole("button", { name: /Supporting quiet chat/ })
+    ).toBeTruthy()
+    expect(
+      within(narrowed).queryByRole("button", { name: /Primary chat/ })
+    ).toBeNull()
+  })
+
+  it("omits a stacked Agents sidebar nav and uses a compact Primary agents filter when multiple primary agents exist", async () => {
+    renderList()
+    expect(screen.queryByRole("navigation", { name: "Agents" })).toBeNull()
+    const filter = await screen.findByRole("button", {
+      name: "Filter chats by agent",
+    })
+    expect(filter.textContent).toContain("Primary agents")
+    fireEvent.click(filter)
+    expect(
+      await screen.findByRole("menuitem", { name: /Primary agents/ })
+    ).toBeTruthy()
+    expect(
+      (await screen.findByRole("menuitem", { name: /Helper/ })).textContent
     ).toContain("30")
+  })
+
+  it("hides the agent filter when only one primary agent exists and none is selected", async () => {
+    renderList({ agents: [record(HELPER)], rows: [row(0, HELPER, "Solo")] })
+    await screen.findByRole("navigation", { name: "Chats" })
+    expect(
+      screen.queryByRole("button", { name: "Filter chats by agent" })
+    ).toBeNull()
   })
 
   it("shows the most recent chats and more on request", async () => {
@@ -432,8 +475,10 @@ describe("ThreadList", () => {
 
   it("narrows to the picked agent, resets to all, and starts its chats", async () => {
     const { onAgent, onNewChat } = renderList({ agent: NOTES })
-    const agents = await screen.findByRole("navigation", { name: "Agents" })
-    fireEvent.click(within(agents).getByRole("button", { name: /Helper/ }))
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Filter chats by agent" })
+    )
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Helper/ }))
     expect(onAgent).toHaveBeenLastCalledWith(HELPER)
 
     expect(screen.getByRole("heading").textContent).toBe(
@@ -450,62 +495,62 @@ describe("ThreadList", () => {
     fireEvent.click(screen.getByRole("button", { name: /New chat/ }))
     expect(onNewChat).toHaveBeenLastCalledWith(NOTES)
     fireEvent.click(
-      screen.getByRole("button", { name: "Show every agent’s chats" })
+      screen.getByRole("button", { name: "Show primary agents’ chats" })
     )
     expect(onAgent).toHaveBeenLastCalledWith("")
   })
 
-  it("offers the samples that bring agents from the agents heading", async () => {
+  it("opens Add agents and All agents from the chat options menu", async () => {
     const onAddAgents = vi.fn()
     renderList({ onAddAgents })
-    const agents = await screen.findByRole("navigation", { name: "Agents" })
-    fireEvent.click(within(agents).getByRole("button", { name: "Add agents" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Chat options" }))
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Add agents" }))
     expect(onAddAgents).toHaveBeenCalledOnce()
-  })
 
-  it("keeps helpers and the agents that run on their own behind show more", async () => {
-    renderList()
-    const agents = await screen.findByRole("navigation", { name: "Agents" })
-    expect(within(agents).getByRole("button", { name: /Helper/ })).toBeTruthy()
-    expect(within(agents).queryByRole("button", { name: /Editor/ })).toBeNull()
-    expect(within(agents).queryByText("Runs on its own")).toBeNull()
-    expect(within(agents).queryByRole("link", { name: /Judge/ })).toBeNull()
-
-    fireEvent.click(
-      within(agents).getByRole("button", { name: "Show 2 more agents" })
-    )
-    const editor = within(agents).getByRole("button", { name: /Editor/ })
+    fireEvent.click(screen.getByRole("button", { name: "Chat options" }))
+    fireEvent.click(await screen.findByRole("menuitem", { name: /All agents/ }))
+    const dialog = await screen.findByRole("dialog")
+    expect(within(dialog).getByRole("button", { name: /Helper/ })).toBeTruthy()
+    const editor = within(dialog).getByRole("button", { name: /Editor/ })
     expect(within(editor).getByText("supporting")).toBeTruthy()
-    expect(within(agents).getByText("Runs on its own")).toBeTruthy()
+    expect(within(dialog).getByText("Runs on its own")).toBeTruthy()
     expect(
-      within(agents).getByRole("link", { name: /Judge/ }).getAttribute("href")
-    ).toBe(`/data/substrate.reamde.dev/core/agent/${encodeURIComponent(JUDGE)}`)
+      within(dialog).getByRole("link", { name: /Judge/ }).getAttribute("href")
+    ).toBe(`/agents/${encodeURIComponent(JUDGE)}`)
 
-    fireEvent.click(
-      within(agents).getByRole("button", { name: "Show fewer agents" })
+    fireEvent.change(
+      within(dialog).getByRole("textbox", { name: "Search agents" }),
+      { target: { value: "editor" } }
     )
-    expect(within(agents).queryByRole("button", { name: /Editor/ })).toBeNull()
+    expect(within(dialog).queryByRole("button", { name: /Helper/ })).toBeNull()
+    expect(within(dialog).getByRole("button", { name: /Editor/ })).toBeTruthy()
   })
 
-  it("keeps a picked helper listed", async () => {
-    renderList({ agent: EDITOR })
-    const agents = await screen.findByRole("navigation", { name: "Agents" })
-    const editor = within(agents).getByRole("button", { name: /Editor/ })
-    expect(editor.getAttribute("aria-current")).toBe("true")
+  it("switches to Automated runs from the options menu", async () => {
+    const onView = vi.fn()
+    renderList({ onView })
+    fireEvent.click(await screen.findByRole("button", { name: "Chat options" }))
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Automated runs" })
+    )
+    expect(onView).toHaveBeenLastCalledWith("automated")
+
+    cleanup()
+    renderList({ view: "automated", onView })
     expect(
-      within(agents).getByRole("button", { name: "Show 1 more agent" })
+      await screen.findByRole("navigation", { name: "Automated runs" })
     ).toBeTruthy()
+    expect(screen.getByRole("heading").textContent).toBe("Automated runs")
+    expect(screen.queryByRole("button", { name: "New chat" })).toBeNull()
   })
 
-  it("shows a thread's last reply under its title", async () => {
-    renderList({
-      rows: [
-        { ...row(1, HELPER, "Trip to Berlin"), preview: "See the Reichstag" },
-      ],
-    })
+  it("keeps chat rows scannable in two lines without reply previews or tally clutter", async () => {
+    renderTechnical()
     const chats = await screen.findByRole("navigation", { name: "Chats" })
-    const chat = within(chats).getByRole("button", { name: /Trip to Berlin/ })
-    expect(chat.textContent).toContain("See the Reichstag")
+    const chat = within(chats).getByRole("button", { name: /Costed/ })
+    expect(chat.textContent).not.toContain("2 turns")
+    expect(chat.textContent).not.toContain("1,500 tokens")
+    expect(chat.textContent).not.toContain("$0.0042")
   })
 
   it("never dates a chat in the future", async () => {
@@ -530,33 +575,17 @@ describe("ThreadList", () => {
   })
 })
 
-describe("ThreadList in technical mode", () => {
-  it("prints each thread's stored status and tally", async () => {
-    renderTechnical()
-    const chats = await screen.findByRole("navigation", { name: "Chats" })
-    const chat = within(chats).getByRole("button", { name: /Costed/ })
-    expect(chat.textContent).toContain("ok")
-    expect(chat.textContent).toContain("2 turns")
-    expect(chat.textContent).toContain("1,500 tokens")
-    expect(chat.textContent).toContain("$0.0042")
-  })
-})
-
 describe("ThreadList sheet spacing", () => {
   it("reserves top-right space for the sheet close button when inSheet is true", async () => {
     renderTechnical(true)
-    const agents = await screen.findByRole("navigation", { name: "Agents" })
-    expect(
-      within(agents).getByText("Agents").parentElement?.className
-    ).toContain("pr-9")
+    const heading = await screen.findByRole("heading", { name: "Chats" })
+    expect(heading.parentElement?.className).toContain("pr-9")
   })
 
   it("omits the sheet close clearance when inSheet is omitted", async () => {
     renderTechnical()
-    const agents = await screen.findByRole("navigation", { name: "Agents" })
-    expect(
-      within(agents).getByText("Agents").parentElement?.className
-    ).not.toContain("pr-9")
+    const heading = await screen.findByRole("heading", { name: "Chats" })
+    expect(heading.parentElement?.className).not.toContain("pr-9")
   })
 })
 

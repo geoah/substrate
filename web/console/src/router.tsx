@@ -48,7 +48,12 @@ import { safeReturnPath } from "@/lib/return-path"
 import { searchText } from "@/lib/search-params"
 import { loadSite } from "@/lib/site"
 import { ProviderPage } from "@/pages/provider"
-import { ConsoleSettingsPage } from "@/pages/console-settings"
+import {
+  ConsoleSettingsPage,
+  SettingsAppsPage,
+  SettingsDeveloperPage,
+  SettingsSessionsPage,
+} from "@/pages/console-settings"
 import { OwnerNamePage } from "@/pages/owner-name"
 import { AssistantsPage } from "@/pages/assistants"
 
@@ -273,6 +278,25 @@ export const settingsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/settings",
   component: ConsoleSettingsPage,
+})
+
+// Static Settings sections outrank the bundle redirect's `$id` below.
+export const settingsSessionsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/settings/sessions",
+  component: SettingsSessionsPage,
+})
+
+export const settingsAppsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/settings/apps",
+  component: SettingsAppsPage,
+})
+
+export const settingsDeveloperRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/settings/developer",
+  component: SettingsDeveloperPage,
 })
 
 // The AI assistants page (decision 0230). A static segment outranks the
@@ -538,6 +562,9 @@ const routeTree = rootRoute.addChildren([
     connectionsRoute,
     connectionDetailRoute,
     settingsRoute,
+    settingsSessionsRoute,
+    settingsAppsRoute,
+    settingsDeveloperRoute,
     assistantsRoute,
     ownerNameRoute,
     servicesRoute,

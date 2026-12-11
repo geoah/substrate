@@ -314,6 +314,7 @@ it("folds incoming via groups already shown by a view's table in Connected to", 
     }
   )
   await screen.findByRole("heading", { name: "Properties" })
+  fireEvent.click(screen.getByRole("tab", { name: "Advanced" }))
   const fold = await waitFor(() => {
     const el = document.querySelector<HTMLButtonElement>(
       "[data-slot=connected-elsewhere]"
@@ -403,22 +404,49 @@ it("reads a packed period's origins as an adapter's output", async () => {
   ).toHaveLength(0)
 })
 
-// Technical mode's YAML source offered Edit YAML on an adapter's output,
-// and the editor behind it saved an ordinary put.
-it("offers no YAML edit of an adapter's output in technical mode", async () => {
+// YAML source opens from the ⋯ menu unconditionally, offering Edit YAML only
+// for records the owner controls (never an adapter's output).
+it("opens YAML source from More menu and offers no YAML edit of an adapter's output", async () => {
   mount(
     [],
-    adapterRun({ origin: { ref: "vendor.example.com/mirror/session/abc" } }),
-    true
+    adapterRun({ origin: { ref: "vendor.example.com/mirror/session/abc" } })
   )
-  fireEvent.click(await screen.findByRole("button", { name: "View source" }))
+  fireEvent.click(await screen.findByRole("button", { name: "More" }))
+  fireEvent.click(await screen.findByRole("menuitem", { name: "View YAML" }))
   await waitFor(() =>
     expect(document.querySelector("[data-slot=record-source]")).not.toBe(null)
   )
   expect(screen.queryByText("Edit YAML")).toBe(null)
-  // The owner's own record keeps it.
+  fireEvent.click(screen.getByRole("button", { name: "Back to record" }))
+  await waitFor(() =>
+    expect(document.querySelector("[data-slot=record-source]")).toBe(null)
+  )
+
+  // The owner's own record keeps Edit YAML.
   cleanup()
-  mount([], RUN, true)
-  fireEvent.click(await screen.findByRole("button", { name: "View source" }))
+  mount([], RUN)
+  fireEvent.click(await screen.findByRole("button", { name: "More" }))
+  fireEvent.click(await screen.findByRole("menuitem", { name: "View YAML" }))
   expect(await screen.findByText("Edit YAML")).toBeTruthy()
+})
+
+it("moves Connected to, Sources, History, and Record details into the Advanced tab", async () => {
+  mount([])
+  expect(await screen.findByRole("tab", { name: "Overview" })).toBeTruthy()
+  expect(
+    screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")
+  ).toBe("true")
+  expect(screen.queryByText("Connected to")).toBeNull()
+  expect(screen.queryByText("Where it comes from")).toBeNull()
+  expect(screen.queryByText("History")).toBeNull()
+  expect(screen.queryByText("Record details")).toBeNull()
+
+  fireEvent.click(screen.getByRole("tab", { name: "Advanced" }))
+  expect(
+    screen.getByRole("tab", { name: "Advanced" }).getAttribute("aria-selected")
+  ).toBe("true")
+  expect(await screen.findByText("Connected to")).toBeTruthy()
+  expect(screen.getByText("Where it comes from")).toBeTruthy()
+  expect(screen.getByText("History")).toBeTruthy()
+  expect(screen.getByText("Record details")).toBeTruthy()
 })

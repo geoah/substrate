@@ -20,6 +20,8 @@ import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
   AlertTriangleIcon,
+  ChevronRightIcon,
+  CodeIcon,
   FilePenLineIcon,
   FileQuestionIcon,
 } from "lucide-react"
@@ -45,6 +47,11 @@ import { RecordRef } from "@/components/identity/record-ref"
 import { StateBadge } from "@/components/identity/state-badge"
 import { Button } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import {
   Empty,
   EmptyContent,
@@ -585,17 +592,16 @@ export function ChangeRequestDetailPage() {
         </div>
       )}
 
-      {technical && (
-        <TechnicalDetails
-          request={request}
-          op={op}
-          target={target}
-          diff={diff}
-          threadId={threadId}
-          thread={thread.data}
-          sending={pending ? adjustedDiff : undefined}
-        />
-      )}
+      <TechnicalDetails
+        defaultOpen={technical}
+        request={request}
+        op={op}
+        target={target}
+        diff={diff}
+        threadId={threadId}
+        thread={thread.data}
+        sending={pending ? adjustedDiff : undefined}
+      />
     </DocPage>
   )
 }
@@ -841,6 +847,7 @@ function UnreadableFields({ fields }: { fields: UnreadableField[] }) {
  * turned the write into this request, the thread it came from, a judge's
  * verdict, and the diff exactly as stored. */
 function TechnicalDetails({
+  defaultOpen,
   request,
   op,
   target,
@@ -849,6 +856,7 @@ function TechnicalDetails({
   thread,
   sending,
 }: {
+  defaultOpen: boolean
   request: SubstrateRecord
   op?: string
   target?: ChangeTargetRef
@@ -910,41 +918,52 @@ function TechnicalDetails({
   if (proposer) facts.push(["Written by", <IdText value={proposer} copy />])
 
   return (
-    <section className="mt-9 rounded-lg border bg-panel p-4">
-      <SectionHead title="Technical details" className="mt-0" />
-      <dl className="grid grid-cols-[minmax(90px,130px)_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[13px]">
-        {facts.map(([label, value]) => (
-          <div key={label} className="contents">
-            <dt className="text-faint">{label}</dt>
-            <dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <p className="mt-4 mb-1 text-[12px] font-medium text-faint">Diff</p>
-      <pre className="overflow-x-auto rounded-md border bg-background px-3 py-2 font-mono text-xs whitespace-pre-wrap">
-        {JSON.stringify(request.properties.diff ?? null, null, 2)}
-      </pre>
-      {sending && (
-        <>
-          <p className="mt-4 mb-1 text-[12px] font-medium text-faint">
-            Adjusted diff (Apply sends this)
-          </p>
-          <pre className="overflow-x-auto rounded-md border bg-background px-3 py-2 font-mono text-xs whitespace-pre-wrap">
-            {JSON.stringify(sending, null, 2)}
-          </pre>
-        </>
-      )}
-      {request.properties.adjustedDiff !== undefined && (
-        <>
-          <p className="mt-4 mb-1 text-[12px] font-medium text-faint">
-            Adjusted diff (what was applied)
-          </p>
-          <pre className="overflow-x-auto rounded-md border bg-background px-3 py-2 font-mono text-xs whitespace-pre-wrap">
-            {JSON.stringify(request.properties.adjustedDiff, null, 2)}
-          </pre>
-        </>
-      )}
-    </section>
+    <Collapsible
+      defaultOpen={defaultOpen}
+      className="group/dev mt-9 rounded-lg border bg-panel"
+    >
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-left text-[12.5px] font-medium text-muted-foreground hover:text-foreground">
+        <span className="inline-flex items-center gap-1.5">
+          <CodeIcon className="size-3.5 text-faint" />
+          Developer details
+        </span>
+        <ChevronRightIcon className="size-3.5 shrink-0 text-faint transition-transform group-data-open/dev:rotate-90" />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="border-t border-border/70 p-4">
+        <dl className="grid grid-cols-[minmax(90px,130px)_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[13px]">
+          {facts.map(([label, value]) => (
+            <div key={label} className="contents">
+              <dt className="text-faint">{label}</dt>
+              <dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-4 mb-1 text-[12px] font-medium text-faint">Diff</p>
+        <pre className="overflow-x-auto rounded-md border bg-background px-3 py-2 font-mono text-xs whitespace-pre-wrap">
+          {JSON.stringify(request.properties.diff ?? null, null, 2)}
+        </pre>
+        {sending && (
+          <>
+            <p className="mt-4 mb-1 text-[12px] font-medium text-faint">
+              Adjusted diff (Apply sends this)
+            </p>
+            <pre className="overflow-x-auto rounded-md border bg-background px-3 py-2 font-mono text-xs whitespace-pre-wrap">
+              {JSON.stringify(sending, null, 2)}
+            </pre>
+          </>
+        )}
+        {request.properties.adjustedDiff !== undefined && (
+          <>
+            <p className="mt-4 mb-1 text-[12px] font-medium text-faint">
+              Adjusted diff (what was applied)
+            </p>
+            <pre className="overflow-x-auto rounded-md border bg-background px-3 py-2 font-mono text-xs whitespace-pre-wrap">
+              {JSON.stringify(request.properties.adjustedDiff, null, 2)}
+            </pre>
+          </>
+        )}
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 

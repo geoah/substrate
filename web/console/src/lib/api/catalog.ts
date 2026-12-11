@@ -33,7 +33,7 @@ export const catalogQueryOptions = queryOptions({
     )
     return res.items ?? []
   },
-  staleTime: 60_000,
+  staleTime: 5 * 60_000,
 })
 
 /** The boot upgrade's preview: one entry per package the binary ships and

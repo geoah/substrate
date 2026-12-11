@@ -7,7 +7,6 @@ import {
   homeSections,
   namesSummary,
   providersSummary,
-  providerState,
 } from "./home-summary"
 
 function status(over: Partial<BundleStatus>): BundleStatus {
@@ -26,19 +25,6 @@ function status(over: Partial<BundleStatus>): BundleStatus {
     ...over,
   }
 }
-
-describe("providerState", () => {
-  it("says where a provider stands", () => {
-    expect(
-      providerState(
-        status({ setup: [{ code: "missing", message: "no config" }] })
-      )
-    ).toBe("Google not set up yet")
-    expect(providerState(status({ accounts: 1 }))).toBe("Google connected")
-    expect(providerState(status({}))).toBe("Google needs an account")
-    expect(providerState(status({ enabled: false }))).toBe("Google turned off")
-  })
-})
 
 describe("providersSummary", () => {
   it("counts providers and leaves samples, standard collections and add-ons out", () => {
@@ -62,19 +48,29 @@ describe("providersSummary", () => {
         addonFor: "providers.substrate.reamde.dev/slack",
       }),
     ])
-    expect(summary).toEqual({ big: "1 in use", sub: "Google connected" })
+    expect(summary).toEqual({ big: "1 in use", sub: "1 connected" })
   })
 
-  it("counts the AI models whose key resolves beside the providers", () => {
+  it("summarizes disconnected providers and AI models concisely", () => {
     expect(
-      providersSummary([status({ accounts: 1 })], ["OpenAI", "Anthropic"])
+      providersSummary(
+        [
+          status({ accounts: 1 }),
+          status({ id: "providers.substrate.reamde.dev/linear", accounts: 0 }),
+          status({
+            id: "providers.substrate.reamde.dev/notion",
+            setup: [{ code: "missing", message: "no config" }],
+          }),
+        ],
+        ["OpenAI", "Anthropic"]
+      )
     ).toEqual({
-      big: "3 in use",
-      sub: "Google connected · AI models: OpenAI and Anthropic",
+      big: "5 in use",
+      sub: "1 connected · 2 need attention · 2 AI models",
     })
     expect(providersSummary([], ["OpenAI"])).toEqual({
       big: "1 in use",
-      sub: "AI models: OpenAI",
+      sub: "1 AI model",
     })
   })
 
@@ -137,5 +133,15 @@ describe("homeSections", () => {
       4
     )
     expect(sections.map((s) => s.kinds.length)).toEqual([4, 1])
+  })
+
+  it("returns every primary collection when cap is Infinity", () => {
+    const sections = homeSections(
+      collectionGroups([...yours, ...google]),
+      () => true,
+      Infinity,
+      Infinity
+    )
+    expect(sections.map((s) => s.kinds.length)).toEqual([4, 3])
   })
 })

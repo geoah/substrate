@@ -9,16 +9,17 @@
 import { useState } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { CodeIcon, DownloadIcon } from "lucide-react"
+import { DownloadIcon } from "lucide-react"
 
 import { DocPage } from "@/components/identity/page-layout"
 import { PageHeader } from "@/components/identity/page-header"
-import { ToggleSwitch } from "@/components/nav/toggle-switch"
+import { SectionHead } from "@/components/identity/section-head"
 import {
   SettingRow,
   SettingsSection,
   WidthPicker,
 } from "@/components/settings-page/setting-row"
+import { SettingsSubNav } from "@/components/settings-page/settings-nav"
 import { OwnerContactRow } from "@/components/settings-page/owner-contact-row"
 import { SpendCapRow } from "@/components/settings-page/spend-cap-row"
 import { VerifyDomainRow } from "@/components/settings-page/verify-domain-row"
@@ -39,7 +40,6 @@ import {
   useConsolePreferences,
   useDensity,
   useLayoutWidths,
-  useTechnicalDetails,
 } from "@/hooks/use-console-preferences"
 import { tokensQueryOptions } from "@/lib/api/auth"
 import { downloadExport } from "@/lib/api/export"
@@ -48,10 +48,7 @@ import { CORE_AUTHORITY, olderServerMessage } from "@/lib/api/http"
 import { assistantAddress, isAssistantToken } from "@/lib/assistants"
 import { isMachineryKind } from "@/lib/core-kinds"
 import { kindsQueryOptions } from "@/lib/api/kinds"
-import {
-  CONSOLE_PREFERENCE_KIND,
-  type ThemePreference,
-} from "@/lib/console-preferences"
+import { type ThemePreference } from "@/lib/console-preferences"
 import { changeServer, checkForUpdates, nativeShell } from "@/lib/shell"
 import {
   AccountRows,
@@ -87,7 +84,6 @@ function LayoutRows() {
   const { preferences, busy, set } = useConsolePreferences()
   const widths = useLayoutWidths()
   const [density, setDensity] = useDensity()
-  const [technical, setTechnical] = useTechnicalDetails()
   return (
     <>
       <SettingRow
@@ -125,18 +121,6 @@ function LayoutRows() {
             value={density}
             options={DENSITIES}
             onChange={setDensity}
-            disabled={busy}
-          />
-        }
-      />
-      <SettingRow
-        title="Technical details"
-        description="Shows ids, full references, who wrote what, and change numbers. For developers."
-        control={
-          <ToggleSwitch
-            checked={technical}
-            onChange={setTechnical}
-            label="Show technical details"
             disabled={busy}
           />
         }
@@ -242,20 +226,20 @@ export function ServerRows() {
   const doc = server.data
   const features = doc?.features ?? []
   const notices = features.some((f) => f.notice)
+  const summary = server.isError
+    ? `It didn’t answer: ${server.error.message}`
+    : doc
+      ? `Version ${doc.server?.version ?? "unknown"} · API at ${doc.surfaces?.rest?.endpoint ?? "/api/v1"}`
+      : "Asking…"
   return (
-    <SettingRow
-      title="This server"
-      description={
-        server.isError
-          ? `It didn’t answer: ${server.error.message}`
-          : doc
-            ? `Version ${doc.server?.version ?? "unknown"} · API at ${doc.surfaces?.rest?.endpoint ?? "/api/v1"}`
-            : "Asking…"
-      }
-    >
+    <section aria-label="This server" className="mt-8 first:mt-6">
+      <SectionHead title="This server" className="mt-0" />
+      <p className="mb-3 max-w-[58ch] text-[13px] text-pretty text-muted-foreground">
+        {summary}
+      </p>
       {features.length > 0 ? (
         <div className="flex flex-col gap-2">
-          <p className="max-w-[68ch] text-[12.5px] text-faint">
+          <p className="max-w-[58ch] text-[12.5px] text-pretty text-faint">
             Each feature is a group of routes. Its stability says how far its
             shape is promised, and its revision goes up when it gains something.
           </p>
@@ -292,8 +276,8 @@ export function ServerRows() {
             </Table>
           </TableFrame>
         </div>
-      ) : undefined}
-    </SettingRow>
+      ) : null}
+    </section>
   )
 }
 
@@ -363,7 +347,7 @@ function ShellPrivacyRow() {
   )
 }
 
-function DeveloperRows() {
+function DeveloperSections() {
   const kinds = useQuery(kindsQueryOptions)
   const system = (kinds.data ?? []).filter((k) =>
     isMachineryKind(k.identity)
@@ -371,75 +355,69 @@ function DeveloperRows() {
   const [tokens, setTokens] = useState(false)
   return (
     <>
-      <SettingRow
-        title="System kinds"
-        description={`The ${system || "built-in"} kinds of ${CORE_AUTHORITY}'s core, llm and console packages: the substrate's own machinery.`}
-        control={
-          <Button
-            variant="outline"
-            size="sm"
-            nativeButton={false}
-            render={
-              <Link
-                to="/data/$authority"
-                params={{ authority: CORE_AUTHORITY }}
-              />
-            }
-          >
-            Browse
-          </Button>
-        }
-      />
-      <SettingRow
-        title="API tokens"
-        description="Every signed-in browser and script is a token record with full access to your repository. Mint one for a script or a device. Apps you approved hold narrower tokens, listed under Apps."
-        control={
-          <Button
-            variant="outline"
-            size="sm"
-            aria-expanded={tokens}
-            onClick={() => setTokens((v) => !v)}
-          >
-            {tokens ? "Hide" : "Manage"}
-          </Button>
-        }
-      >
-        {tokens && <ApiTokens />}
-      </SettingRow>
+      <SettingsSection title="Registry">
+        <SettingRow
+          title="System kinds"
+          description={`The ${system || "built-in"} kinds of ${CORE_AUTHORITY}’s core, llm and console packages: the substrate’s own machinery.`}
+          control={
+            <Button
+              variant="outline"
+              size="sm"
+              nativeButton={false}
+              render={
+                <Link
+                  to="/data/$authority"
+                  params={{ authority: CORE_AUTHORITY }}
+                />
+              }
+            >
+              Browse
+            </Button>
+          }
+        />
+      </SettingsSection>
+      <section aria-label="API tokens" className="mt-8 first:mt-6">
+        <SectionHead
+          title="API tokens"
+          className="mt-0"
+          actions={
+            <Button
+              variant="outline"
+              size="sm"
+              aria-expanded={tokens}
+              onClick={() => setTokens((v) => !v)}
+            >
+              {tokens ? "Hide" : "Manage"}
+            </Button>
+          }
+        />
+        <p className="max-w-[58ch] text-[13px] text-pretty text-muted-foreground">
+          Every signed-in browser and script is a token record with full access
+          to your repository. Mint one for a script or a device; apps you
+          approved hold narrower tokens under Apps.
+        </p>
+        {tokens && (
+          <div className="mt-4">
+            <ApiTokens />
+          </div>
+        )}
+      </section>
       <ServerRows />
     </>
   )
 }
 
 export function ConsoleSettingsPage() {
-  const [technical] = useTechnicalDetails()
   return (
     <DocPage className="pb-20">
       <PageHeader title="Settings" />
+      <SettingsSubNav active="/settings" />
       <SettingsSection
         title="Layout"
         hint="saved in your substrate, so every browser you sign in from looks the same"
       >
         <LayoutRows />
       </SettingsSection>
-      {technical && (
-        <div className="mt-2.5 flex flex-col gap-1.5 rounded-lg border border-dashed border-border-strong px-3 py-2.5 text-[12.5px] text-muted-foreground">
-          <div className="flex items-center gap-1.5 text-[11.5px] tracking-[0.05em] text-faint uppercase">
-            <CodeIcon className="size-3.5" />
-            Developer
-          </div>
-          <div>
-            Stored on{" "}
-            <span className="font-mono [overflow-wrap:anywhere]">
-              {CONSOLE_PREFERENCE_KIND}/navigation
-            </span>
-            , beside the sidebar state it keeps (
-            <span className="font-mono">collapsed</span>,{" "}
-            <span className="font-mono">favorites</span>). Whether the sidebar
-            is open stays in this browser.
-          </div>
-        </div>
-      )}
       <SettingsSection title="Agents" id="agents">
         <SpendCapRow />
       </SettingsSection>
@@ -447,30 +425,9 @@ export function ConsoleSettingsPage() {
         <OwnerContactRow />
         <AccountRows afterName={<VerifyDomainRow />} />
       </SettingsSection>
-      <SettingsSection title="Signed in">
-        <ShellServerRow />
-        <ShellAppRow />
-        <ShellPrivacyRow />
-        <SignedInRows />
-        <SignOutEverywhereRow />
-      </SettingsSection>
-      <SettingsSection
-        title="Apps"
-        hint="apps you approved; each reaches only the records you let it"
-      >
-        <AppTokenRows />
-      </SettingsSection>
-      <SettingsSection title="AI assistants">
-        <AssistantsRow />
-      </SettingsSection>
       <SettingsSection title="Your data">
         <DownloadRow />
       </SettingsSection>
-      {technical && (
-        <SettingsSection title="Developer">
-          <DeveloperRows />
-        </SettingsSection>
-      )}
       <SettingsSection
         title="Danger zone"
         hint="nothing here can be undone"
@@ -479,6 +436,56 @@ export function ConsoleSettingsPage() {
       >
         <DeleteRepositoryRow />
       </SettingsSection>
+    </DocPage>
+  )
+}
+
+export function SettingsSessionsPage() {
+  const shell = nativeShell()
+  return (
+    <DocPage className="pb-20">
+      <PageHeader
+        title="Sessions"
+        description="Browsers, devices, and command-line sign-ins with access to your repository."
+      />
+      <SettingsSubNav active="/settings/sessions" />
+      {shell && (
+        <SettingsSection title="This app">
+          <ShellServerRow />
+          <ShellAppRow />
+          <ShellPrivacyRow />
+        </SettingsSection>
+      )}
+      <SignedInRows />
+      <SettingsSection title="End sessions">
+        <SignOutEverywhereRow />
+      </SettingsSection>
+    </DocPage>
+  )
+}
+
+export function SettingsAppsPage() {
+  return (
+    <DocPage className="pb-20">
+      <PageHeader
+        title="Apps"
+        description="Apps you approved; each reaches only the records you let it."
+      />
+      <SettingsSubNav active="/settings/apps" />
+      <AppTokenRows />
+    </DocPage>
+  )
+}
+
+export function SettingsDeveloperPage() {
+  return (
+    <DocPage className="pb-20">
+      <PageHeader
+        title="Developer"
+        description="System kinds, API tokens, and server capabilities."
+      />
+      <SettingsSubNav active="/settings/developer" />
+      <DeveloperSections />
     </DocPage>
   )
 }

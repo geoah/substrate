@@ -54,7 +54,7 @@ import {
   useState,
   type ReactNode,
 } from "react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
   ArrowDownIcon,
@@ -77,7 +77,7 @@ import { ThreadHeading } from "@/components/agent/thread-heading"
 import { ContextChips, Transcript } from "@/components/agent/transcript"
 import { Button } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
-import { useTechnicalDetails } from "@/hooks/use-console-preferences"
+import { Spinner } from "@/components/ui/spinner"
 import { useLiveRecords } from "@/hooks/use-live-records"
 import {
   agentName,
@@ -86,9 +86,7 @@ import {
   newestReplyTurn,
   persistedTurns,
   providerName,
-  tallyWords,
   threadSubject,
-  threadTally,
 } from "@/lib/agent-chat"
 import {
   threadWaitLeft,
@@ -106,6 +104,7 @@ import {
 import {
   attachThread,
   continueThread,
+  fetchEarlierThreadMessages,
   MESSAGE_DURING_RUN_REVISION,
   newMessageId,
   OWN_MESSAGE_ID_REVISION,
@@ -123,8 +122,7 @@ import {
 } from "@/lib/api/agents"
 import { pendingApprovalsQueryOptions } from "@/lib/api/approvals"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
-import { LLM_PACKAGE } from "@/lib/api/http"
-import { USD } from "@/lib/money"
+import { CORE_AUTHORITY, LLM_PACKAGE, LLM_PACKAGE_NAME } from "@/lib/api/http"
 import {
   dropQueued,
   EMPTY_OVERLAY,
@@ -533,6 +531,7 @@ export function Conversation({
   draft,
   onDraft,
   pickable,
+  secondaryPickable,
   onPickAgent,
   keylessProvider,
   autoSend = false,
@@ -547,8 +546,6 @@ export function Conversation({
   agent?: SubstrateRecord
   /** The thread being read; empty for a new chat. */
   thread: string
-  /** Its record, once read: technical mode prints its stored status and
-   * tally. */
   threadRecord?: SubstrateRecord
   title: string
   /** Optional leading mobile control rendered before the avatar. */
@@ -557,8 +554,10 @@ export function Conversation({
   onThread: (thread: string) => void
   draft: string
   onDraft: (draft: string) => void
-  /** The agents a NEW chat may go to; an existing thread keeps its own. */
+  /** Primary agents a NEW chat may go to; an existing thread keeps its own. */
   pickable?: string[]
+  /** Supporting agents offered under "Other agents" on a new chat. */
+  secondaryPickable?: string[]
   onPickAgent?: (agent: string) => void
   /** The provider row id, when the agent's provider has no key. */
   keylessProvider?: string
@@ -578,10 +577,8 @@ export function Conversation({
   actions?: ReactNode
 }) {
   const client = useQueryClient()
-  const [technical] = useTechnicalDetails()
   const [live, setLive] = useState<LiveOverlay>(EMPTY_OVERLAY)
   const [streaming, setStreaming] = useState(false)
-  const [result, setResult] = useState<AgentResult | null>(null)
   const [error, setError] = useState<TurnFailure | null>(null)
   // The unanswered send this page is sending again, as its entry in the
   // unsent store, or 0. The entry is written as soon as a send goes
@@ -788,19 +785,101 @@ export function Conversation({
   // decision or a background job resumes claims the thread, and the page
   // attaches to it as it would to a turn it sent; a turn running elsewhere
   // (a triggered run) settles and the page reads it.
+  // Invalidate only the thread record, lists, approvals, and (when voice or a
+  // background run is active) this thread's messages rather than refetching
+  // every message query across the app.
+  const liveInvalidate = useMemo<QueryKey[]>(() => {
+    if (!current) return []
+    const keys: QueryKey[] = [
+      ["records", [APPROVAL_KIND]],
+      [...THREAD_LISTS_KEY],
+      ["record", CORE_AUTHORITY, LLM_PACKAGE_NAME, "thread", current],
+    ]
+    if (voiceActive || background) {
+      keys.push(threadMessagesQueryOptions(current).queryKey)
+    }
+    return keys
+  }, [current, voiceActive, background])
   useLiveRecords(
     current
       ? voiceActive
         ? [APPROVAL_KIND, `${LLM_PACKAGE}/thread`, `${LLM_PACKAGE}/message`]
         : [APPROVAL_KIND, `${LLM_PACKAGE}/thread`]
       : [],
-    [["records"]]
+    liveInvalidate
   )
   const subagentApprovals = (approvals.data?.records ?? [])
     .filter((r) => Boolean(r.properties.requestedIn))
     .map((r) => r.id)
 
-  const stored = messages.data?.records ?? []
+  const [earlier, setEarlier] = useState<{
+    forThread: string
+    records: SubstrateRecord[]
+    cursor?: string
+    loaded: boolean
+  }>({ forThread: "", records: [], loaded: false })
+  const [loadingEarlier, setLoadingEarlier] = useState(false)
+  const currentEarlier = earlier.forThread === current ? earlier : undefined
+  const earlierCursor = currentEarlier?.loaded
+    ? currentEarlier.cursor
+    : messages.data?.cursor
+  const stored = useMemo(() => {
+    const newest = messages.data?.records ?? []
+    const older = currentEarlier?.records ?? []
+    if (older.length === 0) return newest
+    const seen = new Set(newest.map((r) => r.id))
+    return [...newest, ...older.filter((r) => !seen.has(r.id))]
+  }, [messages.data?.records, currentEarlier])
+
+  async function loadEarlier() {
+    if (!current || !earlierCursor || loadingEarlier) return
+    const targetThread = current
+    const afterCursor = earlierCursor
+    const el = scrollRef.current
+    const prevHeight = el?.scrollHeight ?? 0
+    const wasStuck = stickRef.current
+    setLoadingEarlier(true)
+    try {
+      const { page, restarted } = await fetchEarlierThreadMessages(
+        targetThread,
+        afterCursor,
+        () =>
+          setEarlier({ forThread: targetThread, records: [], loaded: false })
+      )
+      if (restarted) {
+        client.setQueryData(
+          threadMessagesQueryOptions(targetThread).queryKey,
+          page
+        )
+        setEarlier({ forThread: targetThread, records: [], loaded: false })
+        return
+      }
+      setEarlier((prev) => {
+        const base =
+          prev.forThread === targetThread && prev.loaded ? prev.records : []
+        const seen = new Set(base.map((r) => r.id))
+        const nextRecords = [
+          ...base,
+          ...(page.records ?? []).filter((r) => !seen.has(r.id)),
+        ]
+        return {
+          forThread: targetThread,
+          records: nextRecords,
+          cursor: page.cursor || undefined,
+          loaded: true,
+        }
+      })
+      if (!wasStuck && el && typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          el.scrollTop += el.scrollHeight - prevHeight
+        })
+      }
+    } catch (err) {
+      console.error("chat: failed to load earlier messages", err)
+    } finally {
+      setLoadingEarlier(false)
+    }
+  }
   const handedOver = settledAt > 0 && messages.dataUpdatedAt >= settledAt
   // A message sent while the turn runs is shown by the overlay, where the
   // run read it: its stored row, read early by an attach, would show it
@@ -1046,7 +1125,6 @@ export function Conversation({
       case "done":
         if (ev.result) {
           resultRef.current = ev.result
-          setResult(ev.result)
           update(settleMentions(liveRef.current, ev.result.mentions))
         }
         break
@@ -1121,7 +1199,6 @@ export function Conversation({
     setAttachedFor(current)
     setPending({ thread: current, attempt: 0, fresh: true })
     setError(null)
-    setResult(null)
     setSettledAt(0)
     setStreaming(true)
   }
@@ -1345,7 +1422,6 @@ export function Conversation({
     // An outcome stays until its message is sent again or dismissed. One
     // whose message went back into the composer is that composer's now.
     keepUnsent(unsentAt, (o) => o.message !== message)
-    setResult(null)
     resultRef.current = null
     seqRef.current++
     // The previous run's overlay is the persisted transcript's job now —
@@ -1650,7 +1726,6 @@ export function Conversation({
     void dropReads()
     setError(null)
     setGoOnError(null)
-    setResult(null)
     resultRef.current = null
     const kept = reloadFailed ? liveRef.current.turns : []
     const settledBefore = settledAt
@@ -1771,242 +1846,312 @@ export function Conversation({
     ended && !ended.detail && !busy && hasUnansweredMessage(everyRow)
       ? { ...ended, detail: unreadMessageNote(ended.action) }
       : (ended ?? cut)
+  const isLanding = !current && turns.length === 0 && !streaming && !loading
+
+  const keylessBanner = keylessProvider && (
+    <KeylessCallout provider={keylessProvider} />
+  )
+  const contextBanner = context && context.length > 0 && (
+    <div className="flex items-center justify-between gap-2">
+      <ContextChips
+        records={context.flatMap((p) => {
+          const parts = splitRecordPath(p)
+          return parts ? [parts] : []
+        })}
+        label="Asking about"
+        className="max-w-none justify-start"
+      />
+      <Button size="sm" variant="ghost" onClick={() => onContextDone?.()}>
+        Remove
+      </Button>
+    </div>
+  )
+  const replyingBanner = replying && repliesInWords && (
+    <div
+      className="flex items-start justify-between gap-2"
+      data-slot="replying-to-question"
+    >
+      <p className="min-w-0 text-[13px] [overflow-wrap:anywhere]">
+        <span className="text-muted-foreground">
+          Answering in your own words:
+        </span>{" "}
+        {replying.prompt}
+      </p>
+      <Button size="sm" variant="ghost" onClick={() => setReplying(null)}>
+        Cancel
+      </Button>
+    </div>
+  )
+  const composerNode = (
+    <Composer
+      variant={isLanding ? "landing" : "docked"}
+      value={draft}
+      onChange={onDraft}
+      focusOn={composerFocus}
+      onSend={() => send()}
+      onStop={streaming ? stop : undefined}
+      stopping={stopping}
+      agentId={agentId}
+      agents={current ? undefined : pickable}
+      secondaryAgents={current ? undefined : secondaryPickable}
+      onPickAgent={current ? undefined : onPickAgent}
+      busy={busy && !canQueue}
+      queues={canQueue}
+      blockedReason={blockedReason}
+      disabled={!agentId || Boolean(keylessProvider)}
+      voiceAvailable={voiceAvailable}
+      voiceActive={voiceActive}
+      voicePhase={voiceSnap.phase}
+      voiceMuted={voiceSnap.muted}
+      onVoiceToggle={() => void toggleVoice()}
+      onVoiceMuteToggle={() =>
+        voiceClientRef.current?.setMuted(!voiceSnap.muted)
+      }
+      onVoiceInterrupt={() => voiceClientRef.current?.bargeIn()}
+    />
+  )
+  const sendFailureNotes = (
+    <>
+      {error && !outcome && (
+        <Callout tone="bad">
+          {name} couldn’t answer: {error.message}
+        </Callout>
+      )}
+      {voiceSnap.phase === "error" && voiceSnap.error && (
+        <Callout tone="bad">{voiceSnap.error}</Callout>
+      )}
+      {resending && (
+        <p role="status" className="text-sm text-muted-foreground">
+          The server didn’t answer. Sending your message again…
+        </p>
+      )}
+      {outcomes
+        .filter((o) => o.id !== resendingId)
+        .map((o) => (
+          <OutcomeNote
+            key={o.id}
+            outcome={o}
+            onDiscard={() => setUnsent(unsentAt, o.id, null)}
+            onSendAgain={
+              o.request ? () => send(o.message, o.request) : undefined
+            }
+            blocked={
+              turnBlocked ??
+              (keylessProvider ? "Add an API key first" : undefined)
+            }
+          />
+        ))}
+    </>
+  )
 
   return (
     <QuestionReplyContext.Provider value={questionReply}>
       <div className="flex h-full min-h-0 min-w-0 flex-col">
-        <header className="flex shrink-0 items-center gap-2 border-b px-3 py-2.5 sm:gap-2.5 sm:px-4 sm:py-3 md:px-6">
-          {leading}
-          {agentId && <AgentMark id={agentId} size="md" />}
-          <div className="min-w-0 flex-1">
-            <ThreadHeading
-              title={title}
-              subject={threadSubject(threadRecord)}
-              thread={current}
-            />
-            <div className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-muted-foreground">
-              <span className="shrink-0">with {name}</span>
-              {technical &&
-                threadRecord &&
-                (() => {
-                  const tallyText = tallyWords(threadTally(threadRecord)).join(
-                    " · "
-                  )
-                  return tallyText ? (
-                    <span
-                      className="min-w-0 truncate text-[12px] text-faint tabular-nums"
-                      title={tallyText}
-                    >
-                      · {tallyText}
-                    </span>
-                  ) : null
-                })()}
-              {technical && current && (
-                <span className="inline-flex shrink-0 items-center gap-1 text-[12px] text-faint">
-                  <span aria-hidden>·</span>
-                  <span
-                    className="max-w-[12ch] truncate font-mono text-[11.5px]"
-                    title={`${LLM_PACKAGE}/thread/${current}`}
-                  >
-                    {current}
-                  </span>
-                  <CopyButton
-                    value={`${LLM_PACKAGE}/thread/${current}`}
-                    label="Copy thread reference"
-                    className="shrink-0"
-                  />
-                </span>
-              )}
+        {isLanding ? (
+          <header className="flex h-11 shrink-0 items-center justify-between gap-2 px-3 sm:px-4">
+            <div className="flex items-center gap-1">{leading}</div>
+            <div className="flex items-center gap-1">{actions}</div>
+          </header>
+        ) : (
+          <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border/60 px-3 sm:gap-2.5 sm:px-5">
+            {leading}
+            <div className="min-w-0 flex-1">
+              <ThreadHeading
+                title={title}
+                subject={threadSubject(threadRecord)}
+                thread={current}
+              />
             </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {streaming && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={stop}
-                disabled={stopping}
-              >
-                <SquareIcon />
-                <span className="hidden sm:inline">
-                  {stopping ? "Stopping…" : "Stop"}
-                </span>
-              </Button>
+            {agentId && (
+              <span className="hidden shrink-0 items-center gap-1.5 text-[12.5px] text-muted-foreground sm:inline-flex">
+                <AgentMark id={agentId} size="xs" />
+                <span>{name}</span>
+              </span>
             )}
-            {actions}
-          </div>
-        </header>
+            <div className="flex shrink-0 items-center gap-1">
+              {streaming && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={stop}
+                  disabled={stopping}
+                >
+                  <SquareIcon />
+                  <span className="hidden sm:inline">
+                    {stopping ? "Stopping…" : "Stop"}
+                  </span>
+                </Button>
+              )}
+              {actions}
+            </div>
+          </header>
+        )}
 
         <div className="relative min-h-0 flex-1">
           <div ref={scrollRef} className="h-full overflow-y-auto">
-            <div
-              ref={contentRef}
-              className="mx-auto flex w-full max-w-[740px] flex-col gap-[18px] px-3.5 pt-5 pb-8 sm:px-6 md:px-8"
-            >
-              {loading && (
-                <p className="text-sm text-muted-foreground">
-                  Loading the messages…
-                </p>
-              )}
-              {empty && current && (
-                <p className="text-sm text-muted-foreground">
-                  This chat has no messages yet.
-                </p>
-              )}
-              {empty && !current && agentId && (
-                <div className="mx-auto my-auto flex w-full max-w-[540px] flex-col items-start gap-3 py-8 sm:py-12">
-                  <AgentMark id={agentId} size="lg" />
-                  <h2 className="text-xl font-semibold tracking-tight">
-                    {name}
-                  </h2>
-                  {description && (
-                    <p className="text-muted-foreground">{description}</p>
-                  )}
-                  <div className="flex flex-wrap gap-2 pt-2">
-                    {examplePrompts(agent).map((prompt) => (
-                      <button
-                        key={prompt}
-                        type="button"
-                        onClick={() => {
-                          onDraft(prompt)
-                          setComposerFocus((n) => n + 1)
-                        }}
-                        className="cursor-pointer rounded-xl border border-border bg-panel/70 px-3.5 py-2.5 text-left text-[13px] text-foreground/85 transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
-                      >
-                        {prompt}
-                      </button>
-                    ))}
+            {isLanding ? (
+              <div
+                ref={contentRef}
+                className="mx-auto flex min-h-full w-full max-w-[660px] flex-col justify-center gap-5 px-4 py-8 sm:px-6"
+              >
+                {agentId ? (
+                  <>
+                    <div className="flex flex-col items-start gap-2.5">
+                      <AgentMark id={agentId} size="lg" />
+                      <h1 className="text-[22px] font-semibold tracking-[-0.02em] sm:text-[26px]">
+                        {name}
+                      </h1>
+                      {description && (
+                        <p className="max-w-[54ch] text-[14.5px] leading-relaxed text-muted-foreground">
+                          {description}
+                        </p>
+                      )}
+                    </div>
+                    {keylessBanner}
+                    {contextBanner}
+                    {replyingBanner}
+                    {sendFailureNotes}
+                    {composerNode}
+                    {examplePrompts(agent).length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {examplePrompts(agent).map((prompt) => (
+                          <button
+                            key={prompt}
+                            type="button"
+                            onClick={() => {
+                              onDraft(prompt)
+                              setComposerFocus((n) => n + 1)
+                            }}
+                            className="cursor-pointer rounded-xl border border-border bg-panel/60 px-3.5 py-2 text-left text-[13px] text-foreground/85 transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
+                          >
+                            {prompt}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    There is no agent to chat with yet. Add a package that ships
+                    one from Providers.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div
+                ref={contentRef}
+                className="mx-auto flex w-full max-w-[720px] flex-col gap-5 px-4 pt-5 pb-6 sm:px-6"
+              >
+                {loading && (
+                  <p className="text-sm text-muted-foreground">
+                    Loading the messages…
+                  </p>
+                )}
+                {empty && current && (
+                  <p className="text-sm text-muted-foreground">
+                    This chat has no messages yet.
+                  </p>
+                )}
+                {earlierCursor && !loading && (
+                  <div className="flex justify-center">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={loadingEarlier}
+                      onClick={() => void loadEarlier()}
+                    >
+                      {loadingEarlier && <Spinner />}
+                      {loadingEarlier
+                        ? "Loading earlier messages…"
+                        : "Load earlier messages"}
+                    </Button>
                   </div>
-                </div>
-              )}
-              {empty && !current && !agentId && (
-                <p className="text-sm text-muted-foreground">
-                  There is no agent to chat with yet. Add a package that ships
-                  one from Providers.
-                </p>
-              )}
-              <Transcript
-                turns={turns}
-                liveKey={liveKey}
-                agentId={agentId}
-                agent={agent}
-              />
-              {waitingCount > 0 && (
-                <p
-                  role="status"
-                  className="max-w-[70%] self-end text-right text-[12.5px] text-muted-foreground"
-                >
-                  {waitingCount === 1
-                    ? `${name} reads your message at its next step. If you stop it first, the message stays here and is read when you continue.`
-                    : `${name} reads your ${waitingCount} messages at its next step. If you stop it first, they stay here and are read when you continue.`}
-                </p>
-              )}
-              <PendingApprovals ids={subagentApprovals} />
-              {background && (
-                <p role="status" className="text-sm text-muted-foreground">
-                  {name} is working on this chat in the background. Its answer
-                  shows here when it finishes.
-                </p>
-              )}
-              {/* A turn that ended on the failure is said once, by the notice
-              below, which reads the reason the thread stored. */}
-              {error && !outcome && (
-                <Callout tone="bad">
-                  {name} couldn’t answer: {error.message}
-                </Callout>
-              )}
-              {outcome && (
-                <UnfinishedNote
-                  turn={outcome}
+                )}
+                <Transcript
+                  turns={turns}
+                  liveKey={liveKey}
                   agentId={agentId}
-                  onContinue={goOn}
-                  blocked={
-                    turnBlocked ??
-                    (keylessProvider ? "Add an API key first" : undefined)
-                  }
+                  agent={agent}
                 />
-              )}
-              {voiceSnap.phase === "error" && voiceSnap.error && (
-                <Callout tone="bad">{voiceSnap.error}</Callout>
-              )}
-              {voiceActive &&
-                voiceSnap.mossSummary &&
-                (() => {
-                  const activeTool = [...voiceSnap.mossTools]
-                    .reverse()
-                    .find((t) => t.state === "started")?.tool
-                  return (
-                    <p role="status" className="text-sm text-muted-foreground">
-                      {name} is working: {voiceSnap.mossSummary}
-                      {activeTool ? ` · ${activeTool}` : ""}
-                    </p>
-                  )
-                })()}
-              {goOnError && outcome && (
-                <Callout tone="bad">
-                  That didn’t start. The server said: {goOnError}
-                </Callout>
-              )}
-              {resending && (
-                <p role="status" className="text-sm text-muted-foreground">
-                  The server didn’t answer. Sending your message again…
-                </p>
-              )}
-              {/* The one this page is sending again is said by the line above. */}
-              {outcomes
-                .filter((o) => o.id !== resendingId)
-                .map((o) => (
-                  <OutcomeNote
-                    key={o.id}
-                    outcome={o}
-                    onDiscard={() => setUnsent(unsentAt, o.id, null)}
-                    onSendAgain={
-                      o.request ? () => send(o.message, o.request) : undefined
-                    }
+                {waitingCount > 0 && (
+                  <p
+                    role="status"
+                    className="max-w-[70%] self-end text-right text-[12.5px] text-muted-foreground"
+                  >
+                    {waitingCount === 1
+                      ? `${name} reads your message at its next step. If you stop it first, the message stays here and is read when you continue.`
+                      : `${name} reads your ${waitingCount} messages at its next step. If you stop it first, they stay here and are read when you continue.`}
+                  </p>
+                )}
+                <PendingApprovals ids={subagentApprovals} />
+                {background && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {name} is working on this chat in the background. Its answer
+                    shows here when it finishes.
+                  </p>
+                )}
+                {outcome && (
+                  <UnfinishedNote
+                    turn={outcome}
+                    agentId={agentId}
+                    onContinue={goOn}
                     blocked={
                       turnBlocked ??
                       (keylessProvider ? "Add an API key first" : undefined)
                     }
                   />
-                ))}
-              {reloadFailed && (
-                <Callout
-                  tone="bad"
-                  className="flex flex-wrap items-center gap-x-3 gap-y-1"
-                >
-                  <span>
-                    The conversation didn’t reload after that answer:{" "}
-                    {reloadErrored
-                      ? messages.error?.message
-                      : `the read has not come back after ${RELOAD_WAIT_MS / 1000} seconds`}
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    // A read that is stuck is still "fetching": a retry replaces it.
-                    disabled={messages.isFetching && !reloadSlow}
-                    onClick={() =>
-                      void dropReads().then(() => messages.refetch())
-                    }
+                )}
+                {voiceActive &&
+                  voiceSnap.mossSummary &&
+                  (() => {
+                    const activeTool = [...voiceSnap.mossTools]
+                      .reverse()
+                      .find((t) => t.state === "started")?.tool
+                    return (
+                      <p
+                        role="status"
+                        className="text-sm text-muted-foreground"
+                      >
+                        {name} is working: {voiceSnap.mossSummary}
+                        {activeTool ? ` · ${activeTool}` : ""}
+                      </p>
+                    )
+                  })()}
+                {goOnError && outcome && (
+                  <Callout tone="bad">
+                    That didn’t start. The server said: {goOnError}
+                  </Callout>
+                )}
+                {sendFailureNotes}
+                {reloadFailed && (
+                  <Callout
+                    tone="bad"
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1"
                   >
-                    Try again
-                  </Button>
-                </Callout>
-              )}
-              {technical && result && (
-                <p className="text-[11.5px] text-faint tabular-nums">
-                  {result.status}
-                  {result.reason ? ` (${result.reason})` : ""} · {result.turns}{" "}
-                  turns · {result.toolCalls} tool calls ·{" "}
-                  {result.totalTokens.toLocaleString()} tokens
-                  {result.costUSD
-                    ? ` · ${USD}${result.costUSD.toFixed(4)}`
-                    : ""}
-                </p>
-              )}
-            </div>
+                    <span>
+                      The conversation didn’t reload after that answer:{" "}
+                      {reloadErrored
+                        ? messages.error?.message
+                        : `the read has not come back after ${RELOAD_WAIT_MS / 1000} seconds`}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      // A read that is stuck is still "fetching": a retry replaces it.
+                      disabled={messages.isFetching && !reloadSlow}
+                      onClick={() =>
+                        void dropReads().then(() => messages.refetch())
+                      }
+                    >
+                      Try again
+                    </Button>
+                  </Callout>
+                )}
+              </div>
+            )}
           </div>
-          {scrolledUp && (
+          {!isLanding && scrolledUp && (
             <button
               type="button"
               aria-label="Jump to latest"
@@ -2025,78 +2170,28 @@ export function Conversation({
           )}
         </div>
 
-        <footer className="shrink-0 border-t border-border/60 bg-background">
-          <div className="mx-auto w-full max-w-[740px]">
-            {keylessProvider && (
-              <div className="px-3.5 pt-3 sm:px-4 md:px-6">
-                <KeylessCallout provider={keylessProvider} />
-              </div>
-            )}
-            {context && context.length > 0 && (
-              <div className="flex items-center justify-between gap-2 px-3.5 pt-3 sm:px-4 md:px-6">
-                <ContextChips
-                  records={context.flatMap((p) => {
-                    const parts = splitRecordPath(p)
-                    return parts ? [parts] : []
-                  })}
-                  label="Asking about"
-                  className="max-w-none justify-start"
-                />
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => onContextDone?.()}
-                >
-                  Remove
-                </Button>
-              </div>
-            )}
-            {replying && repliesInWords && (
-              <div
-                className="flex items-start justify-between gap-2 px-3.5 pt-3 sm:px-4 md:px-6"
-                data-slot="replying-to-question"
-              >
-                <p className="min-w-0 text-[13px] [overflow-wrap:anywhere]">
-                  <span className="text-muted-foreground">
-                    Answering in your own words:
-                  </span>{" "}
-                  {replying.prompt}
-                </p>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setReplying(null)}
-                >
-                  Cancel
-                </Button>
-              </div>
-            )}
-            <Composer
-              value={draft}
-              onChange={onDraft}
-              focusOn={composerFocus}
-              onSend={() => send()}
-              onStop={streaming ? stop : undefined}
-              stopping={stopping}
-              agentId={agentId}
-              agents={current ? undefined : pickable}
-              onPickAgent={current ? undefined : onPickAgent}
-              busy={busy && !canQueue}
-              queues={canQueue}
-              blockedReason={blockedReason}
-              disabled={!agentId || Boolean(keylessProvider)}
-              voiceAvailable={voiceAvailable}
-              voiceActive={voiceActive}
-              voicePhase={voiceSnap.phase}
-              voiceMuted={voiceSnap.muted}
-              onVoiceToggle={() => void toggleVoice()}
-              onVoiceMuteToggle={() =>
-                voiceClientRef.current?.setMuted(!voiceSnap.muted)
-              }
-              onVoiceInterrupt={() => voiceClientRef.current?.bargeIn()}
-            />
-          </div>
-        </footer>
+        {!isLanding && (
+          <footer className="shrink-0 bg-background pt-1">
+            <div className="mx-auto w-full max-w-[720px]">
+              {keylessBanner && (
+                <div className="px-3.5 pt-2 sm:px-4 md:px-6">
+                  {keylessBanner}
+                </div>
+              )}
+              {contextBanner && (
+                <div className="px-3.5 pt-2 sm:px-4 md:px-6">
+                  {contextBanner}
+                </div>
+              )}
+              {replyingBanner && (
+                <div className="px-3.5 pt-2 sm:px-4 md:px-6">
+                  {replyingBanner}
+                </div>
+              )}
+              {composerNode}
+            </div>
+          </footer>
+        )}
       </div>
     </QuestionReplyContext.Provider>
   )

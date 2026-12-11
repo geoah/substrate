@@ -14,6 +14,7 @@ import {
   chatRows,
   openingMessages,
   threadActiveAt,
+  threadSubject,
 } from "@/lib/agent-chat"
 import {
   conversationsQueryOptions,
@@ -29,9 +30,11 @@ export function RecentChats() {
     () => byActivity(conversations.data?.records ?? []),
     [conversations.data]
   )
-  const openings = useQuery(
-    openingMessagesQueryOptions(threads.map((t) => t.id))
+  const untitledThreadIds = useMemo(
+    () => threads.filter((t) => !threadSubject(t)).map((t) => t.id),
+    [threads]
   )
+  const openings = useQuery(openingMessagesQueryOptions(untitledThreadIds))
   const rows = useMemo(
     () => chatRows(threads, openingMessages(openings.data?.records ?? [])),
     [threads, openings.data]

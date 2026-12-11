@@ -229,7 +229,7 @@ export function subtaskCounts(
 }
 
 /** What an everyday list of collections leaves out, said once under it: how
- * many, two of them by name, and where they are. Empty when nothing is. */
+ * many and two of them by name. Empty when nothing is. */
 export function hiddenKindsNote(hidden: readonly KindInfo[]): string {
   if (!hidden.length) return ""
   const like = hidden
@@ -237,7 +237,7 @@ export function hiddenKindsNote(hidden: readonly KindInfo[]): string {
     .map((k) => lowerFirst(displayPlural(k)))
     .join(" and ")
   const n = hidden.length
-  return `${n} more ${n === 1 ? "holds" : "hold"} supporting details (like ${like}). You see them from the records they belong to, or here with Technical details on.`
+  return `${n} more ${n === 1 ? "holds" : "hold"} supporting details (like ${like}).`
 }
 
 /** A count the footer may say: a floor when the bounded walk ran out. */

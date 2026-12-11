@@ -833,7 +833,7 @@ describe("ChangeRequestDetailPage", () => {
     expect(screen.getByText("saved")).toBeTruthy()
   })
 
-  it("puts the ids, the policy, the thread, the verdict and the diff behind the switch", async () => {
+  it("keeps ids, policy, thread, verdict and diff in a collapsed Developer details disclosure", async () => {
     const gated = request({
       ...patchRequest,
       properties: {
@@ -847,16 +847,18 @@ describe("ChangeRequestDetailPage", () => {
       },
     })
     serve(gated, { target })
-    const { unmount } = renderPage(<ChangeRequestDetailPage />)
+    renderPage(<ChangeRequestDetailPage />)
     await screen.findByText("Old summary")
-    expect(screen.queryByText("Technical details")).toBeNull()
-    expect(screen.queryByText(/recordpatchpolicy/)).toBeNull()
-    unmount()
-
-    renderPage(<ChangeRequestDetailPage />, true)
-    await screen.findByText("Technical details")
     expect(
-      screen.getByText("substrate.reamde.dev/core/recordpatchrequest/cr-1")
+      screen.getByRole("button", { name: "Developer details" })
+    ).toBeTruthy()
+    expect(screen.queryByText(/recordpatchpolicy/)).toBeNull()
+
+    fireEvent.click(screen.getByRole("button", { name: "Developer details" }))
+    expect(
+      await screen.findByText(
+        "substrate.reamde.dev/core/recordpatchrequest/cr-1"
+      )
     ).toBeTruthy()
     expect(
       screen.getByText("substrate.reamde.dev/core/recordpatchpolicy/gate-1")

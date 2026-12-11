@@ -69,6 +69,10 @@ export interface ProviderEntry {
   view?: ProviderView
   steps: SetupStep[]
   standing: ProviderStanding
+  /** Whether this installed provider's live status or accounts are still
+   * loading while the row itself is already known (e.g. from the catalog or
+   * bundle status alone). */
+  statusPending?: boolean
   /** The account kind's switches: what step 4 chooses between. */
   toggles: { name: string; label: string }[]
   /** The switches that let the owner's agents change things at the
@@ -269,22 +273,48 @@ export function useProviders() {
     const viewOf = new Map(views.map((v) => [v.id, v]))
     return rows
       .filter((r) => isProvider(r) || Boolean(addonOf(r)))
-      .map((r) =>
-        entryOf(
+      .map((r) => {
+        const view = viewOf.get(r.id)
+        const entry = entryOf(
           units,
           r,
-          viewOf.get(r.id),
+          view,
           kinds,
           triggerStatuses.data ?? [],
           now
         )
-      )
+        const statusPending = Boolean(
+          r.installed &&
+          (statuses.isPending ||
+            (Boolean(
+              r.status?.installed && r.status.enabled && !r.status.quarantined
+            ) &&
+              (registry.isPending ||
+                (Boolean(view?.accountKind) &&
+                  (r.status?.accounts ?? 1) > 0 &&
+                  accountsRead.isPending))))
+        )
+        return {
+          ...entry,
+          statusPending,
+        }
+      })
       .sort(
         (a, b) =>
           Number(!a.row.status) - Number(!b.row.status) ||
           a.info.name.localeCompare(b.info.name)
       )
-  }, [units, rows, views, kinds, triggerStatuses.data, now])
+  }, [
+    units,
+    rows,
+    views,
+    kinds,
+    triggerStatuses.data,
+    now,
+    statuses.isPending,
+    registry.isPending,
+    accountsRead.isPending,
+  ])
 
   // The providers Providers lists, and each one's add-ons, which its page
   // lists instead.
@@ -341,6 +371,12 @@ export function useProviders() {
     // The kind registry is waited on too: without it a requirement reads as
     // missing for a frame.
     pending: statuses.isPending || catalog.isPending || registry.isPending,
+    /** Progressive list gate: render rows as soon as either statuses or the
+     * catalog has produced listed entries rather than stalling on both. */
+    rowsPending:
+      (statuses.isPending && catalog.isPending) ||
+      (listed.length === 0 && (statuses.isPending || catalog.isPending)),
+    catalogPending: catalog.isPending,
     error: statuses.error ?? catalog.error ?? undefined,
     refetch: () => {
       void statuses.refetch()

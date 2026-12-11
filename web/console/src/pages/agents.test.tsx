@@ -17,11 +17,13 @@ vi.mock("@/components/agent/conversation", () => ({
     thread: string
     agentId?: string
     onThread: (thread: string) => void
+    leading?: ReactNode
     actions?: ReactNode
   }) => {
     const [mount] = useState(() => ++mounts)
     return (
       <div data-testid="conversation" data-mount={mount}>
+        {props.leading}
         <span data-testid="thread">{props.thread}</span>
         <span data-testid="agent">{props.agentId}</span>
         <button type="button" onClick={() => props.onThread("t-1")}>
@@ -37,9 +39,19 @@ vi.mock("@/components/agent/thread-list", () => ({
     agent: string
     onAgent: (agent: string) => void
     onSelect: (thread: string) => void
+    onNewChat: () => void
+    onCollapse?: () => void
   }) => (
     <div>
       <span data-testid="narrowed">{props.agent}</span>
+      <button type="button" onClick={() => props.onNewChat()}>
+        New chat
+      </button>
+      {props.onCollapse && (
+        <button type="button" onClick={props.onCollapse}>
+          Hide chats
+        </button>
+      )}
       <button type="button" onClick={() => props.onSelect("t-9")}>
         Open t-9
       </button>
@@ -117,9 +129,70 @@ function renderPage(searchParams: string) {
 }
 
 describe("AgentsPage", () => {
-  it("leaves the one main landmark to the shell", () => {
+  it("opens a fresh new chat on bare /agents even when recent threads exist", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).includes("filter=")) {
+          return new Response(
+            JSON.stringify({
+              records: [
+                {
+                  id: "t-existing",
+                  kind: "substrate.reamde.dev/llm/thread",
+                  properties: {
+                    mode: "chat",
+                    status: "ok",
+                    subject: "Recent conversation",
+                    agent: { ref: "substrate.reamde.dev/core/agent/helper" },
+                  },
+                  labels: {},
+                  version: 1,
+                  createdAt: "2026-09-25T10:00:00Z",
+                  updatedAt: "2026-09-25T10:00:00Z",
+                },
+              ],
+            }),
+            { status: 200 }
+          )
+        }
+        return new Response(JSON.stringify({ records: [] }), { status: 200 })
+      })
+    )
+    renderPage("")
+    await act(() => new Promise((r) => setTimeout(r, 10)))
+    expect(screen.getByTestId("thread").textContent).toBe("")
+  })
+
+  it("moves New chat to the conversation header when the desktop Chats rail is hidden", async () => {
+    renderPage("?agent=helper")
+    expect(screen.getAllByRole("button", { name: /New chat/ })).toHaveLength(1)
+    fireEvent.click(screen.getByRole("button", { name: "Hide chats" }))
+    expect(screen.getAllByRole("button", { name: /New chat/ })).toHaveLength(1)
+    expect(screen.getByRole("button", { name: "Show chats" })).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Show chats" }))
+    expect(screen.getAllByRole("button", { name: /New chat/ })).toHaveLength(1)
+  })
+
+  it("leaves the one main landmark to the shell and avoids duplicate New chat buttons", () => {
     renderPage("?agent=helper")
     expect(screen.queryByRole("main")).toBeNull()
+    expect(screen.getAllByRole("button", { name: /New chat/ })).toHaveLength(1)
+  })
+
+  it("moves New chat into the conversation header on narrow viewports", () => {
+    vi.stubGlobal(
+      "matchMedia",
+      (query: string) =>
+        ({
+          matches: false,
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList
+    )
+    renderPage("?agent=helper")
+    expect(screen.getAllByRole("button", { name: /New chat/ })).toHaveLength(1)
   })
 
   it("narrows the chats to the addressed agent and starts New chat with it", async () => {
@@ -179,5 +252,44 @@ describe("AgentsPage", () => {
     )
     expect(screen.getByTestId("thread").textContent).toBe("")
     expect(screen.getByTestId("conversation").dataset.mount).not.toBe(first)
+  })
+
+  it("skips openingMessages reads for threads that already have a subject", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (
+        String(url).includes("filter=") &&
+        String(url).includes("llm%2Fthread")
+      ) {
+        return new Response(
+          JSON.stringify({
+            records: [
+              {
+                id: "t-subject",
+                kind: "substrate.reamde.dev/llm/thread",
+                properties: {
+                  mode: "chat",
+                  status: "ok",
+                  subject: "Has a subject already",
+                  agent: { ref: "substrate.reamde.dev/core/agent/helper" },
+                },
+                labels: {},
+                version: 1,
+                createdAt: "2026-09-25T10:00:00Z",
+                updatedAt: "2026-09-25T10:00:00Z",
+              },
+            ],
+          }),
+          { status: 200 }
+        )
+      }
+      return new Response(JSON.stringify({ records: [] }), { status: 200 })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    renderPage("")
+    await act(() => new Promise((r) => setTimeout(r, 20)))
+    const messageCalls = fetchMock.mock.calls.filter(([u]) =>
+      String(u).includes("llm%2Fmessage")
+    )
+    expect(messageCalls).toHaveLength(0)
   })
 })

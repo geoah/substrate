@@ -109,6 +109,10 @@ const READERS: Record<string, Partial<Record<Used, Use[]>>> = {
     fetchRecordsPage: [
       { by: "walkPages", why: "the llm/model records, read whole" },
       { by: "walkPages", why: "an agent's llm/agentbudget, read whole" },
+      {
+        by: "startOverWhenRefused",
+        why: "earlier pages of a thread's transcript",
+      },
     ],
   },
   "src/lib/api/alerts.ts": {
