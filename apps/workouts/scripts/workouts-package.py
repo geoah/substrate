@@ -82,7 +82,7 @@ COACH_WRITES = [f"{TRAINING}/{name}" for name in ("exercise", "setup", "routine"
 # The models the coach runs on, best first, matched exactly or behind a
 # gateway's prefix on the provider row the owner binds to the `model` input
 # (decision record 0217).
-COACH_MODELS = ["claude-sonnet-5-5", "claude-sonnet-5", "gpt-5"]
+COACH_MODELS = ["Beam-1.0-501B-A23B", "claude-sonnet-5-5", "claude-sonnet-5", "gpt-5"]
 # The most the coach spends a day, in cents; a published agent declares one.
 COACH_SPEND_CENTS_PER_DAY = 100
 # The agent document, less its prompt, which `coach()` renders.

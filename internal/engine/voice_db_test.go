@@ -130,7 +130,7 @@ func TestVoiceDailyRollingThreadAndTextContinuation(t *testing.T) {
 	}
 
 	fake := newFakeLLM(t)
-	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithTestLiveDialer(dialer))
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(dialer))
 	ds.mu.Lock()
 	ds.skipThreadTitles = true
 	ds.mu.Unlock()
@@ -242,7 +242,7 @@ func TestVoiceAskMossDualBrain(t *testing.T) {
 	}
 
 	fake := newFakeLLM(t)
-	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithTestLiveDialer(dialer))
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(dialer))
 	ds.mu.Lock()
 	ds.skipThreadTitles = true
 	ds.mu.Unlock()
@@ -315,7 +315,7 @@ func TestVoiceSpokenApprovalAndDenial(t *testing.T) {
 		return up, nil
 	}
 
-	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithTestLiveDialer(dialer))
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(dialer))
 	ctx := context.Background()
 	_, _ = ds.Patch(ctx, substrate.ActorPerson, typeProvider, "gemini", substrate.PatchInput{
 		Properties: map[string]any{"apiKey": "owner-gemini-key"},
@@ -414,7 +414,7 @@ func TestVoiceBargeInPersistsCutByAndSpokenMs(t *testing.T) {
 		return up, nil
 	}
 
-	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithTestLiveDialer(dialer))
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(dialer))
 	ctx := context.Background()
 	_, _ = ds.Patch(ctx, substrate.ActorPerson, typeProvider, "gemini", substrate.PatchInput{
 		Properties: map[string]any{"apiKey": "owner-gemini-key"},
@@ -508,6 +508,7 @@ func TestVoiceOperatorBillingSlotVoice(t *testing.T) {
 
 	ds := openInternalDataset(t,
 		WithLLMProviderSeed(true),
+		WithRecordSeed(true),
 		WithOperatorDefaults(cfg, "ExampleVoice"),
 		WithTestLiveDialer(dialer),
 	)
@@ -561,7 +562,7 @@ func TestVoiceFastQueryPersistsNativeToolRows(t *testing.T) {
 		return up, nil
 	}
 
-	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithTestLiveDialer(dialer))
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(dialer))
 	ctx := context.Background()
 	_, _ = ds.Patch(ctx, substrate.ActorPerson, typeProvider, "gemini", substrate.PatchInput{
 		Properties: map[string]any{"apiKey": "owner-gemini-key"},
@@ -644,7 +645,7 @@ func TestVoiceAskMossContinuesWithoutDuplicateUserRow(t *testing.T) {
 	}
 
 	fake := newFakeLLM(t)
-	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithTestLiveDialer(dialer))
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(dialer))
 	ds.mu.Lock()
 	ds.skipThreadTitles = true
 	ds.mu.Unlock()
@@ -717,7 +718,7 @@ func TestVoiceApprovalResolvedViaUI(t *testing.T) {
 	}
 
 	fake := newFakeLLM(t)
-	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithTestLiveDialer(dialer))
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(dialer))
 	ds.mu.Lock()
 	ds.skipThreadTitles = true
 	ds.mu.Unlock()

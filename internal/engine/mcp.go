@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -536,6 +537,20 @@ func (l *agentLoop) addMCPTools(ctx context.Context) error {
 	return nil
 }
 
+// matchMCPToolName reports whether name equals any pattern or matches it as
+// a shell-style glob (ignoring malformed patterns).
+func matchMCPToolName(patterns []string, name string) bool {
+	for _, p := range patterns {
+		if p == name {
+			return true
+		}
+		if matched, err := path.Match(p, name); err == nil && matched {
+			return true
+		}
+	}
+	return false
+}
+
 // evaluateMCPToolPolicy checks one remote MCP tool against the server policy
 // and optional agent effect ceiling.
 // Precedence:
@@ -547,7 +562,7 @@ func (l *agentLoop) addMCPTools(ctx context.Context) error {
 //     and requires approval: required unless overridden
 //  5. ceiling (from agent toolsFrom.effect) must permit the resulting effect
 func evaluateMCPToolPolicy(pol map[string]any, rt mcp.RemoteTool, ceiling []string) (allowed bool, effect, approval string) {
-	if slices.Contains(anyStrings(pol["deniedTools"]), rt.Name) {
+	if matchMCPToolName(anyStrings(pol["deniedTools"]), rt.Name) {
 		return false, "", ""
 	}
 	mode, _ := pol["mode"].(string)
@@ -570,7 +585,7 @@ func evaluateMCPToolPolicy(pol map[string]any, rt mcp.RemoteTool, ceiling []stri
 		}
 	}
 
-	isExplicitRead := slices.Contains(allowedList, rt.Name) && !rt.Annotations.DestructiveHint
+	isExplicitRead := matchMCPToolName(allowedList, rt.Name) && !rt.Annotations.DestructiveHint
 	isHintRead := trustRO && rt.Annotations.ReadOnlyHint && !rt.Annotations.DestructiveHint
 
 	switch mode {

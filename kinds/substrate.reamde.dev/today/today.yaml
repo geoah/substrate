@@ -277,7 +277,10 @@ data:
   # `tasks/list` sources/title/people and same-day calendar clashes.
   # 15 (2026-12-08): preparer takes read-only remote MCP tools (`toolsFrom:
   # [{mcp: "*", effect: [read]}]`).
-  version: 15
+  # 16 (2026-12-11): add Beam-1.0-501B-A23B first in models for the today
+  # agents, and let solo structured Ashby interview bookings qualify for
+  # meeting preparation in `prepare.a_meeting`.
+  version: 16
 ---
 # ---- the bundle document: the install unit ------------------------------------
 # Thirteen kinds, eight functions and three agents. The triggers (triggers.yaml)

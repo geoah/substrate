@@ -252,8 +252,8 @@ func TestCreationSeedsTheAssistantAndNoSample(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the shipped assistant: %v", err)
 	}
-	if got := fmt.Sprint(moss.Properties["provider"]); !strings.Contains(got, "anthropic") {
-		t.Fatalf("Moss's provider = %v, want anthropic", moss.Properties["provider"])
+	if got := fmt.Sprint(moss.Properties["runsOn"]); !strings.Contains(got, "reflection:beam-1-0-501b-a23b") || !strings.Contains(got, "anthropic:claude-opus-5-5") {
+		t.Fatalf("Moss's runsOn = %v, want reflection:beam-1-0-501b-a23b and anthropic:claude-opus-5-5", moss.Properties["runsOn"])
 	}
 	page, err := ds.List(ctx, substrate.Query{Filter: substrate.Filter{Kinds: []string{"substrate.reamde.dev/core/agent"}}, First: 50})
 	if err != nil {

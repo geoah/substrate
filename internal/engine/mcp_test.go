@@ -100,6 +100,23 @@ func TestEvaluateMCPToolPolicy(t *testing.T) {
 	if ok, ef, _ := evaluateMCPToolPolicy(rwPol, mutTool, []string{vocabulary.FunctionEffectRead, vocabulary.FunctionEffectExternal}); !ok || ef != vocabulary.FunctionEffectExternal {
 		t.Fatalf("expected ceiling containing external to admit mutTool, got ok=%v ef=%q", ok, ef)
 	}
+
+	// Wildcard/glob patterns in allowedTools and deniedTools.
+	globPol := map[string]any{
+		"mode":              "readonly",
+		"trustReadOnlyHint": false,
+		"allowedTools":      []any{"get_*", "list_*", "[invalid"},
+		"deniedTools":       []any{"get_secret_*"},
+	}
+	if ok, ef, ap := evaluateMCPToolPolicy(globPol, mcp.RemoteTool{Name: "get_candidate"}, nil); !ok || ef != vocabulary.FunctionEffectRead || ap != mcpApprovalNone {
+		t.Fatalf("glob allowed tool got (%v, %q, %q), want (true, read, none)", ok, ef, ap)
+	}
+	if ok, _, _ := evaluateMCPToolPolicy(globPol, mcp.RemoteTool{Name: "get_secret_token"}, nil); ok {
+		t.Fatal("expected deniedTools glob to override allowedTools glob")
+	}
+	if ok, _, _ := evaluateMCPToolPolicy(globPol, mcp.RemoteTool{Name: "create_note"}, nil); ok {
+		t.Fatal("expected non-matching tool to be denied under readonly glob policy")
+	}
 }
 
 func TestWrapAndScrubMCPResult(t *testing.T) {
