@@ -102,6 +102,7 @@ public enum TodayKinds {
     public static let t3Send = "~/t3/send"
 
     /// The assistants and specialized subagents.
+    public static let investigator = "~/prep/investigator"
     public static let assistant = "\(authority)/assistant/moss"
     public static let architect = "\(authority)/assistant/architect"
     public static let librarian = "\(authority)/assistant/librarian"

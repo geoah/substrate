@@ -1916,6 +1916,7 @@ public struct ScheduledActionItem: Codable, Equatable, Hashable, Sendable, Ident
 
 /// Request envelope for invoking `~/t3/start` or `~/t3/send`.
 public struct T3Dispatch: Codable, Equatable, Sendable {
+    public var workVersion: Int?
     public var id: String
     public var callable: String
     public var input: JSONObject

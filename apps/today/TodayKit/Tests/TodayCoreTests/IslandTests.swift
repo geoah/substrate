@@ -650,6 +650,8 @@ struct IslandSourceTests {
         fresh.t3Start = false
         fresh.t3Send = false
         fresh.actionFunctions = [:]
+        #expect(fresh.stale(at: Date()) && fresh.investigator == nil)
+        fresh.investigator = false
         #expect(!fresh.stale(at: Date()))
         var upgrading = fresh
         upgrading.present = [TodayKinds.session]
@@ -1587,5 +1589,112 @@ struct TaskActionTests {
         await harness.send(.decideDeployment(decision, approve: true))
         let entry = try #require(writes(harness).flatMap(\.entries).first)
         #expect(entry.recordID == "ok" && entry.kind == TodayKinds.approval && entry.baseVersion == 7 && entry.properties?["state"] == "approved")
+    }
+}
+
+@Suite("Task work providers")
+struct TaskProviderTests {
+    @Test func discoverReadOnlyInvestigator() async throws {
+        for model in ["reflection/Beam-1.0-501B-A23B", "unexpected"] {
+            let stub = StubTransport()
+            stub.on(
+                "GET", "/api/v1/substrate.reamde.dev/core/kind/~%2Fprep%2Fattachment",
+                json: #"{"kind":"substrate.reamde.dev/core/kind","id":"~/prep/attachment","properties":{}}"#)
+            stub.on(
+                "GET", "/api/v1/substrate.reamde.dev/core/agent/~%2Fprep%2Finvestigator",
+                json: """
+                    {"id":"~/prep/investigator","kind":"substrate.reamde.dev/core/agent","properties":{
+                      "provider":{"ref":"substrate.reamde.dev/llm/provider/litellm"},"model":"\(model)",
+                      "tools":[{"function":{"ref":"substrate.reamde.dev/core/function/substrate.reamde.dev/core/query"}}]}}
+                    """)
+            let client = SubstrateClient(server: try #require(TodayFixtures.server), token: "test", transport: stub)
+            let discovery = try await TodayReads.discover(client, now: TodayFixtures.at("11:30"))
+            #expect(discovery.investigator == (model != "unexpected"))
+        }
+    }
+
+    @Test func onlyNamedProjectsAndVerifiedAgentAreOffered() async throws {
+        let clock = TestClock(now: TodayFixtures.at("11:30"))
+        let transport = StubTransport()
+        let url = "/api/v1/substrate.reamde.dev/core/function/~%2Ft3%2Fstart/call"
+        let target = TodayKinds.task + "/work"
+        transport.on(
+            "POST", url, status: 200,
+            json: """
+                {"output":{"state":"queued","receipt":"~/t3/launch/id","project":"store","task":"\(target)"},"effects":1}
+                """)
+        let client = SubstrateClient(server: try #require(TodayFixtures.server), token: "test", transport: transport)
+        let env = AppEnvironment.testing(clock: clock, transport: transport, client: .fixed(client))
+        let harness = ControllerHarness(TodayFixtures.app, clock: clock, environment: env, performsEffects: false)
+        await startLoad(harness, "11:30") { state in
+            var discovery = TodayFixtures.discovery
+            discovery.investigator = true
+            discovery.actionFunctions = [
+                TodayKinds.t3Start: .init(
+                    id: TodayKinds.t3Start, approval: "required",
+                    arguments: [
+                        .init(name: "project", type: "enum", enumValues: ["store", "store", "tools", "../else"]), .init(name: "task"), .init(name: "list"),
+                        .init(name: "prompt"),
+                    ])
+            ]
+            state.discovery = discovery
+            state.linked.records[target] = Record(
+                id: "work", kind: TodayKinds.task, properties: ["name": "Verify receipts", "status": "open", "list": .string(TodayKinds.list + "/shop")],
+                version: 5)
+        }
+        let app = await harness.presentation
+        let context = try #require(app.island.taskContexts["work"])
+        #expect(context.offers.map(\.label) == ["Investigate with Mneme", "T3 · store", "T3 · tools"])
+        let first = try #require(context.offers.first)
+        guard case let .conversation(door) = first.destination else {
+            Issue.record("Missing investigation")
+            return
+        }
+        #expect(door.agent == TodayKinds.investigator && door.about == [target] && door.scope == "investigate:work" && door.appendsDraft == true)
+        await harness.send(.startWork(first, prompt: "This cannot start a session."))
+        let stale = WorkOffer(
+            task: "work", version: 4, cardVersion: nil, label: "T3 · store", destination: .session(project: "store"), prompt: "Verify receipts")
+        await harness.send(.startWork(stale, prompt: "Stale"))
+        #expect(
+            !harness.effects.contains {
+                if case .callT3 = $0 { return true }
+                return false
+            })
+        let selected = try #require(context.offers.first { $0.destination == .session(project: "store") })
+        await harness.send(.startWork(selected, prompt: "Capture the test receipt"))
+        await harness.send(.startWork(selected, prompt: "Do not double launch"))
+        for effect in harness.effects {
+            if case .callT3 = effect, case let .once(work) = TodayFixtures.app.perform(effect, in: env), let event = await work() {
+                await harness.deliver(event)
+            }
+        }
+        let sent = transport.sent("POST", url)
+        #expect(sent.count == 1)
+        let json = try JSONValue(data: try #require(sent.first?.httpBody))
+        #expect(json["input"]?["task"]?.text == target && json["input"]?["list"]?.text == TodayKinds.list + "/shop")
+        #expect(json["input"]?["prompt"] == "Capture the test receipt" && json["input"]?["project"] == "store")
+        #expect(await harness.state.deliveries?["work"]?.queued == true)
+        #expect(writes(harness).isEmpty)
+    }
+
+    @Test func sessionIDsStayWithTheirProvider() throws {
+        let link = "https://app.t3.codes/threads/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/thread:123"
+        func session(_ tool: String, _ url: String, _ id: String = "") throws -> AgentSession {
+            try #require(
+                AgentSession(
+                    Record(
+                        id: "one", kind: TodayKinds.session,
+                        properties: ["tool": .string(tool), "name": "Fix", "state": "waiting", "url": .string(url), "threadID": .string(id)], version: 1)))
+        }
+        let one = try session("t3", link)
+        let two = try session("t3", link.replacingOccurrences(of: "aaaaaaaa", with: "bbbbbbbb"))
+        #expect(one.resolvedThreadID == "thread:123")
+        #expect(
+            T3Provider.routing(thread: "thread:123", sessions: [one], arguments: ["environmentId"])?["environmentId"] == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+        #expect(T3Provider.routing(thread: "thread:123", sessions: [one], arguments: []) == nil)
+        #expect(T3Provider.routing(thread: "thread:123", sessions: [one, two], arguments: ["environmentId"]) == nil)
+        #expect(try session("other", link, "x").resolvedThreadID == nil)
+        #expect(try session("T3", link, "different").resolvedThreadID == nil)
+        #expect(try session("T3", "https://example.test/t3/other").resolvedThreadID == nil)
     }
 }

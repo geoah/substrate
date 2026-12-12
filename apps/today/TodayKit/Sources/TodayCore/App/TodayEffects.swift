@@ -464,7 +464,16 @@ public extension TodayApp {
                     client, dispatch.callable, input: dispatch.input, key: dispatch.idempotencyKey,
                     timeout: Functions.postTimeout, app: Self.appName)
                 switch result {
-                case .success:
+                case let .success(response):
+                    if dispatch.workVersion != nil {
+                        guard response.output["state"]?.text == "queued",
+                            response.output["receipt"]?.text?.hasPrefix("~/t3/launch/") == true,
+                            response.output["project"]?.text == dispatch.input["project"]?.text,
+                            response.output["task"]?.text == dispatch.input["task"]?.text
+                        else {
+                            return .t3Dispatched(id: dispatch.id, error: "Receipt unconfirmed. Check work sessions before retrying.")
+                        }
+                    }
                     return .t3Dispatched(id: dispatch.id, error: nil)
                 case .failure(.refused) where dispatch.fallbackInput != nil:
                     if let fallback = dispatch.fallbackInput {

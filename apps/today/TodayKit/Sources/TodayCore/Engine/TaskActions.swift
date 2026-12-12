@@ -84,7 +84,7 @@ extension DayEngine {
     }
 
     func deployments(for task: TaskItem) -> [DeploymentDecision] {
-        guard day.reachable, task.isOpen, closureRequest(for: task) == nil else { return [] }
+        guard !day.approvals.isEmpty, day.reachable, task.isOpen, closureRequest(for: task) == nil else { return [] }
         return day.approvals.compactMap { approval in
             guard approval.isPending, let fn = approval.function?.removingPercentEncoding,
                 let id = fn.split(separator: "/").last, id == "approvedeployment",

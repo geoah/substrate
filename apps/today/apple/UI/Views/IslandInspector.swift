@@ -978,15 +978,8 @@ struct IslandDetailPanel: View {
                         TaskDeploymentControls(decision: decision).id(decision)
                     }
                 }
-                if let brief = taskContext?.agentBrief, let door = resolvedChatDoor, door.sends, let draftChat = pane.draftChat {
-                    Button {
-                        var destination = door
-                        destination.appendsDraft = true
-                        draftChat(destination, brief)
-                    } label: {
-                        Label("Brief an agent", systemImage: "sparkles")
-                    }
-                    .buttonStyle(.today(.secondary))
+                if let context = taskContext {
+                    TaskWorkControls(context: context).id(context.id)
                 }
                 detailProjectRow(
                     itemTitle: page.title,
@@ -3508,6 +3501,65 @@ private struct TaskDeploymentControls: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Revision \(decision.revision) via \(decision.function)")
+        }
+    }
+}
+
+private struct TaskWorkControls: View {
+    @Environment(\.pane) private var pane
+    @Environment(\.sizes) private var sizes
+    let context: TaskInlineContext
+    @State private var selected: WorkOffer?
+    @State private var drafts: [String: String] = [:]
+    @State private var confirming = false
+
+    var body: some View {
+        let specialized = context.actions.contains { $0.id == "work-evidence" || $0.id == "work-reply" }
+        let visible = context.offers.filter { offer in
+            switch offer.destination {
+            case .conversation: return !specialized && pane.draftChat != nil
+            case .session: return context.delivery == nil
+            }
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            if let delivery = context.delivery, context.sessions.isEmpty {
+                Label(delivery.label + (delivery.queued ? " queued" : " sending…"), systemImage: "clock")
+                    .font(sizes.text.footnote)
+            }
+            if !visible.isEmpty {
+                Menu {
+                    ForEach(visible) { offer in
+                        Button(offer.label) {
+                            switch offer.destination {
+                            case let .conversation(door): pane.draftChat?(door, offer.prompt)
+                            case .session: selected = offer
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Brief an agent", systemImage: "sparkles")
+                }
+                .fixedSize()
+            }
+            if let selected, visible.contains(selected) {
+                let text = Binding(get: { drafts[selected.id] ?? selected.prompt }, set: { drafts[selected.id] = $0 })
+                Text(selected.label).font(sizes.text.bodyStrong)
+                TextField("Describe the work", text: text, axis: .vertical)
+                    .lineLimit(3 ... 9).textFieldStyle(.roundedBorder)
+                Text("This starts a linked session. The task stays open.")
+                    .font(sizes.text.footnote).foregroundStyle(.inkSecond)
+                WrapLayout(spacing: 8) {
+                    Button("Start session…") { confirming = true }
+                        .buttonStyle(.today(.primary))
+                        .disabled(text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || text.wrappedValue.utf8.count > 16000)
+                    Button("Cancel") { self.selected = nil }.buttonStyle(.today(.secondary))
+                }.confirmationDialog("Start in \(selected.label)?", isPresented: $confirming, titleVisibility: .visible) {
+                    Button("Start session") { pane.send(.startWork(selected, prompt: text.wrappedValue)) }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text(text.wrappedValue)
+                }
+            }
         }
     }
 }

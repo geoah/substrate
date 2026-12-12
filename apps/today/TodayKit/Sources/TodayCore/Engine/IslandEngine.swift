@@ -1158,6 +1158,7 @@ extension DayEngine {
             agentBrief: agentBrief,
             conversations: conversations
         )
+        result.offers = offers(for: task, context: result)
         result.review = reviewTarget(task)
         result.deploymentDecisions = deployments(for: task)
         return result

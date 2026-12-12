@@ -208,7 +208,7 @@ struct IslandContextActionsBar: View {
                     }
                 }
 
-                ForEach(actions) { action in
+                ForEach(actions.filter { ($0.id != "work-reply" && $0.id != "work-evidence") || investigation($0) != nil }) { action in
                     if action.kind == .openurl {
                         let isPR = action.url?.contains("/pull/") == true
                         IslandExternalLinkChip(
@@ -236,6 +236,16 @@ struct IslandContextActionsBar: View {
                 }
             }
         }
+    }
+
+    private func investigation(_ action: ContextAttachment.Action) -> ChatDoor? {
+        guard pane.draftChat != nil, let target = recordPath, target.hasPrefix(TodayKinds.task + "/"),
+            let context = app.island.taskContexts[String(target.dropFirst(TodayKinds.task.count + 1))]
+        else { return nil }
+        for offer in context.offers where offer.version == action.payload?["taskVersion"]?.int {
+            if case let .conversation(door) = offer.destination, door.agent == TodayKinds.investigator { return door }
+        }
+        return nil
     }
 
     private func execute(_ action: ContextAttachment.Action) {
@@ -272,10 +282,7 @@ struct IslandContextActionsBar: View {
                     card.target == target, card.id == "work-" + task, card.phase == .live, card.status == .ready,
                     card.actions.contains(action)
                 else { return }
-                var door = ChatDoor(
-                    scope: "investigate:" + task, agent: "~/prep/investigator", thread: nil,
-                    name: "Mneme · " + title, sends: true, about: [target, card.path])
-                door.appendsDraft = true
+                guard let door = investigation(action) else { return }
                 draftChat(door, prompt)
                 return
             }

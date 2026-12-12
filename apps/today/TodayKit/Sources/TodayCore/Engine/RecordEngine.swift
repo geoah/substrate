@@ -320,7 +320,7 @@ extension DayEngine {
 
     func closureRequest(for task: TaskItem) -> Suggestion? {
         guard task.isProposed || task.isOpen else { return nil }
-        return day.suggestions.first { $0.target == task.path && $0.closingStatus != nil }
+        return closureSuggestionsByTarget[task.path]
     }
 
     func closureProposal(for task: TaskItem) -> TaskClosureProposal? {

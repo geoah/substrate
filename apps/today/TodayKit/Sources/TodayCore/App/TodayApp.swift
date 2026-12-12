@@ -185,6 +185,7 @@ public struct TodayApp: LinkedRecordsApp {
         public var reachable = true
         /// Each area of the repository's folder and its size, nil until read.
         public var usage: [AreaUsage]?
+        public var deliveries: [String: WorkDelivery]?
         public var reviews: [String: ReviewState]?
         public var problem: String?
         /// The newer build the updater offers, which About shows.

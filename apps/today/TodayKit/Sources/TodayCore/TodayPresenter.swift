@@ -69,6 +69,9 @@ public enum TodayPresenter {
         out.runs = engine.agentRuns
         out.server = day.server
         out.island = engine.island(pane: out.pane, runs: out.runs)
+        for (task, delivery) in state.deliveries ?? [:] where day.task(task)?.version == delivery.version {
+            out.island.taskContexts[task]?.delivery = delivery
+        }
         if let reviews = state.reviews {
             for (id, context) in out.island.taskContexts {
                 if let target = context.review { out.island.taskContexts[id]?.reviewState = reviews[target.id] }

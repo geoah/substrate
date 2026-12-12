@@ -650,6 +650,8 @@ struct StepWriteTests {
         fresh.t3Send = false
         #expect(fresh.stale(at: Date()) && fresh.actionFunctions == nil)
         fresh.actionFunctions = [:]
+        #expect(fresh.stale(at: Date()) && fresh.investigator == nil)
+        fresh.investigator = false
         #expect(!fresh.stale(at: Date()) && fresh.steps)
     }
 }

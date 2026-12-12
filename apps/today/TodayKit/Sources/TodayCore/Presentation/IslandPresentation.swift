@@ -683,6 +683,8 @@ public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
     public var actions: [ContextAttachment.Action] = []
     public var summary: String?
     public var badge: String?
+    public var delivery: WorkDelivery?
+    public var offers: [WorkOffer] = []
     public var review: TaskReview?
     public var reviewState: ReviewState?
     public var deploymentDecisions: [DeploymentDecision] = []
@@ -726,6 +728,8 @@ public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
         actions = try values.decodeIfPresent([ContextAttachment.Action].self, forKey: .actions) ?? []
         summary = try values.decodeIfPresent(String.self, forKey: .summary)
         badge = try values.decodeIfPresent(String.self, forKey: .badge)
+        delivery = try values.decodeIfPresent(WorkDelivery.self, forKey: .delivery)
+        offers = try values.decodeIfPresent([WorkOffer].self, forKey: .offers) ?? []
         review = try values.decodeIfPresent(TaskReview.self, forKey: .review)
         reviewState = try values.decodeIfPresent(ReviewState.self, forKey: .reviewState)
         deploymentDecisions = try values.decodeIfPresent([DeploymentDecision].self, forKey: .deploymentDecisions) ?? []

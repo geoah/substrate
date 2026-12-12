@@ -43,10 +43,15 @@ import TodayCore
         state.discovery = TodayCore.Discovery(
             present: TodayKinds.linkable, attachmentKind: "~/prep/attachment", t3Start: true, t3Send: true,
             actionFunctions: [
-                TodayKinds.t3Start: .init(id: TodayKinds.t3Start, effect: "external", approval: "required"),
+                TodayKinds.t3Start: .init(
+                    id: TodayKinds.t3Start, effect: "external", approval: "required",
+                    arguments: [
+                        .init(name: "project", type: "enum", enumValues: ["store"]), .init(name: "task"), .init(name: "prompt"),
+                    ]),
                 TodayKinds.githubRefresh: .init(id: TodayKinds.githubRefresh), "~/prep/taskcontext": .init(id: "~/prep/taskcontext"),
                 TodayKinds.githubSubmitReview: .init(id: TodayKinds.githubSubmitReview, approval: "required"),
             ])
+        state.discovery?.investigator = true
         let task = Record(
             id: "compare", kind: TodayKinds.task,
             properties: ["name": "Verify the checkout fix", "status": "open", "list": .string("\(TodayKinds.list)/lantern")], version: 1)
@@ -95,6 +100,7 @@ import TodayCore
         #expect(app.island.taskContexts["compare"]?.agentBrief?.contains("Capture the receipt") == true)
         let actions = PaneActions(chat: { _, _ in }, draftChat: { _, _ in })
         #expect(app.island.taskContexts["pr"]?.review?.number == 42)
+        #expect(app.island.taskContexts["compare"]?.offers.count == 2)
         for (name, route) in [("task", TodayRoute.task("compare")), ("project", .project("lantern")), ("review", .task("pr"))] {
             let panel = IslandDetailPanel(app: app, detail: .route(route), close: {})
                 .environment(PaneViewState(showsDone: false))

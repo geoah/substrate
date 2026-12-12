@@ -30,6 +30,8 @@ public extension TodayApp {
                 next.projectsOpened = []
                 next.exchanges = []
                 next.threads = [:]
+                next.reviews = nil
+                next.deliveries = nil
             // Back in front, or linked again: what could not be read is asked for again.
             case .foregrounded, .linked: next.sourcesFailed = []
             default: break
@@ -226,9 +228,15 @@ public extension TodayApp {
             next.reviews?[review.id] = .posting
         case let .reviewReturned(review, error):
             next.reviews?[review.id] = error.map(ReviewState.failed) ?? .submitted
-        case .t3Dispatching:
-            break
-        case let .t3Dispatched(_, error):
+        case let .t3Dispatching(dispatch):
+            if let version = dispatch.workVersion, let task = dispatch.taskID {
+                if next.deliveries == nil { next.deliveries = [:] }
+                next.deliveries?[task] = WorkDelivery(dispatch: dispatch.id, version: version, label: dispatch.label, queued: false)
+            }
+        case let .t3Dispatched(id, error):
+            if let task = next.deliveries?.first(where: { $0.value.dispatch == id })?.key {
+                if error == nil { next.deliveries?[task]?.queued = true } else { next.deliveries?[task] = nil }
+            }
             if let error, !error.isEmpty { next.problem = error }
         }
         followStart(event, to: &next, from: previous)

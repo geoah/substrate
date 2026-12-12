@@ -677,6 +677,20 @@ public extension TodayApp {
         case let .toggleScheduledAction(id, version, enabled):
             guard day.discovery.scheduledActions == true || day.scheduledActions.contains(where: { $0.id == id }) else { break }
             wrote(writes.toggleScheduledAction(id: id, version: version, enabled: enabled))
+        case let .startWork(offer, prompt):
+            let brief = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !brief.isEmpty, brief.utf8.count <= 16000,
+                let task = day.task(offer.task),
+                let candidate = engine.taskInlineContext(for: task, sessions: engine.sessions).offers.first(where: { $0 == offer }),
+                case let .session(project) = candidate.destination
+            else {
+                out.append(.t3Dispatched(id: offer.id, error: "The task or its available agents changed. Review it again before sending."))
+                break
+            }
+            if state.deliveries?[task.id]?.version == task.version { break }
+            dispatchT3(
+                callable: TodayKinds.t3Start, label: offer.label, baseInput: ["project": .string(project), "prompt": .string(brief)], primaryKey: project,
+                prompt: brief, taskID: task.id, listID: task.list, day: day, state: state, out: &out, workVersion: task.version)
         case let .startT3Session(project, prompt, taskID, listID):
             let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedPrompt.isEmpty,
@@ -693,10 +707,17 @@ public extension TodayApp {
             let declaredArgs = Set(day.discovery.actionFunctions?[TodayKinds.t3Send]?.arguments.map(\.name) ?? [])
             let threadKey = ["thread_id", "threadId", "threadID", "thread"].first(where: { declaredArgs.contains($0) }) ?? "threadId"
             let promptKey = ["prompt", "message", "text"].first(where: { declaredArgs.contains($0) }) ?? "prompt"
+            guard var input = T3Provider.routing(thread: threadID, sessions: engine.sessions, arguments: declaredArgs) else {
+                out.append(.t3Dispatched(id: threadID, error: "Couldn’t confirm the T3 environment. Open the session to follow up."))
+                break
+            }
+            input[threadKey] = .string(threadID)
+            input[promptKey] = .string(trimmedPrompt)
+            let recipient = input["environmentId"]?.text.map { $0 + "/" + threadID } ?? threadID
             dispatchT3(
                 callable: TodayKinds.t3Send, label: "Follow up in T3",
-                baseInput: [threadKey: .string(threadID), promptKey: .string(trimmedPrompt)],
-                primaryKey: threadID, prompt: trimmedPrompt, taskID: taskID, listID: listID,
+                baseInput: input,
+                primaryKey: recipient, prompt: trimmedPrompt, taskID: taskID, listID: listID,
                 day: day, state: state, out: &out)
         case let .runAttachment(id, version):
             let existing = day.attachments.first { $0.id == id }
@@ -860,7 +881,7 @@ public extension TodayApp {
         listID: String?,
         day: Day,
         state: State,
-        out: inout [Event]
+        out: inout [Event], workVersion: Int? = nil
     ) {
         let key = T3Dispatch.deterministicKey(
             callable: callable, primary: primaryKey, secondary: taskID, tertiary: listID, prompt: prompt)
@@ -888,9 +909,10 @@ public extension TodayApp {
             if input != baseInput { fallback = baseInput }
         }
 
-        let dispatch = T3Dispatch(
+        var dispatch = T3Dispatch(
             id: key, callable: callable, input: input, fallbackInput: fallback,
             idempotencyKey: key, label: label, taskID: taskID, listID: listID)
+        dispatch.workVersion = workVersion
         out.append(.t3Dispatching(dispatch))
     }
 }
