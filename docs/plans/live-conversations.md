@@ -52,6 +52,11 @@ events must never create a second history. Refresh on committed changes,
 never on microphone level, playback ticks or partial words. A draft stays
 with its author until the voice transport is ready to send it.
 
+Both browser surfaces use the same [web kit client](../../apps/kit/web/client/README.md#live-voice-in-a-chat-thread)
+for capture, resampling, playback, the WebSocket and event handling. The
+Apple app keeps its native audio engine and the same server protocol.
+A companion can implement that protocol without shipping either UI.
+
 The provider call identifies a handoff. Within it, each Moss tool call
 has its own transcript id. Two searches can finish in reverse order.
 Show what is running in the present tense, using the same language for

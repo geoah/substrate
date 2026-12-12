@@ -38,9 +38,7 @@ describe("voice binary frame protocol", () => {
     expect(path).toBe(
       "/api/v1/substrate.reamde.dev/core/agent/substrate.reamde.dev%2Fassistant%2Fmoss/voice"
     )
-    expect(
-      toWebSocketURL("https://home.example.com", `${path}?ticket=abc`)
-    ).toBe(
+    expect(toWebSocketURL(`https://home.example.com${path}?ticket=abc`)).toBe(
       "wss://home.example.com/api/v1/substrate.reamde.dev/core/agent/substrate.reamde.dev%2Fassistant%2Fmoss/voice?ticket=abc"
     )
   })

@@ -43,10 +43,11 @@ export default defineConfig({
   server: {
     // The shipped declarations are the fixtures a rendering suite holds every
     // kind to; a jsdom suite loads them through the same checked file access
-    // the dev server uses, so the two directories are named beside the root.
+    // the dev server uses. The linked browser client also lives outside the root.
     fs: {
       allow: [
         searchForWorkspaceRoot(process.cwd()),
+        path.resolve(import.meta.dirname, "../../apps/kit/web/client/src"),
         path.resolve(import.meta.dirname, "../../kinds"),
         path.resolve(import.meta.dirname, "../../samples"),
       ],

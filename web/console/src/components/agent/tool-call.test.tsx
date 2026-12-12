@@ -120,6 +120,38 @@ function reviewLink(container: HTMLElement): HTMLAnchorElement | null {
 }
 
 describe("the tool line", () => {
+  it("never reports a canceled deletion as completed", () => {
+    renderCard(
+      call({
+        name: "write",
+        arguments:
+          '{"op":"delete","kind":"crew.test.dev/crew/widget","id":"w1"}',
+        ok: true,
+        job: "canceled",
+        output: '{"status":"canceled"}',
+      })
+    )
+    expect(screen.getByText("Requested a deletion")).toBeTruthy()
+    expect(screen.getByText("Canceled")).toBeTruthy()
+    expect(screen.queryByLabelText("Done")).toBeNull()
+  })
+
+  it("uses present tense until a background call has a result", () => {
+    renderCard(
+      call({
+        name: "query",
+        arguments: '{"q":"lemon cake"}',
+        job: "working",
+        ok: true,
+        output: '{"status":"working"}',
+      })
+    )
+    expect(screen.getByRole("status").textContent).toContain(
+      "Searching for “lemon cake”"
+    )
+    expect(screen.getByText("Working in the background")).toBeTruthy()
+    expect(screen.queryByLabelText("Done")).toBeNull()
+  })
   it("carries a settled propose's suggestion: the change in words and its decisions", () => {
     const { container } = renderCard(call(), request)
     expect(screen.getByText("Suggested a change")).toBeTruthy()
@@ -375,9 +407,7 @@ describe("the tool line", () => {
       ok: undefined,
     })
     const { rerender } = render(tree(running))
-    fireEvent.click(
-      screen.getByRole("button", { name: /Changed the name of a widget/ })
-    )
+    fireEvent.click(screen.getByRole("button", { name: /Updating a record/ }))
     expect(screen.getByText("Waiting for the result")).toBeTruthy()
     // The answer names its record without a heading, so the card reads one.
     rerender(

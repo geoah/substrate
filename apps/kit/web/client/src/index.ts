@@ -83,3 +83,21 @@ export type {
   AuthorizationDetail,
   AuthorizationSetup,
 } from "./authorizations"
+export {
+  VoiceClient,
+  INITIAL_VOICE_SNAPSHOT,
+  fetchVoiceCapabilities,
+  visibleVoiceWork,
+} from "./voice/client"
+export type {
+  VoiceClientOptions,
+  VoiceClientSnapshot,
+  VoicePhase,
+  VoiceWork,
+} from "./voice/client"
+export type {
+  VoiceAgentCapability,
+  VoiceClientTool,
+  VoicePendingApproval,
+  VoiceTranscriptEntry,
+} from "./voice/protocol"

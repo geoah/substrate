@@ -304,7 +304,7 @@ describe("Conversation", () => {
         args: '{"q":"cups"}',
       })
     )
-    expect(screen.getByText("Searched for “cups”")).toBeTruthy()
+    expect(screen.getByText("Searching for “cups”…")).toBeTruthy()
   })
 
   it("sends a handed-over question once, on open", () => {

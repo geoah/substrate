@@ -1,5 +1,7 @@
 import { useSubstrate } from "@substrate/react"
 import {
+  Bell,
+  BellOff,
   Check,
   Mic,
   MicOff,
@@ -7,51 +9,59 @@ import {
   PhoneOff,
   RefreshCw,
   Send,
-  Sparkles,
+  LoaderCircle,
   X,
 } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { VoiceOrb } from "./components/VoiceOrb"
 import {
   fetchVoiceCapabilities,
+  visibleVoiceWork,
+  INITIAL_VOICE_SNAPSHOT,
   VoiceClient,
-  type VoiceClientSnapshot,
-} from "./voice/client"
-import type { VoiceAgentCapability } from "./voice/protocol"
+  type VoiceAgentCapability,
+  type VoiceWork,
+} from "@substrate/client"
 
-const INITIAL_SNAPSHOT: VoiceClientSnapshot = {
-  phase: "idle",
-  muted: false,
-  epoch: 1,
-  playedMs: 0,
-  audioLevel: 0,
-  resumed: false,
-  mossTools: [],
-  pendingApprovals: [],
-  transcript: [],
+function workLabel(work: VoiceWork): string {
+  if ("summary" in work) return work.summary
+  switch (work.tool) {
+    case "query":
+      return "Looking through your records…"
+    case "neighborhood":
+      return "Checking related records…"
+    case "list_pending_approvals":
+      return "Checking pending approvals…"
+    default:
+      return "Running a device action…"
+  }
 }
 
 export function App() {
-  const { session, signOut } = useSubstrate()
+  const { session, client: api, signOut } = useSubstrate()
   const [agents, setAgents] = useState<VoiceAgentCapability[]>([])
   const [selectedAgent, setSelectedAgent] = useState<string>("")
   const [capError, setCapError] = useState<string>()
-  const [snap, setSnap] = useState<VoiceClientSnapshot>(INITIAL_SNAPSHOT)
+  const [snap, setSnap] = useState(INITIAL_VOICE_SNAPSHOT)
   const [textDraft, setTextDraft] = useState("")
   const clientRef = useRef<VoiceClient | null>(null)
+  const readLevel = useCallback(
+    () => clientRef.current?.getSnapshot().audioLevel ?? 0,
+    []
+  )
   const transcriptEndRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     let cancelled = false
-    void fetchVoiceCapabilities(session.server, session.token).then(
+    void fetchVoiceCapabilities(api).then(
       (caps) => {
         if (cancelled) return
         setCapError(undefined)
-        setAgents(caps.agents)
+        setAgents(caps)
         setSelectedAgent((cur) => {
-          if (cur && caps.agents.some((a) => a.agent === cur)) return cur
-          const moss = caps.agents.find((a) => a.name === "moss")
-          return moss?.agent ?? caps.agents[0]?.agent ?? ""
+          if (cur && caps.some((a) => a.agent === cur)) return cur
+          const moss = caps.find((a) => a.name === "moss")
+          return moss?.agent ?? caps[0]?.agent ?? ""
         })
       },
       (err) => {
@@ -62,7 +72,7 @@ export function App() {
     return () => {
       cancelled = true
     }
-  }, [session.server, session.token])
+  }, [api])
 
   useEffect(() => {
     transcriptEndRef.current?.scrollIntoView({ behavior: "smooth" })
@@ -70,9 +80,11 @@ export function App() {
 
   useEffect(() => {
     return () => {
-      void clientRef.current?.stop()
+      const client = clientRef.current
+      clientRef.current = null
+      void client?.stop()
     }
-  }, [])
+  }, [api])
 
   const activeCapability = agents.find((a) => a.agent === selectedAgent)
   const inSession = snap.phase !== "idle" && snap.phase !== "error"
@@ -80,13 +92,14 @@ export function App() {
   async function startCall(newThread = false) {
     if (!selectedAgent) return
     await clientRef.current?.stop()
-    setSnap(INITIAL_SNAPSHOT)
+    setSnap(INITIAL_VOICE_SNAPSHOT)
     const client = new VoiceClient({
-      baseUrl: session.server,
-      token: session.token,
+      client: api,
       agent: selectedAgent,
       newThread,
-      onStateChange: (next) => setSnap(next),
+      onStateChange: (next) => {
+        if (clientRef.current === client) setSnap(next)
+      },
     })
     clientRef.current = client
     try {
@@ -104,27 +117,26 @@ export function App() {
   function handleSendText(e: React.FormEvent) {
     e.preventDefault()
     if (!textDraft.trim() || !clientRef.current) return
-    clientRef.current.sendText(textDraft)
-    setTextDraft("")
+    if (clientRef.current.sendText(textDraft)) setTextDraft("")
   }
 
   return (
     <div className="flex min-h-dvh flex-col bg-neutral-50 text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
-      <header className="flex items-center justify-between border-b border-neutral-200 px-4 py-3 dark:border-neutral-800">
-        <div className="flex items-center gap-3">
-          <span className="font-semibold">Substrate Chat</span>
-          <span className="rounded-full bg-neutral-200 px-2.5 py-0.5 text-xs text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 px-4 py-3 dark:border-neutral-800">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="shrink-0 font-semibold">Substrate Chat</span>
+          <span className="truncate rounded-full bg-neutral-200 px-2.5 py-0.5 text-xs text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
             {session.repository}
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           {agents.length > 0 && (
             <select
               aria-label="Voice agent"
               disabled={inSession}
               value={selectedAgent}
               onChange={(e) => setSelectedAgent(e.target.value)}
-              className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+              className="min-w-0 rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-sm dark:border-neutral-700 dark:bg-neutral-900"
             >
               {agents.map((a) => (
                 <option key={a.agent} value={a.agent}>
@@ -136,18 +148,18 @@ export function App() {
           <button
             type="button"
             onClick={() => void signOut()}
-            className="rounded-lg px-2.5 py-1.5 text-xs text-neutral-500 hover:bg-neutral-200 dark:hover:bg-neutral-800"
+            className="shrink-0 rounded-lg px-2.5 py-1.5 text-xs text-neutral-500 hover:bg-neutral-200 dark:hover:bg-neutral-800"
           >
             Sign out
           </button>
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-between gap-6 px-4 py-6">
+      <main className="mx-auto flex w-full max-w-2xl min-w-0 flex-1 flex-col justify-between gap-6 px-4 py-6">
         <div className="flex flex-col items-center gap-3 pt-4">
           <VoiceOrb
             phase={snap.phase}
-            audioLevel={snap.audioLevel}
+            readLevel={readLevel}
             muted={snap.muted}
             onTap={
               snap.phase === "speaking"
@@ -157,10 +169,11 @@ export function App() {
           />
 
           {snap.threadId && (
-            <div className="text-xs text-neutral-500 dark:text-neutral-400">
-              {snap.resumed ? "Resumed daily thread" : "Thread"} ·{" "}
-              <span className="font-mono">{snap.threadId}</span>
-            </div>
+            <p className="text-xs text-neutral-600 dark:text-neutral-400">
+              {snap.resumed
+                ? "Continuing today’s conversation"
+                : "Saved in Chat"}
+            </p>
           )}
 
           {capError && (
@@ -182,63 +195,88 @@ export function App() {
             </div>
           )}
 
-          {snap.mossSummary && (
-            <div className="flex items-center gap-2 rounded-full border border-amber-400/30 bg-amber-400/10 px-4 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-300">
-              <Sparkles className="size-3.5" />
-              <span>Moss is working: {snap.mossSummary}</span>
-              {snap.mossTools.length > 0 && (
-                <span className="font-mono opacity-80">
-                  ({snap.mossTools[snap.mossTools.length - 1]?.tool})
+          {inSession && snap.work.length > 0 && (
+            <div
+              role="status"
+              className="flex w-full flex-col items-center gap-1 text-sm"
+            >
+              {visibleVoiceWork(snap.work).map((work) => (
+                <span
+                  key={JSON.stringify([
+                    work.callId,
+                    "tool" in work ? work.toolCallId : null,
+                  ])}
+                  className="flex max-w-full items-center gap-2"
+                >
+                  <LoaderCircle
+                    aria-hidden="true"
+                    className="size-4 shrink-0 motion-safe:animate-spin"
+                  />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    {workLabel(work)}
+                  </span>
                 </span>
-              )}
+              ))}
+            </div>
+          )}
+          {snap.notice && inSession && (
+            <div className="flex max-w-full items-center gap-2 text-sm text-neutral-600 dark:text-neutral-300">
+              <span role="status" className="min-w-0 [overflow-wrap:anywhere]">
+                {snap.notice}
+              </span>
+              <button
+                type="button"
+                onClick={() => clientRef.current?.dismissNotice()}
+                className="p-2 underline"
+              >
+                Dismiss
+              </button>
             </div>
           )}
 
-          {snap.pendingApprovals.map((appr) => (
-            <div
-              key={appr.id}
-              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3"
-            >
-              <div className="text-sm">
-                <div className="font-medium text-amber-900 dark:text-amber-200">
-                  {appr.summary}
+          {inSession &&
+            snap.pendingApprovals.map((appr) => (
+              <div
+                key={appr.id}
+                className="flex w-full flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3"
+              >
+                <div className="min-w-0 flex-1 basis-48 text-sm [overflow-wrap:anywhere]">
+                  <div className="font-medium text-amber-900 dark:text-amber-200">
+                    {appr.summary}
+                  </div>
                 </div>
-                <div className="text-xs text-amber-700/80 dark:text-amber-300/80">
-                  Say &ldquo;Yes, approve&rdquo; or &ldquo;No, deny&rdquo;
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      clientRef.current?.decideApproval(
+                        appr.id,
+                        appr.kind,
+                        "approve"
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700"
+                  >
+                    <Check className="size-3.5" />
+                    {appr.kind.endsWith("/approval") ? "Approve" : "Yes"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      clientRef.current?.decideApproval(
+                        appr.id,
+                        appr.kind,
+                        "deny"
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-full bg-neutral-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800"
+                  >
+                    <X className="size-3.5" />
+                    {appr.kind.endsWith("/approval") ? "Deny" : "No"}
+                  </button>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    clientRef.current?.decideApproval(
-                      appr.id,
-                      appr.kind,
-                      "approve"
-                    )
-                  }
-                  className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700"
-                >
-                  <Check className="size-3.5" />
-                  Approve
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    clientRef.current?.decideApproval(
-                      appr.id,
-                      appr.kind,
-                      "deny"
-                    )
-                  }
-                  className="inline-flex items-center gap-1 rounded-full bg-neutral-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800"
-                >
-                  <X className="size-3.5" />
-                  Deny
-                </button>
-              </div>
-            </div>
-          ))}
+            ))}
         </div>
 
         <section
@@ -264,7 +302,9 @@ export function App() {
                         : "self-start rounded-2xl bg-neutral-200/80 px-3.5 py-2 text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100"
                   }
                 >
-                  <span>{item.text}</span>
+                  <span className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+                    {item.text}
+                  </span>
                   {item.interrupted && (
                     <span className="ml-2 text-[10px] tracking-wide uppercase opacity-60">
                       interrupted
@@ -284,20 +324,22 @@ export function App() {
                 type="text"
                 value={textDraft}
                 onChange={(e) => setTextDraft(e.target.value)}
-                placeholder="Type a note or silent command into the voice session…"
-                className="flex-1 rounded-full border border-neutral-300 bg-white px-4 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+                aria-label="Message"
+                placeholder="Speak or type a message…"
+                className="min-w-0 flex-1 rounded-full border border-neutral-300 bg-white px-4 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
               />
               <button
                 type="submit"
                 aria-label="Send message"
-                className="inline-flex size-9 items-center justify-center rounded-full bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900"
+                disabled={!textDraft.trim() || !snap.sessionId}
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-neutral-900 text-white disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-900"
               >
                 <Send className="size-4" />
               </button>
             </form>
           )}
 
-          <div className="flex items-center justify-center gap-3">
+          <div className="flex flex-wrap items-center justify-center gap-3">
             {!inSession ? (
               <>
                 <button
@@ -336,6 +378,30 @@ export function App() {
                     <Mic className="size-5" />
                   )}
                 </button>
+                {snap.proactive && (
+                  <button
+                    type="button"
+                    aria-label="Speak background updates during this session"
+                    aria-pressed={snap.proactiveSpeech}
+                    title={
+                      snap.proactiveSpeech
+                        ? "Silence background updates"
+                        : "Speak background updates during this session"
+                    }
+                    onClick={() =>
+                      clientRef.current?.setProactiveSpeech(
+                        !snap.proactiveSpeech
+                      )
+                    }
+                    className="inline-flex size-12 items-center justify-center rounded-full border border-neutral-300 hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800"
+                  >
+                    {snap.proactiveSpeech ? (
+                      <Bell className="size-5" />
+                    ) : (
+                      <BellOff className="size-5" />
+                    )}
+                  </button>
+                )}
                 {snap.phase === "speaking" && (
                   <button
                     type="button"

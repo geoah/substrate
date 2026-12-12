@@ -54,83 +54,10 @@ export interface VoiceTranscriptEntry {
   role: "user" | "assistant" | "system"
   text: string
   final: boolean
+  messageId?: string
   interrupted?: boolean
   spokenMs?: number
 }
-
-export type VoiceServerEvent =
-  | {
-      type: "session.ready"
-      sessionId: string
-      threadId: string
-      agent: string
-      voice: string
-      codec: string
-      sampleRateIn: number
-      sampleRateOut: number
-      resumed: boolean
-    }
-  | { type: "session.ended" }
-  | { type: "pong"; at?: string }
-  | { type: "transcript.user"; text: string; final: boolean }
-  | {
-      type: "transcript.assistant"
-      text: string
-      final: boolean
-      epoch?: number
-      interrupted?: boolean
-      spokenMs?: number
-    }
-  | { type: "turn.complete"; epoch: number }
-  | { type: "turn.interrupted"; epoch: number; playedMs: number }
-  | { type: "moss.working"; threadId: string; callId: string; summary: string }
-  | {
-      type: "moss.progress"
-      threadId: string
-      callId: string
-      tool: string
-      state: string
-      ok?: boolean
-    }
-  | { type: "moss.done"; threadId: string; callId: string; status: string }
-  | {
-      type: "approval.pending" | "interaction.pending"
-      kind: string
-      id: string
-      version: number
-      threadId: string
-      tool?: string
-      summary: string
-    }
-  | {
-      type: "approval.resolved"
-      kind: string
-      id: string
-      via: string
-      to: string
-    }
-  | {
-      type: "proactive.prompt" | "job.completed"
-      id?: string
-      threadId?: string
-      summary?: string
-      status?: string
-      tool?: string
-    }
-  | {
-      type: "tool.call"
-      callId: string
-      name: string
-      arguments: Record<string, unknown>
-    }
-  | { type: "tool.cancel"; callIds: string[] }
-  | {
-      type: "error"
-      message?: string
-      reason?: string
-      code?: string
-      fatal?: boolean
-    }
 
 /** Encodes `[1B codec][4B uint32 BE epoch][PCM/ADPCM bytes]`. */
 export function encodeVoiceFrame(
@@ -172,11 +99,8 @@ export function buildAgentVoicePath(agentIdentity: string): string {
   return `/api/v1/substrate.reamde.dev/core/agent/${encodeURIComponent(agentIdentity)}/voice`
 }
 
-export function toWebSocketURL(
-  baseHttpURL: string,
-  pathAndQuery: string
-): string {
-  const u = new URL(pathAndQuery, baseHttpURL)
+export function toWebSocketURL(httpURL: string): string {
+  const u = new URL(httpURL)
   u.protocol = u.protocol === "https:" ? "wss:" : "ws:"
   return u.toString()
 }

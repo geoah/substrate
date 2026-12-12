@@ -47,6 +47,9 @@ importers:
       '@lezer/highlight':
         specifier: ^1.2.5
         version: 1.2.5
+      '@substrate/client':
+        specifier: link:../../apps/kit/web/client
+        version: link:../../apps/kit/web/client
       '@tailwindcss/vite':
         specifier: ^4
         version: 4.3.5(vite@8.4.0(@types/node@26.6.6)(jiti@2.7.0)(yaml@2.9.1))

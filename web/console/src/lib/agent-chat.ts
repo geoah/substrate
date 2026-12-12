@@ -8,7 +8,11 @@
 import { actorIDOf } from "@/lib/actor-directory"
 import { agentName } from "@/lib/actor-identity"
 import type { AgentEvent } from "@/lib/api/agents"
-import { deliveryNoticeOf, type ToolCallView } from "@/lib/api/transcript"
+import {
+  approvalIdOf,
+  deliveryNoticeOf,
+  type ToolCallView,
+} from "@/lib/api/transcript"
 import {
   readReference,
   type KindInfo,
@@ -702,6 +706,42 @@ function vocabularyKinds(documents: unknown): string[] {
   return out
 }
 
+/** The same work can arrive from text streaming, a saved job or the
+ * live voice channel. A handle alone never means a write succeeded. */
+export function runningToolWords(
+  name: string,
+  resolved: ResolvedTool,
+  args?: string
+): string {
+  if (resolved.subagent) return `Asking ${agentName(resolved.subagent)}…`
+  const input = parseJSON(args)
+  switch (resolved.function) {
+    case HOST_FUNCTION_QUERY: {
+      const q = typeof input.q === "string" ? input.q.trim() : ""
+      if (q) return `Searching for “${q}”…`
+      const kinds = kindsOf(input)
+      return kinds.length
+        ? `Looking through your ${joinWords(kinds.map((k) => lowerFirst(displayPlural(k))))}…`
+        : "Looking through your records…"
+    }
+    case HOST_FUNCTION_WRITE:
+      return input.op === "delete" ? "Deleting a record…" : "Updating a record…"
+    case HOST_FUNCTION_EDIT:
+      return input.op === "view" ? "Reading a record…" : "Editing a record…"
+    case HOST_FUNCTION_PROPOSE:
+      return "Preparing a suggestion…"
+    case HOST_FUNCTION_ASK:
+      return "Preparing a question…"
+    case HOST_FUNCTION_WAIT:
+      return "Waiting for background work…"
+    case HOST_FUNCTION_VOCABULARY:
+      return "Checking your collections…"
+  }
+  if (name === "neighborhood") return "Checking related records…"
+  if (name === "list_pending_approvals") return "Checking pending approvals…"
+  return `Running ${lowerFirst(toolName(resolved.function ?? name))}…`
+}
+
 /** What a tool call did, in words, from the function behind its name.
  *
  * The transcript records the model-facing NAME only, so the caller resolves
@@ -723,6 +763,23 @@ export function toolSummary(
 ): string {
   const args = parseJSON(call.arguments)
   if (opts.subagent) return `Asked ${agentName(opts.subagent)}`
+  if (
+    call.ok === false ||
+    call.job === "failed" ||
+    call.job === "canceled" ||
+    approvalIdOf(call)
+  ) {
+    switch (opts.function) {
+      case HOST_FUNCTION_WRITE:
+        return args.op === "delete"
+          ? "Requested a deletion"
+          : "Requested a record change"
+      case HOST_FUNCTION_EDIT:
+        return args.op === "view" ? "Requested a record" : "Requested an edit"
+      case HOST_FUNCTION_VOCABULARY:
+        return "Requested a collection change"
+    }
+  }
   const subject = opts.function
     ? toolSubject(call, { function: opts.function })
     : undefined

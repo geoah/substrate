@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
+import { SubstrateClient } from "../client"
 import { VoiceClient, type VoiceClientSnapshot } from "./client"
 import { encodeVoiceFrame, FRAME_KIND_PCM16 } from "./protocol"
 
@@ -32,21 +33,24 @@ describe("VoiceClient", () => {
     const enqueued: number[] = []
     const flushed: number[] = []
 
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () =>
-        Promise.resolve({
-          ticket: "tkt-123",
-          expiresAt: "2026-12-06T23:59:00Z",
-        }),
-    }) as unknown as typeof fetch
+    const api = new SubstrateClient("https://sub.example.com", "tok-secret")
+    const request = vi
+      .spyOn(api, "json")
+      .mockResolvedValue({ ticket: "tkt-123" })
+    const handleTool = vi.fn(
+      (_name: string, _args: Record<string, unknown>, signal: AbortSignal) =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          signal.addEventListener("abort", () => resolve({ late: true }))
+        })
+    )
 
     let lastSnap: VoiceClientSnapshot | undefined
     const client = new VoiceClient({
-      baseUrl: "https://sub.example.com",
-      token: "tok-secret",
+      client: api,
+      clientTools: [{ name: "show_card" }],
+      onClientTool: handleTool,
       agent: "substrate.reamde.dev/assistant/moss",
-      fetchImpl: fetchMock,
+
       webSocketFactory: () => {
         queueMicrotask(() => fakeWS.triggerOpen())
         return fakeWS as unknown as WebSocket
@@ -64,6 +68,7 @@ describe("VoiceClient", () => {
     })
 
     await client.start()
+    expect(request).toHaveBeenCalledWith("POST", "/api/v1/voice/tickets")
     expect(fakeWS.sent.length).toBe(1)
     expect(JSON.parse(fakeWS.sent[0] as string)).toMatchObject({
       type: "session.start",
@@ -85,6 +90,27 @@ describe("VoiceClient", () => {
     )
     expect(lastSnap?.phase).toBe("listening")
     expect(lastSnap?.threadId).toBe("th-1")
+
+    const invoke = (name: string) =>
+      fakeWS.triggerMessage(
+        JSON.stringify({
+          type: "tool.call",
+          callId: "device",
+          name,
+          arguments: {},
+        })
+      )
+    invoke("other")
+    expect(handleTool).not.toHaveBeenCalled()
+    invoke("show_card")
+    expect(handleTool).toHaveBeenCalledOnce()
+    const before = fakeWS.sent.length
+    fakeWS.triggerMessage(
+      JSON.stringify({ type: "tool.cancel", callIds: ["device"] })
+    )
+    await Promise.resolve()
+    expect(handleTool.mock.calls[0]?.[2].aborted).toBe(true)
+    expect(fakeWS.sent).toHaveLength(before)
 
     // Epoch 1 frame accepted
     fakeWS.triggerMessage(
