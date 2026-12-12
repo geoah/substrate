@@ -31,9 +31,16 @@ public extension TodayApp {
                 next.exchanges = []
                 next.threads = [:]
                 next.reviews = nil
+                next.evidence = nil
                 next.deliveries = nil
             // Back in front, or linked again: what could not be read is asked for again.
-            case .foregrounded, .linked: next.sourcesFailed = []
+            case .foregrounded: next.sourcesFailed = []
+            case let .linked(link):
+                next.sourcesFailed = []
+                let before = previous.linked.link
+                if !link.signedIn || before?.server != link.server || before?.repository != link.repository || before?.tokenID != link.tokenID {
+                    next.evidence = nil
+                }
             default: break
             }
             // The night starts at the last look of the day before: once the
@@ -223,6 +230,14 @@ public extension TodayApp {
             } else if next.prepRuns[task]?.runID == runID {
                 next.prepRuns.removeValue(forKey: task)
             }
+        case let .evidenceRequested(target, _, request):
+            next.evidence = EvidenceTransfer(target: target, request: request, status: .busy)
+        case let .evidenceReturned(request, status):
+            if let active = next.evidence, active.request == request {
+                next.evidence = EvidenceTransfer(target: active.target, request: request, status: status)
+            }
+        case .evidenceCleared:
+            next.evidence = nil
         case let .postingReview(review, _, _):
             if next.reviews == nil { next.reviews = [:] }
             next.reviews?[review.id] = .posting

@@ -151,6 +151,8 @@ public extension TodayApp {
                     edits: prev.edits, at: at ?? Date())
                 out.append(.prepWrite(approve))
             }
+        case let .evidenceRequested(target, operation, request):
+            out.append(.transferEvidence(target, operation, request))
         case let .postingReview(review, payload, key):
             out.append(.submitReview(review, payload, key))
         case let .t3Dispatching(dispatch):
@@ -244,6 +246,7 @@ public extension TodayApp {
         case let .prepCount(task, _, _), let .stopPrepCount(task): "prep.count:" + task
         case let .prepExecute(run): "prep.exec:" + run.runID
         case .prepWrite: nil
+        case let .transferEvidence(_, _, request): "image:" + request.uuidString
         case let .submitReview(review, _, _): "review:" + review.id
         case let .callT3(dispatch): "t3.call:" + dispatch.id
         }
@@ -424,6 +427,13 @@ public extension TodayApp {
             return .once {
                 guard !write.entries.isEmpty else { return nil }
                 return .records(.wrote(StartWrites.minted(write) { ids.next() }))
+            }
+        case let .transferEvidence(target, operation, request):
+            return .once {
+                guard let client = await source.current() else {
+                    return .evidenceReturned(request, .failed("Sign in to access evidence."))
+                }
+                return .evidenceReturned(request, await target.perform(operation, client: client))
             }
         case let .submitReview(review, payload, key):
             return .once {

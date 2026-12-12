@@ -980,6 +980,9 @@ struct IslandDetailPanel: View {
                 }
                 if let context = taskContext {
                     TaskWorkControls(context: context).id(context.id)
+                    if let target = context.evidenceTarget {
+                        TaskEvidenceControls(target: target, context: context, title: page.title).id(target)
+                    }
                 }
                 detailProjectRow(
                     itemTitle: page.title,
@@ -1076,7 +1079,11 @@ struct IslandDetailPanel: View {
     private func taskWorkDetails(_ work: ContextAttachment, page: TaskPage, rows: [DetailRecordRow], sessions taskSessions: [AgentSession]) -> some View {
         let visibleURLs = Set(rows.compactMap(\.url) + taskSessions.compactMap(\.url))
         let visibleSessions = Set(taskSessions.map(\.path))
-        let links = work.links.filter { !visibleURLs.contains($0.url ?? "") && !visibleSessions.contains($0.record ?? "") }
+        let evidence = app.island.taskContexts[page.id]
+        let images = Set((evidence?.evidenceTarget == nil ? [] : evidence?.evidenceFiles ?? []).map { TodayKinds.evidenceFile + "/" + $0.id })
+        let links = work.links.filter {
+            !visibleURLs.contains($0.url ?? "") && !visibleSessions.contains($0.record ?? "") && !images.contains($0.record ?? "")
+        }
         return VStack(alignment: .leading, spacing: 8) {
             if let badge = work.badge { sectionHeading(badge) }
             if let summary = work.summary, !summary.isEmpty, !work.sections.contains(where: { $0.body == summary }) {

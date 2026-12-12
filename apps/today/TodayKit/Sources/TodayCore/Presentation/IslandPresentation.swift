@@ -685,6 +685,9 @@ public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
     public var badge: String?
     public var delivery: WorkDelivery?
     public var offers: [WorkOffer] = []
+    public var evidenceTarget: EvidenceTarget?
+    public var evidenceFiles: [EvidenceFile] = []
+    public var evidenceStatus: EvidenceStatus?
     public var review: TaskReview?
     public var reviewState: ReviewState?
     public var deploymentDecisions: [DeploymentDecision] = []
@@ -731,6 +734,9 @@ public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
         delivery = try values.decodeIfPresent(WorkDelivery.self, forKey: .delivery)
         offers = try values.decodeIfPresent([WorkOffer].self, forKey: .offers) ?? []
         review = try values.decodeIfPresent(TaskReview.self, forKey: .review)
+        evidenceTarget = try values.decodeIfPresent(EvidenceTarget.self, forKey: .evidenceTarget)
+        evidenceFiles = try values.decodeIfPresent([EvidenceFile].self, forKey: .evidenceFiles) ?? []
+        evidenceStatus = try values.decodeIfPresent(EvidenceStatus.self, forKey: .evidenceStatus)
         reviewState = try values.decodeIfPresent(ReviewState.self, forKey: .reviewState)
         deploymentDecisions = try values.decodeIfPresent([DeploymentDecision].self, forKey: .deploymentDecisions) ?? []
         agentBrief = try values.decodeIfPresent(String.self, forKey: .agentBrief)

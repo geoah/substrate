@@ -46,6 +46,7 @@ public enum TodayPresenter {
             day.meetingsRead = covers.map { $0 > day.startOfToday } ?? false
         }
         day.server = state.linked.link?.server
+        if state.linked.link?.signedIn == true { day.evidenceRepository = state.linked.link?.repository }
         day.sources = state.sources
         day.starts.take(state.starts, link: state.linked.link)
         return day
@@ -71,6 +72,9 @@ public enum TodayPresenter {
         out.island = engine.island(pane: out.pane, runs: out.runs)
         for (task, delivery) in state.deliveries ?? [:] where day.task(task)?.version == delivery.version {
             out.island.taskContexts[task]?.delivery = delivery
+        }
+        if let transfer = state.evidence, out.island.taskContexts[transfer.target.task]?.evidenceTarget == transfer.target {
+            out.island.taskContexts[transfer.target.task]?.evidenceStatus = transfer.status
         }
         if let reviews = state.reviews {
             for (id, context) in out.island.taskContexts {

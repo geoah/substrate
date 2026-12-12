@@ -1159,6 +1159,8 @@ extension DayEngine {
             conversations: conversations
         )
         result.offers = offers(for: task, context: result)
+        result.evidenceTarget = evidenceTarget(task)
+        result.evidenceFiles = (day.evidenceFiles[task.id] ?? []).sorted { ($0.attachedAt, $0.id) > ($1.attachedAt, $1.id) }
         result.review = reviewTarget(task)
         result.deploymentDecisions = deployments(for: task)
         return result

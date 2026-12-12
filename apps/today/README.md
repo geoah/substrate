@@ -763,6 +763,18 @@ The rules are the engine's, and a test pins each:
 
 ### The pages
 
+When the repository has Mneme prep 69 or later, open a task or suggestion
+and choose **Attach evidence**. On a Mac, select one window in the system
+picker or choose an image file. On an iPhone or iPad, choose a photo or file.
+Check the preview for sensitive material before choosing **Attach image**.
+The signed-in repository receives a PNG of up to 12 MB. Imported images show
+when they were attached. Window captures show the device capture time.
+
+**View images** opens the attached images, including ones from earlier task
+versions. Attaching an image does not complete the task or submit it to
+another service. If the task changed while the image was uploading, reopen
+the task to check the result before retrying.
+
 The priorities, the list of projects, a project, a person, a meeting, a
 task, the plan, the suggested tasks, every open task and every update are
 pages. A page is

@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import Foundation
+import ImageIO
 import SubstrateCore
 import SubstrateScreens
 import SwiftUI
@@ -60,6 +61,26 @@ private struct TestProjectPickerHarness: View {
 /// - all 5 canonical `IslandSheetRoute`s lay out cleanly across width tiers on `IslandSheetFrame`
 @MainActor
 @Suite struct IslandWaveTests {
+    @Test func imagePreviewKeepsThePixelsAndDropsImportedMetadata() throws {
+        let pixels = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        let pixel = try #require(TaskEvidenceControls.decode(pixels))
+        let annotated = NSMutableData()
+        let writer = try #require(CGImageDestinationCreateWithData(annotated, "public.png" as CFString, 1, nil))
+        let note = "private synthetic annotation"
+        CGImageDestinationAddImage(writer, pixel, [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGDescription: note]] as CFDictionary)
+        try #require(CGImageDestinationFinalize(writer))
+        try #require((annotated as Data).range(of: Data(note.utf8)) != nil)
+        let imported = try #require(TaskEvidenceControls.decode(annotated as Data))
+        let selection = try #require(TaskEvidenceControls.selection(imported))
+        let clean = try #require(selection.png)
+        #expect(selection.capturedAt == nil && clean.range(of: Data(note.utf8)) == nil)
+        let preview = try #require(TaskEvidenceControls.decode(clean))
+        #expect(preview.width == 1 && preview.height == 1)
+        let date = TodayFixtures.at("11:30")
+        #expect(TaskEvidenceControls.selection(preview, capturedAt: date)?.capturedAt == date)
+        #expect(TaskEvidenceControls.decode(Data("invalid".utf8)) == nil)
+    }
+
     private static func size<V: View>(_ view: V, width: CGFloat? = nil) -> CGSize {
         let wrapped = Group {
             if let width {

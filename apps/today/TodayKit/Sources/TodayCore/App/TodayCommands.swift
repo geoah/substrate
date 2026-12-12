@@ -556,6 +556,19 @@ public extension TodayApp {
             notes.sent[id] = now
 
         // MARK: Settings
+        case let .taskEvidence(target, operation):
+            guard let task = day.task(target.task), engine.evidenceTarget(task) == target,
+                state.evidence?.target != target || state.evidence?.status != .busy
+            else { break }
+            switch operation {
+            case let .attach(image):
+                guard image.png != nil else { break }
+            case let .view(file):
+                guard day.evidenceFiles[target.task]?.contains(file) == true else { break }
+            }
+            out.append(.evidenceRequested(target, operation, context.mint()))
+        case let .clearEvidence(target):
+            if state.evidence?.target == target { out.append(.evidenceCleared) }
         case let .submitTaskReview(review, approve, body):
             guard state.linked.link?.signedIn == true, let task = day.task(review.task),
                 engine.reviewTarget(task) == review, let payload = review.submission(approve: approve, body: body),

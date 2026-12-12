@@ -89,6 +89,7 @@ public enum TodayKinds {
         "mnemosyne.reamde.dev/prep/playbook",
         "mneme.rxtx.dev/prep/playbook",
     ]
+    public static let evidenceFile = "~/prep/evidencefile"
     /// Core scheduled one-shot/recurring patch or agent follow-up action (`core/scheduledaction`).
     public static let scheduledAction = "\(authority)/core/scheduledaction"
     /// Provider function that submits a GitHub pull request review.
@@ -112,7 +113,7 @@ public enum TodayKinds {
     /// repository holds them; the series kinds join them once discovered.
     public static let linkable = [
         list, task, log, medication, preference, plan, advice, digest, reviewmark, dossier, returnpoint, instruction, correction, session,
-        receipt, rule, memory,
+        receipt, rule, memory, evidenceFile,
     ]
 
     /// The one preference record, and the digest and review mark that
