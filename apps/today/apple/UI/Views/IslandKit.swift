@@ -810,32 +810,35 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
             VStack(alignment: .leading, spacing: 0) {
                 Group {
                     if hasTrailing {
-                        // Two lines: the title takes the row's whole width, and the
-                        // tags (left) share the line under it with the buttons (right),
-                        // so the buttons never squeeze the words.
+                        // The title takes the row's whole width; under it, what the
+                        // row says and its tags stack on the left, and the buttons sit
+                        // on the right, centred on those lines, so no line is squeezed.
                         HStack(alignment: .top, spacing: 12) {
                             Button(action: action) { lead().frame(width: leadWidth, height: leadWidth) }
                                 .buttonStyle(.plain)
                                 .disabled(tap == .none)
                                 .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 Button(action: action) {
-                                    words.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                                    titleText.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .disabled(tap == .none)
 
                                 HStack(alignment: .center, spacing: 8) {
-                                    if horizonBadge != nil || !badges.isEmpty {
-                                        IslandRowInlineMetaView(horizon: horizonBadge, badges: badges)
+                                    Button(action: action) {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            secondaryLines
+                                            if horizonBadge != nil || !badges.isEmpty {
+                                                IslandRowInlineMetaView(horizon: horizonBadge, badges: badges)
+                                            }
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(Rectangle())
                                     }
-                                    Spacer(minLength: 4)
+                                    .buttonStyle(.plain)
+                                    .disabled(tap == .none)
                                     subtaskPill
-                                    if tap != .none {
-                                        Button(action: action) { mark.frame(minWidth: 24, minHeight: 24).contentShape(Rectangle()) }
-                                            .buttonStyle(.plain)
-                                            .accessibilityHidden(true)
-                                    }
                                     HStack(spacing: IslandRowActionMetrics.spacing(sizes)) {
                                         trailingActions
                                     }
@@ -905,25 +908,34 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
     /// The title and the lines under it: what the row says.
     @ViewBuilder private var words: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(sizes.text.rowTitle).foregroundStyle(.ink).lineLimit(open ? nil : lines)
-                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-            if let line, !line.isEmpty {
-                Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(2)
-                    .multilineTextAlignment(.leading)
-            }
-            if let cautionLine, !cautionLine.isEmpty {
-                Text(cautionLine).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.cautionWords).lineLimit(1)
-                    .multilineTextAlignment(.leading)
-            }
-            if let activity, !open {
-                Label(activity, systemImage: "sparkles")
-                    .font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.inkSecond)
-                    .multilineTextAlignment(.leading)
-                if let text = preview?.split(whereSeparator: \.isNewline).first {
-                    let snippet = stripInlineMarkdown(String(text.prefix(240)))
-                    Text(snippet)
-                        .font(sizes.text.footnote).foregroundStyle(.ink).lineLimit(2).multilineTextAlignment(.leading)
-                }
+            titleText
+            secondaryLines
+        }
+    }
+
+    private var titleText: some View {
+        Text(title).font(sizes.text.rowTitle).foregroundStyle(.ink).lineLimit(open ? nil : lines)
+            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// What the row says under its title: its line, a caution, the assistant's activity.
+    @ViewBuilder private var secondaryLines: some View {
+        if let line, !line.isEmpty {
+            Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(2)
+                .multilineTextAlignment(.leading)
+        }
+        if let cautionLine, !cautionLine.isEmpty {
+            Text(cautionLine).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.cautionWords).lineLimit(1)
+                .multilineTextAlignment(.leading)
+        }
+        if let activity, !open {
+            Label(activity, systemImage: "sparkles")
+                .font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.inkSecond)
+                .multilineTextAlignment(.leading)
+            if let text = preview?.split(whereSeparator: \.isNewline).first {
+                let snippet = stripInlineMarkdown(String(text.prefix(240)))
+                Text(snippet)
+                    .font(sizes.text.footnote).foregroundStyle(.ink).lineLimit(2).multilineTextAlignment(.leading)
             }
         }
     }
@@ -960,9 +972,8 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
         switch tap {
         case .none: EmptyView()
         case .page: Image(systemName: "chevron.right").font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.inkQuiet)
-        case .expand:
-            Image(systemName: "chevron.down").font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.inkQuiet)
-                .rotationEffect(.degrees(open ? 180 : 0))
+        // A row that opens in place says so by opening; no arrow takes its room.
+        case .expand: EmptyView()
         case .link: Image(systemName: "arrow.up.right").font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.inkQuiet)
         }
     }
