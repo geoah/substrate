@@ -15,11 +15,29 @@ import (
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
+func mountTestSandbox(t *testing.T, ds *dataset, tools ...mcp.Tool) {
+	t.Helper()
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	ref := eref{Kind: vocabulary.KindLLMMCPServer, ID: "demo"}
+	mustPatchInternal(t, ds, ref.Kind, ref.ID, map[string]any{"preset": "sandbox"})
+	worker := mcp.NewToolServer("worker", "1", tools)
+	ds.svc.mcpHTTPClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		input, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		status, output := worker.Handle(req.Context(), nil, input, req.Header.Get("MCP-Protocol-Version"))
+		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(output))}, nil
+	})
+	if _, err := ds.RefreshMCPServer(ctx, substrate.ActorPerson, ref.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMCPWorkspaceApprovalBindsFullWorkerReview(t *testing.T) {
 	ds, fake, _ := provisionMCPAgent(t)
 	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
 	ref := eref{Kind: vocabulary.KindLLMMCPServer, ID: "demo"}
-	mustPatchInternal(t, ds, ref.Kind, ref.ID, map[string]any{"preset": "sandbox"})
 	const review = "Base main at a pinned SHA\n+ reviewed"
 	var published atomic.Int32
 	var scope atomic.Value
@@ -53,18 +71,7 @@ func TestMCPWorkspaceApprovalBindsFullWorkerReview(t *testing.T) {
 			return map[string]any{"chunk": review[6:], "bytes": len(review)}, nil
 		}}
 	}
-	worker := mcp.NewToolServer("worker", "1", []mcp.Tool{handler("workspace_diff"), handler("workspace_publish")})
-	ds.svc.mcpHTTPClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		input, err := io.ReadAll(req.Body)
-		if err != nil {
-			return nil, err
-		}
-		status, output := worker.Handle(req.Context(), nil, input, req.Header.Get("MCP-Protocol-Version"))
-		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(output))}, nil
-	})
-	if _, err := ds.RefreshMCPServer(ctx, substrate.ActorPerson, ref.ID); err != nil {
-		t.Fatal(err)
-	}
+	mountTestSandbox(t, ds, handler("workspace_diff"), handler("workspace_publish"))
 	fake.script("mcp",
 		fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_publish", `{"task":"draft","revision":2,"title":"PR","body":"Fix","review":"forged"}`}}},
 		fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_publish", `{"task":"draft","revision":2,"title":"PR","body":"Fix"}`}}},

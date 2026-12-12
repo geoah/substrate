@@ -850,6 +850,9 @@ export const REPLY_IN_WORDS_REVISION = 7
 /** Older servers refuse an unknown field in the chat body. */
 export const CHAT_EFFORT_REVISION = 9
 
+/** Approvals on older servers have no desktop expiry to filter on. */
+export const DESKTOP_STOP_REVISION = 10
+
 /** An id for a message this client is about to send: a UUID, which is a
  * legal record id. The fallback is for a page served without a secure
  * context, where `randomUUID` is absent. */

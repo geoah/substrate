@@ -309,7 +309,8 @@ const voiceScriptReview = "Review the full action on its card in chat. You can a
 func voiceScriptApproval(props map[string]any) bool {
 	target, _ := props["mcp"].(map[string]any)
 	name, _ := target["tool"].(string)
-	return name == "run_script" || strings.HasPrefix(name, "workspace_")
+	return name == "run_script" || strings.HasPrefix(name, "workspace_") ||
+		target["sandbox"] == true && (strings.HasPrefix(name, "desktop_") || strings.HasPrefix(name, "release_"))
 }
 
 func (ds *dataset) decideApprovalFromVoice(ctx context.Context, personActor substrate.Actor, id string, approve bool) error {

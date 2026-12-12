@@ -272,6 +272,7 @@ var retakePasses = map[string]string{
 	"judge":                          "one judgment over one request, read when it starts",
 	"chat turn":                      "one agent turn over its thread, read when it starts",
 	"queued chat turn":               "the turn a message the last run never read starts, over the thread's stored rows, read when it starts",
+	"stop offline desktop":           "one session from its original approval, read at dispatch and recovered at open",
 	"settle approval":                "one approval, read when it starts",
 	"title thread":                   "one thread's title, read when it starts",
 	"resume notified thread":         "one thread's resume, read when it starts",

@@ -25,11 +25,11 @@ func (s agentMCPServer) sandboxPermission(name string, ceiling []string) (bool, 
 	}
 	effect, approval := vocabulary.FunctionEffectExternal, vocabulary.FunctionApprovalRequired
 	switch name {
-	case "workspace_status", "workspace_read", "workspace_diff":
+	case "release_status", "desktop_observe", "workspace_status", "workspace_read", "workspace_diff":
 		effect, approval = vocabulary.FunctionEffectRead, mcpApprovalNone
-	case "workspace_edit", "workspace_checkpoint":
+	case "desktop_stop", "workspace_edit", "workspace_checkpoint":
 		effect, approval = vocabulary.FunctionEffectWrite, mcpApprovalNone
-	case "run_script", "workspace_open", "workspace_check", "workspace_publish", "workspace_close":
+	case "desktop_start", "desktop_action", "release_deploy", "release_rollback", "run_script", "workspace_open", "workspace_check", "workspace_publish", "workspace_close":
 	default:
 		return false, "", ""
 	}
@@ -43,6 +43,28 @@ func (s agentMCPServer) sandboxPermission(name string, ceiling []string) (bool, 
 		return false, "", ""
 	}
 	return true, effect, approval
+}
+
+// Persistent worker actions use the initiating person's private scope.
+// A scoped app or policy decision cannot stand in for their review.
+func (t *txn) guardWorkerApproval(row *erow) error {
+	target, _ := row.Props["mcp"].(map[string]any)
+	if target["sandbox"] != true || target["tool"] == "run_script" || target["tool"] == "sandbox_info" {
+		return nil
+	}
+	held, ok := storedHoldersOf(row.Props[propHeldTo])
+	if t.scoped || t.policyDecision || !substrate.IsPerson(t.actor) || !ok || held.onBehalfOf != actorID(t.actor) {
+		return fmt.Errorf("%w: only the person who started this task can approve a worker action", substrate.ErrForbidden)
+	}
+	if target["tool"] == "release_deploy" || target["tool"] == "release_rollback" {
+		args, _ := row.Props["arguments"].(map[string]any)
+		stamp, _ := args["expiresAt"].(string)
+		expiry, err := time.Parse(time.RFC3339, stamp)
+		if err != nil || !t.now.Before(expiry) {
+			return fmt.Errorf("%w: release approval expired. Request a new plan", substrate.ErrValidation)
+		}
+	}
+	return nil
 }
 
 // Only a signed-in person's conversation has persistent worker state. Use

@@ -174,3 +174,140 @@ returned PR as a receipt. Check GitHub for subsequent changes.
 - A separate [large-result reader](plans/agent-evidence.md) can filter,
   page and join remote reads in the current run. Save conclusions and
   source references in checkpoints. Temporary handles expire at run end.
+
+## Deploy a verified build
+
+Releases are optional. Start with a dedicated test function in an AWS
+account where the function's execution role, secrets and network access
+are safe for the code under review. The candidate runs with those
+permissions during its health check. Treat a release as permission to
+run code in that account. Review the source, build and digest first.
+
+1. Choose a ZIP-based Lambda function with a named alias pointing to a
+   single published version. Use the alias for **all** live traffic.
+   [Publishing code](https://docs.aws.amazon.com/lambda/latest/api/API_UpdateFunctionCode.html)
+   changes `$LATEST` before the worker moves the alias. The worker
+   refuses weighted routing. Keep the previous version available.
+2. Implement a fast, side-effect-free health event. For the JSON event
+   `{"health":true}` the function must return exactly `{"ok":true}`.
+   The worker checks the
+   [executed version and function error](https://docs.aws.amazon.com/lambda/latest/api/API_Invoke.html)
+   on each synchronous invocation. A successful HTTP response alone
+   cannot pass the check.
+3. Give the worker temporary credentials for this function. Limit access
+   to reading the function configuration and alias, publishing code,
+   switching the named alias and invoking health checks on versions and
+   the alias. Keep a private JSON file with `AccessKeyId`, `SecretAccessKey`,
+   `SessionToken` and an RFC 3339 `Expiration` within 36 hours. An optional
+   `Version` must be 1. Rotate it atomically. The worker rereads it on each
+   AWS request. Neither the build nor the model receives it.
+4. Before opening a draft, configure `artifactPath` to produce a ZIP up to
+   8 MiB. Add this field to the project file, substituting your own
+   environment, unqualified function ARN, alias and private file path.
+
+```json
+{
+  "release": {
+    "environment": "staging",
+    "functionArn": "arn:aws:lambda:eu-west-1:123456789012:function:site",
+    "alias": "live",
+    "credentialsFile": "/run/secrets/release-session.json"
+  }
+}
+```
+
+5. Allow HTTPS from the worker to the regional Lambda API. Keep clocks
+   synchronized. Restart the worker, refresh its tools and use the
+   **Substrate sandbox** preset in read and write mode. Allow enough
+   time for publication and probes. Grant the agent `release_status`,
+   `release_deploy` and `release_rollback` together. Deployment is
+   unavailable without the other two operations. A PR is a separate
+   action. Approving one never initiates a release.
+
+### What the owner approves
+
+After a successful `workspace_check`, ask for `release_status` with the
+current task id and revision. This reads the live alias, its version and
+code digest, and the task's saved receipt. A deployable task also returns
+the exact `deploy` arguments. Review those values on the chat card. Each
+approval expires ten minutes after the engine creates it. Voice can decline
+a request. A change to the build, environment, rollback target or observed
+revisions invalidates the plan.
+
+The worker checks the serving version's health, records its intent and
+publishes the saved bytes once. It checks the candidate's digest,
+[readiness](https://docs.aws.amazon.com/lambda/latest/api/API_GetFunctionConfiguration.html)
+and health before
+[conditionally switching the alias](https://docs.aws.amazon.com/lambda/latest/api/API_UpdateAlias.html).
+It verifies the live version and health again. The deployment approval
+covers a conditional return to the previous version if live verification
+fails. The receipt records each phase and its time. The build stays frozen.
+
+To undo a healthy deployment while its task is still available, request
+`release_status` again. Approve `release_rollback` with the returned
+`rollback` fields. The worker checks the candidate and the alias revision,
+restores only the recorded previous version, then probes it through the
+alias. `rolledBack` means that both the version and health were verified.
+
+### Recovery
+
+- After an interruption, inspect `release_status`. Compare `live` and
+  `serving` with `receipt`. The receipt is historical. A later operator
+  change takes precedence. No approval can force a switch over a changed
+  revision.
+- If publication lost its reply, `publishing` may mean that AWS created a
+  version. Inspect the function and published versions in AWS. The worker
+  will neither publish again nor guess the version. A known `candidate`
+  can resume verification with a new approval and no second upload.
+- For an interrupted switch, the worker reads the alias back. When the
+  candidate is live, the status response can offer a fresh, conditional
+  rollback. For `rollbackUnverified`, inspect the actual version and
+  service health immediately. Never assume recovery succeeded.
+- Retain the previous deployment and an independent operator rollback
+  procedure. The worker's rollback receipt expires with its task, 24 hours
+  after opening. Closing early requires the current `releasePhase` on the
+  approval and deletes that recovery path. Closing leaves AWS untouched.
+
+## Use an offline desktop
+
+The desktop is independently optional. It runs a private X server and one
+of two Linux apps, Galculator or Mousepad. It has no access to the owner's
+display, clipboard, host files, network, browser or signed-in accounts.
+The worker accepts one live session at a time. Use a trusted build host,
+inspect the [guest recipe](../internal/agentdesktop/Dockerfile) and pin
+the local image ID on the dedicated worker.
+
+```sh
+docker build -t substrate-desktop ./internal/agentdesktop
+export SUBSTRATE_SANDBOX_DESKTOP_IMAGE="$(docker image inspect --format '{{.Id}}' substrate-desktop)"
+SUBSTRATE_TEST_DESKTOP_IMAGE="$SUBSTRATE_SANDBOX_DESKTOP_IMAGE" go test -count=1 ./internal/agentdesktop
+```
+
+Restart the worker with this variable alongside the normal script image
+and bearer, then refresh the sandbox connection. The repository project
+and AWS configuration can both be absent. Leave `desktop_stop` available
+as an immediate write. Blocking it also blocks new sessions.
+
+1. Ask Moss to use the calculator to add two numbers. Review the app and
+   worker on the `desktop_start` card. The session expires within ten
+   minutes. Its guest has an independent timeout.
+2. `desktop_observe` returns numbered calculator buttons and the numeric
+   display, or the editor's character count and caret position. No screen
+   image, clipboard, editor content or accessibility tree is returned.
+3. Review each `desktop_action` in chat. A calculator click names both the
+   button number and its label. The editor accepts up to 256 printable
+   ASCII characters or a single allowed editing key. Typed input remains
+   in the chat approval. Never enter secrets. Each observation is single
+   use, expires after 90 seconds and is invalidated by a different screen.
+   Observe again to verify the outcome.
+4. Select **Stop desktop** above the chat composer to discard the guest,
+   even while the agent is busy. The agent may also call `desktop_stop`.
+   The owner control requires agents revision 10. If cleanup cannot be
+   confirmed, retry the stop, verify the worker directly or wait for the
+   guest timeout. Restarting the worker loses access to an older session.
+
+To turn off either feature, stop active sessions, resolve pending releases,
+remove the corresponding setting, restart the worker and refresh its
+tools. Denying tools on the connection takes effect at dispatch and on
+approval. Keep the worker bearer private. A direct bearer holder can bypass
+the engine's chat controls.

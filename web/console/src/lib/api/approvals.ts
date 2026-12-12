@@ -8,8 +8,15 @@
  * what the decision sends is the state alone, never anything derived from
  * them. */
 
-import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/api/http"
-import { patchRecord, recordsQueryOptions } from "@/lib/api/records"
+import { queryOptions } from "@tanstack/react-query"
+
+import { walkPages } from "@/lib/api/compacted"
+import { CORE_AUTHORITY, LLM_PACKAGE_NAME, serverNow } from "@/lib/api/http"
+import {
+  fetchRecordsPage,
+  patchRecord,
+  recordsQueryOptions,
+} from "@/lib/api/records"
 import type { SubstrateRecord } from "@/lib/api/types"
 import { APPROVAL_KIND, CORE_PACKAGE, LLM_PACKAGE } from "@/lib/core-kinds"
 import { readReference } from "./types"
@@ -37,7 +44,7 @@ export interface ApprovalView {
   /** The function the call would run, by identity. */
   function: string
   /** Remote calls name the server record and tool separately from the alias. */
-  mcp?: { server: string; tool: string }
+  mcp?: { server: string; tool: string; sandbox?: boolean }
   /** The thread whose agent asked, when it is not the conversation. */
   requestedIn?: string
   arguments: ApprovalArgument[]
@@ -110,7 +117,7 @@ export function approvalViewOf(record: SubstrateRecord): ApprovalView {
     agent: referentId(p.agent, `${CORE_PACKAGE}/agent`),
     function: referentId(p.function, `${CORE_PACKAGE}/function`),
     ...(server && typeof mcp?.tool === "string"
-      ? { mcp: { server, tool: mcp.tool } }
+      ? { mcp: { server, tool: mcp.tool, sandbox: mcp.sandbox === true } }
       : {}),
     ...(requestedIn ? { requestedIn } : {}),
     arguments: Object.entries(args)
@@ -154,4 +161,84 @@ export function pendingApprovalsQueryOptions(thread: string) {
     },
     first: 20,
   })
+}
+
+export interface DesktopSession {
+  id: string
+  version: number
+  server: string
+  app?: string
+  expiresAt: string
+  requested: boolean
+  failed: boolean
+}
+
+/** The engine stamps desktopExpiresAt from the worker's successful start.
+ * Look up the root conversation, including starts in child threads and
+ * before the loaded transcript. Keep the clock out of the cache key. */
+export function desktopSessionsQueryOptions(thread: string) {
+  return queryOptions({
+    queryKey: ["records", [APPROVAL_KIND], "desktops", thread],
+    queryFn: async ({ signal }): Promise<DesktopSession[]> => {
+      const filter = {
+        referencing: {
+          ref: `${LLM_PACKAGE}/thread/${thread}`,
+          property: "thread",
+        },
+        properties: { desktopExpiresAt: { gt: serverNow().toISOString() } },
+      }
+      const { pages } = await walkPages(
+        `desktop sessions ${thread}`,
+        (after: string | undefined) =>
+          fetchRecordsPage(
+            { kinds: [APPROVAL_KIND], filter, first: 500, after },
+            signal
+          ),
+        (page) => page.cursor || undefined
+      )
+      return pages
+        .flatMap((page) => page.records)
+        .flatMap((record) => {
+          const { desktopExpiresAt, desktopStop } = record.properties
+          const view = approvalViewOf(record)
+          if (
+            view.state !== "done" ||
+            !view.mcp?.sandbox ||
+            view.mcp.tool !== "desktop_start" ||
+            typeof desktopExpiresAt !== "string" ||
+            !Number.isFinite(Date.parse(desktopExpiresAt)) ||
+            desktopStop === "stopped"
+          )
+            return []
+          return [
+            {
+              id: view.id,
+              version: view.version,
+              server: view.mcp.server,
+              app: view.arguments.find((arg) => arg.name === "app")?.value,
+              expiresAt: desktopExpiresAt,
+              requested: desktopStop === "requested",
+              failed: desktopStop === "failed",
+            },
+          ]
+        })
+    },
+  })
+}
+
+/** The engine recovers the session and server from the original approval.
+ * The client can ask to stop that one desktop, against the version read. */
+export function requestDesktopStop(
+  approval: Pick<ApprovalView, "id" | "version">
+) {
+  return patchRecord(
+    CORE_AUTHORITY,
+    LLM_PACKAGE_NAME,
+    APPROVAL_NAME,
+    approval.id,
+    {
+      properties: { desktopStop: "requested" },
+      ifVersion: approval.version,
+    }
+  )
 }

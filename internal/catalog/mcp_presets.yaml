@@ -200,8 +200,9 @@ presets:
 
   - id: sandbox
     label: Substrate sandbox
-    description: Check a self-hosted sandbox worker. Enable read and write
-      for isolated, approval-gated scripts in a disposable workspace.
+    description: Connect a self-hosted worker for offline scripts and optional
+      repository tasks, releases and desktop sessions. Choose read and write
+      to enable its configured actions.
     transport: streamablehttp
     toolPrefix: sandbox
     authType: bearer

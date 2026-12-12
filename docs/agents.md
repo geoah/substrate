@@ -592,7 +592,10 @@ The [large-result reader](plans/agent-evidence.md) lets an agent search,
 page and join oversized reads while their sources remain accessible.
 The optional [sandbox worker](agent-sandbox.md) can keep a repository
 draft across runs, run checks in a fresh offline guest and open a pull
-request after review of the exact diff. High effort grants no tools on its own.
+request after review of the exact diff. Operators can also enable a
+[Lambda release target](agent-sandbox.md#deploy-a-verified-build) and an
+[offline desktop](agent-sandbox.md#use-an-offline-desktop) independently.
+High effort grants no tools on its own.
 See the [harness roadmap](plans/agent-harness.md) for the limits of a run.
 
 ### Offered functions

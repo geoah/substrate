@@ -171,6 +171,149 @@ function mount(
 }
 
 describe("Conversation", () => {
+  it("keeps desktop stop by the composer, scoped to this chat and the version read", async () => {
+    agentsRevision = 10
+    const desktop = {
+      id: "start-id",
+      kind: "substrate.reamde.dev/llm/approval",
+      version: 6,
+      properties: {
+        state: "done",
+        requestedIn: { ref: "substrate.reamde.dev/llm/thread/child" },
+        desktopExpiresAt: new Date(Date.now() + 120_000).toISOString(),
+        arguments: { app: "calculator" },
+        mcp: {
+          server: { ref: "substrate.reamde.dev/llm/mcpserver/worker" },
+          sandbox: true,
+          tool: "desktop_start",
+        },
+      },
+    }
+    let desktopStop: string | undefined
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = decodeURIComponent(String(input))
+      if (url.includes("/changes")) return new Promise(() => {})
+      if (init?.method === "PATCH") {
+        desktopStop = "requested"
+        return Response.json({
+          ...desktop,
+          version: 7,
+          properties: { ...desktop.properties, desktopStop },
+        })
+      }
+      if (!url.includes("desktopExpiresAt"))
+        return Response.json({ records: [] })
+      if (!url.includes("after=next"))
+        return Response.json({
+          records: [
+            {
+              ...desktop,
+              id: "stopped",
+              properties: { ...desktop.properties, desktopStop: "stopped" },
+            },
+          ],
+          cursor: "next",
+        })
+      return Response.json({
+        records: [
+          { ...desktop, properties: { ...desktop.properties, desktopStop } },
+          {
+            ...desktop,
+            id: "expired",
+            properties: {
+              ...desktop.properties,
+              desktopExpiresAt: "1999-01-01T00:00:00Z",
+            },
+          },
+          {
+            ...desktop,
+            id: "wrong-tool",
+            properties: {
+              ...desktop.properties,
+              mcp: { ...desktop.properties.mcp, tool: "desktop_action" },
+            },
+          },
+        ],
+      })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    mount("t-1")
+    const button = await screen.findByRole("button", { name: "Stop desktop" })
+    expect(button.closest("footer")).toBeTruthy()
+    expect(screen.getByText("calculator desktop")).toBeTruthy()
+    const [url] = fetchMock.mock.calls.find(([input]) =>
+      decodeURIComponent(String(input)).includes("desktopExpiresAt")
+    )!
+    const filter = new URL(String(url), "http://localhost").searchParams.get(
+      "filter"
+    )
+    expect(JSON.parse(filter!)).toMatchObject({
+      referencing: {
+        ref: "substrate.reamde.dev/llm/thread/t-1",
+        property: "thread",
+      },
+      properties: { desktopExpiresAt: { gt: expect.any(String) } },
+    })
+    fireEvent.click(button)
+    await waitFor(() => {
+      const patch = fetchMock.mock.calls.find(
+        ([, init]) => init?.method === "PATCH"
+      )!
+      expect(String(patch[0])).toContain("/llm/approval/start-id")
+      expect(JSON.parse(String(patch[1]?.body))).toEqual({
+        properties: { desktopStop: "requested" },
+        ifVersion: 6,
+      })
+    })
+    expect(
+      (
+        await screen.findByRole("button", { name: "Stopping desktop…" })
+      ).hasAttribute("disabled")
+    ).toBe(true)
+  })
+
+  it("allows retry after a failed stop and hides it when the session expires", async () => {
+    agentsRevision = 10
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const expiresAt = Date.now() + 20_000
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input) => {
+        const url = decodeURIComponent(String(input))
+        if (url.includes("/changes")) return new Promise(() => {})
+        if (!url.includes("desktopExpiresAt"))
+          return Response.json({ records: [] })
+        return Response.json({
+          records: [
+            {
+              id: "retry",
+              version: 4,
+              properties: {
+                state: "done",
+                mcp: {
+                  server: { ref: "substrate.reamde.dev/llm/mcpserver/worker" },
+                  sandbox: true,
+                  tool: "desktop_start",
+                },
+                desktopExpiresAt: new Date(expiresAt).toISOString(),
+                desktopStop: "failed",
+                arguments: { app: "editor" },
+              },
+            },
+          ],
+        })
+      })
+    )
+    mount("t-1")
+    const button = await screen.findByRole("button", { name: "Stop desktop" })
+    expect(button.hasAttribute("disabled")).toBe(false)
+    expect(screen.getByRole("alert").textContent).toContain("Try again")
+    act(() => {
+      vi.advanceTimersByTime(21_000)
+    })
+    expect(screen.queryByRole("button", { name: "Stop desktop" })).toBeNull()
+  })
+
   it("leaves effort out on servers that predate it", () => {
     agentsRevision = 8
     mount()

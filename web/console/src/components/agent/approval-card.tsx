@@ -14,19 +14,23 @@ import { ShieldQuestionIcon } from "lucide-react"
 import { ResolvedBy } from "@/components/agent/resolved-by"
 import { StateBadge } from "@/components/identity/state-badge"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import { Spinner } from "@/components/ui/spinner"
 import { useLiveRecords } from "@/hooks/use-live-records"
+import { useNow } from "@/hooks/use-now"
 import {
   agentWord,
   APPROVAL_NAME,
   approvalViewOf,
   decideApproval,
   type ApprovalState,
+  type ApprovalView,
 } from "@/lib/api/approvals"
 import {
   CORE_AUTHORITY,
   CORE_PACKAGE_NAME,
   LLM_PACKAGE_NAME,
+  serverNow,
 } from "@/lib/api/http"
 import { recordQueryOptions } from "@/lib/api/records"
 import { APPROVAL_KIND } from "@/lib/core-kinds"
@@ -47,6 +51,94 @@ const HEADINGS: Record<ApprovalState, string> = {
 function firstSentence(text: string): string {
   const cut = text.search(/\.(\s|$)/)
   return (cut > 0 ? text.slice(0, cut + 1) : text).trim()
+}
+
+/** Check the engine's sandbox stamp and remote operation. Other MCP
+ * servers may offer a tool with the same name and different behaviour. */
+function reviewFor(view: ApprovalView) {
+  if (!view.mcp?.sandbox) return undefined
+  switch (view.mcp.tool) {
+    case "workspace_close":
+      if (!view.arguments.some((a) => a.name === "releasePhase" && a.value))
+        return undefined
+      return {
+        button: "Discard workspace",
+        note: "This deletes the workspace and its rollback receipt. You’ll lose the option to roll back this release from chat. Live traffic stays unchanged.",
+        destructive: true,
+      }
+    case "desktop_start":
+      return {
+        button: "Start desktop",
+        note: "The agent can observe this app. Each click, keystroke or typed message needs your approval in chat. You can stop the desktop at any time.",
+      }
+    case "desktop_action":
+      return {
+        button: "Approve action",
+        note: "Approve only this action in the displayed session. Check the target and exact input. Never approve typing passwords or secrets.",
+      }
+    case "release_deploy":
+    case "release_rollback": {
+      const deploy = view.mcp.tool === "release_deploy"
+      const expiry = view.arguments.find((a) => a.name === "expiresAt")?.value
+      return {
+        button: deploy ? "Approve deployment" : "Approve rollback",
+        destructive: true,
+        note: deploy
+          ? "This publishes the artifact and moves live traffic after a health check. If the live check fails and the alias is unchanged, the worker will try to restore the previous version."
+          : "This moves live traffic from the candidate version back to the previous version. Check the environment, function and alias before approving.",
+        expiresAt: Date.parse(expiry ?? ""),
+      }
+    }
+  }
+  return undefined
+}
+
+function ApprovalDecision({
+  review,
+  deciding,
+  decide,
+}: {
+  review: ReturnType<typeof reviewFor>
+  deciding: "approve" | "decline" | null
+  decide: (approve: boolean) => Promise<void>
+}) {
+  const now = useNow(1000)
+  const release = review?.expiresAt !== undefined
+  const expired = release && !(review.expiresAt > now)
+  return (
+    <>
+      {review && (
+        <Callout tone={expired ? "bad" : "warn"} size="compact">
+          {expired
+            ? "This release approval has expired or has no valid expiry. Decline it and ask for a fresh review."
+            : review.note}
+        </Callout>
+      )}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button
+          size="sm"
+          variant={review?.destructive ? "destructive" : "default"}
+          disabled={deciding !== null || expired}
+          onClick={() => {
+            if (release && !(review.expiresAt > serverNow().getTime())) return
+            void decide(true)
+          }}
+        >
+          {deciding === "approve" && <Spinner className="size-3" />}
+          {review?.button ?? "Approve"}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={deciding !== null}
+          onClick={() => void decide(false)}
+        >
+          {deciding === "decline" && <Spinner className="size-3" />}
+          Decline
+        </Button>
+      </div>
+    </>
+  )
 }
 
 export function ApprovalCard({ id }: { id: string }) {
@@ -84,6 +176,7 @@ export function ApprovalCard({ id }: { id: string }) {
   if (record.isError || !view) return null
 
   const pending = view.state === "pending"
+  const review = reviewFor(view)
   const description =
     typeof fn.data?.properties.description === "string"
       ? firstSentence(fn.data.properties.description)
@@ -146,15 +239,25 @@ export function ApprovalCard({ id }: { id: string }) {
         )}
       </div>
       {view.arguments.length > 0 && (
-        <dl className="grid grid-cols-[minmax(5rem,max-content)_1fr] gap-x-3 gap-y-1.5 rounded-lg bg-panel px-3 py-2 text-[13px]">
+        <dl className="grid grid-cols-[minmax(5rem,max-content)_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg bg-panel px-3 py-2 text-[13px]">
           {view.arguments.map((a) => (
             <div key={a.name} className="contents">
-              <dt className="text-muted-foreground">{a.label}</dt>
+              <dt className="text-muted-foreground">
+                {review && a.name === "functionArn"
+                  ? "Function ARN"
+                  : review && a.name === "artifact"
+                    ? "Artifact (SHA-256)"
+                    : a.label}
+              </dt>
               <dd className="max-h-48 min-w-0 overflow-y-auto [overflow-wrap:anywhere] whitespace-pre-wrap">
                 {view.mcp &&
-                ["script", "review", "command"].includes(a.name) ? (
+                (review || ["script", "review", "command"].includes(a.name)) ? (
                   <code className="font-mono whitespace-pre-wrap">
-                    {a.value}
+                    {review &&
+                    view.mcp.tool === "desktop_action" &&
+                    ["text", "label"].includes(a.name)
+                      ? JSON.stringify(a.value)
+                      : a.value}
                   </code>
                 ) : (
                   a.value
@@ -175,25 +278,7 @@ export function ApprovalCard({ id }: { id: string }) {
         </p>
       )}
       {pending && (
-        <div className="flex items-center gap-1.5">
-          <Button
-            size="sm"
-            disabled={deciding !== null}
-            onClick={() => void decide(true)}
-          >
-            {deciding === "approve" && <Spinner className="size-3" />}
-            Approve
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={deciding !== null}
-            onClick={() => void decide(false)}
-          >
-            {deciding === "decline" && <Spinner className="size-3" />}
-            Decline
-          </Button>
-        </div>
+        <ApprovalDecision review={review} deciding={deciding} decide={decide} />
       )}
     </div>
   )

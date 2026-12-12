@@ -31,6 +31,7 @@ var oneCheckSkips = map[string]string{
 	"devices.go:sweepDevices":                       "internal: the devices of tokens past their expiry, deleted by the sweep",
 	"actors.go:ensureActor":                         "internal: the actor record of a hand that writes, the system's bookkeeping",
 	"agentcompaction.go:extendLease":                "exempt (conversation): a thread's lease, extended while its compaction runs",
+	"agentdesktop.go:recordDesktopStop":             "exempt (conversation): the outcome of stopping the offline desktop on its launch approval",
 	"agentdecision.go:putThreadSystemRowID":         "exempt (conversation): a decision's resolution row in its thread",
 	"agentjobs.go:endJob":                           "exempt (conversation): a job's tool row ended, and its report",
 	"agentjobs.go:stopIdleThread":                   "internal: a stopped idle thread's settlement and its jobs', after mayContinue admitted the hand that stops it",

@@ -53,7 +53,7 @@ var approvalFrozen = []string{
 
 // approvalRunProps are the properties only the engine's run of the call
 // writes.
-var approvalRunProps = []string{"output", "error", "finishedAt", "reportedAt"}
+var approvalRunProps = []string{"output", "error", "finishedAt", "reportedAt", propDesktopExpiresAt}
 
 // admitApproval validates the creating write: only the loop lands one, born
 // pending, with nothing of a run on it.
@@ -64,6 +64,9 @@ func (t *txn) admitApproval(sp *applySpec) error {
 	}
 	if want, ok := sp.states[propApprovalState]; ok && want != approvalPending {
 		return fmt.Errorf("%w: an approval is born pending — %q skips the owner", substrate.ErrValidation, want)
+	}
+	if _, named := sp.props[propDesktopStop]; named {
+		return fmt.Errorf("%w: only a running desktop can be stopped", substrate.ErrValidation)
 	}
 	for _, name := range approvalRunProps {
 		if _, named := sp.props[name]; named {
@@ -98,6 +101,9 @@ func (t *txn) guardApproval(sp *applySpec) error {
 			}
 		}
 	}
+	if err := t.guardDesktopStop(sp); err != nil {
+		return err
+	}
 	target, transitioning := sp.states[propApprovalState]
 	cur := sp.existing.States[propApprovalState]
 	if !transitioning || target == cur {
@@ -110,6 +116,11 @@ func (t *txn) guardApproval(sp *applySpec) error {
 		// decides one.
 		if t.installedCode() || t.approvalRun {
 			return fmt.Errorf("%w: an approval is decided by a person, never by an agent or installed code", substrate.ErrForbidden)
+		}
+		if target == approvalApproved {
+			if err := t.guardWorkerApproval(sp.existing); err != nil {
+				return err
+			}
 		}
 		id := sp.id
 		ds := t.ds
@@ -206,6 +217,7 @@ func (l *agentLoop) dispatchMCPApproval(ctx context.Context, c *toolRun, tool *r
 			"server":       vocabulary.RecordPath(vocabulary.KindLLMMCPServer, tool.serverID),
 			"tool":         tool.remoteName,
 			"targetDigest": tool.targetDigest,
+			"sandbox":      tool.sandbox,
 		},
 		"tool":       c.call.Name,
 		"toolCallId": c.call.ID,
@@ -413,6 +425,9 @@ func (ds *dataset) reportApproval(ctx context.Context, row *erow, actor substrat
 			}
 			env["output"] = output
 			props["output"] = output
+			if launch, ok := savedDesktop(row.Props, output); ok {
+				props[propDesktopExpiresAt] = launch.ExpiresAt.UTC().Format(time.RFC3339Nano)
+			}
 		} else {
 			msg, _ := parsed["error"].(string)
 			if msg == "" {
@@ -483,6 +498,11 @@ func (ds *dataset) settleInterruptedApprovals(ctx context.Context) error {
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 	for _, row := range rows {
+		// A stop only discards this session. It is safe to retry after a
+		// restart, even when the launch was reported before the stop.
+		if propString(row, propDesktopStop) == desktopStopRequested {
+			ds.queueDesktopStop(row.ID)
+		}
 		if propString(row, "reportedAt") != "" {
 			continue
 		}

@@ -25,7 +25,8 @@ data:
   # version 11: optional `function` and `mcp` target for approved MCP calls.
   # version 12: `approvedVia`, how the owner decided the approval.
   # version 13: freeze the remote destination and tool for an MCP approval.
-  version: 13
+  # version 14: let the owner stop an approved offline desktop from chat.
+  version: 14
   purpose: internal
   names:
     singular: approval
@@ -33,6 +34,8 @@ data:
   indices:
     - properties:
         - state
+    - properties:
+        - desktopExpiresAt
   properties:
     # Whose rules hold the work this record stands for (decision record
     # 0276), written by the engine alone: a run's thread at each turn's
@@ -99,6 +102,10 @@ data:
           type: string
           required: true
           description: the remote MCP tool name on that server
+        sandbox:
+          type: bool
+          description: whether the engine resolved the tool on a sandbox connection,
+            so chat can show its specific review controls
         targetDigest:
           type: string
           description: fingerprint of the destination, input schema and tool
@@ -154,6 +161,18 @@ data:
     reportedAt:
       type: datetime
       description: when the outcome reached the conversation
+    desktopExpiresAt:
+      type: datetime
+      description: when the offline desktop started by this call expires,
+        recorded by the engine from the worker's reply
+    desktopStop:
+      type: enum
+      values:
+        - requested
+        - stopped
+        - failed
+      description: the owner's request to discard this desktop, followed by
+        the engine's confirmation or failure to confirm the stop
     # The owner's two transitions are approved and denied; running, done and
     # failed are the engine's. A bundle-tier actor never decides one: an
     # agent approving a call, its own or another's, would make "what did the

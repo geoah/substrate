@@ -294,13 +294,20 @@ export function evaluateMCPToolAllowed(
     if (policy.mode !== "readwrite") return blocked
     const suffix = rule?.approval === "required" ? " (approval)" : ""
     switch (tool.name) {
+      case "release_status":
+      case "desktop_observe":
       case "workspace_status":
       case "workspace_read":
       case "workspace_diff":
         return { allowed: true, effect: "read" + suffix }
+      case "desktop_stop":
       case "workspace_edit":
       case "workspace_checkpoint":
         return { allowed: true, effect: "write" + suffix }
+      case "desktop_start":
+      case "desktop_action":
+      case "release_deploy":
+      case "release_rollback":
       case "run_script":
       case "workspace_open":
       case "workspace_check":
