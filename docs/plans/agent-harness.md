@@ -39,6 +39,12 @@ approval and restart tests.
 
 ## P1 · Complete repository tasks over several runs
 
+The [workspace worker](../agent-sandbox.md#keep-a-repository-task-across-runs)
+implements the draft, checkpoint, build and reviewed publication flow.
+The [result reader](agent-evidence.md) supports bounded paging and joins
+for one run. Extending the scope of stored evidence, cumulative model cost
+limits per task and live comparative evaluations remain future work.
+
 1. **Durable task progress.** Keep the goal, acceptance checks, completed
    steps, next action, source revisions and evidence references as records
    tied to the root thread. Checkpoint after each verified step. Reconcile

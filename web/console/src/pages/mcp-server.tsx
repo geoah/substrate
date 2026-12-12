@@ -102,7 +102,9 @@ function SandboxPolicyNote() {
     <p className="max-w-prose text-[13px] text-muted-foreground">
       Read-only lets agents inspect the sandbox with <code>sandbox_info</code>.
       Choose <strong>Read &amp; write</strong> to allow <code>run_script</code>.
-      Each script requires your approval before it runs.
+      Each script requires your approval before it runs. If the worker offers
+      workspaces, agents can edit a private draft after you approve opening it.
+      Checks, publishing and discarding the draft need separate approvals.
     </p>
   )
 }

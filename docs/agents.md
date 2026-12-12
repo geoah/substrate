@@ -588,8 +588,11 @@ preset names the allowed searches and reads explicitly. It works alongside
 sync token nor enables a push. For example, ask Moss to find open pull
 requests that touch a path, read their changes and cite the relevant lines.
 
-The optional [sandbox worker](agent-sandbox.md) runs an approved script
-in a disposable, offline workspace. High effort grants no tools on its own.
+The [large-result reader](plans/agent-evidence.md) lets an agent search,
+page and join oversized reads while their sources remain accessible.
+The optional [sandbox worker](agent-sandbox.md) can keep a repository
+draft across runs, run checks in a fresh offline guest and open a pull
+request after review of the exact diff. High effort grants no tools on its own.
 See the [harness roadmap](plans/agent-harness.md) for the limits of a run.
 
 ### Offered functions

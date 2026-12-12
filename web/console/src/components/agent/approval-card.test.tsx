@@ -135,6 +135,24 @@ it("shows the remote server, tool and exact script as plain text", async () => {
   expect(code.childElementCount).toBe(0)
 })
 
+it("renders a worker's complete patch without interpreting the contents", async () => {
+  const review = 'Base main at 123\n+ "<b>quoted</b>"\n'
+  serve(
+    approval("pending", {
+      function: undefined,
+      mcp: {
+        server: { ref: "substrate.reamde.dev/llm/mcpserver/worker" },
+        tool: "workspace_publish",
+      },
+      arguments: { review },
+    })
+  )
+  renderCard()
+  const code = await screen.findByText(/Base main at/, { selector: "code" })
+  expect(code.textContent).toBe(review)
+  expect(code.childElementCount).toBe(0)
+})
+
 it("declines with the state alone", async () => {
   serve(approval("pending"))
   renderCard()

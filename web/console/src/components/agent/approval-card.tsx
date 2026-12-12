@@ -151,7 +151,8 @@ export function ApprovalCard({ id }: { id: string }) {
             <div key={a.name} className="contents">
               <dt className="text-muted-foreground">{a.label}</dt>
               <dd className="max-h-48 min-w-0 overflow-y-auto [overflow-wrap:anywhere] whitespace-pre-wrap">
-                {view.mcp?.tool === "run_script" && a.name === "script" ? (
+                {view.mcp &&
+                ["script", "review", "command"].includes(a.name) ? (
                   <code className="font-mono whitespace-pre-wrap">
                     {a.value}
                   </code>
