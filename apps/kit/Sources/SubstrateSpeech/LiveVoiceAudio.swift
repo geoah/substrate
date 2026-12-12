@@ -120,9 +120,10 @@ public final class LiveVoiceAudioEngine: @unchecked Sendable {
             }
             let rms = (energy / Float(max(1, sampleCount))).squareRoot()
             let level = min(1.0, rms * 3.5)
+            let now = playerSampleTime()
             lock.lock()
             let cb = onLevels
-            if pendingBuffers == 0 { playbackStart = playerSampleTime() }
+            if pendingBuffers == 0 { playbackStart = now }
             pendingBuffers += 1
             lock.unlock()
             cb?(level, true)

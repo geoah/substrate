@@ -91,6 +91,7 @@ public final class LiveVoiceSession {
     private var webSocketTask: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
     private var seq = 0
+    private var generation = 0
     private var interruption = LiveVoiceInterruption()
 
     #if canImport(AVFoundation)
@@ -108,6 +109,7 @@ public final class LiveVoiceSession {
         timezone: String = TimeZone.current.identifier
     ) async {
         stop()
+        let attempt = generation
         phase = .connecting
         errorMessage = nil
         agent = agentIdentity
@@ -119,7 +121,9 @@ public final class LiveVoiceSession {
                 throw SpeechProblem("Allow microphone access in Settings → Privacy & Security → Microphone.")
             }
             #endif
+            guard generation == attempt else { return }
             let ticket = try await mintTicket(server: server, token: token)
+            guard generation == attempt else { return }
             guard let wsURL = liveVoiceWebSocketURL(server: server, agentIdentity: agentIdentity, ticket: ticket.ticket) else {
                 throw SpeechProblem("Could not build the voice session WebSocket URL.")
             }
@@ -153,12 +157,14 @@ public final class LiveVoiceSession {
             try audio.start(
                 onCapturePCM: { [weak self] data in
                     Task { @MainActor [weak self] in
-                        self?.sendCapturePCM(data)
+                        guard let self, self.generation == attempt else { return }
+                        self.sendCapturePCM(data)
                     }
                 },
                 onLevels: { [weak self] level, playing in
                     Task { @MainActor [weak self] in
-                        self?.updateAudioLevel(level, playing: playing)
+                        guard let self, self.generation == attempt else { return }
+                        self.updateAudioLevel(level, playing: playing)
                     }
                 }
             )
@@ -168,22 +174,17 @@ public final class LiveVoiceSession {
                 while !Task.isCancelled {
                     do {
                         let msg = try await task.receive()
+                        guard self?.webSocketTask === task else { return }
                         self?.handleWebSocketMessage(msg)
                     } catch {
-                        if !Task.isCancelled {
-                            await MainActor.run { [weak self] in
-                                guard let self else { return }
-                                if self.phase != .idle {
-                                    self.phase = .error
-                                    self.errorMessage = error.localizedDescription
-                                }
-                            }
-                        }
+                        guard !Task.isCancelled, let self, self.webSocketTask === task else { return }
+                        self.handleServerEvent(.error(message: error.localizedDescription, code: nil, fatal: true))
                         return
                     }
                 }
             }
         } catch {
+            guard generation == attempt else { return }
             stop()
             phase = .error
             errorMessage = error.localizedDescription
@@ -247,6 +248,7 @@ public final class LiveVoiceSession {
     }
 
     public func stop(preserveError: Bool = false) {
+        generation &+= 1
         receiveTask?.cancel()
         receiveTask = nil
         webSocketTask?.cancel(with: .normalClosure, reason: nil)
@@ -425,7 +427,7 @@ public final class LiveVoiceSession {
         case let .data(bytes):
             _ = handleBinaryFrame(bytes)
         case let .string(text):
-            handleServerEvent(LiveVoiceServerEvent.parse(Data(text.utf8)))
+            handleServerEvent(LiveVoiceServerEvent.parse(Data(text.utf8), minimumEpoch: epoch))
         @unknown default:
             break
         }
@@ -433,9 +435,6 @@ public final class LiveVoiceSession {
 
     private func updateAudioLevel(_ level: Float, playing: Bool) {
         audioLevel = level
-        if playing, phase != .speaking, pendingApprovals.isEmpty {
-            phase = .speaking
-        }
         #if canImport(AVFoundation)
         if playing, let audioEngine {
             playedMs = audioEngine.playedMs()

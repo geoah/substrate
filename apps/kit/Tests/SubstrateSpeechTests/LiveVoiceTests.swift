@@ -77,6 +77,8 @@ struct LiveVoiceTests {
         session.bargeIn()
         #expect(session.epoch == 2)
         #expect(!session.handleBinaryFrame(ep1))
+        let stale = Data(#"{"type":"transcript.assistant","text":"old","epoch":1}"#.utf8)
+        #expect(LiveVoiceServerEvent.parse(stale, minimumEpoch: session.epoch) == .ignored)
 
         let ep2 = LiveVoiceBinaryFrame(codec: .pcm16, epoch: 2, payload: Data([5, 6, 7, 8])).encode()
         #expect(session.handleBinaryFrame(ep2))

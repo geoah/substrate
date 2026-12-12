@@ -33,6 +33,48 @@ class FakeConsoleWS extends EventTarget {
 }
 
 describe("console voice client", () => {
+  it("releases a microphone that finishes opening after stop", async () => {
+    const stop = vi.fn().mockResolvedValue(undefined)
+    const socket = vi.fn()
+    let release!: () => void
+    const opened = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let request!: () => void
+    const requested = new Promise<void>((resolve) => {
+      request = resolve
+    })
+    const client = new ConsoleVoiceClient({
+      agent: "substrate.reamde.dev/assistant/moss",
+      token: "tok",
+      fetchImpl: vi
+        .fn()
+        .mockResolvedValue({
+          ok: true,
+          json: async () => ({ ticket: "test" }),
+        }),
+      webSocketFactory: socket,
+      onStateChange: () => {},
+      audioFactory: async () => {
+        request()
+        await opened
+        return {
+          stop,
+          enqueuePCM16: vi.fn(),
+          flushPlayback: vi.fn(),
+          setMuted: vi.fn(),
+        }
+      },
+    })
+    const starting = client.start()
+    await requested
+    await client.stop()
+    release()
+    await starting
+    expect(stop).toHaveBeenCalledOnce()
+    expect(socket).not.toHaveBeenCalled()
+  })
+
   it("encodes/decodes voice binary frames", () => {
     const wire = encodeConsoleVoiceFrame(
       FRAME_KIND_PCM16,
@@ -149,6 +191,10 @@ describe("console voice client", () => {
     expect(flushed).toEqual([])
     capture(speech)
     expect(flushed).toEqual([2])
+    ws.push(
+      JSON.stringify({ type: "transcript.assistant", text: "old", epoch: 1 })
+    )
+    expect(snap?.transcript.at(-1)?.messageId).toBe("msg-u1")
     ws.push(
       encodeConsoleVoiceFrame(FRAME_KIND_PCM16, 1, new Uint8Array([7, 6]))
     )

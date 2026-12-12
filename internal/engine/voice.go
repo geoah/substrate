@@ -120,6 +120,15 @@ func (ds *dataset) resolveVoiceConfig(ctx context.Context, ag *vocabulary.Agent)
 		out.problem = fmt.Sprintf("live wire %q is not active in this build (gemini live supported)", wire)
 	case pc.operator != nil:
 		m, allowed := pc.operator.Model(out.model)
+		// The seeded agent upgrades at boot. An operator who only offers
+		// the former Moss model can keep using it until they add Gemini 4.
+		if (!allowed || !m.Live) && ag.Identity() == vocabulary.PackageAssistant+"/moss" && out.model == defaultGeminiLiveAudioModel {
+			if prior, ok := pc.operator.Model("gemini-2.5-flash-native-audio-latest"); ok && prior.Live {
+				out.model = prior.Model
+				out.ready = true
+				break
+			}
+		}
 		if !allowed || !m.Live {
 			out.problem = fmt.Sprintf("operator provider %q does not offer live model %q", provID, out.model)
 		} else {
@@ -243,12 +252,6 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 		return nil, err
 	}
 
-	history, err := ds.loadVoiceHistory(writeCtx, threadID)
-	if err != nil {
-		settleReservation(0)
-		return nil, err
-	}
-
 	prompt, err := ds.buildVoiceSystemPrompt(writeCtx, ag, threadID, loc)
 	if err != nil {
 		settleReservation(0)
@@ -319,13 +322,23 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 		Voice:            vcfg.voice,
 		SystemPrompt:     prompt,
 		Tools:            decls,
-		History:          history,
 		InputSampleRate:  defaultLiveInputSampleRate,
 		OutputSampleRate: defaultLiveOutputSampleRate,
 		Headers:          maps.Clone(vcfg.provider.cfg.Headers),
 	}
 
-	upstream, err := live.NewReconnectable(sessionCtx, liveCfg, dialer)
+	// A fresh connection without a resumption handle needs the thread as it
+	// stands now, including turns committed since this session first opened.
+	upstream, err := live.NewReconnectable(sessionCtx, liveCfg, func(ctx context.Context, cfg live.Config) (live.Session, error) {
+		if cfg.ResumeHandle == "" {
+			history, err := ds.loadVoiceHistory(ctx, threadID)
+			if err != nil {
+				return nil, err
+			}
+			cfg.History = history
+		}
+		return dialer(ctx, cfg)
+	})
 	if err != nil {
 		cancelSession()
 		settleReservation(0)
@@ -346,6 +359,7 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 		readScope:       readScope,
 		clientTools:     clientTools,
 		clientCalls:     map[string]chan map[string]any{},
+		toolCancels:     map[string]context.CancelFunc{},
 		upstream:        upstream,
 		gate:            newVoiceApprovalGate(),
 		notified:        map[string]bool{},
@@ -395,6 +409,7 @@ type voiceSession struct {
 
 	clientCallsMu sync.Mutex
 	clientCalls   map[string]chan map[string]any
+	toolCancels   map[string]context.CancelFunc
 
 	upstream live.Session
 	gate     *voiceApprovalGate
@@ -414,7 +429,9 @@ type voiceSession struct {
 	closed        atomic.Bool
 	epoch         atomic.Uint32
 
+	turnBoundaryMu   sync.Mutex
 	turnStateMu      sync.Mutex
+	userTarget       pendingVoiceItem
 	userTranscript   strings.Builder
 	userWriteDone    <-chan struct{}
 	modelTranscript  strings.Builder
@@ -486,7 +503,7 @@ func (vs *voiceSession) SendControl(msg map[string]any) error {
 		if strings.TrimSpace(text) != "" {
 			// Preserve any spoken words that arrived before this typed note.
 			vs.flushUserTurnLocked()
-			vs.saveUserTurn(strings.TrimSpace(text), "text")
+			vs.saveUserTurn(strings.TrimSpace(text), "text", pendingVoiceItem{})
 		}
 		return vs.upstream.SendText(vs.sessionCtx, text, turnComplete)
 	case "tool.result":
@@ -629,11 +646,14 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 			return
 		}
 		vs.turnStateMu.Lock()
+		if vs.userTranscript.Len() == 0 {
+			vs.userTarget, _ = vs.gate.newestAnnounced()
+		}
 		vs.userTranscript.WriteString(ev.Text)
 		full := vs.userTranscript.String()
 		vs.turnStateMu.Unlock()
 		if ev.Final {
-			vs.queueUserTurn()
+			vs.queueUserTurn(true)
 			return
 		}
 		vs.emitClientJSON(map[string]any{
@@ -697,6 +717,10 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 		vs.handleBargeIn(emittedMs)
 
 	case live.EventTurnComplete:
+		// A client interruption and a provider turn boundary may arrive on
+		// separate sockets. Only one can consume the pending assistant audio.
+		vs.turnBoundaryMu.Lock()
+		defer vs.turnBoundaryMu.Unlock()
 		vs.flushUserTurnLocked()
 		vs.turnStateMu.Lock()
 		alreadyInterrupted := vs.modelInterrupted
@@ -712,13 +736,20 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 		})
 
 	case live.EventToolCall:
-		saved := vs.queueUserTurn()
+		saved := vs.queueUserTurn(false)
 		for _, call := range ev.Calls {
 			vs.dispatchLiveToolCall(call, saved)
 		}
 
 	case live.EventToolCallCancel:
 		if len(ev.CancelIDs) > 0 {
+			vs.clientCallsMu.Lock()
+			for _, id := range ev.CancelIDs {
+				if cancel := vs.toolCancels[id]; cancel != nil {
+					cancel()
+				}
+			}
+			vs.clientCallsMu.Unlock()
 			vs.emitClientJSON(map[string]any{
 				"type":    "tool.cancel",
 				"callIds": ev.CancelIDs,
@@ -766,6 +797,8 @@ func (vs *voiceSession) emitAssistantPreview(text string, epoch uint32) {
 }
 
 func (vs *voiceSession) handleBargeIn(playedMs int) {
+	vs.turnBoundaryMu.Lock()
+	defer vs.turnBoundaryMu.Unlock()
 	vs.turnStateMu.Lock()
 	curEpoch := vs.epoch.Load()
 	if vs.modelInterrupted && vs.lastTurnEpoch == curEpoch {
@@ -776,6 +809,7 @@ func (vs *voiceSession) handleBargeIn(playedMs int) {
 	// The client can still have audio buffered after turnComplete. In
 	// that case there is no more provider output to fence off.
 	vs.modelInterrupted = vs.modelAudioBytes > 0 || vs.modelTranscript.Len() > 0
+	hasOutput := vs.modelInterrupted
 	vs.lastTurnEpoch = newEpoch
 	emittedMs := live.PCM16DurationMs(vs.modelAudioBytes, defaultLiveOutputSampleRate)
 	if playedMs < 0 {
@@ -791,18 +825,27 @@ func (vs *voiceSession) handleBargeIn(playedMs int) {
 		"epoch":    newEpoch,
 		"playedMs": playedMs,
 	})
-	vs.flushUserTurnLocked()
-	vs.flushAssistantTurnLocked(true, playedMs)
+	if hasOutput {
+		vs.flushUserTurnLocked()
+		vs.flushAssistantTurnLocked(true, playedMs)
+	}
 }
 
 // queueUserTurn snapshots the transcript before the next delta. Audio can
 // flow while the row commits. Tool calls and turn boundaries wait for that
 // same commit so a handoff always sees the spoken question in the thread.
-func (vs *voiceSession) queueUserTurn() <-chan struct{} {
+func (vs *voiceSession) queueUserTurn(final bool) <-chan struct{} {
 	vs.turnStateMu.Lock()
 	defer vs.turnStateMu.Unlock()
 	text := strings.TrimSpace(vs.userTranscript.String())
 	vs.userTranscript.Reset()
+	// A forced flush can end on a fragment such as "yes" before the
+	// speaker finishes. Only a completed utterance can decide a request.
+	var target pendingVoiceItem
+	if final {
+		target = vs.userTarget
+	}
+	vs.userTarget = pendingVoiceItem{}
 	previous := vs.userWriteDone
 	if text == "" {
 		return previous
@@ -814,21 +857,24 @@ func (vs *voiceSession) queueUserTurn() <-chan struct{} {
 		if previous != nil {
 			<-previous
 		}
-		vs.saveUserTurn(text, "voice")
+		vs.saveUserTurn(text, "voice", target)
 	}()
 	return done
 }
 
 func (vs *voiceSession) flushUserTurnLocked() {
-	if done := vs.queueUserTurn(); done != nil {
+	if done := vs.queueUserTurn(false); done != nil {
 		<-done
 	}
 }
 
-func (vs *voiceSession) saveUserTurn(text, modality string) {
+func (vs *voiceSession) saveUserTurn(text, modality string, target pendingVoiceItem) {
 	msgID, err := vs.persistVoiceMessage(vs.personActor, roleUserName, text, modality, 0, false, nil)
 	if err != nil {
-		vs.emitClientJSON(map[string]any{"type": "error", "message": "Could not save voice transcript: " + err.Error()})
+		// A handoff must never run against an older unanswered question.
+		vs.emitClientJSON(map[string]any{"type": "error", "fatal": true, "message": "Could not save voice transcript: " + err.Error()})
+		vs.cancelSession()
+		return
 	}
 	ev := map[string]any{
 		"type":  "transcript.user",
@@ -840,11 +886,11 @@ func (vs *voiceSession) saveUserTurn(text, modality string) {
 	}
 	vs.emitClientJSON(ev)
 
-	if modality != "voice" || vs.sessionCtx.Err() != nil {
+	if !target.announced || vs.sessionCtx.Err() != nil {
 		return
 	}
 	// Deterministic server-side spoken confirmation check.
-	if item, state, ok, err := vs.ds.resolveFromUtterance(vs.sessionCtx, vs.personActor, vs.gate, text); err == nil && ok {
+	if item, state, ok, err := vs.ds.resolveFromUtterance(vs.sessionCtx, vs.personActor, vs.gate, target, text); err == nil && ok {
 		_ = vs.alreadyNotified("resolved:" + item.id)
 		vs.emitClientJSON(map[string]any{
 			"type": "approval.resolved",
@@ -1255,11 +1301,11 @@ func (vs *voiceSession) sendUpstreamSystemNote(text string) error {
 	return vs.upstream.SendText(vs.sessionCtx, text, true)
 }
 
-func (vs *voiceSession) sendUpstreamToolResponse(resp live.ToolResponse) error {
-	if vs.closed.Load() || vs.upstream == nil {
+func (vs *voiceSession) sendUpstreamToolResponse(ctx context.Context, resp live.ToolResponse) error {
+	if ctx.Err() != nil || vs.closed.Load() || vs.upstream == nil {
 		return nil
 	}
-	return vs.upstream.SendToolResponse(vs.sessionCtx, resp)
+	return vs.upstream.SendToolResponse(ctx, resp)
 }
 
 func (vs *voiceSession) emitClientJSON(payload map[string]any) {
