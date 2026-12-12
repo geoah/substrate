@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/geoah/substrate/internal/changelogfile"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
@@ -21,6 +22,12 @@ import (
 var keptSecrets = map[string]map[string]map[string]string{
 	"v0.123.1": {
 		"kept.example.com/creds/oauthclient/00000000000000000000000015": {
+			"clientSecret": "2f6b56d1ecd4d5a37aa858be17d839d3fdcbae487c3eed19f1ccff40fddb3335",
+			"accessToken":  "23049d74665822ab428d2f41df4e91c2d724deacac2ed26b7e70943370fc0518",
+		},
+	},
+	"v0.139.0": {
+		"~/creds/oauthclient/00000000000000000000000015": {
 			"clientSecret": "2f6b56d1ecd4d5a37aa858be17d839d3fdcbae487c3eed19f1ccff40fddb3335",
 			"accessToken":  "23049d74665822ab428d2f41df4e91c2d724deacac2ed26b7e70943370fc0518",
 		},
@@ -69,7 +76,12 @@ func checkKeptSecrets(t *testing.T, kept string, secrets map[string]map[string]s
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	if err := copyTree(filepath.Join(kept, "repositories"), filepath.Join(root, "repositories")); err != nil {
+	// A pre-archive release kept only the repository directory.
+	layout := "archive"
+	if _, err := os.Stat(filepath.Join(kept, layout)); os.IsNotExist(err) {
+		layout = changelogfile.RepositoriesDir
+	}
+	if err := copyTree(filepath.Join(kept, layout), filepath.Join(root, layout)); err != nil {
 		t.Fatal(err)
 	}
 	svc, err := OpenForTest(t, ctx, MigratedDSN(t), WithKindsFS(SeedKinds), WithDataRoot(root), WithCredentialKey(fixture.CredentialKey))
@@ -83,8 +95,8 @@ func checkKeptSecrets(t *testing.T, kept string, secrets map[string]map[string]s
 	}
 	ds := d.(*dataset)
 	for path, properties := range secrets {
-		// The release sealed them under its own name; the conversion moved
-		// its own kinds to `~` and sealed them again there (decision 0259).
+		// The conversion in decision 0259 sealed older releases' records
+		// again under ~. Later releases already use the local namespace.
 		i := strings.LastIndexByte(path, '/')
 		kind, id := vocabulary.LocalizeRef(path[:i], fixture.Repository), path[i+1:]
 		for property, want := range properties {

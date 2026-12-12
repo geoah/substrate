@@ -117,7 +117,17 @@ is automated on purpose: it is the QA step.
    It builds the tag, runs it against a throwaway Postgres, drives it
    through every sort of change the stored format holds, and writes
    `internal/testenv/testdata/kept/vX.Y.Z` (about six minutes, most of it
-   the release's GC sweep). Land it in a pull request titled
+   the release's GC sweep). Add the tag to `keptSecrets` in
+   `internal/engine/kept_internal_db_test.go`. Use the record path from
+   `records.json` and the SHA-256 digests of the synthetic values that
+   `cmd/keptdir` writes. Run both restore checks with Postgres available.
+
+   ```bash
+   go test -count=1 -run '^TestKeptDirectories$' ./internal/testenv
+   go test -count=1 -run '^TestTheKeptDirectoriesSecretsOpenToWhatTheirReleasesSealed$' ./internal/engine
+   ```
+
+   Land the fixture and its checks in a pull request titled
    `test(testenv): keep the vX.Y.Z directory`. From then on every change is
    tested importing it ([kept directories](stored-format.md#kept-directories)).
 
