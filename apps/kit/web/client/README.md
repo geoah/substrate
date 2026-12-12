@@ -30,6 +30,37 @@ the first page, once: a second `compacted` in the same read is thrown. A
 `compacted` on a first page, and any other refusal of a later one (a `422`
 for a cursor sent with another filter), are thrown as they are.
 
+## Live voice in a chat thread
+
+The console and Chat share one browser voice client. Construct it with the signed-in
+`SubstrateClient`. The browser prompts for microphone access before asking for the
+single-use WebSocket ticket. Call `start()` from a user action.
+
+```ts
+import { VoiceClient, visibleVoiceWork } from "@substrate/client"
+
+const voice = new VoiceClient({
+  client,
+  agent: "substrate.reamde.dev/assistant/moss",
+  threadId,
+  onStateChange: (state) => render(state, visibleVoiceWork(state.work)),
+  onThreadChanged: (id) => refreshMessages(id),
+})
+await voice.start()
+```
+
+Wait for a `sessionId` before sending text. Keep the draft when `sendText` returns false.
+`getSnapshot()` also exposes the current audio level for a meter. Meter updates alone
+do not trigger `onStateChange`. Pass the set of tool call ids already shown by the
+thread to `visibleVoiceWork` as its second argument to avoid duplicate progress.
+Device tools must be declared in `clientTools`. A handler receives its cancellation
+signal as the third argument to `onClientTool`.
+
+`bargeIn()` interrupts speech. `setMuted(true)` mutes the microphone.
+`setProactiveSpeech(true)` asks to hear background updates for this session if
+`proactive` is available. Wait for `proactiveSpeech` in the updated state before
+showing it as enabled. Call `stop()` on disconnect or when changing conversations.
+
 ## Kinds, declared once
 
 ```ts

@@ -45,6 +45,7 @@ import {
   agentName,
   callableOf,
   resolveTool,
+  runningToolWords,
   toolDetails,
   toolSubject,
   toolSummary,
@@ -248,12 +249,15 @@ function ToolCall({
 }) {
   const [technical] = useTechnicalDetails()
   const [showRaw, setShowRaw] = useState(false)
-  const summary = toolSummary(call, { ...resolved, title })
   // A background job still working reads as a running call: its handle is
   // not its result.
   const working = call.job === "working"
   const running = call.ok === undefined || working
-  const failed = call.ok === false
+  const failed =
+    call.ok === false || call.job === "failed" || call.job === "canceled"
+  const summary = running
+    ? runningToolWords(call.name, resolved, call.arguments)
+    : toolSummary(call, { ...resolved, title })
   // A propose lands a row somebody has to decide: the change is NOT applied
   // until then, so the call carries the suggestion itself.
   const proposed = requestIdOf(call)
@@ -300,16 +304,24 @@ function ToolCall({
   const line = (
     <div className="flex min-w-0 flex-col gap-0.5">
       <div className="flex min-w-0 items-center gap-2">
-        <WrenchIcon className="size-3.5 shrink-0 text-faint" />
-        <span className="min-w-0 [overflow-wrap:anywhere]">{summary}</span>
-        {working ? (
-          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-            <Spinner className="size-3" />
-            Working in the background
-          </span>
-        ) : running ? (
-          <Spinner className="size-3 shrink-0" />
-        ) : held ? (
+        {running ? (
+          <Spinner
+            aria-hidden="true"
+            className="size-3.5 shrink-0 motion-reduce:animate-none"
+          />
+        ) : (
+          <WrenchIcon className="size-3.5 shrink-0 text-faint" />
+        )}
+        <span
+          role={running ? "status" : undefined}
+          className="min-w-0 [overflow-wrap:anywhere]"
+        >
+          {summary}
+          {working && (
+            <span className="block text-faint">Working in the background</span>
+          )}
+        </span>
+        {running ? null : held ? (
           <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-warning">
             <HourglassIcon className="size-3.5" />
             Waiting for you
@@ -322,7 +334,7 @@ function ToolCall({
         ) : failed ? (
           <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-destructive">
             <CircleAlertIcon className="size-3.5" />
-            Didn’t work
+            {call.job === "canceled" ? "Canceled" : "Didn’t work"}
           </span>
         ) : (
           <CheckIcon aria-label="Done" className="size-3.5 shrink-0 text-ok" />

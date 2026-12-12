@@ -74,14 +74,20 @@ struct LiveVoiceTests {
         let ep1 = LiveVoiceBinaryFrame(codec: .pcm16, epoch: 1, payload: Data([1, 2, 3, 4])).encode()
         #expect(session.handleBinaryFrame(ep1))
 
+        session.handleServerEvent(.transcriptAssistant(text: "Unheard", isFinal: false, interrupted: false, spokenMs: nil, messageId: nil))
         session.bargeIn()
         #expect(session.epoch == 2)
+        session.handleServerEvent(.turnInterrupted(epoch: 2, playedMs: 0))
+        #expect(session.liveAssistantText.isEmpty && session.transcript.isEmpty)
         #expect(!session.handleBinaryFrame(ep1))
         let stale = Data(#"{"type":"transcript.assistant","text":"old","epoch":1}"#.utf8)
         #expect(LiveVoiceServerEvent.parse(stale, minimumEpoch: session.epoch) == .ignored)
 
         let ep2 = LiveVoiceBinaryFrame(codec: .pcm16, epoch: 2, payload: Data([5, 6, 7, 8])).encode()
         #expect(session.handleBinaryFrame(ep2))
+        session.playbackFinished(epoch: 1)
+        #expect(session.phase == .speaking)
+        session.playbackFinished(epoch: 2)
 
         session.handleServerEvent(.mossWorking(summary: "Checking tasks"))
         #expect(session.phase == .working)
@@ -155,6 +161,8 @@ struct LiveVoiceTests {
         #expect(session.liveAssistantMessageId == "msg-a1")
 
         session.handleServerEvent(.turnComplete(epoch: 1))
+        #expect(session.phase == .speaking)
+        session.playbackFinished(epoch: 1)
         #expect(session.liveAssistantFinal)
         #expect(session.phase == .listening)
 
@@ -183,5 +191,39 @@ struct LiveVoiceTests {
         #expect(session.liveAssistantText.isEmpty)
         #expect(session.liveAssistantMessageId == nil)
         #expect(session.mossActiveTool == nil)
+    }
+
+    @Test("Simultaneous lookups, cancellation and speech permission are session scoped")
+    @MainActor
+    func concurrentWork() {
+        let session = LiveVoiceSession()
+        func receive(_ frame: String) {
+            session.handleServerEvent(.parse(Data(frame.utf8)))
+        }
+        #expect(!session.sendText("Keep this draft"))
+        receive(#"{"type":"session.ready","sessionId":"s","threadId":"t","proactive":true}"#)
+        #expect(session.allowsProactiveSpeech && !session.proactiveSpeech)
+        receive(#"{"type":"proactive.prompt","summary":"Another conversation has an update."}"#)
+        #expect(session.notice == "Another conversation has an update." && session.transcript.isEmpty)
+        session.dismissNotice()
+        #expect(session.notice == nil)
+        receive(#"{"type":"error","message":"No transcript available."}"#)
+        #expect(session.notice == "No transcript available." && session.active)
+        receive(#"{"type":"session.preferences","proactiveSpeech":true}"#)
+        #expect(session.proactiveSpeech)
+        receive(#"{"type":"moss.working","callId":"p","summary":"Looking for recipes"}"#)
+        receive(#"{"type":"moss.progress","state":"started","callId":"p","toolCallId":"a","tool":"query"}"#)
+        receive(#"{"type":"moss.progress","state":"started","callId":"p","toolCallId":"b","tool":"query"}"#)
+        receive(#"{"type":"moss.progress","state":"finished","callId":"p","toolCallId":"b","tool":"query"}"#)
+        #expect(session.activeTools.map(\.toolCallId) == ["a"])
+        receive(#"{"type":"moss.progress","state":"started","callId":"c","toolCallId":"c","tool":"neighborhood"}"#)
+        #expect(session.handoffs.count == 1 && session.activeTools.count == 2)
+        receive(#"{"type":"tool.cancel","callIds":["p"]}"#)
+        receive(#"{"type":"moss.done","callId":"p"}"#)
+        #expect(session.phase == .working && session.mossActiveTool == "neighborhood")
+        receive(#"{"type":"moss.progress","state":"finished","callId":"c","toolCallId":"c","tool":"neighborhood"}"#)
+        #expect(session.phase == .listening && session.activeTools.isEmpty)
+        session.stop()
+        #expect(!session.proactiveSpeech && !session.allowsProactiveSpeech)
     }
 }

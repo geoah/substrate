@@ -23,6 +23,8 @@ func TestGeminiLiveRoundTripAndGoAwayReconnect(t *testing.T) {
 	var seenURLs []string
 	var seenSetups []map[string]any
 	var seenToolResponses []map[string]any
+	var history map[string]any
+	var typed string
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := upgrader.Upgrade(w, r, nil)
@@ -76,7 +78,18 @@ func TestGeminiLiveRoundTripAndGoAwayReconnect(t *testing.T) {
 			if err := c.ReadJSON(&msg); err != nil {
 				return
 			}
-			if _, isRT := msg["realtimeInput"]; isRT {
+			if content, ok := msg["clientContent"].(map[string]any); ok {
+				mu.Lock()
+				history = content
+				mu.Unlock()
+			}
+			if input, isRT := msg["realtimeInput"].(map[string]any); isRT {
+				if text, ok := input["text"].(string); ok {
+					mu.Lock()
+					typed = text
+					mu.Unlock()
+					continue
+				}
 				_ = c.WriteJSON(map[string]any{
 					"serverContent": map[string]any{
 						"inputTranscription": map[string]any{"text": "Check my tasks", "finished": true},
@@ -130,6 +143,7 @@ func TestGeminiLiveRoundTripAndGoAwayReconnect(t *testing.T) {
 		Model:        "gemini-4-live",
 		Voice:        "Aoede",
 		SystemPrompt: "Be concise.",
+		History:      []HistoryTurn{{Role: "assistant", Text: "Last answer"}},
 		Tools: []ToolDecl{{
 			Name:        "ask_moss",
 			Description: "Delegate deep work to Moss",
@@ -148,6 +162,9 @@ func TestGeminiLiveRoundTripAndGoAwayReconnect(t *testing.T) {
 	}
 	defer func() { _ = sess.Close() }()
 
+	if err := sess.SendText(ctx, "And tomorrow?", true); err != nil {
+		t.Fatalf("SendText: %v", err)
+	}
 	if err := sess.SendAudio(ctx, make([]byte, 640)); err != nil {
 		t.Fatalf("SendAudio: %v", err)
 	}
@@ -206,6 +223,15 @@ func TestGeminiLiveRoundTripAndGoAwayReconnect(t *testing.T) {
 		t.Fatalf("setup missing NON_BLOCKING behavior: %s", setupBytes)
 	}
 	setup2Bytes, _ := json.Marshal(seenSetups[1])
+	if !strings.Contains(string(setupBytes), `"initialHistoryInClientContent":true`) || history["turnComplete"] != true {
+		t.Fatalf("initial history did not close before audio: %s, %v", setupBytes, history)
+	}
+	if typed != "And tomorrow?" {
+		t.Fatalf("missing live text after history, got %q", typed)
+	}
+	if strings.Contains(string(setup2Bytes), "historyConfig") {
+		t.Fatal("a resumed connection must not wait for another history frame")
+	}
 	if !strings.Contains(string(setup2Bytes), `"handle-1"`) {
 		t.Fatalf("reconnect setup missing resume handle-1: %s", setup2Bytes)
 	}
@@ -251,5 +277,17 @@ func TestGeminiTranscriptAndPlaybackBoundaries(t *testing.T) {
 	}
 	if ev, ok := <-s.events; ok {
 		t.Fatalf("extra event: %+v", ev)
+	}
+}
+
+func TestGeminiHistoryNeverLeavesAnEmptyHandshake(t *testing.T) {
+	for _, cfg := range []Config{
+		{},
+		{History: []HistoryTurn{{Text: "  "}}},
+		{ResumeHandle: "resume", History: []HistoryTurn{{Text: "old turn"}}},
+	} {
+		if turns := geminiHistory(cfg); len(turns) != 0 {
+			t.Fatalf("unexpected history: %v", turns)
+		}
 	}
 }

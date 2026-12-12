@@ -11,6 +11,8 @@ import { useEffect, useRef } from "react"
 import {
   ArrowUpIcon,
   AudioLinesIcon,
+  BellIcon,
+  BellOffIcon,
   ChevronDownIcon,
   MicIcon,
   MicOffIcon,
@@ -59,6 +61,8 @@ export function Composer({
   onVoiceToggle,
   onVoiceMuteToggle,
   onVoiceInterrupt,
+  onVoiceSpeechToggle,
+  voiceSpeech,
   variant = "docked",
 }: {
   value: string
@@ -93,6 +97,8 @@ export function Composer({
   onVoiceToggle?: () => void
   onVoiceMuteToggle?: () => void
   onVoiceInterrupt?: () => void
+  onVoiceSpeechToggle?: () => void
+  voiceSpeech?: boolean
   /** `landing` renders a spacious centered card without outer viewport chrome. */
   variant?: "docked" | "landing"
 }) {
@@ -112,21 +118,24 @@ export function Composer({
 
   const name = agentId ? agentName(agentId) : "an agent"
   const canSend =
-    (voiceActive || !busy) &&
+    (voiceActive ? voicePhase !== "connecting" : !busy) &&
     !blockedReason &&
     !disabled &&
     value.trim().length > 0
-  const voiceStatusLabel = voiceMuted
-    ? "Muted"
-    : voicePhase === "speaking"
-      ? "Speaking"
-      : voicePhase === "thinking"
-        ? "Thinking"
-        : voicePhase === "working"
-          ? `${name} is working`
-          : voicePhase === "connecting"
-            ? "Connecting…"
-            : "Listening"
+  const voiceStatusLabel =
+    voicePhase === "connecting"
+      ? "Connecting…"
+      : voicePhase === "speaking"
+        ? "Speaking"
+        : voicePhase === "thinking"
+          ? "Thinking"
+          : voicePhase === "approval"
+            ? "Waiting for you"
+            : voicePhase === "working"
+              ? "Working"
+              : voiceMuted
+                ? "Muted"
+                : "Listening"
 
   const canPickAgent = Boolean(
     agents && onPickAgent && agents.length + (secondaryAgents?.length ?? 0) > 1
@@ -148,6 +157,25 @@ export function Composer({
             : "px-3.5 py-2.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)]"
         )}
       >
+        {voiceActive && (
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <AudioLinesIcon aria-hidden="true" className="size-4 shrink-0" />
+            <span role="status">{voiceStatusLabel}</span>
+            {voiceMuted && voiceStatusLabel !== "Muted" && (
+              <span>Mic muted</span>
+            )}
+            {voicePhase === "speaking" && onVoiceInterrupt && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="ml-auto"
+                onClick={onVoiceInterrupt}
+              >
+                Interrupt
+              </Button>
+            )}
+          </div>
+        )}
         <textarea
           ref={ref}
           value={value}
@@ -174,8 +202,8 @@ export function Composer({
             variant === "landing" ? "min-h-[44px]" : "min-h-[22px]"
           )}
         />
-        <div className="flex items-center gap-2 text-xs text-faint">
-          {canPickAgent && agents && onPickAgent ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-faint">
+          {!voiceActive && canPickAgent && agents && onPickAgent ? (
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
@@ -215,26 +243,30 @@ export function Composer({
                 )}
               </DropdownMenuContent>
             </DropdownMenu>
-          ) : variant === "docked" && agentId ? (
-            <span className="inline-flex items-center gap-1.5">
+          ) : (variant === "docked" || voiceActive) && agentId ? (
+            <span className="inline-flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
               <AgentMark id={agentId} size="xs" />
               {agentName(agentId)}
             </span>
           ) : null}
           <span className="flex-1" />
           {voiceActive ? (
-            <span className="inline-flex items-center gap-2 text-muted-foreground">
-              <span>{voiceStatusLabel}</span>
-              {voicePhase === "speaking" && onVoiceInterrupt && (
-                <button
-                  type="button"
-                  onClick={onVoiceInterrupt}
-                  className="cursor-pointer font-medium text-foreground underline-offset-2 hover:underline"
-                >
-                  Interrupt
-                </button>
-              )}
-            </span>
+            onVoiceSpeechToggle && (
+              <Button
+                size="icon-sm"
+                variant={voiceSpeech ? "outline" : "ghost"}
+                aria-pressed={Boolean(voiceSpeech)}
+                aria-label="Speak background updates during this session"
+                title={
+                  voiceSpeech
+                    ? "Silence background updates"
+                    : "Speak background updates during this session"
+                }
+                onClick={onVoiceSpeechToggle}
+              >
+                {voiceSpeech ? <BellIcon /> : <BellOffIcon />}
+              </Button>
+            )
           ) : blockedReason ? (
             <span role="status" className="text-muted-foreground">
               {blockedReason}
@@ -287,7 +319,7 @@ export function Composer({
               {stopping ? <Spinner className="size-3.5" /> : <SquareIcon />}
             </Button>
           )}
-          {(!onStop || queues) && (
+          {(!onStop || queues || voiceActive) && (
             <Button
               size="icon-sm"
               aria-label="Send"
@@ -295,7 +327,7 @@ export function Composer({
               onClick={onSend}
               className="rounded-xl"
             >
-              {busy || blockedReason ? (
+              {(!voiceActive && busy) || blockedReason ? (
                 <Spinner className="size-3.5" />
               ) : (
                 <ArrowUpIcon />

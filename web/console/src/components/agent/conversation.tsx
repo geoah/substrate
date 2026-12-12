@@ -86,6 +86,8 @@ import {
   newestReplyTurn,
   persistedTurns,
   providerName,
+  resolveTool,
+  runningToolWords,
   threadSubject,
 } from "@/lib/agent-chat"
 import {
@@ -148,10 +150,14 @@ import { APPROVAL_KIND } from "@/lib/core-kinds"
 import { splitRecordPath } from "@/lib/record-path"
 import { cn } from "@/lib/utils"
 import {
-  ConsoleVoiceClient,
-  fetchConsoleVoiceCapabilities,
-  type ConsoleVoiceSnapshot,
-} from "@/lib/voice-client"
+  SubstrateClient,
+  VoiceClient,
+  fetchVoiceCapabilities,
+  visibleVoiceWork,
+  INITIAL_VOICE_SNAPSHOT,
+  type VoiceClientSnapshot,
+} from "@substrate/client"
+import { getToken } from "@/lib/api/session"
 import { CopyButton } from "@/components/identity/copy-button"
 import {
   addUnsent,
@@ -406,16 +412,47 @@ function OutcomeNote({
   )
 }
 
-const INITIAL_VOICE_SNAPSHOT: ConsoleVoiceSnapshot = {
-  phase: "idle",
-  muted: false,
-  epoch: 1,
-  playedMs: 0,
-  audioLevel: 0,
-  resumed: false,
-  mossTools: [],
-  pendingApprovals: [],
-  transcript: [],
+/** As soon as a call has its own transcript card it no longer needs a
+ * provisional line. A handoff summary describes its whole group. */
+function VoiceActivity({
+  work,
+  turns,
+  agent,
+}: {
+  work: VoiceClientSnapshot["work"]
+  turns: TurnView[]
+  agent?: SubstrateRecord
+}) {
+  if (!work.length) return null
+  const shown = new Set(turns.flatMap((t) => t.tools.map((c) => c.id)))
+  const labels = new Map<string, number>()
+  for (const w of visibleVoiceWork(work, shown)) {
+    const label =
+      "summary" in w
+        ? w.summary
+        : runningToolWords(w.tool, resolveTool(agent, w.tool, w.callable))
+    labels.set(label, (labels.get(label) ?? 0) + 1)
+  }
+  if (!labels.size) return null
+  return (
+    <div
+      role="status"
+      className="flex min-w-0 flex-col gap-1 text-sm text-muted-foreground"
+    >
+      {[...labels].map(([label, count]) => (
+        <div key={label} className="flex items-center gap-2">
+          <Spinner
+            aria-hidden="true"
+            className="size-3.5 shrink-0 motion-reduce:animate-none"
+          />
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {label}
+            {count > 1 ? ` (${count} in progress)` : ""}
+          </span>
+        </div>
+      ))}
+    </div>
+  )
 }
 
 /** Merge unpersisted in-flight voice user/assistant items onto persisted
@@ -424,7 +461,7 @@ const INITIAL_VOICE_SNAPSHOT: ConsoleVoiceSnapshot = {
 function withProvisionalVoiceTurns(
   baseTurns: TurnView[],
   voiceActive: boolean,
-  voiceSnap: ConsoleVoiceSnapshot
+  voiceSnap: VoiceClientSnapshot
 ): {
   turns: TurnView[]
   voiceLiveKey?: string
@@ -655,7 +692,11 @@ export function Conversation({
     agent.properties.voice !== null
   const voiceCapabilities = useQuery({
     queryKey: ["voice-capabilities"],
-    queryFn: () => fetchConsoleVoiceCapabilities(),
+    queryFn: ({ signal }) =>
+      fetchVoiceCapabilities(
+        new SubstrateClient(window.location.origin, getToken() ?? undefined),
+        signal
+      ),
     enabled: voiceSupported && agentVoiceConfigured,
   })
   const voiceCap = voiceCapabilities.data?.find((a) => a.agent === agentId)
@@ -663,11 +704,11 @@ export function Conversation({
     voiceSupported &&
     agentVoiceConfigured &&
     (voiceCap ? voiceCap.ready : !voiceCapabilities.isError)
-  const [voiceSnap, setVoiceSnap] = useState<ConsoleVoiceSnapshot>(
+  const [voiceSnap, setVoiceSnap] = useState<VoiceClientSnapshot>(
     INITIAL_VOICE_SNAPSHOT
   )
   const voiceActive = voiceSnap.phase !== "idle" && voiceSnap.phase !== "error"
-  const voiceClientRef = useRef<ConsoleVoiceClient | null>(null)
+  const voiceClientRef = useRef<VoiceClient | null>(null)
   const voiceThreadRef = useRef("")
   const onThreadRef = useRef(onThread)
   onThreadRef.current = onThread
@@ -974,10 +1015,21 @@ export function Conversation({
     if (!agentId) return
     await voiceClientRef.current?.stop()
     voiceThreadRef.current = current
-    const vc = new ConsoleVoiceClient({
+    const vc = new VoiceClient({
+      client: new SubstrateClient(
+        window.location.origin,
+        getToken() ?? undefined
+      ),
       agent: agentId,
       threadId: current || undefined,
+      onThreadChanged: (id) => {
+        if (voiceClientRef.current !== vc) return
+        void client.invalidateQueries({
+          queryKey: threadMessagesQueryOptions(id).queryKey,
+        })
+      },
       onStateChange: (next) => {
+        if (voiceClientRef.current !== vc) return
         setVoiceSnap(next)
         if (next.threadId && next.threadId !== voiceThreadRef.current) {
           voiceThreadRef.current = next.threadId
@@ -986,14 +1038,6 @@ export function Conversation({
             onThreadRef.current(next.threadId)
           }
           void client.invalidateQueries({ queryKey: THREAD_LISTS_KEY })
-          void client.invalidateQueries({ queryKey: ["records"] })
-        }
-        if (
-          next.phase === "thinking" ||
-          next.phase === "listening" ||
-          next.mossSummary
-        ) {
-          void client.invalidateQueries({ queryKey: ["records"] })
         }
       },
     })
@@ -1382,8 +1426,10 @@ export function Conversation({
     const to = again?.agent ?? agentId
     if (!message) return
     if (voiceActive && !again) {
-      voiceClientRef.current?.sendText(message)
-      onDraft("")
+      if (voiceClientRef.current?.sendText(message)) {
+        onSpoke?.()
+        if (text === draft) onDraft("")
+      }
       return
     }
     if (!to || keylessProvider) return
@@ -1909,12 +1955,21 @@ export function Conversation({
       onPickAgent={current ? undefined : onPickAgent}
       busy={busy && !canQueue}
       queues={canQueue}
-      blockedReason={blockedReason}
+      blockedReason={voiceActive ? undefined : blockedReason}
       disabled={!agentId || (!voiceActive && Boolean(keylessProvider))}
       voiceAvailable={voiceAvailable}
       voiceActive={voiceActive}
       voicePhase={voiceSnap.phase}
       voiceMuted={voiceSnap.muted}
+      voiceSpeech={voiceSnap.proactiveSpeech}
+      onVoiceSpeechToggle={
+        voiceSnap.proactive
+          ? () =>
+              voiceClientRef.current?.setProactiveSpeech(
+                !voiceSnap.proactiveSpeech
+              )
+          : undefined
+      }
       onVoiceToggle={() => void toggleVoice()}
       onVoiceMuteToggle={() =>
         voiceClientRef.current?.setMuted(!voiceSnap.muted)
@@ -1928,6 +1983,23 @@ export function Conversation({
         <Callout tone="bad">
           {name} couldn’t answer: {error.message}
         </Callout>
+      )}
+      {voiceActive && voiceSnap.notice && (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <span
+            role="status"
+            className="min-w-0 flex-1 [overflow-wrap:anywhere]"
+          >
+            {voiceSnap.notice}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => voiceClientRef.current?.dismissNotice()}
+          >
+            Dismiss
+          </Button>
+        </div>
       )}
       {voiceSnap.phase === "error" && voiceSnap.error && (
         <Callout tone="bad">{voiceSnap.error}</Callout>
@@ -2114,22 +2186,13 @@ export function Conversation({
                     }
                   />
                 )}
-                {voiceActive &&
-                  voiceSnap.mossSummary &&
-                  (() => {
-                    const activeTool = [...voiceSnap.mossTools]
-                      .reverse()
-                      .find((t) => t.state === "started")?.tool
-                    return (
-                      <p
-                        role="status"
-                        className="text-sm text-muted-foreground"
-                      >
-                        {name} is working: {voiceSnap.mossSummary}
-                        {activeTool ? ` · ${activeTool}` : ""}
-                      </p>
-                    )
-                  })()}
+                {voiceActive && (
+                  <VoiceActivity
+                    work={voiceSnap.work}
+                    turns={turns}
+                    agent={agent}
+                  />
+                )}
                 {goOnError && outcome && (
                   <Callout tone="bad">
                     That didn’t start. The server said: {goOnError}

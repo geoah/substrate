@@ -47,8 +47,10 @@ FROM --platform=$BUILDPLATFORM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc74
 WORKDIR /web/console
 RUN npm install --global corepack@0.34.0
 RUN corepack enable
+COPY apps/kit/web/client/package.json /apps/kit/web/client/
 COPY web/console/package.json web/console/pnpm-lock.yaml* web/console/pnpm-workspace.yaml* ./
 RUN corepack prepare --activate && pnpm install --frozen-lockfile
+COPY apps/kit/web/client/src/ /apps/kit/web/client/src/
 COPY web/console/ ./
 RUN pnpm build
 

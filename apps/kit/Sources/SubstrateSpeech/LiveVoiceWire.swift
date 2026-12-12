@@ -132,15 +132,18 @@ public struct LiveVoiceTranscriptEntry: Equatable, Sendable, Identifiable {
 }
 
 public enum LiveVoiceServerEvent: Equatable, Sendable {
-    case sessionReady(sessionId: String, threadId: String, agent: String, voice: String, codec: String, resumed: Bool)
+    case sessionReady(
+        sessionId: String, threadId: String, agent: String, voice: String, codec: String, resumed: Bool, proactive: Bool = false, proactiveSpeech: Bool = false)
+    case preferences(proactiveSpeech: Bool)
     case sessionEnded
     case transcriptUser(text: String, isFinal: Bool, messageId: String?)
     case transcriptAssistant(text: String, isFinal: Bool, interrupted: Bool, spokenMs: Int?, messageId: String?)
     case turnInterrupted(epoch: UInt32, playedMs: Int)
     case turnComplete(epoch: UInt32)
-    case mossWorking(summary: String)
-    case mossProgress(tool: String, state: String)
-    case mossDone(status: String)
+    case mossWorking(summary: String, callId: String = "")
+    case mossProgress(tool: String, state: String, callId: String = "", toolCallId: String = "", callable: String? = nil)
+    case mossDone(status: String, callId: String = "")
+    case toolCanceled([String])
     case approvalPending(LiveVoicePendingApproval)
     case approvalResolved(kind: String, id: String, via: String, to: String)
     case proactiveNote(summary: String)
@@ -156,6 +159,7 @@ public enum LiveVoiceServerEvent: Equatable, Sendable {
         if let epoch = (obj["epoch"] as? NSNumber)?.uint32Value, epoch < minimumEpoch {
             return .ignored
         }
+        let callId = obj["callId"] as? String ?? ""
         switch type {
         case "session.ready":
             return .sessionReady(
@@ -164,8 +168,12 @@ public enum LiveVoiceServerEvent: Equatable, Sendable {
                 agent: obj["agent"] as? String ?? "",
                 voice: obj["voice"] as? String ?? "",
                 codec: obj["codec"] as? String ?? "pcm16",
-                resumed: obj["resumed"] as? Bool ?? false
+                resumed: obj["resumed"] as? Bool ?? false,
+                proactive: obj["proactive"] as? Bool ?? false,
+                proactiveSpeech: obj["proactiveSpeech"] as? Bool ?? false
             )
+        case "session.preferences":
+            return .preferences(proactiveSpeech: obj["proactiveSpeech"] as? Bool ?? false)
         case "session.ended":
             return .sessionEnded
         case "transcript.user":
@@ -190,14 +198,17 @@ public enum LiveVoiceServerEvent: Equatable, Sendable {
             let ep = (obj["epoch"] as? NSNumber)?.uint32Value ?? 1
             return .turnComplete(epoch: ep)
         case "moss.working":
-            return .mossWorking(summary: obj["summary"] as? String ?? "Working")
+            return .mossWorking(summary: obj["summary"] as? String ?? "Working", callId: callId)
         case "moss.progress":
             return .mossProgress(
                 tool: obj["tool"] as? String ?? "",
-                state: obj["state"] as? String ?? ""
+                state: obj["state"] as? String ?? "",
+                callId: callId, toolCallId: obj["toolCallId"] as? String ?? "", callable: obj["callable"] as? String
             )
         case "moss.done":
-            return .mossDone(status: obj["status"] as? String ?? "ok")
+            return .mossDone(status: obj["status"] as? String ?? "ok", callId: callId)
+        case "tool.cancel":
+            return .toolCanceled(obj["callIds"] as? [String] ?? [])
         case "approval.pending", "interaction.pending":
             return .approvalPending(
                 LiveVoicePendingApproval(

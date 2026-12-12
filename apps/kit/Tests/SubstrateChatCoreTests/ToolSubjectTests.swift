@@ -82,10 +82,10 @@ struct ToolLineWords {
         let view = call("edit", #"{"op":"view","kind":"ada.localhost/notes/note","id":"n1","property":"body"}"#, #"{"text":"…"}"#)
         #expect(toolSummary(view, edit) == "Read part of the body of a note")
         #expect(toolSummary(view, edit, title: "Garden") == "Read part of the body of “Garden”")
-        // A failed call worked on nothing: it names no record.
+        // A failed deletion must neither claim success nor name a record.
         var failed = wrote(#"{"op":"delete",\#(book)}"#, "Dune")
         failed.ok = false
-        #expect(toolSummary(failed, write, title: "Dune") == "Deleted a book")
+        #expect(toolSummary(failed, write, title: "Dune") == "Requested a deletion")
     }
 
     @Test func aKindTakesItsArticleByHowItSounds() {

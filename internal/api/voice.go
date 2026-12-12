@@ -165,15 +165,8 @@ func (h *handler) voiceWSUpgrader() websocket.Upgrader {
 }
 
 type voiceClientControlFrame struct {
-	Type        string                      `json:"type"`
-	ThreadID    string                      `json:"threadId,omitempty"`
-	NewThread   bool                        `json:"newThread,omitempty"`
-	Timezone    string                      `json:"timezone,omitempty"`
-	Voice       string                      `json:"voice,omitempty"`
-	Codec       string                      `json:"codec,omitempty"`
-	DeviceID    string                      `json:"deviceId,omitempty"`
-	ClientTools []substrate.VoiceClientTool `json:"clientTools,omitempty"`
-	Context     map[string]any              `json:"context,omitempty"`
+	Type string `json:"type"`
+	substrate.VoiceSessionRequest
 }
 
 type voiceConnWriter struct {
@@ -274,16 +267,7 @@ func (h *handler) wsAgentVoice(w http.ResponseWriter, r *http.Request) {
 	actor := ActorFrom(ctx)
 	agentName := pathParam(r, "name")
 
-	session, err := ds.OpenVoiceSession(ctx, actor, agentName, substrate.VoiceSessionRequest{
-		ThreadID:    start.ThreadID,
-		NewThread:   start.NewThread,
-		Timezone:    start.Timezone,
-		Voice:       start.Voice,
-		Codec:       start.Codec,
-		DeviceID:    start.DeviceID,
-		ClientTools: start.ClientTools,
-		Context:     start.Context,
-	})
+	session, err := ds.OpenVoiceSession(ctx, actor, agentName, start.VoiceSessionRequest)
 	if err != nil {
 		_ = writer.writeJSON(map[string]any{"type": "error", "message": err.Error(), "fatal": true})
 		return
@@ -291,17 +275,10 @@ func (h *handler) wsAgentVoice(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = session.Close() }()
 
 	ready := session.Ready()
-	if err := writer.writeJSON(map[string]any{
-		"type":          "session.ready",
-		"sessionId":     ready.SessionID,
-		"threadId":      ready.ThreadID,
-		"agent":         ready.Agent,
-		"voice":         ready.Voice,
-		"codec":         ready.Codec,
-		"sampleRateIn":  ready.SampleRateIn,
-		"sampleRateOut": ready.SampleRateOut,
-		"resumed":       ready.Resumed,
-	}); err != nil {
+	if err := writer.writeJSON(struct {
+		Type string `json:"type"`
+		substrate.VoiceSessionReady
+	}{Type: "session.ready", VoiceSessionReady: ready}); err != nil {
 		return
 	}
 

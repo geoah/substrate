@@ -25,7 +25,7 @@ public enum LiveVoicePhase: String, Equatable, Sendable {
         case .connecting: "Connecting…"
         case .listening: "Listening"
         case .thinking: "Thinking"
-        case .working: "Moss is working"
+        case .working: "Working"
         case .speaking: "Speaking"
         case .approval: "Needs approval"
         case .error: "Connection issue"
@@ -58,6 +58,13 @@ struct LiveVoiceInterruption {
     }
 }
 
+public struct LiveVoiceTool: Equatable, Sendable {
+    public let callId: String
+    public let toolCallId: String
+    public let tool: String
+    public let callable: String?
+}
+
 @MainActor
 @Observable
 public final class LiveVoiceSession {
@@ -73,8 +80,21 @@ public final class LiveVoiceSession {
     public private(set) var agent = ""
     public private(set) var voiceName = ""
     public private(set) var resumed = false
-    public private(set) var mossSummary: String?
-    public private(set) var mossActiveTool: String?
+    public private(set) var allowsProactiveSpeech = false
+    public private(set) var proactiveSpeech = false
+    public private(set) var notice: String?
+    public var canSendText: Bool { active && !sessionId.isEmpty && phase != .connecting }
+    public private(set) var activeTools: [LiveVoiceTool] = []
+    public private(set) var handoffs: [(id: String, summary: String)] = []
+    public var mossSummary: String? { handoffs.last?.summary }
+    public var mossActiveTool: String? { activeTools.last?.tool }
+    private var playing = false
+    private var restingPhase: LiveVoicePhase {
+        if playing { return .speaking }
+        if !pendingApprovals.isEmpty { return .approval }
+        if !handoffs.isEmpty || !activeTools.isEmpty { return .working }
+        return .listening
+    }
     public private(set) var pendingApprovals: [LiveVoicePendingApproval] = []
     public private(set) var transcript: [LiveVoiceTranscriptEntry] = []
     public private(set) var liveUserText = ""
@@ -166,6 +186,12 @@ public final class LiveVoiceSession {
                         guard let self, self.generation == attempt else { return }
                         self.updateAudioLevel(level, playing: playing)
                     }
+                },
+                onPlaybackDrained: { [weak self] epoch in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.generation == attempt else { return }
+                        self.playbackFinished(epoch: epoch)
+                    }
                 }
             )
             #endif
@@ -199,8 +225,20 @@ public final class LiveVoiceSession {
         #endif
     }
 
+    public func dismissNotice() {
+        notice = nil
+    }
+
+    public func setProactiveSpeech(_ enabled: Bool) {
+        guard allowsProactiveSpeech else { return }
+        sendControlJSON(["type": "session.preferences", "proactiveSpeech": enabled])
+    }
+
     public func bargeIn() {
+        let stoppedEpoch = epoch
         epoch &+= 1
+        playing = false
+        interruption = LiveVoiceInterruption()
         var currentPlayed = playedMs
         #if canImport(AVFoundation)
         if let audioEngine {
@@ -208,8 +246,8 @@ public final class LiveVoiceSession {
         }
         #endif
         playedMs = currentPlayed
-        phase = .listening
-        sendControlJSON(["type": "barge_in", "playedMs": currentPlayed])
+        phase = restingPhase
+        sendControlJSON(["type": "barge_in", "epoch": stoppedEpoch, "playedMs": currentPlayed])
     }
 
     public func decideApproval(_ approval: LiveVoicePendingApproval, approve: Bool) {
@@ -228,9 +266,9 @@ public final class LiveVoiceSession {
         }
     }
 
-    public func sendText(_ text: String) {
+    @discardableResult public func sendText(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard canSendText, !trimmed.isEmpty else { return false }
         liveUserText = trimmed
         liveUserFinal = true
         liveUserMessageId = nil
@@ -238,13 +276,14 @@ public final class LiveVoiceSession {
         liveAssistantFinal = false
         liveAssistantInterrupted = false
         liveAssistantMessageId = nil
-        if pendingApprovals.isEmpty {
+        if restingPhase == .listening {
             phase = .thinking
         }
         liveRevision += 1
         // The server finalizes this entry when it returns its stored message id.
         upsertTranscript(role: .user, text: trimmed, isFinal: false)
         sendControlJSON(["type": "text", "text": trimmed, "turnComplete": true])
+        return true
     }
 
     public func stop(preserveError: Bool = false) {
@@ -268,8 +307,12 @@ public final class LiveVoiceSession {
         boundThreadId = nil
         sessionId = ""
         resumed = false
-        mossSummary = nil
-        mossActiveTool = nil
+        playing = false
+        activeTools = []
+        handoffs = []
+        allowsProactiveSpeech = false
+        proactiveSpeech = false
+        notice = nil
         pendingApprovals = []
         transcript = []
         liveUserText = ""
@@ -306,13 +349,30 @@ public final class LiveVoiceSession {
         #if canImport(AVFoundation)
         audioEngine?.enqueuePCM16(frame.payload, epoch: frame.epoch)
         #endif
-        if !frame.payload.isEmpty, pendingApprovals.isEmpty { phase = .speaking }
+        if !frame.payload.isEmpty {
+            playing = true
+            phase = .speaking
+        }
         return true
+    }
+
+    // A turn can finish on the wire while seconds of audio remain queued.
+    func playbackFinished(epoch: UInt32) {
+        guard self.epoch == epoch, playing else { return }
+        #if canImport(AVFoundation)
+        guard audioEngine?.hasPendingAudio != true else { return }
+        #endif
+        playing = false
+        phase = restingPhase
     }
 
     public func handleServerEvent(_ event: LiveVoiceServerEvent) {
         switch event {
-        case let .sessionReady(sid, tid, ag, voice, _, isResumed):
+        case let .preferences(enabled):
+            proactiveSpeech = allowsProactiveSpeech && enabled
+        case let .sessionReady(sid, tid, ag, voice, _, isResumed, proactive, enabled):
+            allowsProactiveSpeech = proactive
+            proactiveSpeech = proactive && enabled
             sessionId = sid
             threadId = tid
             if !tid.isEmpty {
@@ -356,57 +416,59 @@ public final class LiveVoiceSession {
             liveRevision += 1
         case let .turnInterrupted(nextEpoch, played):
             guard nextEpoch >= epoch else { return }
+            #if canImport(AVFoundation)
+            if nextEpoch != epoch { _ = audioEngine?.flushPlayback(nextEpoch: nextEpoch) }
+            #endif
             epoch = nextEpoch
             playedMs = played
+            // A preview can include words never played. The server sends
+            // a separate final if any of the utterance was heard.
+            if !liveAssistantFinal {
+                liveAssistantText = ""
+                liveAssistantMessageId = nil
+                transcript.removeAll { $0.role == .assistant && !$0.isFinal }
+            }
             liveAssistantInterrupted = true
             liveAssistantFinal = true
-            #if canImport(AVFoundation)
-            _ = audioEngine?.flushPlayback(nextEpoch: nextEpoch)
-            #endif
-            phase = .listening
+            playing = false
+            interruption = LiveVoiceInterruption()
+            phase = restingPhase
             liveRevision += 1
         case .turnComplete:
             liveAssistantFinal = true
-            if !pendingApprovals.isEmpty {
-                phase = .approval
-            } else if mossSummary != nil {
-                phase = .working
-            } else {
-                phase = .listening
+            phase = restingPhase
+            liveRevision += 1
+        case let .mossWorking(summary, callId):
+            handoffs.removeAll { $0.id == callId }
+            handoffs.append((callId, summary))
+            phase = restingPhase
+            liveRevision += 1
+        case let .mossProgress(tool, state, callId, toolCallId, callable):
+            guard state == "started" || state == "finished" else { return }
+            let id = toolCallId.isEmpty ? tool : toolCallId
+            activeTools.removeAll { $0.callId == callId && $0.toolCallId == id }
+            if state == "started" {
+                activeTools.append(LiveVoiceTool(callId: callId, toolCallId: id, tool: tool, callable: callable))
             }
+            phase = restingPhase
             liveRevision += 1
-        case let .mossWorking(summary):
-            mossSummary = summary
-            mossActiveTool = nil
-            phase = .working
-            liveRevision += 1
-        case let .mossProgress(tool, state):
-            mossActiveTool = (state == "started" && !tool.isEmpty) ? tool : nil
-            liveRevision += 1
-        case .mossDone:
-            mossSummary = nil
-            mossActiveTool = nil
-            phase = pendingApprovals.isEmpty ? .listening : .approval
-            liveRevision += 1
+        case let .mossDone(_, callId):
+            finishCalls([callId])
+        case let .toolCanceled(ids):
+            finishCalls(Set(ids))
         case let .approvalPending(item):
             pendingApprovals.removeAll { $0.id == item.id }
             pendingApprovals.append(item)
-            phase = .approval
+            phase = restingPhase
             liveRevision += 1
         case let .approvalResolved(kind, id, via, to):
             pendingApprovals.removeAll { $0.id == id }
             let short = kind.split(separator: "/").last.map(String.init) ?? "item"
             upsertTranscript(role: .system, text: "\(short) \(to) via \(via)", isFinal: true)
-            if !pendingApprovals.isEmpty {
-                phase = .approval
-            } else if mossSummary != nil {
-                phase = .working
-            } else {
-                phase = .listening
-            }
+            phase = restingPhase
             liveRevision += 1
         case let .proactiveNote(summary):
-            upsertTranscript(role: .system, text: summary, isFinal: true)
+            notice = summary
             liveRevision += 1
         case let .error(message, _, fatal):
             if fatal {
@@ -414,12 +476,19 @@ public final class LiveVoiceSession {
                 phase = .error
                 stop(preserveError: true)
             } else {
-                upsertTranscript(role: .system, text: message, isFinal: true)
+                notice = message
                 liveRevision += 1
             }
         case .ignored:
             break
         }
+    }
+
+    private func finishCalls(_ ids: Set<String>) {
+        handoffs.removeAll { ids.contains($0.id) }
+        activeTools.removeAll { ids.contains($0.callId) }
+        phase = restingPhase
+        liveRevision += 1
     }
 
     private func handleWebSocketMessage(_ msg: URLSessionWebSocketTask.Message) {

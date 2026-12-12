@@ -250,6 +250,19 @@ struct ComposerBar: View {
                 .font(ChatType.caption)
                 .ink(.quiet, on: .field)
             Spacer(minLength: 0)
+            if liveVoice.allowsProactiveSpeech {
+                Button {
+                    liveVoice.setProactiveSpeech(!liveVoice.proactiveSpeech)
+                } label: {
+                    Image(systemName: liveVoice.proactiveSpeech ? "bell.fill" : "bell.slash")
+                        .frame(minWidth: ChatSize.target, minHeight: ChatSize.target)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Speak background updates during this session")
+                .accessibilityValue(liveVoice.proactiveSpeech ? "On" : "Off")
+                .help(liveVoice.proactiveSpeech ? "Silence background updates" : "Speak background updates during this session")
+            }
             if liveVoice.phase == .speaking {
                 Button("Interrupt") {
                     liveVoice.bargeIn()
@@ -376,6 +389,7 @@ struct ComposerBar: View {
         if liveVoiceActive {
             if !empty {
                 round("arrow.up", tint: .accentFill, label: "Send", id: "send") { send() }
+                    .disabled(!liveVoice.canSendText)
                     .sendShortcut(on: .current)
                     .arrives(.grow)
             } else {
@@ -487,7 +501,7 @@ struct ComposerBar: View {
         if liveVoiceActive {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return }
-            liveVoice.sendText(trimmed)
+            guard liveVoice.sendText(trimmed) else { return }
             text = ""
             sent += 1
             return

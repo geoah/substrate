@@ -314,7 +314,7 @@ function isRoutineToolCall(
   call: ToolCallView,
   agent?: SubstrateRecord
 ): boolean {
-  if (call.ok !== true || call.job === "working") return false
+  if (call.ok !== true || (call.job && call.job !== "completed")) return false
   if (requestIdOf(call) || interactionIdOf(call) || approvalIdOf(call))
     return false
   const resolved = resolveTool(agent, call.name, call.callable)

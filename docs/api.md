@@ -1258,7 +1258,7 @@ them:
 | `publishing` | `experimental` | Publishing one of the repository's own packages under an authority it proved: `POST /api/v1/packages/publish`, `POST /api/v1/packages/release` (a package's next release, not a record's `…/release`, which is the marks'), `GET /api/v1/packages/releases`, and the document and closures another server installs from under `/published/` ([publishing](publishing.md)). |
 | `neighborhood` | `experimental` | `POST /api/v1/neighborhood`: 1- or 2-hop temporally filtered subgraph traversal over record references. |
 | `mcpClients` | `experimental` | Remote MCP client presets, tool discovery refresh, and OAuth start: `GET /api/v1/mcp/presets`, `POST /api/v1/mcp/servers/{id}/refresh`, and `POST /api/v1/mcp/servers/{id}/oauth/start`. |
-| `voice` | `experimental` | `GET /api/v1/voice`, `POST /api/v1/voice/tickets`, `GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice` and `GET /api/v1/voice/control`: live bidirectional audio sessions and proactive control events. |
+| `voice` | `experimental` | `GET /api/v1/voice`, `POST /api/v1/voice/tickets`, `GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice` and `GET /api/v1/voice/control`: live bidirectional audio sessions and proactive control events. Revision 2 adds [session speech preferences and per-call progress](#live-conversation-events). |
 
 Every entry lists the `rest` surface except `mcp`, which lists `mcp` alone.
 
@@ -2526,6 +2526,61 @@ resets.
 Speech to text the operator pays for, a recording transcribed whole or a
 live session the app streams to the vendor itself, is charged to the same
 allowance under the slot `speech` ([speech to text](speech.md)).
+
+## Live conversation events
+
+Open the agent's voice WebSocket using a bearer token or a single-use
+ticket from `POST /api/v1/voice/tickets`. Send a JSON `session.start`
+frame with a `threadId` to continue a chat. Wait for `session.ready` and
+use its `threadId`, `codec`, `sampleRateIn` and `sampleRateOut`. Typed
+input goes over the same connection as `{"type":"text","text":"…"}`.
+The server sends `transcript.user` and `transcript.assistant` with `text`
+and `final`. Replace partial words in place. Reconcile a final with the
+thread by its `messageId` when present. The thread keeps the history.
+A nonfatal `error` can report a missing transcript or a failed save.
+
+A binary frame carries one codec byte (1 for PCM16, 2 for ADPCM), a
+four-byte big-endian audio epoch and the payload. Epochs begin at 1.
+`turn.complete` ends generation. Keep listening and allow interruption
+until playback drains. On a button press, gesture or local interruption,
+stop the player immediately, send `{"type":"barge_in","epoch":1,"playedMs":420}`
+with the epoch being stopped and the duration actually heard, then
+discard audio from that epoch. Apply the new epoch in `turn.interrupted`.
+Revision 2 ignores a delayed stop for an old epoch. A stop without an
+epoch still applies to the current reply. Stopping audio does not cancel
+a tool or reverse an action.
+
+### Work in progress
+
+- `moss.working` opens a handoff with a `callId` and `summary`.
+  `moss.done` closes it and reports its `status`.
+- `moss.progress` describes an invocation by `callId` and, from revision 2,
+  `toolCallId`. The latter matches the thread's tool call. A direct tool
+  uses the same id for both. Show `tool` and optional `callable` while
+  `state` is `started`. A `finished` event carries `ok`. A background
+  job can still be running after the call returns a handle.
+- `tool.cancel` names the affected parent `callIds`. Keep unrelated calls
+  visible. Use the thread for results, approvals and background job state.
+  Progress is temporary and may arrive before its saved message.
+
+### Announcements
+
+From revision 2, `session.ready` reports whether the agent supports
+unsolicited spoken updates (`proactive`) and the effective opt-in for this
+connection (`proactiveSpeech`, off by default). Request it in
+`session.start` or send `{"type":"session.preferences","proactiveSpeech":true}`.
+The server answers with `session.preferences` and the effective boolean.
+A missing field on an older server gives no assurance of silence.
+
+This gates new spoken prompts for `job.completed` and other threads'
+generic `proactive.prompt` updates. Visual events still arrive. Answers
+and requests for decisions in the current conversation remain interactive.
+A notification from another thread cannot become a spoken approval target.
+A device sending `approval.decide` must name an item offered in the current
+thread. Open the other thread to act on its request.
+Revoking permission cannot recall audio already requested. Enforce mute
+and output-route policy locally, including on the separate idle
+`GET /api/v1/voice/control` socket.
 
 ## Push
 

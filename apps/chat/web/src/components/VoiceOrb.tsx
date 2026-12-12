@@ -1,4 +1,5 @@
-import type { VoicePhase } from "../voice/client"
+import type { VoicePhase } from "@substrate/client"
+import { useEffect, useState } from "react"
 
 const PHASE_PALETTE: Record<
   VoicePhase,
@@ -27,7 +28,7 @@ const PHASE_PALETTE: Record<
   working: {
     core: "from-amber-400 to-orange-500",
     halo: "bg-amber-400/30",
-    label: "Moss is working",
+    label: "Working",
   },
   speaking: {
     core: "from-emerald-400 to-violet-500",
@@ -48,22 +49,34 @@ const PHASE_PALETTE: Record<
 
 export function VoiceOrb(props: {
   phase: VoicePhase
-  audioLevel: number
+  readLevel: () => number
   muted: boolean
   onTap?: () => void
 }) {
   const palette = PHASE_PALETTE[props.phase]
-  const levelScale =
-    props.phase === "idle" || props.muted
-      ? 1
-      : 1 + Math.min(0.28, props.audioLevel * 0.28)
-  const haloScale = 1.18 + Math.min(0.45, props.audioLevel * 0.45)
+  const [meter, setMeter] = useState(0)
+  const { readLevel } = props
+  const active =
+    props.phase === "speaking" || (!props.muted && props.phase === "listening")
+  useEffect(() => {
+    if (
+      !active ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
+      return
+    const tick = window.setInterval(() => setMeter(readLevel()), 50)
+    return () => window.clearInterval(tick)
+  }, [active, readLevel])
+  const level = active ? meter : 0
+  const levelScale = 1 + Math.min(0.28, level * 0.28)
+  const haloScale = 1.18 + Math.min(0.45, level * 0.45)
 
   return (
     <div className="flex flex-col items-center gap-4 select-none">
       <button
         type="button"
         onClick={props.onTap}
+        disabled={!props.onTap}
         aria-label={
           props.phase === "speaking" ? "Interrupt speaker" : palette.label
         }
@@ -74,7 +87,7 @@ export function VoiceOrb(props: {
           style={{ transform: `scale(${haloScale.toFixed(3)})` }}
         />
         <span
-          className={`pointer-events-none absolute inset-3 rounded-full bg-gradient-to-tr opacity-85 shadow-2xl transition-transform duration-100 ${palette.core}`}
+          className={`pointer-events-none absolute inset-3 rounded-full bg-gradient-to-tr opacity-85 shadow-2xl transition-transform duration-100 motion-reduce:animate-none! ${palette.core}`}
           style={{
             transform: `scale(${levelScale.toFixed(3)})`,
             animation:
@@ -85,7 +98,10 @@ export function VoiceOrb(props: {
         />
         <span className="pointer-events-none absolute inset-8 rounded-full bg-white/15 backdrop-blur-md" />
       </button>
-      <div className="text-sm font-medium tracking-wide text-neutral-600 dark:text-neutral-300">
+      <div
+        role="status"
+        className="text-sm font-medium tracking-wide text-neutral-600 dark:text-neutral-300"
+      >
         {props.muted && props.phase === "listening" ? "Muted" : palette.label}
       </div>
     </div>

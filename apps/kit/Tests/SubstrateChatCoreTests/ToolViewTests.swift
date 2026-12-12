@@ -250,8 +250,19 @@ struct BackgroundCalls {
         let working = try #require(presented.first)
         #expect(working.status == .working)
         #expect(working.statusLabel == "Working in the background")
-        #expect(working.summary == "Asked Librarian")
+        #expect(working.summary == "Asking Librarian…")
+        #expect(working.toolCallId == "c3")
         #expect(working.details.isEmpty)
+    }
+
+    @Test func voiceProgressCountsOnlyWorkWithoutItsOwnCardOrSummary() {
+        let turns = TurnPresenter.present(transcript(of: [assistantRow, toolRow("working")]), agent: nil, liveKey: nil, titles: [:])
+        let saved = ("c3", "c3", "librarian", nil as String?)
+        let lookup = ("q", "q", "neighborhood", nil as String?)
+        #expect(liveToolActivity(in: turns, handoffs: [], tools: [saved]) == nil)
+        #expect(liveToolActivity(in: turns, handoffs: [], tools: [lookup, saved]) == "Checking related records…")
+        #expect(liveToolActivity(in: turns, handoffs: [("q", "Checking notes")], tools: [lookup, saved]) == "Checking notes")
+        #expect(liveToolActivity(in: turns, handoffs: [("m", "Checking notes")], tools: [lookup, saved]) == "Checking notes (2 in progress)")
     }
 
     @Test func itsEndSettlesTheCallWithWhatItFoundAndSaysSoInTheThread() throws {
@@ -271,6 +282,7 @@ struct BackgroundCalls {
         let presented = TurnPresenter.present(turns, agent: nil, liveKey: nil, titles: [:])
         let call = try #require(rows(presented).first)
         #expect(call.status == .failed)
+        #expect(call.statusLabel == "Canceled")
         #expect(call.details == [.failed("stopped by the owner")])
         #expect(presented.last?.body == .jobEnded(OutcomeLine(text: "Librarian didn't finish in the background", done: false)))
         // Its end out of the window: the row's own state still says so.
@@ -316,6 +328,7 @@ struct HeldWrites {
     @Test func itWaitsForTheOwnerInsteadOfFailing() {
         let presented = row(write())
         #expect(presented.status == .held)
+        #expect(presented.summary == "Requested a record change")
         #expect(presented.statusLabel == "Waiting for you")
         #expect(presented.attachment == .suggestion(Self.request))
         #expect(!presented.details.contains { if case .failed = $0 { true } else { false } })
