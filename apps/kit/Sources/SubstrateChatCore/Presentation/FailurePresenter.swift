@@ -216,6 +216,15 @@ enum FailurePresenter {
                 tone: .warn, sentence: "\(provider(c)) is having trouble.", note: c.kept ? "What \(c.agent) wrote so far is kept." : nil,
                 button: again)
         case .providerRejected?:
+            // A server or provider setting can repair an existing Beam
+            // history. Continue reads the saved message without resending it.
+            if let reason = failure.said, reason.contains("Missing required parameter"), reason.contains(".reasoning_content"),
+                failure.attempt == .reply || failure.attempt == .resume
+            {
+                return Words(
+                    tone: .bad, sentence: "\(provider(c)) needed more history to answer.",
+                    note: "Your message is saved. Continue to try again in this chat.", button: resume("Continue", c))
+            }
             // Trying again asks the same thing: a new chat is the way on,
             // and the provider's own words are under Details.
             return Words(

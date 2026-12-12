@@ -49,11 +49,10 @@ func newOpenAI(cfg Config, azure bool) *openaiClient {
 	// gated client, never around it. The request carries the key, so it
 	// follows no redirect: Go would drop Authorization on another host but
 	// keep a row's own headers, and an azure key rides in one.
-	oc.HTTPClient = egress.CredentialClient(egress.Transport(), 0)
+	oc.HTTPClient = &bodyDoer{inner: egress.CredentialClient(egress.Transport(), 0)}
 	if len(cfg.Headers) > 0 {
 		oc.HTTPClient = &headerDoer{inner: oc.HTTPClient, headers: cfg.Headers}
 	}
-	oc.HTTPClient = &bodyDoer{inner: oc.HTTPClient}
 	return &openaiClient{
 		client: openai.NewClientWithConfig(oc), apiKey: cfg.APIKey,
 		cacheKey: cfg.CacheKey, cacheBreakpoints: cfg.CacheBreakpoints,
@@ -210,6 +209,9 @@ func (r *lineLimitReader) Read(p []byte) (int, error) {
 // context. The SDK's chat types have no key for a thinking request or for
 // `thinking_blocks`, and LiteLLM speaks both.
 type bodyPatch struct {
+	// Reflection accepts history without the original reasoning only by
+	// opt-in. The stored display summary may be truncated (decision 0171).
+	missingBeamReasoning bool
 	// extra are top-level request keys; a key the SDK wrote stays as written.
 	extra map[string]any
 	// messages are keys added to the request message at each index, and
@@ -235,6 +237,10 @@ func (d *bodyDoer) Do(req *http.Request) (*http.Response, error) {
 	patch, _ := req.Context().Value(bodyPatchKey{}).(*bodyPatch)
 	if patch == nil {
 		patch = &bodyPatch{}
+	}
+	const strategy = "Reflection-Missing-Reasoning-Strategy"
+	if patch.missingBeamReasoning && req.Header.Get(strategy) == "" {
+		req.Header.Set(strategy, "auto")
 	}
 	if (len(patch.extra) > 0 || len(patch.messages) > 0 || len(patch.tools) > 0) && req.Body != nil {
 		if err := patchRequest(req, patch); err != nil {
@@ -361,6 +367,21 @@ func isClaudeModel(model string) bool {
 	return strings.Contains(strings.ToLower(model), "claude")
 }
 
+// A gateway may prefix the model with a provider path. In-run tool turns
+// still echo their original reasoning even when older turns lack it.
+func missingBeamReasoning(model string, messages []openai.ChatCompletionMessage) bool {
+	name := model[strings.LastIndexByte(model, '/')+1:]
+	if !strings.HasPrefix(strings.ToLower(name), "beam-") {
+		return false
+	}
+	for _, m := range messages {
+		if m.Role == openai.ChatMessageRoleAssistant && m.ReasoningContent == "" {
+			return true
+		}
+	}
+	return false
+}
+
 func rawArray(blocks []json.RawMessage) json.RawMessage {
 	if len(blocks) == 0 {
 		return nil
@@ -383,7 +404,7 @@ func (c *openaiClient) Complete(ctx context.Context, req Request, onDelta func(D
 func (c *openaiClient) complete(ctx context.Context, req Request, onDelta func(Delta)) (*Result, error) {
 	messages, echoed := openaiMessages(req)
 	oreq := openai.ChatCompletionRequest{Model: req.Model, Messages: messages}
-	patch := &bodyPatch{messages: echoed}
+	patch := &bodyPatch{messages: echoed, missingBeamReasoning: missingBeamReasoning(req.Model, messages)}
 	if t := req.Params.Temperature; t != nil {
 		// The SDK tags Temperature `omitempty`, so a true zero never reaches
 		// the wire and the endpoint silently samples at its own default. The
