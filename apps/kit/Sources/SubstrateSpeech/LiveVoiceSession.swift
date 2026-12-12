@@ -33,6 +33,31 @@ public enum LiveVoicePhase: String, Equatable, Sendable {
     }
 }
 
+/// Count microphone samples, so the threshold is independent of tap size.
+/// The microphone is echo-cancelled. Ignore isolated clicks and quiet leakage.
+struct LiveVoiceInterruption {
+    private var loudSamples = 0
+
+    mutating func detect(_ pcm: Data, duringPlayback: Bool) -> Bool {
+        guard duringPlayback, !pcm.isEmpty else {
+            loudSamples = 0
+            return false
+        }
+        let rms = pcm.withUnsafeBytes { raw -> Double in
+            let samples = raw.bindMemory(to: Int16.self)
+            let energy = samples.reduce(0.0) { sum, sample in
+                let amplitude = Double(Int16(littleEndian: sample)) / 32768
+                return sum + amplitude * amplitude
+            }
+            return (energy / Double(max(1, samples.count))).squareRoot()
+        }
+        loudSamples = rms >= 0.035 ? loudSamples + pcm.count / 2 : 0
+        guard loudSamples >= 1280 else { return false }  // 80 ms at 16 kHz
+        loudSamples = 0
+        return true
+    }
+}
+
 @MainActor
 @Observable
 public final class LiveVoiceSession {
@@ -66,6 +91,7 @@ public final class LiveVoiceSession {
     private var webSocketTask: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
     private var seq = 0
+    private var interruption = LiveVoiceInterruption()
 
     #if canImport(AVFoundation)
     private var audioEngine: LiveVoiceAudioEngine?
@@ -106,6 +132,21 @@ public final class LiveVoiceSession {
             self.webSocketTask = task
             task.resume()
 
+            var startPayload: [String: Any] = [
+                "type": "session.start",
+                "codec": "pcm16",
+                "timezone": timezone,
+            ]
+            if let threadId, !threadId.isEmpty, !newThread {
+                startPayload["threadId"] = threadId
+            }
+            if newThread {
+                startPayload["newThread"] = true
+            }
+            try await sendJSON(startPayload, on: task)
+
+            // The server expects session.start before any microphone frames.
+            guard self.webSocketTask === task else { return }
             #if canImport(AVFoundation)
             let audio = LiveVoiceAudioEngine()
             self.audioEngine = audio
@@ -122,19 +163,6 @@ public final class LiveVoiceSession {
                 }
             )
             #endif
-
-            var startPayload: [String: Any] = [
-                "type": "session.start",
-                "codec": "pcm16",
-                "timezone": timezone,
-            ]
-            if let threadId, !threadId.isEmpty, !newThread {
-                startPayload["threadId"] = threadId
-            }
-            if newThread {
-                startPayload["newThread"] = true
-            }
-            try await sendJSON(startPayload, on: task)
 
             receiveTask = Task { [weak self, task] in
                 while !Task.isCancelled {
@@ -164,6 +192,7 @@ public final class LiveVoiceSession {
 
     public func toggleMute() {
         isMuted.toggle()
+        interruption = LiveVoiceInterruption()
         #if canImport(AVFoundation)
         audioEngine?.setMuted(isMuted)
         #endif
@@ -212,7 +241,8 @@ public final class LiveVoiceSession {
             phase = .thinking
         }
         liveRevision += 1
-        upsertTranscript(role: .user, text: trimmed, isFinal: true)
+        // The server finalizes this entry when it returns its stored message id.
+        upsertTranscript(role: .user, text: trimmed, isFinal: false)
         sendControlJSON(["type": "text", "text": trimmed, "turnComplete": true])
     }
 
@@ -228,6 +258,9 @@ public final class LiveVoiceSession {
         audioEngine = nil
         #endif
         audioLevel = 0
+        epoch = 1
+        playedMs = 0
+        interruption = LiveVoiceInterruption()
         isMuted = false
         threadId = ""
         boundThreadId = nil
@@ -271,6 +304,7 @@ public final class LiveVoiceSession {
         #if canImport(AVFoundation)
         audioEngine?.enqueuePCM16(frame.payload, epoch: frame.epoch)
         #endif
+        if !frame.payload.isEmpty, pendingApprovals.isEmpty { phase = .speaking }
         return true
     }
 
@@ -317,11 +351,9 @@ public final class LiveVoiceSession {
                 liveAssistantMessageId = messageId
             }
             upsertTranscript(role: .assistant, text: text, isFinal: isFinal, interrupted: interrupted, spokenMs: spoken)
-            if !isFinal, phase == .thinking || phase == .listening {
-                phase = .speaking
-            }
             liveRevision += 1
         case let .turnInterrupted(nextEpoch, played):
+            guard nextEpoch >= epoch else { return }
             epoch = nextEpoch
             playedMs = played
             liveAssistantInterrupted = true
@@ -413,6 +445,11 @@ public final class LiveVoiceSession {
 
     private func sendCapturePCM(_ pcm: Data) {
         guard !isMuted, let task = webSocketTask else { return }
+        #if canImport(AVFoundation)
+        if interruption.detect(pcm, duringPlayback: audioEngine?.hasPendingAudio == true) {
+            bargeIn()
+        }
+        #endif
         let frame = LiveVoiceBinaryFrame(codec: .pcm16, epoch: epoch, payload: pcm).encode()
         Task {
             try? await task.send(.data(frame))

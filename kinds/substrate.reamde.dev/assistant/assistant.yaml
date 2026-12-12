@@ -78,7 +78,8 @@ data:
   # 30: move assistant agents from fixed anthropic/model strings to `runsOn`
   #     so repositories with Reflection Beam prefer Beam-1.0-501B-A23B while
   #     others continue resolving to Claude Opus/Sonnet 5.5 and GPT-5.
-  version: 30
+  # 31: use Gemini 4 Live for Moss voice.
+  version: 31
 ---
 # ---- Moss: the owner's assistant, with a name and a temperament ------------
 # Moss grows on what is already there, which is the job: an assistant that
@@ -372,7 +373,7 @@ data:
     spendCentsPerDay: 300
   voice:
     provider: gemini
-    model: gemini-2.5-flash-native-audio-latest
+    model: gemini-4-live
     voice: Aoede
     mode: dualbrain
     idleTimeoutSeconds: 60

@@ -175,3 +175,20 @@ data:
       inputAudioPer1M: "3"
       outputAudioPer1M: "12"
     contextWindow: 131072
+---
+kind: substrate.reamde.dev/llm/model
+metadata:
+  id: gemini:gemini-4-live
+data:
+  properties:
+    provider:
+      ref: substrate.reamde.dev/llm/provider/gemini
+    model: gemini-4-live
+    label: Gemini 4 Live
+    live: true
+    pricing:
+      inputPer1M: "0.75"
+      outputPer1M: "4.50"
+      inputAudioPer1M: "3"
+      outputAudioPer1M: "12"
+    contextWindow: 131072

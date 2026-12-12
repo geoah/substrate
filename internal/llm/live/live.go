@@ -19,6 +19,7 @@ const (
 	WireGeminiLive     Wire = "geminilive"
 	WireOpenAIRealtime Wire = "openairealtime"
 
+	DefaultGeminiModel   = "gemini-4-live"
 	DefaultGeminiLiveURL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 )
 
@@ -159,7 +160,9 @@ type DialFactory func(ctx context.Context, cfg Config) (Session, error)
 func normalizeGeminiModel(model string) string {
 	model = strings.TrimSpace(model)
 	switch model {
-	case "", "gemini-2.5-flash-native-audio-preview", "models/gemini-2.5-flash-native-audio-preview":
+	case "":
+		return "models/" + DefaultGeminiModel
+	case "gemini-2.5-flash-native-audio-preview", "models/gemini-2.5-flash-native-audio-preview":
 		return "models/gemini-2.5-flash-native-audio-latest"
 	}
 	if strings.HasPrefix(model, "models/") {

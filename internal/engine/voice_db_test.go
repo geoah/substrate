@@ -160,6 +160,7 @@ func TestVoiceDailyRollingThreadAndTextContinuation(t *testing.T) {
 		t.Fatalf("resolve moss primary provider: %v", err)
 	}
 
+	putInstruction(t, ds, mossAg.Identity(), "Use short date formats.", nil)
 	// Open session 1: should create daily voice thread preserving Moss's primary text model.
 	s1, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossAg.Identity(), substrate.VoiceSessionRequest{
 		Timezone: "America/New_York",
@@ -179,7 +180,20 @@ func TestVoiceDailyRollingThreadAndTextContinuation(t *testing.T) {
 	up1 := sessions[0]
 	dialMu.Unlock()
 
-	up1.push(live.Event{Kind: live.EventInputTranscript, Text: "Morning Moss", Final: true})
+	if up1.cfg.Model != "gemini-4-live" || !strings.Contains(up1.cfg.SystemPrompt, "Use short date formats.") || !strings.Contains(up1.cfg.SystemPrompt, engineGuidance) ||
+		!strings.Contains(up1.cfg.SystemPrompt, "America/New_York") || !strings.Contains(up1.cfg.SystemPrompt, "ask_moss") ||
+		!strings.Contains(up1.cfg.SystemPrompt, kindsCatalogue(ds.registry().Kinds(), mossAg.Reads.Kinds)) {
+		t.Fatal("live configuration is missing Moss context or voice guidance")
+	}
+	for _, decl := range up1.cfg.Tools {
+		if !decl.NonBlocking {
+			t.Fatalf("blocking voice tool: %s", decl.Name)
+		}
+	}
+	for _, part := range []string{"Mor", "ning", " Moss", " Moss"} {
+		up1.push(live.Event{Kind: live.EventInputTranscript, Text: part})
+	}
+	up1.push(live.Event{Kind: live.EventInputTranscript, Final: true})
 	up1.push(live.Event{Kind: live.EventOutputTranscript, Text: "Good morning! How can I help?", Final: true})
 	up1.push(live.Event{Kind: live.EventTurnComplete})
 	readClientEventsUntil(t, s1.Events(), 3*time.Second, func(ev map[string]any) bool {
@@ -217,6 +231,9 @@ func TestVoiceDailyRollingThreadAndTextContinuation(t *testing.T) {
 	dialMu.Unlock()
 	if len(up2.cfg.History) < 2 {
 		t.Fatalf("expected hydrated history on reopened voice session, got %+v", up2.cfg.History)
+	}
+	if !strings.HasPrefix(up2.cfg.History[0].Text, "Morning Moss Moss\n\n<turn_context>") {
+		t.Fatalf("transcript chunks corrupted: %q", up2.cfg.History[0].Text)
 	}
 	_ = s2.Close()
 
@@ -451,6 +468,26 @@ sendBargeIn:
 	readClientEventsUntil(t, sess.Events(), 3*time.Second, func(ev map[string]any) bool {
 		return ev["type"] == "turn.interrupted" && ev["epoch"] == float64(2) && ev["playedMs"] == float64(500)
 	})
+
+	// Late samples from the interrupted response must not be tagged as
+	// the new response, but the first samples after the boundary must play.
+	up.push(live.Event{Kind: live.EventAudioOut, PCM: []byte{1, 1}})
+	up.push(live.Event{Kind: live.EventTurnComplete})
+	up.push(live.Event{Kind: live.EventAudioOut, PCM: []byte{2, 2}})
+	for {
+		select {
+		case f := <-sess.Events():
+			if !f.Binary {
+				continue
+			}
+			if f.Epoch != 2 || f.Payload[0] != 2 {
+				t.Fatalf("stale audio: %+v", f)
+			}
+		case <-deadline.C:
+			t.Fatal("missing audio after interruption")
+		}
+		break
+	}
 
 	rows, err := ds.threadRows(ctx, sess.Ready().ThreadID)
 	if err != nil {
@@ -808,5 +845,73 @@ func TestVoiceApprovalResolvedViaUI(t *testing.T) {
 	}
 	if !sawUpstreamNote {
 		t.Fatalf("expected upstream note notifying UI resolution, got %v", up.texts())
+	}
+}
+
+func TestVoiceAudioBeforeTranscriptCommit(t *testing.T) {
+	var up *fakeLiveSession
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(func(_ context.Context, cfg live.Config) (live.Session, error) {
+		up = newFakeLiveSession(cfg)
+		return up, nil
+	}))
+	ctx := context.Background()
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, typeProvider, "gemini", substrate.PatchInput{Properties: map[string]any{"apiKey": "test-gemini"}}); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossID, substrate.VoiceSessionRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sess.Close() }()
+	blocked := make(chan struct{})
+	release := sync.OnceFunc(func() { close(blocked) })
+	defer release()
+	vs := sess.(*voiceSession)
+	vs.turnStateMu.Lock()
+	vs.userWriteDone = blocked
+	vs.turnStateMu.Unlock()
+	up.push(live.Event{Kind: live.EventInputTranscript, Text: "Hi", Final: true})
+	up.push(live.Event{Kind: live.EventOutputTranscript, Text: "Hel"})
+	up.push(live.Event{Kind: live.EventAudioOut, PCM: make([]byte, 480)})
+	up.push(live.Event{Kind: live.EventOutputTranscript, Text: "lo!", Final: true})
+	up.push(live.Event{Kind: live.EventTurnComplete})
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case f := <-sess.Events():
+			if !f.Binary {
+				if strings.Contains(string(f.JSON), "transcript.assistant") {
+					t.Fatal("text shown before sound")
+				}
+				continue
+			}
+		case <-deadline:
+			t.Fatal("transcript storage blocked first audio")
+		}
+		break
+	}
+	release()
+	events := readClientEventsUntil(t, sess.Events(), 3*time.Second, func(ev map[string]any) bool { return ev["type"] == "turn.complete" })
+	finals := 0
+	for _, ev := range events {
+		if ev["type"] == "transcript.assistant" && ev["final"] == true {
+			finals++
+			if ev["text"] != "Hello!" || ev["messageId"] == nil {
+				t.Fatalf("incomplete final: %+v", ev)
+			}
+		}
+	}
+	if finals != 1 {
+		t.Fatalf("got %d final events", finals)
+	}
+	if err := sess.SendControl(map[string]any{"type": "text", "text": "Typed follow-up"}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ds.threadRows(ctx, sess.Ready().ThreadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 || rows[2].props["modality"] != "text" || rows[2].content() != "Typed follow-up" {
+		t.Fatal("typed follow-up must be one text message on the same thread")
 	}
 }

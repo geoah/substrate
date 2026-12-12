@@ -152,6 +152,7 @@ class ConsoleVoiceProcessor extends AudioWorkletProcessor {
         if (typeof m.epoch === 'number') this.epoch = m.epoch;
       } else if (m.type === 'enqueue') {
         if (typeof m.epoch === 'number' && m.epoch < this.epoch) return;
+        if (this.ringCount === 0) this.playedSamples = 0;
         const pcm = m.pcm;
         if (!(pcm instanceof Int16Array)) return;
         for (let i = 0; i < pcm.length; i++) {
@@ -336,6 +337,8 @@ export class ConsoleVoiceClient {
   private ws: WebSocket | null = null
   private audio: AudioHandle | null = null
   private seq = 0
+  private speechFrames = 0
+  private playing = false
   private closed = false
   private snapshot: ConsoleVoiceSnapshot = {
     phase: "idle",
@@ -393,11 +396,26 @@ export class ConsoleVoiceClient {
           ) {
             return
           }
+          // Four consecutive 20 ms frames above the speech threshold.
+          if (this.playing) {
+            const samples = new Int16Array(
+              pcm.buffer,
+              pcm.byteOffset,
+              pcm.byteLength / 2
+            )
+            let energy = 0
+            for (const v of samples) energy += (v / 32768) ** 2
+            this.speechFrames =
+              energy >= samples.length * 0.035 ** 2 ? this.speechFrames + 1 : 0
+            if (this.speechFrames >= 4) this.bargeIn()
+          }
           this.ws.send(
             encodeConsoleVoiceFrame(FRAME_KIND_PCM16, this.snapshot.epoch, pcm)
           )
         },
         onLevels: (l) => {
+          this.playing = l.playing
+          if (!l.playing) this.speechFrames = 0
           const active = l.playing
             ? Math.max(l.playbackRms, l.captureRms * 0.4)
             : l.captureRms
@@ -467,11 +485,14 @@ export class ConsoleVoiceClient {
   }
 
   setMuted(muted: boolean): void {
+    this.speechFrames = 0
     this.audio?.setMuted(muted)
     this.update({ muted })
   }
 
   bargeIn(): void {
+    this.speechFrames = 0
+    this.playing = false
     const nextEpoch = this.snapshot.epoch + 1
     this.audio?.flushPlayback(nextEpoch)
     this.sendControl({ type: "barge_in", playedMs: this.snapshot.playedMs })
@@ -481,7 +502,7 @@ export class ConsoleVoiceClient {
   sendText(text: string): void {
     const trimmed = text.trim()
     if (!trimmed) return
-    this.upsertTranscript("user", trimmed, true)
+    this.upsertTranscript("user", trimmed, false)
     if (this.snapshot.phase === "listening") {
       this.update({ phase: "thinking" })
     }
@@ -592,6 +613,7 @@ export class ConsoleVoiceClient {
       case "turn.interrupted": {
         const nextEp =
           typeof msg.epoch === "number" ? msg.epoch : this.snapshot.epoch + 1
+        if (nextEp < this.snapshot.epoch) return
         this.audio?.flushPlayback(nextEp)
         this.update({
           epoch: nextEp,

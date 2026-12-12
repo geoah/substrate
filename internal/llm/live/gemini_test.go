@@ -127,7 +127,7 @@ func TestGeminiLiveRoundTripAndGoAwayReconnect(t *testing.T) {
 		Wire:         WireGeminiLive,
 		BaseURL:      wsURL,
 		APIKey:       "test-secret-key",
-		Model:        "gemini-2.5-flash-native-audio-latest",
+		Model:        "gemini-4-live",
 		Voice:        "Aoede",
 		SystemPrompt: "Be concise.",
 		Tools: []ToolDecl{{
@@ -217,7 +217,7 @@ func TestGeminiLiveRoundTripAndGoAwayReconnect(t *testing.T) {
 
 func TestNormalizeGeminiModel(t *testing.T) {
 	cases := map[string]string{
-		"":                                      "models/gemini-2.5-flash-native-audio-latest",
+		"":                                      "models/gemini-4-live",
 		"gemini-2.5-flash-native-audio-preview": "models/gemini-2.5-flash-native-audio-latest",
 		"models/gemini-2.5-flash-native-audio-preview": "models/gemini-2.5-flash-native-audio-latest",
 		"gemini-2.5-flash-native-audio-latest":         "models/gemini-2.5-flash-native-audio-latest",
@@ -227,5 +227,29 @@ func TestNormalizeGeminiModel(t *testing.T) {
 		if got := normalizeGeminiModel(in); got != want {
 			t.Errorf("normalizeGeminiModel(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestGeminiTranscriptAndPlaybackBoundaries(t *testing.T) {
+	s := &geminiSession{events: make(chan Event, 8)}
+	for _, raw := range []string{
+		`{"serverContent":{"inputTranscription":{"finished":true},"generationComplete":true}}`,
+		`{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm","data":"AQI="}}]},"outputTranscription":{"text":"end","finished":true},"turnComplete":true}}`,
+	} {
+		var env geminiInbound
+		if err := json.Unmarshal([]byte(raw), &env); err != nil {
+			t.Fatal(err)
+		}
+		s.dispatchInbound(&env)
+	}
+	close(s.events)
+	for _, want := range []EventKind{EventInputTranscript, EventAudioOut, EventOutputTranscript, EventTurnComplete} {
+		ev := <-s.events
+		if ev.Kind != want || (want == EventInputTranscript && !ev.Final) {
+			t.Fatalf("got %+v, want %v", ev, want)
+		}
+	}
+	if ev, ok := <-s.events; ok {
+		t.Fatalf("extra event: %+v", ev)
 	}
 }

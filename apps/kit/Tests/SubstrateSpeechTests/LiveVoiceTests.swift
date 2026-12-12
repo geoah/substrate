@@ -5,6 +5,19 @@ import Testing
 
 @Suite("LiveVoice")
 struct LiveVoiceTests {
+    @Test("Interrupt only on sustained microphone audio during playback")
+    func sustainedSpeech() {
+        var detector = LiveVoiceInterruption()
+        func detect(_ input: Data, duringPlayback: Bool) -> Bool { detector.detect(input, duringPlayback: duringPlayback) }
+        let speech = Data(repeating: 0x10, count: 640)
+        let quiet = Data(repeating: 0x01, count: 640)
+        for _ in 0 ..< 6 { #expect(!detect(speech, duringPlayback: false)) }
+        #expect(!detect(speech, duringPlayback: true))
+        #expect(!detect(quiet, duringPlayback: true))
+        for _ in 0 ..< 3 { #expect(!detect(speech, duringPlayback: true)) }
+        #expect(detect(speech, duringPlayback: true))
+    }
+
     @Test("Binary frame encode and decode roundtrip")
     func binaryFrameRoundTrip() throws {
         let payload = Data([0x10, 0x20, 0x30, 0x40])
@@ -129,6 +142,9 @@ struct LiveVoiceTests {
         #expect(session.mossSummary == nil)
 
         session.handleServerEvent(.transcriptAssistant(text: "You have two meetings.", isFinal: false, interrupted: false, spokenMs: nil, messageId: nil))
+        #expect(session.phase != .speaking)
+        let audio = LiveVoiceBinaryFrame(codec: .pcm16, epoch: 1, payload: Data([1, 2])).encode()
+        #expect(session.handleBinaryFrame(audio))
         #expect(session.phase == .speaking)
         #expect(session.liveAssistantText == "You have two meetings.")
         #expect(!session.liveAssistantFinal)
@@ -150,6 +166,9 @@ struct LiveVoiceTests {
 
         // Silent typed note sets user turn and clears assistant provisional text.
         session.sendText("Follow up tomorrow")
+        let optimisticCount = session.transcript.count
+        session.handleServerEvent(.transcriptUser(text: "Follow up tomorrow", isFinal: true, messageId: "typed"))
+        #expect(session.transcript.count == optimisticCount)
         #expect(session.liveUserText == "Follow up tomorrow")
         #expect(session.liveUserFinal)
         #expect(session.liveAssistantText.isEmpty)

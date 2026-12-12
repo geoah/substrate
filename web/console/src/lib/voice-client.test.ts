@@ -55,7 +55,7 @@ describe("console voice client", () => {
               agent: "substrate.reamde.dev/assistant/moss",
               name: "moss",
               provider: "gemini",
-              model: "gemini-2.5-flash-native-audio-latest",
+              model: "gemini-4-live",
               voice: "Aoede",
               mode: "dualbrain",
               source: "owner",
@@ -77,6 +77,8 @@ describe("console voice client", () => {
     const enqueued: number[] = []
     const flushed: number[] = []
     let snap: ConsoleVoiceSnapshot | undefined
+    let capture!: (pcm: Uint8Array) => void
+    let playback!: () => void
 
     const client = new ConsoleVoiceClient({
       agent: "substrate.reamde.dev/assistant/moss",
@@ -91,13 +93,22 @@ describe("console voice client", () => {
         queueMicrotask(() => ws.open())
         return ws as unknown as WebSocket
       },
-      audioFactory: () =>
-        Promise.resolve({
+      audioFactory: ({ onCapturePCM, onLevels }) => {
+        capture = onCapturePCM
+        playback = () =>
+          onLevels({
+            playing: true,
+            playedMs: 150,
+            captureRms: 0.1,
+            playbackRms: 0.04,
+          })
+        return Promise.resolve({
           enqueuePCM16: (_pcm, ep) => enqueued.push(ep),
           flushPlayback: (ep) => flushed.push(ep),
           setMuted: () => {},
           stop: () => Promise.resolve(),
-        }),
+        })
+      },
       onStateChange: (s) => {
         snap = s
       },
@@ -130,7 +141,13 @@ describe("console voice client", () => {
     )
     expect(enqueued).toEqual([1])
 
-    client.bargeIn()
+    playback()
+    const speech = new Uint8Array(640).fill(16)
+    capture(speech)
+    capture(new Uint8Array(640))
+    for (let i = 0; i < 3; i++) capture(speech)
+    expect(flushed).toEqual([])
+    capture(speech)
     expect(flushed).toEqual([2])
     ws.push(
       encodeConsoleVoiceFrame(FRAME_KIND_PCM16, 1, new Uint8Array([7, 6]))

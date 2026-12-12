@@ -19,7 +19,14 @@ public final class LiveVoiceAudioEngine: @unchecked Sendable {
     private var muted = false
     private var running = false
     private var currentEpoch: UInt32 = 1
-    private var enqueuedFrames: Int64 = 0
+    private var pendingBuffers = 0
+    private var playbackStart: Int64?
+
+    public var hasPendingAudio: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return pendingBuffers > 0
+    }
 
     public init() {}
 
@@ -34,7 +41,7 @@ public final class LiveVoiceAudioEngine: @unchecked Sendable {
         }
         self.onCapturePCM = onCapturePCM
         self.onLevels = onLevels
-        self.enqueuedFrames = 0
+        self.pendingBuffers = 0
         lock.unlock()
 
         #if os(iOS)
@@ -47,10 +54,8 @@ public final class LiveVoiceAudioEngine: @unchecked Sendable {
         engine.connect(playerNode, to: engine.mainMixerNode, format: playbackFormat)
 
         let inputNode = engine.inputNode
-        #if os(macOS)
-        // Best-effort hardware voice processing for acoustic echo cancellation on macOS.
+        // Suppress speaker echo before measuring speech over playback.
         try? inputNode.setVoiceProcessingEnabled(true)
-        #endif
 
         let naturalFormat = inputNode.outputFormat(forBus: 0)
         let targetFormat = AudioFan.pcm16(16000)
@@ -117,12 +122,20 @@ public final class LiveVoiceAudioEngine: @unchecked Sendable {
             let level = min(1.0, rms * 3.5)
             lock.lock()
             let cb = onLevels
-            enqueuedFrames += Int64(sampleCount)
+            if pendingBuffers == 0 { playbackStart = playerSampleTime() }
+            pendingBuffers += 1
             lock.unlock()
             cb?(level, true)
         }
 
-        playerNode.scheduleBuffer(buffer)
+        playerNode.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            guard let self else { return }
+            self.lock.lock()
+            if self.currentEpoch == epoch {
+                self.pendingBuffers = max(0, self.pendingBuffers - 1)
+            }
+            self.lock.unlock()
+        }
     }
 
     public func flushPlayback(nextEpoch: UInt32) -> Int {
@@ -131,7 +144,8 @@ public final class LiveVoiceAudioEngine: @unchecked Sendable {
         if nextEpoch > currentEpoch {
             currentEpoch = nextEpoch
         }
-        enqueuedFrames = 0
+        pendingBuffers = 0
+        playbackStart = nil
         lock.unlock()
 
         playerNode.stop()
@@ -141,18 +155,17 @@ public final class LiveVoiceAudioEngine: @unchecked Sendable {
         return played
     }
 
+    private func playerSampleTime() -> Int64? {
+        guard let time = playerNode.lastRenderTime else { return nil }
+        return playerNode.playerTime(forNodeTime: time)?.sampleTime
+    }
+
     public func playedMs() -> Int {
-        if let nodeTime = playerNode.lastRenderTime,
-            let playerTime = playerNode.playerTime(forNodeTime: nodeTime),
-            playerTime.sampleRate > 0
-        {
-            let ms = Int((Double(max(0, playerTime.sampleTime)) / playerTime.sampleRate) * 1000.0)
-            return max(0, ms)
-        }
         lock.lock()
-        let frames = enqueuedFrames
+        let start = playbackStart ?? 0
         lock.unlock()
-        return Int((Double(frames) / 24000.0) * 1000.0)
+        guard let now = playerSampleTime() else { return 0 }
+        return Int(max(0, now - start) * 1000 / 24000)
     }
 
     public func stop() {
@@ -161,7 +174,8 @@ public final class LiveVoiceAudioEngine: @unchecked Sendable {
         running = false
         onCapturePCM = nil
         onLevels = nil
-        enqueuedFrames = 0
+        pendingBuffers = 0
+        playbackStart = nil
         lock.unlock()
 
         guard wasRunning else { return }

@@ -16,7 +16,7 @@ import (
 
 const voiceToolTimeout = 15 * time.Second
 
-func (vs *voiceSession) dispatchLiveToolCall(call live.ToolCall) {
+func (vs *voiceSession) dispatchLiveToolCall(call live.ToolCall, saved <-chan struct{}) {
 	var run func()
 	switch call.Name {
 	case "ask_moss":
@@ -44,6 +44,20 @@ func (vs *voiceSession) dispatchLiveToolCall(call live.ToolCall) {
 	vs.wg.Add(1)
 	go func() {
 		defer vs.wg.Done()
+		if saved != nil {
+			select {
+			case <-saved:
+			case <-vs.sessionCtx.Done():
+				return
+			}
+		}
+		if call.Name != "ask_moss" {
+			progress := func(state string) {
+				vs.emitClientJSON(map[string]any{"type": "moss.progress", "callId": call.ID, "threadId": vs.threadID, "tool": call.Name, "state": state})
+			}
+			progress("started")
+			defer progress("finished")
+		}
 		run()
 	}()
 }
@@ -159,7 +173,7 @@ func ensureVoiceCallID(call live.ToolCall) string {
 	return fmt.Sprintf("voice-tc-%d", time.Now().UnixNano())
 }
 
-func (vs *voiceSession) voiceToolTx(fn func(ctx context.Context, t *txn, threadPath string, takeTurn func() int) error) error {
+func (vs *voiceSession) voiceToolTx(fn func(ctx context.Context, t *txn, threadPath string, turn int64) error) error {
 	bgCtx, cancel := context.WithTimeout(context.WithoutCancel(vs.sessionCtx), 5*time.Second)
 	defer cancel()
 	txCtx := substrate.WithoutScopes(bgCtx)
@@ -168,25 +182,11 @@ func (vs *voiceSession) voiceToolTx(fn func(ctx context.Context, t *txn, threadP
 	}
 	threadPath := vocabulary.RecordPath(typeThread, vs.threadID)
 	return vs.ds.runRecordTx(txCtx, vs.agentActor, exemptConversation, func(t *txn) error {
-		var turn int
-		if err := t.tx.QueryRowContext(t.ctx, `
-			SELECT coalesce(max((props->>'turn')::int), -1) + 1
-			  FROM records
-			 WHERE kind = $1 AND deleted_at IS NULL AND props->'thread'->>'ref' = $2`,
-			typeMessage, threadPath).Scan(&turn); err != nil {
+		turn, err := t.nextThreadTurn(vs.threadID)
+		if err != nil {
 			return err
 		}
-		takeTurn := func() int {
-			vs.turnStateMu.Lock()
-			if turn < vs.nextTurn {
-				turn = vs.nextTurn
-			}
-			out := turn
-			vs.nextTurn = out + 1
-			vs.turnStateMu.Unlock()
-			return out
-		}
-		return fn(t.ctx, t, threadPath, takeTurn)
+		return fn(t.ctx, t, threadPath, turn)
 	})
 }
 
@@ -209,8 +209,7 @@ func (vs *voiceSession) persistVoiceToolStart(callID, name, callable string, arg
 	if err != nil {
 		return err
 	}
-	return vs.voiceToolTx(func(_ context.Context, t *txn, threadPath string, takeTurn func() int) error {
-		turn := takeTurn()
+	return vs.voiceToolTx(func(_ context.Context, t *txn, threadPath string, turn int64) error {
 		msgProps := map[string]any{
 			"role":      msgRoleAssistant,
 			"turn":      turn,
@@ -243,8 +242,7 @@ func (vs *voiceSession) persistVoiceToolResult(callID, name, callable, content s
 	if err != nil {
 		return err
 	}
-	return vs.voiceToolTx(func(_ context.Context, t *txn, threadPath string, takeTurn func() int) error {
-		turn := takeTurn()
+	return vs.voiceToolTx(func(_ context.Context, t *txn, threadPath string, turn int64) error {
 		msgProps := map[string]any{
 			"role":       "tool",
 			"turn":       turn,
@@ -285,6 +283,14 @@ func encodeVoiceJSON(v any) string {
 }
 
 func (vs *voiceSession) runLiveQuery(call live.ToolCall) {
+	if call.Args["id"] == nil && !argSet(call.Args["aggregate"]) && call.Args["count"] != true {
+		if n, ok := anyFloat(call.Args["first"]); !ok || n > 5 || n <= 0 {
+			args := map[string]any{}
+			maps.Copy(args, call.Args)
+			args["first"] = 5
+			call.Args = args
+		}
+	}
 	storedID := ensureVoiceCallID(call)
 	callable := vocabulary.RecordPath(kindFunction, vocabulary.HostFunctionQuery)
 	_ = vs.persistVoiceToolStart(storedID, call.Name, callable, call.Args)
@@ -619,15 +625,18 @@ func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, e
 }
 
 func (vs *voiceSession) scanCompletedJobs(ctx context.Context) {
-	threadPath := vocabulary.RecordPath(typeThread, vs.threadID)
+	b := &builder{}
+	kind := b.arg(typeMessage)
+	thread, err := threadMessagesWhere(ctx, vs.ds.db, b, "e", vs.threadID)
+	if err != nil {
+		return
+	}
 	rows, err := vs.ds.db.QueryContext(ctx, `
-		SELECT id, props->>'name', props->'job'->>'state'
-		  FROM records
-		 WHERE kind = $1 AND deleted_at IS NULL
-		   AND props->'thread'->>'ref' = $2
-		   AND props->'job'->>'state' IN ('completed', 'failed', 'canceled')
-		 ORDER BY created_at, id`,
-		typeMessage, threadPath)
+  SELECT e.id, e.props->>'name', e.props->'job'->>'state'
+    FROM records e
+   WHERE e.kind = `+kind+` AND e.deleted_at IS NULL AND `+thread+`
+     AND e.props->'job'->>'state' IN ('completed', 'failed', 'canceled')
+   ORDER BY e.created_at, e.id`, b.args...)
 	if err != nil {
 		return
 	}
