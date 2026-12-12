@@ -354,7 +354,7 @@ private func islandScopeAndPriorityParts(
                 []
             }
         let waitingSessions = nav.tasksMode == .waiting ? activeSessions : []
-        let waitingCount = matchingNonMode.filter { !$0.suggested && waiting.contains($0.id) }.count + activeSessions.count
+        let waitingCount = matchingNonMode.filter { waiting.contains($0.id) }.count + activeSessions.count
 
         let groups = page.everything.compactMap { group -> OpenTasksPage.Group? in
             var kept = group
@@ -426,7 +426,7 @@ private func islandScopeAndPriorityParts(
         switch nav.tasksMode {
         case .open: break
         case .suggested: if !row.suggested { return false }
-        case .waiting: if row.suggested || !waiting.contains(row.id) { return false }
+        case .waiting: if !waiting.contains(row.id) { return false }
         }
         return matchesNonModeFilters(row, projectID: projectID, byID: byID)
     }
@@ -2087,7 +2087,13 @@ struct IslandTasksTab: View {
         let badge = badgeStyle(for: row, isWaiting: isWaiting)
         var badges = row.badges
         if let ctxBadge = context?.badge, !ctxBadge.isEmpty {
-            badges.append(InlineBadge(id: "ctx:\(row.id)", kind: .info, label: ctxBadge, tone: .ok))
+            let tone: InlineBadge.Tone =
+                switch ctxBadge {
+                case "Waiting", "Check source": .warning
+                case "Sources": .neutral
+                default: .ok
+                }
+            badges.append(InlineBadge(id: "ctx:\(row.id)", kind: .info, label: ctxBadge, tone: tone))
         }
         if let session = context?.sessions.first, !badges.contains(where: { $0.kind == .session }) {
             let sessLabel = [session.tool ?? "T3", session.state.rawValue.capitalized].joined(separator: " · ")

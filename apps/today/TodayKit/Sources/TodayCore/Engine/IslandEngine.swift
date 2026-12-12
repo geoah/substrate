@@ -131,6 +131,13 @@ extension DayEngine {
         }
     }
 
+    // A work card is scoped to one exact task, including its kind.
+    private func workCard(_ task: TaskItem, in attachments: [ContextAttachment]) -> ContextAttachment? {
+        attachments.first {
+            $0.id == "work-\(task.id)" && $0.phase == .live && $0.status != .skipped && $0.target == task.path
+        }
+    }
+
     // MARK: The island
 
     /// The island's tabs and its Moss page, from the pane and the runs the
@@ -155,10 +162,14 @@ extension DayEngine {
         // The projects, with what the pages alone do not say: who waits, and what the lists say of themselves.
         let waitingHolds = waitingOnSomeone
         var waiting: [String: Int] = [:]
-        for hold in waitingHolds { waiting[IslandProjectOption.key(hold.task.list ?? OpenTasksPage.noProject), default: 0] += 1 }
-        out.waitingTaskIDs = Set(
-            waitingHolds.map(\.task.id)
-                + sessions.filter { $0.state == .running }.flatMap { self.tasks(of: $0).map(\.id) })
+        let blocked = listed.filter { task in
+            let work = workCard(task, in: attachments(forTarget: task.path))
+            return work?.status == .ready && work?.badge == "Waiting"
+        }
+        let blockedIDs = Set(blocked.map(\.id))
+        let heldTasks = waitingHolds.map(\.task).filter { !blockedIDs.contains($0.id) } + blocked
+        for task in heldTasks { waiting[IslandProjectOption.key(task.list ?? OpenTasksPage.noProject), default: 0] += 1 }
+        out.waitingTaskIDs = Set(heldTasks.map(\.id) + sessions.filter { $0.state == .running }.flatMap { self.tasks(of: $0).map(\.id) })
         out.hasPrioritySuggestions = day.lists.contains { list in
             guard list.active, let suggested = flagSuggestion(list.path)?.flag else { return false }
             return suggested != list.flag
@@ -212,7 +223,7 @@ extension DayEngine {
             .map { openRow($0, with: facts) }
         let urgentIDs = Set(urgent.map(\.id))
         let taskOrdered = nextOrdered(with: facts).filter {
-            if case .task = $0 { true } else { false }
+            if case let .task(entry) = $0 { !blockedIDs.contains(entry.task.id) } else { false }
         }
         let owedTasks = owed(of: DayEngine.tasks(of: taskOrdered), at: meetingLines.above)
         let movedToMeeting = Set(owedTasks.values.joined().map(\.task.id))
@@ -542,12 +553,28 @@ extension DayEngine {
         limit: Int = 12
     ) -> [IslandNeedsYouItem] {
         let cutoff = now.addingTimeInterval(-72 * 3600)
-        let candidates = toAnswer.filter { task in
-            guard !seenTaskIDs.contains(task.id) else { return false }
+        let proposals = toAnswer
+        let cards = Dictionary(
+            proposals.compactMap { task in
+                workCard(task, in: attachments(forTarget: task.path)).map { (task.id, $0) }
+            }, uniquingKeysWith: { first, _ in first })
+        func rank(_ task: TaskItem) -> Int {
+            if task.urgent { return 0 }
+            if cards[task.id]?.requestedDay == day.today { return 1 }
+            if task.dueDay == day.today || task.dueAt.map({ calendar.isDate($0, inSameDayAs: now) }) == true { return 1 }
+            if task.flag == .high || dueWithinADay(task) { return 2 }
+            return cards[task.id]?.badge == "Ready" ? 3 : 4
+        }
+        let candidates = proposals.filter { task in
+            guard !seenTaskIDs.contains(task.id), (task.notBefore ?? .distantPast) <= now else { return false }
+            if let card = cards[task.id], ["Waiting", "Resolved", "Check source"].contains(card.badge ?? "") { return false }
             let at = task.originAt ?? task.createdAt
-            return task.urgent || task.flag != nil || at >= cutoff
+            return rank(task) <= 2 || task.flag != nil || at >= cutoff
         }
         .sorted {
+            let left = rank($0)
+            let right = rank($1)
+            if left != right { return left < right }
             let lAt = $0.originAt ?? $0.createdAt
             let rAt = $1.originAt ?? $1.createdAt
             return (lAt, $0.id) > (rAt, $1.id)
@@ -595,7 +622,7 @@ extension DayEngine {
             let sourcePage = task.origin.flatMap { day.sources[$0] }
             let projectChip = task.list.flatMap { chip($0) } ?? listSuggestion(task.path)?.list.flatMap { chip($0, suggested: true) }
             let project = projectChip?.name ?? task.list.flatMap { listsByID[$0] }.map(pathName).map(IslandProjectOption.short)
-            let reasonLine = firstCleanLine(adv?.reason ?? task.details, limit: 120)
+            let reasonLine = firstCleanLine(cards[task.id]?.summary ?? adv?.reason ?? task.details, limit: 120)
             let place = sourcePage?.group ?? (originKind == .suggestedTask ? nil : originKind.label)
             let detailParts: [String?] =
                 nested
@@ -941,15 +968,31 @@ extension DayEngine {
         let taskKeys = placeKeys(task)
         let matchingSessions = sessionIndex.matching(task, taskKeys: taskKeys)
 
-        let prep = day.preps[task.path]
-        let attachments = self.attachments(forTarget: task.path)
-        let primaryAttachment = attachments.first(where: { $0.status == .ready }) ?? attachments.first(where: { $0.status != .skipped })
+        let rawAttachments = self.attachments(forTarget: task.path)
+        let workAttachment = workCard(task, in: rawAttachments)
+        let attachments =
+            workAttachment.map { card in
+                [card] + rawAttachments.filter { $0.id != card.id }
+            } ?? rawAttachments
+        // A verified live work card is the current task brief; the older prep
+        // record may describe a different point in the task's history.
+        let prep = workAttachment == nil ? day.preps[task.path] : nil
+        let primaryAttachment = workAttachment ?? attachments.first(where: { $0.status == .ready }) ?? attachments.first(where: { $0.status != .skipped })
 
         var links: [ContextAttachment.Link] = []
         var seenLinks: Set<String> = []
         func appendLink(_ link: ContextAttachment.Link) {
-            let key = [link.url ?? "", link.record ?? "", link.label].joined(separator: "|")
-            guard !key.isEmpty, seenLinks.insert(key).inserted else { return }
+            let url = link.url?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let record = link.record?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key: String
+            if let url, !url.isEmpty {
+                key = "url:" + url
+            } else if let record, !record.isEmpty {
+                key = "record:" + record
+            } else {
+                return
+            }
+            guard seenLinks.insert(key).inserted else { return }
             links.append(link)
         }
         for attachment in attachments where attachment.status != .skipped {
@@ -993,9 +1036,10 @@ extension DayEngine {
             }
         }
 
+        let current = workAttachment.map { [$0] } ?? attachments.filter { $0.status != .skipped }
         var sections: [ContextAttachment.Section] = []
         var seenSections: Set<String> = []
-        for attachment in attachments where attachment.status != .skipped {
+        for attachment in current {
             for section in attachment.sections where seenSections.insert(section.id).inserted {
                 sections.append(section)
             }
@@ -1012,7 +1056,7 @@ extension DayEngine {
 
         var summary: String? = primaryAttachment?.summary.flatMap { $0.isEmpty ? nil : $0 }
         if summary == nil {
-            summary = attachments.compactMap(\.summary).first { !$0.isEmpty }
+            summary = current.compactMap(\.summary).first { !$0.isEmpty }
         }
         if summary == nil, let prepSummary = prep?.summary, !prepSummary.isEmpty {
             summary = prepSummary
@@ -1023,14 +1067,14 @@ extension DayEngine {
 
         var actions: [ContextAttachment.Action] = []
         var seenActions: Set<String> = []
-        for attachment in attachments where attachment.status != .skipped {
+        for attachment in current {
             for action in attachment.actions where seenActions.insert(action.id).inserted {
                 actions.append(enrichAction(action))
             }
         }
 
         let projectName = t3ProjectName(for: task)
-        if !actions.contains(where: { $0.kind == .t3send || $0.kind == .t3start }) {
+        if workAttachment == nil, !actions.contains(where: { $0.kind == .t3send || $0.kind == .t3start }) {
             if let linkedSession = matchingSessions.first {
                 if canSendT3, let threadID = linkedSession.resolvedThreadID {
                     actions.append(
@@ -1086,7 +1130,7 @@ extension DayEngine {
             originTakesReply
             || originKindIsComms
             || links.contains(where: { $0.kind == .email || $0.kind == .thread })
-        if isCommsTask && !actions.contains(where: { $0.kind == .draftreply }) {
+        if workAttachment == nil, isCommsTask, !actions.contains(where: { $0.kind == .draftreply }) {
             let replyTarget = links.first(where: { $0.kind == .email || $0.kind == .thread })
             let prompt =
                 summary.map { "Draft a reply for \"\(task.name)\".\n\nContext: \($0)" }

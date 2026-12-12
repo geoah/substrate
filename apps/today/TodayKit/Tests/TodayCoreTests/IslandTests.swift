@@ -67,6 +67,99 @@ private func engine(_ clock: String = "11:30", edit: (inout TodayApp.State) -> V
     DayEngine(TodayPresenter.day(TodayFixtures.state(at: clock, edit: edit), now: TodayFixtures.at(clock), calendar: TodayFixtures.calendar))
 }
 
+// MARK: Task work cards
+
+@Suite("Task work cards")
+struct IslandTaskWorkCardTests {
+    @Test func requestedDayBringsBackAnOlderSuggestionWithoutChangingItsDeadline() throws {
+        var day = engine().day
+        var task = try #require(day.tasks.first(where: { $0.isOpen }))
+        task.id = "older-request"
+        task.status = .proposed
+        task.originAt = day.now.addingTimeInterval(-5 * 86400)
+        task.dueAt = nil
+        task.dueDay = nil
+        task.flag = nil
+        task.urgent = false
+        task.notBefore = nil
+        day.tasks.append(task)
+        let record = Record(
+            id: "work-\(task.id)", kind: TodayKinds.attachmentCandidates[0],
+            properties: [
+                "target": .string(task.path), "phase": "live", "status": "ready", "badge": "Ready",
+                "summary": "A review was requested today.", "requestedDay": .string(day.today.description),
+            ], version: 1)
+        let card = try #require(ContextAttachment(record))
+        #expect(card.requestedDay == day.today)
+        day.attachments = [card]
+        let model = DayEngine(day)
+        let items = model.island(pane: model.pane, runs: []).now.needsYou
+        #expect(items.contains { $0.recordPath == task.path && $0.subtitle.contains("requested today") })
+        #expect(day.tasks.last?.dueDay == nil)
+    }
+
+    @Test func waitingIncludesProposedWorkWithAnExactDependency() throws {
+        var day = engine().day
+        let index = try #require(day.tasks.firstIndex(where: { $0.isOpen }))
+        day.tasks[index].status = .proposed
+        day.tasks[index].originAt = day.now
+        let task = day.tasks[index]
+        func waiting(_ id: String) -> Bool {
+            day.attachments = [
+                ContextAttachment(id: id, target: task.path, phase: .live, status: .ready, badge: "Waiting", title: "Approval")
+            ]
+            let model = DayEngine(day)
+            let island = model.island(pane: model.pane, runs: [])
+            if id == "work-\(task.id)" {
+                #expect(!island.now.needsYou.contains { $0.recordPath == task.path })
+            }
+            return island.waitingTaskIDs.contains(task.id)
+        }
+        #expect(!waiting("work-unrelated"))
+        #expect(waiting("work-\(task.id)"))
+    }
+
+    @Test func readyLiveWorkCardLeadsTaskContextAndReplacesGenericActions() throws {
+        var day = engine().day
+        let task = try #require(day.tasks.first(where: { $0.isOpen }))
+        let card = ContextAttachment(
+            id: "work-\(task.id)", target: task.path, phase: .live, status: .ready, badge: "Ready", title: "Current work",
+            summary: "Current verified context",
+            links: [
+                .init(id: "pr", label: "PR #42", kind: .pr, url: "https://example.test/pull/42")
+            ], sections: [.init(id: "work-next", title: "Next", body: "Review the change", defaultOpen: true)],
+            actions: [.init(id: "open-pr", kind: .openurl, label: "Open PR", url: "https://example.test/pull/42")])
+        let stale = ContextAttachment(
+            id: "old-prep", target: task.path, phase: .pre, status: .ready, badge: "Old prep", title: "Old prep",
+            summary: "Stale context", links: [.init(id: "old", label: "Old title", kind: .pr, url: "https://example.test/pull/42")],
+            sections: [.init(id: "old-next", title: "Old next", body: "Already addressed")],
+            actions: [.init(id: "stale-reply", kind: .draftreply, label: "Reply")])
+        day.attachments = [stale, card]
+        let context = DayEngine(day).taskInlineContext(for: task, sessions: [], canStartT3: true, canSendT3: true)
+
+        #expect(context.attachments.first?.id == card.id)
+        #expect(context.summary == "Current verified context" && context.badge == "Ready")
+        #expect(context.sections.contains { $0.id == "work-next" })
+        #expect(context.links.filter { $0.url == "https://example.test/pull/42" }.count == 1)
+        #expect(!context.sections.contains { $0.id == "old-next" })
+        #expect(context.prep == nil)
+        #expect(!context.actions.contains { [.t3start, .t3send, .draftreply].contains($0.kind) })
+        #expect(context.actions.contains { $0.kind == .openurl && $0.id == "open-pr" })
+        #expect(context.actions.contains { $0.kind == .mnemechat }, "manual assistant access remains available")
+
+        var waitingDay = day
+        waitingDay.attachments = [
+            stale,
+            ContextAttachment(
+                id: "work-\(task.id)", target: task.path, phase: .live, status: .waiting, badge: "Check source", title: "Source check",
+                summary: "Verify the source"),
+        ]
+        let waiting = DayEngine(waitingDay).taskInlineContext(for: task, sessions: [], canStartT3: true, canSendT3: true)
+        #expect(waiting.summary == "Verify the source" && waiting.badge == "Check source")
+        #expect(!waiting.actions.contains { [.t3start, .t3send, .draftreply].contains($0.kind) })
+    }
+}
+
 // MARK: Approvals
 
 @Suite("Approvals, rules and memory")
