@@ -35,11 +35,25 @@ func main() {
 		slog.Error("set SUBSTRATE_SANDBOX_WORKER_TOKEN to a random token of at least 32 characters and SUBSTRATE_SANDBOX_WORKER_IMAGE to a local sha256 image ID")
 		os.Exit(1)
 	}
+	var extra []mcp.Tool
+	if path := os.Getenv("SUBSTRATE_SANDBOX_PROJECT"); path != "" {
+		store, err := openWorkspaces(path, image)
+		if err != nil {
+			slog.Error("invalid sandbox project", "error", err)
+			os.Exit(1)
+		}
+		if _, err := store.sweep(); err != nil {
+			slog.Error("cannot read workspace storage", "error", err)
+			os.Exit(1)
+		}
+		go store.reap(context.Background())
+		extra = append(extra, store.tools()...)
+	}
 	// Only a local TLS proxy should connect to this cleartext listener.
 	srv := &http.Server{
-		Addr: "127.0.0.1:8091", Handler: workerHandler(token, image, execute),
+		Addr: "127.0.0.1:8091", Handler: workerHandler(token, image, execute, extra...),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
-		WriteTimeout: 45 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
+		WriteTimeout: 150 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
 	}
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		slog.Error("sandbox worker stopped", "error", err)
@@ -49,9 +63,25 @@ func main() {
 
 type runner func(ctx context.Context, image, script string) (result, error)
 
-func workerHandler(token, image string, run runner) http.Handler {
+func workerHandler(token, image string, run runner, extra ...mcp.Tool) http.Handler {
 	expected := sha256.Sum256([]byte("Bearer " + token))
-	server := mcp.NewToolServer("substrate-sandbox", "1", workerTools(image, run))
+	tools := append(workerTools(image, run), extra...)
+	busy := make(chan struct{}, 1)
+	for i, t := range tools {
+		if t.Name != "run_script" && t.Name != "workspace_check" {
+			continue
+		}
+		tools[i].Run = func(ctx context.Context, api mcp.API, raw json.RawMessage) (any, error) {
+			select {
+			case busy <- struct{}{}:
+				defer func() { <-busy }()
+			default:
+				return nil, errors.New("sandbox worker busy")
+			}
+			return t.Run(ctx, api, raw)
+		}
+	}
+	server := mcp.NewToolServer("substrate-sandbox", "2", tools)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -70,7 +100,9 @@ func workerHandler(token, image string, run runner) http.Handler {
 			http.Error(w, "invalid or oversized request", http.StatusBadRequest)
 			return
 		}
-		status, response := server.Handle(r.Context(), nil, body, r.Header.Get("MCP-Protocol-Version"))
+		ctx, cancel := context.WithTimeout(r.Context(), 135*time.Second)
+		defer cancel()
+		status, response := server.Handle(ctx, nil, body, r.Header.Get("MCP-Protocol-Version"))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		if len(response) > 0 {
@@ -81,9 +113,6 @@ func workerHandler(token, image string, run runner) http.Handler {
 }
 
 func workerTools(image string, run runner) []mcp.Tool {
-	// One active container per worker. Calls never wait in a queue past
-	// the approval or the client timeout that authorized the work.
-	busy := make(chan struct{}, 1)
 	return []mcp.Tool{
 		{
 			Name: "sandbox_info", Title: "Sandbox limits",
@@ -109,12 +138,6 @@ func workerTools(image string, run runner) []mcp.Tool {
 				if json.Unmarshal(raw, &args) != nil || len(args) != 1 || strings.TrimSpace(args["script"]) == "" ||
 					len(args["script"]) > maxScript || strings.ContainsRune(args["script"], 0) {
 					return nil, fmt.Errorf("supply only a nonempty script of at most %d bytes", maxScript)
-				}
-				select {
-				case busy <- struct{}{}:
-					defer func() { <-busy }()
-				default:
-					return nil, errors.New("sandbox worker busy")
 				}
 				return run(ctx, image, args["script"])
 			},

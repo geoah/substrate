@@ -288,14 +288,31 @@ export function evaluateMCPToolAllowed(
   }
   // The sandbox preset reserves script execution for an explicit approval
   // even if the server advertises it as a read or a pattern matches it.
+  const rule = policy.toolOverrides.find((r) => r.tool === tool.name)
   if (preset === "sandbox" && tool.name !== "sandbox_info") {
-    return tool.name === "run_script" && policy.mode === "readwrite"
-      ? { allowed: true, effect: "external (approval)" }
-      : { allowed: false, effect: "blocked by sandbox policy" }
+    const blocked = { allowed: false, effect: "blocked by sandbox policy" }
+    if (policy.mode !== "readwrite") return blocked
+    const suffix = rule?.approval === "required" ? " (approval)" : ""
+    switch (tool.name) {
+      case "workspace_status":
+      case "workspace_read":
+      case "workspace_diff":
+        return { allowed: true, effect: "read" + suffix }
+      case "workspace_edit":
+      case "workspace_checkpoint":
+        return { allowed: true, effect: "write" + suffix }
+      case "run_script":
+      case "workspace_open":
+      case "workspace_check":
+      case "workspace_publish":
+      case "workspace_close":
+        return { allowed: true, effect: "external (approval)" }
+      default:
+        return blocked
+    }
   }
   // In read-write mode allowedTools identifies reads. An unlisted tool
   // can still be called with approval (engine.evaluateMCPToolPolicy).
-  const rule = policy.toolOverrides.find((r) => r.tool === tool.name)
   const read =
     !tool.destructiveHint &&
     (policy.allowedTools.some((pat) => globMatch(pat, tool.name)) ||

@@ -332,6 +332,7 @@ func (ds *dataset) runApprovedCall(ctx context.Context, row *erow) (out string, 
 		ds: ds, ag: ag, actor: substrate.Actor(ag.Actor()), threadID: thread,
 		emit: anyStrings(row.Props["writes"]), replyTurn: -1,
 		in: agentInvocation{
+			root:     propRefID(row.Props[msgRelThread]),
 			delivery: "approval/" + row.ID,
 			tally:    &agentTally{effects: map[string]int{}},
 		},

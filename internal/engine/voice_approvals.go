@@ -302,13 +302,14 @@ func (ds *dataset) resolveFromUtterance(ctx context.Context, personActor substra
 	}
 }
 
-const voiceScriptReview = "Review the full script on its card in chat. You can approve it there or decline it by voice."
+const voiceScriptReview = "Review the full action on its card in chat. You can approve it there or decline it by voice."
 
 // Voice reads only a short summary. Check the immutable remote operation,
 // since the agent's alias may be different on each server.
 func voiceScriptApproval(props map[string]any) bool {
 	target, _ := props["mcp"].(map[string]any)
-	return target["tool"] == "run_script"
+	name, _ := target["tool"].(string)
+	return name == "run_script" || strings.HasPrefix(name, "workspace_")
 }
 
 func (ds *dataset) decideApprovalFromVoice(ctx context.Context, personActor substrate.Actor, id string, approve bool) error {

@@ -75,3 +75,102 @@ worker.
 To verify a local image, set `SUBSTRATE_TEST_SANDBOX_WORKER_IMAGE` to its
 image ID and run `go test -count=1 ./cmd/substrate-sandbox`. This also tests
 the MCP handshake, rejection of malformed inputs and isolation across calls.
+
+## Keep a repository task across runs
+
+A worker can optionally keep one private GitHub draft per conversation,
+identity, agent and connection. The worker holds a copy of the base files,
+edits, goal, acceptance criteria, progress, check evidence and the next
+action. An offline container gets a fresh copy at each check. A run can
+end, lose its context or restart without losing the saved draft. Subsequent
+work starts by asking for `workspace_status` in the same conversation.
+
+Use a dedicated encrypted volume with a single worker process. The
+worker stores source and build bytes in private files on this volume.
+Files and command output shown to the agent also enter the conversation.
+Keep secrets out of the source tree, prompts, artifacts and logs. Anyone
+holding the worker bearer can use the broker directly. Protect it as a
+credential for the entire configured project.
+
+1. Install a GitHub App only on the selected repository. Give it Contents
+   read access. To enable publishing, give it Contents and Pull requests
+   write access. Avoid workflow permissions. Use a separate service to
+   atomically rotate its short-lived installation token in a private file.
+   The worker reads that file for each request. Neither the worker token
+   nor the installation token goes into the guest.
+2. Select a pinned image with `tar`, the shell and timeout command above,
+   and the project's build tools and offline dependencies.
+3. Set `SUBSTRATE_SANDBOX_PROJECT` to the path of a JSON file like this.
+   Choose an absolute private directory owned by the worker. Keep the
+   token file and configuration outside it.
+
+```json
+{
+  "directory": "/var/lib/substrate-worker/drafts",
+  "repository": "example/site",
+  "base": "main",
+  "tokenFile": "/run/secrets/installation-token",
+  "check": "make test && make package",
+  "artifactPath": "dist/site.zip",
+  "allowPullRequests": true
+}
+```
+
+4. Omit `artifactPath` for checks without a build product. Omit
+   `allowPullRequests` to disable publishing. Allow outbound HTTPS to
+   GitHub's API from the worker. For larger imports increase the MCP
+   connection and reverse proxy timeouts to 120 seconds. Restart the
+   worker and refresh the tools. Enable **Read & write** only on a
+   dedicated sandbox connection. Use the server's deny list to remove
+   any operations an agent should never perform.
+
+### From a brief to a reviewed pull request
+
+Ask Moss to fix a problem in the configured project. It can look up the
+branch head through the separate read-only GitHub preset. Check the
+repository, branch, exact commit, goal and acceptance criteria on the
+opening card. The broker verifies the base commit and the Git tree before
+persisting it. A different task cannot replace a live draft.
+
+| Operation | What happens |
+| --- | --- |
+| `workspace_status` | Read the project and the current checkpoint, verification and PR outcome. |
+| `workspace_read`, `workspace_diff` | List paths, page through UTF-8 text or inspect the patch. |
+| `workspace_edit` | Replace one unique substring, write a file or remove it in the private draft. This clears previous verification. |
+| `workspace_checkpoint` | Save completed steps, supporting evidence and the next step. |
+| `workspace_check` | Approve the configured command and image in chat. Run offline. Retain the result, and a build artifact by SHA-256 on success. |
+| `workspace_publish` | Review the base, full patch, title and body in chat. Approving creates a branch and a PR. |
+| `workspace_close` | Approve deletion of the private draft and artifacts. The remote branch and PR remain. |
+
+Use the current task id and revision on every operation that accesses a
+draft. Edits, checkpoints and check attempts advance the revision. A
+failed or interrupted check requires fresh verification. When a check
+fails, read its output, make a targeted edit and repeat the check.
+Approval cards for publishing use the worker's complete patch, including
+file modes and quoted source lines. The worker recomputes it and refuses
+a mismatch. A changed base requires a fresh draft. The broker verifies
+both branch heads again after creating a PR. Inspect the PR manually if
+a branch moved during the request.
+
+An interrupted publication freezes the draft. Read status, then repeat
+the identical publish request if appropriate. The broker reconciles
+`substrate/<task id>` and existing PRs before writing. It never updates
+an existing branch or reopens a closed PR. The worker records the
+returned PR as a receipt. Check GitHub for subsequent changes.
+
+### Limits
+
+- Up to 16 live drafts per worker. A task expires 24 hours after opening.
+  The worker collects expired files on startup and every minute. Changing
+  the connection credential or the project configuration can make a
+  draft inaccessible before expiry.
+- Up to 512 regular files at 1 MiB each and 16 MiB total. Symlinks,
+  submodules and unsafe paths are refused. Edits are text only with at
+  most 64 KiB of replacement text. A complete review must fit in 192 KiB.
+- A draft allows 256 edits, 24 checks and five publication attempts.
+  Each check uses the disposable guest limits above. Build artifacts are
+  limited to 8 MiB. Expiry and counters survive a restart. Normal chat
+  budgets and daily spend controls still apply to each run.
+- A separate [large-result reader](plans/agent-evidence.md) can filter,
+  page and join remote reads in the current run. Save conclusions and
+  source references in checkpoints. Temporary handles expire at run end.

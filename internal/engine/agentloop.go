@@ -812,6 +812,7 @@ type agentLoop struct {
 	defs      []llm.Tool
 	byName    map[string]agentTool
 	mcpSearch *mcpToolSearch
+	evidence  *mcpEvidence
 	// systemPrompt is what system() sends, composed once per run after the
 	// thread opens (composeSystemPrompt): the kinds list is tens of
 	// kilobytes, and one composition per run keeps every turn's prompt the
@@ -1339,6 +1340,7 @@ loop:
 			}
 		}
 		l.publishMCPSelection()
+		l.publishEvidenceReader()
 		// Jobs that finished meanwhile follow the batch's results.
 		messages = l.deliverJobs(messages)
 		if stopped, why := l.stopReason(ctx); stopped {
@@ -2479,7 +2481,13 @@ func (l *agentLoop) buildTools(ctx context.Context) error {
 	if err := l.addOfferedTools(ctx); err != nil {
 		return err
 	}
-	return l.addMCPTools(ctx)
+	if err := l.addMCPTools(ctx); err != nil {
+		return err
+	}
+	if len(l.ag.MCPFrom) != 0 {
+		l.evidence = newMCPEvidence(l.byName)
+	}
+	return nil
 }
 
 // queryLimits is the line the engine appends to the `query` card, alias or
@@ -2707,6 +2715,8 @@ func (l *agentLoop) dispatch(ctx context.Context, c *toolRun) (string, bool) {
 		return l.dispatchSchedule(ctx, c, args)
 	case tool.builtin == mcpSearchBuiltin:
 		return l.mcpSearch.search(args)
+	case tool.builtin == mcpEvidenceBuiltin:
+		return l.readEvidence(ctx, args)
 	case tool.mcp != nil:
 		return l.dispatchMCPTool(ctx, c, tool.mcp, args)
 	case tool.fn != nil && tool.fn.RequiresApproval():

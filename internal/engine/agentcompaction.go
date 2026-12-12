@@ -461,7 +461,7 @@ func (l *agentLoop) fitToolResults(messages []llm.Message) []llm.Message {
 	}
 	request := slices.Clone(messages)
 	for _, i := range p.omitted {
-		request[i].Content = omittedReadResult
+		request[i].Content = l.evidence.omitted(messages[i].Content)
 	}
 	return request
 }
@@ -525,7 +525,7 @@ func (l *agentLoop) removableRead(i int, name string) bool {
 	case t.mcp != nil:
 		return t.mcp.effect == vocabulary.FunctionEffectRead && t.mcp.approval != vocabulary.FunctionApprovalRequired
 	case t.builtin != "":
-		return isReadBuiltin(t.builtin) || t.builtin == mcpSearchBuiltin
+		return isReadBuiltin(t.builtin) || t.builtin == mcpSearchBuiltin || t.builtin == mcpEvidenceBuiltin
 	default:
 		return t.fn != nil && !t.fn.RequiresApproval() && !t.runsInBackground(l.ag) && l.toolConcurrentSafe(name)
 	}

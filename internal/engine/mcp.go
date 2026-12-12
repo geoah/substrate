@@ -540,18 +540,11 @@ func mcpConnectionDigest(row *erow) [sha256.Size]byte {
 	return sha256.Sum256(raw)
 }
 
-// A sandbox can run arbitrary code. Neither a broad read pattern, a
-// remote hint nor a per-tool override can remove the owner's approval.
 func (s agentMCPServer) permits(rt mcp.RemoteTool, ceiling []string) (bool, string, string) {
 	if propString(s.row, "preset") != "sandbox" || rt.Name == "sandbox_info" {
 		return evaluateMCPToolPolicy(s.policy, rt, ceiling)
 	}
-	if rt.Name != "run_script" || s.policy["mode"] != mcpPolicyReadwrite ||
-		matchMCPToolName(anyStrings(s.policy["deniedTools"]), rt.Name) ||
-		(len(ceiling) > 0 && !slices.Contains(ceiling, vocabulary.FunctionEffectExternal)) {
-		return false, "", ""
-	}
-	return true, vocabulary.FunctionEffectExternal, vocabulary.FunctionApprovalRequired
+	return s.sandboxPermission(rt.Name, ceiling)
 }
 
 // matchMCPToolName reports whether name equals any pattern or matches it as
@@ -685,6 +678,23 @@ func (l *agentLoop) dispatchMCPTool(ctx context.Context, c *toolRun, offered *re
 	if live.targetDigest != offered.targetDigest {
 		return toolError("MCP target or policy changed during this run. Start a new run before calling this tool."), false
 	}
+	if propString(row, "preset") == "sandbox" && live.remoteName != "run_script" && live.remoteName != "sandbox_info" {
+		if _, ok := args["_scope"]; ok {
+			return toolError("worker scope is supplied by the engine"), false
+		}
+		if _, ok := args["review"]; ok {
+			return toolError("the worker supplies the review"), false
+		}
+		if _, err := l.workerScope(ctx, row); err != nil {
+			return toolError(err.Error()), false
+		}
+		if live.remoteName == "workspace_publish" {
+			args, err = l.preparePublication(ctx, row, args)
+			if err != nil {
+				return toolError(err.Error()), false
+			}
+		}
+	}
 	if live.approval == vocabulary.FunctionApprovalRequired {
 		return l.dispatchMCPApproval(ctx, c, live, args)
 	}
@@ -692,6 +702,10 @@ func (l *agentLoop) dispatchMCPTool(ctx context.Context, c *toolRun, offered *re
 }
 
 func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMCPTool, args map[string]any) (string, bool) {
+	args, err := l.workerArgs(ctx, row, tool.remoteName, args)
+	if err != nil {
+		return toolError(err.Error()), false
+	}
 	cfg, secrets, err := l.ds.buildMCPClientConfig(ctx, row, l.ds.mcpHTTPClient())
 	if err != nil {
 		return toolError(scrubSecretStrings(err.Error(), secrets)), false
@@ -730,7 +744,13 @@ func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMC
 	}
 	wrapped := wrapMCPToolResult(tool.serverLabel, tool.remoteName, res.Content)
 	out := toolJSON(map[string]any{"output": wrapped})
-	return capToolResult(out, l.mcpResultCap(tool.maxResultBytes)), true
+	limit := l.mcpResultCap(tool.maxResultBytes)
+	if len(out) > limit && l.evidence != nil && tool.effect == vocabulary.FunctionEffectRead && tool.approval == mcpApprovalNone {
+		if head := l.evidence.capture(tool, res.Content, limit); head != "" {
+			return head, true
+		}
+	}
+	return capToolResult(out, limit), true
 }
 
 func (l *agentLoop) mcpResultCap(serverMax int) int {
