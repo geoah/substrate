@@ -715,17 +715,20 @@ oldest a release promises to read.
 
 ## Kept directories
 
-Each release keeps one directory its own server wrote, under
-`internal/testenv/testdata/kept/<tag>/`: the repository directory, every
-record and tombstone the release served (`records.json`), each trigger's
-state (`triggers.json`), and what the directory opens under
+Each release keeps one directory its own server wrote under
+`internal/testenv/testdata/kept/<tag>/`. It holds the archive or the
+older repository directory, every record and tombstone the release
+served (`records.json`), each trigger's state (`triggers.json`), and
+what the directory opens under
 (`fixture.json`). It is made by `mise run release:keep <tag>`, which builds
 the tag rather than the tree, runs it in Linux against a throwaway Postgres
 and drives it through every op and every effect above
 ([releasing](releasing.md#cutting-a-release)). Nothing in it is anybody's:
 `example.com` names, a password, a token and a credential key made for it.
-A kept directory is never edited (`mise run frozen:check`). The directories
-kept so far are [0.x directories](#a-0x-directory).
+A kept directory is never edited (`mise run frozen:check`). The v0.123.1
+fixture uses a [0.x directory](#a-0x-directory). The v0.139.0 fixture uses
+the [archive](#the-archive). Its manifest selects the history pieces and
+sealed values to check.
 
 `TestKeptDirectories` imports each one under the current code, as a restore
 does, and compares every record with what the release served. The current

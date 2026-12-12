@@ -101,7 +101,7 @@ var keptConversions = map[int]keptConversion{
 // keptDialect is the changelog dialect the kept directory's history is in.
 func keptDialect(t *testing.T, dir, repository string) int {
 	t.Helper()
-	m, err := changelogfile.ReadManifest(filepath.Join(dir, "repositories", repository))
+	m, _, err := keptManifest(dir, repository)
 	if err != nil {
 		t.Fatalf("read the kept manifest: %v", err)
 	}
@@ -464,16 +464,47 @@ func keptMaterial(t *testing.T, e *testenv.Env, fixture keptFixture, dir string)
 		out = append(out, fmt.Sprintf("the blob %s the release attached reads back as %d other bytes", digest, len(data)))
 	}
 
-	files, err := os.ReadDir(filepath.Join(dir, "repositories", fixture.Repository, "sealed"))
+	sealed := keptSealedCount(t, dir, fixture.Repository)
+	report, err := e.Service.(engine.Operator).VerifyRepository(context.Background(), fixture.Repository)
+	switch {
+	case err != nil:
+		out = append(out, fmt.Sprintf("verify the imported repository: %v", err))
+	case !report.OK || report.SealedRows != sealed || report.SealedOpened != sealed || report.SecretRefs != sealed:
+		out = append(out, fmt.Sprintf("the release's %d sealed file(s): verify holds %d, opened %d, %d secret ref(s), findings %v",
+			sealed, report.SealedRows, report.SealedOpened, report.SecretRefs, report.Findings))
+	}
+	return out
+}
+
+// An archive can hold older versions of a sealed value. Only the objects
+// named by the kept manifest should be present on restore.
+func keptSealedCount(t *testing.T, dir, repository string) int {
+	t.Helper()
+	m, repoDir, err := keptManifest(dir, repository)
 	if err != nil {
 		t.Fatal(err)
+	}
+	var files []string
+	if m.Archive != "" {
+		for _, key := range m.Sealed {
+			files = append(files, filepath.Join(repoDir, m.Archive, filepath.FromSlash(key)))
+		}
+	} else {
+		sealedDir := filepath.Join(repoDir, "sealed")
+		entries, err := os.ReadDir(sealedDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			files = append(files, filepath.Join(sealedDir, entry.Name()))
+		}
 	}
 	// The password's file was the sign-in record's, which the person's
 	// identity holds now (decision 0274): the record and its sealed row are
 	// purged at the first open. Every other file is held by one live ref.
-	var sealed []string
+	sealed := 0
 	for _, f := range files {
-		raw, err := os.ReadFile(filepath.Join(dir, "repositories", fixture.Repository, "sealed", f.Name()))
+		raw, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -481,21 +512,13 @@ func keptMaterial(t *testing.T, e *testenv.Env, fixture keptFixture, dir string)
 			RecordKind string `json:"recordKind"`
 		}
 		if err := json.Unmarshal(raw, &rec); err != nil {
-			t.Fatalf("sealed file %s: %v", f.Name(), err)
+			t.Fatalf("sealed file %s: %v", f, err)
 		}
 		if rec.RecordKind != "substrate.reamde.dev/core/credential" {
-			sealed = append(sealed, f.Name())
+			sealed++
 		}
 	}
-	report, err := e.Service.(engine.Operator).VerifyRepository(context.Background(), fixture.Repository)
-	switch {
-	case err != nil:
-		out = append(out, fmt.Sprintf("verify the imported repository: %v", err))
-	case !report.OK || report.SealedRows != len(sealed) || report.SealedOpened != len(sealed) || report.SecretRefs != len(sealed):
-		out = append(out, fmt.Sprintf("the release's %d sealed file(s): verify holds %d, opened %d, %d secret ref(s), findings %v",
-			len(sealed), report.SealedRows, report.SealedOpened, report.SecretRefs, report.Findings))
-	}
-	return out
+	return sealed
 }
 
 // Every conversion step the binary carries says what it does to a release's
