@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.139.0](https://github.com/geoah/substrate/compare/v0.138.1...v0.139.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* **chat:** To keep hearing unsolicited updates, opt in on each connection with proactiveSpeech set to true in session.start or session.preferences and check the effective server response. Decide requests in the thread that offered them. Older servers lack this control, so enforce silence locally on rollback.
+
+### Added
+
+* **chat:** unify live voice and text activity and make spoken updates opt-in ([#1642](https://github.com/geoah/substrate/issues/1642)) ([c6f73dd](https://github.com/geoah/substrate/commit/c6f73dd890506e5204aaf0a6083f60117d220ae6))
+* **console:** improve chat UX, responsive layout, shared primitives, and Paper polish ([ccca526](https://github.com/geoah/substrate/commit/ccca5269d91ffda54491ae330da75c6f5f439662))
+* **console:** streamline home, record header, agents pagination, tools/providers loading, and settings navigation ([ad14bfd](https://github.com/geoah/substrate/commit/ad14bfd109e3361ecef86fb00e4669172731dc80))
+* **voice:** use Gemini 4 Live with shared Moss context and interruptible audio ([#1641](https://github.com/geoah/substrate/issues/1641)) ([df820d2](https://github.com/geoah/substrate/commit/df820d2b981b7fd7420a0fdb4df2301c657cc42b))
+
+
+### Fixed
+
+* **console:** keep ancestor breadcrumbs readable and let the page's own crumb truncate first ([1bfae60](https://github.com/geoah/substrate/commit/1bfae60e0f2fc59dcaaa6c8f6d8aae82757ffb20))
+* **console:** keep the transcript whole after loading earlier messages, follow the reply from a new chat, and keep pinned and archived runs in their places ([fd62600](https://github.com/geoah/substrate/commit/fd626005af8809f716bd277822065e01c1aacf0a))
+* **llm,chat:** let Reflection Beam continue chats with missing reasoning ([#1640](https://github.com/geoah/substrate/issues/1640)) ([f330836](https://github.com/geoah/substrate/commit/f3308361ad7989263e183043e6f8615fb99761d1))
+* **today:** surface suggested tasks in Tasks/Updates and filter stale automations ([#1633](https://github.com/geoah/substrate/issues/1633)) ([c963d41](https://github.com/geoah/substrate/commit/c963d41b14c25093dcf454a4f5e8e06395dca19d))
+
 ## [0.138.1](https://github.com/geoah/substrate/compare/v0.138.0...v0.138.1) (2026-12-11)
 
 
