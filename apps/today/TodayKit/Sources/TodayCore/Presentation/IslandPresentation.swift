@@ -683,7 +683,7 @@ public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
     public var actions: [ContextAttachment.Action] = []
     public var summary: String?
     public var badge: String?
-    public var t3Project: String?
+    public var agentBrief: String?
     public var conversations: [LinkedAgentThread] = []
 
     public init(
@@ -696,7 +696,7 @@ public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
         actions: [ContextAttachment.Action] = [],
         summary: String? = nil,
         badge: String? = nil,
-        t3Project: String? = nil,
+        agentBrief: String? = nil,
         conversations: [LinkedAgentThread] = []
     ) {
         self.id = id
@@ -708,7 +708,7 @@ public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
         self.actions = actions
         self.summary = summary
         self.badge = badge
-        self.t3Project = t3Project
+        self.agentBrief = agentBrief
         self.conversations = conversations
     }
 
@@ -723,7 +723,7 @@ public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
         actions = try values.decodeIfPresent([ContextAttachment.Action].self, forKey: .actions) ?? []
         summary = try values.decodeIfPresent(String.self, forKey: .summary)
         badge = try values.decodeIfPresent(String.self, forKey: .badge)
-        t3Project = try values.decodeIfPresent(String.self, forKey: .t3Project)
+        agentBrief = try values.decodeIfPresent(String.self, forKey: .agentBrief)
         conversations = try values.decodeIfPresent([LinkedAgentThread].self, forKey: .conversations) ?? []
     }
 }

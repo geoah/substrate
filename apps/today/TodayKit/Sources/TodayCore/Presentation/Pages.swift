@@ -582,6 +582,8 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
     public var keyDocs: [ProjectBrief.LinkedDoc] = []
     /// Calendar clashes impacting this project's meetings.
     public var clashes: [ProjectBrief.CalendarClash] = []
+    /// Sessions explicitly linked to this project and still visible at their host.
+    public var workSessions: [SessionRow]
 
     public init(
         id: String, tile: Tile, name: String, within: ButtonPresentation? = nil, flag: FlagControl, summary: String? = nil, brief: Brief? = nil,
@@ -590,7 +592,7 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
         projects: [ProjectLine] = [], happened: String? = nil, timeline: [TimelineLine] = [], moss: MossBox? = nil,
         livingBrief: ProjectBrief? = nil, refreshBrief: ButtonPresentation? = nil,
         openPRs: [ProjectBrief.LinkedPR] = [], activeThreads: [ProjectBrief.LinkedThread] = [],
-        keyDocs: [ProjectBrief.LinkedDoc] = [], clashes: [ProjectBrief.CalendarClash] = []
+        keyDocs: [ProjectBrief.LinkedDoc] = [], clashes: [ProjectBrief.CalendarClash] = [], workSessions: [SessionRow] = []
     ) {
         self.id = id
         self.tile = tile
@@ -618,6 +620,7 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
         self.activeThreads = activeThreads
         self.keyDocs = keyDocs
         self.clashes = clashes
+        self.workSessions = workSessions
     }
 
     public init(from decoder: any Decoder) throws {
@@ -648,6 +651,7 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
         activeThreads = try values.decodeIfPresent([ProjectBrief.LinkedThread].self, forKey: .activeThreads) ?? []
         keyDocs = try values.decodeIfPresent([ProjectBrief.LinkedDoc].self, forKey: .keyDocs) ?? []
         clashes = try values.decodeIfPresent([ProjectBrief.CalendarClash].self, forKey: .clashes) ?? []
+        workSessions = try values.decodeIfPresent([SessionRow].self, forKey: .workSessions) ?? []
     }
 }
 

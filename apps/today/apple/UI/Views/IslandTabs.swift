@@ -2285,7 +2285,6 @@ struct IslandTasksTab: View {
                 recordPath: "\(TodayKinds.task)/\(row.id)",
                 title: row.title,
                 defaultScope: "task:\(row.id)",
-                defaultProject: context?.t3Project,
                 primaryTaskID: row.id,
                 primaryListID: project?.id,
                 existingMossThread: existingMossThread

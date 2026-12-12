@@ -119,9 +119,56 @@ struct IslandTaskWorkCardTests {
         #expect(waiting("work-\(task.id)"))
     }
 
+    @Test func agentBriefRequiresAnOpenReachableTaskAndAnApprovalGatedTool() throws {
+        var day = engine().day
+        var task = try #require(day.tasks.first(where: { $0.isOpen }))
+        day.attachments = []
+        day.suggestions = []
+        day.reachable = true
+        day.discovery.t3Start = true
+        day.discovery.actionFunctions = [TodayKinds.t3Start: .init(id: TodayKinds.t3Start, effect: "external")]
+        func context() -> TaskInlineContext {
+            DayEngine(day).taskInlineContext(for: task, sessions: [])
+        }
+
+        #expect(context().agentBrief == nil)
+        day.discovery.actionFunctions?[TodayKinds.t3Start]?.approval = "required"
+        let brief = try #require(context().agentBrief)
+        #expect(brief.contains(task.name))
+        #expect(brief.contains("configured T3 project"))
+        #expect(!context().actions.contains { $0.kind == .t3start })
+        #expect(context().actions.contains { $0.kind == .mnemechat })
+
+        let explicit = ContextAttachment.Action(
+            id: "explicit-start", kind: .t3start, label: "Start configured work", payload: ["project": "example"])
+        day.attachments = [
+            .init(id: "prepared", target: task.path, phase: .brief, status: .ready, title: "Prepared action", actions: [explicit])
+        ]
+        #expect(context().agentBrief == nil)
+        #expect(context().actions.contains { $0.id == explicit.id })
+        day.attachments = []
+
+        let closure = Record(
+            id: "close-task", kind: TodayKinds.patchRequest,
+            properties: ["target": .string(task.path), "diff": ["properties": ["status": "done"]]], version: 1)
+        day.suggestions = [try #require(Suggestion(closure))]
+        #expect(context().agentBrief == nil)
+        day.suggestions = []
+
+        day.reachable = false
+        #expect(context().agentBrief == nil)
+        day.reachable = true
+        task.status = .proposed
+        #expect(context().agentBrief == nil)
+        task.status = .done
+        #expect(context().agentBrief == nil)
+    }
+
     @Test func readyLiveWorkCardLeadsTaskContextAndReplacesGenericActions() throws {
         var day = engine().day
         let task = try #require(day.tasks.first(where: { $0.isOpen }))
+        day.discovery.actionFunctions = [TodayKinds.t3Start: .init(id: TodayKinds.t3Start, approval: "required")]
+        day.reachable = true
         let card = ContextAttachment(
             id: "work-\(task.id)", target: task.path, phase: .live, status: .ready, badge: "Ready", title: "Current work",
             summary: "Current verified context",
@@ -135,7 +182,7 @@ struct IslandTaskWorkCardTests {
             sections: [.init(id: "old-next", title: "Old next", body: "Already addressed")],
             actions: [.init(id: "stale-reply", kind: .draftreply, label: "Reply")])
         day.attachments = [stale, card]
-        let context = DayEngine(day).taskInlineContext(for: task, sessions: [], canStartT3: true, canSendT3: true)
+        let context = DayEngine(day).taskInlineContext(for: task, sessions: [])
 
         #expect(context.attachments.first?.id == card.id)
         #expect(context.summary == "Current verified context" && context.badge == "Ready")
@@ -143,6 +190,10 @@ struct IslandTaskWorkCardTests {
         #expect(context.links.filter { $0.url == "https://example.test/pull/42" }.count == 1)
         #expect(!context.sections.contains { $0.id == "old-next" })
         #expect(context.prep == nil)
+        #expect(context.agentBrief?.contains("Review the change") == true)
+        var proposal = task
+        proposal.status = .proposed
+        #expect(DayEngine(day).taskInlineContext(for: proposal, sessions: []).agentBrief?.contains(task.path) == true)
         #expect(!context.actions.contains { [.t3start, .t3send, .draftreply].contains($0.kind) })
         #expect(context.actions.contains { $0.kind == .openurl && $0.id == "open-pr" })
         #expect(context.actions.contains { $0.kind == .mnemechat }, "manual assistant access remains available")
@@ -154,9 +205,16 @@ struct IslandTaskWorkCardTests {
                 id: "work-\(task.id)", target: task.path, phase: .live, status: .waiting, badge: "Check source", title: "Source check",
                 summary: "Verify the source"),
         ]
-        let waiting = DayEngine(waitingDay).taskInlineContext(for: task, sessions: [], canStartT3: true, canSendT3: true)
+        let waiting = DayEngine(waitingDay).taskInlineContext(for: task, sessions: [])
         #expect(waiting.summary == "Verify the source" && waiting.badge == "Check source")
         #expect(!waiting.actions.contains { [.t3start, .t3send, .draftreply].contains($0.kind) })
+        #expect(waiting.agentBrief == nil)
+
+        var resolvedCard = card
+        resolvedCard.badge = "Resolved"
+        waitingDay.attachments = [resolvedCard]
+        #expect(DayEngine(waitingDay).taskInlineContext(for: task, sessions: []).agentBrief == nil)
+
     }
 }
 

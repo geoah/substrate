@@ -582,6 +582,19 @@ struct DraftTests {
         #expect(await composer(rig, key)?.draftRevision == revision)
     }
 
+    @Test func anAgentBriefAppendsToAnExistingDraftWithoutSending() async throws {
+        let rig = ChatRig()
+        try await rig.signIn()
+        await rig.harness.send(.show(thread: "t1", scene: "s"))
+        let key = try #require(await rig.harness.state.scenes["s"]?.current)
+        try await rig.send(.draft("My unsent note"), to: key)
+        try await rig.send(.appendDraft("A coding brief"), to: key)
+        #expect(await composer(rig, key)?.draft == "My unsent note\n\nA coding brief")
+        let revision = await composer(rig, key)?.draftRevision
+        try await rig.send(.appendDraft("A coding brief"), to: key)
+        #expect(await composer(rig, key)?.draftRevision == revision)
+    }
+
     @Test func anOpenerPickedIsWrittenIntoTheField() async throws {
         let rig = ChatRig()
         try await rig.signIn()

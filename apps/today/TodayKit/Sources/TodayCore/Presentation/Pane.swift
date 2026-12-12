@@ -475,6 +475,8 @@ public struct ChatDoor: Codable, Equatable, Hashable, Sendable {
     /// Words put before what is sent through the door, for a thing with no
     /// record to go with the message: a meeting's name and time.
     public var lead: String?
+    /// Allows an explicitly opened brief to be added to an existing chat draft.
+    public var appendsDraft: Bool? = nil
 
     public init(
         scope: String, agent: String, thread: String? = nil, name: String, sends: Bool = true, about: [String] = [], lead: String? = nil

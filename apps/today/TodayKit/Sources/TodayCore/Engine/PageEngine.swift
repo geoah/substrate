@@ -335,6 +335,24 @@ extension DayEngine: PageMaking {
         )
     }
 
+    private func workSessions(for list: ListItem) -> [SessionRow] {
+        func rank(_ state: AgentSession.State) -> Int {
+            switch state {
+            case .waiting: 0
+            case .running: 1
+            case .finished, .failed: 2
+            }
+        }
+        return sessions.filter { $0.list == list.id }
+            .sorted {
+                let firstRank = rank($0.state)
+                let secondRank = rank($1.state)
+                if firstRank != secondRank { return firstRank < secondRank }
+                return ($0.lastActive ?? .distantPast, $0.id) > ($1.lastActive ?? .distantPast, $1.id)
+            }
+            .map(sessionRow)
+    }
+
     func projectPage(_ list: ListItem) -> ProjectPage {
         let facts = projectFacts()
         let mine = day.tasks.filter { $0.list == list.id }
@@ -415,7 +433,7 @@ extension DayEngine: PageMaking {
             moss: mossBox(.project(list.id), about: list.name, named: list.name, asks: ["What should I do next here?", "What changed this week?"]),
             livingBrief: livingBrief, refreshBrief: refreshBrief,
             openPRs: livingBrief?.openPRs ?? [], activeThreads: livingBrief?.activeThreads ?? [],
-            keyDocs: livingBrief?.keyDocs ?? [], clashes: projectClashes)
+            keyDocs: livingBrief?.keyDocs ?? [], clashes: projectClashes, workSessions: workSessions(for: list))
     }
 
     /// A meeting of today as a line that opens its page: its name, and

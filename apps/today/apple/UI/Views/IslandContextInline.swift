@@ -178,7 +178,6 @@ struct IslandContextActionsBar: View {
     var recordPath: String?
     var title: String
     var defaultScope: String
-    var defaultProject: String? = nil
     var primaryTaskID: String? = nil
     var primaryListID: String? = nil
     var existingMossThread: String? = nil
@@ -285,7 +284,7 @@ struct IslandContextActionsBar: View {
             let prompt = [action.prompt ?? fallbackPrompt, action.summary].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
             pane.openChatDraft(door, prompt: prompt)
         case .t3start:
-            let project = action.payload?["project"]?.text ?? defaultProject ?? "default"
+            guard let project = action.payload?["project"]?.text, !project.isEmpty else { return }
             let prompt = action.prompt ?? action.payload?["prompt"]?.text ?? title
             let taskID = action.payload?["taskId"]?.text ?? primaryTaskID
             let listID = action.payload?["listId"]?.text ?? primaryListID

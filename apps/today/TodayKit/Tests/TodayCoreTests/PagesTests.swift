@@ -662,6 +662,55 @@ struct ProjectPageTests {
         #expect(closed.happened == "What happened, Thu 19 Nov" && closed.timeline.map(\.who) == ["You"])
     }
 
+    @Test func workSessionsAreExplicitlyLinkedAndWaitingThenRunningComeFirst() throws {
+        let page = try project("applications") { state in
+            TodayFixtures.thirty(&state)
+            let list: JSONValue = .string("\(TodayKinds.list)/applications")
+            put(
+                &state, TodayKinds.session, "waiting",
+                [
+                    "list": list, "state": "waiting", "at": TodayFixtures.ts("10:40"), "url": "https://example.com/session/waiting",
+                ])
+            put(&state, TodayKinds.session, "active", ["list": list, "state": "running", "at": TodayFixtures.ts("11:25")])
+            put(&state, TodayKinds.session, "quiet", ["list": list, "state": "running", "at": TodayFixtures.ts("10:25")])
+            put(&state, TodayKinds.session, "finished", ["list": list, "state": "finished", "at": TodayFixtures.ts("11:29")])
+            put(&state, TodayKinds.session, "put-away", ["list": list, "state": "waiting", "settledAt": TodayFixtures.ts("11:29")])
+            put(&state, TodayKinds.session, "same-name", ["name": "Applications", "project": "Applications", "state": "waiting"])
+            put(&state, TodayKinds.session, "other-project", ["list": .string("\(TodayKinds.list)/redwood"), "state": "waiting"])
+        }
+        #expect(page.workSessions.map(\.id) == ["waiting", "active", "quiet", "finished"])
+        #expect(
+            page.workSessions.map(\.line) == [
+                "Asked you something today 10:40", "Running, last active today 11:25", "Quiet since today 10:25", "Finished today 11:29",
+            ])
+        #expect(page.workSessions.first?.step == .open(session: "https://example.com/session/waiting"))
+        #expect(page.workSessions.last?.step == nil)
+        let encoded = try JSONEncoder().encode(page)
+        #expect(try JSONDecoder().decode(ProjectPage.self, from: encoded).workSessions == page.workSessions)
+        var legacy = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        legacy.removeValue(forKey: "workSessions")
+        #expect(try JSONDecoder().decode(ProjectPage.self, from: JSONSerialization.data(withJSONObject: legacy)).workSessions.isEmpty)
+    }
+
+    @Test func projectChatKeepsItsScopeAndLinkedContextWhenRenamed() throws {
+        let path = "\(TodayKinds.list)/applications"
+        let kind = TodayKinds.attachmentCandidates[0]
+        let page = try project("applications") { state in
+            TodayFixtures.thirty(&state)
+            state.discovery?.attachmentKind = kind
+            put(&state, TodayKinds.list, "applications", ["name": "Renamed applications"])
+            put(
+                &state, kind, "project-context",
+                [
+                    "target": .string(path), "phase": "live", "status": "ready", "badge": "Ready", "summary": "Project notes.",
+                ])
+        }
+        #expect(page.moss?.title == "Ask Moss about this project")
+        #expect(page.moss?.chat?.scope == "project:applications")
+        #expect(page.moss?.chat?.name == "Renamed applications")
+        #expect(page.moss?.chat?.about == [path, "\(kind)/project-context"])
+    }
+
     @Test func aPathIsWrittenOneWayWhereverItIsWritten() throws {
         let app = present("11:30") { state in
             TodayFixtures.thirty(&state)

@@ -516,28 +516,6 @@ extension DayEngine {
             }
         }
 
-        let canStartT3 = day.discovery.t3Start == true || day.discovery.actionFunctions?[TodayKinds.t3Start] != nil
-        if canStartT3 && (task.isOpen || task.isProposed) {
-            let projectArg = t3ProjectName(for: task)
-            let promptArg =
-                task.details?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-                ? "\(task.name)\n\n\(task.details!)"
-                : task.name
-            addAction(
-                RecordAction(
-                    id: "t3-start", title: "Start T3 session", symbol: "terminal",
-                    kind: .command(.startT3Session(project: projectArg, prompt: promptArg, taskID: task.id, listID: task.list))))
-        }
-
-        if day.discovery.t3Send == true, let t3Session = taskSessions.first(where: { !$0.putAway && $0.resolvedThreadID != nil }),
-            let threadID = t3Session.resolvedThreadID
-        {
-            addAction(
-                RecordAction(
-                    id: "t3-send:\(t3Session.id)", title: "Follow up in T3", symbol: "arrow.up.circle",
-                    kind: .command(.sendT3Message(threadID: threadID, prompt: "Follow up on: \(task.name)", taskID: task.id, listID: task.list))))
-        }
-
         let door =
             moss?.chat
             ?? ChatDoor(
@@ -545,26 +523,5 @@ extension DayEngine {
                 name: task.name, sends: day.reachable, about: ctx)
         actions.append(.askMoss(door))
         return (originKind, actions, related)
-    }
-
-    func t3ProjectName(for list: ListItem?) -> String {
-        let allowed =
-            day.discovery.actionFunctions?[TodayKinds.t3Start]?.arguments
-            .first(where: { $0.name == "project" })?.enumValues ?? []
-        if let list {
-            let root = projects.ancestors(of: list.id).last.flatMap(day.list) ?? list
-            let candidates = [list.name, root.name]
-            for name in candidates {
-                if let matched = allowed.first(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
-                    return matched
-                }
-            }
-            if allowed.isEmpty { return list.name }
-        }
-        return allowed.first ?? list?.name ?? "default"
-    }
-
-    func t3ProjectName(for task: TaskItem) -> String {
-        t3ProjectName(for: task.list.flatMap(day.list))
     }
 }

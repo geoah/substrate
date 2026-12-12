@@ -281,7 +281,7 @@ extension DayEngine {
         let sessionIndex = SessionTaskIndex(sessions: activeSessions, placeKeysByID: sessionPlaceKeysByID)
         out.taskContexts = Dictionary(
             day.tasks.filter { $0.isOpen || $0.isProposed }.map {
-                ($0.id, taskInlineContext(for: $0, sessionIndex: sessionIndex, canStartT3: out.canStartT3, canSendT3: out.canSendT3))
+                ($0.id, taskInlineContext(for: $0, sessionIndex: sessionIndex))
             },
             uniquingKeysWith: { first, _ in first }
         )
@@ -951,25 +951,23 @@ extension DayEngine {
 
     func taskInlineContext(
         for task: TaskItem,
-        sessions orderedSessions: [AgentSession],
-        canStartT3: Bool,
-        canSendT3: Bool
+        sessions orderedSessions: [AgentSession]
     ) -> TaskInlineContext {
         let index = SessionTaskIndex(sessions: orderedSessions, placeKeysByID: sessionPlaceKeysByID)
-        return taskInlineContext(for: task, sessionIndex: index, canStartT3: canStartT3, canSendT3: canSendT3)
+        return taskInlineContext(for: task, sessionIndex: index)
     }
 
     private func taskInlineContext(
         for task: TaskItem,
-        sessionIndex: SessionTaskIndex,
-        canStartT3: Bool,
-        canSendT3: Bool
+        sessionIndex: SessionTaskIndex
     ) -> TaskInlineContext {
         let taskKeys = placeKeys(task)
-        let matchingSessions = sessionIndex.matching(task, taskKeys: taskKeys)
 
         let rawAttachments = self.attachments(forTarget: task.path)
         let workAttachment = workCard(task, in: rawAttachments)
+        let sessionPaths = Set((workAttachment?.links ?? []).compactMap(\.record).filter { $0.hasPrefix(TodayKinds.session + "/") })
+        let exactSessions = sessionPaths.isEmpty ? [] : sessionIndex.sessions.filter { sessionPaths.contains($0.path) }
+        let matchingSessions = exactSessions.isEmpty ? sessionIndex.matching(task, taskKeys: taskKeys) : exactSessions
         let attachments =
             workAttachment.map { card in
                 [card] + rawAttachments.filter { $0.id != card.id }
@@ -1073,51 +1071,26 @@ extension DayEngine {
             }
         }
 
-        let projectName = t3ProjectName(for: task)
-        if workAttachment == nil, !actions.contains(where: { $0.kind == .t3send || $0.kind == .t3start }) {
-            if let linkedSession = matchingSessions.first {
-                if canSendT3, let threadID = linkedSession.resolvedThreadID {
-                    actions.append(
-                        ContextAttachment.Action(
-                            id: "default-t3send-\(task.id)",
-                            kind: .t3send,
-                            label: "Continue T3",
-                            summary: linkedSession.question ?? linkedSession.lastLine,
-                            url: linkedSession.url,
-                            prompt: "Continue on: \(task.name)",
-                            payload: [
-                                "threadId": .string(threadID),
-                                "taskId": .string(task.id),
-                            ]
-                        )
-                    )
-                } else if let url = linkedSession.url {
-                    actions.append(
-                        ContextAttachment.Action(
-                            id: "default-t3open-\(task.id)",
-                            kind: .openurl,
-                            label: "Open in T3",
-                            url: url
-                        )
-                    )
-                }
-            } else if canStartT3 && (task.isOpen || task.isProposed) {
-                let prompt =
-                    task.details.flatMap { $0.isEmpty ? nil : "\(task.name)\n\n\($0)" }
-                    ?? task.name
-                actions.append(
-                    ContextAttachment.Action(
-                        id: "default-t3start-\(task.id)",
-                        kind: .t3start,
-                        label: "Start T3",
-                        prompt: prompt,
-                        payload: [
-                            "project": .string(projectName),
-                            "taskId": .string(task.id),
-                        ]
-                    )
-                )
-            }
+        let hasExplicitCodingAction = actions.contains {
+            $0.kind == .t3start || $0.kind == .t3send || $0.callable == TodayKinds.t3Start || $0.callable == TodayKinds.t3Send
+        }
+        // Choose the recipient in the inspector. Never message the first matching session.
+        let agentBrief: String?
+        let ready = workAttachment?.status == .ready && workAttachment?.badge == "Ready"
+        let canBrief = workAttachment == nil ? task.isOpen : (task.isOpen || task.isProposed) && ready
+        if canBrief, day.reachable, matchingSessions.isEmpty, !hasExplicitCodingAction,
+            closureRequest(for: task) == nil, day.discovery.actionFunctions?[TodayKinds.t3Start]?.approval == "required"
+        {
+            let goal = workAttachment?.sections.first(where: { $0.id == "work-next" })?.body ?? task.name
+            agentBrief = """
+                Help me with “\(task.name)”.
+
+                Verify the current evidence and configured T3 project. If work is still needed, ask for approval to start a session linked to \(task.path). Ask me before guessing a destination.
+
+                Goal — \(goal)
+                """
+        } else {
+            agentBrief = nil
         }
 
         let originTakesReply = task.origin.map { ReplyPlaces.takesReply($0) } ?? false
@@ -1182,7 +1155,7 @@ extension DayEngine {
             actions: actions,
             summary: summary,
             badge: primaryAttachment?.badge,
-            t3Project: projectName,
+            agentBrief: agentBrief,
             conversations: conversations
         )
     }
