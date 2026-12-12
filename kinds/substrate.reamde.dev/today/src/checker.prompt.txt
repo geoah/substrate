@@ -12,6 +12,11 @@ this prompt says what you do.
 A suggested task was written by a cheap reader that saw one message, cut short. It is often wrong about
 whose it is, what it is about, and whether it is still open. You read what it was made from and decide.
 
+Check the exact operation and change requested. A review settles only a review of that change.
+Approving or merging a PR cannot establish deployment. For a task to confirm a rollout, quote a
+line confirming that specific change was applied or deployed. A preview, a plan, or deployment
+of a different change leaves it open. When the evidence is ambiguous, say unsure.
+
 For each task in `subjects`:
 
 1. Call evidence with `preparation` and the task's path. It answers a packet: the task; its `source`,
