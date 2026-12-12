@@ -497,6 +497,65 @@ func TestOpenAIEchoesUnsignedReasoningContentWhenBlocksAreAbsent(t *testing.T) {
 	}
 }
 
+func TestBeamAcceptsReplayedHistoryWithoutReasoning(t *testing.T) {
+	const header = "Reflection-Missing-Reasoning-Strategy"
+	srv := newOpenAIServer(t, func(w http.ResponseWriter, req map[string]any) {
+		if req["stream"] == true {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+			return
+		}
+		jsonBody(w, map[string]any{"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": "ok"}}}})
+	})
+	user := Message{Role: RoleUser, Content: "hello"}
+	reply := Message{Role: RoleAssistant, Content: "hi"}
+	call := Message{Role: RoleAssistant, ToolCalls: []ToolCall{{ID: "one", Name: "echo", Arguments: "{}"}}}
+	result := Message{Role: RoleTool, ToolCallID: "one", ToolName: "echo", Content: "ok"}
+	thought := call
+	thought.Reasoning = "Check first."
+	const beam = "Beam-1.0-501B-A23B"
+	for _, tc := range []struct {
+		name, model      string
+		messages         []Message
+		configured, want string
+	}{
+		{"first", beam, []Message{user}, "", ""},
+		{"follow-up", beam, []Message{user, reply, user}, "", "auto"},
+		{"gateway", "reflection/" + beam, []Message{user, reply, user}, "", "auto"},
+		{"tool without reasoning", beam, []Message{user, call, result}, "", "auto"},
+		{"tool with reasoning", beam, []Message{user, thought, result}, "", ""},
+		{"mixed", beam, []Message{user, reply, user, thought, result}, "", "auto"},
+		{"unrelated", "sunbeam-1", []Message{user, reply, user}, "", ""},
+		{"configured", beam, []Message{user, reply, user}, "custom", "custom"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Config{BaseURL: srv.srv.URL, APIKey: "k"}
+			if tc.configured != "" {
+				cfg.Headers = map[string]string{header: tc.configured}
+			}
+			client, err := New(WireOpenAI, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, stream := range []func(Delta){nil, func(Delta) {}} {
+				if _, err := client.Complete(t.Context(), Request{Model: tc.model, Messages: tc.messages}, stream); err != nil {
+					t.Fatal(err)
+				}
+				if got := srv.hdr.Get(header); got != tc.want {
+					t.Fatalf("header = %q, want %q", got, tc.want)
+				}
+				msgs := srv.last["messages"].([]any)
+				for i, m := range tc.messages {
+					got, present := msgs[i].(map[string]any)["reasoning_content"]
+					if present != (m.Reasoning != "") || present && got != m.Reasoning {
+						t.Fatalf("message %d reasoning_content = %v, want %q", i, got, m.Reasoning)
+					}
+				}
+			}
+		})
+	}
+}
+
 // A stream whose reasoning alone passes the cumulative bound is cut off
 // with an error rather than held in memory.
 func TestOpenAIStreamIsBoundedIncludingReasoning(t *testing.T) {

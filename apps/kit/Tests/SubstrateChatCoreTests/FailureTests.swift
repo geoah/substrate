@@ -64,6 +64,18 @@ struct FailureSentences {
         }
     }
 
+    @Test func missingReasoningCanContinueTheSavedTurn() {
+        let reason = "400 Bad Request, message: Missing required parameter: 'messages[2].reasoning_content'."
+        let failure = run("provider_rejected", said: reason)
+        let card = FailurePresenter.present(failure, context { $0.provider = "Reflection" })
+        #expect(card.button?.title == "Continue" && card.button?.action == .resume)
+        #expect(card.resume == nil && card.details?.text.contains("reasoning_content") == true)
+        #expect(FailurePresenter.present(failure, context { $0.acts = false }).button == nil)
+        #expect(
+            FailurePresenter.present(run("provider_rejected", said: "Unknown parameter: 'messages[2].reasoning_content'."), context()).button?.title
+                == "New Chat")
+    }
+
     @Test func aCauseANewerServerSendsGetsTheSentenceForItsStatus() {
         // Never the matching over its text: the server named a cause.
         let unknown = FailurePresenter.present(run("provider_on_holiday", said: "401 Unauthorized"), context())
