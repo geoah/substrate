@@ -649,6 +649,7 @@
   },
   "ChatRequest": {
     "context": false,
+    "effort": false,
     "message": true,
     "messageId": false,
     "repliesTo": false,

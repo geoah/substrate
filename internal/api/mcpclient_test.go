@@ -62,6 +62,7 @@ func TestGetMCPPresets(t *testing.T) {
 		"datadog": "https://mcp.datadoghq.com/v1/mcp",
 		"notion":  "https://mcp.notion.com/mcp",
 		"linear":  "https://mcp.linear.app/mcp",
+		"github":  "https://api.githubcopilot.com/mcp/readonly",
 	}
 	for id, wantURL := range wantURLs {
 		if gotURLs[id] != wantURL {

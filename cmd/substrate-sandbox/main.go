@@ -1,0 +1,123 @@
+// Command substrate-sandbox is an optional, single-owner MCP worker. Run
+// it on a separate worker host. Only this process needs a container runtime.
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/geoah/substrate/internal/mcp"
+)
+
+const (
+	maxScript = 64 << 10
+	maxOutput = 12 << 10
+	runWindow = 30 * time.Second
+)
+
+var imageID = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+func main() {
+	token := os.Getenv("SUBSTRATE_SANDBOX_WORKER_TOKEN")
+	image := os.Getenv("SUBSTRATE_SANDBOX_WORKER_IMAGE")
+	if len(token) < 32 || strings.ContainsAny(token, " \t\r\n") || !imageID.MatchString(image) {
+		slog.Error("set SUBSTRATE_SANDBOX_WORKER_TOKEN to a random token of at least 32 characters and SUBSTRATE_SANDBOX_WORKER_IMAGE to a local sha256 image ID")
+		os.Exit(1)
+	}
+	// Only a local TLS proxy should connect to this cleartext listener.
+	srv := &http.Server{
+		Addr: "127.0.0.1:8091", Handler: workerHandler(token, image, execute),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		WriteTimeout: 45 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
+	}
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		slog.Error("sandbox worker stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+type runner func(ctx context.Context, image, script string) (result, error)
+
+func workerHandler(token, image string, run runner) http.Handler {
+	expected := sha256.Sum256([]byte("Bearer " + token))
+	server := mcp.NewToolServer("substrate-sandbox", "1", workerTools(image, run))
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		got := sha256.Sum256([]byte(r.Header.Get("Authorization")))
+		if subtle.ConstantTimeCompare(got[:], expected[:]) != 1 || len(r.Header.Values("Authorization")) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.Header.Get("Origin") != "" {
+			http.Error(w, "browser requests refused", http.StatusForbidden)
+			return
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 512<<10))
+		if err != nil {
+			http.Error(w, "invalid or oversized request", http.StatusBadRequest)
+			return
+		}
+		status, response := server.Handle(r.Context(), nil, body, r.Header.Get("MCP-Protocol-Version"))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		if len(response) > 0 {
+			_ = json.NewEncoder(w).Encode(json.RawMessage(response))
+		}
+	})
+	return mux
+}
+
+func workerTools(image string, run runner) []mcp.Tool {
+	// One active container per worker. Calls never wait in a queue past
+	// the approval or the client timeout that authorized the work.
+	busy := make(chan struct{}, 1)
+	return []mcp.Tool{
+		{
+			Name: "sandbox_info", Title: "Sandbox limits",
+			Description: "Show the configured sandbox limits without running code.",
+			Hints:       mcp.Hints{ReadOnly: true, Idempotent: true},
+			Input:       map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
+			Run: func(context.Context, mcp.API, json.RawMessage) (any, error) {
+				return map[string]any{
+					"image": image, "scriptBytes": maxScript, "outputBytes": maxOutput,
+					"timeoutSeconds": int(runWindow.Seconds()), "network": false, "persistent": false,
+				}, nil
+			},
+		},
+		{
+			Name: "run_script", Title: "Run an isolated script",
+			Description: "Run one POSIX shell script in a fresh offline container. Write files under /workspace. All files are discarded. Include setup and checks in one call. No credentials, network or host checkout. Returns exitCode and bounded combined output.",
+			Input: map[string]any{
+				"type": "object", "additionalProperties": false, "required": []string{"script"},
+				"properties": map[string]any{"script": map[string]any{"type": "string", "minLength": 1, "maxLength": maxScript}},
+			},
+			Run: func(ctx context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
+				var args map[string]string
+				if json.Unmarshal(raw, &args) != nil || len(args) != 1 || strings.TrimSpace(args["script"]) == "" ||
+					len(args["script"]) > maxScript || strings.ContainsRune(args["script"], 0) {
+					return nil, fmt.Errorf("supply only a nonempty script of at most %d bytes", maxScript)
+				}
+				select {
+				case busy <- struct{}{}:
+					defer func() { <-busy }()
+				default:
+					return nil, errors.New("sandbox worker busy")
+				}
+				return run(ctx, image, args["script"])
+			},
+		},
+	}
+}

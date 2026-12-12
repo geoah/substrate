@@ -1,9 +1,11 @@
 {
-  "dialect": 8,
+  "dialect": 9,
   "keys": {
     "agentBudgetKeys": [
       "deadlineSeconds",
       "depth",
+      "highEffortMaxToolCalls",
+      "highEffortMaxTurns",
       "maxParallelTools",
       "maxToolCalls",
       "maxToolResultBytes",
@@ -392,6 +394,10 @@
     ]
   },
   "introducedAt": {
+    "agentBudgetKeys": {
+      "highEffortMaxToolCalls": 9,
+      "highEffortMaxTurns": 9
+    },
     "agentDataKeys": {
       "voice": 8
     },

@@ -6,6 +6,8 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -401,5 +403,130 @@ func TestCompactionWindowClampsTheKeepBudget(t *testing.T) {
 	full.ag.Compaction.ReserveTokens = 1000
 	if _, _, _, ok := full.compactionWindow(); ok {
 		t.Fatal("a reserve at the window still compacts")
+	}
+}
+
+func TestCompactionKeepsApprovalUntilDecision(t *testing.T) {
+	t.Parallel()
+	approval := vocabulary.RecordPath(vocabulary.KindLLMApproval, "pending")
+	rows := []threadRow{
+		userRow("u", "send it"), callsRow("c", "a"), toolRow("t", "a", "waiting", approval),
+		userRow("u2", "anything yet?"),
+	}
+	if _, ok := plan(t, rows, 1); ok {
+		t.Fatal("summarized an approval that is still waiting")
+	}
+	rows = append(rows, systemRow("s", map[string]any{"event": eventApprovalDecided, "approval": approval}), userRow("u3", "next"))
+	if p, ok := plan(t, rows, 1); !ok || rows[p.throughIdx].id != "s" {
+		t.Fatalf("approval decision did not release the range: %+v", p)
+	}
+}
+
+func TestCompactionFitsOldReadsAndKeepsToolPairs(t *testing.T) {
+	t.Parallel()
+	l := &agentLoop{
+		ag:    &vocabulary.Agent{Compaction: vocabulary.AgentCompaction{Enabled: true, ReserveTokens: 200}},
+		model: "m", provider: &providerConfig{pricing: map[string]modelPrice{"m": {contextWindow: 1000}}},
+		defs: []llm.Tool{{Name: "read"}},
+		byName: map[string]agentTool{
+			"read":  {mcp: &resolvedMCPTool{effect: vocabulary.FunctionEffectRead}},
+			"write": {mcp: &resolvedMCPTool{effect: vocabulary.FunctionEffectExternal}},
+			"held":  {mcp: &resolvedMCPTool{effect: vocabulary.FunctionEffectRead, approval: vocabulary.FunctionApprovalRequired}},
+			"ask":   {builtin: vocabulary.AgentToolAsk},
+		},
+	}
+	raw := strings.Repeat("data", 65)
+	messages := []llm.Message{
+		{Role: llm.RoleUser, Content: "research", Context: "time"},
+		{Role: llm.RoleAssistant, ReasoningBlocks: json.RawMessage(`[{"signature":"sig"}]`)},
+	}
+	for i, name := range []string{"read", "write", "held", "ask", "read", "missing"} {
+		id := fmt.Sprintf("call_%d", i)
+		messages[1].ToolCalls = append(messages[1].ToolCalls, llm.ToolCall{ID: id, Name: name})
+		messages = append(messages, llm.Message{Role: llm.RoleTool, ToolCallID: id, ToolName: name, Content: raw, Failed: i == 4})
+	}
+	l.measureContext(messages, &llm.Usage{PromptTokens: 720})
+	messages = append(messages,
+		llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "a", Name: "read"}, {ID: "b", Name: "read"}}},
+		llm.Message{Role: llm.RoleTool, ToolCallID: "a", ToolName: "read", Content: raw},
+		llm.Message{Role: llm.RoleTool, ToolCallID: "b", ToolName: "read", Content: raw},
+		llm.Message{Role: llm.RoleUser, Content: "queued"},
+	)
+	got := l.fitToolResults(messages)
+	if got[2].Content != omittedReadResult || messages[2].Content != raw {
+		t.Fatal("did not omit the old successful read in the request alone")
+	}
+	l.measureContext(got, &llm.Usage{PromptTokens: 500})
+	if l.pressure.replay <= 500 || !reflect.DeepEqual(l.fitToolResults(messages), got) {
+		t.Fatal("the shorter prompt lost the omitted result's replay cost or restored its content")
+	}
+	got[2].Content = raw
+	if !reflect.DeepEqual(got, messages) {
+		t.Fatal("changed the latest batch, protected results, tool pairs or signed reasoning")
+	}
+}
+
+func TestCompactionPressureRespectsWindowAndKeep(t *testing.T) {
+	t.Parallel()
+	l := &agentLoop{
+		ag:    &vocabulary.Agent{Compaction: vocabulary.AgentCompaction{Enabled: true, ReserveTokens: 200}},
+		model: "m", provider: &providerConfig{pricing: map[string]modelPrice{"m": {contextWindow: 1000}}},
+		byName: map[string]agentTool{"query": {builtin: vocabulary.AgentToolQuery}},
+	}
+	raw := strings.Repeat("x", 700)
+	messages := []llm.Message{
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "a", Name: "query"}}},
+		{Role: llm.RoleTool, ToolCallID: "a", ToolName: "query", Content: raw},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "b", Name: "query"}}},
+		{Role: llm.RoleTool, ToolCallID: "b", ToolName: "query", Content: raw},
+	}
+	l.measureContext(messages[:2], &llm.Usage{PromptTokens: 1500, Attempts: 2})
+	if l.fitToolResults(messages)[1].Content != raw {
+		t.Fatal("a retried completion's summed usage was treated as one context")
+	}
+	l.measureContext(messages[:2], &llm.Usage{PromptTokens: 799})
+	l.ag.Compaction.KeepRecentTokens = 300
+	if l.fitToolResults(messages)[1].Content != raw {
+		t.Fatal("cleared a batch inside keepRecentTokens")
+	}
+	l.ag.Compaction.KeepRecentTokens = 0
+	l.ag.Compaction.Enabled = false
+	if l.fitToolResults(messages)[1].Content != raw {
+		t.Fatal("compacted while disabled")
+	}
+	l.ag.Compaction.Enabled = true
+	l.ag.Compaction.ReplayTools = vocabulary.AgentReplayToolsNone
+	l.defs = []llm.Tool{{Name: "query"}}
+	if l.fitToolResults(messages)[1].Content != omittedReadResult {
+		t.Fatal("old query remained despite pressure")
+	}
+	previous := l.pressure.replay
+	l.measureContext(messages, &llm.Usage{PromptTokens: 850})
+	if l.pressure.replay != previous {
+		t.Fatal("counted tool results toward prose-only replay")
+	}
+}
+
+func TestCompactionCountsNewToolDefinitions(t *testing.T) {
+	t.Parallel()
+	l := &agentLoop{
+		ag:    &vocabulary.Agent{Compaction: vocabulary.AgentCompaction{Enabled: true, ReserveTokens: 200}},
+		model: "m", provider: &providerConfig{pricing: map[string]modelPrice{"m": {contextWindow: 1000}}},
+		defs:   []llm.Tool{{Name: "query", Description: strings.Repeat("x", 1200)}},
+		byName: map[string]agentTool{"query": {builtin: vocabulary.AgentToolQuery}},
+	}
+	messages := []llm.Message{
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "a", Name: "query"}}},
+		{Role: llm.RoleTool, ToolCallID: "a", ToolName: "query", Content: strings.Repeat("x", 300)},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "b", Name: "search_mcp_tools"}}},
+		{Role: llm.RoleTool, ToolCallID: "b", ToolName: "search_mcp_tools", Content: "results"},
+	}
+	l.measureContext(l.fitToolResults(messages[:2]), &llm.Usage{PromptTokens: 600})
+	if l.fitToolResults(messages)[1].Content == omittedReadResult {
+		t.Fatal("counted tool cards already included in the measured context twice")
+	}
+	l.defs = []llm.Tool{{Name: "search", Description: strings.Repeat("x", 2400)}}
+	if l.fitToolResults(messages)[1].Content != omittedReadResult {
+		t.Fatal("ignored larger cards published after tool search")
 	}
 }

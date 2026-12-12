@@ -586,7 +586,11 @@ func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, e
 		}
 		note := "[System question %s: %s. Ask the owner concisely.]"
 		if kind == vocabulary.KindLLMApproval {
-			note = "[System approval request %s: %s. Briefly read this request aloud to the owner and ask for an explicit yes to approve or no to deny.]"
+			if voiceScriptApproval(props) {
+				note = "[System approval request %s: %s Direct the owner to the card. Do not ask for spoken approval.]"
+			} else {
+				note = "[System approval request %s: %s. Briefly read this request aloud to the owner and ask for an explicit yes to approve or no to deny.]"
+			}
 		}
 		if err := vs.sendUpstreamSystemNote(fmt.Sprintf(note, id, summary)); err == nil {
 			vs.gate.markAnnounced(id)

@@ -426,3 +426,11 @@ func TestFilesReadTextAsTextAndBytesAsBase64(t *testing.T) {
 		t.Fatalf("store = %s, request %+v", text, api.got[2])
 	}
 }
+
+func TestChatForwardsRequestedEffort(t *testing.T) {
+	api := &fakeAPI{answers: []Response{{Status: 200, Body: []byte(`{"kind":"done","result":{"thread":"th1","reply":"done"}}`)}}}
+	text, failed := call(t, api, "chat", `{"agent":"substrate.reamde.dev/assistant/moss","message":"check","effort":"high"}`)
+	if failed || len(api.got) != 1 || api.got[0].Body.(map[string]any)["effort"] != "high" {
+		t.Fatalf("chat = %s, requests %+v", text, api.got)
+	}
+}

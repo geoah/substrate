@@ -19,6 +19,8 @@ const MCP_BRANDS: Record<string, BrandStyle> = {
   datadog: { name: "Datadog", color: "var(--brand-datadog)" },
   notion: { name: "Notion", color: "var(--foreground)" },
   linear: { name: "Linear", color: "var(--brand-linear)" },
+  github: { name: "GitHub", color: "var(--foreground)" },
+  sandbox: { name: "Substrate sandbox", color: "var(--muted-foreground)" },
   custom: { name: "Custom MCP", letter: "M", color: "var(--muted-foreground)" },
 }
 
@@ -43,6 +45,7 @@ export interface MCPPolicyDetails {
   trustReadOnlyHint: boolean
   allowedTools: string[]
   deniedTools: string[]
+  toolOverrides: { tool: string; effect: string; approval: string }[]
   timeoutSeconds: number
 }
 
@@ -165,6 +168,19 @@ export function mcpServerDetails(record: SubstrateRecord): MCPServerDetails {
       trustReadOnlyHint: pol.trustReadOnlyHint === true,
       allowedTools: asStringList(pol.allowedTools),
       deniedTools: asStringList(pol.deniedTools),
+      toolOverrides: Array.isArray(pol.toolOverrides)
+        ? pol.toolOverrides.flatMap((item: unknown) => {
+            if (!item || typeof item !== "object") return []
+            const rule = item as Record<string, unknown>
+            return [
+              {
+                tool: asString(rule.tool),
+                effect: asString(rule.effect),
+                approval: asString(rule.approval),
+              },
+            ]
+          })
+        : [],
       timeoutSeconds:
         typeof pol.timeoutSeconds === "number" && pol.timeoutSeconds > 0
           ? pol.timeoutSeconds
@@ -262,40 +278,38 @@ function globMatch(pattern: string, value: string): boolean {
 
 export function evaluateMCPToolAllowed(
   policy: MCPPolicyDetails,
-  tool: MCPDiscoveredTool
+  tool: MCPDiscoveredTool,
+  preset: string
 ): { allowed: boolean; effect: string } {
   for (const pat of policy.deniedTools) {
     if (globMatch(pat, tool.name)) {
       return { allowed: false, effect: "denied by pattern" }
     }
   }
-  if (
-    policy.allowedTools.length > 0 &&
-    !policy.allowedTools.some((pat) => globMatch(pat, tool.name))
-  ) {
-    return { allowed: false, effect: "not in allowed list" }
+  // The sandbox preset reserves script execution for an explicit approval
+  // even if the server advertises it as a read or a pattern matches it.
+  if (preset === "sandbox" && tool.name !== "sandbox_info") {
+    return tool.name === "run_script" && policy.mode === "readwrite"
+      ? { allowed: true, effect: "external (approval)" }
+      : { allowed: false, effect: "blocked by sandbox policy" }
   }
-  if (policy.mode === "readonly") {
-    if (tool.destructiveHint) {
-      return { allowed: false, effect: "destructive in read-only mode" }
-    }
-    if (policy.trustReadOnlyHint && tool.readOnlyHint) {
-      return { allowed: true, effect: "read" }
-    }
-    if (
-      policy.allowedTools.length > 0 &&
-      policy.allowedTools.some((pat) => globMatch(pat, tool.name))
-    ) {
-      return { allowed: true, effect: "read" }
-    }
-    return { allowed: false, effect: "requires read-write or allowlist" }
+  // In read-write mode allowedTools identifies reads. An unlisted tool
+  // can still be called with approval (engine.evaluateMCPToolPolicy).
+  const rule = policy.toolOverrides.find((r) => r.tool === tool.name)
+  const read =
+    !tool.destructiveHint &&
+    (policy.allowedTools.some((pat) => globMatch(pat, tool.name)) ||
+      (policy.trustReadOnlyHint && tool.readOnlyHint))
+  const effect =
+    rule?.effect ||
+    (read ? "read" : tool.destructiveHint ? "irreversible" : "external")
+  if (policy.mode === "readonly" && (!read || effect !== "read")) {
+    return { allowed: false, effect: "blocked in read-only mode" }
   }
-  if (tool.destructiveHint)
-    return { allowed: true, effect: "irreversible (approval)" }
-  if (policy.trustReadOnlyHint && tool.readOnlyHint) {
-    return { allowed: true, effect: "read" }
-  }
-  return { allowed: true, effect: "external (approval)" }
+  const approval = rule?.approval
+    ? rule.approval === "required"
+    : effect !== "read"
+  return { allowed: true, effect: approval ? `${effect} (approval)` : effect }
 }
 
 export function matchesSectionFilter(

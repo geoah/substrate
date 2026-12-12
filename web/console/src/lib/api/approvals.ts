@@ -36,6 +36,8 @@ export interface ApprovalView {
   agent: string
   /** The function the call would run, by identity. */
   function: string
+  /** Remote calls name the server record and tool separately from the alias. */
+  mcp?: { server: string; tool: string }
   /** The thread whose agent asked, when it is not the conversation. */
   requestedIn?: string
   arguments: ApprovalArgument[]
@@ -95,6 +97,11 @@ export function approvalViewOf(record: SubstrateRecord): ApprovalView {
   const requestedIn = p.requestedIn
     ? referentId(p.requestedIn, `${LLM_PACKAGE}/thread`)
     : ""
+  const mcp =
+    p.mcp && typeof p.mcp === "object"
+      ? (p.mcp as Record<string, unknown>)
+      : undefined
+  const server = readReference(mcp?.server)?.path
   return {
     id: record.id,
     version: record.version,
@@ -102,6 +109,9 @@ export function approvalViewOf(record: SubstrateRecord): ApprovalView {
     tool: typeof p.tool === "string" ? p.tool : "",
     agent: referentId(p.agent, `${CORE_PACKAGE}/agent`),
     function: referentId(p.function, `${CORE_PACKAGE}/function`),
+    ...(server && typeof mcp?.tool === "string"
+      ? { mcp: { server, tool: mcp.tool } }
+      : {}),
     ...(requestedIn ? { requestedIn } : {}),
     arguments: Object.entries(args)
       .filter(([, v]) => v !== null && v !== undefined && v !== "")

@@ -25,7 +25,8 @@ import (
 // (decision 0290); 6 adds `retention` on a kind and on a package header
 // (decision 0282); 7 adds `mcp`, `tools` and `effect` on `agentToolsFromKeys`;
 // 8 adds `voice` on an agent declaration for live bidirectional audio sessions.
-const Dialect = 8
+// 9 adds optional turn and tool ceilings for high-effort chat runs.
+const Dialect = 9
 
 // keyIntroducedAt is the dialect each declaration key arrived in, by the
 // closed key set that holds it, for every key after dialect 2; a key it does
@@ -47,6 +48,7 @@ var keyIntroducedAt = map[string]map[string]int64{
 	"typeDataKeys":       {"retention": 6},
 	"agentToolsFromKeys": {"mcp": 7, "tools": 7, "effect": 7},
 	"agentDataKeys":      {"voice": 8},
+	"agentBudgetKeys":    {"highEffortMaxTurns": 9, "highEffortMaxToolCalls": 9},
 	"agentVoiceKeys": {
 		"fastTools": 8, "idleTimeoutSeconds": 8, "maxSessionSeconds": 8,
 		"mode": 8, "model": 8, "proactive": 8, "provider": 8, "storeAudio": 8, "voice": 8,

@@ -303,6 +303,10 @@ func (ds *dataset) ChatAgent(ctx context.Context, actor substrate.Actor, name st
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", callableRefusal(name), err)
 	}
+	ag, err = chatEffort(ag, in.Effort)
+	if err != nil {
+		return nil, err
+	}
 	if ag.HiddenFromChat {
 		// The declaration's own word: an agent hidden from chat (an llm-as-judge)
 		// exists to be called by other agents, and the chat surface says so
@@ -367,7 +371,7 @@ func (ds *dataset) ChatAgent(ctx context.Context, actor substrate.Actor, name st
 			}
 			return agentInvocation{
 				user: in.Message, userActor: actor, messageID: in.MessageID, repliesTo: in.RepliesTo,
-				turnContext: turnCtx, threadID: in.Thread,
+				turnContext: turnCtx.withRunBudget(ag), threadID: in.Thread,
 			}, nil
 		})
 		// A turn took the thread between the two steps (the one an earlier
@@ -586,6 +590,9 @@ func (ds *dataset) sentMessage(ctx context.Context, actor substrate.Actor, ag *v
 	}
 	if content, _ := row.Props["content"].(string); content != in.Message {
 		return taken("was sent with another text")
+	}
+	if propString(row, "effort") != in.Effort {
+		return taken("was sent with another effort")
 	}
 	return thread, nil
 }

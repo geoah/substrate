@@ -1449,7 +1449,7 @@ func defaultVoiceToolDecls(canRead bool, mode string) []live.ToolDecl {
 	decls = append(decls, live.ToolDecl{
 		Name:        "list_pending_approvals",
 		NonBlocking: true,
-		Description: "List any actions or questions currently awaiting the owner's spoken approval.",
+		Description: "List pending actions and questions. Some actions require review in chat.",
 		Parameters: map[string]any{
 			"type":       "object",
 			"properties": map[string]any{},

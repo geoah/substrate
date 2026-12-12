@@ -340,7 +340,7 @@ type AgentTool struct {
 // run, and a model picks worse from a longer list.
 const MaxAgentOfferedTools = 64
 
-// MaxAgentMCPTools caps how many remote MCP tools one run exposes from
+// MaxAgentMCPTools caps how many remote MCP tools one turn exposes from
 // cached server discoveries, separate from MaxAgentOfferedTools.
 const MaxAgentMCPTools = 32
 
@@ -389,6 +389,9 @@ type AgentBudgets struct {
 	MaxToolCalls    int
 	DeadlineSeconds int
 	Depth           int
+	// Optional higher ceilings apply only to an explicit high-effort chat.
+	HighEffortMaxTurns     int
+	HighEffortMaxToolCalls int
 	// ToolTimeoutSeconds bounds one `query` or function tool call; a call
 	// past it is a tool error the model sees, never a failed run. A
 	// background function call ignores it (decision record 0200). Zero is
@@ -486,7 +489,7 @@ var agentPermissionKeys = map[string]bool{"reads": true, "writes": true}
 var agentBudgetKeys = map[string]bool{
 	"maxTurns": true, "maxToolCalls": true, "deadlineSeconds": true, "depth": true,
 	"spendCentsPerDay": true, "toolTimeoutSeconds": true, "maxToolResultBytes": true,
-	"maxParallelTools": true,
+	"maxParallelTools": true, "highEffortMaxTurns": true, "highEffortMaxToolCalls": true,
 }
 
 var agentCompactionKeys = map[string]bool{
@@ -1034,6 +1037,14 @@ func (l *loader) parseAgentBudgets(where string, data map[string]any, a *Agent) 
 	}
 	if a.Budgets.MaxToolCalls, ok = l.boundedInt(where+": data.budgets.maxToolCalls", budgets, "maxToolCalls",
 		DefaultAgentToolCalls, MaxAgentToolCalls); !ok {
+		return false
+	}
+	if a.Budgets.HighEffortMaxTurns, ok = l.boundedIntFrom(where+": data.budgets.highEffortMaxTurns", budgets,
+		"highEffortMaxTurns", 0, a.Budgets.MaxTurns, MaxAgentTurns); !ok {
+		return false
+	}
+	if a.Budgets.HighEffortMaxToolCalls, ok = l.boundedIntFrom(where+": data.budgets.highEffortMaxToolCalls", budgets,
+		"highEffortMaxToolCalls", 0, a.Budgets.MaxToolCalls, MaxAgentToolCalls); !ok {
 		return false
 	}
 	if a.Budgets.DeadlineSeconds, ok = l.boundedInt(where+": data.budgets.deadlineSeconds", budgets, "deadlineSeconds",

@@ -97,6 +97,16 @@ const POLICY_MODE_OPTIONS = [
   { value: "readwrite", label: "Read & write" },
 ] as const
 
+function SandboxPolicyNote() {
+  return (
+    <p className="max-w-prose text-[13px] text-muted-foreground">
+      Read-only lets agents inspect the sandbox with <code>sandbox_info</code>.
+      Choose <strong>Read &amp; write</strong> to allow <code>run_script</code>.
+      Each script requires your approval before it runs.
+    </p>
+  )
+}
+
 function buildMCPPayload({
   label,
   preset,
@@ -148,16 +158,17 @@ function buildMCPPayload({
     preset: preset || "custom",
     url: url.trim(),
     transport,
-    policy: {
+  }
+  // Saving connection details must never apply unsaved policy changes.
+  if (isCreate) {
+    properties.enabled = true
+    properties.policy = {
       mode,
       trustReadOnlyHint,
       allowedTools: splitPatterns(allowedRaw),
       deniedTools: splitPatterns(deniedRaw),
       timeoutSeconds: timeoutSeconds > 0 ? timeoutSeconds : 20,
-    },
-  }
-  if (isCreate) {
-    properties.enabled = true
+    }
   }
   if (toolPrefix.trim()) {
     properties.toolPrefix = toolPrefix.trim()
@@ -721,6 +732,7 @@ function MCPSetupForm({
             hint="controls which discovered tools agents may invoke"
           />
           <div className="space-y-4 rounded-surface border bg-background p-4">
+            {activePreset?.id === "sandbox" && <SandboxPolicyNote />}
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="space-y-1.5">
                 <Label>Mode</Label>
@@ -746,7 +758,7 @@ function MCPSetupForm({
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="mcp-new-allowed">Allowed tool patterns</Label>
+                <Label htmlFor="mcp-new-allowed">Read-only tool patterns</Label>
                 <Textarea
                   id="mcp-new-allowed"
                   rows={2}
@@ -1096,6 +1108,9 @@ function ConfiguredMCPServerView({
       patchRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "mcpserver", record.id, {
         properties: {
           policy: {
+            // Preserve toolOverrides and maxResultBytes set through the API.
+            ...(typeof record.properties.policy === "object" &&
+              record.properties.policy),
             mode,
             trustReadOnlyHint,
             allowedTools: splitPatterns(allowedRaw),
@@ -1331,7 +1346,11 @@ function ConfiguredMCPServerView({
           <RowList className="bg-background">
             <ul className="divide-y divide-border">
               {visibleTools.map((tool) => {
-                const verdict = evaluateMCPToolAllowed(details.policy, tool)
+                const verdict = evaluateMCPToolAllowed(
+                  details.policy,
+                  tool,
+                  details.preset
+                )
                 return (
                   <li
                     key={tool.name}
@@ -1342,9 +1361,11 @@ function ConfiguredMCPServerView({
                         <span className="font-mono text-[13px] font-medium">
                           {tool.name}
                         </span>
-                        {tool.readOnlyHint && (
-                          <Pill tone="neutral">read-only</Pill>
-                        )}
+                        {tool.readOnlyHint &&
+                          (details.preset !== "sandbox" ||
+                            tool.name === "sandbox_info") && (
+                            <Pill tone="neutral">read-only</Pill>
+                          )}
                         {tool.destructiveHint && (
                           <Pill tone="bad">destructive</Pill>
                         )}
@@ -1604,6 +1625,7 @@ function ConfiguredMCPServerView({
           }}
           className="space-y-4 rounded-surface border bg-background p-4"
         >
+          {details.preset === "sandbox" && <SandboxPolicyNote />}
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1.5">
               <Label>Mode</Label>
@@ -1629,7 +1651,7 @@ function ConfiguredMCPServerView({
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label htmlFor="mcp-edit-allowed">Allowed tool patterns</Label>
+              <Label htmlFor="mcp-edit-allowed">Read-only tool patterns</Label>
               <Textarea
                 id="mcp-edit-allowed"
                 rows={2}

@@ -24,7 +24,8 @@ data:
   # then.
   # version 11: optional `function` and `mcp` target for approved MCP calls.
   # version 12: `approvedVia`, how the owner decided the approval.
-  version: 12
+  # version 13: freeze the remote destination and tool for an MCP approval.
+  version: 13
   purpose: internal
   names:
     singular: approval
@@ -98,6 +99,10 @@ data:
           type: string
           required: true
           description: the remote MCP tool name on that server
+        targetDigest:
+          type: string
+          description: fingerprint of the destination, input schema and tool
+            policy when the agent asked
     tool:
       type: string
       required: true

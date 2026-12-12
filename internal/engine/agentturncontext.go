@@ -41,10 +41,14 @@ const (
 type turnContext struct {
 	text    string
 	records []any
+	effort  string
 }
 
 // stamp writes the block onto a message row's properties.
 func (tc turnContext) stamp(props map[string]any) {
+	if tc.effort != "" {
+		props["effort"] = tc.effort
+	}
 	if tc.text != "" {
 		props[propMsgContext] = tc.text
 	}
@@ -69,7 +73,8 @@ func (tc turnContext) answering(interaction string) turnContext {
 	if !ok {
 		text = "<turn_context>\n"
 	}
-	return turnContext{text: text + entry + turnContextEnd, records: tc.records}
+	tc.text = text + entry + turnContextEnd
+	return tc
 }
 
 // loadZone resolves an IANA zone name. `Local` is refused: it names the
@@ -199,7 +204,9 @@ func (ds *dataset) chatTurnContext(ctx context.Context, ag *vocabulary.Agent, in
 			about = append(about, rec)
 		}
 	}
-	return renderTurnContext(at, loc, about), nil
+	tc := renderTurnContext(at, loc, about)
+	tc.effort = in.Effort
+	return tc, nil
 }
 
 // contextRecord reads one record a chat turn names, under the agent's grant.

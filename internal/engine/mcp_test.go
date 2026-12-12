@@ -10,6 +10,33 @@ import (
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
+func TestMCPConnectionBindsCredentialsAndRouting(t *testing.T) {
+	t.Parallel()
+	session := map[string]any{"grantId": "one", "resource": "https://example.test"}
+	row := &erow{ID: "demo", Props: map[string]any{"oauthSession": session}}
+	before := mcpConnectionDigest(row)
+	row.Props["oauthAccessToken"] = "new-access-ref"
+	row.Props["oauthRefreshToken"] = "new-refresh-ref"
+	session["expiresAt"] = "2026-12-31T00:00:00Z"
+	if before != mcpConnectionDigest(row) {
+		t.Fatal("routine OAuth refresh changed the connection")
+	}
+	session["grantId"] = "two"
+	if before == mcpConnectionDigest(row) {
+		t.Fatal("new consent reused the old connection")
+	}
+	for key, value := range map[string]any{
+		"authToken": "other-ref", "authSecretHeaders": "new-headers-ref",
+		"auth": map[string]any{"headers": []any{map[string]any{"name": "X-Account", "value": "other"}}},
+	} {
+		before := mcpConnectionDigest(row)
+		row.Props[key] = value
+		if before == mcpConnectionDigest(row) {
+			t.Errorf("changing %s did not invalidate the connection", key)
+		}
+	}
+}
+
 func TestMCPToolNamingDeterminismAndBounds(t *testing.T) {
 	t.Parallel()
 	n1 := mcpToolName("linear", "create-issue")
@@ -144,10 +171,14 @@ func TestAgentParallelMCPConcurrentSafety(t *testing.T) {
 		byName: map[string]agentTool{
 			"mcp_read": {mcp: &resolvedMCPTool{effect: vocabulary.FunctionEffectRead}},
 			"mcp_ext":  {mcp: &resolvedMCPTool{effect: vocabulary.FunctionEffectExternal}},
+			"mcp_ask":  {mcp: &resolvedMCPTool{effect: vocabulary.FunctionEffectRead, approval: vocabulary.FunctionApprovalRequired}},
 		},
 	}
 	if !loop.toolConcurrentSafe("mcp_read") {
 		t.Fatal("read-effect MCP tool should be concurrent-safe")
+	}
+	if loop.toolConcurrentSafe("mcp_ask") {
+		t.Fatal("a read requiring an approval writes the request and must run in order")
 	}
 	if loop.toolConcurrentSafe("mcp_ext") {
 		t.Fatal("external-effect MCP tool must not be concurrent-safe")

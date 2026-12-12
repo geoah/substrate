@@ -32,6 +32,7 @@ type ChatOpts = {
   thread?: string
   message: string
   messageId?: string
+  effort?: ChatRequest["effort"]
   onEvent: (event: AgentEvent) => void
   onError?: (error: Error) => void
   onDone?: () => void
@@ -91,6 +92,7 @@ import {
   lastChatQueryOptions,
   threadMessagesQueryOptions,
   type AgentEvent,
+  type ChatRequest,
 } from "@/lib/api/agents"
 import { ApiError, type SubstrateRecord } from "@/lib/api/types"
 import { TransportError, TurnFailedError } from "@/lib/api/agents"
@@ -169,6 +171,38 @@ function mount(
 }
 
 describe("Conversation", () => {
+  it("leaves effort out on servers that predate it", () => {
+    agentsRevision = 8
+    mount()
+    expect(
+      screen.queryByRole("button", { name: /effort for this message/ })
+    ).toBeNull()
+    type("Hello")
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    expect(calls[0].effort).toBeUndefined()
+  })
+
+  it("keeps effort on a refused draft and omits it on messages joining a run", async () => {
+    agentsRevision = 9
+    stubRows([])
+    mount()
+    fireEvent.click(screen.getByRole("button", { name: /Default effort/ }))
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /^Low/ }))
+    type("Find my notes")
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    act(() => calls[0].onError?.(new ApiError("conflict", "busy", 409)))
+    expect(screen.getByRole("button", { name: /Low effort/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    expect(calls[1].effort).toBe("low")
+    act(() => calls[1].onEvent({ kind: "thread", thread: "t-1" }))
+    expect(
+      screen.queryByRole("button", { name: /effort for this message/ })
+    ).toBeNull()
+    type("From last week")
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    expect(calls[2].effort).toBeUndefined()
+  })
+
   it("puts a new chat in the chat lists as soon as its run names the thread", () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -1162,6 +1196,30 @@ describe("a send the server did not answer", () => {
     at = calls.length - 1,
     reason = "the connection failed before the server answered"
   ) => calls[at].onError?.(new TransportError(reason))
+
+  it("keeps the effort with a lost message through automatic and manual retries", async () => {
+    agentsRevision = 9
+    stubRows([])
+    mount()
+    fireEvent.click(screen.getByRole("button", { name: /Default effort/ }))
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /^High/ }))
+    expect(screen.getByRole("button", { name: /High effort/ })).toBeTruthy()
+    type("Trace the issue through each open pull request")
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    expect(calls[0].effort).toBe("high")
+    act(() => lost())
+    for (let n = 2; n <= 1 + RESEND_DELAYS_MS.length; n++) {
+      await waitFor(() => expect(calls).toHaveLength(n))
+      expect(calls[n - 1].effort).toBe("high")
+      act(() => lost())
+    }
+    expect(screen.getByRole("button", { name: /Default effort/ })).toBeTruthy()
+    fireEvent.click(await screen.findByRole("button", { name: "Send again" }))
+    expect(calls.at(-1)).toMatchObject({
+      messageId: calls[0].messageId,
+      effort: "high",
+    })
+  })
 
   async function sendThenLose(text: string, fail: () => void = () => lost()) {
     stubRows([

@@ -135,6 +135,7 @@ var declarationPositions = map[string]map[string]keyClass{
 		"storeAudio": atWord, "voice": atWord,
 	},
 	"agentBudgetKeys": {
+		"highEffortMaxTurns": atWord, "highEffortMaxToolCalls": atWord,
 		"deadlineSeconds": atWord, "depth": atWord, "maxParallelTools": atWord, "maxToolCalls": atWord,
 		"maxToolResultBytes": atWord, "maxTurns": atWord, "spendCentsPerDay": atWord, "toolTimeoutSeconds": atWord,
 	},

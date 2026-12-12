@@ -4,7 +4,7 @@ import "testing"
 
 func TestMCPPresetsValidAndConservative(t *testing.T) {
 	presets := MCPPresets()
-	wantIDs := []string{"ashby", "granola", "wiz", "datadog", "notion", "linear", "custom"}
+	wantIDs := []string{"ashby", "granola", "wiz", "datadog", "notion", "linear", "github", "sandbox", "custom"}
 	if len(presets) != len(wantIDs) {
 		t.Fatalf("got %d presets, want %d", len(presets), len(wantIDs))
 	}
@@ -15,6 +15,7 @@ func TestMCPPresetsValidAndConservative(t *testing.T) {
 		"datadog": "https://mcp.datadoghq.com/v1/mcp",
 		"notion":  "https://mcp.notion.com/mcp",
 		"linear":  "https://mcp.linear.app/mcp",
+		"github":  "https://api.githubcopilot.com/mcp/readonly",
 	}
 	for i, want := range wantIDs {
 		p := presets[i]
@@ -30,7 +31,11 @@ func TestMCPPresetsValidAndConservative(t *testing.T) {
 		if p.DefaultPolicy.TimeoutSeconds <= 0 {
 			t.Errorf("%s timeoutSeconds = %d, want > 0", p.ID, p.DefaultPolicy.TimeoutSeconds)
 		}
-		if p.ID != "custom" {
+		if p.ID == "sandbox" {
+			if p.DefaultURL != "" || p.AuthType != "bearer" || len(p.DefaultPolicy.AllowedTools) != 1 || p.DefaultPolicy.AllowedTools[0] != "sandbox_info" {
+				t.Errorf("the sandbox must require an operator URL and expose only its description by default: %+v", p)
+			}
+		} else if p.ID != "custom" {
 			if p.DefaultURL == "" {
 				t.Errorf("%s missing defaultURL", p.ID)
 			}

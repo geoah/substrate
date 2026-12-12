@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/geoah/substrate/internal/llm"
 	"github.com/geoah/substrate/internal/mcp"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
@@ -50,6 +49,7 @@ type resolvedMCPTool struct {
 	wireName       string
 	serverID       string
 	serverLabel    string
+	targetDigest   string
 	remoteName     string
 	description    string
 	inputSchema    map[string]any
@@ -408,9 +408,9 @@ func (ds *dataset) mcpHTTPClient() *http.Client {
 	return nil
 }
 
-// addMCPTools populates l.byName / l.defs with deterministically ordered tools
-// from cached discoveredTools on connected llm/mcpserver rows matching
-// l.ag.MCPFrom, enforcing server policy and toolsFrom.effect ceilings.
+// Assign names over the entire permitted catalog before paging it. Two
+// similar names must always identify the same servers within a run, even if
+// the model loads them in the opposite order.
 func (l *agentLoop) addMCPTools(ctx context.Context) error {
 	if len(l.ag.MCPFrom) == 0 {
 		return nil
@@ -418,9 +418,6 @@ func (l *agentLoop) addMCPTools(ctx context.Context) error {
 	rows, err := l.ds.liveRowsOf(ctx, vocabulary.KindLLMMCPServer)
 	if err != nil {
 		return err
-	}
-	if len(rows) == 0 {
-		return nil
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		pi, pj := mcpServerPrefix(rows[i]), mcpServerPrefix(rows[j])
@@ -430,111 +427,131 @@ func (l *agentLoop) addMCPTools(ctx context.Context) error {
 		return rows[i].ID < rows[j].ID
 	})
 
-	type serverToolKey struct {
-		serverID   string
-		remoteName string
-	}
-	added := map[serverToolKey]bool{}
 	taken := map[string]bool{}
 	for name := range l.byName {
 		taken[name] = true
 	}
-
-	count := 0
-	var skippedOver []string
+	var catalog []*resolvedMCPTool
+	var prefixes []string
 	for _, row := range rows {
 		if !mcpServerEnabled(row) || propString(row, "status") != mcpStatusConnected {
 			continue
 		}
-		prefix := mcpServerPrefix(row)
-		preset := propString(row, "preset")
-		var matchingEntries []vocabulary.MCPToolsFrom
-		for _, entry := range l.ag.MCPFrom {
-			if mcpServerMatchesPattern(entry.MCP, prefix, row.ID, preset) {
-				matchingEntries = append(matchingEntries, entry)
-			}
-		}
-		if len(matchingEntries) == 0 {
+		server := mcpServerForAgent(row, l.ag)
+		if len(server.entries) == 0 {
 			continue
 		}
-		pol := mcpPolicyMap(row)
-		serverLabel := propString(row, "label")
-		if serverLabel == "" {
-			serverLabel = prefix
-		}
-		timeoutSec := intFrom(pol["timeoutSeconds"])
-		if timeoutSec <= 0 {
-			timeoutSec = mcpDefaultTimeoutSec
-		}
-		maxResultBytes := intFrom(pol["maxResultBytes"])
-
 		tools := mcpDiscoveredToolsOf(row)
-		sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
-
-		for _, rt := range tools {
-			key := serverToolKey{serverID: row.ID, remoteName: rt.Name}
-			if added[key] {
+		sort.SliceStable(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
+		for i, rt := range tools {
+			// Dispatch uses the first matching discovery, including its hints.
+			if i > 0 && tools[i-1].Name == rt.Name {
 				continue
 			}
-			var chosen bool
-			var effect, approval string
-			for _, entry := range matchingEntries {
-				if len(entry.Tools) > 0 && !slices.Contains(entry.Tools, rt.Name) {
-					continue
-				}
-				ok, ef, ap := evaluateMCPToolPolicy(pol, rt, entry.Effect)
-				if ok {
-					chosen = true
-					effect = ef
-					approval = ap
-					break
-				}
-			}
-			if !chosen {
+			tool := server.resolve(rt)
+			if tool == nil {
 				continue
 			}
-			added[key] = true
-			wireName := uniqueMCPToolName(prefix, rt.Name, taken)
-			if count >= vocabulary.MaxAgentMCPTools {
-				skippedOver = append(skippedOver, wireName)
-				continue
+			tool.wireName = uniqueMCPToolName(server.prefix, rt.Name, taken)
+			taken[tool.wireName] = true
+			catalog = append(catalog, tool)
+			if len(prefixes) == 0 || prefixes[len(prefixes)-1] != server.prefix {
+				prefixes = append(prefixes, server.prefix)
 			}
-			taken[wireName] = true
-			count++
-
-			schema := mcp.SanitizeSchema(rt.InputSchema)
-			if schema == nil {
-				schema = map[string]any{"type": "object"}
-			}
-			resolved := &resolvedMCPTool{
-				wireName:       wireName,
-				serverID:       row.ID,
-				serverLabel:    serverLabel,
-				remoteName:     rt.Name,
-				description:    rt.Description,
-				inputSchema:    schema,
-				effect:         effect,
-				approval:       approval,
-				maxResultBytes: maxResultBytes,
-				timeoutSeconds: timeoutSec,
-			}
-			desc := rt.Description
-			if desc == "" {
-				desc = fmt.Sprintf("MCP tool %s on %s", rt.Name, serverLabel)
-			}
-			l.byName[wireName] = agentTool{mcp: resolved}
-			l.defs = append(l.defs, llm.Tool{
-				Name:        wireName,
-				Description: desc,
-				Parameters:  schema,
-			})
 		}
 	}
-	if len(skippedOver) > 0 {
-		l.ds.svc.log.Warn("substrate: agent toolsFrom.mcp exceeded MaxAgentMCPTools; trailing tools omitted",
-			"agent", l.ag.Identity(), "max", vocabulary.MaxAgentMCPTools, "omitted", skippedOver)
+	if len(catalog) > vocabulary.MaxAgentMCPTools {
+		l.addMCPSearch(catalog, prefixes, taken)
+	} else {
+		l.mountMCPTools(catalog)
 	}
 	return nil
+}
+
+type agentMCPServer struct {
+	row     *erow
+	prefix  string
+	policy  map[string]any
+	entries []vocabulary.MCPToolsFrom
+}
+
+func mcpServerForAgent(row *erow, ag *vocabulary.Agent) agentMCPServer {
+	s := agentMCPServer{row: row, prefix: mcpServerPrefix(row), policy: mcpPolicyMap(row)}
+	for _, entry := range ag.MCPFrom {
+		if mcpServerMatchesPattern(entry.MCP, s.prefix, row.ID, propString(row, "preset")) {
+			s.entries = append(s.entries, entry)
+		}
+	}
+	return s
+}
+
+// Discovery, a direct call and an approval must all find an allowing entry.
+// A missing selector is not an entry without an effect ceiling.
+func (s agentMCPServer) resolve(rt mcp.RemoteTool) *resolvedMCPTool {
+	for _, entry := range s.entries {
+		if len(entry.Tools) > 0 && !slices.Contains(entry.Tools, rt.Name) {
+			continue
+		}
+		ok, effect, approval := s.permits(rt, entry.Effect)
+		if !ok {
+			continue
+		}
+		label := propString(s.row, "label")
+		if label == "" {
+			label = s.prefix
+		}
+		timeout := intFrom(s.policy["timeoutSeconds"])
+		if timeout <= 0 {
+			timeout = mcpDefaultTimeoutSec
+		}
+		return &resolvedMCPTool{
+			serverID: s.row.ID, serverLabel: label, remoteName: rt.Name,
+			description: rt.Description, inputSchema: rt.InputSchema,
+			targetDigest: s.targetDigest(rt, effect, approval),
+			effect:       effect, approval: approval,
+			maxResultBytes: intFrom(s.policy["maxResultBytes"]), timeoutSeconds: timeout,
+		}
+	}
+	return nil
+}
+
+// Bind the advertised destination and operation across the time a model
+// spends choosing a tool and the owner spends considering a call. Do not
+// persist connection URLs, headers or credential material on the approval.
+// A background refresh of the same tool must not invalidate the card.
+func (s agentMCPServer) targetDigest(rt mcp.RemoteTool, effect, approval string) string {
+	raw, _ := json.Marshal([]any{mcpConnectionDigest(s.row), rt.Name, rt.InputSchema, effect, approval})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// The secret properties hold sealed references. A new consent changes
+// grantId, while rotating an OAuth access or refresh token leaves it alone.
+func mcpConnectionDigest(row *erow) [sha256.Size]byte {
+	session, _ := row.Props["oauthSession"].(map[string]any)
+	raw, _ := json.Marshal([]any{
+		row.ID, propString(row, "url"), propString(row, "preset"),
+		mcp.NormalizeTransport(propString(row, "transport")), row.Props["auth"],
+		row.Props["authToken"], row.Props["authSecretHeaders"],
+		row.Props["oauthClientSecret"], row.Props["oauthRegisteredClientSecret"],
+		session["issuer"], session["registeredClientId"], session["tokenURL"],
+		session["resource"], session["grantId"],
+	})
+	return sha256.Sum256(raw)
+}
+
+// A sandbox can run arbitrary code. Neither a broad read pattern, a
+// remote hint nor a per-tool override can remove the owner's approval.
+func (s agentMCPServer) permits(rt mcp.RemoteTool, ceiling []string) (bool, string, string) {
+	if propString(s.row, "preset") != "sandbox" || rt.Name == "sandbox_info" {
+		return evaluateMCPToolPolicy(s.policy, rt, ceiling)
+	}
+	if rt.Name != "run_script" || s.policy["mode"] != mcpPolicyReadwrite ||
+		matchMCPToolName(anyStrings(s.policy["deniedTools"]), rt.Name) ||
+		(len(ceiling) > 0 && !slices.Contains(ceiling, vocabulary.FunctionEffectExternal)) {
+		return false, "", ""
+	}
+	return true, vocabulary.FunctionEffectExternal, vocabulary.FunctionApprovalRequired
 }
 
 // matchMCPToolName reports whether name equals any pattern or matches it as
@@ -632,44 +649,49 @@ func evaluateMCPToolPolicy(pol map[string]any, rt mcp.RemoteTool, ceiling []stri
 	return true, effect, approval
 }
 
-// dispatchMCPTool executes one remote MCP tool call synchronously under timeout,
-// live policy verification, secret scrubbing, untrusted wrapping, and result cap.
-func (l *agentLoop) dispatchMCPTool(ctx context.Context, _ *toolRun, tool *resolvedMCPTool, args map[string]any) (string, bool) {
-	if args == nil {
-		args = map[string]any{}
+func (l *agentLoop) liveMCPTool(ctx context.Context, serverID, name string) (*erow, *resolvedMCPTool, error) {
+	row, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: serverID})
+	if err != nil {
+		return nil, nil, err
 	}
-	row, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: tool.serverID})
+	if row == nil || row.DeletedAt != nil || !mcpServerEnabled(row) {
+		return nil, nil, fmt.Errorf("mcp server %s is unavailable or disabled", serverID)
+	}
+	if status := propString(row, "status"); status != mcpStatusConnected {
+		return nil, nil, fmt.Errorf("mcp server %s is %s", serverID, status)
+	}
+	rt, ok := findDiscoveredMCPTool(row, name)
+	if !ok {
+		return nil, nil, fmt.Errorf("mcp tool %q is no longer present on server %s", name, serverID)
+	}
+	ag, err := l.ds.registry().ResolveAgent(l.ag.Identity())
+	if err != nil {
+		return nil, nil, err
+	}
+	tool := mcpServerForAgent(row, ag).resolve(rt)
+	if tool == nil {
+		return nil, nil, fmt.Errorf("mcp tool %q is blocked by policy on server %s", name, serverID)
+	}
+	return row, tool, nil
+}
+
+func (l *agentLoop) dispatchMCPTool(ctx context.Context, c *toolRun, offered *resolvedMCPTool, args map[string]any) (string, bool) {
+	row, live, err := l.liveMCPTool(ctx, offered.serverID, offered.remoteName)
 	if err != nil {
 		return toolError(err.Error()), false
 	}
-	if row == nil || row.DeletedAt != nil || !mcpServerEnabled(row) {
-		return toolError(fmt.Sprintf("mcp server %s is unavailable or disabled", tool.serverID)), false
+	// The loop already scheduled the call under its original effect. Never
+	// run a newly effectful or approval-gated call in a parallel read span.
+	if live.targetDigest != offered.targetDigest {
+		return toolError("MCP target or policy changed during this run. Start a new run before calling this tool."), false
 	}
-	if status := propString(row, "status"); status != mcpStatusConnected {
-		return toolError(fmt.Sprintf("mcp server %s is %s", tool.serverID, status)), false
+	if live.approval == vocabulary.FunctionApprovalRequired {
+		return l.dispatchMCPApproval(ctx, c, live, args)
 	}
+	return l.callMCPTool(ctx, row, live, args)
+}
 
-	// Re-check live policy and agent effect ceiling at call time.
-	rt, ok := findDiscoveredMCPTool(row, tool.remoteName)
-	if !ok {
-		return toolError(fmt.Sprintf("mcp tool %q is no longer present on server %s", tool.remoteName, row.ID)), false
-	}
-	pol := mcpPolicyMap(row)
-	var ceiling []string
-	prefix := mcpServerPrefix(row)
-	preset := propString(row, "preset")
-	for _, entry := range l.ag.MCPFrom {
-		if mcpServerMatchesPattern(entry.MCP, prefix, row.ID, preset) {
-			if len(entry.Tools) == 0 || slices.Contains(entry.Tools, rt.Name) {
-				ceiling = entry.Effect
-				break
-			}
-		}
-	}
-	if allowed, _, _ := evaluateMCPToolPolicy(pol, rt, ceiling); !allowed {
-		return toolError(fmt.Sprintf("mcp tool %q is blocked by policy on server %s", tool.remoteName, row.ID)), false
-	}
-
+func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMCPTool, args map[string]any) (string, bool) {
 	cfg, secrets, err := l.ds.buildMCPClientConfig(ctx, row, l.ds.mcpHTTPClient())
 	if err != nil {
 		return toolError(scrubSecretStrings(err.Error(), secrets)), false
@@ -754,11 +776,14 @@ func mcpToolName(prefix, remoteName string) string {
 }
 
 func uniqueMCPToolName(prefix, remoteName string, taken map[string]bool) string {
-	base := mcpToolName(prefix, remoteName)
+	return uniqueModelToolName(mcpToolName(prefix, remoteName), taken)
+}
+
+func uniqueModelToolName(base string, taken map[string]bool) string {
 	if !taken[base] {
 		return base
 	}
-	for n := 2; n < 1000; n++ {
+	for n := 2; ; n++ {
 		suf := fmt.Sprintf("_%d", n)
 		head := base
 		if len(head)+len(suf) > 64 {
@@ -769,7 +794,6 @@ func uniqueMCPToolName(prefix, remoteName string, taken map[string]bool) string 
 			return cand
 		}
 	}
-	return base
 }
 
 func sanitizeMCPPrefix(raw string) string {

@@ -11,7 +11,7 @@ data:
   description: >-
     A remote MCP server providing tools to agents: endpoint, transport, sealed
     auth credentials, safety policy, and cached discovered tools.
-  version: 1
+  version: 2
   purpose: internal
   names:
     singular: mcpserver
@@ -121,6 +121,10 @@ data:
       writer: system
       description: discovered OAuth endpoints, registered client id, and expiry
       fields:
+        grantId:
+          type: string
+          description: identifier for one OAuth consent, stable across token
+            refreshes
         expiresAt:
           type: datetime
           description: when the current OAuth access token expires

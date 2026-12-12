@@ -977,6 +977,7 @@ func chatTool() Tool {
 		Input: object(map[string]any{
 			"agent":    str("the agent's id, <authority>/<package>/<name>"),
 			"message":  str("what to say"),
+			"effort":   enum("Optional work budget for this chat run. Use high only when the owner requests extended work.", "low", "medium", "high"),
 			"thread":   str("the thread to continue, from an earlier answer"),
 			"timezone": str("the owner's IANA zone, such as Europe/London, for what today and tomorrow mean"),
 			"stop":     boolean("stop the thread's running turn instead of sending"),
@@ -986,6 +987,7 @@ func chatTool() Tool {
 			var in struct {
 				Agent    string `json:"agent"`
 				Message  string `json:"message"`
+				Effort   string `json:"effort"`
 				Thread   string `json:"thread"`
 				Timezone string `json:"timezone"`
 				Stop     bool   `json:"stop"`
@@ -1006,6 +1008,9 @@ func chatTool() Tool {
 				return nil, err
 			}
 			body := map[string]any{"message": in.Message}
+			if in.Effort != "" {
+				body["effort"] = in.Effort
+			}
 			if in.Thread != "" {
 				body["thread"] = in.Thread
 			}
