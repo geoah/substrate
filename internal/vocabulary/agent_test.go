@@ -654,3 +654,30 @@ func TestAgentRunsOn(t *testing.T) {
 		t.Fatalf("runsOn %v, provider %q, model %q; want %v and neither", ag.RunsOn, ag.Provider, ag.Model, want)
 	}
 }
+
+func TestAgentHighEffortCeilings(t *testing.T) {
+	t.Parallel()
+	agent := func(budgets string) string {
+		return agAuthority(`  description: checks a report
+  prompt: Check the report.
+  provider: default
+  model: test
+  budgets: ` + budgets + "\n")
+	}
+	reg, err := loadAgAuthority(t, agent("{highEffortMaxTurns: 64, highEffortMaxToolCalls: 256}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ag, err := reg.ResolveAgent("ag.example.com/ag/classifier")
+	if err != nil || ag.Budgets.HighEffortMaxTurns != 64 || ag.Budgets.HighEffortMaxToolCalls != 256 || ag.Budgets.MaxTurns != vocabulary.DefaultAgentTurns {
+		t.Fatalf("agent = %+v, error %v", ag, err)
+	}
+	for _, bad := range []string{
+		"{maxTurns: 5, highEffortMaxTurns: 4}", "{highEffortMaxTurns: 65}",
+		"{maxToolCalls: 4, highEffortMaxToolCalls: 3}", "{highEffortMaxToolCalls: 257}",
+	} {
+		if _, err := loadAgAuthority(t, agent(bad)); err == nil || !strings.Contains(err.Error(), "highEffortMax") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}

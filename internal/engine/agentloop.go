@@ -809,8 +809,9 @@ type agentLoop struct {
 	// agent's declared emit alone.
 	emit []string
 
-	defs   []llm.Tool
-	byName map[string]agentTool
+	defs      []llm.Tool
+	byName    map[string]agentTool
+	mcpSearch *mcpToolSearch
 	// systemPrompt is what system() sends, composed once per run after the
 	// thread opens (composeSystemPrompt): the kinds list is tens of
 	// kilobytes, and one composition per run keeps every turn's prompt the
@@ -844,11 +845,7 @@ type agentLoop struct {
 	rows       []threadRow
 	origin     []int
 	historyLen int
-	// firstContext is the context size the run's first completion reported:
-	// the system prompt, the replayed history and the new user turn,
-	// measured. The settle-time compaction check starts from it.
-	firstContext int
-	measured     bool
+	pressure   toolPressure
 	// leaseAt is the lease this run last wrote on the thread row.
 	leaseAt time.Time
 	// openCost is the thread's costUSD when this run opened it: 0 for a new
@@ -1107,13 +1104,21 @@ loop:
 		// nudge is in its tail and its turn was handed back.
 		entersFinal := false
 		if !final {
+			// An explicit effort is a hard ceiling even in the deadline
+			// reserve. An ordinary run keeps its last chance to save work.
+			bounded := l.in.turnContext.effort != ""
+			if bounded && l.turns >= ag.Budgets.MaxTurns {
+				break
+			}
 			if left < reserve {
 				// The last turn is the run's one chance to record its work,
 				// so a turn and a tool-call budget already spent would refuse
 				// the very write the phase exists for: each grants one past
 				// its counter here, and only here.
 				final, entersFinal = true, true
-				maxToolCalls = max(maxToolCalls, l.toolCalls+1)
+				if !bounded {
+					maxToolCalls = max(maxToolCalls, l.toolCalls+1)
+				}
 			} else if l.turns >= ag.Budgets.MaxTurns {
 				break
 			}
@@ -1149,7 +1154,8 @@ loop:
 			messages = append(messages, llm.Message{Role: llm.RoleUser, Content: finalTurnNudge})
 		}
 		l.turns++
-		res, err := l.complete(lctx, messages)
+		request := l.fitToolResults(messages)
+		res, err := l.complete(lctx, request)
 		if res != nil {
 			// A failed call may carry the usage the endpoint reported beside
 			// it (a reply with no choices, a stream cut off after its input
@@ -1223,15 +1229,7 @@ loop:
 			return nil, failed(fail, errors.Join(fmt.Errorf("agent %s: llm: %w", l.ag.Identity(), err), serr))
 		}
 		content, calls, usage := res.Content, res.ToolCalls, res.Usage
-		if !l.measured {
-			l.measured = true
-			l.firstContext = l.estimateTokens(messages)
-			// A usage that adds up retried attempts sums their prompts, which
-			// measures no window.
-			if usage != nil && usage.Attempts <= 1 && (!usage.Partial || usage.PromptTokens > 0) {
-				l.firstContext = usage.PromptTokens
-			}
-		}
+		l.measureContext(request, usage)
 		l.reasoning.settle(res.Reasoning)
 		if len(calls) == 0 {
 			// The final tool-free reply is the loop's natural end.
@@ -1340,8 +1338,7 @@ loop:
 				})
 			}
 		}
-		// Jobs that finished meanwhile follow the batch's results.
-		messages = l.deliverJobs(messages)
+		l.publishMCPSelection()
 		// Jobs that finished meanwhile follow the batch's results.
 		messages = l.deliverJobs(messages)
 		if stopped, why := l.stopReason(ctx); stopped {
@@ -2708,8 +2705,8 @@ func (l *agentLoop) dispatch(ctx context.Context, c *toolRun) (string, bool) {
 		return l.dispatchEdit(ctx, c, args)
 	case tool.builtin == vocabulary.AgentToolSchedule:
 		return l.dispatchSchedule(ctx, c, args)
-	case tool.mcp != nil && tool.mcp.approval == vocabulary.FunctionApprovalRequired:
-		return l.dispatchMCPApproval(ctx, c, tool.mcp, args)
+	case tool.builtin == mcpSearchBuiltin:
+		return l.mcpSearch.search(args)
 	case tool.mcp != nil:
 		return l.dispatchMCPTool(ctx, c, tool.mcp, args)
 	case tool.fn != nil && tool.fn.RequiresApproval():

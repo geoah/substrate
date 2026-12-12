@@ -21,25 +21,82 @@ import {
 } from "lucide-react"
 
 import { AgentMark } from "@/components/agent/agent-mark"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
 import { agentName } from "@/lib/agent-chat"
+import type { ChatRequest } from "@/lib/api/agents"
 import { cn } from "@/lib/utils"
 
 const MAX_HEIGHT = 200
+
+const EFFORTS = [
+  { value: "default", label: "Default", hint: "Use the agent’s usual limits" },
+  { value: "low", label: "Low", hint: "Quick questions and lookups" },
+  { value: "medium", label: "Medium", hint: "Research across several sources" },
+  { value: "high", label: "High", hint: "Longer tasks that may cost more" },
+] as const
+
+function EffortMenu({
+  effort,
+  onPick,
+}: {
+  effort: ChatRequest["effort"]
+  onPick: (value: ChatRequest["effort"]) => void
+}) {
+  const choice = EFFORTS.find((e) => e.value === effort) ?? EFFORTS[0]
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`${choice.label} effort for this message`}
+        className={cn(
+          buttonVariants({ variant: "ghost", size: "xs" }),
+          !effort && "text-muted-foreground"
+        )}
+      >
+        {effort ? `${choice.label} effort` : "Effort"}
+        <ChevronDownIcon />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="end" className="w-64">
+        <DropdownMenuRadioGroup
+          value={choice.value}
+          onValueChange={(value) => {
+            const next = EFFORTS.find((e) => e.value === value)
+            onPick(next?.value === "default" ? undefined : next?.value)
+          }}
+        >
+          <DropdownMenuLabel>Effort for this message</DropdownMenuLabel>
+          {EFFORTS.map(({ value, label, hint }) => (
+            <DropdownMenuRadioItem key={value} value={value} className="py-1.5">
+              <span>
+                {label}
+                <span className="block text-xs text-muted-foreground">
+                  {hint}
+                </span>
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
 export function Composer({
   value,
   onChange,
   onSend,
+  effort,
+  onPickEffort,
   agentId,
   agents,
   secondaryAgents,
@@ -68,6 +125,8 @@ export function Composer({
   value: string
   onChange: (value: string) => void
   onSend: () => void
+  effort?: ChatRequest["effort"]
+  onPickEffort?: (value: ChatRequest["effort"]) => void
   agentId?: string
   /** Primary agents a new chat may go to; absent on an existing thread. */
   agents?: string[]
@@ -250,6 +309,9 @@ export function Composer({
             </span>
           ) : null}
           <span className="flex-1" />
+          {onPickEffort && !voiceActive && !busy && !queues && (
+            <EffortMenu effort={effort} onPick={onPickEffort} />
+          )}
           {voiceActive ? (
             onVoiceSpeechToggle && (
               <Button

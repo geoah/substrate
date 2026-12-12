@@ -22,37 +22,42 @@ function userRow(properties: Record<string, unknown>): SubstrateRecord {
 }
 
 describe("the chat body", () => {
-  it("sends the browser's zone and the records the message is about", async () => {
-    let body: unknown
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (_url: string, init: RequestInit) => {
-        body = JSON.parse(String(init.body))
-        return new Response("", {
-          status: 200,
-          headers: { "Content-Type": "application/x-ndjson" },
+  it.each([undefined, "low", "medium", "high"] as const)(
+    "sends the zone and records with effort %s",
+    async (effort) => {
+      let body: unknown
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: string, init: RequestInit) => {
+          body = JSON.parse(String(init.body))
+          return new Response("", {
+            status: 200,
+            headers: { "Content-Type": "application/x-ndjson" },
+          })
+        })
+      )
+      await new Promise<void>((resolve) => {
+        streamChat({
+          agent: "a",
+          message: "what is due?",
+          messageId: "m-1",
+          effort,
+          context: ["ada.example.com/tasks/task/q4"],
+          onEvent: () => {},
+          onDone: resolve,
+          onError: () => resolve(),
         })
       })
-    )
-    await new Promise<void>((resolve) => {
-      streamChat({
-        agent: "a",
+      expect(body).toStrictEqual({
+        thread: "",
         message: "what is due?",
         messageId: "m-1",
+        ...(effort && { effort }),
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         context: ["ada.example.com/tasks/task/q4"],
-        onEvent: () => {},
-        onDone: resolve,
-        onError: () => resolve(),
       })
-    })
-    expect(body).toEqual({
-      thread: "",
-      message: "what is due?",
-      messageId: "m-1",
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      context: ["ada.example.com/tasks/task/q4"],
-    })
-  })
+    }
+  )
 })
 
 describe("a user row's contextRecords", () => {

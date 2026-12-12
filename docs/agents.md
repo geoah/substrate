@@ -121,8 +121,8 @@ data:
   provider row's `defaults` may not carry it: `false` drops the
   [engine's guidance](#the-engines-guidance) from the agent's system prompt.
 - **`tools:`**, the functions the model may invoke (below).
-- **`toolsFrom:`**, patterns over the functions installed bundles offer,
-  taken as tools beside `tools:` ([offered functions](#offered-functions)).
+- **`toolsFrom:`** selects [offered functions](#offered-functions) from
+  installed bundles and [remote MCP tools](#remote-mcp-tools).
 - **`subagents:`**, sub-agent references (self-reference is a load error).
 - **`budgets:`** bounds one run: `maxTurns` (default 8, max 64),
   `maxToolCalls` (default 32, max 256), `deadlineSeconds` (default 120, max
@@ -130,6 +130,8 @@ data:
   what the agent's runs may spend in a rolling 24 hours, in US cents: absent
   is no cap, and 0 holds every run. Your own override of the agent's budgets
   replaces it ([the daily spend cap](#the-daily-spend-cap)).
+  [Chat effort](#chat-effort) can lower these limits or select the optional
+  `highEffortMaxTurns` and `highEffortMaxToolCalls` for one run.
   Two more bound each tool call. `toolTimeoutSeconds` (max 600) is one
   `query` or function call's wall clock, never past the run's own deadline:
   a call past it answers the model a tool error naming the limit, and the
@@ -154,7 +156,7 @@ data:
   max 16) is how many calls of one model response may run at once
   ([calls that run together](#calls-that-run-together)); 1 runs every call
   in turn.
-- optional **`compaction:`** bounds a thread's replayed history:
+- optional **`compaction:`** bounds replayed history and tool results during a run.
   `enabled` (default `true`), `reserveTokens` (default 16384, max 1000000)
   and `keepRecentTokens` (default 20000, max 1000000)
   ([threads](#threads-messages-and-cost)). It acts only on a model with a
@@ -545,6 +547,50 @@ the server says it (`agents` revision 8), by its own clock, in RFC 3339:
 
 A failed call's result goes back flagged as a failure on a wire that has
 the flag (Anthropic's `is_error`), as well as carrying its `error` key.
+
+### Remote MCP tools
+
+In **Providers → MCP servers**, connect a server and refresh its tools.
+Moss takes the tools its policy permits. The Secretary and the Today
+agents take reads only. A custom agent can select one server by id,
+prefix or preset and narrow its reach to particular tools and effects.
+
+```yaml
+  toolsFrom:
+    - mcp: github
+      tools: [search_code, get_file_contents, pull_request_read]
+      effect: [read]
+```
+
+The engine filters the cached discoveries before building the model's tool
+list. At most 32 eligible remote tools go straight to the model. Above 32,
+the model starts with a local `search_mcp_tools` tool. For example,
+`{"query":"github search"}` looks for both words across the name, server
+and description. A query of `*` browses the catalog. Pass `nextOffset` as
+`offset` with the same query to continue. A page loads up to eight typed
+tools for the **next** model turn. The latest 32 selections stay available
+in this run. A new run starts fresh. Each search counts as one tool call.
+
+A search never dials a server. A remote call checks the live server,
+agent grant and policy again. An approval binds the destination, credentials
+or OAuth grant, routing headers, tool name, input schema, effect and
+approval requirement. A change to any of them requires a fresh call.
+Routine OAuth token refreshes keep the same grant. Pending MCP approvals
+created before destination checks were added cannot be verified. Ask the
+agent to request the call again after upgrading.
+
+The **GitHub** preset uses GitHub's
+[read-only endpoint](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md)
+and a separate bearer token. Use a fine-grained personal access token
+limited to the repositories and read permissions the task needs. The
+preset names the allowed searches and reads explicitly. It works alongside
+[GitHub sync](bundles-catalog.md#github). Connecting it neither reuses the
+sync token nor enables a push. For example, ask Moss to find open pull
+requests that touch a path, read their changes and cite the relevant lines.
+
+The optional [sandbox worker](agent-sandbox.md) runs an approved script
+in a disposable, offline workspace. High effort grants no tools on its own.
+See the [harness roadmap](plans/agent-harness.md) for the limits of a run.
 
 ### Offered functions
 
@@ -1270,9 +1316,10 @@ database could not be reached", and the error is in the log.
 A continued thread replays every earlier assistant turn that called tools with
 its calls, each answered by its stored `tool` row in call order, so the next
 message does not fetch again what the last answer read. What replays is the
-stored result, truncated where the run truncated it. Replay is a function of
-the rows alone, so each continuation starts with the bytes the previous run
-sent. A row that landed between a call and its result (a resolution written
+stored result, truncated where the run truncated it. Replay starts from the
+same rows on each continuation. The loop may omit older read results from a
+request that is near the model's context limit. A row that landed between a
+call and its result (a resolution written
 while the call ran) replays after the results; a call whose result row never
 landed (a run that died mid-dispatch) is answered with an error saying it was
 interrupted; a result whose call is not replayed is dropped. An agent with no
@@ -1339,8 +1386,9 @@ result with status `overbudget`, possibly with an empty reply. A sub-agent cut
 off by its caller's deadline still fails as an error, because the caller's
 context is gone. When a turn starts with under a fifth of the run's time left
 (at most 60 s), the loop sends the model a message, never stored, saying this
-is its last turn and to record what it has. That turn may go one turn and one
-tool call past `maxTurns` and `maxToolCalls`, and the run then settles `ok` if
+is its last turn and to record what it has. Unless the person selected
+[chat effort](#chat-effort), that turn may go one turn and one tool call
+past `maxTurns` and `maxToolCalls`. The run then settles `ok` if
 its reply calls no tool, else with reason `deadline exceeded after a last
 turn`. The last turn is best effort: a model call that crosses both the
 reserve and the deadline never gets the message, and a sub-agent's reserve
@@ -1351,22 +1399,33 @@ comes from its own `deadlineSeconds`, not its caller's.
 When a chat or resumed thread's context passes its model's `contextWindow`
 minus the agent's `compaction.reserveTokens`, the loop asks the thread's own
 model, with no tools, to summarize the older turns, and writes the answer as
-one `summary` message row. The loop checks at settle (the run's first
-completion's context tokens plus the reply), at open (an estimate of four
-characters per token), and when the provider refuses a completion as too long,
-where it compacts and retries that completion once. The newest
-`keepRecentTokens` of history stay verbatim, the cut falls only before a user
-turn, and a run with an unanswered tool call, a pending interaction or an
-undecided proposal is never summarized away. The row's `covers` names the
-first and last message rows it replaces; those rows stay as the audit, and
-replay sends the summary in their place. The summarizer's tokens and cost land
+one `summary` message row. The loop checks at open, at settle and when the
+provider refuses a completion as too long. At settle it counts the final
+request plus the reply, adding back the read results a continuation would
+replay. For prose-only replay it uses the first request plus the reply.
+The newest `keepRecentTokens` of history stay verbatim. The cut falls only
+before a user turn. A run with an unanswered tool call, a pending interaction,
+an approval awaiting a decision or an undecided proposal stays intact. The
+row's `covers` names the first and last message rows it replaces. Those rows
+stay as the audit, and replay sends the summary in their place. The
+summarizer's tokens and cost land
 on the thread's tallies, and the chat stream reports each compaction as one
 `compacted` event carrying `tokensBefore` and `covered`, the number of rows
 covered. A replayed tool exchange counts toward the estimate and goes to
 the summarizer as labeled call and result lines, and a cut never separates a
-call from its result. A summary with no content, a tool call or a `length` stop is
-discarded: at settle and at open the run carries on uncompacted, and after an
-overflow the thread settles `error` as it did before compaction existed.
+call from its result. The loop discards a summary with no content, a tool
+call or a `length` stop. At settle and at open the run carries on uncompacted.
+After an overflow the thread settles `error` if it cannot recover.
+
+**During a run**, the loop estimates the next request from the last measured
+prompt, newly loaded tool definitions and messages since that measurement.
+Without a reliable measurement it estimates four bytes per token. Above the
+same threshold it replaces older successful read results in the request with
+a short JSON notice. The latest tool batch, the recent token window, errors,
+approvals and writes stay intact. Every result keeps its call id. This costs
+no model call and changes no stored message. If a provider refuses the
+context when there is no history to summarize, this can still free space
+on the first user turn. A run gets one overflow retry in total.
 
 An agent delivery is **at-least-once** where a function delivery is
 effectively-once: the loop's writes are incremental and the cursor advances
@@ -2206,7 +2265,7 @@ runs on the thread; the person's chat turns are all running), `spend_cap` on
 `provider_key_missing` on `422 validation` (the provider row has no key).
 
 `POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat` with
-`{"thread"?, "message", "messageId"?}`
+`{"thread"?, "message", "messageId"?, "effort"?}`
 opens or continues a thread and streams the loop: `application/x-ndjson`, one
 JSON object per line keyed by `kind` (`thread` first, `delta` carrying `text`
 per streamed token, `reasoning` carrying `text` per streamed piece of the
@@ -2243,6 +2302,35 @@ a second concurrent turn is refused `409 conflict` with the reason
 lease is taken over by the next continuation. A message that names its id is
 no second turn: sent to a thread a chat turn runs on, it joins that turn
 ([a message while a turn runs](#a-message-while-a-turn-runs)).
+
+### Chat effort
+
+Choose **Effort** beside the send button, or pass `effort` to the chat
+route (agents revision 9) or MCP chat tool (mcp revision 5). The choice
+applies to one new run. For example, send
+`{"message":"Trace the regression through the linked issues","effort":"high"}`.
+
+| Choice | Moss turns | Tool calls | Run deadline | Intended use |
+| --- | ---: | ---: | ---: | --- |
+| Default, field omitted | 16 | 48 | 600 s | The agent's usual behavior |
+| `low` | 4 | 12 | 120 s | A focused lookup with limited retries |
+| `medium` | 16 | 48 | 600 s | Several searches and verification |
+| `high` | 64 | 256 | 600 s | Extended investigation or implementation and checks |
+
+Low and Medium can only lower declared limits. High uses the agent's
+`budgets.highEffortMaxTurns` and `budgets.highEffortMaxToolCalls` where
+declared, otherwise the ordinary limits. Each optional ceiling must be at
+least its ordinary counterpart, up to 64 and 256 respectively (vocabulary
+dialect 9). The model receives guidance on how to spend its budget unless
+the agent disables engine guidance. These choices leave
+`params.reasoningEffort`, tool access, approval requirements, child
+budgets and spend controls unchanged. A longer run can cost more.
+
+The user message records its requested effort. Repeat a `messageId` with
+the same effort. A message sent during a running turn cannot change that
+turn's budget. Continue, an automatic resume, a trigger and a direct call
+all use the normal declaration. An explicit effort also holds during the
+deadline reserve. It never grants an extra turn or tool call.
 
 ### A message with its own id
 

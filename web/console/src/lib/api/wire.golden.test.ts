@@ -1174,6 +1174,7 @@ const agentMention: Shape<AgentMention> = {
 const chatRequest: Shape<ChatRequest> = {
   thread: false,
   message: true,
+  effort: false,
   messageId: false,
   repliesTo: false,
   timezone: false,

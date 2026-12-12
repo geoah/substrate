@@ -105,6 +105,7 @@ import {
 } from "@/lib/turn-outcome"
 import {
   attachThread,
+  CHAT_EFFORT_REVISION,
   continueThread,
   fetchEarlierThreadMessages,
   MESSAGE_DURING_RUN_REVISION,
@@ -121,6 +122,7 @@ import {
   type AgentEvent,
   type AgentResult,
   type ChatHandle,
+  type ChatRequest,
 } from "@/lib/api/agents"
 import { pendingApprovalsQueryOptions } from "@/lib/api/approvals"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
@@ -652,6 +654,12 @@ export function Conversation({
     ownIds &&
     Boolean(discovery.data) &&
     hasFeature(discovery.data, "agents", REPLY_IN_WORDS_REVISION)
+  const canSetEffort = hasFeature(
+    discovery.data,
+    "agents",
+    CHAT_EFFORT_REVISION
+  )
+  const [effort, setEffort] = useState<ChatRequest["effort"]>()
   // The question the next message answers in the person's own words, and
   // what it asked; `composerFocus` moves the cursor to the composer.
   const [replying, setReplying] = useState<{
@@ -1384,9 +1392,13 @@ export function Conversation({
   // Puts a message that started no turn back in the composer, unless
   // something was typed there since: then the notice shows it instead, so
   // neither is lost. Answers whether it went back.
-  function giveBack(message: string): boolean {
+  function giveBack(
+    message: string,
+    sentEffort?: ChatRequest["effort"]
+  ): boolean {
     if (draftRef.current.trim()) return false
     onDraft(message)
+    setEffort(sentEffort)
     return true
   }
 
@@ -1454,6 +1466,10 @@ export function Conversation({
     // A message sent again leaves what is being typed alone.
     if (!again && text === draft) onDraft("")
     const messageId = again?.messageId ?? (ownIds ? newMessageId() : undefined)
+    // Spend the choice on one message. Every retry, even after leaving the
+    // thread, uses that message's choice and leaves a new draft alone.
+    const sentEffort = again ? again.effort : canSetEffort ? effort : undefined
+    if (!again) setEffort(undefined)
     const sentContext = again
       ? again.context
       : context?.length
@@ -1548,6 +1564,7 @@ export function Conversation({
                 agent: to,
                 thread: sentTo,
                 messageId,
+                effort: sentEffort,
                 ...(sentContext && { context: sentContext }),
                 ...(sentReply && { repliesTo: sentReply }),
               },
@@ -1596,6 +1613,7 @@ export function Conversation({
         thread: sentTo || undefined,
         message,
         messageId,
+        effort: sentEffort,
         context: sentContext,
         repliesTo: sentReply,
         onEvent: (ev) => {
@@ -1648,7 +1666,7 @@ export function Conversation({
             kind: "refused",
             reason: refusalWords(err),
             message,
-            restored: giveBack(message),
+            restored: giveBack(message, sentEffort),
           })
         },
         onDone: () => {
@@ -1947,6 +1965,8 @@ export function Conversation({
       onChange={onDraft}
       focusOn={composerFocus}
       onSend={() => send()}
+      effort={effort}
+      onPickEffort={canSetEffort ? setEffort : undefined}
       onStop={streaming ? stop : undefined}
       stopping={stopping}
       agentId={agentId}

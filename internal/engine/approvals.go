@@ -20,7 +20,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"time"
 
@@ -192,35 +191,6 @@ func (l *agentLoop) dispatchApproval(ctx context.Context, c *toolRun, fn *vocabu
 // dispatchMCPApproval lands an llm/approval for a remote MCP tool call that
 // requires owner approval instead of dialing the remote server.
 func (l *agentLoop) dispatchMCPApproval(ctx context.Context, c *toolRun, tool *resolvedMCPTool, args map[string]any) (string, bool) {
-	row, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: tool.serverID})
-	if err != nil {
-		return toolError(err.Error()), false
-	}
-	if row == nil || row.DeletedAt != nil || !mcpServerEnabled(row) {
-		return toolError(fmt.Sprintf("mcp server %s is unavailable or disabled", tool.serverID)), false
-	}
-	if status := propString(row, "status"); status != mcpStatusConnected {
-		return toolError(fmt.Sprintf("mcp server %s is %s", tool.serverID, status)), false
-	}
-	rt, ok := findDiscoveredMCPTool(row, tool.remoteName)
-	if !ok {
-		return toolError(fmt.Sprintf("mcp tool %q is no longer present on server %s", tool.remoteName, row.ID)), false
-	}
-	pol := mcpPolicyMap(row)
-	prefix := mcpServerPrefix(row)
-	preset := propString(row, "preset")
-	var ceiling []string
-	for _, entry := range l.ag.MCPFrom {
-		if mcpServerMatchesPattern(entry.MCP, prefix, row.ID, preset) {
-			if len(entry.Tools) == 0 || slices.Contains(entry.Tools, rt.Name) {
-				ceiling = entry.Effect
-				break
-			}
-		}
-	}
-	if allowed, _, _ := evaluateMCPToolPolicy(pol, rt, ceiling); !allowed {
-		return toolError(fmt.Sprintf("mcp tool %q is blocked by policy on server %s", tool.remoteName, row.ID)), false
-	}
 	id, err := newID()
 	if err != nil {
 		return toolError(err.Error()), false
@@ -233,8 +203,9 @@ func (l *agentLoop) dispatchMCPApproval(ctx context.Context, c *toolRun, tool *r
 		msgRelThread: l.rootThread(),
 		"agent":      l.ag.Identity(),
 		"mcp": map[string]any{
-			"server": vocabulary.RecordPath(vocabulary.KindLLMMCPServer, tool.serverID),
-			"tool":   tool.remoteName,
+			"server":       vocabulary.RecordPath(vocabulary.KindLLMMCPServer, tool.serverID),
+			"tool":         tool.remoteName,
+			"targetDigest": tool.targetDigest,
 		},
 		"tool":       c.call.Name,
 		"toolCallId": c.call.ID,
@@ -365,11 +336,10 @@ func (ds *dataset) runApprovedCall(ctx context.Context, row *erow) (out string, 
 			tally:    &agentTally{effects: map[string]int{}},
 		},
 	}
-	run := &toolRun{}
 	if fnID := propRefID(row.Props["function"]); fnID == "" {
 		if mcpObj, ok := row.Props["mcp"].(map[string]any); ok {
-			out, ok = l.runApprovedMCPCall(ctx, run, mcpObj, args)
-			return out, ok, run.changes
+			out, ok = l.runApprovedMCPCall(ctx, mcpObj, args)
+			return out, ok, nil
 		}
 		return toolError("approval carries neither function nor mcp target"), false, nil
 	}
@@ -382,69 +352,23 @@ func (ds *dataset) runApprovedCall(ctx context.Context, row *erow) (out string, 
 		return toolError(err.Error()), false, nil
 	}
 	defer release()
+	run := &toolRun{}
 	out, ok = l.dispatchFunction(actx, run, fn, args)
 	return out, ok, run.changes
 }
 
-func (l *agentLoop) runApprovedMCPCall(ctx context.Context, run *toolRun, mcpObj, args map[string]any) (string, bool) {
+func (l *agentLoop) runApprovedMCPCall(ctx context.Context, mcpObj, args map[string]any) (string, bool) {
 	serverID := propRefID(mcpObj["server"])
 	remoteTool, _ := mcpObj["tool"].(string)
-	row, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: serverID})
+	row, tool, err := l.liveMCPTool(ctx, serverID, remoteTool)
 	if err != nil {
 		return toolError(err.Error()), false
 	}
-	if row == nil || row.DeletedAt != nil || !mcpServerEnabled(row) {
-		return toolError(fmt.Sprintf("mcp server %s is unavailable or disabled", serverID)), false
+	// Old cards have no verifiable destination. Ask for a fresh call.
+	if target, _ := mcpObj["targetDigest"].(string); target != tool.targetDigest {
+		return toolError("MCP target or policy changed after the approval was requested. Request a new approval."), false
 	}
-	if status := propString(row, "status"); status != mcpStatusConnected {
-		return toolError(fmt.Sprintf("mcp server %s is %s", serverID, status)), false
-	}
-	rt, ok := findDiscoveredMCPTool(row, remoteTool)
-	if !ok {
-		return toolError(fmt.Sprintf("mcp tool %q is no longer present on server %s", remoteTool, row.ID)), false
-	}
-	pol := mcpPolicyMap(row)
-	prefix := mcpServerPrefix(row)
-	preset := propString(row, "preset")
-	var matched bool
-	var effect, approval string
-	for _, entry := range l.ag.MCPFrom {
-		if !mcpServerMatchesPattern(entry.MCP, prefix, row.ID, preset) {
-			continue
-		}
-		if len(entry.Tools) > 0 && !slices.Contains(entry.Tools, rt.Name) {
-			continue
-		}
-		if allowed, ef, ap := evaluateMCPToolPolicy(pol, rt, entry.Effect); allowed {
-			matched = true
-			effect = ef
-			approval = ap
-			break
-		}
-	}
-	if !matched {
-		return toolError(fmt.Sprintf("mcp tool %q is no longer permitted by policy on server %s", remoteTool, row.ID)), false
-	}
-	serverLabel := propString(row, "label")
-	if serverLabel == "" {
-		serverLabel = prefix
-	}
-	timeoutSec := intFrom(pol["timeoutSeconds"])
-	if timeoutSec <= 0 {
-		timeoutSec = mcpDefaultTimeoutSec
-	}
-	tool := &resolvedMCPTool{
-		wireName:       mcpToolName(prefix, rt.Name),
-		serverID:       row.ID,
-		serverLabel:    serverLabel,
-		remoteName:     rt.Name,
-		description:    rt.Description,
-		effect:         effect,
-		approval:       approval,
-		maxResultBytes: intFrom(pol["maxResultBytes"]),
-		timeoutSeconds: timeoutSec,
-	}
-	return l.dispatchMCPTool(ctx, run, tool, args)
+	return l.callMCPTool(ctx, row, tool, args)
 }
 
 // reportApproval writes an approval's outcome in one transaction: its end
@@ -481,8 +405,13 @@ func (ds *dataset) reportApproval(ctx context.Context, row *erow, actor substrat
 		env["ok"] = ok
 		props["finishedAt"] = props["reportedAt"]
 		if ok {
-			env["output"] = parsed["output"]
-			props["output"] = parsed["output"]
+			output := parsed["output"]
+			if parsed["truncated"] == true {
+				// The result cap replaces the entire output envelope.
+				output = parsed
+			}
+			env["output"] = output
+			props["output"] = output
 		} else {
 			msg, _ := parsed["error"].(string)
 			if msg == "" {

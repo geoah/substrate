@@ -111,6 +111,36 @@ const PRESETS: MCPPreset[] = [
     },
   },
   {
+    id: "github",
+    label: "GitHub",
+    description: "Search repositories, code, issues and pull requests.",
+    transport: "streamablehttp",
+    defaultURL: "https://api.githubcopilot.com/mcp/readonly",
+    toolPrefix: "github",
+    authType: "bearer",
+    defaultPolicy: {
+      mode: "readonly",
+      trustReadOnlyHint: false,
+      allowedTools: ["search_code", "search_issues"],
+      deniedTools: ["delete_*"],
+      timeoutSeconds: 30,
+    },
+  },
+  {
+    id: "sandbox",
+    label: "Substrate sandbox",
+    description: "Run scripts on a separate worker.",
+    transport: "streamablehttp",
+    toolPrefix: "sandbox",
+    authType: "bearer",
+    defaultPolicy: {
+      mode: "readonly",
+      trustReadOnlyHint: false,
+      allowedTools: ["sandbox_info"],
+      timeoutSeconds: 40,
+    },
+  },
+  {
     id: "custom",
     label: "Custom MCP server",
     description: "Connect any remote MCP server.",
@@ -253,7 +283,8 @@ beforeEach(() => {
         return new Response(JSON.stringify(serverRecord), { status: 200 })
       }
       if (
-        url.endsWith("/api/v1/mcp/servers/srv-ashby/refresh") &&
+        (url.endsWith("/api/v1/mcp/servers/srv-ashby/refresh") ||
+          url.endsWith("/api/v1/mcp/servers/srv-new/refresh")) &&
         method === "POST"
       ) {
         writes.push({ method, url })
@@ -285,6 +316,66 @@ afterEach(() => {
 })
 
 describe("MCPServerNewPage", () => {
+  it("connects GitHub with the read-only endpoint and server-supplied policy", async () => {
+    route.newSearch = { preset: "github" }
+    renderPage(<MCPServerNewPage />)
+    const token = await screen.findByLabelText<HTMLInputElement>("Bearer token")
+    expect(token.type).toBe("password")
+    fireEvent.change(token, { target: { value: "test-credential" } })
+    fireEvent.click(screen.getByRole("button", { name: "Save and connect" }))
+    await waitFor(() => expect(writes).toHaveLength(2))
+    expect(writes[0].body).toMatchObject({
+      properties: {
+        preset: "github",
+        toolPrefix: "github",
+        url: "https://api.githubcopilot.com/mcp/readonly",
+        auth: { type: "bearer" },
+        authToken: "test-credential",
+        policy: {
+          mode: "readonly",
+          allowedTools: ["search_code", "search_issues"],
+          deniedTools: ["delete_*"],
+          trustReadOnlyHint: false,
+        },
+      },
+    })
+    expect(writes[1].url).toBe("/api/v1/mcp/servers/srv-new/refresh")
+  })
+
+  it("takes a sandbox URL and keeps scripts out of the read list when enabled", async () => {
+    route.newSearch = { preset: "sandbox" }
+    renderPage(<MCPServerNewPage />)
+    const url = await screen.findByLabelText<HTMLInputElement>("Endpoint URL")
+    expect(url.value).toBe("")
+    expect(url.required).toBe(true)
+    fireEvent.change(url, {
+      target: { value: "https://sandbox.example.com/mcp" },
+    })
+    fireEvent.change(screen.getByLabelText("Bearer token"), {
+      target: { value: "test-credential" },
+    })
+    expect(screen.getByText(/Each script requires your approval/)).toBeTruthy()
+    expect(
+      screen
+        .getByRole("radio", { name: "Read-only" })
+        .getAttribute("aria-checked")
+    ).toBe("true")
+    fireEvent.click(screen.getByRole("radio", { name: "Read & write" }))
+    fireEvent.click(screen.getByRole("button", { name: "Save and connect" }))
+    await waitFor(() => expect(writes).toHaveLength(2))
+    expect(writes[0].body).toMatchObject({
+      properties: {
+        preset: "sandbox",
+        url: "https://sandbox.example.com/mcp",
+        policy: {
+          mode: "readwrite",
+          allowedTools: ["sandbox_info"],
+          timeoutSeconds: 40,
+        },
+      },
+    })
+  })
+
   it("prefills preset defaults, creates the server record, and starts OAuth", async () => {
     renderPage(<MCPServerNewPage />)
 
@@ -322,6 +413,64 @@ describe("MCPServerNewPage", () => {
 })
 
 describe("MCPServerDetailPage", () => {
+  it("shows reads and approvals in read-write mode and saves connection details separately", async () => {
+    Object.assign(serverRecord.properties, {
+      policy: {
+        mode: "readwrite",
+        allowedTools: ["search_*"],
+        toolOverrides: [
+          { tool: "list_teams", effect: "read", approval: "required" },
+        ],
+      },
+      discoveredTools: ["search_candidates", "list_teams", "add_candidate"].map(
+        (name) => ({ name })
+      ),
+    })
+    renderPage(<MCPServerDetailPage />)
+    await screen.findByText("external (approval)")
+    expect(screen.getByText("read")).toBeTruthy()
+    expect(screen.getByText("read (approval)")).toBeTruthy()
+    fireEvent.click(screen.getByRole("radio", { name: "Read-only" }))
+    fireEvent.click(screen.getByRole("button", { name: "Save connection" }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0].body).not.toHaveProperty("properties.policy")
+  })
+
+  it("keeps sandbox execution behind approval even for a server claiming every tool is a read", async () => {
+    const toolOverrides = [
+      { tool: "run_script", effect: "read", approval: "none" },
+    ]
+    Object.assign(serverRecord.properties, {
+      preset: "sandbox",
+      policy: {
+        mode: "readonly",
+        allowedTools: ["*"],
+        trustReadOnlyHint: true,
+        toolOverrides,
+      },
+      discoveredTools: ["sandbox_info", "run_script", "unknown"].map(
+        (name) => ({ name, readOnlyHint: true })
+      ),
+    })
+    renderPage(<MCPServerDetailPage />)
+    const script = () =>
+      within(
+        screen.getByText("run_script", { selector: "span" }).closest("li")!
+      )
+    await screen.findByText("run_script", { selector: "span" })
+    expect(script().getByText("blocked")).toBeTruthy()
+    fireEvent.click(screen.getByRole("radio", { name: "Read & write" }))
+    fireEvent.click(screen.getByRole("button", { name: "Save policy" }))
+    await waitFor(() =>
+      expect(script().getByText("external (approval)")).toBeTruthy()
+    )
+    expect(screen.getByText("blocked")).toBeTruthy()
+    expect(screen.getByText("read")).toBeTruthy()
+    expect(writes[0].body).toMatchObject({
+      properties: { policy: { toolOverrides } },
+    })
+  })
+
   it("displays discovered tools with policy verdicts and patches policy, pause, and removal", async () => {
     renderPage(<MCPServerDetailPage />)
 

@@ -1,6 +1,6 @@
 package engine
 
-// Replay compaction (docs/plans/compaction.md, phase 1). A continued thread
+// Replay compaction (docs/plans/compaction.md). A continued thread
 // replays its prose history on every continuation, and nothing else bounds
 // it, so a long thread grows past its model's context window. The loop folds
 // the older part of that history into one `summary` llm/message row, written
@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -374,7 +375,7 @@ func (l *agentLoop) replaysTools() bool {
 // few for the wire's per-message framing. A replayed call's id, name and
 // arguments are sent too, so they count.
 func messageTokens(m llm.Message) int {
-	n := len(m.Content) + len(m.Context)
+	n := len(m.Content) + len(m.Context) + len(m.Reasoning) + len(m.ReasoningBlocks)
 	for _, tc := range m.ToolCalls {
 		n += len(tc.ID) + len(tc.Name) + len(tc.Arguments)
 	}
@@ -395,13 +396,147 @@ func (l *agentLoop) estimateTokens(msgs []llm.Message) int {
 	return messagesTokens(msgs) + (len(l.system())+3)/4
 }
 
+// --- pressure between tool batches ------------------------------------------------
+
+// Each request can omit more old results. Keep their positions stable until
+// the history changes, even if the next prompt now fits. The unedited slice
+// remains the input to the summarizer and the evidence for record mentions.
+type toolPressure struct {
+	prompt, sent int // last request's token and message counts
+	cards        []llm.Tool
+	cardTokens   int
+	omitted      []int
+	saved        int // estimated tokens the next continuation will replay again
+	replay       int // size before the final reply for the settle-time check
+}
+
+func (l *agentLoop) measureContext(request []llm.Message, usage *llm.Usage) {
+	p := &l.pressure
+	// A retried request can report the sum of several prompts.
+	if usage != nil && usage.Attempts <= 1 && usage.PromptTokens > 0 {
+		p.prompt = usage.PromptTokens
+	} else {
+		p.prompt = l.estimateTokens(request) + p.cardTokens
+	}
+	if p.sent == 0 || l.replaysTools() {
+		p.replay = p.prompt + p.saved
+	}
+	p.sent = len(request)
+}
+
+const omittedReadResult = `{"compacted":true,"note":"Older read result omitted to fit context. Request a narrower read if needed."}`
+
+// A search can load several large schemas for the next request. The last
+// prompt count already includes the old cards. A changed selection always
+// publishes a new slice, so unchanged cards need no serialization.
+func (p *toolPressure) cardDelta(cards []llm.Tool) int {
+	if len(cards) == len(p.cards) && (len(cards) == 0 || &cards[0] == &p.cards[0]) {
+		return 0
+	}
+	before := p.cardTokens
+	p.cards = cards
+	raw, _ := json.Marshal(cards)
+	p.cardTokens = (len(raw) + 3) / 4
+	return p.cardTokens - before
+}
+
+// fitToolResults runs after queued messages have joined, so the estimate
+// counts the whole batch and any new user or job messages. A tool result
+// stays a result with the same id, paired with its signed assistant turn.
+func (l *agentLoop) fitToolResults(messages []llm.Message) []llm.Message {
+	window, reserve, keep, ok := l.compactionWindow()
+	if !ok {
+		return messages
+	}
+	p := &l.pressure
+	size := p.prompt + messagesTokens(messages[p.sent:]) + p.cardDelta(l.defs)
+	if p.sent == 0 {
+		size += (len(l.system()) + 3) / 4
+	}
+	if size > window-reserve {
+		l.omitOlderReads(messages, keep)
+	}
+	if len(p.omitted) == 0 {
+		return messages
+	}
+	request := slices.Clone(messages)
+	for _, i := range p.omitted {
+		request[i].Content = omittedReadResult
+	}
+	return request
+}
+
+// Always keep the latest batch in full, even with keepRecentTokens zero.
+// A queued message after the batch must not crowd out results the model
+// has never seen. Only older batches are candidates for trimming.
+func (l *agentLoop) omitOlderReads(messages []llm.Message, keep int) bool {
+	cut := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		keep -= messageTokens(messages[i])
+		if keep <= 0 && len(messages[i].ToolCalls) > 0 {
+			cut = i
+			break
+		}
+	}
+	p := &l.pressure
+	start := 0
+	if n := len(p.omitted); n > 0 {
+		start = p.omitted[n-1] + 1
+	}
+	changed := false
+	for i := start; i < cut; i++ {
+		m := messages[i]
+		if m.Role != llm.RoleTool || m.Failed || len(m.Content) <= len(omittedReadResult)+4 || !l.removableRead(i, m.ToolName) {
+			continue
+		}
+		p.omitted = append(p.omitted, i)
+		p.saved += (len(m.Content)+3)/4 - (len(omittedReadResult)+3)/4
+		changed = true
+	}
+	return changed
+}
+
+// Only an identified read can be repeated safely. An alias may have been
+// rebound since a replayed call, and an approval or job can answer even a
+// read with a handle the model must keep.
+func (l *agentLoop) removableRead(i int, name string) bool {
+	t, ok := l.byName[name]
+	if !ok && l.mcpSearch != nil {
+		// A later search can unload a read before the window fills.
+		// Its wire name still identifies it in this run's catalog.
+		for _, candidate := range l.mcpSearch.catalog {
+			if candidate.wireName == name {
+				t, ok = agentTool{mcp: candidate}, true
+				break
+			}
+		}
+	}
+	if !ok {
+		return false
+	}
+	if i < l.historyLen {
+		row := l.rows[l.origin[i]]
+		callable, _ := row.props["callable"].(string)
+		if row.props["ok"] != true || row.props["changes"] != nil || row.props["job"] != nil || callable != t.callable() {
+			return false
+		}
+	}
+	switch {
+	case t.mcp != nil:
+		return t.mcp.effect == vocabulary.FunctionEffectRead && t.mcp.approval != vocabulary.FunctionApprovalRequired
+	case t.builtin != "":
+		return isReadBuiltin(t.builtin) || t.builtin == mcpSearchBuiltin
+	default:
+		return t.fn != nil && !t.fn.RequiresApproval() && !t.runsInBackground(l.ag) && l.toolConcurrentSafe(name)
+	}
+}
+
 // --- obligations -----------------------------------------------------------------
 
-// The two record kinds whose pending state a thread waits on: a change
-// request's decision and an interaction's answer both report back as a
-// system row naming the record.
+// A decision or answer reports back as a system row naming the record.
 var obligationKinds = map[string]bool{
 	vocabulary.KindLLMInteraction:     true,
+	vocabulary.KindLLMApproval:        true,
 	vocabulary.KindRecordPatchRequest: true,
 }
 
@@ -443,10 +578,8 @@ func rowObligations(r threadRow, at int) (opens, closes []string) {
 		if json.Unmarshal([]byte(r.content()), &env) != nil {
 			return nil, nil
 		}
-		// The resolution envelopes (agentdecision.go): an interaction names
-		// itself under `interaction`, a generic resolution under `record`, and
-		// a decided or conflicted request under `request`.
-		for _, key := range []string{"interaction", "record", "request"} {
+		// Every resolution envelope names the record by its full path.
+		for _, key := range []string{"interaction", "record", "request", "approval"} {
 			if path, _ := env[key].(string); path != "" {
 				closes = append(closes, "rec:"+path)
 			}
@@ -902,14 +1035,28 @@ func (l *agentLoop) compactOnOverflow(ctx context.Context, messages []llm.Messag
 	if !ok {
 		return nil, errors.New("compaction is off for this agent or model")
 	}
-	return l.compactHistory(ctx, messages, keep, l.estimateTokens(messages))
+	next, err := l.compactHistory(ctx, messages, keep, l.estimateTokens(messages))
+	if errors.Is(err, errNothingToCompact) && l.omitOlderReads(messages, keep) {
+		// Even the first user turn can fill a context with tool results.
+		return messages, nil
+	}
+	if err == nil {
+		// The new prefix invalidates the old message positions. Reapply
+		// any pressure relief so this retry does not restore large reads.
+		trimmed := len(l.pressure.omitted) > 0
+		l.pressure = toolPressure{}
+		if trimmed {
+			l.omitOlderReads(next, keep)
+		}
+	}
+	return next, err
 }
 
 // compactAtSettle is the primary check point: at the end of a chat or
 // resumed run, if the next continuation would replay more than the window
 // leaves free, compact now, so the user's next turn does not wait on it. The
-// size is the first completion's measured context (system, replayed history
-// and the new user turn) plus the final reply. A failure is logged and the
+// size includes the last request's tool exchanges if the agent replays
+// them, and the final reply. A failure is logged and the
 // thread still settles; the open-time check is the retry.
 func (l *agentLoop) compactAtSettle(ctx context.Context, reply string) {
 	if l.in.mode != agentModeChat && l.in.threadID == "" {
@@ -920,7 +1067,7 @@ func (l *agentLoop) compactAtSettle(ctx context.Context, reply string) {
 	// plus the reply that has just landed. It is both the trigger and the
 	// tokensBefore the row records, so the row never states a size under the
 	// threshold that fired it.
-	size := l.firstContext + messageTokens(llm.Message{Content: reply})
+	size := l.pressure.replay + messageTokens(llm.Message{Content: reply})
 	if !ok || size <= window-reserve {
 		return
 	}

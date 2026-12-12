@@ -291,6 +291,10 @@ type ChatInput struct {
 	// Thread continues an existing thread; empty or absent opens one.
 	Thread  string `json:"thread,omitempty"`
 	Message string `json:"message"`
+	// Effort selects the work budget of a new chat run (low, medium or
+	// high). Omitted keeps the declared limits. A queued message cannot
+	// change the budget of the run it joins.
+	Effort string `json:"effort,omitempty"`
 	// MessageID is the id the client chooses for this message (decision
 	// 0312): the engine writes the user row under it, and a request that
 	// repeats it writes nothing and runs nothing, so a send whose answer was

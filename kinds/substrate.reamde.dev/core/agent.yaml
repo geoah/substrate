@@ -24,7 +24,8 @@ data:
   # (decision record 0242).
   # 34: `toolsFrom` adds `mcp`, `tools`, and `effect` alongside `functions`.
   # 35: `voice`, optional live bidirectional audio configuration.
-  version: 35
+  # 36: optional ceilings for high-effort chat runs.
+  version: 36
   purpose: internal
   names:
     singular: agent
@@ -227,6 +228,18 @@ data:
           min: 1
           max: 256
           description: tool calls the loop may spend
+        highEffortMaxTurns:
+          type: int
+          min: 1
+          max: 64
+          description: turn limit for an explicit high-effort chat, at least
+            maxTurns
+        highEffortMaxToolCalls:
+          type: int
+          min: 1
+          max: 256
+          description: tool call limit for an explicit high-effort chat, at
+            least maxToolCalls
         deadlineSeconds:
           type: int
           min: 1
@@ -261,7 +274,7 @@ data:
             how many tool calls of one response may run at once, 4 when absent;
             only reads and calls that write nothing run together, and 1 runs
             every call in turn
-        # Not a bound on one invocation like the seven above: the engine holds
+        # Not a bound on one invocation like the limits above: the engine holds
         # the agent's next run once the rolling window's spend reaches it
         # (decision 0149). Spend is each root run's recorded cost, its
         # sub-agents' included. At the cap the agent's triggers hold their

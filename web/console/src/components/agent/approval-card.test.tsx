@@ -116,6 +116,25 @@ it("shows what would run and approves with the state alone", async () => {
   })
 })
 
+it("shows the remote server, tool and exact script as plain text", async () => {
+  const server = "substrate.reamde.dev/llm/mcpserver/worker-1"
+  const script = 'for i in one two\ndo\n  echo "<b>$i</b>"\ndone\n'
+  serve(
+    approval("pending", {
+      function: undefined,
+      tool: "worker_run_script",
+      mcp: { server: { ref: server }, tool: "run_script" },
+      arguments: { script },
+    })
+  )
+  renderCard()
+  expect(await screen.findByText("run_script")).toBeTruthy()
+  expect(screen.getByText(server)).toBeTruthy()
+  const code = screen.getByText(/for i in one two/, { selector: "code" })
+  expect(code.textContent).toBe(script)
+  expect(code.childElementCount).toBe(0)
+})
+
 it("declines with the state alone", async () => {
   serve(approval("pending"))
   renderCard()

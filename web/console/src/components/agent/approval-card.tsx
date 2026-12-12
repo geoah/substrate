@@ -127,8 +127,18 @@ export function ApprovalCard({ id }: { id: string }) {
       <div className="flex flex-col gap-0.5 text-[13px]">
         <span>
           {agentWord(view.agent)} {pending ? "wants" : "asked"} to run{" "}
-          <span className="font-mono text-[12.5px]">{view.tool}</span>
+          <span className="font-mono text-[12.5px] [overflow-wrap:anywhere]">
+            {view.mcp?.tool ?? view.tool}
+          </span>
         </span>
+        {view.mcp && (
+          <span className="text-muted-foreground">
+            MCP server{" "}
+            <code className="text-[12.5px] [overflow-wrap:anywhere]">
+              {view.mcp.server}
+            </code>
+          </span>
+        )}
         {description && (
           <span className="[overflow-wrap:anywhere] text-muted-foreground">
             {description}
@@ -141,7 +151,13 @@ export function ApprovalCard({ id }: { id: string }) {
             <div key={a.name} className="contents">
               <dt className="text-muted-foreground">{a.label}</dt>
               <dd className="max-h-48 min-w-0 overflow-y-auto [overflow-wrap:anywhere] whitespace-pre-wrap">
-                {a.value}
+                {view.mcp?.tool === "run_script" && a.name === "script" ? (
+                  <code className="font-mono whitespace-pre-wrap">
+                    {a.value}
+                  </code>
+                ) : (
+                  a.value
+                )}
               </dd>
             </div>
           ))}

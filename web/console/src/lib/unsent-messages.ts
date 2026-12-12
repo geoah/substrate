@@ -7,6 +7,7 @@
 
 import { useSyncExternalStore } from "react"
 
+import type { ChatRequest } from "@/lib/api/agents"
 import { getRepository } from "@/lib/api/session"
 
 /** How long the chat waits before each time it sends an unanswered message
@@ -22,6 +23,7 @@ export interface SentRequest {
   /** The thread it continued; empty for a message that opens a chat. */
   thread: string
   messageId: string
+  effort?: ChatRequest["effort"]
   context?: string[]
   /** The question the message answers in the person's own words. */
   repliesTo?: string

@@ -354,8 +354,8 @@ var featureTable = []feature{
 	// `resolvedBy` and `decidedBy` (decision 0327). Revision 8: the tool
 	// events say when the call's own dispatch started and ended,
 	// `startedAt` and `finishedAt`, by the server's clock, and a tool row
-	// says the same in `ran`.
-	{name: "agents", stability: substrate.StabilityExperimental, revision: 8, surfaces: []string{surfaceREST}, routes: []string{
+	// says the same in `ran`. Revision 9 adds optional chat effort.
+	{name: "agents", stability: substrate.StabilityExperimental, revision: 9, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
 		"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
@@ -368,7 +368,8 @@ var featureTable = []feature{
 	// writers as a type of actor or a list of them (decision 0290). Revision
 	// 4: the overview names the repository's own namespace, `ownNamespace`,
 	// and every own kind it lists is under it (decision 0259).
-	{name: "mcp", stability: substrate.StabilityExperimental, revision: 4, surfaces: []string{surfaceMCP}, routes: []string{
+	// Revision 5 lets the chat tool select effort.
+	{name: "mcp", stability: substrate.StabilityExperimental, revision: 5, surfaces: []string{surfaceMCP}, routes: []string{
 		"* /mcp",
 		"GET /.well-known/oauth-protected-resource/mcp",
 	}},

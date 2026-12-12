@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -288,6 +289,7 @@ func (ds *dataset) completeMCPOAuth(ctx context.Context, st oauthflow.State, cod
 	if nextSession == nil {
 		nextSession = map[string]any{}
 	}
+	nextSession["grantId"] = rand.Text()
 	if !tok.Expiry.IsZero() {
 		nextSession["expiresAt"] = tok.Expiry.UTC().Format(time.RFC3339Nano)
 	} else {
@@ -295,10 +297,11 @@ func (ds *dataset) completeMCPOAuth(ctx context.Context, st oauthflow.State, cod
 	}
 
 	props := map[string]any{
-		"oauthAccessToken": tok.AccessToken,
-		"oauthSession":     nextSession,
-		"lastError":        nil,
-		"status":           mcpStatusConnected,
+		"oauthAccessToken":  tok.AccessToken,
+		"oauthRefreshToken": nil,
+		"oauthSession":      nextSession,
+		"lastError":         nil,
+		"status":            mcpStatusConnected,
 	}
 	resStr, _ := nextSession["resource"].(string)
 	if aligned := alignMCPEndpointURL(propString(row, "url"), resStr); aligned != "" && aligned != propString(row, "url") {
@@ -308,7 +311,13 @@ func (ds *dataset) completeMCPOAuth(ctx context.Context, st oauthflow.State, cod
 		props["oauthRefreshToken"] = tok.RefreshToken
 	}
 
-	if err := ds.patchMCPOAuthSystem(ctx, account, props); err != nil {
+	// Serialize the grant change with refreshes of the previous grant.
+	// The discovery below needs this same lock to read the new token.
+	mu := ds.mcpOAuthLock(account.ID)
+	mu.Lock()
+	err = ds.patchMCPOAuthSystem(ctx, account, props)
+	mu.Unlock()
+	if err != nil {
 		return err
 	}
 
@@ -336,6 +345,9 @@ func (ds *dataset) ensureMCPTokenFresh(ctx context.Context, row *erow) (string, 
 	}
 	if fresh == nil || fresh.DeletedAt != nil {
 		return "", fmt.Errorf("%w: mcpserver %s", substrate.ErrNotFound, row.ID)
+	}
+	if mcpConnectionDigest(fresh) != mcpConnectionDigest(row) {
+		return "", fmt.Errorf("%w: mcpserver %s connection changed during authorization", substrate.ErrConflict, row.ID)
 	}
 	accessTok, err := ds.openSecretValue(ctx, propString(fresh, "oauthAccessToken"))
 	if err != nil {

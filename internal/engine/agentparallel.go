@@ -123,7 +123,7 @@ func (l *agentLoop) toolConcurrentSafe(name string) bool {
 	case tool.sub != nil:
 		return len(effectiveEmit(tool.sub.Emit, l.emit, true)) == 0
 	case tool.mcp != nil:
-		return tool.mcp.effect == vocabulary.FunctionEffectRead
+		return tool.mcp.effect == vocabulary.FunctionEffectRead && tool.mcp.approval != vocabulary.FunctionApprovalRequired
 	default:
 		fn := tool.fn
 		caps := fn.Caps

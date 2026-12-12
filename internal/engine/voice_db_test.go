@@ -1259,3 +1259,70 @@ func TestVoiceAgentEndsSessionAfterSignOff(t *testing.T) {
 		t.Fatalf("thread did not settle at %q: %+v", last, props)
 	}
 }
+
+func TestVoiceScriptApprovalNeedsChat(t *testing.T) {
+	var up *fakeLiveSession
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(func(_ context.Context, cfg live.Config) (live.Session, error) {
+		up = newFakeLiveSession(cfg)
+		return up, nil
+	}))
+	ctx := t.Context()
+	mustPatchInternal(t, ds, typeProvider, "gemini", map[string]any{"apiKey": "test-gemini"})
+	mustPutInternal(t, ds, substrate.PutInput{
+		Kind: vocabulary.KindLLMMCPServer, ID: "worker", Properties: map[string]any{"url": "https://example.com/mcp", "preset": "sandbox"},
+	})
+	sess, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossID, substrate.VoiceSessionRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sess.Close() }()
+	ag, err := ds.registry().ResolveAgent(mossID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop := &agentLoop{
+		ds: ds, ag: ag, actor: substrate.Actor(ag.Actor()), threadID: sess.Ready().ThreadID,
+		in: agentInvocation{tally: &agentTally{effects: map[string]int{}}},
+	}
+	call := &toolRun{call: llm.ToolCall{Name: "mcp_worker_run_script_2", ID: "script"}}
+	tool := &resolvedMCPTool{serverID: "worker", remoteName: "run_script", targetDigest: "test"}
+	out, ok := loop.dispatchMCPApproval(substrate.WithOnBehalfOf(ctx, substrate.ActorPerson), call, tool,
+		map[string]any{"script": strings.Repeat("echo private\n", 30)})
+	if !ok {
+		t.Fatal(out)
+	}
+	var id string
+	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
+		if ev["type"] != "approval.pending" {
+			return false
+		}
+		if ev["summary"] != voiceScriptReview {
+			t.Fatalf("voice should direct the owner to chat without reading the script: %v", ev)
+		}
+		id, _ = ev["id"].(string)
+		return true
+	})
+	waitFor(t, "script review announcement", func() bool {
+		item, ok := sess.(*voiceSession).gate.newestAnnounced()
+		return ok && item.id == id
+	})
+	if notes := strings.Join(up.texts(), " "); !strings.Contains(notes, voiceScriptReview) || strings.Contains(notes, "echo private") || strings.Contains(notes, "yes to approve") {
+		t.Fatalf("unexpected script announcement: %s", notes)
+	}
+	err = sess.SendControl(map[string]any{"type": "approval.decide", "id": id, "decision": "approve"})
+	if !errors.Is(err, substrate.ErrForbidden) {
+		t.Fatalf("approval through the voice control socket: %v", err)
+	}
+	up.push(live.Event{Kind: live.EventInputTranscript, Text: "Yes, approve it", Final: true})
+	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
+		msg, _ := ev["message"].(string)
+		return ev["type"] == "error" && strings.Contains(msg, voiceScriptReview)
+	})
+	if approvalRow(t, ds, id).States[propApprovalState] != approvalPending {
+		t.Fatal("a voice decision approved a script")
+	}
+	up.push(live.Event{Kind: live.EventInputTranscript, Text: "No, deny it", Final: true})
+	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
+		return ev["type"] == "approval.resolved" && ev["id"] == id && ev["to"] == approvalDenied
+	})
+}
