@@ -329,3 +329,130 @@ func TestBrandShell(t *testing.T) {
 		})
 	}
 }
+
+func TestSiteCleanHTMLURLs(t *testing.T) {
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "escape.html"), []byte("<h1>escaped</h1>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for rel, body := range map[string]string{
+		"site.yaml":        "name: Example\n",
+		"privacy.html":     "<h1>Privacy</h1>",
+		"legal/terms.html": "<h1>Terms</h1>",
+		"README":           "<html>raw</html>",
+		"README.html":      "<h1>README HTML</h1>",
+		".hidden.html":     "<h1>hidden</h1>",
+		"missing.svg.html": "<h1>not an svg</h1>",
+		"docs/guide.html":  "<h1>Guide</h1>",
+		"docs.html":        "<h1>Docs Index</h1>",
+	} {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(outside, "escape.html"), filepath.Join(dir, "escape.html")); err != nil {
+		t.Fatal(err)
+	}
+	s, err := site.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := siteHandler(t, s)
+
+	for target, want := range map[string]struct{ ctype, body string }{
+		"/site/privacy":      {"text/html; charset=utf-8", "<h1>Privacy</h1>"},
+		"/site/privacy.html": {"text/html; charset=utf-8", "<h1>Privacy</h1>"},
+		"/site/legal/terms":  {"text/html; charset=utf-8", "<h1>Terms</h1>"},
+		"/site%2Fprivacy":    {"text/html; charset=utf-8", "<h1>Privacy</h1>"},
+		"/site/docs":         {"text/html; charset=utf-8", "<h1>Docs Index</h1>"},
+		// Exact extensionless file wins over sibling .html and is never sniffed.
+		"/site/README":      {"application/octet-stream", "<html>raw</html>"},
+		"/site/README.html": {"text/html; charset=utf-8", "<h1>README HTML</h1>"},
+	} {
+		rec := serve(h, http.MethodGet, target, nil)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: status = %d, want 200", target, rec.Code)
+			continue
+		}
+		if rec.Header().Get("Content-Type") != want.ctype {
+			t.Errorf("%s: Content-Type = %q, want %q", target, rec.Header().Get("Content-Type"), want.ctype)
+		}
+		if rec.Body.String() != want.body {
+			t.Errorf("%s: body = %q, want %q", target, rec.Body.String(), want.body)
+		}
+		for k, v := range map[string]string{
+			"X-Content-Type-Options":  "nosniff",
+			"Cache-Control":           "no-cache",
+			"Content-Security-Policy": sitePolicy,
+		} {
+			if got := rec.Header().Get(k); got != v {
+				t.Errorf("%s: %s = %q, want %q", target, k, got, v)
+			}
+		}
+		if rec.Header().Get("ETag") == "" || rec.Header().Get("Last-Modified") == "" {
+			t.Errorf("%s: want an ETag and a Last-Modified, got %v", target, rec.Header())
+		}
+	}
+
+	// HEAD and conditional revalidation work on the clean URL.
+	rec := serve(h, http.MethodHead, "/site/privacy", nil)
+	if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
+		t.Fatalf("HEAD /site/privacy: status = %d, body %d bytes; want 200 and no body", rec.Code, rec.Body.Len())
+	}
+	if rec.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+		t.Fatalf("HEAD /site/privacy: Content-Type = %q, want text/html; charset=utf-8", rec.Header().Get("Content-Type"))
+	}
+	rec = serve(h, http.MethodGet, "/site/privacy", map[string]string{"If-None-Match": rec.Header().Get("ETag")})
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("If-None-Match /site/privacy: status = %d, want 304", rec.Code)
+	}
+
+	// Refusals: dotfiles, paths with an extension, trailing slashes, symlink escapes and non-GET/HEAD methods.
+	for _, target := range []string{
+		"/site/.hidden",
+		"/site/missing.svg",
+		"/site/privacy/",
+		"/site/escape",
+	} {
+		rec := serve(h, http.MethodGet, target, nil)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status = %d, want 404", target, rec.Code)
+		}
+		if strings.Contains(rec.Body.String(), "console") || strings.Contains(rec.Body.String(), "escaped") {
+			t.Errorf("%s: body = %q, leaked content", target, rec.Body.String())
+		}
+	}
+	rec = serve(h, http.MethodPost, "/site/privacy", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("POST /site/privacy: status = %d, want 404", rec.Code)
+	}
+}
+
+func TestSiteFaviconDoesNotFallbackToHTML(t *testing.T) {
+	dir := t.TempDir()
+	for rel, body := range map[string]string{
+		"site.yaml": "name: Example\nlogo: logo\n",
+		"logo":      "raw-logo",
+		"logo.html": "<h1>not an icon</h1>",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, rel), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := site.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "logo")); err != nil {
+		t.Fatal(err)
+	}
+	rec := serve(siteHandler(t, s), http.MethodGet, "/favicon.ico", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("/favicon.ico: status = %d, want 404 (must not fall back to logo.html)", rec.Code)
+	}
+}
