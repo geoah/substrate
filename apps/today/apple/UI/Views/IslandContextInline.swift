@@ -178,7 +178,6 @@ struct IslandContextActionsBar: View {
     var recordPath: String?
     var title: String
     var defaultScope: String
-    var defaultProject: String? = nil
     var primaryTaskID: String? = nil
     var primaryListID: String? = nil
     var existingMossThread: String? = nil
@@ -209,7 +208,7 @@ struct IslandContextActionsBar: View {
                     }
                 }
 
-                ForEach(actions) { action in
+                ForEach(actions.filter { ($0.id != "work-reply" && $0.id != "work-evidence") || investigation($0) != nil }) { action in
                     if action.kind == .openurl {
                         let isPR = action.url?.contains("/pull/") == true
                         IslandExternalLinkChip(
@@ -239,6 +238,16 @@ struct IslandContextActionsBar: View {
         }
     }
 
+    private func investigation(_ action: ContextAttachment.Action) -> ChatDoor? {
+        guard pane.draftChat != nil, let target = recordPath, target.hasPrefix(TodayKinds.task + "/"),
+            let context = app.island.taskContexts[String(target.dropFirst(TodayKinds.task.count + 1))]
+        else { return nil }
+        for offer in context.offers where offer.version == action.payload?["taskVersion"]?.int {
+            if case let .conversation(door) = offer.destination, door.agent == TodayKinds.investigator { return door }
+        }
+        return nil
+    }
+
     private func execute(_ action: ContextAttachment.Action) {
         switch action.kind {
         case .copytext:
@@ -264,6 +273,19 @@ struct IslandContextActionsBar: View {
                 about.append(path)
                 if about.count >= 8 { break }
             }
+            if action.id == "work-reply" || action.id == "work-evidence" {
+                guard let target = recordPath, target.hasPrefix(TodayKinds.task + "/"),
+                    let prompt = action.prompt, let draftChat = pane.draftChat
+                else { return }
+                let task = String(target.dropFirst(TodayKinds.task.count + 1))
+                guard let card = app.island.taskContexts[task]?.attachments.first,
+                    card.target == target, card.id == "work-" + task, card.phase == .live, card.status == .ready,
+                    card.actions.contains(action)
+                else { return }
+                guard let door = investigation(action) else { return }
+                draftChat(door, prompt)
+                return
+            }
             let baseDoor = app.pane.composer.chat
             let existingThread = existingMossThread.flatMap { $0.isEmpty ? nil : $0 }
             let door = ChatDoor(
@@ -285,7 +307,7 @@ struct IslandContextActionsBar: View {
             let prompt = [action.prompt ?? fallbackPrompt, action.summary].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
             pane.openChatDraft(door, prompt: prompt)
         case .t3start:
-            let project = action.payload?["project"]?.text ?? defaultProject ?? "default"
+            guard let project = action.payload?["project"]?.text, !project.isEmpty else { return }
             let prompt = action.prompt ?? action.payload?["prompt"]?.text ?? title
             let taskID = action.payload?["taskId"]?.text ?? primaryTaskID
             let listID = action.payload?["listId"]?.text ?? primaryListID

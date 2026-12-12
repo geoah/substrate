@@ -29,6 +29,8 @@ public struct Conversation: Controller, Equatable {
         /// The draft written for the person: an opener they picked. The
         /// field takes it.
         case fill(String)
+        /// An explicitly requested brief, added to the composer without sending.
+        case appendDraft(String)
         /// What dictation heard, landing after the draft. The field takes it.
         case heard(String)
         /// The records the conversation is about, said by an app that
@@ -417,6 +419,11 @@ public struct Conversation: Controller, Equatable {
         case let .draft(text): return text == state.draft ? [] : [Event(.drafted(text))]
         case let .draftLeft(text): return text == state.draft && text == state.carried ? [] : [Event(.rested(text))]
         case let .fill(text): return [Event(.filled(text))]
+        case let .appendDraft(text):
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                state.draft != text, !state.draft.hasSuffix("\n\n" + text)
+            else { return [] }
+            return [Event(.rested(state.draft.isEmpty ? text : state.draft + "\n\n" + text))]
         case let .heard(words):
             return words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [Event(.heard(words))]
         case let .about(records):

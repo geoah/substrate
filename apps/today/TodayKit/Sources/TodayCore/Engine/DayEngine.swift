@@ -26,6 +26,7 @@ public struct DayEngine: Sendable {
     let priorities: [ListItem]
     let priorityOrderByListID: [String: Int]
     let relationsByPath: [String: [MemoryRelation]]
+    let closureSuggestionsByTarget: [String: Suggestion]
     let flagSuggestionsByTarget: [String: Suggestion]
     let listSuggestionsByTarget: [String: Suggestion]
     let scheduledActionsBySubjectKey: [String: [ScheduledActionItem]]
@@ -73,10 +74,13 @@ public struct DayEngine: Sendable {
 
         var flagSugs: [String: Suggestion] = [:]
         var listSugs: [String: Suggestion] = [:]
+        var closures: [String: Suggestion] = [:]
         for sug in day.suggestions {
+            if sug.closingStatus != nil, closures[sug.target] == nil { closures[sug.target] = sug }
             if sug.flag != nil, flagSugs[sug.target] == nil { flagSugs[sug.target] = sug }
             if sug.list != nil, listSugs[sug.target] == nil { listSugs[sug.target] = sug }
         }
+        closureSuggestionsByTarget = closures
         flagSuggestionsByTarget = flagSugs
         listSuggestionsByTarget = listSugs
 

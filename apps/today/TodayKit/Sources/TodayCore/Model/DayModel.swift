@@ -1916,6 +1916,7 @@ public struct ScheduledActionItem: Codable, Equatable, Hashable, Sendable, Ident
 
 /// Request envelope for invoking `~/t3/start` or `~/t3/send`.
 public struct T3Dispatch: Codable, Equatable, Sendable {
+    public var workVersion: Int?
     public var id: String
     public var callable: String
     public var input: JSONObject
@@ -2245,6 +2246,8 @@ public struct ContextAttachment: Codable, Equatable, Hashable, Sendable, Identif
     public var version: Int
     public var target: String?
     public var targetSlot: Date?
+    /// Timing explicitly requested in the source. The owner’s due date is independent.
+    public var requestedDay: CivilDay?
     public var playbook: String?
     public var phase: Phase
     public var status: Status
@@ -2268,6 +2271,7 @@ public struct ContextAttachment: Codable, Equatable, Hashable, Sendable, Identif
         version: Int = 1,
         target: String? = nil,
         targetSlot: Date? = nil,
+        requestedDay: CivilDay? = nil,
         playbook: String? = nil,
         phase: Phase = .pre,
         status: Status = .ready,
@@ -2288,6 +2292,7 @@ public struct ContextAttachment: Codable, Equatable, Hashable, Sendable, Identif
         self.version = version
         self.target = target
         self.targetSlot = targetSlot
+        self.requestedDay = requestedDay
         self.playbook = playbook
         self.phase = phase
         self.status = status
@@ -2311,6 +2316,7 @@ public struct ContextAttachment: Codable, Equatable, Hashable, Sendable, Identif
         version = try values.decodeIfPresent(Int.self, forKey: .version) ?? 1
         target = try values.decodeIfPresent(String.self, forKey: .target)
         targetSlot = try values.decodeIfPresent(Date.self, forKey: .targetSlot)
+        requestedDay = try values.decodeIfPresent(CivilDay.self, forKey: .requestedDay)
         playbook = try values.decodeIfPresent(String.self, forKey: .playbook)
         let rawPhase = try? values.decodeIfPresent(String.self, forKey: .phase)
         phase = Phase.parse(rawPhase)
@@ -2340,6 +2346,7 @@ public struct ContextAttachment: Codable, Equatable, Hashable, Sendable, Identif
         let targetVal = pickValue(record, "target")
         target = targetVal?.referencePath ?? targetVal?.text ?? targetVal?["ref"]?.referencePath ?? targetVal?["ref"]?.text
         targetSlot = pickValue(record, "targetSlot", "target_slot")?.text.flatMap(Timestamp.parse)
+        requestedDay = pickValue(record, "requestedDay")?.text.flatMap(CivilDay.init)
         let playbookVal = pickValue(record, "playbook")
         playbook = playbookVal?.referencePath ?? playbookVal?.text ?? playbookVal?["ref"]?.referencePath ?? playbookVal?["ref"]?.text
         phase = Phase.parse(pickValue(record, "phase")?.text)

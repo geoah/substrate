@@ -30,8 +30,17 @@ public extension TodayApp {
                 next.projectsOpened = []
                 next.exchanges = []
                 next.threads = [:]
+                next.reviews = nil
+                next.evidence = nil
+                next.deliveries = nil
             // Back in front, or linked again: what could not be read is asked for again.
-            case .foregrounded, .linked: next.sourcesFailed = []
+            case .foregrounded: next.sourcesFailed = []
+            case let .linked(link):
+                next.sourcesFailed = []
+                let before = previous.linked.link
+                if !link.signedIn || before?.server != link.server || before?.repository != link.repository || before?.tokenID != link.tokenID {
+                    next.evidence = nil
+                }
             default: break
             }
             // The night starts at the last look of the day before: once the
@@ -221,9 +230,28 @@ public extension TodayApp {
             } else if next.prepRuns[task]?.runID == runID {
                 next.prepRuns.removeValue(forKey: task)
             }
-        case .t3Dispatching:
-            break
-        case let .t3Dispatched(_, error):
+        case let .evidenceRequested(target, _, request):
+            next.evidence = EvidenceTransfer(target: target, request: request, status: .busy)
+        case let .evidenceReturned(request, status):
+            if let active = next.evidence, active.request == request {
+                next.evidence = EvidenceTransfer(target: active.target, request: request, status: status)
+            }
+        case .evidenceCleared:
+            next.evidence = nil
+        case let .postingReview(review, _, _):
+            if next.reviews == nil { next.reviews = [:] }
+            next.reviews?[review.id] = .posting
+        case let .reviewReturned(review, error):
+            next.reviews?[review.id] = error.map(ReviewState.failed) ?? .submitted
+        case let .t3Dispatching(dispatch):
+            if let version = dispatch.workVersion, let task = dispatch.taskID {
+                if next.deliveries == nil { next.deliveries = [:] }
+                next.deliveries?[task] = WorkDelivery(dispatch: dispatch.id, version: version, label: dispatch.label, queued: false)
+            }
+        case let .t3Dispatched(id, error):
+            if let task = next.deliveries?.first(where: { $0.value.dispatch == id })?.key {
+                if error == nil { next.deliveries?[task]?.queued = true } else { next.deliveries?[task] = nil }
+            }
             if let error, !error.isEmpty { next.problem = error }
         }
         followStart(event, to: &next, from: previous)

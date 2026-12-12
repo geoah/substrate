@@ -8,6 +8,8 @@ import Foundation
 /// render consistent glyphs, badges, expanded layouts, and contextual actions.
 public enum RecordKind: String, Codable, Hashable, Sendable, CaseIterable {
     case calendarEvent
+    /// A meeting's transcript or notes: what a task taken on in a meeting came from.
+    case meeting
     case task
     case suggestedTask
     case episode
@@ -26,6 +28,7 @@ public enum RecordKind: String, Codable, Hashable, Sendable, CaseIterable {
     public var label: String {
         switch self {
         case .calendarEvent: "Calendar"
+        case .meeting: "Meeting"
         case .task: "Task"
         case .suggestedTask: "Suggested"
         case .episode: "Episode"
@@ -46,6 +49,7 @@ public enum RecordKind: String, Codable, Hashable, Sendable, CaseIterable {
     public var symbol: String {
         switch self {
         case .calendarEvent: "calendar"
+        case .meeting: "person.2.wave.2"
         case .task: "checkmark.circle"
         case .suggestedTask: "sparkles"
         case .episode: "book.pages"
@@ -110,6 +114,9 @@ public enum RecordKind: String, Codable, Hashable, Sendable, CaseIterable {
         }
         if p.contains("/google/calendarevent") || p.contains("/apple/event") || urls.contains(where: { $0.contains("calendar.google.com") }) {
             return .calendarEvent
+        }
+        if p.contains("/transcript") || s.contains("transcript") {
+            return .meeting
         }
         if p.contains("/episode") || s.contains("episode") {
             return .episode

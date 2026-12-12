@@ -264,11 +264,40 @@ struct ProjectFlagButton: View {
     }
 }
 
+struct ProjectDecisions: View {
+    let page: ProjectPage
+    @Environment(\.pane) private var pane
+    @Environment(\.sizes) private var sizes
+
+    var body: some View {
+        if !page.decisions.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Needs your decision").font(sizes.text.rowTitle)
+                ForEach(page.decisions) { decision in
+                    Button {
+                        pane.open(.task(decision.task))
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "checklist").foregroundStyle(.inkSecond)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(decision.title).font(sizes.text.rowTitle).foregroundStyle(.ink)
+                                Text(decision.detail).font(sizes.text.footnote).foregroundStyle(.inkSecond)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right").foregroundStyle(.inkQuiet)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
 /// A project's page: where it is, its name, what it says of itself, and
 /// its tasks under their filter. Then one line each for what else it
 /// holds, and only where it holds it: the tasks past the first ten, its
-/// meetings today, its suggestions, the projects inside it, what happened
-/// on it, and the assistant. A line that opens in place ends with the
+/// work sessions, meetings today, suggestions, the projects inside it, and
+/// what happened on it. A line that opens in place ends with the
 /// arrow of what does, and the one that opens a page with the arrow right.
 /// Nothing is headed that holds nothing, and no list has a panel of its
 /// own: each stands on the page's card.
@@ -276,12 +305,15 @@ struct ProjectPageView: View {
     var page: ProjectPage
     var head = true
     var showMoss = true
+    /// An embedding can opt in when it has no session list of its own.
+    var showWorkSessions: Bool? = nil
 
     @Environment(PaneViewState.self) private var state
     @Environment(\.sizes) private var sizes
 
     static func flagID(_ id: String) -> String { "project:" + id }
     private var moreID: String { "project:more:" + page.id }
+    private var sessionsID: String { "project:sessions:" + page.id }
     static func meetingsID(_ id: String) -> String { "project:meetings:" + id }
     private var insideID: String { "project:inside:" + page.id }
     private var happenedID: String { "project:happened:" + page.id }
@@ -302,6 +334,8 @@ struct ProjectPageView: View {
                 ProjectDescription(text: all ? summary : page.brief?.text ?? summary, cut: !all && page.brief != nil)
             }
         }
+        if showMoss, let moss = page.moss { MossBoxView(box: moss) }
+        if head { ProjectDecisions(page: page) }
         if let filter = page.filter { FilterDoor(door: filter, id: "door:project:\(page.id):tasks") }
         if !page.tasks.isEmpty { TaskLines(lines: page.tasks) }
         if let empty = page.empty { PageText(empty, quiet: true) }
@@ -309,6 +343,13 @@ struct ProjectPageView: View {
             VStack(alignment: .leading, spacing: 0) {
                 if let more = page.more {
                     PageFold(id: moreID, text: more) { TaskLines(lines: page.rest) }
+                }
+                if hasWorkSessions {
+                    PageFold(id: sessionsID, text: "Work sessions (\(page.workSessions.count))") {
+                        ForEach(Array(page.workSessions.enumerated()), id: \.element.id) { index, row in
+                            SessionLineView(row: row, first: index == 0)
+                        }
+                    }
                 }
                 if let meetings = page.meetings {
                     PageFold(id: Self.meetingsID(page.id), text: meetings) { MeetingLines(lines: page.coming) }
@@ -323,11 +364,12 @@ struct ProjectPageView: View {
             }
             .overlay(alignment: .bottom) { PageHairline() }
         }
-        if showMoss, let moss = page.moss { MossBoxView(box: moss) }
     }
 
+    private var hasWorkSessions: Bool { (showWorkSessions ?? head) && !page.workSessions.isEmpty }
+
     private var hasLines: Bool {
-        page.more != nil || page.meetings != nil || page.suggested != nil || page.inside != nil || page.happened != nil
+        page.more != nil || hasWorkSessions || page.meetings != nil || page.suggested != nil || page.inside != nil || page.happened != nil
     }
 }
 

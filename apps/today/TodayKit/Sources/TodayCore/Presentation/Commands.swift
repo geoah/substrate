@@ -307,6 +307,11 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
 
     // MARK: Settings (choices, at once)
 
+    case startWork(WorkOffer, prompt: String)
+    case taskEvidence(EvidenceTarget, EvidenceOperation)
+    case clearEvidence(EvidenceTarget)
+    case submitTaskReview(TaskReview, approve: Bool, body: String)
+    case decideDeployment(DeploymentDecision, approve: Bool)
     /// A tool call waiting for the owner is allowed or refused (an
     /// `llm/approval`, by its id), at once.
     case decideApproval(id: String, approve: Bool)

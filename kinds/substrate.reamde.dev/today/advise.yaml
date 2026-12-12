@@ -898,6 +898,31 @@ data:
         return None
 
 
+    def change_numbers(text):
+        return set(re.findall(r"(?i)(?:#|/pull/|\b(?:pr|pull request)\s+)([0-9]+)\b", text or ""))
+
+
+    def rollout_confirmed(numbers, quote, message):
+        # A message may report an apply for one change and a preview of the next.
+        # Require one unambiguous past-tense result for the named change. Other
+        # evidence is still visible to the owner, but cannot settle the task.
+        # Inspect the surrounding sentence too. A quote can omit "if" or a
+        # question mark even when the quoted words match the message exactly.
+        sentences = [s for s in re.split(r"(?<=[.?!])\s+|\n+", message) if stands(quote, s)]
+        if len(sentences) != 1:
+            return False
+        line = _flat(sentences[0])
+        if not re.search(r"\b(?:applied|deployed|rolled out)\b", _flat(quote)):
+            return False
+        if change_numbers(sentences[0]) != numbers:
+            return False
+        if len(numbers) != 1 or change_numbers(quote) != numbers or "?" in line:
+            return False
+        if re.search(r"\b(?:not|never|no|pending|preview|plan|failed|reverted|rollback|if|once|when|until|will|should|could|would|might|may|unless)\b|n't\b", line):
+            return False
+        return True
+
+
     def decide(args, packet, host):
         """The advice as it would be written, or why the verdict is refused."""
         verdict, task, source = args["verdict"], packet["task"], packet.get("source") or {}
@@ -967,6 +992,11 @@ data:
             # When what the verdict rests on was said, given or closed: the owner's "still open" is held against it.
             rests = None
             at = {m["path"]: m.get("at") for m in messages}
+            name = task.get("name") or ""
+            numbers = change_numbers(name)
+            rollout = numbers and re.search(r"(?i)\b(?:apply|applied|deploy|deployed|deployment|rollout|roll out)\b", name)
+            if rollout and evidence not in at:
+                return None, "a review or closure cannot confirm deployment of the named change; quote the result or say unsure"
             calendar = {e["path"]: e for e in packet.get("calendar") or []}
             # The packet lists a pull request's reviews only where they are the owner's own.
             reviews = {r["path"]: r for pull in packet.get("pulls") or [] for r in pull.get("reviews") or []}
@@ -982,6 +1012,8 @@ data:
                 quote = _short(args.get("quote"), 300)
                 if not stands(quote, words.get(evidence)):
                     return None, "a message settles it by a line: quote the line of that message that answers or accepts, one contiguous passage, copied exactly"
+                if rollout and not rollout_confirmed(numbers, quote, words[evidence]):
+                    return None, "quote the confirmed deployment of the named change alone, or say unsure"
                 # For a task the owner took on, that line gives what was asked for. A thanks does not.
                 if taken and acknowledges(quote, packet):
                     return None, ("that line of the owner's only acknowledges (a thanks, an FYI, a word that it was seen or will be done), or is too "
@@ -1004,6 +1036,8 @@ data:
                     return None, ("that review is on a pull request this task is not about: for a task the owner took on, a review of theirs counts only "
                                   "where the task was made from that pull request, or where the task's own name or description holds its address or its "
                                   "number (\"#12\", \"PR 12\") and names no other repository. One that what it was made from only names is not it")
+                if numbers and (len(numbers) != 1 or change_numbers(reviewed.get("url")) != numbers):
+                    return None, "one review must match the single change named by the task, or say unsure"
                 rests = then
             elif taken and evidence is not None and (evidence in calendar or evidence in similar):
                 return None, "a meeting made since and a similar task settle a suggestion only: " + THREE

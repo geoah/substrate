@@ -560,8 +560,9 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	// version 14 adds read-only MCP `toolsFrom` to `checker` and project linking + same-day clashes to `gather`.
 	// version 15 adds read-only MCP `toolsFrom` to `preparer`.
 	// version 16 prefers Beam-1.0-501B-A23B in today agents and prepares solo Ashby interview invites.
-	if version != 16 {
-		t.Errorf("the today package is at version %v, want 16", version)
+	// Version 17 checks deployment and review evidence against the requested change.
+	if version != 17 {
+		t.Errorf("the today package is at version %v, want 17", version)
 	}
 	property := func(kind, name string) map[string]any {
 		t.Helper()
@@ -2760,6 +2761,19 @@ CLEAR = {"quote": None, "quoteFrom": None, "waiting": None, "evidence": None, "m
 
 # ---- settled: a record that shows it, later than what the task was made from -----
 # A later message of the thread, with the line of it that answers.
+# Two changes in one conversation. An apply for one cannot settle a preview of the other.
+rollout_store = copy.deepcopy(desk)
+rollout_store[TASK]["p1"]["properties"]["name"] = "Confirm apply status for #42"
+for text in ["#41 applied, preview of #42 looks good", "#42 merged", "#42 has not been applied",
+             "Was #42 applied?", "When #42 is deployed", "#41 applied", "Preview of #42 applied cleanly"]:
+    rollout_store[SLACK]["s2"]["properties"]["text"] = text
+    refused_("p1", "confirmed deployment", rollout_store, verdict="settled", reason="Done.", evidence=SLACK + "/s2", quote=text)
+rollout_store[SLACK]["s2"]["properties"]["text"] = "Was #42 applied?"
+refused_("p1", "confirmed deployment", rollout_store, verdict="settled", reason="Done.", evidence=SLACK + "/s2", quote="#42 applied")
+rollout_store[SLACK]["s2"]["properties"]["text"] = "PR 42 was deployed to production."
+out, host = advised_("p1", rollout_store, verdict="settled", reason="Done.", evidence=SLACK + "/s2", quote="PR 42 was deployed to production.")
+assert out == {"written": "settled"}, out
+
 out, host = advised_("p1", verdict="settled", reason="You sent it to finance on Wednesday 18 November.", evidence=SLACK + "/s2", quote="Sent it to finance just now.")
 props = written(host, "p1")
 assert out == {"written": "settled"} and host.functions.called == [(EVIDENCE, {"task": TASK + "/p1", "preparation": "c-1"})], (out, host.functions.called)
@@ -3730,6 +3744,14 @@ assert out == {"written": "settled"}, out
 for other in (REVIEW + "/rv2", REVIEW + "/rv0", REVIEW + "/rv3", REVIEW + "/rv4", PULL + "/pr13"):
     refused8("orv", "a task the owner took on looks done only by", verdict="settled", reason="Reviewed.", evidence=other)
 # A suggestion is settled by the owner's own review too.
+named_pr = copy.deepcopy(gh)
+for title in ["Review #13", "Review #12 and #13"]:
+    named_pr[TASK]["srv"]["properties"]["name"] = title
+    refused8("srv", "one review must match", named_pr, verdict="settled", reason="Approved.", evidence=REVIEW + "/rv1")
+named_pr[TASK]["srv"]["properties"]["name"] = "Deploy #12"
+refused8("srv", "cannot confirm deployment", named_pr, verdict="settled", reason="Approved.", evidence=REVIEW + "/rv1")
+named_pr[TASK]["srv"]["properties"]["name"] = "Review #12"
+assert open_("srv", named_pr, verdict="settled", reason="Approved.", evidence=REVIEW + "/rv1")[0] == {"written": "settled"}
 out, host = open_("srv", verdict="settled", reason="You approved it on Thursday 19 November.", evidence=REVIEW + "/rv1")
 assert out == {"written": "settled"} and written(host, "srv")["answer"] == "done", out
 # A time that is missing refuses, and so does a review not later than the task.

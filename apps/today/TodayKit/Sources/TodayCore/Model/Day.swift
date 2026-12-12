@@ -309,6 +309,8 @@ public struct Day: Sendable {
     public var versions: [String: Int] = [:]
     /// Whether the repository holds each part: a part it lacks stays empty.
     public var discovery = Discovery()
+    var evidenceRepository: String?
+    var evidenceFiles: [String: [EvidenceFile]] = [:]
     /// The server the records are on: a record's own page is in its console.
     public var server: URL?
     /// The page at its source of each record read for one, by its path.
@@ -387,6 +389,8 @@ public struct Day: Sendable {
             starts.take(record)
             switch record.kind {
             case TodayKinds.list: if let item = ListItem(record) { lists.append(item) }
+            case TodayKinds.evidenceFile:
+                if let file = EvidenceFile(record) { evidenceFiles[file.task, default: []].append(file) }
             case TodayKinds.task: if let item = TaskItem(record) { tasks.append(item) }
             case TodayKinds.advice:
                 guard let item = Advice(record) else { break }

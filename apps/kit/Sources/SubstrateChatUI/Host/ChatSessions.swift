@@ -98,6 +98,7 @@ public struct ChatSessionView: View {
     let close: (() -> Void)?
     let takeMessage: (@MainActor () -> String?)?
     let takeDraft: (@MainActor () -> String?)?
+    let appendsDraft: Bool
     let stack: Bool
     let onThread: (String) -> Void
 
@@ -136,6 +137,7 @@ public struct ChatSessionView: View {
     ///     send to, for the words to send. The app hands them over and
     ///     holds them no longer, so whichever view has the conversation
     ///     first sends them, and no other sends them again.
+    ///   - appendsDraft: adds the supplied draft to any unsent text, including in an existing thread.
     ///   - stack: whether the view makes a navigation stack of its own for
     ///     its bar, as a sheet needs. False where the app has one that
     ///     outlives the conversation: a place where one conversation takes
@@ -148,7 +150,7 @@ public struct ChatSessionView: View {
         _ sessions: ChatSessions, thread: String?, agent: String, name: String? = nil, message: String? = nil,
         about: [RecordReference] = [], opening: String? = nil, close: (() -> Void)? = nil,
         takeMessage: (@MainActor () -> String?)? = nil, takeDraft: (@MainActor () -> String?)? = nil,
-        stack: Bool = true, onThread: @escaping (String) -> Void = { _ in }
+        appendsDraft: Bool = false, stack: Bool = true, onThread: @escaping (String) -> Void = { _ in }
     ) {
         self.sessions = sessions
         self.thread = thread
@@ -160,6 +162,7 @@ public struct ChatSessionView: View {
         self.close = close
         self.takeMessage = takeMessage
         self.takeDraft = takeDraft
+        self.appendsDraft = appendsDraft
         self.stack = stack
         self.onThread = onThread
     }
@@ -272,14 +275,13 @@ public struct ChatSessionView: View {
         }
     }
 
-    /// Pre-populates the composer once without sending so the user can review and send.
-    /// Only applies to newly created threads; existing threads open directly to their history.
+    /// Pre-populates the composer once without sending.
     private func prefill(to key: ChildKey) {
-        guard !drafted, thread == nil, !found, finding == nil,
+        guard !drafted, finding == nil, appendsDraft || (thread == nil && !found),
             let words = takeDraft?(), !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return }
         drafted = true
-        host.send(.fill(words), to: key)
+        host.send(appendsDraft ? .appendDraft(words) : .fill(words), to: key)
     }
 
     /// Sends the words the view was opened with, once: into the composer

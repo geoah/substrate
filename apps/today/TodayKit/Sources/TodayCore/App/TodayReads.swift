@@ -146,6 +146,19 @@ enum TodayReads {
                 return false
             }
         }
+        // This provider is optional. Do not send a private investigation to a different agent.
+        if found.attachmentKind?.isEmpty == false,
+            let investigator = try? await client.record("\(TodayKinds.authority)/core/agent", TodayKinds.investigator)
+        {
+            found.investigator =
+                investigator["model"]?.text == "reflection/Beam-1.0-501B-A23B"
+                && investigator["hiddenFromChat"]?.bool != true
+                && investigator["provider"]?.referencePath == "\(TodayKinds.authority)/llm/provider/litellm"
+                && investigator["permissions"]?["writes"]?.array?.isEmpty != false
+                && investigator["toolsFrom"]?.array?.isEmpty != false
+                && investigator["tools"]?.array?.count == 1
+                && investigator["tools"]?.array?.first?["function"]?.referencePath == "\(TodayKinds.function)/\(TodayKinds.authority)/core/query"
+        }
         found.githubSubmitReview = try await probeFunction(TodayKinds.githubSubmitReview)
         found.t3Start = try await probeFunction(TodayKinds.t3Start)
         found.t3Send = try await probeFunction(TodayKinds.t3Send)

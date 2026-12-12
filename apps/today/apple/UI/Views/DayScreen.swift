@@ -821,10 +821,15 @@ struct DayScreen<Notices: View>: View {
     /// What can still be finished, as a finish names it (`TodayCommand.finishing`,
     /// `immediateKey`): the day's own, open tasks, suggested tasks, and pending approvals/requests.
     private func stillOpen(_ pane: PanePresentation) -> Set<String> {
+        Self.stillOpen(pane: pane, island: app.island)
+    }
+
+    static func stillOpen(pane: PanePresentation, island: IslandPresentation) -> Set<String> {
         var open = pane.unfinished
-        open.formUnion(app.island.openTaskIDs.map { "task:" + $0 })
-        open.formUnion(app.island.proposedTaskIDs.map { "suggested:" + $0 })
-        for approval in app.island.moss.approvals {
+        open.formUnion(island.openTaskIDs.map { "task:" + $0 })
+        open.formUnion(island.proposedTaskIDs.map { "suggested:" + $0 })
+        open.formUnion(island.proposedTaskIDs.map { "task:" + $0 })
+        for approval in island.moss.approvals {
             switch approval {
             case let .patch(id, _, _, _, _, _, _, _, _):
                 open.insert("request:" + id)
@@ -832,7 +837,7 @@ struct DayScreen<Notices: View>: View {
                 open.insert("approval:" + id)
             }
         }
-        for group in app.island.tasksPage?.everything ?? [] {
+        for group in island.tasksPage?.everything ?? [] {
             for row in group.rows {
                 if let key = row.closure?.accept.command?.immediateKey { open.insert(key) }
                 for step in row.steps {

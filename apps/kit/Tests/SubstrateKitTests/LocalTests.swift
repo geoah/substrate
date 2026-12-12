@@ -177,6 +177,37 @@ struct RecordCacheTests {
         #expect(await cache.stale.isEmpty)
         #expect(await cache.records(of: "example.com/tasks/task").map(\.version) == [2])
     }
+
+    @Test func applyBatchAndRefreshedBatchPersistInOnePass() async throws {
+        let folder = try RepositoryFolder(root: temporaryFolder())
+        let cache = RecordCache(folder: folder)
+        await cache.listed(
+            RecordPage(records: [record("a", version: 1), record("b", version: 1), record("c", version: 1)], head: 10, generation: "g1"),
+            kinds: ["example.com/tasks/task"])
+
+        let needsRead = await cache.applyBatch([
+            WatchRow(seq: 11, kind: "example.com/tasks/task", recordID: "a", op: "patch"),
+            WatchRow(seq: 12, kind: "example.com/tasks/task", recordID: "b", op: "delete"),
+            WatchRow(seq: 13, kind: "example.com/tasks/task", recordID: "a", op: "patch"),
+            WatchRow(seq: 14, kind: "example.com/tasks/task", recordID: "c", op: "patch"),
+        ])
+        #expect(needsRead == ["example.com/tasks/task/a", "example.com/tasks/task/c"])
+        #expect(await cache.cursor == WatchCursor(seq: 14, generation: "g1"))
+        #expect(await cache.stale == needsRead)
+        #expect(await cache.record("example.com/tasks/task", "b") == nil)
+
+        await cache.refreshedBatch([
+            ("example.com/tasks/task", "a", record("a", version: 3)),
+            ("example.com/tasks/task", "c", record("c", version: 2)),
+        ])
+        #expect(await cache.stale.isEmpty)
+
+        let reloaded = RecordCache(folder: folder)
+        #expect(await reloaded.cursor == WatchCursor(seq: 14, generation: "g1"))
+        #expect(await reloaded.record("example.com/tasks/task", "a")?.version == 3)
+        #expect(await reloaded.record("example.com/tasks/task", "c")?.version == 2)
+        #expect(await reloaded.record("example.com/tasks/task", "b") == nil)
+    }
 }
 
 @Suite("A package the repository holds", .timeLimit(.minutes(10)))

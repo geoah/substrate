@@ -452,12 +452,12 @@ struct ChiefOfStaffUITests {
         #expect(app.island.projectBriefs["l-substrate"] != nil)
         #expect(app.island.canStartT3 && app.island.canSendT3)
 
-        // TaskCard & RecordEngine include scheduled actions + T3 actions
+        // Task cards keep scheduled actions without offering a direct T3 launch.
         let parentModel = try #require(engine.task("t-parent"))
         let card = dayEngine.taskCard(parentModel)
         #expect(card.scheduledActions.map(\.id) == ["sa-parent"])
         let enrichment = dayEngine.taskEnrichment(parentModel)
-        #expect(enrichment.actions.contains { $0.id == "t3-start" })
+        #expect(!enrichment.actions.contains { $0.id == "t3-start" })
 
         // Horizon also detects calendar meeting clashes from todaysMeetings
         var clashState = state
@@ -984,7 +984,7 @@ struct ChiefOfStaffUITests {
             playbookKind: "~/prep/playbook",
             t3Start: true,
             t3Send: true,
-            actionFunctions: [:]
+            actionFunctions: [TodayKinds.t3Start: .init(id: TodayKinds.t3Start, effect: "external", approval: "required")]
         )
         let tMail = TodayFixtures.task(
             "t-comms", "Reply to candidate on offer", list: "lantern", created: TodayFixtures.at("09:00"),
@@ -1017,12 +1017,14 @@ struct ChiefOfStaffUITests {
         let app = TodayFixtures.present(state, at: "11:30")
         let commsCtx = try #require(app.island.taskContexts["t-comms"])
         #expect(commsCtx.actions.contains { $0.kind == .draftreply })
-        #expect(commsCtx.actions.contains { $0.kind == .t3start })
+        #expect(!commsCtx.actions.contains { $0.kind == .t3start })
+        #expect(commsCtx.agentBrief?.contains("Reply to candidate on offer") == true)
         #expect(commsCtx.actions.contains { $0.kind == .mnemechat })
 
         let codexCtx = try #require(app.island.taskContexts["t-codex"])
         #expect(codexCtx.sessions.map(\.id) == ["dev-box:s-99"])
-        #expect(codexCtx.actions.contains { $0.kind == .t3send && $0.label == "Continue T3" })
+        #expect(codexCtx.agentBrief == nil)
+        #expect(!codexCtx.actions.contains { $0.kind == .t3send })
         #expect(codexCtx.links.contains { $0.url == "https://github.com/acme/repo/pull/99" })
         #expect(app.island.playbooks.map(\.id) == ["pb-1"])
 

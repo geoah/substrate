@@ -89,9 +89,11 @@ public enum TodayKinds {
         "mnemosyne.reamde.dev/prep/playbook",
         "mneme.rxtx.dev/prep/playbook",
     ]
+    public static let evidenceFile = "~/prep/evidencefile"
     /// Core scheduled one-shot/recurring patch or agent follow-up action (`core/scheduledaction`).
     public static let scheduledAction = "\(authority)/core/scheduledaction"
     /// Provider function that submits a GitHub pull request review.
+    public static let githubRefresh = "providers.\(authority)/github/githubfetchurl"
     public static let githubSubmitReview = "providers.\(authority)/github/submitreview"
     /// Provider function that posts a Slack message.
     public static let slackPostMessage = "providers.\(authority)/slack/postmessage"
@@ -101,6 +103,7 @@ public enum TodayKinds {
     public static let t3Send = "~/t3/send"
 
     /// The assistants and specialized subagents.
+    public static let investigator = "~/prep/investigator"
     public static let assistant = "\(authority)/assistant/moss"
     public static let architect = "\(authority)/assistant/architect"
     public static let librarian = "\(authority)/assistant/librarian"
@@ -110,7 +113,7 @@ public enum TodayKinds {
     /// repository holds them; the series kinds join them once discovered.
     public static let linkable = [
         list, task, log, medication, preference, plan, advice, digest, reviewmark, dossier, returnpoint, instruction, correction, session,
-        receipt, rule, memory,
+        receipt, rule, memory, evidenceFile,
     ]
 
     /// The one preference record, and the digest and review mark that

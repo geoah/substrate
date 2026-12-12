@@ -280,7 +280,8 @@ data:
   # 16 (2026-12-11): add Beam-1.0-501B-A23B first in models for the today
   # agents, and let solo structured Ashby interview bookings qualify for
   # meeting preparation in `prepare.a_meeting`.
-  version: 16
+  # 17 (2026-12-12): distinguish deployment from review, preview and merge.
+  version: 17
 ---
 # ---- the bundle document: the install unit ------------------------------------
 # Thirteen kinds, eight functions and three agents. The triggers (triggers.yaml)

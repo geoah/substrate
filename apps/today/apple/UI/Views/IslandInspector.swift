@@ -35,8 +35,7 @@ struct IslandDetailPanel: View {
     @State private var fallbackState = PaneViewState()
     @State private var prepPayloads: [String: JSONObject] = [:]
     @State private var prepRawInputs: [String: String] = [:]
-    @State private var t3StartComposerKey: String? = nil
-    @State private var t3StartPromptDraft = ""
+    @State private var workSessionsExpanded: Bool?
     @State private var t3FollowupTarget: String? = nil
     @State private var t3FollowupDraft = ""
 
@@ -943,9 +942,14 @@ struct IslandDetailPanel: View {
         let flagDoor = "door:\(scope):flag"
         let linkRows = taskRelatedRows(taskID: page.id, card: card, suggestion: page.suggestion)
         let taskScheduled = card.scheduledActions.isEmpty ? (app.island.scheduledActionsByTask[page.id] ?? []) : card.scheduledActions
-        let taskSessions = app.island.sessions.filter { session in
-            (app.island.sessionTasks[session.id] ?? []).contains { $0.id == page.id }
-        }
+        let taskContext = app.island.taskContexts[page.id]
+        let contextSessions = taskContext?.sessions ?? []
+        let contextSessionIDs = Set(contextSessions.map(\.id))
+        let taskSessions =
+            contextSessions
+            + app.island.sessions.filter { session in
+                !contextSessionIDs.contains(session.id) && (app.island.sessionTasks[session.id] ?? []).contains { $0.id == page.id }
+            }
         let nonChatActions = nonChatActions(card.actions)
         let inlineDoors = card.doors.filter { $0.id != "project" }
         let hasInlineControls = !inlineDoors.isEmpty || card.holding?.door != nil || card.brief?.first == false
@@ -961,6 +965,25 @@ struct IslandDetailPanel: View {
                 if let closure = card.closure {
                     closureCallout(closure)
                 }
+                if let work = taskContext?.attachments.first(where: { $0.id == "work-\(page.id)" && $0.phase == .live && $0.status == .ready }) {
+                    taskWorkDetails(work, page: page, rows: linkRows, sessions: taskSessions)
+                } else if let prep = card.prep {
+                    prepCallout(prep)
+                }
+                if let context = taskContext {
+                    if let review = context.review {
+                        TaskReviewControls(review: review, state: context.reviewState).id(review.id)
+                    }
+                    ForEach(context.deploymentDecisions) { decision in
+                        TaskDeploymentControls(decision: decision).id(decision)
+                    }
+                }
+                if let context = taskContext {
+                    TaskWorkControls(context: context).id(context.id)
+                    if let target = context.evidenceTarget {
+                        TaskEvidenceControls(target: target, context: context, title: page.title).id(target)
+                    }
+                }
                 detailProjectRow(
                     itemTitle: page.title,
                     linkedProject: projectChip,
@@ -975,10 +998,6 @@ struct IslandDetailPanel: View {
                 }
             }
 
-            if let prep = card.prep {
-                prepCallout(prep)
-            }
-
             if !taskScheduled.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     sectionHeading("Scheduled actions")
@@ -988,12 +1007,10 @@ struct IslandDetailPanel: View {
 
             if !taskSessions.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    sectionHeading("Coding sessions")
+                    sectionHeading("Work sessions")
                     codingSessionsSection(
                         sessions: taskSessions,
-                        briefSessions: [],
                         listID: assignedProjectID,
-                        projectName: projectChip?.name,
                         taskID: page.id
                     )
                 }
@@ -1050,16 +1067,6 @@ struct IslandDetailPanel: View {
                     RecordActionBar(actions: nonChatActions)
                 }
             }
-
-            if app.island.canStartT3 {
-                t3StartComposerSection(
-                    composerKey: "task:\(page.id)",
-                    projectArg: projectChip?.name ?? "default",
-                    defaultPrompt: page.title,
-                    taskID: page.id,
-                    listID: assignedProjectID
-                )
-            }
         }
         .onChange(of: state.isOpen(flagDoor)) { _, open in
             if !open { pane.send(.settleFlags) }
@@ -1069,10 +1076,38 @@ struct IslandDetailPanel: View {
         }
     }
 
+    private func taskWorkDetails(_ work: ContextAttachment, page: TaskPage, rows: [DetailRecordRow], sessions taskSessions: [AgentSession]) -> some View {
+        let visibleURLs = Set(rows.compactMap(\.url) + taskSessions.compactMap(\.url))
+        let visibleSessions = Set(taskSessions.map(\.path))
+        let evidence = app.island.taskContexts[page.id]
+        let images = Set((evidence?.evidenceTarget == nil ? [] : evidence?.evidenceFiles ?? []).map { TodayKinds.evidenceFile + "/" + $0.id })
+        let links = work.links.filter {
+            !visibleURLs.contains($0.url ?? "") && !visibleSessions.contains($0.record ?? "") && !images.contains($0.record ?? "")
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            if let badge = work.badge { sectionHeading(badge) }
+            if let summary = work.summary, !summary.isEmpty, !work.sections.contains(where: { $0.body == summary }) {
+                IslandCitedMarkdownText(text: summary, citations: work.citations)
+                    .font(sizes.text.body)
+            }
+            ForEach(work.sections.filter { !$0.id.hasPrefix("session-") || taskSessions.isEmpty }) { section in
+                IslandContextSectionView(section: section, citations: work.citations)
+            }
+            if !links.isEmpty {
+                IslandCitationsDisclosure(citations: work.citations, links: links, sources: [], sourceTab: .now, defaultOpen: true)
+            }
+            if !work.actions.isEmpty {
+                IslandContextActionsBar(
+                    app: app, actions: work.actions, queuedAttachments: [work], recordPath: work.target ?? work.path,
+                    title: page.title, defaultScope: "task:\(page.id)")
+            }
+        }
+    }
+
     private func taskCardDetails(_ card: TaskCard, scope: String, inlineDoors: [Door], hasInlineControls: Bool) -> AnyView {
         AnyView(
             VStack(alignment: .leading, spacing: 12) {
-                ChipsView(chips: card.chips)
+                ChipsView(chips: Chips(people: card.chips.people, pills: card.chips.pills))
                 if let opened = card.opened { OpenedMarkView(mark: opened) }
                 if let line = card.holding?.line { HoldingLineView(line: line, give: card.holding?.give) }
                 if let deferred = card.deferred {
@@ -1188,7 +1223,7 @@ struct IslandDetailPanel: View {
                 }
                 SuggestedProofView(item: suggestion)
                 if let told = suggestion.told {
-                    ChipsView(chips: suggestion.chips)
+                    ChipsView(chips: Chips(people: suggestion.chips.people, pills: suggestion.chips.pills))
                     SuggestedToldView(told: told)
                 } else {
                     agentCallout(title: "✨ Moss suggestion") {
@@ -1855,6 +1890,7 @@ struct IslandDetailPanel: View {
 
     private var footer: AnyView {
         let door = resolvedChatDoor
+        let chatTitle = door?.scope.hasPrefix("project:") == true ? "Ask Moss about this project" : "Chat with Moss"
         let canChat = (door != nil && pane.chat != nil) || islandAskMoss != nil
         return AnyView(
             HStack {
@@ -1868,7 +1904,7 @@ struct IslandDetailPanel: View {
                     HStack(spacing: 8) {
                         Text("✨")
                             .font(sizes.text.body)
-                        Text("Chat with Moss")
+                        Text(chatTitle)
                             .font(sizes.text.button)
                             .foregroundStyle(.mossWords)
                         Spacer(minLength: 4)
@@ -2383,13 +2419,14 @@ struct IslandDetailPanel: View {
     }
 
     @ViewBuilder private func projectDetail(_ project: ProjectPage, id: String) -> some View {
-        let sessions = app.island.sessions.filter { app.island.sessionProjects[$0.id]?.id == id }
-        let briefSessions = project.livingBrief?.sessions ?? []
+        let sessionsByID = Dictionary(app.island.sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let sessions = project.workSessions.compactMap { sessionsByID[$0.id] }
         let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
         let hasAnyPriority = Flag.allCases.contains { flag in
             project.flag.options.rows.first(where: { $0.id == flag.rawValue })?.selected ?? false
         }
         VStack(alignment: .leading, spacing: 16) {
+            ProjectDecisions(page: project)
             if project.livingBrief != nil || project.refreshBrief != nil {
                 projectLivingBriefCard(project)
             }
@@ -2408,28 +2445,24 @@ struct IslandDetailPanel: View {
                 }
             }
 
-            if !sessions.isEmpty || !briefSessions.isEmpty || app.island.canStartT3 {
-                VStack(alignment: .leading, spacing: 8) {
-                    sectionHeading("Coding sessions")
-                    if !sessions.isEmpty || !briefSessions.isEmpty {
-                        codingSessionsSection(
-                            sessions: sessions,
-                            briefSessions: briefSessions,
-                            listID: id,
-                            projectName: project.name,
-                            taskID: nil
-                        )
-                    }
-                    if app.island.canStartT3 {
-                        t3StartComposerSection(
-                            composerKey: "project:\(id)",
-                            projectArg: project.name,
-                            defaultPrompt: project.livingBrief?.nextMove ?? "",
-                            taskID: nil,
-                            listID: id
-                        )
-                    }
+            if !sessions.isEmpty {
+                let expanded = Binding(
+                    get: { workSessionsExpanded ?? sessions.contains { $0.state == .waiting || $0.state == .failed } },
+                    set: { workSessionsExpanded = $0 })
+                DisclosureGroup("Work sessions (\(sessions.count))", isExpanded: expanded) {
+                    codingSessionsSection(sessions: sessions, listID: id, taskID: nil)
                 }
+            }
+
+            if let door = resolvedChatDoor, door.sends, let draftChat = pane.draftChat, let draft = project.coordinationDraft {
+                Button {
+                    var destination = door
+                    destination.appendsDraft = true
+                    draftChat(destination, draft)
+                } label: {
+                    Label("Plan next steps", systemImage: "checklist")
+                }
+                .buttonStyle(.today(.secondary))
             }
 
             if !project.activeThreads.isEmpty {
@@ -2663,16 +2696,8 @@ struct IslandDetailPanel: View {
         .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
     }
 
-    private func codingSessionsSection(
-        sessions: [AgentSession],
-        briefSessions: [ProjectBrief.LinkedSessionRef],
-        listID: String?,
-        projectName: String?,
-        taskID: String?
-    ) -> some View {
+    private func codingSessionsSection(sessions: [AgentSession], listID: String?, taskID: String?) -> some View {
         let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
-        let existingIDs = Set(sessions.map(\.id))
-        let extraBriefSessions = briefSessions.filter { !existingIDs.contains($0.id) }
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(sessions.enumerated()), id: \.element.id) { index, session in
                 if index > 0 {
@@ -2714,7 +2739,7 @@ struct IslandDetailPanel: View {
                     if app.island.canSendT3, let threadID {
                         if t3FollowupTarget == session.id {
                             VStack(alignment: .leading, spacing: 6) {
-                                TextField("Message for T3 session\u{2026}", text: $t3FollowupDraft, axis: .vertical)
+                                TextField("Message \(session.name)…", text: $t3FollowupDraft, axis: .vertical)
                                     .textFieldStyle(.plain)
                                     .font(sizes.text.footnote)
                                     .padding(8)
@@ -2748,120 +2773,9 @@ struct IslandDetailPanel: View {
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-
-            ForEach(Array(extraBriefSessions.enumerated()), id: \.element.id) { index, ref in
-                if !sessions.isEmpty || index > 0 {
-                    Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .center, spacing: 10) {
-                        IslandTypeBadge(symbol: "terminal.fill", tone: .neutral, size: 28)
-                        VStack(alignment: .leading, spacing: 3) {
-                            WrapLayout(spacing: 6) {
-                                Text(ref.title)
-                                    .font(sizes.text.rowTitle)
-                                    .foregroundStyle(.ink)
-                                if let host = ref.host, !host.isEmpty {
-                                    PillView(Pill(.neutral, host))
-                                }
-                            }
-                            let meta = [ref.state, ref.tool, ref.lastLine].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-                            if !meta.isEmpty {
-                                Text(meta)
-                                    .font(sizes.text.footnote)
-                                    .foregroundStyle(.inkSecond)
-                                    .lineLimit(2)
-                            }
-                        }
-                        Spacer(minLength: 4)
-                    }
-                    if app.island.canSendT3, let threadID = ref.threadID, !threadID.isEmpty {
-                        if t3FollowupTarget == ref.id {
-                            VStack(alignment: .leading, spacing: 6) {
-                                TextField("Message for T3 session\u{2026}", text: $t3FollowupDraft, axis: .vertical)
-                                    .textFieldStyle(.plain)
-                                    .font(sizes.text.footnote)
-                                    .padding(8)
-                                    .background(TodayLook.card.color, in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous))
-                                WrapLayout(spacing: 8) {
-                                    Button("Send follow-up") {
-                                        let text = t3FollowupDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                                        guard !text.isEmpty else { return }
-                                        pane.send(.sendT3Message(threadID: threadID, prompt: text, taskID: taskID, listID: listID))
-                                        t3FollowupDraft = ""
-                                        t3FollowupTarget = nil
-                                    }
-                                    .buttonStyle(.today(.primary))
-                                    .disabled(t3FollowupDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                    Button("Cancel") {
-                                        t3FollowupTarget = nil
-                                        t3FollowupDraft = ""
-                                    }
-                                    .buttonStyle(.today(.secondary))
-                                }
-                            }
-                        } else {
-                            Button("Follow up in T3") {
-                                t3FollowupDraft = ""
-                                t3FollowupTarget = ref.id
-                            }
-                            .buttonStyle(.today(.secondary))
-                        }
-                    }
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
         }
         .background(TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.55 : 0.7), in: shape)
         .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
-    }
-
-    @ViewBuilder private func t3StartComposerSection(
-        composerKey: String,
-        projectArg: String,
-        defaultPrompt: String,
-        taskID: String?,
-        listID: String?
-    ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
-        if t3StartComposerKey == composerKey {
-            VStack(alignment: .leading, spacing: 8) {
-                TextField("Describe the coding task\u{2026}", text: $t3StartPromptDraft, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(sizes.text.footnote)
-                    .padding(8)
-                    .background(TodayLook.card.color, in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous))
-                WrapLayout(spacing: 8) {
-                    Button("Start T3 session") {
-                        let text = t3StartPromptDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !text.isEmpty else { return }
-                        pane.send(.startT3Session(project: projectArg, prompt: text, taskID: taskID, listID: listID))
-                        t3StartComposerKey = nil
-                        t3StartPromptDraft = ""
-                    }
-                    .buttonStyle(.today(.primary))
-                    .disabled(t3StartPromptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button("Cancel") {
-                        t3StartComposerKey = nil
-                        t3StartPromptDraft = ""
-                    }
-                    .buttonStyle(.today(.secondary))
-                }
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(TodayLook.fillQuiet.color.opacity(0.65), in: shape)
-            .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
-        } else {
-            Button {
-                t3StartPromptDraft = defaultPrompt
-                t3StartComposerKey = composerKey
-            } label: {
-                Label("Start T3 session", systemImage: "terminal")
-            }
-            .buttonStyle(.today(.secondary))
-        }
     }
 
     private func sessionDetailRow(_ session: AgentSession, inferred: Bool = false) -> DetailRecordRow {
@@ -2875,7 +2789,7 @@ struct IslandDetailPanel: View {
         let subtitle = [statusWord, session.tool, session.question ?? session.lastLine]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
-            .joined(separator: " · ")
+            .joined(separator: ", ")
         let tone: IslandTypeBadge.Tone =
             switch session.state {
             case .failed: .urgent
@@ -3519,5 +3433,140 @@ private struct IslandPriorityRow: View {
                 .padding(.vertical, 10)
         }
         .rowMenu([entry.remove].compactMap { $0 })
+    }
+}
+
+private struct TaskReviewControls: View {
+    @Environment(\.pane) private var pane
+    @Environment(\.sizes) private var sizes
+    let review: TaskReview
+    let state: ReviewState?
+    @State private var note = ""
+    @State private var approving = false
+    @State private var confirming = false
+
+    var body: some View {
+        switch state {
+        case .submitted:
+            Label("Review posted on \(review.display)", systemImage: "checkmark.circle")
+        case .posting:
+            ProgressView("Checking \(review.display) and posting…")
+        default:
+            DisclosureGroup("Review \(review.display)") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Last synced commit \(review.head.prefix(12)). GitHub applies the review to the current PR.")
+                        .font(sizes.text.footnote).foregroundStyle(.inkSecond)
+                    TextField("Review comment", text: $note, axis: .vertical)
+                        .lineLimit(2 ... 8)
+                        .textFieldStyle(.roundedBorder)
+                    if case let .failed(message) = state {
+                        Text(message).font(sizes.text.footnote)
+                    }
+                    WrapLayout(spacing: 8) {
+                        Button("Comment…") {
+                            approving = false
+                            confirming = true
+                        }
+                        .disabled(note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Approve PR…") {
+                            approving = true
+                            confirming = true
+                        }
+                    }
+                    .buttonStyle(.today(.secondary))
+                }.padding(.top, 6)
+            }
+            .confirmationDialog(approving ? "Approve \(review.display)?" : "Post on \(review.display)?", isPresented: $confirming, titleVisibility: .visible) {
+                Button(approving ? "Approve pull request" : "Post comment") {
+                    pane.send(.submitTaskReview(review, approve: approving, body: note))
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(note.isEmpty ? "This posts your approval to GitHub." : note)
+            }
+        }
+    }
+}
+
+private struct TaskDeploymentControls: View {
+    @Environment(\.pane) private var pane
+    let decision: DeploymentDecision
+    @State private var confirming = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Deploy \(decision.service) to \(decision.environment)", systemImage: "shippingbox")
+            Text(decision.revision).font(.caption.monospaced()).textSelection(.enabled)
+            Text(decision.function).font(.caption).foregroundStyle(.inkSecond)
+            WrapLayout(spacing: 8) {
+                Button("Approve deployment…") { confirming = true }
+                Button("Deny") { pane.send(.decideDeployment(decision, approve: false)) }
+            }.buttonStyle(.today(.secondary))
+        }
+        .confirmationDialog("Deploy \(decision.service) to \(decision.environment)?", isPresented: $confirming, titleVisibility: .visible) {
+            Button("Approve deployment") { pane.send(.decideDeployment(decision, approve: true)) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Revision \(decision.revision) via \(decision.function)")
+        }
+    }
+}
+
+private struct TaskWorkControls: View {
+    @Environment(\.pane) private var pane
+    @Environment(\.sizes) private var sizes
+    let context: TaskInlineContext
+    @State private var selected: WorkOffer?
+    @State private var drafts: [String: String] = [:]
+    @State private var confirming = false
+
+    var body: some View {
+        let specialized = context.actions.contains { $0.id == "work-evidence" || $0.id == "work-reply" }
+        let visible = context.offers.filter { offer in
+            switch offer.destination {
+            case .conversation: return !specialized && pane.draftChat != nil
+            case .session: return context.delivery == nil
+            }
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            if let delivery = context.delivery, context.sessions.isEmpty {
+                Label(delivery.label + (delivery.queued ? " queued" : " sending…"), systemImage: "clock")
+                    .font(sizes.text.footnote)
+            }
+            if !visible.isEmpty {
+                Menu {
+                    ForEach(visible) { offer in
+                        Button(offer.label) {
+                            switch offer.destination {
+                            case let .conversation(door): pane.draftChat?(door, offer.prompt)
+                            case .session: selected = offer
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Brief an agent", systemImage: "sparkles")
+                }
+                .fixedSize()
+            }
+            if let selected, visible.contains(selected) {
+                let text = Binding(get: { drafts[selected.id] ?? selected.prompt }, set: { drafts[selected.id] = $0 })
+                Text(selected.label).font(sizes.text.bodyStrong)
+                TextField("Describe the work", text: text, axis: .vertical)
+                    .lineLimit(3 ... 9).textFieldStyle(.roundedBorder)
+                Text("This starts a linked session. The task stays open.")
+                    .font(sizes.text.footnote).foregroundStyle(.inkSecond)
+                WrapLayout(spacing: 8) {
+                    Button("Start session…") { confirming = true }
+                        .buttonStyle(.today(.primary))
+                        .disabled(text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || text.wrappedValue.utf8.count > 16000)
+                    Button("Cancel") { self.selected = nil }.buttonStyle(.today(.secondary))
+                }.confirmationDialog("Start in \(selected.label)?", isPresented: $confirming, titleVisibility: .visible) {
+                    Button("Start session") { pane.send(.startWork(selected, prompt: text.wrappedValue)) }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text(text.wrappedValue)
+                }
+            }
+        }
     }
 }

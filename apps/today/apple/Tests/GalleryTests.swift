@@ -38,6 +38,78 @@ import TodayCore
 
     // MARK: The core's scenes
 
+    @Test func taskAndProjectWork() async throws {
+        var state = TodayFixtures.state(at: "11:30")
+        state.discovery = TodayCore.Discovery(
+            present: TodayKinds.linkable, attachmentKind: "~/prep/attachment", t3Start: true, t3Send: true,
+            actionFunctions: [
+                TodayKinds.t3Start: .init(
+                    id: TodayKinds.t3Start, effect: "external", approval: "required",
+                    arguments: [
+                        .init(name: "project", type: "enum", enumValues: ["store"]), .init(name: "task"), .init(name: "prompt"),
+                    ]),
+                TodayKinds.githubRefresh: .init(id: TodayKinds.githubRefresh), "~/prep/taskcontext": .init(id: "~/prep/taskcontext"),
+                TodayKinds.githubSubmitReview: .init(id: TodayKinds.githubSubmitReview, approval: "required"),
+            ])
+        state.discovery?.investigator = true
+        let task = Record(
+            id: "compare", kind: TodayKinds.task,
+            properties: ["name": "Verify the checkout fix", "status": "open", "list": .string("\(TodayKinds.list)/lantern")], version: 1)
+        let card = Record(
+            id: "work-compare", kind: "~/prep/attachment",
+            properties: [
+                "target": .string("\(TodayKinds.task)/compare"), "phase": "live", "status": "ready", "badge": "Ready",
+                "summary": "The fix is live in staging. Mira needs a screenshot before sign-off.",
+                "sections": [
+                    ["id": "work-next", "title": "Next step", "body": "Capture the receipt after a successful checkout.", "defaultOpen": true],
+                    ["id": "work-steps", "title": "Steps", "body": "- Confirmed · Staging deployment\n- Pending · Receipt screenshot", "defaultOpen": true],
+                ],
+            ], version: 1)
+        let session = Record(
+            id: "checkout-tests", kind: TodayKinds.session,
+            properties: [
+                "name": "Checkout smoke tests", "tool": "T3", "list": .string("\(TodayKinds.list)/lantern"), "state": "waiting",
+                "question": "Use the staging store?", "at": "2026-11-19T11:27:00Z", "threadID": "smoke",
+            ], version: 1)
+        let checked = Record(
+            id: "deploy", kind: TodayKinds.task,
+            properties: ["name": "Deploy the checkout fix to staging", "list": .string("\(TodayKinds.list)/lantern"), "status": "open"], version: 1)
+        let proposal = Record(
+            id: "review", kind: TodayKinds.patchRequest,
+            properties: ["target": .string("\(TodayKinds.task)/deploy"), "decision": "proposed", "diff": ["properties": ["status": "done"]]], version: 1)
+        let review = Record(id: "pr", kind: TodayKinds.task, properties: ["name": "Review receipt changes", "status": "open"], version: 1)
+        let path = "providers.substrate.reamde.dev/github/pullrequest/fix"
+        let url = "https://github.com/acme/web/pull/42"
+        let reviewCard = Record(
+            id: "work-pr", kind: "~/prep/attachment",
+            properties: [
+                "target": .string("\(TodayKinds.task)/pr"), "phase": "live", "status": "ready", "badge": "Ready",
+                "summary": "Mira requested a review of the receipt fix.",
+                "links": [["id": "fix", "kind": "pr", "label": "#42 Fix receipts", "record": .string(path), "url": .string(url), "subtitle": "Open"]],
+                "actions": [
+                    [
+                        "kind": "openurl", "id": "work-diff", "label": "Review changes", "url": .string(url + "/files"),
+                        "payload": ["pullRequest": .string(path), "taskVersion": 1, "head": .string(String(repeating: "a", count: 40))],
+                    ]
+                ],
+            ], version: 3)
+        for record in [task, session, card, checked, proposal, review, reviewCard] {
+            state.linked.records["\(record.kind)/\(record.id)"] = record
+        }
+        let app = TodayFixtures.present(state, at: "11:30")
+        #expect(app.island.taskContexts["compare"]?.agentBrief?.contains("Capture the receipt") == true)
+        let actions = PaneActions(chat: { _, _ in }, draftChat: { _, _ in })
+        #expect(app.island.taskContexts["pr"]?.review?.number == 42)
+        #expect(app.island.taskContexts["compare"]?.offers.count == 2)
+        for (name, route) in [("task", TodayRoute.task("compare")), ("project", .project("lantern")), ("review", .task("pr"))] {
+            let panel = IslandDetailPanel(app: app, detail: .route(route), close: {})
+                .environment(PaneViewState(showsDone: false))
+                .environment(IslandNav())
+                .environment(\.pane, actions)
+            try await write("work-\(name)", panel, size: CGSize(width: 430, height: 590), scheme: .dark)
+        }
+    }
+
     /// Every scene the core's fixtures hold, as the app draws it: the day
     /// at a phone's size in light and dark, the whole day drawn long, and
     /// each page the fixture names.

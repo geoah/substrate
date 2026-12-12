@@ -67,6 +67,157 @@ private func engine(_ clock: String = "11:30", edit: (inout TodayApp.State) -> V
     DayEngine(TodayPresenter.day(TodayFixtures.state(at: clock, edit: edit), now: TodayFixtures.at(clock), calendar: TodayFixtures.calendar))
 }
 
+// MARK: Task work cards
+
+@Suite("Task work cards")
+struct IslandTaskWorkCardTests {
+    @Test func requestedDayBringsBackAnOlderSuggestionWithoutChangingItsDeadline() throws {
+        var day = engine().day
+        var task = try #require(day.tasks.first(where: { $0.isOpen }))
+        task.id = "older-request"
+        task.status = .proposed
+        task.originAt = day.now.addingTimeInterval(-5 * 86400)
+        task.dueAt = nil
+        task.dueDay = nil
+        task.flag = nil
+        task.urgent = false
+        task.notBefore = nil
+        day.tasks.append(task)
+        let record = Record(
+            id: "work-\(task.id)", kind: TodayKinds.attachmentCandidates[0],
+            properties: [
+                "target": .string(task.path), "phase": "live", "status": "ready", "badge": "Ready",
+                "summary": "A review was requested today.", "requestedDay": .string(day.today.description),
+            ], version: 1)
+        let card = try #require(ContextAttachment(record))
+        #expect(card.requestedDay == day.today)
+        day.attachments = [card]
+        let model = DayEngine(day)
+        let items = model.island(pane: model.pane, runs: []).now.needsYou
+        #expect(items.contains { $0.recordPath == task.path && $0.subtitle.contains("requested today") })
+        #expect(day.tasks.last?.dueDay == nil)
+    }
+
+    @Test func waitingIncludesProposedWorkWithAnExactDependency() throws {
+        var day = engine().day
+        let index = try #require(day.tasks.firstIndex(where: { $0.isOpen }))
+        day.tasks[index].status = .proposed
+        day.tasks[index].originAt = day.now
+        let task = day.tasks[index]
+        func waiting(_ id: String) -> Bool {
+            day.attachments = [
+                ContextAttachment(id: id, target: task.path, phase: .live, status: .ready, badge: "Waiting", title: "Approval")
+            ]
+            let model = DayEngine(day)
+            let island = model.island(pane: model.pane, runs: [])
+            if id == "work-\(task.id)" {
+                #expect(!island.now.needsYou.contains { $0.recordPath == task.path })
+            }
+            return island.waitingTaskIDs.contains(task.id)
+        }
+        #expect(!waiting("work-unrelated"))
+        #expect(waiting("work-\(task.id)"))
+    }
+
+    @Test func agentBriefRequiresAnOpenReachableTaskAndAnApprovalGatedTool() throws {
+        var day = engine().day
+        var task = try #require(day.tasks.first(where: { $0.isOpen }))
+        day.attachments = []
+        day.suggestions = []
+        day.reachable = true
+        day.discovery.t3Start = true
+        day.discovery.actionFunctions = [TodayKinds.t3Start: .init(id: TodayKinds.t3Start, effect: "external")]
+        func context() -> TaskInlineContext {
+            DayEngine(day).taskInlineContext(for: task, sessions: [])
+        }
+
+        #expect(context().agentBrief == nil)
+        day.discovery.actionFunctions?[TodayKinds.t3Start]?.approval = "required"
+        let brief = try #require(context().agentBrief)
+        #expect(brief.contains(task.name))
+        #expect(brief.contains("configured T3 project"))
+        #expect(!context().actions.contains { $0.kind == .t3start })
+        #expect(context().actions.contains { $0.kind == .mnemechat })
+
+        let explicit = ContextAttachment.Action(
+            id: "explicit-start", kind: .t3start, label: "Start configured work", payload: ["project": "example"])
+        day.attachments = [
+            .init(id: "prepared", target: task.path, phase: .brief, status: .ready, title: "Prepared action", actions: [explicit])
+        ]
+        #expect(context().agentBrief == nil)
+        #expect(context().actions.contains { $0.id == explicit.id })
+        day.attachments = []
+
+        let closure = Record(
+            id: "close-task", kind: TodayKinds.patchRequest,
+            properties: ["target": .string(task.path), "diff": ["properties": ["status": "done"]]], version: 1)
+        day.suggestions = [try #require(Suggestion(closure))]
+        #expect(context().agentBrief == nil)
+        day.suggestions = []
+
+        day.reachable = false
+        #expect(context().agentBrief == nil)
+        day.reachable = true
+        task.status = .proposed
+        #expect(context().agentBrief == nil)
+        task.status = .done
+        #expect(context().agentBrief == nil)
+    }
+
+    @Test func readyLiveWorkCardLeadsTaskContextAndReplacesGenericActions() throws {
+        var day = engine().day
+        let task = try #require(day.tasks.first(where: { $0.isOpen }))
+        day.discovery.actionFunctions = [TodayKinds.t3Start: .init(id: TodayKinds.t3Start, approval: "required")]
+        day.reachable = true
+        let card = ContextAttachment(
+            id: "work-\(task.id)", target: task.path, phase: .live, status: .ready, badge: "Ready", title: "Current work",
+            summary: "Current verified context",
+            links: [
+                .init(id: "pr", label: "PR #42", kind: .pr, url: "https://example.test/pull/42")
+            ], sections: [.init(id: "work-next", title: "Next", body: "Review the change", defaultOpen: true)],
+            actions: [.init(id: "open-pr", kind: .openurl, label: "Open PR", url: "https://example.test/pull/42")])
+        let stale = ContextAttachment(
+            id: "old-prep", target: task.path, phase: .pre, status: .ready, badge: "Old prep", title: "Old prep",
+            summary: "Stale context", links: [.init(id: "old", label: "Old title", kind: .pr, url: "https://example.test/pull/42")],
+            sections: [.init(id: "old-next", title: "Old next", body: "Already addressed")],
+            actions: [.init(id: "stale-reply", kind: .draftreply, label: "Reply")])
+        day.attachments = [stale, card]
+        let context = DayEngine(day).taskInlineContext(for: task, sessions: [])
+
+        #expect(context.attachments.first?.id == card.id)
+        #expect(context.summary == "Current verified context" && context.badge == "Ready")
+        #expect(context.sections.contains { $0.id == "work-next" })
+        #expect(context.links.filter { $0.url == "https://example.test/pull/42" }.count == 1)
+        #expect(!context.sections.contains { $0.id == "old-next" })
+        #expect(context.prep == nil)
+        #expect(context.agentBrief?.contains("Review the change") == true)
+        var proposal = task
+        proposal.status = .proposed
+        #expect(DayEngine(day).taskInlineContext(for: proposal, sessions: []).agentBrief?.contains(task.path) == true)
+        #expect(!context.actions.contains { [.t3start, .t3send, .draftreply].contains($0.kind) })
+        #expect(context.actions.contains { $0.kind == .openurl && $0.id == "open-pr" })
+        #expect(context.actions.contains { $0.kind == .mnemechat }, "manual assistant access remains available")
+
+        var waitingDay = day
+        waitingDay.attachments = [
+            stale,
+            ContextAttachment(
+                id: "work-\(task.id)", target: task.path, phase: .live, status: .waiting, badge: "Check source", title: "Source check",
+                summary: "Verify the source"),
+        ]
+        let waiting = DayEngine(waitingDay).taskInlineContext(for: task, sessions: [])
+        #expect(waiting.summary == "Verify the source" && waiting.badge == "Check source")
+        #expect(!waiting.actions.contains { [.t3start, .t3send, .draftreply].contains($0.kind) })
+        #expect(waiting.agentBrief == nil)
+
+        var resolvedCard = card
+        resolvedCard.badge = "Resolved"
+        waitingDay.attachments = [resolvedCard]
+        #expect(DayEngine(waitingDay).taskInlineContext(for: task, sessions: []).agentBrief == nil)
+
+    }
+}
+
 // MARK: Approvals
 
 @Suite("Approvals, rules and memory")
@@ -499,6 +650,8 @@ struct IslandSourceTests {
         fresh.t3Start = false
         fresh.t3Send = false
         fresh.actionFunctions = [:]
+        #expect(fresh.stale(at: Date()) && fresh.investigator == nil)
+        fresh.investigator = false
         #expect(!fresh.stale(at: Date()))
         var upgrading = fresh
         upgrading.present = [TodayKinds.session]
@@ -1141,8 +1294,71 @@ struct IslandFeedTests {
         #expect(app.island.now.topNext.first?.row.line == "Due today")
         // Non-urgent actionTask backlog no longer populates Needs you; topNext retains priority ordering.
         #expect(app.island.now.needsYou.allSatisfy { $0.kind != .actionTask })
-        // Proposed task s-today surfaces in Updates proposals instead of cluttering Needs you.
-        #expect(app.island.updatesPage?.unfiledProposals.contains { $0.suggestedTask?.id == "s-today" } == true)
+        // Suggested tasks surface in Needs you with .suggestedTask (not .actionTask).
+        #expect(app.island.now.needsYou.allSatisfy { $0.kind != .actionTask })
+        #expect(app.island.now.needsYou.contains { $0.id == "suggested:s-today" && $0.kind == .suggestedTask })
+    }
+
+    @Test func suggestedTasksGroupBySharedOriginIntoNestedNeedsYouRows() throws {
+        let originPath = "providers.substrate.reamde.dev/slack/message/m-ada-asks"
+        let app = present("11:30") { state in
+            for (key, record) in state.linked.records
+            where record.kind == TodayKinds.task || record.kind == TodayKinds.advice || record.kind == TodayKinds.session {
+                state.linked.records[key] = nil
+            }
+            state.approvals = []
+            state.requests = []
+            state.recentRecords = [
+                Record(
+                    id: "m-ada-asks",
+                    kind: "providers.substrate.reamde.dev/slack/message",
+                    properties: ["text": "I have two asks: 1. Edge redirect policy 2. Evaluate node isolation controls"],
+                    version: 1
+                )
+            ]
+            state.sources[originPath] = SourcePage(
+                name: "Slack",
+                url: "https://acme.slack.example/archives/C1/p1",
+                group: "#mpdm-ada",
+                author: "Ada Example"
+            )
+            let records: [Record] = [
+                TodayFixtures.list("l-audit", "Audit readiness", "high"),
+                TodayFixtures.task(
+                    "t-ask-1", "Change the edge redirect policy", list: "l-audit", status: "proposed",
+                    created: TodayFixtures.at("10:00", day: 0),
+                    extra: ["origin": .string(originPath)]),
+                TodayFixtures.advice(
+                    "t-ask-1", "task", "Update policy per audit ask.",
+                    check: ["verdict": "show", "quote": "Change our edge redirect policy"]),
+                TodayFixtures.task(
+                    "t-ask-2", "Evaluate node isolation controls", list: "l-audit", status: "proposed",
+                    created: TodayFixtures.at("10:01", day: 0),
+                    extra: ["origin": .string(originPath)]),
+                TodayFixtures.advice(
+                    "t-ask-2", "task", "Document compensating controls.",
+                    check: ["verdict": "show"]),
+                TodayFixtures.task(
+                    "t-solo", "Send Ada the audit video clip", list: "l-audit", status: "proposed",
+                    created: TodayFixtures.at("09:30", day: 0),
+                    extra: ["origin": "providers.substrate.reamde.dev/slack/message/m-ada"]),
+                TodayFixtures.advice("t-solo", "task", "Upload screen recording.", check: ["verdict": "show"]),
+            ]
+            for record in records { state.linked.records[RecordFold.key(record.kind, record.id)] = record }
+        }
+
+        let groupRow = try #require(app.island.now.needsYou.first { $0.id == "origin-group:\(originPath)" })
+        #expect(groupRow.kind == .suggestedTask)
+        #expect(groupRow.originKind == .slack)
+        #expect(groupRow.title.contains("I have two asks"))
+        #expect(groupRow.subtitle.contains("2 suggested tasks"))
+        #expect(groupRow.originURL == "https://acme.slack.example/archives/C1/p1")
+        #expect(groupRow.project?.id == "l-audit")
+        #expect(groupRow.nestedItems.count == 2)
+        #expect(Set(groupRow.nestedItems.map(\.id)) == Set(["suggested:t-ask-1", "suggested:t-ask-2"]))
+        #expect(groupRow.nestedItems.allSatisfy { $0.primaryAction?.command != nil && $0.secondaryAction?.command != nil })
+        #expect(app.island.now.needsYou.contains { $0.id == "suggested:t-solo" && $0.nestedItems.isEmpty })
+        #expect(app.island.now.totalSuggestedCount == 3)
     }
 
     @Test func waitingSessionsNeverEvictSuggestedTasksFromNeedsYou() throws {
@@ -1190,7 +1406,7 @@ struct IslandFeedTests {
                 records.append(
                     TodayFixtures.advice(
                         id, "task", "Due today.",
-                        check: ["verdict": "show", "waiting": "Miriam Shlimovich, since Thursday 19 November"]))
+                        check: ["verdict": "show", "waiting": "Ada Example, since Thursday 19 November"]))
             }
             for record in records { state.linked.records[RecordFold.key(record.kind, record.id)] = record }
         }
@@ -1201,10 +1417,10 @@ struct IslandFeedTests {
         for index in 1 ... 5 {
             #expect(app.island.now.needsYou.contains { $0.id == "session:wait-\(index)" })
         }
-        // Suggested tasks live as Updates proposals rather than non-urgent actionTask entries in Needs you.
+        // Suggested tasks surface as .suggestedTask entries (not .actionTask) in Needs you as well.
         #expect(app.island.now.needsYou.allSatisfy { $0.kind != .actionTask })
         for index in 1 ... 3 {
-            #expect(app.island.updatesPage?.unfiledProposals.contains { $0.suggestedTask?.id == "s\(index)" } == true)
+            #expect(app.island.now.needsYou.contains { $0.id == "suggested:s\(index)" && $0.kind == .suggestedTask })
         }
     }
 }
@@ -1214,6 +1430,7 @@ struct IslandOptimizationTests {
     @Test func inheritsLinkedRecordCoalescingWithoutDelayingChainedReads() {
         let app = TodayFixtures.app
         #expect(app.coalescing(of: .records(.changed("k/1", nil))) == .within(.milliseconds(100)))
+        #expect(app.coalescing(of: .records(.changedBatch([]))) == .within(.milliseconds(100)))
         #expect(app.coalescing(of: .records(.queueReported([], landed: []))) == .within(.milliseconds(100)))
         #expect(app.coalescing(of: .sourcesRead([:], none: [], failed: [])) == .now)
         #expect(app.coalescing(of: .start(.placesRead([:], none: [], failed: []))) == .now)
@@ -1255,5 +1472,229 @@ struct IslandOptimizationTests {
         let failedPresentation = TodayFixtures.present(failed, at: "11:30")
         #expect(!failedPresentation.island.isLoading)
         #expect(!failedPresentation.island.isSyncing)
+    }
+}
+
+@Suite("Task actions")
+struct TaskActionTests {
+    @Test(arguments: [true, false]) func reviewRechecksTheEvidenceBeforeOneSubmission(current: Bool) async throws {
+        let clock = TestClock(now: TodayFixtures.at("11:30"))
+        let transport = StubTransport()
+        let check = "/api/v1/substrate.reamde.dev/core/function/~%2Fprep%2Ftaskcontext/call"
+        let post = "/api/v1/substrate.reamde.dev/core/function/providers.substrate.reamde.dev%2Fgithub%2Fsubmitreview/call"
+        let sha = String(repeating: "a", count: 40)
+        let path = "providers.substrate.reamde.dev/github/pullrequest/fix"
+        let target = TodayKinds.task + "/fix"
+        let url = "https://github.com/acme/web/pull/42"
+        let fresh = current ? sha : String(repeating: "b", count: 40)
+        let fetch = "/api/v1/substrate.reamde.dev/core/function/providers.substrate.reamde.dev%2Fgithub%2Fgithubfetchurl/call"
+        transport.on(
+            "POST", fetch, status: 200,
+            json: """
+                {"output":{"ref":"\(path)","state":"open","draft":false,"merged":false},"effects":1}
+                """)
+        transport.on(
+            "POST", check, status: 200,
+            json: """
+                {"output":{"context":{"target":"\(target)","phase":"live","status":"ready","badge":"Ready",
+                  "actions":[{"kind":"openurl","id":"work-diff","url":"\(url)/files","payload":{"head":"\(fresh)","taskVersion":2,"pullRequest":"\(path)"}}]}},"effects":0}
+                """)
+        transport.on("POST", post, status: 200, json: #"{"output":{"id":12,"state":"COMMENTED"},"effects":0}"#)
+        let client = SubstrateClient(server: try #require(TodayFixtures.server), token: "test", transport: transport)
+        let env = AppEnvironment.testing(clock: clock, transport: transport, client: .fixed(client))
+        let harness = ControllerHarness(TodayFixtures.app, clock: clock, environment: env, performsEffects: false)
+        await startLoad(harness, "11:30") { state in
+            state.discovery = TodayCore.Discovery(
+                present: TodayKinds.linkable, attachmentKind: "~/prep/attachment",
+                actionFunctions: [
+                    TodayKinds.githubRefresh: .init(id: TodayKinds.githubRefresh), "~/prep/taskcontext": .init(id: "~/prep/taskcontext"),
+                    TodayKinds.githubSubmitReview: .init(id: TodayKinds.githubSubmitReview, approval: "required"),
+                ])
+            state.linked.records[target] = Record(id: "fix", kind: TodayKinds.task, properties: ["name": "Review the fix", "status": "open"], version: 2)
+            state.linked.records["~/prep/attachment/work-fix"] = Record(
+                id: "work-fix", kind: "~/prep/attachment",
+                properties: [
+                    "target": .string(target), "phase": "live", "status": "ready", "badge": "Ready",
+                    "links": [["id": "fix", "kind": "pr", "record": .string(path), "url": .string(url), "subtitle": "Open"]],
+                    "actions": [
+                        [
+                            "kind": "openurl", "id": "work-diff", "label": "Review changes", "url": .string(url + "/files"),
+                            "payload": ["pullRequest": .string(path), "taskVersion": 2, "head": .string(sha)],
+                        ]
+                    ],
+                ], version: 3)
+        }
+        let app = await harness.presentation
+        let context = try #require(app.island.taskContexts["fix"])
+        let review = try #require(context.review)
+        #expect(review.display == "acme/web #42" && review.submission(approve: false, body: " ") == nil)
+        #expect(review.submission(approve: true, body: "")?["event"] == "approve")
+        let command = TodayCommand.submitTaskReview(review, approve: false, body: "Looks good")
+        await harness.send(command)
+        await harness.send(command)
+        let effects = harness.effects.filter {
+            if case .submitReview = $0 { return true }
+            return false
+        }
+        #expect(effects.count == 1)
+        for effect in effects {
+            if case let .once(work) = TodayFixtures.app.perform(effect, in: env), let event = await work() {
+                await harness.deliver(event)
+            }
+        }
+        #expect(transport.sent("POST", check).count == 1)
+        let calls = transport.sent("POST", post)
+        #expect(calls.count == (current ? 1 : 0))
+        if current {
+            let req = try #require(calls.first)
+            let json = try JSONValue(data: try #require(req.httpBody))
+            #expect(json["input"]?["event"] == "comment" && json["input"]?["repository"] == "acme/web" && json["input"]?["number"] == 42)
+            #expect(req.value(forHTTPHeaderField: "Idempotency-Key") != nil)
+            #expect(await harness.state.reviews?[review.id] == .submitted)
+        }
+        #expect(writes(harness).isEmpty)
+    }
+
+    @Test func deploymentRequiresPendingExactTargetAndVersion() async throws {
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        let fn = "~/release/approvedeployment"
+        let target = TodayKinds.task + "/ship"
+        await startLoad(harness, "11:30") { state in
+            state.discovery = TodayCore.Discovery(present: TodayKinds.linkable, actionFunctions: [fn: .init(id: fn, approval: "required")])
+            state.linked.records[target] = Record(id: "ship", kind: TodayKinds.task, properties: ["name": "Deploy search", "status": "open"], version: 4)
+        }
+        func request(_ id: String, version: Int = 4, status: String = "pending", other: Bool = false, extra: Bool = false) -> Record {
+            var args: JSONObject = [
+                "task": .string(other ? TodayKinds.task + "/else" : target), "taskVersion": .number(Decimal(version)), "revision": "abc123",
+                "service": "search", "environment": "staging",
+            ]
+            if extra { args["command"] = "unexpected" }
+            return Record(
+                id: id, kind: TodayKinds.approval,
+                properties: [
+                    "tool": "deploy", "function": .string(TodayKinds.function + "/~%2Frelease%2Fapprovedeployment"), "arguments": .object(args),
+                    "state": .string(status),
+                ], version: 7)
+        }
+        await harness.deliver(
+            .windowsRead(
+                .init(), requests: [], stale: [],
+                approvals: [
+                    request("ok"), request("stale", version: 3), request("other", other: true), request("extra", extra: true),
+                    request("over", status: "denied"),
+                ], recent: []))
+        let decisions = await harness.presentation.island.taskContexts["ship"]?.deploymentDecisions ?? []
+        #expect(decisions.map(\.id) == ["ok"])
+        let decision = try #require(decisions.first)
+        await harness.send(.decideDeployment(decision, approve: true))
+        let entry = try #require(writes(harness).flatMap(\.entries).first)
+        #expect(entry.recordID == "ok" && entry.kind == TodayKinds.approval && entry.baseVersion == 7 && entry.properties?["state"] == "approved")
+    }
+}
+
+@Suite("Task work providers")
+struct TaskProviderTests {
+    @Test func discoverReadOnlyInvestigator() async throws {
+        for model in ["reflection/Beam-1.0-501B-A23B", "unexpected"] {
+            let stub = StubTransport()
+            stub.on(
+                "GET", "/api/v1/substrate.reamde.dev/core/kind/~%2Fprep%2Fattachment",
+                json: #"{"kind":"substrate.reamde.dev/core/kind","id":"~/prep/attachment","properties":{}}"#)
+            stub.on(
+                "GET", "/api/v1/substrate.reamde.dev/core/agent/~%2Fprep%2Finvestigator",
+                json: """
+                    {"id":"~/prep/investigator","kind":"substrate.reamde.dev/core/agent","properties":{
+                      "provider":{"ref":"substrate.reamde.dev/llm/provider/litellm"},"model":"\(model)",
+                      "tools":[{"function":{"ref":"substrate.reamde.dev/core/function/substrate.reamde.dev/core/query"}}]}}
+                    """)
+            let client = SubstrateClient(server: try #require(TodayFixtures.server), token: "test", transport: stub)
+            let discovery = try await TodayReads.discover(client, now: TodayFixtures.at("11:30"))
+            #expect(discovery.investigator == (model != "unexpected"))
+        }
+    }
+
+    @Test func onlyNamedProjectsAndVerifiedAgentAreOffered() async throws {
+        let clock = TestClock(now: TodayFixtures.at("11:30"))
+        let transport = StubTransport()
+        let url = "/api/v1/substrate.reamde.dev/core/function/~%2Ft3%2Fstart/call"
+        let target = TodayKinds.task + "/work"
+        transport.on(
+            "POST", url, status: 200,
+            json: """
+                {"output":{"state":"queued","receipt":"~/t3/launch/id","project":"store","task":"\(target)"},"effects":1}
+                """)
+        let client = SubstrateClient(server: try #require(TodayFixtures.server), token: "test", transport: transport)
+        let env = AppEnvironment.testing(clock: clock, transport: transport, client: .fixed(client))
+        let harness = ControllerHarness(TodayFixtures.app, clock: clock, environment: env, performsEffects: false)
+        await startLoad(harness, "11:30") { state in
+            var discovery = TodayFixtures.discovery
+            discovery.investigator = true
+            discovery.actionFunctions = [
+                TodayKinds.t3Start: .init(
+                    id: TodayKinds.t3Start, approval: "required",
+                    arguments: [
+                        .init(name: "project", type: "enum", enumValues: ["store", "store", "tools", "../else"]), .init(name: "task"), .init(name: "list"),
+                        .init(name: "prompt"),
+                    ])
+            ]
+            state.discovery = discovery
+            state.linked.records[target] = Record(
+                id: "work", kind: TodayKinds.task, properties: ["name": "Verify receipts", "status": "open", "list": .string(TodayKinds.list + "/shop")],
+                version: 5)
+        }
+        let app = await harness.presentation
+        let context = try #require(app.island.taskContexts["work"])
+        #expect(context.offers.map(\.label) == ["Investigate with Mneme", "T3 · store", "T3 · tools"])
+        let first = try #require(context.offers.first)
+        guard case let .conversation(door) = first.destination else {
+            Issue.record("Missing investigation")
+            return
+        }
+        #expect(door.agent == TodayKinds.investigator && door.about == [target] && door.scope == "investigate:work" && door.appendsDraft == true)
+        await harness.send(.startWork(first, prompt: "This cannot start a session."))
+        let stale = WorkOffer(
+            task: "work", version: 4, cardVersion: nil, label: "T3 · store", destination: .session(project: "store"), prompt: "Verify receipts")
+        await harness.send(.startWork(stale, prompt: "Stale"))
+        #expect(
+            !harness.effects.contains {
+                if case .callT3 = $0 { return true }
+                return false
+            })
+        let selected = try #require(context.offers.first { $0.destination == .session(project: "store") })
+        await harness.send(.startWork(selected, prompt: "Capture the test receipt"))
+        await harness.send(.startWork(selected, prompt: "Do not double launch"))
+        for effect in harness.effects {
+            if case .callT3 = effect, case let .once(work) = TodayFixtures.app.perform(effect, in: env), let event = await work() {
+                await harness.deliver(event)
+            }
+        }
+        let sent = transport.sent("POST", url)
+        #expect(sent.count == 1)
+        let json = try JSONValue(data: try #require(sent.first?.httpBody))
+        #expect(json["input"]?["task"]?.text == target && json["input"]?["list"]?.text == TodayKinds.list + "/shop")
+        #expect(json["input"]?["prompt"] == "Capture the test receipt" && json["input"]?["project"] == "store")
+        #expect(await harness.state.deliveries?["work"]?.queued == true)
+        #expect(writes(harness).isEmpty)
+    }
+
+    @Test func sessionIDsStayWithTheirProvider() throws {
+        let link = "https://app.t3.codes/threads/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/thread:123"
+        func session(_ tool: String, _ url: String, _ id: String = "") throws -> AgentSession {
+            try #require(
+                AgentSession(
+                    Record(
+                        id: "one", kind: TodayKinds.session,
+                        properties: ["tool": .string(tool), "name": "Fix", "state": "waiting", "url": .string(url), "threadID": .string(id)], version: 1)))
+        }
+        let one = try session("t3", link)
+        let two = try session("t3", link.replacingOccurrences(of: "aaaaaaaa", with: "bbbbbbbb"))
+        #expect(one.resolvedThreadID == "thread:123")
+        #expect(
+            T3Provider.routing(thread: "thread:123", sessions: [one], arguments: ["environmentId"])?["environmentId"] == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+        #expect(T3Provider.routing(thread: "thread:123", sessions: [one], arguments: []) == nil)
+        #expect(T3Provider.routing(thread: "thread:123", sessions: [one, two], arguments: ["environmentId"]) == nil)
+        #expect(try session("other", link, "x").resolvedThreadID == nil)
+        #expect(try session("T3", link, "different").resolvedThreadID == nil)
+        #expect(try session("T3", "https://example.test/t3/other").resolvedThreadID == nil)
     }
 }

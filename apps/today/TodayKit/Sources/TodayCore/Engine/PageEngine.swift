@@ -335,6 +335,73 @@ extension DayEngine: PageMaking {
         )
     }
 
+    private func coordinate(_ page: inout ProjectPage, list: ListItem, tasks: [TaskItem]) {
+        let active = tasks.filter { ($0.isOpen || $0.isProposed) && ($0.notBefore ?? .distantPast) <= now }
+            .sorted { $0.id < $1.id }
+        var linked: [String: [TaskItem]] = [:]
+        for task in active {
+            guard let card = workCard(task, in: attachments(forTarget: task.path)), card.status == .ready else { continue }
+            for path in Set(card.links.compactMap(\.record)) where path.hasPrefix(TodayKinds.session + "/") {
+                linked[path, default: []].append(task)
+            }
+        }
+        let mine = sessions.filter { session in
+            if let project = session.list { return project == list.id }
+            return linked[session.path] != nil
+        }
+        var blockers: [String: [String]] = [:]
+        var context: [String] = []
+        for session in mine where session.state != .finished {
+            let targets = linked[session.path] ?? []
+            for task in targets where session.state == .running || session.state == .waiting {
+                blockers[task.id, default: []].append(session.name)
+            }
+            let paths = targets.map(\.path).joined(separator: ", ")
+            context.append("\(session.path) (\(session.state.rawValue)) \(paths)")
+        }
+        for task in active {
+            if let proposal = closureRequest(for: task) {
+                guard proposal.targetVersion == nil || proposal.targetVersion == task.version else { continue }
+                page.decisions.append(
+                    .init(
+                        id: proposal.id, task: task.id, title: task.name,
+                        detail: proposal.closingStatus == "done" ? "Review proposed completion" : "Review proposed closure"))
+            } else if let names = blockers[task.id], names.count > 1 {
+                page.decisions.append(
+                    .init(
+                        id: "overlap:" + task.id, task: task.id, title: task.name,
+                        detail: "Choose which session to continue. " + names.sorted().joined(separator: ", ")))
+            }
+        }
+        let decisions = page.decisions.prefix(8).map { TodayKinds.task + "/" + $0.task }
+        let scope = (decisions + context.sorted().prefix(12)).joined(separator: "\n")
+        page.coordinationDraft = """
+            Check \(list.path) and its current tasks and sessions. Show me questions, failures and proposals first. For overlapping work, ask me which session to continue. Suggest changes for review and cite the evidence. Never start, message or close anything without approval.
+            \(scope)
+            """.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        func rank(_ state: AgentSession.State) -> Int {
+            switch state {
+            case .waiting: 0
+            case .running: 1
+            case .finished, .failed: 2
+            }
+        }
+        page.workSessions =
+            mine
+            .sorted {
+                let firstRank = rank($0.state)
+                let secondRank = rank($1.state)
+                if firstRank != secondRank { return firstRank < secondRank }
+                return ($0.lastActive ?? .distantPast, $0.id) > ($1.lastActive ?? .distantPast, $1.id)
+            }
+            .map { session in
+                var row = sessionRow(session)
+                row.tasks = (linked[session.path] ?? []).map { .init(id: $0.id, title: $0.name) }
+                return row
+            }
+    }
+
     func projectPage(_ list: ListItem) -> ProjectPage {
         let facts = projectFacts()
         let mine = day.tasks.filter { $0.list == list.id }
@@ -402,7 +469,7 @@ extension DayEngine: PageMaking {
                 projectClashes.append(entry)
             }
         }
-        return ProjectPage(
+        var page = ProjectPage(
             id: list.id, tile: tile(list), name: list.name,
             within: above.map { ButtonPresentation(pathName($0) + " \u{203A}", role: .quiet, opens: .project($0.id)) }, flag: priorityControl(list),
             summary: described?.text, brief: described?.brief, filter: filter, tasks: first.flatMap(pageBranch), rest: later.flatMap(pageBranch),
@@ -416,6 +483,8 @@ extension DayEngine: PageMaking {
             livingBrief: livingBrief, refreshBrief: refreshBrief,
             openPRs: livingBrief?.openPRs ?? [], activeThreads: livingBrief?.activeThreads ?? [],
             keyDocs: livingBrief?.keyDocs ?? [], clashes: projectClashes)
+        coordinate(&page, list: list, tasks: mine)
+        return page
     }
 
     /// A meeting of today as a line that opens its page: its name, and

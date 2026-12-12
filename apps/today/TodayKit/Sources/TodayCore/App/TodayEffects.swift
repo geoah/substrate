@@ -59,6 +59,13 @@ public extension TodayApp {
                 if let discovery = state.discovery, let kind = RecordReference(path: key)?.kind, discovery.series.contains(kind), signedIn {
                     out.append(.readWindows(discovery))
                 }
+            case let .changedBatch(changes):
+                // Any changed series triggers a window recompute once per batch.
+                if let discovery = state.discovery, signedIn,
+                    changes.contains(where: { RecordReference(path: $0.key).map { discovery.series.contains($0.kind) } ?? false })
+                {
+                    out.append(.readWindows(discovery))
+                }
             default:
                 break
             }
@@ -144,6 +151,10 @@ public extension TodayApp {
                     edits: prev.edits, at: at ?? Date())
                 out.append(.prepWrite(approve))
             }
+        case let .evidenceRequested(target, operation, request):
+            out.append(.transferEvidence(target, operation, request))
+        case let .postingReview(review, payload, key):
+            out.append(.submitReview(review, payload, key))
         case let .t3Dispatching(dispatch):
             out.append(.callT3(dispatch))
         default:
@@ -235,6 +246,8 @@ public extension TodayApp {
         case let .prepCount(task, _, _), let .stopPrepCount(task): "prep.count:" + task
         case let .prepExecute(run): "prep.exec:" + run.runID
         case .prepWrite: nil
+        case let .transferEvidence(_, _, request): "image:" + request.uuidString
+        case let .submitReview(review, _, _): "review:" + review.id
         case let .callT3(dispatch): "t3.call:" + dispatch.id
         }
     }
@@ -415,6 +428,43 @@ public extension TodayApp {
                 guard !write.entries.isEmpty else { return nil }
                 return .records(.wrote(StartWrites.minted(write) { ids.next() }))
             }
+        case let .transferEvidence(target, operation, request):
+            return .once {
+                guard let client = await source.current() else {
+                    return .evidenceReturned(request, .failed("Sign in to access evidence."))
+                }
+                return .evidenceReturned(request, await target.perform(operation, client: client))
+            }
+        case let .submitReview(review, payload, key):
+            return .once {
+                guard let client = await source.current() else {
+                    return .reviewReturned(review, error: "Sign in before posting a review.")
+                }
+                let refresh = await Functions.call(
+                    client, TodayKinds.githubRefresh,
+                    input: ["url": .string("https://github.com/\(review.repository)/pull/\(review.number)")],
+                    timeout: Functions.postTimeout, app: Self.appName)
+                guard case let .success(pr) = refresh, pr.output["ref"]?.text == review.record,
+                    pr.output["state"]?.text == "open", pr.output["merged"]?.bool == false, pr.output["draft"]?.bool == false
+                else {
+                    return .reviewReturned(review, error: "Couldn’t verify an open, ready pull request with GitHub. Nothing was posted.")
+                }
+                let check = await Functions.call(
+                    client, "~/prep/taskcontext", input: ["taskId": .string(review.task)], timeout: Functions.readTimeout, app: Self.appName)
+                guard case let .success(response) = check, response.effects == 0, let card = response.output["context"], review.matches(card) else {
+                    return .reviewReturned(review, error: "Couldn’t confirm the latest version. Refresh and check the diff. Nothing was posted.")
+                }
+                let result = await Functions.call(
+                    client, TodayKinds.githubSubmitReview, input: payload, key: key, timeout: Functions.postTimeout, app: Self.appName)
+                switch result {
+                case let .success(answer) where (answer.output["id"]?.int ?? 0) > 0:
+                    return .reviewReturned(review, error: nil)
+                case .success:
+                    return .reviewReturned(review, error: "Review unconfirmed. Check GitHub before retrying.")
+                case let .failure(failure):
+                    return .reviewReturned(review, error: failure.words)
+                }
+            }
         case let .callT3(dispatch):
             return .once {
                 guard let client = await source.current() else {
@@ -424,7 +474,16 @@ public extension TodayApp {
                     client, dispatch.callable, input: dispatch.input, key: dispatch.idempotencyKey,
                     timeout: Functions.postTimeout, app: Self.appName)
                 switch result {
-                case .success:
+                case let .success(response):
+                    if dispatch.workVersion != nil {
+                        guard response.output["state"]?.text == "queued",
+                            response.output["receipt"]?.text?.hasPrefix("~/t3/launch/") == true,
+                            response.output["project"]?.text == dispatch.input["project"]?.text,
+                            response.output["task"]?.text == dispatch.input["task"]?.text
+                        else {
+                            return .t3Dispatched(id: dispatch.id, error: "Receipt unconfirmed. Check work sessions before retrying.")
+                        }
+                    }
                     return .t3Dispatched(id: dispatch.id, error: nil)
                 case .failure(.refused) where dispatch.fallbackInput != nil:
                     if let fallback = dispatch.fallbackInput {

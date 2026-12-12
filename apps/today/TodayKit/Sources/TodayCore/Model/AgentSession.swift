@@ -97,23 +97,31 @@ public struct AgentSession: Codable, Equatable, Sendable, Identifiable {
     /// Whether the session is actively running and not put away.
     public var isRunning: Bool { !putAway && state == .running }
 
-    /// Whether this session looks like a T3 Code thread that can receive `~/t3/send`.
-    public var isT3Session: Bool {
-        (tool ?? "").lowercased().contains("t3") || (url ?? "").lowercased().contains("t3") || threadID != nil
+    private var t3Link: (environment: String, thread: String)? {
+        guard let url, let link = URL(string: url), link.scheme == "https", link.host == "app.t3.codes", link.user == nil,
+            link.port == nil
+        else { return nil }
+        let parts = link.path.split(separator: "/")
+        guard parts.count == 3, parts[0] == "threads", UUID(uuidString: String(parts[1])) != nil else { return nil }
+        return (String(parts[1]), String(parts[2]))
     }
 
-    /// Best-effort thread identifier for `~/t3/send`.
+    /// An opaque thread id is meaningful only in its provider.
+    public var isT3Session: Bool {
+        if let tool { return ["t3", "t3 code", "t3code"].contains(tool.lowercased()) }
+        return t3Link != nil
+    }
+
+    var t3Environment: String? { t3Link?.environment }
+
     public var resolvedThreadID: String? {
-        if let threadID, !threadID.isEmpty { return threadID }
         guard isT3Session else { return nil }
-        if let url, let parsed = URL(string: url) {
-            let candidate = parsed.lastPathComponent
-            if !candidate.isEmpty && candidate != "/" { return candidate }
-        }
-        if let colon = id.lastIndex(of: ":"), id.distance(from: colon, to: id.endIndex) > 1 {
-            return String(id[id.index(after: colon)...])
-        }
-        return id
+        let linked = t3Link?.thread
+        if let threadID, let linked, linked != threadID { return nil }
+        guard let target = threadID ?? linked, !target.isEmpty, target.utf8.count <= 512,
+            !target.contains("/"), target.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
+        else { return nil }
+        return target
     }
 
     /// A web address, as written; nil for anything else.

@@ -118,6 +118,7 @@ public struct Discovery: Codable, Equatable, Sendable {
     /// Whether `providers.substrate.reamde.dev/github/submitreview` is available.
     public var githubSubmitReview: Bool?
     /// Whether `~/t3/start` is available.
+    public var investigator: Bool? = false
     public var t3Start: Bool?
     /// Whether `~/t3/send` is available.
     public var t3Send: Bool?
@@ -193,7 +194,7 @@ public struct Discovery: Codable, Equatable, Sendable {
         return known != TodayKinds.linkable || taskParent == nil || correctionReason == nil || correctionWaiting == nil || appleEvents == nil
             || sessionList == nil || memoryRelations == nil || prepBriefKind == nil || projectBriefKind == nil
             || attachmentKind == nil || playbookKind == nil || scheduledActions == nil
-            || githubSubmitReview == nil || t3Start == nil || t3Send == nil || actionFunctions == nil
+            || githubSubmitReview == nil || investigator == nil || t3Start == nil || t3Send == nil || actionFunctions == nil
             || now.timeIntervalSince(at ?? .distantPast) > maxAge
     }
 

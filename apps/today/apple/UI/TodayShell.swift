@@ -102,7 +102,7 @@ public enum Today {
                 about: door.about.compactMap(RecordReference.init(path:)), opening: door.opening, close: close,
                 // A thing with no record to go with the message is named in words before it.
                 takeMessage: { take().map { (door.lead ?? "") + $0 } },
-                takeDraft: takeDraft,
+                takeDraft: takeDraft, appendsDraft: door.appendsDraft == true,
                 // The day's screen has the navigation stack: one for a sheet, one that lasts for the column.
                 stack: false, onThread: bound
             )
