@@ -64,7 +64,11 @@ func dialGemini(ctx context.Context, cfg Config) (*geminiSession, error) {
 		inputRate:  cfg.InputSampleRate,
 		outputRate: cfg.OutputSampleRate,
 	}
-	if err := s.sendSetup(); err != nil {
+	// Opt in only when a complete history frame follows setup. Otherwise
+	// Gemini waits for history instead of processing the first audio packet.
+	history := geminiHistory(cfg)
+	initialHistory := len(history) > 0 && s.usesRealtimeText()
+	if err := s.sendSetup(initialHistory); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("llm/live: send gemini setup: %s", providersecret.Scrub(cfg.APIKey, err.Error()))
 	}
@@ -72,8 +76,10 @@ func dialGemini(ctx context.Context, cfg Config) (*geminiSession, error) {
 		_ = conn.Close()
 		return nil, err
 	}
-	if len(cfg.History) > 0 {
-		if err := s.sendInitialHistory(); err != nil {
+	if len(history) > 0 {
+		if err := s.writeJSON(map[string]any{"clientContent": map[string]any{
+			"turns": history, "turnComplete": initialHistory,
+		}}); err != nil {
 			_ = conn.Close()
 			return nil, fmt.Errorf("llm/live: seed gemini history: %s", providersecret.Scrub(cfg.APIKey, err.Error()))
 		}
@@ -89,7 +95,7 @@ func (s *geminiSession) writeJSON(v any) error {
 	return s.conn.WriteJSON(v)
 }
 
-func (s *geminiSession) sendSetup() error {
+func (s *geminiSession) sendSetup(initialHistory bool) error {
 	voiceName := strings.TrimSpace(s.cfg.Voice)
 	if voiceName == "" {
 		voiceName = "Aoede"
@@ -117,6 +123,9 @@ func (s *geminiSession) sendSetup() error {
 			"activityHandling":           "START_OF_ACTIVITY_INTERRUPTS",
 			"automaticActivityDetection": map[string]any{"silenceDurationMs": 400, "prefixPaddingMs": 120},
 		}
+	}
+	if initialHistory {
+		setup["historyConfig"] = map[string]any{"initialHistoryInClientContent": true}
 	}
 	if s.cfg.ResumeHandle != "" {
 		setup["sessionResumption"] = map[string]any{"handle": s.cfg.ResumeHandle}
@@ -179,9 +188,12 @@ func (s *geminiSession) awaitSetupComplete(ctx context.Context) error {
 	}
 }
 
-func (s *geminiSession) sendInitialHistory() error {
-	turns := make([]map[string]any, 0, len(s.cfg.History))
-	for _, h := range s.cfg.History {
+func geminiHistory(cfg Config) []map[string]any {
+	if cfg.ResumeHandle != "" {
+		return nil
+	}
+	turns := make([]map[string]any, 0, len(cfg.History))
+	for _, h := range cfg.History {
 		role := "user"
 		if h.Role == "assistant" || h.Role == "model" {
 			role = "model"
@@ -194,15 +206,7 @@ func (s *geminiSession) sendInitialHistory() error {
 			"parts": []map[string]any{{"text": h.Text}},
 		})
 	}
-	if len(turns) == 0 {
-		return nil
-	}
-	return s.writeJSON(map[string]any{
-		"clientContent": map[string]any{
-			"turns":        turns,
-			"turnComplete": false,
-		},
-	})
+	return turns
 }
 
 func (s *geminiSession) SendAudio(ctx context.Context, pcm16 []byte) error {
@@ -233,9 +237,19 @@ func (s *geminiSession) SendAudioEnd(ctx context.Context) error {
 	})
 }
 
+func (s *geminiSession) usesRealtimeText() bool {
+	return normalizeGeminiModel(s.cfg.Model) == "models/"+DefaultGeminiModel
+}
+
 func (s *geminiSession) SendText(ctx context.Context, text string, turnComplete bool) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	// Once initial history closes, a typed turn belongs on the same
+	// realtime stream as the microphone. Keep the explicit partial-turn
+	// contract for callers that are still assembling context.
+	if turnComplete && s.usesRealtimeText() {
+		return s.writeJSON(map[string]any{"realtimeInput": map[string]any{"text": text}})
 	}
 	return s.writeJSON(map[string]any{
 		"clientContent": map[string]any{

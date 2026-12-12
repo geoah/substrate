@@ -36,7 +36,9 @@ They do not claim hardware validation.
   do not support that scheduling contract. Keep expensive reasoning in
   Moss. [Gemini's history handshake](https://ai.google.dev/api/live#HistoryConfig)
   can preload a thread without asking the model to answer it again.
-  A resumed provider connection uses its handle only.
+  A resumed provider connection uses its handle only. Send subsequent
+  [typed turns](https://ai.google.dev/gemini-api/docs/live-api/capabilities#send-text)
+  on the realtime stream alongside the microphone.
 - [Home Assistant satellites](https://contributors.home-assistant.io/core/entities/assist-satellite/)
   distinguish announcing from starting a conversation and explicitly track
   playback completion. A notification may be useful without opening a mic

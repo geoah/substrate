@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -996,5 +997,210 @@ func TestVoiceOperatorKeepsPreviousMossModel(t *testing.T) {
 	got, err := ds.resolveVoiceConfig(context.Background(), moss)
 	if err != nil || !got.ready || got.model != prior || got.source != "operator" {
 		t.Fatalf("operator model=%q ready=%v, err=%v", got.model, got.ready, err)
+	}
+}
+
+func TestVoiceConcurrentDeviceCallsAndCancellation(t *testing.T) {
+	var up *fakeLiveSession
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(func(_ context.Context, cfg live.Config) (live.Session, error) {
+		up = newFakeLiveSession(cfg)
+		return up, nil
+	}))
+	ctx := context.Background()
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, typeProvider, "gemini", substrate.PatchInput{Properties: map[string]any{"apiKey": "test-gemini"}}); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossID, substrate.VoiceSessionRequest{
+		ClientTools: []substrate.VoiceClientTool{{Name: "show_card"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sess.Close() }()
+	up.push(live.Event{Kind: live.EventToolCall, Calls: []live.ToolCall{
+		{ID: "a", Name: "show_card"}, {ID: "b", Name: "show_card"},
+	}})
+	started, delivered, finished := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
+		id, _ := ev["callId"].(string)
+		switch ev["type"] {
+		case "moss.progress":
+			if ev["state"] != "started" || ev["toolCallId"] != id || started[id] {
+				t.Fatalf("bad start: %v", ev)
+			}
+			started[id] = true
+		case "tool.call":
+			if !started[id] {
+				t.Fatalf("device called without start: %v", ev)
+			}
+			delivered[id] = true
+		}
+		return delivered["a"] && delivered["b"]
+	})
+	up.push(live.Event{Kind: live.EventToolCallCancel, CancelIDs: []string{"a"}})
+	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
+		if ev["type"] == "moss.progress" {
+			if ev["state"] != "finished" || ev["ok"] != false || ev["toolCallId"] != "a" {
+				t.Fatalf("bad cancellation: %v", ev)
+			}
+			finished["a"] = true
+		}
+		return ev["type"] == "tool.cancel"
+	})
+	// A late device response cannot revive the canceled call or settle b.
+	for _, id := range []string{"a", "b"} {
+		if err := sess.SendControl(map[string]any{"type": "tool.result", "callId": id, "output": map[string]any{"shown": true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
+		if ev["type"] != "moss.progress" {
+			return false
+		}
+		id, _ := ev["toolCallId"].(string)
+		if ev["state"] != "finished" || ev["ok"] != (id == "b") || finished[id] {
+			t.Fatalf("bad finish: %v", ev)
+		}
+		finished[id] = true
+		return finished["a"] && finished["b"]
+	})
+	deadline := time.Now().Add(2 * time.Second)
+	for len(up.toolResponses()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := up.toolResponses(); len(got) != 1 || got[0].CallID != "b" || got[0].Scheduling != live.ScheduleWhenIdle {
+		t.Fatalf("provider responses: %+v", got)
+	}
+	rows, err := ds.threadRows(ctx, sess.Ready().ThreadID)
+	if err != nil || len(rows) != 4 {
+		t.Fatalf("got %d persisted rows, want both exchanges: %v", len(rows), err)
+	}
+	for _, row := range rows {
+		if row.role() == "tool" && row.props["ok"] != (row.props["toolCallId"] == "b") {
+			t.Fatalf("persisted wrong outcome: %v", row.props)
+		}
+	}
+}
+
+func TestVoiceProactiveSpeechIsSessionLocal(t *testing.T) {
+	var up *fakeLiveSession
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(func(_ context.Context, cfg live.Config) (live.Session, error) {
+		up = newFakeLiveSession(cfg)
+		return up, nil
+	}))
+	ctx := context.Background()
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, typeProvider, "gemini", substrate.PatchInput{Properties: map[string]any{"apiKey": "test-gemini"}}); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossID, substrate.VoiceSessionRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sess.Close() }()
+	vs := sess.(*voiceSession)
+	if !sess.Ready().Proactive || sess.Ready().ProactiveSpeech {
+		t.Fatalf("unexpected initial policy: %+v", sess.Ready())
+	}
+	alert := func(id string) {
+		vs.handleControlHubEvent(substrate.VoiceControlEvent{
+			Type: "approval.pending", ThreadID: "elsewhere", ID: id, Summary: "private details",
+		})
+	}
+	alert("first")
+	if len(up.texts()) != 0 {
+		t.Fatal("spoke without opt-in")
+	}
+	if err := sess.SendControl(map[string]any{"type": "session.preferences", "proactiveSpeech": "yes"}); err == nil {
+		t.Fatal("accepted a non-boolean permission")
+	}
+	for _, enabled := range []bool{true, false} {
+		if err := sess.SendControl(map[string]any{"type": "session.preferences", "proactiveSpeech": enabled}); err != nil {
+			t.Fatal(err)
+		}
+		readClientEventsUntil(t, sess.Events(), time.Second, func(ev map[string]any) bool {
+			return ev["type"] == "session.preferences" && ev["proactiveSpeech"] == enabled
+		})
+		if enabled {
+			alert("first")
+			alert("second")
+			alert("second")
+		} else {
+			alert("third")
+		}
+	}
+	if notes := up.texts(); len(notes) != 1 || strings.Contains(notes[0], "private details") || strings.Contains(notes[0], "elsewhere") {
+		t.Fatalf("unexpected cross-thread announcements: %v", notes)
+	}
+	if _, ok := vs.gate.newestAnnounced(); ok {
+		t.Fatal("a generic alert became a spoken approval target")
+	}
+	err = sess.SendControl(map[string]any{"type": "approval.decide", "id": "second", "decision": "approve"})
+	if !errors.Is(err, substrate.ErrConflict) {
+		t.Fatalf("expected the device decision to be refused before accessing another thread, got %v", err)
+	}
+	for range 2 {
+		if err := sess.SendControl(map[string]any{"type": "barge_in", "epoch": 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if vs.epoch.Load() != 2 {
+		t.Fatal("duplicate stop advanced the new reply")
+	}
+}
+
+func TestVoiceOnlyAnnouncesNewJobCompletionsOnce(t *testing.T) {
+	var up *fakeLiveSession
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(func(_ context.Context, cfg live.Config) (live.Session, error) {
+		up = newFakeLiveSession(cfg)
+		return up, nil
+	}))
+	ctx := context.Background()
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, typeProvider, "gemini", substrate.PatchInput{Properties: map[string]any{"apiKey": "test-gemini"}}); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossID, substrate.VoiceSessionRequest{ProactiveSpeech: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sess.Close() }()
+	vs := sess.(*voiceSession)
+	// Both rows are written now. Only one job actually finished while
+	// this device was connected, even though both started earlier.
+	for _, job := range []struct {
+		id       string
+		finished time.Time
+	}{
+		{"old", vs.startedAt.Add(-time.Minute)},
+		{"new", ds.svc.now()},
+	} {
+		err := vs.voiceToolTx(func(_ context.Context, tx *txn, threadPath string, turn int64) error {
+			_, err := tx.put(substrate.PutInput{Kind: typeMessage, ID: job.id, Properties: map[string]any{
+				"thread": threadPath, "turn": turn, "role": "tool", "toolCallId": job.id,
+				"name": "query", "ok": true, "content": "{}",
+				"job": jobProps(jobCompleted, vs.startedAt.Add(-time.Hour), job.finished),
+			}})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		vs.scanCompletedJobs(ctx)
+	}
+	vs.scanCompletedJobs(ctx)
+	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
+		if ev["type"] != "job.completed" {
+			return false
+		}
+		if ev["id"] != "new" || ev["status"] != jobCompleted {
+			t.Fatalf("unexpected job completion: %v", ev)
+		}
+		return true
+	})
+	deadline := time.Now().Add(time.Second)
+	for len(up.texts()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if notes := up.texts(); len(notes) != 1 || !strings.Contains(notes[0], "finished") {
+		t.Fatalf("wanted one new completion, got %v", notes)
 	}
 }

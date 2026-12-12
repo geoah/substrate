@@ -372,17 +372,20 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 		opRes:           opRes,
 		maxCeilingCents: maxCeilingCents,
 		ready: substrate.VoiceSessionReady{
-			SessionID:     sessionID,
-			ThreadID:      threadID,
-			Agent:         ag.Identity(),
-			Voice:         vcfg.voice,
-			Codec:         codecName(inCodec),
-			SampleRateIn:  defaultLiveInputSampleRate,
-			SampleRateOut: defaultLiveOutputSampleRate,
-			Resumed:       resumed,
+			Proactive:       vcfg.proactive,
+			ProactiveSpeech: vcfg.proactive && req.ProactiveSpeech,
+			SessionID:       sessionID,
+			ThreadID:        threadID,
+			Agent:           ag.Identity(),
+			Voice:           vcfg.voice,
+			Codec:           codecName(inCodec),
+			SampleRateIn:    defaultLiveInputSampleRate,
+			SampleRateOut:   defaultLiveOutputSampleRate,
+			Resumed:         resumed,
 		},
 	}
 	vs.epoch.Store(1)
+	vs.proactiveSpeech.Store(vs.ready.ProactiveSpeech)
 
 	vs.wg.Add(3)
 	go vs.pumpUpstream()
@@ -422,12 +425,13 @@ type voiceSession struct {
 
 	events chan substrate.VoiceServerFrame
 
-	sessionCtx    context.Context
-	cancelSession context.CancelFunc
-	wg            sync.WaitGroup
-	closeOnce     sync.Once
-	closed        atomic.Bool
-	epoch         atomic.Uint32
+	sessionCtx      context.Context
+	cancelSession   context.CancelFunc
+	wg              sync.WaitGroup
+	closeOnce       sync.Once
+	closed          atomic.Bool
+	proactiveSpeech atomic.Bool
+	epoch           atomic.Uint32
 
 	turnBoundaryMu   sync.Mutex
 	turnStateMu      sync.Mutex
@@ -488,9 +492,17 @@ func (vs *voiceSession) SendControl(msg map[string]any) error {
 	case "ping":
 		vs.emitClientJSON(map[string]any{"type": "pong", "at": time.Now().UTC()})
 		return nil
+	case "session.preferences":
+		enabled, ok := msg["proactiveSpeech"].(bool)
+		if !ok {
+			return fmt.Errorf("%w: session.preferences requires a boolean proactiveSpeech", substrate.ErrValidation)
+		}
+		enabled = enabled && vs.vcfg.proactive
+		vs.proactiveSpeech.Store(enabled)
+		vs.emitClientJSON(map[string]any{"type": "session.preferences", "proactiveSpeech": enabled})
+		return nil
 	case "barge_in":
-		playedMs := voiceAnyInt(msg["playedMs"])
-		vs.handleBargeIn(playedMs)
+		vs.handleBargeIn(voiceAnyInt(msg["playedMs"]), voiceAnyInt(msg["epoch"]))
 		return nil
 	case "audio.end":
 		return vs.upstream.SendAudioEnd(vs.sessionCtx)
@@ -544,6 +556,13 @@ func (vs *voiceSession) SendControl(msg map[string]any) error {
 		}
 		if kind == "" {
 			kind = vocabulary.KindLLMApproval
+		}
+		// The control socket may have mentioned an item from a different
+		// conversation. Only act on requests offered in this thread.
+		if !slices.ContainsFunc(vs.gate.list(), func(item pendingVoiceItem) bool {
+			return item.id == id && item.kind == kind
+		}) {
+			return fmt.Errorf("%w: this request is not pending in this conversation", substrate.ErrConflict)
 		}
 		var state string
 		if kind == vocabulary.KindLLMApproval {
@@ -714,7 +733,7 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 		vs.turnStateMu.Lock()
 		emittedMs := live.PCM16DurationMs(vs.modelAudioBytes, defaultLiveOutputSampleRate)
 		vs.turnStateMu.Unlock()
-		vs.handleBargeIn(emittedMs)
+		vs.handleBargeIn(emittedMs, 0)
 
 	case live.EventTurnComplete:
 		// A client interruption and a provider turn boundary may arrive on
@@ -796,12 +815,14 @@ func (vs *voiceSession) emitAssistantPreview(text string, epoch uint32) {
 	vs.emitClientJSON(map[string]any{"type": "transcript.assistant", "text": text, "final": false, "epoch": epoch})
 }
 
-func (vs *voiceSession) handleBargeIn(playedMs int) {
+func (vs *voiceSession) handleBargeIn(playedMs, expectedEpoch int) {
 	vs.turnBoundaryMu.Lock()
 	defer vs.turnBoundaryMu.Unlock()
 	vs.turnStateMu.Lock()
 	curEpoch := vs.epoch.Load()
-	if vs.modelInterrupted && vs.lastTurnEpoch == curEpoch {
+	// A delayed stop from another input (gesture, microphone or button)
+	// must not cut off the next reply. Older clients omit the epoch.
+	if (expectedEpoch != 0 && expectedEpoch != int(curEpoch)) || (vs.modelInterrupted && vs.lastTurnEpoch == curEpoch) {
 		vs.turnStateMu.Unlock()
 		return
 	}
@@ -1218,7 +1239,7 @@ func (ds *dataset) buildVoiceSystemPrompt(ctx context.Context, ag *vocabulary.Ag
 	}
 	l.composeSystemPrompt()
 	voice := `You are speaking live with your owner. Keep your usual personality and follow the same owner instructions. Answer everyday conversation directly and briefly. Never read record paths, raw tool results or markdown aloud.
-Before starting a search or handing off work, say one short, concrete sentence about what you are checking, for example “Let me check your earlier recipes.” Start the call in the same turn. Keep listening while it runs. When the result arrives, give the answer or explain what failed. Never claim success before the result. Approval requires explicit owner confirmation of the specific action.`
+Before starting a search or handing off work, say one short, concrete sentence about what you are checking, for example “Let me check your earlier recipes.” Start the call in the same turn. Announce the task once, not each step. Skip preambles for greetings and immediate answers. Keep listening while work runs. Acknowledge a change of subject without repeating the previous request. When the result arrives, give the answer or explain what failed. Never claim success before the result. Approval requires explicit owner confirmation of the specific action.`
 	if cmp.Or(ag.Voice.Mode, vocabulary.AgentVoiceModeDualBrain) == vocabulary.AgentVoiceModeDualBrain {
 		voice += "\nUse query or neighborhood for a single small lookup. Hand off multi-step searches, earlier conversations, uncertain lookups, writes, proposals, external services and longer work to ask_moss immediately. The full Moss agent can use your other tools on this thread. After one inconclusive lookup, delegate instead of chaining searches. Send the complete request once and do not repeat the handoff while it runs."
 	}

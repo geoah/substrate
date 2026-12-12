@@ -433,7 +433,7 @@ var featureTable = []feature{
 	}},
 	// Full-duplex low-latency live audio conversation with voice-enabled
 	// agents, sharing standard chat threads and async control events.
-	{name: "voice", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
+	{name: "voice", stability: substrate.StabilityExperimental, revision: 2, surfaces: []string{surfaceREST}, routes: []string{
 		"GET /api/v1/voice",
 		"POST /api/v1/voice/tickets",
 		"GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice",

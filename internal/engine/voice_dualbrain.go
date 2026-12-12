@@ -17,54 +17,28 @@ import (
 const voiceToolTimeout = 15 * time.Second
 
 func (vs *voiceSession) dispatchLiveToolCall(call live.ToolCall, saved <-chan struct{}) {
-	var run func(context.Context, live.ToolCall)
-	switch call.Name {
-	case "ask_moss":
-		if vs.vcfg.mode == vocabulary.AgentVoiceModeDualBrain {
-			run = vs.runAskMoss
-		}
-	case "query":
-		run = vs.runLiveQuery
-	case "neighborhood":
-		run = vs.runLiveNeighborhood
-	case "list_pending_approvals":
-		run = vs.runListPendingApprovals
-	default:
-		if vs.hasClientTool(call.Name) {
-			run = vs.runClientTool
-		}
-	}
-	if run == nil {
-		_ = vs.sendUpstreamToolResponse(vs.sessionCtx, live.ToolResponse{
-			CallID:     call.ID,
-			Name:       call.Name,
-			Scheduling: live.ScheduleWhenIdle,
-			Output:     map[string]any{"error": fmt.Sprintf("unknown tool %q", call.Name)},
-		})
+	// The same id follows a direct call through progress, cancellation,
+	// the client round trip and both rows of the saved transcript.
+	call.ID = ensureVoiceCallID(call)
+	ctx, cancel := context.WithCancel(vs.sessionCtx)
+	vs.clientCallsMu.Lock()
+	if vs.toolCancels[call.ID] != nil {
+		vs.clientCallsMu.Unlock()
+		cancel()
 		return
 	}
-	ctx, cancel := context.WithCancel(vs.sessionCtx)
-	if call.ID != "" {
-		vs.clientCallsMu.Lock()
-		if vs.toolCancels[call.ID] != nil {
-			vs.clientCallsMu.Unlock()
-			cancel()
-			return
-		}
-		vs.toolCancels[call.ID] = cancel
-		vs.clientCallsMu.Unlock()
-	}
+	vs.toolCancels[call.ID] = cancel
+	vs.clientCallsMu.Unlock()
+
 	vs.wg.Add(1)
 	go func() {
 		defer vs.wg.Done()
 		defer cancel()
-		if call.ID != "" {
-			defer func() {
-				vs.clientCallsMu.Lock()
-				delete(vs.toolCancels, call.ID)
-				vs.clientCallsMu.Unlock()
-			}()
-		}
+		defer func() {
+			vs.clientCallsMu.Lock()
+			delete(vs.toolCancels, call.ID)
+			vs.clientCallsMu.Unlock()
+		}()
 		if saved != nil {
 			select {
 			case <-saved:
@@ -75,35 +49,61 @@ func (vs *voiceSession) dispatchLiveToolCall(call live.ToolCall, saved <-chan st
 		if ctx.Err() != nil {
 			return
 		}
-		if call.Name != "ask_moss" {
-			progress := func(state string) {
-				vs.emitClientJSON(map[string]any{"type": "moss.progress", "callId": call.ID, "threadId": vs.threadID, "tool": call.Name, "state": state})
-			}
-			progress("started")
-			defer progress("finished")
+		var out map[string]any
+		switch {
+		case call.Name == "ask_moss" && vs.vcfg.mode == vocabulary.AgentVoiceModeDualBrain:
+			out = vs.runAskMoss(ctx, call)
+		case call.Name == "query", call.Name == "neighborhood", call.Name == "list_pending_approvals", vs.hasClientTool(call.Name):
+			out = vs.runDirectVoiceTool(ctx, call)
+		default:
+			out = map[string]any{"error": fmt.Sprintf("unknown tool %q", call.Name)}
 		}
-		run(ctx, call)
+		if err := vs.sendUpstreamToolResponse(ctx, live.ToolResponse{
+			CallID: call.ID, Name: call.Name, Scheduling: live.ScheduleWhenIdle, Output: out,
+		}); err != nil && ctx.Err() == nil {
+			vs.emitClientJSON(map[string]any{"type": "error", "fatal": true, "message": "Could not deliver the tool result to the voice session."})
+			vs.cancelSession()
+		}
 	}()
 }
 
-func (vs *voiceSession) runAskMoss(ctx context.Context, call live.ToolCall) {
+// callId groups a handoff. toolCallId identifies one actual invocation,
+// including two concurrent uses of the same tool inside that handoff.
+// Keep arguments and results in the ordinary thread, off the status feed.
+func (vs *voiceSession) emitToolProgress(parent string, ev substrate.AgentEvent) {
+	frame := map[string]any{
+		"type": "moss.progress", "threadId": vs.threadID, "callId": parent,
+		"toolCallId": ev.ID, "tool": ev.Tool, "state": "started",
+	}
+	if ev.Callable != "" {
+		frame["callable"] = ev.Callable
+	}
+	switch ev.Kind {
+	case substrate.AgentEventToolStarted:
+	case substrate.AgentEventToolFinished:
+		frame["state"] = "finished"
+		frame["ok"] = ev.OK != nil && *ev.OK
+	default:
+		return
+	}
+	vs.emitClientJSON(frame)
+}
+
+func (vs *voiceSession) runAskMoss(ctx context.Context, call live.ToolCall) map[string]any {
 	task, _ := call.Args["task"].(string)
 	if strings.TrimSpace(task) == "" {
 		task, _ = call.Args["prompt"].(string)
 	}
 	if strings.TrimSpace(task) == "" {
-		_ = vs.sendUpstreamToolResponse(ctx, live.ToolResponse{
-			CallID:     call.ID,
-			Name:       call.Name,
-			Scheduling: live.ScheduleWhenIdle,
-			Output:     map[string]any{"error": "ask_moss requires a non-empty task description"},
-		})
-		return
+		return map[string]any{"error": "ask_moss requires a non-empty task description"}
 	}
 
 	summary, _ := call.Args["summary"].(string)
-	if strings.TrimSpace(summary) == "" {
-		summary = summarizeShort(task, 80)
+	// Only the public summary belongs on a device display. The full
+	// handoff can contain private context and instructions for Moss.
+	summary = summarizeShort(summary, 120)
+	if summary == "" {
+		summary = "Working on your request"
 	}
 
 	vs.emitClientJSON(map[string]any{
@@ -122,25 +122,8 @@ func (vs *voiceSession) runAskMoss(ctx context.Context, call live.ToolCall) {
 	// so Moss runs under that single bubble without writing a duplicate user row;
 	// fall back to ChatAgent when no unanswered user turn is at the tail.
 	emit := func(ev substrate.AgentEvent) {
-		switch ev.Kind {
-		case substrate.AgentEventToolStarted:
-			vs.emitClientJSON(map[string]any{
-				"type":     "moss.progress",
-				"threadId": vs.threadID,
-				"callId":   call.ID,
-				"tool":     ev.Tool,
-				"state":    "started",
-			})
-		case substrate.AgentEventToolFinished:
-			ok := ev.OK != nil && *ev.OK
-			vs.emitClientJSON(map[string]any{
-				"type":     "moss.progress",
-				"threadId": vs.threadID,
-				"callId":   call.ID,
-				"tool":     ev.Tool,
-				"state":    "finished",
-				"ok":       ok,
-			})
+		if ctx.Err() == nil {
+			vs.emitToolProgress(call.ID, ev)
 		}
 	}
 
@@ -178,12 +161,7 @@ func (vs *voiceSession) runAskMoss(ctx context.Context, call live.ToolCall) {
 		"status":   status,
 	})
 
-	_ = vs.sendUpstreamToolResponse(ctx, live.ToolResponse{
-		CallID:     call.ID,
-		Name:       call.Name,
-		Scheduling: live.ScheduleWhenIdle,
-		Output:     out,
-	})
+	return out
 }
 
 func ensureVoiceCallID(call live.ToolCall) string {
@@ -305,54 +283,66 @@ func encodeVoiceJSON(v any) string {
 	return string(b)
 }
 
-func (vs *voiceSession) runLiveQuery(ctx context.Context, call live.ToolCall) {
-	if call.Args["id"] == nil && !argSet(call.Args["aggregate"]) && call.Args["count"] != true {
-		if n, ok := anyFloat(call.Args["first"]); !ok || n > 5 || n <= 0 {
-			args := map[string]any{}
-			maps.Copy(args, call.Args)
-			args["first"] = 5
-			call.Args = args
+// All short tools, including device tools, follow exactly one lifecycle.
+// Never start an unrecorded action or report success for an unsaved result.
+func (vs *voiceSession) runDirectVoiceTool(ctx context.Context, call live.ToolCall) map[string]any {
+	var callable string
+	switch call.Name {
+	case "query":
+		callable = vocabulary.RecordPath(kindFunction, vocabulary.HostFunctionQuery)
+		if call.Args["id"] == nil && !argSet(call.Args["aggregate"]) && call.Args["count"] != true {
+			if n, ok := anyFloat(call.Args["first"]); !ok || n > 5 || n <= 0 {
+				args := map[string]any{}
+				maps.Copy(args, call.Args)
+				args["first"] = 5
+				call.Args = args
+			}
+		}
+	case "neighborhood":
+		callable = vocabulary.RecordPath(kindFunction, vocabulary.HostFunctionNeighborhood)
+	}
+
+	ev := substrate.AgentEvent{Kind: substrate.AgentEventToolStarted, ID: call.ID, Tool: call.Name, Callable: callable}
+	vs.emitToolProgress(call.ID, ev)
+	ok := false
+	defer func() {
+		ev.Kind = substrate.AgentEventToolFinished
+		ev.OK = &ok
+		vs.emitToolProgress(call.ID, ev)
+	}()
+	if err := vs.persistVoiceToolStart(call.ID, call.Name, callable, call.Args); err != nil {
+		return map[string]any{"error": "Could not save the tool request. The tool did not run."}
+	}
+	start := vs.ds.svc.now()
+	toolCtx, cancel := context.WithTimeout(ctx, voiceToolTimeout)
+	defer cancel()
+	var raw string
+	if toolCtx.Err() == nil {
+		switch call.Name {
+		case "query":
+			raw, ok, _ = vs.ds.runQueryTool(toolCtx, vs.readScope, call.Args)
+		case "neighborhood":
+			raw, ok, _ = vs.ds.runNeighborhoodTool(toolCtx, vs.readScope, call.Args)
+		case "list_pending_approvals":
+			raw, ok = encodeVoiceJSON(vs.listPendingApprovals(toolCtx)), true
+		default:
+			output := vs.runClientTool(toolCtx, call)
+			raw, ok = encodeVoiceJSON(output), output["error"] == nil
 		}
 	}
-	storedID := ensureVoiceCallID(call)
-	callable := vocabulary.RecordPath(kindFunction, vocabulary.HostFunctionQuery)
-	_ = vs.persistVoiceToolStart(storedID, call.Name, callable, call.Args)
-	startedAt := vs.ds.svc.now()
-	queryCtx, cancel := context.WithTimeout(ctx, voiceToolTimeout)
-	defer cancel()
-	raw, ok, _ := vs.ds.runQueryTool(queryCtx, vs.readScope, call.Args)
-	finishedAt := vs.ds.svc.now()
-	_ = vs.persistVoiceToolResult(storedID, call.Name, callable, raw, ok, startedAt, finishedAt)
-	_ = vs.sendUpstreamToolResponse(ctx, live.ToolResponse{
-		CallID:     call.ID,
-		Name:       call.Name,
-		Scheduling: live.ScheduleWhenIdle,
-		Output:     decodeToolOutput(raw, ok),
-	})
+	if errors.Is(toolCtx.Err(), context.DeadlineExceeded) {
+		raw, ok = toolError("voice tool timed out"), false
+	} else if toolCtx.Err() != nil {
+		raw, ok = toolError("voice tool canceled"), false
+	}
+	if err := vs.persistVoiceToolResult(call.ID, call.Name, callable, raw, ok, start, vs.ds.svc.now()); err != nil {
+		ok = false
+		return map[string]any{"error": "The tool ran but its result could not be saved. Do not retry automatically."}
+	}
+	return decodeToolOutput(raw, ok)
 }
 
-func (vs *voiceSession) runLiveNeighborhood(ctx context.Context, call live.ToolCall) {
-	storedID := ensureVoiceCallID(call)
-	callable := vocabulary.RecordPath(kindFunction, vocabulary.HostFunctionNeighborhood)
-	_ = vs.persistVoiceToolStart(storedID, call.Name, callable, call.Args)
-	startedAt := vs.ds.svc.now()
-	queryCtx, cancel := context.WithTimeout(ctx, voiceToolTimeout)
-	defer cancel()
-	raw, ok, _ := vs.ds.runNeighborhoodTool(queryCtx, vs.readScope, call.Args)
-	finishedAt := vs.ds.svc.now()
-	_ = vs.persistVoiceToolResult(storedID, call.Name, callable, raw, ok, startedAt, finishedAt)
-	_ = vs.sendUpstreamToolResponse(ctx, live.ToolResponse{
-		CallID:     call.ID,
-		Name:       call.Name,
-		Scheduling: live.ScheduleWhenIdle,
-		Output:     decodeToolOutput(raw, ok),
-	})
-}
-
-func (vs *voiceSession) runListPendingApprovals(ctx context.Context, call live.ToolCall) {
-	storedID := ensureVoiceCallID(call)
-	_ = vs.persistVoiceToolStart(storedID, call.Name, "", call.Args)
-	startedAt := vs.ds.svc.now()
+func (vs *voiceSession) listPendingApprovals(ctx context.Context) map[string]any {
 	vs.scanThreadAttentionItems(ctx)
 	items := vs.gate.list()
 	list := make([]map[string]any, 0, len(items))
@@ -366,22 +356,10 @@ func (vs *voiceSession) runListPendingApprovals(ctx context.Context, call live.T
 			"announced": it.announced,
 		})
 	}
-	out := map[string]any{"pending": list}
-	finishedAt := vs.ds.svc.now()
-	_ = vs.persistVoiceToolResult(storedID, call.Name, "", encodeVoiceJSON(out), true, startedAt, finishedAt)
-	_ = vs.sendUpstreamToolResponse(ctx, live.ToolResponse{
-		CallID:     call.ID,
-		Name:       call.Name,
-		Scheduling: live.ScheduleWhenIdle,
-		Output:     out,
-	})
+	return map[string]any{"pending": list}
 }
 
-func (vs *voiceSession) runClientTool(ctx context.Context, call live.ToolCall) {
-	storedID := ensureVoiceCallID(call)
-	_ = vs.persistVoiceToolStart(storedID, call.Name, "", call.Args)
-	startedAt := vs.ds.svc.now()
-
+func (vs *voiceSession) runClientTool(ctx context.Context, call live.ToolCall) map[string]any {
 	ch := make(chan map[string]any, 1)
 	vs.clientCallsMu.Lock()
 	vs.clientCalls[call.ID] = ch
@@ -399,27 +377,12 @@ func (vs *voiceSession) runClientTool(ctx context.Context, call live.ToolCall) {
 		"arguments": call.Args,
 	})
 
-	timer := time.NewTimer(voiceToolTimeout)
-	defer timer.Stop()
-
-	var output map[string]any
 	select {
 	case res := <-ch:
-		output = res
-	case <-timer.C:
-		output = map[string]any{"error": fmt.Sprintf("client tool %q timed out", call.Name)}
+		return res
 	case <-ctx.Done():
-		output = map[string]any{"error": "voice tool canceled"}
+		return nil
 	}
-	finishedAt := vs.ds.svc.now()
-	toolOK := output["error"] == nil
-	_ = vs.persistVoiceToolResult(storedID, call.Name, "", encodeVoiceJSON(output), toolOK, startedAt, finishedAt)
-	_ = vs.sendUpstreamToolResponse(ctx, live.ToolResponse{
-		CallID:     call.ID,
-		Name:       call.Name,
-		Scheduling: live.ScheduleWhenIdle,
-		Output:     output,
-	})
 }
 
 func decodeToolOutput(raw string, ok bool) map[string]any {
@@ -474,51 +437,36 @@ func (vs *voiceSession) handleControlHubEvent(ev substrate.VoiceControlEvent) {
 		vs.scanThreadAttentionItems(vs.sessionCtx)
 		return
 	}
-	if !vs.ag.Voice.Proactive {
+	if !vs.vcfg.proactive {
 		return
 	}
+	// A different thread can invite the owner to switch. Its private
+	// contents and approval targets never enter the current conversation.
+	var summary string
 	switch ev.Type {
-	case "approval.pending", "interaction.pending":
-		if vs.alreadyNotified(ev.Type + ":" + ev.ID) {
-			return
-		}
-		vs.gate.upsert(pendingVoiceItem{
-			kind:    ev.Kind,
-			id:      ev.ID,
-			version: ev.Version,
-			tool:    ev.Tool,
-			summary: ev.Summary,
-		})
-		vs.emitClientJSON(map[string]any{
-			"type":     ev.Type,
-			"kind":     ev.Kind,
-			"id":       ev.ID,
-			"version":  ev.Version,
-			"threadId": ev.ThreadID,
-			"tool":     ev.Tool,
-			"summary":  ev.Summary,
-		})
-		vs.gate.markAnnounced(ev.ID)
-		_ = vs.sendUpstreamSystemNote(fmt.Sprintf(
-			"[System alert from another thread %s: %s (id %s). Inform the owner concisely and ask whether to approve or deny.]",
-			ev.ThreadID, ev.Summary, ev.ID,
-		))
+	case "approval.pending":
+		summary = "Another conversation needs your approval."
+	case "interaction.pending":
+		summary = "Another conversation has a question for you."
 	case "proactive.prompt", "job.completed":
-		key := ev.Type + ":" + ev.ID + ":" + ev.ThreadID
-		if vs.alreadyNotified(key) {
-			return
-		}
-		vs.emitClientJSON(map[string]any{
-			"type":     ev.Type,
-			"id":       ev.ID,
-			"threadId": ev.ThreadID,
-			"summary":  ev.Summary,
-		})
-		_ = vs.sendUpstreamSystemNote(fmt.Sprintf(
-			"[System proactive update: %s. Mention this concisely when appropriate.]",
-			ev.Summary,
-		))
+		summary = "Another conversation has an update."
+	default:
+		return
 	}
+	if vs.alreadyNotified(ev.Type + ":" + ev.ID + ":" + ev.ThreadID) {
+		return
+	}
+	vs.emitClientJSON(map[string]any{
+		"type": "proactive.prompt", "id": ev.ID, "threadId": ev.ThreadID, "summary": summary,
+	})
+	vs.announceUpdate(summary)
+}
+
+func (vs *voiceSession) announceUpdate(summary string) {
+	if !vs.proactiveSpeech.Load() {
+		return
+	}
+	_ = vs.sendUpstreamSystemNote("[System update: " + summary + " Mention it briefly. Do not ask for a decision or take action.]")
 }
 
 func (vs *voiceSession) scanThreadAttentionItems(ctx context.Context) {
@@ -571,6 +519,9 @@ func (vs *voiceSession) reconcileResolvedGateItems(ctx context.Context, pendingI
 				"via":  "ui",
 				"to":   state,
 			})
+			if !it.announced {
+				continue
+			}
 			_ = vs.sendUpstreamSystemNote(fmt.Sprintf(
 				"[System update: %s %s has been %s by the owner via UI.]",
 				it.kind, it.id, state,
@@ -582,7 +533,7 @@ func (vs *voiceSession) reconcileResolvedGateItems(ctx context.Context, pendingI
 func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, evType string) map[string]bool {
 	seenIDs := map[string]bool{}
 	rows, err := vs.ds.db.QueryContext(ctx, `
-		SELECT id, version, props FROM records
+		SELECT id, version, props, created_at FROM records
 		 WHERE kind = $1 AND deleted_at IS NULL
 		   AND states->>'state' = 'pending'
 		   AND props->'thread'->>'ref' = $2
@@ -597,7 +548,8 @@ func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, e
 		var id string
 		var version int64
 		var raw []byte
-		if err := rows.Scan(&id, &version, &raw); err != nil {
+		var created time.Time
+		if err := rows.Scan(&id, &version, &raw, &created); err != nil {
 			continue
 		}
 		seenIDs[id] = true
@@ -615,7 +567,6 @@ func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, e
 		}
 		key := fmt.Sprintf("pending:%s:%s:%d", kind, id, version)
 		if vs.alreadyNotified(key) {
-			vs.gate.upsert(pendingVoiceItem{kind: kind, id: id, version: version, tool: tool, summary: summary, announced: true})
 			continue
 		}
 		vs.gate.upsert(pendingVoiceItem{kind: kind, id: id, version: version, tool: tool, summary: summary})
@@ -628,17 +579,17 @@ func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, e
 			"tool":     tool,
 			"summary":  summary,
 		})
-		vs.gate.markAnnounced(id)
+		// Reopening a thread must not solicit a decision from an old
+		// request. It remains visible and actionable in the thread.
+		if created.Before(vs.startedAt) {
+			continue
+		}
+		note := "[System question %s: %s. Ask the owner concisely.]"
 		if kind == vocabulary.KindLLMApproval {
-			_ = vs.sendUpstreamSystemNote(fmt.Sprintf(
-				"[System approval request %s: %s. Briefly read this request aloud to the owner and ask for an explicit yes to approve or no to deny.]",
-				id, summary,
-			))
-		} else {
-			_ = vs.sendUpstreamSystemNote(fmt.Sprintf(
-				"[System question %s: %s. Ask the owner concisely.]",
-				id, summary,
-			))
+			note = "[System approval request %s: %s. Briefly read this request aloud to the owner and ask for an explicit yes to approve or no to deny.]"
+		}
+		if err := vs.sendUpstreamSystemNote(fmt.Sprintf(note, id, summary)); err == nil {
+			vs.gate.markAnnounced(id)
 		}
 	}
 	if rerr := rows.Err(); rerr != nil {
@@ -655,9 +606,10 @@ func (vs *voiceSession) scanCompletedJobs(ctx context.Context) {
 		return
 	}
 	rows, err := vs.ds.db.QueryContext(ctx, `
-  SELECT e.id, e.props->>'name', e.props->'job'->>'state'
+  SELECT e.id, e.props->>'name', e.props->'job'->>'state', e.props->'job'->>'finishedAt'
     FROM records e
    WHERE e.kind = `+kind+` AND e.deleted_at IS NULL AND `+thread+`
+     AND e.updated_at >= `+b.arg(vs.startedAt)+`
      AND e.props->'job'->>'state' IN ('completed', 'failed', 'canceled')
    ORDER BY e.created_at, e.id`, b.args...)
 	if err != nil {
@@ -666,25 +618,36 @@ func (vs *voiceSession) scanCompletedJobs(ctx context.Context) {
 	defer func() { _ = rows.Close() }()
 
 	for rows.Next() {
-		var id, name, state string
-		if err := rows.Scan(&id, &name, &state); err != nil {
+		var id, name, state, finishedAt string
+		if err := rows.Scan(&id, &name, &state, &finishedAt); err != nil {
+			continue
+		}
+		// A later edit to the message can advance updated_at long after
+		// the actual job ended. Only announce completions in this session.
+		finished, err := time.Parse(time.RFC3339Nano, finishedAt)
+		if err != nil || finished.Before(vs.startedAt) {
 			continue
 		}
 		key := "job:" + id + ":" + state
 		if vs.alreadyNotified(key) {
 			continue
 		}
+		summary := "A background task was canceled."
+		switch state {
+		case jobCompleted:
+			summary = "A background task finished."
+		case jobFailed:
+			summary = "A background task failed."
+		}
 		vs.emitClientJSON(map[string]any{
 			"type":     "job.completed",
+			"summary":  summary,
 			"id":       id,
 			"threadId": vs.threadID,
 			"tool":     name,
 			"status":   state,
 		})
-		_ = vs.sendUpstreamSystemNote(fmt.Sprintf(
-			"[System update: background task %s (%s) finished with state %s.]",
-			name, id, state,
-		))
+		vs.announceUpdate(summary)
 	}
 	if rerr := rows.Err(); rerr != nil {
 		return

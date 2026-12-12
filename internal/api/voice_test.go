@@ -93,7 +93,9 @@ func (v *voiceStubDataset) VoiceCapabilities(context.Context) (substrate.VoiceCa
 	return v.caps, nil
 }
 
-func (v *voiceStubDataset) OpenVoiceSession(context.Context, substrate.Actor, string, substrate.VoiceSessionRequest) (substrate.VoiceSession, error) {
+func (v *voiceStubDataset) OpenVoiceSession(_ context.Context, _ substrate.Actor, _ string, req substrate.VoiceSessionRequest) (substrate.VoiceSession, error) {
+	v.session.ready.Proactive = true
+	v.session.ready.ProactiveSpeech = req.ProactiveSpeech
 	return v.session, nil
 }
 
@@ -188,7 +190,7 @@ func TestVoiceTicketsCapabilitiesAndWebSockets(t *testing.T) {
 	}
 
 	// 3. Send session.start -> expect session.ready
-	if err := conn.WriteJSON(map[string]any{"type": "session.start", "codec": "pcm16"}); err != nil {
+	if err := conn.WriteJSON(map[string]any{"type": "session.start", "codec": "pcm16", "proactiveSpeech": true}); err != nil {
 		t.Fatalf("write session.start: %v", err)
 	}
 	_, readyRaw, err := conn.ReadMessage()
@@ -196,7 +198,7 @@ func TestVoiceTicketsCapabilitiesAndWebSockets(t *testing.T) {
 		t.Fatalf("read session.ready: %v", err)
 	}
 	var ready map[string]any
-	if err := json.Unmarshal(readyRaw, &ready); err != nil || ready["type"] != "session.ready" {
+	if err := json.Unmarshal(readyRaw, &ready); err != nil || ready["type"] != "session.ready" || ready["proactiveSpeech"] != true || ready["proactive"] != true {
 		t.Fatalf("unexpected ready frame: %s (%v)", string(readyRaw), err)
 	}
 

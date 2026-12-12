@@ -117,27 +117,32 @@ type VoiceClientTool struct {
 // `GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice` or when dialing
 // OpenVoiceSession programmatically.
 type VoiceSessionRequest struct {
-	ThreadID    string            `json:"threadId,omitempty"`
-	NewThread   bool              `json:"newThread,omitempty"`
-	Timezone    string            `json:"timezone,omitempty"`
-	Voice       string            `json:"voice,omitempty"`
-	Codec       string            `json:"codec,omitempty"`
-	DeviceID    string            `json:"deviceId,omitempty"`
-	ClientTools []VoiceClientTool `json:"clientTools,omitempty"`
-	Context     map[string]any    `json:"context,omitempty"`
+	// Unsolicited speech requires both the agent's permission and the
+	// listening device's opt-in for this connection.
+	ProactiveSpeech bool              `json:"proactiveSpeech,omitempty"`
+	ThreadID        string            `json:"threadId,omitempty"`
+	NewThread       bool              `json:"newThread,omitempty"`
+	Timezone        string            `json:"timezone,omitempty"`
+	Voice           string            `json:"voice,omitempty"`
+	Codec           string            `json:"codec,omitempty"`
+	DeviceID        string            `json:"deviceId,omitempty"`
+	ClientTools     []VoiceClientTool `json:"clientTools,omitempty"`
+	Context         map[string]any    `json:"context,omitempty"`
 }
 
 // VoiceSessionReady is emitted by the server as `session.ready` once the
 // daily/requested thread is opened and the upstream live session is ready.
 type VoiceSessionReady struct {
-	SessionID     string `json:"sessionId"`
-	ThreadID      string `json:"threadId"`
-	Agent         string `json:"agent"`
-	Voice         string `json:"voice"`
-	Codec         string `json:"codec"`
-	SampleRateIn  int    `json:"sampleRateIn"`
-	SampleRateOut int    `json:"sampleRateOut"`
-	Resumed       bool   `json:"resumed"`
+	Proactive       bool   `json:"proactive"`
+	ProactiveSpeech bool   `json:"proactiveSpeech"`
+	SessionID       string `json:"sessionId"`
+	ThreadID        string `json:"threadId"`
+	Agent           string `json:"agent"`
+	Voice           string `json:"voice"`
+	Codec           string `json:"codec"`
+	SampleRateIn    int    `json:"sampleRateIn"`
+	SampleRateOut   int    `json:"sampleRateOut"`
+	Resumed         bool   `json:"resumed"`
 }
 
 // VoiceControlEvent is delivered on idle `GET /api/v1/voice/control` sockets
