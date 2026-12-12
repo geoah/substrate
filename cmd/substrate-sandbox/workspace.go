@@ -24,13 +24,14 @@ import (
 // A worker serves one configured repository. Files are data in a snapshot,
 // never a host checkout. Only the broker has a network and credentials.
 type project struct {
-	Directory         string `json:"directory"`
-	Repository        string `json:"repository"`
-	Base              string `json:"base"`
-	TokenFile         string `json:"tokenFile"`
-	Check             string `json:"check"`
-	ArtifactPath      string `json:"artifactPath,omitempty"`
-	AllowPullRequests bool   `json:"allowPullRequests,omitempty"`
+	Directory         string         `json:"directory"`
+	Repository        string         `json:"repository"`
+	Base              string         `json:"base"`
+	TokenFile         string         `json:"tokenFile"`
+	Check             string         `json:"check"`
+	ArtifactPath      string         `json:"artifactPath,omitempty"`
+	Release           *releaseConfig `json:"release,omitempty"`
+	AllowPullRequests bool           `json:"allowPullRequests,omitempty"`
 }
 
 type source interface {
@@ -44,6 +45,7 @@ type workspaceStore struct {
 	image  string
 	disk   *os.Root
 	github source
+	lambda releaseTarget
 	run    func(context.Context, string, agentgithub.Files, string, string) (result, []byte, error)
 	now    func() time.Time
 }
@@ -75,6 +77,10 @@ func openWorkspaces(path, image string) (*workspaceStore, error) {
 		(cfg.ArtifactPath != "" && !agentgithub.ValidPath(cfg.ArtifactPath)) {
 		return nil, errors.New("configure an absolute workspace directory, check command, pinned image and valid optional artifact path")
 	}
+	target, err := cfg.releaseTarget()
+	if err != nil {
+		return nil, err
+	}
 	github, err := agentgithub.New(cfg.Repository, cfg.Base, cfg.TokenFile)
 	if err != nil {
 		return nil, err
@@ -90,7 +96,7 @@ func openWorkspaces(path, image string) (*workspaceStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &workspaceStore{config: cfg, image: image, disk: disk, github: github, run: runSnapshot, now: func() time.Time { return time.Now().UTC() }}, nil
+	return &workspaceStore{config: cfg, image: image, disk: disk, github: github, lambda: target, run: runSnapshot, now: func() time.Time { return time.Now().UTC() }}, nil
 }
 
 func bounded(s string, n int) bool {
@@ -125,6 +131,7 @@ type workspace struct {
 	Build         []byte
 	LastCheck     *result
 	PublishIntent string
+	Release       *releaseReceipt `json:"release,omitempty"`
 }
 
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }

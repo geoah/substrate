@@ -73,6 +73,7 @@ import {
   type QuestionReply,
 } from "@/components/agent/question-reply"
 import { Composer } from "@/components/agent/composer"
+import { DesktopSessions } from "@/components/agent/desktop-sessions"
 import { ThreadHeading } from "@/components/agent/thread-heading"
 import { ContextChips, Transcript } from "@/components/agent/transcript"
 import { Button } from "@/components/ui/button"
@@ -106,6 +107,7 @@ import {
 import {
   attachThread,
   CHAT_EFFORT_REVISION,
+  DESKTOP_STOP_REVISION,
   continueThread,
   fetchEarlierThreadMessages,
   MESSAGE_DURING_RUN_REVISION,
@@ -2268,6 +2270,10 @@ export function Conversation({
         {!isLanding && (
           <footer className="shrink-0 bg-background pt-1">
             <div className="mx-auto w-full max-w-[720px]">
+              {current &&
+                hasFeature(discovery.data, "agents", DESKTOP_STOP_REVISION) && (
+                  <DesktopSessions thread={current} />
+                )}
               {keylessBanner && (
                 <div className="px-3.5 pt-2 sm:px-4 md:px-6">
                   {keylessBanner}

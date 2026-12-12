@@ -104,7 +104,10 @@ function SandboxPolicyNote() {
       Choose <strong>Read &amp; write</strong> to allow <code>run_script</code>.
       Each script requires your approval before it runs. If the worker offers
       workspaces, agents can edit a private draft after you approve opening it.
-      Checks, publishing and discarding the draft need separate approvals.
+      Checks, publishing and discarding the draft need separate approvals. If
+      enabled on the worker, deployments, rollbacks, starting a desktop and each
+      desktop action require approval in chat. By default, agents can observe
+      and stop a desktop without asking again.
     </p>
   )
 }

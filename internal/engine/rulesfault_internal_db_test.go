@@ -480,6 +480,18 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		defer r.heal()
 		return errRefused(r.ds.settleLostThreads(context.Background()))
 	},
+	"agentdesktop.go:stopApprovedDesktop": func(t *testing.T, r *runsRepository) (bool, string) {
+		id := r.approvalIn(t, approvalDone)
+		row := approvalRow(t, r.ds, id)
+		expiry := nowUTC().Add(time.Minute).Format(time.RFC3339)
+		row.Props[propDesktopExpiresAt] = expiry
+		row.Props["mcp"] = map[string]any{"sandbox": true, "tool": "desktop_start"}
+		row.Props["arguments"] = map[string]any{"app": "editor"}
+		row.Props["output"] = wrapMCPToolResult("worker", "desktop_start", toolJSON(map[string]any{"session": "session1", "app": "editor", "expiresAt": expiry}))
+		r.fail("holders")
+		defer r.heal()
+		return errRefused(r.ds.stopApprovedDesktop(context.Background(), row))
+	},
 	"approvals.go:runApproval": func(t *testing.T, r *runsRepository) (bool, string) {
 		id := r.approvalIn(t, approvalApproved)
 		r.fail("holders")

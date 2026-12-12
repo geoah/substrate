@@ -448,9 +448,18 @@ describe("MCPServerDetailPage", () => {
         trustReadOnlyHint: true,
         toolOverrides,
       },
-      discoveredTools: ["sandbox_info", "run_script", "unknown"].map(
-        (name) => ({ name, readOnlyHint: true })
-      ),
+      discoveredTools: [
+        "sandbox_info",
+        "run_script",
+        "unknown",
+        "desktop_start",
+        "desktop_action",
+        "desktop_observe",
+        "desktop_stop",
+        "release_status",
+        "release_deploy",
+        "release_rollback",
+      ].map((name) => ({ name, readOnlyHint: true })),
     })
     renderPage(<MCPServerDetailPage />)
     const script = () =>
@@ -458,6 +467,7 @@ describe("MCPServerDetailPage", () => {
         screen.getByText("run_script", { selector: "span" }).closest("li")!
       )
     await screen.findByText("run_script", { selector: "span" })
+    expect(screen.getAllByText("blocked")).toHaveLength(9)
     expect(script().getByText("blocked")).toBeTruthy()
     fireEvent.click(screen.getByRole("radio", { name: "Read & write" }))
     fireEvent.click(screen.getByRole("button", { name: "Save policy" }))
@@ -465,7 +475,21 @@ describe("MCPServerDetailPage", () => {
       expect(script().getByText("external (approval)")).toBeTruthy()
     )
     expect(screen.getByText("blocked")).toBeTruthy()
-    expect(screen.getByText("read")).toBeTruthy()
+    for (const [name, effect] of Object.entries({
+      sandbox_info: "read",
+      desktop_start: "external (approval)",
+      desktop_action: "external (approval)",
+      desktop_observe: "read",
+      desktop_stop: "write",
+      release_status: "read",
+      release_deploy: "external (approval)",
+      release_rollback: "external (approval)",
+    })) {
+      const row = within(
+        screen.getByText(name, { selector: "span" }).closest("li")!
+      )
+      expect(row.getByText(effect)).toBeTruthy()
+    }
     expect(writes[0].body).toMatchObject({
       properties: { policy: { toolOverrides } },
     })

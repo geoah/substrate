@@ -49,6 +49,7 @@ type resolvedMCPTool struct {
 	wireName       string
 	serverID       string
 	serverLabel    string
+	sandbox        bool
 	targetDigest   string
 	remoteName     string
 	description    string
@@ -488,6 +489,28 @@ func mcpServerForAgent(row *erow, ag *vocabulary.Agent) agentMCPServer {
 // Discovery, a direct call and an approval must all find an allowing entry.
 // A missing selector is not an entry without an effect ceiling.
 func (s agentMCPServer) resolve(rt mcp.RemoteTool) *resolvedMCPTool {
+	// A session can start only while an immediate stop is possible. A
+	// deployment must leave the owner able to request a rollback. Resolve
+	// these prerequisites against the same discovery and current grant.
+	if propString(s.row, "preset") == "sandbox" {
+		switch rt.Name {
+		case "desktop_start":
+			stop, ok := findDiscoveredMCPTool(s.row, "desktop_stop")
+			if !ok {
+				return nil
+			}
+			if tool := s.resolve(stop); tool == nil || tool.approval != mcpApprovalNone {
+				return nil
+			}
+		case "release_deploy":
+			for _, name := range []string{"release_status", "release_rollback"} {
+				required, ok := findDiscoveredMCPTool(s.row, name)
+				if !ok || s.resolve(required) == nil {
+					return nil
+				}
+			}
+		}
+	}
 	for _, entry := range s.entries {
 		if len(entry.Tools) > 0 && !slices.Contains(entry.Tools, rt.Name) {
 			continue
@@ -506,6 +529,7 @@ func (s agentMCPServer) resolve(rt mcp.RemoteTool) *resolvedMCPTool {
 		}
 		return &resolvedMCPTool{
 			serverID: s.row.ID, serverLabel: label, remoteName: rt.Name,
+			sandbox:     propString(s.row, "preset") == "sandbox",
 			description: rt.Description, inputSchema: rt.InputSchema,
 			targetDigest: s.targetDigest(rt, effect, approval),
 			effect:       effect, approval: approval,
@@ -688,6 +712,16 @@ func (l *agentLoop) dispatchMCPTool(ctx context.Context, c *toolRun, offered *re
 		if _, err := l.workerScope(ctx, row); err != nil {
 			return toolError(err.Error()), false
 		}
+		if live.remoteName == "release_deploy" || live.remoteName == "release_rollback" {
+			if _, ok := args["expiresAt"]; ok {
+				return toolError("release expiry is supplied by the engine"), false
+			}
+			args = maps.Clone(args)
+			if args == nil {
+				args = make(map[string]any)
+			}
+			args["expiresAt"] = time.Now().UTC().Add(10 * time.Minute).Format(time.RFC3339)
+		}
 		if live.remoteName == "workspace_publish" {
 			args, err = l.preparePublication(ctx, row, args)
 			if err != nil {
@@ -739,13 +773,19 @@ func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMC
 		return capToolResult(toolError(wrapped), l.mcpResultCap(tool.maxResultBytes)), false
 	}
 
+	// A model call has a tally. The owner's stop already has the exact
+	// launch card and records its own outcome.
+	if l.in.tally != nil && tool.remoteName == "desktop_stop" && propString(row, "preset") == "sandbox" && res.Content == desktopStopReceipt {
+		session, _ := args["session"].(string)
+		l.noteDesktopStop(ctx, row, session)
+	}
 	if l.in.tally != nil && tool.effect != vocabulary.FunctionEffectRead {
 		l.in.tally.addEffect("mcp:" + tool.effect)
 	}
 	wrapped := wrapMCPToolResult(tool.serverLabel, tool.remoteName, res.Content)
 	out := toolJSON(map[string]any{"output": wrapped})
 	limit := l.mcpResultCap(tool.maxResultBytes)
-	if len(out) > limit && l.evidence != nil && tool.effect == vocabulary.FunctionEffectRead && tool.approval == mcpApprovalNone {
+	if len(out) > limit && l.evidence != nil && !(tool.sandbox && tool.remoteName == "desktop_observe") && tool.effect == vocabulary.FunctionEffectRead && tool.approval == mcpApprovalNone {
 		if head := l.evidence.capture(tool, res.Content, limit); head != "" {
 			return head, true
 		}

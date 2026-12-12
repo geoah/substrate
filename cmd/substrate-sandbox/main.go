@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/geoah/substrate/internal/agentdesktop"
 	"github.com/geoah/substrate/internal/mcp"
 )
 
@@ -48,6 +49,14 @@ func main() {
 		}
 		go store.reap(context.Background())
 		extra = append(extra, store.tools()...)
+	}
+	if desktopImage := os.Getenv("SUBSTRATE_SANDBOX_DESKTOP_IMAGE"); desktopImage != "" {
+		tools, err := agentdesktop.New(desktopImage)
+		if err != nil {
+			slog.Error("invalid desktop configuration", "error", err)
+			os.Exit(1)
+		}
+		extra = append(extra, tools...)
 	}
 	// Only a local TLS proxy should connect to this cleartext listener.
 	srv := &http.Server{
@@ -81,7 +90,7 @@ func workerHandler(token, image string, run runner, extra ...mcp.Tool) http.Hand
 			return t.Run(ctx, api, raw)
 		}
 	}
-	server := mcp.NewToolServer("substrate-sandbox", "2", tools)
+	server := mcp.NewToolServer("substrate-sandbox", "3", tools)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

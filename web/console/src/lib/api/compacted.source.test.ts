@@ -121,6 +121,11 @@ const READERS: Record<string, Partial<Record<Used, Use[]>>> = {
       { by: "firstPage", why: "every open alert, with the set's count" },
     ],
   },
+  "src/lib/api/approvals.ts": {
+    fetchRecordsPage: [
+      { by: "walkPages", why: "every unexpired desktop launch on one chat" },
+    ],
+  },
   "src/lib/api/bundles.ts": {
     listPath: [
       { by: "firstPage", why: "a trait's records, a page said capped" },

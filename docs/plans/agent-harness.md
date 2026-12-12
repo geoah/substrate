@@ -73,15 +73,17 @@ limits per task and live comparative evaluations remain future work.
 
 ## P2 · Deployment and computer use
 
-- Promote a tested artifact by digest through a dedicated release tool.
-  Bind approval to the environment, artifact, expiry and rollback target.
-  Use short-lived credentials inside the broker. Verify health and record
-  rollback evidence. An uncertain outcome triggers a status read.
-- Offer a separate, disposable desktop with explicit session consent, a
-  visible stop control and constrained destinations. Bind each sensitive
-  action to a fresh observation and approval. Expire sessions and redact
-  sensitive captures before retention. Test stale frames and interrupted
-  approvals before admitting real accounts.
+The first [release target](../agent-sandbox.md#deploy-a-verified-build)
+promotes a verified ZIP to a versioned Lambda alias. The worker records
+intent, checks the candidate and the live service, and verifies conditional
+rollback. A broader rollout needs per-target health contracts, independent
+release retention and a reconciliation procedure for each remote API.
+
+The [offline desktop](../agent-sandbox.md#use-an-offline-desktop) offers a
+calculator and editor with a private display, short-lived observations,
+per-action review and a visible stop control. Keep networked destinations
+and real accounts disabled until destination restrictions, credential
+isolation and redaction are verified for each application.
 
 High effort alone cannot grant publishing, deployment or desktop access.
-Each capability needs its own grant, revocation check and audit trail.
+Each operation needs a current grant and an audit trail.
