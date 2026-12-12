@@ -62,7 +62,13 @@ import TodayCore
                 "name": "Checkout smoke tests", "tool": "T3", "list": .string("\(TodayKinds.list)/lantern"), "state": "waiting",
                 "question": "Use the staging store?", "at": "2026-11-19T11:27:00Z", "threadID": "smoke",
             ], version: 1)
-        for record in [task, session, card] {
+        let checked = Record(
+            id: "deploy", kind: TodayKinds.task,
+            properties: ["name": "Deploy the checkout fix to staging", "list": .string("\(TodayKinds.list)/lantern"), "status": "open"], version: 1)
+        let proposal = Record(
+            id: "review", kind: TodayKinds.patchRequest,
+            properties: ["target": .string("\(TodayKinds.task)/deploy"), "decision": "proposed", "diff": ["properties": ["status": "done"]]], version: 1)
+        for record in [task, session, card, checked, proposal] {
             state.linked.records["\(record.kind)/\(record.id)"] = record
         }
         let app = TodayFixtures.present(state, at: "11:30")

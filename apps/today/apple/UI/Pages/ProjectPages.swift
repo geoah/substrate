@@ -264,6 +264,35 @@ struct ProjectFlagButton: View {
     }
 }
 
+struct ProjectDecisions: View {
+    let page: ProjectPage
+    @Environment(\.pane) private var pane
+    @Environment(\.sizes) private var sizes
+
+    var body: some View {
+        if !page.decisions.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Needs your decision").font(sizes.text.rowTitle)
+                ForEach(page.decisions) { decision in
+                    Button {
+                        pane.open(.task(decision.task))
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "checklist").foregroundStyle(.inkSecond)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(decision.title).font(sizes.text.rowTitle).foregroundStyle(.ink)
+                                Text(decision.detail).font(sizes.text.footnote).foregroundStyle(.inkSecond)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right").foregroundStyle(.inkQuiet)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
 /// A project's page: where it is, its name, what it says of itself, and
 /// its tasks under their filter. Then one line each for what else it
 /// holds, and only where it holds it: the tasks past the first ten, its
@@ -306,6 +335,7 @@ struct ProjectPageView: View {
             }
         }
         if showMoss, let moss = page.moss { MossBoxView(box: moss) }
+        if head { ProjectDecisions(page: page) }
         if let filter = page.filter { FilterDoor(door: filter, id: "door:project:\(page.id):tasks") }
         if !page.tasks.isEmpty { TaskLines(lines: page.tasks) }
         if let empty = page.empty { PageText(empty, quiet: true) }

@@ -2418,6 +2418,7 @@ struct IslandDetailPanel: View {
             project.flag.options.rows.first(where: { $0.id == flag.rawValue })?.selected ?? false
         }
         VStack(alignment: .leading, spacing: 16) {
+            ProjectDecisions(page: project)
             if project.livingBrief != nil || project.refreshBrief != nil {
                 projectLivingBriefCard(project)
             }
@@ -2438,21 +2439,18 @@ struct IslandDetailPanel: View {
 
             if !sessions.isEmpty {
                 let expanded = Binding(
-                    get: { workSessionsExpanded ?? sessions.contains { $0.state == .waiting } },
+                    get: { workSessionsExpanded ?? sessions.contains { $0.state == .waiting || $0.state == .failed } },
                     set: { workSessionsExpanded = $0 })
                 DisclosureGroup("Work sessions (\(sessions.count))", isExpanded: expanded) {
                     codingSessionsSection(sessions: sessions, listID: id, taskID: nil)
                 }
             }
 
-            if let door = resolvedChatDoor, door.sends, let draftChat = pane.draftChat {
+            if let door = resolvedChatDoor, door.sends, let draftChat = pane.draftChat, let draft = project.coordinationDraft {
                 Button {
                     var destination = door
                     destination.appendsDraft = true
-                    draftChat(
-                        destination,
-                        "Check the current tasks and linked sessions for “\(project.name)”. What needs me first? Suggest the next change and ask before starting new work."
-                    )
+                    draftChat(destination, draft)
                 } label: {
                     Label("Plan next steps", systemImage: "checklist")
                 }
@@ -2783,7 +2781,7 @@ struct IslandDetailPanel: View {
         let subtitle = [statusWord, session.tool, session.question ?? session.lastLine]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
-            .joined(separator: " · ")
+            .joined(separator: ", ")
         let tone: IslandTypeBadge.Tone =
             switch session.state {
             case .failed: .urgent

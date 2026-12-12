@@ -584,6 +584,14 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
     public var clashes: [ProjectBrief.CalendarClash] = []
     /// Sessions explicitly linked to this project and still visible at their host.
     public var workSessions: [SessionRow]
+    public struct Decision: Codable, Equatable, Sendable, Identifiable {
+        public var id: String
+        public var task: String
+        public var title: String
+        public var detail: String
+    }
+    public var decisions: [Decision] = []
+    public var coordinationDraft: String?
 
     public init(
         id: String, tile: Tile, name: String, within: ButtonPresentation? = nil, flag: FlagControl, summary: String? = nil, brief: Brief? = nil,
@@ -651,6 +659,8 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
         activeThreads = try values.decodeIfPresent([ProjectBrief.LinkedThread].self, forKey: .activeThreads) ?? []
         keyDocs = try values.decodeIfPresent([ProjectBrief.LinkedDoc].self, forKey: .keyDocs) ?? []
         clashes = try values.decodeIfPresent([ProjectBrief.CalendarClash].self, forKey: .clashes) ?? []
+        decisions = try values.decodeIfPresent([Decision].self, forKey: .decisions) ?? []
+        coordinationDraft = try values.decodeIfPresent(String.self, forKey: .coordinationDraft)
         workSessions = try values.decodeIfPresent([SessionRow].self, forKey: .workSessions) ?? []
     }
 }

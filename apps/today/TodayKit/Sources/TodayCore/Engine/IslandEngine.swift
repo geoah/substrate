@@ -132,7 +132,7 @@ extension DayEngine {
     }
 
     // A work card is scoped to one exact task, including its kind.
-    private func workCard(_ task: TaskItem, in attachments: [ContextAttachment]) -> ContextAttachment? {
+    func workCard(_ task: TaskItem, in attachments: [ContextAttachment]) -> ContextAttachment? {
         attachments.first {
             $0.id == "work-\(task.id)" && $0.phase == .live && $0.status != .skipped && $0.target == task.path
         }

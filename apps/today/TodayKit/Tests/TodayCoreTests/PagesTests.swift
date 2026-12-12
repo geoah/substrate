@@ -692,6 +692,41 @@ struct ProjectPageTests {
         #expect(try JSONDecoder().decode(ProjectPage.self, from: JSONSerialization.data(withJSONObject: legacy)).workSessions.isEmpty)
     }
 
+    @Test func coordinationRoutesDecisionsAndOnlyUsesExplicitWorkLinks() throws {
+        let page = try project("applications") { state in
+            TodayFixtures.thirty(&state)
+            let list: JSONValue = .string("\(TodayKinds.list)/applications")
+            let kind = TodayKinds.attachmentCandidates[0]
+            state.discovery?.attachmentKind = kind
+            for id in ["parallel", "review"] {
+                put(&state, TodayKinds.task, id, ["name": .string(id), "status": "open", "list": list])
+            }
+            put(
+                &state, TodayKinds.patchRequest, "complete",
+                [
+                    "target": .string("\(TodayKinds.task)/review"), "decision": "proposed", "diff": ["properties": ["status": "done"]],
+                ])
+            put(&state, TodayKinds.session, "a", ["state": "running", "list": list])
+            put(&state, TodayKinds.session, "b", ["state": "waiting", "question": "Which date?"])
+            put(&state, TodayKinds.session, "c", ["state": "waiting", "list": .string("\(TodayKinds.list)/other")])
+            put(
+                &state, kind, "work-parallel",
+                [
+                    "target": .string("\(TodayKinds.task)/parallel"), "phase": "live", "status": "ready", "badge": "Ready",
+                    "links": .array(
+                        ["a", "b", "c"].map { id in
+                            ["id": .string(id), "kind": "session", "label": .string(id), "record": .string("\(TodayKinds.session)/\(id)")]
+                        }),
+                ])
+        }
+        #expect(page.decisions.map(\.task) == ["parallel", "review"])
+        #expect(page.workSessions.map(\.id) == ["b", "a"])
+        #expect(page.workSessions.first?.tasks.first?.id == "parallel")
+        #expect(page.coordinationDraft?.contains("\(TodayKinds.session)/b") == true)
+        #expect(page.coordinationDraft?.contains("\(TodayKinds.session)/c") == false)
+        #expect(page.coordinationDraft?.contains("Which date?") == false)
+    }
+
     @Test func projectChatKeepsItsScopeAndLinkedContextWhenRenamed() throws {
         let path = "\(TodayKinds.list)/applications"
         let kind = TodayKinds.attachmentCandidates[0]
