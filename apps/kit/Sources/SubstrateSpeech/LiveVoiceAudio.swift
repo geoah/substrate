@@ -19,6 +19,7 @@ public final class LiveVoiceAudioEngine: @unchecked Sendable {
     private var muted = false
     private var running = false
     private var currentEpoch: UInt32 = 1
+    private var onPlaybackDrained: (@Sendable (UInt32) -> Void)?
     private var pendingBuffers = 0
     private var playbackStart: Int64?
 
@@ -32,7 +33,8 @@ public final class LiveVoiceAudioEngine: @unchecked Sendable {
 
     public func start(
         onCapturePCM: @escaping @Sendable (Data) -> Void,
-        onLevels: @escaping @Sendable (Float, Bool) -> Void
+        onLevels: @escaping @Sendable (Float, Bool) -> Void,
+        onPlaybackDrained: @escaping @Sendable (UInt32) -> Void = { _ in }
     ) throws {
         lock.lock()
         if running {
@@ -41,6 +43,7 @@ public final class LiveVoiceAudioEngine: @unchecked Sendable {
         }
         self.onCapturePCM = onCapturePCM
         self.onLevels = onLevels
+        self.onPlaybackDrained = onPlaybackDrained
         self.pendingBuffers = 0
         lock.unlock()
 
@@ -132,10 +135,11 @@ public final class LiveVoiceAudioEngine: @unchecked Sendable {
         playerNode.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             guard let self else { return }
             self.lock.lock()
-            if self.currentEpoch == epoch {
-                self.pendingBuffers = max(0, self.pendingBuffers - 1)
-            }
+            let current = self.currentEpoch == epoch
+            if current { self.pendingBuffers = max(0, self.pendingBuffers - 1) }
+            let drained = current && self.pendingBuffers == 0 ? self.onPlaybackDrained : nil
             self.lock.unlock()
+            drained?(epoch)
         }
     }
 
@@ -175,6 +179,7 @@ public final class LiveVoiceAudioEngine: @unchecked Sendable {
         running = false
         onCapturePCM = nil
         onLevels = nil
+        onPlaybackDrained = nil
         pendingBuffers = 0
         playbackStart = nil
         lock.unlock()

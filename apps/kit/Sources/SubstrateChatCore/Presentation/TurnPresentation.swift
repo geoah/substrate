@@ -115,6 +115,7 @@ public struct ToolRowPresentation: Codable, Hashable, Sendable, Identifiable {
     }
 
     public var id: String
+    public var toolCallId: String?
     public var status: Status
     /// Said beside a status the mark alone does not: "Working in the
     /// background", "Waiting for you".

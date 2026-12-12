@@ -138,6 +138,15 @@ struct ConversationView: View {
                     FailureView(failure: strip, act: act)
                         .overComposer()
                 }
+                if let activeVoice, let notice = activeVoice.notice {
+                    HStack(spacing: ChatSpace.items) {
+                        Text(notice)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Dismiss") { activeVoice.dismissNotice() }
+                    }
+                    .font(ChatType.detail)
+                    .overComposer()
+                }
                 // Asked once a first reply settled, in the app's own words.
                 if let offer = host.chats?.notificationOffer {
                     NotificationOfferView(offer: offer)
@@ -943,6 +952,7 @@ struct TranscriptRows: View {
 
     /// The ids the rows under the turns say where they stand by.
     static let technical = "technical"
+    static let liveVoiceWork = "liveVoice/work"
     static let liveVoiceUser = "liveVoice/user"
     static let liveVoiceAssistant = "liveVoice/assistant"
     static func status(_ index: Int) -> String { "status/\(index)" }
@@ -967,6 +977,7 @@ struct TranscriptRows: View {
 
     static func lastRow(of screen: ConversationScreen, liveVoice: LiveVoiceSession? = nil) -> String? {
         if let liveVoice {
+            if activityLabel(screen.turns, liveVoice) != nil { return liveVoiceWork }
             let provisional = provisionalVoice(screen.turns, liveVoice)
             if provisional.assistant != nil { return liveVoiceAssistant }
             if provisional.user != nil { return liveVoiceUser }
@@ -976,6 +987,12 @@ struct TranscriptRows: View {
         if !screen.status.isEmpty { return status(screen.status.count - 1) }
         return screen.approvals.last { screen.cards[$0]?.approval != nil }
             ?? TranscriptPiece.lastRow(of: screen.turns, failures: visibleFailures(screen, liveVoice: liveVoice))
+    }
+
+    private static func activityLabel(_ turns: [TurnPresentation], _ voice: LiveVoiceSession) -> String? {
+        liveToolActivity(
+            in: turns, handoffs: voice.handoffs,
+            tools: voice.activeTools.map { ($0.callId, $0.toolCallId, $0.tool, $0.callable) })
     }
 
     private static func provisionalVoice(_ turns: [TurnPresentation], _ liveVoice: LiveVoiceSession) -> (user: String?, assistant: String?) {
@@ -1058,14 +1075,14 @@ struct TranscriptRows: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .placed(Self.liveVoiceAssistant)
             }
-            if let summary = liveVoice.mossSummary, !summary.isEmpty {
-                let label = liveVoice.mossActiveTool.map { "\(summary) · \($0)" } ?? summary
+            if let label = Self.activityLabel(screen.turns, liveVoice) {
                 HStack(spacing: ChatSpace.beside) {
-                    ProgressView().controlSize(.small)
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
                     Text(label)
                         .font(ChatType.detail)
                         .ink(.quiet, on: .page)
                 }
+                .placed(Self.liveVoiceWork)
             }
         }
         if screen.typing, liveVoice?.phase != .thinking || provisional.assistant != nil {

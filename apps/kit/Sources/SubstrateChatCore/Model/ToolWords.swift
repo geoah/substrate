@@ -177,6 +177,17 @@ func toolSummary(_ call: ToolCall, _ resolved: ResolvedTool, title: String? = ni
 func toolLine(_ call: ToolCall, _ resolved: ResolvedTool) -> ToolLine {
     let args = JSONValue.parse(call.arguments)?.object ?? [:]
     if let sub = resolved.subagent { return ToolLine(words: "Asked \(agentName(sub))") }
+    if call.ok == false || call.job == "failed" || call.job == "canceled" || approvalID(of: call) != nil {
+        switch resolved.function {
+        case HostFunction.write:
+            return ToolLine(words: args["op"]?.text == "delete" ? "Requested a deletion" : "Requested a record change")
+        case HostFunction.edit:
+            return ToolLine(words: args["op"]?.text == "view" ? "Requested a record" : "Requested an edit")
+        case HostFunction.vocabulary:
+            return ToolLine(words: "Requested a collection change")
+        default: break
+        }
+    }
     switch resolved.function {
     case HostFunction.query:
         var words = "Looked things up"

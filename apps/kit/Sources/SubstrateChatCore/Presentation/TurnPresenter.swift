@@ -263,14 +263,23 @@ enum TurnPresenter {
         let resolved = resolveTool(agent: agent, name: call.name, callable: call.callable)
         if let sub = resolved.subagent { return "Asking \(agentName(sub))…" }
         switch resolved.function {
-        case HostFunction.query: return "Looking through your records…"
-        case HostFunction.write, HostFunction.edit: return "Writing a record…"
+        case HostFunction.query:
+            if let query = JSONValue.parse(call.arguments)?["q"]?.text {
+                return "Searching for “\(query)”…"
+            }
+            return "Looking through your records…"
+        case HostFunction.write:
+            return JSONValue.parse(call.arguments)?["op"]?.text == "delete" ? "Deleting a record…" : "Updating a record…"
+        case HostFunction.edit:
+            return JSONValue.parse(call.arguments)?["op"]?.text == "view" ? "Reading a record…" : "Editing a record…"
         case HostFunction.propose: return "Suggesting a change…"
         case HostFunction.ask: return "Asking you…"
         case HostFunction.wait: return "Waiting for work in the background…"
         case HostFunction.vocabulary: return "Declaring a kind…"
         default: break
         }
+        if call.name == "neighborhood" { return "Checking related records…" }
+        if call.name == "list_pending_approvals" { return "Checking pending approvals…" }
         let fn = resolved.function ?? call.name
         let local = fn.split(separator: "/").last.map(String.init) ?? fn
         let words = local.splittingWords().joined(separator: " ").lowercased()
@@ -341,7 +350,10 @@ enum TurnPresenter {
         // The line names the one record the call worked on: by the heading
         // its answer carried, else the one the chat's lookups returned;
         // failing both, the view reads it.
-        let line = toolLine(call, resolved)
+        let line =
+            working || call.ok == nil
+            ? ToolLine(words: runningWords(call, agent: agent))
+            : toolLine(call, resolved)
         let subject = toolSubject(call, resolved)
         let named = subject.flatMap { $0.title ?? titles["\($0.kind)/\($0.id)"] }
         var unnamed: UnnamedSubject?
@@ -363,6 +375,13 @@ enum TurnPresenter {
             } else {
                 .done
             }
+        let statusLabel: String? =
+            switch status {
+            case .working: "Working in the background"
+            case .held: approval != nil ? "Asked for your approval" : "Waiting for you"
+            case .failed where call.job == "canceled": "Canceled"
+            default: nil
+            }
         var attachment: ToolRowPresentation.Attachment?
         if let request {
             if !decided.contains(request) { attachment = .suggestion(request) }
@@ -374,9 +393,8 @@ enum TurnPresenter {
             attachment = writeChange(call).map { .change(panel($0.titled(titles), titles: titles)) }
         }
         return ToolRowPresentation(
-            id: id, status: status,
-            statusLabel: status == .working
-                ? "Working in the background" : approval != nil ? "Asked for your approval" : status == .held ? "Waiting for you" : nil,
+            id: id, toolCallId: call.id, status: status,
+            statusLabel: statusLabel,
             summary: line.said(title: named), unnamed: unnamed, details: details, raw: raw, sources: known.map(sources), chips: chips,
             thread: childThread(call, resolved).map { ThreadLink(thread: $0, label: "Open its conversation") },
             asked: request.map { .suggestion($0) } ?? interaction.map { .question($0) } ?? approval.map { .approval($0) },
@@ -476,4 +494,36 @@ extension RecordChange {
         out.title = known
         return out
     }
+}
+
+/// Each handoff has one summary regardless of how many tools it starts.
+/// A saved card replaces its own provisional line, even if another call
+/// with the same name is still waiting for its first message.
+public func liveToolActivity(
+    in turns: [TurnPresentation],
+    handoffs: [(id: String, summary: String)],
+    tools: [(callId: String, toolCallId: String, name: String, callable: String?)]
+) -> String? {
+    guard !handoffs.isEmpty || !tools.isEmpty else { return nil }
+    let grouped = Set(handoffs.map(\.id))
+    let direct = tools.filter { !grouped.contains($0.callId) }
+    var shown = Set<String>()
+    if !direct.isEmpty {
+        for turn in turns {
+            guard case let .assistant(reply) = turn.body else { continue }
+            shown.formUnion(reply.tools.compactMap(\.toolCallId))
+        }
+    }
+    let pending = direct.filter { !shown.contains($0.toolCallId) }
+    let label: String
+    if let latest = handoffs.last {
+        label = latest.summary
+    } else if let tool = pending.last {
+        let call = ToolCall(id: tool.toolCallId, name: tool.name, callable: tool.callable, arguments: "{}")
+        label = TurnPresenter.runningWords(call, agent: nil)
+    } else {
+        return nil
+    }
+    let count = handoffs.count + pending.count
+    return count > 1 ? "\(label) (\(count) in progress)" : label
 }
