@@ -47,12 +47,10 @@ describe("console voice client", () => {
     const client = new ConsoleVoiceClient({
       agent: "substrate.reamde.dev/assistant/moss",
       token: "tok",
-      fetchImpl: vi
-        .fn()
-        .mockResolvedValue({
-          ok: true,
-          json: async () => ({ ticket: "test" }),
-        }),
+      fetchImpl: vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ ticket: "test" }),
+      }),
       webSocketFactory: socket,
       onStateChange: () => {},
       audioFactory: async () => {
