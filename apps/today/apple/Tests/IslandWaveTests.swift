@@ -1904,7 +1904,8 @@ private struct TestProjectPickerHarness: View {
         // Thumbs up/down symbols and countdown/undo button rendering on suggested task rows.
         #expect(Symbol.thumbsUp.systemName == "hand.thumbsup")
         #expect(Symbol.thumbsDown.systemName == "hand.thumbsdown")
-        let euStatus = try #require(allCounts.matchingStatuses.first { $0.id == "l-euai" })
+        #expect(allCounts.matchingStatuses.allSatisfy { $0.proposals.isEmpty })
+        let euStatus = try #require(updatesPage.projectStatuses.first { $0.id == "l-euai" })
         let suggestedRow = try #require(euStatus.proposals.compactMap(\.suggestedTask).first)
         let began = Date(timeIntervalSince1970: 1_800_000_000)
         paneState.frozen = began
@@ -2104,9 +2105,7 @@ private struct TestProjectPickerHarness: View {
             nav: nav,
             scope: .all
         ).computeCounts()
-        let unreadSecStatus = try #require(unreadUpdatesCounts.matchingStatuses.first { $0.id == "l-sec" })
-        #expect(unreadSecStatus.proposals.count == 1)
-        #expect(unreadSecStatus.brief == nil && unreadSecStatus.deltas.isEmpty)
+        #expect(unreadUpdatesCounts.matchingStatuses.isEmpty)
         nav.updatesUnreadOnly = false
         nav.selectedProjects = []
 
@@ -2355,6 +2354,92 @@ private struct TestProjectPickerHarness: View {
             let nowSize = Self.size(nowView, width: width)
             #expect(nowSize.width <= width && nowSize.height > 0)
         }
+    }
+
+    @Test func nestedSuggestedOriginGroupsAndProposedTaskStillOpenKey() async throws {
+        let originPath = "providers.substrate.reamde.dev/slack/message/m-multi"
+        var state = TodayFixtures.state(at: "11:30")
+        state.recentRecords = [
+            Record(
+                id: "m-multi",
+                kind: "providers.substrate.reamde.dev/slack/message",
+                properties: ["text": "I have two asks for SOC 2 today"],
+                version: 1
+            )
+        ]
+        state.sources[originPath] = SourcePage(
+            name: "Slack",
+            url: "https://reflection-ai.slack.com/archives/C1/p9",
+            group: "#soc2-dm",
+            author: "Chris"
+        )
+        let socList = Record(
+            id: "l-soc2", kind: TodayKinds.list, properties: ["name": "SOC 2", "priority": "high", "status": "active"], version: 1)
+        let stamp = TodayFixtures.stamp(TodayFixtures.at("10:00"))
+        let t1 = Record(
+            id: "t-prop-1", kind: TodayKinds.task,
+            properties: [
+                "name": "First ask from Chris",
+                "list": .string("\(TodayKinds.list)/l-soc2"),
+                "status": "proposed",
+                "origin": .string(originPath),
+                "originAt": .string(stamp),
+            ], version: 1)
+        let t2 = Record(
+            id: "t-prop-2", kind: TodayKinds.task,
+            properties: [
+                "name": "Second ask from Chris",
+                "list": .string("\(TodayKinds.list)/l-soc2"),
+                "status": "proposed",
+                "origin": .string(originPath),
+                "originAt": .string(stamp),
+            ], version: 1)
+        for rec in [socList, t1, t2] {
+            state.linked.records["\(rec.kind)/\(rec.id)"] = rec
+        }
+        let app = TodayFixtures.present(state, at: "11:30")
+        #expect(app.island.now.needsYou.contains { $0.id == "origin-group:\(originPath)" && $0.nestedItems.count == 2 })
+
+        let paneState = PaneViewState(showsDone: false)
+        let nav = IslandNav()
+        for width: CGFloat in [375, 480] {
+            let nowView = IslandNowTab(app: app, scope: .constant(.all))
+                .padding(.horizontal, 14)
+                .environment(paneState)
+                .environment(nav)
+            let size = Self.size(nowView, width: width)
+            #expect(size.width <= width && size.height > 0)
+        }
+
+        // Regression test: dismissing a proposed task writes under finishing key `"task:<id>"`,
+        // so stillOpen must keep `"task:<id>"` while `<id>` stays in proposedTaskIDs.
+        let dismissCmd = TodayCommand.row(task: "t-prop-1", .wontDo)
+        let finishingKey = try #require(dismissCmd.finishing)
+        #expect(finishingKey == "task:t-prop-1")
+        let started = Date(timeIntervalSince1970: 1_800_000_000)
+        paneState.frozen = started
+        paneState.send(dismissCmd) { _ in }
+        paneState.frozen = started.addingTimeInterval(Finishing.countdown + Finishing.settle + 0.1)
+        paneState.tick()
+        #expect(paneState.isWritten(finishingKey))
+        let emptyPane = PanePresentation(bar: app.pane.bar, ground: app.pane.ground)
+        #expect(!emptyPane.unfinished.contains(finishingKey))
+        let stillOpenSet = DayScreen<EmptyView>.stillOpen(pane: emptyPane, island: app.island)
+        #expect(stillOpenSet.contains(finishingKey))
+        paneState.followed(open: stillOpenSet)
+        try? await Task.sleep(for: .milliseconds(800))
+        #expect(paneState.isWritten(finishingKey))
+
+        var abandonedT1 = t1
+        abandonedT1.properties["status"] = "abandoned"
+        abandonedT1.version = 2
+        state.linked.records["\(TodayKinds.task)/t-prop-1"] = abandonedT1
+        let resolved = TodayFixtures.present(state, at: "11:30")
+        let resolvedOpenSet = DayScreen<EmptyView>.stillOpen(pane: resolved.pane, island: resolved.island)
+        #expect(!resolvedOpenSet.contains(finishingKey))
+        paneState.followed(open: resolvedOpenSet)
+        try? await Task.sleep(for: .milliseconds(800))
+        #expect(!paneState.isWritten(finishingKey))
     }
 }
 #endif

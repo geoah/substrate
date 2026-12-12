@@ -507,4 +507,52 @@ struct LinkedRecordsSyncTests {
         #expect(await second.stale.isEmpty)
         #expect(await second.record(noteKind, "n1")?.version == 2)
     }
+
+    @Test func changedBatchRespectsVersionMonotonicity() async throws {
+        let linked = LinkedRecords(kinds: [noteKind], cache: nil, outbox: nil, words: words)
+        var state = linked.apply(.loaded([note("n1", "Fresh", version: 5)], cursor: WatchCursor(seq: 5, generation: "g1"), queue: []), to: LinkedRecordsState())
+        let key = RecordFold.key(noteKind, "n1")
+        // Regressive older version must not overwrite newer server copy.
+        state = linked.apply(
+            .changedBatch([
+                LinkedRecords.RecordChange(key: key, record: note("n1", "Stale", version: 3)),
+                LinkedRecords.RecordChange(key: RecordFold.key(noteKind, "n2"), record: note("n2", "New", version: 2)),
+            ]),
+            to: state)
+        #expect(state.server[key]?.version == 5)
+        #expect(state.server[key]?.properties["title"] == "Fresh")
+        #expect(state.server[RecordFold.key(noteKind, "n2")]?.properties["title"] == "New")
+
+        // Newer version applies normally.
+        state = linked.apply(.changedBatch([LinkedRecords.RecordChange(key: key, record: note("n1", "Newer", version: 6))]), to: state)
+        #expect(state.server[key]?.version == 6)
+        #expect(state.server[key]?.properties["title"] == "Newer")
+    }
+
+    @Test func largeCatchUpBurstRelistsAtomicallyAndResumesWatch() async throws {
+        let initialNotes = (1 ... 45).map { note("n\($0)", "Old \($0)", version: 1) }
+        let cache = RecordCache(folder: try RepositoryFolder(root: temporaryFolder()))
+        await cache.listed(RecordPage(records: initialNotes, head: 5, generation: "g1"), kinds: [noteKind])
+
+        let server = HistoryServer(head: 5, generation: "g1", notes: initialNotes)
+        for index in 1 ... 45 {
+            server.write("n\(index)", title: "Catchup \(index)")
+        }
+
+        let harness = notebook(cache, server)
+        await harness.runtime.linkChanged(online)
+        try await harness.until(timeout: .seconds(20)) { harness in
+            let currentTitle = await title(harness, "n45")
+            let cursor = await harness.state.linked.cursor
+            return currentTitle == "Catchup 45" && cursor == WatchCursor(seq: 50, generation: "g1")
+        }
+        // Bulk relist handled all 45 changes in one `/api/v1/records` read instead of 45 per-record GETs.
+        #expect(server.sent.contains { $0.path == "/api/v1/records" })
+        #expect(server.sent.filter { $0.path.hasPrefix("/api/v1/\(noteKind)/") }.isEmpty)
+
+        // Following continues live from the fresh bookmark (seq 50).
+        server.write("n1", title: "Live after relist")
+        try await harness.until(timeout: .seconds(20)) { await title($0, "n1") == "Live after relist" }
+        #expect(await cache.cursor == WatchCursor(seq: 51, generation: "g1"))
+    }
 }

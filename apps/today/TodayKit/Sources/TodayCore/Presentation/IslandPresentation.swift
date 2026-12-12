@@ -437,6 +437,7 @@ public struct MemoryPresentation: Codable, Equatable, Sendable, Identifiable {
 public enum IslandNeedsYouKind: String, Codable, Hashable, Sendable {
     case toolApproval
     case proposedChange
+    case suggestedTask
     case waitingSession
     case failedSession
     case urgentTask
@@ -446,6 +447,7 @@ public enum IslandNeedsYouKind: String, Codable, Hashable, Sendable {
         switch self {
         case .toolApproval: "hand.raised.fill"
         case .proposedChange: "wand.and.stars"
+        case .suggestedTask: "sparkles"
         case .waitingSession: "terminal.fill"
         case .failedSession: "exclamationmark.triangle.fill"
         case .urgentTask: "flame.fill"
@@ -457,6 +459,7 @@ public enum IslandNeedsYouKind: String, Codable, Hashable, Sendable {
         switch self {
         case .toolApproval: "Approval"
         case .proposedChange: "Suggestion"
+        case .suggestedTask: "Suggested task"
         case .waitingSession: "Waiting session"
         case .failedSession: "Failed session"
         case .urgentTask: "Urgent task"
@@ -490,12 +493,15 @@ public struct IslandNeedsYouItem: Codable, Equatable, Sendable, Identifiable {
     public var primaryAction: ButtonPresentation?
     public var secondaryAction: ButtonPresentation?
     public var suggestedChanges: [ApprovalPresentation] = []
+    public var originURL: String? = nil
+    public var nestedItems: [IslandNeedsYouItem] = []
 
     public init(
         id: String, kind: IslandNeedsYouKind, recordSymbol: String? = nil, originKind: RecordKind? = nil, flag: Flag? = nil,
         isUrgent: Bool = false, isSuggested: Bool = false, title: String, subtitle: String, recordPath: String? = nil,
         projectName: String? = nil, project: ProjectChip? = nil, target: IslandNeedsYouTarget, primaryAction: ButtonPresentation? = nil,
-        secondaryAction: ButtonPresentation? = nil, suggestedChanges: [ApprovalPresentation] = []
+        secondaryAction: ButtonPresentation? = nil, suggestedChanges: [ApprovalPresentation] = [], originURL: String? = nil,
+        nestedItems: [IslandNeedsYouItem] = []
     ) {
         self.id = id
         self.kind = kind
@@ -513,6 +519,8 @@ public struct IslandNeedsYouItem: Codable, Equatable, Sendable, Identifiable {
         self.primaryAction = primaryAction
         self.secondaryAction = secondaryAction
         self.suggestedChanges = suggestedChanges
+        self.originURL = originURL
+        self.nestedItems = nestedItems
     }
 
     public init(from decoder: any Decoder) throws {
@@ -533,6 +541,8 @@ public struct IslandNeedsYouItem: Codable, Equatable, Sendable, Identifiable {
         primaryAction = try values.decodeIfPresent(ButtonPresentation.self, forKey: .primaryAction)
         secondaryAction = try values.decodeIfPresent(ButtonPresentation.self, forKey: .secondaryAction)
         suggestedChanges = try values.decodeIfPresent([ApprovalPresentation].self, forKey: .suggestedChanges) ?? []
+        originURL = try values.decodeIfPresent(String.self, forKey: .originURL)
+        nestedItems = try values.decodeIfPresent([IslandNeedsYouItem].self, forKey: .nestedItems) ?? []
     }
 }
 
@@ -746,6 +756,8 @@ public struct IslandNowPresentation: Codable, Equatable, Sendable {
     public var queuedAttachments: [ContextAttachment] = []
     /// Day-level digest / Morning brief attachments (`phase == .digest`, `target == nil`) for today.
     public var dayBriefs: [ContextAttachment] = []
+    /// Total suggested (`proposed`) tasks currently waiting across Today & Tasks.
+    public var totalSuggestedCount: Int = 0
 
     public init() {}
 
@@ -764,6 +776,7 @@ public struct IslandNowPresentation: Codable, Equatable, Sendable {
         upcomingScheduledActions = try values.decodeIfPresent([ScheduledActionItem].self, forKey: .upcomingScheduledActions) ?? []
         queuedAttachments = try values.decodeIfPresent([ContextAttachment].self, forKey: .queuedAttachments) ?? []
         dayBriefs = try values.decodeIfPresent([ContextAttachment].self, forKey: .dayBriefs) ?? []
+        totalSuggestedCount = try values.decodeIfPresent(Int.self, forKey: .totalSuggestedCount) ?? 0
     }
 }
 

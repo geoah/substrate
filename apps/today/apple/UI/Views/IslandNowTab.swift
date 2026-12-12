@@ -344,9 +344,24 @@ struct IslandNowTab: View {
     @ViewBuilder private func needsYou(items: [IslandNeedsYouItem], model: IslandGlobalFilterModel) -> some View {
         if !items.isEmpty {
             let groups = IslandProjectGroup.group(items, preserveItemOrder: true) { $0.project }
+            let shownSuggestedCount = items.reduce(0) {
+                $0 + ($1.nestedItems.isEmpty ? ($1.kind == .suggestedTask ? 1 : 0) : $1.nestedItems.count)
+            }
             IslandSection(id: "now:needs-you", title: "Needs you", count: "\(items.count)") {
-                IslandGroupedList(groups: groups) { item in
-                    needsYouRow(item)
+                VStack(alignment: .leading, spacing: 8) {
+                    IslandGroupedList(groups: groups) { item in
+                        needsYouRow(item)
+                    }
+                    if !model.hasNowFilters, now.totalSuggestedCount > shownSuggestedCount {
+                        Button("See all \(now.totalSuggestedCount) suggested in Tasks") {
+                            withAnimation(Island.motion) {
+                                nav.tasksMode = .suggested
+                                nav.tab = .tasks
+                            }
+                        }
+                        .buttonStyle(.today(.small))
+                        .padding(.horizontal, 4)
+                    }
                 }
             }
         } else if !now.needsYou.isEmpty, model.hasNowFilters {
@@ -369,40 +384,72 @@ struct IslandNowTab: View {
         }
     }
 
-    private func needsYouRow(_ item: IslandNeedsYouItem) -> some View {
-        let baseSubtitle = item.subtitle.isEmpty ? item.kind.label : item.subtitle
-        let line =
-            if item.kind == .proposedChange && item.suggestedChanges.isEmpty && !baseSubtitle.hasPrefix("✨") {
-                "✨ " + baseSubtitle
-            } else {
-                baseSubtitle
+    @ViewBuilder private func needsYouRow(_ item: IslandNeedsYouItem) -> some View {
+        if !item.nestedItems.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                IslandRow(
+                    title: item.title,
+                    line: item.subtitle.isEmpty ? item.kind.label : item.subtitle,
+                    tap: .none,
+                    action: {},
+                    lead: {
+                        IslandTypeBadge(symbol: item.recordSymbol ?? item.kind.symbol, tone: .moss, sparkle: true)
+                    },
+                    accessory: {
+                        if let url = item.originURL, !url.isEmpty {
+                            IslandRowActionButton(
+                                symbol: Symbol.leaves.systemName,
+                                label: item.originKind.map { "Open in \($0.label)" } ?? "Open source",
+                                role: .secondary
+                            ) {
+                                pane.openURL(url)
+                            }
+                        }
+                    }
+                )
+                ForEach(item.nestedItems) { child in
+                    IslandNestedNeedsYouTaskRow(
+                        child: child,
+                        open: { openDetail(for: child.target) },
+                        accessory: { needsYouAccessory(child) }
+                    )
+                }
             }
-        let hasSparkle = item.isSuggested || item.kind == .proposedChange || item.kind == .toolApproval || !item.suggestedChanges.isEmpty
-        let tone: IslandTypeBadge.Tone = item.isSuggested ? .moss : badgeTone(item.kind)
-        let picker = projectPicker(for: item)
-        return IslandRow(
-            title: item.title,
-            line: line,
-            assignProject: item.project == nil ? picker : nil,
-            tap: .page,
-            suggestions: item.suggestedChanges,
-            onInspectSuggestion: { nav.openDetail(.approval($0), from: .now) },
-            action: { openDetail(for: item.target) },
-            lead: {
-                IslandTypeBadge(symbol: item.recordSymbol ?? item.kind.symbol, tone: tone, sparkle: hasSparkle)
-            },
-            accessory: {
-                needsYouAccessory(item)
-            }
-        )
-        .islandProjectContextMenu(chip: item.project, picker: picker)
+        } else {
+            let baseSubtitle = item.subtitle.isEmpty ? item.kind.label : item.subtitle
+            let line =
+                if item.kind == .proposedChange && item.suggestedChanges.isEmpty && !baseSubtitle.hasPrefix("✨") {
+                    "✨ " + baseSubtitle
+                } else {
+                    baseSubtitle
+                }
+            let hasSparkle = item.isSuggested || item.kind == .proposedChange || item.kind == .toolApproval || !item.suggestedChanges.isEmpty
+            let tone: IslandTypeBadge.Tone = item.isSuggested ? .moss : badgeTone(item.kind)
+            let picker = projectPicker(for: item)
+            IslandRow(
+                title: item.title,
+                line: line,
+                assignProject: item.project == nil ? picker : nil,
+                tap: .page,
+                suggestions: item.suggestedChanges,
+                onInspectSuggestion: { nav.openDetail(.approval($0), from: .now) },
+                action: { openDetail(for: item.target) },
+                lead: {
+                    IslandTypeBadge(symbol: item.recordSymbol ?? item.kind.symbol, tone: tone, sparkle: hasSparkle)
+                },
+                accessory: {
+                    needsYouAccessory(item)
+                }
+            )
+            .islandProjectContextMenu(chip: item.project, picker: picker)
+        }
     }
 
     private func projectPicker(for item: IslandNeedsYouItem) -> IslandRowProjectPicker? {
         let projectTree = app.island.assignableProjectTree
         switch item.kind {
-        case .urgentTask, .actionTask, .proposedChange:
-            guard case let .route(.task(taskID)) = item.target else { return nil }
+        case .urgentTask, .actionTask, .proposedChange, .suggestedTask:
+            guard item.nestedItems.isEmpty, case let .route(.task(taskID)) = item.target else { return nil }
             let selected = item.project?.suggested == false ? item.project?.id : nil
             return IslandRowProjectPicker(
                 itemTitle: item.title,
@@ -459,7 +506,7 @@ struct IslandNowTab: View {
     private func badgeTone(_ kind: IslandNeedsYouKind) -> IslandTypeBadge.Tone {
         switch kind {
         case .toolApproval, .waitingSession: .caution
-        case .proposedChange: .moss
+        case .proposedChange, .suggestedTask: .moss
         case .failedSession, .urgentTask: .urgent
         case .actionTask: .accent
         }
@@ -764,5 +811,81 @@ struct IslandNowTab: View {
                 .padding(.leading, max(sizes.leadBox, 32) + 12)
             }
         )
+    }
+}
+
+/// One suggested task extracted from a shared multi-ask message, nested beneath its origin row.
+private struct IslandNestedNeedsYouTaskRow<Accessory: View>: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
+
+    var child: IslandNeedsYouItem
+    var open: () -> Void
+    @ViewBuilder var accessory: () -> Accessory
+
+    #if os(macOS)
+    @State private var hovering = false
+    #else
+    private let hovering = false
+    #endif
+
+    private var leadWidth: CGFloat { max(sizes.leadBox, 32) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+            HStack(alignment: .center, spacing: 0) {
+                Button(action: open) {
+                    HStack(alignment: .center, spacing: 12) {
+                        HStack(spacing: 5) {
+                            Capsule()
+                                .fill(TodayLook.moss.color.opacity(0.7))
+                                .frame(width: 2, height: 18)
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 11 * min(sizes.scale, 1.2), weight: .semibold))
+                                .foregroundStyle(.mossWords)
+                        }
+                        .frame(width: leadWidth, alignment: .trailing)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(child.title)
+                                .font(sizes.text.footnote.weight(.semibold))
+                                .foregroundStyle(.ink)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            if !child.subtitle.isEmpty {
+                                Text(child.subtitle)
+                                    .font(sizes.text.footnote)
+                                    .foregroundStyle(.inkSecond)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                        }
+
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(sizes.text.footnote.weight(.semibold))
+                            .foregroundStyle(.inkQuiet)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                HStack(spacing: IslandRowActionMetrics.spacing(sizes)) {
+                    accessory()
+                }
+                .padding(.leading, 8)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(
+                TodayLook.mossFill.color.opacity(
+                    hovering ? (scheme == .dark ? 0.55 : 0.48) : (scheme == .dark ? 0.30 : 0.24)),
+                in: Rectangle()
+            )
+            #if os(macOS)
+            .onHover { hovering = $0 }
+            #endif
+        }
     }
 }
