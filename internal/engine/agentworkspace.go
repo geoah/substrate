@@ -67,7 +67,7 @@ func (l *agentLoop) workerArgs(ctx context.Context, row *erow, name string, args
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]any, len(args)+1)
+	out := make(map[string]any)
 	maps.Copy(out, args)
 	out["_scope"] = scope
 	return out, nil
