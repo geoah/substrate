@@ -400,6 +400,7 @@ func TestWebhookMultipartParts(t *testing.T) {
 	mw := multipart.NewWriter(&buf)
 	_ = mw.WriteField("transcription", "buy milk")
 	_ = mw.WriteField("recordedAt", "1756730000000")
+	_ = mw.WriteField("literal%00", "ordinary field")
 	audio, _ := mw.CreatePart(textproto.MIMEHeader{
 		"Content-Disposition": {`form-data; name="audio"`},
 		"Content-Type":        {"audio/mp4"},
@@ -427,6 +428,7 @@ func TestWebhookMultipartParts(t *testing.T) {
 	want := []substrate.WebhookPart{
 		{Name: "transcription", Value: "buy milk"},
 		{Name: "recordedAt", Value: "1756730000000"},
+		{Name: "literal%00", Value: "ordinary field"},
 		{Name: "audio", MediaType: "audio/mp4", Data: []byte{0, 1, 2, 3}},
 		{Name: "doc", Filename: "notes.txt", MediaType: "application/octet-stream", Data: []byte("a file that happens to be text")},
 		{Name: "note", MediaType: "text/plain", Value: "inline, despite the media type"},
@@ -451,8 +453,9 @@ func TestWebhookMultipartParts(t *testing.T) {
 // cannot record would be answered 202 and never delivered.
 func TestWebhookNULPartNameRefused(t *testing.T) {
 	for name, disposition := range map[string]string{
-		"name":     `form-data; name*=utf-8''bad%00name`,
-		"filename": `form-data; name="f"; filename*=utf-8''evil%00.txt`,
+		"name":          `form-data; name*=utf-8''bad%00name`,
+		"fallback name": `form-data; name="f"; name*=utf-8''bad%00name`,
+		"filename":      `form-data; name="f"; filename*=utf-8''evil%00.txt`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc, h := webhookHandler("f", nil)

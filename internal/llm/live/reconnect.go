@@ -145,7 +145,9 @@ func (rs *ReconnectableSession) redial() (Session, error) {
 	cfg := rs.cfg
 	cfg.ResumeHandle = rs.handle
 	// Already replayed on the initial dial; resumption handle holds state.
-	cfg.History = nil
+	if cfg.ResumeHandle != "" {
+		cfg.History = nil
+	}
 	rs.mu.Unlock()
 	return rs.dial(rs.parentCx, cfg)
 }

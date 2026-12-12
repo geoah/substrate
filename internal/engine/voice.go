@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/geoah/substrate/internal/llm/live"
 	"github.com/geoah/substrate/internal/substrate"
@@ -20,11 +21,11 @@ import (
 )
 
 const (
-	defaultGeminiLiveAudioModel = "gemini-2.5-flash-native-audio-latest"
+	defaultGeminiLiveAudioModel = live.DefaultGeminiModel
 	defaultLiveInputSampleRate  = 16000
 	defaultLiveOutputSampleRate = 24000
 	voiceEventChannelBuffer     = 128
-	voiceHistoryReplayLimit     = 20
+	voiceHistoryReplayRunes     = 32000
 	voiceFallbackCentsPerMinute = 5.0
 )
 
@@ -105,14 +106,35 @@ func (ds *dataset) resolveVoiceConfig(ctx context.Context, ag *vocabulary.Agent)
 		}
 	}
 	out.wire = wire
-	if (out.model == "" || out.model == "gemini-2.5-flash-native-audio-preview") && wire == substrate.VoiceWireGeminiLive {
-		out.model = defaultGeminiLiveAudioModel
+	if wire == substrate.VoiceWireGeminiLive {
+		switch out.model {
+		case "":
+			out.model = defaultGeminiLiveAudioModel
+		case "gemini-2.5-flash-native-audio-preview":
+			out.model = "gemini-2.5-flash-native-audio-latest"
+		}
 	}
 
 	switch {
 	case wire != substrate.VoiceWireGeminiLive:
 		out.problem = fmt.Sprintf("live wire %q is not active in this build (gemini live supported)", wire)
-	case pc.operator == nil && pc.cfg.APIKey == "":
+	case pc.operator != nil:
+		m, allowed := pc.operator.Model(out.model)
+		// The seeded agent upgrades at boot. An operator who only offers
+		// the former Moss model can keep using it until they add Gemini 4.
+		if (!allowed || !m.Live) && ag.Identity() == vocabulary.PackageAssistant+"/moss" && out.model == defaultGeminiLiveAudioModel {
+			if prior, ok := pc.operator.Model("gemini-2.5-flash-native-audio-latest"); ok && prior.Live {
+				out.model = prior.Model
+				out.ready = true
+				break
+			}
+		}
+		if !allowed || !m.Live {
+			out.problem = fmt.Sprintf("operator provider %q does not offer live model %q", provID, out.model)
+		} else {
+			out.ready = true
+		}
+	case pc.cfg.APIKey == "":
 		out.problem = fmt.Sprintf("llm/provider row %q has no apiKey and no operator default", provID)
 	default:
 		out.ready = true
@@ -230,13 +252,7 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 		return nil, err
 	}
 
-	history, maxTurn, err := ds.loadVoiceHistory(writeCtx, threadID)
-	if err != nil {
-		settleReservation(0)
-		return nil, err
-	}
-
-	prompt, err := ds.buildVoiceSystemPrompt(ctx, ag, req)
+	prompt, err := ds.buildVoiceSystemPrompt(writeCtx, ag, threadID, loc)
 	if err != nil {
 		settleReservation(0)
 		return nil, err
@@ -306,13 +322,23 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 		Voice:            vcfg.voice,
 		SystemPrompt:     prompt,
 		Tools:            decls,
-		History:          history,
 		InputSampleRate:  defaultLiveInputSampleRate,
 		OutputSampleRate: defaultLiveOutputSampleRate,
 		Headers:          maps.Clone(vcfg.provider.cfg.Headers),
 	}
 
-	upstream, err := live.NewReconnectable(sessionCtx, liveCfg, dialer)
+	// A fresh connection without a resumption handle needs the thread as it
+	// stands now, including turns committed since this session first opened.
+	upstream, err := live.NewReconnectable(sessionCtx, liveCfg, func(ctx context.Context, cfg live.Config) (live.Session, error) {
+		if cfg.ResumeHandle == "" {
+			history, err := ds.loadVoiceHistory(ctx, threadID)
+			if err != nil {
+				return nil, err
+			}
+			cfg.History = history
+		}
+		return dialer(ctx, cfg)
+	})
 	if err != nil {
 		cancelSession()
 		settleReservation(0)
@@ -328,10 +354,12 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 		threadID:        threadID,
 		sessionID:       sessionID,
 		timezone:        tzName,
+		location:        loc,
 		inCodec:         inCodec,
 		readScope:       readScope,
 		clientTools:     clientTools,
 		clientCalls:     map[string]chan map[string]any{},
+		toolCancels:     map[string]context.CancelFunc{},
 		upstream:        upstream,
 		gate:            newVoiceApprovalGate(),
 		notified:        map[string]bool{},
@@ -339,7 +367,6 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 		events:          make(chan substrate.VoiceServerFrame, voiceEventChannelBuffer),
 		sessionCtx:      sessionCtx,
 		cancelSession:   cancelSession,
-		nextTurn:        maxTurn + 1,
 		startedAt:       ds.svc.now(),
 		lastActivityAt:  ds.svc.now(),
 		opRes:           opRes,
@@ -374,6 +401,7 @@ type voiceSession struct {
 	threadID    string
 	sessionID   string
 	timezone    string
+	location    *time.Location
 	inCodec     byte
 	readScope   queryScope
 	clientTools map[string]substrate.VoiceClientTool
@@ -381,6 +409,7 @@ type voiceSession struct {
 
 	clientCallsMu sync.Mutex
 	clientCalls   map[string]chan map[string]any
+	toolCancels   map[string]context.CancelFunc
 
 	upstream live.Session
 	gate     *voiceApprovalGate
@@ -400,8 +429,11 @@ type voiceSession struct {
 	closed        atomic.Bool
 	epoch         atomic.Uint32
 
+	turnBoundaryMu   sync.Mutex
 	turnStateMu      sync.Mutex
+	userTarget       pendingVoiceItem
 	userTranscript   strings.Builder
+	userWriteDone    <-chan struct{}
 	modelTranscript  strings.Builder
 	modelAudioBytes  int
 	modelAudioBuf    []byte
@@ -409,7 +441,6 @@ type voiceSession struct {
 	lastTurnEpoch    uint32
 	pendingCostUSD   float64
 	totalCostUSD     float64
-	nextTurn         int
 	startedAt        time.Time
 	lastActivityAt   time.Time
 
@@ -470,11 +501,9 @@ func (vs *voiceSession) SendControl(msg map[string]any) error {
 			turnComplete = tc
 		}
 		if strings.TrimSpace(text) != "" {
-			vs.turnStateMu.Lock()
-			vs.userTranscript.Reset()
-			vs.userTranscript.WriteString(text)
-			vs.turnStateMu.Unlock()
+			// Preserve any spoken words that arrived before this typed note.
 			vs.flushUserTurnLocked()
+			vs.saveUserTurn(strings.TrimSpace(text), "text", pendingVoiceItem{})
 		}
 		return vs.upstream.SendText(vs.sessionCtx, text, turnComplete)
 	case "tool.result":
@@ -558,13 +587,13 @@ func (vs *voiceSession) SendControl(msg map[string]any) error {
 func (vs *voiceSession) Close() error {
 	vs.closeOnce.Do(func() {
 		vs.closed.Store(true)
-		vs.flushUserTurnLocked()
-		vs.flushAssistantTurnLocked(false, 0)
 		vs.cancelSession()
 		if vs.upstream != nil {
 			_ = vs.upstream.Close()
 		}
 		vs.wg.Wait()
+		vs.flushUserTurnLocked()
+		vs.flushAssistantTurnLocked(false, 0)
 		vs.settleOperatorUsage()
 		close(vs.events)
 	})
@@ -613,47 +642,58 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 	vs.touchActivity()
 	switch ev.Kind {
 	case live.EventInputTranscript:
-		if ev.Text == "" {
+		if ev.Text == "" && !ev.Final {
 			return
 		}
 		vs.turnStateMu.Lock()
-		appendTranscriptChunk(&vs.userTranscript, ev.Text)
+		if vs.userTranscript.Len() == 0 {
+			vs.userTarget, _ = vs.gate.newestAnnounced()
+		}
+		vs.userTranscript.WriteString(ev.Text)
 		full := vs.userTranscript.String()
 		vs.turnStateMu.Unlock()
+		if ev.Final {
+			vs.queueUserTurn(true)
+			return
+		}
 		vs.emitClientJSON(map[string]any{
 			"type":  "transcript.user",
 			"text":  full,
-			"final": ev.Final,
+			"final": false,
 		})
-		if ev.Final {
-			vs.flushUserTurnLocked()
-		}
 
 	case live.EventOutputTranscript:
 		if ev.Text == "" {
 			return
 		}
 		vs.turnStateMu.Lock()
-		// Start of a new assistant response clears prior interruption marker.
-		vs.modelInterrupted = false
-		appendTranscriptChunk(&vs.modelTranscript, ev.Text)
-		full := vs.modelTranscript.String()
+		if vs.modelInterrupted {
+			vs.turnStateMu.Unlock()
+			return
+		}
+		vs.modelTranscript.WriteString(ev.Text)
+		// Gemini can stream words before sound. Hold the provisional text
+		// until playback starts, then send the complete transcript so far.
+		full, started, ep := vs.modelTranscript.String(), vs.modelAudioBytes > 0, vs.epoch.Load()
 		vs.turnStateMu.Unlock()
-		vs.emitClientJSON(map[string]any{
-			"type":  "transcript.assistant",
-			"text":  full,
-			"final": ev.Final,
-			"epoch": vs.epoch.Load(),
-		})
+		if started {
+			vs.emitAssistantPreview(full, ep)
+		}
 
 	case live.EventAudioOut:
 		if len(ev.PCM) == 0 {
 			return
 		}
-		vs.flushUserTurnLocked()
-		ep := vs.epoch.Load()
 		vs.turnStateMu.Lock()
-		vs.modelInterrupted = false
+		if vs.modelInterrupted {
+			vs.turnStateMu.Unlock()
+			return
+		}
+		ep := vs.epoch.Load()
+		var preview string
+		if vs.modelAudioBytes == 0 {
+			preview = vs.modelTranscript.String()
+		}
 		vs.modelAudioBytes += len(ev.PCM)
 		if vs.vcfg.storeAudio {
 			vs.modelAudioBuf = append(vs.modelAudioBuf, ev.PCM...)
@@ -666,6 +706,9 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 			Epoch:   ep,
 			Payload: ev.PCM,
 		})
+		if preview != "" {
+			vs.emitAssistantPreview(preview, ep)
+		}
 
 	case live.EventInterrupted:
 		vs.turnStateMu.Lock()
@@ -674,9 +717,14 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 		vs.handleBargeIn(emittedMs)
 
 	case live.EventTurnComplete:
+		// A client interruption and a provider turn boundary may arrive on
+		// separate sockets. Only one can consume the pending assistant audio.
+		vs.turnBoundaryMu.Lock()
+		defer vs.turnBoundaryMu.Unlock()
 		vs.flushUserTurnLocked()
 		vs.turnStateMu.Lock()
 		alreadyInterrupted := vs.modelInterrupted
+		vs.modelInterrupted = false
 		emittedMs := live.PCM16DurationMs(vs.modelAudioBytes, defaultLiveOutputSampleRate)
 		vs.turnStateMu.Unlock()
 		if !alreadyInterrupted {
@@ -688,13 +736,20 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 		})
 
 	case live.EventToolCall:
-		vs.flushUserTurnLocked()
+		saved := vs.queueUserTurn(false)
 		for _, call := range ev.Calls {
-			vs.dispatchLiveToolCall(call)
+			vs.dispatchLiveToolCall(call, saved)
 		}
 
 	case live.EventToolCallCancel:
 		if len(ev.CancelIDs) > 0 {
+			vs.clientCallsMu.Lock()
+			for _, id := range ev.CancelIDs {
+				if cancel := vs.toolCancels[id]; cancel != nil {
+					cancel()
+				}
+			}
+			vs.clientCallsMu.Unlock()
 			vs.emitClientJSON(map[string]any{
 				"type":    "tool.cancel",
 				"callIds": ev.CancelIDs,
@@ -726,9 +781,24 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 	}
 }
 
-func (vs *voiceSession) handleBargeIn(playedMs int) {
-	vs.flushUserTurnLocked()
+func (vs *voiceSession) emitAssistantPreview(text string, epoch uint32) {
+	// Keep provisional bubbles in order even when audio overtakes storage.
+	vs.turnStateMu.Lock()
+	saved := vs.userWriteDone
+	vs.turnStateMu.Unlock()
+	if saved != nil {
+		select {
+		case <-saved:
+		default:
+			return
+		}
+	}
+	vs.emitClientJSON(map[string]any{"type": "transcript.assistant", "text": text, "final": false, "epoch": epoch})
+}
 
+func (vs *voiceSession) handleBargeIn(playedMs int) {
+	vs.turnBoundaryMu.Lock()
+	defer vs.turnBoundaryMu.Unlock()
 	vs.turnStateMu.Lock()
 	curEpoch := vs.epoch.Load()
 	if vs.modelInterrupted && vs.lastTurnEpoch == curEpoch {
@@ -736,7 +806,10 @@ func (vs *voiceSession) handleBargeIn(playedMs int) {
 		return
 	}
 	newEpoch := vs.epoch.Add(1)
-	vs.modelInterrupted = true
+	// The client can still have audio buffered after turnComplete. In
+	// that case there is no more provider output to fence off.
+	vs.modelInterrupted = vs.modelAudioBytes > 0 || vs.modelTranscript.Len() > 0
+	hasOutput := vs.modelInterrupted
 	vs.lastTurnEpoch = newEpoch
 	emittedMs := live.PCM16DurationMs(vs.modelAudioBytes, defaultLiveOutputSampleRate)
 	if playedMs < 0 {
@@ -752,19 +825,57 @@ func (vs *voiceSession) handleBargeIn(playedMs int) {
 		"epoch":    newEpoch,
 		"playedMs": playedMs,
 	})
-	vs.flushAssistantTurnLocked(true, playedMs)
+	if hasOutput {
+		vs.flushUserTurnLocked()
+		vs.flushAssistantTurnLocked(true, playedMs)
+	}
+}
+
+// queueUserTurn snapshots the transcript before the next delta. Audio can
+// flow while the row commits. Tool calls and turn boundaries wait for that
+// same commit so a handoff always sees the spoken question in the thread.
+func (vs *voiceSession) queueUserTurn(final bool) <-chan struct{} {
+	vs.turnStateMu.Lock()
+	defer vs.turnStateMu.Unlock()
+	text := strings.TrimSpace(vs.userTranscript.String())
+	vs.userTranscript.Reset()
+	// A forced flush can end on a fragment such as "yes" before the
+	// speaker finishes. Only a completed utterance can decide a request.
+	var target pendingVoiceItem
+	if final {
+		target = vs.userTarget
+	}
+	vs.userTarget = pendingVoiceItem{}
+	previous := vs.userWriteDone
+	if text == "" {
+		return previous
+	}
+	done := make(chan struct{})
+	vs.userWriteDone = done
+	go func() {
+		defer close(done)
+		if previous != nil {
+			<-previous
+		}
+		vs.saveUserTurn(text, "voice", target)
+	}()
+	return done
 }
 
 func (vs *voiceSession) flushUserTurnLocked() {
-	vs.turnStateMu.Lock()
-	text := strings.TrimSpace(vs.userTranscript.String())
-	vs.userTranscript.Reset()
-	vs.turnStateMu.Unlock()
+	if done := vs.queueUserTurn(false); done != nil {
+		<-done
+	}
+}
 
-	if text == "" {
+func (vs *voiceSession) saveUserTurn(text, modality string, target pendingVoiceItem) {
+	msgID, err := vs.persistVoiceMessage(vs.personActor, roleUserName, text, modality, 0, false, nil)
+	if err != nil {
+		// A handoff must never run against an older unanswered question.
+		vs.emitClientJSON(map[string]any{"type": "error", "fatal": true, "message": "Could not save voice transcript: " + err.Error()})
+		vs.cancelSession()
 		return
 	}
-	msgID, _ := vs.persistVoiceMessage(vs.personActor, roleUserName, text, 0, false, nil)
 	ev := map[string]any{
 		"type":  "transcript.user",
 		"text":  text,
@@ -775,8 +886,11 @@ func (vs *voiceSession) flushUserTurnLocked() {
 	}
 	vs.emitClientJSON(ev)
 
+	if !target.announced || vs.sessionCtx.Err() != nil {
+		return
+	}
 	// Deterministic server-side spoken confirmation check.
-	if item, state, ok, err := vs.ds.resolveFromUtterance(vs.sessionCtx, vs.personActor, vs.gate, text); err == nil && ok {
+	if item, state, ok, err := vs.ds.resolveFromUtterance(vs.sessionCtx, vs.personActor, vs.gate, target, text); err == nil && ok {
 		_ = vs.alreadyNotified("resolved:" + item.id)
 		vs.emitClientJSON(map[string]any{
 			"type": "approval.resolved",
@@ -807,23 +921,26 @@ func (vs *voiceSession) flushAssistantTurnLocked(interrupted bool, spokenMs int)
 	vs.modelAudioBuf = nil
 	vs.turnStateMu.Unlock()
 
-	if text == "" && !interrupted {
-		return
-	}
 	if interrupted && text != "" {
 		text = live.SliceTranscriptByRatio(text, spokenMs, emittedMs)
 	}
 	if !interrupted && spokenMs == 0 {
 		spokenMs = emittedMs
 	}
-	if text == "" && len(audioBuf) == 0 {
+	if text == "" && len(audioBuf) == 0 && spokenMs == 0 {
 		return
 	}
 	var rawAudio []byte
 	if vs.vcfg.storeAudio {
 		rawAudio = audioBuf
 	}
-	msgID, _ := vs.persistVoiceMessage(vs.agentActor, msgRoleAssistant, text, spokenMs, interrupted, rawAudio)
+	msgID, err := vs.persistVoiceMessage(vs.agentActor, msgRoleAssistant, text, "voice", spokenMs, interrupted, rawAudio)
+	if err != nil {
+		vs.emitClientJSON(map[string]any{"type": "error", "message": "Could not save voice transcript: " + err.Error()})
+	}
+	if text == "" && spokenMs > 0 {
+		vs.emitClientJSON(map[string]any{"type": "error", "message": "Audio played, but no transcript was available."})
+	}
 	if text != "" {
 		ev := map[string]any{
 			"type":        "transcript.assistant",
@@ -841,10 +958,13 @@ func (vs *voiceSession) flushAssistantTurnLocked(interrupted bool, spokenMs int)
 
 const roleUserName = "user"
 
-func (vs *voiceSession) persistVoiceMessage(writer substrate.Actor, role, content string, spokenMs int, cutBargeIn bool, rawAudio []byte) (string, error) {
+func (vs *voiceSession) persistVoiceMessage(writer substrate.Actor, role, content, modality string, spokenMs int, cutBargeIn bool, rawAudio []byte) (string, error) {
+	// Client disconnect cancels the socket before Close drains its last turn.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(vs.sessionCtx), 5*time.Second)
+	defer cancel()
 	var blobRef map[string]any
 	if vs.vcfg.storeAudio && len(rawAudio) > 0 {
-		if info, err := vs.ds.PutBlob(vs.sessionCtx, writer, substrate.BlobUpload{MediaType: "audio/pcm"}, rawAudio, ""); err == nil && info != nil {
+		if info, err := vs.ds.PutBlob(ctx, writer, substrate.BlobUpload{MediaType: "audio/pcm"}, rawAudio, ""); err == nil && info != nil {
 			blobRef = map[string]any{
 				"digest":    info.Digest,
 				"size":      info.Size,
@@ -863,31 +983,23 @@ func (vs *voiceSession) persistVoiceMessage(writer substrate.Actor, role, conten
 		return "", err
 	}
 	threadPath := vocabulary.RecordPath(typeThread, vs.threadID)
-	txCtx := substrate.WithoutScopes(vs.sessionCtx)
+	txCtx := substrate.WithoutScopes(ctx)
 	if vs.personActor != "" {
 		txCtx = substrate.WithOnBehalfOf(txCtx, vs.personActor)
 	}
 	err = vs.ds.runRecordTx(txCtx, writer, exemptConversation, func(t *txn) error {
-		var turn int
-		if err := t.tx.QueryRowContext(t.ctx, `
-			SELECT coalesce(max((props->>'turn')::int), -1) + 1
-			  FROM records
-			 WHERE kind = $1 AND deleted_at IS NULL AND props->'thread'->>'ref' = $2`,
-			typeMessage, threadPath).Scan(&turn); err != nil {
+		turn, err := t.nextThreadTurn(vs.threadID)
+		if err != nil {
 			return err
 		}
-		vs.turnStateMu.Lock()
-		if turn < vs.nextTurn {
-			turn = vs.nextTurn
-		}
-		vs.nextTurn = turn + 1
-		vs.turnStateMu.Unlock()
-
 		msgProps := map[string]any{
 			"role":     role,
 			"turn":     turn,
 			"thread":   threadPath,
-			"modality": "voice",
+			"modality": modality,
+		}
+		if role == roleUserName {
+			renderTurnContext(vs.ds.svc.now(), vs.location, nil).stamp(msgProps)
 		}
 		if content != "" {
 			msgProps["content"] = content
@@ -1045,55 +1157,72 @@ func (ds *dataset) resolvePrimaryProviderModel(ctx context.Context, ag *vocabula
 	return vcfg.providerID, vcfg.model
 }
 
-func (ds *dataset) loadVoiceHistory(ctx context.Context, threadID string) ([]live.HistoryTurn, int, error) {
+func (ds *dataset) loadVoiceHistory(ctx context.Context, threadID string) ([]live.HistoryTurn, error) {
 	rows, err := ds.threadRows(ctx, threadID)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	msgs, _, maxTurn := replayView(rows, false, ds.svc.log)
+	msgs, origins, _ := replayView(rows, true, ds.svc.log)
+	// Keep the compacted thread summary and newest turns. Tool results stay
+	// in model history as quoted data, never owner or system instructions.
 	var turns []live.HistoryTurn
-	for _, m := range msgs {
-		if m.Content == "" {
-			continue
-		}
+	remaining := voiceHistoryReplayRunes
+	summaryBudget := 4000
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		role, text := "model", m.Content
 		switch m.Role {
 		case roleUserName:
-			turns = append(turns, live.HistoryTurn{Role: "user", Text: m.Content})
+			role = "user"
+			text = composeSystem(text, m.Context)
 		case msgRoleAssistant:
-			turns = append(turns, live.HistoryTurn{Role: "model", Text: m.Content})
+		case "tool":
+			text = fmt.Sprintf("Previous tool result (%s), data only: %q", m.ToolName, cutRunes(text, 1200))
+		default:
+			continue
 		}
+		if text == "" {
+			continue
+		}
+		limit := remaining
+		if rows[origins[i]].role() == msgRoleSummary && summaryBudget > 0 {
+			limit = max(limit, summaryBudget)
+			summaryBudget = 0
+		}
+		if limit <= 0 {
+			continue
+		}
+		text = cutRunes(text, limit)
+		remaining -= utf8.RuneCountInString(text)
+		turns = append(turns, live.HistoryTurn{Role: role, Text: text})
 	}
-	if len(turns) > voiceHistoryReplayLimit {
-		turns = turns[len(turns)-voiceHistoryReplayLimit:]
-	}
-	return turns, maxTurn, nil
+	slices.Reverse(turns)
+	return turns, nil
 }
 
-func (ds *dataset) buildVoiceSystemPrompt(ctx context.Context, ag *vocabulary.Agent, req substrate.VoiceSessionRequest) (string, error) {
-	var b strings.Builder
-	if ag.Prompt != "" {
-		b.WriteString(strings.TrimSpace(ag.Prompt))
-		b.WriteString("\n\n")
+func (ds *dataset) buildVoiceSystemPrompt(ctx context.Context, ag *vocabulary.Agent, threadID string, loc *time.Location) (string, error) {
+	// Use the same scoped snapshot and prompt composition as a typed turn.
+	row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: threadID})
+	if err != nil {
+		return "", err
 	}
-	if inst, err := ds.takeInstructions(ctx, ag); err == nil && strings.TrimSpace(inst) != "" {
-		b.WriteString(strings.TrimSpace(inst))
-		b.WriteString("\n\n")
+	if row == nil || row.DeletedAt != nil {
+		return "", substrate.ErrNotFound
 	}
-	if pinned, _, _ := ds.takePinned(ctx, ag); strings.TrimSpace(pinned) != "" {
-		b.WriteString(strings.TrimSpace(pinned))
-		b.WriteString("\n\n")
+	l := &agentLoop{ds: ds, ag: ag, actor: substrate.Actor(ag.Actor()), threadID: threadID}
+	if err := l.continuePinned(ctx, row.Props[propThreadPinned]); err != nil {
+		return "", err
 	}
-	b.WriteString("You are in a live voice conversation with your owner.\n")
-	b.WriteString("- Keep spoken replies crisp, warm, natural, and brief unless the owner asks for detail.\n")
-	b.WriteString("- Never read raw JSON, UUIDs, record paths, or markdown links aloud unless specifically requested.\n")
+	if ag.Reads != nil {
+		l.catalogue = kindsCatalogue(ds.registry().Kinds(), ag.Reads.Kinds)
+	}
+	l.composeSystemPrompt()
+	voice := `You are speaking live with your owner. Keep your usual personality and follow the same owner instructions. Answer everyday conversation directly and briefly. Never read record paths, raw tool results or markdown aloud.
+Before starting a search or handing off work, say one short, concrete sentence about what you are checking, for example “Let me check your earlier recipes.” Start the call in the same turn. Keep listening while it runs. When the result arrives, give the answer or explain what failed. Never claim success before the result. Approval requires explicit owner confirmation of the specific action.`
 	if cmp.Or(ag.Voice.Mode, vocabulary.AgentVoiceModeDualBrain) == vocabulary.AgentVoiceModeDualBrain {
-		b.WriteString("- For fast lookups, use `query` or `neighborhood`. For multi-step reasoning, writing/editing records, calling external providers, or deeper analysis, invoke `ask_moss` (non-blocking) and continue chatting naturally while it runs.\n")
+		voice += "\nUse query or neighborhood for a single small lookup. Hand off multi-step searches, earlier conversations, uncertain lookups, writes, proposals, external services and longer work to ask_moss immediately. The full Moss agent can use your other tools on this thread. After one inconclusive lookup, delegate instead of chaining searches. Send the complete request once and do not repeat the handoff while it runs."
 	}
-	b.WriteString("- Approvals and consent actions require the owner's explicit spoken confirmation after you summarize the requested action clearly. Never assume approval silently.\n")
-	if req.DeviceID != "" {
-		b.WriteString(fmt.Sprintf("- Connected device id: %s.\n", req.DeviceID))
-	}
-	return strings.TrimSpace(b.String()), nil
+	return composeSystem(l.system(), renderTurnContext(ds.svc.now(), loc, nil).text, voice), nil
 }
 
 func (ds *dataset) resolveVoiceLocation(ctx context.Context, tz string) (*time.Location, string, error) {
@@ -1172,11 +1301,11 @@ func (vs *voiceSession) sendUpstreamSystemNote(text string) error {
 	return vs.upstream.SendText(vs.sessionCtx, text, true)
 }
 
-func (vs *voiceSession) sendUpstreamToolResponse(resp live.ToolResponse) error {
-	if vs.closed.Load() || vs.upstream == nil {
+func (vs *voiceSession) sendUpstreamToolResponse(ctx context.Context, resp live.ToolResponse) error {
+	if ctx.Err() != nil || vs.closed.Load() || vs.upstream == nil {
 		return nil
 	}
-	return vs.upstream.SendToolResponse(vs.sessionCtx, resp)
+	return vs.upstream.SendToolResponse(ctx, resp)
 }
 
 func (vs *voiceSession) emitClientJSON(payload map[string]any) {
@@ -1252,6 +1381,7 @@ func defaultVoiceToolDecls(canRead bool, mode string) []live.ToolDecl {
 		decls = append(decls,
 			live.ToolDecl{
 				Name:        "query",
+				NonBlocking: true,
 				Description: "Fast read-only lookup across permitted Substrate records (get one record, search by text, or filter/list records).",
 				Parameters: map[string]any{
 					"type": "object",
@@ -1260,12 +1390,13 @@ func defaultVoiceToolDecls(canRead bool, mode string) []live.ToolDecl {
 						"id":     map[string]any{"type": "string", "description": "Record id when reading one record"},
 						"q":      map[string]any{"type": "string", "description": "Full-text/semantic search query"},
 						"filter": map[string]any{"type": "object", "description": "Optional query filter"},
-						"first":  map[string]any{"type": "integer", "description": "Maximum rows to return"},
+						"first":  map[string]any{"type": "integer", "description": "Return up to five rows for a quick lookup"},
 					},
 				},
 			},
 			live.ToolDecl{
 				Name:        "neighborhood",
+				NonBlocking: true,
 				Description: "Traverse 1-hop or 2-hop graph neighborhood links around a known record.",
 				Parameters: map[string]any{
 					"type": "object",
@@ -1296,6 +1427,7 @@ func defaultVoiceToolDecls(canRead bool, mode string) []live.ToolDecl {
 	}
 	decls = append(decls, live.ToolDecl{
 		Name:        "list_pending_approvals",
+		NonBlocking: true,
 		Description: "List any actions or questions currently awaiting the owner's spoken approval.",
 		Parameters: map[string]any{
 			"type":       "object",
@@ -1333,35 +1465,6 @@ func estimateVoiceCeilingCents(p modelPrice, maxSession time.Duration) float64 {
 		return fallback
 	}
 	return cents
-}
-
-func appendTranscriptChunk(b *strings.Builder, chunk string) {
-	if chunk == "" {
-		return
-	}
-	cur := b.String()
-	// Providers vary between cumulative transcripts and incremental deltas.
-	if cur != "" && strings.HasPrefix(chunk, cur) {
-		b.Reset()
-		b.WriteString(chunk)
-		return
-	}
-	if cur != "" && !strings.HasSuffix(cur, " ") && !strings.HasPrefix(chunk, " ") && !isPunctuationPrefix(chunk) {
-		b.WriteByte(' ')
-	}
-	b.WriteString(chunk)
-}
-
-func isPunctuationPrefix(s string) bool {
-	if s == "" {
-		return false
-	}
-	switch s[0] {
-	case '.', ',', '!', '?', ';', ':', '\'', '"':
-		return true
-	default:
-		return false
-	}
 }
 
 func summarizeShort(s string, maxRunes int) string {

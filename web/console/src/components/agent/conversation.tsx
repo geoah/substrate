@@ -1910,7 +1910,7 @@ export function Conversation({
       busy={busy && !canQueue}
       queues={canQueue}
       blockedReason={blockedReason}
-      disabled={!agentId || Boolean(keylessProvider)}
+      disabled={!agentId || (!voiceActive && Boolean(keylessProvider))}
       voiceAvailable={voiceAvailable}
       voiceActive={voiceActive}
       voicePhase={voiceSnap.phase}

@@ -152,6 +152,7 @@ class ConsoleVoiceProcessor extends AudioWorkletProcessor {
         if (typeof m.epoch === 'number') this.epoch = m.epoch;
       } else if (m.type === 'enqueue') {
         if (typeof m.epoch === 'number' && m.epoch < this.epoch) return;
+        if (this.ringCount === 0) this.playedSamples = 0;
         const pcm = m.pcm;
         if (!(pcm instanceof Int16Array)) return;
         for (let i = 0; i < pcm.length; i++) {
@@ -256,67 +257,76 @@ async function openConsoleAudio(callbacks: {
       autoGainControl: true,
     },
   })
-  const ctx = new window.AudioContext()
-  if (ctx.state === "suspended") {
-    await ctx.resume()
-  }
-  const blob = new Blob([WORKLET_CODE], { type: "application/javascript" })
-  const moduleURL = URL.createObjectURL(blob)
+  let context: AudioContext | undefined
   try {
-    await ctx.audioWorklet.addModule(moduleURL)
-  } finally {
-    URL.revokeObjectURL(moduleURL)
-  }
-  const source = ctx.createMediaStreamSource(stream)
-  const node = new AudioWorkletNode(ctx, "substrate-console-voice", {
-    numberOfInputs: 1,
-    numberOfOutputs: 1,
-    outputChannelCount: [1],
-  })
-  node.port.onmessage = (e: MessageEvent<unknown>) => {
-    const m = e.data as
-      | { type: "pcm"; buffer: ArrayBuffer }
-      | {
-          type: "levels"
-          captureRms: number
-          playbackRms: number
-          playedMs: number
-          playing: boolean
-        }
-      | null
-    if (!m || typeof m !== "object") return
-    if (m.type === "pcm") {
-      callbacks.onCapturePCM(new Uint8Array(m.buffer))
-    } else if (m.type === "levels") {
-      callbacks.onLevels(m)
+    const ctx = new window.AudioContext()
+    context = ctx
+    if (ctx.state === "suspended") {
+      await ctx.resume()
     }
-  }
-  source.connect(node)
-  node.connect(ctx.destination)
-  return {
-    enqueuePCM16(pcm, epoch) {
-      const copy = new Uint8Array(pcm)
-      const int16 = new Int16Array(
-        copy.buffer,
-        copy.byteOffset,
-        Math.floor(copy.byteLength / 2)
-      )
-      node.port.postMessage({ type: "enqueue", pcm: int16, epoch }, [
-        int16.buffer,
-      ])
-    },
-    flushPlayback(nextEpoch) {
-      node.port.postMessage({ type: "flush", epoch: nextEpoch })
-    },
-    setMuted(muted) {
-      node.port.postMessage({ type: "mute", muted })
-    },
-    async stop() {
-      node.disconnect()
-      source.disconnect()
-      for (const t of stream.getTracks()) t.stop()
-      await ctx.close()
-    },
+    const blob = new Blob([WORKLET_CODE], { type: "application/javascript" })
+    const moduleURL = URL.createObjectURL(blob)
+    try {
+      await ctx.audioWorklet.addModule(moduleURL)
+    } finally {
+      URL.revokeObjectURL(moduleURL)
+    }
+    const source = ctx.createMediaStreamSource(stream)
+    const node = new AudioWorkletNode(ctx, "substrate-console-voice", {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+    })
+    node.port.onmessage = (e: MessageEvent<unknown>) => {
+      const m = e.data as
+        | { type: "pcm"; buffer: ArrayBuffer }
+        | {
+            type: "levels"
+            captureRms: number
+            playbackRms: number
+            playedMs: number
+            playing: boolean
+          }
+        | null
+      if (!m || typeof m !== "object") return
+      if (m.type === "pcm") {
+        callbacks.onCapturePCM(new Uint8Array(m.buffer))
+      } else if (m.type === "levels") {
+        callbacks.onLevels(m)
+      }
+    }
+    source.connect(node)
+    node.connect(ctx.destination)
+    return {
+      enqueuePCM16(pcm, epoch) {
+        const copy = new Uint8Array(pcm)
+        const int16 = new Int16Array(
+          copy.buffer,
+          copy.byteOffset,
+          Math.floor(copy.byteLength / 2)
+        )
+        node.port.postMessage({ type: "enqueue", pcm: int16, epoch }, [
+          int16.buffer,
+        ])
+      },
+      flushPlayback(nextEpoch) {
+        node.port.postMessage({ type: "flush", epoch: nextEpoch })
+      },
+      setMuted(muted) {
+        node.port.postMessage({ type: "mute", muted })
+      },
+      async stop() {
+        node.port.onmessage = null
+        for (const t of stream.getTracks()) t.stop()
+        node.disconnect()
+        source.disconnect()
+        await ctx.close()
+      },
+    }
+  } catch (error) {
+    for (const track of stream.getTracks()) track.stop()
+    await context?.close().catch(() => {})
+    throw error
   }
 }
 
@@ -336,7 +346,10 @@ export class ConsoleVoiceClient {
   private ws: WebSocket | null = null
   private audio: AudioHandle | null = null
   private seq = 0
+  private speechFrames = 0
+  private playing = false
   private closed = false
+  private generation = 0
   private snapshot: ConsoleVoiceSnapshot = {
     phase: "idle",
     muted: false,
@@ -356,7 +369,16 @@ export class ConsoleVoiceClient {
   async start(): Promise<void> {
     if (this.ws) return
     this.closed = false
-    this.update({ phase: "connecting", error: undefined })
+    const attempt = ++this.generation
+    this.speechFrames = 0
+    this.playing = false
+    this.update({
+      phase: "connecting",
+      error: undefined,
+      epoch: 1,
+      muted: false,
+      playedMs: 0,
+    })
 
     const token = this.opts.token ?? getToken()
     if (!token) {
@@ -384,20 +406,38 @@ export class ConsoleVoiceClient {
       }
       const { ticket } = (await tRes.json()) as { ticket: string }
 
-      this.audio = await audioFactory({
+      if (attempt !== this.generation) return
+      const audio = await audioFactory({
         onCapturePCM: (pcm) => {
           if (
+            attempt !== this.generation ||
             !this.ws ||
             this.ws.readyState !== WebSocket.OPEN ||
             this.snapshot.muted
           ) {
             return
           }
+          // Four consecutive 20 ms frames above the speech threshold.
+          if (this.playing) {
+            const samples = new Int16Array(
+              pcm.buffer,
+              pcm.byteOffset,
+              pcm.byteLength / 2
+            )
+            let energy = 0
+            for (const v of samples) energy += (v / 32768) ** 2
+            this.speechFrames =
+              energy >= samples.length * 0.035 ** 2 ? this.speechFrames + 1 : 0
+            if (this.speechFrames >= 4) this.bargeIn()
+          }
           this.ws.send(
             encodeConsoleVoiceFrame(FRAME_KIND_PCM16, this.snapshot.epoch, pcm)
           )
         },
         onLevels: (l) => {
+          if (attempt !== this.generation) return
+          this.playing = l.playing
+          if (!l.playing) this.speechFrames = 0
           const active = l.playing
             ? Math.max(l.playbackRms, l.captureRms * 0.4)
             : l.captureRms
@@ -408,12 +448,21 @@ export class ConsoleVoiceClient {
             phase:
               l.playing && this.snapshot.pendingApprovals.length === 0
                 ? "speaking"
-                : this.snapshot.phase,
+                : this.snapshot.phase === "speaking" && !l.playing
+                  ? this.snapshot.mossSummary
+                    ? "working"
+                    : "listening"
+                  : this.snapshot.phase,
           }
           this.opts.onStateChange(this.snapshot)
         },
       })
 
+      if (attempt !== this.generation) {
+        await audio.stop()
+        return
+      }
+      this.audio = audio
       const wsURL = new URL(
         `${API_BASE}/substrate.reamde.dev/core/agent/${encodeURIComponent(this.opts.agent)}/voice?ticket=${encodeURIComponent(ticket)}`,
         origin
@@ -427,6 +476,7 @@ export class ConsoleVoiceClient {
         const clean = () => {
           ws.removeEventListener("open", onOpen)
           ws.removeEventListener("error", onErr)
+          ws.removeEventListener("close", onErr)
         }
         const onOpen = () => {
           clean()
@@ -438,13 +488,15 @@ export class ConsoleVoiceClient {
         }
         ws.addEventListener("open", onOpen)
         ws.addEventListener("error", onErr)
+        ws.addEventListener("close", onErr)
       })
 
+      if (attempt !== this.generation) return
       ws.addEventListener("message", (ev: MessageEvent<unknown>) => {
-        this.onMessage(ev.data)
+        if (ws === this.ws) this.onMessage(ev.data)
       })
       ws.addEventListener("close", () => {
-        if (!this.closed) {
+        if (!this.closed && ws === this.ws) {
           void this.stop(false)
         }
       })
@@ -457,6 +509,7 @@ export class ConsoleVoiceClient {
         codec: "pcm16",
       })
     } catch (err) {
+      if (attempt !== this.generation) return
       await this.stop(false)
       this.update({
         phase: "error",
@@ -467,11 +520,14 @@ export class ConsoleVoiceClient {
   }
 
   setMuted(muted: boolean): void {
+    this.speechFrames = 0
     this.audio?.setMuted(muted)
     this.update({ muted })
   }
 
   bargeIn(): void {
+    this.speechFrames = 0
+    this.playing = false
     const nextEpoch = this.snapshot.epoch + 1
     this.audio?.flushPlayback(nextEpoch)
     this.sendControl({ type: "barge_in", playedMs: this.snapshot.playedMs })
@@ -481,7 +537,7 @@ export class ConsoleVoiceClient {
   sendText(text: string): void {
     const trimmed = text.trim()
     if (!trimmed) return
-    this.upsertTranscript("user", trimmed, true)
+    this.upsertTranscript("user", trimmed, false)
     if (this.snapshot.phase === "listening") {
       this.update({ phase: "thinking" })
     }
@@ -495,6 +551,7 @@ export class ConsoleVoiceClient {
   async stop(sendEnd = true): Promise<void> {
     if (this.closed && !this.ws && !this.audio) return
     this.closed = true
+    const stopped = ++this.generation
     if (sendEnd && this.ws?.readyState === WebSocket.OPEN) {
       try {
         this.sendControl({ type: "audio.end" })
@@ -514,7 +571,7 @@ export class ConsoleVoiceClient {
         // Ignore teardown audio errors.
       }
     }
-    if (this.snapshot.phase !== "error") {
+    if (stopped === this.generation && this.snapshot.phase !== "error") {
       this.update({ phase: "idle", audioLevel: 0 })
     }
   }
@@ -549,6 +606,7 @@ export class ConsoleVoiceClient {
     } catch {
       return
     }
+    if (typeof msg.epoch === "number" && msg.epoch < this.snapshot.epoch) return
     const asStr = (v: unknown, fallback = "") =>
       typeof v === "string" ? v : fallback
 

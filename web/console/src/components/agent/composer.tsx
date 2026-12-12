@@ -269,7 +269,7 @@ export function Composer({
               size="icon-sm"
               variant="ghost"
               aria-label="Start live voice"
-              disabled={!agentId || Boolean(blockedReason) || Boolean(disabled)}
+              disabled={!agentId || Boolean(blockedReason)}
               onClick={onVoiceToggle}
             >
               <AudioLinesIcon />

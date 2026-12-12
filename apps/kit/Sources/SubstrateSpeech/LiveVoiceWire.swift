@@ -147,10 +147,13 @@ public enum LiveVoiceServerEvent: Equatable, Sendable {
     case error(message: String, code: String?, fatal: Bool)
     case ignored
 
-    public static func parse(_ data: Data) -> LiveVoiceServerEvent {
+    public static func parse(_ data: Data, minimumEpoch: UInt32 = 0) -> LiveVoiceServerEvent {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let type = obj["type"] as? String
         else {
+            return .ignored
+        }
+        if let epoch = (obj["epoch"] as? NSNumber)?.uint32Value, epoch < minimumEpoch {
             return .ignored
         }
         switch type {

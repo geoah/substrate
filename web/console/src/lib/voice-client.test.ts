@@ -33,6 +33,46 @@ class FakeConsoleWS extends EventTarget {
 }
 
 describe("console voice client", () => {
+  it("releases a microphone that finishes opening after stop", async () => {
+    const stop = vi.fn().mockResolvedValue(undefined)
+    const socket = vi.fn()
+    let release!: () => void
+    const opened = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let request!: () => void
+    const requested = new Promise<void>((resolve) => {
+      request = resolve
+    })
+    const client = new ConsoleVoiceClient({
+      agent: "substrate.reamde.dev/assistant/moss",
+      token: "tok",
+      fetchImpl: vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ ticket: "test" }),
+      }),
+      webSocketFactory: socket,
+      onStateChange: () => {},
+      audioFactory: async () => {
+        request()
+        await opened
+        return {
+          stop,
+          enqueuePCM16: vi.fn(),
+          flushPlayback: vi.fn(),
+          setMuted: vi.fn(),
+        }
+      },
+    })
+    const starting = client.start()
+    await requested
+    await client.stop()
+    release()
+    await starting
+    expect(stop).toHaveBeenCalledOnce()
+    expect(socket).not.toHaveBeenCalled()
+  })
+
   it("encodes/decodes voice binary frames", () => {
     const wire = encodeConsoleVoiceFrame(
       FRAME_KIND_PCM16,
@@ -55,7 +95,7 @@ describe("console voice client", () => {
               agent: "substrate.reamde.dev/assistant/moss",
               name: "moss",
               provider: "gemini",
-              model: "gemini-2.5-flash-native-audio-latest",
+              model: "gemini-4-live",
               voice: "Aoede",
               mode: "dualbrain",
               source: "owner",
@@ -77,6 +117,8 @@ describe("console voice client", () => {
     const enqueued: number[] = []
     const flushed: number[] = []
     let snap: ConsoleVoiceSnapshot | undefined
+    let capture!: (pcm: Uint8Array) => void
+    let playback!: () => void
 
     const client = new ConsoleVoiceClient({
       agent: "substrate.reamde.dev/assistant/moss",
@@ -91,13 +133,22 @@ describe("console voice client", () => {
         queueMicrotask(() => ws.open())
         return ws as unknown as WebSocket
       },
-      audioFactory: () =>
-        Promise.resolve({
+      audioFactory: ({ onCapturePCM, onLevels }) => {
+        capture = onCapturePCM
+        playback = () =>
+          onLevels({
+            playing: true,
+            playedMs: 150,
+            captureRms: 0.1,
+            playbackRms: 0.04,
+          })
+        return Promise.resolve({
           enqueuePCM16: (_pcm, ep) => enqueued.push(ep),
           flushPlayback: (ep) => flushed.push(ep),
           setMuted: () => {},
           stop: () => Promise.resolve(),
-        }),
+        })
+      },
       onStateChange: (s) => {
         snap = s
       },
@@ -130,8 +181,18 @@ describe("console voice client", () => {
     )
     expect(enqueued).toEqual([1])
 
-    client.bargeIn()
+    playback()
+    const speech = new Uint8Array(640).fill(16)
+    capture(speech)
+    capture(new Uint8Array(640))
+    for (let i = 0; i < 3; i++) capture(speech)
+    expect(flushed).toEqual([])
+    capture(speech)
     expect(flushed).toEqual([2])
+    ws.push(
+      JSON.stringify({ type: "transcript.assistant", text: "old", epoch: 1 })
+    )
+    expect(snap?.transcript.at(-1)?.messageId).toBe("msg-u1")
     ws.push(
       encodeConsoleVoiceFrame(FRAME_KIND_PCM16, 1, new Uint8Array([7, 6]))
     )

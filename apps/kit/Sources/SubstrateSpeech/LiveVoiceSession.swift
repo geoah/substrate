@@ -33,6 +33,31 @@ public enum LiveVoicePhase: String, Equatable, Sendable {
     }
 }
 
+/// Count microphone samples, so the threshold is independent of tap size.
+/// The microphone is echo-cancelled. Ignore isolated clicks and quiet leakage.
+struct LiveVoiceInterruption {
+    private var loudSamples = 0
+
+    mutating func detect(_ pcm: Data, duringPlayback: Bool) -> Bool {
+        guard duringPlayback, !pcm.isEmpty else {
+            loudSamples = 0
+            return false
+        }
+        let rms = pcm.withUnsafeBytes { raw -> Double in
+            let samples = raw.bindMemory(to: Int16.self)
+            let energy = samples.reduce(0.0) { sum, sample in
+                let amplitude = Double(Int16(littleEndian: sample)) / 32768
+                return sum + amplitude * amplitude
+            }
+            return (energy / Double(max(1, samples.count))).squareRoot()
+        }
+        loudSamples = rms >= 0.035 ? loudSamples + pcm.count / 2 : 0
+        guard loudSamples >= 1280 else { return false }  // 80 ms at 16 kHz
+        loudSamples = 0
+        return true
+    }
+}
+
 @MainActor
 @Observable
 public final class LiveVoiceSession {
@@ -66,6 +91,8 @@ public final class LiveVoiceSession {
     private var webSocketTask: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
     private var seq = 0
+    private var generation = 0
+    private var interruption = LiveVoiceInterruption()
 
     #if canImport(AVFoundation)
     private var audioEngine: LiveVoiceAudioEngine?
@@ -82,6 +109,7 @@ public final class LiveVoiceSession {
         timezone: String = TimeZone.current.identifier
     ) async {
         stop()
+        let attempt = generation
         phase = .connecting
         errorMessage = nil
         agent = agentIdentity
@@ -93,7 +121,9 @@ public final class LiveVoiceSession {
                 throw SpeechProblem("Allow microphone access in Settings → Privacy & Security → Microphone.")
             }
             #endif
+            guard generation == attempt else { return }
             let ticket = try await mintTicket(server: server, token: token)
+            guard generation == attempt else { return }
             guard let wsURL = liveVoiceWebSocketURL(server: server, agentIdentity: agentIdentity, ticket: ticket.ticket) else {
                 throw SpeechProblem("Could not build the voice session WebSocket URL.")
             }
@@ -105,23 +135,6 @@ public final class LiveVoiceSession {
             self.urlSession = session
             self.webSocketTask = task
             task.resume()
-
-            #if canImport(AVFoundation)
-            let audio = LiveVoiceAudioEngine()
-            self.audioEngine = audio
-            try audio.start(
-                onCapturePCM: { [weak self] data in
-                    Task { @MainActor [weak self] in
-                        self?.sendCapturePCM(data)
-                    }
-                },
-                onLevels: { [weak self] level, playing in
-                    Task { @MainActor [weak self] in
-                        self?.updateAudioLevel(level, playing: playing)
-                    }
-                }
-            )
-            #endif
 
             var startPayload: [String: Any] = [
                 "type": "session.start",
@@ -136,26 +149,42 @@ public final class LiveVoiceSession {
             }
             try await sendJSON(startPayload, on: task)
 
+            // The server expects session.start before any microphone frames.
+            guard self.webSocketTask === task else { return }
+            #if canImport(AVFoundation)
+            let audio = LiveVoiceAudioEngine()
+            self.audioEngine = audio
+            try audio.start(
+                onCapturePCM: { [weak self] data in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.generation == attempt else { return }
+                        self.sendCapturePCM(data)
+                    }
+                },
+                onLevels: { [weak self] level, playing in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.generation == attempt else { return }
+                        self.updateAudioLevel(level, playing: playing)
+                    }
+                }
+            )
+            #endif
+
             receiveTask = Task { [weak self, task] in
                 while !Task.isCancelled {
                     do {
                         let msg = try await task.receive()
+                        guard self?.webSocketTask === task else { return }
                         self?.handleWebSocketMessage(msg)
                     } catch {
-                        if !Task.isCancelled {
-                            await MainActor.run { [weak self] in
-                                guard let self else { return }
-                                if self.phase != .idle {
-                                    self.phase = .error
-                                    self.errorMessage = error.localizedDescription
-                                }
-                            }
-                        }
+                        guard !Task.isCancelled, let self, self.webSocketTask === task else { return }
+                        self.handleServerEvent(.error(message: error.localizedDescription, code: nil, fatal: true))
                         return
                     }
                 }
             }
         } catch {
+            guard generation == attempt else { return }
             stop()
             phase = .error
             errorMessage = error.localizedDescription
@@ -164,6 +193,7 @@ public final class LiveVoiceSession {
 
     public func toggleMute() {
         isMuted.toggle()
+        interruption = LiveVoiceInterruption()
         #if canImport(AVFoundation)
         audioEngine?.setMuted(isMuted)
         #endif
@@ -212,11 +242,13 @@ public final class LiveVoiceSession {
             phase = .thinking
         }
         liveRevision += 1
-        upsertTranscript(role: .user, text: trimmed, isFinal: true)
+        // The server finalizes this entry when it returns its stored message id.
+        upsertTranscript(role: .user, text: trimmed, isFinal: false)
         sendControlJSON(["type": "text", "text": trimmed, "turnComplete": true])
     }
 
     public func stop(preserveError: Bool = false) {
+        generation &+= 1
         receiveTask?.cancel()
         receiveTask = nil
         webSocketTask?.cancel(with: .normalClosure, reason: nil)
@@ -228,6 +260,9 @@ public final class LiveVoiceSession {
         audioEngine = nil
         #endif
         audioLevel = 0
+        epoch = 1
+        playedMs = 0
+        interruption = LiveVoiceInterruption()
         isMuted = false
         threadId = ""
         boundThreadId = nil
@@ -271,6 +306,7 @@ public final class LiveVoiceSession {
         #if canImport(AVFoundation)
         audioEngine?.enqueuePCM16(frame.payload, epoch: frame.epoch)
         #endif
+        if !frame.payload.isEmpty, pendingApprovals.isEmpty { phase = .speaking }
         return true
     }
 
@@ -317,11 +353,9 @@ public final class LiveVoiceSession {
                 liveAssistantMessageId = messageId
             }
             upsertTranscript(role: .assistant, text: text, isFinal: isFinal, interrupted: interrupted, spokenMs: spoken)
-            if !isFinal, phase == .thinking || phase == .listening {
-                phase = .speaking
-            }
             liveRevision += 1
         case let .turnInterrupted(nextEpoch, played):
+            guard nextEpoch >= epoch else { return }
             epoch = nextEpoch
             playedMs = played
             liveAssistantInterrupted = true
@@ -393,7 +427,7 @@ public final class LiveVoiceSession {
         case let .data(bytes):
             _ = handleBinaryFrame(bytes)
         case let .string(text):
-            handleServerEvent(LiveVoiceServerEvent.parse(Data(text.utf8)))
+            handleServerEvent(LiveVoiceServerEvent.parse(Data(text.utf8), minimumEpoch: epoch))
         @unknown default:
             break
         }
@@ -401,9 +435,6 @@ public final class LiveVoiceSession {
 
     private func updateAudioLevel(_ level: Float, playing: Bool) {
         audioLevel = level
-        if playing, phase != .speaking, pendingApprovals.isEmpty {
-            phase = .speaking
-        }
         #if canImport(AVFoundation)
         if playing, let audioEngine {
             playedMs = audioEngine.playedMs()
@@ -413,6 +444,11 @@ public final class LiveVoiceSession {
 
     private func sendCapturePCM(_ pcm: Data) {
         guard !isMuted, let task = webSocketTask else { return }
+        #if canImport(AVFoundation)
+        if interruption.detect(pcm, duringPlayback: audioEngine?.hasPendingAudio == true) {
+            bargeIn()
+        }
+        #endif
         let frame = LiveVoiceBinaryFrame(codec: .pcm16, epoch: epoch, payload: pcm).encode()
         Task {
             try? await task.send(.data(frame))

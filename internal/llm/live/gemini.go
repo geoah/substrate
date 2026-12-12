@@ -112,6 +112,12 @@ func (s *geminiSession) sendSetup() error {
 			"slidingWindow": map[string]any{},
 		},
 	}
+	if setup["model"] == "models/"+DefaultGeminiModel {
+		setup["realtimeInputConfig"] = map[string]any{
+			"activityHandling":           "START_OF_ACTIVITY_INTERRUPTS",
+			"automaticActivityDetection": map[string]any{"silenceDurationMs": 400, "prefixPaddingMs": 120},
+		}
+	}
 	if s.cfg.ResumeHandle != "" {
 		setup["sessionResumption"] = map[string]any{"handle": s.cfg.ResumeHandle}
 	} else {
@@ -146,16 +152,9 @@ func (s *geminiSession) sendSetup() error {
 
 func (s *geminiSession) awaitSetupComplete(ctx context.Context) error {
 	waitCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	setupDone := make(chan struct{})
 	defer cancel()
-	defer close(setupDone)
-	go func() {
-		select {
-		case <-waitCtx.Done():
-			_ = s.conn.SetReadDeadline(time.Now())
-		case <-setupDone:
-		}
-	}()
+	stop := context.AfterFunc(waitCtx, func() { _ = s.conn.Close() })
+	defer stop()
 	for {
 		_, data, err := s.conn.ReadMessage()
 		if err != nil {
@@ -331,11 +330,8 @@ func (s *geminiSession) dispatchInbound(env *geminiInbound) {
 		if sc.Interrupted {
 			s.emit(Event{Kind: EventInterrupted})
 		}
-		if sc.InputTranscription != nil && sc.InputTranscription.Text != "" {
+		if sc.InputTranscription != nil && (sc.InputTranscription.Text != "" || sc.InputTranscription.Finished) {
 			s.emit(Event{Kind: EventInputTranscript, Text: sc.InputTranscription.Text, Final: sc.InputTranscription.Finished})
-		}
-		if sc.OutputTranscription != nil && sc.OutputTranscription.Text != "" {
-			s.emit(Event{Kind: EventOutputTranscript, Text: sc.OutputTranscription.Text, Final: sc.OutputTranscription.Finished})
 		}
 		if sc.ModelTurn != nil {
 			for _, part := range sc.ModelTurn.Parts {
@@ -347,7 +343,11 @@ func (s *geminiSession) dispatchInbound(env *geminiInbound) {
 				}
 			}
 		}
-		if sc.TurnComplete || sc.GenerationComplete {
+		if sc.OutputTranscription != nil && sc.OutputTranscription.Text != "" {
+			s.emit(Event{Kind: EventOutputTranscript, Text: sc.OutputTranscription.Text, Final: sc.OutputTranscription.Finished})
+		}
+		// Generation can finish before the last transcript and playback boundary.
+		if sc.TurnComplete {
 			s.emit(Event{Kind: EventTurnComplete, GenerationComplete: sc.GenerationComplete})
 		}
 	}

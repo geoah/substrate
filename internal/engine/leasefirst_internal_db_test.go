@@ -615,6 +615,7 @@ var directGoroutines = map[string]launches{
 	"agentjobs.go (*agentJobs).retire":                        {1, "forgets a finished job in this process's memory"},
 	"runner.go (*callBackend).callAgent":                      {1, "a cancel when the run hub stops"},
 	"voice.go (*dataset).OpenVoiceSession":                    {3, "the upstream pump, thread/hub watcher, and timeout monitor of one live voice session, tied to its context and waited for in Close; every write goes through the engine"},
+	"voice.go (*voiceSession).queueUserTurn":                  {1, "one session's transcript writes run in order and Close waits for the last one; each takes its turn number inside the engine's write transaction"},
 	"voice_control.go (*dataset).SubscribeVoiceControl":       {1, "ends one voice control hub subscription when its context ends; it writes nothing"},
 	"voice_dualbrain.go (*voiceSession).dispatchLiveToolCall": {1, "one live voice tool call or ask_moss escalation, waited for by the session's WaitGroup; every write goes through the engine"},
 	"verify.go runPool":                                       {1, "bounded worker pool for read-only archive verification; waited for before returning and writes nothing"},

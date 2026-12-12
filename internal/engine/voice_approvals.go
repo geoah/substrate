@@ -265,9 +265,11 @@ func (g *voiceApprovalGate) list() []pendingVoiceItem {
 // resolveFromUtterance inspects a finalized user speech utterance against the
 // newest announced pending request. Returns the resolved item and action if one
 // transitioned, or ok=false if the utterance did not match an explicit decision.
-func (ds *dataset) resolveFromUtterance(ctx context.Context, personActor substrate.Actor, gate *voiceApprovalGate, utterance string) (item pendingVoiceItem, action string, resolved bool, err error) {
+func (ds *dataset) resolveFromUtterance(ctx context.Context, personActor substrate.Actor, gate *voiceApprovalGate, announced pendingVoiceItem, utterance string) (item pendingVoiceItem, action string, resolved bool, err error) {
+	// Do not retarget an answer if an asynchronous tool requested another
+	// approval while the owner was speaking or the message was committing.
 	target, ok := gate.newestAnnounced()
-	if !ok {
+	if !ok || target != announced {
 		return pendingVoiceItem{}, "", false, nil
 	}
 	switch target.kind {

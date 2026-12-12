@@ -57,7 +57,7 @@ RUN pnpm build
 # never emulates the Go toolchain. The version is held to .mise.toml's go pin
 # and to go.mod's `go` line by `lint:toolchain`: this image sets
 # GOTOOLCHAIN=local, so a go.mod that asks for a newer Go fails here.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.24@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS build
 ARG TARGETOS TARGETARCH
 # What this image will call itself when asked (discovery's `server.version`).
 # It has to be handed in: .dockerignore drops .git, so the toolchain records
@@ -147,7 +147,7 @@ RUN set -eu; \
 # on the same pinned Go as `build`, so the target compiles the bridge and
 # nothing else; it runs on the same pinned alpine as the server, as the same
 # unprivileged uid. VERSION and COMMIT are handed in as for `build`.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.24@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS slack-socket-build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS slack-socket-build
 ARG TARGETOS TARGETARCH
 ARG VERSION=""
 ARG COMMIT=""
@@ -177,7 +177,7 @@ ENTRYPOINT ["/usr/local/bin/slack-socket"]
 # linking none of the server's packages. Its own build stage on the same
 # pinned Go, the same pinned alpine and the same unprivileged uid as the
 # server; VERSION and COMMIT are handed in as for `build`.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.24@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS push-relay-build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS push-relay-build
 ARG TARGETOS TARGETARCH
 ARG VERSION=""
 ARG COMMIT=""
@@ -215,7 +215,7 @@ ENTRYPOINT ["/usr/local/bin/substrate-push-relay"]
 # ---- voice-pe -----------------------------------------------------------
 # Standalone Home Assistant Voice Preview Edition bridge
 # (cmd/substrate-voice-pe), built optionally via `docker build --target voice-pe .`.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.24@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS voice-pe-build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS voice-pe-build
 ARG TARGETOS TARGETARCH
 ARG VERSION=""
 ARG COMMIT=""

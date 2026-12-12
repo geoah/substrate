@@ -323,6 +323,21 @@ func readWebhookRequest(w http.ResponseWriter, r *http.Request, maxInline int64)
 	return req, 0, nil
 }
 
+// Go's multipart reader ignores name*=, but the webhook must reject a NUL
+// in any decoded name, even when the sender also supplied a plain name.
+// Keep the multipart reader's choice of fields for the delivery itself.
+func webhookPartHasNUL(p *multipart.Part) bool {
+	if strings.IndexByte(p.FormName(), 0) >= 0 || strings.IndexByte(p.FileName(), 0) >= 0 {
+		return true
+	}
+	disposition := p.Header.Get("Content-Disposition")
+	if !strings.Contains(disposition, "*") {
+		return false
+	}
+	_, params, _ := mime.ParseMediaType(disposition)
+	return strings.IndexByte(params["name"], 0) >= 0 || strings.IndexByte(params["filename"], 0) >= 0
+}
+
 // readWebhookParts walks a multipart body. A part is a FILE when it declares a
 // filename or a media type outside text/*: a ring's `audio` part arrives as
 // audio/mp4 with no filename, and it is still bytes for the blob store, not a
@@ -348,6 +363,9 @@ func readWebhookParts(w http.ResponseWriter, r *http.Request, boundary string, m
 			}
 			return nil, http.StatusBadRequest, errors.New("webhook multipart body unreadable")
 		}
+		if webhookPartHasNUL(p) {
+			return nil, http.StatusBadRequest, errors.New("webhook multipart part name or filename carries a NUL")
+		}
 		partType, _, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
 		isFile := p.FileName() != "" || (partType != "" && !strings.HasPrefix(partType, "text/"))
 		data, err := io.ReadAll(p)
@@ -359,11 +377,6 @@ func readWebhookParts(w http.ResponseWriter, r *http.Request, boundary string, m
 			return nil, http.StatusBadRequest, errors.New("webhook multipart body unreadable")
 		}
 		part := substrate.WebhookPart{Name: p.FormName(), Filename: p.FileName(), MediaType: partType}
-		// An RFC 2231 `name*=` or `filename*=` decodes %00 to a NUL, which
-		// no jsonb row stores: the drain could never record the request.
-		if strings.IndexByte(part.Name, 0) >= 0 || strings.IndexByte(part.Filename, 0) >= 0 {
-			return nil, http.StatusBadRequest, errors.New("webhook multipart part name or filename carries a NUL")
-		}
 		if isFile {
 			if data == nil {
 				data = []byte{}
