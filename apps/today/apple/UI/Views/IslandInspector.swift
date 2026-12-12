@@ -970,6 +970,14 @@ struct IslandDetailPanel: View {
                 } else if let prep = card.prep {
                     prepCallout(prep)
                 }
+                if let context = taskContext {
+                    if let review = context.review {
+                        TaskReviewControls(review: review, state: context.reviewState).id(review.id)
+                    }
+                    ForEach(context.deploymentDecisions) { decision in
+                        TaskDeploymentControls(decision: decision).id(decision)
+                    }
+                }
                 if let brief = taskContext?.agentBrief, let door = resolvedChatDoor, door.sends, let draftChat = pane.draftChat {
                     Button {
                         var destination = door
@@ -3425,5 +3433,81 @@ private struct IslandPriorityRow: View {
                 .padding(.vertical, 10)
         }
         .rowMenu([entry.remove].compactMap { $0 })
+    }
+}
+
+private struct TaskReviewControls: View {
+    @Environment(\.pane) private var pane
+    @Environment(\.sizes) private var sizes
+    let review: TaskReview
+    let state: ReviewState?
+    @State private var note = ""
+    @State private var approving = false
+    @State private var confirming = false
+
+    var body: some View {
+        switch state {
+        case .submitted:
+            Label("Review posted on \(review.display)", systemImage: "checkmark.circle")
+        case .posting:
+            ProgressView("Checking \(review.display) and posting…")
+        default:
+            DisclosureGroup("Review \(review.display)") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Last synced commit \(review.head.prefix(12)). GitHub applies the review to the current PR.")
+                        .font(sizes.text.footnote).foregroundStyle(.inkSecond)
+                    TextField("Review comment", text: $note, axis: .vertical)
+                        .lineLimit(2 ... 8)
+                        .textFieldStyle(.roundedBorder)
+                    if case let .failed(message) = state {
+                        Text(message).font(sizes.text.footnote)
+                    }
+                    WrapLayout(spacing: 8) {
+                        Button("Comment…") {
+                            approving = false
+                            confirming = true
+                        }
+                        .disabled(note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Approve PR…") {
+                            approving = true
+                            confirming = true
+                        }
+                    }
+                    .buttonStyle(.today(.secondary))
+                }.padding(.top, 6)
+            }
+            .confirmationDialog(approving ? "Approve \(review.display)?" : "Post on \(review.display)?", isPresented: $confirming, titleVisibility: .visible) {
+                Button(approving ? "Approve pull request" : "Post comment") {
+                    pane.send(.submitTaskReview(review, approve: approving, body: note))
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(note.isEmpty ? "This posts your approval to GitHub." : note)
+            }
+        }
+    }
+}
+
+private struct TaskDeploymentControls: View {
+    @Environment(\.pane) private var pane
+    let decision: DeploymentDecision
+    @State private var confirming = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Deploy \(decision.service) to \(decision.environment)", systemImage: "shippingbox")
+            Text(decision.revision).font(.caption.monospaced()).textSelection(.enabled)
+            Text(decision.function).font(.caption).foregroundStyle(.inkSecond)
+            WrapLayout(spacing: 8) {
+                Button("Approve deployment…") { confirming = true }
+                Button("Deny") { pane.send(.decideDeployment(decision, approve: false)) }
+            }.buttonStyle(.today(.secondary))
+        }
+        .confirmationDialog("Deploy \(decision.service) to \(decision.environment)?", isPresented: $confirming, titleVisibility: .visible) {
+            Button("Approve deployment") { pane.send(.decideDeployment(decision, approve: true)) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Revision \(decision.revision) via \(decision.function)")
+        }
     }
 }

@@ -81,6 +81,8 @@ public struct TodayApp: LinkedRecordsApp {
         case prepLeftFront
         case prepExecuted(task: String, runID: String, error: String?, at: Date?)
         /// T3 Code start/send invocation lifecycle.
+        case postingReview(TaskReview, JSONObject, String)
+        case reviewReturned(TaskReview, error: String?)
         case t3Dispatching(T3Dispatch)
         case t3Dispatched(id: String, error: String?)
 
@@ -126,6 +128,7 @@ public struct TodayApp: LinkedRecordsApp {
         case prepWrite(LocalWrite)
         /// Invoke `~/t3/start` or `~/t3/send`.
         case callT3(T3Dispatch)
+        case submitReview(TaskReview, JSONObject, String)
 
         public var recordsEffect: LinkedRecords.Effect? {
             if case let .records(effect) = self { effect } else { nil }
@@ -182,6 +185,7 @@ public struct TodayApp: LinkedRecordsApp {
         public var reachable = true
         /// Each area of the repository's folder and its size, nil until read.
         public var usage: [AreaUsage]?
+        public var reviews: [String: ReviewState]?
         public var problem: String?
         /// The newer build the updater offers, which About shows.
         public var offered: String?

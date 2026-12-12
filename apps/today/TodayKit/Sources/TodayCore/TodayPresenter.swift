@@ -69,6 +69,11 @@ public enum TodayPresenter {
         out.runs = engine.agentRuns
         out.server = day.server
         out.island = engine.island(pane: out.pane, runs: out.runs)
+        if let reviews = state.reviews {
+            for (id, context) in out.island.taskContexts {
+                if let target = context.review { out.island.taskContexts[id]?.reviewState = reviews[target.id] }
+            }
+        }
         out.island.isLoading = !day.read
         out.island.isSyncing =
             !day.read

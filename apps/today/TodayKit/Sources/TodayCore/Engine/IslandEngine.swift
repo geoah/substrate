@@ -1145,7 +1145,7 @@ extension DayEngine {
             sessions: matchingSessions
         )
 
-        return TaskInlineContext(
+        var result = TaskInlineContext(
             id: task.id,
             sessions: matchingSessions,
             prep: prep,
@@ -1158,6 +1158,9 @@ extension DayEngine {
             agentBrief: agentBrief,
             conversations: conversations
         )
+        result.review = reviewTarget(task)
+        result.deploymentDecisions = deployments(for: task)
+        return result
     }
 
     /// Resolves linked Moss threads and coding sessions into clickable child conversation summaries.

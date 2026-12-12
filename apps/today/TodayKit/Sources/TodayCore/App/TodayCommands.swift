@@ -556,6 +556,20 @@ public extension TodayApp {
             notes.sent[id] = now
 
         // MARK: Settings
+        case let .submitTaskReview(review, approve, body):
+            guard state.linked.link?.signedIn == true, let task = day.task(review.task),
+                engine.reviewTarget(task) == review, let payload = review.submission(approve: approve, body: body),
+                state.reviews?[review.id] != .posting, state.reviews?[review.id] != .submitted
+            else { break }
+            let key = T3Dispatch.deterministicKey(
+                callable: TodayKinds.githubSubmitReview, primary: review.id, secondary: approve ? "approve" : "comment", tertiary: nil, prompt: body)
+            out.append(.postingReview(review, payload, key))
+        case let .decideDeployment(decision, approve):
+            guard state.linked.link?.signedIn == true, let task = day.task(decision.task),
+                engine.deployments(for: task).contains(decision), let approval = day.approvals.first(where: { $0.id == decision.id })
+            else { break }
+            wrote(writes.decide(approval, approve: approve))
+            out.append(.approvalsDecided([approval.id]))
         case let .decideApproval(id, approve):
             guard let approval = day.approvals.first(where: { $0.id == id }), approval.isPending else { break }
             wrote(writes.decide(approval, approve: approve))

@@ -683,6 +683,9 @@ public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
     public var actions: [ContextAttachment.Action] = []
     public var summary: String?
     public var badge: String?
+    public var review: TaskReview?
+    public var reviewState: ReviewState?
+    public var deploymentDecisions: [DeploymentDecision] = []
     public var agentBrief: String?
     public var conversations: [LinkedAgentThread] = []
 
@@ -723,6 +726,9 @@ public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
         actions = try values.decodeIfPresent([ContextAttachment.Action].self, forKey: .actions) ?? []
         summary = try values.decodeIfPresent(String.self, forKey: .summary)
         badge = try values.decodeIfPresent(String.self, forKey: .badge)
+        review = try values.decodeIfPresent(TaskReview.self, forKey: .review)
+        reviewState = try values.decodeIfPresent(ReviewState.self, forKey: .reviewState)
+        deploymentDecisions = try values.decodeIfPresent([DeploymentDecision].self, forKey: .deploymentDecisions) ?? []
         agentBrief = try values.decodeIfPresent(String.self, forKey: .agentBrief)
         conversations = try values.decodeIfPresent([LinkedAgentThread].self, forKey: .conversations) ?? []
     }

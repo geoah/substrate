@@ -309,6 +309,8 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
 
     /// A tool call waiting for the owner is allowed or refused (an
     /// `llm/approval`, by its id), at once.
+    case submitTaskReview(TaskReview, approve: Bool, body: String)
+    case decideDeployment(DeploymentDecision, approve: Bool)
     case decideApproval(id: String, approve: Bool)
     /// A change the assistant suggests on a record that exists is accepted
     /// or turned down, on the version the owner saw: the request's id.

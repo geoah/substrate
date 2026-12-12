@@ -92,6 +92,7 @@ public enum TodayKinds {
     /// Core scheduled one-shot/recurring patch or agent follow-up action (`core/scheduledaction`).
     public static let scheduledAction = "\(authority)/core/scheduledaction"
     /// Provider function that submits a GitHub pull request review.
+    public static let githubRefresh = "providers.\(authority)/github/githubfetchurl"
     public static let githubSubmitReview = "providers.\(authority)/github/submitreview"
     /// Provider function that posts a Slack message.
     public static let slackPostMessage = "providers.\(authority)/slack/postmessage"

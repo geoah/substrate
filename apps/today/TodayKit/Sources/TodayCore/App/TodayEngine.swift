@@ -221,6 +221,11 @@ public extension TodayApp {
             } else if next.prepRuns[task]?.runID == runID {
                 next.prepRuns.removeValue(forKey: task)
             }
+        case let .postingReview(review, _, _):
+            if next.reviews == nil { next.reviews = [:] }
+            next.reviews?[review.id] = .posting
+        case let .reviewReturned(review, error):
+            next.reviews?[review.id] = error.map(ReviewState.failed) ?? .submitted
         case .t3Dispatching:
             break
         case let .t3Dispatched(_, error):

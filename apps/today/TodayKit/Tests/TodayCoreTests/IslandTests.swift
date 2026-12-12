@@ -1472,3 +1472,120 @@ struct IslandOptimizationTests {
         #expect(!failedPresentation.island.isSyncing)
     }
 }
+
+@Suite("Task actions")
+struct TaskActionTests {
+    @Test(arguments: [true, false]) func reviewRechecksTheEvidenceBeforeOneSubmission(current: Bool) async throws {
+        let clock = TestClock(now: TodayFixtures.at("11:30"))
+        let transport = StubTransport()
+        let check = "/api/v1/substrate.reamde.dev/core/function/~%2Fprep%2Ftaskcontext/call"
+        let post = "/api/v1/substrate.reamde.dev/core/function/providers.substrate.reamde.dev%2Fgithub%2Fsubmitreview/call"
+        let sha = String(repeating: "a", count: 40)
+        let path = "providers.substrate.reamde.dev/github/pullrequest/fix"
+        let target = TodayKinds.task + "/fix"
+        let url = "https://github.com/acme/web/pull/42"
+        let fresh = current ? sha : String(repeating: "b", count: 40)
+        let fetch = "/api/v1/substrate.reamde.dev/core/function/providers.substrate.reamde.dev%2Fgithub%2Fgithubfetchurl/call"
+        transport.on(
+            "POST", fetch, status: 200,
+            json: """
+                {"output":{"ref":"\(path)","state":"open","draft":false,"merged":false},"effects":1}
+                """)
+        transport.on(
+            "POST", check, status: 200,
+            json: """
+                {"output":{"context":{"target":"\(target)","phase":"live","status":"ready","badge":"Ready",
+                  "actions":[{"kind":"openurl","id":"work-diff","url":"\(url)/files","payload":{"head":"\(fresh)","taskVersion":2,"pullRequest":"\(path)"}}]}},"effects":0}
+                """)
+        transport.on("POST", post, status: 200, json: #"{"output":{"id":12,"state":"COMMENTED"},"effects":0}"#)
+        let client = SubstrateClient(server: try #require(TodayFixtures.server), token: "test", transport: transport)
+        let env = AppEnvironment.testing(clock: clock, transport: transport, client: .fixed(client))
+        let harness = ControllerHarness(TodayFixtures.app, clock: clock, environment: env, performsEffects: false)
+        await startLoad(harness, "11:30") { state in
+            state.discovery = TodayCore.Discovery(
+                present: TodayKinds.linkable, attachmentKind: "~/prep/attachment",
+                actionFunctions: [
+                    TodayKinds.githubRefresh: .init(id: TodayKinds.githubRefresh), "~/prep/taskcontext": .init(id: "~/prep/taskcontext"),
+                    TodayKinds.githubSubmitReview: .init(id: TodayKinds.githubSubmitReview, approval: "required"),
+                ])
+            state.linked.records[target] = Record(id: "fix", kind: TodayKinds.task, properties: ["name": "Review the fix", "status": "open"], version: 2)
+            state.linked.records["~/prep/attachment/work-fix"] = Record(
+                id: "work-fix", kind: "~/prep/attachment",
+                properties: [
+                    "target": .string(target), "phase": "live", "status": "ready", "badge": "Ready",
+                    "links": [["id": "fix", "kind": "pr", "record": .string(path), "url": .string(url), "subtitle": "Open"]],
+                    "actions": [
+                        [
+                            "kind": "openurl", "id": "work-diff", "label": "Review changes", "url": .string(url + "/files"),
+                            "payload": ["pullRequest": .string(path), "taskVersion": 2, "head": .string(sha)],
+                        ]
+                    ],
+                ], version: 3)
+        }
+        let app = await harness.presentation
+        let context = try #require(app.island.taskContexts["fix"])
+        let review = try #require(context.review)
+        #expect(review.display == "acme/web #42" && review.submission(approve: false, body: " ") == nil)
+        #expect(review.submission(approve: true, body: "")?["event"] == "approve")
+        let command = TodayCommand.submitTaskReview(review, approve: false, body: "Looks good")
+        await harness.send(command)
+        await harness.send(command)
+        let effects = harness.effects.filter {
+            if case .submitReview = $0 { return true }
+            return false
+        }
+        #expect(effects.count == 1)
+        for effect in effects {
+            if case let .once(work) = TodayFixtures.app.perform(effect, in: env), let event = await work() {
+                await harness.deliver(event)
+            }
+        }
+        #expect(transport.sent("POST", check).count == 1)
+        let calls = transport.sent("POST", post)
+        #expect(calls.count == (current ? 1 : 0))
+        if current {
+            let req = try #require(calls.first)
+            let json = try JSONValue(data: try #require(req.httpBody))
+            #expect(json["input"]?["event"] == "comment" && json["input"]?["repository"] == "acme/web" && json["input"]?["number"] == 42)
+            #expect(req.value(forHTTPHeaderField: "Idempotency-Key") != nil)
+            #expect(await harness.state.reviews?[review.id] == .submitted)
+        }
+        #expect(writes(harness).isEmpty)
+    }
+
+    @Test func deploymentRequiresPendingExactTargetAndVersion() async throws {
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        let fn = "~/release/approvedeployment"
+        let target = TodayKinds.task + "/ship"
+        await startLoad(harness, "11:30") { state in
+            state.discovery = TodayCore.Discovery(present: TodayKinds.linkable, actionFunctions: [fn: .init(id: fn, approval: "required")])
+            state.linked.records[target] = Record(id: "ship", kind: TodayKinds.task, properties: ["name": "Deploy search", "status": "open"], version: 4)
+        }
+        func request(_ id: String, version: Int = 4, status: String = "pending", other: Bool = false, extra: Bool = false) -> Record {
+            var args: JSONObject = [
+                "task": .string(other ? TodayKinds.task + "/else" : target), "taskVersion": .number(Decimal(version)), "revision": "abc123",
+                "service": "search", "environment": "staging",
+            ]
+            if extra { args["command"] = "unexpected" }
+            return Record(
+                id: id, kind: TodayKinds.approval,
+                properties: [
+                    "tool": "deploy", "function": .string(TodayKinds.function + "/~%2Frelease%2Fapprovedeployment"), "arguments": .object(args),
+                    "state": .string(status),
+                ], version: 7)
+        }
+        await harness.deliver(
+            .windowsRead(
+                .init(), requests: [], stale: [],
+                approvals: [
+                    request("ok"), request("stale", version: 3), request("other", other: true), request("extra", extra: true),
+                    request("over", status: "denied"),
+                ], recent: []))
+        let decisions = await harness.presentation.island.taskContexts["ship"]?.deploymentDecisions ?? []
+        #expect(decisions.map(\.id) == ["ok"])
+        let decision = try #require(decisions.first)
+        await harness.send(.decideDeployment(decision, approve: true))
+        let entry = try #require(writes(harness).flatMap(\.entries).first)
+        #expect(entry.recordID == "ok" && entry.kind == TodayKinds.approval && entry.baseVersion == 7 && entry.properties?["state"] == "approved")
+    }
+}

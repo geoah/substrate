@@ -151,6 +151,8 @@ public extension TodayApp {
                     edits: prev.edits, at: at ?? Date())
                 out.append(.prepWrite(approve))
             }
+        case let .postingReview(review, payload, key):
+            out.append(.submitReview(review, payload, key))
         case let .t3Dispatching(dispatch):
             out.append(.callT3(dispatch))
         default:
@@ -242,6 +244,7 @@ public extension TodayApp {
         case let .prepCount(task, _, _), let .stopPrepCount(task): "prep.count:" + task
         case let .prepExecute(run): "prep.exec:" + run.runID
         case .prepWrite: nil
+        case let .submitReview(review, _, _): "review:" + review.id
         case let .callT3(dispatch): "t3.call:" + dispatch.id
         }
     }
@@ -421,6 +424,36 @@ public extension TodayApp {
             return .once {
                 guard !write.entries.isEmpty else { return nil }
                 return .records(.wrote(StartWrites.minted(write) { ids.next() }))
+            }
+        case let .submitReview(review, payload, key):
+            return .once {
+                guard let client = await source.current() else {
+                    return .reviewReturned(review, error: "Sign in before posting a review.")
+                }
+                let refresh = await Functions.call(
+                    client, TodayKinds.githubRefresh,
+                    input: ["url": .string("https://github.com/\(review.repository)/pull/\(review.number)")],
+                    timeout: Functions.postTimeout, app: Self.appName)
+                guard case let .success(pr) = refresh, pr.output["ref"]?.text == review.record,
+                    pr.output["state"]?.text == "open", pr.output["merged"]?.bool == false, pr.output["draft"]?.bool == false
+                else {
+                    return .reviewReturned(review, error: "Couldn’t verify an open, ready pull request with GitHub. Nothing was posted.")
+                }
+                let check = await Functions.call(
+                    client, "~/prep/taskcontext", input: ["taskId": .string(review.task)], timeout: Functions.readTimeout, app: Self.appName)
+                guard case let .success(response) = check, response.effects == 0, let card = response.output["context"], review.matches(card) else {
+                    return .reviewReturned(review, error: "Couldn’t confirm the latest version. Refresh and check the diff. Nothing was posted.")
+                }
+                let result = await Functions.call(
+                    client, TodayKinds.githubSubmitReview, input: payload, key: key, timeout: Functions.postTimeout, app: Self.appName)
+                switch result {
+                case let .success(answer) where (answer.output["id"]?.int ?? 0) > 0:
+                    return .reviewReturned(review, error: nil)
+                case .success:
+                    return .reviewReturned(review, error: "Review unconfirmed. Check GitHub before retrying.")
+                case let .failure(failure):
+                    return .reviewReturned(review, error: failure.words)
+                }
             }
         case let .callT3(dispatch):
             return .once {

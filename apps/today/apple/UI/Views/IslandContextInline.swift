@@ -263,6 +263,22 @@ struct IslandContextActionsBar: View {
                 about.append(path)
                 if about.count >= 8 { break }
             }
+            if action.id == "work-reply" || action.id == "work-evidence" {
+                guard let target = recordPath, target.hasPrefix(TodayKinds.task + "/"),
+                    let prompt = action.prompt, let draftChat = pane.draftChat
+                else { return }
+                let task = String(target.dropFirst(TodayKinds.task.count + 1))
+                guard let card = app.island.taskContexts[task]?.attachments.first,
+                    card.target == target, card.id == "work-" + task, card.phase == .live, card.status == .ready,
+                    card.actions.contains(action)
+                else { return }
+                var door = ChatDoor(
+                    scope: "investigate:" + task, agent: "~/prep/investigator", thread: nil,
+                    name: "Mneme · " + title, sends: true, about: [target, card.path])
+                door.appendsDraft = true
+                draftChat(door, prompt)
+                return
+            }
             let baseDoor = app.pane.composer.chat
             let existingThread = existingMossThread.flatMap { $0.isEmpty ? nil : $0 }
             let door = ChatDoor(
