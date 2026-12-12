@@ -284,3 +284,27 @@ test ! -e app
 		t.Fatalf("symlink artifact = %+v %q %v", out, build, err)
 	}
 }
+
+func TestWorkspacePageBoundaries(t *testing.T) {
+	t.Parallel()
+	input := strings.Repeat("a", 8191) + "€"
+	for _, offset := range []int{-1, 8192, 8193, len(input) + 1, int(^uint(0) >> 1)} {
+		if _, err := page(input, offset); err == nil {
+			t.Fatalf("accepted offset %d", offset)
+		}
+	}
+	first, err := page(input, 0)
+	if err != nil || first["nextOffset"] != 8191 || first["chunk"] != input[:8191] {
+		t.Fatal("split a multibyte character")
+	}
+	last, err := page(input, 8191)
+	if err != nil || last["chunk"] != "€" || last["nextOffset"] != nil {
+		t.Fatal("lost final character")
+	}
+	for _, text := range []string{"", input} {
+		end, err := page(text, len(text))
+		if err != nil || end["chunk"] != "" || end["nextOffset"] != nil {
+			t.Fatal("invalid end of file")
+		}
+	}
+}

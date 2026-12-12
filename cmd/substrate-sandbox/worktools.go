@@ -210,16 +210,20 @@ func textFile(data []byte) bool {
 }
 
 func page(text string, offset int) (map[string]any, error) {
-	if offset < 0 || offset > len(text) || offset < len(text) && !utf8.RuneStart(text[offset]) {
+	if offset < 0 || offset > len(text) {
 		return nil, errors.New("invalid byte offset")
 	}
-	end := min(len(text), offset+8192)
-	for end < len(text) && !utf8.RuneStart(text[end]) {
-		end--
+	rest := text[offset:]
+	if len(rest) > 0 && !utf8.RuneStart(rest[0]) {
+		return nil, errors.New("offset must start a UTF-8 character")
 	}
-	out := map[string]any{"chunk": text[offset:end], "bytes": len(text)}
-	if end < len(text) {
-		out["nextOffset"] = end
+	size := min(len(rest), 8192)
+	for size < len(rest) && !utf8.RuneStart(rest[size]) {
+		size--
+	}
+	out := map[string]any{"chunk": rest[:size], "bytes": len(text)}
+	if size < len(rest) {
+		out["nextOffset"] = offset + size
 	}
 	return out, nil
 }
