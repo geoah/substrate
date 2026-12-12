@@ -1,0 +1,114 @@
+{
+  "format": 3,
+  "id": "rnd-6zphpgmf549ca3gwcfccygdzrt",
+  "authority": "kept.example.com",
+  "createdAt": "2026-12-12T14:23:38.500274Z",
+  "changelogDialect": 8,
+  "vocabularyDialect": 8,
+  "dek": "YegpEwKhyR0hcSCpCVwe7kJi8uenuldXTPjTfRBVfc+H0GIpko2Y2qqRgnviLZJ/+yHj5MnHKRgcduGtow==",
+  "dekKeyId": "505cc0427687d414",
+  "archive": "a18f087ad12edfad07d780823",
+  "pass": "ac8b92692786fb0b",
+  "head": 635,
+  "headSum": "sha256:5b62d2b82b80f1351d672ae056a8bcd83a53aced0f45a202e409eed6f5877517",
+  "pieces": [
+    {
+      "name": "changelog/8/000000000000001-000000000000635-ac8b92692786fb0b-7f9fa6e977c7bc7f.ndjson",
+      "sum": "sha256:7f9fa6e977c7bc7ffaf0069d0ab52d36fcb6968b2e69caa227adc5d677198f5a",
+      "size": 985745
+    }
+  ],
+  "sealed": {
+    "secret:5817a9d86e43c8d034abf46ab3e346f0": "sealed/secret-5817a9d86e43c8d034abf46ab3e346f0.aa1c0c0464caf3f135fd31e3870dbb2ad4039b81b7b164c2a80d59e06e0e43ba.52b1646923cc8bbb.json",
+    "secret:630587684fe9d3b6ea0b3f531ebb62a0": "sealed/secret-630587684fe9d3b6ea0b3f531ebb62a0.13bf589285eb9f94e34b11b569abbdb23c6da655b2ac0e12907d6ea036bc59a5.52b1646923cc8bbb.json"
+  },
+  "epoch": 2,
+  "identities": [
+    {
+      "id": "idn-18gfyfxsy0qwte4zk65pgmq0qe",
+      "name": "kept.example.com",
+      "dek": "YZW+BY9JhOqirH+doYZYNqEYd36C92f84eP/oos16o2yZbCCAjL/NSaOMj8OlO5m9c4SXvm/gFTGW7ehXQ==",
+      "dekKeyId": "505cc0427687d414",
+      "hash": "YWFDqLRLmXuwytS7wCc4bVdJQ91bV9VFVZqLrDbnuNj3aLnSBpXVgz4Q2l3YNHdVFXymit6MiAIFxTNr75CDdVnAvq0hajugz9jdq+iWZRQlSN3S+VggcThIBew3onqtZ57+f7f8pV78a74RL7MqeWq/GsFstfjRioYzbpQJ",
+      "createdAt": "2026-12-12T14:23:38.500274Z",
+      "updatedAt": "2026-12-12T14:23:38.500274Z"
+    }
+  ],
+  "repositoryMigrations": [
+    {
+      "version": 1,
+      "name": "qualify_bare_declaration_names",
+      "appliedAt": "2026-12-12T14:23:38.519637Z"
+    },
+    {
+      "version": 2,
+      "name": "qualify_bare_selector_kinds",
+      "appliedAt": "2026-12-12T14:23:38.531253Z"
+    },
+    {
+      "version": 3,
+      "name": "name_units_by_unit_records",
+      "appliedAt": "2026-12-12T14:23:38.54736Z"
+    },
+    {
+      "version": 4,
+      "name": "name_applet_runtimes",
+      "appliedAt": "2026-12-12T14:23:38.572472Z"
+    },
+    {
+      "version": 5,
+      "name": "remove_reply_relay_contacts",
+      "appliedAt": "2026-12-12T14:23:38.586788Z"
+    },
+    {
+      "version": 6,
+      "name": "key_the_repository_record_by_its_id",
+      "appliedAt": "2026-12-12T14:23:38.593287Z"
+    },
+    {
+      "version": 7,
+      "name": "start_paged_drains_over",
+      "appliedAt": "2026-12-12T14:23:38.596857Z"
+    },
+    {
+      "version": 8,
+      "name": "purge_the_recovery_key",
+      "appliedAt": "2026-12-12T14:23:38.601705Z"
+    },
+    {
+      "version": 9,
+      "name": "link_actors",
+      "appliedAt": "2026-12-12T14:23:38.60844Z"
+    },
+    {
+      "version": 10,
+      "name": "name_writers_by_actor_type",
+      "appliedAt": "2026-12-12T14:23:38.622775Z"
+    },
+    {
+      "version": 11,
+      "name": "drop_a_body_its_kind_does_not_declare",
+      "appliedAt": "2026-12-12T14:23:38.636478Z"
+    },
+    {
+      "version": 12,
+      "name": "move_the_sign_in_out_of_the_repository",
+      "appliedAt": "2026-12-12T14:23:38.65863Z"
+    },
+    {
+      "version": 13,
+      "name": "give_every_person_admin",
+      "appliedAt": "2026-12-12T14:23:38.661844Z"
+    },
+    {
+      "version": 14,
+      "name": "look_again_at_kept_deletions",
+      "appliedAt": "2026-12-12T14:23:38.664094Z"
+    },
+    {
+      "version": 15,
+      "name": "mark_existing_threads_read",
+      "appliedAt": "2026-12-12T14:23:38.665865Z"
+    }
+  ]
+}

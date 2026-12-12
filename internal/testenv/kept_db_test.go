@@ -784,32 +784,44 @@ func keptCursors(t *testing.T, dir, repository string) map[string]int64 {
 	return out
 }
 
+// The conversion checks and the history walk must use the same manifest.
+// A release before the archive kept its repository under the authority.
+func keptManifest(dir, repository string) (changelogfile.Manifest, string, error) {
+	repos := filepath.Join(dir, "archive", changelogfile.RepositoriesDir)
+	ids, err := os.ReadDir(repos)
+	if os.IsNotExist(err) {
+		repoDir := filepath.Join(dir, changelogfile.RepositoriesDir, repository)
+		m, err := changelogfile.ReadManifest(repoDir)
+		return m, repoDir, err
+	}
+	if err != nil {
+		return changelogfile.Manifest{}, "", err
+	}
+	if len(ids) != 1 {
+		return changelogfile.Manifest{}, "", fmt.Errorf("the kept archive holds %d repositories, want 1", len(ids))
+	}
+	repoDir := filepath.Join(repos, ids[0].Name())
+	m, _, err := changelogfile.ReadArchiveManifestDir(repoDir)
+	if err == nil && m.Authority != repository {
+		err = fmt.Errorf("the kept archive is %s's, want %s's", m.Authority, repository)
+	}
+	return m, repoDir, err
+}
+
 // keptWalk reads the kept history in seq order from whichever layout the
 // release kept: the pieces its archive's manifest chains, or the segments of
 // a directory from before the archive.
 func keptWalk(dir, repository string, fn func(changelogfile.Entry) error) error {
-	repos := filepath.Join(dir, "archive", changelogfile.RepositoriesDir)
-	ids, err := os.ReadDir(repos)
-	if os.IsNotExist(err) {
-		log, err := changelogfile.OpenReadOnly(changelogfile.ChangelogDir(filepath.Join(dir, changelogfile.RepositoriesDir, repository)))
+	m, repoDir, err := keptManifest(dir, repository)
+	if err != nil {
+		return err
+	}
+	if m.Archive == "" {
+		log, err := changelogfile.OpenReadOnly(changelogfile.ChangelogDir(repoDir))
 		if err != nil {
 			return err
 		}
 		return log.Walk(fn)
-	}
-	if err != nil {
-		return err
-	}
-	if len(ids) != 1 {
-		return fmt.Errorf("the kept archive holds %d repositories, want 1", len(ids))
-	}
-	repoDir := filepath.Join(repos, ids[0].Name())
-	m, _, err := changelogfile.ReadArchiveManifestDir(repoDir)
-	if err != nil {
-		return err
-	}
-	if m.Authority != repository {
-		return fmt.Errorf("the kept archive is %s's, want %s's", m.Authority, repository)
 	}
 	chain, err := m.Chain()
 	if err != nil {
