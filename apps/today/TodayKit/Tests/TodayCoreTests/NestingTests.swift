@@ -654,6 +654,8 @@ struct StepWriteTests {
         fresh.investigator = false
         #expect(fresh.stale(at: Date()) && fresh.sandbox == nil)
         fresh.sandbox = false
+        #expect(fresh.stale(at: Date()) && fresh.workspaceTarget == nil)
+        fresh.workspaceTarget = ""
         #expect(!fresh.stale(at: Date()) && fresh.steps)
     }
 }

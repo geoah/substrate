@@ -49,34 +49,79 @@ struct MnemeProvider: TaskWorkProvider {
     }
 }
 
-/// A script receipt describes the script alone. It never changes the owner's task.
+/// Only show the worker's own result for the current task phase. Never complete a Today task.
 public struct SandboxResult: Codable, Equatable, Sendable {
     let label: String
     let preview: String?
 
-    init?(run: Record, artifact: Record) {
-        guard run.kind == TodayKinds.agentTask, run.deletedAt == nil,
-            run["agent"]?.referencePath == TodayKinds.sandboxAgent,
-            run["operation"]?.text == "run_script", artifact["operation"]?.text == "run_script",
+    init?(run: Record, artifact: Record?) {
+        guard run.kind == TodayKinds.agentTask, run.deletedAt == nil else { return nil }
+        let phase = run["phase"]?.text
+        let workspace = run["agent"]?.referencePath == TodayKinds.workspaceAgent
+        if workspace {
+            guard run["operation"]?.text == "workspace_open" else { return nil }
+            // The server can retain a previous check after an edit or close.
+            switch phase {
+            case "opened", "edited", "closed":
+                label = phase == "closed" ? "Draft discarded" : (phase == "opened" ? "Draft opened" : "Changes awaiting checks")
+                preview = nil
+                return
+            case "checked", "failed": break
+            default: return nil
+            }
+        } else {
+            guard run["agent"]?.referencePath == TodayKinds.sandboxAgent, run["operation"]?.text == "run_script" else { return nil }
+        }
+        guard let artifact, artifact["operation"]?.text == (workspace ? "workspace_check" : "run_script"),
             artifact.kind == TodayKinds.artifact, artifact.deletedAt == nil,
             run["result"]?.referencePath == "\(TodayKinds.artifact)/\(artifact.id)",
             artifact["task"]?.referencePath == "\(TodayKinds.agentTask)/\(run.id)"
         else { return nil }
-        if let exit = artifact["exitCode"]?.int, run["phase"]?.text == (exit == 0 ? "completed" : "failed") {
-            label = (exit == 0 ? "Script exited 0" : "Script failed · exit \(exit)") + (artifact["truncated"]?.bool == false ? "" : " · Partial output")
+        let partial = artifact["truncated"]?.bool == false ? "" : " · Partial output"
+        if workspace {
+            if phase == "failed" {
+                label = "Checks failed" + partial
+            } else if artifact["exitCode"]?.int == 0 {
+                label = "Checks passed" + partial
+            } else {
+                label = "Check outcome unknown"
+            }
+            preview = artifact["output"]?.text.map { String($0.suffix(300)) }
         } else {
-            label = "Script outcome unknown"
+            if let exit = artifact["exitCode"]?.int, phase == (exit == 0 ? "completed" : "failed") {
+                label = (exit == 0 ? "Script exited 0" : "Script failed · exit \(exit)") + partial
+            } else {
+                label = "Script outcome unknown"
+            }
+            preview = artifact["output"]?.text.map { String($0.prefix(300)) }
         }
-        preview = artifact["output"]?.text.map { String($0.prefix(300)) }
     }
 }
 
 /// One private chat per task. Only an owner-sent message can request work.
-struct SandboxProvider: TaskWorkProvider {
-    static let tools: Set<String> = ["run_script", "sandbox_info"]
+enum SandboxProvider: String, TaskWorkProvider, CaseIterable {
+    case script = "sandbox"
+    case workspace
 
-    static func connection(_ agent: Record) -> String? {
-        guard agent.deletedAt == nil, agent.id == TodayKinds.sandbox,
+    var agentID: String { self == .script ? TodayKinds.sandbox : TodayKinds.workspace }
+    var agentPath: String { self == .script ? TodayKinds.sandboxAgent : TodayKinds.workspaceAgent }
+    var tools: Set<String> {
+        switch self {
+        case .script: ["run_script", "sandbox_info"]
+        case .workspace:
+            [
+                "workspace_status", "workspace_open", "workspace_read", "workspace_edit",
+                "workspace_checkpoint", "workspace_check", "workspace_diff", "workspace_close",
+            ]
+        }
+    }
+
+    func enabled(_ discovery: Discovery) -> Bool {
+        self == .script ? discovery.sandbox == true : discovery.workspaceTarget?.isEmpty == false
+    }
+
+    func connection(_ agent: Record) -> String? {
+        guard agent.deletedAt == nil, agent.id == agentID,
             agent["provider"]?.referencePath == "\(TodayKinds.authority)/llm/provider/reflection",
             agent["model"]?.text == "Beam-1.0-501B-A23B",
             agent["hiddenFromChat"]?.bool != true,
@@ -88,12 +133,12 @@ struct SandboxProvider: TaskWorkProvider {
             agent["tools"]?.array?.first?["function"]?.referencePath == "\(TodayKinds.function)/\(TodayKinds.authority)/core/query",
             let sources = agent["toolsFrom"]?.array, sources.count == 1, let source = sources.first,
             let id = source["mcp"]?.text, id.range(of: #"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"#, options: .regularExpression) != nil,
-            let selected = source["tools"]?.array, Set(selected.compactMap(\.text)) == tools
+            let selected = source["tools"]?.array, selected.count == tools.count, Set(selected.compactMap(\.text)) == tools
         else { return nil }
         return id
     }
 
-    static func connected(_ server: Record) -> Bool {
+    func connected(_ server: Record) -> Bool {
         guard server.deletedAt == nil, server["preset"]?.text == "sandbox", server["enabled"]?.bool == true,
             server["status"]?.text == "connected", server["policy"]?["mode"]?.text == "readwrite",
             let discovered = server["discoveredTools"]?.array, tools.isSubset(of: Set(discovered.compactMap { $0["name"]?.text }))
@@ -104,32 +149,52 @@ struct SandboxProvider: TaskWorkProvider {
             && (allowed.isEmpty || tools.allSatisfy { name in allowed.contains { fnmatch($0, name, 0) == 0 } })
     }
 
-    static func granted(_ server: Record, _ environment: Record, _ grants: [Record]) -> Bool {
+    func granted(_ server: Record, _ environment: Record, _ grants: [Record]) -> Bool {
         let provider = "\(TodayKinds.mcpServer)/\(server.id)"
         guard environment.deletedAt == nil, environment.id == server.id, environment["enabled"]?.bool == true,
             environment["lifecycle"]?.text == "ondemand", environment["provider"]?.referencePath == provider,
             let binding = server["grantBinding"]?.text, !binding.isEmpty, grants.count == 1,
             let grant = grants.first, grant.deletedAt == nil, grant["binding"]?.text == binding,
-            grant["provider"]?.referencePath == provider, grant["agent"]?.referencePath == TodayKinds.sandboxAgent,
+            grant["provider"]?.referencePath == provider, grant["agent"]?.referencePath == agentPath,
             let granted = grant["tools"]?.array
         else { return false }
+        if self == .workspace {
+            guard server["requireGrant"]?.bool == true, granted.count == tools.count,
+                grant["automatic"] == nil || grant["automatic"]?.array?.isEmpty == true
+            else { return false }
+        }
         return tools.isSubset(of: Set(granted.compactMap(\.text)))
     }
 
-    static func door(for task: TaskItem, context: TaskInlineContext, day: Day) -> ChatDoor? {
-        let scope = "sandbox:" + task.id
+    func door(for task: TaskItem, context: TaskInlineContext, day: Day) -> ChatDoor? {
+        let scope = "\(rawValue):\(task.id)"
         let id = day.threads[scope]?.thread
-        if let id, let summary = day.chatThreads[id], summary.agent != TodayKinds.sandboxAgent { return nil }
+        if let id, let summary = day.chatThreads[id], summary.agent != agentPath { return nil }
         let card = context.attachments.first {
             $0.id == "work-" + task.id && $0.target == task.path && $0.phase == .live && $0.path.hasPrefix("~/prep/attachment/")
         }
+        let name = self == .script ? "Sandbox" : "Patch"
         return ChatDoor(
-            scope: scope, agent: TodayKinds.sandbox, thread: id, name: "Sandbox · " + task.name,
-            sends: day.reachable && day.discovery.sandbox == true, about: [task.path] + (card.map { [$0.path] } ?? []))
+            scope: scope, agent: agentID, thread: id, name: "\(name) · " + task.name,
+            sends: day.reachable && enabled(day.discovery), about: [task.path] + (card.map { [$0.path] } ?? []))
     }
 
     func offers(for task: TaskItem, context: TaskInlineContext, day: Day) -> [WorkOffer] {
-        guard task.version > 0, let door = Self.door(for: task, context: context, day: day), door.sends else { return [] }
+        guard task.version > 0, let door = self.door(for: task, context: context, day: day), door.sends else { return [] }
+        if self == .workspace {
+            guard let target = day.discovery.workspaceTarget, !target.isEmpty else { return [] }
+            let brief = """
+                \(target)
+                Read \(task.path) version \(task.version). Confirm the task fits this directory, then request review to open a private draft.
+                Implement the smallest change that meets the task, request the configured tests and show me the diff and results. Leave the task unchanged. Do not publish.
+                """
+            return [
+                .init(
+                    task: task.id, version: task.version, cardVersion: nil,
+                    label: door.thread == nil ? "Draft a patch" : "Open patch",
+                    destination: .conversation(door), prompt: brief, routingLabel: target)
+            ]
+        }
         let prompt =
             "For \(task.path) version \(task.version), prepare the part of this task you can verify offline. Show the result and checks. Ask me to review the script before it runs."
         return [
@@ -218,7 +283,8 @@ extension DayEngine {
         guard closureRequest(for: task) == nil,
             context.badge != "Resolved", (task.notBefore ?? .distantPast) <= now
         else { return sessions }
-        return MnemeProvider().offers(for: task, context: context, day: day) + SandboxProvider().offers(for: task, context: context, day: day) + sessions
+        let workers = SandboxProvider.allCases.flatMap { $0.offers(for: task, context: context, day: day) }
+        return MnemeProvider().offers(for: task, context: context, day: day) + workers + sessions
     }
 }
 

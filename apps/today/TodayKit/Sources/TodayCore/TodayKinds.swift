@@ -107,6 +107,8 @@ public enum TodayKinds {
     public static let investigator = "~/prep/investigator"
     public static let sandbox = "~/taskwork/sandbox"
     static let sandboxAgent = "\(authority)/core/agent/\(sandbox)"
+    public static let workspace = "~/taskwork/workspace"
+    static let workspaceAgent = "\(authority)/core/agent/\(workspace)"
     static let mcpServer = "\(authority)/llm/mcpserver"
     static let environment = "\(authority)/llm/environment"
     static let grant = "\(authority)/llm/grant"

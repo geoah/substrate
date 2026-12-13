@@ -698,12 +698,12 @@ struct IslandNestedConversationRow: View {
         let accent: Color =
             switch conversation.provider {
             case .moss: .mossWords
-            case .sandbox, .t3, .other: .accentColor
+            case .sandbox, .workspace, .t3, .other: .accentColor
             }
         let stripe: Color =
             switch conversation.provider {
             case .moss: TodayLook.moss.color.opacity(0.7)
-            case .sandbox, .t3, .other: Color.accentColor.opacity(0.6)
+            case .sandbox, .workspace, .t3, .other: Color.accentColor.opacity(0.6)
             }
         let trailingSymbol = conversation.chatDoor != nil ? "chevron.right" : "arrow.up.right.square"
 

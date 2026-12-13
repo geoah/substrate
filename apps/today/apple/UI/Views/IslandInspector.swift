@@ -3547,11 +3547,13 @@ private struct TaskWorkControls: View {
                 }
                 ForEach(context.offers) { offer in
                     if case let .conversation(door) = offer.destination {
-                        if door.agent == TodayKinds.sandbox {
+                        if door.agent == TodayKinds.sandbox || door.agent == TodayKinds.workspace {
+                            let symbol = door.agent == TodayKinds.workspace ? LinkedAgentThread.Provider.workspace.symbol : "shippingbox"
                             if door.thread != nil, let chat = pane.chat {
-                                Button(offer.label, systemImage: "shippingbox") { chat(door, nil) }
+                                Button(offer.label, systemImage: symbol) { chat(door, nil) }
                             } else if door.thread == nil, let draft = pane.draftChat {
-                                Button(offer.label, systemImage: "shippingbox") { draft(door, offer.prompt) }
+                                Button(offer.label, systemImage: symbol) { draft(door, offer.prompt) }
+                                    .help(offer.routingLabel ?? offer.label)
                             }
                         } else if !specialized, let draft = pane.draftChat {
                             Button(offer.label) { draft(door, offer.prompt) }
@@ -3560,8 +3562,8 @@ private struct TaskWorkControls: View {
                 }
             }
             .buttonStyle(.today(.secondary))
-            if let sandbox = context.conversations.first(where: { $0.provider == .sandbox }) {
-                Text(sandbox.title).font(sizes.text.bodyStrong)
+            ForEach(context.conversations.filter { $0.provider == .sandbox || $0.provider == .workspace }) { sandbox in
+                Text("\(sandbox.provider.label) · \(sandbox.title)").font(sizes.text.bodyStrong)
                 if let preview = sandbox.preview {
                     Text(verbatim: preview).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(3)
                 }

@@ -866,7 +866,9 @@ struct DayScreen<Notices: View>: View {
             IslandChatPanel(
                 about: about,
                 agent: asking.door.agent,
-                subtitle: asking.door.agent == TodayKinds.sandbox ? "Offline scripts · Review before running" : subtitle,
+                subtitle: asking.door.agent == TodayKinds.workspace
+                    ? "Private patch · Review before testing"
+                    : (asking.door.agent == TodayKinds.sandbox ? "Offline scripts · Review before running" : subtitle),
                 canGoBack: canGoBack,
                 presentation: presentation,
                 availableHeight: availableHeight,

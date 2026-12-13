@@ -51,23 +51,24 @@ enum TodayReads {
         try await client.record(TodayKinds.kind, kind)
     }
 
-    /// Discover the opt-in task worker. Only the availability bit is retained.
-    static func sandboxAvailable(_ client: SubstrateClient) async -> Bool {
-        guard let agent = try? await client.record("\(TodayKinds.authority)/core/agent", TodayKinds.sandbox),
-            let id = SandboxProvider.connection(agent),
+    /// A private draft requires the exact per-agent grant. Legacy workers only run scripts.
+    static func worker(_ mode: SandboxProvider, _ client: SubstrateClient) async -> Record? {
+        guard let agent = try? await client.record("\(TodayKinds.authority)/core/agent", mode.agentID),
+            let id = mode.connection(agent),
             let server = try? await client.record(TodayKinds.mcpServer, id), server.id == id,
-            SandboxProvider.connected(server)
-        else { return false }
-        guard server["requireGrant"]?.bool == true else { return true }
+            mode.connected(server)
+        else { return nil }
+        guard server["requireGrant"]?.bool == true else { return mode == .script ? agent : nil }
         let query = ListQuery(
             kinds: [TodayKinds.grant],
             properties: [
-                "agent": ["eq": .string(TodayKinds.sandbox)], "provider": ["eq": .string(id)],
+                "agent": ["eq": .string(mode.agentID)], "provider": ["eq": .string(id)],
             ], first: 2)
         guard let environment = try? await client.record(TodayKinds.environment, id),
-            let grants = try? await client.list(query).records
-        else { return false }
-        return SandboxProvider.granted(server, environment, grants)
+            let grants = try? await client.list(query).records,
+            mode.granted(server, environment, grants)
+        else { return nil }
+        return agent
     }
 
     static func discover(_ client: SubstrateClient, now: Date) async throws -> Discovery {
@@ -184,7 +185,11 @@ enum TodayReads {
                 && investigator["tools"]?.array?.count == 1
                 && investigator["tools"]?.array?.first?["function"]?.referencePath == "\(TodayKinds.function)/\(TodayKinds.authority)/core/query"
         }
-        found.sandbox = await sandboxAvailable(client)
+        async let scripts = worker(.script, client)
+        async let drafts = worker(.workspace, client)
+        found.sandbox = await scripts != nil
+        let target = await drafts?["description"]?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        found.workspaceTarget = target.count <= 180 && !target.contains(where: { $0.isNewline }) ? target : ""
         found.githubSubmitReview = try await probeFunction(TodayKinds.githubSubmitReview)
         found.t3Start = try await probeFunction(TodayKinds.t3Start)
         if found.t3Start == true, try await probeCandidates([TodayKinds.t3Route]) != "" {
@@ -322,7 +327,7 @@ enum TodayReads {
         addScope(MossSubject.day.scope(on: CivilDay(now, in: calendar)))
         for id in openTaskIDs where !id.isEmpty {
             addScope("task:\(id)")
-            addScope("sandbox:\(id)")
+            for mode in SandboxProvider.allCases { addScope("\(mode.rawValue):\(id)") }
         }
         for meeting in meetings where !meeting.id.isEmpty { addScope("meeting:\(meeting.id)") }
 
@@ -359,32 +364,47 @@ enum TodayReads {
             }
         }
 
-        let sandboxIDs = Set(recentThreads.filter { $0["agent"]?.referencePath == TodayKinds.sandboxAgent && $0["mode"]?.text == "chat" }.map(\.id))
-        bindings = bindings.filter { $0.key.hasPrefix("sandbox:") == sandboxIDs.contains($0.value) }
+        let workerIDs = Dictionary(
+            recentThreads.compactMap { thread -> (String, SandboxProvider)? in
+                guard thread["mode"]?.text == "chat",
+                    let worker = SandboxProvider.allCases.first(where: { $0.agentPath == thread["agent"]?.referencePath })
+                else { return nil }
+                return (thread.id, worker)
+            }, uniquingKeysWith: { first, _ in first })
+        bindings = bindings.filter { scope, id in
+            SandboxProvider.allCases.first { scope.hasPrefix($0.rawValue + ":") } == workerIDs[id]
+        }
         return (recentThreads, bindings)
     }
 
     /// Older workers only have chat. Never substitute a different run's output for a missing receipt.
     static func sandboxResults(_ client: SubstrateClient, threads: [Record]) async -> [String: SandboxResult] {
-        let ids = threads.filter { $0["agent"]?.referencePath == TodayKinds.sandboxAgent }.map(\.id)
-        guard !ids.isEmpty else { return [:] }
+        let agents = Dictionary(
+            threads.compactMap { row -> (String, String)? in
+                guard row.deletedAt == nil, let path = row["agent"]?.referencePath,
+                    SandboxProvider.allCases.contains(where: { $0.agentPath == path })
+                else { return nil }
+                return (row.id, path)
+            }, uniquingKeysWith: { first, _ in first })
+        guard !agents.isEmpty else { return [:] }
         let query = ListQuery(
             kinds: [TodayKinds.agentTask],
             properties: [
-                "thread": ["in": .array(ids.map(JSONValue.string))], "operation": ["eq": "run_script"],
+                "thread": ["in": .array(agents.keys.sorted().map(JSONValue.string))], "operation": ["in": ["run_script", "workspace_open"]],
             ], first: 100, orderBy: "updatedAt:desc")
         guard let records = try? await client.list(query).records else { return [:] }
         var newest: [String: Record] = [:]
-        for record in records where record.deletedAt == nil && record["agent"]?.referencePath == TodayKinds.sandboxAgent {
-            guard let id = record["thread"]?.referenceID, ids.contains(id), newest[id] == nil else { continue }
+        for record in records where record.deletedAt == nil {
+            guard let id = record["thread"]?.referenceID, let agent = agents[id], agent == record["agent"]?.referencePath, newest[id] == nil else { continue }
             newest[id] = record
         }
         let results = newest.values.compactMap { $0["result"]?.referenceID }
-        guard !results.isEmpty, let artifacts = try? await client.list(ListQuery(kinds: [TodayKinds.artifact], ids: results, first: 100)).records
-        else { return [:] }
+        var artifacts: [Record] = []
+        if !results.isEmpty {
+            artifacts = (try? await client.list(ListQuery(kinds: [TodayKinds.artifact], ids: results, first: 100)).records) ?? []
+        }
         return newest.compactMapValues { run in
-            guard let artifact = artifacts.first(where: { $0.id == run["result"]?.referenceID }) else { return nil }
-            return SandboxResult(run: run, artifact: artifact)
+            SandboxResult(run: run, artifact: artifacts.first { $0.id == run["result"]?.referenceID })
         }
     }
 
