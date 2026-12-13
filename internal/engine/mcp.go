@@ -46,20 +46,21 @@ var (
 // resolvedMCPTool binds one cached remote MCP tool to a resolved server row
 // and policy evaluation for one agent loop turn or approved call.
 type resolvedMCPTool struct {
-	wireName       string
-	serverID       string
-	serverLabel    string
-	sandbox        bool
-	registered     bool
-	automatic      bool
-	targetDigest   string
-	remoteName     string
-	description    string
-	inputSchema    map[string]any
-	effect         string
-	approval       string
-	maxResultBytes int
-	timeoutSeconds int
+	wireName          string
+	serverID          string
+	serverLabel       string
+	sandbox           bool
+	registered        bool
+	automatic         bool
+	targetDigest      string
+	desktopConnection string
+	remoteName        string
+	description       string
+	inputSchema       map[string]any
+	effect            string
+	approval          string
+	maxResultBytes    int
+	timeoutSeconds    int
 }
 
 // RefreshMCPServer connects to one configured llm/mcpserver record, runs MCP
@@ -526,7 +527,7 @@ func (s agentMCPServer) resolve(rt mcp.RemoteTool) *resolvedMCPTool {
 		if timeout <= 0 {
 			timeout = mcpDefaultTimeoutSec
 		}
-		return &resolvedMCPTool{
+		tool := &resolvedMCPTool{
 			serverID: s.row.ID, serverLabel: label, remoteName: rt.Name,
 			registered: s.environment != nil, automatic: s.automatic(rt.Name),
 			sandbox:     propString(s.row, "preset") == "sandbox",
@@ -535,6 +536,10 @@ func (s agentMCPServer) resolve(rt mcp.RemoteTool) *resolvedMCPTool {
 			effect:       effect, approval: approval,
 			maxResultBytes: intFrom(s.policy["maxResultBytes"]), timeoutSeconds: timeout,
 		}
+		if tool.sandbox && rt.Name == "desktop_start" {
+			tool.desktopConnection = fmt.Sprintf("%x", mcpConnectionDigest(s.row))
+		}
+		return tool
 	}
 	return nil
 }

@@ -119,27 +119,44 @@ func (ds *dataset) stopApprovedDesktop(ctx context.Context, row *erow) error {
 	}
 	l := &agentLoop{ds: ds, ag: ag, threadID: propRefID(row.Props[msgRelThread])}
 	target, _ := row.Props["mcp"].(map[string]any)
-	server, stop, err := l.liveMCPTool(ctx, propRefID(target["server"]), "desktop_stop")
-	if err != nil || propString(server, "preset") != "sandbox" || stop.effect != vocabulary.FunctionEffectWrite || stop.approval != mcpApprovalNone {
-		return errors.New("desktop stop unavailable")
-	}
-	start, ok := findDiscoveredMCPTool(server, "desktop_start")
-	if !ok {
-		return errors.New("desktop start tool is gone")
-	}
-	access, err := l.executionServer(ctx, server, ag, nil)
+	server, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: propRefID(target["server"])})
 	if err != nil {
 		return err
 	}
-	original := access.resolve(start)
-	if original == nil || original.targetDigest != target["targetDigest"] {
-		return errors.New("desktop connection or permission changed")
+	if server == nil || server.DeletedAt != nil || !mcpServerEnabled(server) || propString(server, "status") != mcpStatusConnected || !desktopConnectionMatches(server, target) {
+		return errors.New("desktop connection unavailable or changed")
+	}
+	// Only the original owner can request this exact cleanup. Keep the
+	// connection policy and tool selector, but do not require a live grant
+	// to start another session or a still-enabled environment.
+	remote, ok := findDiscoveredMCPTool(server, "desktop_stop")
+	if !ok {
+		return errors.New("desktop stop unavailable")
+	}
+	stop := mcpServerForAgent(server, ag).resolve(remote)
+	if stop == nil || stop.effect != vocabulary.FunctionEffectWrite || stop.approval != mcpApprovalNone {
+		return errors.New("desktop stop blocked")
 	}
 	out, ok := l.callMCPTool(ctx, server, stop, map[string]any{"session": launch.Session})
 	if !ok || out != toolJSON(map[string]any{"output": wrapMCPToolResult(stop.serverLabel, stop.remoteName, desktopStopReceipt)}) {
 		return errors.New("desktop stop unconfirmed")
 	}
 	return nil
+}
+
+// Pending starts remain bound to the full target digest, including grant
+// and environment revisions. Once started, only the worker identity is
+// relevant to matching the saved session for cleanup.
+func desktopConnectionMatches(server *erow, target map[string]any) bool {
+	if propString(server, "preset") != "sandbox" || propRefID(target["server"]) != server.ID {
+		return false
+	}
+	if digest, ok := target["desktopConnection"]; ok {
+		return digest == fmt.Sprintf("%x", mcpConnectionDigest(server))
+	}
+	// Older launch cards predate environment grants.
+	start, ok := findDiscoveredMCPTool(server, "desktop_start")
+	return ok && (agentMCPServer{row: server}).targetDigest(start, vocabulary.FunctionEffectExternal, vocabulary.FunctionApprovalRequired) == target["targetDigest"]
 }
 
 // An agent can also stop its own desktop. Match the original person, agent,
@@ -161,16 +178,12 @@ func (l *agentLoop) noteDesktopStop(ctx context.Context, server *erow, session s
 			props := card.Properties
 			target, _ := props["mcp"].(map[string]any)
 			held, _ := storedHoldersOf(props[propHeldTo])
-			if props[propDesktopStop] == desktopStopped || propRefID(target["server"]) != server.ID ||
+			if props[propDesktopStop] == desktopStopped ||
 				propRefID(props["agent"]) != l.ag.Identity() || held.onBehalfOf != actorID(l.ds.personActorFor(ctx, substrate.OnBehalfOfFrom(ctx))) {
 				continue
 			}
 			launch, ok := savedDesktop(props, props["output"])
-			if !ok || launch.Session != session {
-				continue
-			}
-			start, ok := findDiscoveredMCPTool(server, "desktop_start")
-			if !ok || (agentMCPServer{row: server}).targetDigest(start, vocabulary.FunctionEffectExternal, vocabulary.FunctionApprovalRequired) != target["targetDigest"] {
+			if !ok || launch.Session != session || !desktopConnectionMatches(server, target) {
 				continue
 			}
 			l.ds.recordDesktopStop(ctx, card.ID, l.ag.Identity(), desktopStopped)

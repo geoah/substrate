@@ -81,7 +81,7 @@ func TestEnvironmentOrdinaryChat(t *testing.T) {
 			t.Fatal(art.Props)
 		}
 	}
-	if _, err := ds.Patch(ctx, substrate.ActorPerson, typeThread, first.Thread, substrate.PatchInput{Properties: map[string]any{"autonomy": "auto"}}); !errors.Is(err, substrate.ErrForbidden) {
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, typeThread, first.Thread, substrate.PatchInput{Properties: map[string]any{"autonomy": "ask"}}); !errors.Is(err, substrate.ErrForbidden) {
 		t.Fatalf("direct change: %v", err)
 	}
 	in.Autonomy = "read"
@@ -101,6 +101,30 @@ func TestEnvironmentOrdinaryChat(t *testing.T) {
 	waitFor(t, "revoked grant refusal", func() bool { return approvalRow(t, ds, cards[0].ID).States[propApprovalState] == approvalFailed })
 	if calls.Load() != 2 {
 		t.Fatal("revoked operation ran")
+	}
+}
+
+func TestAutonomyAppContinuationNeedsApproval(t *testing.T) {
+	ds, fake, calls := provisionRecipe(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	const agent = mcpTestPackage + "/helper"
+	fake.script("mcp", fakeTurn{content: "Ready."}, fakeTurn{calls: []fakeCall{{"mcp_demo_run_script", `{"script":"echo 450"}`}}}, fakeTurn{content: "Waiting."})
+	first, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, substrate.ChatInput{Message: "Plan dinner", Autonomy: "auto"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := ds.MintToken(ctx, substrate.MintTokenInput{Label: "recipe", ClientID: "https://recipe.example.test/client.json", ClientName: "recipe"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Even if the turn carries just the token and its person, as on a
+	// resumed turn, the app cannot spend the person's standing consent.
+	app := substrate.WithPrincipal(ctx, token.ID)
+	if _, err := ds.ChatAgent(app, substrate.ActorPerson, agent, substrate.ChatInput{Thread: first.Thread, Message: "Calculate quantities"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 0 || len(approvalsOf(t, ds, first.Thread)) != 1 {
+		t.Fatalf("app used the owner's consent: %v", threadMessages(t, ds, first.Thread))
 	}
 }
 
@@ -142,16 +166,16 @@ func TestAutonomyHoldsNativeRead(t *testing.T) {
 	ds, fake, _ := provisionMCPAgent(t)
 	mustPatchInternal(t, ds, kindAgent, mcpTestPackage+"/helper", map[string]any{
 		"tools":       []any{map[string]any{"function": vocabulary.HostFunctionQuery}},
-		"permissions": map[string]any{"reads": map[string]any{"kinds": []any{vocabulary.KindLLMMCPServer}}},
+		"permissions": map[string]any{"reads": map[string]any{"kinds": []any{vocabulary.KindLLMMCPServer}, "budgets": map[string]any{"calls": 2, "rows": 10}}},
 	})
 	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
-	fake.script("mcp", fakeTurn{calls: []fakeCall{{"query", `{"first":5}`}}}, fakeTurn{content: "Waiting."}, fakeTurn{content: "Found it."})
+	fake.script("mcp", fakeTurn{calls: []fakeCall{{"query", `{"first":5}`}, {"query", `{"first":3}`}}}, fakeTurn{content: "Waiting."}, fakeTurn{content: "Found it."})
 	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, mcpTestPackage+"/helper", substrate.ChatInput{Message: "Show me the connections", Autonomy: "ask"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cards := approvalsOf(t, ds, res.Thread)
-	if len(cards) != 1 || intFrom(cards[0].Props["readShare"]) < 1 {
+	if len(cards) != 2 || intFrom(cards[0].Props["readShare"]) != 5 || intFrom(cards[1].Props["readShare"]) != 5 {
 		t.Fatalf("query was not held: %v", threadMessages(t, ds, res.Thread))
 	}
 	if err := decideApproval(t, ds, substrate.ActorPerson, cards[0].ID, approvalApproved); err != nil {
@@ -243,5 +267,88 @@ func TestEnvironmentTaskReceipts(t *testing.T) {
 	tasks, err = l.threadTasks(ctx)
 	if err != nil || len(tasks) != 2 || tasks[0]["phase"] != "unknown" {
 		t.Fatalf("unknown exit: %v %v", tasks, err)
+	}
+}
+
+func TestAutonomyResumedChild(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	ds, fake := openAgentDataset(t)
+	const pkg = "askers.test.dev/askers"
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+		Kind: typeProvider, ID: "leadllm",
+		Properties: map[string]any{"wire": "openai", "baseURL": fake.srv.URL, "apiKey": "row-key-leadllm"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
+		vocabulary.PackageManifest(pkg, 0),
+		vocabulary.AgentManifest(pkg, "lead", map[string]any{
+			"description": "delegates to the poller", "prompt": "You delegate.",
+			"provider": "leadllm", "model": "lead", "subagents": []any{crewPackage + "/poller"},
+			"permissions": map[string]any{"writes": []any{vocabulary.KindLLMInteraction}},
+		}),
+	}); err != nil {
+		t.Fatalf("install the lead: %v", err)
+	}
+	fake.script("lead",
+		fakeTurn{calls: []fakeCall{{"poller", `{"input":"ask them which color"}`}}},
+		fakeTurn{content: "my helper has a question for you."},
+	)
+	fake.script("askm", fakeTurn{calls: []fakeCall{{"ask", askArgs}}}, fakeTurn{content: "asked."})
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, pkg+"/lead", substrate.ChatInput{Autonomy: "read", Message: "pick a color", MessageID: "m0"}, nil)
+	if err != nil {
+		t.Fatalf("the lead's turn: %v", err)
+	}
+	interaction := onlyInteraction(t, ds)
+	sub := storedReferencePath(interaction.Properties["thread"])
+	_, subThread, _ := vocabulary.SplitRecordPath(sub)
+	if subThread == "" || subThread == res.Thread {
+		t.Fatalf("the question's thread = %q, want the sub-agent's own", sub)
+	}
+
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, typeThread, subThread, substrate.PatchInput{Properties: map[string]any{threadRelPare: "another"}}); !errors.Is(err, substrate.ErrForbidden) {
+		t.Fatalf("redirected a child's approvals: %v", err)
+	}
+	fake.script("askm", fakeTurn{calls: []fakeCall{{"threadtask", `{"op":"save","name":"picked","goal":"Record the choice"}`}}}, fakeTurn{content: "Finished"})
+	answer(t, ds, interaction)
+	waitFor(t, "resumed subagent", func() bool { return len(fake.requestsOf("askm")) >= 4 })
+	tasks, e := ds.liveRowsOf(ctx, vocabulary.KindLLMTask)
+	if e != nil {
+		t.Fatal(e)
+	}
+	cards := approvalsOf(t, ds, res.Thread)
+	if len(tasks) != 0 || len(cards) != 1 || propRefID(cards[0].Props["requestedIn"]) != subThread {
+		t.Fatalf("after child resume: %d tasks, root cards %v, child cards %v", len(tasks), cards, approvalsOf(t, ds, subThread))
+	}
+}
+
+func TestEnvironmentDeletionSurvivesGC(t *testing.T) {
+	ds, _, _ := provisionRecipe(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	ag, err := ds.registry().ResolveAgent(mcpTestPackage + "/helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := agentLoop{ds: ds, ag: ag, threadID: "test"}
+	live := func() bool { _, _, e := l.liveMCPTool(ctx, "demo", "run_script"); return e == nil }
+	if !live() {
+		t.Fatal("fixture missing live tool")
+	}
+	if _, err := ds.Delete(ctx, substrate.ActorPerson, vocabulary.KindLLMEnvironment, "demo", substrate.DeleteInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if live() {
+		t.Fatal("tool available after deletion")
+	}
+	n, _, err := ds.gcPass(ctx)
+	if err != nil || n < 1 {
+		t.Fatalf("collected %d records: %v", n, err)
+	}
+	if live() {
+		t.Fatal("old grant restored access after collection")
+	}
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindLLMMCPServer, "demo", substrate.PatchInput{Properties: map[string]any{"requireGrant": false}}); !errors.Is(err, substrate.ErrForbidden) {
+		t.Fatalf("removing sandbox protection: %v", err)
 	}
 }

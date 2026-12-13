@@ -27,7 +27,8 @@ data:
   # version 13: freeze the remote destination and tool for an MCP approval.
   # version 14: let the owner stop an approved offline desktop from chat.
   # Version 15 holds the read budget for a reviewed query.
-  version: 15
+  # Version 16 binds desktop cleanup to the original worker independently of grants.
+  version: 16
   purpose: internal
   names:
     singular: approval
@@ -115,6 +116,10 @@ data:
           type: string
           description: fingerprint of the destination, input schema and tool
             policy when the agent asked
+        desktopConnection:
+          type: string
+          description: fingerprint of the worker connection for stopping the
+            approved desktop after access changes
     tool:
       type: string
       required: true

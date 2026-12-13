@@ -1815,8 +1815,10 @@ func (l *agentLoop) openThread(ctx context.Context) ([]llm.Message, error) {
 			"startedAt":  nowUTC().Format(time.RFC3339Nano),
 			"leaseUntil": l.leaseAt.Format(time.RFC3339Nano),
 		}
-		if l.in.parent == "" && l.in.turnContext.autonomy != "" {
+		if l.in.parent == "" {
 			l.in.autonomy = l.in.turnContext.autonomy
+		}
+		if l.in.autonomy != "" {
 			props["autonomy"] = l.in.autonomy
 		}
 		if l.in.parent != "" {
@@ -2048,12 +2050,8 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 		l.pinnedStored = row.Props[propThreadPinned]
 		t.claiming = true
 		props := map[string]any{"status": threadRunning, "leaseUntil": l.leaseAt.Format(time.RFC3339Nano)}
-		if l.in.parent == "" {
-			l.in.autonomy = propString(row, "autonomy")
-			if choice := l.in.turnContext.autonomy; choice != "" {
-				l.in.autonomy = choice
-				props["autonomy"] = choice
-			}
+		if err := l.claimToolReview(t, row, props); err != nil {
+			return err
 		}
 		if _, err = t.patch(eref{Kind: typeThread, ID: l.threadID}, substrate.PatchInput{Properties: props}); err != nil {
 			return err
@@ -2426,7 +2424,8 @@ func (l *agentLoop) buildTools(ctx context.Context) error {
 		l.defs = append(l.defs, llm.Tool{Name: name, Description: description, Parameters: params})
 	}
 	openObject := map[string]any{"type": "object"}
-	for _, t := range l.threadTools() {
+	tools := l.threadTools()
+	for _, t := range tools {
 		fn, err := l.ds.registry().ResolveFunction(t.Callable)
 		if err != nil {
 			return fmt.Errorf("%w: agent %s: tool %s: %w", substrate.ErrValidation, l.ag.Identity(), t.Name, err)
@@ -2481,6 +2480,12 @@ func (l *agentLoop) buildTools(ctx context.Context) error {
 	}
 	if err := l.addMCPTools(ctx); err != nil {
 		return err
+	}
+	// An offered or MCP catalog can resolve to no eligible tools. Keep the
+	// request tool-free if the implicit task tool would be the only one.
+	if len(tools) > len(l.ag.Tools) && len(l.defs) == 1 {
+		delete(l.byName, l.defs[0].Name)
+		l.defs = nil
 	}
 	if len(l.ag.MCPFrom) != 0 {
 		l.evidence = newMCPEvidence(l.byName)
@@ -2693,7 +2698,11 @@ func formatBytes(n int) string {
 func (l *agentLoop) dispatch(ctx context.Context, c *toolRun) (string, bool) {
 	tool, args := c.tool, c.args
 	if l.reviewLocalCall(c) {
-		return l.dispatchApproval(ctx, c, tool.fn, args)
+		out, ok := l.dispatchApproval(ctx, c, tool.fn, args)
+		if !ok && c.readShare > 0 {
+			l.settleRead(c, 0)
+		}
+		return out, ok
 	}
 	switch {
 	case tool.builtin == vocabulary.AgentToolQuery:

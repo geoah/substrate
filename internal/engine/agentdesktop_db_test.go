@@ -15,7 +15,7 @@ import (
 )
 
 func TestDesktopStop(t *testing.T) {
-	for _, scenario := range []string{"owner retry and restart", "server changed", "grant revoked", "agent stop"} {
+	for _, scenario := range []string{"owner retry and restart", "server changed", "stop denied", "agent stop", "unmanaged agent stop", "paused", "grant edited", "grant revoked"} {
 		t.Run(scenario, func(t *testing.T) {
 			ds, fake, _ := provisionMCPAgent(t)
 			ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
@@ -47,7 +47,7 @@ func TestDesktopStop(t *testing.T) {
 				}}
 			}
 			mountTestSandbox(t, ds, handler("desktop_start"), handler("desktop_stop"))
-			if scenario == "owner retry and restart" {
+			if scenario != "unmanaged agent stop" {
 				if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMEnvironment, ID: "demo", Properties: map[string]any{
 					"provider": "demo", "label": "Desktop", "lifecycle": "ondemand", "enabled": true,
 				}}); err != nil {
@@ -106,7 +106,7 @@ func TestDesktopStop(t *testing.T) {
 			}
 			status := func() string { return propString(approvalRow(t, ds, id), propDesktopStop) }
 			switch scenario {
-			case "agent stop":
+			case "agent stop", "unmanaged agent stop":
 				ag, err := ds.registry().ResolveAgent(mcpTestPackage + "/helper")
 				if err != nil {
 					t.Fatal(err)
@@ -146,9 +146,36 @@ func TestDesktopStop(t *testing.T) {
 				if starts.Load() != 1 || stops.Load() != 2 || patch(ctx, substrate.ActorPerson, request) == nil {
 					t.Fatalf("replayed launch or stop, starts %d stops %d", starts.Load(), stops.Load())
 				}
-			case "server changed", "grant revoked":
+			case "paused", "grant edited", "grant revoked":
+				switch scenario {
+				case "paused":
+					_, err = ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindLLMEnvironment, "demo", substrate.PatchInput{Properties: map[string]any{"enabled": false}})
+				case "grant edited":
+					_, err = ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindLLMGrant, "desktop", substrate.PatchInput{Properties: map[string]any{"tools": []any{"desktop_start"}}})
+				case "grant revoked":
+					_, err = ds.Delete(ctx, substrate.ActorPerson, vocabulary.KindLLMGrant, "desktop", substrate.DeleteInput{})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				ag, err := ds.registry().ResolveAgent(mcpTestPackage + "/helper")
+				if err != nil {
+					t.Fatal(err)
+				}
+				l := agentLoop{ds: ds, ag: ag, threadID: res.Thread}
+				if _, _, err := l.liveMCPTool(ctx, "demo", "desktop_stop"); err == nil {
+					t.Fatal("agent kept permission after revocation")
+				}
+				if err := patch(ctx, substrate.ActorPerson, request); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(t, "owner stop after access change", func() bool { return status() == desktopStopped })
+				if stops.Load() != 1 {
+					t.Fatalf("worker stops = %d", stops.Load())
+				}
+			case "server changed", "stop denied":
 				change := map[string]any{"url": "https://other.example.test/mcp"}
-				if scenario == "grant revoked" {
+				if scenario == "stop denied" {
 					change = map[string]any{"policy": map[string]any{"mode": "readwrite", "deniedTools": []any{"desktop_stop"}}}
 				}
 				mustPatchInternal(t, ds, vocabulary.KindLLMMCPServer, "demo", change)

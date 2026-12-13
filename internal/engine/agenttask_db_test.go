@@ -23,9 +23,17 @@ func TestThreadTasksWithoutEnvironment(t *testing.T) {
 	}
 	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
 		vocabulary.PackageManifest(shopPackage, 1),
-		vocabulary.AgentManifest(shopPackage, "buyer", map[string]any{"description": "plans meals", "prompt": "Plan dinner.", "provider": "cataloguellm", "model": "cbuyer"}),
+		vocabulary.AgentManifest(shopPackage, "writer", map[string]any{"description": "titles menus", "prompt": "Give the title alone.", "provider": "cataloguellm", "model": "writer"}),
+		vocabulary.AgentManifest(shopPackage, "buyer", map[string]any{"description": "plans meals", "prompt": "Plan dinner.", "provider": "cataloguellm", "model": "cbuyer", "tools": []any{map[string]any{"function": vocabulary.HostFunctionThreadTask}}}),
 	}); err != nil {
 		t.Fatal(err)
+	}
+	fake.script("writer", fakeTurn{content: "Dinner"})
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, shopPackage+"/writer", substrate.ChatInput{Message: "Title my menu"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if tools := toolNamesSent(t, fake.requestsOf("writer")[0]); len(tools) != 0 {
+		t.Fatalf("agent with no tools sent %v", tools)
 	}
 	save := fakeTurn{calls: []fakeCall{{"threadtask", `{"op":"save","name":"menu","goal":"Plan dinner","next":"Pick fruit","artifact":"rice and lentils"}`}}}
 	list := fakeTurn{calls: []fakeCall{{"threadtask", `{"op":"list"}`}}}

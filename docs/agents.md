@@ -600,10 +600,14 @@ See the [harness roadmap](plans/agent-harness.md) for the limits of a run.
 ### Work across turns
 
 A chat about dinner uses the same tools for keeping track of work as a
-research or software project. Every ordinary agent gets `threadtask`,
+research or software project. An agent with tools also gets `threadtask`,
 a host function that can only reach its own tasks in the current thread.
-A policy judge remains tool-free. The agent can save a goal with a short
-name, update it by name, and recover the latest 20 tasks with `list`.
+An agent with no other tools can opt in by declaring
+`substrate.reamde.dev/core/threadtask`. Otherwise its model receives
+no tools. A policy judge remains tool-free.
+
+The agent can save a goal with a short name, update it by name, and
+recover the latest 20 tasks with `list`.
 For example, a meal planner can call
 
 ```json
@@ -639,7 +643,10 @@ The runtime presents the credential to that service. Granting a calendar
 lookup, for example, gives the agent the result of that operation. It
 doesn't give the agent the bearer token, enable other tools or copy a
 secret into a shell. A [sandbox connection](agent-sandbox.md) uses
-**Register environment** to switch to the same grant rules.
+**Register environment** to switch to the same grant rules. From then
+on, the worker needs both an enabled environment and a matching grant.
+Deleting the environment keeps the connection closed, even after garbage
+collection removes the deleted record.
 
 ### Tool review
 
@@ -656,9 +663,16 @@ Only the person can change it, outside an active turn. An omitted
 | Auto | `auto` | Run permitted reads and writes, including operations with explicit standing consent. |
 
 These choices apply across native tools, functions and MCP. Child agents
-inherit the choice and keep their own grants. Navigating the tool catalog,
-reading evidence already returned to the run, asking a question, waiting
-and stopping a desktop remain available without additional chat prompts.
+inherit the current choice from the original chat, including when an
+answer or background job resumes them. Approval cards appear in that
+chat. Each pending query reserves a share of the run's row budget so
+several queries can wait for approval at once. A turn an app starts or
+joins still needs a decision for sandbox actions covered by the person's
+standing consent, even when the app has full access.
+
+Navigating the tool catalog, reading evidence already returned to the
+run, asking a question, waiting and stopping a desktop remain available
+without additional chat prompts.
 A voice shortcut that needs review directs the agent through the full
 chat loop or asks the person to continue in chat. Mandatory review
 still applies. Increasing [effort](#chat-effort) changes
