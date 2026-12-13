@@ -1,17 +1,10 @@
-/** An agent's reply as blocks and inline runs: the small markdown subset
- * models actually write (paragraphs, bullet and numbered lists, headings,
- * fenced code, `code`, **bold** and [links](…)), plus record paths, which the
- * agent is told to name records by and which render as the record itself.
- *
- * Deliberately a subset and deliberately inert: the text is model-authored,
- * so nothing here produces HTML — the component renders runs as elements,
- * and anything this does not recognise stays the text it was. */
+/** Chat Markdown and record references. Model-authored HTML stays text. */
 
 import { splitRecordPath } from "@/lib/record-path"
 
 export type Inline =
   | { type: "text"; text: string }
-  | { type: "strong"; runs: Inline[] }
+  | { type: "strong" | "emphasis" | "strike"; runs: Inline[] }
   | { type: "code"; text: string }
   | { type: "record"; kind: string; id: string; text: string }
   /** A web page: `href` is always an `http:` or `https:` URL. */
@@ -19,9 +12,19 @@ export type Inline =
 
 export type Block =
   | { type: "paragraph"; lines: Inline[][] }
-  | { type: "heading"; runs: Inline[] }
-  | { type: "list"; ordered: boolean; items: Inline[][] }
-  | { type: "code"; text: string }
+  | { type: "heading"; level: number; runs: Inline[] }
+  | { type: "list"; ordered: boolean; start: number; items: ListItem[] }
+  | { type: "code"; text: string; language?: string }
+  | { type: "quote"; blocks: Block[] }
+  | { type: "thematicBreak" }
+  | {
+      type: "table"
+      header: Inline[][]
+      rows: Inline[][][]
+      align: ("start" | "center" | "end")[]
+    }
+
+type ListItem = { checked?: boolean; blocks: Block[] }
 
 /** A record path in prose: a dotted authority or `~`, the repository's own
  * (decision record 0259), a package, a kind name and an id. The lookbehind
@@ -212,141 +215,414 @@ function linkAt(
 
 /** One line's inline runs. */
 export function inlineRuns(line: string): Inline[] {
-  return runsOf(line, false)
-}
-
-/** Inside bold, links, code and record paths are read; bold does not nest. */
-function runsOf(line: string, inBold: boolean): Inline[] {
   const out: Inline[] = []
+  const open: { mark: string; runs: Inline[] }[] = []
   const pairs = bracketPairs(line)
   const work = scanBudget(line)
+  const autolink = /<(https?:\/\/[^<>\s]+)>/iy
+  const codeEnds = new Map<number, number>()
+  const previousCode = new Map<number, number>()
+  for (const { index, 0: mark } of line.matchAll(/`+/g)) {
+    const previous = previousCode.get(mark.length)
+    if (previous !== undefined) codeEnds.set(previous, index)
+    previousCode.set(mark.length, index)
+  }
+
   let plain = 0
-  const take = (run: Inline, from: number) => {
-    if (from > plain) out.push(...withRecords(line.slice(plain, from)))
-    out.push(run)
+  const current = () => open.at(-1)?.runs ?? out
+  const flush = (end: number) => {
+    if (plain >= end) return
+    const text = line.slice(plain, end).replace(/\\([*_~`|\\<[])/g, "$1")
+    current().push(...withRecords(text))
+  }
+  const unwind = () => {
+    const frame = open.pop()!
+    current().push({ type: "text", text: frame.mark }, ...frame.runs)
   }
   let i = 0
   while (i < line.length) {
     const c = line[i]
+    if (c === "\\" && line[i + 1] && "*_~`|\\<[".includes(line[i + 1])) {
+      i += 2
+      continue
+    }
     if (c === "`") {
-      const end = line.indexOf("`", i + 1)
-      if (end > i + 1) {
-        const text = line.slice(i + 1, end)
+      const width = line.slice(i).match(/^`+/)![0].length
+      const end = codeEnds.get(i)
+      if (end !== undefined) {
+        flush(i)
+        const raw = line.slice(i + width, end)
+        const text =
+          raw.startsWith(" ") && raw.endsWith(" ") && raw.trim()
+            ? raw.slice(1, -1)
+            : raw
         const path = recordPathOf(text)
-        take(
-          path ? { type: "record", ...path, text } : { type: "code", text },
-          i
+        current().push(
+          path ? { type: "record", ...path, text } : { type: "code", text }
         )
-        i = plain = end + 1
+        i = plain = end + width
         continue
       }
-    } else if (c === "*" && line[i + 1] === "*" && !inBold) {
-      const end = line.indexOf("*", i + 2)
-      if (end > i + 2 && line[end + 1] === "*") {
-        take({ type: "strong", runs: runsOf(line.slice(i + 2, end), true) }, i)
-        i = plain = end + 2
+      i += width
+      continue
+    }
+    if (c === "<") {
+      autolink.lastIndex = i
+      const match = autolink.exec(line)
+      if (match) {
+        flush(i)
+        current().push(linkRun(match[1], match[1]))
+        i = plain = autolink.lastIndex
         continue
       }
-    } else if (c === "[" && pairs.has(i)) {
-      const link = linkAt(line, i, pairs.get(i) ?? i, work)
+    } else if (c === "[") {
+      const close = pairs.get(i)
+      const link =
+        close === undefined ? undefined : linkAt(line, i, close, work)
       if (link) {
-        take(link.run, i)
+        flush(i)
+        current().push(link.run)
         i = plain = link.end
         continue
       }
     }
+    if (c === "*" || c === "_" || c === "~") {
+      let end = i + 1
+      while (line[end] === c) end++
+      const width = end - i
+      const before = line[i - 1] ?? " "
+      const after = line[end] ?? " "
+      const inWord =
+        c === "_" && /[\p{L}\p{N}]/u.test(before) && /[\p{L}\p{N}]/u.test(after)
+      if (!inWord && (c === "~" ? width === 2 : width <= 3)) {
+        let left = width
+        if (!/\s/.test(before)) {
+          while (left > 0) {
+            const match = open.findLastIndex(
+              ({ mark }) => mark[0] === c && mark.length <= left
+            )
+            if (match === -1) break
+            flush(i)
+            while (open.length > match + 1) unwind()
+            const { mark, runs } = open.pop()!
+            current().push({
+              type:
+                c === "~"
+                  ? "strike"
+                  : mark.length === 2
+                    ? "strong"
+                    : "emphasis",
+              runs,
+            })
+            left -= mark.length
+            plain = i += mark.length
+          }
+        }
+        if (left > 0 && !/\s/.test(after) && open.length < 24) {
+          flush(i)
+          if (left === 3) open.push({ mark: c.repeat(2), runs: [] })
+          open.push({ mark: c.repeat(left === 3 ? 1 : left), runs: [] })
+          plain = end
+        }
+      }
+      i = end
+      continue
+    }
     i++
   }
-  if (plain < line.length) out.push(...withRecords(line.slice(plain)))
+  flush(line.length)
+  while (open.length > 0) unwind()
   return out
 }
 
-const BULLET = /^\s*[-*•]\s+(.*)$/
-const NUMBERED = /^\s*\d+[.)]\s+(.*)$/
-const HEADING = /^\s*#{1,6}\s+(.*)$/
+const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+|$)(.*)$/
+const FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/
+const CODE_INDENT = /^(?: {4}|\t)/
+const RULE = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/
+const QUOTE = /^ {0,3}> ?/
+const LIST = /^( {0,3})([-*+•]|\d{1,9}[.)])(?:\t| {1,4}(?! )| (?= {4})|$)/
+const TASK = /^\[([ xX])\](?:[ \t]+|$)/
 
-/** The reply as blocks. */
-export function chatBlocks(text: string): Block[] {
+function listMarker(line: string) {
+  const match = LIST.exec(line)
+  if (!match || RULE.test(line)) return undefined
+  const number = parseInt(match[2], 10)
+  return {
+    indent: match[1].length,
+    mark: match[2].at(-1),
+    content: Math.max(match[0].length, match[1].length + match[2].length + 1),
+    ordered: !Number.isNaN(number),
+    number,
+  }
+}
+
+function readList(
+  lines: string[],
+  at: number,
+  first: NonNullable<ReturnType<typeof listMarker>>,
+  depth: number
+) {
+  const items: ListItem[] = []
+  let i = at
+  const sameList = (marker: ReturnType<typeof listMarker>) =>
+    marker?.mark === first.mark && marker.indent < first.content
+
+  while (i < lines.length) {
+    const marker = listMarker(lines[i])
+    if (!marker || !sameList(marker)) break
+    const content = lines[i++].slice(marker.content)
+    const task = TASK.exec(content)
+    const item = [task ? content.slice(task[0].length) : content]
+    // An empty item still has an indentation column after its marker.
+    const padding = " ".repeat(marker.content)
+    while (i < lines.length) {
+      if (!lines[i].trim()) {
+        let next = i + 1
+        while (next < lines.length && !lines[next].trim()) next++
+        if (lines[next]?.startsWith(padding)) {
+          item.push("")
+          i = next
+          continue
+        }
+        if (lines[next] && sameList(listMarker(lines[next]))) i = next
+        break
+      }
+      if (!lines[i].startsWith(padding)) break
+      item.push(lines[i++].slice(marker.content))
+    }
+    items.push({
+      checked: task ? task[1] !== " " : undefined,
+      blocks: parseBlocks(item, depth + 1),
+    })
+  }
+  return {
+    block: {
+      type: "list",
+      ordered: first.ordered,
+      start: first.number,
+      items,
+    } satisfies Block,
+    end: i,
+  }
+}
+
+/** Split on pipes outside code spans, including pipes escaped in prose or code. */
+function tableCells(line: string): string[] {
+  const cells: string[] = []
+  const row = line.trim().replace(/^\|/, "")
+  let start = 0
+  let cell = ""
+  let code = 0
+  for (const { index, 0: token } of row.matchAll(/\\[^\n]|`+|\|/g)) {
+    cell += row.slice(start, index)
+    start = index + token.length
+    if (token === "|" && code === 0) {
+      cells.push(cell.trim())
+      cell = ""
+    } else {
+      if (token[0] === "`") {
+        if (code === 0) code = token.length
+        else if (code === token.length) code = 0
+      }
+      cell += token === "\\|" ? "|" : token
+    }
+  }
+  if (start < row.length || cell || cells.length === 0) {
+    cells.push((cell + row.slice(start)).trim())
+  }
+  return cells
+}
+
+function readTable(lines: string[], at: number, streaming: boolean) {
+  const delimiter = lines[at + 1]?.trim()
+  if (
+    !lines[at].includes("|") ||
+    (delimiter && !/^[|:\- \t]+$/.test(delimiter))
+  )
+    return
+  const rules = delimiter ? tableCells(delimiter) : []
+  const header = tableCells(lines[at])
+  const complete =
+    header.length === rules.length &&
+    rules.every((rule) => /^:?-+:?$/.test(rule))
+  // A pipe-led header can be drawn while its alignment row arrives.
+  const provisional =
+    streaming &&
+    at >= lines.length - 2 &&
+    lines[at].trimStart().startsWith("|") &&
+    header.some(Boolean)
+  if (!complete && !provisional) return
+  const align = header.map((_, column) => {
+    const rule = complete ? rules[column] : ""
+    return rule.endsWith(":")
+      ? rule.startsWith(":")
+        ? "center"
+        : "end"
+      : "start"
+  })
+  const rows: Inline[][][] = []
+  let i = at + 2
+  // Short rows can expand into many empty cells. Bound the rendered grid.
+  while (
+    lines[i]?.includes("|") &&
+    !QUOTE.test(lines[i]) &&
+    !HEADING.test(lines[i]) &&
+    !FENCE.test(lines[i]) &&
+    !listMarker(lines[i]) &&
+    (rows.length + 1) * header.length <= 20_000
+  ) {
+    const cells = tableCells(lines[i++])
+    rows.push(header.map((_, column) => inlineRuns(cells[column] ?? "")))
+  }
+  return {
+    block: {
+      type: "table",
+      header: header.map(inlineRuns),
+      align,
+      rows,
+    } satisfies Block,
+    end: i,
+  }
+}
+
+function parseBlocks(
+  lines: string[],
+  depth: number,
+  streaming = false
+): Block[] {
+  if (depth >= 24) {
+    return [
+      {
+        type: "paragraph",
+        lines: lines.map((text) => [{ type: "text", text }]),
+      },
+    ]
+  }
   const blocks: Block[] = []
-  const lines = text.replace(/\r\n/g, "\n").split("\n")
   let paragraph: string[] = []
-  let list: { ordered: boolean; items: string[] } | undefined
-
   const flush = () => {
     if (paragraph.length) {
       blocks.push({ type: "paragraph", lines: paragraph.map(inlineRuns) })
       paragraph = []
     }
-    if (list) {
-      blocks.push({
-        type: "list",
-        ordered: list.ordered,
-        items: list.items.map(inlineRuns),
-      })
-      list = undefined
-    }
   }
 
-  for (let i = 0; i < lines.length; i++) {
+  let i = 0
+  while (i < lines.length) {
     const line = lines[i]
-    if (line.trim().startsWith("```")) {
-      flush()
-      const body: string[] = []
-      for (i++; i < lines.length && !lines[i].trim().startsWith("```"); i++) {
-        body.push(lines[i])
-      }
-      blocks.push({ type: "code", text: body.join("\n") })
-      continue
-    }
+    const fence = FENCE.exec(line)
+    const heading = HEADING.exec(line)
+    const quote = QUOTE.exec(line)
+    const marker = listMarker(line)
+    const setext = paragraph.length && /^ {0,3}(=+|-+)[ \t]*$/.exec(line)
     if (!line.trim()) {
       flush()
-      continue
-    }
-    const heading = HEADING.exec(line)
-    if (heading) {
-      flush()
-      blocks.push({ type: "heading", runs: inlineRuns(heading[1]) })
-      continue
-    }
-    const bullet = BULLET.exec(line)
-    const numbered = bullet ? undefined : NUMBERED.exec(line)
-    const item = bullet ?? numbered
-    if (item) {
-      const ordered = Boolean(numbered)
-      if (paragraph.length || (list && list.ordered !== ordered)) flush()
-      list ??= { ordered, items: [] }
-      list.items.push(item[1])
-      continue
-    }
-    if (list) {
-      // An indented continuation belongs to the item above it.
-      if (/^\s+/.test(line) && list.items.length) {
-        list.items[list.items.length - 1] += ` ${line.trim()}`
-        continue
+      i++
+    } else if (paragraph.length === 0 && CODE_INDENT.test(line)) {
+      const body: string[] = []
+      while (
+        i < lines.length &&
+        (CODE_INDENT.test(lines[i]) || !lines[i].trim())
+      ) {
+        const codeLine = lines[i++]
+        body.push(codeLine.trim() ? codeLine.replace(CODE_INDENT, "") : "")
       }
+      while (body.at(-1) === "") body.pop()
+      blocks.push({ type: "code", text: body.join("\n") })
+    } else if (fence && (fence[2][0] === "~" || !fence[3].includes("`"))) {
       flush()
+      const body: string[] = []
+      const close = new RegExp(
+        `^ {0,3}${fence[2][0] === "`" ? "`" : "~"}{${fence[2].length},}[ \\t]*$`
+      )
+      const indent = new RegExp(`^ {0,${fence[1].length}}`)
+      for (i++; i < lines.length && !close.test(lines[i]); i++) {
+        body.push(lines[i].replace(indent, ""))
+      }
+      blocks.push({
+        type: "code",
+        language: fence[3].trim().split(/\s+/, 1)[0] || undefined,
+        text: body.join("\n"),
+      })
+      i++
+    } else if (heading) {
+      flush()
+      blocks.push({
+        type: "heading",
+        level: heading[1].length,
+        runs: inlineRuns(heading[2].replace(/(?:^|[ \t]+)#+[ \t]*$/, "")),
+      })
+      i++
+    } else if (setext) {
+      blocks.push({
+        type: "heading",
+        level: setext[1][0] === "=" ? 1 : 2,
+        runs: inlineRuns(paragraph.join(" ")),
+      })
+      paragraph = []
+      i++
+    } else if (RULE.test(line)) {
+      flush()
+      blocks.push({ type: "thematicBreak" })
+      i++
+    } else if (quote) {
+      flush()
+      const quoted: string[] = []
+      while (i < lines.length && QUOTE.test(lines[i]))
+        quoted.push(lines[i++].replace(QUOTE, ""))
+      blocks.push({ type: "quote", blocks: parseBlocks(quoted, depth + 1) })
+    } else if (
+      marker &&
+      (!paragraph.length || !marker.ordered || marker.number === 1)
+    ) {
+      flush()
+      const { block, end } = readList(lines, i, marker, depth)
+      blocks.push(block)
+      i = end
+    } else {
+      const table = !paragraph.length
+        ? readTable(lines, i, streaming)
+        : undefined
+      if (table) {
+        blocks.push(table.block)
+        i = table.end
+      } else {
+        paragraph.push(line)
+        i++
+      }
     }
-    paragraph.push(line)
   }
   flush()
   return blocks
 }
 
-/** The web pages a reply links, in the order it first links each, once
- * each: the sources a reader may want to open. The text of a page's first
- * link is its title. */
+/** Parse the reply, including the unfinished blocks of a streaming reply. */
+export function chatBlocks(text: string, streaming = false): Block[] {
+  const limit = 200_000
+  const lines = text.slice(0, limit).replace(/\r\n?/g, "\n").split("\n")
+  const blocks = parseBlocks(lines, 0, streaming && text.length <= limit)
+  if (text.length > limit) {
+    blocks.push({
+      type: "paragraph",
+      lines: [[{ type: "text", text: text.slice(limit) }]],
+    })
+  }
+  return blocks
+}
+
+/** The web pages a reply links, in the order it first links each. */
 export function replyLinks(text: string): { href: string; text: string }[] {
   const seen = new Map<string, string>()
   const walk = (runs: Inline[]) => {
     for (const run of runs) {
       if (run.type === "link" && !seen.has(run.href)) {
         seen.set(run.href, run.text)
-      } else if (run.type === "strong") {
+      } else if ("runs" in run) {
         walk(run.runs)
       }
     }
   }
-  for (const block of chatBlocks(text)) {
+  const visit = (block: Block) => {
     switch (block.type) {
       case "paragraph":
         block.lines.forEach(walk)
@@ -355,9 +631,17 @@ export function replyLinks(text: string): { href: string; text: string }[] {
         walk(block.runs)
         break
       case "list":
-        block.items.forEach(walk)
+        block.items.forEach((item) => item.blocks.forEach(visit))
+        break
+      case "quote":
+        block.blocks.forEach(visit)
+        break
+      case "table":
+        block.header.forEach(walk)
+        block.rows.forEach((row) => row.forEach(walk))
         break
     }
   }
+  chatBlocks(text).forEach(visit)
   return [...seen].map(([href, text]) => ({ href, text }))
 }

@@ -305,6 +305,18 @@ describe("links", () => {
 })
 
 describe("blocks", () => {
+  it("keeps a tab after a list marker and a lightly indented sibling", () => {
+    expect(chatBlocks("-\tone\n - two")).toMatchObject([
+      {
+        type: "list",
+        items: [
+          { blocks: [{ type: "paragraph", lines: [[{ text: "one" }]] }] },
+          { blocks: [{ type: "paragraph", lines: [[{ text: "two" }]] }] },
+        ],
+      },
+    ])
+  })
+
   it("reads paragraphs, lists, headings and code", () => {
     const blocks = chatBlocks(
       [
@@ -332,12 +344,17 @@ describe("blocks", () => {
     ])
     const bullets = blocks[1]
     expect(bullets.type === "list" && bullets.ordered).toBe(false)
-    expect(bullets.type === "list" && bullets.items[0]).toEqual([
-      { type: "strong", runs: [{ type: "text", text: "one" }] },
-    ])
-    expect(bullets.type === "list" && bullets.items[1]).toEqual([
-      { type: "text", text: "two continued" },
-    ])
+    expect(bullets.type === "list" && bullets.items[0].blocks[0]).toEqual({
+      type: "paragraph",
+      lines: [[{ type: "strong", runs: [{ type: "text", text: "one" }] }]],
+    })
+    expect(bullets.type === "list" && bullets.items[1].blocks[0]).toEqual({
+      type: "paragraph",
+      lines: [
+        [{ type: "text", text: "two" }],
+        [{ type: "text", text: "continued" }],
+      ],
+    })
     const numbered = blocks[2]
     expect(numbered.type === "list" && numbered.ordered).toBe(true)
     const code = blocks[4]
@@ -358,13 +375,38 @@ describe("blocks", () => {
       { type: "text", text: " " },
       { type: "link", href: "https://example.com/", text: "x" },
     ])
-    expect(list.type === "list" && list.items[1]).toEqual([
-      { type: "strong", runs: [{ type: "text", text: "b" }] },
-    ])
+    expect(list.type === "list" && list.items[1].blocks[0]).toEqual({
+      type: "paragraph",
+      lines: [[{ type: "strong", runs: [{ type: "text", text: "b" }] }]],
+    })
   })
 })
 
 describe("replyLinks", () => {
+  it("finds sources inside table cells, quotes, and nested task lists", () => {
+    expect(
+      replyLinks(
+        [
+          "| [Table](https://example.com/table) |",
+          "| --- |",
+          "",
+          "> + Task list",
+          ">   - [x] *[Nested](https://example.com/nested)*",
+          "",
+          "<https://example.com/angle>",
+          "",
+          "~~~",
+          "[Code](https://example.com/code)",
+          "~~~",
+        ].join("\n")
+      )
+    ).toEqual([
+      { href: "https://example.com/table", text: "Table" },
+      { href: "https://example.com/nested", text: "Nested" },
+      { href: "https://example.com/angle", text: "https://example.com/angle" },
+    ])
+  })
+
   it("lists each page a reply links once, in the order it first cites it", () => {
     expect(
       replyLinks(
