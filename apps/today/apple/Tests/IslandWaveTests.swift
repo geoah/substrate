@@ -61,6 +61,95 @@ private struct TestProjectPickerHarness: View {
 /// - all 5 canonical `IslandSheetRoute`s lay out cleanly across width tiers on `IslandSheetFrame`
 @MainActor
 @Suite struct IslandWaveTests {
+    @Test func inspectorShowsOneCurrentStepAndNeverPromotesAWaitingStep() {
+        let page = TaskPage(id: "receipt", title: "Confirm checkout", card: .init(id: "receipt", details: "Read the test plan."))
+        var work = ContextAttachment(
+            id: "work-receipt", phase: .live, badge: "Ready", title: page.title, summary: "Waiting for staging.",
+            links: [.init(id: "notes", label: "Test notes", url: "https://example.com/notes")],
+            sections: [.init(id: "work-next", title: "Next step", body: "Capture a receipt.\n\nInclude the order number.")])
+        func overview() -> TaskInspectorOverview {
+            .init(page: page, context: .init(id: page.id, attachments: [work], summary: "Earlier prep"))
+        }
+        #expect(overview().text(expanded: false) == "Capture a receipt.")
+        #expect(overview().text(expanded: true) == work.sections[0].body)
+        #expect(overview().source?.label == "Test notes")
+        work.badge = "Waiting"
+        #expect(overview().summary == "Waiting for staging.")
+        work.summary = nil
+        #expect(overview().summary == "Read the test plan.")
+    }
+
+    @Test func inspectorAvoidsRepeatingTheHeaderAndPreservesTheOriginalSource() {
+        var page = TaskPage(id: "t", title: "Review draft", line: "Due today", card: .init(id: "t", details: "Due today"))
+        page.card.links = [.init(id: "origin", title: "Mail", label: "Open mail", url: "https://example.com/mail")]
+        let context = TaskInlineContext(id: page.id, links: [.init(id: "other", label: "Another record", record: "other")], summary: "  Review draft ")
+        let overview = TaskInspectorOverview(page: page, context: context)
+        #expect(overview.summary == nil)
+        #expect(overview.source?.url == "https://example.com/mail")
+        #expect(TaskInspectorOverview(page: page, context: nil).summary == nil)
+    }
+
+    @Test func taskSectionsSeparateWorkFromReferencesAndCountEachDestinationOnce() {
+        let project = "providers.substrate.reamde.dev/github/pullrequest/receipt"
+        let task = TaskPage(id: "checkout", title: "Investigate checkout", card: .init(id: "checkout"))
+        let notes = "https://example.com/notes"
+        let pr = "https://github.com/acme/web/pull/42"
+        let report = "https://example.com/report"
+        let work = ContextAttachment(
+            id: "work-checkout", phase: .live, title: task.title, summary: "Start with the latest run.",
+            links: [
+                .init(id: "primary", label: "Notes", url: notes),
+                .init(id: "repo", label: "Receipt", kind: .pr, url: pr, record: project),
+                .init(id: "diff", label: "Duplicate PR", kind: .pr, url: pr),
+                .init(id: "report", label: "Daily report", url: report),
+                .init(id: "empty", label: "No destination"),
+            ],
+            sources: [project, TodayKinds.task + "/checkout"],
+            citations: [.init(index: 2, title: "Report", path: "example.com/mail/thread/billing", url: report)])
+        var page = task
+        page.card.related = [
+            .init(id: "step:a", kind: .task, title: "Collect logs", opens: .task("a")),
+            .init(id: "duplicate", kind: .task, title: "Collect logs", opens: .task("a")),
+            .init(id: "origin:x", kind: .slack, title: "Notes", url: notes),
+        ]
+        let context = TaskInlineContext(id: page.id, attachments: [work], links: [.init(id: "old", label: "Old", url: "https://example.com/old")])
+        let overview = TaskInspectorOverview(page: page, context: context)
+        let sections = TaskInspectorSections(page: page, overview: overview, context: context, sessions: [])
+        #expect(overview.source?.url == notes)
+        #expect(sections.related.map(\.id) == ["step:a"])
+        #expect(sections.relatedLinks.map(\.url) == [pr])
+        #expect(sections.references.map(\.url) == [report])
+        #expect(sections.references.first?.index == 2)
+        #expect(!sections.hasExplanation)
+    }
+
+    @Test func taskExplanationPreservesProofButSkipsRepeatedTextAndEmptySections() {
+        var page = TaskPage(id: "t", title: "Fix checkout", card: .init(id: "t"))
+        func sections() -> TaskInspectorSections {
+            .init(page: page, overview: .init(page: page, context: nil), context: nil, sessions: [])
+        }
+        #expect(!sections().hasExplanation)
+        #expect(sections().related.isEmpty && sections().references.isEmpty && sections().notes.isEmpty)
+        page.suggestion = .init(
+            id: page.id, title: page.title, origin: "From notes", quote: "Check the test log.",
+            fade: .init(level: 0, label: ""), options: .empty, pending: false)
+        page.suggestion?.proof = "Can you check the first failure?"
+        #expect(sections().quote == nil)
+        #expect(sections().proof == "Can you check the first failure?")
+        #expect(sections().hasExplanation)
+    }
+
+    @Test func inspectorKeepsTimeSensitiveActionsOutsideTheDisclosure() {
+        for state in [TaskCard.PrepCard.State.requested, .countdown, .executing, .failed] {
+            #expect(TaskInspectorOverview.needsAttention(TaskCard.PrepCard(taskID: "t", state: state)))
+        }
+        #expect(!TaskInspectorOverview.needsAttention(TaskCard.PrepCard(taskID: "t", state: .none)))
+        for state in [ReplyCard.State.counting, .sending, .doubt] {
+            #expect(TaskInspectorOverview.needsAttention(ReplyCard(id: "t", state: state, ask: .init())))
+        }
+        #expect(!TaskInspectorOverview.needsAttention(ReplyCard(id: "t", ask: .init())))
+    }
+
     @Test func imagePreviewKeepsThePixelsAndDropsImportedMetadata() throws {
         let pixels = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
         let pixel = try #require(TaskEvidenceControls.decode(pixels))
@@ -786,19 +875,23 @@ private struct TestProjectPickerHarness: View {
         #expect(nowMeasured.width <= 402 && nowMeasured.height > 0)
 
         for width: CGFloat in [402, 680] {
-            let dayChatPanel = IslandChatPanel(about: nil, subtitle: "Thu 19 Nov", onOpenSettings: {}, close: {}) {
-                Text("Day chat body")
-                    .padding()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
+            let dayChatPanel = IslandChatPanel(
+                about: nil, subtitle: "Thu 19 Nov", onOpenSettings: {}, close: {},
+                conversation: {
+                    Text("Day chat body")
+                        .padding()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                })
             let dayMeasured = Self.size(dayChatPanel, width: width)
             #expect(dayMeasured.width <= width && dayMeasured.height >= 320)
 
-            let scopedPanel = IslandChatPanel(about: "Review Wei's refactor, PR 4188", close: {}) {
-                Text("Conversation body")
-                    .padding()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
+            let scopedPanel = IslandChatPanel(
+                about: "Review Wei's refactor, PR 4188", close: {},
+                conversation: {
+                    Text("Conversation body")
+                        .padding()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                })
             let scopedMeasured = Self.size(scopedPanel, width: width)
             #expect(scopedMeasured.width <= width && scopedMeasured.height >= 320)
         }

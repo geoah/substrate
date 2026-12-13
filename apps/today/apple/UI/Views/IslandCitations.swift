@@ -325,7 +325,6 @@ struct IslandReferenceItem: Identifiable, Hashable {
 /// and external destinations render as `IslandExternalLinkChip`, one per line.
 struct IslandCitationsDisclosure: View {
     @Environment(\.sizes) private var sizes
-    @Environment(\.pane) private var pane
 
     var citations: [ProjectBrief.Citation] = []
     var links: [ContextAttachment.Link] = []
@@ -373,29 +372,41 @@ struct IslandCitationsDisclosure: View {
                 .buttonStyle(.plain)
 
                 if isOpen {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(items) { item in
-                            if let path = item.path, !path.isEmpty, RecordReference(path: path) != nil {
-                                IslandRecordLinkPill(
-                                    index: item.index,
-                                    path: path,
-                                    title: item.title,
-                                    url: item.url,
-                                    sourceTab: sourceTab
-                                )
-                            } else {
-                                IslandExternalLinkChip(
-                                    index: item.index,
-                                    label: item.title,
-                                    symbol: item.symbol,
-                                    subtitle: item.subtitle ?? item.url,
-                                    disabled: (item.url ?? "").isEmpty && (item.path ?? "").isEmpty
-                                ) {
-                                    if let url = item.url, !url.isEmpty {
-                                        pane.openURL(url)
-                                    }
-                                }
-                            }
+                    IslandReferenceList(items: items, sourceTab: sourceTab)
+                }
+            }
+        }
+    }
+}
+
+/// The destinations can also live inside a task's own disclosure, without
+/// a second "References" heading or another tap to open it.
+struct IslandReferenceList: View {
+    @Environment(\.pane) private var pane
+    var items: [IslandReferenceItem]
+    var sourceTab: IslandTab
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(items) { item in
+                if let path = item.path, !path.isEmpty, RecordReference(path: path) != nil {
+                    IslandRecordLinkPill(
+                        index: item.index,
+                        path: path,
+                        title: item.title,
+                        url: item.url,
+                        sourceTab: sourceTab
+                    )
+                } else {
+                    IslandExternalLinkChip(
+                        index: item.index,
+                        label: item.title,
+                        symbol: item.symbol,
+                        subtitle: item.subtitle ?? item.url,
+                        disabled: (item.url ?? "").isEmpty && (item.path ?? "").isEmpty
+                    ) {
+                        if let url = item.url, !url.isEmpty {
+                            pane.openURL(url)
                         }
                     }
                 }

@@ -1203,7 +1203,7 @@ struct ChiefOfStaffUITests {
         let openPRAction = try #require(ctx.actions.first { $0.id == "open-pr" })
         #expect(openPRAction.label.hasPrefix("PR #116573: Ownership:"))
         #expect(openPRAction.label.hasSuffix("…"))
-        #expect(ctx.actions.contains { $0.id == "ask-legacy" && $0.label == "Ask Moss" })
+        #expect(ctx.mossThreadAction?.id == "ask-legacy")
 
         let mossConv = try #require(ctx.conversations.first { $0.provider == LinkedAgentThread.Provider.moss })
         #expect(mossConv.chatDoor?.thread == "thr-moss-1")

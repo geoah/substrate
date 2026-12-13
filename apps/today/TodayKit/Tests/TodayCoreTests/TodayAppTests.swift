@@ -2555,7 +2555,7 @@ struct ReadTests {
         guard case let .meeting(meeting) = page("11:30", .meeting("tomas")) else { return #expect(Bool(false)) }
         #expect(meeting.card.moss?.title == "Ask Moss about this meeting")
         guard case let .task(task) = page("11:30", .task("p-vendor")) else { return #expect(Bool(false)) }
-        #expect(task.card.moss?.title == "Ask Moss about this task" && task.card.moss?.chat?.name == "Verify the safety vendor endpoint claims")
+        #expect(task.card.moss?.title == "Moss thread" && task.card.moss?.chat?.name == "Verify the safety vendor endpoint claims")
         guard case let .person(person) = page("11:30", .person(TodayFixtures.person("tomas"))) else { return #expect(Bool(false)) }
         #expect(person.moss?.title == "Ask Moss about Tomas")
     }

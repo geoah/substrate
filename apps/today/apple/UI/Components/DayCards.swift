@@ -261,7 +261,9 @@ struct SuggestedEvidenceView: View {
 /// assistant's one objection, and its own Save where it is drawn alone.
 struct SuggestedAnswersView: View {
     @Environment(\.sizes) private var sizes
+    @Environment(\.pane) private var pane
     var item: SuggestedItem
+    var compact = false
     /// The field under "Bad suggestion" has the keyboard.
     @State private var typing = false
 
@@ -274,7 +276,29 @@ struct SuggestedAnswersView: View {
         ChipsView(chips: item.chips)
         if let evidence = item.evidence { SuggestedEvidenceView(evidence: evidence) }
         if let doubt = item.doubt { NoteText(doubt) }
-        OptionListView(item.options)
+        if compact {
+            Menu {
+                ForEach(item.options.rows) { option in
+                    Button {
+                        pane.send(option.command)
+                    } label: {
+                        if option.selected {
+                            Label(option.name, systemImage: "checkmark")
+                        } else {
+                            Text(option.name)
+                        }
+                    }
+                }
+            } label: {
+                Text(item.options.selected?.name ?? "Respond to suggestion")
+            }
+            .buttonStyle(.today(.small))
+            .accessibilityLabel("Respond to suggestion")
+            .accessibilityValue(item.options.selected?.name ?? "No answer selected")
+            if let line = item.options.selected?.line { NoteText(line) }
+        } else {
+            OptionListView(item.options)
+        }
         // What is typed about a suggestion and the Save that keeps it are one part of the card: while the field
         // has the keyboard all of it stays in view over the keyboard, as a reply's field does with its Send.
         if let other = item.other {
@@ -302,7 +326,9 @@ struct SuggestedAnswersView: View {
             .background(.mossFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         // Its Save, where it is not drawn with the field above.
-        if item.other == nil || item.objection != nil, let save = item.save { SaveRowView(row: save) }
+        if item.other == nil || item.objection != nil, let save = item.save, !compact || item.options.selected != nil || save.saved != nil {
+            SaveRowView(row: save)
+        }
     }
 }
 

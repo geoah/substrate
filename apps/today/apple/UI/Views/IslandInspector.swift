@@ -3,6 +3,167 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
+/// One current explanation and a direct way back to the source. The rest
+/// of the record stays available under the task's own disclosure.
+struct TaskInspectorOverview {
+    let work: ContextAttachment?
+    let summary: String?
+    let source: ContextAttachment.Link?
+
+    init(page: TaskPage, context: TaskInlineContext?) {
+        let work = context?.attachments.first { $0.id == "work-\(page.id)" && $0.phase == .live && $0.status == .ready }
+        self.work = work
+        let next = work?.badge == "Ready" ? work?.sections.first { $0.id == "work-next" }?.body : nil
+        let candidates = [
+            next, work?.summary, work == nil ? context?.summary : nil, page.card.details,
+            page.suggestion?.quote, page.suggestion?.proof, page.card.why,
+        ]
+        summary = candidates.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty && $0 != page.title && $0 != page.line && $0 != page.card.closure?.reason }
+
+        let reply = page.suggestion?.reply ?? page.card.reply
+        let origins = (page.suggestion?.links ?? []) + page.card.links + (reply?.ask.links ?? [])
+        if let link = origins.first(where: { !$0.url.isEmpty && $0.title != "Record" }) {
+            source = .init(id: link.id, label: link.title, url: link.url)
+        } else if let link = (work?.links ?? context?.links)?.first(where: {
+            $0.kind != .session && ($0.url?.isEmpty == false || $0.record?.isEmpty == false)
+        }) {
+            // Only use a diff matched to the exact PR and task version by TaskReview.
+            // The PR record remains accessible in More details.
+            if let review = context?.review, link.record == review.record,
+                let diff = work?.actions.first(where: { $0.id == "work-diff" && $0.kind == .openurl }),
+                let url = diff.url, url == (link.url ?? "") + "/files"
+            {
+                source = .init(id: diff.id, label: "View changes", kind: .pr, url: url)
+            } else {
+                source = link
+            }
+        } else {
+            source = origins.first(where: { !$0.url.isEmpty }).map { .init(id: $0.id, label: $0.title, url: $0.url) }
+        }
+    }
+
+    var actions: [ContextAttachment.Action] {
+        (work?.actions ?? []).filter { action in
+            if TaskInlineContext.isMossThreadAction(action) { return false }
+            if action.kind == .openurl, let url = action.url, source?.record == nil, source?.url == url { return false }
+            return true
+        }
+    }
+
+    func text(expanded: Bool) -> String? {
+        guard !expanded, let summary else { return summary }
+        // Markdown renders a view per block, so a line limit alone still draws every paragraph.
+        return summary.split(whereSeparator: \.isNewline).first.map(String.init)
+    }
+
+    static func needsAttention(_ prep: TaskCard.PrepCard) -> Bool {
+        switch prep.state {
+        case .requested, .countdown, .executing, .failed: true
+        case .ready, .none, .approved, .dismissed: false
+        }
+    }
+
+    static func needsAttention(_ reply: ReplyCard) -> Bool {
+        reply.notice != nil || reply.field?.text.isEmpty == false || [.counting, .sending, .doubt].contains(reply.state)
+    }
+}
+
+/// Each destination belongs to one list, even when it arrives through a
+/// task, a work card and a numbered citation. The primary link stays above.
+struct TaskInspectorSections {
+    var reason: String?
+    var quote: String?
+    var proof: String?
+    var related: [RelatedRecord] = []
+    var relatedLinks: [IslandReferenceItem] = []
+    var references: [IslandReferenceItem] = []
+    var workSummary: String?
+    var notes: [ContextAttachment.Section] = []
+
+    init(page: TaskPage, overview: TaskInspectorOverview, context: TaskInlineContext?, sessions: [AgentSession]) {
+        let card = page.card
+        let suggestion = page.suggestion
+        let work = overview.work
+        var shown = Set([page.title, page.line, overview.summary, suggestion?.waiting, suggestion?.doubt].compactMap { $0 })
+        func additional(_ value: String?) -> String? {
+            guard let text = value?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, shown.insert(text).inserted else { return nil }
+            return text
+        }
+        reason = additional(suggestion?.options.rows.first(where: \.suggested)?.reason) ?? additional(card.why)
+        proof = additional(suggestion?.proof ?? suggestion?.reply?.ask.quote)
+        quote = additional(suggestion?.quote)
+        if let work {
+            notes = work.sections.filter { section in
+                if sessions.contains(where: { section.id == "session-" + $0.id }) { return false }
+                return additional(section.body) != nil || section.copyable
+            }
+            workSummary = additional(work.summary)
+        }
+
+        var paths = Set(sessions.map(\.path))
+        var urls = Set(sessions.compactMap(\.url))
+        paths.insert(TodayKinds.task + "/" + page.id)
+        for pr in context?.openPullRequests ?? [] {
+            if let record = pr.record { paths.insert(record) }
+            if let url = pr.url { urls.insert(url) }
+        }
+        if let record = overview.source?.record { paths.insert(record) }
+        if let url = overview.source?.url { urls.insert(url) }
+        if let context, context.evidenceTarget != nil {
+            for file in context.evidenceFiles { paths.insert(TodayKinds.evidenceFile + "/" + file.id) }
+        }
+        let steps = Set(card.steps?.items.map(\.id) ?? [])
+        for id in steps { paths.insert(TodayKinds.task + "/" + id) }
+        var routes = Set<TodayRoute>()
+        var links = work?.links ?? []
+        // The inline context also aggregates older attachments. When a live
+        // card exists, include only the task's own additional links from it.
+        for link in context?.links ?? [] where work == nil || link.id.hasPrefix("origin-") || link.id.hasPrefix("artifact-") || link.id.hasPrefix("task-url-") {
+            links.append(link)
+        }
+        for link in card.links + (suggestion?.links ?? []) {
+            links.append(.init(id: "source-" + link.id, label: link.title, url: link.url))
+        }
+        for row in card.related {
+            if row.id.hasPrefix("session:"), sessions.contains(where: { "session:" + $0.id == row.id }) { continue }
+            if case let .task(id) = row.opens, steps.contains(id) || id == page.id { continue }
+            if let route = row.opens, !routes.insert(route).inserted { continue }
+            if let url = row.url, !url.isEmpty, row.opens == nil {
+                let kind: ContextAttachment.Link.Kind = row.kind == .githubPR ? .pr : .other
+                links.append(.init(id: row.id, label: row.title, kind: kind, url: url))
+            } else if row.opens == nil, row.id.hasPrefix("origin:") || row.id.hasPrefix("artifact:"),
+                let path = row.id.split(separator: ":", maxSplits: 1).last.map(String.init), RecordReference(path: path) != nil
+            {
+                links.append(.init(id: row.id, label: row.title, kind: row.kind == .githubPR ? .pr : .other, record: path))
+            } else {
+                related.append(row)
+                if let url = row.url { urls.insert(url) }
+            }
+        }
+        let workLinks = links.filter { $0.kind == .pr || $0.kind == .session }
+        let sources = (work?.sources ?? []).filter { RecordReference(path: $0) != nil }
+        let items = IslandReferenceItem.build(citations: work?.citations ?? [], links: links, sources: sources)
+        for item in items {
+            let path = item.path.flatMap { RecordReference(path: $0) == nil ? nil : $0 }
+            let url = item.url.flatMap { $0.isEmpty ? nil : $0 }
+            guard path != nil || url != nil else { continue }
+            let freshPath = path.map { paths.insert($0).inserted } ?? true
+            let freshURL = url.map { urls.insert($0).inserted } ?? true
+            guard freshPath && freshURL else { continue }
+            if workLinks.contains(where: { (path != nil && $0.record == path) || (url != nil && $0.url == url) })
+                || path?.hasPrefix(TodayKinds.task + "/") == true || path?.hasPrefix(TodayKinds.session + "/") == true
+            {
+                relatedLinks.append(item)
+            } else {
+                references.append(item)
+            }
+        }
+    }
+
+    var hasExplanation: Bool { reason != nil || proof != nil || quote != nil || workSummary != nil }
+}
+
 /// Content-hugging or scrollable `IslandSheetFrame` inspector used across every tab whenever the user taps
 /// a task, meeting, approval, agent session, priority rule, Moss settings, or linked record (`project`, `person`, etc.).
 ///
@@ -10,7 +171,7 @@ import TodayCore
 /// 1. Declarative `ViewThatFits` sizing in `.popup` mode and full-height scrolling in `.nativeSheet` mode.
 /// 2. One unified header (eyebrow + back/close glass controls, 32pt record badge, real title, trailing primary action).
 /// 3. Strict provenance: every shown item is either linked to a real record (`›` / `↗`) or clearly marked with `✨`.
-/// 4. Three clear sections — Top-level info, Related records, Actions — plus an explicit per-route `✨ Chat with Moss` footer.
+/// 4. Tasks pair Moss and T3 controls. Other records keep their conversation footer.
 struct IslandDetailPanel: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
@@ -44,6 +205,7 @@ struct IslandDetailPanel: View {
     private var showsFooter: Bool {
         switch detail {
         case .mossSettings, .playbooks, .route(.priorities): false
+        case .route(.task(let id)): app.island.taskContexts[id] == nil
         default: true
         }
     }
@@ -113,15 +275,21 @@ struct IslandDetailPanel: View {
             case let (.task, .task(task)):
                 let symbol = "checklist"
                 let urgent = task.card.chips.pills.contains { $0.kind == .urgent }
-                let tone: IslandTypeBadge.Tone = task.suggestion != nil ? .moss : (urgent ? .urgent : .neutral)
-                let eyebrow = task.eyebrow.map { "Task · \($0)" } ?? (task.suggestion != nil ? "✨ Suggested task" : "Task")
+                let tone: IslandTypeBadge.Tone = urgent ? .urgent : .neutral
+                let chip = task.suggestion?.chips.project ?? task.card.chips.project
+                let label = task.eyebrow ?? (task.suggestion == nil ? "Task" : "Suggested")
+                let eyebrow = chip.flatMap { $0.suggested ? nil : "\(label) · \($0.name)" } ?? label
                 return HeaderInfo(
                     eyebrow: eyebrow,
                     title: task.title,
                     subtitle: task.line,
                     lead: AnyView(IslandTypeBadge(symbol: symbol, tone: tone, size: 32, sparkle: task.suggestion != nil)),
                     trailing: AnyView(
-                        Group {
+                        HStack(spacing: 8) {
+                            if let suggestion = task.suggestion, suggestion.told == nil, suggestion.chosen == nil, task.tick != nil {
+                                let buttons = OpenTasksPage.Row.suggestedButtons(taskID: task.id, title: task.title)
+                                IslandRowActionButton(button: buttons.dismiss, symbol: Symbol.thumbsDown.systemName, role: .secondary)
+                            }
                             if let tick = task.tick { PaneButton(tick, small: true) }
                         }))
 
@@ -934,68 +1102,85 @@ struct IslandDetailPanel: View {
         )
     }
 
-    // MARK: - Task Detail (1. Info, 2. Related records, 3. Actions)
+    // MARK: - Task detail
 
     private func taskDetail(_ page: TaskPage, runs: [AgentRunPresentation]) -> some View {
         let card = page.card
         let scope = "page:" + page.id
         let flagDoor = "door:\(scope):flag"
-        let linkRows = taskRelatedRows(taskID: page.id, card: card, suggestion: page.suggestion)
-        let taskScheduled = card.scheduledActions.isEmpty ? (app.island.scheduledActionsByTask[page.id] ?? []) : card.scheduledActions
+        let detailsID = "task-details:" + page.id
+        let expanded = state.isOpen(detailsID)
         let taskContext = app.island.taskContexts[page.id]
-        let contextSessions = taskContext?.sessions ?? []
-        let contextSessionIDs = Set(contextSessions.map(\.id))
+        let overview = TaskInspectorOverview(page: page, context: taskContext)
+        let taskScheduled = card.scheduledActions.isEmpty ? (app.island.scheduledActionsByTask[page.id] ?? []) : card.scheduledActions
         let taskSessions =
-            contextSessions
-            + app.island.sessions.filter { session in
-                !contextSessionIDs.contains(session.id) && (app.island.sessionTasks[session.id] ?? []).contains { $0.id == page.id }
+            taskContext?.sessions
+            ?? app.island.sessions.filter { session in
+                !session.putAway && (app.island.sessionTasks[session.id] ?? []).contains { $0.id == page.id }
             }
-        let nonChatActions = nonChatActions(card.actions)
-        let inlineDoors = card.doors.filter { $0.id != "project" }
-        let hasInlineControls = !inlineDoors.isEmpty || card.holding?.door != nil || card.brief?.first == false
+        let workItems = TaskOpenItem.items(taskContext)
+        let source = overview.source.flatMap { link in
+            let visible =
+                taskContext?.openPullRequests.contains {
+                    (link.url != nil && $0.url == link.url) || (link.record != nil && $0.record == link.record)
+                } ?? false
+            return visible ? nil : link
+        }
         let projectChip = page.suggestion?.chips.project ?? card.chips.project
-        let assignedProjectID: String? = (projectChip?.suggested == false) ? projectChip?.id : nil
+        let assignedProjectID = projectChip?.suggested == false ? projectChip?.id : nil
+        let sections = TaskInspectorSections(page: page, overview: overview, context: taskContext, sessions: taskSessions)
+        let otherSessions = taskSessions.filter { session in
+            !session.putAway && !workItems.contains(where: { $0.id == "session:" + session.id })
+        }
+        let visibleRuns = runs.filter { $0.isRunning || $0.state == .failed || $0.closure != nil }
+        let history = runs.filter { !$0.isRunning && $0.state != .failed && $0.closure == nil }
+        let reply = page.suggestion?.reply ?? card.reply
+        let prep = card.prep.flatMap { overview.work == nil || TaskInspectorOverview.needsAttention($0) ? $0 : nil }
+        let draftReady = prep?.state == .ready && prep?.actions.isEmpty == false
+        let showsWhy = sections.hasExplanation || !card.provenance.isEmpty || page.suggestion?.evidence != nil
+        let relatedCount =
+            sections.related.count + sections.relatedLinks.count + otherSessions.count
+            + (card.steps?.items.count ?? 0) + (page.within == nil ? 0 : 1)
 
-        return VStack(alignment: .leading, spacing: 16) {
-            // 1. Top-level record info
-            VStack(alignment: .leading, spacing: 12) {
-                if let within = page.within {
-                    WithinLink(button: within)
+        return VStack(alignment: .leading, spacing: 12) {
+            if let closure = card.closure {
+                closureCallout(closure)
+            }
+            if let line = card.holding?.line { HoldingLineView(line: line, give: card.holding?.give) }
+            if let waiting = page.suggestion?.waiting { Text(waiting).font(sizes.text.second.weight(.medium)) }
+            if let doubt = page.suggestion?.doubt { NoteText(doubt) }
+            if let badge = overview.work?.badge, !["Ready", "Sources", ""].contains(badge) {
+                Text(badge).font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.cautionWords)
+            }
+            if let summary = overview.text(expanded: expanded) {
+                IslandCitedMarkdownText(text: summary, citations: overview.work?.citations ?? [])
+                    .font(sizes.text.body)
+                    .lineLimit(expanded ? nil : 3)
+            }
+            if let context = taskContext {
+                TaskThreadControls(context: context, openMoss: mossAction, source: source).id(context.id)
+                if !workItems.isEmpty {
+                    TaskWorkRows(items: workItems, taskID: page.id, listID: assignedProjectID, canSend: app.island.canSendT3)
                 }
-                if let closure = card.closure {
-                    closureCallout(closure)
-                }
-                if let work = taskContext?.attachments.first(where: { $0.id == "work-\(page.id)" && $0.phase == .live && $0.status == .ready }) {
-                    taskWorkDetails(work, page: page, rows: linkRows, sessions: taskSessions)
-                } else if let prep = card.prep {
-                    prepCallout(prep)
-                }
-                if let context = taskContext {
-                    if let review = context.review {
-                        TaskReviewControls(review: review, state: context.reviewState).id(review.id)
+                if let work = overview.work {
+                    let actions = overview.actions
+                    if !actions.isEmpty {
+                        IslandContextActionsBar(
+                            app: app, actions: actions, queuedAttachments: [work], recordPath: work.target ?? work.path,
+                            title: page.title, defaultScope: "task:\(page.id)")
                     }
-                    ForEach(context.deploymentDecisions) { decision in
-                        TaskDeploymentControls(decision: decision).id(decision)
-                    }
                 }
-                if let context = taskContext {
-                    TaskWorkControls(context: context).id(context.id)
-                    if let target = context.evidenceTarget {
-                        TaskEvidenceControls(target: target, context: context, title: page.title).id(target)
-                    }
+                ForEach(context.deploymentDecisions) { decision in
+                    TaskDeploymentControls(decision: decision).id(decision)
                 }
-                detailProjectRow(
-                    itemTitle: page.title,
-                    linkedProject: projectChip,
-                    selectedID: assignedProjectID
-                ) { projectID in
-                    pane.send(.setProject(task: page.id, project: projectID))
+                if let target = context.evidenceTarget, context.evidenceStatus != nil {
+                    TaskEvidenceControls(target: target, context: context, title: page.title).id(target)
                 }
-                if let suggestion = page.suggestion {
-                    suggestionBody(suggestion)
-                } else {
-                    taskCardDetails(card, scope: scope, inlineDoors: inlineDoors, hasInlineControls: hasInlineControls)
-                }
+            } else if let source = overview.source {
+                TaskSourceLink(source: source)
+            }
+            if let prep, TaskInspectorOverview.needsAttention(prep) {
+                prepCallout(prep)
             }
 
             if !taskScheduled.isEmpty {
@@ -1005,66 +1190,114 @@ struct IslandDetailPanel: View {
                 }
             }
 
-            if !taskSessions.isEmpty {
+            if !visibleRuns.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    sectionHeading("Work sessions")
-                    codingSessionsSection(
-                        sessions: taskSessions,
-                        listID: assignedProjectID,
-                        taskID: page.id
-                    )
+                    sectionHeading("Agent activity")
+                    InlineAgentRunsView(runs: visibleRuns)
                 }
             }
 
-            // 2. Related records (steps + origin/source links + evidence)
-            if card.steps != nil || card.addStep != nil || !linkRows.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    sectionHeading("Related records")
-                    if card.steps != nil || card.addStep != nil {
-                        VStack(alignment: .leading, spacing: 10) {
-                            if let steps = card.steps {
-                                StepsView(steps: steps, label: card.stepsLabel)
-                            }
-                            if let field = card.addStep {
-                                if card.steps == nil { SectionLabel(card.stepsLabel) }
-                                StepFieldView(field: field)
-                            }
+            VStack(alignment: .leading, spacing: 0) {
+                if let review = taskContext?.review {
+                    TaskReviewControls(review: review, state: taskContext?.reviewState).id(review.id)
+                }
+                if let reply {
+                    TaskDetailSection(
+                        id: "task-reply:" + page.id, title: reply.state == .sent ? "Sent reply" : "Reply",
+                        alwaysVisible: TaskInspectorOverview.needsAttention(reply)
+                    ) {
+                        ReplyCardView(card: reply)
+                    }
+                }
+                if draftReady, let prep {
+                    TaskDetailSection(id: "task-drafts:" + page.id, title: "Review drafts", count: prep.actions.count) {
+                        prepCallout(prep)
+                    }
+                }
+                if showsWhy {
+                    TaskDetailSection(id: "task-why:" + page.id, title: page.suggestion == nil ? "Context" : "Why suggested") {
+                        if let suggestion = page.suggestion {
+                            let origin = suggestion.origin.isEmpty ? suggestion.reply?.ask.line : suggestion.origin
+                            if let origin, !origin.isEmpty { Text(origin).font(sizes.text.footnote).foregroundStyle(.inkSecond) }
                         }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            TodayLook.fillQuiet.color.opacity(0.65),
-                            in: RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
-                                .strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+                        if let reason = sections.reason { Text(reason).font(sizes.text.body) }
+                        if let proof = sections.proof { QuotationView(proof) }
+                        if let quote = sections.quote { QuoteText(quote, whole: true) }
+                        if let summary = sections.workSummary {
+                            IslandCitedMarkdownText(text: summary, citations: overview.work?.citations ?? []).font(sizes.text.body)
+                        }
+                        if let evidence = page.suggestion?.evidence { SuggestedEvidenceView(evidence: evidence) }
+                        if !card.provenance.isEmpty {
+                            sectionHeading("Why linked")
+                            provenanceList(card.provenance)
+                        }
                     }
-                    if !linkRows.isEmpty {
-                        detailRecordList(linkRows)
+                }
+                ForEach(sections.notes) { note in
+                    TaskDetailSection(id: "task-note:\(page.id):\(note.id)", title: note.title) {
+                        IslandCitedMarkdownText(text: note.body, citations: overview.work?.citations ?? []).font(sizes.text.body)
+                        if note.copyable {
+                            Button("Copy", systemImage: "doc.on.doc") { copyText(note.body) }.buttonStyle(.today(.small))
+                        }
                     }
                 }
-            }
-
-            if !card.provenance.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    sectionHeading("Why linked")
-                    provenanceList(card.provenance)
+                if relatedCount > 0 {
+                    TaskDetailSection(id: "task-related:" + page.id, title: "Related work", count: relatedCount) {
+                        if let within = page.within { WithinLink(button: within) }
+                        if let steps = card.steps {
+                            StepsView(steps: steps, label: card.stepsLabel)
+                            if let field = card.addStep { StepFieldView(field: field) }
+                        }
+                        if !sections.related.isEmpty {
+                            detailRecordList(
+                                sections.related.map {
+                                    DetailRecordRow(
+                                        id: $0.id, symbol: $0.kind.symbol, title: $0.title, typeLabel: $0.kind.label, subtitle: $0.subtitle, route: $0.opens,
+                                        url: $0.url)
+                                })
+                        }
+                        if !sections.relatedLinks.isEmpty {
+                            IslandReferenceList(items: sections.relatedLinks, sourceTab: .tasks)
+                        }
+                        if !otherSessions.isEmpty {
+                            codingSessionsSection(sessions: otherSessions, listID: assignedProjectID, taskID: page.id)
+                        }
+                    }
                 }
-            }
-
-            if !runs.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    sectionHeading("✨ Agent activity")
-                    InlineAgentRunsView(runs: runs)
+                if !sections.references.isEmpty {
+                    TaskDetailSection(id: "task-references:" + page.id, title: "References", count: sections.references.count) {
+                        IslandReferenceList(items: sections.references, sourceTab: .tasks)
+                    }
                 }
-            }
-
-            // 3. Actions
-            if !nonChatActions.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    sectionHeading("Actions")
-                    RecordActionBar(actions: nonChatActions)
+                if !history.isEmpty {
+                    TaskDetailSection(id: "task-activity:" + page.id, title: "Agent activity", count: history.count) {
+                        InlineAgentRunsView(runs: history)
+                    }
+                }
+                TaskDetailSection(id: detailsID, title: "Task details") {
+                    detailProjectRow(itemTitle: page.title, linkedProject: projectChip, selectedID: assignedProjectID) { projectID in
+                        pane.send(.setProject(task: page.id, project: projectID))
+                    }
+                    if let suggestion = page.suggestion {
+                        if !showsWhy, !suggestion.origin.isEmpty {
+                            Text(suggestion.origin).font(sizes.text.footnote).foregroundStyle(.inkSecond)
+                        }
+                        suggestionBody(suggestion)
+                    } else {
+                        taskCardDetails(card, scope: scope, summary: overview.summary)
+                    }
+                    if let field = card.addStep, card.steps == nil {
+                        StepFieldView(field: field)
+                    }
+                    if let prep, !TaskInspectorOverview.needsAttention(prep), !draftReady { prepCallout(prep) }
+                    if let context = taskContext {
+                        TaskWorkControls(context: context).id(context.id)
+                        if let target = context.evidenceTarget, context.evidenceStatus == nil {
+                            TaskEvidenceControls(target: target, context: context, title: page.title).id(target)
+                        }
+                    }
+                    let actions = nonChatActions(card.actions)
+                    if !actions.isEmpty { RecordActionBar(actions: actions) }
                 }
             }
         }
@@ -1076,46 +1309,19 @@ struct IslandDetailPanel: View {
         }
     }
 
-    private func taskWorkDetails(_ work: ContextAttachment, page: TaskPage, rows: [DetailRecordRow], sessions taskSessions: [AgentSession]) -> some View {
-        let visibleURLs = Set(rows.compactMap(\.url) + taskSessions.compactMap(\.url))
-        let visibleSessions = Set(taskSessions.map(\.path))
-        let evidence = app.island.taskContexts[page.id]
-        let images = Set((evidence?.evidenceTarget == nil ? [] : evidence?.evidenceFiles ?? []).map { TodayKinds.evidenceFile + "/" + $0.id })
-        let links = work.links.filter {
-            !visibleURLs.contains($0.url ?? "") && !visibleSessions.contains($0.record ?? "") && !images.contains($0.record ?? "")
-        }
-        return VStack(alignment: .leading, spacing: 8) {
-            if let badge = work.badge { sectionHeading(badge) }
-            if let summary = work.summary, !summary.isEmpty, !work.sections.contains(where: { $0.body == summary }) {
-                IslandCitedMarkdownText(text: summary, citations: work.citations)
-                    .font(sizes.text.body)
-            }
-            ForEach(work.sections.filter { !$0.id.hasPrefix("session-") || taskSessions.isEmpty }) { section in
-                IslandContextSectionView(section: section, citations: work.citations)
-            }
-            if !links.isEmpty {
-                IslandCitationsDisclosure(citations: work.citations, links: links, sources: [], sourceTab: .now, defaultOpen: true)
-            }
-            if !work.actions.isEmpty {
-                IslandContextActionsBar(
-                    app: app, actions: work.actions, queuedAttachments: [work], recordPath: work.target ?? work.path,
-                    title: page.title, defaultScope: "task:\(page.id)")
-            }
-        }
-    }
-
-    private func taskCardDetails(_ card: TaskCard, scope: String, inlineDoors: [Door], hasInlineControls: Bool) -> AnyView {
-        AnyView(
+    private func taskCardDetails(_ card: TaskCard, scope: String, summary: String?) -> AnyView {
+        let inlineDoors = card.doors.filter { $0.id != "project" }
+        let hasInlineControls = !inlineDoors.isEmpty || card.holding?.door != nil || card.brief?.first == false
+        return AnyView(
             VStack(alignment: .leading, spacing: 12) {
                 ChipsView(chips: Chips(people: card.chips.people, pills: card.chips.pills))
                 if let opened = card.opened { OpenedMarkView(mark: opened) }
-                if let line = card.holding?.line { HoldingLineView(line: line, give: card.holding?.give) }
                 if let deferred = card.deferred {
                     Text(deferred)
                         .font(sizes.text.second.weight(.medium))
                         .foregroundStyle(.cautionWords)
                 }
-                if let details = card.details {
+                if let details = card.details, details != summary {
                     DetailsText(details)
                 }
                 if let left = card.left {
@@ -1127,19 +1333,8 @@ struct IslandDetailPanel: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                if let why = card.why {
-                    agentCallout(title: "✨ Why this matters") {
-                        Text(why)
-                            .font(sizes.text.body)
-                            .foregroundStyle(.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
                 if let marked = card.marked {
                     MarkedBlockView(block: marked, title: card.markedTitle)
-                }
-                if let reply = card.reply {
-                    ReplyCardView(card: reply)
                 }
                 if let brief = card.brief, brief.first {
                     agentCallout(title: "✨ \(brief.label)") {
@@ -1209,32 +1404,21 @@ struct IslandDetailPanel: View {
         }
     }
 
-    private func suggestionBody(_ suggestion: SuggestedItem) -> AnyView {
-        AnyView(
-            VStack(alignment: .leading, spacing: 12) {
-                if !suggestion.origin.isEmpty {
-                    Text(suggestion.links.isEmpty ? "✨ \(suggestion.origin)" : suggestion.origin)
-                        .font(sizes.text.footnote)
-                        .foregroundStyle(.inkSecond)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let quote = suggestion.quote {
-                    QuoteText(quote, whole: true)
-                }
-                SuggestedProofView(item: suggestion)
-                if let told = suggestion.told {
-                    ChipsView(chips: Chips(people: suggestion.chips.people, pills: suggestion.chips.pills))
-                    SuggestedToldView(told: told)
-                } else {
-                    agentCallout(title: "✨ Moss suggestion") {
-                        VStack(alignment: .leading, spacing: 10) {
-                            SuggestedStartView(item: suggestion)
-                            SuggestedAnswersView(item: suggestion)
-                        }
-                    }
-                }
+    private func suggestionBody(_ item: SuggestedItem) -> some View {
+        var suggestion = item
+        suggestion.chips.project = nil
+        suggestion.doubt = nil
+        suggestion.evidence = nil
+        suggestion.reply = nil
+        return VStack(alignment: .leading, spacing: 10) {
+            if let told = suggestion.told {
+                ChipsView(chips: suggestion.chips)
+                SuggestedToldView(told: told)
+            } else {
+                SuggestedStartView(item: suggestion)
+                SuggestedAnswersView(item: suggestion, compact: true)
             }
-        )
+        }
     }
 
     // MARK: - Approval Detail (1. Info, 2. Related records, 3. Actions)
@@ -1888,18 +2072,25 @@ struct IslandDetailPanel: View {
 
     // MARK: - Pinned "✨ Chat with Moss" Footer
 
+    private var mossAction: (() -> Void)? {
+        if let door = resolvedChatDoor, let chat = pane.chat {
+            return { chat(door, nil) }
+        }
+        return islandAskMoss
+    }
+
     private var footer: AnyView {
-        let door = resolvedChatDoor
-        let chatTitle = door?.scope.hasPrefix("project:") == true ? "Ask Moss about this project" : "Chat with Moss"
-        let canChat = (door != nil && pane.chat != nil) || islandAskMoss != nil
+        let scope = resolvedChatDoor?.scope ?? ""
+        let chatTitle =
+            if scope.hasPrefix("project:") { "Ask Moss about this project" } else if scope.hasPrefix("task:") { TaskInlineContext.mossThreadTitle } else {
+                "Chat with Moss"
+            }
+        let openMoss = mossAction
+        let canChat = openMoss != nil
         return AnyView(
             HStack {
                 Button {
-                    if let door, let chat = pane.chat {
-                        chat(door, nil)
-                    } else if let islandAskMoss {
-                        islandAskMoss()
-                    }
+                    openMoss?()
                 } label: {
                     HStack(spacing: 8) {
                         Text("✨")
@@ -2353,69 +2544,6 @@ struct IslandDetailPanel: View {
             subtitle: task.line,
             route: task.opens,
             tick: task.tick)
-    }
-
-    private func taskRelatedRows(taskID: String, card: TaskCard, suggestion: SuggestedItem?) -> [DetailRecordRow] {
-        var rows: [DetailRecordRow] = []
-        var seenRoutes = Set<TodayRoute>()
-        var seenURLs = Set<String>()
-
-        func appendSourceLinks(_ links: [SourceLink], kindHint: RecordKind?, prefix: String) {
-            for link in links {
-                guard seenURLs.insert(link.url).inserted else { continue }
-                let kind = kindHint ?? RecordKind.classify(links: [link], text: link.title)
-                rows.append(
-                    DetailRecordRow(
-                        id: "\(prefix):\(link.id)",
-                        symbol: kind.symbol,
-                        tone: .neutral,
-                        title: link.title,
-                        typeLabel: kind.label,
-                        subtitle: link.label == link.title ? nil : link.label,
-                        url: link.url))
-            }
-        }
-
-        let linkedSessionIDs = Set(
-            app.island.sessions.filter { session in
-                (app.island.sessionTasks[session.id] ?? []).contains { $0.id == taskID }
-            }.map(\.id)
-        )
-        appendSourceLinks(card.links, kindHint: card.originKind, prefix: "task-link")
-        for rel in card.related {
-            if rel.id.hasPrefix("session:"), linkedSessionIDs.contains(String(rel.id.dropFirst("session:".count))) { continue }
-            if let url = rel.url, !seenURLs.insert(url).inserted { continue }
-            if let route = rel.opens, !seenRoutes.insert(route).inserted { continue }
-            rows.append(
-                DetailRecordRow(
-                    id: "related:\(rel.id)",
-                    symbol: rel.kind.symbol,
-                    tone: .neutral,
-                    title: rel.title,
-                    typeLabel: rel.kind.label,
-                    subtitle: rel.subtitle,
-                    route: rel.opens,
-                    url: rel.url))
-        }
-        if let suggestion {
-            appendSourceLinks(suggestion.links, kindHint: nil, prefix: "suggestion-link")
-            if let evidence = suggestion.evidence {
-                if let task = evidence.task, let route = task.opens, seenRoutes.insert(route).inserted {
-                    rows.append(
-                        DetailRecordRow(
-                            id: "evidence-task:" + task.id,
-                            symbol: RecordKind.task.symbol,
-                            tone: .neutral,
-                            title: task.title,
-                            typeLabel: "Task",
-                            subtitle: evidence.label,
-                            route: route,
-                            tick: task.tick))
-                }
-                appendSourceLinks(evidence.links, kindHint: nil, prefix: "evidence-link")
-            }
-        }
-        return rows
     }
 
     @ViewBuilder private func projectDetail(_ project: ProjectPage, id: String) -> some View {
@@ -3290,8 +3418,12 @@ struct IslandDetailPanel: View {
         if let rec = inspectedRecord {
             let consoleURL = SourcePages.console(app.server, path: rec.path)
             let recordID = RecordReference(path: rec.path)?.recordID
+            let isTask: Bool = if case .route(.task) = detail { true } else { false }
             let copyItems: [IslandSheetMenuItem] = {
                 var items: [IslandSheetMenuItem] = []
+                if isTask, let consoleURL {
+                    items.append(.action(title: "Open in Console") { pane.openURL(consoleURL) })
+                }
                 if let consoleURL {
                     items.append(.action(title: "Copy Console URL") { performRecordCopy(consoleURL) })
                 }
@@ -3311,7 +3443,7 @@ struct IslandDetailPanel: View {
                 }
                 return items
             }()
-            if let consoleURL {
+            if !isTask, let consoleURL {
                 IslandSheetIconButton(
                     symbol: "arrow.up.right.square",
                     label: "Open in Console",
@@ -3321,9 +3453,9 @@ struct IslandDetailPanel: View {
                 }
             }
             IslandSheetIconMenu(
-                symbol: copiedFeedback ? "checkmark" : "doc.on.doc",
-                label: "Copy record info",
-                tooltip: "Copy record URL, path, or ID",
+                symbol: copiedFeedback ? "checkmark" : (isTask ? "ellipsis" : "doc.on.doc"),
+                label: isTask ? "Record options" : "Copy record info",
+                tooltip: isTask ? "Open or copy record info" : "Copy record URL, path, or ID",
                 items: copyItems
             )
         }
@@ -3436,6 +3568,60 @@ private struct IslandPriorityRow: View {
     }
 }
 
+/// One independent disclosure per task and section. A live reply keeps
+/// its view identity and its Stop button while the state changes.
+private struct TaskDetailSection<Content: View>: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
+    @Environment(PaneViewState.self) private var state
+
+    let id: String
+    let title: String
+    var count: Int? = nil
+    var alwaysVisible = false
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        let isOpen = alwaysVisible || state.isOpen(id)
+        VStack(alignment: .leading, spacing: 0) {
+            if !alwaysVisible {
+                Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+                Button {
+                    state.toggle(id)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "chevron.right")
+                            .font(sizes.font(.caption2, weight: .semibold))
+                            .rotationEffect(.degrees(isOpen ? 90 : 0))
+                            .frame(width: 10)
+                            .accessibilityHidden(true)
+                        Text(title).font(sizes.text.footnote.weight(.semibold))
+                        if let count {
+                            Text("(\(count))").font(sizes.text.footnote.monospacedDigit()).foregroundStyle(.inkSecond)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(isOpen ? AnyShapeStyle(.ink) : AnyShapeStyle(.inkSecond))
+                    #if os(macOS)
+                    .frame(minHeight: 32)
+                    #else
+                    .frame(minHeight: 44)
+                    #endif
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+                .accessibilityIdentifier(id)
+            }
+            if isOpen {
+                VStack(alignment: .leading, spacing: 10) { content() }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 12)
+            }
+        }
+    }
+}
+
 private struct TaskReviewControls: View {
     @Environment(\.pane) private var pane
     @Environment(\.sizes) private var sizes
@@ -3452,16 +3638,16 @@ private struct TaskReviewControls: View {
         case .posting:
             ProgressView("Checking \(review.display) and posting…")
         default:
-            DisclosureGroup("Review \(review.display)") {
+            if case let .failed(message) = state {
+                Text(message).font(sizes.text.footnote).foregroundStyle(.cautionWords)
+            }
+            TaskDetailSection(id: "task-review:" + review.id, title: "Review \(review.display)") {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Last synced commit \(review.head.prefix(12)). GitHub applies the review to the current PR.")
                         .font(sizes.text.footnote).foregroundStyle(.inkSecond)
                     TextField("Review comment", text: $note, axis: .vertical)
                         .lineLimit(2 ... 8)
                         .textFieldStyle(.roundedBorder)
-                    if case let .failed(message) = state {
-                        Text(message).font(sizes.text.footnote)
-                    }
                     WrapLayout(spacing: 8) {
                         Button("Comment…") {
                             approving = false
@@ -3512,26 +3698,57 @@ private struct TaskDeploymentControls: View {
     }
 }
 
-private struct TaskWorkControls: View {
+private struct TaskSourceLink: View {
+    @Environment(\.pane) private var pane
+    @Environment(\.sizes) private var sizes
+    @Environment(\.islandPresentation) private var app
+    @Environment(IslandNav.self) private var nav: IslandNav?
+    let source: ContextAttachment.Link
+
+    var body: some View {
+        Button {
+            islandDetailOrFallback(forPath: source.record, url: source.url, app: app, nav: nav, pane: pane, sourceTab: .tasks, push: true)
+        } label: {
+            HStack(spacing: 4) {
+                Text(source.label.isEmpty ? "Source" : source.label).lineLimit(1)
+                Image(systemName: source.record == nil ? "arrow.up.right" : "chevron.right")
+            }
+            .font(sizes.text.footnote.weight(.medium))
+            .frame(minHeight: sizes(28))
+            .contentShape(Rectangle())
+            .foregroundStyle(.link)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The task row and inspector both open the same reviewed, task-linked T3 composer.
+struct TaskThreadControls: View {
     @Environment(\.pane) private var pane
     @Environment(\.sizes) private var sizes
     let context: TaskInlineContext
+    var openMoss: (() -> Void)?
+    var source: ContextAttachment.Link? = nil
     @State private var selected: WorkOffer?
     @State private var drafts: [String: String] = [:]
     @State private var confirming = false
 
     var body: some View {
-        let specialized = context.actions.contains { $0.id == "work-evidence" || $0.id == "work-reply" }
-        let sessions = context.offers.filter {
-            if case .session = $0.destination { return true }
-            return false
-        }
+        let sessions = context.threadOffers
         VStack(alignment: .leading, spacing: 8) {
             if let delivery = context.delivery {
                 Label(delivery.label + (delivery.queued ? " request queued" : " sending…"), systemImage: "clock")
                     .font(sizes.text.footnote)
             }
             WrapLayout(spacing: 8) {
+                if let openMoss {
+                    Button(action: openMoss) {
+                        Label(TaskInlineContext.mossThreadTitle, systemImage: "bubble.left")
+                            .font(sizes.font(.footnote, weight: .semibold))
+                    }
+                    .help("Open the Moss conversation for this task")
+                    .fixedSize()
+                }
                 if !sessions.isEmpty {
                     Menu {
                         ForEach(sessions) { offer in
@@ -3540,34 +3757,16 @@ private struct TaskWorkControls: View {
                             }
                         }
                     } label: {
-                        Label("New T3 thread", systemImage: "terminal")
+                        Label(context.t3ThreadTitle, systemImage: "terminal")
+                            .font(sizes.font(.footnote, weight: .semibold))
                     }
+                    .help("Choose a repository and review a new T3 thread before starting it")
                     .disabled(context.delivery?.queued == false)
                     .fixedSize()
                 }
-                ForEach(context.offers) { offer in
-                    if case let .conversation(door) = offer.destination {
-                        if door.agent == TodayKinds.sandbox || door.agent == TodayKinds.workspace {
-                            let symbol = door.agent == TodayKinds.workspace ? LinkedAgentThread.Provider.workspace.symbol : "shippingbox"
-                            if door.thread != nil, let chat = pane.chat {
-                                Button(offer.label, systemImage: symbol) { chat(door, nil) }
-                            } else if door.thread == nil, let draft = pane.draftChat {
-                                Button(offer.label, systemImage: symbol) { draft(door, offer.prompt) }
-                                    .help(offer.routingLabel ?? offer.label)
-                            }
-                        } else if !specialized, let draft = pane.draftChat {
-                            Button(offer.label) { draft(door, offer.prompt) }
-                        }
-                    }
-                }
+                if let source { TaskSourceLink(source: source) }
             }
-            .buttonStyle(.today(.secondary))
-            ForEach(context.conversations.filter { $0.provider == .sandbox || $0.provider == .workspace }) { sandbox in
-                Text("\(sandbox.provider.label) · \(sandbox.title)").font(sizes.text.bodyStrong)
-                if let preview = sandbox.preview {
-                    Text(verbatim: preview).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(3)
-                }
-            }
+            .buttonStyle(.today(.small))
             if let selected, sessions.contains(selected) {
                 let text = Binding(get: { drafts[selected.id] ?? selected.prompt }, set: { drafts[selected.id] = $0 })
                 Text(selected.threadTitle ?? selected.label).font(sizes.text.bodyStrong)
@@ -3590,6 +3789,42 @@ private struct TaskWorkControls: View {
                     Button("Cancel", role: .cancel) {}
                 } message: {
                     Text(text.wrappedValue)
+                }
+            }
+        }
+    }
+}
+
+private struct TaskWorkControls: View {
+    @Environment(\.pane) private var pane
+    @Environment(\.sizes) private var sizes
+    let context: TaskInlineContext
+
+    var body: some View {
+        let specialized = context.actions.contains { $0.id == "work-evidence" || $0.id == "work-reply" }
+        VStack(alignment: .leading, spacing: 8) {
+            WrapLayout(spacing: 8) {
+                ForEach(context.offers) { offer in
+                    if case let .conversation(door) = offer.destination {
+                        if door.agent == TodayKinds.sandbox || door.agent == TodayKinds.workspace {
+                            let symbol = door.agent == TodayKinds.workspace ? LinkedAgentThread.Provider.workspace.symbol : "shippingbox"
+                            if door.thread != nil, let chat = pane.chat {
+                                Button(offer.label, systemImage: symbol) { chat(door, nil) }
+                            } else if door.thread == nil, let draft = pane.draftChat {
+                                Button(offer.label, systemImage: symbol) { draft(door, offer.prompt) }
+                                    .help(offer.routingLabel ?? offer.label)
+                            }
+                        } else if !specialized, let draft = pane.draftChat {
+                            Button(offer.label) { draft(door, offer.prompt) }
+                        }
+                    }
+                }
+            }
+            .buttonStyle(.today(.secondary))
+            ForEach(context.conversations.filter { $0.provider == .sandbox || $0.provider == .workspace }) { sandbox in
+                Text("\(sandbox.provider.label) · \(sandbox.title)").font(sizes.text.bodyStrong)
+                if let preview = sandbox.preview {
+                    Text(verbatim: preview).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(3)
                 }
             }
         }

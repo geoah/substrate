@@ -38,6 +38,134 @@ import TodayCore
 
     // MARK: The core's scenes
 
+    @Test func taskThreadButtons() async throws { try await taskThreadGallery(hasWork: false) }
+    @Test func nestedOpenWork() async throws { try await taskThreadGallery(hasWork: true) }
+
+    private func taskThreadGallery(hasWork: Bool) async throws {
+        var state = TodayFixtures.state(at: "11:30")
+        state.discovery = TodayCore.Discovery(
+            present: TodayKinds.linkable, attachmentKind: "~/prep/attachment", t3Start: true, t3Send: true,
+            actionFunctions: [
+                TodayKinds.t3Start: .init(
+                    id: TodayKinds.t3Start, effect: "external", approval: "required",
+                    arguments: [
+                        .init(name: "project", type: "enum", enumValues: ["store", "portal"]), .init(name: "task"), .init(name: "prompt"),
+                    ])
+            ])
+        let project = Record(
+            id: "threads", kind: TodayKinds.list, properties: ["name": "Lantern checkout", "status": "active"], version: 1)
+        let proposal = Record(
+            id: "first-failure", kind: TodayKinds.task,
+            properties: [
+                "name": "Check the first failed payment", "status": "proposed", "list": .string("\(TodayKinds.list)/threads"),
+                "description": "Mira asked you to find the first failed payment before the team resumes the rollout.",
+                "originAt": "2026-11-19T09:40:00Z",
+            ], version: 1)
+        let note = Record(
+            id: "work-first-failure", kind: "~/prep/attachment",
+            properties: [
+                "target": .string("\(TodayKinds.task)/first-failure"), "phase": "live", "status": "ready", "badge": "Sources",
+                "summary": "Check which change first broke the checkout test.",
+                "links": [
+                    ["id": "note", "kind": "doc", "label": "Test output", "url": "https://example.com/notes"],
+                    [
+                        "id": "fix", "kind": "pr", "label": "#42 Fix receipt totals", "subtitle": .string(hasWork ? "Open" : "Closed"),
+                        "url": "https://github.com/acme/web/pull/42",
+                    ],
+                    ["id": "chat", "kind": "thread", "label": "Checkout discussion", "url": "https://example.com/discussion"],
+                    ["id": "plan", "kind": "doc", "label": "Rollout plan", "url": "https://example.com/plan"],
+                ],
+            ], version: 1)
+        if hasWork {
+            let session = Record(
+                id: "check", kind: TodayKinds.session,
+                properties: [
+                    "name": "Reproduce failed checkout", "tool": "T3", "threadID": "t3-check", "state": "waiting",
+                    "task": .string("\(TodayKinds.task)/first-failure"),
+                    "question": "Should I retry with the staging account?",
+                ], version: 1)
+            state.windows.openingBindings["task:first-failure"] = "moss-test"
+            state.windows.chatThreads = [
+                Record(
+                    id: "moss-test", kind: TodayKinds.thread,
+                    properties: [
+                        "agent": .string(TodayKinds.assistant), "subject": "Compare payment logs", "status": "running",
+                    ], version: 1)
+            ]
+            state.linked.records["\(session.kind)/\(session.id)"] = session
+        }
+        for record in [project, proposal, note] {
+            state.linked.records["\(record.kind)/\(record.id)"] = record
+        }
+        let app = TodayFixtures.present(state, at: "11:30")
+        let context = try #require(app.island.taskContexts["first-failure"])
+        #expect(context.threadOffers.count == 2)
+        #expect(context.t3ThreadTitle == (hasWork ? "New T3 thread" : "T3 thread"))
+        #expect(context.mossThreadAction?.label == "Moss thread")
+        let actions = PaneActions(chat: { _, _ in }, draftChat: { _, _ in })
+        let nav = IslandNav()
+        nav.tasksGroupBy = .project
+        nav.selectedProjects = ["threads"]
+        if !hasWork { nav.flip("tasks-task:first-failure") }
+        let paneState = PaneViewState(showsDone: false)
+        guard case let .openTasks(page) = app.page(.openTasks) else {
+            Issue.record("Expected a task list")
+            return
+        }
+        let list = VStack(alignment: .leading, spacing: 14) {
+            IslandTasksTab(app: app, page: page, projects: app.island.taskProjects, scope: .constant(.all))
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .environment(paneState).environment(nav).environment(\.pane, actions)
+        let detail = IslandDetailPanel(app: app, detail: .route(.task("first-failure")), close: {})
+            .environment(paneState).environment(nav).environment(\.pane, actions)
+        if hasWork {
+            let items = TaskOpenItem.items(context)
+            #expect(items.map(\.id) == ["session:check", "pr:https://github.com/acme/web/pull/42", "chat:moss:moss-test"])
+            var history = context
+            history.sessions[0].state = .finished
+            history.conversations[0].status = "archived"
+            #expect(TaskOpenItem.items(history).map(\.id) == ["pr:https://github.com/acme/web/pull/42"])
+            history.sessions[0].state = .failed
+            #expect(TaskOpenItem.items(history).first?.id == "session:check")
+            history.sessions[0].settledAt = Date(timeIntervalSince1970: 1)
+            #expect(TaskOpenItem.items(history).count == 1)
+            try await write("open-work", list, size: CGSize(width: 542, height: 490), scheme: .dark)
+            try await write("open-work-narrow", list, size: CGSize(width: 375, height: 560), scheme: .dark)
+            try await write("open-detail", detail, size: CGSize(width: 500, height: 510), scheme: .dark)
+            nav.flip("tasks-task:first-failure")
+            try await write("open-drawer", list, size: CGSize(width: 542, height: 630), scheme: .dark)
+            return
+        }
+        guard case let .task(task) = app.page(.task("first-failure")) else {
+            Issue.record("Expected the suggested task")
+            return
+        }
+        let overview = TaskInspectorOverview(page: task, context: context)
+        let sections = TaskInspectorSections(page: task, overview: overview, context: context, sessions: [])
+        #expect(sections.hasExplanation)
+        #expect(sections.relatedLinks.count == 1)
+        #expect(sections.references.count == 2)
+        let keys = ["why", "related", "references", "details"].map { "task-\($0):first-failure" }
+        #expect(keys.allSatisfy { !paneState.isOpen($0) })
+        try await write("task-list", list, size: CGSize(width: 542, height: 484), scheme: .dark)
+        try await write("task-detail", detail, size: CGSize(width: 500, height: 402), scheme: .dark)
+        try await write("task-compact-narrow", detail, size: CGSize(width: 375, height: 478), scheme: .dark)
+        paneState.toggle(keys[0])
+        #expect(!paneState.isOpen("task-why:other"))
+        #expect(keys.dropFirst().allSatisfy { !paneState.isOpen($0) })
+        try await write("task-why", detail, size: CGSize(width: 500, height: 480), scheme: .dark)
+        paneState.toggle(keys[1])
+        paneState.toggle(keys[2])
+        paneState.toggle(keys[0])
+        #expect(paneState.isOpen(keys[1]) && paneState.isOpen(keys[2]))
+        #expect(!paneState.isOpen(keys[0]) && !paneState.isOpen(keys[3]))
+        try await write("task-expanded", detail, size: CGSize(width: 500, height: 530), scheme: .dark)
+        try await write("task-light", detail, size: CGSize(width: 375, height: 580))
+        try await write("task-narrow", list, size: CGSize(width: 375, height: 530), scheme: .dark)
+    }
+
     @Test func taskAndProjectWork() async throws {
         var state = TodayFixtures.state(at: "11:30")
         state.discovery = TodayCore.Discovery(
@@ -100,8 +228,15 @@ import TodayCore
         #expect(app.island.taskContexts["compare"]?.agentBrief?.contains("Capture the receipt") == true)
         let actions = PaneActions(chat: { _, _ in }, draftChat: { _, _ in })
         #expect(app.island.taskContexts["pr"]?.review?.number == 42)
+        guard case let .task(reviewPage) = app.page(.task("pr")) else {
+            Issue.record("Missing review task")
+            return
+        }
+        let overview = TaskInspectorOverview(page: reviewPage, context: app.island.taskContexts["pr"])
+        #expect(overview.source?.url == url + "/files")
+        #expect(!overview.actions.contains { $0.id == "work-diff" })
         #expect(app.island.taskContexts["compare"]?.offers.count == 2)
-        for (name, route) in [("task", TodayRoute.task("compare")), ("project", .project("lantern")), ("review", .task("pr"))] {
+        for (name, route) in [("task", TodayRoute.task("compare")), ("project", .project("lantern")), ("review", .task("pr")), ("closure", .task("deploy"))] {
             let panel = IslandDetailPanel(app: app, detail: .route(route), close: {})
                 .environment(PaneViewState(showsDone: false))
                 .environment(IslandNav())

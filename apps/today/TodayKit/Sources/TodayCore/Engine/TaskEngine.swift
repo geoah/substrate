@@ -127,7 +127,7 @@ extension DayEngine {
         // One line that opens the thing's conversation: a thing with a name of its own is asked about by it.
         let line =
             switch subject {
-            case .task: "Ask Moss about this task"
+            case .task: TaskInlineContext.mossThreadTitle
             case .project: "Ask Moss about this project"
             case .meeting: "Ask Moss about this meeting"
             case .person: "Ask Moss about \(label)"
