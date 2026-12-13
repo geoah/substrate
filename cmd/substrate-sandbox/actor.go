@@ -24,15 +24,22 @@ import (
 
 // Each open and check uses a new actor. Only the worker reads kubeconfig.
 // The operator controls the binary, target cluster and immutable template.
+type retiredTemplate struct {
+	Template string `json:"template"`
+	Image    string `json:"image"`
+	SHA      string `json:"sha"`
+}
+
 type actorConfig struct {
-	CLI       string `json:"cli"`
-	TokenFile string `json:"apiTokenFile"`
-	Context   string `json:"context"`
-	Space     string `json:"atespace"`
-	Template  string `json:"template"`
-	Image     string `json:"image"`
-	Directory string `json:"directory"`
-	SHA       string `json:"sha"`
+	CLI       string            `json:"cli"`
+	TokenFile string            `json:"apiTokenFile"`
+	Context   string            `json:"context"`
+	Space     string            `json:"atespace"`
+	Template  string            `json:"template"`
+	Image     string            `json:"image"`
+	Directory string            `json:"directory"`
+	SHA       string            `json:"sha"`
+	Retired   []retiredTemplate `json:"retired,omitempty"`
 }
 
 var dnsLabel = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
@@ -41,6 +48,14 @@ func (c *actorConfig) validate(p project) error {
 	if !filepath.IsAbs(c.CLI) || !filepath.IsAbs(c.TokenFile) || !bounded(c.Context, 256) || !dnsLabel.MatchString(c.Space) || !dnsLabel.MatchString(c.Template) ||
 		!imageID.MatchString(c.Image) || !agentgithub.ValidDirectory(c.Directory) || !commitPattern.MatchString(c.SHA) || p.TokenFile != "" || p.ArtifactPath != "" {
 		return errors.New("configure a pinned actor, checkout and directory without worker credentials or artifacts")
+	}
+	if len(c.Retired) > 16 {
+		return errors.New("too many retired templates")
+	}
+	for _, prior := range c.Retired {
+		if !dnsLabel.MatchString(prior.Template) || !imageID.MatchString(prior.Image) || !commitPattern.MatchString(prior.SHA) {
+			return errors.New("invalid retired template pin")
+		}
 	}
 	return agentgithub.ValidateProject(p.Repository, p.Base)
 }

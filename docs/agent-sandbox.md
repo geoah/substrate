@@ -285,7 +285,12 @@ deployment permission is exposed. The approval freezes the draft.
 If the reply is lost, use `workspace_ci` to reconcile the task branch,
 PR and check runs at its current commit. At most 100 runs are returned.
 An empty or partial result cannot establish success. Roll the image,
-template name and project pin together when the base moves.
+template name and project pin together when the base moves. To preserve
+draft access during rotation, list up to 16 previous objects containing
+`template`, `image` and `sha` in `agentSubstrate.retired`. A previous
+task keeps its original expiry. It can be inspected, checked for CI or
+discarded with approval. Editing, execution and publication stay disabled.
+Changing any other project setting invalidates the old binding.
 
 
 ## Use an offline desktop

@@ -134,11 +134,21 @@ type workspace struct {
 	Build         []byte
 	LastCheck     *result
 	PublishIntent string
+	retired       *retiredTemplate
 }
 
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 func (s *workspaceStore) projectID() string {
-	b, _ := json.Marshal([]any{s.config, s.image})
+	return projectDigest(s.config, s.image)
+}
+
+func projectDigest(p project, image string) string {
+	if p.Actor != nil {
+		cfg := *p.Actor
+		cfg.Retired = nil
+		p.Actor = &cfg
+	}
+	b, _ := json.Marshal([]any{p, image})
 	return digest(b)
 }
 
@@ -155,6 +165,19 @@ func (s *workspaceStore) load(scope string) (*workspace, error) {
 		return nil, s.disk.Remove(scope + ".task")
 	}
 	if w.Project != s.projectID() {
+		// Permit explicit historical pins for inspection only. Recompute
+		// the entire original binding, including cluster and grant settings.
+		if cfg := s.config.Actor; cfg != nil {
+			for _, pin := range cfg.Retired {
+				old, p := *cfg, s.config
+				old.Template, old.Image, old.SHA = pin.Template, pin.Image, pin.SHA
+				p.Actor = &old
+				if w.SHA == pin.SHA && w.Project == projectDigest(p, pin.Image) {
+					w.retired = &pin
+					return &w, nil
+				}
+			}
+		}
 		return nil, errors.New("workspace settings changed. Restore the original project configuration or expire its snapshot")
 	}
 	return &w, nil

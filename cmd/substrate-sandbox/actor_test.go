@@ -63,3 +63,38 @@ func TestActorConfigurationAndEnvironment(t *testing.T) {
 		t.Fatal("accepted a CLI option as an atespace")
 	}
 }
+
+func TestRetiredActorKeepsInspectionOnly(t *testing.T) {
+	t.Parallel()
+	f := workspaceFixture(t)
+	a := f.open()
+	store := f.store
+	w, err := store.load(a.Scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := retiredTemplate{Template: "old", SHA: w.SHA, Image: store.image}
+	cfg := &actorConfig{Template: old.Template, SHA: old.SHA, Image: old.Image, Directory: "src"}
+	store.config.Actor = cfg
+	w.Project = store.projectID()
+	w.PublishIntent = "published"
+	if err := store.save(a.Scope, w); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Image = "sha256:" + strings.Repeat("2", 64)
+	store.image = cfg.Image
+	cfg.Template = "new"
+	cfg.SHA = strings.Repeat("f", 40)
+	f.refuse("status", a)
+	cfg.Retired = []retiredTemplate{old}
+	status := f.call("status", a).(map[string]any)
+	if status["image"] != old.Image || status["sha"] != old.SHA || status["readOnly"] != true || status["publishing"] != false {
+		t.Fatal(status)
+	}
+	f.call("ci", a)
+	for _, action := range []string{"publish", "check", "open", "edit", "checkpoint"} {
+		f.refuse(action, a)
+	}
+	store.config.Repository = "other/project"
+	f.refuse("status", a)
+}

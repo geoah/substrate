@@ -84,7 +84,7 @@ func checkout(ctx context.Context, req agentguest.Request) (agentguest.Response,
 	}
 	// The request only selects whether to check. The executable command
 	// comes exclusively from the immutable, operator-provisioned template.
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-ec", os.Getenv("WORKSPACE_CHECK"))
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-ec", os.Getenv("WORKSPACE_CHECK")) //nolint:gosec // G204: only the immutable template supplies this build command.
 	cmd.Dir = work
 	cmd.Env = []string{"PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/tmp", "GOCACHE=/tmp/build-cache", "GOPROXY=off", "GOTOOLCHAIN=local", "GOMAXPROCS=4", "CGO_ENABLED=0"}
 	var capture output
