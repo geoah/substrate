@@ -1119,7 +1119,7 @@ public struct PrepAction: Codable, Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// Chief of Staff preparation brief and draft actions for a task (`~/prep/prep`).
+/// Chief of Staff preparation brief and draft actions for a task (`mneme.rxtx.dev/assistant/prep`).
 public struct PrepBrief: Codable, Equatable, Sendable, Identifiable {
     public enum Status: String, Codable, Hashable, Sendable {
         case requested
@@ -1232,7 +1232,7 @@ private func pickValue(_ record: Record, _ keys: String...) -> JSONValue? {
     return nil
 }
 
-/// Chief of Staff living project brief (`~/prep/projectbrief`, etc.).
+/// Chief of Staff living project brief (`mneme.rxtx.dev/assistant/projectbrief`, etc.).
 public struct ProjectBrief: Codable, Equatable, Hashable, Sendable, Identifiable {
     public enum Status: String, Codable, Hashable, Sendable {
         case ready
@@ -1964,7 +1964,7 @@ public struct T3Dispatch: Codable, Equatable, Sendable {
     }
 }
 
-/// Chief of Staff contextual attachment (`~/prep/attachment`).
+/// Chief of Staff contextual attachment (`mneme.rxtx.dev/assistant/attachment`).
 public struct ContextAttachment: Codable, Equatable, Hashable, Sendable, Identifiable {
     public enum Phase: String, Codable, Hashable, Sendable, CaseIterable {
         case pre, post, live, brief, digest
@@ -2408,7 +2408,7 @@ public struct ChatThreadSummary: Codable, Equatable, Hashable, Sendable, Identif
     }
 }
 
-/// Chief of Staff automation playbook (`~/prep/playbook`).
+/// Chief of Staff automation playbook (`mneme.rxtx.dev/assistant/playbook`).
 public struct Playbook: Codable, Equatable, Hashable, Sendable, Identifiable {
     public enum Autonomy: String, Codable, Hashable, Sendable, CaseIterable {
         case prepare, propose, auto

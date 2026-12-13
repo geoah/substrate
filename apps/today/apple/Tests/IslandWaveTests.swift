@@ -1759,7 +1759,7 @@ private struct TestProjectPickerHarness: View {
         var state = TodayFixtures.state(at: "11:30")
         state.discovery = Discovery(
             present: TodayKinds.linkable,
-            projectBriefKind: "~/prep/projectbrief",
+            projectBriefKind: "mneme.rxtx.dev/assistant/projectbrief",
             scheduledActions: true,
             t3Start: true,
             t3Send: true,
@@ -1781,7 +1781,7 @@ private struct TestProjectPickerHarness: View {
             ],
             version: 1)
         let brief = Record(
-            id: "l-app", kind: "~/prep/projectbrief",
+            id: "l-app", kind: "mneme.rxtx.dev/assistant/projectbrief",
             properties: [
                 "project": .string("\(TodayKinds.list)/l-app"),
                 "status": "ready",
@@ -1798,7 +1798,7 @@ private struct TestProjectPickerHarness: View {
             ],
             version: 1)
         let emergent = Record(
-            id: "emergent", kind: "~/prep/projectbrief",
+            id: "emergent", kind: "mneme.rxtx.dev/assistant/projectbrief",
             properties: [
                 "status": "ready",
                 "stateBand": "needs_you",
@@ -1917,7 +1917,7 @@ private struct TestProjectPickerHarness: View {
             ],
             version: 1)
         let socBrief = Record(
-            id: "l-audit", kind: "~/prep/projectbrief",
+            id: "l-audit", kind: "mneme.rxtx.dev/assistant/projectbrief",
             properties: [
                 "project": .string("\(TodayKinds.list)/l-audit"),
                 "status": "ready",
@@ -1937,7 +1937,7 @@ private struct TestProjectPickerHarness: View {
             ],
             version: 1)
         let extBrief = Record(
-            id: "l-extapi", kind: "~/prep/projectbrief",
+            id: "l-extapi", kind: "mneme.rxtx.dev/assistant/projectbrief",
             properties: [
                 "project": .string("\(TodayKinds.list)/l-extapi"),
                 "status": "ready",
@@ -2062,9 +2062,9 @@ private struct TestProjectPickerHarness: View {
         var state = TodayFixtures.state(at: "11:30")
         state.discovery = Discovery(
             present: TodayKinds.linkable,
-            projectBriefKind: "~/prep/projectbrief",
-            attachmentKind: "~/prep/attachment",
-            playbookKind: "~/prep/playbook",
+            projectBriefKind: "mneme.rxtx.dev/assistant/projectbrief",
+            attachmentKind: "mneme.rxtx.dev/assistant/attachment",
+            playbookKind: "mneme.rxtx.dev/assistant/playbook",
             t3Start: true,
             t3Send: true,
             actionFunctions: [:]
@@ -2091,7 +2091,7 @@ private struct TestProjectPickerHarness: View {
                 "name": "Add SAML audit alert", "status": "proposed", "list": .string("\(TodayKinds.list)/l-sec"),
             ], version: 1)
         let secBrief = Record(
-            id: "l-sec", kind: "~/prep/projectbrief",
+            id: "l-sec", kind: "mneme.rxtx.dev/assistant/projectbrief",
             properties: [
                 "project": .string("\(TodayKinds.list)/l-sec"),
                 "status": "ready",
@@ -2104,7 +2104,7 @@ private struct TestProjectPickerHarness: View {
                 ]),
             ], version: 1)
         let emergent = Record(
-            id: "emergent", kind: "~/prep/projectbrief",
+            id: "emergent", kind: "mneme.rxtx.dev/assistant/projectbrief",
             properties: [
                 "status": "ready",
                 "stateBand": "needsyou",
@@ -2113,7 +2113,7 @@ private struct TestProjectPickerHarness: View {
                 "nextMove": "Inspect edge auth logs.",
             ], version: 1)
         let attMeeting = Record(
-            id: "att-meet-1", kind: "~/prep/attachment",
+            id: "att-meet-1", kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "target": "providers.substrate.reamde.dev/google/calendarevent/m-int",
                 "phase": "pre",
@@ -2126,7 +2126,7 @@ private struct TestProjectPickerHarness: View {
                 "actions": .array([.object(["id": "a-mneme", "kind": "mnemechat", "label": "Ask Mneme", "prompt": "Brief me"])]),
             ], version: 1)
         let attQueued = Record(
-            id: "att-queued-1", kind: "~/prep/attachment",
+            id: "att-queued-1", kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "target": .string("\(TodayKinds.task)/t-sec-open"),
                 "phase": "brief",
@@ -2135,7 +2135,7 @@ private struct TestProjectPickerHarness: View {
                 "title": "Prep SSO audit",
             ], version: 1)
         let pb = Record(
-            id: "pb-interview", kind: "~/prep/playbook",
+            id: "pb-interview", kind: "mneme.rxtx.dev/assistant/playbook",
             properties: [
                 "title": "Interview Prep & Scorecard",
                 "enabled": true,
@@ -2309,7 +2309,7 @@ private struct TestProjectPickerHarness: View {
         )
         let preJosh = Record(
             id: "att-pre-josh",
-            kind: "~/prep/attachment",
+            kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "target": .string("\(evtKind)/gcal-event-josh-yesterday"),
                 "phase": "pre",
@@ -2332,7 +2332,7 @@ private struct TestProjectPickerHarness: View {
         )
         let postJoshRunning = Record(
             id: "att-post-josh",
-            kind: "~/prep/attachment",
+            kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "target": .string("\(evtKind)/gcal-event-josh-yesterday"),
                 "phase": "post",
@@ -2344,7 +2344,7 @@ private struct TestProjectPickerHarness: View {
         )
         let unloadedAttachmentRec = Record(
             id: "att-pre-far-past",
-            kind: "~/prep/attachment",
+            kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "target": .string("\(evtKind)/gcal-event-far-past"),
                 "phase": "pre",

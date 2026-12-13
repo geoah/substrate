@@ -20,7 +20,7 @@
   "asks": [
     {
       "package": "substrate.reamde.dev/health",
-      "atLeast": 1
+      "atLeast": 4
     },
     {
       "package": "substrate.reamde.dev/training",
@@ -28,7 +28,7 @@
     },
     {
       "package": "substrate.reamde.dev/trainingcoach",
-      "atLeast": 6
+      "atLeast": 8
     }
   ],
   "scopes": [
@@ -37,7 +37,18 @@
     "read:substrate.reamde.dev/health/workout",
     "read:substrate.reamde.dev/health/sleep",
     "read:substrate.reamde.dev/observations/*",
-    "read:substrate.reamde.dev/clinical/*",
+    "read:substrate.reamde.dev/health/patient",
+    "read:substrate.reamde.dev/health/organization",
+    "read:substrate.reamde.dev/health/encounter",
+    "read:substrate.reamde.dev/health/condition",
+    "read:substrate.reamde.dev/health/allergy",
+    "read:substrate.reamde.dev/health/immunization",
+    "read:substrate.reamde.dev/health/medicationrequest",
+    "read:substrate.reamde.dev/health/medicationdispense",
+    "read:substrate.reamde.dev/health/appointment",
+    "read:substrate.reamde.dev/health/referral",
+    "read:substrate.reamde.dev/health/document",
+    "read:substrate.reamde.dev/health/communication",
     "agents:substrate.reamde.dev/trainingcoach/*"
   ],
   "icon": "apple/Assets.xcassets/AppIcon.appiconset/icon-1024.png",

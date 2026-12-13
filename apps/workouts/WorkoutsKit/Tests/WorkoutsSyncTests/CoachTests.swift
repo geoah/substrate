@@ -32,7 +32,7 @@ struct CoachTests {
         #expect(documents == ["substrate.reamde.dev/core/package", "substrate.reamde.dev/core/bundle", Coach.agentKind])
         let bundle = try #require(coach.documents(ofKind: "substrate.reamde.dev/core/bundle").first)
         #expect(bundle.id == Coach.package)
-        #expect(strings(bundle.data["requires"]) == [WorkoutsKinds.packageID])
+        #expect(strings(bundle.data["requires"]) == ["substrate.reamde.dev/health", WorkoutsKinds.packageID])
         #expect(strings(bundle.data["installs"]) == [Coach.agent])
         #expect(!String(decoding: try JSONEncoder().encode(JSONValue.array(coach.documents)), as: UTF8.self).contains("~"))
     }
@@ -42,7 +42,7 @@ struct CoachTests {
         #expect(agent["providerInput"] == .string("model"))
         #expect(agent["provider"] == nil && agent["model"] == nil)
         let models = strings(agent["models"])
-        #expect(models.first == "claude-sonnet-5-5" && models.count >= 2 && Set(models).count == models.count)
+        #expect(models.first == "Beam-1.0-501B-A23B" && models.count >= 2 && Set(models).count == models.count)
         guard case let .object(budgets)? = agent["budgets"], case let .number(cap)? = budgets["spendCentsPerDay"] else {
             Issue.record("no daily cap")
             return
@@ -71,12 +71,14 @@ struct CoachTests {
         let training = reach.reads.filter { $0.hasPrefix(WorkoutsKinds.packageID + "/") }
         #expect(Set(training) == Set(["exercise", "setup", "routine", "session", "set", "memory"].map { "\(WorkoutsKinds.packageID)/\($0)" }))
         #expect(reach.reads.contains("substrate.reamde.dev/health/workout") && reach.reads.contains("substrate.reamde.dev/health/sleep"))
-        #expect(reach.reads.contains("substrate.reamde.dev/observations/observation") && reach.reads.contains("substrate.reamde.dev/clinical/*"))
+        #expect(reach.reads.contains("substrate.reamde.dev/observations/observation") && reach.reads.contains("substrate.reamde.dev/health/encounter"))
+        #expect(!reach.reads.contains("substrate.reamde.dev/health/*"))
+        #expect(!reach.reads.contains("substrate.reamde.dev/health/labresult"))
         #expect(
             Set(reach.writes)
                 == Set(["exercise", "setup", "routine", "memory"].map { "\(WorkoutsKinds.packageID)/\($0)" } + ["substrate.reamde.dev/llm/interaction"]))
         #expect(!reach.writes.contains { $0.hasSuffix("/session") || $0.hasSuffix("/set") })
-        #expect(reach.reads.count <= 24 && Set(reach.reads).count == reach.reads.count)
+        #expect(reach.reads.count == 25 && Set(reach.reads).count == reach.reads.count)
         // Every write but the interaction the ask tool lands is a read too.
         #expect(reach.writes.filter { !$0.hasPrefix("substrate.reamde.dev/llm/") }.allSatisfy(reach.reads.contains))
         // The memory the prompt pins is read.

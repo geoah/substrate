@@ -258,13 +258,13 @@ public struct Day: Sendable {
     public var memories: [MemoryItem] = []
     /// Active knowledge-graph relations (`mneme.rxtx.dev/memory/relation`), confidence descending.
     public var relations: [MemoryRelation] = []
-    /// Chief of Staff preparation briefs (`~/prep/prep`), keyed by task path.
+    /// Chief of Staff preparation briefs (`mneme.rxtx.dev/assistant/prep`), keyed by task path.
     public var preps: [String: PrepBrief] = [:]
-    /// Chief of Staff living project briefs (`~/prep/projectbrief`), keyed by brief id (`listID` or `"emergent"`).
+    /// Chief of Staff living project briefs (`mneme.rxtx.dev/assistant/projectbrief`), keyed by brief id (`listID` or `"emergent"`).
     public var projectBriefs: [String: ProjectBrief] = [:]
-    /// Chief of Staff contextual attachments (`~/prep/attachment`).
+    /// Chief of Staff contextual attachments (`mneme.rxtx.dev/assistant/attachment`).
     public var attachments: [ContextAttachment] = []
-    /// Chief of Staff automation playbooks (`~/prep/playbook`).
+    /// Chief of Staff automation playbooks (`mneme.rxtx.dev/assistant/playbook`).
     public var playbooks: [Playbook] = []
     /// Active UI execution/countdown state for prep actions, keyed by task id.
     public var prepRuns: [String: PrepRunDraft] = [:]

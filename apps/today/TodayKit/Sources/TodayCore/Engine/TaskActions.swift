@@ -77,7 +77,7 @@ extension DayEngine {
     func reviewTarget(_ task: TaskItem) -> TaskReview? {
         guard day.reachable, closureRequest(for: task) == nil,
             day.discovery.actionFunctions?[TodayKinds.githubSubmitReview]?.approval == "required",
-            day.discovery.actionFunctions?[TodayKinds.githubRefresh] != nil, day.discovery.actionFunctions?["~/prep/taskcontext"] != nil,
+            day.discovery.actionFunctions?[TodayKinds.githubRefresh] != nil, day.discovery.actionFunctions?["mneme.rxtx.dev/assistant/taskcontext"] != nil,
             let card = workCard(task, in: attachments(forTarget: task.path))
         else { return nil }
         return TaskReview(task: task, card: card)

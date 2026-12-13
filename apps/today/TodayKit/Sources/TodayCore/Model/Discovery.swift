@@ -105,13 +105,13 @@ public struct Discovery: Codable, Equatable, Sendable {
     /// The repository declares `mneme.rxtx.dev/memory/relation`: grounded semantic
     /// relationships that supply task provenance chips.
     public var memoryRelations: Bool?
-    /// Declared Chief of Staff prep brief kind identity (`~/prep/prep`, etc.), empty when absent.
+    /// Declared Chief of Staff prep brief kind identity (`mneme.rxtx.dev/assistant/prep`, etc.), empty when absent.
     public var prepBriefKind: String?
-    /// Declared Chief of Staff project brief kind identity (`~/prep/projectbrief`, etc.), empty when absent.
+    /// Declared Chief of Staff project brief kind identity (`mneme.rxtx.dev/assistant/projectbrief`, etc.), empty when absent.
     public var projectBriefKind: String?
-    /// Declared Chief of Staff contextual attachment kind identity (`~/prep/attachment`, etc.), empty when absent.
+    /// Declared Chief of Staff contextual attachment kind identity (`mneme.rxtx.dev/assistant/attachment`, etc.), empty when absent.
     public var attachmentKind: String?
-    /// Declared Chief of Staff automation playbook kind identity (`~/prep/playbook`, etc.), empty when absent.
+    /// Declared Chief of Staff automation playbook kind identity (`mneme.rxtx.dev/assistant/playbook`, etc.), empty when absent.
     public var playbookKind: String?
     /// Whether `substrate.reamde.dev/core/scheduledaction` is declared by the repository.
     public var scheduledActions: Bool?

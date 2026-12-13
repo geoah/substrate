@@ -450,7 +450,7 @@ public extension TodayApp {
                     return .reviewReturned(review, error: "Couldn’t verify an open, ready pull request with GitHub. Nothing was posted.")
                 }
                 let check = await Functions.call(
-                    client, "~/prep/taskcontext", input: ["taskId": .string(review.task)], timeout: Functions.readTimeout, app: Self.appName)
+                    client, "mneme.rxtx.dev/assistant/taskcontext", input: ["taskId": .string(review.task)], timeout: Functions.readTimeout, app: Self.appName)
                 guard case let .success(response) = check, response.effects == 0, let card = response.output["context"], review.matches(card) else {
                     return .reviewReturned(review, error: "Couldn’t confirm the latest version. Refresh and check the diff. Nothing was posted.")
                 }

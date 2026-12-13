@@ -120,9 +120,18 @@ func TestFirstPartyCataloguesArePublished(t *testing.T) {
 		// A dose on a rule is ticked like any routine, so health requires
 		// routines for the trait its medication schedule binds.
 		{
-			id:       healthPackage,
-			kinds:    []string{healthPackage + "/sleep", healthPackage + "/workout", healthPackage + "/medication", healthPackage + "/medicationschedule"},
+			id: healthPackage,
+			kinds: append([]string{
+				healthPackage + "/sleep", healthPackage + "/workout", healthPackage + "/medication", healthPackage + "/medicationschedule",
+				healthPackage + "/analyte", healthPackage + "/labreport", healthPackage + "/labresult",
+			}, clinicalRefsFor(healthPackage)...),
 			requires: []string{routinesPackage},
+		},
+		{
+			id:        kinds.SeedAuthority + "/labconversion",
+			functions: []string{kinds.SeedAuthority + "/labconversion/convertresult"},
+			triggers:  map[string]string{"health-on-labresult": vocabulary.CoreKind(vocabulary.DocFunction) + "/" + kinds.SeedAuthority + "/labconversion/convertresult"},
+			requires:  []string{healthPackage},
 		},
 		// Traits and kinds only: what requires it takes on no reach.
 		{id: routinesPackage, kinds: []string{routinesPackage + "/routine", routinesPackage + "/routinelog"}},
@@ -249,10 +258,12 @@ func TestFirstPartyCataloguesArePublished(t *testing.T) {
 	}
 }
 
-func clinicalKindRefs() []string {
+func clinicalKindRefs() []string { return clinicalRefsFor(clinicalPackage) }
+
+func clinicalRefsFor(pkg string) []string {
 	refs := make([]string, len(clinicalKinds))
 	for i, k := range clinicalKinds {
-		refs[i] = clinicalPackage + "/" + k
+		refs[i] = pkg + "/" + k
 	}
 	return refs
 }
@@ -327,7 +338,9 @@ func TestEveryShippedMetricIsPrefixedByItsPackage(t *testing.T) {
 			if pkg == kinds.SeedObservationsPackage {
 				t.Errorf("%s ships metric %s; the seeded base ships no metrics", p, id)
 			}
-			if !strings.HasPrefix(id, path.Base(pkg)+"/") {
+			// Existing observations reference these immutable metric IDs.
+			legacyLab := p == healthPackage+"/lab_metrics.yaml" && strings.HasPrefix(id, "labs/")
+			if !legacyLab && !strings.HasPrefix(id, path.Base(pkg)+"/") {
 				t.Errorf("%s ships metric %s, which does not start with %s/", p, id, path.Base(pkg))
 			}
 			if prev, dup := shippedBy[id]; dup {

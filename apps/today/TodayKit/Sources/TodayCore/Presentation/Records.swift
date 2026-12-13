@@ -124,7 +124,7 @@ public enum RecordKind: String, Codable, Hashable, Sendable, CaseIterable {
         if p.contains("/tasks/task") {
             return .task
         }
-        if p.contains("/routines/") {
+        if p.contains("/routines/routine") {
             return .routine
         }
         if let t = text?.lowercased(), t.contains("pull request") || t.contains("pr #") || t.contains("review pr") {

@@ -45,14 +45,24 @@ public enum WorkoutsManifest {
     public static let writeScope = "write:\(WorkoutsKinds.packageID)/*"
 
     /// The coach's reads outside training, as its closure declares them
-    /// (apps/workouts/scripts/workouts-package.py, COACH_READS): the two health
-    /// kinds, every observation kind, and the clinical catalogue where the
-    /// owner holds one.
+    /// (apps/workouts/scripts/workouts-package.py, COACH_READS): sleep, workouts,
+    /// observations and specific medical records.
     public static let coachReadScopes = [
         "read:\(healthWorkout)",
         "read:\(healthSleep)",
         "read:substrate.reamde.dev/observations/*",
-        "read:substrate.reamde.dev/clinical/*",
+        "read:substrate.reamde.dev/health/patient",
+        "read:substrate.reamde.dev/health/organization",
+        "read:substrate.reamde.dev/health/encounter",
+        "read:substrate.reamde.dev/health/condition",
+        "read:substrate.reamde.dev/health/allergy",
+        "read:substrate.reamde.dev/health/immunization",
+        "read:substrate.reamde.dev/health/medicationrequest",
+        "read:substrate.reamde.dev/health/medicationdispense",
+        "read:substrate.reamde.dev/health/appointment",
+        "read:substrate.reamde.dev/health/referral",
+        "read:substrate.reamde.dev/health/document",
+        "read:substrate.reamde.dev/health/communication",
     ]
 
     public static let scopes = [writeScope, "read:\(healthAccount)"] + coachReadScopes + [Coach.agentsScope]
@@ -66,7 +76,7 @@ public enum WorkoutsManifest {
     /// The health catalogue first, which training requires; then the two
     /// published packages, in the order they land.
     public static let details = [
-        AuthorizationDetail.package(healthPackage, atLeast: 1),
+        AuthorizationDetail.package(healthPackage, atLeast: 4),
         AuthorizationDetail.package(WorkoutsKinds.packageID, atLeast: trainingVersion),
         AuthorizationDetail.package(Coach.package, atLeast: coachVersion),
     ]

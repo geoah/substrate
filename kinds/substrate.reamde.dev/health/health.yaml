@@ -27,10 +27,11 @@ data:
   # 13 metrics (46).
   # 3: medication and medicationschedule, the schedule bound to the routines
   # package's series trait, which this now requires.
-  version: 3
+  # 4: Medical records, reports, results and stable lab metric IDs.
+  version: 4
 ---
 # ---- the bundle document: the install unit ------------------------------------
-# Four kinds, and the metric catalogue (metrics.yaml) with the glucose units
+# Tracking and medical records share metrics (metrics.yaml and lab_metrics.yaml) and glucose units
 # (analyte_units.yaml) and the record views (views.yaml) as data. An upgrade
 # replaces a shipped record only where its owner has not edited it.
 kind: substrate.reamde.dev/core/bundle
@@ -40,9 +41,8 @@ data:
   authority: substrate.reamde.dev
   package: health
   description: >-
-    Your body, sleep and workouts: nights, training sessions, and the metrics
-    wearables, scales and meters measure, which every health provider maps
-    into. Also your medications and when each dose is due.
+    Sleep, workouts, medications, clinical records, lab reports and results.
+    Health providers use the same units and metrics.
   requires:
     - substrate.reamde.dev/routines
   installs:
@@ -50,3 +50,18 @@ data:
     - substrate.reamde.dev/health/workout
     - substrate.reamde.dev/health/medication
     - substrate.reamde.dev/health/medicationschedule
+    - substrate.reamde.dev/health/patient
+    - substrate.reamde.dev/health/organization
+    - substrate.reamde.dev/health/encounter
+    - substrate.reamde.dev/health/condition
+    - substrate.reamde.dev/health/allergy
+    - substrate.reamde.dev/health/immunization
+    - substrate.reamde.dev/health/medicationrequest
+    - substrate.reamde.dev/health/medicationdispense
+    - substrate.reamde.dev/health/appointment
+    - substrate.reamde.dev/health/referral
+    - substrate.reamde.dev/health/document
+    - substrate.reamde.dev/health/communication
+    - substrate.reamde.dev/health/analyte
+    - substrate.reamde.dev/health/labreport
+    - substrate.reamde.dev/health/labresult

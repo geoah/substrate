@@ -169,14 +169,15 @@ import TodayCore
     @Test func taskAndProjectWork() async throws {
         var state = TodayFixtures.state(at: "11:30")
         state.discovery = TodayCore.Discovery(
-            present: TodayKinds.linkable, attachmentKind: "~/prep/attachment", t3Start: true, t3Send: true,
+            present: TodayKinds.linkable, attachmentKind: "mneme.rxtx.dev/assistant/attachment", t3Start: true, t3Send: true,
             actionFunctions: [
                 TodayKinds.t3Start: .init(
                     id: TodayKinds.t3Start, effect: "external", approval: "required",
                     arguments: [
                         .init(name: "project", type: "enum", enumValues: ["store"]), .init(name: "task"), .init(name: "prompt"),
                     ]),
-                TodayKinds.githubRefresh: .init(id: TodayKinds.githubRefresh), "~/prep/taskcontext": .init(id: "~/prep/taskcontext"),
+                TodayKinds.githubRefresh: .init(id: TodayKinds.githubRefresh),
+                "mneme.rxtx.dev/assistant/taskcontext": .init(id: "mneme.rxtx.dev/assistant/taskcontext"),
                 TodayKinds.githubSubmitReview: .init(id: TodayKinds.githubSubmitReview, approval: "required"),
             ])
         state.discovery?.investigator = true
@@ -184,7 +185,7 @@ import TodayCore
             id: "compare", kind: TodayKinds.task,
             properties: ["name": "Verify the checkout fix", "status": "open", "list": .string("\(TodayKinds.list)/lantern")], version: 1)
         let card = Record(
-            id: "work-compare", kind: "~/prep/attachment",
+            id: "work-compare", kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "target": .string("\(TodayKinds.task)/compare"), "phase": "live", "status": "ready", "badge": "Ready",
                 "summary": "The fix is live in staging. Mira needs a screenshot before sign-off.",
@@ -209,7 +210,7 @@ import TodayCore
         let path = "providers.substrate.reamde.dev/github/pullrequest/fix"
         let url = "https://github.com/acme/web/pull/42"
         let reviewCard = Record(
-            id: "work-pr", kind: "~/prep/attachment",
+            id: "work-pr", kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "target": .string("\(TodayKinds.task)/pr"), "phase": "live", "status": "ready", "badge": "Ready",
                 "summary": "Mira requested a review of the receipt fix.",

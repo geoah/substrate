@@ -3,7 +3,7 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
-/// Automation playbooks management sheet (`~/prep/playbook`), opened from the top bar, Settings, or ⌘K.
+/// Automation playbooks management sheet (`mneme.rxtx.dev/assistant/playbook`), opened from the top bar, Settings, or ⌘K.
 struct IslandPlaybooksSheet: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
@@ -25,7 +25,7 @@ struct IslandPlaybooksSheet: View {
                         title: "New automation playbook",
                         about: [],
                         prompt:
-                            "Help me create a new ~/prep/playbook automation. Ask me what trigger (calendar, record, or schedule), autonomy (prepare, propose, or auto), tools, and instructions to use."
+                            "Help me create a new mneme.rxtx.dev/assistant/playbook automation. Ask me what trigger (calendar, record, or schedule), autonomy (prepare, propose, or auto), tools, and instructions to use."
                     )
                 } label: {
                     HStack(spacing: 5) {

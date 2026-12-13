@@ -128,7 +128,7 @@ enum SandboxProvider: String, TaskWorkProvider, CaseIterable {
             agent["subagents"]?.array?.isEmpty != false,
             agent["permissions"]?["writes"] == nil,
             let reads = agent["permissions"]?["reads"]?["kinds"]?.array,
-            Set(reads.compactMap(\.referencePath)) == ["\(TodayKinds.kind)/\(TodayKinds.task)", "\(TodayKinds.kind)/~/prep/attachment"],
+            Set(reads.compactMap(\.referencePath)) == ["\(TodayKinds.kind)/\(TodayKinds.task)", "\(TodayKinds.kind)/mneme.rxtx.dev/assistant/attachment"],
             agent["tools"]?.array?.count == 1,
             agent["tools"]?.array?.first?["function"]?.referencePath == "\(TodayKinds.function)/\(TodayKinds.authority)/core/query",
             let sources = agent["toolsFrom"]?.array, sources.count == 1, let source = sources.first,
@@ -171,7 +171,7 @@ enum SandboxProvider: String, TaskWorkProvider, CaseIterable {
         let id = day.threads[scope]?.thread
         if let id, let summary = day.chatThreads[id], summary.agent != agentPath { return nil }
         let card = context.attachments.first {
-            $0.id == "work-" + task.id && $0.target == task.path && $0.phase == .live && $0.path.hasPrefix("~/prep/attachment/")
+            $0.id == "work-" + task.id && $0.target == task.path && $0.phase == .live && $0.path.hasPrefix("mneme.rxtx.dev/assistant/attachment/")
         }
         let name = self == .script ? "Sandbox" : "Patch"
         return ChatDoor(

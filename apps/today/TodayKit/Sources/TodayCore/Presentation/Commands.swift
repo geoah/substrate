@@ -395,7 +395,7 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
 
     // MARK: Living Project Briefs, Scheduled Actions & T3 Coding Sessions
 
-    /// Request a fresh living brief (`~/prep/projectbrief`, `status: "requested"`).
+    /// Request a fresh living brief (`mneme.rxtx.dev/assistant/projectbrief`, `status: "requested"`).
     case refreshProjectBrief(project: String)
     /// Cancel a scheduled action (`core/scheduledaction`, `state: "canceled"`).
     case cancelScheduledAction(id: String, version: Int)
@@ -405,11 +405,11 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     case startT3Session(project: String, prompt: String, taskID: String? = nil, listID: String? = nil)
     /// Send a follow-up message into an existing T3 Code thread (`~/t3/send`).
     case sendT3Message(threadID: String, prompt: String, taskID: String? = nil, listID: String? = nil)
-    /// Request immediate execution of a contextual attachment (`~/prep/attachment`, `status: "requested"`).
+    /// Request immediate execution of a contextual attachment (`mneme.rxtx.dev/assistant/attachment`, `status: "requested"`).
     case runAttachment(id: String, version: Int)
-    /// Skip a contextual attachment (`~/prep/attachment`, `status: "skipped"`).
+    /// Skip a contextual attachment (`mneme.rxtx.dev/assistant/attachment`, `status: "skipped"`).
     case skipAttachment(id: String, version: Int)
-    /// Enable or pause an automation playbook (`~/prep/playbook`, `enabled`).
+    /// Enable or pause an automation playbook (`mneme.rxtx.dev/assistant/playbook`, `enabled`).
     case togglePlaybook(id: String, version: Int, enabled: Bool)
     /// Invoke a callable function declared by a contextual attachment action (`callfunction`).
     case callAttachmentFunction(attachmentID: String, actionID: String, callable: String, label: String, input: JSONObject)
