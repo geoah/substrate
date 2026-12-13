@@ -305,6 +305,15 @@ describe("links", () => {
 })
 
 describe("blocks", () => {
+  it("closes a fence only with the same marker and at least the opening width", () => {
+    expect(
+      chatBlocks("  ~~~~js\n    one\n  ~~~\n  ````\n  ~~~~~\nafter")
+    ).toEqual([
+      { type: "code", language: "js", text: "  one\n~~~\n````" },
+      { type: "paragraph", lines: [[{ type: "text", text: "after" }]] },
+    ])
+  })
+
   it("keeps a tab after a list marker and a lightly indented sibling", () => {
     expect(chatBlocks("-\tone\n - two")).toMatchObject([
       {

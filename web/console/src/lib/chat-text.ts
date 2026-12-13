@@ -337,6 +337,7 @@ export function inlineRuns(line: string): Inline[] {
 
 const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+|$)(.*)$/
 const FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/
+const FENCE_END = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
 const CODE_INDENT = /^(?: {4}|\t)/
 const RULE = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/
 const QUOTE = /^ {0,3}> ?/
@@ -365,7 +366,9 @@ function readList(
   const items: ListItem[] = []
   let i = at
   const sameList = (marker: ReturnType<typeof listMarker>) =>
-    marker?.mark === first.mark && marker.indent < first.content
+    marker !== undefined &&
+    marker.mark === first.mark &&
+    marker.indent < first.content
 
   while (i < lines.length) {
     const marker = listMarker(lines[i])
@@ -532,12 +535,17 @@ function parseBlocks(
     } else if (fence && (fence[2][0] === "~" || !fence[3].includes("`"))) {
       flush()
       const body: string[] = []
-      const close = new RegExp(
-        `^ {0,3}${fence[2][0] === "`" ? "`" : "~"}{${fence[2].length},}[ \\t]*$`
-      )
-      const indent = new RegExp(`^ {0,${fence[1].length}}`)
-      for (i++; i < lines.length && !close.test(lines[i]); i++) {
-        body.push(lines[i].replace(indent, ""))
+      for (i++; i < lines.length; i++) {
+        const close = FENCE_END.exec(lines[i])?.[1]
+        if (
+          close &&
+          close[0] === fence[2][0] &&
+          close.length >= fence[2].length
+        )
+          break
+        body.push(
+          lines[i].replace(/^ {1,3}/, (spaces) => spaces.slice(fence[1].length))
+        )
       }
       blocks.push({
         type: "code",
