@@ -1332,6 +1332,7 @@ extension ChatApp {
     /// card says it is out, and keeps what it set, so a write that fails
     /// can be asked again.
     func write(_ state: inout State, _ id: String, _ record: Record, _ properties: [String: JSONValue], as busy: String, bound: PushBinding? = nil) {
+        guard record.kind != Kinds.approval || !SandboxReview.required(record) else { return }
         var card = state.cards[id] ?? State.Card()
         card.busy = busy
         card.problem = nil

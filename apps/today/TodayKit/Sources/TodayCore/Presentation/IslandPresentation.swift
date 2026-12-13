@@ -576,12 +576,13 @@ public struct IslandCalendarClash: Codable, Equatable, Hashable, Sendable, Ident
 /// rendered as a compact nested child row showing its summary or latest reply.
 public struct LinkedAgentThread: Codable, Equatable, Hashable, Sendable, Identifiable {
     public enum Provider: String, Codable, Hashable, Sendable {
-        case moss, t3, other
+        case moss, t3, sandbox, other
 
         public var symbol: String {
             switch self {
             case .moss: "sparkles"
             case .t3: "terminal"
+            case .sandbox: "shippingbox"
             case .other: "bubble.left.and.bubble.right"
             }
         }
@@ -590,6 +591,7 @@ public struct LinkedAgentThread: Codable, Equatable, Hashable, Sendable, Identif
             switch self {
             case .moss: "Moss"
             case .t3: "T3"
+            case .sandbox: "Sandbox"
             case .other: "Thread"
             }
         }

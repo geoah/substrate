@@ -584,7 +584,7 @@ public extension TodayApp {
             wrote(writes.decide(approval, approve: approve))
             out.append(.approvalsDecided([approval.id]))
         case let .decideApproval(id, approve):
-            guard let approval = day.approvals.first(where: { $0.id == id }), approval.isPending else { break }
+            guard let approval = day.approvals.first(where: { $0.id == id }), approval.isPending, !approval.needsPersonalReview else { break }
             wrote(writes.decide(approval, approve: approve))
             out.append(.approvalsDecided([approval.id]))
         case let .decideRequest(id, version, accept):
@@ -690,7 +690,7 @@ public extension TodayApp {
         case let .toggleScheduledAction(id, version, enabled):
             guard day.discovery.scheduledActions == true || day.scheduledActions.contains(where: { $0.id == id }) else { break }
             wrote(writes.toggleScheduledAction(id: id, version: version, enabled: enabled))
-        case let .startWork(offer, prompt):
+        case let .startWork(offer, prompt, previous):
             let brief = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !brief.isEmpty, brief.utf8.count <= 16000,
                 let task = day.task(offer.task),
@@ -700,9 +700,16 @@ public extension TodayApp {
                 out.append(.t3Dispatched(id: offer.id, error: "The task or its available agents changed. Review it again before sending."))
                 break
             }
-            if state.deliveries?[task.id]?.version == task.version { break }
+            if let delivery = state.deliveries?[task.id], delivery.version == task.version {
+                guard delivery.queued, delivery.dispatch == previous else { break }
+            } else if previous != nil {
+                break
+            }
+            var input: JSONObject = ["project": .string(project), "prompt": .string(brief)]
+            if let environment = candidate.environmentID { input["environmentId"] = .string(environment) }
             dispatchT3(
-                callable: TodayKinds.t3Start, label: offer.label, baseInput: ["project": .string(project), "prompt": .string(brief)], primaryKey: project,
+                callable: TodayKinds.t3Start, label: offer.label, baseInput: input,
+                primaryKey: project + ":" + (previous ?? writes.writes.newID()),
                 prompt: brief, taskID: task.id, listID: task.list, day: day, state: state, out: &out, workVersion: task.version)
         case let .startT3Session(project, prompt, taskID, listID):
             let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)

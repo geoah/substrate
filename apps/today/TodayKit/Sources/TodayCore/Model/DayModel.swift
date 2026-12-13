@@ -931,6 +931,7 @@ public struct ApprovalItem: Equatable, Sendable, Identifiable {
     public var createdAt: Date
     public var version: Int
 
+    public var needsPersonalReview: Bool
     public var path: String { "\(TodayKinds.approval)/\(id)" }
     public var isPending: Bool { state == "pending" }
 
@@ -938,6 +939,7 @@ public struct ApprovalItem: Equatable, Sendable, Identifiable {
         guard record.kind == TodayKinds.approval, let tool = record["tool"]?.text, !tool.isEmpty else { return nil }
         id = record.id
         self.tool = tool
+        needsPersonalReview = SandboxReview.required(record)
         thread = record["thread"]?.referenceID
         agent = record["agent"]?.referencePath
         function = record["function"]?.referencePath

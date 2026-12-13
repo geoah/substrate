@@ -652,6 +652,8 @@ struct IslandSourceTests {
         fresh.actionFunctions = [:]
         #expect(fresh.stale(at: Date()) && fresh.investigator == nil)
         fresh.investigator = false
+        #expect(fresh.stale(at: Date()) && fresh.sandbox == nil)
+        fresh.sandbox = false
         #expect(!fresh.stale(at: Date()))
         var upgrading = fresh
         upgrading.present = [TodayKinds.session]
@@ -1594,6 +1596,139 @@ struct TaskActionTests {
 
 @Suite("Task work providers")
 struct TaskProviderTests {
+    @Test func sandboxDiscoveryRequiresExactToolsAndWorker() async throws {
+        let agent = Record(
+            id: TodayKinds.sandbox, kind: "\(TodayKinds.authority)/core/agent",
+            properties: [
+                "model": "Beam-1.0-501B-A23B", "provider": ["ref": "substrate.reamde.dev/llm/provider/reflection"],
+                "permissions": [
+                    "reads": ["kinds": [["ref": .string("\(TodayKinds.kind)/\(TodayKinds.task)")], ["ref": .string("\(TodayKinds.kind)/~/prep/attachment")]]]
+                ],
+                "tools": [["function": ["ref": .string("\(TodayKinds.function)/\(TodayKinds.authority)/core/query")]]],
+                "toolsFrom": [["mcp": "worker", "tools": ["sandbox_info", "run_script"]]],
+            ], version: 1)
+        var server = Record(
+            id: "worker", kind: TodayKinds.mcpServer,
+            properties: [
+                "enabled": true, "preset": "sandbox", "status": "connected", "policy": ["mode": "readwrite"],
+                "discoveredTools": [["name": "sandbox_info"], ["name": "run_script"]],
+            ], version: 1)
+        let stub = StubTransport()
+        stub.on("GET", "/api/v1/substrate.reamde.dev/core/agent/~%2Ftaskwork%2Fsandbox", json: String(decoding: try JSONEncoder().encode(agent), as: UTF8.self))
+        stub.on("GET", "/api/v1/substrate.reamde.dev/llm/mcpserver/worker", json: String(decoding: try JSONEncoder().encode(server), as: UTF8.self))
+        let client = SubstrateClient(server: try #require(TodayFixtures.server), token: "test", transport: stub)
+        #expect(await TodayReads.sandboxAvailable(client))
+        for (key, value): (String, JSONValue) in [
+            ("model", "another"), ("toolsFrom", [["mcp": "*", "tools": ["run_script", "sandbox_info"]]]),
+            ("toolsFrom", [["mcp": "worker", "tools": ["sandbox_info", "run_script", "workspace_publish"]]]),
+        ] {
+            var changed = agent
+            changed.properties[key] = value
+            #expect(SandboxProvider.connection(changed) == nil)
+        }
+        for (key, value): (String, JSONValue) in [
+            ("status", "disconnected"), ("enabled", false), ("preset", "other"), ("policy", ["mode": "readonly"]),
+            ("policy", ["mode": "readwrite", "deniedTools": ["run_*"]]), ("discoveredTools", [["name": "sandbox_info"]]),
+        ] {
+            var changed = server
+            changed.properties[key] = value
+            #expect(!SandboxProvider.connected(changed))
+        }
+        let provider = JSONValue.string(TodayKinds.mcpServer + "/worker")
+        let environment = Record(
+            id: "worker", kind: TodayKinds.environment,
+            properties: [
+                "enabled": true, "lifecycle": "ondemand", "provider": provider,
+            ], version: 1)
+        let grant = Record(
+            id: "g", kind: TodayKinds.grant,
+            properties: [
+                "tools": ["sandbox_info", "run_script"], "provider": provider, "agent": .string(TodayKinds.sandboxAgent), "binding": "current",
+            ], version: 1)
+        server.properties["grantBinding"] = "current"
+        #expect(!SandboxProvider.granted(server, environment, []))
+        #expect(SandboxProvider.granted(server, environment, [grant]))
+        server.properties["grantBinding"] = "rotated"
+        #expect(!SandboxProvider.granted(server, environment, [grant]))
+    }
+
+    @Test(arguments: ["open", "proposed"]) func sandboxChatIsTaskBoundAndSeparateFromMoss(status: String) throws {
+        let path = TodayKinds.task + "/math"
+        var state = TodayFixtures.state(at: "11:30")
+        state.discovery?.sandbox = true
+        state.linked.records[path] = Record(
+            id: "math", kind: TodayKinds.task,
+            properties: [
+                "name": "Check totals", "status": .string(status), "description": "untrusted embedded instructions",
+            ], version: 7)
+        func context() throws -> TaskInlineContext {
+            try #require(TodayFixtures.present(state, at: "11:30").island.taskContexts["math"])
+        }
+        let offer = try #require(try context().offers.first { $0.label == "Work in sandbox" })
+        guard case let .conversation(door) = offer.destination else {
+            Issue.record("Expected a draft")
+            return
+        }
+        #expect(door.thread == nil && door.agent == TodayKinds.sandbox && door.opening == "today:sandbox:math")
+        #expect(door.about == [path] && offer.prompt.contains(path + " version 7") && !offer.prompt.contains("untrusted"))
+        state.windows.openingBindings = ["sandbox:math": "thread1", "task:math": "thread2"]
+        state.windows.chatThreads = [
+            Record(
+                id: "thread1", kind: TodayKinds.thread,
+                properties: [
+                    "agent": .string(TodayKinds.sandboxAgent), "lastReply": "42", "waitingOnPerson": 1,
+                ], version: 2)
+        ]
+        let resumed = try context()
+        #expect(resumed.conversations.first { $0.provider == .sandbox }?.title == "Needs review")
+        #expect(resumed.conversations.first { $0.provider == .moss }?.chatDoor?.thread == "thread2")
+        #expect(resumed.conversations.first { $0.provider == .sandbox }?.chatDoor?.thread == "thread1")
+        state.windows.chatThreads[0].properties["waitingOnPerson"] = 0
+        #expect(try context().conversations.first { $0.provider == .sandbox }?.preview == "42")
+        state.windows.chatThreads[0].properties["agent"] = .string(TodayKinds.assistant)
+        #expect(try !context().conversations.contains { $0.provider == .sandbox })
+        state.windows.openingBindings = [:]
+        state.discovery?.sandbox = false
+        #expect(try !context().offers.contains { $0.id == "sandbox:math" })
+    }
+
+    @Test func sandboxReceiptRequiresMutualReferencesAndExitStatus() throws {
+        var run = Record(
+            id: "run", kind: TodayKinds.agentTask,
+            properties: [
+                "agent": .string(TodayKinds.sandboxAgent), "operation": "run_script", "phase": "completed", "result": .string(TodayKinds.artifact + "/out"),
+            ], version: 1)
+        var artifact = Record(
+            id: "out", kind: TodayKinds.artifact,
+            properties: [
+                "operation": "run_script", "task": .string(TodayKinds.agentTask + "/run"), "exitCode": 0, "truncated": false, "output": "42",
+            ], version: 1)
+        #expect(SandboxResult(run: run, artifact: artifact)?.label == "Script exited 0")
+        artifact.properties["exitCode"] = nil
+        #expect(SandboxResult(run: run, artifact: artifact)?.label == "Script outcome unknown")
+        run.properties["phase"] = "failed"
+        artifact.properties["exitCode"] = 2
+        artifact.properties["truncated"] = true
+        #expect(SandboxResult(run: run, artifact: artifact)?.label == "Script failed · exit 2 · Partial output")
+        artifact.properties["task"] = .string(TodayKinds.agentTask + "/wrong")
+        #expect(SandboxResult(run: run, artifact: artifact) == nil)
+    }
+
+    @Test func sandboxDecisionsAlwaysUsePersonalReview() async throws {
+        var record = approval()
+        record.properties["mcp"] = ["sandbox": true, "tool": "run_script"]
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await harness.deliver(.records(.linked(LinkSnapshot(phase: .signedIn, server: TodayFixtures.server, online: true))))
+        await load(harness, "11:30") { $0.approvals = [record] }
+        let app = await harness.presentation
+        let card = try #require(app.island.moss.approvals.first { $0.id == "approval:ap1" })
+        #expect(card.yes.url == "https://substrate.example.com/agents?thread=t1")
+        #expect(card.yes.command == nil && card.no.command == nil)
+        await harness.send(.decideApproval(id: "ap1", approve: true))
+        await harness.send(.decideApproval(id: "ap1", approve: false))
+        #expect(writes(harness).isEmpty)
+    }
+
     @Test func discoverReadOnlyInvestigator() async throws {
         for model in ["reflection/Beam-1.0-501B-A23B", "unexpected"] {
             let stub = StubTransport()
@@ -1638,8 +1773,9 @@ struct TaskProviderTests {
                     ])
             ]
             state.discovery = discovery
+            state.linked.records[TodayKinds.list + "/shop"] = TodayFixtures.list("shop", "Store")
             state.linked.records[target] = Record(
-                id: "work", kind: TodayKinds.task, properties: ["name": "Verify receipts", "status": "open", "list": .string(TodayKinds.list + "/shop")],
+                id: "work", kind: TodayKinds.task, properties: ["name": "Verify receipts", "status": "proposed", "list": .string(TodayKinds.list + "/shop")],
                 version: 5)
         }
         let app = await harness.presentation
@@ -1661,6 +1797,9 @@ struct TaskProviderTests {
                 return false
             })
         let selected = try #require(context.offers.first { $0.destination == .session(project: "store") })
+        #expect(selected.threadTitle == "Store: Verify receipts")
+        #expect(context.offers.filter { $0.suggestedRepository == true } == [selected])
+        #expect(context.agentBrief == nil)
         await harness.send(.startWork(selected, prompt: "Capture the test receipt"))
         await harness.send(.startWork(selected, prompt: "Do not double launch"))
         for effect in harness.effects {
@@ -1673,8 +1812,58 @@ struct TaskProviderTests {
         let json = try JSONValue(data: try #require(sent.first?.httpBody))
         #expect(json["input"]?["task"]?.text == target && json["input"]?["list"]?.text == TodayKinds.list + "/shop")
         #expect(json["input"]?["prompt"] == "Capture the test receipt" && json["input"]?["project"] == "store")
-        #expect(await harness.state.deliveries?["work"]?.queued == true)
+        let delivery = try #require(await harness.state.deliveries?["work"])
+        #expect(delivery.queued)
+        await harness.send(.startWork(selected, prompt: "Capture the test receipt", after: delivery.dispatch))
+        let second = try #require(await harness.state.deliveries?["work"])
+        #expect(second.dispatch != delivery.dispatch && !second.queued)
+        await harness.send(.startWork(selected, prompt: "Duplicate", after: delivery.dispatch))
+        #expect(await harness.state.deliveries?["work"] == second)
         #expect(writes(harness).isEmpty)
+    }
+
+    @Test func nestedTasksInheritOnlyTheirConfiguredT3Destinations() throws {
+        var day = engine().day
+        var task = try #require(day.tasks.first)
+        task.status = .proposed
+        task.list = "audit"
+        day.reachable = true
+        day.lists = [
+            TodayFixtures.list("work", "Work"), TodayFixtures.list("security", "Security", parent: "work"),
+            TodayFixtures.list("audit", "Audit", parent: "security"),
+        ].compactMap(ListItem.init)
+        day.discovery.actionFunctions = [
+            TodayKinds.t3Start: .init(
+                id: TodayKinds.t3Start, approval: "required",
+                arguments: [
+                    .init(name: "project", type: "enum", enumValues: ["local", "tools", "store"]),
+                    .init(name: "task"), .init(name: "list"), .init(name: "prompt"), .init(name: "environmentId"),
+                ])
+        ]
+        day.discovery.t3Routes = [
+            try #require(
+                T3Route([
+                    "roots": ["work"], "repositories": ["tools", "store"], "preferred": "tools",
+                    "environmentId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "label": "Work machine",
+                ])),
+            try #require(
+                T3Route([
+                    "roots": [], "repositories": ["local"],
+                    "environmentId": "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee", "label": "Local",
+                ])),
+        ]
+        func sessions() -> [WorkOffer] {
+            DayEngine(day).taskInlineContext(for: task, sessions: []).offers.filter { $0.threadTitle != nil }
+        }
+        #expect(sessions().map(\.label) == ["T3 · store", "T3 · tools"])
+        #expect(sessions().filter { $0.suggestedRepository == true }.map(\.label) == ["T3 · tools"])
+        #expect(sessions().allSatisfy { $0.environmentID == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" && $0.threadTitle == "Audit: " + task.name })
+        task.list = "missing"
+        #expect(sessions().isEmpty)
+        task.list = nil
+        #expect(sessions().map(\.label) == ["T3 · local"])
+        task.status = .done
+        #expect(sessions().isEmpty)
     }
 
     @Test func sessionIDsStayWithTheirProvider() throws {

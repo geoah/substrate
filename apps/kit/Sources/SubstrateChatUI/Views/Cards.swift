@@ -186,6 +186,7 @@ struct ApprovalCardView: View {
     @Environment(ChatHost.self) private var host
     let id: String
     let card: ApprovalCard
+    @State private var reviewURL: URL?
 
     var body: some View {
         VStack(alignment: .leading, spacing: ChatSpace.parts) {
@@ -231,7 +232,18 @@ struct ApprovalCardView: View {
             if let failure = card.failure {
                 CardFailureView(failure: failure)
             }
-            if card.pending {
+            if card.pending, let thread = card.reviewThread {
+                Group {
+                    if let reviewURL {
+                        Link("Review in Substrate", destination: reviewURL).buttonStyle(.borderedProminent)
+                    } else {
+                        Text("Open this conversation in Substrate to review the request.").font(ChatType.note)
+                    }
+                }
+                .task(id: thread) {
+                    reviewURL = SandboxReview.url(server: await host.sessions.load()?.server, thread: thread)
+                }
+            } else if card.pending {
                 ButtonRow {
                     Button {
                         host.send(.decideApproval(id, approve: true))
