@@ -1349,7 +1349,7 @@ func recordOf(ty *vocabulary.Kind, row *erow) *substrate.Record {
 	}
 	if row.Kind == vocabulary.KindLLMMCPServer {
 		// Derive this on read, including for connections created before grants.
-		e.Properties["grantBinding"] = fmt.Sprintf("%x", mcpConnectionDigest(row))
+		e.Properties["grantBinding"] = mcpGrantBinding(row)
 	}
 	for name, state := range row.States {
 		e.Properties[name] = state

@@ -671,8 +671,10 @@ answer or background job resumes them. Approval cards appear in that
 chat. Each pending query reserves a share of the run's row budget so
 several queries can wait for approval at once. A turn an app starts or
 joins still needs a decision for sandbox actions covered by the person's
-standing consent, even when the app has full access. App tokens cannot
-decide approvals, change review settings or issue grants.
+standing consent, even when the app has full access. An app with an
+explicit `agents:` scope can relay decisions on ordinary calls in matching
+chats. Only a person can decide sandbox calls, change review settings or
+issue grants.
 
 Navigating the tool catalog, reading evidence already returned to the
 run, asking a question, waiting and stopping a desktop remain available

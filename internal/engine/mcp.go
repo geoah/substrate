@@ -561,19 +561,31 @@ func (s agentMCPServer) targetDigest(rt mcp.RemoteTool, effect, approval string)
 	return hex.EncodeToString(sum[:])
 }
 
-// The secret properties hold sealed references. A new consent changes
-// grantId, while rotating an OAuth access or refresh token leaves it alone.
-func mcpConnectionDigest(row *erow) [sha256.Size]byte {
+// The secret properties hold random references into the sealed store.
+// Consent changes grantId. Ordinary OAuth refreshes leave it alone.
+func mcpConnectionSettings(row *erow) []any {
 	session, _ := row.Props["oauthSession"].(map[string]any)
-	raw, _ := json.Marshal([]any{
-		row.ID, propString(row, "url"), propString(row, "preset"),
+	return []any{
+		propString(row, "url"), propString(row, "preset"),
 		mcp.NormalizeTransport(propString(row, "transport")), row.Props["auth"],
 		row.Props["authToken"], row.Props["authSecretHeaders"],
 		row.Props["oauthClientSecret"], row.Props["oauthRegisteredClientSecret"],
 		session["issuer"], session["registeredClientId"], session["tokenURL"],
 		session["resource"], session["grantId"],
-	})
+	}
+}
+
+// Keep private worker routing and existing approval targets stable.
+func mcpConnectionDigest(row *erow) [sha256.Size]byte {
+	raw, _ := json.Marshal(append([]any{row.ID}, mcpConnectionSettings(row)...))
 	return sha256.Sum256(raw)
+}
+
+// The public grant names its provider explicitly and fingerprints just
+// the settings the owner reviewed. No credentials are opened for either.
+func mcpGrantBinding(row *erow) string {
+	raw, _ := json.Marshal(mcpConnectionSettings(row))
+	return fmt.Sprintf("%s:%x", row.ID, sha256.Sum256(raw))
 }
 
 func (s agentMCPServer) permits(rt mcp.RemoteTool, ceiling []string) (bool, string, string) {

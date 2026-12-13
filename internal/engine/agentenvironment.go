@@ -120,7 +120,7 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 	if sp.existing != nil && !sp.resurrect && len(sp.props) == 0 {
 		return nil
 	}
-	if sp.props["binding"] != fmt.Sprintf("%x", mcpConnectionDigest(server)) {
+	if sp.props["binding"] != mcpGrantBinding(server) {
 		return fmt.Errorf("%w: review the current connection before granting access", substrate.ErrConflict)
 	}
 	return nil
@@ -194,7 +194,7 @@ func (l *agentLoop) executionServer(ctx context.Context, row *erow, ag *vocabula
 		if propRefID(g.Props["provider"]) != row.ID || propRefID(g.Props["agent"]) != ag.Identity() {
 			continue
 		}
-		if s.grant != nil || propString(g, "binding") != fmt.Sprintf("%x", mcpConnectionDigest(row)) {
+		if s.grant != nil || propString(g, "binding") != mcpGrantBinding(row) {
 			s.grant = nil
 			return s, nil
 		}

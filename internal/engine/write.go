@@ -1859,12 +1859,11 @@ func (t *txn) refuseInstalledPolicyWrite(kind string, op substrate.Op) error {
 		substrate.ErrForbidden, kind, op, t.actor)
 }
 
-// decidesOn reports whether this write is an app's decision on the change
-// request its `decide:` scope reaches: a patch of exactly the record the API
-// named after holding it to the grant (decision 0195).
+// decidesOn permits only a patch of the exact request or approval the
+// API checked against the app's grant (decision 0195).
 func (t *txn) decidesOn(sp *applySpec) bool {
 	return t.scoped && t.decides != "" && sp.op == substrate.OpPatch &&
-		sp.ty.Identity == vocabulary.KindRecordPatchRequest &&
+		(sp.ty.Identity == vocabulary.KindRecordPatchRequest || sp.ty.Identity == vocabulary.KindLLMApproval) &&
 		t.decides == vocabulary.RecordPath(sp.ty.Identity, sp.id)
 }
 

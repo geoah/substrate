@@ -4,7 +4,6 @@ package agentgithub
 
 import (
 	"bytes"
-	"crypto/sha1" //nolint:gosec // Git's blob and tree identifiers use SHA-1.
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -14,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/pjbgf/sha1cd"
 )
 
 const (
@@ -85,7 +86,9 @@ func (f File) mode() string {
 // This verifies the complete before and after snapshots, including deleted
 // files, executable bits and nested paths, with a single commit lookup.
 func objectID(kind string, data []byte) []byte {
-	h := sha1.New() //nolint:gosec // Git object identity, not authentication.
+	// GitHub requires Git object IDs. Use collision detection so a crafted
+	// input cannot reuse the object ID of a different reviewed snapshot.
+	h := sha1cd.New()
 	fmt.Fprintf(h, "%s %d\x00", kind, len(data))
 	h.Write(data)
 	return h.Sum(nil)

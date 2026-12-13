@@ -112,11 +112,12 @@ func (t *txn) guardApproval(sp *applySpec) error {
 	}
 	switch target {
 	case approvalApproved, approvalDenied:
-		// An agent approving a call, its own or another's, would make "what
-		// did the person allow" a record of the agent: installed code never
-		// decides one.
-		if t.approvalRun || !t.personalAgentDecision() {
-			return fmt.Errorf("%w: only a person decides an approval", substrate.ErrForbidden)
+		// An app explicitly trusted for this conversation may present an
+		// ordinary decision. Full access alone never confers that authority.
+		remote, _ := sp.existing.Props["mcp"].(map[string]any)
+		delegated := remote["sandbox"] != true && t.decidesOn(sp) && !t.installedCode() && !t.policyDecision
+		if t.approvalRun || (!delegated && !t.personalAgentDecision()) {
+			return fmt.Errorf("%w: this caller cannot decide the approval", substrate.ErrForbidden)
 		}
 		if target == approvalApproved {
 			if err := t.guardWorkerApproval(sp.existing); err != nil {

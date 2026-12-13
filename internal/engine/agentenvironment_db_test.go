@@ -159,6 +159,11 @@ func TestAutonomyAppContinuationNeedsApproval(t *testing.T) {
 	if _, err := ds.Patch(app, substrate.ActorPerson, vocabulary.KindLLMApproval, card.ID, substrate.PatchInput{Properties: map[string]any{propApprovalState: approvalApproved}}); !errors.Is(err, substrate.ErrForbidden) {
 		t.Fatalf("app decided its own approval: %v", err)
 	}
+	scoped := substrate.WithScopes(ctx, []string{"agents:" + agent})
+	scoped = substrate.WithDecision(scoped, vocabulary.RecordPath(vocabulary.KindLLMApproval, card.ID))
+	if _, err := ds.Patch(scoped, substrate.AppActor("recipe.example.test"), vocabulary.KindLLMApproval, card.ID, substrate.PatchInput{Properties: map[string]any{propApprovalState: approvalApproved}}); !errors.Is(err, substrate.ErrForbidden) {
+		t.Fatalf("scoped app decided a sandbox approval: %v", err)
+	}
 }
 
 func TestEnvironmentOwnerBoundaries(t *testing.T) {
