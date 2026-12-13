@@ -1,10 +1,11 @@
 /** The console gives no kind outside the seeded packages special treatment
  * (decision record 0166): how a sample's or a catalogue's kinds are
  * presented comes from record views, which are data. This holds the
- * console's own source to it, tests and fixtures aside: no string in it names
- * a sample package, a first-party catalogue (decision record 0192), a
- * provider, a shipped metric id or a sample's or a catalogue's kind by its
- * bare name. The names are read from the tree at test time (`samples/`, the
+ * console's own source to it, tests and fixtures aside. Sidebar topics
+ * match whole package references, including their publishing authority.
+ * Bare sample, catalogue and provider names, kind references into those
+ * packages, and shipped metric ids are guarded below. The names are read
+ * from the tree at test time (`samples/`, the
  * packages under `kinds/`, every metric record either tree ships), so a new
  * package is held to the rule the day it lands. */
 

@@ -11,8 +11,7 @@
  * group because it is the unit one publisher versions and ships together,
  * while one authority publishes unrelated packages (the substrate publishes
  * both health and labs, a repository holds every sample it imported). The
- * sidebar, the command menu, All data, Home and the crumbs all read this one
- * grouping, so a kind sits in the same place on every surface. */
+ * sidebar, command menu, All data, Home and the crumbs share this classification. */
 
 import {
   PROVIDERS_AUTHORITY,
@@ -285,25 +284,4 @@ function ownerWord(authority: string): string {
 export function packageTitle(authority: string, pkg: string): string {
   if (authority === PROVIDERS_AUTHORITY) return providerInfo(pkg).name
   return `${packageDisplayName(pkg)} package`
-}
-
-function startsFolded(type: CollectionGroupKind): boolean {
-  return type === "provider" || type === "system"
-}
-
-/** Provider and Substrate groups start folded. The stored `collapsed` list
- * records a group only while it differs from its default, so an opened
- * provider or Substrate group is stored under its `:open` key. */
-export function groupToggleKey(
-  g: Pick<CollectionGroup, "id" | "type">
-): string {
-  return startsFolded(g.type) ? `${g.id}:open` : g.id
-}
-
-export function isGroupOpen(
-  g: Pick<CollectionGroup, "id" | "type">,
-  collapsed: readonly string[]
-): boolean {
-  const stored = collapsed.includes(groupToggleKey(g))
-  return startsFolded(g.type) ? stored : !stored
 }

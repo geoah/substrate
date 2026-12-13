@@ -1,13 +1,6 @@
 // @vitest-environment jsdom
-/** The sidebar's collection groups: one per package, one per provider, and
- * Substrate; provider and Substrate groups start folded;
- * favorites and folds persist on the console preference record.
- *
- * The group components are rendered on their own rather than through
- * `AppSidebar`: the whole sidebar pulls the kind registry, the repository and
- * the bundle statuses over the network, and none of them says anything about
- * a group's shape. The router is a real one, because `Link` builds its href
- * from the route tree. */
+/** The sidebar uses a real memory router so collection links resolve through
+ * the route tree. The registry and bundle statuses are test fixtures. */
 
 import {
   createMemoryHistory,
@@ -42,14 +35,8 @@ import type { KindInfo } from "@/lib/api/types"
 import { saveSession } from "@/lib/api/session"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import { AllDataPage } from "@/pages/all-data"
-import { collectionGroups } from "@/lib/collections"
 import { useSidebarPeek } from "./app-shell"
-import {
-  AppSidebar,
-  CollectionGroupNav,
-  Favorites,
-  ProviderCount,
-} from "./app-sidebar"
+import { AppSidebar, ProviderCount } from "./app-sidebar"
 import { ConsolePreferencesProvider } from "./console-preferences"
 import { SidebarProvider, SidebarTrigger } from "./ui/sidebar"
 
@@ -67,13 +54,19 @@ function kind(identity: string, purpose?: string): KindInfo {
   }
 }
 
-const [people, tasks, google] = collectionGroups([
+const GROUP_KINDS = [
   kind("~/tasks/task"),
   kind("~/tasks/project"),
   kind("~/tasks/tasklog", "supporting"),
   kind("~/people/person"),
   kind("providers.substrate.reamde.dev/google/contact"),
-])
+  kind("providers.substrate.reamde.dev/linear/issue"),
+  kind("providers.substrate.reamde.dev/github/issue"),
+  {
+    ...kind("providers.substrate.reamde.dev/github/config", "internal"),
+    definition: { traits: ["substrate.reamde.dev/core/oauth2"] },
+  },
+]
 
 let storedPreferences: Record<string, unknown> = {}
 
@@ -82,7 +75,36 @@ beforeEach(() => {
   localStorage.clear()
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (_url: string, init?: RequestInit) => {
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/v1/substrate.reamde.dev/core/bundle/status") {
+        return Response.json({
+          items: ["google", "linear", "github"].map((pkg) => ({
+            id: `providers.substrate.reamde.dev/${pkg}`,
+            installed: true,
+            enabled: true,
+            provider: true,
+            liveRecords: pkg === "github" ? 0 : 1,
+            ...(pkg === "github" && {
+              inputs: [
+                {
+                  name: "client",
+                  kind: "providers.substrate.reamde.dev/github/config",
+                },
+              ],
+              setup: [
+                {
+                  code: "missing",
+                  input: "client",
+                  kind: "providers.substrate.reamde.dev/github/config",
+                },
+              ],
+            }),
+          })),
+        })
+      }
+      if (url.startsWith("/api/v1/records")) {
+        return Response.json({ records: [], count: 0 })
+      }
       if (init?.method === "PUT")
         storedPreferences = JSON.parse(String(init.body)).properties
       return new Response(
@@ -98,14 +120,12 @@ beforeEach(() => {
   )
 })
 
-function renderGroups() {
+function renderGroups(kinds = GROUP_KINDS) {
   return renderTree(
-    <>
-      <Favorites />
-      <CollectionGroupNav group={people} />
-      <CollectionGroupNav group={tasks} />
-      <CollectionGroupNav group={google} />
-    </>
+    <SidebarProvider>
+      <AppSidebar onSearch={() => {}} />
+    </SidebarProvider>,
+    kinds
   )
 }
 
@@ -197,7 +217,7 @@ afterEach(() => {
 })
 
 describe("everyday groups", () => {
-  it("opens Substrate independently of the internal kinds preference in All data", async () => {
+  it("opens the built-in kinds independently of the internal kinds preference in All data", async () => {
     const kinds = [
       kind("substrate.reamde.dev/llm/model"),
       kind("substrate.reamde.dev/llm/provider"),
@@ -227,10 +247,15 @@ describe("everyday groups", () => {
     })
     await waitFor(() => expect(toggle.disabled).toBe(false))
     const nav = within(screen.getByRole("navigation", { name: "Data" }))
-    const substrate = nav.getByRole("button", { name: /^Substrate/ })
+    expect(
+      nav
+        .getByRole("button", { name: "Substrate" })
+        .getAttribute("aria-expanded")
+    ).toBe("true")
+    const substrate = nav.getByRole("button", { name: /^Built-in kinds/ })
     expect(substrate.getAttribute("aria-expanded")).toBe("false")
     expect(screen.queryByText("Models")).toBeNull()
-    await press(/^Substrate/)
+    await press(/^Built-in kinds/)
     await waitFor(() =>
       expect(storedPreferences.collapsed).toEqual(["group:system:open"])
     )
@@ -275,41 +300,123 @@ describe("everyday groups", () => {
     fireEvent.click(toggle)
     await waitFor(() => expect(storedPreferences.showInternalKinds).toBe(false))
     expect(nav.getByRole("link", { name: "Models" })).toBeTruthy()
-    await press(/^Substrate/)
+    await press(/^Built-in kinds/)
     expect(substrate.getAttribute("aria-expanded")).toBe("false")
     expect(screen.queryByText("Models")).toBeNull()
   })
 
-  it("heads each package's primary collections with the package", async () => {
+  it("nests provider packages under one authority and preserves their own folds", async () => {
     renderGroups()
     expect(await href("Tasks")).toBe("/data/~/tasks/task")
-    expect(
-      [...document.querySelectorAll("[data-slot=collection-group]")].map((g) =>
-        g.getAttribute("data-group")
-      )
-    ).toEqual([
-      "group:package:~/people",
-      "group:package:~/tasks",
-      "group:provider:google",
-    ])
-    expect(screen.getByRole("button", { name: "Tasks" })).toBeTruthy()
     expect(await href("People")).toBe("/data/~/people/person")
     expect(screen.queryByRole("link", { name: "Task logs" })).toBeNull()
-  })
 
-  it("starts a provider's group folded and remembers opening it", async () => {
-    renderGroups()
-    await screen.findByRole("link", { name: "Tasks" })
-    expect(screen.queryByRole("link", { name: "Contacts" })).toBeNull()
-    await press(/^From Google/)
+    const providers = await screen.findByRole("button", {
+      name: "From providers",
+    })
+    const section = within(providers.closest<HTMLElement>("[data-authority]")!)
+    const google = await section.findByRole("button", { name: /^Google/ })
+    const linear = await section.findByRole("button", { name: /^Linear/ })
+    expect(google.querySelector("[data-slot=provider-badge]")).toBeTruthy()
+    expect(google.getAttribute("aria-expanded")).toBe("false")
+    expect(linear.getAttribute("aria-expanded")).toBe("false")
+    expect(section.queryByRole("button", { name: /^GitHub/ })).toBeNull()
+
+    await press(/^Google/)
     expect(await href("Contacts")).toBe(
       "/data/providers.substrate.reamde.dev/google/contact"
     )
+    await press(/^From providers/)
+    expect(section.queryByRole("button", { name: /^Google/ })).toBeNull()
+    expect(await href("Tasks")).toBe("/data/~/tasks/task")
     await waitFor(() =>
       expect(storedPreferences.collapsed).toEqual([
         "group:provider:google:open",
+        "group:authority:providers.substrate.reamde.dev",
       ])
     )
+    await press(/^From providers/)
+    expect(await href("Contacts")).toBe(
+      "/data/providers.substrate.reamde.dev/google/contact"
+    )
+  })
+
+  it("nests related packages and shows cross-authority package shortcuts", async () => {
+    renderGroups([
+      kind("substrate.reamde.dev/health/workout"),
+      kind("substrate.reamde.dev/clinical/encounter"),
+      kind("substrate.reamde.dev/labs/labreport"),
+      kind("substrate.reamde.dev/labs/labresult", "supporting"),
+      kind("substrate.reamde.dev/today/plan"),
+      kind("substrate.reamde.dev/routines/routine"),
+      kind("substrate.reamde.dev/remote/note"),
+      kind("~/prep/prep"),
+      kind("mneme.rxtx.dev/capture/transcript"),
+      kind("mneme.rxtx.dev/prep/prep", "internal"),
+      kind("hu.tools/voice/dictation"),
+      kind("other.example.com/prep/prep", "internal"),
+    ])
+    const nav = within(await screen.findByRole("navigation", { name: "Data" }))
+    const health = within(
+      nav
+        .getByRole("button", { name: "Health" })
+        .closest<HTMLElement>("[data-group]")!
+    )
+    expect(
+      health
+        .getAllByRole("button", { expanded: true })
+        .map((button) => button.textContent)
+    ).toEqual(["Health", "Tracking", "Medical Records", "Lab Results"])
+    expect(
+      health.getByRole("link", { name: "Lab reports" }).getAttribute("href")
+    ).toBe("/data/substrate.reamde.dev/labs/labreport")
+    expect(health.queryByRole("link", { name: "Lab results" })).toBeNull()
+
+    const today = within(
+      nav
+        .getByRole("button", { name: "Today" })
+        .closest<HTMLElement>("[data-group]")!
+    )
+    expect(
+      today.getByRole("link", { name: "Routines" }).getAttribute("href")
+    ).toBe("/data/substrate.reamde.dev/routines/routine")
+    expect(
+      today.getByRole("link", { name: "Prep · Yours" }).getAttribute("href")
+    ).toBe("/data/~/prep")
+    expect(today.getAllByRole("link", { name: /^Prep/ })).toHaveLength(1)
+
+    const capture = within(
+      nav
+        .getByRole("button", { name: "Capture" })
+        .closest<HTMLElement>("[data-group]")!
+    )
+    expect(
+      capture
+        .getByRole("link", { name: "Remote · Substrate" })
+        .getAttribute("href")
+    ).toBe("/data/substrate.reamde.dev/remote")
+    expect(
+      capture
+        .getByRole("link", { name: "Hubris Voice · hu.tools" })
+        .getAttribute("href")
+    ).toBe("/data/hu.tools/voice")
+    expect(
+      nav
+        .getByRole("link", { name: "Dictations" })
+        .closest("[data-authority]")
+        ?.getAttribute("data-authority")
+    ).toBe("hu.tools")
+    expect(
+      nav
+        .getByRole("link", { name: "Notes" })
+        .closest("[data-authority]")
+        ?.getAttribute("data-authority")
+    ).toBe("substrate.reamde.dev")
+    expect(nav.queryByRole("button", { name: "other.example.com" })).toBeNull()
+    const hrefs = nav
+      .getAllByRole("link")
+      .map((link) => link.getAttribute("href"))
+    expect(new Set(hrefs).size).toBe(hrefs.length)
   })
 
   it("restores a folded group and reordered favorites in a new session", async () => {

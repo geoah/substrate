@@ -6,9 +6,7 @@ import {
   authorityTitle,
   collectionSource,
   packageTitle,
-  groupToggleKey,
   listedKinds,
-  isGroupOpen,
 } from "./collections"
 
 function kind(identity: string, purpose?: string): KindInfo {
@@ -196,20 +194,6 @@ describe("the owner's data inside the machinery packages", () => {
     expect(collectionSource("substrate.reamde.dev/llm/memory")).toBe(
       "Assistant"
     )
-  })
-})
-
-describe("group folding", () => {
-  it("starts provider groups folded and every other group open", () => {
-    const tasks = {
-      id: "group:package:~/tasks",
-      type: "package" as const,
-    }
-    const google = { id: "group:provider:google", type: "provider" as const }
-    expect(isGroupOpen(tasks, [])).toBe(true)
-    expect(isGroupOpen(google, [])).toBe(false)
-    expect(isGroupOpen(tasks, [groupToggleKey(tasks)])).toBe(false)
-    expect(isGroupOpen(google, [groupToggleKey(google)])).toBe(true)
   })
 })
 
