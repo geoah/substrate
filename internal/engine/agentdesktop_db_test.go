@@ -54,7 +54,7 @@ func TestDesktopStop(t *testing.T) {
 					t.Fatal(err)
 				}
 				if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMGrant, ID: "desktop", Properties: map[string]any{
-					"provider": "demo", "agent": mcpTestPackage + "/helper", "tools": []any{"desktop_start", "desktop_stop"},
+					"binding": reviewedConnection(t, ds), "provider": "demo", "agent": mcpTestPackage + "/helper", "tools": []any{"desktop_start", "desktop_stop"},
 				}}); err != nil {
 					t.Fatal(err)
 				}
@@ -151,7 +151,7 @@ func TestDesktopStop(t *testing.T) {
 				case "paused":
 					_, err = ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindLLMEnvironment, "demo", substrate.PatchInput{Properties: map[string]any{"enabled": false}})
 				case "grant edited":
-					_, err = ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindLLMGrant, "desktop", substrate.PatchInput{Properties: map[string]any{"tools": []any{"desktop_start"}}})
+					_, err = ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindLLMGrant, "desktop", substrate.PatchInput{Properties: map[string]any{"binding": reviewedConnection(t, ds), "tools": []any{"desktop_start"}}})
 				case "grant revoked":
 					_, err = ds.Delete(ctx, substrate.ActorPerson, vocabulary.KindLLMGrant, "desktop", substrate.DeleteInput{})
 				}

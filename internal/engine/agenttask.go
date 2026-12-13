@@ -9,40 +9,31 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/geoah/substrate/internal/llm"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
-// Task tracking is part of the conversation. It adds no general record
-// access and works even when the agent has no connector or environment.
-// Keep explicit aliases intact and avoid collisions with other tools.
-func (l *agentLoop) threadTools() []vocabulary.AgentTool {
-	if l.in.mode == agentModeJudge {
-		// Policy evaluation must remain tool-free.
-		return nil
+// Allocate the implicit alias last. Existing offers keep their names and
+// a model without tools never receives its first tool implicitly.
+func (l *agentLoop) addThreadTask() {
+	if len(l.byName) == 0 || l.in.mode == agentModeJudge {
+		return
 	}
-	// A tool-free agent may use a model that cannot accept function tools.
-	// An explicit threadtask declaration is sufficient to opt in on its own.
-	if len(l.ag.Tools)+len(l.ag.Subagents)+len(l.ag.ToolsFrom)+len(l.ag.MCPFrom) == 0 {
-		return nil
-	}
-	taken := map[string]bool{}
-	for _, t := range l.ag.Tools {
-		if t.Callable == vocabulary.HostFunctionThreadTask {
-			return l.ag.Tools
+	taken := make(map[string]bool, len(l.byName))
+	for name, tool := range l.byName {
+		if tool.builtin == vocabulary.AgentToolThreadTask {
+			return
 		}
-		taken[t.Name] = true
+		taken[name] = true
 	}
-	if fn, err := l.ds.registry().ResolveFunction(vocabulary.HostFunctionThreadTask); err != nil || !fn.IsHost() {
-		return l.ag.Tools
+	fn, err := l.ds.registry().ResolveFunction(vocabulary.HostFunctionThreadTask)
+	if err != nil || !fn.IsHost() {
+		return
 	}
-	for _, id := range l.ag.Subagents {
-		taken[id[strings.LastIndexByte(id, '/')+1:]] = true
-	}
-	return append(slices.Clone(l.ag.Tools), vocabulary.AgentTool{
-		Name:    uniqueModelToolName(vocabulary.AgentToolThreadTask, taken),
-		Builtin: vocabulary.AgentToolThreadTask, Callable: vocabulary.HostFunctionThreadTask,
-	})
+	name := uniqueModelToolName(vocabulary.AgentToolThreadTask, taken)
+	l.byName[name] = agentTool{fn: fn, builtin: vocabulary.AgentToolThreadTask}
+	l.defs = slices.Insert(l.defs, len(l.ag.Tools), llm.Tool{Name: name, Description: fn.Description, Parameters: fn.Input})
 }
 
 func (l *agentLoop) dispatchThreadTask(ctx context.Context, fn *vocabulary.Function, args map[string]any) (string, bool) {
@@ -128,7 +119,7 @@ func (l *agentLoop) threadTasks(ctx context.Context) ([]map[string]any, error) {
 	task := b.arg(vocabulary.KindLLMTask)
 	artifact := b.arg(vocabulary.KindLLMArtifact)
 	rows, err := l.ds.db.QueryContext(ctx, `
-		SELECT t.id,t.props,a.props->>'output' FROM records t
+		SELECT t.id,t.props,a.props->>'output',a.props->>'truncated',a.props->>'exitCode' FROM records t
 		LEFT JOIN records a ON a.kind = `+artifact+` AND a.deleted_at IS NULL
 			AND a.id = substr(t.props->'result'->>'ref', length(`+artifact+`) + 2)
 			AND t.props->'result'->>'ref' = a.kind || '/' || a.id
@@ -145,7 +136,9 @@ func (l *agentLoop) threadTasks(ctx context.Context) ([]map[string]any, error) {
 		var id string
 		var raw []byte
 		var output *string
-		if err := rows.Scan(&id, &raw, &output); err != nil {
+		var truncated *bool
+		var exit *int
+		if err := rows.Scan(&id, &raw, &output, &truncated, &exit); err != nil {
 			return nil, err
 		}
 		var p map[string]any
@@ -158,13 +151,20 @@ func (l *agentLoop) threadTasks(ctx context.Context) ([]map[string]any, error) {
 		if output != nil {
 			p["artifact"] = *output
 		}
+		if truncated != nil {
+			p["truncated"] = *truncated
+		}
+		if exit != nil {
+			p["exitCode"] = *exit
+		}
 		out = append(out, p)
 	}
 	return out, rows.Err()
 }
 
 func (t *txn) putTaskArtifact(id, task, operation, content, output string, truncated bool, exit *int) error {
-	preview := utf8Prefix(strings.ReplaceAll(output, "\x00", "�"), 4096)
+	output = strings.ReplaceAll(output, "\x00", "�")
+	preview := utf8Prefix(output, 4096)
 	art := map[string]any{"task": task, "operation": operation, "digest": fmt.Sprintf("%x", sha256.Sum256([]byte(content))), "truncated": truncated || len(preview) < len(output)}
 	if preview != "" {
 		art["output"] = preview

@@ -76,10 +76,15 @@ export function argumentLabel(name: string): string {
 /** An argument's value as text: a list joined, a flag in words, anything
  * else as JSON. */
 function argumentText(value: unknown): string {
-  if (typeof value === "string") return value
+  if (typeof value === "string")
+    return value.trim() ? value : JSON.stringify(value)
   if (typeof value === "boolean") return value ? "Yes" : "No"
   if (typeof value === "number") return String(value)
-  if (Array.isArray(value) && value.every((v) => typeof v === "string"))
+  if (
+    Array.isArray(value) &&
+    value.length &&
+    value.every((v) => typeof v === "string" && v.trim())
+  )
     return value.join(", ")
   return JSON.stringify(value)
 }
@@ -121,7 +126,7 @@ export function approvalViewOf(record: SubstrateRecord): ApprovalView {
       : {}),
     ...(requestedIn ? { requestedIn } : {}),
     arguments: Object.entries(args)
-      .filter(([, v]) => v !== null && v !== undefined && v !== "")
+      .filter(([, v]) => v !== undefined)
       .map(([name, v]) => ({
         name,
         label: argumentLabel(name),

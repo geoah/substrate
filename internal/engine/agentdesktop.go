@@ -66,7 +66,7 @@ func (t *txn) guardDesktopStop(sp *applySpec) error {
 	}
 	held, ok := storedHoldersOf(row.Props[propHeldTo])
 	if sp.op != substrate.OpPatch || sp.resurrect || len(sp.props) != 1 || len(sp.states) != 0 ||
-		t.installedCode() || t.scoped || t.policyDecision || !substrate.IsPerson(t.actor) || !ok || held.onBehalfOf != actorID(t.actor) ||
+		!t.personalAgentDecision() || !ok || held.onBehalfOf != actorID(t.actor) ||
 		next != desktopStopRequested || cur == desktopStopped {
 		return fmt.Errorf("%w: only the person who started this desktop can request a stop", substrate.ErrForbidden)
 	}

@@ -32,8 +32,8 @@ data:
       description: exact tool names to make available
     binding:
       type: string
-      description: fingerprint of the connection when the person granted access,
-        stamped by the engine
+      required: true
+      description: the grantBinding of the connection reviewed by the person
     automatic:
       type: string
       repeated: true

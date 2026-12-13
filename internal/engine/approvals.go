@@ -17,6 +17,7 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,7 +49,7 @@ const approvalInterrupted = "interrupted: the server stopped before the approved
 // approvalFrozen are the properties the loop stamps at creation: what the
 // owner read is what runs, so nothing changes them afterwards.
 var approvalFrozen = []string{
-	msgRelThread, "requestedIn", "agent", "function", "mcp", "tool", "toolCallId", "arguments", "writes", "readShare",
+	msgRelThread, "requestedIn", "agent", "function", "functionDigest", "mcp", "tool", "toolCallId", "arguments", "writes", "readShare",
 }
 
 // approvalRunProps are the properties only the engine's run of the call
@@ -114,8 +115,8 @@ func (t *txn) guardApproval(sp *applySpec) error {
 		// An agent approving a call, its own or another's, would make "what
 		// did the person allow" a record of the agent: installed code never
 		// decides one.
-		if t.installedCode() || t.approvalRun {
-			return fmt.Errorf("%w: an approval is decided by a person, never by an agent or installed code", substrate.ErrForbidden)
+		if t.approvalRun || !t.personalAgentDecision() {
+			return fmt.Errorf("%w: only a person decides an approval", substrate.ErrForbidden)
 		}
 		if target == approvalApproved {
 			if err := t.guardWorkerApproval(sp.existing); err != nil {
@@ -170,13 +171,14 @@ func (l *agentLoop) dispatchApproval(ctx context.Context, c *toolRun, fn *vocabu
 		arguments = map[string]any{}
 	}
 	props := map[string]any{
-		msgRelThread: l.rootThread(),
-		"agent":      l.ag.Identity(),
-		"function":   fn.Identity(),
-		"tool":       c.call.Name,
-		"toolCallId": c.call.ID,
-		"arguments":  arguments,
-		"writes":     stringsToAny(l.emit),
+		msgRelThread:     l.rootThread(),
+		"agent":          l.ag.Identity(),
+		"function":       fn.Identity(),
+		"functionDigest": reviewedFunctionDigest(fn),
+		"tool":           c.call.Name,
+		"toolCallId":     c.call.ID,
+		"arguments":      arguments,
+		"writes":         stringsToAny(l.emit),
 	}
 	if c.readShare > 0 {
 		props["readShare"] = c.readShare
@@ -328,6 +330,42 @@ func (ds *dataset) runApproval(bg context.Context, id string) {
 	}
 }
 
+func reviewedFunctionDigest(fn *vocabulary.Function) string {
+	// Definition includes the body, permission envelope and input contract.
+	raw, _ := json.Marshal(fn.Definition)
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
+
+// The saved grant is a ceiling. A parent can revoke delegation or narrow
+// the child's access while a card is waiting.
+func (l *agentLoop) recheckApproval(ctx context.Context) error {
+	l.emit = effectiveEmit(l.ag.Emit, l.emit, true)
+	if l.threadID == l.in.root {
+		return nil
+	}
+	load := func(id string) (*erow, error) {
+		return l.ds.loadRowDB(ctx, eref{Kind: typeThread, ID: id})
+	}
+	child, err := load(l.threadID)
+	if err != nil {
+		return err
+	}
+	root := l.in.root
+	l.in.root = ""
+	if child == nil || child.DeletedAt != nil || propRefID(child.Props["agent"]) != l.ag.Identity() {
+		return fmt.Errorf("%w: asking conversation unavailable", substrate.ErrForbidden)
+	}
+	if err := l.inheritReview(propRefID(child.Props[threadRelPare]), load); err != nil {
+		return err
+	}
+	if root != l.in.root {
+		return fmt.Errorf("%w: approval belongs to another conversation", substrate.ErrForbidden)
+	}
+	// The owner has already made the decision for this specific call.
+	l.in.autonomy = ""
+	return nil
+}
+
 // runApprovedCall runs the call an approval holds, as the asking agent's
 // foreground call would have run: under its actor, its recorded grant and
 // the function's own lifecycle admission, with the idempotency key the
@@ -358,6 +396,9 @@ func (ds *dataset) runApprovedCall(ctx context.Context, row *erow) (out string, 
 			tally:    &agentTally{effects: map[string]int{}},
 		},
 	}
+	if err := l.recheckApproval(ctx); err != nil {
+		return toolError(err.Error()), false, nil
+	}
 	if fnID := propRefID(row.Props["function"]); fnID == "" {
 		if mcpObj, ok := row.Props["mcp"].(map[string]any); ok {
 			out, ok = l.runApprovedMCPCall(ctx, mcpObj, args)
@@ -374,11 +415,19 @@ func (ds *dataset) runApprovedCall(ctx context.Context, row *erow) (out string, 
 		return toolError(err.Error()), false, nil
 	}
 	defer release()
-	run := &toolRun{}
-	if fn.IsHost() {
-		return l.runReviewedBuiltin(actx, row, fn, args)
+	// Use the same explicit, offered and implicit aliases as a new turn.
+	if err := l.buildTools(actx); err != nil {
+		return toolError(err.Error()), false, nil
 	}
-	out, ok = l.dispatchFunction(actx, run, fn, args)
+	tool := l.byName[propString(row, "tool")]
+	if tool.fn == nil || tool.fn.Identity() != fn.Identity() || reviewedFunctionDigest(tool.fn) != propString(row, "functionDigest") {
+		return toolError("Function or agent access changed. Request a new approval."), false, nil
+	}
+	if tool.fn.IsHost() {
+		return l.runReviewedBuiltin(actx, row, tool, args)
+	}
+	run := &toolRun{}
+	out, ok = l.dispatchFunction(actx, run, tool.fn, args)
 	return out, ok, run.changes
 }
 

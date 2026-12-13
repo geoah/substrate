@@ -7,16 +7,21 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
+func (t *txn) personalAgentDecision() bool {
+	return !t.scoped && !t.installedCode() && !t.policyDecision && t.ds.personalControl(t.ctx, t.tx, t.actor)
+}
+
 // One provider connection per environment. Using the connection id also
 // lets us distinguish a revoked registration from an older, unmanaged worker.
 func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 	if sp.ty.Identity == vocabulary.KindLLMMCPServer {
-		if _, changes := sp.props["requireGrant"]; changes && (t.scoped || t.installedCode() || t.policyDecision || !substrate.IsPerson(t.actor)) {
+		if _, changes := sp.props["requireGrant"]; changes && !t.personalAgentDecision() {
 			return fmt.Errorf("%w: only the owner chooses whether a connection requires grants", substrate.ErrForbidden)
 		}
 		if choice, changes := sp.props["requireGrant"]; changes && choice != true && sp.existing != nil && sp.existing.Props["requireGrant"] == true && propString(sp.existing, "preset") == "sandbox" {
@@ -91,7 +96,8 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 		return fmt.Errorf("%w: name at least one connection tool", substrate.ErrValidation)
 	}
 	for _, name := range tools {
-		if !reMCPModelToolName.MatchString(name) {
+		// Grants compare literal remote names. Only the model alias has a restricted alphabet.
+		if strings.TrimSpace(name) == "" || name == "*" {
 			return fmt.Errorf("%w: name exact connection tools", substrate.ErrValidation)
 		}
 	}
@@ -109,12 +115,14 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 			return fmt.Errorf("%w: this agent already has a grant on this connection", substrate.ErrConflict)
 		}
 	}
-	// Only the owner may issue or renew a grant. Bind it to the actual
-	// destination and consent, independent of ordinary access-token rotation.
-	if sp.props == nil {
-		sp.props = make(map[string]any)
+	// A labels-only patch must never renew a stale grant. For access edits
+	// the caller echoes the fingerprint from the connection they reviewed.
+	if sp.existing != nil && !sp.resurrect && len(sp.props) == 0 {
+		return nil
 	}
-	sp.props["binding"] = fmt.Sprintf("%x", mcpConnectionDigest(server))
+	if sp.props["binding"] != fmt.Sprintf("%x", mcpConnectionDigest(server)) {
+		return fmt.Errorf("%w: review the current connection before granting access", substrate.ErrConflict)
+	}
 	return nil
 }
 

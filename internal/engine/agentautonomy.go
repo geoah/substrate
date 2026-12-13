@@ -17,12 +17,12 @@ const (
 	autonomyAuto = "auto"
 )
 
-func validateAutonomy(ctx context.Context, actor substrate.Actor, choice string) error {
+func (ds *dataset) validateAutonomy(ctx context.Context, actor substrate.Actor, choice string) error {
 	switch choice {
 	case "":
 		return nil
 	case "default", autonomyAsk, autonomyRead, autonomyAuto:
-		if _, scoped := substrate.ScopesFrom(ctx); scoped || !substrate.IsPerson(actor) {
+		if !ds.personalControl(ctx, ds.db, actor) {
 			return fmt.Errorf("%w: a person chooses tool review in chat", substrate.ErrForbidden)
 		}
 		return nil
@@ -52,6 +52,21 @@ func (l *agentLoop) claimToolReview(t *txn, row *erow, props map[string]any) err
 	if l.in.parent != "" && l.in.parent != parent {
 		return fmt.Errorf("%w: wrong parent conversation", substrate.ErrForbidden)
 	}
+	if err := l.inheritReview(parent, func(id string) (*erow, error) {
+		return t.loadRow(eref{Kind: typeThread, ID: id}, false)
+	}); err != nil {
+		return err
+	}
+	if choice != "" && choice != l.in.autonomy {
+		return fmt.Errorf("%w: change tool review in the root conversation", substrate.ErrForbidden)
+	}
+	if l.in.autonomy != propString(row, "autonomy") {
+		props["autonomy"] = l.in.autonomy
+	}
+	return nil
+}
+
+func (l *agentLoop) inheritReview(parent string, load func(string) (*erow, error)) error {
 	child := l.ag.Identity()
 	depth := 0
 	for parent != "" {
@@ -59,7 +74,7 @@ func (l *agentLoop) claimToolReview(t *txn, row *erow, props map[string]any) err
 		if depth > vocabulary.MaxAgentDepth {
 			return fmt.Errorf("%w: invalid conversation ancestry", substrate.ErrForbidden)
 		}
-		caller, err := t.loadRow(eref{Kind: typeThread, ID: parent}, false)
+		caller, err := load(parent)
 		if err != nil {
 			return err
 		}
@@ -76,13 +91,7 @@ func (l *agentLoop) claimToolReview(t *txn, row *erow, props map[string]any) err
 		l.in.autonomy = propString(caller, "autonomy")
 		parent = propRefID(caller.Props[threadRelPare])
 	}
-	if choice != "" && choice != l.in.autonomy {
-		return fmt.Errorf("%w: change tool review in the root conversation", substrate.ErrForbidden)
-	}
 	l.in.depth = depth
-	if l.in.autonomy != propString(row, "autonomy") {
-		props["autonomy"] = l.in.autonomy
-	}
 	return nil
 }
 
@@ -131,11 +140,17 @@ func (l *agentLoop) reviewRemoteCall(ctx context.Context, tool *resolvedMCPTool)
 // can have full access with no scopes. Check the sender and the tokens that
 // follow a turn through joins, delegation and background resumes.
 func (l *agentLoop) personalTurn(ctx context.Context) bool {
-	if _, scoped := substrate.ScopesFrom(ctx); scoped || !substrate.IsPerson(substrate.OnBehalfOfFrom(ctx)) || substrate.IsAppActor(l.in.userActor) {
+	return !substrate.IsAppActor(l.in.userActor) && l.ds.personalControl(ctx, l.ds.db, substrate.OnBehalfOfFrom(ctx))
+}
+
+// Full-access OAuth clients share the person's actor and have no scopes.
+// Their token still identifies the client, including on a resumed turn.
+func (ds *dataset) personalControl(ctx context.Context, q dbx, actor substrate.Actor) bool {
+	if _, scoped := substrate.ScopesFrom(ctx); scoped || !substrate.IsPerson(actor) {
 		return false
 	}
 	for _, id := range runTokens(ctx) {
-		token, err := l.ds.loadRowDB(ctx, eref{Kind: kindToken, ID: id})
+		token, err := ds.loadRowOn(ctx, q, eref{Kind: kindToken, ID: id})
 		if err != nil || token == nil || token.DeletedAt != nil || propString(token, "clientId") != "" || len(anyStrings(token.Props["scopes"])) != 0 {
 			return false
 		}
@@ -145,32 +160,22 @@ func (l *agentLoop) personalTurn(ctx context.Context) bool {
 
 // Host tools run on the same code path as inline calls. Recheck the live
 // alias and grants and spend only the read share reserved before the card.
-func (l *agentLoop) runReviewedBuiltin(ctx context.Context, row *erow, fn *vocabulary.Function, args map[string]any) (string, bool, []changeEntry) {
+func (l *agentLoop) runReviewedBuiltin(ctx context.Context, row *erow, tool agentTool, args map[string]any) (string, bool, []changeEntry) {
 	l.runCtx = ctx
-	name := propString(row, "tool")
-	for _, t := range l.threadTools() {
-		if t.Name != name || t.Callable != fn.Identity() || t.Builtin == "" {
-			continue
+	c := &toolRun{tool: tool, call: llm.ToolCall{Name: propString(row, "tool"), ID: propString(row, "toolCallId")}, args: args}
+	if isReadBuiltin(tool.builtin) {
+		share, _ := anyFloat(row.Props["readShare"])
+		if l.ag.Reads == nil || share < 1 {
+			return toolError("read grant or reservation unavailable"), false, nil
 		}
-		c := &toolRun{tool: agentTool{fn: fn, builtin: t.Builtin}, call: llm.ToolCall{Name: name, ID: propString(row, "toolCallId")}, args: args}
-		if isReadBuiltin(t.Builtin) {
-			share, _ := anyFloat(row.Props["readShare"])
-			if l.ag.Reads == nil || share < 1 {
-				return toolError("read grant or reservation unavailable"), false, nil
-			}
-			c.readShare = min(int(share), l.ag.Reads.Rows)
-			l.readReserved = c.readShare
-		}
-		l.emit = effectiveEmit(l.ag.Emit, l.emit, true)
-		out, ok := l.dispatch(ctx, c)
-		// Host tools return their value directly. The decision message expects
-		// the same output envelope as a function or MCP call.
-		if ok {
-			out = l.capToolResult(toolJSON(map[string]any{"output": json.RawMessage(out)}))
-		}
-		return out, ok, c.changes
+		c.readShare = min(int(share), l.ag.Reads.Rows)
+		l.readReserved = c.readShare
 	}
-	return toolError("the agent no longer has this tool"), false, nil
+	out, ok := l.dispatch(ctx, c)
+	if ok {
+		out = l.capToolResult(toolJSON(map[string]any{"output": json.RawMessage(out)}))
+	}
+	return out, ok, c.changes
 }
 
 // Only explicitly named, isolated operations may use standing consent.

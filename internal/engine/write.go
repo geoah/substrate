@@ -1844,7 +1844,7 @@ func (t *txn) installedCode() bool {
 func (t *txn) refuseInstalledPolicyWrite(kind string, op substrate.Op) error {
 	switch kind {
 	case vocabulary.KindLLMGrant, vocabulary.KindLLMEnvironment:
-		if t.scoped || t.installedCode() || t.policyDecision || !substrate.IsPerson(t.actor) {
+		if !t.personalAgentDecision() {
 			return fmt.Errorf("%w: only the owner can change environments and grants", substrate.ErrForbidden)
 		}
 	case vocabulary.KindLLMWorkspace, vocabulary.KindLLMTask, vocabulary.KindLLMArtifact:

@@ -31,9 +31,16 @@ export function ConnectionAccess({
   const discovery = useQuery(discoveryQueryOptions)
   if (!hasFeature(discovery.data, "agents", CHAT_AUTONOMY_REVISION)) return null
   return server.preset === "sandbox" ? (
-    <EnvironmentSettings key={server.id} server={server} />
+    <EnvironmentSettings
+      key={server.id + "/" + server.grantBinding}
+      server={server}
+    />
   ) : (
-    <AccountAccess key={server.id} server={server} record={record} />
+    <AccountAccess
+      key={server.id + "/" + server.grantBinding}
+      server={server}
+      record={record}
+    />
   )
 }
 
@@ -191,9 +198,15 @@ function AgentGrants({ server }: { server: MCPServerDetails }) {
     return <p role="alert">{(agents.error ?? grants.error)?.message}</p>
   if (!agents.data || !grants.data) return null
   const sandbox = server.preset === "sandbox"
-  const granted = new Set(
-    grants.data.records.map((g) => refId(g.properties.agent))
-  )
+  const granted = new Set<string>()
+  const stale = new Set<string>()
+  for (const g of grants.data.records) {
+    const id = refId(g.properties.agent)
+    if (!id) continue
+    if (server.grantBinding && g.properties.binding === server.grantBinding)
+      granted.add(id)
+    else stale.add(id)
+  }
   const names = agents.data.records.map((a) => agentName(a.id))
   const grant = grants.data.records.find(
     (g) => refId(g.properties.agent) === agent
@@ -203,9 +216,20 @@ function AgentGrants({ server }: { server: MCPServerDetails }) {
       {sandbox && (
         <p className="text-[13px] [overflow-wrap:anywhere] text-muted-foreground">
           {granted.size
-            ? "Access granted to " +
-              [...granted].map((id) => id && agentName(id)).join(", ")
-            : "No agents have access yet."}
+            ? "Access granted to " + [...granted].map(agentName).join(", ")
+            : stale.size
+              ? "No active grants."
+              : "No agents have access yet."}
+        </p>
+      )}
+      {stale.size > 0 && (
+        <p
+          role="status"
+          className="max-w-prose text-[13px] [overflow-wrap:anywhere]"
+        >
+          The connection changed. Access is blocked for{" "}
+          {[...stale].map(agentName).join(", ")}. Select an agent to review and
+          renew access.
         </p>
       )}
       <label className="flex flex-wrap items-center gap-2 text-sm">
@@ -220,7 +244,11 @@ function AgentGrants({ server }: { server: MCPServerDetails }) {
           {agents.data.records.map((a) => (
             <option key={a.id} value={a.id}>
               {agentName(a.id)}
-              {granted.has(a.id) ? " (granted)" : ""}
+              {granted.has(a.id)
+                ? " (granted)"
+                : stale.has(a.id)
+                  ? " (review needed)"
+                  : ""}
               {(!sandbox ||
                 names.indexOf(agentName(a.id)) !==
                   names.lastIndexOf(agentName(a.id))) &&
@@ -279,7 +307,7 @@ function GrantForm({
         await deleteRecord(grant)
         return
       }
-      const properties = { tools, automatic }
+      const properties = { tools, automatic, binding: server.grantBinding }
       if (grant)
         await patchRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "grant", grant.id, {
           properties,
@@ -298,6 +326,11 @@ function GrantForm({
   return (
     <fieldset disabled={save.isPending} className="space-y-2">
       <legend className="mb-1 text-sm font-medium">Allowed tools</legend>
+      <p className="text-[13px] [overflow-wrap:anywhere] text-muted-foreground">
+        {server.grantBinding
+          ? server.url
+          : "Refresh the connection before granting access."}
+      </p>
       {server.preset === "sandbox" && (
         <p className="max-w-prose text-[13px] text-muted-foreground">
           Choose Allow in Auto to skip the approval step for that action in Auto
@@ -353,10 +386,14 @@ function GrantForm({
       <div className="flex gap-2">
         <Button
           size="sm"
-          disabled={!tools.length}
+          disabled={!tools.length || !server.grantBinding}
           onClick={() => save.mutate(false)}
         >
-          {grant ? "Save grant" : "Grant access"}
+          {!grant
+            ? "Grant access"
+            : grant.properties.binding === server.grantBinding
+              ? "Save grant"
+              : "Renew access"}
         </Button>
         {grant && (
           <Button size="sm" variant="outline" onClick={() => save.mutate(true)}>

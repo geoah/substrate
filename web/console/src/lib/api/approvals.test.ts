@@ -60,6 +60,7 @@ describe("approvalViewOf", () => {
       { name: "subject", label: "Subject", value: "Dinner" },
       { name: "body", label: "Body", value: "Friday at 8?\nAda" },
       { name: "replyAll", label: "Reply all", value: "No" },
+      { name: "html", label: "Html", value: '""' },
     ])
   })
 

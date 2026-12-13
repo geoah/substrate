@@ -635,8 +635,11 @@ an agent, select tools and grant access. Existing connections keep their
 behavior until you opt in. Requiring grants immediately blocks all agents
 until you grant them access. The agent's `toolsFrom`, the connection policy
 and the caller's permissions still apply. A change of destination or
-authorization can invalidate grants. Review and save them again for the
-new destination. Revocation blocks later dispatch, including pending
+authorization can invalidate grants. The console flags these grants for
+review. To issue or renew one through the API, read the connection and
+copy its current `grantBinding` into the grant's `binding`. A changed
+connection refuses the save. Editing labels cannot renew access.
+Revocation blocks later dispatch, including pending
 approvals. Work already sent to a service can still finish.
 
 The runtime presents the credential to that service. Granting a calendar
@@ -668,7 +671,8 @@ answer or background job resumes them. Approval cards appear in that
 chat. Each pending query reserves a share of the run's row budget so
 several queries can wait for approval at once. A turn an app starts or
 joins still needs a decision for sandbox actions covered by the person's
-standing consent, even when the app has full access.
+standing consent, even when the app has full access. App tokens cannot
+decide approvals, change review settings or issue grants.
 
 Navigating the tool catalog, reading evidence already returned to the
 run, asking a question, waiting and stopping a desktop remain available
@@ -1000,8 +1004,12 @@ data:
     state: approved
 ```
 
-Once approved, the engine claims the record (`running`), runs the function
-under the asking agent's actor and the writes it was granted, and ends it
+Once approved, the engine claims the record (`running`). It checks that
+the tool still resolves to the same function declaration and that each
+parent still delegates to the asking agent. A changed or unverifiable
+function needs a fresh approval. The engine runs the function under the
+asking agent's actor with only the writes allowed both when it asked and
+when it runs, and ends it
 `done` with `output` or `failed` with `error`. Then it writes one `system`
 row into the thread, `{event: "approvalDecided", approval, decision, tool,
 callable, agent, ok, output|error}`, and resumes the thread as a background

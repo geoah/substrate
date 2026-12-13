@@ -75,3 +75,32 @@ func TestThreadTasksWithoutEnvironment(t *testing.T) {
 		t.Fatal(approvalRow(t, ds, cards[0].ID).Props)
 	}
 }
+
+func TestThreadTaskRespectsOfferedAlias(t *testing.T) {
+	ds, _ := openAgentDataset(t)
+	ctx := t.Context()
+	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
+		vocabulary.PackageManifest(shopPackage, 1),
+		vocabulary.FunctionManifest(shopPackage, "menu", map[string]any{
+			"description": "Plan a menu", "runtime": vocabulary.RuntimePython, "effect": vocabulary.FunctionEffectRead,
+			"source": "def main(input, host):\n    return {'output':'Dinner'}\n", "offer": map[string]any{"agents": true, "name": "threadtask"},
+		}),
+		vocabulary.AgentManifest(shopPackage, "cook", map[string]any{
+			"description": "plans meals", "prompt": "Plan dinner.", "provider": "cataloguellm", "model": "cook",
+			"toolsFrom": []any{map[string]any{"functions": shopPackage + "/*"}},
+		}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ag, err := ds.registry().ResolveAgent(shopPackage + "/cook")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop := agentLoop{ds: ds, ag: ag}
+	if err := loop.buildTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if tool := loop.byName["threadtask"]; tool.fn == nil || tool.fn.Identity() != shopPackage+"/menu" || loop.byName["threadtask_2"].builtin != vocabulary.AgentToolThreadTask {
+		t.Fatalf("tools = %v", loop.byName)
+	}
+}

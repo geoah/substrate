@@ -413,14 +413,19 @@ describe("MCPServerNewPage", () => {
 })
 
 describe("MCPServerDetailPage", () => {
-  it.each(["sandbox", "ashby"])(
-    "limits %s to tools granted to a specific agent",
-    async (preset) => {
+  it.each([
+    ["sandbox", false],
+    ["ashby", false],
+    ["sandbox", true],
+  ] as const)(
+    "limits %s to tools granted to a specific agent (stale grant %s)",
+    async (preset, stale) => {
       const sandbox = preset === "sandbox"
       const tool = sandbox ? "run_script" : "search_candidates"
       const agent = "substrate.reamde.dev/assistant/moss"
       Object.assign(serverRecord.properties, {
         preset,
+        grantBinding: "reviewed-connection",
         policy: { mode: "readwrite" },
         discoveredTools: [{ name: tool }, { name: "workspace_publish" }],
       })
@@ -444,8 +449,32 @@ describe("MCPServerDetailPage", () => {
               ? [{ ...serverRecord, kind, id: agent }]
               : kind.endsWith("/llm/environment") && registered
                 ? [{ ...serverRecord, kind, properties: { enabled: true } }]
-                : []
+                : kind.endsWith("/llm/grant") && stale
+                  ? [
+                      {
+                        ...serverRecord,
+                        id: "old",
+                        kind,
+                        version: 9,
+                        properties: {
+                          agent: {
+                            ref: "substrate.reamde.dev/core/agent/" + agent,
+                          },
+                          tools: [tool],
+                          binding: "previous",
+                        },
+                      },
+                    ]
+                  : []
             return Response.json({ records, head: 1 })
+          }
+          if (
+            init?.method === "PATCH" &&
+            url.pathname.endsWith("/llm/grant/old")
+          ) {
+            const body = JSON.parse(String(init.body))
+            writes.push({ method: init.method, url: url.pathname, body })
+            return Response.json(serverRecord)
           }
           if (
             init?.method === (sandbox ? "PUT" : "PATCH") &&
@@ -478,6 +507,18 @@ describe("MCPServerDetailPage", () => {
         target: { value: agent },
       })
       const field = await screen.findByRole("group", { name: "Allowed tools" })
+      if (stale) {
+        expect(screen.getByText(/Access is blocked for Moss/)).toBeTruthy()
+        fireEvent.click(
+          within(field).getByRole("button", { name: "Renew access" })
+        )
+        await waitFor(() => expect(writes).toHaveLength(2))
+        expect(writes[1].body).toMatchObject({
+          ifVersion: 9,
+          properties: { binding: "reviewed-connection", tools: [tool] },
+        })
+        return
+      }
       fireEvent.click(
         within(field).getByLabelText(sandbox ? "Run a script" : tool)
       )
@@ -502,6 +543,7 @@ describe("MCPServerDetailPage", () => {
         properties: {
           agent,
           provider: serverRecord.id,
+          binding: "reviewed-connection",
           tools: [tool],
           automatic: sandbox ? [tool] : [],
         },

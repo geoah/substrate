@@ -182,6 +182,17 @@ it("shows what would run and approves with the state alone", async () => {
   })
 })
 
+it("shows an empty replacement and null arguments during review", async () => {
+  workerApproval("workspace_edit", {
+    path: "notes.txt",
+    content: "",
+    from: null,
+  })
+  expect(await screen.findByText("Content")).toBeTruthy()
+  expect(screen.getByText('""')).toBeTruthy()
+  expect(screen.getByText("null")).toBeTruthy()
+})
+
 it("keeps the exact sandbox script visible for review and the operation name under details", async () => {
   workerApproval("run_script", { script: "echo '<b>hello</b>'" })
   expect(

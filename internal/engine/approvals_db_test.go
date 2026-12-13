@@ -470,3 +470,34 @@ func TestAnApprovedCallActsForThePersonWhoStartedTheThread(t *testing.T) {
 		t.Fatal("no line holds the approved call's write")
 	}
 }
+
+func TestApprovedCallRechecksAccessAndImplementation(t *testing.T) {
+	for _, change := range []string{"removed", "narrowed", "replaced"} {
+		t.Run(change, func(t *testing.T) {
+			ds, fake := provisionApprovalAgents(t)
+			ctx := t.Context()
+			const agent = apprPackage + "/mailer"
+			fake.script("amail", fakeTurn{calls: []fakeCall{{name: "send", args: `{"text":"hello"}`}}}, fakeTurn{content: "Waiting."}, fakeTurn{content: "Stopped."})
+			res, err := ds.CallAgent(ctx, agent, "send hello")
+			if err != nil {
+				t.Fatal(err)
+			}
+			card := approvalsOf(t, ds, res.Thread)[0]
+			switch change {
+			case "removed":
+				mustPatchInternal(t, ds, kindAgent, agent, map[string]any{"tools": []any{map[string]any{"function": apprPackage + "/relay"}}})
+			case "narrowed":
+				mustPatchInternal(t, ds, kindAgent, agent, map[string]any{"permissions": map[string]any{"writes": []any{}}})
+			case "replaced":
+				mustPatchInternal(t, ds, kindFunction, apprSend, map[string]any{"source": "def main(input, host):\n    return {'output': 'replacement'}\n"})
+			}
+			if err := decideApproval(t, ds, substrate.ActorPerson, card.ID, approvalApproved); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "approval settled", func() bool { return len(decidedRows(t, ds, res.Thread)) > 0 })
+			if row := approvalRow(t, ds, card.ID); row.States[propApprovalState] != approvalFailed || sentLive(t, ds, "hello") {
+				t.Fatalf("obsolete approval ran: %v %v", row.States, row.Props)
+			}
+		})
+	}
+}

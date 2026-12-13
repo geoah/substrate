@@ -303,7 +303,7 @@ func (ds *dataset) ChatAgent(ctx context.Context, actor substrate.Actor, name st
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", callableRefusal(name), err)
 	}
-	if err := validateAutonomy(ctx, actor, in.Autonomy); err != nil {
+	if err := ds.validateAutonomy(ctx, actor, in.Autonomy); err != nil {
 		return nil, err
 	}
 	ag, err = chatEffort(ag, in.Effort)

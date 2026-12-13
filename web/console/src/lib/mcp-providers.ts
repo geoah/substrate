@@ -55,6 +55,7 @@ export interface MCPHeaderItem {
 }
 
 export interface MCPServerDetails {
+  grantBinding: string
   id: string
   label: string
   preset: string
@@ -146,6 +147,7 @@ export function mcpServerDetails(record: SubstrateRecord): MCPServerDetails {
   const mode = asString(pol.mode) === "readwrite" ? "readwrite" : "readonly"
   return {
     id: record.id,
+    grantBinding: asString(p.grantBinding),
     label: asString(p.label, record.id),
     preset: asString(p.preset, "custom"),
     url: asString(p.url),

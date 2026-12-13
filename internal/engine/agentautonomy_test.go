@@ -24,7 +24,7 @@ func TestAutonomyReview(t *testing.T) {
 	if s.automatic("run_script") {
 		t.Fatal("standing consent overrode a required review")
 	}
-	loop := agentLoop{in: agentInvocation{autonomy: autonomyAuto}}
+	loop := agentLoop{ds: &dataset{}, in: agentInvocation{autonomy: autonomyAuto}}
 	tool := resolvedMCPTool{sandbox: true, automatic: true, remoteName: "run_script", approval: vocabulary.FunctionApprovalRequired}
 	if !loop.reviewRemoteCall(t.Context(), &tool) || loop.reviewRemoteCall(substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson), &tool) {
 		t.Fatal("standing consent requires a person")

@@ -13,6 +13,15 @@ import (
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
+func reviewedConnection(t *testing.T, ds *dataset) string {
+	t.Helper()
+	r, err := ds.Get(t.Context(), vocabulary.KindLLMMCPServer, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.Properties["grantBinding"].(string)
+}
+
 func provisionRecipe(t *testing.T) (*dataset, *fakeLLM, *atomic.Int32) {
 	t.Helper()
 	ds, fake, _ := provisionMCPAgent(t)
@@ -30,7 +39,7 @@ func provisionRecipe(t *testing.T) (*dataset, *fakeLLM, *atomic.Int32) {
 		t.Fatal(err)
 	}
 	if _, err := ds.Put(t.Context(), substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMGrant, ID: "kitchen", Properties: map[string]any{
-		"provider": "demo", "agent": mcpTestPackage + "/helper", "tools": []any{"run_script"}, "automatic": []any{"run_script"},
+		"binding": reviewedConnection(t, ds), "provider": "demo", "agent": mcpTestPackage + "/helper", "tools": []any{"run_script"}, "automatic": []any{"run_script"},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -120,11 +129,35 @@ func TestAutonomyAppContinuationNeedsApproval(t *testing.T) {
 	// Even if the turn carries just the token and its person, as on a
 	// resumed turn, the app cannot spend the person's standing consent.
 	app := substrate.WithPrincipal(ctx, token.ID)
+	if _, err := ds.ChatAgent(app, substrate.ActorPerson, agent, substrate.ChatInput{Thread: first.Thread, Message: "Change review", Autonomy: "auto"}, nil); !errors.Is(err, substrate.ErrForbidden) {
+		t.Fatalf("full-access app chose tool review: %v", err)
+	}
+	for _, tc := range []struct {
+		kind, id string
+		props    map[string]any
+	}{
+		{vocabulary.KindLLMMCPServer, "demo", map[string]any{"requireGrant": true}},
+		{vocabulary.KindLLMEnvironment, "demo", map[string]any{"enabled": false}},
+		{vocabulary.KindLLMGrant, "kitchen", map[string]any{"binding": reviewedConnection(t, ds), "automatic": []any{}}},
+	} {
+		if _, err := ds.Patch(app, substrate.ActorPerson, tc.kind, tc.id, substrate.PatchInput{Properties: tc.props}); !errors.Is(err, substrate.ErrForbidden) {
+			t.Fatalf("app changed %s: %v", tc.kind, err)
+		}
+		if tc.kind != vocabulary.KindLLMMCPServer {
+			if _, err := ds.Delete(app, substrate.ActorPerson, tc.kind, tc.id, substrate.DeleteInput{}); !errors.Is(err, substrate.ErrForbidden) {
+				t.Fatalf("app deleted %s: %v", tc.kind, err)
+			}
+		}
+	}
 	if _, err := ds.ChatAgent(app, substrate.ActorPerson, agent, substrate.ChatInput{Thread: first.Thread, Message: "Calculate quantities"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if calls.Load() != 0 || len(approvalsOf(t, ds, first.Thread)) != 1 {
 		t.Fatalf("app used the owner's consent: %v", threadMessages(t, ds, first.Thread))
+	}
+	card := approvalsOf(t, ds, first.Thread)[0]
+	if _, err := ds.Patch(app, substrate.ActorPerson, vocabulary.KindLLMApproval, card.ID, substrate.PatchInput{Properties: map[string]any{propApprovalState: approvalApproved}}); !errors.Is(err, substrate.ErrForbidden) {
+		t.Fatalf("app decided its own approval: %v", err)
 	}
 }
 
@@ -135,7 +168,7 @@ func TestEnvironmentOwnerBoundaries(t *testing.T) {
 		_, err := ds.Patch(ctx, substrate.ActorPerson, kind, id, substrate.PatchInput{Properties: props})
 		return err
 	}
-	if err := patch(vocabulary.KindLLMGrant, "kitchen", map[string]any{"automatic": []any{"workspace_publish"}}); err == nil {
+	if err := patch(vocabulary.KindLLMGrant, "kitchen", map[string]any{"binding": reviewedConnection(t, ds), "automatic": []any{"workspace_publish"}}); err == nil {
 		t.Fatal("enabled automatic publication")
 	}
 	if err := patch(vocabulary.KindLLMEnvironment, "demo", map[string]any{"lifecycle": "persistent"}); err == nil {
@@ -154,11 +187,21 @@ func TestEnvironmentOwnerBoundaries(t *testing.T) {
 	if !live() {
 		t.Fatal("registered tool missing")
 	}
+	previous := reviewedConnection(t, ds)
 	if err := patch(vocabulary.KindLLMMCPServer, "demo", map[string]any{"url": "https://moved.example.test/mcp"}); err != nil {
 		t.Fatal(err)
 	}
 	if live() {
 		t.Fatal("changed connection inherited the grant")
+	}
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindLLMGrant, "kitchen", substrate.PatchInput{Labels: map[string]any{"owner/menu": "dinner"}}); err != nil || live() {
+		t.Fatalf("unrelated patch revived grant or failed: %v", err)
+	}
+	if err := patch(vocabulary.KindLLMGrant, "kitchen", map[string]any{"binding": previous, "tools": []any{"run_script"}}); !errors.Is(err, substrate.ErrConflict) || live() {
+		t.Fatalf("renewal with old destination: %v", err)
+	}
+	if err := patch(vocabulary.KindLLMGrant, "kitchen", map[string]any{"binding": reviewedConnection(t, ds)}); err != nil || !live() {
+		t.Fatalf("explicit renewal: %v", err)
 	}
 }
 
@@ -205,7 +248,7 @@ func TestConnectionGrantWithoutEnvironment(t *testing.T) {
 		t.Fatal("tool available without a grant")
 	}
 	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMGrant, ID: "support", Properties: map[string]any{
-		"provider": "demo", "agent": agent, "tools": []any{"list_issues"},
+		"binding": reviewedConnection(t, ds), "provider": "demo", "agent": agent, "tools": []any{"list_issues"},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -267,6 +310,11 @@ func TestEnvironmentTaskReceipts(t *testing.T) {
 	tasks, err = l.threadTasks(ctx)
 	if err != nil || len(tasks) != 2 || tasks[0]["phase"] != "unknown" {
 		t.Fatalf("unknown exit: %v %v", tasks, err)
+	}
+	record("run_script", toolJSON(map[string]any{"exitCode": 7, "output": strings.Repeat("x", 5000)}))
+	tasks, err = l.threadTasks(ctx)
+	if err != nil || len(tasks) != 3 || tasks[0]["truncated"] != true || tasks[0]["exitCode"] != 7 || len(tasks[0]["artifact"].(string)) != 4096 {
+		t.Fatalf("lost partial result or exit status: %v %v", tasks, err)
 	}
 }
 
@@ -350,5 +398,34 @@ func TestEnvironmentDeletionSurvivesGC(t *testing.T) {
 	}
 	if _, err := ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindLLMMCPServer, "demo", substrate.PatchInput{Properties: map[string]any{"requireGrant": false}}); !errors.Is(err, substrate.ErrForbidden) {
 		t.Fatalf("removing sandbox protection: %v", err)
+	}
+}
+
+func TestConnectionGrantUsesLiteralRemoteName(t *testing.T) {
+	ds, fake, _ := provisionMCPAgent(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	const agent = mcpTestPackage + "/helper"
+	name := "issues.list." + strings.Repeat("detail", 12)
+	ref := eref{Kind: vocabulary.KindLLMMCPServer, ID: "demo"}
+	if err := ds.patchMCPServerSystem(ctx, ref, map[string]any{"discoveredTools": []any{map[string]any{"name": name, "readOnlyHint": true}}}); err != nil {
+		t.Fatal(err)
+	}
+	mustPatchInternal(t, ds, ref.Kind, ref.ID, map[string]any{"requireGrant": true})
+	props := map[string]any{"agent": agent, "provider": "demo", "tools": []any{name}}
+	grant := substrate.PutInput{Kind: vocabulary.KindLLMGrant, ID: "support", Properties: props}
+	if _, err := ds.Put(ctx, substrate.ActorPerson, grant); err == nil {
+		t.Fatal("grant without a reviewed connection")
+	}
+	props["binding"] = reviewedConnection(t, ds)
+	if _, err := ds.Put(ctx, substrate.ActorPerson, grant); err != nil {
+		t.Fatal(err)
+	}
+	fake.script("mcp", fakeTurn{calls: []fakeCall{{mcpToolName("demo", name), "{}"}}}, fakeTurn{content: "Done"})
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, substrate.ChatInput{Message: "List details"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := jobToolRow(t, ds, res.Thread, "call_0"); !strings.Contains(toolJSON(got), "ran "+name) {
+		t.Fatalf("wrong remote name: %v", got)
 	}
 }

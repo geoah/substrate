@@ -28,7 +28,8 @@ data:
   # version 14: let the owner stop an approved offline desktop from chat.
   # Version 15 holds the read budget for a reviewed query.
   # Version 16 binds desktop cleanup to the original worker independently of grants.
-  version: 16
+  # Version 17 binds a reviewed call to the function declaration.
+  version: 17
   purpose: internal
   names:
     singular: approval
@@ -91,6 +92,10 @@ data:
       type: int
       min: 1
       description: rows reserved from the run for this read
+    functionDigest:
+      type: string
+      description: fingerprint of the function declaration when the agent
+        asked
     function:
       type: reference
       kind: substrate.reamde.dev/core/function
