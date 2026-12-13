@@ -19,7 +19,11 @@ func reviewedConnection(t *testing.T, ds *dataset) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return r.Properties["grantBinding"].(string)
+	binding, _ := r.Properties["grantBinding"].(string)
+	if binding == "" {
+		t.Fatal("managed connection missing its grant binding")
+	}
+	return binding
 }
 
 func provisionRecipe(t *testing.T) (*dataset, *fakeLLM, *atomic.Int32) {
@@ -193,6 +197,10 @@ func TestEnvironmentOwnerBoundaries(t *testing.T) {
 		t.Fatal("registered tool missing")
 	}
 	previous := reviewedConnection(t, ds)
+	server, err := ds.Get(ctx, vocabulary.KindLLMMCPServer, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := patch(vocabulary.KindLLMMCPServer, "demo", map[string]any{"url": "https://moved.example.test/mcp"}); err != nil {
 		t.Fatal(err)
 	}
@@ -205,8 +213,46 @@ func TestEnvironmentOwnerBoundaries(t *testing.T) {
 	if err := patch(vocabulary.KindLLMGrant, "kitchen", map[string]any{"binding": previous, "tools": []any{"run_script"}}); !errors.Is(err, substrate.ErrConflict) || live() {
 		t.Fatalf("renewal with old destination: %v", err)
 	}
+	if err := patch(vocabulary.KindLLMMCPServer, "demo", map[string]any{"url": server.Properties["url"]}); err != nil {
+		t.Fatal(err)
+	}
+	if previous == reviewedConnection(t, ds) || live() {
+		t.Fatal("reverting the URL restored an old grant")
+	}
+	if err := patch(vocabulary.KindLLMMCPServer, "demo", map[string]any{"grantBinding": previous}); err == nil || live() {
+		t.Fatalf("caller could replay a prior binding: %v", err)
+	}
 	if err := patch(vocabulary.KindLLMGrant, "kitchen", map[string]any{"binding": reviewedConnection(t, ds)}); err != nil || !live() {
 		t.Fatalf("explicit renewal: %v", err)
+	}
+}
+
+func TestConnectionGrantBindingChangesWithConsent(t *testing.T) {
+	ds, _, _ := provisionMCPAgent(t)
+	ref := eref{Kind: vocabulary.KindLLMMCPServer, ID: "demo"}
+	mustPatchInternal(t, ds, ref.Kind, ref.ID, map[string]any{"requireGrant": true})
+	original := reviewedConnection(t, ds)
+	mustPatchInternal(t, ds, ref.Kind, ref.ID, map[string]any{"label": "Updated", "authToken": "mcp-secret-token-xyz"})
+	if reviewedConnection(t, ds) != original {
+		t.Fatal("renaming or re-pasting the same token invalidated access")
+	}
+	mustPatchInternal(t, ds, ref.Kind, ref.ID, map[string]any{"authToken": "replacement"})
+	if reviewedConnection(t, ds) == original {
+		t.Fatal("replacing a token preserved the old grant")
+	}
+	refresh := func(consent, token string) string {
+		t.Helper()
+		if err := ds.patchMCPServerSystem(t.Context(), ref, map[string]any{
+			"oauthSession":     map[string]any{"grantId": consent},
+			"oauthAccessToken": token,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return reviewedConnection(t, ds)
+	}
+	first := refresh("one", "first")
+	if refresh("one", "second") != first || refresh("two", "third") == first {
+		t.Fatal("routine refresh should preserve access and a new consent should invalidate it")
 	}
 }
 

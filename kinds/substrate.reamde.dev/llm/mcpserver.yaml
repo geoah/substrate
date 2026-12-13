@@ -11,7 +11,7 @@ data:
   description: >-
     A remote MCP server providing tools to agents: endpoint, transport, sealed
     auth credentials, safety policy, and cached discovered tools.
-  # Version 4 exposes the connection fingerprint for granting access.
+  # Version 4 binds grants to the reviewed connection settings.
   version: 4
   purpose: internal
   names:
@@ -27,7 +27,7 @@ data:
     grantBinding:
       type: string
       writer: system
-      description: fingerprint to echo when granting access to this connection
+      description: server-issued id to echo when granting access to this connection
     requireGrant:
       type: bool
       description: limit this connection to agents with a live grant for the

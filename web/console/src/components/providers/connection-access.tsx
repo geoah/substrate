@@ -132,7 +132,20 @@ function EnvironmentSettings({ server }: { server: MCPServerDetails }) {
               enabled: true,
             },
           }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["records"] }),
+    onSuccess: async () => {
+      // Registration writes the binding on the connection in the same transaction.
+      if (!environment)
+        await client.invalidateQueries({
+          queryKey: [
+            "record",
+            CORE_AUTHORITY,
+            LLM_PACKAGE_NAME,
+            "mcpserver",
+            server.id,
+          ],
+        })
+      await client.invalidateQueries({ queryKey: ["records"] })
+    },
   })
   return (
     <section aria-labelledby="environment-access">

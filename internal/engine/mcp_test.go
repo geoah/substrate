@@ -15,19 +15,14 @@ func TestMCPConnectionBindsCredentialsAndRouting(t *testing.T) {
 	session := map[string]any{"grantId": "one", "resource": "https://example.test"}
 	row := &erow{ID: "demo", Props: map[string]any{"oauthSession": session}}
 	before := mcpConnectionDigest(row)
-	binding := mcpGrantBinding(row)
-	other := &erow{ID: "other", Props: row.Props}
-	if binding == mcpGrantBinding(other) || !strings.HasPrefix(binding, "demo:") {
-		t.Fatal("grant must identify its provider even with identical settings")
-	}
 	row.Props["oauthAccessToken"] = "new-access-ref"
 	row.Props["oauthRefreshToken"] = "new-refresh-ref"
 	session["expiresAt"] = "2026-12-31T00:00:00Z"
-	if before != mcpConnectionDigest(row) || binding != mcpGrantBinding(row) {
+	if before != mcpConnectionDigest(row) {
 		t.Fatal("routine OAuth refresh changed the connection")
 	}
 	session["grantId"] = "two"
-	if before == mcpConnectionDigest(row) || binding == mcpGrantBinding(row) {
+	if before == mcpConnectionDigest(row) {
 		t.Fatal("new consent reused the old connection")
 	}
 	for key, value := range map[string]any{
@@ -35,9 +30,8 @@ func TestMCPConnectionBindsCredentialsAndRouting(t *testing.T) {
 		"auth": map[string]any{"headers": []any{map[string]any{"name": "X-Account", "value": "other"}}},
 	} {
 		before := mcpConnectionDigest(row)
-		binding := mcpGrantBinding(row)
 		row.Props[key] = value
-		if before == mcpConnectionDigest(row) || binding == mcpGrantBinding(row) {
+		if before == mcpConnectionDigest(row) {
 			t.Errorf("changing %s did not invalidate the connection", key)
 		}
 	}

@@ -116,11 +116,11 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 		}
 	}
 	// A labels-only patch must never renew a stale grant. For access edits
-	// the caller echoes the fingerprint from the connection they reviewed.
+	// the caller echoes the binding from the connection they reviewed.
 	if sp.existing != nil && !sp.resurrect && len(sp.props) == 0 {
 		return nil
 	}
-	if sp.props["binding"] != mcpGrantBinding(server) {
+	if binding := propString(server, "grantBinding"); binding == "" || sp.props["binding"] != binding {
 		return fmt.Errorf("%w: review the current connection before granting access", substrate.ErrConflict)
 	}
 	return nil
@@ -194,7 +194,7 @@ func (l *agentLoop) executionServer(ctx context.Context, row *erow, ag *vocabula
 		if propRefID(g.Props["provider"]) != row.ID || propRefID(g.Props["agent"]) != ag.Identity() {
 			continue
 		}
-		if s.grant != nil || propString(g, "binding") != mcpGrantBinding(row) {
+		if binding := propString(row, "grantBinding"); binding == "" || s.grant != nil || propString(g, "binding") != binding {
 			s.grant = nil
 			return s, nil
 		}

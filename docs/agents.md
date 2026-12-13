@@ -637,8 +637,10 @@ until you grant them access. The agent's `toolsFrom`, the connection policy
 and the caller's permissions still apply. A change of destination or
 authorization can invalidate grants. The console flags these grants for
 review. To issue or renew one through the API, read the connection and
-copy its current `grantBinding` into the grant's `binding`. A changed
-connection refuses the save. Editing labels cannot renew access.
+copy its current `grantBinding` into the grant's `binding`. The server
+issues a new id when the destination or credentials change. Reverting
+the settings cannot restore an old grant. Routine OAuth refreshes and
+label edits keep the same id.
 Revocation blocks later dispatch, including pending
 approvals. Work already sent to a service can still finish.
 

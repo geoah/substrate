@@ -425,7 +425,6 @@ describe("MCPServerDetailPage", () => {
       const agent = "substrate.reamde.dev/assistant/moss"
       Object.assign(serverRecord.properties, {
         preset,
-        grantBinding: "reviewed-connection",
         policy: { mode: "readwrite" },
         discoveredTools: [{ name: tool }, { name: "workspace_publish" }],
       })
@@ -486,11 +485,14 @@ describe("MCPServerDetailPage", () => {
           ) {
             const body = JSON.parse(String(init?.body))
             registered = true
-            if (!sandbox)
-              serverRecord = {
-                ...serverRecord,
-                properties: { ...serverRecord.properties, ...body.properties },
-              }
+            serverRecord = {
+              ...serverRecord,
+              properties: {
+                ...serverRecord.properties,
+                requireGrant: true,
+                grantBinding: "reviewed-connection",
+              },
+            }
             writes.push({ method: init.method, url: url.pathname, body })
             return Response.json(serverRecord)
           }

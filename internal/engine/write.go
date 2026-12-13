@@ -1454,6 +1454,13 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 		return nil, err
 	}
 
+	if sp.ty.Identity == vocabulary.KindLLMMCPServer {
+		accepted, err = stampMCPGrantBinding(before, row, sp.resurrect, accepted)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	// The record lands through the fold, as a delta carrying its values: the
 	// same effect the changelog entry below will hold, applied by the same function a
 	// rebuild replays it with (fold.go). `force` is the annotation change that

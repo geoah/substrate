@@ -581,11 +581,23 @@ func mcpConnectionDigest(row *erow) [sha256.Size]byte {
 	return sha256.Sum256(raw)
 }
 
-// The public grant names its provider explicitly and fingerprints just
-// the settings the owner reviewed. No credentials are opened for either.
-func mcpGrantBinding(row *erow) string {
-	raw, _ := json.Marshal(mcpConnectionSettings(row))
-	return fmt.Sprintf("%s:%x", row.ID, sha256.Sum256(raw))
+// Rotate once per change of destination or consent, even if the new
+// settings were used in the past. Compare only after secret values have
+// become sealed references so a re-paste of the same value is a no-op.
+func stampMCPGrantBinding(before, row *erow, resurrect bool, accepted []string) ([]string, error) {
+	if row.Props["requireGrant"] != true {
+		return accepted, nil
+	}
+	if before != nil && !resurrect && before.Props["requireGrant"] == true &&
+		propString(before, "grantBinding") != "" && jsonEqual(mcpConnectionSettings(before), mcpConnectionSettings(row)) {
+		return accepted, nil
+	}
+	id, err := newID()
+	if err != nil {
+		return nil, err
+	}
+	row.Props["grantBinding"] = id
+	return append(accepted, "grantBinding"), nil
 }
 
 func (s agentMCPServer) permits(rt mcp.RemoteTool, ceiling []string) (bool, string, string) {
