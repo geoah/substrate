@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-10T19:49:38Z",
+  "generatedAt": "2026-12-13T18:49:36Z",
   "title": "Design System: Substrate Console (Paper)",
   "extensions": {
     "colorMeta": {
@@ -79,7 +79,7 @@
       "faint-text": {
         "role": "neutral",
         "displayName": "Faint Text",
-        "canonical": "#73716a",
+        "canonical": "#6a6861",
         "tonalRamp": ["#1b1b19", "#343330", "#51504b", "#706f68", "#918f89", "#b2b1ac", "#d5d4d1", "#f2f2ef"]
       },
       "faint-deco": {
@@ -169,7 +169,7 @@
       "dark-faint-text": {
         "role": "neutral",
         "displayName": "Dark Faint Text",
-        "canonical": "#8a8983",
+        "canonical": "#9a9993",
         "tonalRamp": ["#1b1b19", "#343330", "#51504b", "#706f68", "#918f89", "#b2b1ac", "#d5d4d1", "#f2f2ef"]
       },
       "dark-cobalt": {
@@ -284,7 +284,7 @@
       "refersTo": "input-field",
       "description": "Hairline-bordered single-line field with immediate Cobalt focus ring.",
       "html": "<input class=\"ds-input\" type=\"text\" value=\"Weekly groceries\" placeholder=\"Title\" />",
-      "css": ".ds-input { width: 100%; height: 2rem; padding: 0.25rem 0.625rem; border-radius: var(--radius-xl, 0.525rem); border: 1px solid var(--input, #dedcd6); background: transparent; color: var(--foreground, #252420); font-family: var(--font-sans, \"Geist Variable\", sans-serif); font-size: 0.875rem; outline: none; transition: border-color 150ms ease, box-shadow 150ms ease; } .ds-input::placeholder { color: var(--faint-text, #73716a); } .ds-input:focus-visible { border-color: var(--ring, #2f6bdb); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #2f6bdb) 50%, transparent); }"
+      "css": ".ds-input { width: 100%; height: 2rem; padding: 0.25rem 0.625rem; border-radius: var(--radius-xl, 0.525rem); border: 1px solid var(--input, #dedcd6); background: transparent; color: var(--foreground, #252420); font-family: var(--font-sans, \"Geist Variable\", sans-serif); font-size: 0.875rem; outline: none; transition: border-color 150ms ease, box-shadow 150ms ease; } .ds-input::placeholder { color: var(--faint-text, #6a6861); } .ds-input:focus-visible { border-color: var(--ring, #2f6bdb); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #2f6bdb) 50%, transparent); }"
     },
     {
       "name": "Paper Card",
@@ -292,7 +292,7 @@
       "refersTo": "card-paper",
       "description": "Flat-at-rest Paper container with subtle 1px hairline separation and recessed Warm Stone footer.",
       "html": "<div class=\"ds-card\"><div class=\"ds-card-head\"><div class=\"ds-card-title\">Google Contacts</div><div class=\"ds-card-desc\">Last synced 2 min ago</div></div><div class=\"ds-card-foot\">Kept up to date by Google</div></div>",
-      "css": ".ds-card { display: flex; flex-direction: column; overflow: hidden; border-radius: 0.75rem; background: var(--card, #ffffff); color: var(--card-foreground, #252420); border: 1px solid var(--border, #ecebe7); font-family: var(--font-sans, \"Geist Variable\", sans-serif); } .ds-card-head { display: flex; flex-direction: column; gap: 0.25rem; padding: 1rem; } .ds-card-title { font-size: 0.9375rem; font-weight: 600; letter-spacing: -0.01em; } .ds-card-desc { font-size: 0.875rem; color: var(--muted-foreground, #5d5c56); } .ds-card-foot { padding: 0.75rem 1rem; border-top: 1px solid var(--border, #ecebe7); background: var(--panel, #fbfaf8); font-size: 0.75rem; color: var(--faint-text, #73716a); }"
+      "css": ".ds-card { display: flex; flex-direction: column; overflow: hidden; border-radius: 0.75rem; background: var(--card, #ffffff); color: var(--card-foreground, #252420); border: 1px solid var(--border, #ecebe7); font-family: var(--font-sans, \"Geist Variable\", sans-serif); } .ds-card-head { display: flex; flex-direction: column; gap: 0.25rem; padding: 1rem; } .ds-card-title { font-size: 0.9375rem; font-weight: 600; letter-spacing: -0.01em; } .ds-card-desc { font-size: 0.875rem; color: var(--muted-foreground, #5d5c56); } .ds-card-foot { padding: 0.75rem 1rem; border-top: 1px solid var(--border, #ecebe7); background: var(--panel, #fbfaf8); font-size: 0.75rem; color: var(--faint-text, #6a6861); }"
     },
     {
       "name": "Status Pill",

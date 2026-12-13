@@ -1,6 +1,5 @@
 /** A kind's purpose where it is not primary ("supporting", "internal"), as a
- * small outlined tag beside its name. Technical mode only: everyday mode
- * lists primary kinds alone. */
+ * small outlined tag beside its name. */
 
 import type { KindPurpose } from "@/lib/definition"
 import { cn } from "@/lib/utils"

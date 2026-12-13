@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-/** ⌘K: what is typed finds records first, collections and pages by the
- * start of their words, and the door to the Search page last. */
+/** ⌘K resolves table destinations locally, ahead of record hits. */
 
 import {
   createMemoryHistory,
@@ -21,6 +20,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { KindInfo } from "@/lib/api/types"
+import { ConsolePreferencesProvider } from "./console-preferences"
 import { CommandMenu } from "./command-menu"
 
 function kind(identity: string): KindInfo {
@@ -39,6 +39,15 @@ function kind(identity: string): KindInfo {
 
 const KINDS = [
   kind("ada.example.com/tasks/task"),
+  kind("~/books/author"),
+  kind("~/books/book"),
+  kind("~/bookmarks/bookmark"),
+  {
+    ...kind("~/library/volume"),
+    label: { singular: "Tome", plural: "Volumes" },
+    definition: { purpose: "supporting" },
+  },
+  kind("substrate.reamde.dev/llm/provider"),
   kind("substrate.reamde.dev/health/workout"),
   kind("providers.substrate.reamde.dev/google/drivefile"),
 ]
@@ -47,6 +56,7 @@ const searches: string[] = []
 const filters: (string | null)[] = []
 
 beforeEach(() => {
+  localStorage.clear()
   searches.length = 0
   filters.length = 0
   vi.stubGlobal(
@@ -91,7 +101,9 @@ function renderMenu(onOpenChange: (open: boolean) => void = () => {}) {
   const rootRoute = createRootRoute({
     component: () => (
       <QueryClientProvider client={client}>
-        <CommandMenu open onOpenChange={onOpenChange} />
+        <ConsolePreferencesProvider everyday sidebar={false}>
+          <CommandMenu open onOpenChange={onOpenChange} />
+        </ConsolePreferencesProvider>
       </QueryClientProvider>
     ),
   })
@@ -118,13 +130,14 @@ function renderMenu(onOpenChange: (open: boolean) => void = () => {}) {
     routeTree,
     history: createMemoryHistory({ initialEntries: ["/"] }),
   })
-  return render(
+  render(
     <RouterProvider
       router={
         router as unknown as Parameters<typeof RouterProvider>[0]["router"]
       }
     />
   )
+  return router
 }
 
 async function type(text: string) {
@@ -139,7 +152,7 @@ const headings = () =>
   )
 
 describe("CommandMenu", () => {
-  it("offers the records a words search finds, above collections and pages", async () => {
+  it("selects the best record when there is no matching collection", async () => {
     renderMenu()
     await type("lisb")
     const records = await screen.findByRole("group", { name: "Records" })
@@ -161,12 +174,77 @@ describe("CommandMenu", () => {
     expect(screen.getByText(/Search your records for “lisb”/)).toBeTruthy()
   })
 
+  it.each(["book", "Books", "books/book", "~/books/book"])(
+    "opens the Books table for %s without searching records",
+    async (query) => {
+      const router = renderMenu()
+      await screen.findByRole("group", { name: "Books" })
+      await type(query)
+      const input = screen.getByPlaceholderText("Search or jump to…")
+      await waitFor(() =>
+        expect(
+          screen
+            .getByRole("option", { selected: true })
+            .getAttribute("data-value")
+        ).toBe("collection:~/books/book")
+      )
+      expect(headings()).toEqual(["Collections", "Search"])
+      const tables = screen.getByRole("group", { name: "Collections" })
+      expect(tables.textContent).toContain("~/books/book")
+      if (query.includes("/"))
+        expect(within(tables).getAllByRole("option")).toHaveLength(1)
+      fireEvent.keyDown(input, { key: "Enter" })
+      await waitFor(() =>
+        expect(router.state.location.pathname).toBe("/data/~/books/book")
+      )
+      expect(searches).toEqual([])
+    }
+  )
+
+  it("keeps a table selected when a prefix also returns a record, then drops those hits for the exact kind", async () => {
+    const router = renderMenu()
+    await type("boo")
+    const tables = within(
+      await screen.findByRole("group", { name: "Collections" })
+    )
+    expect(
+      tables.getByRole("option", { name: /Books.*books.*book/ })
+    ).toBeTruthy()
+    const records = within(
+      await screen.findByRole("group", { name: "Records" })
+    )
+    await records.findByText("Prepare travel for Lisbon")
+    expect(router.state.location.pathname).toBe("/")
+    expect(
+      screen.getByRole("option", { selected: true }).getAttribute("data-value")
+    ).toBe("collection:~/bookmarks/bookmark")
+    await type("book")
+    expect(screen.queryByRole("group", { name: "Records" })).toBeNull()
+    fireEvent.keyDown(screen.getByPlaceholderText("Search or jump to…"), {
+      key: "Enter",
+    })
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/data/~/books/book")
+    )
+    expect(searches).toEqual(["boo*"])
+  })
+
+  it("finds a supporting table by its declared singular label", async () => {
+    const router = renderMenu()
+    await type("tome")
+    const table = await screen.findByRole("option", { name: /Volumes/ })
+    fireEvent.click(table)
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/data/~/library/volume")
+    )
+  })
+
   it("matches collections and pages by the start of their words, never scattered letters", async () => {
     renderMenu()
     await screen.findByRole("group", { name: "From Google" })
     await type("dri")
     await waitFor(() =>
-      expect(headings()).toEqual(["Records", "Collections", "Search"])
+      expect(headings()).toEqual(["Collections", "Records", "Search"])
     )
     expect(screen.getByRole("option", { name: /Drive files/ })).toBeTruthy()
     await type("data")
@@ -200,12 +278,38 @@ describe("CommandMenu", () => {
     expect(filters.map((f) => f && JSON.parse(f))).toEqual([
       { purposes: ["primary"] },
     ])
-    // the switch that widens it is technical mode's
     expect(
       screen.queryByRole("switch", {
-        name: "Include the substrate’s own records",
+        name: "Search internal records",
       })
     ).toBeNull()
+  })
+
+  it("offers a matching hidden kind without widening the record search until asked", async () => {
+    renderMenu()
+    await type("llm providers")
+    const toggle = await screen.findByRole("switch", {
+      name: "Show internal kinds",
+    })
+    expect(screen.queryByRole("group", { name: "Collections" })).toBeNull()
+    // Enter must reach the switch's native click, not select a command.
+    toggle.focus()
+    expect(fireEvent.keyDown(toggle, { key: "Enter" })).toBe(true)
+    fireEvent.click(toggle)
+    const collections = await screen.findByRole("group", {
+      name: "Collections",
+    })
+    expect(collections.textContent).toContain(
+      "substrate.reamde.dev/llm/provider"
+    )
+    await waitFor(() => expect(filters).toHaveLength(1))
+    expect(JSON.parse(filters[0]!)).toEqual({ purposes: ["primary"] })
+    fireEvent.click(
+      screen.getByRole("switch", { name: "Search internal records" })
+    )
+    await waitFor(() => expect(filters.at(-1)).toBeNull())
+    fireEvent.click(toggle)
+    expect(screen.queryByRole("group", { name: "Collections" })).toBeNull()
   })
 
   it("keeps the door to the Search page last", async () => {

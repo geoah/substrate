@@ -211,7 +211,6 @@ function useDebounced(value: string, ms: number): string {
 }
 
 export function RecordMenu({ editor, range, query, keysRef }: MenuProps) {
-  const [technical] = useTechnicalDetails()
   // The kind a `/` pick narrowed to, read once: the picker keeps it while open.
   const [kind] = useState<string | undefined>(
     () => editor.storage.recordLink.kind
@@ -229,7 +228,7 @@ export function RecordMenu({ editor, range, query, keysRef }: MenuProps) {
       purposes: searchPurposes({
         narrowed: Boolean(kind),
         quick: true,
-        technical,
+        showInternalKinds: false,
         includeSystem: false,
       }),
       first: HITS,

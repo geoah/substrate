@@ -11,6 +11,7 @@ import { useMutation, useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { DownloadIcon } from "lucide-react"
 
+import { InternalKindsSwitch } from "@/components/nav/internal-kinds-switch"
 import { DocPage } from "@/components/identity/page-layout"
 import { PageHeader } from "@/components/identity/page-header"
 import { SectionHead } from "@/components/identity/section-head"
@@ -356,6 +357,11 @@ function DeveloperSections() {
   return (
     <>
       <SettingsSection title="Registry">
+        <SettingRow
+          title="Show internal kinds"
+          description="List models, LLM providers, agents, functions and other internal kinds in All data, the sidebar and quick search."
+          control={<InternalKindsSwitch labeled={false} />}
+        />
         <SettingRow
           title="System kinds"
           description={`The ${system || "built-in"} kinds of ${CORE_AUTHORITY}’s core, llm and console packages: the substrate’s own machinery.`}

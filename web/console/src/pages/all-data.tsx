@@ -1,10 +1,5 @@
-/** All data (`/data`): every collection in the substrate, grouped the way the
- * sidebar groups them. A package's collections are yours to change; each
- * "From <Provider>" group holds copies that provider keeps up to date. Everyday
- * mode lists the primary collections and says how many supporting ones sit
- * behind them, and a group holding an agent's app says which agent made
- * what; technical mode lists every kind with its reference, the
- * substrate's own included. */
+/** All data lists collections by package. Internal kinds follow the navigation
+ * preference. Supporting kinds can be expanded or found by name. */
 
 import { useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
@@ -25,23 +20,23 @@ import { PageHeader } from "@/components/identity/page-header"
 import { ProviderBadge } from "@/components/identity/provider-badge"
 import { PurposeTag } from "@/components/identity/purpose-tag"
 import { SectionHead } from "@/components/identity/section-head"
+import { InternalKindsSwitch } from "@/components/nav/internal-kinds-switch"
+import { SearchBox } from "@/components/search-box"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableFrame } from "@/components/ui/table"
-import {
-  useDensity,
-  useTechnicalDetails,
-} from "@/hooks/use-console-preferences"
+import { useConsolePreferences } from "@/hooks/use-console-preferences"
 import { CORE_AUTHORITY, splitKind } from "@/lib/api/http"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import { formatCount, recordCountQueryOptions } from "@/lib/api/records"
 import type { KindInfo } from "@/lib/api/types"
 import {
   collectionGroups,
-  hiddenExamples,
+  filterCollections,
   type CollectionGroup,
 } from "@/lib/collections"
 import { kindPurpose } from "@/lib/definition"
+import { hiddenKindsNote } from "@/lib/grid-values"
 import { displayPlural } from "@/lib/kind-names"
 import { kindDescription } from "@/lib/kind-copy"
 import type { Origin } from "@/lib/origin"
@@ -73,12 +68,12 @@ function RecordCount({ kind }: { kind: KindInfo }) {
 
 function CollectionRow({
   kind,
-  technical,
+  showReferences,
   compact,
   origin,
 }: {
   kind: KindInfo
-  technical: boolean
+  showReferences: boolean
   compact: boolean
   /** Where it comes from, in a group some of whose collections an agent
    * made; absent where every row comes from the same place. */
@@ -114,11 +109,17 @@ function CollectionRow({
           className="flex min-w-0 items-center gap-2 font-medium text-foreground no-underline hover:underline"
         >
           <KindGlyph kind={kind} size="sm" />
-          <span className="truncate">{displayPlural(kind)}</span>
-          {technical && <PurposeTag purpose={purpose} />}
+          <span
+            className={
+              showReferences ? "py-1 [overflow-wrap:anywhere]" : "truncate"
+            }
+          >
+            {displayPlural(kind)}
+          </span>
+          {showReferences && <PurposeTag purpose={purpose} />}
         </Link>
       </td>
-      {technical && (
+      {showReferences && (
         <td
           className={cn(
             cell,
@@ -135,7 +136,7 @@ function CollectionRow({
         )}
       >
         <span className="line-clamp-2 sm:line-clamp-1">
-          {kindDescription(kind, technical) || "—"}
+          {kindDescription(kind, purpose === "internal") || "—"}
         </span>
       </td>
       {origin && (
@@ -162,19 +163,19 @@ function CollectionRow({
 
 function GroupTable({
   group,
-  technical,
+  visible,
+  supporting,
   compact,
 }: {
   group: CollectionGroup
-  technical: boolean
+  visible: KindInfo[]
+  supporting: KindInfo[]
   compact: boolean
 }) {
   const [showSupporting, setShowSupporting] = useState(false)
-  const shown =
-    technical || showSupporting
-      ? [...group.primary, ...group.hidden]
-      : group.primary
   const packages = useQuery(packagesQueryOptions)
+  const shown = showSupporting ? [...visible, ...supporting] : visible
+  const showReferences = shown.some((kind) => kindPurpose(kind) === "internal")
   // The column earns its place only where an agent made something here.
   const madeBy = shown.some((k) =>
     packageAgent(packages.data, `${k.authority}/${k.package}`)
@@ -205,7 +206,7 @@ function GroupTable({
         <table className="w-full border-separate border-spacing-0 text-sm max-sm:block sm:min-w-[640px] sm:table-fixed">
           <colgroup className="max-sm:hidden">
             <col className="w-[210px]" />
-            {technical && <col className="w-[28%]" />}
+            {showReferences && <col className="w-[34%]" />}
             <col />
             {madeBy && <col className="w-[160px]" />}
             <col className="w-[90px]" />
@@ -215,7 +216,7 @@ function GroupTable({
               <th className="h-[34px] border-b border-border px-2.5 font-medium">
                 Collection
               </th>
-              {technical && (
+              {showReferences && (
                 <th className="border-b border-l border-border px-2.5 font-medium">
                   Reference
                 </th>
@@ -238,7 +239,7 @@ function GroupTable({
               <CollectionRow
                 key={k.identity}
                 kind={k}
-                technical={technical}
+                showReferences={showReferences}
                 compact={compact}
                 origin={
                   madeBy ? kindOrigin(k.identity, packages.data) : undefined
@@ -248,13 +249,9 @@ function GroupTable({
           </tbody>
         </table>
       </TableFrame>
-      {!technical && group.hidden.length > 0 && (
+      {supporting.length > 0 && (
         <div className="mx-0.5 mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-faint">
-          <span>
-            {group.hidden.length} more{" "}
-            {group.hidden.length === 1 ? "holds" : "hold"} supporting details
-            (like {hiddenExamples(group)}).
-          </span>
+          <span>{hiddenKindsNote(supporting)}</span>
           <button
             type="button"
             onClick={() => setShowSupporting((v) => !v)}
@@ -262,7 +259,7 @@ function GroupTable({
           >
             {showSupporting
               ? "Hide supporting"
-              : `Show ${group.hidden.length} supporting`}
+              : `Show ${supporting.length} supporting`}
           </button>
         </div>
       )}
@@ -271,8 +268,10 @@ function GroupTable({
 }
 
 export function AllDataPage() {
-  const [technical] = useTechnicalDetails()
-  const [density] = useDensity()
+  const { preferences } = useConsolePreferences()
+  const [filter, setFilter] = useState("")
+  const query = filter.trim()
+  const { density, showInternalKinds } = preferences
   // In the URL, so "Add a collection" is a link another page can hand over.
   const [adding, setAdding] = useQueryState(
     "add",
@@ -280,25 +279,46 @@ export function AllDataPage() {
   )
   const registry = useQuery(kindsQueryOptions)
   const groups = useMemo(
-    () =>
-      collectionGroups(registry.data ?? []).filter((g) =>
-        technical ? true : g.type !== "system" && g.primary.length > 0
-      ),
-    [registry.data, technical]
+    () => collectionGroups(registry.data ?? []),
+    [registry.data]
+  )
+  const { results, hiddenMatches } = filterCollections(
+    groups,
+    query,
+    showInternalKinds,
+    !!query
   )
 
   return (
     <TablePage className="pb-16">
       <PageHeader
         title="All data"
-        description="Every collection in your substrate. Some are yours to change; some are kept up to date by a provider."
+        description="Browse your collections and the copies your providers keep up to date."
         actions={
           <Button onClick={() => void setAdding("agent")}>
             <PlusIcon />
             Add a collection
           </Button>
         }
-      />
+      >
+        <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <SearchBox
+            className="w-full max-w-sm"
+            label="Filter collections"
+            placeholder="Filter by name or kind reference…"
+            value={filter}
+            onChange={setFilter}
+          />
+          <InternalKindsSwitch />
+          {hiddenMatches > 0 && (
+            <span role="status" className="text-[12.5px] text-faint">
+              {hiddenMatches === 1
+                ? "1 matching internal kind is hidden."
+                : `${hiddenMatches} matching internal kinds are hidden.`}
+            </span>
+          )}
+        </div>
+      </PageHeader>
       {registry.isPending ? (
         <div className="mt-8 flex flex-col gap-2">
           {Array.from({ length: 6 }, (_, i) => (
@@ -316,21 +336,28 @@ export function AllDataPage() {
             Try again
           </Button>
         </div>
-      ) : groups.length === 0 ? (
+      ) : results.length === 0 && !hiddenMatches ? (
         <p className="mt-8 text-muted-foreground">
-          Nothing here yet. Add a collection to start keeping something.
+          {query
+            ? "No collections match this filter."
+            : "Nothing here yet. Add a collection to start keeping something."}
         </p>
       ) : (
-        groups.map((g) => (
+        results.map(({ group, visible }) => (
           <GroupTable
-            key={g.id}
-            group={g}
-            technical={technical}
+            key={group.id}
+            group={group}
+            visible={visible}
+            supporting={
+              query
+                ? []
+                : group.hidden.filter((k) => kindPurpose(k) === "supporting")
+            }
             compact={density === "compact"}
           />
         ))
       )}
-      {!technical && groups.length > 0 && (
+      {!showInternalKinds && !query && results.length > 0 && (
         <p className="mt-8 text-[12.5px] text-faint">
           Looking for internal system data?{" "}
           <Link

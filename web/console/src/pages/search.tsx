@@ -3,8 +3,8 @@
  * reader's choice, and it sticks), an optional collection to narrow the
  * candidates, and the hits in rank order. Everyday search reaches what a
  * person keeps and its details; technical mode adds each hit's raw per-arm
- * scores and full reference, and a switch that includes the substrate's own
- * records. The query, the arm, the collection and that switch live in the
+ * scores and full reference. Listing internal kinds offers a separate choice
+ * to search their records. The query, the arm, the collection and that switch live in the
  * URL, so a search is shareable and the back button returns to it. */
 
 import { useMemo } from "react"
@@ -22,6 +22,7 @@ import { KindPath, KindRef } from "@/components/identity/kind-ref"
 import { DocPage } from "@/components/identity/page-layout"
 import { PageHeader } from "@/components/identity/page-header"
 import { RecordRef } from "@/components/identity/record-ref"
+import { InternalKindsSwitch } from "@/components/nav/internal-kinds-switch"
 import { ToggleSwitch } from "@/components/nav/toggle-switch"
 import { SearchBox } from "@/components/search-box"
 import { Button } from "@/components/ui/button"
@@ -40,11 +41,15 @@ import {
 } from "@/components/ui/popover"
 import { Segmented } from "@/components/ui/segmented"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useTechnicalDetails } from "@/hooks/use-console-preferences"
+import {
+  useConsolePreferences,
+  useTechnicalDetails,
+} from "@/hooks/use-console-preferences"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import { searchQueryOptions } from "@/lib/api/records"
 import type { KindInfo, Scores, SubstrateRecord } from "@/lib/api/types"
-import { collectionGroups } from "@/lib/collections"
+import { collectionGroups, listedKinds } from "@/lib/collections"
+import { kindPurpose } from "@/lib/definition"
 import { recordTitle } from "@/lib/format"
 import { typeaheadQuery } from "@/lib/identities"
 import { displayPlural, lowerFirst } from "@/lib/kind-names"
@@ -67,6 +72,9 @@ const HITS = 50
 
 export function SearchPage() {
   const [technical] = useTechnicalDetails()
+  const {
+    preferences: { showInternalKinds },
+  } = useConsolePreferences()
   const [q, setQ] = useQueryState("q", parseAsString.withDefault(""))
   // The URL names the arm when it says; otherwise the stored preference.
   const [modeParam, setModeParam] = useQueryState(
@@ -95,7 +103,7 @@ export function SearchPage() {
       kinds: narrowed ? [narrowed.identity] : undefined,
       purposes: searchPurposes({
         narrowed: Boolean(narrowed),
-        technical,
+        showInternalKinds,
         includeSystem,
       }),
       first: HITS,
@@ -124,7 +132,7 @@ export function SearchPage() {
             value={narrowed}
             onChange={(next) => void setKind(next?.identity ?? null)}
           />
-          {technical && !narrowed && (
+          {showInternalKinds && !narrowed && (
             <label className="flex items-center gap-2 text-[13px] text-muted-foreground">
               <ToggleSwitch
                 checked={includeSystem}
@@ -284,8 +292,12 @@ function KindPicker({
   value: KindInfo | undefined
   onChange: (next: KindInfo | undefined) => void
 }) {
-  const [technical] = useTechnicalDetails()
-  const groups = useMemo(() => collectionGroups(kinds), [kinds])
+  const { preferences } = useConsolePreferences()
+  const groups = useMemo(
+    () =>
+      collectionGroups(listedKinds(kinds, preferences.showInternalKinds, true)),
+    [kinds, preferences.showInternalKinds]
+  )
   return (
     <Popover>
       <PopoverTrigger
@@ -308,6 +320,9 @@ function KindPicker({
       <PopoverContent align="start" className="w-96 p-1">
         <Command>
           <CommandInput placeholder="Narrow to a collection…" />
+          <div className="border-b border-border px-2 py-1">
+            <InternalKindsSwitch />
+          </div>
           <CommandList>
             <CommandEmpty>No collection by that name.</CommandEmpty>
             <CommandGroup>
@@ -345,13 +360,15 @@ function KindPicker({
                       <CheckIcon className="size-3" />
                     </span>
                     <KindGlyph kind={k} size="xs" />
-                    <span className="truncate">{displayPlural(k)}</span>
-                    {technical && (
-                      <KindPath
-                        reference={k.identity}
-                        className="ml-auto min-w-0 truncate text-[11.5px]"
-                      />
-                    )}
+                    <span className="min-w-0">
+                      <span className="block truncate">{displayPlural(k)}</span>
+                      {kindPurpose(k) === "internal" && (
+                        <KindPath
+                          reference={k.identity}
+                          className="block text-[11.5px]"
+                        />
+                      )}
+                    </span>
                   </CommandItem>
                 ))}
               </CommandGroup>

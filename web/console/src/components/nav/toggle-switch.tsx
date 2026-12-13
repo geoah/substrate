@@ -51,6 +51,11 @@ export function ToggleSwitch({
       aria-checked={checked}
       aria-label={label}
       disabled={disabled}
+      // A command menu would otherwise consume Enter before the browser
+      // could activate this button.
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.stopPropagation()
+      }}
       onClick={() => onChange(!checked)}
       className={cn(
         "hit-area shrink-0 cursor-pointer rounded-full border-0 p-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-50",

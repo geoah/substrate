@@ -4,7 +4,7 @@ metadata:
 data:
   authority: substrate.reamde.dev
   package: core
-  version: 5
+  version: 6
   description: Repository-owned console preferences, for navigation and display,
     shared across sessions.
   purpose: internal
@@ -51,6 +51,9 @@ data:
         - comfortable
         - compact
       description: How much space rows and fields take.
+    showInternalKinds:
+      type: bool
+      description: Whether collection lists include internal kinds.
     technicalDetails:
       type: bool
       description: Whether pages show references, ids, actors, tiers and changelog

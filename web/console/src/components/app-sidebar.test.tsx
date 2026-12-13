@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 /** The sidebar's collection groups: one per package, one per provider;
- * everyday mode lists a group's primary collections by display plural;
- * technical mode lists the authority / package tree with each kind's own
- * name and can show the supporting ones; provider groups start folded;
+ * primary collections by default, internal kinds by preference; provider
+ * groups start folded;
  * favorites and folds persist on the console preference record.
  *
  * The group components are rendered on their own rather than through
@@ -38,9 +37,12 @@ import {
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ReactNode } from "react"
+import { NuqsTestingAdapter } from "nuqs/adapters/testing"
 
 import type { KindInfo } from "@/lib/api/types"
 import { saveSession } from "@/lib/api/session"
+import { kindsQueryOptions } from "@/lib/api/kinds"
+import { AllDataPage } from "@/pages/all-data"
 import { collectionGroups } from "@/lib/collections"
 import { useSidebarPeek } from "./app-shell"
 import {
@@ -108,14 +110,15 @@ function renderGroups() {
   )
 }
 
-function renderTree(tree: ReactNode) {
+function renderTree(tree: ReactNode, kinds?: KindInfo[]) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
+  if (kinds) client.setQueryData(kindsQueryOptions.queryKey, kinds)
   const rootRoute = createRootRoute({
     component: () => (
       <QueryClientProvider client={client}>
-        <ConsolePreferencesProvider>{tree}</ConsolePreferencesProvider>
+        <ConsolePreferencesProvider everyday>{tree}</ConsolePreferencesProvider>
       </QueryClientProvider>
     ),
   })
@@ -195,6 +198,59 @@ afterEach(() => {
 })
 
 describe("everyday groups", () => {
+  it("finds a hidden kind in All data and saves its visibility for the sidebar too", async () => {
+    const kinds = [
+      kind("substrate.reamde.dev/llm/model"),
+      kind("substrate.reamde.dev/llm/provider"),
+      kind("substrate.reamde.dev/core/agent"),
+      kind("substrate.reamde.dev/core/function"),
+      {
+        ...kind("substrate.reamde.dev/core/consolepreference"),
+        definition: { properties: { showInternalKinds: { type: "bool" } } },
+      },
+    ]
+    const [system] = collectionGroups(kinds)
+    renderTree(
+      <>
+        <CollectionGroupNav group={system} />
+        <NuqsTestingAdapter>
+          <AllDataPage />
+        </NuqsTestingAdapter>
+      </>,
+      kinds
+    )
+    const toggle = await screen.findByRole<HTMLButtonElement>("switch", {
+      name: "Show internal kinds",
+    })
+    await waitFor(() => expect(toggle.disabled).toBe(false))
+    expect(screen.queryByText("Models")).toBeNull()
+    const input = screen.getByRole("textbox", { name: "Filter collections" })
+    fireEvent.change(input, { target: { value: "llm/model" } })
+    fireEvent.keyDown(input, { key: "Enter" })
+    expect(
+      await screen.findByText("1 matching internal kind is hidden.")
+    ).toBeTruthy()
+    fireEvent.click(toggle)
+    await waitFor(() => expect(storedPreferences.showInternalKinds).toBe(true))
+    const table = within(screen.getByRole("table"))
+    expect(table.getByText("Models")).toBeTruthy()
+    expect(table.queryByText("Providers")).toBeNull()
+    expect(screen.getByRole("table").textContent).toContain(
+      "substrate.reamde.dev/llm/model"
+    )
+    for (const [label, path] of [
+      ["Agents", "core/agent"],
+      ["Functions", "core/function"],
+      ["Providers", "llm/provider"],
+    ]) {
+      expect(await href(label)).toBe(`/data/substrate.reamde.dev/${path}`)
+    }
+    fireEvent.click(toggle)
+    await waitFor(() => expect(storedPreferences.showInternalKinds).toBe(false))
+    expect(screen.queryByText("Models")).toBeNull()
+    expect(screen.queryByText("Substrate")).toBeNull()
+  })
+
   it("heads each package's primary collections with the package", async () => {
     renderGroups()
     expect(await href("Tasks")).toBe("/data/~/tasks/task")

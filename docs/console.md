@@ -110,9 +110,10 @@ same sections:
   agents keep and the standing direction you give one of them, and their
   pages read "Assistant / Memories".
 - **Substrate**: the substrate's own machinery, the `core`, `llm` and
-  `console` packages under `substrate.reamde.dev`. The sidebar does not list
-  it; **Settings → Developer → System kinds** does. Every other kind in them
-  reads as `internal`, whatever it declares.
+  `console` packages under `substrate.reamde.dev`. Turn on **Show internal
+  kinds** in **All data** or **Settings → Developer** to list this section
+  in the sidebar. Apart from the owner data above, every kind in these
+  packages reads as `internal`, whatever it declares.
 
 What a section lists is decided by each kind's declared
 [`purpose`](vocabulary.md#the-reserved-keys)
@@ -121,21 +122,31 @@ you browse and open directly, `supporting` is a detail of another kind,
 reached from the records it belongs to, and `internal` is machinery. A kind
 that declares none reads as `primary`, so a kind you or an agent declares is
 listed without anyone classifying it, and every kind of the substrate's
-machinery reads as `internal`. A section lists its primary collections
-only. A section heading folds its section away and
+machinery reads as `internal`. A section lists its primary collections by
+default. **Show internal kinds** also lists internal kinds in their own
+sections, including those in provider packages. A section heading folds its section away and
 remembers it; provider sections start folded, the others open. Resting on a
 collection opens its card beside the sidebar: what it holds, where it comes
 from ("Made by _agent_" for an agent's app), how many records it has and its
 reference. Hovering a collection also shows a star that adds it to
 **Favorites**, above the sections, where up and down controls reorder it.
 
-**⌘K** (Ctrl-K elsewhere) jumps to a record, a collection or a page, or hands
-what you typed to the [Search page](#search) as a records query. Typing runs
-the ranked read (words, five hits) after a short pause and lists the records
-it finds first; like the Search page it reaches what you keep and its
-details (`filter.purposes` `primary` and `supporting`). Collections and
-pages match when every word typed starts a word of their name. It lists
-collections the way the sidebar does: the primary ones.
+**⌘K** (Ctrl-K elsewhere) jumps to a collection, a record or a page.
+Type `book` and press Enter to open the Books table. The console matches
+installed kinds locally. An exact singular name, plural name or kind
+reference goes straight to the top without a record search. If several
+tables share a name, use the package or full reference to narrow the list.
+
+For a prefix like `boo`, **Collections** lists matching tables as you type.
+After a short pause, **Records** shows up to five word matches from primary
+records. Choose a row with the arrow keys and Enter, or click it. The last
+option sends your query to the [Search page](#search), even when it names
+a kind.
+
+If a hidden internal kind matches, **Show internal kinds** appears below
+the search box. Turn it
+on to see the collection and its full reference. **Search internal records**
+also searches the contents of those collections and supporting records.
 
 The header above every page is a breadcrumb that reads as where the page sits:
 `Health / Workouts` or `From Google / Contacts` for a collection, its first
@@ -145,7 +156,7 @@ the trail shows only the parent and the page.
 
 ### Technical details
 
-There is no switch: the console always speaks in everyday words, and each
+The console always speaks in everyday words. Each
 fact a developer or an agent author needs sits on the page it belongs to
 ([0340](decisions/0340-the-console-drops-the-technical-details-switch-and-a-developer-fact-sits-where-it-is-used.md),
 which supersedes
@@ -156,8 +167,8 @@ which supersedes
   history and the **Record details**;
 - a collection's **⋯** menu: **View definition (YAML)**, **Copy kind
   reference** and **Open package**;
-- **Show _N_ supporting** on All data and an authority's page, and **Browse
-  system collections** at the foot of All data;
+- **Show internal kinds** and the separate **Show _N_ supporting** on
+  All data, authority and package pages;
 - **Settings → Developer**: the system kinds, API tokens and this server;
 - **Developer details**, folded, on an agent's panel and on a change or
   merge request, and **Show raw details** inside an expanded tool call;
@@ -188,7 +199,8 @@ The console's preferences follow the person: they live on one record,
 signed in to the repository looks the same
 ([0132](decisions/0132-console-preferences-follow-the-person-and-a-window-fact-stays-in-the-browser.md)).
 It carries the sidebar's folded groups and favorites (`collapsed`,
-`favorites`), each collection's saved views (`views`), the layout settings (`recordWidth`, `tableWidth`, `density`,
+`favorites`), whether to list internal kinds (`showInternalKinds`),
+each collection's saved views (`views`), the layout settings (`recordWidth`, `tableWidth`, `density`,
 `theme`, and the timeline's `connectGaps`) and whether the
 [Providers](#providers) welcome was dismissed (`welcomeDismissed`), each
 optional, so an absent one is the console's own default.
@@ -246,9 +258,14 @@ table each: the collection, what it holds and how many records. A package's
 section is yours to change; a **From _Provider_** section holds copies that
 provider keeps up to date. A section lists its primary collections, and
 **Show _N_ supporting** lists the supporting ones it leaves out.
-**Browse system collections**, at the foot, opens the substrate's own
-machinery. A section holding a package an agent declared adds a **Made by**
-column.
+A section holding a package an agent declared adds a **Made by** column.
+
+To debug a model, provider, agent or function, turn on **Show internal
+kinds**. Filter by name or kind reference, for example `llm/model`,
+`llm/provider`, `core/agent` or `core/function`. Open the collection to
+inspect its records. The filter also finds supporting kinds and tells you
+how many internal matches are hidden when the switch is off. The switch
+changes which kinds the console lists. Access permissions stay the same.
 
 The two segments above a kind each have a page too: `/data/{authority}`
 tables every kind that authority publishes, package by package, each package
@@ -1744,7 +1761,9 @@ word also matches as the start of a longer one (`ans` finds `Ansel`), and the
 server ranks the word itself above its completions. The page searches what
 you keep and its details (`filter.purposes` `primary` and `supporting`,
 [0136](decisions/0136-search-ranks-by-bm25f-and-a-kinds-purpose.md)), and
-picking a collection searches it whatever its purpose. How to rank is
+picking a collection searches it whatever its purpose. With **Show internal
+kinds** on, **Search internal records** widens a search across collections
+to every purpose. How to rank is
 the reader's choice and it sticks: **Words** (the default: full-text over
 every indexed text, free, and it answers on every repository), **Words +
 meaning** (the fused hybrid ranking, which falls back to words alone where no
@@ -1803,7 +1822,8 @@ assistant can and cannot do, and the connected ones, each **Revoke…** away.
 The Cursor and Other tabs make a token for a client that takes a pasted
 header and show it once ([connecting an assistant](mcp.md)).
 
-**Developer** (`/settings/developer`): **System kinds**, which browses the
+**Developer** (`/settings/developer`): **Show internal kinds**, the same
+preference as on All data, **System kinds**, which browses the
 substrate's own machinery under `substrate.reamde.dev`; **API tokens**, under
 **Manage** (label, created, expiry; mint one for a script or a device, each
 with full access, and revoke); and what this
