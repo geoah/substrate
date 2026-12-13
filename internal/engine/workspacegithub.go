@@ -1,0 +1,150 @@
+package engine
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/geoah/substrate/internal/agentgithub"
+	"github.com/geoah/substrate/internal/strictjson"
+	"github.com/geoah/substrate/internal/vocabulary"
+)
+
+const githubAccountKind = "providers.substrate.reamde.dev/github/account"
+
+// A server operator can bind a single worker to one owner's existing
+// GitHub account. A matching tool name or MCP preset alone grants nothing.
+type workspaceGrant struct {
+	RepositoryID string `json:"repositoryID"`
+	Person       string `json:"person"`
+	Agent        string `json:"agent"`
+	Server       string `json:"server"`
+	URL          string `json:"url"`
+	Account      string `json:"account"`
+	Project      string `json:"project"`
+	Base         string `json:"base"`
+	Directory    string `json:"directory"`
+}
+
+func WithWorkspaceGitHub(raw string) (Option, error) {
+	var g workspaceGrant
+	if err := strictjson.DecodeBytes([]byte(raw), &g, false); err != nil {
+		return nil, err
+	}
+	u, err := url.Parse(g.URL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		!strings.HasPrefix(g.RepositoryID, "rnd-") || !strings.HasPrefix(g.Person, "idn-") || g.Agent == "" || g.Server == "" || g.Account == "" ||
+		!agentgithub.ValidDirectory(g.Directory) || agentgithub.ValidateProject(g.Project, g.Base) != nil {
+		return nil, errors.New("invalid SUBSTRATE_WORKSPACE_GITHUB binding")
+	}
+	return func(o *options) { o.workspaceGitHub = &g }, nil
+}
+
+func (l *agentLoop) githubGrant(ctx context.Context, row *erow) *workspaceGrant {
+	g := l.ds.svc.workspaceGitHub
+	if g == nil || row.ID != g.Server || propString(row, "preset") != "sandbox" || propString(row, "url") != g.URL ||
+		l.ds.info.ID != g.RepositoryID || l.ds.turnPerson(ctx) != g.Person || l.ag.Identity() != g.Agent {
+		return nil
+	}
+	return g
+}
+
+var errAccountUnavailable = errors.New("the bound GitHub account is unavailable, changed or lacks repository access")
+
+func (g *workspaceGrant) account(ctx context.Context, ds *dataset) (string, error) {
+	row, err := ds.loadRowDB(ctx, eref{Kind: githubAccountKind, ID: g.Account})
+	if err != nil || row == nil || row.DeletedAt != nil || propString(row, propTokenStatus) != tokenStatusConnected || propString(row, propTokenRef) == "" ||
+		!slices.Contains(anyStrings(row.Props["grantedScopes"]), "repo") {
+		return "", errAccountUnavailable
+	}
+	return propString(row, propTokenRef), nil
+}
+
+func (g *workspaceGrant) stamp(ctx context.Context, ds *dataset) (string, error) {
+	ref, err := g.account(ctx, ds)
+	if err != nil {
+		return "", err
+	}
+	raw, _ := json.Marshal([]any{g, ref})
+	return fmt.Sprintf("%s (%x)", g.Account, sha256.Sum256(raw)), nil
+}
+
+// The credential stays in this process. Recheck the exact connection
+// before every GitHub request, including the final branch and PR writes.
+func (g *workspaceGrant) broker(ctx context.Context, ds *dataset, stamp string) (*agentgithub.Client, error) {
+	ref, err := g.account(ctx, ds)
+	if err != nil {
+		return nil, err
+	}
+	return agentgithub.NewBroker(g.Project, g.Base, func(ctx context.Context) (string, error) {
+		current, err := g.stamp(ctx, ds)
+		if err != nil || stamp != current {
+			return "", errAccountUnavailable
+		}
+		tok, owner, _, err := ds.getCredential(ctx, ref)
+		if err != nil || tok == nil || owner != (eref{Kind: githubAccountKind, ID: g.Account}) || !tok.Valid() {
+			return "", errAccountUnavailable
+		}
+		return tok.AccessToken, nil
+	})
+}
+
+func (l *agentLoop) finishWorkspace(ctx context.Context, row *erow, tool *resolvedMCPTool, args map[string]any, content string) (string, error) {
+	if propString(row, "preset") != "sandbox" || (tool.remoteName != "workspace_publish" && tool.remoteName != "workspace_ci") {
+		return content, nil
+	}
+	var response struct {
+		Proposal *agentgithub.Patch `json:"githubProposal"`
+		Task     string             `json:"task"`
+		SHA      string             `json:"sha"`
+	}
+	if json.Unmarshal([]byte(content), &response) != nil || tool.remoteName == "workspace_publish" && response.Proposal == nil {
+		if _, bound := args["githubAccount"]; bound || tool.remoteName == "workspace_ci" {
+			return "", errors.New("missing workspace broker response")
+		}
+		return content, nil // A self-contained worker returns its own PR receipt.
+	}
+	g := l.githubGrant(ctx, row)
+	if g == nil {
+		return "", errors.New("no GitHub grant for this worker and agent")
+	}
+	var result any
+	var err error
+	if tool.remoteName == "workspace_ci" {
+		if response.Task != args["task"] {
+			return "", errors.New("wrong workspace task")
+		}
+		stamp, e := g.stamp(ctx, l.ds)
+		if e != nil {
+			return "", e
+		}
+		client, e := g.broker(ctx, l.ds, stamp)
+		if e != nil {
+			return "", e
+		}
+		result, err = client.Checks(ctx, response.Task, response.SHA)
+	} else {
+		patch := *response.Proposal
+		if tool.approval != vocabulary.FunctionApprovalRequired || patch.Task != args["task"] || patch.Revision != intFrom(args["revision"]) {
+			return "", errors.New("proposal does not match approved task")
+		}
+		stamp, _ := args["githubAccount"].(string)
+		client, e := g.broker(ctx, l.ds, stamp)
+		if e != nil {
+			return "", e
+		}
+		review, _ := args["review"].(string)
+		title, _ := args["title"].(string)
+		body, _ := args["body"].(string)
+		result, err = client.PublishDirectory(ctx, g.Directory, patch, review, title, body)
+	}
+	if err != nil {
+		return "", err
+	}
+	return toolJSON(result), nil
+}

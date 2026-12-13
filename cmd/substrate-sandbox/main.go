@@ -65,13 +65,20 @@ func main() {
 		}
 		extra = append(extra, tools...)
 	}
-	// Only a local TLS proxy should connect to this cleartext listener.
+	// Cleartext stays on loopback. Listening on the network requires both TLS files.
 	srv := &http.Server{
 		Addr: "127.0.0.1:8091", Handler: workerHandler(token, scriptImage, run, extra...),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 150 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
 	}
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	cert, key := os.Getenv("SUBSTRATE_SANDBOX_TLS_CERT"), os.Getenv("SUBSTRATE_SANDBOX_TLS_KEY")
+	if cert != "" || key != "" {
+		srv.Addr = ":8443"
+		err = srv.ListenAndServeTLS(cert, key)
+	} else {
+		err = srv.ListenAndServe()
+	}
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		slog.Error("sandbox worker stopped", "error", err)
 		os.Exit(1)
 	}

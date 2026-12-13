@@ -5,11 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/geoah/substrate/internal/agentgithub"
@@ -85,6 +83,9 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	add("workspace_check", "Run the configured build and tests in a fresh, offline guest. Copy command and image from status. Read status after interruption. A failed check invalidates earlier verification.", current+" command image", "", false)
 	add("workspace_diff", "Inspect the exact patch and base for a review. Page with nextOffset as offset.", current, "offset", true)
 	if s.config.AllowPullRequests {
+		if s.config.Actor != nil {
+			add("workspace_ci", "Read GitHub check runs for this task's published branch and commit. Reports pending checks and failures.", current, "", true)
+		}
 		add("workspace_publish", "Open one GitHub pull request from a verified task. The server attaches the exact diff to the approval. Reconcile uncertain publication with identical arguments.", current+" title body", "", false)
 	}
 	add("workspace_close", "Discard this task's private workspace, progress and artifacts. The remote pull request remains.", current, "", false)
@@ -109,6 +110,11 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	switch name {
 	case "workspace_status":
 		status := map[string]any{"repository": s.config.Repository, "base": s.config.Base, "command": s.config.Check, "image": s.image, "artifactPath": s.config.ArtifactPath, "publishing": s.config.AllowPullRequests}
+		if cfg := s.config.Actor; cfg != nil {
+			status["sha"] = cfg.SHA
+			status["directory"] = cfg.Directory
+			status["runtime"] = "agent-substrate"
+		}
 		if w != nil {
 			status["checkpoint"] = w.checkpoint
 			status["lastCheck"] = w.LastCheck
@@ -126,7 +132,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			return page(strings.Join(slices.Sorted(maps.Keys(w.Files)), "\n"), a.Offset)
 		}
 		file, ok := w.Files[a.Path]
-		if !ok || !textFile(file.Data) {
+		if !ok || !agentgithub.TextFile(file.Data) {
 			return nil, errors.New("file missing or not UTF-8 text")
 		}
 		return page(string(file.Data), a.Offset)
@@ -138,6 +144,11 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		return page(review, a.Offset)
 	case "workspace_close":
 		return map[string]bool{"discarded": true}, s.disk.Remove(a.Scope + ".task")
+	case "workspace_ci":
+		if s.config.Actor == nil || w.PublishIntent == "" {
+			return nil, errors.New("no publication to check")
+		}
+		return map[string]string{"task": w.Task, "sha": w.SHA}, nil
 	case "workspace_publish":
 		return s.publish(ctx, a, w)
 	}
@@ -146,6 +157,9 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	}
 	switch name {
 	case "workspace_edit":
+		if cfg := s.config.Actor; cfg != nil && !strings.HasPrefix(a.Path, cfg.Directory+"/") {
+			return nil, errors.New("edit outside configured directory")
+		}
 		if err := w.edit(a); err != nil {
 			return nil, err
 		}
@@ -168,7 +182,7 @@ func (w *workspace) edit(a workspaceArgs) error {
 		return errors.New("edit limit reached or invalid relative file path")
 	}
 	f, exists := w.Files[a.Path]
-	if exists && !textFile(f.Data) {
+	if exists && !agentgithub.TextFile(f.Data) {
 		return errors.New("only UTF-8 text can be changed")
 	}
 	if a.Delete {
@@ -177,7 +191,7 @@ func (w *workspace) edit(a workspaceArgs) error {
 		}
 		delete(w.Files, a.Path)
 	} else {
-		if a.Content == nil || len(*a.Content) > maxScript || !textFile([]byte(*a.Content)) {
+		if a.Content == nil || len(*a.Content) > maxScript || !agentgithub.TextFile([]byte(*a.Content)) {
 			return errors.New("supply up to 64 KiB of text")
 		}
 		next := []byte(*a.Content)
@@ -203,12 +217,6 @@ func (w *workspace) edit(a workspaceArgs) error {
 	return nil
 }
 
-func textFile(data []byte) bool {
-	return utf8.Valid(data) && bytes.IndexFunc(data, func(r rune) bool {
-		return (unicode.IsControl(r) && r != '\n' && r != '\t' && r != '\r') || unicode.Is(unicode.Bidi_Control, r)
-	}) < 0
-}
-
 func page(text string, offset int) (map[string]any, error) {
 	if offset < 0 || offset > len(text) {
 		return nil, errors.New("invalid byte offset")
@@ -228,57 +236,10 @@ func page(text string, offset int) (map[string]any, error) {
 	return out, nil
 }
 
-// A deterministic, lossless review. Quote paths and individual lines so a
-// carriage return or a file named like a diff header cannot hide an edit.
-// One contiguous hunk per file trades a little context for bounded work.
+func (s *workspaceStore) patch(w *workspace) agentgithub.Patch {
+	return agentgithub.Patch{Repository: s.config.Repository, Base: s.config.Base, SHA: w.SHA, Task: w.Task, Revision: w.Revision, Verified: w.Verified, OutputDigest: w.OutputDigest, Original: w.Original, Files: w.Files}
+}
+
 func (s *workspaceStore) review(w *workspace) (string, error) {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Repository %s\nBase %s at %s\nBranch substrate/%s\nRevision %d\n", s.config.Repository, s.config.Base, w.SHA, w.Task, w.Revision)
-	fmt.Fprintf(&b, "Verified %t\nCheck output SHA-256 %s\n", w.Verified, w.OutputDigest)
-	paths := maps.Clone(w.Original)
-	maps.Copy(paths, w.Files)
-	changed := false
-	for _, path := range slices.Sorted(maps.Keys(paths)) {
-		before, had := w.Original[path]
-		after, has := w.Files[path]
-		if had == has && before.Executable == after.Executable && bytes.Equal(before.Data, after.Data) {
-			continue
-		}
-		changed = true
-		if !textFile(before.Data) || !textFile(after.Data) {
-			return "", errors.New("binary changes cannot be reviewed")
-		}
-		mode := func(exists, exec bool) string {
-			if !exists {
-				return "absent"
-			}
-			if exec {
-				return "100755"
-			}
-			return "100644"
-		}
-		fmt.Fprintf(&b, "\nFile %q (%s to %s)\n", path, mode(had, before.Executable), mode(has, after.Executable))
-		left, right := strings.Split(string(before.Data), "\n"), strings.Split(string(after.Data), "\n")
-		line := 1
-		for len(left) > 0 && len(right) > 0 && left[0] == right[0] {
-			left, right = left[1:], right[1:]
-			line++
-		}
-		for len(left) > 0 && len(right) > 0 && left[len(left)-1] == right[len(right)-1] {
-			left, right = left[:len(left)-1], right[:len(right)-1]
-		}
-		fmt.Fprintf(&b, "@@ -%d,%d +%d,%d @@\n", line, len(left), line, len(right))
-		for i, lines := range [][]string{left, right} {
-			for _, text := range lines {
-				fmt.Fprintf(&b, "%c %q\n", "-+"[i], text)
-				if b.Len() > 192<<10 {
-					return "", errors.New("patch exceeds review limit. Split the task into smaller changes")
-				}
-			}
-		}
-	}
-	if !changed {
-		return "", errors.New("no changes to review")
-	}
-	return b.String(), nil
+	return s.patch(w).Review()
 }

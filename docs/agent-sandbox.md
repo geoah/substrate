@@ -8,6 +8,9 @@ means the command failed even when the MCP request succeeded.
 
 ## Set up a worker
 
+For a Docker-free setup, see [isolated scripts](#use-the-function-runner-for-scripts)
+and [Agent Substrate](#run-a-project-on-agent-substrate).
+
 1. Use a dedicated Linux worker host with Docker and resource limits
    enabled. Prefer a rootless daemon. Keep the worker and its Docker socket
    off the Substrate host. Containers share a kernel, so use a disposable VM
@@ -190,6 +193,100 @@ returned PR as a receipt. Check GitHub for subsequent changes.
 - A separate [large-result reader](plans/agent-evidence.md) can filter,
   page and join remote reads in the current run. Save conclusions and
   source references in checkpoints. Temporary handles expire at run end.
+
+## Run a project on Agent Substrate
+
+This optional backend uses [Google's Agent Substrate](https://github.com/agent-substrate/substrate/tree/v1.0.1)
+and its gVisor worker. It needs a Kubernetes installation with the certificate
+APIs described in the [operator guide](https://github.com/agent-substrate/substrate/blob/v1.0.1/docs/guides/operator-install.md).
+The ordinary worker and the server require no cloud account. Install the
+backend on a separate host and dedicate an atespace to this worker.
+The actor API is a private build endpoint. Never expose it as a service.
+
+1. Build `./cmd/substrate-guest` for Linux as a static binary called `guest`.
+   In an empty build context, place it beside a bare clone named `source`
+   made with `git clone --depth 1 --bare --branch main` from the approved
+   public project. Verify `git --git-dir=source rev-parse HEAD`, remove
+   any remote credentials and inspect the build context. Build with
+   [the guest Dockerfile](../cmd/substrate-guest/Dockerfile).
+   Include any offline dependencies the selected command needs.
+2. Create an immutable actor template with the image pinned by digest,
+   port 80, a CPU and memory limit and **no egress policy**. Set
+   `WORKSPACE_DIRECTORY` and `WORKSPACE_CHECK` in the template to exactly
+   the path and command below. Wait for the golden snapshot. Provide a
+   dedicated kubeconfig and rotate a short-lived API token for a build
+   space editor. The [CLI authentication guide](https://github.com/agent-substrate/substrate/blob/v1.0.1/docs/guides/authentication.md)
+   lists Kubernetes access for discovery and forwarding. Actor proxying
+   also needs the router Service and permission to create, read and delete
+   pod certificate requests in the system namespace.
+3. Set `SUBSTRATE_SANDBOX_PROJECT` on the worker to a private file like this.
+   Replace the digest and commit with the inspected versions. Use
+   `SUBSTRATE_SANDBOX_SCRIPT_RUNTIME=isolated` for a worker without Docker.
+
+```json
+{
+  "directory": "/var/lib/workspace/tasks",
+  "repository": "team/project",
+  "base": "main",
+  "check": "go test ./pkg/parser",
+  "allowPullRequests": true,
+  "agentSubstrate": {
+    "cli": "/usr/local/bin/kubectl-ate",
+    "apiTokenFile": "/run/workspace/api.token",
+    "context": "build-cluster",
+    "atespace": "builds",
+    "template": "parser-v1",
+    "image": "sha256:<64 hexadecimal characters>",
+    "directory": "pkg/parser",
+    "sha": "<40 hexadecimal characters>"
+  }
+}
+```
+
+4. Set the worker's `SUBSTRATE_SANDBOX_TLS_CERT` and
+   `SUBSTRATE_SANDBOX_TLS_KEY` for native TLS on port 8443. Otherwise
+   use the loopback proxy described above. Allow access only from the
+   server. Use the sandbox preset, a strong bearer, a result limit of
+   1 MiB and an HTTP timeout of 120 seconds. Make sure the agent's tool
+   deadline allows the check to finish.
+5. To publish, connect the GitHub provider account with `repo` scope
+   and set `SUBSTRATE_WORKSPACE_GITHUB` on the **server** to one JSON
+   binding. Obtain the stable repository and person IDs from `/identity`.
+   The worker receives no GitHub credential. Leave the binding absent
+   and `allowPullRequests` false for a test-only worker.
+
+```json
+{
+  "repositoryID": "rnd-...",
+  "person": "idn-...",
+  "agent": "substrate.reamde.dev/assistant/moss",
+  "server": "builds",
+  "url": "https://worker.example/mcp",
+  "account": "owner-github",
+  "project": "team/project",
+  "base": "main",
+  "directory": "pkg/parser"
+}
+```
+
+`workspace_status` reports the pinned SHA and editable directory.
+Opening a task and running a check each create a fresh actor, clone the
+local source and delete the actor on completion or cancellation. Only
+the broker keeps the draft. On a hard worker failure, list actors in the
+dedicated space and delete abandoned `workspace-` actors before retrying.
+
+Keep the editable directory small. It must contain regular files and
+remain nonempty. Both snapshots travel together in the publication
+response, subject to the MCP byte limit and base64 expansion. The server
+reconstructs the approved review and verifies the original subtree and
+each parent tree against GitHub. It refuses changes outside the grant,
+a moved base and a different existing branch. No update, merge or
+deployment permission is exposed. The approval freezes the draft.
+If the reply is lost, use `workspace_ci` to reconcile the task branch,
+PR and check runs at its current commit. At most 100 runs are returned.
+An empty or partial result cannot establish success. Roll the image,
+template name and project pin together when the base moves.
+
 
 ## Use an offline desktop
 

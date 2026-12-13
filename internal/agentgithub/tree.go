@@ -1,5 +1,5 @@
 // Package agentgithub is the sandbox worker's broker for a single repository.
-// The worker owns the credential. A guest sees only regular file contents.
+// The trusted publisher owns the credential. A guest sees only regular file contents.
 package agentgithub
 
 import (
