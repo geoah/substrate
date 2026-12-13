@@ -26,7 +26,8 @@ data:
   # version 12: `approvedVia`, how the owner decided the approval.
   # version 13: freeze the remote destination and tool for an MCP approval.
   # version 14: let the owner stop an approved offline desktop from chat.
-  version: 14
+  # Version 15 holds the read budget for a reviewed query.
+  version: 15
   purpose: internal
   names:
     singular: approval
@@ -85,6 +86,10 @@ data:
       kind: substrate.reamde.dev/core/agent
       required: true
       description: the agent that wants to make the call
+    readShare:
+      type: int
+      min: 1
+      description: rows reserved from the run for this read
     function:
       type: reference
       kind: substrate.reamde.dev/core/function

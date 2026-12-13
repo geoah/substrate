@@ -33,11 +33,12 @@ import (
 // A `tools:` entry names ONE of them the way it names any other function: by
 // identity, under `function:`. There is no second arm — see agentBuiltinByIdentity.
 const (
-	AgentToolQuery   = "query"
-	AgentToolPropose = "propose"
-	AgentToolWrite   = "write"
-	AgentToolAsk     = "ask"
-	AgentToolWait    = "wait"
+	AgentToolQuery      = "query"
+	AgentToolPropose    = "propose"
+	AgentToolWrite      = "write"
+	AgentToolAsk        = "ask"
+	AgentToolWait       = "wait"
+	AgentToolThreadTask = "threadtask"
 	// AgentToolVocabulary declares or changes kinds: a batch of declaration
 	// documents, every one held to the agent's writes.
 	AgentToolVocabulary = "vocabulary"
@@ -56,11 +57,12 @@ const (
 // they resolve like any callable, and this is the only place that knows which of
 // them the engine implements in the loop rather than the runner.
 var agentBuiltinByIdentity = map[string]string{
-	HostFunctionQuery:   AgentToolQuery,
-	HostFunctionPropose: AgentToolPropose,
-	HostFunctionWrite:   AgentToolWrite,
-	HostFunctionAsk:     AgentToolAsk,
-	HostFunctionWait:    AgentToolWait,
+	HostFunctionQuery:      AgentToolQuery,
+	HostFunctionPropose:    AgentToolPropose,
+	HostFunctionWrite:      AgentToolWrite,
+	HostFunctionAsk:        AgentToolAsk,
+	HostFunctionWait:       AgentToolWait,
+	HostFunctionThreadTask: AgentToolThreadTask,
 
 	HostFunctionVocabulary:   AgentToolVocabulary,
 	HostFunctionEdit:         AgentToolEdit,
@@ -515,12 +517,12 @@ var deletedAgentToolKeys = map[string]string{
 	"callable": "function — a tool entry names a function, and only a function",
 }
 
-// agentBuiltinIdentities lists the nine host functions in the order the
+// agentBuiltinIdentities lists the host functions in the order the
 // errors name them.
 var agentBuiltinIdentities = []string{
 	HostFunctionQuery, HostFunctionPropose, HostFunctionWrite, HostFunctionAsk, HostFunctionWait,
 	HostFunctionVocabulary, HostFunctionEdit, HostFunctionNeighborhood,
-	HostFunctionSchedule,
+	HostFunctionSchedule, HostFunctionThreadTask,
 }
 
 // buildPackageAgents parses one authority's agent documents — load.go's one-line

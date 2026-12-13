@@ -1,0 +1,66 @@
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/llm/task
+data:
+  authority: substrate.reamde.dev
+  package: llm
+  description: >-
+    A unit of work in any conversation. The latest checkpoint describes how
+    to continue, with an optional workspace for execution.
+  purpose: internal
+  names:
+    singular: task
+  displayTemplate: "{goal}"
+  properties:
+    thread:
+      type: reference
+      kind: substrate.reamde.dev/llm/thread
+      required: true
+      description: the conversation in which this task was started
+    agent:
+      type: reference
+      kind: substrate.reamde.dev/core/agent
+      required: true
+      description: the agent that owns this checkpoint
+    name:
+      type: string
+      description: the short name of a task tracked by this agent in this
+        thread
+    result:
+      type: reference
+      kind: substrate.reamde.dev/llm/artifact
+      description: the most recent saved result of this task
+    workspace:
+      type: reference
+      kind: substrate.reamde.dev/llm/workspace
+      description: where the work runs when it needs an environment
+    goal:
+      type: text
+      required: true
+      description: what this work should achieve
+    operation:
+      type: string
+      required: true
+      description: the initiating operation
+    phase:
+      type: string
+      required: true
+      description: the latest known state
+    remoteId:
+      type: string
+      description: the task id on the provider
+    revision:
+      type: int
+      description: the most recent provider revision
+    expiresAt:
+      type: datetime
+      description: when the provider discards its working copy
+    completed:
+      type: text
+      description: progress at the last checkpoint
+    next:
+      type: text
+      description: what the agent plans to do next
+    evidence:
+      type: text
+      description: the observations supporting this checkpoint

@@ -1,0 +1,327 @@
+package engine
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/vocabulary"
+)
+
+// One provider connection per environment. Using the connection id also
+// lets us distinguish a revoked registration from an older, unmanaged worker.
+func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
+	if sp.ty.Identity == vocabulary.KindLLMMCPServer {
+		if _, changes := sp.props["requireGrant"]; changes && (t.scoped || t.installedCode() || t.policyDecision || !substrate.IsPerson(t.actor)) {
+			return fmt.Errorf("%w: only the owner chooses whether a connection requires grants", substrate.ErrForbidden)
+		}
+		return nil
+	}
+	if sp.ty.Identity == typeThread {
+		if _, ok := sp.props["autonomy"]; ok && !t.exempts(typeThread) {
+			return fmt.Errorf("%w: choose tool review when sending a chat message", substrate.ErrForbidden)
+		}
+		return nil
+	}
+	if sp.ty.Identity != vocabulary.KindLLMGrant && sp.ty.Identity != vocabulary.KindLLMEnvironment {
+		return nil
+	}
+	prop := func(name string) any {
+		if v, ok := sp.props[name]; ok {
+			return v
+		}
+		if sp.existing != nil {
+			return sp.existing.Props[name]
+		}
+		return nil
+	}
+	isEnv := sp.ty.Identity == vocabulary.KindLLMEnvironment
+	id := propRefID(prop("provider"))
+	if isEnv {
+		if id != sp.id {
+			return fmt.Errorf("%w: environment id must match its provider connection", substrate.ErrValidation)
+		}
+		if prop("enabled") == true && prop("lifecycle") != "ondemand" {
+			return fmt.Errorf("%w: persistent hosts cannot be enabled yet", substrate.ErrValidation)
+		}
+	}
+	server, err := t.loadRow(eref{Kind: vocabulary.KindLLMMCPServer, ID: id}, false)
+	if err != nil {
+		return err
+	}
+	if server == nil || server.DeletedAt != nil {
+		return fmt.Errorf("%w: choose an existing connection", substrate.ErrValidation)
+	}
+	if isEnv {
+		if propString(server, "preset") != "sandbox" {
+			return fmt.Errorf("%w: an environment needs a sandbox connection", substrate.ErrValidation)
+		}
+		return nil
+	}
+	env, err := t.loadRow(eref{Kind: vocabulary.KindLLMEnvironment, ID: id}, false)
+	if err != nil {
+		return err
+	}
+	registered := env != nil && env.DeletedAt == nil && propString(server, "preset") == "sandbox"
+	if !registered && server.Props["requireGrant"] != true {
+		return fmt.Errorf("%w: require grants on this connection first", substrate.ErrValidation)
+	}
+	tools := anyStrings(prop("tools"))
+	if len(tools) == 0 {
+		return fmt.Errorf("%w: name at least one connection tool", substrate.ErrValidation)
+	}
+	for _, name := range tools {
+		if !reMCPModelToolName.MatchString(name) {
+			return fmt.Errorf("%w: name exact connection tools", substrate.ErrValidation)
+		}
+	}
+	for _, name := range anyStrings(prop("automatic")) {
+		if !registered || !eligibleAutomatic(name) || !slices.Contains(tools, name) {
+			return fmt.Errorf("%w: %q cannot run automatically under this grant", substrate.ErrValidation, name)
+		}
+	}
+	others, err := t.ds.liveRowsOn(t.ctx, t.tx, vocabulary.KindLLMGrant)
+	if err != nil {
+		return err
+	}
+	for _, g := range others {
+		if g.ID != sp.id && propRefID(g.Props["provider"]) == id && propRefID(g.Props["agent"]) == propRefID(prop("agent")) {
+			return fmt.Errorf("%w: this agent already has a grant on this connection", substrate.ErrConflict)
+		}
+	}
+	// Only the owner may issue or renew a grant. Bind it to the actual
+	// destination and consent, independent of ordinary access-token rotation.
+	if sp.props == nil {
+		sp.props = make(map[string]any)
+	}
+	sp.props["binding"] = fmt.Sprintf("%x", mcpConnectionDigest(server))
+	return nil
+}
+
+// Build the catalog once per discovery pass, even with many servers. Include
+// deleted registrations so a revoked environment never becomes unmanaged.
+// Execution, evidence reads and approval settlement always read live rows.
+type connectionCatalog struct {
+	environments map[string]*erow
+	grants       map[bool][]*erow
+}
+
+func (l *agentLoop) connectionEnvironment(ctx context.Context, id string, catalog *connectionCatalog) (*erow, error) {
+	if catalog == nil {
+		return l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: id})
+	}
+	if catalog.environments == nil {
+		rows, err := l.ds.db.QueryContext(ctx, `SELECT `+recordCols+` FROM records WHERE kind = $1`, vocabulary.KindLLMEnvironment)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = rows.Close() }()
+		catalog.environments = make(map[string]*erow)
+		for rows.Next() {
+			row, err := scanRecord(rows)
+			if err != nil {
+				return nil, err
+			}
+			catalog.environments[row.ID] = row
+		}
+		if err = rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return catalog.environments[id], nil
+}
+
+// Use the same intersection at discovery, dispatch and approval settlement.
+// Backend-specific credentials and instance handles never enter the model.
+func (l *agentLoop) executionServer(ctx context.Context, row *erow, ag *vocabulary.Agent, catalog *connectionCatalog) (agentMCPServer, error) {
+	s := mcpServerForAgent(row, ag)
+	if len(s.entries) == 0 {
+		return s, nil
+	}
+	env, err := l.connectionEnvironment(ctx, row.ID, catalog)
+	if err != nil || (env == nil && row.Props["requireGrant"] != true) {
+		return s, err
+	}
+	s.requiresGrant = true
+	s.environment = env
+	kinds := []string{vocabulary.KindLLMGrant, vocabulary.KindLLMMCPServer}
+	if env != nil {
+		if env.DeletedAt != nil || env.Props["enabled"] != true || propString(env, "lifecycle") != "ondemand" || propRefID(env.Props["provider"]) != row.ID || propString(row, "preset") != "sandbox" || !substrate.IsPerson(substrate.OnBehalfOfFrom(ctx)) {
+			return s, nil
+		}
+		kinds = append(kinds, vocabulary.KindLLMEnvironment)
+	}
+	grants, err := l.readConnectionGrants(ctx, kinds, catalog)
+	if errors.Is(err, substrate.ErrForbidden) {
+		return s, nil
+	}
+	if err != nil {
+		return s, err
+	}
+	for _, g := range grants {
+		if propRefID(g.Props["provider"]) != row.ID || propRefID(g.Props["agent"]) != ag.Identity() {
+			continue
+		}
+		if s.grant != nil || propString(g, "binding") != fmt.Sprintf("%x", mcpConnectionDigest(row)) {
+			s.grant = nil
+			return s, nil
+		}
+		s.grant = g
+	}
+	return s, nil
+}
+
+func (l *agentLoop) readConnectionGrants(ctx context.Context, kinds []string, catalog *connectionCatalog) ([]*erow, error) {
+	// Environment access requires one more kind than an ordinary connection.
+	environment := slices.Contains(kinds, vocabulary.KindLLMEnvironment)
+	if catalog != nil {
+		if grants, ok := catalog.grants[environment]; ok {
+			return grants, nil
+		}
+	}
+	if err := l.ds.heldReads(ctx, kinds...); err != nil {
+		return nil, err
+	}
+	grants, err := l.ds.liveRowsOf(ctx, vocabulary.KindLLMGrant)
+	if catalog != nil && err == nil {
+		catalog.grants[environment] = grants
+	}
+	return grants, err
+}
+
+// Keep history in the repository without copying source trees, scripts,
+// secrets or the worker's private routing key. A task groups the receipts
+// for one remote draft. A standalone script is a task in its own right.
+func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, args map[string]any, content string) error {
+	switch op {
+	case "run_script", "workspace_open", "workspace_edit", "workspace_checkpoint", "workspace_check", "workspace_publish", "workspace_close":
+	default:
+		return nil
+	}
+	scope, err := l.workerScope(ctx, row)
+	if err != nil {
+		return err
+	}
+	wid := fmt.Sprintf("%x", sha256.Sum256([]byte("workspace/"+scope)))
+	var result map[string]any
+	if err := json.Unmarshal([]byte(content), &result); err != nil {
+		result = nil
+	}
+	if answer, ok := result["answer"].(map[string]any); ok {
+		result = answer
+	}
+	remote, _ := args["task"].(string)
+	switch op {
+	case "run_script":
+		remote = ""
+	case "workspace_open":
+		remote, _ = result["task"].(string)
+	}
+	id, err := newID()
+	if err != nil {
+		return err
+	}
+	tid := id
+	if remote != "" {
+		tid = fmt.Sprintf("%x", sha256.Sum256([]byte(wid+"/"+remote)))
+	}
+	props := map[string]any{"thread": l.threadID, "agent": l.ag.Identity(), "workspace": wid}
+	goal, _ := args["goal"].(string)
+	// A missing result is not a successful exit or publication.
+	exit, hasExit := result["exitCode"].(float64)
+	hasExit = hasExit && float64(int(exit)) == exit
+	phase := "unknown"
+	switch op {
+	case "run_script":
+		goal = "Run an isolated script"
+		if hasExit {
+			phase = "completed"
+			if exit != 0 {
+				phase = "failed"
+			}
+		}
+	case "workspace_open", "workspace_checkpoint":
+		if status, ok := result["phase"].(string); ok && status != "" {
+			phase = status
+		}
+	case "workspace_edit":
+		phase = "edited"
+	case "workspace_check":
+		if verified, ok := result["verified"].(bool); ok {
+			phase = "failed"
+			if verified && hasExit && exit == 0 {
+				phase = "checked"
+			}
+		}
+	case "workspace_publish":
+		if url, _ := result["url"].(string); url != "" && intFrom(result["number"]) > 0 {
+			phase = "published"
+		}
+	case "workspace_close":
+		if result["discarded"] == true {
+			phase = "closed"
+		}
+	}
+	props["phase"] = phase
+	if op != "run_script" {
+		if rev := intFrom(result["revision"]); rev > 0 {
+			props["revision"] = rev
+		}
+		for _, k := range []string{"completed", "next", "evidence", "expiresAt"} {
+			if v, ok := result[k].(string); ok && v != "" {
+				props[k] = v
+			}
+		}
+	}
+	return l.ds.runRecordTx(ctx, l.actor, exemptConversation, func(t *txn) error {
+		workspace, err := t.loadRow(eref{Kind: vocabulary.KindLLMWorkspace, ID: wid}, false)
+		if err != nil {
+			return err
+		}
+		if workspace == nil {
+			_, err = t.put(substrate.PutInput{Kind: vocabulary.KindLLMWorkspace, ID: wid, Properties: map[string]any{
+				"thread": l.rootThread(), "agent": l.ag.Identity(), "environment": row.ID,
+			}})
+			if err != nil {
+				return err
+			}
+		}
+		task, err := t.loadRow(eref{Kind: vocabulary.KindLLMTask, ID: tid}, false)
+		if err != nil {
+			return err
+		}
+		if task == nil {
+			if goal == "" {
+				goal = op
+			}
+			props["goal"] = goal
+			props["operation"] = op
+			if remote != "" {
+				props["remoteId"] = remote
+			}
+		} else if intFrom(task.Props["revision"]) > intFrom(props["revision"]) && props["revision"] != nil {
+			return nil
+		}
+		if op == "run_script" || op == "workspace_check" || op == "workspace_publish" {
+			output, _ := result["output"].(string)
+			if op == "workspace_publish" {
+				output = content
+			}
+			var code *int
+			if hasExit {
+				status := int(exit)
+				code = &status
+			}
+			if err := t.putTaskArtifact(id, tid, op, content, output, result["truncated"] == true, code); err != nil {
+				return err
+			}
+			props["result"] = id
+		}
+		_, err = t.put(substrate.PutInput{Kind: vocabulary.KindLLMTask, ID: tid, Properties: props})
+		return err
+	})
+}

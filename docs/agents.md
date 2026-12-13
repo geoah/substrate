@@ -597,6 +597,74 @@ request after review of the exact diff. Operators can also enable an
 High effort grants no tools on its own.
 See the [harness roadmap](plans/agent-harness.md) for the limits of a run.
 
+### Work across turns
+
+A chat about dinner uses the same tools for keeping track of work as a
+research or software project. Every ordinary agent gets `threadtask`,
+a host function that can only reach its own tasks in the current thread.
+A policy judge remains tool-free. The agent can save a goal with a short
+name, update it by name, and recover the latest 20 tasks with `list`.
+For example, a meal planner can call
+
+```json
+{"op":"save","name":"dinner","goal":"Plan dinner for six","completed":"Chose a main course","next":"Check allergies","artifact":"Rice and lentils"}
+```
+
+The agent sees that checkpoint and its latest result on a later `list`,
+even after older messages have been summarized. Saving another result
+creates a new artifact. A checkpoint describes progress. It never starts
+a background job or authorizes a tool. A simple answer needs no task.
+
+Five records in `substrate.reamde.dev/llm` keep the parts independent.
+
+| Kind | What it records |
+| --- | --- |
+| `task` | The thread, agent, goal, phase and checkpoint. A workspace is optional. |
+| `artifact` | A saved text result or tool receipt, with a SHA-256 digest, up to 4 KiB of text and a truncation flag. |
+| `grant` | The exact tools one agent may use on one connection. The server holds the credential. |
+| `environment` | An optional place to run work. One registration points to one sandbox connection. |
+| `workspace` | The durable link from a conversation and agent to an environment. Disposable processes can come and go. |
+
+An ordinary connection can require grants even if no environment exists.
+In **Providers → MCP servers**, choose **Require grants**, then choose
+an agent, select tools and grant access. Existing connections keep their
+behavior until you opt in. Requiring grants immediately blocks all agents
+until you grant them access. The agent's `toolsFrom`, the connection policy
+and the caller's permissions still apply. A change of destination or
+authorization can invalidate grants. Review and save them again for the
+new destination. Revocation blocks later dispatch, including pending
+approvals. Work already sent to a service can still finish.
+
+The runtime presents the credential to that service. Granting a calendar
+lookup, for example, gives the agent the result of that operation. It
+doesn't give the agent the bearer token, enable other tools or copy a
+secret into a shell. A [sandbox connection](agent-sandbox.md) uses
+**Register environment** to switch to the same grant rules.
+
+### Tool review
+
+The shield in the composer chooses how much to review in this thread.
+The choice takes effect with the next message and persists until changed.
+Only the person can change it, outside an active turn. An omitted
+`autonomy` keeps the saved choice. A retry keeps the original selection.
+
+| Choice | `autonomy` | Behavior |
+| --- | --- | --- |
+| Default | `default` | Follow each tool's normal review policy. |
+| Ask every time | `ask` | Ask before each tool read or change, including task checkpoints. |
+| Ask before writes | `read` | Allow eligible reads and hold changes and external actions for review. |
+| Auto | `auto` | Run permitted reads and writes, including operations with explicit standing consent. |
+
+These choices apply across native tools, functions and MCP. Child agents
+inherit the choice and keep their own grants. Navigating the tool catalog,
+reading evidence already returned to the run, asking a question, waiting
+and stopping a desktop remain available without additional chat prompts.
+A voice shortcut that needs review directs the agent through the full
+chat loop or asks the person to continue in chat. Mandatory review
+still applies. Increasing [effort](#chat-effort) changes
+the work budget independently of tool review. Neither control provides
+access to a new account or environment.
+
 ### Offered functions
 
 A bundle's function can offer itself to agents with `offer: {agents: true}`

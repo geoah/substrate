@@ -134,8 +134,8 @@ func TestMossShapesACollectionThroughItsArchitectAndFillsIt(t *testing.T) {
 	if slices.Contains(names, "vocabulary") {
 		t.Fatal("Moss carries vocabulary; only its architect may write declarations")
 	}
-	if got := toolNamesSent(t, reqs[1]); !slices.Equal(got, []string{"query", "vocabulary"}) {
-		t.Fatalf("architect's tools = %v, want [query vocabulary]", got)
+	if got := toolNamesSent(t, reqs[1]); !slices.Equal(got, []string{"query", "vocabulary", "threadtask"}) {
+		t.Fatalf("architect's tools = %v, want [query vocabulary threadtask]", got)
 	}
 	if card := toolDescription(t, reqs[1], "vocabulary"); !strings.Contains(card, "live under `~`") {
 		t.Fatalf("the vocabulary card does not name the owner's own namespace, ~: %s", card)

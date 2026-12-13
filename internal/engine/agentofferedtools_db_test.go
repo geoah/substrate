@@ -144,7 +144,7 @@ func TestAgentTakesOfferedFunctionsOfEnabledBundles(t *testing.T) {
 	// The named tool first; then every offered function in identity order,
 	// less the one already named (agenda), the one whose name a named tool
 	// holds (clash) and the one not offered (hidden).
-	want := []string{"pinned", "offers_stamp", "offers_today", "other_ping"}
+	want := []string{"pinned", "threadtask", "offers_stamp", "offers_today", "other_ping"}
 	for i, req := range reqs {
 		if got := toolNamesSent(t, req); !reflect.DeepEqual(got, want) {
 			t.Fatalf("completion %d tools = %v, want %v", i, got, want)
@@ -152,7 +152,7 @@ func TestAgentTakesOfferedFunctionsOfEnabledBundles(t *testing.T) {
 	}
 	// The card is the function's own: its description and arguments.
 	tools, _ := reqs[0]["tools"].([]any)
-	today, _ := tools[2].(map[string]any)["function"].(map[string]any)
+	today, _ := tools[3].(map[string]any)["function"].(map[string]any)
 	if today["description"] != "today under test" {
 		t.Fatalf("offers_today card = %v", today)
 	}
@@ -181,7 +181,7 @@ func TestAgentTakesOfferedFunctionsOfEnabledBundles(t *testing.T) {
 		t.Fatalf("second call: %v", err)
 	}
 	reqs = fake.requestsOf("offered")
-	if got, want := toolNamesSent(t, reqs[len(reqs)-1]), []string{"pinned", "offers_stamp", "offers_today"}; !reflect.DeepEqual(got, want) {
+	if got, want := toolNamesSent(t, reqs[len(reqs)-1]), []string{"pinned", "threadtask", "offers_stamp", "offers_today"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("tools after the disable = %v, want %v", got, want)
 	}
 }

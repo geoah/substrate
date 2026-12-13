@@ -47,6 +47,18 @@ func TestDesktopStop(t *testing.T) {
 				}}
 			}
 			mountTestSandbox(t, ds, handler("desktop_start"), handler("desktop_stop"))
+			if scenario == "owner retry and restart" {
+				if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMEnvironment, ID: "demo", Properties: map[string]any{
+					"provider": "demo", "label": "Desktop", "lifecycle": "ondemand", "enabled": true,
+				}}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMGrant, ID: "desktop", Properties: map[string]any{
+					"provider": "demo", "agent": mcpTestPackage + "/helper", "tools": []any{"desktop_start", "desktop_stop"},
+				}}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			fake.script("mcp",
 				fakeTurn{calls: []fakeCall{{"mcp_demo_desktop_start", `{"app":"editor"}`}}},
 				fakeTurn{content: "Waiting for approval."}, fakeTurn{content: "Started."})

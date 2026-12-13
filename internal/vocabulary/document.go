@@ -78,6 +78,15 @@ const KindLLMInstruction = PackageLLM + "/instruction"
 // limit it sets replacing the declared one (record 0314).
 const KindLLMAgentBudget = PackageLLM + "/agentbudget"
 
+// Execution settings and the work a conversation performs with them.
+const (
+	KindLLMEnvironment = PackageLLM + "/environment"
+	KindLLMGrant       = PackageLLM + "/grant"
+	KindLLMWorkspace   = PackageLLM + "/workspace"
+	KindLLMTask        = PackageLLM + "/task"
+	KindLLMArtifact    = PackageLLM + "/artifact"
+)
+
 // SeededOwnerData reports whether a kind of a substrate-state package holds
 // the owner's own data, so its records are listed, edited and merged like any
 // of the owner's: the generic merge admits them (engine merge.go) and the

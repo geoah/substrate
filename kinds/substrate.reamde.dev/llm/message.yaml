@@ -25,7 +25,8 @@ data:
   # ran. Version 25: `modality`, `spokenMs`, `audioBlob` and `bargein` on
   # `cutBy` for live voice turns.
   # Version 26: requested effort on chat messages.
-  version: 26
+  # Version 27 adds tool review choices for chat.
+  version: 27
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -37,6 +38,14 @@ data:
     singular: message
   displayTemplate: "{role} #{turn}"
   properties:
+    autonomy:
+      type: enum
+      values:
+        - default
+        - ask
+        - read
+        - auto
+      description: the change in tool review requested with this message
     effort:
       type: enum
       values:

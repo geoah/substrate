@@ -11,6 +11,9 @@ import (
 // records decide nothing a control kind decides: what code runs and what it
 // may do, what the vocabulary is, and who may do what (decision 0276).
 var seededNoControl = map[string]string{
+	vocabulary.KindLLMWorkspace:                   "the link from a conversation to its working state, never a grant",
+	vocabulary.KindLLMTask:                        "a record of work already carried out and its checkpoint",
+	vocabulary.KindLLMArtifact:                    "bounded output from an execution",
 	"substrate.reamde.dev/console/collectionview": "a saved view of one collection, a filter, sort and columns the console shows as a tab: what a person sees, not what anything may do",
 	"substrate.reamde.dev/console/recordview":     "how the console lays out a kind's record page",
 	"substrate.reamde.dev/core/alert":             "a problem the substrate found and reports, opened and closed by the engine",

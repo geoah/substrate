@@ -25,6 +25,8 @@ import (
 )
 
 var oneCheckSkips = map[string]string{
+	"agenttask.go:dispatchThreadTask":               "exempt (conversation): only the caller's own task checkpoints and artifacts in this thread",
+	"agentenvironment.go:recordWorkspace":           "exempt (conversation): the workspace, task checkpoint and bounded tool output of a registered environment",
 	"actors.go:disableActor":                        "internal: an app's actor record disabled when its last token goes",
 	"devices.go:DeletePushDevice":                   "internal: a device the push relay refused, deleted only while it holds the key that send carried",
 	"pushsignals.go:pushRead":                       "internal: push's rechecks, a read-only snapshot that writes nothing",

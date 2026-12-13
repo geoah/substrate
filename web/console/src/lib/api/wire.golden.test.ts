@@ -1175,6 +1175,7 @@ const chatRequest: Shape<ChatRequest> = {
   thread: false,
   message: true,
   effort: false,
+  autonomy: false,
   messageId: false,
   repliesTo: false,
   timezone: false,

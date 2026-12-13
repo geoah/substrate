@@ -303,6 +303,9 @@ func (ds *dataset) ChatAgent(ctx context.Context, actor substrate.Actor, name st
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", callableRefusal(name), err)
 	}
+	if err := validateAutonomy(ctx, actor, in.Autonomy); err != nil {
+		return nil, err
+	}
 	ag, err = chatEffort(ag, in.Effort)
 	if err != nil {
 		return nil, err
@@ -590,6 +593,9 @@ func (ds *dataset) sentMessage(ctx context.Context, actor substrate.Actor, ag *v
 	}
 	if content, _ := row.Props["content"].(string); content != in.Message {
 		return taken("was sent with another text")
+	}
+	if propString(row, "autonomy") != in.Autonomy {
+		return taken("was sent with another autonomy choice")
 	}
 	if propString(row, "effort") != in.Effort {
 		return taken("was sent with another effort")

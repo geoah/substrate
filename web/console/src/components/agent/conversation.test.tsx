@@ -33,6 +33,7 @@ type ChatOpts = {
   message: string
   messageId?: string
   effort?: ChatRequest["effort"]
+  autonomy?: ChatRequest["autonomy"]
   onEvent: (event: AgentEvent) => void
   onError?: (error: Error) => void
   onDone?: () => void
@@ -312,6 +313,29 @@ describe("Conversation", () => {
       vi.advanceTimersByTime(21_000)
     })
     expect(screen.queryByRole("button", { name: "Stop desktop" })).toBeNull()
+  })
+
+  it("sends review independently of effort and never changes a running turn", async () => {
+    agentsRevision = 11
+    stubRows([])
+    mount()
+    fireEvent.click(
+      screen.getByRole("button", { name: /Tool review for this chat, Default/ })
+    )
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", { name: /^Ask before writes/ })
+    )
+    type("Scale this recipe")
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    expect(calls[0].autonomy).toBe("read")
+    expect(calls[0].effort).toBeUndefined()
+    act(() => calls[0].onEvent({ kind: "thread", thread: "t-1" }))
+    expect(
+      screen.queryByRole("button", { name: /Tool review for this chat/ })
+    ).toBeNull()
+    type("For six")
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    expect(calls[1].autonomy).toBeUndefined()
   })
 
   it("leaves effort out on servers that predate it", () => {

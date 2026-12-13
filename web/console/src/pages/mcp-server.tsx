@@ -16,6 +16,7 @@ import { PageHeader } from "@/components/identity/page-header"
 import { DocPage } from "@/components/identity/page-layout"
 import { Pill } from "@/components/identity/pill"
 import { SectionHead } from "@/components/identity/section-head"
+import { ConnectionAccess } from "@/components/providers/connection-access"
 import { OAuthReturnNote } from "@/components/providers/oauth-return-note"
 import {
   ProviderLogo,
@@ -102,12 +103,11 @@ function SandboxPolicyNote() {
     <p className="max-w-prose text-[13px] text-muted-foreground">
       Read-only lets agents inspect the sandbox with <code>sandbox_info</code>.
       Choose <strong>Read &amp; write</strong> to allow <code>run_script</code>.
-      Each script requires your approval before it runs. If the worker offers
-      workspaces, agents can edit a private draft after you approve opening it.
-      Checks, publishing and discarding the draft need separate approvals. If
-      enabled on the worker, starting a desktop and each desktop action require
-      approval in chat. By default, agents can observe and stop a desktop
-      without asking again.
+      Each script requires your approval by default. Registered environments can
+      allow scripts, opening a draft and checks in Auto. Publishing and
+      discarding a draft always need approval. If enabled on the worker,
+      starting a desktop and each desktop action require approval in chat. By
+      default, agents can observe and stop a desktop without asking again.
     </p>
   )
 }
@@ -1318,6 +1318,7 @@ function ConfiguredMCPServerView({
         </Callout>
       )}
 
+      <ConnectionAccess server={details} record={record} />
       <section aria-labelledby="mcp-discovered-tools">
         <SectionHead
           id="mcp-discovered-tools"

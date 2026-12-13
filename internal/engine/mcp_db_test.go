@@ -266,15 +266,15 @@ func TestMCPSearchAndApproveBeyondFirstPageDB(t *testing.T) {
 	if res.Status != threadOK || len(reqs) != 3 {
 		t.Fatalf("agent = %+v, got %d requests", res, len(reqs))
 	}
-	if got := toolNamesSent(t, reqs[0]); !slices.Equal(got, []string{mcpSearchBuiltin}) {
+	if got := toolNamesSent(t, reqs[0]); !slices.Equal(got, []string{"threadtask", mcpSearchBuiltin}) {
 		t.Fatalf("initial tools = %v", got)
 	}
-	want := []string{mcpSearchBuiltin, "mcp_demo_create_issue", "mcp_demo_list_issues"}
+	want := []string{"threadtask", mcpSearchBuiltin, "mcp_demo_create_issue", "mcp_demo_list_issues"}
 	if got := toolNamesSent(t, reqs[1]); !slices.Equal(got, want) {
 		t.Fatalf("tools after search = %v, want %v", got, want)
 	}
 	cards := objectRows(reqs[1]["tools"])
-	create, _ := cards[1]["function"].(map[string]any)
+	create, _ := cards[2]["function"].(map[string]any)
 	params, _ := create["parameters"].(map[string]any)
 	props, _ := params["properties"].(map[string]any)
 	if props["title"] == nil {
@@ -298,7 +298,7 @@ func TestMCPSearchAndApproveBeyondFirstPageDB(t *testing.T) {
 		return props[propThreadLastReply] == "Issue created."
 	})
 	reqs = fake.requestsOf("mcp")
-	if got := toolNamesSent(t, reqs[len(reqs)-1]); !slices.Equal(got, []string{mcpSearchBuiltin}) || createCalls.Load() != 1 {
+	if got := toolNamesSent(t, reqs[len(reqs)-1]); !slices.Equal(got, []string{"threadtask", mcpSearchBuiltin}) || createCalls.Load() != 1 {
 		t.Fatalf("resumed with tools %v, writes = %d", got, createCalls.Load())
 	}
 }

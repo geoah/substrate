@@ -999,6 +999,9 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 	if err := t.guardRetentionWrite(sp); err != nil {
 		return nil, err
 	}
+	if err := t.guardEnvironmentWrite(sp); err != nil {
+		return nil, err
+	}
 	// An `agentbudget` override is one live record per agent
 	// (agentbudget.go).
 	if err := t.guardAgentBudgetWrite(sp); err != nil {
@@ -1839,6 +1842,16 @@ func (t *txn) installedCode() bool {
 // could open. A person accepting a request installed code proposed is the
 // person's hand, and lands.
 func (t *txn) refuseInstalledPolicyWrite(kind string, op substrate.Op) error {
+	switch kind {
+	case vocabulary.KindLLMGrant, vocabulary.KindLLMEnvironment:
+		if t.scoped || t.installedCode() || t.policyDecision || !substrate.IsPerson(t.actor) {
+			return fmt.Errorf("%w: only the owner can change environments and grants", substrate.ErrForbidden)
+		}
+	case vocabulary.KindLLMWorkspace, vocabulary.KindLLMTask, vocabulary.KindLLMArtifact:
+		if !t.exempts(kind) && (op != substrate.OpDelete || t.installedCode() || t.scoped || !substrate.IsPerson(t.actor)) {
+			return fmt.Errorf("%w: workspace history is recorded by the engine", substrate.ErrForbidden)
+		}
+	}
 	if kind != vocabulary.KindRecordPatchPolicy || !t.installedCode() {
 		return nil
 	}

@@ -691,6 +691,19 @@ func TestVoiceFastQueryPersistsNativeToolRows(t *testing.T) {
 	if voiceAnyInt(th["toolCalls"]) != 1 {
 		t.Fatalf("thread toolCalls = %v, want 1", th["toolCalls"])
 	}
+
+	// Changing tool review in the same chat also applies to the live session.
+	if err := ds.runRecordTx(ctx, substrate.ActorPerson, exemptConversation, func(tx *txn) error {
+		_, err := tx.patch(eref{Kind: typeThread, ID: sess.Ready().ThreadID}, substrate.PatchInput{Properties: map[string]any{"autonomy": "ask"}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	up.push(live.Event{Kind: live.EventToolCall, Calls: []live.ToolCall{{ID: "call-q-2", Name: "query", Args: map[string]any{"kind": typeProvider}}}})
+	waitFor(t, "voice review refusal", func() bool { return len(up.toolResponses()) >= 2 })
+	if got := up.toolResponses()[1].Output; got["error"] == nil || voiceAnyInt(threadProps(t, ds, sess.Ready().ThreadID)["toolCalls"]) != 1 {
+		t.Fatalf("voice bypassed review: %v", got)
+	}
 }
 
 func TestVoiceAskMossContinuesWithoutDuplicateUserRow(t *testing.T) {

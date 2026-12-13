@@ -1,0 +1,36 @@
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/llm/environment
+data:
+  authority: substrate.reamde.dev
+  package: llm
+  description: >-
+    An execution provider registered for any conversation. Its id matches
+    its sandbox connection.
+  purpose: internal
+  names:
+    singular: environment
+  displayTemplate: "{label}"
+  properties:
+    label:
+      type: string
+      required: true
+      description: the name the owner recognizes
+    provider:
+      type: reference
+      kind: substrate.reamde.dev/llm/mcpserver
+      mustExist: true
+      required: true
+      description: the sandbox connection that supplies the tools
+    lifecycle:
+      type: enum
+      values:
+        - ondemand
+        - persistent
+      required: true
+      description: whether the provider starts disposable instances or offers
+        a persistent machine, reserved for future use
+    enabled:
+      type: bool
+      required: true
+      description: whether new work may use this environment

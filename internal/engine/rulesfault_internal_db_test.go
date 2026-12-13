@@ -119,6 +119,16 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 	"agentedit.go:dispatchEdit": func(t *testing.T, r *runsRepository) (bool, string) {
 		return r.toolRefused(t, "editor", fakeCall{"edit", toolArgs(t, map[string]any{"op": "view", "kind": r.note, "id": fid("n1"), "property": "name"})})
 	},
+	"agenttask.go:dispatchThreadTask": func(t *testing.T, r *runsRepository) (bool, string) {
+		return r.toolRefused(t, "editor", fakeCall{"threadtask", `{"op":"list"}`})
+	},
+	"agentenvironment.go:readConnectionGrants": func(t *testing.T, r *runsRepository) (bool, string) {
+		l := &agentLoop{ds: r.ds}
+		r.fail("roles")
+		defer r.heal()
+		grants, err := l.readConnectionGrants(r.adaCtx(), []string{vocabulary.KindLLMGrant}, nil)
+		return grants == nil && faulted(err), fmt.Sprint(err)
+	},
 	"agentworkspace.go:workerScope": func(t *testing.T, r *runsRepository) (bool, string) {
 		ag, err := r.ds.registry().ResolveAgent(r.pkg + "/scribe")
 		if err != nil {

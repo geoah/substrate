@@ -106,6 +106,7 @@ import {
 } from "@/lib/turn-outcome"
 import {
   attachThread,
+  CHAT_AUTONOMY_REVISION,
   CHAT_EFFORT_REVISION,
   DESKTOP_STOP_REVISION,
   continueThread,
@@ -661,6 +662,18 @@ export function Conversation({
     "agents",
     CHAT_EFFORT_REVISION
   )
+  const canSetAutonomy = hasFeature(
+    discovery.data,
+    "agents",
+    CHAT_AUTONOMY_REVISION
+  )
+  const [reviewChange, setReviewChange] = useState<ChatRequest["autonomy"]>()
+  const savedReview = threadRecord?.properties.autonomy
+  const review =
+    reviewChange ??
+    (savedReview === "ask" || savedReview === "read" || savedReview === "auto"
+      ? savedReview
+      : "default")
   const [effort, setEffort] = useState<ChatRequest["effort"]>()
   // The question the next message answers in the person's own words, and
   // what it asked; `composerFocus` moves the cursor to the composer.
@@ -1470,6 +1483,11 @@ export function Conversation({
     const messageId = again?.messageId ?? (ownIds ? newMessageId() : undefined)
     // Spend the choice on one message. Every retry, even after leaving the
     // thread, uses that message's choice and leaves a new draft alone.
+    const sentAutonomy = again
+      ? again.autonomy
+      : canSetAutonomy
+        ? reviewChange
+        : undefined
     const sentEffort = again ? again.effort : canSetEffort ? effort : undefined
     if (!again) setEffort(undefined)
     const sentContext = again
@@ -1567,6 +1585,7 @@ export function Conversation({
                 thread: sentTo,
                 messageId,
                 effort: sentEffort,
+                autonomy: sentAutonomy,
                 ...(sentContext && { context: sentContext }),
                 ...(sentReply && { repliesTo: sentReply }),
               },
@@ -1616,12 +1635,16 @@ export function Conversation({
         message,
         messageId,
         effort: sentEffort,
+        autonomy: sentAutonomy,
         context: sentContext,
         repliesTo: sentReply,
         onEvent: (ev) => {
           if (run !== runRef.current) return
           if (ev.kind === "thread" && ev.thread) {
             named = true
+            // Future turns inherit the stored choice, even if another
+            // client changes it before the next message.
+            if (sentAutonomy && !again) setReviewChange(undefined)
             // The server holds the message: nothing is left to send again.
             forget()
             setAttachedFor(ev.thread)
@@ -1967,6 +1990,8 @@ export function Conversation({
       onChange={onDraft}
       focusOn={composerFocus}
       onSend={() => send()}
+      autonomy={review}
+      onPickAutonomy={canSetAutonomy ? setReviewChange : undefined}
       effort={effort}
       onPickEffort={canSetEffort ? setEffort : undefined}
       onStop={streaming ? stop : undefined}
