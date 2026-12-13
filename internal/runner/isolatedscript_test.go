@@ -101,7 +101,7 @@ PY`
 	t.Run("bounded combined output", func(t *testing.T) {
 		out, code, truncated, err := RunIsolatedScript(t.Context(), "printf first; head -c 65536 /dev/zero >&2; exit 9")
 		if err != nil || code != 9 || !truncated || len(out) != scriptOutputBytes || !strings.HasPrefix(out, "first") {
-			t.Fatalf("script returned %d bytes, %d, %t, %v", len(out), code, truncated, err)
+			t.Fatalf("script returned %d bytes, %d, %t, %v (prefix %.240q)", len(out), code, truncated, err, out)
 		}
 	})
 	t.Run("cancellation stops the group", func(t *testing.T) {

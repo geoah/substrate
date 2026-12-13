@@ -40,13 +40,13 @@ func newTestConfiner(t *testing.T) *Confiner {
 	return c
 }
 
-// Five cases below run a real confined child, and under
-// SUBSTRATE_TEST_REQUIRE_SANDBOX exactly five must reach the guard.
+// Six cases below run a real confined child, and under
+// SUBSTRATE_TEST_REQUIRE_SANDBOX exactly six must reach the guard.
 // TestFilterAssembles needs no kernel and is not one of them. There is no
 // TestMain off Linux: sandbox_other.go confines nothing by construction, so
 // there is no case there to count.
 func TestMain(m *testing.M) {
-	os.Exit(sandboxtest.Run(m, 5))
+	os.Exit(sandboxtest.Run(m, 6))
 }
 
 // runConfined runs /bin/sh -c under a policy and returns its combined output.
@@ -84,6 +84,21 @@ func shellPolicy(rw ...string) Policy {
 		ReadWrite: rw,
 		NoFile:    1024,
 		FileSize:  64 << 20,
+	}
+}
+
+// Make the Go stub build a large exec argument vector. Under the script's
+// address-space limit, even one more mapping for the Go heap can fail.
+func TestScriptPreparesExecBeforeAddressLimit(t *testing.T) {
+	c := newTestConfiner(t)
+	p := shellPolicy()
+	p.IsolatedScript = true
+	cmd := exec.Command("/bin/sh", "-c", "printf '%s' \"$#\"", "script")
+	for range 12 {
+		cmd.Args = append(cmd.Args, strings.Repeat("x", 64<<10))
+	}
+	if out, err := runConfinedCmd(t, c, p, cmd); err != nil || out != "12" {
+		t.Fatalf("script exec: %v, output %.240q", err, out)
 	}
 }
 
