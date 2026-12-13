@@ -79,3 +79,26 @@ func TestNameRetiredKeysOnlyTouchesARetiredKey(t *testing.T) {
 		t.Fatal("a nil error must stay nil")
 	}
 }
+
+// DecodeBytes refuses a second JSON value after the first and stray trailing
+// closers, but trailing whitespace is allowed.
+func TestDecodeBytesRejectsTrailingData(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		ok   bool
+	}{
+		{"trailing whitespace accepted", `{"id":"x"}   `, true},
+		{"second value rejected", `{"id":"x"} {"id":"y"}`, false},
+		{"stray closer rejected", `{"id":"x"}}`, false},
+		{"stray closer with space", `{"id":"x"} }`, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := DecodeBytes([]byte(c.raw), &sample{}, false)
+			if (err == nil) != c.ok {
+				t.Fatalf("input %q: (err == nil) = %v, want %v: %v", c.raw, err == nil, c.ok, err)
+			}
+		})
+	}
+}
