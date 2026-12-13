@@ -646,7 +646,11 @@ func TestSpendSumsRootThreadsByWhenTheyFinished(t *testing.T) {
 		if _, ok := props["status"]; !ok {
 			props["status"] = threadOK
 		}
-		if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: typeThread, ID: id, Properties: props}); err != nil {
+		// The loop owns the parent link that keeps a child's spend on its root.
+		if err := ds.runRecordTx(ctx, substrate.ActorPerson, exemptConversation, func(tx *txn) error {
+			_, err := tx.put(substrate.PutInput{Kind: typeThread, ID: id, Properties: props})
+			return err
+		}); err != nil {
 			t.Fatalf("put thread %s: %v", id, err)
 		}
 	}
