@@ -478,13 +478,15 @@ describe("MCPServerDetailPage", () => {
         target: { value: agent },
       })
       const field = await screen.findByRole("group", { name: "Allowed tools" })
-      fireEvent.click(within(field).getByLabelText(tool))
+      fireEvent.click(
+        within(field).getByLabelText(sandbox ? "Run a script" : tool)
+      )
       if (sandbox)
         fireEvent.click(
-          within(field).getByLabelText("Allow run_script in Auto")
+          within(field).getByLabelText("Allow in Auto – Run a script")
         )
       expect(
-        within(field).queryByLabelText("Allow workspace_publish in Auto")
+        within(field).queryByLabelText("Allow in Auto – Open a pull request")
       ).toBeNull()
       fireEvent.click(
         within(field).getByRole("button", { name: "Grant access" })
@@ -553,6 +555,15 @@ describe("MCPServerDetailPage", () => {
       ].map((name) => ({ name, readOnlyHint: true })),
     })
     renderPage(<MCPServerDetailPage />)
+    const more = await screen.findByRole("button", {
+      name: "Developer details",
+    })
+    expect(more.getAttribute("aria-expanded")).toBe("false")
+    expect(
+      screen.queryByRole("heading", { name: "Discovered tools" })
+    ).toBeNull()
+    fireEvent.click(more)
+    expect(more.getAttribute("aria-expanded")).toBe("true")
     const script = () =>
       within(
         screen.getByText("run_script", { selector: "span" }).closest("li")!

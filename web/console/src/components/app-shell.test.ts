@@ -11,6 +11,9 @@ import { crumbsFor, pageTitle } from "./app-shell"
 describe("crumbsFor", () => {
   it("names the fixed pages", () => {
     expect(crumbsFor("/")).toEqual([{ label: "Home" }])
+    expect(crumbsFor("/sandboxes")).toEqual([
+      { label: "Sandboxes", stage: "alpha" },
+    ])
     expect(crumbsFor("/data")).toEqual([{ label: "All data" }])
     expect(crumbsFor("/history")).toEqual([{ label: "History" }])
     expect(crumbsFor("/changelog")).toEqual([{ label: "History" }])

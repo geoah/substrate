@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 import {
+  ChevronRightIcon,
   ExternalLinkIcon,
   PauseIcon,
   PlayIcon,
@@ -101,14 +102,31 @@ const POLICY_MODE_OPTIONS = [
 function SandboxPolicyNote() {
   return (
     <p className="max-w-prose text-[13px] text-muted-foreground">
-      Read-only lets agents inspect the sandbox with <code>sandbox_info</code>.
-      Choose <strong>Read &amp; write</strong> to allow <code>run_script</code>.
-      Each script requires your approval by default. Registered environments can
-      allow scripts, opening a draft and checks in Auto. Publishing and
-      discarding a draft always need approval. If enabled on the worker,
-      starting a desktop and each desktop action require approval in chat. By
-      default, agents can observe and stop a desktop without asking again.
+      Read-only lets agents inspect the sandbox. Choose{" "}
+      <strong>Read &amp; write</strong> to run code. Each script requires your
+      approval unless you allow it in Auto. Publishing or discarding changes
+      always requires approval.
     </p>
+  )
+}
+
+function DeveloperToggle({
+  open,
+  toggle,
+}: {
+  open: boolean
+  toggle: () => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={toggle}
+      className="inline-flex min-h-8 cursor-pointer items-center gap-1 text-[13px] font-medium text-muted-foreground hover:text-foreground"
+    >
+      <ChevronRightIcon className={open ? "size-4 rotate-90" : "size-4"} />
+      Developer details
+    </button>
   )
 }
 
@@ -261,6 +279,9 @@ function MCPSetupForm({
     [presets, presetId, initialPreset]
   )
 
+  const sandbox = activePreset?.id === "sandbox"
+  const [advanced, setAdvanced] = useState(false)
+  const simple = sandbox && !advanced
   const [label, setLabel] = useState(() =>
     initialPreset && initialPreset.id !== "custom" ? initialPreset.label : ""
   )
@@ -438,14 +459,17 @@ function MCPSetupForm({
     <DocPage>
       <PageHeader
         glyph={<ProviderLogo info={info} size="lg" />}
+        stage={sandbox ? "alpha" : undefined}
         title={
           activePreset && activePreset.id !== "custom"
             ? `Set up ${activePreset.label}`
             : "Add custom MCP server"
         }
         description={
-          activePreset?.description ||
-          "Connect a remote MCP server over Streamable HTTP or SSE and choose which tools agents can see."
+          sandbox
+            ? "Connect a separate machine where agents can run code. You’ll choose which agents can use it."
+            : activePreset?.description ||
+              "Connect a remote MCP server over Streamable HTTP or SSE and choose which tools agents can see."
         }
         meta={
           activePreset?.docsURL ? (
@@ -509,6 +533,14 @@ function MCPSetupForm({
         <section aria-labelledby="mcp-connection">
           <SectionHead
             id="mcp-connection"
+            actions={
+              sandbox && (
+                <DeveloperToggle
+                  open={advanced}
+                  toggle={() => setAdvanced(!advanced)}
+                />
+              )
+            }
             title="Connection & authentication"
           />
           <div className="space-y-4 rounded-surface border bg-background p-4">
@@ -523,7 +555,7 @@ function MCPSetupForm({
                   required
                 />
               </div>
-              <div className="space-y-1.5">
+              <div hidden={simple} className="space-y-1.5">
                 <Label htmlFor="mcp-new-prefix">Tool prefix</Label>
                 <Input
                   id="mcp-new-prefix"
@@ -547,7 +579,7 @@ function MCPSetupForm({
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
+              <div hidden={simple} className="space-y-1.5">
                 <Label>Transport</Label>
                 <div>
                   <Segmented
@@ -750,7 +782,10 @@ function MCPSetupForm({
                   />
                 </div>
               </div>
-              <label className="flex items-center gap-2 text-[13px]">
+              <label
+                hidden={simple}
+                className="flex items-center gap-2 text-[13px]"
+              >
                 <input
                   type="checkbox"
                   checked={trustReadOnlyHint}
@@ -761,7 +796,7 @@ function MCPSetupForm({
               </label>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div hidden={simple} className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="mcp-new-allowed">Read-only tool patterns</Label>
                 <Textarea
@@ -784,7 +819,7 @@ function MCPSetupForm({
               </div>
             </div>
 
-            <div className="max-w-[160px] space-y-1.5">
+            <div hidden={simple} className="max-w-[160px] space-y-1.5">
               <Label htmlFor="mcp-new-timeout">Timeout (seconds)</Label>
               <Input
                 id="mcp-new-timeout"
@@ -874,6 +909,9 @@ function ConfiguredMCPServerView({
   const { connected, error: oauthError } = mcpServerRoute.useSearch()
 
   const details = useMemo(() => mcpServerDetails(record), [record])
+  const sandbox = details.preset === "sandbox"
+  const [advanced, setAdvanced] = useState(false)
+  const simple = sandbox && !advanced
   const matchedPreset = useMemo(
     () => presets.find((p) => p.id === details.preset),
     [presets, details.preset]
@@ -1189,15 +1227,21 @@ function ConfiguredMCPServerView({
       <PageHeader
         glyph={<ProviderLogo info={info} size="lg" />}
         title={details.label}
+        stage={sandbox ? "alpha" : undefined}
         description={
-          matchedPreset?.description || `Remote MCP endpoint at ${details.url}`
+          sandbox
+            ? "Manage which agents can run code here and when they need your approval."
+            : matchedPreset?.description ||
+              `Remote MCP endpoint at ${details.url}`
         }
         meta={
           <>
             <StandingPill standing={standing} />
-            <span>
-              {details.transport === "sse" ? "SSE" : "Streamable HTTP"}
-            </span>
+            {!simple && (
+              <span>
+                {details.transport === "sse" ? "SSE" : "Streamable HTTP"}
+              </span>
+            )}
             <span>
               {details.policy.mode === "readwrite"
                 ? "Read & write"
@@ -1208,7 +1252,7 @@ function ConfiguredMCPServerView({
                 ? "1 tool"
                 : `${details.discoveredTools.length} tools`}
             </span>
-            {matchedPreset?.docsURL && (
+            {!simple && matchedPreset?.docsURL && (
               <a
                 href={matchedPreset.docsURL}
                 target="_blank"
@@ -1257,23 +1301,25 @@ function ConfiguredMCPServerView({
               {details.enabled ? (
                 <>
                   <PauseIcon className="size-3.5" />
-                  Pause
+                  {sandbox ? "Pause connection" : "Pause"}
                 </>
               ) : (
                 <>
                   <PlayIcon className="size-3.5" />
-                  Resume
+                  {sandbox ? "Resume connection" : "Resume"}
                 </>
               )}
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setConfirmRemove(true)}
-            >
-              <Trash2Icon className="size-3.5" />
-              Remove
-            </Button>
+            {!simple && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setConfirmRemove(true)}
+              >
+                <Trash2Icon className="size-3.5" />
+                Remove
+              </Button>
+            )}
           </>
         }
       />
@@ -1313,13 +1359,30 @@ function ConfiguredMCPServerView({
         <Callout tone="bad" className="mt-4 flex items-start gap-2.5">
           <ShieldAlertIcon className="mt-0.5 size-4 shrink-0" />
           <p className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            {actionError || details.lastError}
+            {actionError ||
+              (simple
+                ? "Check the connection under Developer details and refresh the tools."
+                : details.lastError)}
           </p>
         </Callout>
       )}
 
+      {sandbox && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <Link
+            to="/sandboxes"
+            className="text-[13px] font-medium text-primary-text hover:underline"
+          >
+            Sandbox activity
+          </Link>
+          <DeveloperToggle
+            open={advanced}
+            toggle={() => setAdvanced(!advanced)}
+          />
+        </div>
+      )}
       <ConnectionAccess server={details} record={record} />
-      <section aria-labelledby="mcp-discovered-tools">
+      <section hidden={simple} aria-labelledby="mcp-discovered-tools">
         <SectionHead
           id="mcp-discovered-tools"
           title="Discovered tools"
@@ -1393,7 +1456,7 @@ function ConfiguredMCPServerView({
         )}
       </section>
 
-      <section aria-labelledby="mcp-connection-edit">
+      <section hidden={simple} aria-labelledby="mcp-connection-edit">
         <SectionHead
           id="mcp-connection-edit"
           title="Connection & authentication"
@@ -1622,7 +1685,11 @@ function ConfiguredMCPServerView({
         <SectionHead
           id="mcp-policy-edit"
           title="Tool policy"
-          hint="defaults to read-only unless read & write is selected"
+          hint={
+            sandbox
+              ? undefined
+              : "defaults to read-only unless read & write is selected"
+          }
         />
         <form
           onSubmit={(e) => {
@@ -1644,7 +1711,10 @@ function ConfiguredMCPServerView({
                 />
               </div>
             </div>
-            <label className="flex items-center gap-2 text-[13px]">
+            <label
+              hidden={simple}
+              className="flex items-center gap-2 text-[13px]"
+            >
               <input
                 type="checkbox"
                 checked={trustReadOnlyHint}
@@ -1655,7 +1725,7 @@ function ConfiguredMCPServerView({
             </label>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div hidden={simple} className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor="mcp-edit-allowed">Read-only tool patterns</Label>
               <Textarea
@@ -1676,7 +1746,7 @@ function ConfiguredMCPServerView({
             </div>
           </div>
 
-          <div className="max-w-[160px] space-y-1.5">
+          <div hidden={simple} className="max-w-[160px] space-y-1.5">
             <Label htmlFor="mcp-edit-timeout">Timeout (seconds)</Label>
             <Input
               id="mcp-edit-timeout"

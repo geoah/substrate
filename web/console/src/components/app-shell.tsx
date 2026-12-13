@@ -199,6 +199,8 @@ export function crumbsFor(pathname: string, technical = false): Crumb[] {
           ? { label: rest.join("/"), mono: true }
           : { label: agentName(rest.join("/")) },
       ]
+    case "sandboxes":
+      return [{ label: "Sandboxes", stage: "alpha" }]
     case "tools": {
       if (!rest.length) return [{ label: "Tools" }]
       return [

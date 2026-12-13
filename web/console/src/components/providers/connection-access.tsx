@@ -15,6 +15,7 @@ import { deleteRecord } from "@/lib/api/sync"
 import type { SubstrateRecord } from "@/lib/api/types"
 import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/core-kinds"
 import type { MCPServerDetails } from "@/lib/mcp-providers"
+import { sandboxAction } from "@/lib/sandbox"
 import { refId } from "@/lib/tools"
 
 const pkg = { authority: CORE_AUTHORITY, package: LLM_PACKAGE_NAME }
@@ -155,8 +156,8 @@ function EnvironmentSettings({ server }: { server: MCPServerDetails }) {
       {environment ? (
         <>
           <p className="text-[13px] text-muted-foreground">
-            Any chat can use these tools. Each agent also needs access to this
-            MCP server. Server restrictions still apply.
+            Choose what each agent can do here. These permissions apply across
+            its chats. Connection restrictions still apply.
           </p>
           <AgentGrants server={server} />
         </>
@@ -189,16 +190,29 @@ function AgentGrants({ server }: { server: MCPServerDetails }) {
   if (agents.error || grants.error)
     return <p role="alert">{(agents.error ?? grants.error)?.message}</p>
   if (!agents.data || !grants.data) return null
+  const sandbox = server.preset === "sandbox"
+  const granted = new Set(
+    grants.data.records.map((g) => refId(g.properties.agent))
+  )
+  const names = agents.data.records.map((a) => agentName(a.id))
   const grant = grants.data.records.find(
     (g) => refId(g.properties.agent) === agent
   )
   return (
     <div className="mt-3 space-y-3">
+      {sandbox && (
+        <p className="text-[13px] [overflow-wrap:anywhere] text-muted-foreground">
+          {granted.size
+            ? "Access granted to " +
+              [...granted].map((id) => id && agentName(id)).join(", ")
+            : "No agents have access yet."}
+        </p>
+      )}
       <label className="flex flex-wrap items-center gap-2 text-sm">
         Agent
         <select
           aria-label="Agent for connection"
-          className="max-w-full rounded-md border bg-background px-2 py-1.5"
+          className="max-w-full rounded-md border bg-background px-2 py-1.5 text-base sm:text-sm"
           value={agent}
           onChange={(event) => setAgent(event.target.value)}
         >
@@ -206,12 +220,11 @@ function AgentGrants({ server }: { server: MCPServerDetails }) {
           {agents.data.records.map((a) => (
             <option key={a.id} value={a.id}>
               {agentName(a.id)}
-              {grants.data.records.some(
-                (g) => refId(g.properties.agent) === a.id
-              )
-                ? " (granted)"
-                : ""}{" "}
-              · {a.id}
+              {granted.has(a.id) ? " (granted)" : ""}
+              {(!sandbox ||
+                names.indexOf(agentName(a.id)) !==
+                  names.lastIndexOf(agentName(a.id))) &&
+                ` · ${a.id}`}
             </option>
           ))}
         </select>
@@ -254,6 +267,12 @@ function GrantForm({
       ...toolNames(grant?.properties.tools),
     ]),
   ].sort()
+  // Keep optional desktop controls together after ordinary sandbox actions.
+  if (server.preset === "sandbox")
+    names.sort(
+      (a, b) =>
+        Number(a.startsWith("desktop_")) - Number(b.startsWith("desktop_"))
+    )
   const save = useMutation({
     mutationFn: async (revoke: boolean) => {
       if (grant && revoke) {
@@ -281,9 +300,8 @@ function GrantForm({
       <legend className="mb-1 text-sm font-medium">Allowed tools</legend>
       {server.preset === "sandbox" && (
         <p className="max-w-prose text-[13px] text-muted-foreground">
-          Allow in Auto gives standing permission to run that operation when you
-          choose Auto in a chat. Publishing and desktop actions always need
-          review.
+          Choose Allow in Auto to skip the approval step for that action in Auto
+          chats. Publishing and discarding changes always need review.
         </p>
       )}
       <div className="divide-y">
@@ -302,7 +320,11 @@ function GrantForm({
                     setAutomatic(toggle(automatic, name, false))
                 }}
               />
-              <code className="[overflow-wrap:anywhere]">{name}</code>
+              {server.preset === "sandbox" && sandboxAction(name) ? (
+                <span>{sandboxAction(name)}</span>
+              ) : (
+                <code className="[overflow-wrap:anywhere]">{name}</code>
+              )}
             </label>
             {server.preset === "sandbox" &&
               automatable.has(name) &&
@@ -310,7 +332,7 @@ function GrantForm({
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
-                    aria-label={`Allow ${name} in Auto`}
+                    aria-label={`Allow in Auto – ${sandboxAction(name) ?? name}`}
                     checked={automatic.includes(name)}
                     onChange={(event) =>
                       setAutomatic(

@@ -6,6 +6,21 @@ a small dataset or run a test in any conversation. Each script starts with an em
 an exit code, combined output and a truncation flag. A nonzero exit code
 means the command failed even when the MCP request succeeded.
 
+## Follow work in the console
+
+**Manage → Sandboxes** shows connections, requests
+waiting for review and approved actions that are starting or running.
+Choose **Review in chat** to see the exact action before deciding. The
+page follows changes while open. It shows the latest saved update per task
+on registered sandboxes. An automatic script appears when the worker
+reports its result. The page does not stream terminal output.
+
+Use **Open chat** to return to the conversation. Expand **Developer details**
+on a task for identifiers, the last saved result and any reported exit
+code. Choose **Manage** on a connection to set agent access. Its own
+**Developer details** control reveals connection settings, tool names and
+policy options.
+
 ## Set up a worker
 
 For a Docker-free setup, see [isolated scripts](#use-the-function-runner-for-scripts)
@@ -39,7 +54,7 @@ bin/substrate-sandbox
    the operator must allow the proxy's IP in the Substrate server's
    [`SUBSTRATE_EGRESS_ALLOW`](operations.md). This setting affects every
    repository on that server. Limit it to a dedicated proxy address.
-5. In **Providers → MCP servers**, add **Substrate sandbox**. Enter the
+5. Under **Manage → Sandboxes**, choose **Connect sandbox**. Enter the
    worker's HTTPS URL ending in `/mcp` and its bearer token. Refresh tools.
    Read-only mode offers `sandbox_info` alone. Change to **Read and write**
    to offer `run_script` to agents with external tool access. The sandbox
@@ -52,7 +67,7 @@ bin/substrate-sandbox
 
 Choose **Register environment** on the connection to require a separate
 [grant per agent](agents.md#work-across-turns). Choose the agent and
-select the tool names. This step removes access until you grant it.
+select the actions to allow. This step removes access until you grant it.
 Pausing the environment suspends new calls while retaining its grants.
 Revoking a grant removes that agent's access. The registration id is the
 connection id. Only `ondemand` is enabled. The `persistent` lifecycle
