@@ -107,6 +107,13 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	if err != nil {
 		return nil, err
 	}
+	if w != nil && w.retired != nil {
+		switch name {
+		case "workspace_status", "workspace_read", "workspace_diff", "workspace_ci", "workspace_close":
+		default:
+			return nil, errors.New("this task uses a retired template. Inspect its checks or request a new workspace in another conversation")
+		}
+	}
 	switch name {
 	case "workspace_status":
 		status := map[string]any{"repository": s.config.Repository, "base": s.config.Base, "command": s.config.Check, "image": s.image, "artifactPath": s.config.ArtifactPath, "publishing": s.config.AllowPullRequests}
@@ -116,6 +123,12 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			status["runtime"] = "agent-substrate"
 		}
 		if w != nil {
+			if w.retired != nil {
+				status["image"] = w.retired.Image
+				status["sha"] = w.retired.SHA
+				status["readOnly"] = true
+				status["publishing"] = false
+			}
 			status["checkpoint"] = w.checkpoint
 			status["lastCheck"] = w.LastCheck
 		}
