@@ -82,7 +82,9 @@ func checkout(ctx context.Context, req agentguest.Request) (agentguest.Response,
 	if err := install(root, req.Directory, req.Files); err != nil {
 		return out, err
 	}
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-ec", req.Check) //nolint:gosec // G204: exact template command, only inside the actor.
+	// The request only selects whether to check. The executable command
+	// comes exclusively from the immutable, operator-provisioned template.
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-ec", os.Getenv("WORKSPACE_CHECK"))
 	cmd.Dir = work
 	cmd.Env = []string{"PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/tmp", "GOCACHE=/tmp/build-cache", "GOPROXY=off", "GOTOOLCHAIN=local", "GOMAXPROCS=4", "CGO_ENABLED=0"}
 	var capture output

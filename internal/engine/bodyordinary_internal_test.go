@@ -20,9 +20,10 @@ import (
 )
 
 // bodyLiteralAllowed are the files that may still spell "body": an HTTP
-// request's body, which is no property, and the two one-time steps that
+// request or GitHub PR body, neither a record property, and the two steps that
 // carry history from the column into the properties.
 var bodyLiteralAllowed = map[string]string{
+	"workspacegithub.go":  "a GitHub pull request body in the approved tool arguments",
 	"webhooks.go":         "a webhook request's body",
 	"webhooksignature.go": "a webhook request's body",
 	"conversion_0004_move_body_into_properties.go":                "the step that moved it",
