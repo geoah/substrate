@@ -18,6 +18,37 @@ Revisit a separate runtime if a proof of concept improves completed tasks
 per dollar on the same fixtures while passing the replay, revocation,
 approval and restart tests.
 
+## One runtime for every conversation
+
+**P0.** Keep the agent loop, task history, tool review and credential use
+shared across topics. A [thread task](../agents.md#work-across-turns)
+can outlive many model calls without ever needing a machine. When it
+does need one, a workspace records the environment. The worker picks
+the runtime. The model receives results and references. Make access
+decisions before tool discovery, recheck at execution and bind pending
+approvals to what the person reviewed.
+
+**P1.** Give long-running operations stable request ids and a durable
+receipt before dispatch. After a timeout or restart, look up the same
+operation before trying again. Distinguish waiting for capacity, running,
+waiting for a person, finished and outcome unknown. Present those states
+and the latest artifacts in the same conversation. Keep a provider's
+create, readiness, resume and dispose operations behind the worker.
+A future persistent host can register, renew a lease and report health
+without changing the thread or the task.
+
+**P2.** Add a second harness only when a real workload calls for it.
+A thread could select the harness, with the native loop as the default.
+Keep model selection independent. Require every harness to use the same
+tool dispatcher, grants, approval records, cancellation and budgets.
+A future evaluator can review eligible calls after authorization and
+record its reasons. Refusals and mandatory human review remain binding.
+Evaluate it on meal planning, calendar work, research and repository
+changes, including revoked connections and interrupted operations.
+The separation of [tool permissions and review modes](https://code.claude.com/docs/en/permissions)
+and [explicit progress between sessions](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)
+are useful precedents.
+
 ## P0 · Shipped here
 
 - **Find the right tool.** Filter by grants first, search large catalogs

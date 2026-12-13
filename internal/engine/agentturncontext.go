@@ -39,13 +39,17 @@ const (
 
 // turnContext is one rendered block and the records it names.
 type turnContext struct {
-	text    string
-	records []any
-	effort  string
+	text     string
+	records  []any
+	effort   string
+	autonomy string
 }
 
 // stamp writes the block onto a message row's properties.
 func (tc turnContext) stamp(props map[string]any) {
+	if tc.autonomy != "" {
+		props["autonomy"] = tc.autonomy
+	}
 	if tc.effort != "" {
 		props["effort"] = tc.effort
 	}
@@ -206,6 +210,7 @@ func (ds *dataset) chatTurnContext(ctx context.Context, ag *vocabulary.Agent, in
 	}
 	tc := renderTurnContext(at, loc, about)
 	tc.effort = in.Effort
+	tc.autonomy = in.Autonomy
 	return tc, nil
 }
 

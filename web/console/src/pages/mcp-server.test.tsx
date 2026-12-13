@@ -413,6 +413,100 @@ describe("MCPServerNewPage", () => {
 })
 
 describe("MCPServerDetailPage", () => {
+  it.each(["sandbox", "ashby"])(
+    "limits %s to tools granted to a specific agent",
+    async (preset) => {
+      const sandbox = preset === "sandbox"
+      const tool = sandbox ? "run_script" : "search_candidates"
+      const agent = "substrate.reamde.dev/assistant/moss"
+      Object.assign(serverRecord.properties, {
+        preset,
+        policy: { mode: "readwrite" },
+        discoveredTools: [{ name: tool }, { name: "workspace_publish" }],
+      })
+      const fallback = globalThis.fetch
+      let registered = false
+      vi.stubGlobal(
+        "fetch",
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = new URL(String(input), "https://example.test")
+          if (url.pathname.endsWith("/.well-known/substrate/server.json"))
+            return Response.json({
+              features: [{ name: "agents", revision: 11 }],
+            })
+          if (
+            url.pathname.endsWith("/api/v1/records") &&
+            url.searchParams.has("filter")
+          ) {
+            const kind = JSON.parse(url.searchParams.get("filter") ?? "{}")
+              .kinds[0]
+            const records = kind.endsWith("/core/agent")
+              ? [{ ...serverRecord, kind, id: agent }]
+              : kind.endsWith("/llm/environment") && registered
+                ? [{ ...serverRecord, kind, properties: { enabled: true } }]
+                : []
+            return Response.json({ records, head: 1 })
+          }
+          if (
+            init?.method === (sandbox ? "PUT" : "PATCH") &&
+            url.pathname.endsWith(
+              sandbox
+                ? "/llm/environment/srv-ashby"
+                : "/llm/mcpserver/srv-ashby"
+            )
+          ) {
+            const body = JSON.parse(String(init?.body))
+            registered = true
+            if (!sandbox)
+              serverRecord = {
+                ...serverRecord,
+                properties: { ...serverRecord.properties, ...body.properties },
+              }
+            writes.push({ method: init.method, url: url.pathname, body })
+            return Response.json(serverRecord)
+          }
+          return fallback(input, init)
+        }
+      )
+      renderPage(<MCPServerDetailPage />)
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: sandbox ? "Register environment" : "Require grants",
+        })
+      )
+      fireEvent.change(await screen.findByLabelText("Agent for connection"), {
+        target: { value: agent },
+      })
+      const field = await screen.findByRole("group", { name: "Allowed tools" })
+      fireEvent.click(within(field).getByLabelText(tool))
+      if (sandbox)
+        fireEvent.click(
+          within(field).getByLabelText("Allow run_script in Auto")
+        )
+      expect(
+        within(field).queryByLabelText("Allow workspace_publish in Auto")
+      ).toBeNull()
+      fireEvent.click(
+        within(field).getByRole("button", { name: "Grant access" })
+      )
+      await waitFor(() => expect(writes).toHaveLength(2))
+      expect(writes[0].body).toMatchObject({
+        properties: sandbox
+          ? { provider: serverRecord.id, lifecycle: "ondemand", enabled: true }
+          : { requireGrant: true },
+      })
+      expect(writes[1].body).toMatchObject({
+        kind: "substrate.reamde.dev/llm/grant",
+        properties: {
+          agent,
+          provider: serverRecord.id,
+          tools: [tool],
+          automatic: sandbox ? [tool] : [],
+        },
+      })
+    }
+  )
+
   it("shows reads and approvals in read-write mode and saves connection details separately", async () => {
     Object.assign(serverRecord.properties, {
       policy: {

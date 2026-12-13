@@ -1,0 +1,247 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/geoah/substrate/internal/mcp"
+	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/vocabulary"
+)
+
+func provisionRecipe(t *testing.T) (*dataset, *fakeLLM, *atomic.Int32) {
+	t.Helper()
+	ds, fake, _ := provisionMCPAgent(t)
+	var calls atomic.Int32
+	mountTestSandbox(t, ds, mcp.Tool{Name: "run_script", Input: map[string]any{"type": "object"}, Run: func(_ context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
+		calls.Add(1)
+		if strings.Contains(string(raw), "_scope") {
+			t.Error("disposable script received private scope")
+		}
+		return map[string]any{"output": "450 g", "exitCode": 0, "truncated": false}, nil
+	}})
+	if _, err := ds.Put(t.Context(), substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMEnvironment, ID: "demo", Properties: map[string]any{
+		"label": "Kitchen", "provider": "demo", "enabled": true, "lifecycle": "ondemand",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ds.Put(t.Context(), substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMGrant, ID: "kitchen", Properties: map[string]any{
+		"provider": "demo", "agent": mcpTestPackage + "/helper", "tools": []any{"run_script"}, "automatic": []any{"run_script"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	return ds, fake, &calls
+}
+
+func TestEnvironmentOrdinaryChat(t *testing.T) {
+	ds, fake, calls := provisionRecipe(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	const agent = mcpTestPackage + "/helper"
+	script := fakeTurn{calls: []fakeCall{{"mcp_demo_run_script", `{"script":"echo $((150 * 3)) g"}`}}}
+	fake.script("mcp", script, fakeTurn{content: "450 g"}, script, fakeTurn{content: "450 g"}, script, fakeTurn{content: "Waiting"}, fakeTurn{content: "Revoked"})
+	in := substrate.ChatInput{Message: "Triple my recipe", MessageID: "recipe1", Autonomy: "auto"}
+	first, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 1 || len(approvalsOf(t, ds, first.Thread)) != 0 {
+		t.Fatalf("automatic script did not run once: %+v", threadMessages(t, ds, first.Thread))
+	}
+	in.Autonomy = "ask"
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, in, nil); !errors.Is(err, substrate.ErrMessageIDTaken) {
+		t.Fatalf("changed retry: %v", err)
+	}
+	in = substrate.ChatInput{Message: "Check again", Thread: first.Thread}
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, in, nil); err != nil {
+		t.Fatal(err)
+	}
+	rows := func(kind string, n int) []*erow {
+		t.Helper()
+		r, err := ds.liveRowsOf(ctx, kind)
+		if err != nil || len(r) != n {
+			t.Fatalf("%s: got %d, want %d: %v; messages %v", kind, len(r), n, err, threadMessages(t, ds, first.Thread))
+		}
+		return r
+	}
+	w := rows(vocabulary.KindLLMWorkspace, 1)[0]
+	if propRefID(w.Props["thread"]) != first.Thread || propRefID(w.Props["environment"]) != "demo" {
+		t.Fatalf("wrong workspace: %v", w.Props)
+	}
+	for _, task := range rows(vocabulary.KindLLMTask, 2) {
+		if propRefID(task.Props["workspace"]) != w.ID || propString(task, "phase") != "completed" {
+			t.Fatal(task.Props)
+		}
+	}
+	for _, art := range rows(vocabulary.KindLLMArtifact, 2) {
+		if propString(art, "output") != "450 g" || propRefID(art.Props["task"]) == "" {
+			t.Fatal(art.Props)
+		}
+	}
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, typeThread, first.Thread, substrate.PatchInput{Properties: map[string]any{"autonomy": "auto"}}); !errors.Is(err, substrate.ErrForbidden) {
+		t.Fatalf("direct change: %v", err)
+	}
+	in.Autonomy = "read"
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, in, nil); err != nil {
+		t.Fatal(err)
+	}
+	cards := approvalsOf(t, ds, first.Thread)
+	if len(cards) != 1 || calls.Load() != 2 {
+		t.Fatalf("read mode: %d cards, %d calls", len(cards), calls.Load())
+	}
+	if _, err := ds.Delete(ctx, substrate.ActorPerson, vocabulary.KindLLMGrant, "kitchen", substrate.DeleteInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := decideApproval(t, ds, substrate.ActorPerson, cards[0].ID, approvalApproved); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "revoked grant refusal", func() bool { return approvalRow(t, ds, cards[0].ID).States[propApprovalState] == approvalFailed })
+	if calls.Load() != 2 {
+		t.Fatal("revoked operation ran")
+	}
+}
+
+func TestEnvironmentOwnerBoundaries(t *testing.T) {
+	ds, _, _ := provisionRecipe(t)
+	ctx := t.Context()
+	patch := func(kind, id string, props map[string]any) error {
+		_, err := ds.Patch(ctx, substrate.ActorPerson, kind, id, substrate.PatchInput{Properties: props})
+		return err
+	}
+	if err := patch(vocabulary.KindLLMGrant, "kitchen", map[string]any{"automatic": []any{"workspace_publish"}}); err == nil {
+		t.Fatal("enabled automatic publication")
+	}
+	if err := patch(vocabulary.KindLLMEnvironment, "demo", map[string]any{"lifecycle": "persistent"}); err == nil {
+		t.Fatal("enabled an unimplemented host")
+	}
+	if _, err := ds.Patch(ctx, substrate.Actor("agent:~:test:helper"), vocabulary.KindLLMGrant, "kitchen", substrate.PatchInput{Properties: map[string]any{"tools": []any{"workspace_publish"}}}); err == nil {
+		t.Fatal("agent widened own access")
+	}
+	ag, err := ds.registry().ResolveAgent(mcpTestPackage + "/helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := agentLoop{ds: ds, ag: ag, threadID: "recipe"}
+	ctx = substrate.WithOnBehalfOf(ctx, substrate.ActorPerson)
+	live := func() bool { _, _, err := l.liveMCPTool(ctx, "demo", "run_script"); return err == nil }
+	if !live() {
+		t.Fatal("registered tool missing")
+	}
+	if err := patch(vocabulary.KindLLMMCPServer, "demo", map[string]any{"url": "https://moved.example.test/mcp"}); err != nil {
+		t.Fatal(err)
+	}
+	if live() {
+		t.Fatal("changed connection inherited the grant")
+	}
+}
+
+func TestAutonomyHoldsNativeRead(t *testing.T) {
+	ds, fake, _ := provisionMCPAgent(t)
+	mustPatchInternal(t, ds, kindAgent, mcpTestPackage+"/helper", map[string]any{
+		"tools":       []any{map[string]any{"function": vocabulary.HostFunctionQuery}},
+		"permissions": map[string]any{"reads": map[string]any{"kinds": []any{vocabulary.KindLLMMCPServer}}},
+	})
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	fake.script("mcp", fakeTurn{calls: []fakeCall{{"query", `{"first":5}`}}}, fakeTurn{content: "Waiting."}, fakeTurn{content: "Found it."})
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, mcpTestPackage+"/helper", substrate.ChatInput{Message: "Show me the connections", Autonomy: "ask"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards := approvalsOf(t, ds, res.Thread)
+	if len(cards) != 1 || intFrom(cards[0].Props["readShare"]) < 1 {
+		t.Fatalf("query was not held: %v", threadMessages(t, ds, res.Thread))
+	}
+	if err := decideApproval(t, ds, substrate.ActorPerson, cards[0].ID, approvalApproved); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "approved native read", func() bool { return len(decidedRows(t, ds, res.Thread)) > 0 })
+	row := approvalRow(t, ds, cards[0].ID)
+	if row.States[propApprovalState] != approvalDone || !strings.Contains(toolJSON(row.Props["output"]), "demo") {
+		t.Fatal(row.Props)
+	}
+}
+
+func TestConnectionGrantWithoutEnvironment(t *testing.T) {
+	ds, fake, calls := provisionMCPAgent(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	const agent = mcpTestPackage + "/helper"
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindLLMMCPServer, "demo", substrate.PatchInput{Properties: map[string]any{"requireGrant": true}}); err != nil {
+		t.Fatal(err)
+	}
+	ag, err := ds.registry().ResolveAgent(agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := agentLoop{ds: ds, ag: ag, threadID: "own"}
+	live := func(name string) bool { _, _, err := l.liveMCPTool(ctx, "demo", name); return err == nil }
+	if live("list_issues") {
+		t.Fatal("tool available without a grant")
+	}
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMGrant, ID: "support", Properties: map[string]any{
+		"provider": "demo", "agent": agent, "tools": []any{"list_issues"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if !live("list_issues") || live("create_issue") {
+		t.Fatal("wrong granted tools")
+	}
+	fake.script("mcp", fakeTurn{calls: []fakeCall{{"mcp_demo_list_issues", `{}`}}}, fakeTurn{content: "Waiting"}, fakeTurn{content: "Done"})
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, substrate.ChatInput{Message: "List issues", Autonomy: "ask"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards := approvalsOf(t, ds, res.Thread)
+	if len(cards) != 1 {
+		t.Fatalf("read not held: %v", threadMessages(t, ds, res.Thread))
+	}
+	if err := decideApproval(t, ds, substrate.ActorPerson, cards[0].ID, approvalApproved); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "connection read", func() bool { return len(decidedRows(t, ds, res.Thread)) > 0 })
+	out := toolJSON(approvalRow(t, ds, cards[0].ID).Props["output"])
+	if !strings.Contains(out, "ran list_issues") || strings.Contains(out, "mcp-secret-token-xyz") || calls.Load() != 0 {
+		t.Fatal("wrong result or credentials in output")
+	}
+	if _, err := ds.Delete(ctx, substrate.ActorPerson, vocabulary.KindLLMGrant, "support", substrate.DeleteInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if live("list_issues") {
+		t.Fatal("revoked tool remained available")
+	}
+}
+
+func TestEnvironmentTaskReceipts(t *testing.T) {
+	ds, _, _ := provisionRecipe(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	ag, err := ds.registry().ResolveAgent(mcpTestPackage + "/helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: "demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := agentLoop{ds: ds, ag: ag, actor: substrate.Actor(ag.Actor()), threadID: "planning"}
+	record := func(op, content string) {
+		t.Helper()
+		if err := l.recordWorkspace(ctx, row, op, map[string]any{"task": "plan", "goal": "Scale the menu"}, content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record("workspace_open", `{"task":"plan","revision":1,"phase":"active"}`)
+	record("workspace_checkpoint", `{"revision":2,"completed":"Scaled","next":"Check units","phase":"active"}`)
+	record("workspace_check", `{"revision":3,"verified":true,"exitCode":0,"output":"Matches"}`)
+	record("workspace_checkpoint", `{"revision":2,"completed":"Stale","phase":"active"}`)
+	tasks, err := l.threadTasks(ctx)
+	if err != nil || len(tasks) != 1 || tasks[0]["phase"] != "checked" || tasks[0]["completed"] != "Scaled" || tasks[0]["artifact"] != "Matches" {
+		t.Fatalf("checkpoint: %v, %v", tasks, err)
+	}
+	record("run_script", `{"output":"No status"}`)
+	tasks, err = l.threadTasks(ctx)
+	if err != nil || len(tasks) != 2 || tasks[0]["phase"] != "unknown" {
+		t.Fatalf("unknown exit: %v %v", tasks, err)
+	}
+}

@@ -57,7 +57,8 @@ data:
   # version 12: update seeded Gemini Live model record to
   # gemini-2.5-flash-native-audio-latest.
   # version 13: seed Gemini 4 Live alongside the earlier audio model.
-  version: 13
+  # Version 14 adds environments, grants and records of workspace activity.
+  version: 14
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

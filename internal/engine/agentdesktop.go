@@ -127,7 +127,11 @@ func (ds *dataset) stopApprovedDesktop(ctx context.Context, row *erow) error {
 	if !ok {
 		return errors.New("desktop start tool is gone")
 	}
-	original := mcpServerForAgent(server, ag).resolve(start)
+	access, err := l.executionServer(ctx, server, ag, nil)
+	if err != nil {
+		return err
+	}
+	original := access.resolve(start)
 	if original == nil || original.targetDigest != target["targetDigest"] {
 		return errors.New("desktop connection or permission changed")
 	}

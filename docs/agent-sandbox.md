@@ -1,8 +1,8 @@
 # Run an approved script in a disposable workspace
 
 The optional `substrate-sandbox` worker is a separate MCP server for one
-owner. Install it to let Moss try a small build, run a test or check a
-calculation. Each script starts with an empty workspace. The result carries
+owner. Install it to let an authorized agent check a calculation, process
+a small dataset or run a test in any conversation. Each script starts with an empty workspace. The result carries
 an exit code, combined output and a truncation flag. A nonzero exit code
 means the command failed even when the MCP request succeeded.
 
@@ -43,10 +43,34 @@ bin/substrate-sandbox
    worker's HTTPS URL ending in `/mcp` and its bearer token. Refresh tools.
    Read-only mode offers `sandbox_info` alone. Change to **Read and write**
    to offer `run_script` to agents with external tool access. The sandbox
-   preset always requires approval of the exact script. Voice can decline
+   preset requires approval of the exact script by default. Voice can decline
    a script. To approve, open its card in chat. Review the server,
    script and any data it contains before approving. A custom MCP connection
    to the same URL would use its own policy.
+
+### Register an environment
+
+Choose **Register environment** on the connection to require a separate
+[grant per agent](agents.md#work-across-turns). Choose the agent and
+select the tool names. This step removes access until you grant it.
+Pausing the environment suspends new calls while retaining its grants.
+Revoking a grant removes that agent's access. The registration id is the
+connection id. Only `ondemand` is enabled. The `persistent` lifecycle
+reserves a place for a future host daemon and must remain disabled.
+
+For `run_script`, `workspace_open` and `workspace_check`, you can also
+select **Allow in Auto**. That gives a standing approval for the operation
+only in chats where you choose **Auto**. Review the worker's isolation and
+data access before enabling it. An explicit required review on the server
+still wins. Publishing, discarding a draft, starting a desktop and acting
+on it still require individual review.
+
+The workspace is created on the first recorded worker operation. Two
+calculations in a chat share a workspace record and have separate tasks
+and outputs. Each script still starts with an empty directory. A project
+draft keeps one task through successive checkpoints and checks. Keeping
+a record in Substrate does not extend the worker's file retention.
+The other review choices are in [tool review](agents.md#tool-review).
 
 ### Use the function runner for scripts
 
@@ -157,7 +181,7 @@ persisting it. A different task cannot replace a live draft.
 | `workspace_read`, `workspace_diff` | List paths, page through UTF-8 text or inspect the patch. |
 | `workspace_edit` | Replace one unique substring, write a file or remove it in the private draft. This clears previous verification. |
 | `workspace_checkpoint` | Save completed steps, supporting evidence and the next step. |
-| `workspace_check` | Approve the configured command and image in chat. Run offline. Retain the result, and a build artifact by SHA-256 on success. |
+| `workspace_check` | Run the configured command and image offline after approval or standing consent. Retain the result, and a build artifact by SHA-256 on success. |
 | `workspace_publish` | Review the base, full patch, title and body in chat. Approving creates a branch and a PR. |
 | `workspace_close` | Approve deletion of the private draft and artifacts. The remote branch and PR remain. |
 

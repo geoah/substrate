@@ -92,6 +92,9 @@ func (ds *dataset) queueMessage(ctx context.Context, actor substrate.Actor, ag *
 	if l == nil || l.hub == nil || l.in.mode != agentModeChat {
 		return nil, nil
 	}
+	if in.Autonomy != "" {
+		return nil, fmt.Errorf("%w: change tool review when the active turn has finished", substrate.ErrThreadBusy)
+	}
 	if l.ag.Identity() != ag.Identity() {
 		return nil, fmt.Errorf("%w: thread %s belongs to agent %q — open a new thread", substrate.ErrValidation, in.Thread, l.ag.Identity())
 	}

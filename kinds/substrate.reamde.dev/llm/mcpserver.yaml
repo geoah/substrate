@@ -11,7 +11,7 @@ data:
   description: >-
     A remote MCP server providing tools to agents: endpoint, transport, sealed
     auth credentials, safety policy, and cached discovered tools.
-  version: 2
+  version: 3
   purpose: internal
   names:
     singular: mcpserver
@@ -23,6 +23,10 @@ data:
     preset:
       type: string
       description: curated preset identifier (e.g. ashby, granola, custom)
+    requireGrant:
+      type: bool
+      description: limit this connection to agents with a live grant for the
+        tool
     enabled:
       type: bool
       default: true

@@ -78,11 +78,12 @@ const (
 	// record 0254). Absent is no approval.
 	FunctionApprovalRequired = "required"
 
-	HostFunctionQuery   = PackageCore + "/query"
-	HostFunctionPropose = PackageCore + "/propose"
-	HostFunctionWrite   = PackageCore + "/write"
-	HostFunctionAsk     = PackageCore + "/ask"
-	HostFunctionWait    = PackageCore + "/wait"
+	HostFunctionQuery      = PackageCore + "/query"
+	HostFunctionPropose    = PackageCore + "/propose"
+	HostFunctionWrite      = PackageCore + "/write"
+	HostFunctionAsk        = PackageCore + "/ask"
+	HostFunctionWait       = PackageCore + "/wait"
+	HostFunctionThreadTask = PackageCore + "/threadtask"
 	// HostFunctionVocabulary is the one host function that writes
 	// declarations: a batch of them, through the apply door's admission.
 	HostFunctionVocabulary = PackageCore + "/vocabulary"

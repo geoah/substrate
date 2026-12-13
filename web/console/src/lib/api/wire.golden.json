@@ -648,6 +648,7 @@
     "trigger": true
   },
   "ChatRequest": {
+    "autonomy": false,
     "context": false,
     "effort": false,
     "message": true,

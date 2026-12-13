@@ -1,0 +1,347 @@
+import { useState } from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+
+import { SectionHead } from "@/components/identity/section-head"
+import { Button } from "@/components/ui/button"
+import { agentName } from "@/lib/agent-chat"
+import { agentsQueryOptions, CHAT_AUTONOMY_REVISION } from "@/lib/api/agents"
+import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
+import {
+  createRecord,
+  patchRecord,
+  recordsQueryOptions,
+} from "@/lib/api/records"
+import { deleteRecord } from "@/lib/api/sync"
+import type { SubstrateRecord } from "@/lib/api/types"
+import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/core-kinds"
+import type { MCPServerDetails } from "@/lib/mcp-providers"
+import { refId } from "@/lib/tools"
+
+const pkg = { authority: CORE_AUTHORITY, package: LLM_PACKAGE_NAME }
+const automatable = new Set(["run_script", "workspace_open", "workspace_check"])
+
+export function ConnectionAccess({
+  server,
+  record,
+}: {
+  server: MCPServerDetails
+  record: SubstrateRecord
+}) {
+  const discovery = useQuery(discoveryQueryOptions)
+  if (!hasFeature(discovery.data, "agents", CHAT_AUTONOMY_REVISION)) return null
+  return server.preset === "sandbox" ? (
+    <EnvironmentSettings key={server.id} server={server} />
+  ) : (
+    <AccountAccess key={server.id} server={server} record={record} />
+  )
+}
+
+function AccountAccess({
+  server,
+  record,
+}: {
+  server: MCPServerDetails
+  record: SubstrateRecord
+}) {
+  const client = useQueryClient()
+  const managed = record.properties.requireGrant === true
+  const enable = useMutation({
+    mutationFn: () =>
+      patchRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "mcpserver", server.id, {
+        properties: { requireGrant: true },
+        ifVersion: record.version,
+      }),
+    onSuccess: () =>
+      client.invalidateQueries({
+        queryKey: [
+          "record",
+          CORE_AUTHORITY,
+          LLM_PACKAGE_NAME,
+          "mcpserver",
+          server.id,
+        ],
+      }),
+  })
+  return (
+    <section aria-labelledby="account-access">
+      <SectionHead
+        id="account-access"
+        title="Agent access"
+        actions={
+          !managed && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={enable.isPending}
+              onClick={() => enable.mutate()}
+            >
+              Require grants
+            </Button>
+          )
+        }
+      />
+      <p className="max-w-prose text-[13px] text-muted-foreground">
+        {managed
+          ? "Choose which tools each agent can use with this account. Credentials stay on the server. The agent and connection must also allow the tool."
+          : "Eligible agents can currently use this connection. Requiring grants blocks access for all agents until you grant specific tools."}
+      </p>
+      {enable.error && <p role="alert">{enable.error.message}</p>}
+      {managed && <AgentGrants server={server} />}
+    </section>
+  )
+}
+
+function EnvironmentSettings({ server }: { server: MCPServerDetails }) {
+  const client = useQueryClient()
+  const environments = useQuery(
+    recordsQueryOptions({
+      ...pkg,
+      name: "environment",
+      filter: { ids: [server.id] },
+    })
+  )
+  const environment = environments.data?.records[0]
+  const enabled = environment?.properties.enabled === true
+  const save = useMutation({
+    mutationFn: () =>
+      environment
+        ? patchRecord(
+            CORE_AUTHORITY,
+            LLM_PACKAGE_NAME,
+            "environment",
+            server.id,
+            {
+              properties: { enabled: !enabled },
+              ifVersion: environment.version,
+            }
+          )
+        : createRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "environment", {
+            id: server.id,
+            properties: {
+              label: server.label || server.id,
+              provider: server.id,
+              lifecycle: "ondemand",
+              enabled: true,
+            },
+          }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["records"] }),
+  })
+  return (
+    <section aria-labelledby="environment-access">
+      <SectionHead
+        id="environment-access"
+        title="On-demand environment"
+        hint={environment ? (enabled ? "Enabled" : "Paused") : undefined}
+        actions={
+          environments.isSuccess && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={save.isPending}
+              onClick={() => save.mutate()}
+            >
+              {environment
+                ? enabled
+                  ? "Pause environment"
+                  : "Enable environment"
+                : "Register environment"}
+            </Button>
+          )
+        }
+      />
+      {environments.isError || save.error ? (
+        <p role="alert">{(save.error ?? environments.error)?.message}</p>
+      ) : null}
+      {environment ? (
+        <>
+          <p className="text-[13px] text-muted-foreground">
+            Any chat can use these tools. Each agent also needs access to this
+            MCP server. Server restrictions still apply.
+          </p>
+          <AgentGrants server={server} />
+        </>
+      ) : (
+        <p className="max-w-prose text-[13px] text-muted-foreground">
+          Registration immediately limits this worker to the agents and tools
+          you grant here. All agents lose access until you add a grant.
+        </p>
+      )}
+    </section>
+  )
+}
+
+function AgentGrants({ server }: { server: MCPServerDetails }) {
+  const agents = useQuery(agentsQueryOptions())
+  const grants = useQuery(
+    recordsQueryOptions({
+      ...pkg,
+      name: "grant",
+      filter: {
+        referencing: {
+          property: "provider",
+          ref: `${CORE_AUTHORITY}/${LLM_PACKAGE_NAME}/mcpserver/${server.id}`,
+        },
+      },
+      first: 200,
+    })
+  )
+  const [agent, setAgent] = useState("")
+  if (agents.error || grants.error)
+    return <p role="alert">{(agents.error ?? grants.error)?.message}</p>
+  if (!agents.data || !grants.data) return null
+  const grant = grants.data.records.find(
+    (g) => refId(g.properties.agent) === agent
+  )
+  return (
+    <div className="mt-3 space-y-3">
+      <label className="flex flex-wrap items-center gap-2 text-sm">
+        Agent
+        <select
+          aria-label="Agent for connection"
+          className="max-w-full rounded-md border bg-background px-2 py-1.5"
+          value={agent}
+          onChange={(event) => setAgent(event.target.value)}
+        >
+          <option value="">Choose an agent</option>
+          {agents.data.records.map((a) => (
+            <option key={a.id} value={a.id}>
+              {agentName(a.id)}
+              {grants.data.records.some(
+                (g) => refId(g.properties.agent) === a.id
+              )
+                ? " (granted)"
+                : ""}{" "}
+              · {a.id}
+            </option>
+          ))}
+        </select>
+      </label>
+      {agent && (
+        <GrantForm
+          key={`${agent}/${grant?.id}/${grant?.version}`}
+          server={server}
+          agent={agent}
+          grant={grant}
+        />
+      )}
+    </div>
+  )
+}
+
+function toolNames(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((x): x is string => typeof x === "string")
+    : []
+}
+
+function GrantForm({
+  server,
+  agent,
+  grant,
+}: {
+  server: MCPServerDetails
+  agent: string
+  grant?: SubstrateRecord
+}) {
+  const client = useQueryClient()
+  const [tools, setTools] = useState(() => toolNames(grant?.properties.tools))
+  const [automatic, setAutomatic] = useState(() =>
+    toolNames(grant?.properties.automatic)
+  )
+  const names = [
+    ...new Set([
+      ...server.discoveredTools.map((t) => t.name),
+      ...toolNames(grant?.properties.tools),
+    ]),
+  ].sort()
+  const save = useMutation({
+    mutationFn: async (revoke: boolean) => {
+      if (grant && revoke) {
+        await deleteRecord(grant)
+        return
+      }
+      const properties = { tools, automatic }
+      if (grant)
+        await patchRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "grant", grant.id, {
+          properties,
+          ifVersion: grant.version,
+        })
+      else
+        await createRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "grant", {
+          properties: { ...properties, agent, provider: server.id },
+        })
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: ["records"] }),
+  })
+  function toggle(list: string[], name: string, checked: boolean) {
+    return checked ? [...list, name] : list.filter((x) => x !== name)
+  }
+  return (
+    <fieldset disabled={save.isPending} className="space-y-2">
+      <legend className="mb-1 text-sm font-medium">Allowed tools</legend>
+      {server.preset === "sandbox" && (
+        <p className="max-w-prose text-[13px] text-muted-foreground">
+          Allow in Auto gives standing permission to run that operation when you
+          choose Auto in a chat. Publishing and desktop actions always need
+          review.
+        </p>
+      )}
+      <div className="divide-y">
+        {names.map((name) => (
+          <div
+            key={name}
+            className="flex flex-wrap items-center justify-between gap-2 py-2 text-[13px]"
+          >
+            <label className="flex min-w-0 items-center gap-2">
+              <input
+                type="checkbox"
+                checked={tools.includes(name)}
+                onChange={(event) => {
+                  setTools(toggle(tools, name, event.target.checked))
+                  if (!event.target.checked)
+                    setAutomatic(toggle(automatic, name, false))
+                }}
+              />
+              <code className="[overflow-wrap:anywhere]">{name}</code>
+            </label>
+            {server.preset === "sandbox" &&
+              automatable.has(name) &&
+              tools.includes(name) && (
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    aria-label={`Allow ${name} in Auto`}
+                    checked={automatic.includes(name)}
+                    onChange={(event) =>
+                      setAutomatic(
+                        toggle(automatic, name, event.target.checked)
+                      )
+                    }
+                  />
+                  Allow in Auto
+                </label>
+              )}
+          </div>
+        ))}
+      </div>
+      {!names.length && (
+        <p className="text-sm">Refresh the connection to discover tools.</p>
+      )}
+      {save.error && <p role="alert">{save.error.message}</p>}
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          disabled={!tools.length}
+          onClick={() => save.mutate(false)}
+        >
+          {grant ? "Save grant" : "Grant access"}
+        </Button>
+        {grant && (
+          <Button size="sm" variant="outline" onClick={() => save.mutate(true)}>
+            Revoke access
+          </Button>
+        )}
+      </div>
+    </fieldset>
+  )
+}

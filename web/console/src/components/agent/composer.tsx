@@ -16,6 +16,7 @@ import {
   ChevronDownIcon,
   MicIcon,
   MicOffIcon,
+  ShieldCheckIcon,
   SquareIcon,
   XIcon,
 } from "lucide-react"
@@ -45,6 +46,81 @@ const EFFORTS = [
   { value: "medium", label: "Medium", hint: "Research across several sources" },
   { value: "high", label: "High", hint: "Longer tasks that may cost more" },
 ] as const
+
+const REVIEW = [
+  {
+    value: "default",
+    label: "Default",
+    hint: "Use each tool’s usual review rules",
+  },
+  {
+    value: "ask",
+    label: "Ask every time",
+    hint: "Review reads and changes before they run",
+  },
+  {
+    value: "read",
+    label: "Ask before writes",
+    hint: "Let the agent read without asking",
+  },
+  {
+    value: "auto",
+    label: "Auto",
+    hint: "Allow granted actions. Required reviews still apply.",
+  },
+] as const
+
+function ReviewMenu({
+  choice,
+  onPick,
+}: {
+  choice: ChatRequest["autonomy"]
+  onPick: (choice: ChatRequest["autonomy"]) => void
+}) {
+  const selected = REVIEW.find((item) => item.value === choice) ?? REVIEW[0]
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        className={cn(
+          buttonVariants({ variant: "ghost", size: "xs" }),
+          selected.value === "default" && "text-muted-foreground"
+        )}
+        aria-label={`Tool review for this chat, ${selected.label}`}
+        title={selected.label}
+      >
+        <ShieldCheckIcon />
+        <span className={selected.value === "auto" ? "" : "hidden sm:inline"}>
+          {selected.value === "default" ? "Review" : selected.label}
+        </span>
+        <ChevronDownIcon className="hidden sm:block" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="end" className="w-64">
+        <DropdownMenuRadioGroup
+          value={selected.value}
+          onValueChange={(value) =>
+            onPick(REVIEW.find((item) => item.value === value)?.value)
+          }
+        >
+          <DropdownMenuLabel>Tool review for this chat</DropdownMenuLabel>
+          {REVIEW.map(({ value, label, hint }) => (
+            <DropdownMenuRadioItem key={value} value={value} className="py-1.5">
+              <span>
+                {label}
+                <span className="block text-xs text-muted-foreground">
+                  {hint}
+                </span>
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <p className="px-2 py-1 text-xs text-muted-foreground">
+          Applies when you send your next message.
+        </p>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
 function EffortMenu({
   effort,
@@ -97,6 +173,8 @@ export function Composer({
   onSend,
   effort,
   onPickEffort,
+  autonomy,
+  onPickAutonomy,
   agentId,
   agents,
   secondaryAgents,
@@ -125,6 +203,8 @@ export function Composer({
   value: string
   onChange: (value: string) => void
   onSend: () => void
+  autonomy?: ChatRequest["autonomy"]
+  onPickAutonomy?: (value: ChatRequest["autonomy"]) => void
   effort?: ChatRequest["effort"]
   onPickEffort?: (value: ChatRequest["effort"]) => void
   agentId?: string
@@ -309,6 +389,9 @@ export function Composer({
             </span>
           ) : null}
           <span className="flex-1" />
+          {onPickAutonomy && !voiceActive && !busy && !queues && (
+            <ReviewMenu choice={autonomy} onPick={onPickAutonomy} />
+          )}
           {onPickEffort && !voiceActive && !busy && !queues && (
             <EffortMenu effort={effort} onPick={onPickEffort} />
           )}

@@ -50,6 +50,8 @@ type resolvedMCPTool struct {
 	serverID       string
 	serverLabel    string
 	sandbox        bool
+	registered     bool
+	automatic      bool
 	targetDigest   string
 	remoteName     string
 	description    string
@@ -432,13 +434,17 @@ func (l *agentLoop) addMCPTools(ctx context.Context) error {
 	for name := range l.byName {
 		taken[name] = true
 	}
+	access := &connectionCatalog{grants: make(map[bool][]*erow)}
 	var catalog []*resolvedMCPTool
 	var prefixes []string
 	for _, row := range rows {
 		if !mcpServerEnabled(row) || propString(row, "status") != mcpStatusConnected {
 			continue
 		}
-		server := mcpServerForAgent(row, l.ag)
+		server, err := l.executionServer(ctx, row, l.ag, access)
+		if err != nil {
+			return err
+		}
 		if len(server.entries) == 0 {
 			continue
 		}
@@ -470,10 +476,12 @@ func (l *agentLoop) addMCPTools(ctx context.Context) error {
 }
 
 type agentMCPServer struct {
-	row     *erow
-	prefix  string
-	policy  map[string]any
-	entries []vocabulary.MCPToolsFrom
+	requiresGrant      bool
+	environment, grant *erow
+	row                *erow
+	prefix             string
+	policy             map[string]any
+	entries            []vocabulary.MCPToolsFrom
 }
 
 func mcpServerForAgent(row *erow, ag *vocabulary.Agent) agentMCPServer {
@@ -489,6 +497,9 @@ func mcpServerForAgent(row *erow, ag *vocabulary.Agent) agentMCPServer {
 // Discovery, a direct call and an approval must all find an allowing entry.
 // A missing selector is not an entry without an effect ceiling.
 func (s agentMCPServer) resolve(rt mcp.RemoteTool) *resolvedMCPTool {
+	if s.requiresGrant && (s.grant == nil || !slices.Contains(anyStrings(s.grant.Props["tools"]), rt.Name)) {
+		return nil
+	}
 	// A session can start only while an immediate stop is possible.
 	if propString(s.row, "preset") == "sandbox" && rt.Name == "desktop_start" {
 		stop, ok := findDiscoveredMCPTool(s.row, "desktop_stop")
@@ -517,6 +528,7 @@ func (s agentMCPServer) resolve(rt mcp.RemoteTool) *resolvedMCPTool {
 		}
 		return &resolvedMCPTool{
 			serverID: s.row.ID, serverLabel: label, remoteName: rt.Name,
+			registered: s.environment != nil, automatic: s.automatic(rt.Name),
 			sandbox:     propString(s.row, "preset") == "sandbox",
 			description: rt.Description, inputSchema: rt.InputSchema,
 			targetDigest: s.targetDigest(rt, effect, approval),
@@ -533,6 +545,13 @@ func (s agentMCPServer) resolve(rt mcp.RemoteTool) *resolvedMCPTool {
 // A background refresh of the same tool must not invalidate the card.
 func (s agentMCPServer) targetDigest(rt mcp.RemoteTool, effect, approval string) string {
 	raw, _ := json.Marshal([]any{mcpConnectionDigest(s.row), rt.Name, rt.InputSchema, effect, approval})
+	if s.grant != nil {
+		var version any
+		if s.environment != nil {
+			version = s.environment.Version
+		}
+		raw, _ = json.Marshal([]any{raw, version, s.grant.ID, s.grant.Version, s.automatic(rt.Name)})
+	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -673,7 +692,11 @@ func (l *agentLoop) liveMCPTool(ctx context.Context, serverID, name string) (*er
 	if err != nil {
 		return nil, nil, err
 	}
-	tool := mcpServerForAgent(row, ag).resolve(rt)
+	server, err := l.executionServer(ctx, row, ag, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	tool := server.resolve(rt)
 	if tool == nil {
 		return nil, nil, fmt.Errorf("mcp tool %q is blocked by policy on server %s", name, serverID)
 	}
@@ -710,7 +733,7 @@ func (l *agentLoop) dispatchMCPTool(ctx context.Context, c *toolRun, offered *re
 			}
 		}
 	}
-	if live.approval == vocabulary.FunctionApprovalRequired {
+	if l.reviewRemoteCall(ctx, live) {
 		return l.dispatchMCPApproval(ctx, c, live, args)
 	}
 	return l.callMCPTool(ctx, row, live, args)
@@ -764,6 +787,12 @@ func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMC
 		return toolError(err.Error()), false
 	}
 
+	if tool.registered {
+		if err := l.recordWorkspace(ctx, row, tool.remoteName, args, res.Content); err != nil {
+			l.ds.svc.log.Warn("workspace operation completed but history could not be saved", "tool", tool.remoteName, "error", err)
+			return toolError("Operation completed but its history could not be saved. Check status before retrying."), false
+		}
+	}
 	// A model call has a tally. The owner's stop already has the exact
 	// launch card and records its own outcome.
 	if l.in.tally != nil && tool.remoteName == "desktop_stop" && propString(row, "preset") == "sandbox" && res.Content == desktopStopReceipt {

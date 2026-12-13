@@ -1,0 +1,41 @@
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/llm/grant
+data:
+  authority: substrate.reamde.dev
+  package: llm
+  description: >-
+    The tools one agent may use on a connected account or environment. The
+    connection and agent may further restrict them.
+  purpose: internal
+  names:
+    singular: grant
+  displayTemplate: "{agent} on {provider}"
+  properties:
+    provider:
+      type: reference
+      kind: substrate.reamde.dev/llm/mcpserver
+      mustExist: true
+      required: true
+      description: the connection whose credential the server uses on this
+        agent’s behalf
+    agent:
+      type: reference
+      kind: substrate.reamde.dev/core/agent
+      mustExist: true
+      required: true
+      description: the agent allowed to use it
+    tools:
+      type: string
+      repeated: true
+      required: true
+      description: exact tool names to make available
+    binding:
+      type: string
+      description: fingerprint of the connection when the person granted access,
+        stamped by the engine
+    automatic:
+      type: string
+      repeated: true
+      description: eligible operations the owner allows to run without a card
+        in Auto

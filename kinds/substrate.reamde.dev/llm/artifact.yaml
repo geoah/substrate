@@ -1,0 +1,35 @@
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/llm/artifact
+data:
+  authority: substrate.reamde.dev
+  package: llm
+  description: >-
+    A saved output from a conversation task, with or without a workspace.
+  purpose: internal
+  names:
+    singular: artifact
+  displayTemplate: "{operation} #{localName}"
+  properties:
+    task:
+      type: reference
+      kind: substrate.reamde.dev/llm/task
+      required: true
+      description: the task that produced this result
+    operation:
+      type: string
+      required: true
+      description: the tool that produced it
+    digest:
+      type: string
+      required: true
+      description: SHA-256 of the tool result
+    output:
+      type: text
+      description: a bounded preview of the output
+    truncated:
+      type: bool
+      description: whether the tool or preview shortened the output
+    exitCode:
+      type: int
+      description: the program exit status when reported

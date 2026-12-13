@@ -356,7 +356,8 @@ var featureTable = []feature{
 	// `startedAt` and `finishedAt`, by the server's clock, and a tool row
 	// says the same in `ran`. Revision 9 adds optional chat effort.
 	// Revision 10 exposes desktop session expiry and owner stop requests on approvals.
-	{name: "agents", stability: substrate.StabilityExperimental, revision: 10, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 11 adds chat review modes, thread tasks and connection grants.
+	{name: "agents", stability: substrate.StabilityExperimental, revision: 11, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
 		"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",

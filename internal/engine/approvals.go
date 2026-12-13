@@ -48,7 +48,7 @@ const approvalInterrupted = "interrupted: the server stopped before the approved
 // approvalFrozen are the properties the loop stamps at creation: what the
 // owner read is what runs, so nothing changes them afterwards.
 var approvalFrozen = []string{
-	msgRelThread, "requestedIn", "agent", "function", "mcp", "tool", "toolCallId", "arguments", "writes",
+	msgRelThread, "requestedIn", "agent", "function", "mcp", "tool", "toolCallId", "arguments", "writes", "readShare",
 }
 
 // approvalRunProps are the properties only the engine's run of the call
@@ -156,9 +156,11 @@ func (l *agentLoop) dispatchApproval(ctx context.Context, c *toolRun, fn *vocabu
 			return toolError("input: " + err.Error()), false
 		}
 	}
-	if _, _, err := l.ds.admitCallable(ctx, fn.Package, fn.Identity()); err != nil {
+	_, release, err := l.ds.admitCallable(ctx, fn.Package, fn.Identity())
+	if err != nil {
 		return toolError(err.Error()), false
 	}
+	release()
 	id, err := newID()
 	if err != nil {
 		return toolError(err.Error()), false
@@ -175,6 +177,9 @@ func (l *agentLoop) dispatchApproval(ctx context.Context, c *toolRun, fn *vocabu
 		"toolCallId": c.call.ID,
 		"arguments":  arguments,
 		"writes":     stringsToAny(l.emit),
+	}
+	if c.readShare > 0 {
+		props["readShare"] = c.readShare
 	}
 	if root := l.rootThread(); root != l.threadID {
 		props["requestedIn"] = l.threadID
@@ -366,6 +371,9 @@ func (ds *dataset) runApprovedCall(ctx context.Context, row *erow) (out string, 
 	}
 	defer release()
 	run := &toolRun{}
+	if fn.IsHost() {
+		return l.runReviewedBuiltin(actx, row, fn, args)
+	}
 	out, ok = l.dispatchFunction(actx, run, fn, args)
 	return out, ok, run.changes
 }

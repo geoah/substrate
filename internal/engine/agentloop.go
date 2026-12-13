@@ -190,7 +190,9 @@ const listDefaultFirst = 20
 // agentInvocation is one loop entry: who is asked what, under which
 // delivery, how deep, and where the events stream.
 type agentInvocation struct {
-	mode string
+	// Tool review is inherited by child agents, independently of their budgets.
+	autonomy string
+	mode     string
 	// user is the first user message: the delivery envelope (JSON) on
 	// triggered runs, the human's text on chat, the caller's input on call
 	// and sub-agent invocations.
@@ -1813,6 +1815,10 @@ func (l *agentLoop) openThread(ctx context.Context) ([]llm.Message, error) {
 			"startedAt":  nowUTC().Format(time.RFC3339Nano),
 			"leaseUntil": l.leaseAt.Format(time.RFC3339Nano),
 		}
+		if l.in.parent == "" && l.in.turnContext.autonomy != "" {
+			l.in.autonomy = l.in.turnContext.autonomy
+			props["autonomy"] = l.in.autonomy
+		}
 		if l.in.parent != "" {
 			props[threadRelPare] = l.in.parent
 		}
@@ -2041,9 +2047,15 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 		l.openCost, _ = anyFloat(row.Props["costUSD"])
 		l.pinnedStored = row.Props[propThreadPinned]
 		t.claiming = true
-		if _, err = t.patch(eref{Kind: typeThread, ID: l.threadID}, substrate.PatchInput{Properties: map[string]any{
-			"status": threadRunning, "leaseUntil": l.leaseAt.Format(time.RFC3339Nano),
-		}}); err != nil {
+		props := map[string]any{"status": threadRunning, "leaseUntil": l.leaseAt.Format(time.RFC3339Nano)}
+		if l.in.parent == "" {
+			l.in.autonomy = propString(row, "autonomy")
+			if choice := l.in.turnContext.autonomy; choice != "" {
+				l.in.autonomy = choice
+				props["autonomy"] = choice
+			}
+		}
+		if _, err = t.patch(eref{Kind: typeThread, ID: l.threadID}, substrate.PatchInput{Properties: props}); err != nil {
 			return err
 		}
 		// The claim is that one patch: a later write of the thread in this
@@ -2182,21 +2194,7 @@ func (ds *dataset) threadRows(ctx context.Context, threadID string) ([]threadRow
 // re-derivation still owes the message kind's `thread` refs rows, the row's
 // own properties decide, as condReference falls back.
 func threadMessagesWhere(ctx context.Context, x dbx, b *builder, alias, threadID string) (string, error) {
-	pending, err := refsPending(ctx, x, []string{typeMessage}, msgRelThread)
-	if err != nil {
-		return "", err
-	}
-	if pending {
-		probe, err := json.Marshal(map[string]any{
-			msgRelThread: referenceValueOf(vocabulary.RecordPath(typeThread, threadID)),
-		})
-		if err != nil {
-			return "", err
-		}
-		return alias + `.props @> ` + b.arg(string(probe)) + `::jsonb`, nil
-	}
-	return refsAtSiteSQL(b, alias, nil, msgRelThread, true,
-		[]refTarget{{kind: typeThread, ids: []string{threadID}}}), nil
+	return threadRecordsWhere(ctx, x, b, alias, []string{typeMessage}, threadID)
 }
 
 func (l *agentLoop) putMessage(ctx context.Context, actor substrate.Actor, props map[string]any) error {
@@ -2428,7 +2426,7 @@ func (l *agentLoop) buildTools(ctx context.Context) error {
 		l.defs = append(l.defs, llm.Tool{Name: name, Description: description, Parameters: params})
 	}
 	openObject := map[string]any{"type": "object"}
-	for _, t := range l.ag.Tools {
+	for _, t := range l.threadTools() {
 		fn, err := l.ds.registry().ResolveFunction(t.Callable)
 		if err != nil {
 			return fmt.Errorf("%w: agent %s: tool %s: %w", substrate.ErrValidation, l.ag.Identity(), t.Name, err)
@@ -2694,6 +2692,9 @@ func formatBytes(n int) string {
 // the LLM transport itself fails the loop.
 func (l *agentLoop) dispatch(ctx context.Context, c *toolRun) (string, bool) {
 	tool, args := c.tool, c.args
+	if l.reviewLocalCall(c) {
+		return l.dispatchApproval(ctx, c, tool.fn, args)
+	}
 	switch {
 	case tool.builtin == vocabulary.AgentToolQuery:
 		return l.dispatchQuery(ctx, c, args)
@@ -2711,6 +2712,8 @@ func (l *agentLoop) dispatch(ctx context.Context, c *toolRun) (string, bool) {
 		return l.dispatchVocabulary(ctx, c, args)
 	case tool.builtin == vocabulary.AgentToolEdit:
 		return l.dispatchEdit(ctx, c, args)
+	case tool.builtin == vocabulary.AgentToolThreadTask:
+		return l.dispatchThreadTask(ctx, tool.fn, args)
 	case tool.builtin == vocabulary.AgentToolSchedule:
 		return l.dispatchSchedule(ctx, c, args)
 	case tool.builtin == mcpSearchBuiltin:
@@ -3817,7 +3820,7 @@ func (l *agentLoop) dispatchSubAgent(ctx context.Context, c *toolRun, sub *vocab
 	child := continued
 	outcome := &subagentOutcome{}
 	res, err := l.ds.runAgent(cctx, sub, agentInvocation{
-		mode: agentModeSubagent, user: input, notAfter: notAfter, outcome: outcome,
+		mode: agentModeSubagent, autonomy: l.in.autonomy, user: input, notAfter: notAfter, outcome: outcome,
 		parent: l.threadID, root: l.rootThread(), depth: depth, threadID: continued,
 		// A stop of the detached turn stops the child with it, and the
 		// child settles `stopped` on its own bounded writes.
