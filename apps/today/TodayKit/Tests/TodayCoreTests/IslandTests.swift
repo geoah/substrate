@@ -1730,7 +1730,15 @@ struct TaskProviderTests {
     }
 
     @Test func discoverReadOnlyInvestigator() async throws {
-        for model in ["reflection/Beam-1.0-501B-A23B", "unexpected"] {
+        let beam = "Beam-1.0-501B-A23B"
+        for (provider, model, allowed) in [
+            ("reflection", beam, true),
+            ("litellm", "reflection/" + beam, true),
+            ("reflection", "reflection/" + beam, false),
+            ("litellm", beam, false),
+            ("other", beam, false),
+            ("reflection", "unexpected", false),
+        ] {
             let stub = StubTransport()
             stub.on(
                 "GET", "/api/v1/substrate.reamde.dev/core/kind/~%2Fprep%2Fattachment",
@@ -1739,12 +1747,12 @@ struct TaskProviderTests {
                 "GET", "/api/v1/substrate.reamde.dev/core/agent/~%2Fprep%2Finvestigator",
                 json: """
                     {"id":"~/prep/investigator","kind":"substrate.reamde.dev/core/agent","properties":{
-                      "provider":{"ref":"substrate.reamde.dev/llm/provider/litellm"},"model":"\(model)",
+                      "provider":{"ref":"substrate.reamde.dev/llm/provider/\(provider)"},"model":"\(model)",
                       "tools":[{"function":{"ref":"substrate.reamde.dev/core/function/substrate.reamde.dev/core/query"}}]}}
                     """)
             let client = SubstrateClient(server: try #require(TodayFixtures.server), token: "test", transport: stub)
             let discovery = try await TodayReads.discover(client, now: TodayFixtures.at("11:30"))
-            #expect(discovery.investigator == (model != "unexpected"))
+            #expect(discovery.investigator == allowed)
         }
     }
 

@@ -171,10 +171,14 @@ enum TodayReads {
         if found.attachmentKind?.isEmpty == false,
             let investigator = try? await client.record("\(TodayKinds.authority)/core/agent", TodayKinds.investigator)
         {
+            // Older repositories still declare the LiteLLM alias. Match the exact pair the server chose.
+            let provider = investigator["provider"]?.referencePath
+            let model = investigator["model"]?.text
+            let direct = provider == "\(TodayKinds.authority)/llm/provider/reflection" && model == "Beam-1.0-501B-A23B"
+            let legacy = provider == "\(TodayKinds.authority)/llm/provider/litellm" && model == "reflection/Beam-1.0-501B-A23B"
             found.investigator =
-                investigator["model"]?.text == "reflection/Beam-1.0-501B-A23B"
+                (direct || legacy)
                 && investigator["hiddenFromChat"]?.bool != true
-                && investigator["provider"]?.referencePath == "\(TodayKinds.authority)/llm/provider/litellm"
                 && investigator["permissions"]?["writes"]?.array?.isEmpty != false
                 && investigator["toolsFrom"]?.array?.isEmpty != false
                 && investigator["tools"]?.array?.count == 1
