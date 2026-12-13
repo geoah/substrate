@@ -232,6 +232,18 @@ func TestVoiceTicketsCapabilitiesAndWebSockets(t *testing.T) {
 		t.Fatalf("unexpected interrupted frame: %s", string(intRaw))
 	}
 
+	// A server goodbye drains the final message, then closes the socket
+	// even when the microphone is silent and the client sends nothing.
+	sess.events <- substrate.VoiceServerFrame{JSON: []byte(`{"type":"session.ended"}`)}
+	_ = sess.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, raw, err := conn.ReadMessage(); err != nil || string(raw) != `{"type":"session.ended"}` {
+		t.Fatalf("missing goodbye: %s, %v", raw, err)
+	}
+	if _, _, err := conn.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseNormalClosure) {
+		t.Fatalf("server did not close voice socket normally: %v", err)
+	}
+
 	// 6. Idle /api/v1/voice/control with Bearer auth -> receives control event.
 	ctrlURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/voice/control"
 	hdr := http.Header{"Authorization": []string{"Bearer " + stubToken}}

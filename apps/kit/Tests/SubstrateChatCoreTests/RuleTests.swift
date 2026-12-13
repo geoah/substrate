@@ -234,6 +234,39 @@ struct SevenRules {
         #expect(server.count("/oauth/revoke") == 1)
     }
 
+    @Test func voiceCommitsReplaceEarlierReadsAndRecheckTheDiskAfterRelaunch() throws {
+        let app = ChatApp(storage: ChatStorage(base: nil), preferences: MemoryPreferenceStore(), platform: .ios, verifiesParts: true)
+        var state = signedInState()
+        state.chats = [Record(id: "t1", kind: Kinds.thread, properties: ["mode": "chat", "status": "ok", "liveModel": "live"], version: 3)]
+        let key = ChildKey("k")
+        state.conversations[key] = .init(seed: .init(thread: "t1", agent: helper, draft: "", listen: false), thread: "t1", agent: helper)
+        state = try app.apply(.init(.cachedLoaded(thread: "t1", epoch: 0, cachedRows)), to: state)
+        #expect(state.reading["t1"] == 3)
+        // A final message arrived before that read returned or the watch caught up.
+        state = try app.apply(.init(.rowsAsked("t1")), to: state)
+        #expect(state.asks.contains(.read(thread: "t1", first: 500, epoch: 1, version: 3)))
+        var spoken = messageRow("u", "user", "Okay, thanks.", turn: 16)
+        var reply = messageRow("a", "assistant", "You're welcome!", turn: 17)
+        spoken.properties["modality"] = "voice"
+        reply.properties["modality"] = "voice"
+        let rows = [messageRow("before", "assistant", "Earlier", turn: 15), spoken, reply, messageRow("after", "user", "Typed", turn: 18)]
+        state = try app.apply(.init(.rowsRead(thread: "t1", epoch: 1, version: 3, rows: rows, full: false)), to: state)
+        state = try app.apply(.init(.prefetched(thread: "t1", epoch: 0, version: 3, rows: [])), to: state)
+        #expect(state.isCurrent("t1"))
+        let held = try #require(state.transcripts["t1"])
+        #expect(held.records == rows)
+        let turns = TurnPresenter.present(held.turns, agent: nil, liveKey: nil, titles: [:])
+        try #require(turns.map(\.id) == ["before", "u", "a", "after"])
+        guard case let .assistant(before) = turns[0].body, case let .user(user) = turns[1].body,
+            case let .assistant(answer) = turns[2].body, case let .user(after) = turns[3].body
+        else {
+            Issue.record("Missing voice interaction")
+            return
+        }
+        #expect(!before.voice && user.voice && answer.voice && !after.voice)
+        #expect(user.text == "Okay, thanks." && answer.text == "You're welcome!")
+    }
+
     @Test func rule7_cachedRowsAreCurrentOnlyWhileTheirThreadIsSettledAndUnmoved() {
         var state = ChatAppState()
         let thread = Record(id: "t1", kind: Kinds.thread, properties: ["mode": "chat", "status": "ok"], version: 3)

@@ -27,6 +27,7 @@ public struct TurnPresentation: Codable, Hashable, Sendable, Identifiable {
 }
 
 public struct UserTurn: Codable, Hashable, Sendable {
+    public var voice = false
     public var text: String
     /// Not yet confirmed by the server.
     public var pending: Bool
@@ -39,6 +40,7 @@ public struct UserTurn: Codable, Hashable, Sendable {
 }
 
 public struct AssistantTurn: Codable, Hashable, Sendable {
+    public var voice = false
     /// The stream is writing it.
     public var live: Bool
     public var reasoning: ReasoningPresentation?

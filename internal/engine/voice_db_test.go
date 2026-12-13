@@ -1204,3 +1204,58 @@ func TestVoiceOnlyAnnouncesNewJobCompletionsOnce(t *testing.T) {
 		t.Fatalf("wanted one new completion, got %v", notes)
 	}
 }
+
+func TestVoiceAgentEndsSessionAfterSignOff(t *testing.T) {
+	var up *fakeLiveSession
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(func(_ context.Context, cfg live.Config) (live.Session, error) {
+		up = newFakeLiveSession(cfg)
+		return up, nil
+	}))
+	ctx := context.Background()
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, typeProvider, "gemini", substrate.PatchInput{Properties: map[string]any{"apiKey": "test-gemini"}}); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossID, substrate.VoiceSessionRequest{
+		ClientTools: []substrate.VoiceClientTool{{Name: "end_session", Description: "client tool"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sess.Close() }()
+	count := 0
+	for _, decl := range up.cfg.Tools {
+		if decl.Name == "end_session" {
+			count++
+			if decl.Description == "client tool" {
+				t.Fatal("client shadowed session control")
+			}
+		}
+	}
+	if count != 1 || !strings.Contains(up.cfg.SystemPrompt, "end_session") {
+		t.Fatal("missing sign-off tool or guidance")
+	}
+	up.push(live.Event{Kind: live.EventInputTranscript, Text: "Okay, thank you.", Final: true})
+	up.push(live.Event{Kind: live.EventToolCall, Calls: []live.ToolCall{{ID: "bye", Name: "end_session"}}})
+	up.push(live.Event{Kind: live.EventAudioOut, PCM: make([]byte, 480)})
+	up.push(live.Event{Kind: live.EventOutputTranscript, Text: "You're welcome!", Final: true})
+	up.push(live.Event{Kind: live.EventTurnComplete})
+	events := readClientEventsUntil(t, sess.Events(), 4*time.Second, func(ev map[string]any) bool { return ev["type"] == "session.ended" })
+	var last string
+	for _, ev := range events {
+		if ev["type"] == "transcript.assistant" && ev["final"] == true {
+			last, _ = ev["messageId"].(string)
+		}
+	}
+	if err := sess.SendAudio(substrate.FrameKindPCM16, []byte{1, 2}); !errors.Is(err, substrate.ErrVoiceSessionClosed) {
+		t.Fatalf("audio after goodbye: %v", err)
+	}
+	thread := sess.Ready().ThreadID
+	rows, err := ds.threadRows(ctx, thread)
+	if err != nil || len(rows) != 2 || rows[0].content() != "Okay, thank you." || rows[1].content() != "You're welcome!" {
+		t.Fatalf("incomplete goodbye transcript: %v, %v", rows, err)
+	}
+	props := threadProps(t, ds, thread)
+	if last == "" || referenceID(props["lastMessage"]) != last || props["finishedAt"] == nil {
+		t.Fatalf("thread did not settle at %q: %+v", last, props)
+	}
+}

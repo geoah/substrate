@@ -942,6 +942,22 @@ observe:
 - **Unread**: [Read state](#read-state). The badge is the number of unread
   chats by the same rule as the dots.
 
+### Live voice
+
+A live voice session belongs to the thread the server names in
+`session.ready`. The app shows partial speech while it arrives. Each final
+transcript and the end of the session trigger a fresh read of that thread's
+messages. These reads supersede earlier reads even if the thread watch has
+yet to report a new version. On reopening a chat with a `liveModel`, the app
+shows the cached transcript immediately and checks it against the server
+once per launch. Each saved message with `modality: voice` carries a waveform
+and a VoiceOver label, so typed and spoken turns can share a thread.
+
+The owner can stop at any time. When the owner signs off, the agent can
+call `end_session`. The server stops accepting microphone input and saves
+the last turn before sending `session.ended`. The app disconnects and lets
+any queued goodbye finish playing.
+
 ### Voice typing
 
 The microphone runs `SpeechAnalyzer` with a `SpeechTranscriber` (on-device),

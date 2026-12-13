@@ -214,8 +214,8 @@ extension ChatAppState {
     /// and its version is the one they were read under. A message write
     /// does not move its thread, so `updatedAt` is never the test.
     func isCurrent(_ thread: String) -> Bool {
-        guard let row = self.thread(thread), let held = transcripts[thread] else { return false }
-        return !row.running && held.version == row.record.version && !held.full
+        guard let held = transcripts[thread], !held.full else { return false }
+        return isPrefetched(thread)
     }
 
     /// Whether the rows held of a thread say where it stood, for a message
@@ -233,7 +233,11 @@ extension ChatAppState {
     /// a prefetch's window: a prefetch has nothing to add.
     func isPrefetched(_ thread: String) -> Bool {
         guard let row = self.thread(thread), let held = transcripts[thread] else { return false }
-        return !row.running && held.version == row.record.version
+        guard !row.running, held.version == row.record.version else { return false }
+        // A voice session writes messages outside the typed run. An older
+        // app may have cached a partial transcript at the same version.
+        if !held.heard, row.record["liveModel"] != nil { return false }
+        return true
     }
 
     var plan: ChatAppAsk.Plan {

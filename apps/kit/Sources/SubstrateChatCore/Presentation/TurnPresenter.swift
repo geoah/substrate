@@ -52,7 +52,7 @@ enum TurnPresenter {
                 id: turn.id,
                 body: .user(
                     UserTurn(
-                        text: turn.content, pending: turn.pending,
+                        voice: turn.modality == "voice", text: turn.content, pending: turn.pending,
                         about: turn.contextRecords ?? [], aboutLabel: "About")))
         case .assistant:
             return TurnPresentation(
@@ -206,7 +206,7 @@ enum TurnPresenter {
                 ?? Blocks(reads.text, open: reads.open)
         }
         return AssistantTurn(
-            live: live, reasoning: reasoning, text: written.isEmpty ? nil : written,
+            voice: turn.modality == "voice", live: live, reasoning: reasoning, text: written.isEmpty ? nil : written,
             blocks: KeyedList(blocks.rows), pages: blocks.pages,
             missing: (turn.mentions ?? []).filter(\.missing).map(\.path),
             typing: live && written.isEmpty && turn.tools.isEmpty && turn.reasoning == nil,

@@ -142,6 +142,9 @@ public final class ChatHost {
                 signOut: "\(device.capitalizedFirst) forgets its saved chats. Your chats stay on the server."),
             offers: [.review, .signInAgain, .openFix])
         model = PresentationModel(link, environment: environment)
+        liveVoice.onTranscriptChange = { [weak self] thread in
+            self?.send(.reloadRows(thread: thread))
+        }
         model.onSignal(\.app?.answered) { [weak self] answer in self?.answered(answer) }
         model.onSignal(\.app?.keySaved) { [weak self] provider in self?.savedKey = provider }
         // A session an earlier build kept names no request: it is kept with
