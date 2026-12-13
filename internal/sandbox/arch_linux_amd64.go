@@ -28,3 +28,8 @@ func archDenied() []denial {
 		{nr: unix.SYS_IOPERM}, {nr: unix.SYS_IOPL}, {nr: unix.SYS_MODIFY_LDT},
 	}
 }
+
+// amd64 also has the pre-*at filesystem metadata syscalls.
+func archScriptDenied() []int {
+	return []int{unix.SYS_CHMOD, unix.SYS_CHOWN, unix.SYS_LCHOWN, unix.SYS_UTIME, unix.SYS_UTIMES, unix.SYS_FUTIMESAT}
+}

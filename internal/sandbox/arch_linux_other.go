@@ -21,3 +21,5 @@ const (
 )
 
 func archDenied() []denial { return nil }
+
+func archScriptDenied() []int { return nil }

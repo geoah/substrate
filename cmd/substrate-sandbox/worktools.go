@@ -18,29 +18,28 @@ import (
 )
 
 type workspaceArgs struct {
-	Scope        string  `json:"_scope"`
-	Task         string  `json:"task"`
-	Revision     int     `json:"revision"`
-	Repository   string  `json:"repository"`
-	Base         string  `json:"base"`
-	SHA          string  `json:"sha"`
-	Goal         string  `json:"goal"`
-	Criteria     string  `json:"criteria"`
-	Completed    string  `json:"completed"`
-	Next         string  `json:"next"`
-	Evidence     string  `json:"evidence"`
-	Path         string  `json:"path"`
-	Content      *string `json:"content"`
-	Replace      *string `json:"replace"`
-	Delete       bool    `json:"delete"`
-	Executable   *bool   `json:"executable"`
-	Offset       int     `json:"offset"`
-	Command      string  `json:"command"`
-	Image        string  `json:"image"`
-	ReleasePhase string  `json:"releasePhase"`
-	Review       string  `json:"review"`
-	Title        string  `json:"title"`
-	Body         string  `json:"body"`
+	Scope      string  `json:"_scope"`
+	Task       string  `json:"task"`
+	Revision   int     `json:"revision"`
+	Repository string  `json:"repository"`
+	Base       string  `json:"base"`
+	SHA        string  `json:"sha"`
+	Goal       string  `json:"goal"`
+	Criteria   string  `json:"criteria"`
+	Completed  string  `json:"completed"`
+	Next       string  `json:"next"`
+	Evidence   string  `json:"evidence"`
+	Path       string  `json:"path"`
+	Content    *string `json:"content"`
+	Replace    *string `json:"replace"`
+	Delete     bool    `json:"delete"`
+	Executable *bool   `json:"executable"`
+	Offset     int     `json:"offset"`
+	Command    string  `json:"command"`
+	Image      string  `json:"image"`
+	Review     string  `json:"review"`
+	Title      string  `json:"title"`
+	Body       string  `json:"body"`
 }
 
 func workInput(required, optional string) map[string]any {
@@ -88,10 +87,7 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	if s.config.AllowPullRequests {
 		add("workspace_publish", "Open one GitHub pull request from a verified task. The server attaches the exact diff to the approval. Reconcile uncertain publication with identical arguments.", current+" title body", "", false)
 	}
-	add("workspace_close", "Discard this task's private workspace, progress and artifacts. Closing a deployed task also removes its rollback receipt. Include releasePhase from status if present.", current, "releasePhase", false)
-	if s.lambda != nil {
-		out = append(out, s.releaseTools()...)
-	}
+	add("workspace_close", "Discard this task's private workspace, progress and artifacts. The remote pull request remains.", current, "", false)
 	return out
 }
 
@@ -116,9 +112,6 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		if w != nil {
 			status["checkpoint"] = w.checkpoint
 			status["lastCheck"] = w.LastCheck
-			if w.Release != nil {
-				status["releasePhase"] = w.Release.Phase
-			}
 		}
 		return status, nil
 	case "workspace_open":
@@ -144,15 +137,9 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		}
 		return page(review, a.Offset)
 	case "workspace_close":
-		if (w.Release != nil && a.ReleasePhase != w.Release.Phase) || (w.Release == nil && a.ReleasePhase != "") {
-			return nil, errors.New("closing a release removes rollback access. Review the current release phase before closing")
-		}
 		return map[string]bool{"discarded": true}, s.disk.Remove(a.Scope + ".task")
 	case "workspace_publish":
 		return s.publish(ctx, a, w)
-	}
-	if w.Release != nil {
-		return nil, errors.New("release started. This build is frozen")
 	}
 	if w.PublishIntent != "" {
 		return nil, errors.New("publication started. This patch is frozen")

@@ -9,9 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/geoah/substrate/internal/agentdesktop"
 	"github.com/geoah/substrate/internal/egress"
 	"github.com/geoah/substrate/internal/mcp"
 )
@@ -136,59 +134,27 @@ fi`
 	}
 }
 
-func TestOptionalWorkerToolsThroughMCP(t *testing.T) {
-	t.Setenv(egress.AllowVar, "127.0.0.1/32")
-	f := newReleaseFixture(t)
-	f.build()
-	desktop, err := agentdesktop.New("sha256:" + strings.Repeat("b", 64))
-	if err != nil {
-		t.Fatal(err)
-	}
-	tools := append(f.store.tools(), desktop...)
-	srv := httptest.NewServer(workerHandler("test-client", f.store.image, nil, tools...))
-	defer srv.Close()
-	client, err := mcp.NewClient(mcp.ClientConfig{URL: srv.URL + "/mcp", BearerToken: "test-client", HTTPClient: srv.Client()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := t.Context()
-	found, err := client.Discover(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	expected := map[string]bool{"release_status": true, "release_deploy": false, "release_rollback": false, "desktop_start": false, "desktop_observe": true, "desktop_action": false, "desktop_stop": false}
-	for _, tool := range found.Tools {
-		read, ok := expected[tool.Name]
-		if !ok {
-			continue
+func TestScriptRuntime(t *testing.T) {
+	id := "sha256:" + strings.Repeat("0", 64)
+	for _, name := range []string{"", "docker"} {
+		if image, run, err := scriptRuntime(name, id); err != nil || image != id || run == nil {
+			t.Fatalf("Docker runtime %q: %v", name, err)
 		}
-		fields, _ := tool.InputSchema["properties"].(map[string]any)
-		if fields == nil || fields["_scope"] != nil || fields["expiresAt"] != nil || read != tool.Annotations.ReadOnlyHint {
-			t.Fatalf("incorrect discovery for %s", tool.Name)
+		if _, _, err := scriptRuntime(name, ""); err == nil {
+			t.Fatal("accepted Docker without a pinned image")
 		}
-		delete(expected, tool.Name)
 	}
-	if len(expected) > 0 {
-		t.Fatalf("missing optional tools: %v", expected)
+	if _, _, err := scriptRuntime("unknown", id); err == nil {
+		t.Fatal("unexpected fallback")
 	}
-	input := map[string]any{"task": f.task.Task, "revision": f.task.Revision}
-	if out, err := client.CallTool(ctx, "release_status", input); err != nil || !out.IsError {
-		t.Fatal("unscoped status was accepted")
+	image, run, err := scriptRuntime("isolated", "")
+	if os.Geteuid() == 0 {
+		if err == nil {
+			t.Fatal("accepted root")
+		}
+		return
 	}
-	input["_scope"] = f.task.Scope
-	out, err := client.CallTool(ctx, "release_status", input)
-	var response struct{ Deploy map[string]any }
-	if err != nil || out.IsError || json.Unmarshal([]byte(out.Content), &response) != nil || response.Deploy["artifact"] != f.artifact {
-		t.Fatalf("status %+v: %v", out, err)
+	if err != nil || run == nil || image != "isolated" {
+		t.Fatalf("function runner without Docker: %v", err)
 	}
-	response.Deploy["_scope"] = f.task.Scope
-	if result, err := client.CallTool(ctx, "release_deploy", response.Deploy); err != nil || !result.IsError || len(f.writes) > 0 {
-		t.Fatal("release without engine expiry")
-	}
-	response.Deploy["expiresAt"] = f.now.Add(time.Minute).Format(time.RFC3339)
-	result, err := client.CallTool(ctx, "release_deploy", response.Deploy)
-	if err != nil || result.IsError || !strings.Contains(result.Content, `"phase":"deployed"`) {
-		t.Fatalf("deployment %+v: %v", result, err)
-	}
-	f.verify("deployed", "publish", "5")
 }

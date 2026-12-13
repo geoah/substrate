@@ -188,6 +188,12 @@ func applySeccomp(p Policy, parent substrateProc) error {
 	// Stacked over the main filter, which permits seccomp(2), so a kernel
 	// that took the one takes this one too: a failure here is not the
 	// degradation above, and the body does not start without it.
+	if p.IsolatedScript {
+		script := buildScriptFilter()
+		if err := installFilter(&sockFprog{Len: uint16(len(script)), Fil: &script[0]}, 0); err != nil {
+			return fmt.Errorf("isolated script filter: %w", err)
+		}
+	}
 	if p.Network || p.Outside || len(p.EgressOnly) > 0 {
 		internet := buildInternetFilter(p)
 		if err := installFilter(&sockFprog{Len: uint16(len(internet)), Fil: &internet[0]}, 0); err != nil {
@@ -207,12 +213,14 @@ func applySeccomp(p Policy, parent substrateProc) error {
 // asks for none of them keeps the best-effort degradation the boot line
 // reported.
 func filterRequired(p Policy) bool {
-	return p.Require || len(p.EgressOnly) > 0 || p.Network || p.Outside
+	return p.Require || p.IsolatedScript || len(p.EgressOnly) > 0 || p.Network || p.Outside
 }
 
 // filterRequiredWhy names the reason filterRequired gave, for the refusal.
 func filterRequiredWhy(p Policy) string {
 	switch {
+	case p.IsolatedScript:
+		return "isolated scripts require the syscall filter"
 	case p.Require:
 		return "SUBSTRATE_SANDBOX=enforce"
 	case len(p.EgressOnly) > 0:
@@ -222,6 +230,42 @@ func filterRequiredWhy(p Policy) string {
 	default:
 		return "a network body needs its socket filter"
 	}
+}
+
+// buildScriptFilter stacks over the normal filter, which already refuses
+// foreign syscall tables. Only one-shot scripts need these extra limits.
+func buildScriptFilter() []sockFilter {
+	deny := []int{
+		// No network, including local daemons and Unix socket pairs.
+		sysSocket, unix.SYS_CONNECT, unix.SYS_SOCKETPAIR,
+		// Descendants stay in the process group the worker kills on return.
+		unix.SYS_SETSID, unix.SYS_SETPGID,
+		// No signaling or changing the scheduling of sibling processes.
+		unix.SYS_KILL, unix.SYS_TKILL, unix.SYS_TGKILL, unix.SYS_RT_SIGQUEUEINFO, unix.SYS_RT_TGSIGQUEUEINFO,
+		unix.SYS_SCHED_SETAFFINITY, unix.SYS_SCHED_SETPARAM, unix.SYS_SCHED_SETSCHEDULER,
+		unix.SYS_SCHED_SETATTR, unix.SYS_SETPRIORITY, unix.SYS_IOPRIO_SET,
+		// Landlock does not mediate metadata changes. Scripts share a uid
+		// with the worker, including its other scratch directories.
+		unix.SYS_FCHMOD, unix.SYS_FCHMODAT, unix.SYS_FCHMODAT2,
+		unix.SYS_FCHOWN, unix.SYS_FCHOWNAT, unix.SYS_UTIMENSAT,
+		unix.SYS_SETXATTR, unix.SYS_LSETXATTR, unix.SYS_FSETXATTR, unix.SYS_SETXATTRAT,
+		unix.SYS_REMOVEXATTR, unix.SYS_LREMOVEXATTR, unix.SYS_FREMOVEXATTR, unix.SYS_REMOVEXATTRAT,
+	}
+	deny = append(deny, archScriptDenied()...)
+	refuse := sockFilter{Code: bpfRetK, K: retErrno(unix.EPERM)}
+	prog := []sockFilter{{Code: bpfLdAbsW, K: sdNR}}
+	for _, nr := range deny {
+		prog = append(prog, sockFilter{Code: bpfJeqK, JF: 1, K: uint32(nr)}, refuse)
+	}
+	// prlimit64 works for the calling process (pid 0) only. Otherwise a
+	// script could lower the worker's limits.
+	return append(prog,
+		sockFilter{Code: bpfJeqK, JF: 3, K: unix.SYS_PRLIMIT64},
+		sockFilter{Code: bpfLdAbsW, K: sdArg0},
+		sockFilter{Code: bpfJeqK, JT: 1, K: 0},
+		refuse,
+		sockFilter{Code: bpfRetK, K: seccompRetAllow},
+	)
 }
 
 // buildInternetFilter is the socket filter a policy stacks over the main one

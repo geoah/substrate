@@ -20,3 +20,5 @@ const (
 // archDenied is empty on arm64: the I/O-port and LDT syscalls the x86 list
 // refuses do not exist here.
 func archDenied() []denial { return nil }
+
+func archScriptDenied() []int { return nil }

@@ -73,11 +73,8 @@ limits per task and live comparative evaluations remain future work.
 
 ## P2 · Deployment and computer use
 
-The first [release target](../agent-sandbox.md#deploy-a-verified-build)
-promotes a verified ZIP to a versioned Lambda alias. The worker records
-intent, checks the candidate and the live service, and verifies conditional
-rollback. A broader rollout needs per-target health contracts, independent
-release retention and a reconciliation procedure for each remote API.
+Deployment belongs to a separately configured service. Keep provider credentials
+and traffic changes outside the sandbox.
 
 The [offline desktop](../agent-sandbox.md#use-an-offline-desktop) offers a
 calculator and editor with a private display, short-lived observations,

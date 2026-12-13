@@ -201,7 +201,7 @@ presets:
   - id: sandbox
     label: Substrate sandbox
     description: Connect a self-hosted worker for offline scripts and optional
-      repository tasks, releases and desktop sessions. Choose read and write
+      repository tasks and desktop sessions. Choose read and write
       to enable its configured actions.
     transport: streamablehttp
     toolPrefix: sandbox

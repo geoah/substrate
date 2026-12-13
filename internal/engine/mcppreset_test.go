@@ -71,12 +71,12 @@ func TestSandboxMCPPresetRequiresApproval(t *testing.T) {
 	}
 }
 
-func TestSandboxDesktopAndReleasePermissions(t *testing.T) {
+func TestSandboxDesktopPermissions(t *testing.T) {
 	t.Parallel()
 	s := presetServer(t, "sandbox")
-	operations := []string{"desktop_start", "desktop_action", "release_deploy", "release_rollback"}
+	operations := []string{"desktop_start", "desktop_action"}
 	discovered := []any{}
-	for _, name := range []string{"desktop_stop", "release_status", "release_rollback"} {
+	for _, name := range []string{"desktop_stop"} {
 		discovered = append(discovered, map[string]any{"name": name})
 	}
 	s.row.Props["discoveredTools"] = discovered
@@ -100,13 +100,13 @@ func TestSandboxDesktopAndReleasePermissions(t *testing.T) {
 		}
 		s.entries[0].Effect = nil
 	}
-	for _, name := range []string{"desktop_observe", "release_status"} {
+	for _, name := range []string{"desktop_observe"} {
 		if tool := s.resolve(mcp.RemoteTool{Name: name}); tool == nil || tool.effect != vocabulary.FunctionEffectRead {
 			t.Fatalf("missing read %s", name)
 		}
 	}
-	s.policy["deniedTools"] = []any{"desktop_stop", "release_rollback"}
-	for _, name := range []string{"desktop_start", "release_deploy"} {
+	s.policy["deniedTools"] = []any{"desktop_stop"}
+	for _, name := range []string{"desktop_start"} {
 		if s.resolve(mcp.RemoteTool{Name: name}) != nil {
 			t.Fatalf("%s reachable without recovery", name)
 		}

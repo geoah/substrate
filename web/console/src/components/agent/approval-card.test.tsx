@@ -107,7 +107,7 @@ function workerApproval(
   renderCard()
 }
 
-it.each(["release_deploy", "desktop_start"])(
+it.each(["desktop_start"])(
   "keeps a custom server's %s on the ordinary approval path",
   async (tool) => {
     workerApproval(tool, { environment: "local" }, false)
@@ -116,21 +116,6 @@ it.each(["release_deploy", "desktop_start"])(
     expect(screen.queryByRole("alert")).toBeNull()
   }
 )
-
-it("warns before losing rollback access when discarding a deployed workspace", async () => {
-  workerApproval("workspace_close", {
-    task: "task-1",
-    revision: 4,
-    releasePhase: "deployed",
-  })
-  expect(
-    await screen.findByRole("button", { name: "Discard workspace" })
-  ).toBeTruthy()
-  expect(screen.getByText("deployed")).toBeTruthy()
-  expect(
-    screen.getByText(/rollback receipt.+Live traffic stays unchanged/)
-  ).toBeTruthy()
-})
 
 it("explains desktop observation and separate approval of each input", async () => {
   workerApproval("desktop_start", { app: "editor" })
@@ -167,65 +152,6 @@ it.each([
     expect(code.childElementCount).toBe(0)
   }
 })
-
-it.each(["release_deploy", "release_rollback"])(
-  "shows the full pinned %s and sends only the decision",
-  async (tool) => {
-    const deploy = tool === "release_deploy"
-    const args = {
-      task: "task-1",
-      revision: 21,
-      environment: "production",
-      functionArn: "arn:aws:lambda:eu-west-1:123456789012:function:worker",
-      artifact: "a".repeat(64),
-      alias: "live",
-      previousVersion: "3",
-      previousDigest: "b".repeat(64),
-      aliasRevision: "alias-1",
-      expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      ...(deploy ? { latestRevision: "latest-1" } : { candidateVersion: "5" }),
-    }
-    workerApproval(tool, args)
-    const button = await screen.findByRole("button", {
-      name: deploy ? "Approve deployment" : "Approve rollback",
-    })
-    expect(
-      screen.getByText(
-        deploy
-          ? /try to restore the previous version/
-          : /back to the previous version/
-      )
-    ).toBeTruthy()
-    for (const value of Object.values(args))
-      expect(screen.getByText(String(value), { selector: "code" })).toBeTruthy()
-    fireEvent.click(button)
-    await waitFor(() => {
-      const patch = fetchMock.mock.calls.find(
-        ([, init]) => init?.method === "PATCH"
-      )
-      expect(JSON.parse(String(patch?.[1]?.body))).toEqual({
-        properties: { state: "approved" },
-        ifVersion: 4,
-      })
-    })
-  }
-)
-
-it.each(["2000-01-01T00:00:00Z", "not-a-date", undefined])(
-  "keeps Decline available when the release expiry is %s",
-  async (expiresAt) => {
-    workerApproval("release_deploy", { expiresAt })
-    expect(
-      (
-        await screen.findByRole("button", { name: "Approve deployment" })
-      ).hasAttribute("disabled")
-    ).toBe(true)
-    expect(screen.getByRole("alert").textContent).toContain("fresh review")
-    expect(
-      screen.getByRole("button", { name: "Decline" }).hasAttribute("disabled")
-    ).toBe(false)
-  }
-)
 
 it("shows what would run and approves with the state alone", async () => {
   serve(approval("pending"))
