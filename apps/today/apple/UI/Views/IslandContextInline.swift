@@ -187,7 +187,14 @@ struct IslandContextActionsBar: View {
 
     var body: some View {
         let runnable = queuedAttachments.filter { $0.isActionableQueue }
-        if !runnable.isEmpty || !actions.isEmpty {
+        let task = primaryTaskID.flatMap { app.island.taskContexts[$0] }
+        let moss = task?.mossThreadAction
+        let otherActions = actions.filter { $0.id != moss?.id }
+        if let task, moss != nil || !task.threadOffers.isEmpty {
+            TaskThreadControls(context: task, openMoss: moss.map { action in { execute(action) } })
+                .id(task.id)
+        }
+        if !runnable.isEmpty || !otherActions.isEmpty {
             WrapLayout(spacing: 6) {
                 ForEach(runnable) { attachment in
                     if attachment.status == .queued || attachment.status == .waiting || attachment.status == .error {
@@ -208,7 +215,7 @@ struct IslandContextActionsBar: View {
                     }
                 }
 
-                ForEach(actions.filter { ($0.id != "work-reply" && $0.id != "work-evidence") || investigation($0) != nil }) { action in
+                ForEach(otherActions.filter { ($0.id != "work-reply" && $0.id != "work-evidence") || investigation($0) != nil }) { action in
                     if action.kind == .openurl {
                         let isPR = action.url?.contains("/pull/") == true
                         IslandExternalLinkChip(

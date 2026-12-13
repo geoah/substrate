@@ -137,7 +137,8 @@ struct IslandTaskWorkCardTests {
         #expect(brief.contains(task.name))
         #expect(brief.contains("configured T3 project"))
         #expect(!context().actions.contains { $0.kind == .t3start })
-        #expect(context().actions.contains { $0.kind == .mnemechat })
+        #expect(context().mossThreadAction?.label == "Moss thread")
+        #expect(context().threadOffers.isEmpty)
 
         let explicit = ContextAttachment.Action(
             id: "explicit-start", kind: .t3start, label: "Start configured work", payload: ["project": "example"])
@@ -162,6 +163,61 @@ struct IslandTaskWorkCardTests {
         #expect(context().agentBrief == nil)
         task.status = .done
         #expect(context().agentBrief == nil)
+    }
+
+    @Test func preparedWorkDoesNotReplaceTheTaskConversation() throws {
+        var day = engine().day
+        let task = try #require(day.tasks.first(where: { $0.isOpen }))
+        let prepared = ContextAttachment.Action(id: "work-reply", kind: .mnemechat, label: "Draft reply", prompt: "Draft a response")
+        day.attachments = [
+            .init(id: "work-\(task.id)", target: task.path, phase: .live, status: .ready, title: "Ready", actions: [prepared])
+        ]
+        let context = DayEngine(day).taskInlineContext(for: task, sessions: [])
+        #expect(context.actions.contains(prepared))
+        #expect(context.mossThreadAction?.label == "Moss thread")
+        #expect(context.actions.filter(TaskInlineContext.isMossThreadAction).count == 1)
+    }
+
+    @Test func nestedWorkRequiresAnOpenPRAndExactRepositoryOrRecord() throws {
+        let day = engine().day
+        var task = try #require(day.tasks.first(where: { $0.isOpen }))
+        let url = "https://github.com/lantern/store/pull/19"
+        let path = "providers.substrate.reamde.dev/github/pullrequest/store-19"
+        task.artifacts = [path]
+        let project: [ProjectBrief.LinkedPR] = [
+            .init(number: 19, title: "Other repo", url: "https://github.com/lantern/other/pull/19"),
+            .init(number: 19, title: "Receipt totals", url: url, state: "open", path: path),
+        ]
+        var work = ContextAttachment(id: "work-\(task.id)", target: task.path, phase: .live, title: task.name)
+        func prs() -> [ContextAttachment.Link] {
+            DayEngine.linkedOpenPRs(task: task, work: work, taskKeys: [], projectPRs: project)
+        }
+        #expect(prs().map(\.url) == [url])
+        work.links = [
+            .init(id: "closed", label: "Settled", kind: .pr, url: url, record: path, subtitle: "Merged"),
+            .init(id: "unknown", label: "Unknown", kind: .pr, url: "https://github.com/lantern/store/pull/20"),
+        ]
+        #expect(prs().isEmpty)
+        work.links[0].subtitle = "Open"
+        work.links.append(.init(id: "again", label: "Another copy", kind: .pr, url: url + "/files", subtitle: "Open"))
+        #expect(prs().map(\.url) == [url])
+    }
+
+    @Test func explicitSessionLinkOutranksAnUnrelatedURLSuffixOrIDInTheDescription() throws {
+        let day = engine().day
+        var task = try #require(day.tasks.first(where: { $0.isOpen }))
+        task.details = "Ask the team about the receipt."
+        func session(_ id: String, boundTo path: String?) throws -> AgentSession {
+            var props: [String: JSONValue] = ["tool": "t3", "state": "running", "links": [.string("https://example.com/unrelated/" + task.id)]]
+            if let path { props["task"] = .string(path) }
+            return try #require(AgentSession(Record(id: id, kind: TodayKinds.session, properties: props, version: 1)))
+        }
+        let other = try session("receipt", boundTo: nil)
+        let linked = try session("checkout", boundTo: task.path)
+        let context = DayEngine(day).taskInlineContext(for: task, sessions: [other, linked])
+        #expect(context.sessions.map(\.id) == ["checkout"])
+        #expect(DayEngine(day).taskInlineContext(for: task, sessions: [other]).sessions.isEmpty)
+        #expect(try JSONDecoder().decode(TaskInlineContext.self, from: JSONEncoder().encode(context)) == context)
     }
 
     @Test func readyLiveWorkCardLeadsTaskContextAndReplacesGenericActions() throws {
@@ -1888,6 +1944,8 @@ struct TaskProviderTests {
         let app = await harness.presentation
         let context = try #require(app.island.taskContexts["work"])
         #expect(context.offers.map(\.label) == ["Investigate with Mneme", "T3 · store", "T3 · tools"])
+        #expect(context.threadOffers.map(\.label) == ["T3 · store", "T3 · tools"])
+        #expect(context.mossThreadAction?.label == "Moss thread")
         let first = try #require(context.offers.first)
         guard case let .conversation(door) = first.destination else {
             Issue.record("Missing investigation")
@@ -1985,6 +2043,9 @@ struct TaskProviderTests {
         let one = try session("t3", link)
         let two = try session("t3", link.replacingOccurrences(of: "aaaaaaaa", with: "bbbbbbbb"))
         #expect(one.resolvedThreadID == "thread:123")
+        #expect(TaskInlineContext(id: "task", sessions: [one]).t3ThreadTitle == "New T3 thread")
+        let other = try session("other", link)
+        #expect(TaskInlineContext(id: "task", sessions: [other]).t3ThreadTitle == "T3 thread")
         #expect(
             T3Provider.routing(thread: "thread:123", sessions: [one], arguments: ["environmentId"])?["environmentId"] == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
         #expect(T3Provider.routing(thread: "thread:123", sessions: [one], arguments: []) == nil)

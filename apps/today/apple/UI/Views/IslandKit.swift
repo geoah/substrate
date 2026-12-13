@@ -679,6 +679,182 @@ struct IslandNestedSuggestionRow: View {
     }
 }
 
+/// A task's current work has one destination per row. Project-wide activity
+/// and finished sessions stay out of the task list.
+enum TaskOpenItem: Identifiable {
+    case pullRequest(ContextAttachment.Link)
+    case session(AgentSession)
+    case chat(LinkedAgentThread)
+
+    var id: String {
+        switch self {
+        case let .pullRequest(link): "pr:" + (link.record ?? link.url ?? link.id)
+        case let .session(session): "session:" + session.id
+        case let .chat(thread): "chat:" + thread.id
+        }
+    }
+
+    var needsAttention: Bool {
+        switch self {
+        case .pullRequest: false
+        case let .session(session): session.state == .waiting || session.state == .failed
+        case let .chat(thread): ["waiting", "needs_review", "failed", "error"].contains(thread.status?.lowercased() ?? "")
+        }
+    }
+
+    static func items(_ context: TaskInlineContext?) -> [Self] {
+        guard let context else { return [] }
+        var items = context.openPullRequests.map(Self.pullRequest)
+        for session in context.sessions where session.holds || session.blocksOwner { items.append(.session(session)) }
+        for chat in context.conversations where chat.chatDoor?.thread != nil {
+            let status = chat.status?.lowercased() ?? ""
+            guard !["closed", "archived", "settled", "done", "finished", "completed", "cancelled", "canceled"].contains(status) else { continue }
+            items.append(.chat(chat))
+        }
+        var seen = Set<String>()
+        return items.filter { seen.insert($0.id).inserted }.sorted { $0.needsAttention && !$1.needsAttention }
+    }
+}
+
+struct TaskWorkRows: View {
+    @Environment(\.sizes) private var sizes
+    let items: [TaskOpenItem]
+    let taskID: String
+    let listID: String?
+    let canSend: Bool
+    @State private var expanded = false
+
+    var body: some View {
+        let limit = max(3, items.filter(\.needsAttention).count)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(items.prefix(expanded ? items.count : limit)) { item in
+                TaskWorkRow(item: item, taskID: taskID, listID: listID, canSend: canSend)
+            }
+            if items.count > limit {
+                Button(expanded ? "Show less" : "Show \(items.count - limit) more") { expanded.toggle() }
+                    .buttonStyle(.plain).font(sizes.text.footnote).foregroundStyle(.link)
+                    .padding(.leading, 10).padding(.vertical, 6)
+            }
+        }
+        .padding(.leading, 10)
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 1).fill(TodayLook.ink.color.opacity(0.15)).frame(width: 2)
+        }
+    }
+}
+
+private struct TaskWorkRow: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.pane) private var pane
+    @Environment(\.insideIslandSheet) private var insideSheet
+    @Environment(\.islandPresentation) private var app
+    @Environment(IslandNav.self) private var nav: IslandNav?
+    let item: TaskOpenItem
+    let taskID: String
+    let listID: String?
+    let canSend: Bool
+    @State private var writing = false
+    @State private var draft = ""
+
+    var body: some View {
+        switch item {
+        case let .pullRequest(link):
+            row(symbol: "arrow.triangle.pull", label: "PR", title: link.label, status: "Open", external: link.url?.isEmpty == false) {
+                if let url = link.url, !url.isEmpty {
+                    pane.openURL(url)
+                } else {
+                    islandDetailOrFallback(forPath: link.record, url: nil, app: app, nav: nav, pane: pane, sourceTab: .tasks, push: insideSheet)
+                }
+            }
+        case let .session(session):
+            let status = session.state == .waiting ? "Needs you" : session.state.rawValue.capitalized
+            HStack(alignment: .top, spacing: 6) {
+                row(
+                    symbol: "terminal", label: session.isT3Session ? "T3" : session.tool ?? "Session", title: session.name,
+                    status: status, question: item.needsAttention ? session.question ?? session.lastLine : nil, external: session.url != nil
+                ) {
+                    if let url = session.url {
+                        pane.openURL(url)
+                    } else if insideSheet {
+                        nav?.pushDetail(.session(session))
+                    } else {
+                        nav?.openDetail(.session(session), from: .tasks)
+                    }
+                }
+                if canSend, session.resolvedThreadID != nil {
+                    Button {
+                        writing.toggle()
+                    } label: {
+                        Image(systemName: "arrowshape.turn.up.left").font(sizes.text.footnote).frame(minWidth: 26, minHeight: 28)
+                    }
+                    .foregroundStyle(.inkSecond).buttonStyle(.plain)
+                    .help("Follow up in T3").accessibilityLabel("Follow up in \(session.name)")
+                }
+            }
+            if writing, canSend, let thread = session.resolvedThreadID {
+                TextField("Message \(session.name)…", text: $draft, axis: .vertical)
+                    .textFieldStyle(.roundedBorder).lineLimit(2 ... 6)
+                HStack {
+                    Button("Send follow-up") {
+                        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !text.isEmpty else { return }
+                        pane.send(.sendT3Message(threadID: thread, prompt: text, taskID: taskID, listID: listID))
+                        writing = false
+                        draft = ""
+                    }
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf8.count > 16000)
+                    Button("Cancel") {
+                        writing = false
+                        draft = ""
+                    }
+                }.buttonStyle(.today(.small)).padding(.vertical, 6)
+            }
+        case let .chat(thread):
+            let state = thread.status?.lowercased() ?? ""
+            let status =
+                ["failed", "error"].contains(state)
+                ? "Failed" : item.needsAttention ? "Needs you" : ["running", "writing", "working"].contains(state) ? "Running" : "Open"
+            row(
+                symbol: thread.provider.symbol, label: thread.provider.label, title: thread.title, status: status,
+                question: item.needsAttention ? thread.preview : nil, external: false
+            ) {
+                if let door = thread.chatDoor { pane.chat?(door, nil) }
+            }
+            .disabled(pane.chat == nil)
+        }
+    }
+
+    private func row(symbol: String, label: String, title: String, status: String, question: String? = nil, external: Bool, action: @escaping () -> Void)
+        -> some View
+    {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: symbol).frame(width: 16).accessibilityHidden(true)
+                    Text(label).font(sizes.font(.caption, weight: .semibold)).lineLimit(1).layoutPriority(1)
+                    Text(title).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.ink)
+                        .multilineTextAlignment(.leading).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Text(status).font(sizes.font(.caption, weight: .medium)).fixedSize()
+                        .foregroundStyle(item.needsAttention ? AnyShapeStyle(.cautionWords) : AnyShapeStyle(.inkSecond))
+                    Image(systemName: external ? "arrow.up.right" : "chevron.right")
+                        .font(sizes.font(.caption2, weight: .medium)).accessibilityHidden(true)
+                }
+                if let question, !question.isEmpty {
+                    Text(stripInlineMarkdown(question)).lineLimit(2).padding(.leading, 22).multilineTextAlignment(.leading)
+                }
+            }
+            .font(sizes.text.footnote).foregroundStyle(.inkSecond)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, minHeight: sizes(30), alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityIdentifier(item.id)
+    }
+}
+
 struct IslandNestedConversationRow: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.colorScheme) private var scheme
@@ -794,6 +970,7 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
     var suggestions: [ApprovalPresentation] = []
     var onInspectSuggestion: ((ApprovalPresentation) -> Void)? = nil
     var conversations: [LinkedAgentThread] = []
+    var taskWork: TaskWorkRows? = nil
     var action: () -> Void = {}
     @ViewBuilder var lead: () -> Lead
     @ViewBuilder var accessory: () -> Accessory
@@ -870,6 +1047,9 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
                 }
                 .padding(.vertical, 12)
                 .opacity(dim ? 0.55 : 1)
+                if let taskWork {
+                    taskWork.padding(.leading, leadWidth + 12).padding(.bottom, 10)
+                }
                 if open {
                     opened().padding(.bottom, 12).transition(Island.reveal)
                 }

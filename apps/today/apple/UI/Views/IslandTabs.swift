@@ -2085,7 +2085,8 @@ struct IslandTasksTab: View {
             pane.send(.setProject(task: row.id, project: projectID))
         }
         let badge = badgeStyle(for: row, isWaiting: isWaiting)
-        var badges = row.badges
+        let work = TaskOpenItem.items(context)
+        var badges = row.badges.filter { $0.kind != .session && ($0.kind != .pr || context?.openPullRequests.isEmpty != false) }
         if let ctxBadge = context?.badge, !ctxBadge.isEmpty {
             let tone: InlineBadge.Tone =
                 switch ctxBadge {
@@ -2094,18 +2095,6 @@ struct IslandTasksTab: View {
                 default: .ok
                 }
             badges.append(InlineBadge(id: "ctx:\(row.id)", kind: .info, label: ctxBadge, tone: tone))
-        }
-        if let session = context?.sessions.first, !badges.contains(where: { $0.kind == .session }) {
-            let sessLabel = [session.tool ?? "T3", session.state.rawValue.capitalized].joined(separator: " · ")
-            badges.append(
-                InlineBadge(
-                    id: "ctx-sess:\(session.id)",
-                    kind: .session,
-                    label: sessLabel,
-                    tone: session.state == .waiting ? .warning : (session.state == .failed ? .attention : .ok),
-                    url: session.url
-                )
-            )
         }
         let drawerID = "tasks-task:\(row.id)"
         let isExpanded = nav.isOpen(drawerID)
@@ -2125,7 +2114,7 @@ struct IslandTasksTab: View {
             onToggleSubtasks: row.steps.isEmpty ? nil : { nav.flip(drawerID) },
             suggestions: suggestions,
             onInspectSuggestion: { nav.openDetail(.approval($0), from: .tasks) },
-            conversations: context?.conversations ?? [],
+            taskWork: work.isEmpty ? nil : TaskWorkRows(items: work, taskID: row.id, listID: project?.id, canSend: app.island.canSendT3),
             action: { nav.flip(drawerID) },
             lead: {
                 IslandTypeBadge(
@@ -2186,64 +2175,10 @@ struct IslandTasksTab: View {
                 )
             }
 
-            if let sessions = context?.sessions, !sessions.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(sessions) { session in
-                        HStack(alignment: .center, spacing: 8) {
-                            IslandTypeBadge(
-                                symbol: session.state == .failed ? "exclamationmark.triangle.fill" : "terminal.fill",
-                                tone: session.state == .waiting ? .caution : (session.state == .failed ? .urgent : .moss),
-                                size: 24
-                            )
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(session.name)
-                                    .font(sizes.font(.caption, weight: .semibold))
-                                    .foregroundStyle(.ink)
-                                    .lineLimit(1)
-                                let statusLine = [session.tool, session.state.rawValue.capitalized, session.question ?? session.lastLine]
-                                    .compactMap { $0 }
-                                    .filter { !$0.isEmpty }
-                                    .joined(separator: " · ")
-                                if !statusLine.isEmpty {
-                                    Text(statusLine)
-                                        .font(sizes.font(.caption2))
-                                        .foregroundStyle(.inkSecond)
-                                        .lineLimit(2)
-                                }
-                            }
-                            Spacer(minLength: 4)
-                            if let threadID = session.resolvedThreadID, app.island.canSendT3 {
-                                Button("Continue T3") {
-                                    pane.send(
-                                        .sendT3Message(
-                                            threadID: threadID,
-                                            prompt: "Continue working on: \(row.title)",
-                                            taskID: row.id,
-                                            listID: project?.id
-                                        )
-                                    )
-                                }
-                                .buttonStyle(.today(.small))
-                            }
-                            if let url = session.url, !url.isEmpty {
-                                Button {
-                                    pane.openURL(url)
-                                } label: {
-                                    Label("Open in T3", systemImage: "arrow.up.right")
-                                        .font(sizes.font(.caption2, weight: .medium))
-                                }
-                                .buttonStyle(.today(.small))
-                            }
-                        }
-                        .padding(8)
-                        .background(
-                            TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.5 : 0.7),
-                            in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous)
-                        )
-                    }
-                }
-            }
-
+            let nestedSessions = context?.sessions.filter { $0.holds || $0.blocksOwner } ?? []
+            let nestedURLs = Set((context?.openPullRequests.compactMap(\.url) ?? []) + nestedSessions.compactMap(\.url))
+            let nestedPaths = Set((context?.openPullRequests.compactMap(\.record) ?? []) + nestedSessions.map(\.path))
+            let links = context?.links.filter { !nestedURLs.contains($0.url ?? "") && !nestedPaths.contains($0.record ?? "") } ?? []
             let citations = context?.attachments.flatMap(\.citations) ?? []
             let existingMossThread = context?.conversations.first(where: { $0.provider == LinkedAgentThread.Provider.moss })?.chatDoor?.thread
 
@@ -2254,11 +2189,13 @@ struct IslandTasksTab: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if !citations.isEmpty || !(context?.links.isEmpty ?? true) {
-                IslandCitationsDisclosure(citations: citations, links: context?.links ?? [], sourceTab: .tasks)
+            let references = citations.filter { !nestedURLs.contains($0.url ?? "") && !nestedPaths.contains($0.path ?? "") }
+            if !references.isEmpty || !links.isEmpty {
+                IslandCitationsDisclosure(citations: references, links: links, sourceTab: .tasks)
             }
 
-            if let sections = context?.sections, !sections.isEmpty {
+            let sessionNotes = Set(nestedSessions.map { "session-" + $0.id })
+            if let sections = context?.sections.filter({ !sessionNotes.contains($0.id) }), !sections.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(sections) { section in
                         IslandContextSectionView(section: section, citations: citations)
@@ -2794,25 +2731,27 @@ struct IslandUpdatesTab: View {
             title: session.name,
             line: detail,
             tap: .page,
-            action: { nav.openDetail(.session(session), from: .updates) }
-        ) {
-            IslandTypeBadge(symbol: session.state == .failed ? "exclamationmark.triangle.fill" : "terminal.fill", tone: tone)
-        } accessory: {
-            if let threadID = session.resolvedThreadID, app?.island.canSendT3 == true {
-                IslandRowActionButton(symbol: "arrow.up.circle", label: "Continue in T3", role: .primary) {
-                    pane.send(.sendT3Message(threadID: threadID, prompt: "Continue on \(session.name)", taskID: nil, listID: session.list))
+            action: { nav.openDetail(.session(session), from: .updates) },
+            lead: {
+                IslandTypeBadge(symbol: session.state == .failed ? "exclamationmark.triangle.fill" : "terminal.fill", tone: tone)
+            },
+            accessory: {
+                if let threadID = session.resolvedThreadID, app?.island.canSendT3 == true {
+                    IslandRowActionButton(symbol: "arrow.up.circle", label: "Continue in T3", role: .primary) {
+                        pane.send(.sendT3Message(threadID: threadID, prompt: "Continue on \(session.name)", taskID: nil, listID: session.list))
+                    }
+                }
+                if let url = session.url, !url.isEmpty {
+                    IslandRowActionButton(
+                        symbol: Symbol.leaves.systemName,
+                        label: session.tool.map { "Open in \($0)" } ?? "Open session",
+                        role: .secondary
+                    ) {
+                        pane.openURL(url)
+                    }
                 }
             }
-            if let url = session.url, !url.isEmpty {
-                IslandRowActionButton(
-                    symbol: Symbol.leaves.systemName,
-                    label: session.tool.map { "Open in \($0)" } ?? "Open session",
-                    role: .secondary
-                ) {
-                    pane.openURL(url)
-                }
-            }
-        }
+        )
     }
 
     private func statusBriefSessionRow(_ ref: ProjectBrief.LinkedSessionRef) -> some View {
@@ -2824,12 +2763,14 @@ struct IslandUpdatesTab: View {
             title: ref.title,
             line: detail.isEmpty ? nil : detail,
             tap: .none,
-            action: {}
-        ) {
-            IslandTypeBadge(symbol: "terminal.fill", tone: .neutral)
-        } accessory: {
-            EmptyView()
-        }
+            action: {},
+            lead: {
+                IslandTypeBadge(symbol: "terminal.fill", tone: .neutral)
+            },
+            accessory: {
+                EmptyView()
+            }
+        )
     }
 
     private func statusFeedItemRow(_ item: UpdateItem) -> some View {
@@ -2843,16 +2784,18 @@ struct IslandUpdatesTab: View {
             title: item.text,
             line: subtitle.isEmpty ? nil : subtitle,
             tap: .page,
-            action: { nav.openDetail(.update(entry), from: .updates) }
-        ) {
-            IslandTypeBadge(symbol: item.recordKind.symbol, tone: .neutral)
-        } accessory: {
-            if let firstURL, !firstURL.isEmpty {
-                IslandRowActionButton(symbol: Symbol.leaves.systemName, label: "Open source", role: .secondary) {
-                    pane.openURL(firstURL)
+            action: { nav.openDetail(.update(entry), from: .updates) },
+            lead: {
+                IslandTypeBadge(symbol: item.recordKind.symbol, tone: .neutral)
+            },
+            accessory: {
+                if let firstURL, !firstURL.isEmpty {
+                    IslandRowActionButton(symbol: Symbol.leaves.systemName, label: "Open source", role: .secondary) {
+                        pane.openURL(firstURL)
+                    }
                 }
             }
-        }
+        )
     }
 
     @ViewBuilder private func statusAttachmentDeltaRow(_ attachment: ContextAttachment) -> some View {

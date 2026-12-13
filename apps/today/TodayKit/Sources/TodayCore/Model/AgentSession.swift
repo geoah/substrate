@@ -25,6 +25,8 @@ public struct AgentSession: Codable, Equatable, Sendable, Identifiable {
     public var project: String?
     /// The project (`tasks/list`) ID explicitly linked to this session (`today` 10).
     public var list: String?
+    /// The task explicitly named by the session writer, when present.
+    public var taskPath: String?
     public var state: State
     public var startedAt: Date?
     /// When anything last happened in it: the record's own `at`, which is
@@ -57,6 +59,9 @@ public struct AgentSession: Codable, Equatable, Sendable, Identifiable {
         host = record["host"]?.text.flatMap(Advice.kept)
         project = record["project"]?.text.flatMap(Advice.kept)
         list = record["list"]?.referenceID
+        if let path = record["task"]?.referencePath, RecordReference(path: path)?.kind == TodayKinds.task {
+            taskPath = path
+        }
         state = record["state"]?.text.flatMap(State.init(rawValue:)) ?? .running
         startedAt = record["startedAt"]?.text.flatMap(Timestamp.parse)
         activeAt = record["at"]?.text.flatMap(Timestamp.parse) ?? record["activeAt"]?.text.flatMap(Timestamp.parse)
@@ -82,6 +87,7 @@ public struct AgentSession: Codable, Equatable, Sendable, Identifiable {
         host = try values.decodeIfPresent(String.self, forKey: .host)
         project = try values.decodeIfPresent(String.self, forKey: .project)
         list = try values.decodeIfPresent(String.self, forKey: .list)
+        taskPath = try values.decodeIfPresent(String.self, forKey: .taskPath)
         state = try values.decodeIfPresent(State.self, forKey: .state) ?? .running
         startedAt = try values.decodeIfPresent(Date.self, forKey: .startedAt)
         activeAt = try values.decodeIfPresent(Date.self, forKey: .activeAt)

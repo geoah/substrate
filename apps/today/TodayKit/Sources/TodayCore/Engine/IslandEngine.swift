@@ -888,67 +888,44 @@ extension DayEngine {
         let sessions: [AgentSession]
         let byPlaceKey: [String: [Int]]
         let byExactLink: [String: [Int]]
-        let byLinkTail: [String: [Int]]
 
         init(sessions orderedSessions: [AgentSession], placeKeysByID: [String: Set<String>]) {
             let active = orderedSessions.filter { !$0.putAway }
             self.sessions = active
             var byPlaceKey: [String: [Int]] = [:]
             var byExactLink: [String: [Int]] = [:]
-            var byLinkTail: [String: [Int]] = [:]
             for (idx, session) in active.enumerated() {
                 if let keys = placeKeysByID[session.id] {
                     for key in keys { byPlaceKey[key, default: []].append(idx) }
                 }
-                for link in session.links {
-                    byExactLink[link, default: []].append(idx)
-                    if let slash = link.lastIndex(of: "/") {
-                        let tail = String(link[link.index(after: slash)...])
-                        byLinkTail[tail, default: []].append(idx)
-                    }
-                }
+                for link in session.links { byExactLink[link, default: []].append(idx) }
+                if let task = session.taskPath { byExactLink[task, default: []].append(idx) }
+                if let url = session.url { byExactLink[url, default: []].append(idx) }
+                byExactLink[session.path, default: []].append(idx)
             }
             self.byPlaceKey = byPlaceKey
             self.byExactLink = byExactLink
-            self.byLinkTail = byLinkTail
         }
 
-        func matching(_ task: TaskItem, taskKeys: Set<String>) -> [AgentSession] {
-            guard !sessions.isEmpty else { return [] }
-            var matched = Set<Int>()
-            for key in taskKeys {
-                if let hits = byPlaceKey[key] { matched.formUnion(hits) }
+        func matching(_ task: TaskItem, taskKeys: Set<String>, work: ContextAttachment?) -> [AgentSession] {
+            // A shared project, a URL suffix or an ID mentioned in prose does
+            // not establish a task link. Respect explicit assignments first.
+            var matched = Set(byExactLink[task.path] ?? [])
+            for link in work?.links ?? [] where link.kind == .session || link.record?.hasPrefix(TodayKinds.session + "/") == true {
+                for key in [link.record, link.url].compactMap({ $0 }) { matched.formUnion(byExactLink[key] ?? []) }
             }
-            for linkKey in [task.path, task.id] {
-                if let hits = byExactLink[linkKey] { matched.formUnion(hits) }
+            for address in [task.origin, task.url].compactMap({ $0 }) + task.artifacts {
+                matched.formUnion(byExactLink[address] ?? [])
             }
-            if let origin = task.origin, let hits = byExactLink[origin] {
-                matched.formUnion(hits)
+            if matched.isEmpty {
+                for key in taskKeys { matched.formUnion(byPlaceKey[key] ?? []) }
             }
-            for artifact in task.artifacts {
-                if let hits = byExactLink[artifact] { matched.formUnion(hits) }
-            }
-            if !task.id.contains("/") {
-                if let hits = byLinkTail[task.id] { matched.formUnion(hits) }
-            } else {
-                let suffix = "/\(task.id)"
-                for (idx, session) in sessions.enumerated() where !matched.contains(idx) {
-                    if session.links.contains(where: { $0.hasSuffix(suffix) }) { matched.insert(idx) }
+            return matched.sorted().map { sessions[$0] }
+                .filter { $0.taskPath == nil || $0.taskPath == task.path }
+                .sorted { lhs, rhs in
+                    if lhs.holds != rhs.holds { return lhs.holds }
+                    return (lhs.lastActive ?? .distantPast, lhs.id) > (rhs.lastActive ?? .distantPast, rhs.id)
                 }
-            }
-            if let details = task.details, !details.isEmpty {
-                for (idx, session) in sessions.enumerated() where !matched.contains(idx) {
-                    if details.contains(session.id) {
-                        matched.insert(idx)
-                    } else if let tid = session.resolvedThreadID, !tid.isEmpty, details.contains(tid) {
-                        matched.insert(idx)
-                    }
-                }
-            }
-            return matched.map { sessions[$0] }.sorted { lhs, rhs in
-                if lhs.holds != rhs.holds { return lhs.holds }
-                return (lhs.lastActive ?? .distantPast, lhs.id) > (rhs.lastActive ?? .distantPast, rhs.id)
-            }
         }
     }
 
@@ -968,9 +945,7 @@ extension DayEngine {
 
         let rawAttachments = self.attachments(forTarget: task.path)
         let workAttachment = workCard(task, in: rawAttachments)
-        let sessionPaths = Set((workAttachment?.links ?? []).compactMap(\.record).filter { $0.hasPrefix(TodayKinds.session + "/") })
-        let exactSessions = sessionPaths.isEmpty ? [] : sessionIndex.sessions.filter { sessionPaths.contains($0.path) }
-        let matchingSessions = exactSessions.isEmpty ? sessionIndex.matching(task, taskKeys: taskKeys) : exactSessions
+        let matchingSessions = sessionIndex.matching(task, taskKeys: taskKeys, work: workAttachment)
         let attachments =
             workAttachment.map { card in
                 [card] + rawAttachments.filter { $0.id != card.id }
@@ -1125,7 +1100,7 @@ extension DayEngine {
 
         let taskScope = "task:\(task.id)"
         let existingMossThread = day.threads[taskScope]?.thread
-        if !actions.contains(where: { $0.kind == .mnemechat }) {
+        if !actions.contains(where: TaskInlineContext.isMossThreadAction) {
             let prompt =
                 summary.map { "Help with task \"\(task.name)\".\n\nContext: \($0)" }
                 ?? "Help with task \"\(task.name)\"."
@@ -1133,7 +1108,7 @@ extension DayEngine {
                 ContextAttachment.Action(
                     id: "default-mneme-\(task.id)",
                     kind: .mnemechat,
-                    label: "Ask Moss",
+                    label: TaskInlineContext.mossThreadTitle,
                     prompt: prompt
                 )
             )
@@ -1176,9 +1151,45 @@ extension DayEngine {
         result.offers = offers(for: task, context: result)
         result.evidenceTarget = evidenceTarget(task)
         result.evidenceFiles = (day.evidenceFiles[task.id] ?? []).sorted { ($0.attachedAt, $0.id) > ($1.attachedAt, $1.id) }
+        let projectPRs = task.list.flatMap { listsByID[$0] }.flatMap(projectBrief(for:))?.openPRs ?? []
+        result.openPullRequests = Self.linkedOpenPRs(task: task, work: workAttachment, taskKeys: taskKeys, projectPRs: projectPRs)
         result.review = reviewTarget(task)
         result.deploymentDecisions = deployments(for: task)
         return result
+    }
+
+    /// Match by the record or the full repository URL. An old project
+    /// snapshot cannot reopen a PR the task's work card has already closed.
+    static func linkedOpenPRs(task: TaskItem, work: ContextAttachment?, taskKeys: Set<String>, projectPRs: [ProjectBrief.LinkedPR]) -> [ContextAttachment.Link]
+    {
+        var keys = Set(task.artifacts + [task.origin, task.url].compactMap { $0 }).union(taskKeys)
+        var seen = Set<String>()
+        var results: [ContextAttachment.Link] = []
+        func destinations(_ path: String?, _ url: String?) -> Set<String> {
+            Set([path, url.flatMap(placeKey)].compactMap { $0 }.filter { !$0.isEmpty })
+        }
+        let links = work?.status == .ready ? work?.links.filter { $0.kind == .pr } ?? [] : []
+        for link in links where ["closed", "merged"].contains(link.subtitle?.lowercased() ?? "") {
+            seen.formUnion(destinations(link.record, link.url))
+        }
+        for link in links {
+            let ids = destinations(link.record, link.url)
+            keys.formUnion(ids)
+            guard link.subtitle?.lowercased() == "open", !ids.isEmpty, seen.isDisjoint(with: ids) else { continue }
+            seen.formUnion(ids)
+            results.append(link)
+        }
+        for pr in projectPRs {
+            let ids = destinations(pr.path, pr.url)
+            guard !keys.isDisjoint(with: ids), seen.isDisjoint(with: ids),
+                pr.state == nil || pr.state?.lowercased() == "open"
+            else { continue }
+            seen.formUnion(ids)
+            let number = pr.number.map { "#\($0) " } ?? ""
+            let label = pr.title.hasPrefix("#") ? pr.title : number + pr.title
+            results.append(.init(id: pr.id, label: label, kind: .pr, url: pr.url, record: pr.path, subtitle: "Open"))
+        }
+        return results
     }
 
     /// Resolves linked Moss threads and coding sessions into clickable child conversation summaries.
@@ -1210,7 +1221,7 @@ extension DayEngine {
                     provider: .moss,
                     title: title,
                     preview: preview?.isEmpty == false ? preview : "Open conversation with Moss",
-                    status: summary?.status,
+                    status: (summary?.waitingOnPerson ?? 0) > 0 ? "waiting" : summary?.status,
                     updatedAt: summary?.updatedAt ?? day.threads[scope]?.at,
                     chatDoor: door
                 )

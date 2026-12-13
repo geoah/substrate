@@ -678,6 +678,29 @@ public struct MeetingInlineContext: Codable, Equatable, Sendable, Identifiable {
 /// Inline task context merged from `today/session`s, `PrepBrief`, `~/prep/attachment`s,
 /// origin/artifact links, and smart default executable actions.
 public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
+    public static let mossThreadTitle = "Moss thread"
+
+    /// Only the generic task conversation moves into the thread controls. Keep
+    /// specific actions (for example, a prepared reply) with their own prompts.
+    public static func isMossThreadAction(_ action: ContextAttachment.Action) -> Bool {
+        guard action.kind == .mnemechat, action.id != "work-reply", action.id != "work-evidence" else { return false }
+        let label = action.displayLabel
+        return label == Self.mossThreadTitle || label == "Ask Moss"
+    }
+
+    public var mossThreadAction: ContextAttachment.Action? {
+        actions.first(where: Self.isMossThreadAction)
+    }
+
+    public var threadOffers: [WorkOffer] {
+        offers.filter {
+            if case .session = $0.destination { return true }
+            return false
+        }
+    }
+
+    public var t3ThreadTitle: String { sessions.contains(where: \.isT3Session) ? "New T3 thread" : "T3 thread" }
+
     public var id: String
     public var sessions: [AgentSession] = []
     public var prep: PrepBrief?
@@ -692,6 +715,8 @@ public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
     public var evidenceTarget: EvidenceTarget?
     public var evidenceFiles: [EvidenceFile] = []
     public var evidenceStatus: EvidenceStatus?
+    /// Only pull requests with a current open state and a direct task link.
+    public var openPullRequests: [ContextAttachment.Link] = []
     public var review: TaskReview?
     public var reviewState: ReviewState?
     public var deploymentDecisions: [DeploymentDecision] = []
@@ -737,6 +762,7 @@ public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
         badge = try values.decodeIfPresent(String.self, forKey: .badge)
         delivery = try values.decodeIfPresent(WorkDelivery.self, forKey: .delivery)
         offers = try values.decodeIfPresent([WorkOffer].self, forKey: .offers) ?? []
+        openPullRequests = try values.decodeIfPresent([ContextAttachment.Link].self, forKey: .openPullRequests) ?? []
         review = try values.decodeIfPresent(TaskReview.self, forKey: .review)
         evidenceTarget = try values.decodeIfPresent(EvidenceTarget.self, forKey: .evidenceTarget)
         evidenceFiles = try values.decodeIfPresent([EvidenceFile].self, forKey: .evidenceFiles) ?? []

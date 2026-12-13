@@ -35,7 +35,10 @@ private enum RecordAgent: String {
 
 private extension RecordAction {
     static func askMoss(_ door: ChatDoor) -> Self {
-        Self(id: "ask-moss", title: "Ask Moss", symbol: "sparkles", kind: .askMoss(door))
+        let task = door.scope.hasPrefix("task:")
+        return Self(
+            id: "ask-moss", title: task ? TaskInlineContext.mossThreadTitle : "Ask Moss",
+            symbol: task ? "bubble.left" : "sparkles", kind: .askMoss(door))
     }
 }
 
