@@ -537,6 +537,7 @@ function AgentReply({
                 <MessageText
                   text={block.turn.content}
                   mentions={block.turn.mentions}
+                  streaming={block.turn.key === liveKey}
                 />
               )}
               {block.turn.content && block.turn.key !== liveKey && (
