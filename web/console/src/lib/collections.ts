@@ -301,12 +301,27 @@ interface SidebarAuthority {
 
 /** The system group spans packages. Give each a fold of its own beside the
  * owner-data groups, independently of the internal-kinds switch in All data. */
-export function sidebarAuthorities(
+export function sidebarCollections(
   groups: CollectionGroup[],
+  providerGroups: CollectionGroup[],
   showInternalKinds: boolean
-): SidebarAuthority[] {
+) {
+  const providers: SidebarGroup[] = []
   const byAuthority = new Map<string, SidebarGroup[]>()
   for (const group of groups) {
+    if (providerGroups.includes(group)) {
+      const kinds = listedKinds(group.kinds, showInternalKinds)
+      if (!kinds.length) continue
+      const provider = group.provider ?? providerInfo(kinds[0].package)
+      providers.push({
+        id: group.id,
+        type: "provider",
+        label: group.provider?.name ?? group.label,
+        provider,
+        kinds,
+      })
+      continue
+    }
     const system = group.type === "system"
     for (const { authority, packages } of group.authorities) {
       const siblings = byAuthority.get(authority) ?? []
@@ -319,15 +334,14 @@ export function sidebarAuthorities(
         siblings.push({
           id: system ? `group:builtin:${pkg.identity}` : group.id,
           type: group.type,
-          label: group.provider?.name ?? label,
-          provider: group.provider,
+          label,
           kinds: kinds.sort(byPlural),
         })
       }
       if (siblings.length) byAuthority.set(authority, siblings)
     }
   }
-  return [...byAuthority]
+  const authorities: SidebarAuthority[] = [...byAuthority]
     .sort(
       ([a], [b]) =>
         Number(b === LOCAL_AUTHORITY) - Number(a === LOCAL_AUTHORITY) ||
@@ -340,6 +354,8 @@ export function sidebarAuthorities(
       authority,
       groups,
     }))
+  providers.sort((a, b) => a.label.localeCompare(b.label))
+  return { authorities, providers }
 }
 
 export type SidebarSection = SidebarAuthority | SidebarGroup

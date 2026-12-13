@@ -60,6 +60,8 @@ const GROUP_KINDS = [
   kind("~/tasks/tasklog", "supporting"),
   kind("~/people/person"),
   kind("providers.substrate.reamde.dev/google/contact"),
+  kind("connector.example.com/acme/ticket"),
+  kind("connector.example.com/library/book"),
   kind("providers.substrate.reamde.dev/linear/issue"),
   kind("providers.substrate.reamde.dev/github/issue"),
   {
@@ -78,28 +80,37 @@ beforeEach(() => {
     vi.fn(async (url: string, init?: RequestInit) => {
       if (url === "/api/v1/substrate.reamde.dev/core/bundle/status") {
         return Response.json({
-          items: ["google", "linear", "github"].map((pkg) => ({
-            id: `providers.substrate.reamde.dev/${pkg}`,
-            installed: true,
-            enabled: true,
-            provider: true,
-            liveRecords: pkg === "github" ? 0 : 1,
-            ...(pkg === "github" && {
-              inputs: [
-                {
-                  name: "client",
-                  kind: "providers.substrate.reamde.dev/github/config",
-                },
-              ],
-              setup: [
-                {
-                  code: "missing",
-                  input: "client",
-                  kind: "providers.substrate.reamde.dev/github/config",
-                },
-              ],
-            }),
-          })),
+          items: [
+            {
+              id: "connector.example.com/acme",
+              provider: true,
+              installed: true,
+              enabled: true,
+              liveRecords: 1,
+            },
+            ...["google", "linear", "github"].map((pkg) => ({
+              id: `providers.substrate.reamde.dev/${pkg}`,
+              installed: true,
+              enabled: true,
+              provider: true,
+              liveRecords: pkg === "github" ? 0 : 1,
+              ...(pkg === "github" && {
+                inputs: [
+                  {
+                    name: "client",
+                    kind: "providers.substrate.reamde.dev/github/config",
+                  },
+                ],
+                setup: [
+                  {
+                    code: "missing",
+                    input: "client",
+                    kind: "providers.substrate.reamde.dev/github/config",
+                  },
+                ],
+              }),
+            })),
+          ],
         })
       }
       if (url.startsWith("/api/v1/records")) {
@@ -246,7 +257,7 @@ describe("everyday groups", () => {
       name: "Show internal kinds",
     })
     await waitFor(() => expect(toggle.disabled).toBe(false))
-    const nav = within(screen.getByRole("navigation", { name: "Data" }))
+    const nav = within(screen.getByRole("navigation", { name: "Your data" }))
     expect(
       nav
         .getByRole("button", { name: "Substrate" })
@@ -311,40 +322,57 @@ describe("everyday groups", () => {
     expect(screen.queryByText("Models")).toBeNull()
   })
 
-  it("nests provider packages under one authority and preserves their own folds", async () => {
-    renderGroups()
+  it("lists authorities and providers under fixed headings with independent folds", async () => {
+    const first = renderGroups()
+    const data = within(
+      await screen.findByRole("navigation", { name: "Your data" })
+    )
+    expect(data.getByRole("heading", { name: "Your data" })).toBeTruthy()
+    expect(data.getByRole("button", { name: "Yours" })).toBeTruthy()
+    expect(
+      data.getByRole("button", { name: "connector.example.com" })
+    ).toBeTruthy()
     expect(await href("Tasks")).toBe("/data/~/tasks/task")
     expect(await href("People")).toBe("/data/~/people/person")
-    expect(screen.queryByRole("link", { name: "Task logs" })).toBeNull()
+    expect(data.queryByRole("link", { name: "Task logs" })).toBeNull()
 
-    const providers = await screen.findByRole("button", {
-      name: "From providers",
-    })
-    const section = within(providers.closest<HTMLElement>("[data-authority]")!)
-    const google = await section.findByRole("button", { name: /^Google/ })
-    const linear = await section.findByRole("button", { name: /^Linear/ })
+    const providers = within(
+      await screen.findByRole("navigation", { name: "Providers" })
+    )
+    expect(providers.getByRole("heading", { name: "Providers" })).toBeTruthy()
+    expect(
+      providers
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-expanded"))
+    ).toEqual(["false", "false", "false"])
+    const google = providers.getByRole("button", { name: /^Google/ })
     expect(google.querySelector("[data-slot=provider-badge]")).toBeTruthy()
-    expect(google.getAttribute("aria-expanded")).toBe("false")
-    expect(linear.getAttribute("aria-expanded")).toBe("false")
-    expect(section.queryByRole("button", { name: /^GitHub/ })).toBeNull()
-
+    expect(providers.getByRole("button", { name: /^Linear/ })).toBeTruthy()
+    expect(providers.queryByRole("button", { name: /^GitHub/ })).toBeNull()
+    expect(data.queryByRole("button", { name: /^Acme/ })).toBeNull()
+    await press(/^Acme/)
+    expect(await href("Tickets")).toBe(
+      "/data/connector.example.com/acme/ticket"
+    )
     await press(/^Google/)
+    await press("Yours")
+    expect(data.queryByRole("link", { name: "Tasks" })).toBeNull()
     expect(await href("Contacts")).toBe(
       "/data/providers.substrate.reamde.dev/google/contact"
     )
-    await press(/^From providers/)
-    expect(section.queryByRole("button", { name: /^Google/ })).toBeNull()
-    expect(await href("Tasks")).toBe("/data/~/tasks/task")
     await waitFor(() =>
       expect(storedPreferences.collapsed).toEqual([
+        "group:package:connector.example.com/acme:open",
         "group:provider:google:open",
-        "group:authority:providers.substrate.reamde.dev",
+        "group:authority:~",
       ])
     )
-    await press(/^From providers/)
+    first.unmount()
+    renderGroups()
     expect(await href("Contacts")).toBe(
       "/data/providers.substrate.reamde.dev/google/contact"
     )
+    expect(screen.queryByRole("link", { name: "Tasks" })).toBeNull()
   })
 
   it("puts each visible collection directly under its own authority and package", async () => {
@@ -361,7 +389,8 @@ describe("everyday groups", () => {
       kind("substrate.reamde.dev/labs/labresult", "supporting"),
       kind("other.example.com/notes/note", "internal"),
     ])
-    const nav = await screen.findByRole("navigation", { name: "Data" })
+    const nav = await screen.findByRole("navigation", { name: "Your data" })
+    expect(screen.queryByRole("navigation", { name: "Providers" })).toBeNull()
     const links = within(nav)
       .getAllByRole("link")
       .filter((link) => link.getAttribute("href") !== "/data")
@@ -446,7 +475,7 @@ describe("the sidebar navigation structure", () => {
     saveSession("secret", "ada.example.com", "token-1")
   })
 
-  it("groups places, Data (with All data first), and Manage in the footer without a technical switch", async () => {
+  it("groups places, Your data (with All data first), and Manage in the footer without a technical switch", async () => {
     renderTree(
       <SidebarProvider>
         <AppSidebar onSearch={() => {}} />
@@ -457,7 +486,7 @@ describe("the sidebar navigation structure", () => {
     expect(within(places).getByRole("link", { name: /Agents/ })).toBeTruthy()
     expect(within(places).queryByRole("link", { name: "All data" })).toBeNull()
 
-    const dataNav = screen.getByRole("navigation", { name: "Data" })
+    const dataNav = screen.getByRole("navigation", { name: "Your data" })
     expect(
       within(dataNav)
         .getByRole("link", { name: "All data" })

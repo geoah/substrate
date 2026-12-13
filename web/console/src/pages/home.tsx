@@ -66,7 +66,7 @@ export function HomePage() {
     () => (registry.data ? collectionGroups(registry.data) : undefined),
     [registry.data]
   )
-  const listed = useListedGroups(groups)
+  const { listed } = useListedGroups(groups)
   const yourKinds = (groups ?? [])
     .filter((g) => g.type === "package")
     .flatMap((g) => g.primary)

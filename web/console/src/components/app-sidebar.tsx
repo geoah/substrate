@@ -1,7 +1,6 @@
 /** The sidebar: the workspace menu at the top (appearance, sign out), global
  * search (⌘K), top-level places (Home, Agents, and Observations where
- * measured), favorites, the Data section (All data immediately above collection
- * groups), and a single Manage footer (Providers, Sandboxes, Tools, History, Settings). */
+ * measured), favorites, Your data, Providers, and a single Manage footer. */
 
 import { useMemo, useState, type ReactNode } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -69,7 +68,6 @@ import {
 } from "@/hooks/use-console-preferences"
 import { useListedGroups } from "@/hooks/use-listed-groups"
 import { useProvidersInUse } from "@/hooks/use-model-keys"
-import { PROVIDERS_AUTHORITY } from "@/lib/actor-identity"
 import { CHAT_AUTONOMY_REVISION } from "@/lib/api/agents"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
 import { logout } from "@/lib/api/auth"
@@ -83,7 +81,7 @@ import {
   collectionGroups,
   groupToggleKey,
   isGroupOpen,
-  sidebarAuthorities,
+  sidebarCollections,
   type SidebarSection,
 } from "@/lib/collections"
 import { kindByIdentity } from "@/lib/definition"
@@ -255,10 +253,6 @@ function KindRow({ kind }: { kind: KindInfo }) {
 }
 
 function AuthorityMark({ authority }: { authority: string }) {
-  if (authority === PROVIDERS_AUTHORITY)
-    return (
-      <PlugIcon aria-hidden className="size-4 shrink-0" strokeWidth={1.8} />
-    )
   if (authority === CORE_AUTHORITY)
     return <ActorMark identity={{ cls: "engine" }} size="xs" />
   return (
@@ -340,41 +334,54 @@ function CollectionGroups() {
     () => collectionGroups(registry.data ?? []),
     [registry.data]
   )
-  const listed = useListedGroups(groups)
+  const { listed, providers: providerGroups } = useListedGroups(groups)
   const { preferences } = useSidebarPreferences()
-  const authorities = sidebarAuthorities(
+  const { authorities, providers } = sidebarCollections(
     listed ?? [],
+    providerGroups,
     preferences.showInternalKinds
   )
 
-  if (registry.isPending) {
-    return (
-      <div className="flex flex-col gap-2 px-2 pt-3">
-        {Array.from({ length: 4 }, (_, i) => (
-          <Skeleton key={i} className="h-5 w-full" />
-        ))}
-      </div>
-    )
-  }
-  if (registry.isError) {
-    return (
-      <div className="flex flex-col items-start gap-1.5 px-2 pt-3 text-xs text-faint">
-        <span>Your collections didn’t load.</span>
-        <Button
-          variant="outline"
-          size="xs"
-          onClick={() => void registry.refetch()}
-        >
-          Try again
-        </Button>
-      </div>
-    )
-  }
   return (
     <>
-      {authorities.map((authority) => (
-        <CollectionSection key={authority.id} section={authority} />
-      ))}
+      <nav aria-label="Your data" className="flex flex-col">
+        <h2 className="px-2 pt-4 pb-1 text-[11.5px] font-medium text-faint">
+          Your data
+        </h2>
+        <NavRow to="/data" icon={DatabaseIcon} label="All data" />
+        {registry.isPending && (
+          <div className="flex flex-col gap-2 px-2 pt-3">
+            {Array.from({ length: 4 }, (_, i) => (
+              <Skeleton key={i} className="h-5 w-full" />
+            ))}
+          </div>
+        )}
+        {registry.isError && (
+          <div className="flex flex-col items-start gap-1.5 px-2 pt-3 text-xs text-faint">
+            <span>Your collections didn’t load.</span>
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() => void registry.refetch()}
+            >
+              Try again
+            </Button>
+          </div>
+        )}
+        {authorities.map((authority) => (
+          <CollectionSection key={authority.id} section={authority} />
+        ))}
+      </nav>
+      {providers.length > 0 && (
+        <nav aria-label="Providers" className="flex flex-col">
+          <h2 className="px-2 pt-4 pb-1 text-[11.5px] font-medium text-faint">
+            Providers
+          </h2>
+          {providers.map((provider) => (
+            <CollectionSection key={provider.id} section={provider} />
+          ))}
+        </nav>
+      )}
     </>
   )
 }
@@ -707,13 +714,7 @@ export function AppSidebar({
           <ObservationsRow />
         </nav>
         <Favorites />
-        <nav aria-label="Data" className="flex flex-col">
-          <div className="px-2 pt-4 pb-1 text-[11.5px] font-medium text-faint">
-            Data
-          </div>
-          <NavRow to="/data" icon={DatabaseIcon} label="All data" />
-          <CollectionGroups />
-        </nav>
+        <CollectionGroups />
       </SidebarContent>
       <SidebarFooter className="max-h-[50vh] gap-0 overflow-y-auto border-t border-sidebar-border p-2">
         <nav aria-label="Manage" className="flex flex-col">

@@ -27,12 +27,11 @@ function bundleOf(g: CollectionGroup): string {
   return g.kinds[0] ? kindPackage(g.kinds[0]) : ""
 }
 
-/** Undefined while `groups` is. A provider's group waits for its reads
+/** The listing and the provider classification used to filter it. The
+ * listing is undefined while `groups` is. A provider's group waits for its reads
  * rather than flashing in and out; where a read failed it is listed, since
  * hiding data on a failed read is worse than an empty entry. */
-export function useListedGroups(
-  groups: CollectionGroup[] | undefined
-): CollectionGroup[] | undefined {
+export function useListedGroups(groups: CollectionGroup[] | undefined) {
   const units = useUnits()
   const registry = useQuery(kindsQueryOptions)
   const statuses = useQuery(bundleStatusesQueryOptions)
@@ -102,10 +101,9 @@ export function useListedGroups(
     ),
   })
 
-  if (!groups) return undefined
   // A capped read may have left out the account that connects a provider.
   if (statuses.isError || accountsRead.isError || accountsRead.data?.capped)
-    return groups
+    return { listed: groups, providers }
   const countOf = new Map(counted.map((k, i) => [k.identity, counts[i]]))
   const held = (g: CollectionGroup): boolean | undefined => {
     if (liveRecords(g) === 0) return false
@@ -114,9 +112,10 @@ export function useListedGroups(
       return true
     return answers.every((a) => a?.data) ? false : undefined
   }
-  return groups.filter(
+  const listed = groups?.filter(
     (g) =>
       !providers.includes(g) ||
       (collectionsListed(steps?.get(bundleOf(g)), held(g)) ?? false)
   )
+  return { listed, providers }
 }
