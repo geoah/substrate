@@ -489,26 +489,14 @@ func mcpServerForAgent(row *erow, ag *vocabulary.Agent) agentMCPServer {
 // Discovery, a direct call and an approval must all find an allowing entry.
 // A missing selector is not an entry without an effect ceiling.
 func (s agentMCPServer) resolve(rt mcp.RemoteTool) *resolvedMCPTool {
-	// A session can start only while an immediate stop is possible. A
-	// deployment must leave the owner able to request a rollback. Resolve
-	// these prerequisites against the same discovery and current grant.
-	if propString(s.row, "preset") == "sandbox" {
-		switch rt.Name {
-		case "desktop_start":
-			stop, ok := findDiscoveredMCPTool(s.row, "desktop_stop")
-			if !ok {
-				return nil
-			}
-			if tool := s.resolve(stop); tool == nil || tool.approval != mcpApprovalNone {
-				return nil
-			}
-		case "release_deploy":
-			for _, name := range []string{"release_status", "release_rollback"} {
-				required, ok := findDiscoveredMCPTool(s.row, name)
-				if !ok || s.resolve(required) == nil {
-					return nil
-				}
-			}
+	// A session can start only while an immediate stop is possible.
+	if propString(s.row, "preset") == "sandbox" && rt.Name == "desktop_start" {
+		stop, ok := findDiscoveredMCPTool(s.row, "desktop_stop")
+		if !ok {
+			return nil
+		}
+		if tool := s.resolve(stop); tool == nil || tool.approval != mcpApprovalNone {
+			return nil
 		}
 	}
 	for _, entry := range s.entries {
@@ -711,16 +699,6 @@ func (l *agentLoop) dispatchMCPTool(ctx context.Context, c *toolRun, offered *re
 		}
 		if _, err := l.workerScope(ctx, row); err != nil {
 			return toolError(err.Error()), false
-		}
-		if live.remoteName == "release_deploy" || live.remoteName == "release_rollback" {
-			if _, ok := args["expiresAt"]; ok {
-				return toolError("release expiry is supplied by the engine"), false
-			}
-			args = maps.Clone(args)
-			if args == nil {
-				args = make(map[string]any)
-			}
-			args["expiresAt"] = time.Now().UTC().Add(10 * time.Minute).Format(time.RFC3339)
 		}
 		if live.remoteName == "workspace_publish" {
 			args, err = l.preparePublication(ctx, row, args)

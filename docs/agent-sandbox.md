@@ -45,6 +45,22 @@ bin/substrate-sandbox
    script and any data it contains before approving. A custom MCP connection
    to the same URL would use its own policy.
 
+### Use the function runner for scripts
+
+Set `SUBSTRATE_SANDBOX_SCRIPT_RUNTIME=isolated` to use the Linux function
+runner for `run_script`. No image or Docker service is needed for these
+calls. The default remains `docker`. A script gets an empty directory
+(`$PWD`, `$HOME` and `$TMPDIR`), a clean environment, no network, at most
+25 seconds and 12 KiB of output. Missing Landlock or seccomp support fails
+the call. The worker never retries a script outside isolation.
+
+Run this worker as a dedicated non-root user with a process reaper, a
+private size-limited `/tmp`, and process and memory cgroup limits. Keep
+secrets out of the readable system binaries and libraries under `/bin`,
+`/usr/bin`, `/lib`, `/usr/lib` and their `lib64` counterparts.
+Selecting this runtime only changes scripts. Workspace checks and
+desktop sessions have separate isolation requirements.
+
 ## Try it
 
 Ask Moss to run a script that creates a file, reads it back and checks the
@@ -57,7 +73,7 @@ test "$(wc -l < names)" -eq 2
 cat names
 ```
 
-The worker accepts one script of up to 64 KiB at a time. The guest runs as
+The worker accepts one script of up to 64 KiB at a time. The Docker guest runs as
 uid 65532 with no added privileges, Linux capabilities dropped, networking
 disabled, a read-only root filesystem and a 128 MiB temporary `/workspace`.
 It has one CPU, 512 MiB of memory and a 64-process limit. The guest timer
@@ -174,99 +190,6 @@ returned PR as a receipt. Check GitHub for subsequent changes.
 - A separate [large-result reader](plans/agent-evidence.md) can filter,
   page and join remote reads in the current run. Save conclusions and
   source references in checkpoints. Temporary handles expire at run end.
-
-## Deploy a verified build
-
-Releases are optional. Start with a dedicated test function in an AWS
-account where the function's execution role, secrets and network access
-are safe for the code under review. The candidate runs with those
-permissions during its health check. Treat a release as permission to
-run code in that account. Review the source, build and digest first.
-
-1. Choose a ZIP-based Lambda function with a named alias pointing to a
-   single published version. Use the alias for **all** live traffic.
-   [Publishing code](https://docs.aws.amazon.com/lambda/latest/api/API_UpdateFunctionCode.html)
-   changes `$LATEST` before the worker moves the alias. The worker
-   refuses weighted routing. Keep the previous version available.
-2. Implement a fast, side-effect-free health event. For the JSON event
-   `{"health":true}` the function must return exactly `{"ok":true}`.
-   The worker checks the
-   [executed version and function error](https://docs.aws.amazon.com/lambda/latest/api/API_Invoke.html)
-   on each synchronous invocation. A successful HTTP response alone
-   cannot pass the check.
-3. Give the worker temporary credentials for this function. Limit access
-   to reading the function configuration and alias, publishing code,
-   switching the named alias and invoking health checks on versions and
-   the alias. Keep a private JSON file with `AccessKeyId`, `SecretAccessKey`,
-   `SessionToken` and an RFC 3339 `Expiration` within 36 hours. An optional
-   `Version` must be 1. Rotate it atomically. The worker rereads it on each
-   AWS request. Neither the build nor the model receives it.
-4. Before opening a draft, configure `artifactPath` to produce a ZIP up to
-   8 MiB. Add this field to the project file, substituting your own
-   environment, unqualified function ARN, alias and private file path.
-
-```json
-{
-  "release": {
-    "environment": "staging",
-    "functionArn": "arn:aws:lambda:eu-west-1:123456789012:function:site",
-    "alias": "live",
-    "credentialsFile": "/run/secrets/release-session.json"
-  }
-}
-```
-
-5. Allow HTTPS from the worker to the regional Lambda API. Keep clocks
-   synchronized. Restart the worker, refresh its tools and use the
-   **Substrate sandbox** preset in read and write mode. Allow enough
-   time for publication and probes. Grant the agent `release_status`,
-   `release_deploy` and `release_rollback` together. Deployment is
-   unavailable without the other two operations. A PR is a separate
-   action. Approving one never initiates a release.
-
-### What the owner approves
-
-After a successful `workspace_check`, ask for `release_status` with the
-current task id and revision. This reads the live alias, its version and
-code digest, and the task's saved receipt. A deployable task also returns
-the exact `deploy` arguments. Review those values on the chat card. Each
-approval expires ten minutes after the engine creates it. Voice can decline
-a request. A change to the build, environment, rollback target or observed
-revisions invalidates the plan.
-
-The worker checks the serving version's health, records its intent and
-publishes the saved bytes once. It checks the candidate's digest,
-[readiness](https://docs.aws.amazon.com/lambda/latest/api/API_GetFunctionConfiguration.html)
-and health before
-[conditionally switching the alias](https://docs.aws.amazon.com/lambda/latest/api/API_UpdateAlias.html).
-It verifies the live version and health again. The deployment approval
-covers a conditional return to the previous version if live verification
-fails. The receipt records each phase and its time. The build stays frozen.
-
-To undo a healthy deployment while its task is still available, request
-`release_status` again. Approve `release_rollback` with the returned
-`rollback` fields. The worker checks the candidate and the alias revision,
-restores only the recorded previous version, then probes it through the
-alias. `rolledBack` means that both the version and health were verified.
-
-### Recovery
-
-- After an interruption, inspect `release_status`. Compare `live` and
-  `serving` with `receipt`. The receipt is historical. A later operator
-  change takes precedence. No approval can force a switch over a changed
-  revision.
-- If publication lost its reply, `publishing` may mean that AWS created a
-  version. Inspect the function and published versions in AWS. The worker
-  will neither publish again nor guess the version. A known `candidate`
-  can resume verification with a new approval and no second upload.
-- For an interrupted switch, the worker reads the alias back. When the
-  candidate is live, the status response can offer a fresh, conditional
-  rollback. For `rollbackUnverified`, inspect the actual version and
-  service health immediately. Never assume recovery succeeded.
-- Retain the previous deployment and an independent operator rollback
-  procedure. The worker's rollback receipt expires with its task, 24 hours
-  after opening. Closing early requires the current `releasePhase` on the
-  approval and deletes that recovery path. Closing leaves AWS untouched.
 
 ## Use an offline desktop
 

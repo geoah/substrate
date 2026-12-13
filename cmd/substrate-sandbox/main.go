@@ -1,5 +1,5 @@
 // Command substrate-sandbox is an optional, single-owner MCP worker. Run
-// it on a separate worker host. Only this process needs a container runtime.
+// it on a separate worker host. The script runtime is selected by the operator.
 package main
 
 import (
@@ -19,6 +19,7 @@ import (
 
 	"github.com/geoah/substrate/internal/agentdesktop"
 	"github.com/geoah/substrate/internal/mcp"
+	functions "github.com/geoah/substrate/internal/runner"
 )
 
 const (
@@ -32,8 +33,14 @@ var imageID = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 func main() {
 	token := os.Getenv("SUBSTRATE_SANDBOX_WORKER_TOKEN")
 	image := os.Getenv("SUBSTRATE_SANDBOX_WORKER_IMAGE")
-	if len(token) < 32 || strings.ContainsAny(token, " \t\r\n") || !imageID.MatchString(image) {
-		slog.Error("set SUBSTRATE_SANDBOX_WORKER_TOKEN to a random token of at least 32 characters and SUBSTRATE_SANDBOX_WORKER_IMAGE to a local sha256 image ID")
+	runtime := os.Getenv("SUBSTRATE_SANDBOX_SCRIPT_RUNTIME")
+	scriptImage, run, err := scriptRuntime(runtime, image)
+	if err != nil {
+		slog.Error("invalid sandbox configuration", "error", err)
+		os.Exit(1)
+	}
+	if len(token) < 32 || strings.ContainsAny(token, " \t\r\n") {
+		slog.Error("set SUBSTRATE_SANDBOX_WORKER_TOKEN to a random token of at least 32 characters")
 		os.Exit(1)
 	}
 	var extra []mcp.Tool
@@ -60,7 +67,7 @@ func main() {
 	}
 	// Only a local TLS proxy should connect to this cleartext listener.
 	srv := &http.Server{
-		Addr: "127.0.0.1:8091", Handler: workerHandler(token, image, execute, extra...),
+		Addr: "127.0.0.1:8091", Handler: workerHandler(token, scriptImage, run, extra...),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 150 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
 	}
@@ -71,6 +78,26 @@ func main() {
 }
 
 type runner func(ctx context.Context, image, script string) (result, error)
+
+func scriptRuntime(name, image string) (string, runner, error) {
+	switch name {
+	case "isolated":
+		if os.Geteuid() == 0 {
+			return "", nil, errors.New("run isolated scripts under a dedicated non-root uid")
+		}
+		return "isolated", func(ctx context.Context, _, script string) (result, error) {
+			out, code, truncated, err := functions.RunIsolatedScript(ctx, script)
+			return result{Output: out, ExitCode: code, Truncated: truncated}, err
+		}, nil
+	case "docker", "":
+		if imageID.MatchString(image) {
+			return image, execute, nil
+		}
+		return "", nil, errors.New("set SUBSTRATE_SANDBOX_WORKER_IMAGE to a local sha256 image ID")
+	default:
+		return "", nil, errors.New("unknown SUBSTRATE_SANDBOX_SCRIPT_RUNTIME")
+	}
+}
 
 func workerHandler(token, image string, run runner, extra ...mcp.Tool) http.Handler {
 	expected := sha256.Sum256([]byte("Bearer " + token))
@@ -122,6 +149,10 @@ func workerHandler(token, image string, run runner, extra ...mcp.Tool) http.Hand
 }
 
 func workerTools(image string, run runner) []mcp.Tool {
+	seconds := int(runWindow.Seconds())
+	if image == "isolated" {
+		seconds = 25
+	}
 	return []mcp.Tool{
 		{
 			Name: "sandbox_info", Title: "Sandbox limits",
@@ -131,13 +162,13 @@ func workerTools(image string, run runner) []mcp.Tool {
 			Run: func(context.Context, mcp.API, json.RawMessage) (any, error) {
 				return map[string]any{
 					"image": image, "scriptBytes": maxScript, "outputBytes": maxOutput,
-					"timeoutSeconds": int(runWindow.Seconds()), "network": false, "persistent": false,
+					"timeoutSeconds": seconds, "network": false, "persistent": false,
 				}, nil
 			},
 		},
 		{
 			Name: "run_script", Title: "Run an isolated script",
-			Description: "Run one POSIX shell script in a fresh offline container. Write files under /workspace. All files are discarded. Include setup and checks in one call. No credentials, network or host checkout. Returns exitCode and bounded combined output.",
+			Description: "Run one POSIX shell script in a fresh offline workspace. Write files in the current directory. All files are discarded. Include setup and checks in one call. No credentials, network or host checkout. Returns exitCode and bounded combined output.",
 			Input: map[string]any{
 				"type": "object", "additionalProperties": false, "required": []string{"script"},
 				"properties": map[string]any{"script": map[string]any{"type": "string", "minLength": 1, "maxLength": maxScript}},

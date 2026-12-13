@@ -871,6 +871,26 @@ func runFilter(t *testing.T, prog []sockFilter, d seccompData) uint32 {
 	return 0
 }
 
+func TestIsolatedScriptFilterVerdicts(t *testing.T) {
+	prog := buildScriptFilter()
+	check := func(nr int, arg uint64, want uint32) {
+		t.Helper()
+		data := seccompData{NR: int32(nr), Arch: auditArch, Args: [6]uint64{arg}}
+		if got := runFilter(t, prog, data); got != want {
+			t.Errorf("syscall %d(%d) = %#x, want %#x", nr, arg, got, want)
+		}
+	}
+	for _, nr := range []int{sysSocket, unix.SYS_SETSID, unix.SYS_SETPGID, unix.SYS_KILL, unix.SYS_FCHMODAT} {
+		check(nr, 0, retErrno(unix.EPERM))
+	}
+	for _, nr := range archScriptDenied() {
+		check(nr, 0, retErrno(unix.EPERM))
+	}
+	check(unix.SYS_PRLIMIT64, 1, retErrno(unix.EPERM))
+	check(unix.SYS_PRLIMIT64, 0, seccompRetAllow)
+	check(unix.SYS_WRITE, 1, seccompRetAllow)
+}
+
 // A main filter that cannot be installed is a best-effort degradation only for
 // a body whose promises do not rest on the socket filter stacked over it.
 func TestFilterRequiredWhereTheSocketFilterIsPromised(t *testing.T) {
@@ -881,6 +901,7 @@ func TestFilterRequiredWhereTheSocketFilterIsPromised(t *testing.T) {
 		want bool
 	}{
 		{"offline best-effort body", Policy{}, false},
+		{"isolated script", Policy{IsolatedScript: true}, true},
 		{"enforce", Policy{Require: true}, true},
 		{"confined egress", Policy{EgressOnly: confined}, true},
 		{"network body", Policy{Network: true}, true},

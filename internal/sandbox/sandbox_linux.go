@@ -175,7 +175,7 @@ func (c *Confiner) wrap(cmd *exec.Cmd, p Policy) error {
 		p.ReadExec, p.ReadOnly, p.ReadWrite = nil, nil, nil
 	}
 	// enforce means the CHILD refuses too, not just the boot probe.
-	p.Require = c.mode == ModeEnforce || (p.Outside && !p.UnconfinedOutside)
+	p.Require = c.mode == ModeEnforce || p.IsolatedScript || (p.Outside && !p.UnconfinedOutside)
 	// The connect gate needs a live seccomp layer to install its notify filter.
 	// Without seccomp there is nothing to service, so drop it rather than set up
 	// a socket the stub can never send on (which would hang Serve). Under
@@ -231,6 +231,22 @@ func applyRlimits(p Policy) error {
 	// config secrets it was handed, to disk outside its work dir.
 	if err := setRlimit(unix.RLIMIT_CORE, 0); err != nil {
 		return err
+	}
+	// Short-lived shells can live under a much smaller address-space ceiling
+	// than the ordinary function toolchains. These are per-process limits.
+	// The worker's cgroup bounds aggregate CPU, memory and process count.
+	if p.IsolatedScript {
+		if err := setRlimit(unix.RLIMIT_CPU, 25); err != nil {
+			return err
+		}
+		if err := setRlimit(unix.RLIMIT_AS, 512<<20); err != nil {
+			return err
+		}
+		// The script worker runs with a dedicated unprivileged uid. This
+		// backstop counts every task under that uid, even in another pod.
+		if err := setRlimit(unix.RLIMIT_NPROC, 512); err != nil {
+			return err
+		}
 	}
 	if p.NoFile > 0 {
 		if err := setRlimit(unix.RLIMIT_NOFILE, p.NoFile); err != nil {

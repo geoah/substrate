@@ -456,9 +456,6 @@ describe("MCPServerDetailPage", () => {
         "desktop_action",
         "desktop_observe",
         "desktop_stop",
-        "release_status",
-        "release_deploy",
-        "release_rollback",
       ].map((name) => ({ name, readOnlyHint: true })),
     })
     renderPage(<MCPServerDetailPage />)
@@ -467,7 +464,7 @@ describe("MCPServerDetailPage", () => {
         screen.getByText("run_script", { selector: "span" }).closest("li")!
       )
     await screen.findByText("run_script", { selector: "span" })
-    expect(screen.getAllByText("blocked")).toHaveLength(9)
+    expect(screen.getAllByText("blocked")).toHaveLength(6)
     expect(script().getByText("blocked")).toBeTruthy()
     fireEvent.click(screen.getByRole("radio", { name: "Read & write" }))
     fireEvent.click(screen.getByRole("button", { name: "Save policy" }))
@@ -481,9 +478,6 @@ describe("MCPServerDetailPage", () => {
       desktop_action: "external (approval)",
       desktop_observe: "read",
       desktop_stop: "write",
-      release_status: "read",
-      release_deploy: "external (approval)",
-      release_rollback: "external (approval)",
     })) {
       const row = within(
         screen.getByText(name, { selector: "span" }).closest("li")!

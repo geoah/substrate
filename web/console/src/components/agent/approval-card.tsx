@@ -17,7 +17,6 @@ import { Button } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
 import { Spinner } from "@/components/ui/spinner"
 import { useLiveRecords } from "@/hooks/use-live-records"
-import { useNow } from "@/hooks/use-now"
 import {
   agentWord,
   APPROVAL_NAME,
@@ -30,7 +29,6 @@ import {
   CORE_AUTHORITY,
   CORE_PACKAGE_NAME,
   LLM_PACKAGE_NAME,
-  serverNow,
 } from "@/lib/api/http"
 import { recordQueryOptions } from "@/lib/api/records"
 import { APPROVAL_KIND } from "@/lib/core-kinds"
@@ -58,14 +56,6 @@ function firstSentence(text: string): string {
 function reviewFor(view: ApprovalView) {
   if (!view.mcp?.sandbox) return undefined
   switch (view.mcp.tool) {
-    case "workspace_close":
-      if (!view.arguments.some((a) => a.name === "releasePhase" && a.value))
-        return undefined
-      return {
-        button: "Discard workspace",
-        note: "This deletes the workspace and its rollback receipt. You’ll lose the option to roll back this release from chat. Live traffic stays unchanged.",
-        destructive: true,
-      }
     case "desktop_start":
       return {
         button: "Start desktop",
@@ -76,19 +66,6 @@ function reviewFor(view: ApprovalView) {
         button: "Approve action",
         note: "Approve only this action in the displayed session. Check the target and exact input. Never approve typing passwords or secrets.",
       }
-    case "release_deploy":
-    case "release_rollback": {
-      const deploy = view.mcp.tool === "release_deploy"
-      const expiry = view.arguments.find((a) => a.name === "expiresAt")?.value
-      return {
-        button: deploy ? "Approve deployment" : "Approve rollback",
-        destructive: true,
-        note: deploy
-          ? "This publishes the artifact and moves live traffic after a health check. If the live check fails and the alias is unchanged, the worker will try to restore the previous version."
-          : "This moves live traffic from the candidate version back to the previous version. Check the environment, function and alias before approving.",
-        expiresAt: Date.parse(expiry ?? ""),
-      }
-    }
   }
   return undefined
 }
@@ -102,25 +79,18 @@ function ApprovalDecision({
   deciding: "approve" | "decline" | null
   decide: (approve: boolean) => Promise<void>
 }) {
-  const now = useNow(1000)
-  const release = review?.expiresAt !== undefined
-  const expired = release && !(review.expiresAt > now)
   return (
     <>
       {review && (
-        <Callout tone={expired ? "bad" : "warn"} size="compact">
-          {expired
-            ? "This release approval has expired or has no valid expiry. Decline it and ask for a fresh review."
-            : review.note}
+        <Callout tone="warn" size="compact">
+          {review.note}
         </Callout>
       )}
       <div className="flex flex-wrap items-center gap-1.5">
         <Button
           size="sm"
-          variant={review?.destructive ? "destructive" : "default"}
-          disabled={deciding !== null || expired}
+          disabled={deciding !== null}
           onClick={() => {
-            if (release && !(review.expiresAt > serverNow().getTime())) return
             void decide(true)
           }}
         >

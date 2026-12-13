@@ -105,9 +105,9 @@ function SandboxPolicyNote() {
       Each script requires your approval before it runs. If the worker offers
       workspaces, agents can edit a private draft after you approve opening it.
       Checks, publishing and discarding the draft need separate approvals. If
-      enabled on the worker, deployments, rollbacks, starting a desktop and each
-      desktop action require approval in chat. By default, agents can observe
-      and stop a desktop without asking again.
+      enabled on the worker, starting a desktop and each desktop action require
+      approval in chat. By default, agents can observe and stop a desktop
+      without asking again.
     </p>
   )
 }

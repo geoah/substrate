@@ -25,11 +25,11 @@ func (s agentMCPServer) sandboxPermission(name string, ceiling []string) (bool, 
 	}
 	effect, approval := vocabulary.FunctionEffectExternal, vocabulary.FunctionApprovalRequired
 	switch name {
-	case "release_status", "desktop_observe", "workspace_status", "workspace_read", "workspace_diff":
+	case "desktop_observe", "workspace_status", "workspace_read", "workspace_diff":
 		effect, approval = vocabulary.FunctionEffectRead, mcpApprovalNone
 	case "desktop_stop", "workspace_edit", "workspace_checkpoint":
 		effect, approval = vocabulary.FunctionEffectWrite, mcpApprovalNone
-	case "desktop_start", "desktop_action", "release_deploy", "release_rollback", "run_script", "workspace_open", "workspace_check", "workspace_publish", "workspace_close":
+	case "desktop_start", "desktop_action", "run_script", "workspace_open", "workspace_check", "workspace_publish", "workspace_close":
 	default:
 		return false, "", ""
 	}
@@ -55,14 +55,6 @@ func (t *txn) guardWorkerApproval(row *erow) error {
 	held, ok := storedHoldersOf(row.Props[propHeldTo])
 	if t.scoped || t.policyDecision || !substrate.IsPerson(t.actor) || !ok || held.onBehalfOf != actorID(t.actor) {
 		return fmt.Errorf("%w: only the person who started this task can approve a worker action", substrate.ErrForbidden)
-	}
-	if target["tool"] == "release_deploy" || target["tool"] == "release_rollback" {
-		args, _ := row.Props["arguments"].(map[string]any)
-		stamp, _ := args["expiresAt"].(string)
-		expiry, err := time.Parse(time.RFC3339, stamp)
-		if err != nil || !t.now.Before(expiry) {
-			return fmt.Errorf("%w: release approval expired. Request a new plan", substrate.ErrValidation)
-		}
 	}
 	return nil
 }
