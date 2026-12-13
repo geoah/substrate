@@ -15,7 +15,6 @@ import {
   ActivityIcon,
   ArrowDownIcon,
   ArrowUpIcon,
-  ArrowUpRightIcon,
   BotIcon,
   BoxIcon,
   ChevronDownIcon,
@@ -35,11 +34,11 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
-import { PROVIDERS_AUTHORITY } from "@/lib/actor-identity"
 import { ActorMark } from "@/components/identity/actor-ref"
 import { IdentityHoverCard } from "@/components/identity/identity-hover-card"
 import { KindGlyph } from "@/components/identity/kind-glyph"
 import { KindCard } from "@/components/identity/kind-ref"
+import { ProviderBadge } from "@/components/identity/provider-badge"
 import { StageTag } from "@/components/nav/stage-tag"
 import { SETTINGS_NAV_ITEMS } from "@/components/settings-page/settings-routes"
 import { Button } from "@/components/ui/button"
@@ -70,6 +69,7 @@ import {
 } from "@/hooks/use-console-preferences"
 import { useListedGroups } from "@/hooks/use-listed-groups"
 import { useProvidersInUse } from "@/hooks/use-model-keys"
+import { PROVIDERS_AUTHORITY } from "@/lib/actor-identity"
 import { CHAT_AUTONOMY_REVISION } from "@/lib/api/agents"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
 import { logout } from "@/lib/api/auth"
@@ -79,14 +79,16 @@ import { kindsQueryOptions } from "@/lib/api/kinds"
 import { formatCount, recordCountQueryOptions } from "@/lib/api/records"
 import { getRepository } from "@/lib/api/session"
 import type { KindInfo } from "@/lib/api/types"
-import { authorityTitle, collectionGroups } from "@/lib/collections"
+import {
+  collectionGroups,
+  groupToggleKey,
+  isGroupOpen,
+  sidebarAuthorities,
+  type SidebarSection,
+} from "@/lib/collections"
 import { kindByIdentity } from "@/lib/definition"
 import { displayPlural } from "@/lib/kind-names"
 import { OBSERVED_TRAIT } from "@/lib/core-kinds"
-import {
-  sidebarCollectionSections,
-  type SidebarCollectionSection,
-} from "@/lib/sidebar-collections"
 import { stageNote, type Stage } from "@/lib/stage"
 import { kindHasTrait } from "@/lib/sync"
 import { cn } from "@/lib/utils"
@@ -252,32 +254,52 @@ function KindRow({ kind }: { kind: KindInfo }) {
   )
 }
 
-/** Authorities, packages, and topics share the same fold and preference UI. */
-function CollectionSectionNav({
-  section,
-}: {
-  section: SidebarCollectionSection
-}) {
+function AuthorityMark({ authority }: { authority: string }) {
+  if (authority === PROVIDERS_AUTHORITY)
+    return (
+      <PlugIcon aria-hidden className="size-4 shrink-0" strokeWidth={1.8} />
+    )
+  if (authority === CORE_AUTHORITY)
+    return <ActorMark identity={{ cls: "engine" }} size="xs" />
+  return (
+    <ActorMark
+      identity={{ cls: authority === LOCAL_AUTHORITY ? "you" : "bundle" }}
+      size="xs"
+    />
+  )
+}
+
+function CollectionSection({ section }: { section: SidebarSection }) {
   const { preferences, busy, change } = useSidebarPreferences()
-  const close = useCloseOnPhone()
-  const { id, label, authority, provider, folded, links } = section
-  const key = folded ? `${id}:open` : id
-  const stored = preferences.collapsed.includes(key)
-  const open = folded ? stored : !stored
+  const key = groupToggleKey(section)
+  const open = isGroupOpen(section, preferences.collapsed)
+  const authority = section.type === "authority" ? section.authority : undefined
   const count =
-    ("kinds" in section ? section.kinds.length : section.children.length) +
-    (links?.length ?? 0)
+    section.type === "authority" ? section.groups.length : section.kinds.length
+  if (
+    section.type === "package" &&
+    section.kinds.length === 1 &&
+    section.label === displayPlural(section.kinds[0])
+  ) {
+    return <KindRow kind={section.kinds[0]} />
+  }
   return (
     <div
       data-slot="collection-group"
-      data-group={id}
+      data-group={section.id}
       data-authority={authority}
     >
       <button
         type="button"
         disabled={busy}
         aria-expanded={open}
-        onClick={() => change({ type: "collapse", key, collapsed: !stored })}
+        onClick={() =>
+          change({
+            type: "collapse",
+            key,
+            collapsed: !preferences.collapsed.includes(key),
+          })
+        }
         className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 pt-2 pb-1 text-left text-[11.5px] font-medium text-faint hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-default"
       >
         <ChevronDownIcon
@@ -287,63 +309,27 @@ function CollectionSectionNav({
             !open && "-rotate-90"
           )}
         />
-        {authority === PROVIDERS_AUTHORITY ? (
-          <PlugIcon aria-hidden className="size-4 shrink-0" strokeWidth={1.8} />
-        ) : (
-          (authority || provider) && (
-            <ActorMark
-              identity={{
-                cls:
-                  authority === CORE_AUTHORITY
-                    ? "engine"
-                    : authority === LOCAL_AUTHORITY
-                      ? "you"
-                      : "bundle",
-                provider,
-              }}
-              size="xs"
-            />
-          )
+        {authority && <AuthorityMark authority={authority} />}
+        {section.type === "provider" && section.provider && (
+          <ProviderBadge provider={section.provider} size="xs" />
         )}
-        <span className="truncate">{label}</span>
+        <span className="truncate">{section.label}</span>
         {!open && (
           <span className="ml-auto font-normal tabular-nums">{count}</span>
         )}
       </button>
-      {open && (
-        <>
-          {"kinds" in section ? (
-            section.kinds.map((kind) => (
-              <KindRow key={kind.identity} kind={kind} />
-            ))
-          ) : (
-            <div className="ml-3">
-              {section.children.map((child) => (
-                <CollectionSectionNav key={child.id} section={child} />
-              ))}
-            </div>
-          )}
-          {links?.map((link) => (
-            <Link
-              key={`${link.authority}/${link.package}`}
-              to="/data/$authority/$pkg"
-              params={{ authority: link.authority, pkg: link.package }}
-              onClick={close}
-              className={cn(ROW, "pl-3.5")}
-              title={`${link.label} · ${authorityTitle(link.authority)}`}
-            >
-              <ArrowUpRightIcon
-                aria-hidden
-                className="size-4 shrink-0"
-                strokeWidth={1.8}
-              />
-              <span className="min-w-0 truncate">
-                {link.label} · {authorityTitle(link.authority)}
-              </span>
-            </Link>
-          ))}
-        </>
-      )}
+      {open &&
+        (section.type === "authority" ? (
+          <div className="ml-3">
+            {section.groups.map((group) => (
+              <CollectionSection key={group.id} section={group} />
+            ))}
+          </div>
+        ) : (
+          section.kinds.map((kind) => (
+            <KindRow key={kind.identity} kind={kind} />
+          ))
+        ))}
     </div>
   )
 }
@@ -356,7 +342,7 @@ function CollectionGroups() {
   )
   const listed = useListedGroups(groups)
   const { preferences } = useSidebarPreferences()
-  const sections = sidebarCollectionSections(
+  const authorities = sidebarAuthorities(
     listed ?? [],
     preferences.showInternalKinds
   )
@@ -386,8 +372,8 @@ function CollectionGroups() {
   }
   return (
     <>
-      {sections.map((section) => (
-        <CollectionSectionNav key={section.id} section={section} />
+      {authorities.map((authority) => (
+        <CollectionSection key={authority.id} section={authority} />
       ))}
     </>
   )

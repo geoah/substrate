@@ -252,14 +252,20 @@ describe("everyday groups", () => {
         .getByRole("button", { name: "Substrate" })
         .getAttribute("aria-expanded")
     ).toBe("true")
-    const substrate = nav.getByRole("button", { name: /^Built-in kinds/ })
-    expect(substrate.getAttribute("aria-expanded")).toBe("false")
+    const core = nav.getByRole("button", { name: /^Core/ })
+    const llm = nav.getByRole("button", { name: /^LLM/ })
+    expect(core.getAttribute("aria-expanded")).toBe("false")
+    expect(llm.getAttribute("aria-expanded")).toBe("false")
     expect(screen.queryByText("Models")).toBeNull()
-    await press(/^Built-in kinds/)
+    await press(/^Core/)
+    expect(nav.queryByRole("link", { name: "Models" })).toBeNull()
+    await press(/^LLM/)
     await waitFor(() =>
-      expect(storedPreferences.collapsed).toEqual(["group:system:open"])
+      expect(storedPreferences.collapsed).toEqual([
+        "group:builtin:substrate.reamde.dev/core:open",
+        "group:builtin:substrate.reamde.dev/llm:open",
+      ])
     )
-    expect(substrate.getAttribute("aria-expanded")).toBe("true")
     expect(storedPreferences.showInternalKinds).toBeFalsy()
     for (const [label, path] of [
       ["Agents", "core/agent"],
@@ -272,7 +278,7 @@ describe("everyday groups", () => {
       )
     }
     for (const [label, group] of [
-      ["Contacts", "group:package:substrate.reamde.dev/core/contact"],
+      ["Contacts", "group:authority:substrate.reamde.dev"],
       ["Instructions", "group:package:substrate.reamde.dev/llm"],
       ["Memories", "group:package:substrate.reamde.dev/llm"],
     ]) {
@@ -300,8 +306,8 @@ describe("everyday groups", () => {
     fireEvent.click(toggle)
     await waitFor(() => expect(storedPreferences.showInternalKinds).toBe(false))
     expect(nav.getByRole("link", { name: "Models" })).toBeTruthy()
-    await press(/^Built-in kinds/)
-    expect(substrate.getAttribute("aria-expanded")).toBe("false")
+    await press("LLM")
+    expect(llm.getAttribute("aria-expanded")).toBe("false")
     expect(screen.queryByText("Models")).toBeNull()
   })
 
@@ -341,82 +347,59 @@ describe("everyday groups", () => {
     )
   })
 
-  it("nests related packages and shows cross-authority package shortcuts", async () => {
+  it("puts each visible collection directly under its own authority and package", async () => {
+    const paths = [
+      "substrate.reamde.dev/health/workout",
+      "substrate.reamde.dev/clinical/encounter",
+      "substrate.reamde.dev/labs/labreport",
+      "substrate.reamde.dev/today/plan",
+      "books.example.org/library/book",
+      "~/library/book",
+    ]
     renderGroups([
-      kind("substrate.reamde.dev/health/workout"),
-      kind("substrate.reamde.dev/clinical/encounter"),
-      kind("substrate.reamde.dev/labs/labreport"),
+      ...paths.map((path) => kind(path)),
       kind("substrate.reamde.dev/labs/labresult", "supporting"),
-      kind("substrate.reamde.dev/today/plan"),
-      kind("substrate.reamde.dev/routines/routine"),
-      kind("substrate.reamde.dev/remote/note"),
-      kind("~/prep/prep"),
-      kind("mneme.rxtx.dev/capture/transcript"),
-      kind("mneme.rxtx.dev/prep/prep", "internal"),
-      kind("hu.tools/voice/dictation"),
-      kind("other.example.com/prep/prep", "internal"),
+      kind("other.example.com/notes/note", "internal"),
     ])
-    const nav = within(await screen.findByRole("navigation", { name: "Data" }))
-    const health = within(
-      nav
-        .getByRole("button", { name: "Health" })
-        .closest<HTMLElement>("[data-group]")!
-    )
-    expect(
-      health
-        .getAllByRole("button", { expanded: true })
-        .map((button) => button.textContent)
-    ).toEqual(["Health", "Tracking", "Medical Records", "Lab Results"])
-    expect(
-      health.getByRole("link", { name: "Lab reports" }).getAttribute("href")
-    ).toBe("/data/substrate.reamde.dev/labs/labreport")
-    expect(health.queryByRole("link", { name: "Lab results" })).toBeNull()
-
-    const today = within(
-      nav
-        .getByRole("button", { name: "Today" })
-        .closest<HTMLElement>("[data-group]")!
-    )
-    expect(
-      today.getByRole("link", { name: "Routines" }).getAttribute("href")
-    ).toBe("/data/substrate.reamde.dev/routines/routine")
-    expect(
-      today.getByRole("link", { name: "Prep · Yours" }).getAttribute("href")
-    ).toBe("/data/~/prep")
-    expect(today.getAllByRole("link", { name: /^Prep/ })).toHaveLength(1)
-
-    const capture = within(
-      nav
-        .getByRole("button", { name: "Capture" })
-        .closest<HTMLElement>("[data-group]")!
-    )
-    expect(
-      capture
-        .getByRole("link", { name: "Remote · Substrate" })
-        .getAttribute("href")
-    ).toBe("/data/substrate.reamde.dev/remote")
-    expect(
-      capture
-        .getByRole("link", { name: "Hubris Voice · hu.tools" })
-        .getAttribute("href")
-    ).toBe("/data/hu.tools/voice")
-    expect(
-      nav
-        .getByRole("link", { name: "Dictations" })
-        .closest("[data-authority]")
-        ?.getAttribute("data-authority")
-    ).toBe("hu.tools")
-    expect(
-      nav
-        .getByRole("link", { name: "Notes" })
-        .closest("[data-authority]")
-        ?.getAttribute("data-authority")
-    ).toBe("substrate.reamde.dev")
-    expect(nav.queryByRole("button", { name: "other.example.com" })).toBeNull()
-    const hrefs = nav
+    const nav = await screen.findByRole("navigation", { name: "Data" })
+    const links = within(nav)
       .getAllByRole("link")
-      .map((link) => link.getAttribute("href"))
-    expect(new Set(hrefs).size).toBe(hrefs.length)
+      .filter((link) => link.getAttribute("href") !== "/data")
+    expect(links.map((link) => link.getAttribute("href")).sort()).toEqual(
+      paths.map((path) => `/data/${path}`).sort()
+    )
+    for (const link of links) {
+      const [, , authority, pkg] = link.getAttribute("href")!.split("/")
+      const group = link.closest("[data-group]")!
+      expect(group.getAttribute("data-group")).toBe(
+        `group:package:${authority}/${pkg}`
+      )
+      expect(
+        group.parentElement
+          ?.closest("[data-group]")
+          ?.getAttribute("data-authority")
+      ).toBe(authority)
+    }
+    expect(
+      within(nav).queryByRole("button", { name: "other.example.com" })
+    ).toBeNull()
+    expect(
+      within(nav).getAllByRole("button", { name: "Library" })
+    ).toHaveLength(2)
+  })
+
+  it("skips a fold that would only repeat its sole visible collection's name", async () => {
+    renderGroups([
+      kind("~/notes/note"),
+      kind("~/notes/attachment", "supporting"),
+      kind("substrate.reamde.dev/routines/routine"),
+    ])
+    expect(await href("Notes")).toBe("/data/~/notes/note")
+    expect(await href("Routines")).toBe(
+      "/data/substrate.reamde.dev/routines/routine"
+    )
+    expect(screen.queryByRole("button", { name: "Notes" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Routines" })).toBeNull()
   })
 
   it("restores a folded group and reordered favorites in a new session", async () => {

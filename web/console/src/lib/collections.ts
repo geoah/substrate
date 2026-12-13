@@ -285,3 +285,80 @@ export function packageTitle(authority: string, pkg: string): string {
   if (authority === PROVIDERS_AUTHORITY) return providerInfo(pkg).name
   return `${packageDisplayName(pkg)} package`
 }
+
+type SidebarGroup = Pick<
+  CollectionGroup,
+  "id" | "type" | "label" | "provider" | "kinds"
+>
+
+interface SidebarAuthority {
+  id: string
+  type: "authority"
+  label: string
+  authority: string
+  groups: SidebarGroup[]
+}
+
+/** The system group spans packages. Give each a fold of its own beside the
+ * owner-data groups, independently of the internal-kinds switch in All data. */
+export function sidebarAuthorities(
+  groups: CollectionGroup[],
+  showInternalKinds: boolean
+): SidebarAuthority[] {
+  const byAuthority = new Map<string, SidebarGroup[]>()
+  for (const group of groups) {
+    const system = group.type === "system"
+    for (const { authority, packages } of group.authorities) {
+      const siblings = byAuthority.get(authority) ?? []
+      for (const pkg of packages) {
+        const kinds = listedKinds(pkg.kinds, system || showInternalKinds)
+        if (!kinds.length) continue
+        const label = isSeededOwnerData(kinds[0].identity)
+          ? group.label
+          : packageDisplayName(pkg.package)
+        siblings.push({
+          id: system ? `group:builtin:${pkg.identity}` : group.id,
+          type: group.type,
+          label: group.provider?.name ?? label,
+          provider: group.provider,
+          kinds: kinds.sort(byPlural),
+        })
+      }
+      if (siblings.length) byAuthority.set(authority, siblings)
+    }
+  }
+  return [...byAuthority]
+    .sort(
+      ([a], [b]) =>
+        Number(b === LOCAL_AUTHORITY) - Number(a === LOCAL_AUTHORITY) ||
+        a.localeCompare(b)
+    )
+    .map(([authority, groups]) => ({
+      id: `group:authority:${authority}`,
+      type: "authority",
+      label: authorityTitle(authority),
+      authority,
+      groups,
+    }))
+}
+
+export type SidebarSection = SidebarAuthority | SidebarGroup
+
+function startsFolded(group: Pick<SidebarSection, "type">) {
+  return group.type === "provider" || group.type === "system"
+}
+
+/** Provider and system packages start folded. The stored
+ * `collapsed` list records a group only while it differs from its default,
+ * so a provider group the reader opened is stored under its `:open` key. */
+export function groupToggleKey(g: Pick<SidebarSection, "id" | "type">): string {
+  return startsFolded(g) ? `${g.id}:open` : g.id
+}
+
+export function isGroupOpen(
+  g: Pick<SidebarSection, "id" | "type">,
+  collapsed: readonly string[]
+): boolean {
+  const stored = collapsed.includes(groupToggleKey(g))
+  return startsFolded(g) ? stored : !stored
+}
