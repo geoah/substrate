@@ -1,7 +1,6 @@
 /** The sidebar: the workspace menu at the top (appearance, sign out), global
  * search (⌘K), top-level places (Home, Agents, and Observations where
- * measured), favorites, the Data section (All data immediately above collection
- * groups), and a single Manage footer (Providers, Sandboxes, Tools, History, Settings). */
+ * measured), favorites, Your data, Providers, and a single Manage footer. */
 
 import { useMemo, useState, type ReactNode } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -34,6 +33,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
+import { ActorMark } from "@/components/identity/actor-ref"
 import { IdentityHoverCard } from "@/components/identity/identity-hover-card"
 import { KindGlyph } from "@/components/identity/kind-glyph"
 import { KindCard } from "@/components/identity/kind-ref"
@@ -72,7 +72,7 @@ import { CHAT_AUTONOMY_REVISION } from "@/lib/api/agents"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
 import { logout } from "@/lib/api/auth"
 import { catalogQueryOptions } from "@/lib/api/catalog"
-import { splitKind } from "@/lib/api/http"
+import { CORE_AUTHORITY, LOCAL_AUTHORITY, splitKind } from "@/lib/api/http"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import { formatCount, recordCountQueryOptions } from "@/lib/api/records"
 import { getRepository } from "@/lib/api/session"
@@ -81,8 +81,8 @@ import {
   collectionGroups,
   groupToggleKey,
   isGroupOpen,
-  listedKinds,
-  type CollectionGroup,
+  sidebarCollections,
+  type SidebarSection,
 } from "@/lib/collections"
 import { kindByIdentity } from "@/lib/definition"
 import { displayPlural } from "@/lib/kind-names"
@@ -252,15 +252,37 @@ function KindRow({ kind }: { kind: KindInfo }) {
   )
 }
 
-/** One group: a folding heading and its visible collections. */
-export function CollectionGroupNav({ group }: { group: CollectionGroup }) {
-  const { preferences, busy, change } = useSidebarPreferences()
-  const kinds = listedKinds(group.kinds, preferences.showInternalKinds)
-  if (!kinds.length) return null
-  const open = isGroupOpen(group, preferences.collapsed)
-  const key = groupToggleKey(group)
+function AuthorityMark({ authority }: { authority: string }) {
+  if (authority === CORE_AUTHORITY)
+    return <ActorMark identity={{ cls: "engine" }} size="xs" />
   return (
-    <div data-slot="collection-group" data-group={group.id}>
+    <ActorMark
+      identity={{ cls: authority === LOCAL_AUTHORITY ? "you" : "bundle" }}
+      size="xs"
+    />
+  )
+}
+
+function CollectionSection({ section }: { section: SidebarSection }) {
+  const { preferences, busy, change } = useSidebarPreferences()
+  const key = groupToggleKey(section)
+  const open = isGroupOpen(section, preferences.collapsed)
+  const authority = section.type === "authority" ? section.authority : undefined
+  const count =
+    section.type === "authority" ? section.groups.length : section.kinds.length
+  if (
+    section.type === "package" &&
+    section.kinds.length === 1 &&
+    section.label === displayPlural(section.kinds[0])
+  ) {
+    return <KindRow kind={section.kinds[0]} />
+  }
+  return (
+    <div
+      data-slot="collection-group"
+      data-group={section.id}
+      data-authority={authority}
+    >
       <button
         type="button"
         disabled={busy}
@@ -272,7 +294,7 @@ export function CollectionGroupNav({ group }: { group: CollectionGroup }) {
             collapsed: !preferences.collapsed.includes(key),
           })
         }
-        className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 pt-2 pb-1 text-left text-[11.5px] font-medium text-faint hover:text-muted-foreground disabled:cursor-default"
+        className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 pt-2 pb-1 text-left text-[11.5px] font-medium text-faint hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-default"
       >
         <ChevronDownIcon
           aria-hidden
@@ -281,17 +303,27 @@ export function CollectionGroupNav({ group }: { group: CollectionGroup }) {
             !open && "-rotate-90"
           )}
         />
-        {group.provider && (
-          <ProviderBadge provider={group.provider} size="xs" />
+        {authority && <AuthorityMark authority={authority} />}
+        {section.type === "provider" && section.provider && (
+          <ProviderBadge provider={section.provider} size="xs" />
         )}
-        <span className="truncate">{group.label}</span>
+        <span className="truncate">{section.label}</span>
         {!open && (
-          <span className="ml-auto font-normal tabular-nums">
-            {kinds.length}
-          </span>
+          <span className="ml-auto font-normal tabular-nums">{count}</span>
         )}
       </button>
-      {open && kinds.map((k) => <KindRow key={k.identity} kind={k} />)}
+      {open &&
+        (section.type === "authority" ? (
+          <div className="ml-3">
+            {section.groups.map((group) => (
+              <CollectionSection key={group.id} section={group} />
+            ))}
+          </div>
+        ) : (
+          section.kinds.map((kind) => (
+            <KindRow key={kind.identity} kind={kind} />
+          ))
+        ))}
     </div>
   )
 }
@@ -302,36 +334,54 @@ function CollectionGroups() {
     () => collectionGroups(registry.data ?? []),
     [registry.data]
   )
-  const listed = useListedGroups(groups)
+  const { listed, providers: providerGroups } = useListedGroups(groups)
+  const { preferences } = useSidebarPreferences()
+  const { authorities, providers } = sidebarCollections(
+    listed ?? [],
+    providerGroups,
+    preferences.showInternalKinds
+  )
 
-  if (registry.isPending) {
-    return (
-      <div className="flex flex-col gap-2 px-2 pt-3">
-        {Array.from({ length: 4 }, (_, i) => (
-          <Skeleton key={i} className="h-5 w-full" />
-        ))}
-      </div>
-    )
-  }
-  if (registry.isError) {
-    return (
-      <div className="flex flex-col items-start gap-1.5 px-2 pt-3 text-xs text-faint">
-        <span>Your collections didn’t load.</span>
-        <Button
-          variant="outline"
-          size="xs"
-          onClick={() => void registry.refetch()}
-        >
-          Try again
-        </Button>
-      </div>
-    )
-  }
   return (
     <>
-      {(listed ?? []).map((g) => (
-        <CollectionGroupNav key={g.id} group={g} />
-      ))}
+      <nav aria-label="Your data" className="flex flex-col">
+        <h2 className="px-2 pt-4 pb-1 text-[11.5px] font-medium text-faint">
+          Your data
+        </h2>
+        <NavRow to="/data" icon={DatabaseIcon} label="All data" />
+        {registry.isPending && (
+          <div className="flex flex-col gap-2 px-2 pt-3">
+            {Array.from({ length: 4 }, (_, i) => (
+              <Skeleton key={i} className="h-5 w-full" />
+            ))}
+          </div>
+        )}
+        {registry.isError && (
+          <div className="flex flex-col items-start gap-1.5 px-2 pt-3 text-xs text-faint">
+            <span>Your collections didn’t load.</span>
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() => void registry.refetch()}
+            >
+              Try again
+            </Button>
+          </div>
+        )}
+        {authorities.map((authority) => (
+          <CollectionSection key={authority.id} section={authority} />
+        ))}
+      </nav>
+      {providers.length > 0 && (
+        <nav aria-label="Providers" className="flex flex-col">
+          <h2 className="px-2 pt-4 pb-1 text-[11.5px] font-medium text-faint">
+            Providers
+          </h2>
+          {providers.map((provider) => (
+            <CollectionSection key={provider.id} section={provider} />
+          ))}
+        </nav>
+      )}
     </>
   )
 }
@@ -664,13 +714,7 @@ export function AppSidebar({
           <ObservationsRow />
         </nav>
         <Favorites />
-        <nav aria-label="Data" className="flex flex-col">
-          <div className="px-2 pt-4 pb-1 text-[11.5px] font-medium text-faint">
-            Data
-          </div>
-          <NavRow to="/data" icon={DatabaseIcon} label="All data" />
-          <CollectionGroups />
-        </nav>
+        <CollectionGroups />
       </SidebarContent>
       <SidebarFooter className="max-h-[50vh] gap-0 overflow-y-auto border-t border-sidebar-border p-2">
         <nav aria-label="Manage" className="flex flex-col">

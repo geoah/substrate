@@ -142,7 +142,7 @@ afterEach(() => {
 
 function Listed({ kinds }: { kinds: KindInfo[] }) {
   const groups = useMemo(() => collectionGroups(kinds), [kinds])
-  const listed = useListedGroups(groups)
+  const { listed } = useListedGroups(groups)
   return (
     <p data-testid="listed">{(listed ?? []).map((g) => g.label).join(", ")}</p>
   )

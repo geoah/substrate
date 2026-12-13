@@ -9,6 +9,7 @@ import {
   groupToggleKey,
   listedKinds,
   isGroupOpen,
+  sidebarCollections,
 } from "./collections"
 
 function kind(identity: string, purpose?: string): KindInfo {
@@ -152,6 +153,19 @@ describe("collectionGroups", () => {
   })
 })
 
+it("distinguishes providers with the same package name in the sidebar", () => {
+  const groups = collectionGroups([
+    kind("connector.example.com/google/contact"),
+    kind("providers.substrate.reamde.dev/google/contact"),
+  ])
+  const { authorities, providers } = sidebarCollections(groups, groups, false)
+  expect(authorities).toEqual([])
+  expect(providers.map((p) => [p.label, p.kinds[0].authority])).toEqual([
+    ["Google", "providers.substrate.reamde.dev"],
+    ["Google (connector.example.com)", "connector.example.com"],
+  ])
+})
+
 describe("the owner's data inside the machinery packages", () => {
   const groups = collectionGroups([
     kind("substrate.reamde.dev/core/kind", "internal"),
@@ -200,12 +214,18 @@ describe("the owner's data inside the machinery packages", () => {
 })
 
 describe("group folding", () => {
-  it("starts provider groups folded and every other group open", () => {
+  it("starts provider and system packages folded and ordinary packages open", () => {
     const tasks = {
       id: "group:package:~/tasks",
       type: "package" as const,
     }
     const google = { id: "group:provider:google", type: "provider" as const }
+    const system = {
+      id: "group:builtin:substrate.reamde.dev/core",
+      type: "system" as const,
+    }
+    expect(isGroupOpen(system, [])).toBe(false)
+    expect(isGroupOpen(system, [groupToggleKey(system)])).toBe(true)
     expect(isGroupOpen(tasks, [])).toBe(true)
     expect(isGroupOpen(google, [])).toBe(false)
     expect(isGroupOpen(tasks, [groupToggleKey(tasks)])).toBe(false)

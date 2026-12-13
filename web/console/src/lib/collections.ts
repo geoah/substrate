@@ -11,8 +11,7 @@
  * group because it is the unit one publisher versions and ships together,
  * while one authority publishes unrelated packages (the substrate publishes
  * both health and labs, a repository holds every sample it imported). The
- * sidebar, the command menu, All data, Home and the crumbs all read this one
- * grouping, so a kind sits in the same place on every surface. */
+ * sidebar, command menu, All data, Home and the crumbs share this classification. */
 
 import {
   PROVIDERS_AUTHORITY,
@@ -287,19 +286,96 @@ export function packageTitle(authority: string, pkg: string): string {
   return `${packageDisplayName(pkg)} package`
 }
 
-/** Provider groups start folded; every other group starts open. The stored
+type SidebarGroup = Pick<
+  CollectionGroup,
+  "id" | "type" | "label" | "provider" | "kinds"
+>
+
+interface SidebarAuthority {
+  id: string
+  type: "authority"
+  label: string
+  authority: string
+  groups: SidebarGroup[]
+}
+
+/** The system group spans packages. Give each a fold of its own beside the
+ * owner-data groups, independently of the internal-kinds switch in All data. */
+export function sidebarCollections(
+  groups: CollectionGroup[],
+  providerGroups: CollectionGroup[],
+  showInternalKinds: boolean
+) {
+  const providers: SidebarGroup[] = []
+  const byAuthority = new Map<string, SidebarGroup[]>()
+  for (const group of groups) {
+    if (providerGroups.includes(group)) {
+      const kinds = listedKinds(group.kinds, showInternalKinds)
+      if (!kinds.length) continue
+      const provider = group.provider ?? providerInfo(kinds[0].package)
+      providers.push({
+        id: group.id,
+        type: "provider",
+        label:
+          group.provider?.name ?? `${provider.name} (${kinds[0].authority})`,
+        provider,
+        kinds,
+      })
+      continue
+    }
+    const system = group.type === "system"
+    for (const { authority, packages } of group.authorities) {
+      const siblings = byAuthority.get(authority) ?? []
+      for (const pkg of packages) {
+        const kinds = listedKinds(pkg.kinds, system || showInternalKinds)
+        if (!kinds.length) continue
+        const label = isSeededOwnerData(kinds[0].identity)
+          ? group.label
+          : packageDisplayName(pkg.package)
+        siblings.push({
+          id: system ? `group:builtin:${pkg.identity}` : group.id,
+          type: group.type,
+          label,
+          kinds: kinds.sort(byPlural),
+        })
+      }
+      if (siblings.length) byAuthority.set(authority, siblings)
+    }
+  }
+  const authorities: SidebarAuthority[] = [...byAuthority]
+    .sort(
+      ([a], [b]) =>
+        Number(b === LOCAL_AUTHORITY) - Number(a === LOCAL_AUTHORITY) ||
+        a.localeCompare(b)
+    )
+    .map(([authority, groups]) => ({
+      id: `group:authority:${authority}`,
+      type: "authority",
+      label: authorityTitle(authority),
+      authority,
+      groups,
+    }))
+  providers.sort((a, b) => a.label.localeCompare(b.label))
+  return { authorities, providers }
+}
+
+export type SidebarSection = SidebarAuthority | SidebarGroup
+
+function startsFolded(group: Pick<SidebarSection, "type">) {
+  return group.type === "provider" || group.type === "system"
+}
+
+/** Provider and system packages start folded. The stored
  * `collapsed` list records a group only while it differs from its default,
  * so a provider group the reader opened is stored under its `:open` key. */
-export function groupToggleKey(
-  g: Pick<CollectionGroup, "id" | "type">
-): string {
-  return g.type === "provider" ? `${g.id}:open` : g.id
+export function groupToggleKey(g: Pick<SidebarSection, "id" | "type">): string {
+  return startsFolded(g) ? `${g.id}:open` : g.id
 }
 
 export function isGroupOpen(
-  g: Pick<CollectionGroup, "id" | "type">,
+  g: Pick<SidebarSection, "id" | "type">,
   collapsed: readonly string[]
 ): boolean {
   const stored = collapsed.includes(groupToggleKey(g))
-  return g.type === "provider" ? stored : !stored
+  return startsFolded(g) ? stored : !stored
 }

@@ -1,14 +1,6 @@
 // @vitest-environment jsdom
-/** The sidebar's collection groups: one per package, one per provider;
- * primary collections by default, internal kinds by preference; provider
- * groups start folded;
- * favorites and folds persist on the console preference record.
- *
- * The group components are rendered on their own rather than through
- * `AppSidebar`: the whole sidebar pulls the kind registry, the repository and
- * the bundle statuses over the network, and none of them says anything about
- * a group's shape. The router is a real one, because `Link` builds its href
- * from the route tree. */
+/** The sidebar uses a real memory router so collection links resolve through
+ * the route tree. The registry and bundle statuses are test fixtures. */
 
 import {
   createMemoryHistory,
@@ -43,14 +35,8 @@ import type { KindInfo } from "@/lib/api/types"
 import { saveSession } from "@/lib/api/session"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import { AllDataPage } from "@/pages/all-data"
-import { collectionGroups } from "@/lib/collections"
 import { useSidebarPeek } from "./app-shell"
-import {
-  AppSidebar,
-  CollectionGroupNav,
-  Favorites,
-  ProviderCount,
-} from "./app-sidebar"
+import { AppSidebar, ProviderCount } from "./app-sidebar"
 import { ConsolePreferencesProvider } from "./console-preferences"
 import { SidebarProvider, SidebarTrigger } from "./ui/sidebar"
 
@@ -68,13 +54,21 @@ function kind(identity: string, purpose?: string): KindInfo {
   }
 }
 
-const [people, tasks, google] = collectionGroups([
+const GROUP_KINDS = [
   kind("~/tasks/task"),
   kind("~/tasks/project"),
   kind("~/tasks/tasklog", "supporting"),
   kind("~/people/person"),
   kind("providers.substrate.reamde.dev/google/contact"),
-])
+  kind("connector.example.com/acme/ticket"),
+  kind("connector.example.com/library/book"),
+  kind("providers.substrate.reamde.dev/linear/issue"),
+  kind("providers.substrate.reamde.dev/github/issue"),
+  {
+    ...kind("providers.substrate.reamde.dev/github/config", "internal"),
+    definition: { traits: ["substrate.reamde.dev/core/oauth2"] },
+  },
+]
 
 let storedPreferences: Record<string, unknown> = {}
 
@@ -83,7 +77,45 @@ beforeEach(() => {
   localStorage.clear()
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (_url: string, init?: RequestInit) => {
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/v1/substrate.reamde.dev/core/bundle/status") {
+        return Response.json({
+          items: [
+            {
+              id: "connector.example.com/acme",
+              provider: true,
+              installed: true,
+              enabled: true,
+              liveRecords: 1,
+            },
+            ...["google", "linear", "github"].map((pkg) => ({
+              id: `providers.substrate.reamde.dev/${pkg}`,
+              installed: true,
+              enabled: true,
+              provider: true,
+              liveRecords: pkg === "github" ? 0 : 1,
+              ...(pkg === "github" && {
+                inputs: [
+                  {
+                    name: "client",
+                    kind: "providers.substrate.reamde.dev/github/config",
+                  },
+                ],
+                setup: [
+                  {
+                    code: "missing",
+                    input: "client",
+                    kind: "providers.substrate.reamde.dev/github/config",
+                  },
+                ],
+              }),
+            })),
+          ],
+        })
+      }
+      if (url.startsWith("/api/v1/records")) {
+        return Response.json({ records: [], count: 0 })
+      }
       if (init?.method === "PUT")
         storedPreferences = JSON.parse(String(init.body)).properties
       return new Response(
@@ -99,14 +131,12 @@ beforeEach(() => {
   )
 })
 
-function renderGroups() {
+function renderGroups(kinds = GROUP_KINDS) {
   return renderTree(
-    <>
-      <Favorites />
-      <CollectionGroupNav group={people} />
-      <CollectionGroupNav group={tasks} />
-      <CollectionGroupNav group={google} />
-    </>
+    <SidebarProvider>
+      <AppSidebar onSearch={() => {}} />
+    </SidebarProvider>,
+    kinds
   )
 }
 
@@ -198,21 +228,25 @@ afterEach(() => {
 })
 
 describe("everyday groups", () => {
-  it("finds a hidden kind in All data and saves its visibility for the sidebar too", async () => {
+  it("opens the built-in kinds independently of the internal kinds preference in All data", async () => {
     const kinds = [
       kind("substrate.reamde.dev/llm/model"),
       kind("substrate.reamde.dev/llm/provider"),
       kind("substrate.reamde.dev/core/agent"),
       kind("substrate.reamde.dev/core/function"),
+      kind("substrate.reamde.dev/core/contact"),
+      kind("substrate.reamde.dev/llm/instruction"),
+      kind("substrate.reamde.dev/llm/memory"),
       {
         ...kind("substrate.reamde.dev/core/consolepreference"),
         definition: { properties: { showInternalKinds: { type: "bool" } } },
       },
     ]
-    const [system] = collectionGroups(kinds)
     renderTree(
       <>
-        <CollectionGroupNav group={system} />
+        <SidebarProvider>
+          <AppSidebar onSearch={() => {}} />
+        </SidebarProvider>
         <NuqsTestingAdapter>
           <AllDataPage />
         </NuqsTestingAdapter>
@@ -223,7 +257,49 @@ describe("everyday groups", () => {
       name: "Show internal kinds",
     })
     await waitFor(() => expect(toggle.disabled).toBe(false))
+    const nav = within(screen.getByRole("navigation", { name: "Your data" }))
+    expect(
+      nav
+        .getByRole("button", { name: "Substrate" })
+        .getAttribute("aria-expanded")
+    ).toBe("true")
+    const core = nav.getByRole("button", { name: /^Core/ })
+    const llm = nav.getByRole("button", { name: /^LLM/ })
+    expect(core.getAttribute("aria-expanded")).toBe("false")
+    expect(llm.getAttribute("aria-expanded")).toBe("false")
     expect(screen.queryByText("Models")).toBeNull()
+    await press(/^Core/)
+    expect(nav.queryByRole("link", { name: "Models" })).toBeNull()
+    await press(/^LLM/)
+    await waitFor(() =>
+      expect(storedPreferences.collapsed).toEqual([
+        "group:builtin:substrate.reamde.dev/core:open",
+        "group:builtin:substrate.reamde.dev/llm:open",
+      ])
+    )
+    expect(storedPreferences.showInternalKinds).toBeFalsy()
+    for (const [label, path] of [
+      ["Agents", "core/agent"],
+      ["Functions", "core/function"],
+      ["Models", "llm/model"],
+      ["Providers", "llm/provider"],
+    ]) {
+      expect(nav.getByRole("link", { name: label }).getAttribute("href")).toBe(
+        `/data/substrate.reamde.dev/${path}`
+      )
+    }
+    for (const [label, group] of [
+      ["Contacts", "group:authority:substrate.reamde.dev"],
+      ["Instructions", "group:package:substrate.reamde.dev/llm"],
+      ["Memories", "group:package:substrate.reamde.dev/llm"],
+    ]) {
+      expect(
+        nav
+          .getByRole("link", { name: label })
+          .closest("[data-group]")
+          ?.getAttribute("data-group")
+      ).toBe(group)
+    }
     const input = screen.getByRole("textbox", { name: "Filter collections" })
     fireEvent.change(input, { target: { value: "llm/model" } })
     fireEvent.keyDown(input, { key: "Enter" })
@@ -238,49 +314,121 @@ describe("everyday groups", () => {
     expect(screen.getByRole("table").textContent).toContain(
       "substrate.reamde.dev/llm/model"
     )
-    for (const [label, path] of [
-      ["Agents", "core/agent"],
-      ["Functions", "core/function"],
-      ["Providers", "llm/provider"],
-    ]) {
-      expect(await href(label)).toBe(`/data/substrate.reamde.dev/${path}`)
-    }
     fireEvent.click(toggle)
     await waitFor(() => expect(storedPreferences.showInternalKinds).toBe(false))
+    expect(nav.getByRole("link", { name: "Models" })).toBeTruthy()
+    await press("LLM")
+    expect(llm.getAttribute("aria-expanded")).toBe("false")
     expect(screen.queryByText("Models")).toBeNull()
-    expect(screen.queryByText("Substrate")).toBeNull()
   })
 
-  it("heads each package's primary collections with the package", async () => {
-    renderGroups()
-    expect(await href("Tasks")).toBe("/data/~/tasks/task")
+  it("lists authorities and providers under fixed headings with independent folds", async () => {
+    const first = renderGroups()
+    const data = within(
+      await screen.findByRole("navigation", { name: "Your data" })
+    )
+    expect(data.getByRole("heading", { name: "Your data" })).toBeTruthy()
+    expect(data.getByRole("button", { name: "Yours" })).toBeTruthy()
     expect(
-      [...document.querySelectorAll("[data-slot=collection-group]")].map((g) =>
-        g.getAttribute("data-group")
-      )
-    ).toEqual([
-      "group:package:~/people",
-      "group:package:~/tasks",
-      "group:provider:google",
-    ])
-    expect(screen.getByRole("button", { name: "Tasks" })).toBeTruthy()
+      data.getByRole("button", { name: "connector.example.com" })
+    ).toBeTruthy()
+    expect(await href("Tasks")).toBe("/data/~/tasks/task")
     expect(await href("People")).toBe("/data/~/people/person")
-    expect(screen.queryByRole("link", { name: "Task logs" })).toBeNull()
-  })
+    expect(data.queryByRole("link", { name: "Task logs" })).toBeNull()
 
-  it("starts a provider's group folded and remembers opening it", async () => {
-    renderGroups()
-    await screen.findByRole("link", { name: "Tasks" })
-    expect(screen.queryByRole("link", { name: "Contacts" })).toBeNull()
-    await press(/^From Google/)
+    const providers = within(
+      await screen.findByRole("navigation", { name: "Providers" })
+    )
+    expect(providers.getByRole("heading", { name: "Providers" })).toBeTruthy()
+    expect(
+      providers
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-expanded"))
+    ).toEqual(["false", "false", "false"])
+    const google = providers.getByRole("button", { name: /^Google/ })
+    expect(google.querySelector("[data-slot=provider-badge]")).toBeTruthy()
+    expect(providers.getByRole("button", { name: /^Linear/ })).toBeTruthy()
+    expect(providers.queryByRole("button", { name: /^GitHub/ })).toBeNull()
+    expect(data.queryByRole("button", { name: /^Acme/ })).toBeNull()
+    await press(/^Acme/)
+    expect(await href("Tickets")).toBe(
+      "/data/connector.example.com/acme/ticket"
+    )
+    await press(/^Google/)
+    await press("Yours")
+    expect(data.queryByRole("link", { name: "Tasks" })).toBeNull()
     expect(await href("Contacts")).toBe(
       "/data/providers.substrate.reamde.dev/google/contact"
     )
     await waitFor(() =>
       expect(storedPreferences.collapsed).toEqual([
+        "group:package:connector.example.com/acme:open",
         "group:provider:google:open",
+        "group:authority:~",
       ])
     )
+    first.unmount()
+    renderGroups()
+    expect(await href("Contacts")).toBe(
+      "/data/providers.substrate.reamde.dev/google/contact"
+    )
+    expect(screen.queryByRole("link", { name: "Tasks" })).toBeNull()
+  })
+
+  it("puts each visible collection directly under its own authority and package", async () => {
+    const paths = [
+      "substrate.reamde.dev/health/workout",
+      "substrate.reamde.dev/clinical/encounter",
+      "substrate.reamde.dev/labs/labreport",
+      "substrate.reamde.dev/today/plan",
+      "books.example.org/library/book",
+      "~/library/book",
+    ]
+    renderGroups([
+      ...paths.map((path) => kind(path)),
+      kind("substrate.reamde.dev/labs/labresult", "supporting"),
+      kind("other.example.com/notes/note", "internal"),
+    ])
+    const nav = await screen.findByRole("navigation", { name: "Your data" })
+    expect(screen.queryByRole("navigation", { name: "Providers" })).toBeNull()
+    const links = within(nav)
+      .getAllByRole("link")
+      .filter((link) => link.getAttribute("href") !== "/data")
+    expect(links.map((link) => link.getAttribute("href")).sort()).toEqual(
+      paths.map((path) => `/data/${path}`).sort()
+    )
+    for (const link of links) {
+      const [, , authority, pkg] = link.getAttribute("href")!.split("/")
+      const group = link.closest("[data-group]")!
+      expect(group.getAttribute("data-group")).toBe(
+        `group:package:${authority}/${pkg}`
+      )
+      expect(
+        group.parentElement
+          ?.closest("[data-group]")
+          ?.getAttribute("data-authority")
+      ).toBe(authority)
+    }
+    expect(
+      within(nav).queryByRole("button", { name: "other.example.com" })
+    ).toBeNull()
+    expect(
+      within(nav).getAllByRole("button", { name: "Library" })
+    ).toHaveLength(2)
+  })
+
+  it("skips a fold that would only repeat its sole visible collection's name", async () => {
+    renderGroups([
+      kind("~/notes/note"),
+      kind("~/notes/attachment", "supporting"),
+      kind("substrate.reamde.dev/routines/routine"),
+    ])
+    expect(await href("Notes")).toBe("/data/~/notes/note")
+    expect(await href("Routines")).toBe(
+      "/data/substrate.reamde.dev/routines/routine"
+    )
+    expect(screen.queryByRole("button", { name: "Notes" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Routines" })).toBeNull()
   })
 
   it("restores a folded group and reordered favorites in a new session", async () => {
@@ -327,7 +475,7 @@ describe("the sidebar navigation structure", () => {
     saveSession("secret", "ada.example.com", "token-1")
   })
 
-  it("groups places, Data (with All data first), and Manage in the footer without a technical switch", async () => {
+  it("groups places, Your data (with All data first), and Manage in the footer without a technical switch", async () => {
     renderTree(
       <SidebarProvider>
         <AppSidebar onSearch={() => {}} />
@@ -338,7 +486,7 @@ describe("the sidebar navigation structure", () => {
     expect(within(places).getByRole("link", { name: /Agents/ })).toBeTruthy()
     expect(within(places).queryByRole("link", { name: "All data" })).toBeNull()
 
-    const dataNav = screen.getByRole("navigation", { name: "Data" })
+    const dataNav = screen.getByRole("navigation", { name: "Your data" })
     expect(
       within(dataNav)
         .getByRole("link", { name: "All data" })
