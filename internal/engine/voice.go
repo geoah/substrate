@@ -284,7 +284,7 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 		if name == "" {
 			continue
 		}
-		if name == "query" || name == "neighborhood" || name == "ask_moss" || name == "list_pending_approvals" {
+		if name == "query" || name == "neighborhood" || name == "ask_moss" || name == "list_pending_approvals" || name == "end_session" {
 			continue
 		}
 		clientTools[name] = ct
@@ -430,6 +430,7 @@ type voiceSession struct {
 	wg              sync.WaitGroup
 	closeOnce       sync.Once
 	closed          atomic.Bool
+	ending          atomic.Bool
 	proactiveSpeech atomic.Bool
 	epoch           atomic.Uint32
 
@@ -461,7 +462,7 @@ func (vs *voiceSession) Events() <-chan substrate.VoiceServerFrame {
 }
 
 func (vs *voiceSession) SendAudio(codec byte, payload []byte) error {
-	if vs.closed.Load() {
+	if vs.closed.Load() || vs.ending.Load() {
 		return substrate.ErrVoiceSessionClosed
 	}
 	vs.touchActivity()
@@ -483,7 +484,7 @@ func (vs *voiceSession) SendAudio(codec byte, payload []byte) error {
 }
 
 func (vs *voiceSession) SendControl(msg map[string]any) error {
-	if vs.closed.Load() {
+	if vs.closed.Load() || vs.ending.Load() {
 		return substrate.ErrVoiceSessionClosed
 	}
 	vs.touchActivity()
@@ -641,20 +642,46 @@ func (vs *voiceSession) settleOperatorUsage() {
 }
 
 func (vs *voiceSession) pumpUpstream() {
+	// Close waits for the pump, so release its slot before closing.
+	defer func() { _ = vs.Close() }()
 	defer vs.wg.Done()
 	upCh := vs.upstream.Events()
+	var deadline <-chan time.Time
+loop:
 	for {
 		select {
 		case <-vs.sessionCtx.Done():
 			return
+		case <-deadline:
+			break loop
 		case ev, ok := <-upCh:
 			if !ok {
-				vs.emitClientJSON(map[string]any{"type": "session.ended"})
-				return
+				break loop
+			}
+			if ev.Kind == live.EventToolCall {
+				if deadline != nil {
+					continue
+				}
+				if slices.ContainsFunc(ev.Calls, func(c live.ToolCall) bool { return c.Name == "end_session" }) {
+					// Stop input now. The last audio and transcript may still
+					// follow the call. Bound the wait if no turn boundary comes.
+					vs.ending.Store(true)
+					deadline = time.After(2 * time.Second)
+					continue
+				}
 			}
 			vs.handleUpstreamEvent(ev)
+			if deadline != nil && ev.Kind == live.EventTurnComplete {
+				break loop
+			}
 		}
 	}
+	// A client can read the thread as soon as it sees session.ended.
+	vs.turnBoundaryMu.Lock()
+	vs.flushUserTurnLocked()
+	vs.flushAssistantTurnLocked(false, 0)
+	vs.turnBoundaryMu.Unlock()
+	vs.emitClientJSON(map[string]any{"type": "session.ended"})
 }
 
 func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
@@ -1048,6 +1075,7 @@ func (vs *voiceSession) persistVoiceMessage(writer substrate.Actor, role, conten
 		patchProps := map[string]any{}
 		if status, _ := row.Props["status"].(string); status != threadRunning {
 			patchProps["status"] = threadOK
+			patchProps["finishedAt"] = vs.ds.svc.now().UTC().Format(time.RFC3339Nano)
 		}
 		if role == msgRoleAssistant && content != "" {
 			patchProps["lastReply"] = summarizeShort(content, 160)
@@ -1239,6 +1267,7 @@ func (ds *dataset) buildVoiceSystemPrompt(ctx context.Context, ag *vocabulary.Ag
 	}
 	l.composeSystemPrompt()
 	voice := `You are speaking live with your owner. Keep your usual personality and follow the same owner instructions. Answer everyday conversation directly and briefly. Never read record paths, raw tool results or markdown aloud.
+When the owner asks to stop listening or clearly signs off (for example, a standalone “okay, thank you” after an answer), say a brief goodbye and call end_session in the same turn. Do not ask a follow-up. Keep listening if thanks are part of another request, a quotation, or an acknowledgement while work is pending.
 Before starting a search or handing off work, say one short, concrete sentence about what you are checking, for example “Let me check your earlier recipes.” Start the call in the same turn. Announce the task once, not each step. Skip preambles for greetings and immediate answers. Keep listening while work runs. Acknowledge a change of subject without repeating the previous request. When the result arrives, give the answer or explain what failed. Never claim success before the result. Approval requires explicit owner confirmation of the specific action.`
 	if cmp.Or(ag.Voice.Mode, vocabulary.AgentVoiceModeDualBrain) == vocabulary.AgentVoiceModeDualBrain {
 		voice += "\nUse query or neighborhood for a single small lookup. Hand off multi-step searches, earlier conversations, uncertain lookups, writes, proposals, external services and longer work to ask_moss immediately. The full Moss agent can use your other tools on this thread. After one inconclusive lookup, delegate instead of chaining searches. Send the complete request once and do not repeat the handoff while it runs."
@@ -1447,6 +1476,14 @@ func defaultVoiceToolDecls(canRead bool, mode string) []live.ToolDecl {
 		})
 	}
 	decls = append(decls, live.ToolDecl{
+		Name:        "end_session",
+		NonBlocking: true,
+		Description: "End this live voice session after the owner's goodbye or request to stop listening. The thread remains available.",
+		Parameters: map[string]any{
+			"type":       "object",
+			"properties": map[string]any{},
+		},
+	}, live.ToolDecl{
 		Name:        "list_pending_approvals",
 		NonBlocking: true,
 		Description: "List any actions or questions currently awaiting the owner's spoken approval.",

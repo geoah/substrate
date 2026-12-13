@@ -74,6 +74,16 @@ extension ToolRowPresentation {
     }
 }
 
+private struct VoiceMark: View {
+    var body: some View {
+        Image(systemName: "waveform")
+            .font(ChatType.caption)
+            .ink(.quiet, on: .page)
+            .accessibilityLabel("Voice message")
+            .help("Voice message")
+    }
+}
+
 private struct UserTurnView: View {
     let turn: UserTurn
 
@@ -90,6 +100,7 @@ private struct UserTurnView: View {
             }
             HStack {
                 Spacer(minLength: ChatSize.bubbleGutter)
+                if turn.voice { VoiceMark().accessibilityHidden(true) }
                 Text(turn.text)
                     .textSelection(.enabled)
                     .padding(.horizontal, ChatSpace.inset)
@@ -100,7 +111,7 @@ private struct UserTurnView: View {
                         Button("Copy", systemImage: "doc.on.doc") { copyToPasteboard(turn.text) }
                     }
             }
-            .accessibilityLabel("You: \(turn.text)")
+            .accessibilityLabel(turn.voice ? "You, voice message: \(turn.text)" : "You: \(turn.text)")
             // Sent while a reply was being written, and not read yet.
             if let queued = turn.queued { QueuedMark(words: queued) }
         }
@@ -153,7 +164,7 @@ struct ReplyPageView: View, Equatable {
         // reads the text when the menu is used.
         if !lhs.reply.live, lhs.reply.text != rhs.reply.text { return false }
         guard lhs.page == 0 else { return true }
-        return lhs.reply.reasoning == rhs.reply.reasoning && lhs.reply.typing == rhs.reply.typing
+        return lhs.reply.voice == rhs.reply.voice && lhs.reply.reasoning == rhs.reply.reasoning && lhs.reply.typing == rhs.reply.typing
             && (lhs.reply.text == nil) == (rhs.reply.text == nil) && lhs.expandThinking == rhs.expandThinking
             && lhs.reply.tools.isEmpty == rhs.reply.tools.isEmpty
     }
@@ -165,10 +176,13 @@ struct ReplyPageView: View, Equatable {
                 ReasoningView(reasoning: reasoning, expandByDefault: expandThinking, open: $thinkingOpen)
             }
             if reply.text != nil {
-                MarkdownView(rows: rows, missing: Set(reply.missing))
-                    .textSelection(.enabled)
-                    .accessibilityAddTraits(reply.live ? .updatesFrequently : [])
-                    .contextMenu { ReplyMenu(id: id, reply: reply, actions: actions, act: act) }
+                HStack(alignment: .firstTextBaseline, spacing: ChatSpace.words) {
+                    if page == 0, reply.voice { VoiceMark() }
+                    MarkdownView(rows: rows, missing: Set(reply.missing))
+                        .textSelection(.enabled)
+                        .accessibilityAddTraits(reply.live ? .updatesFrequently : [])
+                        .contextMenu { ReplyMenu(id: id, reply: reply, actions: actions, act: act) }
+                }
             } else if page == 0, reply.typing {
                 TypingDots()
             }

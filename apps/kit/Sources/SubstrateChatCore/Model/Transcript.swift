@@ -129,6 +129,7 @@ struct Turn: Codable, Hashable, Sendable, Identifiable {
     /// On a stored assistant turn the model did not finish: how it was cut
     /// short, the row's `cutBy`. Absent from a server older than it.
     var cutBy: String?
+    var modality: String?
 }
 
 // MARK: Reading rows
@@ -254,7 +255,8 @@ func transcript(of messages: [Record]) -> [Turn] {
                     reasoning: reasoning,
                     reasoningMillis: reasoning == nil ? nil : record["reasoningMillis"]?.int,
                     mentions: role == "assistant" ? mentions(record["mentions"]?.array) : nil,
-                    createdAt: record.createdDate, cutBy: role == "assistant" ? record["cutBy"]?.string : nil))
+                    createdAt: record.createdDate, cutBy: role == "assistant" ? record["cutBy"]?.string : nil,
+                    modality: record["modality"]?.string))
             for (i, call) in tools.enumerated() where !call.id.isEmpty {
                 pending[call.id] = (turns.count - 1, i)
                 located[call.id] = (turns.count - 1, i)

@@ -193,6 +193,40 @@ struct LiveVoiceTests {
         #expect(session.mossActiveTool == nil)
     }
 
+    @Test("Committed speech and manual stop request the saved thread, even after starting a new chat")
+    @MainActor
+    func refreshTranscript() {
+        let session = LiveVoiceSession()
+        var reads: [String] = []
+        session.onTranscriptChange = { reads.append($0) }
+        session.handleServerEvent(.sessionReady(sessionId: "s", threadId: "thread", agent: "moss", voice: "Aoede", codec: "pcm16", resumed: false))
+        session.handleServerEvent(.transcriptUser(text: "Okay", isFinal: false, messageId: nil))
+        #expect(reads.isEmpty)
+        session.handleServerEvent(.transcriptUser(text: "Okay, thanks.", isFinal: true, messageId: "u"))
+        session.handleServerEvent(.transcriptAssistant(text: "Bye!", isFinal: true, interrupted: false, spokenMs: 500, messageId: "a"))
+        #expect(reads == ["thread", "thread"])
+        session.stop()
+        session.stop()
+        #expect(reads == ["thread", "thread", "thread"])
+    }
+
+    @Test("A server goodbye stops input immediately and plays the remaining audio once")
+    @MainActor
+    func goodbye() {
+        let session = LiveVoiceSession()
+        var reads: [String] = []
+        session.onTranscriptChange = { reads.append($0) }
+        session.handleServerEvent(.sessionReady(sessionId: "s", threadId: "thread", agent: "moss", voice: "Aoede", codec: "pcm16", resumed: true))
+        #expect(session.handleBinaryFrame(LiveVoiceBinaryFrame(codec: .pcm16, epoch: 1, payload: Data([1, 2])).encode()))
+        session.handleServerEvent(.turnComplete(epoch: 1))
+        session.handleServerEvent(.parse(Data(#"{"type":"session.ended"}"#.utf8)))
+        session.toggleMute()
+        #expect(session.isMuted && !session.canSendText && session.phase == .speaking)
+        session.playbackFinished(epoch: 1)
+        #expect(!session.active && session.errorMessage == nil)
+        #expect(reads == ["thread"])
+    }
+
     @Test("Simultaneous lookups, cancellation and speech permission are session scoped")
     @MainActor
     func concurrentWork() {

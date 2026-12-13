@@ -83,7 +83,10 @@ public final class LiveVoiceSession {
     public private(set) var allowsProactiveSpeech = false
     public private(set) var proactiveSpeech = false
     public private(set) var notice: String?
-    public var canSendText: Bool { active && !sessionId.isEmpty && phase != .connecting }
+    /// The chat reads the saved rows on each commit and once more on disconnect.
+    @ObservationIgnored public var onTranscriptChange: ((String) -> Void)?
+    private var finishing = false
+    public var canSendText: Bool { active && !finishing && !sessionId.isEmpty && phase != .connecting }
     public private(set) var activeTools: [LiveVoiceTool] = []
     public private(set) var handoffs: [(id: String, summary: String)] = []
     public var mossSummary: String? { handoffs.last?.summary }
@@ -218,6 +221,7 @@ public final class LiveVoiceSession {
     }
 
     public func toggleMute() {
+        guard !finishing else { return }
         isMuted.toggle()
         interruption = LiveVoiceInterruption()
         #if canImport(AVFoundation)
@@ -235,6 +239,10 @@ public final class LiveVoiceSession {
     }
 
     public func bargeIn() {
+        if finishing {
+            stop()
+            return
+        }
         let stoppedEpoch = epoch
         epoch &+= 1
         playing = false
@@ -286,14 +294,20 @@ public final class LiveVoiceSession {
         return true
     }
 
-    public func stop(preserveError: Bool = false) {
-        generation &+= 1
+    private func disconnect() {
         receiveTask?.cancel()
         receiveTask = nil
         webSocketTask?.cancel(with: .normalClosure, reason: nil)
         webSocketTask = nil
         urlSession?.invalidateAndCancel()
         urlSession = nil
+    }
+
+    public func stop(preserveError: Bool = false) {
+        generation &+= 1
+        disconnect()
+        if !threadId.isEmpty { onTranscriptChange?(threadId) }
+        finishing = false
         #if canImport(AVFoundation)
         audioEngine?.stop()
         audioEngine = nil
@@ -363,7 +377,11 @@ public final class LiveVoiceSession {
         guard audioEngine?.hasPendingAudio != true else { return }
         #endif
         playing = false
-        phase = restingPhase
+        if finishing {
+            stop()
+        } else {
+            phase = restingPhase
+        }
     }
 
     public func handleServerEvent(_ event: LiveVoiceServerEvent) {
@@ -384,7 +402,18 @@ public final class LiveVoiceSession {
             phase = .listening
             liveRevision += 1
         case .sessionEnded:
-            stop()
+            // The server finished before the speaker played the last buffers.
+            // Disconnect immediately and let only the goodbye finish.
+            if playing {
+                finishing = true
+                disconnect()
+                isMuted = true
+                #if canImport(AVFoundation)
+                audioEngine?.setMuted(true)
+                #endif
+            } else {
+                stop()
+            }
         case let .transcriptUser(text, isFinal, messageId):
             if liveUserFinal, !liveAssistantText.isEmpty || liveAssistantFinal {
                 liveAssistantText = ""
@@ -401,6 +430,7 @@ public final class LiveVoiceSession {
                 liveUserMessageId = nil
             }
             upsertTranscript(role: .user, text: text, isFinal: isFinal)
+            if isFinal, !threadId.isEmpty { onTranscriptChange?(threadId) }
             if isFinal, phase == .listening {
                 phase = .thinking
             }
@@ -413,6 +443,7 @@ public final class LiveVoiceSession {
                 liveAssistantMessageId = messageId
             }
             upsertTranscript(role: .assistant, text: text, isFinal: isFinal, interrupted: interrupted, spokenMs: spoken)
+            if isFinal, !threadId.isEmpty { onTranscriptChange?(threadId) }
             liveRevision += 1
         case let .turnInterrupted(nextEpoch, played):
             guard nextEpoch >= epoch else { return }

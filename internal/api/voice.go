@@ -309,6 +309,9 @@ func (h *handler) wsAgentVoice(w http.ResponseWriter, r *http.Request) {
 				}
 			case frame, ok := <-evCh:
 				if !ok {
+					// A server-ended session must also release the blocked reader.
+					_ = writer.write(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+					_ = conn.Close()
 					return
 				}
 				if frame.Binary {

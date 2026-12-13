@@ -181,6 +181,41 @@ import Testing
         .environment(host)
     }
 
+    @Test func stoppingVoiceReadsTheSavedTurnsWithoutAWatchEvent() async throws {
+        let thread = "t-reply"
+        let server = FixtureServer(reply: "")
+        server.rows(thread, page: ChatFixtures.transcript(thread, rows: 2))
+        let host = ChatHost(.fixture(server))
+        host.send(.sceneAppeared(scene: Self.scene, restoring: nil))
+        try await until { host.chats?.list.loading == false ? true : nil }
+        host.send(.show(thread: thread, scene: Self.scene))
+        let key = try await until { host.chats?.scenes[Self.scene]?.current }
+        try await until { host.conversation(key)?.turns.count == 2 ? true : nil }
+        host.liveVoice.handleServerEvent(
+            .sessionReady(sessionId: "s", threadId: thread, agent: ChatFixtures.agent, voice: "Aoede", codec: "pcm16", resumed: true))
+        let saved = ChatFixtures.transcript(thread, rows: 2, message: "Okay, thank you.", reply: "You're welcome!")
+            .replacingOccurrences(of: #""turn":2,"#, with: #""turn":2,"modality":"voice","#)
+            .replacingOccurrences(of: #""turn":3,"#, with: #""turn":3,"modality":"voice","#)
+        server.rows(thread, page: saved)
+        host.liveVoice.stop()
+        try await until { Self.text(host, key) == "You're welcome!" ? true : nil }
+        let turns = try #require(host.conversation(key)?.turns)
+        try #require(turns.count == 4)
+        guard case let .user(user) = turns[2].body, case let .assistant(reply) = turns[3].body else {
+            Issue.record("Missing saved voice messages")
+            return
+        }
+        #expect(user.voice && reply.voice && user.text == "Okay, thank you.")
+        if ProcessInfo.processInfo.environment["SUBSTRATE_GALLERY"] != nil {
+            let shown = view(host, key, streaming: false)
+            for scheme in [ColorScheme.light, .dark] {
+                Attachment.record(
+                    try await OffscreenDrawing.png(shown, size: OffscreenDrawing.phone, scheme: scheme),
+                    named: "chat-voice-iphone-\(scheme == .dark ? "dark" : "light").png")
+            }
+        }
+    }
+
     @Test func aReplysRecordLinksAreItsPillsInTheRowsItIsLaidOutIn() async throws {
         let (host, key) = try await host(reply: Self.linking, stop: nil)
         guard case let .assistant(reply)? = host.conversation(key)?.turns.last?.body else {

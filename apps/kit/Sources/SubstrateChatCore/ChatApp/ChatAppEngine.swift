@@ -207,6 +207,9 @@ extension ChatApp {
             if failure.report == nil, next.key(of: thread) != nil { next.rowsFailed[thread] = failure }
         case let .rowsAsked(thread):
             next.rowsFailed[thread] = nil
+            // A voice commit can arrive before the thread watch moves.
+            // Neither an older read nor a prefetch may replace its rows.
+            bump(&next, thread)
             load(&next, thread, force: true)
         case let .openingsRead(openings):
             next.openings.merge(openings) { _, new in new }
