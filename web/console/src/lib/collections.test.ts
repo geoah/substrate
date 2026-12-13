@@ -9,6 +9,7 @@ import {
   groupToggleKey,
   listedKinds,
   isGroupOpen,
+  sidebarCollections,
 } from "./collections"
 
 function kind(identity: string, purpose?: string): KindInfo {
@@ -150,6 +151,19 @@ describe("collectionGroups", () => {
     expect(listedKinds(system.kinds, false)).toEqual([])
     expect(listedKinds(system.kinds, true)).toEqual(system.kinds)
   })
+})
+
+it("distinguishes providers with the same package name in the sidebar", () => {
+  const groups = collectionGroups([
+    kind("connector.example.com/google/contact"),
+    kind("providers.substrate.reamde.dev/google/contact"),
+  ])
+  const { authorities, providers } = sidebarCollections(groups, groups, false)
+  expect(authorities).toEqual([])
+  expect(providers.map((p) => [p.label, p.kinds[0].authority])).toEqual([
+    ["Google", "providers.substrate.reamde.dev"],
+    ["Google (connector.example.com)", "connector.example.com"],
+  ])
 })
 
 describe("the owner's data inside the machinery packages", () => {

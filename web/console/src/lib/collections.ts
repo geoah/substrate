@@ -316,7 +316,8 @@ export function sidebarCollections(
       providers.push({
         id: group.id,
         type: "provider",
-        label: group.provider?.name ?? group.label,
+        label:
+          group.provider?.name ?? `${provider.name} (${kinds[0].authority})`,
         provider,
         kinds,
       })
