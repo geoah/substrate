@@ -7,7 +7,7 @@ import {
   collectionSource,
   packageTitle,
   groupToggleKey,
-  hiddenExamples,
+  listedKinds,
   isGroupOpen,
 } from "./collections"
 
@@ -134,11 +134,21 @@ describe("collectionGroups", () => {
     expect(groups.at(-1)?.primary).toEqual([])
   })
 
-  it("names a few hidden kinds for the note under a group", () => {
-    const google = groups.find((g) => g.label === "From Google")
-    expect(google && hiddenExamples(google)).toBe(
-      "email addresses and Gmail labels"
-    )
+  it("reveals internal kinds in both mixed and system groups independently of supporting kinds", () => {
+    const google = groups.find((g) => g.label === "From Google")!
+    expect(listedKinds(google.kinds, false)).toEqual(google.primary)
+    expect(listedKinds(google.kinds, true).map((k) => k.name)).toEqual([
+      "account",
+      "contact",
+    ])
+    expect(listedKinds(google.kinds, false, true).map((k) => k.name)).toEqual([
+      "contact",
+      "emailaddress",
+      "gmaillabel",
+    ])
+    const system = groups.at(-1)!
+    expect(listedKinds(system.kinds, false)).toEqual([])
+    expect(listedKinds(system.kinds, true)).toEqual(system.kinds)
   })
 })
 

@@ -78,6 +78,7 @@ import {
   collectionGroups,
   groupToggleKey,
   isGroupOpen,
+  listedKinds,
   type CollectionGroup,
 } from "@/lib/collections"
 import { kindByIdentity } from "@/lib/definition"
@@ -240,9 +241,11 @@ function KindRow({ kind }: { kind: KindInfo }) {
   )
 }
 
-/** One group: a folding heading and its primary collections. */
+/** One group: a folding heading and its visible collections. */
 export function CollectionGroupNav({ group }: { group: CollectionGroup }) {
   const { preferences, busy, change } = useSidebarPreferences()
+  const kinds = listedKinds(group.kinds, preferences.showInternalKinds)
+  if (!kinds.length) return null
   const open = isGroupOpen(group, preferences.collapsed)
   const key = groupToggleKey(group)
   return (
@@ -273,11 +276,11 @@ export function CollectionGroupNav({ group }: { group: CollectionGroup }) {
         <span className="truncate">{group.label}</span>
         {!open && (
           <span className="ml-auto font-normal tabular-nums">
-            {group.primary.length}
+            {kinds.length}
           </span>
         )}
       </button>
-      {open && group.primary.map((k) => <KindRow key={k.identity} kind={k} />)}
+      {open && kinds.map((k) => <KindRow key={k.identity} kind={k} />)}
     </div>
   )
 }
@@ -315,11 +318,9 @@ function CollectionGroups() {
   }
   return (
     <>
-      {(listed ?? [])
-        .filter((g) => g.type !== "system" && g.primary.length > 0)
-        .map((g) => (
-          <CollectionGroupNav key={g.id} group={g} />
-        ))}
+      {(listed ?? []).map((g) => (
+        <CollectionGroupNav key={g.id} group={g} />
+      ))}
     </>
   )
 }

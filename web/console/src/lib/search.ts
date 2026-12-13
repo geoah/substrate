@@ -92,20 +92,20 @@ export const EVERYDAY_PURPOSES: NonNullable<RecordFilter["purposes"]> = [
  * a calendar attendee) is reached from its record or on the Search page. */
 export const QUICK_PURPOSES: NonNullable<RecordFilter["purposes"]> = ["primary"]
 
-/** The technical-mode choice that widens a search to every purpose. */
-export const INCLUDE_SYSTEM_LABEL = "Include the substrate’s own records"
+/** The choice that widens a search to every purpose. */
+export const INCLUDE_SYSTEM_LABEL = "Search internal records"
 
 /** The purposes a search sends; `undefined` asks for every purpose. A
  * collection picked by name is its own scope, whatever its purpose, and the
- * substrate's own records are searched only on request, in technical mode.
+ * substrate's own records are searched only on request, when internal kinds are visible.
  * `quick` is ⌘K and the `@` picker, which reach the primary kinds alone. */
 export function searchPurposes(opts: {
   narrowed?: boolean
   quick?: boolean
-  technical: boolean
+  showInternalKinds: boolean
   includeSystem: boolean
 }): RecordFilter["purposes"] {
   if (opts.narrowed) return undefined
-  if (opts.technical && opts.includeSystem) return undefined
+  if (opts.showInternalKinds && opts.includeSystem) return undefined
   return opts.quick ? QUICK_PURPOSES : EVERYDAY_PURPOSES
 }

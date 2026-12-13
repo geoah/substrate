@@ -57,37 +57,41 @@ describe("the mode blurbs", () => {
 describe("what a search reaches", () => {
   it("is what you keep and its details, in both modes, by default", () => {
     expect(EVERYDAY_PURPOSES).toEqual(["primary", "supporting"])
-    for (const technical of [false, true]) {
-      expect(searchPurposes({ technical, includeSystem: false })).toEqual(
-        EVERYDAY_PURPOSES
-      )
+    for (const showInternalKinds of [false, true]) {
+      expect(
+        searchPurposes({ showInternalKinds, includeSystem: false })
+      ).toEqual(EVERYDAY_PURPOSES)
     }
   })
 
-  it("adds the substrate's own records only on request in technical mode", () => {
+  it("adds the substrate's own records only on request when internal kinds are visible", () => {
     expect(
-      searchPurposes({ technical: true, includeSystem: true })
+      searchPurposes({ showInternalKinds: true, includeSystem: true })
     ).toBeUndefined()
-    expect(searchPurposes({ technical: false, includeSystem: true })).toEqual(
-      EVERYDAY_PURPOSES
-    )
+    expect(
+      searchPurposes({ showInternalKinds: false, includeSystem: true })
+    ).toEqual(EVERYDAY_PURPOSES)
   })
 
   it("is the primary kinds alone in ⌘K and the @ picker", () => {
     expect(QUICK_PURPOSES).toEqual(["primary"])
-    for (const technical of [false, true]) {
+    for (const showInternalKinds of [false, true]) {
       expect(
-        searchPurposes({ quick: true, technical, includeSystem: false })
+        searchPurposes({ quick: true, showInternalKinds, includeSystem: false })
       ).toEqual(QUICK_PURPOSES)
     }
     expect(
-      searchPurposes({ quick: true, technical: true, includeSystem: true })
+      searchPurposes({
+        quick: true,
+        showInternalKinds: true,
+        includeSystem: true,
+      })
     ).toBeUndefined()
     expect(
       searchPurposes({
         quick: true,
         narrowed: true,
-        technical: false,
+        showInternalKinds: false,
         includeSystem: false,
       })
     ).toBeUndefined()
@@ -95,7 +99,11 @@ describe("what a search reaches", () => {
 
   it("searches a collection picked by name whatever its purpose", () => {
     expect(
-      searchPurposes({ narrowed: true, technical: false, includeSystem: false })
+      searchPurposes({
+        narrowed: true,
+        showInternalKinds: false,
+        includeSystem: false,
+      })
     ).toBeUndefined()
   })
 })

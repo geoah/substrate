@@ -27,8 +27,13 @@ import {
   sharedOwnerDataGroup,
 } from "@/lib/core-kinds"
 import type { KindInfo } from "@/lib/api/types"
+import { matchesWordPrefixes } from "@/lib/command-match"
 import { kindPurpose } from "@/lib/definition"
-import { displayPlural, lowerFirst, packageDisplayName } from "@/lib/kind-names"
+import {
+  displayName,
+  displayPlural,
+  packageDisplayName,
+} from "@/lib/kind-names"
 
 export type CollectionGroupKind = "package" | "provider" | "system"
 
@@ -62,8 +67,68 @@ export interface CollectionGroup {
   kinds: KindInfo[]
   /** The kinds everyday navigation lists: the primary ones. */
   primary: KindInfo[]
-  /** Supporting and internal kinds, which only technical mode lists. */
+  /** Supporting and internal kinds, hidden from navigation by default. */
   hidden: KindInfo[]
+}
+
+/** Supporting kinds have their own disclosure on collection lists. */
+export function listedKinds(
+  kinds: KindInfo[],
+  showInternal: boolean,
+  showSupporting = false
+) {
+  return kinds.filter((kind) => {
+    const purpose = kindPurpose(kind)
+    return (
+      purpose === "primary" ||
+      (purpose === "internal" ? showInternal : showSupporting)
+    )
+  })
+}
+
+function matchesCollection(
+  query: string,
+  kind: KindInfo,
+  group: CollectionGroup
+) {
+  // In a path, "books/book" must match the kind segment too. Matching
+  // both words against the package would also return "books/author".
+  const localPath = kind.identity.slice(kind.authority.length + 1)
+  if (query.includes("/") && !/\s/.test(query)) {
+    const path = query.toLowerCase()
+    return kind.identity.startsWith(path) || localPath.startsWith(path)
+  }
+  // A bare "providers" should find LLM providers without matching the
+  // publisher of every imported provider collection.
+  const reference = query.includes(".") ? kind.identity : localPath
+  return matchesWordPrefixes(
+    query,
+    `${displayName(kind)} ${displayPlural(kind)} ${group.label} ${reference}`
+  )
+}
+
+/** Count internal matches even when hidden, so a search for a kind can
+ * offer the switch that reveals it. */
+export function filterCollections(
+  groups: CollectionGroup[],
+  query: string,
+  showInternalKinds: boolean,
+  showSupporting = false
+) {
+  const results: { group: CollectionGroup; visible: KindInfo[] }[] = []
+  let hiddenMatches = 0
+  for (const group of groups) {
+    const candidates = query
+      ? group.kinds.filter((kind) => matchesCollection(query, kind, group))
+      : group.kinds
+    if (query && !showInternalKinds)
+      hiddenMatches += candidates.filter(
+        (k) => kindPurpose(k) === "internal"
+      ).length
+    const visible = listedKinds(candidates, showInternalKinds, showSupporting)
+    if (visible.length) results.push({ group, visible })
+  }
+  return { results, hiddenMatches }
 }
 
 const byPlural = (a: KindInfo, b: KindInfo) =>
@@ -112,7 +177,7 @@ function group(
     provider,
     authorities: treeOf(kinds),
     kinds: sorted,
-    primary: sorted.filter((k) => kindPurpose(k) === "primary"),
+    primary: listedKinds(sorted, false),
     hidden: sorted.filter((k) => kindPurpose(k) !== "primary"),
   }
 }
@@ -237,17 +302,4 @@ export function isGroupOpen(
 ): boolean {
   const stored = collapsed.includes(groupToggleKey(g))
   return g.type === "provider" ? stored : !stored
-}
-
-/** A few hidden kinds by name, for "like email addresses and labels":
- * supporting kinds first, since they are the ones a person meets. */
-export function hiddenExamples(g: CollectionGroup, count = 2): string {
-  const names = [
-    ...g.hidden.filter((k) => kindPurpose(k) === "supporting"),
-    ...g.hidden.filter((k) => kindPurpose(k) !== "supporting"),
-  ]
-    .slice(0, count)
-    .map((k) => lowerFirst(displayPlural(k)))
-  if (names.length <= 1) return names[0] ?? ""
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
 }

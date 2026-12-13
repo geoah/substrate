@@ -2,10 +2,8 @@
  * (`/data/:authority/:package`): the collections one authority publishes,
  * grouped by package, or one package read as an app (its collections, its
  * tools, the agent that made it) — each collection a row with its glyph and
- * plural, what it holds and how many records it has, and a door into it. Everyday mode lists the primary collections and says
- * how many supporting ones it leaves out; technical mode lists every kind
- * with its full reference and its purpose. Bounded registry data, so no
- * paging. */
+ * plural, what it holds and how many records it has. Internal kinds follow
+ * the same preference as All data. */
 
 import { OUTSIDE_CODE_WORDS } from "@/lib/app-setup"
 import { useMemo, useState } from "react"
@@ -31,6 +29,7 @@ import { ProviderBadge } from "@/components/identity/provider-badge"
 import { PurposeTag } from "@/components/identity/purpose-tag"
 import { SectionHead } from "@/components/identity/section-head"
 import { ToolTile } from "@/components/tools/tool-marks"
+import { InternalKindsSwitch } from "@/components/nav/internal-kinds-switch"
 import { Button } from "@/components/ui/button"
 import {
   Empty,
@@ -41,7 +40,10 @@ import {
 } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableFrame } from "@/components/ui/table"
-import { useTechnicalDetails } from "@/hooks/use-console-preferences"
+import {
+  useConsolePreferences,
+  useTechnicalDetails,
+} from "@/hooks/use-console-preferences"
 import { useHeldPackage } from "@/hooks/use-held-package"
 import {
   PROVIDERS_AUTHORITY,
@@ -51,7 +53,7 @@ import {
 import { functionsQueryOptions } from "@/lib/api/functions"
 import { LOCAL_AUTHORITY, splitKind } from "@/lib/api/http"
 import { isStandard } from "@/lib/bundles"
-import { authorityTitle, packageTitle } from "@/lib/collections"
+import { authorityTitle, listedKinds, packageTitle } from "@/lib/collections"
 import { formatCount, recordCountQueryOptions } from "@/lib/api/records"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import type { KindInfo } from "@/lib/api/types"
@@ -78,14 +80,16 @@ function CountCell({ kind }: { kind: KindInfo }) {
 }
 
 function KindsList({ kinds }: { kinds: KindInfo[] }) {
-  const [technical] = useTechnicalDetails()
+  const { preferences } = useConsolePreferences()
   const [showSupporting, setShowSupporting] = useState(false)
   const navigate = useNavigate()
-  const hidden = kinds.filter((k) => kindPurpose(k) !== "primary")
-  const shown =
-    technical || showSupporting
-      ? kinds
-      : kinds.filter((k) => kindPurpose(k) === "primary")
+  const hidden = kinds.filter((k) => kindPurpose(k) === "supporting")
+  const shown = listedKinds(
+    kinds,
+    preferences.showInternalKinds,
+    showSupporting
+  )
+  const showReferences = shown.some((kind) => kindPurpose(kind) === "internal")
   return (
     <>
       {shown.length > 0 && (
@@ -93,14 +97,14 @@ function KindsList({ kinds }: { kinds: KindInfo[] }) {
           <table className="w-full border-separate border-spacing-0 text-sm max-sm:block sm:min-w-[560px] sm:table-fixed">
             <colgroup className="max-sm:hidden">
               <col className="w-[210px]" />
-              {technical && <col className="w-[28%]" />}
+              {showReferences && <col className="w-[34%]" />}
               <col />
               <col className="w-[90px]" />
             </colgroup>
             <thead className="max-sm:sr-only">
               <tr className="[&>th]:h-[34px] [&>th]:border-b [&>th]:border-border [&>th]:px-2.5 [&>th]:text-left [&>th]:text-[12.5px] [&>th]:font-medium [&>th]:text-faint [&>th+th]:border-l">
                 <th scope="col">Collection</th>
-                {technical && <th scope="col">Reference</th>}
+                {showReferences && <th scope="col">Reference</th>}
                 <th scope="col">What it holds</th>
                 <th scope="col" className="text-right!">
                   Records
@@ -132,17 +136,17 @@ function KindsList({ kinds }: { kinds: KindInfo[] }) {
                         <Link
                           to="/data/$authority/$pkg/$name"
                           params={params}
-                          className="truncate underline-offset-[3px] hover:underline hover:decoration-border-strong"
+                          className="min-w-0 py-1 [overflow-wrap:anywhere] whitespace-normal underline-offset-[3px] hover:underline hover:decoration-border-strong"
                           onClick={(e) => e.stopPropagation()}
                         >
                           {displayPlural(k)}
                         </Link>
-                        {technical && <PurposeTag purpose={purpose} />}
+                        {showReferences && <PurposeTag purpose={purpose} />}
                       </span>
                     </td>
-                    {technical && (
+                    {showReferences && (
                       <td className="max-sm:col-span-2">
-                        <span className="block truncate">
+                        <span className="block whitespace-normal">
                           <KindPath reference={k.identity} />
                         </span>
                       </td>
@@ -152,7 +156,7 @@ function KindsList({ kinds }: { kinds: KindInfo[] }) {
                         className="line-clamp-2 sm:block sm:truncate"
                         title={k.description || undefined}
                       >
-                        {kindDescription(k, technical) || (
+                        {kindDescription(k, purpose === "internal") || (
                           <span className="text-faint">—</span>
                         )}
                       </span>
@@ -167,7 +171,7 @@ function KindsList({ kinds }: { kinds: KindInfo[] }) {
           </table>
         </TableFrame>
       )}
-      {!technical && hidden.length > 0 && (
+      {hidden.length > 0 && (
         <div className="mx-0.5 mt-2 flex max-w-[80ch] flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-faint">
           <span>{hiddenKindsNote(hidden)}</span>
           <button
@@ -267,15 +271,18 @@ export function AuthorityPage() {
         ),
     [registry.data, authority]
   )
+  const { preferences } = useConsolePreferences()
   const packages = useMemo(() => {
     const out = new Map<string, KindInfo[]>()
     for (const k of kinds) {
+      if (!preferences.showInternalKinds && kindPurpose(k) === "internal")
+        continue
       out.set(k.package, [...(out.get(k.package) ?? []), k])
     }
     return [...out.entries()]
-  }, [kinds])
+  }, [kinds, preferences.showInternalKinds])
   const declared = useQuery(packagesQueryOptions)
-  const primary = kinds.filter((k) => kindPurpose(k) === "primary").length
+  const visible = listedKinds(kinds, preferences.showInternalKinds)
   const providers = authority === PROVIDERS_AUTHORITY
   return (
     <TablePage>
@@ -290,9 +297,12 @@ export function AuthorityPage() {
         meta={
           <>
             <span>
-              {countWord(technical ? kinds.length : primary)}
+              {countWord(visible.length)}
               {packages.length > 1 && ` in ${packages.length} packages`}
             </span>
+            {kinds.some((k) => kindPurpose(k) === "internal") && (
+              <InternalKindsSwitch />
+            )}
             {technical && (
               <CopyButton value={authority} label="Copy the authority" />
             )}
@@ -382,7 +392,8 @@ export function PackagePage() {
       ),
     [functions.data, authority, pkg]
   )
-  const primary = kinds.filter((k) => kindPurpose(k) === "primary").length
+  const { preferences } = useConsolePreferences()
+  const visible = listedKinds(kinds, preferences.showInternalKinds)
   const provider = authority === PROVIDERS_AUTHORITY ? providerInfo(pkg) : null
   const agent = packageAgent(packages.data, `${authority}/${pkg}`)
   // Read off the package's own row once it is here: a label guessed before
@@ -452,7 +463,7 @@ export function PackagePage() {
                 </span>
               </span>
             )}
-            <span>{countWord(technical ? kinds.length : primary)}</span>
+            <span>{countWord(visible.length)}</span>
             {tools.length > 0 && (
               <span>
                 {tools.length} {tools.length === 1 ? "tool" : "tools"}
@@ -480,7 +491,14 @@ export function PackagePage() {
       />
       {kinds.length > 0 && (
         <section>
-          <SectionHead title="Collections" />
+          <SectionHead
+            title="Collections"
+            actions={
+              kinds.some((k) => kindPurpose(k) === "internal") && (
+                <InternalKindsSwitch />
+              )
+            }
+          />
           <KindsList kinds={kinds} />
         </section>
       )}

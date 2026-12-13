@@ -41,6 +41,7 @@ export interface DisplaySettings {
   recordWidth: RecordWidth
   tableWidth: TableWidth
   density: Density
+  showInternalKinds: boolean
   technicalDetails: boolean
   theme: ThemePreference
   /** Whether a timeline's lines run on across buckets with no value. */
@@ -93,6 +94,7 @@ export const DEFAULT_SETTINGS: DisplaySettings = {
   recordWidth: "wide",
   tableWidth: "full",
   density: "comfortable",
+  showInternalKinds: false,
   technicalDetails: false,
   theme: "system",
   connectGaps: false,
@@ -104,6 +106,7 @@ const ALLOWED: { [K in SettingKey]: readonly DisplaySettings[K][] } = {
   recordWidth: ["narrow", "wide", "full"],
   tableWidth: ["wide", "full"],
   density: ["comfortable", "compact"],
+  showInternalKinds: [true, false],
   technicalDetails: [true, false],
   theme: ["system", "light", "dark"],
   connectGaps: [true, false],
