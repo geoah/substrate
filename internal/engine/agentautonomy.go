@@ -31,6 +31,61 @@ func validateAutonomy(ctx context.Context, actor substrate.Actor, choice string)
 	}
 }
 
+// A question or background job can resume a child without a live parent
+// invocation. Recover the conversation from its persisted chain under the
+// claim transaction. An approval must still land in the original chat and
+// use the owner's current choice, even if that choice changed while idle.
+func (l *agentLoop) claimToolReview(t *txn, row *erow, props map[string]any) error {
+	choice := l.in.turnContext.autonomy
+	parent := propRefID(row.Props[threadRelPare])
+	if parent == "" {
+		if l.in.parent != "" || propString(row, "mode") == agentModeSubagent {
+			return fmt.Errorf("%w: missing parent conversation", substrate.ErrForbidden)
+		}
+		l.in.autonomy = propString(row, "autonomy")
+		if choice != "" {
+			l.in.autonomy = choice
+			props["autonomy"] = choice
+		}
+		return nil
+	}
+	if l.in.parent != "" && l.in.parent != parent {
+		return fmt.Errorf("%w: wrong parent conversation", substrate.ErrForbidden)
+	}
+	child := l.ag.Identity()
+	depth := 0
+	for parent != "" {
+		depth++
+		if depth > vocabulary.MaxAgentDepth {
+			return fmt.Errorf("%w: invalid conversation ancestry", substrate.ErrForbidden)
+		}
+		caller, err := t.loadRow(eref{Kind: typeThread, ID: parent}, false)
+		if err != nil {
+			return err
+		}
+		if caller == nil || caller.DeletedAt != nil {
+			return fmt.Errorf("%w: parent conversation unavailable", substrate.ErrForbidden)
+		}
+		ag, err := l.ds.registry().ResolveAgent(propRefID(caller.Props["agent"]))
+		if err != nil || !slices.Contains(ag.Subagents, child) {
+			return fmt.Errorf("%w: parent no longer delegates to this agent", substrate.ErrForbidden)
+		}
+		l.emit = effectiveEmit(l.emit, ag.Emit, true)
+		child = ag.Identity()
+		l.in.root = parent
+		l.in.autonomy = propString(caller, "autonomy")
+		parent = propRefID(caller.Props[threadRelPare])
+	}
+	if choice != "" && choice != l.in.autonomy {
+		return fmt.Errorf("%w: change tool review in the root conversation", substrate.ErrForbidden)
+	}
+	l.in.depth = depth
+	if l.in.autonomy != propString(row, "autonomy") {
+		props["autonomy"] = l.in.autonomy
+	}
+	return nil
+}
+
 // Review is independent of admission. This decision never adds a tool to the
 // catalog or weakens a required review. A future evaluator can add a review
 // here without changing a provider, the model loop or the approval executor.
@@ -66,12 +121,26 @@ func (l *agentLoop) reviewRemoteCall(ctx context.Context, tool *resolvedMCPTool)
 	if tool.sandbox && tool.remoteName == "desktop_stop" {
 		return required
 	}
-	if l.in.autonomy == autonomyAuto && tool.automatic {
-		if _, scoped := substrate.ScopesFrom(ctx); !scoped && substrate.IsPerson(substrate.OnBehalfOfFrom(ctx)) {
-			required = false
-		}
+	if l.in.autonomy == autonomyAuto && tool.automatic && l.personalTurn(ctx) {
+		required = false
 	}
 	return needsReview(l.in.autonomy, tool.effect == vocabulary.FunctionEffectRead, required)
+}
+
+// Standing consent belongs to a person. An app acts on their behalf and
+// can have full access with no scopes. Check the sender and the tokens that
+// follow a turn through joins, delegation and background resumes.
+func (l *agentLoop) personalTurn(ctx context.Context) bool {
+	if _, scoped := substrate.ScopesFrom(ctx); scoped || !substrate.IsPerson(substrate.OnBehalfOfFrom(ctx)) || substrate.IsAppActor(l.in.userActor) {
+		return false
+	}
+	for _, id := range runTokens(ctx) {
+		token, err := l.ds.loadRowDB(ctx, eref{Kind: kindToken, ID: id})
+		if err != nil || token == nil || token.DeletedAt != nil || propString(token, "clientId") != "" || len(anyStrings(token.Props["scopes"])) != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Host tools run on the same code path as inline calls. Recheck the live

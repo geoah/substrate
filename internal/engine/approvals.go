@@ -215,15 +215,19 @@ func (l *agentLoop) dispatchMCPApproval(ctx context.Context, c *toolRun, tool *r
 	if arguments == nil {
 		arguments = map[string]any{}
 	}
+	target := map[string]any{
+		"server":       vocabulary.RecordPath(vocabulary.KindLLMMCPServer, tool.serverID),
+		"tool":         tool.remoteName,
+		"targetDigest": tool.targetDigest,
+		"sandbox":      tool.sandbox,
+	}
+	if tool.desktopConnection != "" {
+		target["desktopConnection"] = tool.desktopConnection
+	}
 	props := map[string]any{
 		msgRelThread: l.rootThread(),
 		"agent":      l.ag.Identity(),
-		"mcp": map[string]any{
-			"server":       vocabulary.RecordPath(vocabulary.KindLLMMCPServer, tool.serverID),
-			"tool":         tool.remoteName,
-			"targetDigest": tool.targetDigest,
-			"sandbox":      tool.sandbox,
-		},
+		"mcp":        target,
 		"tool":       c.call.Name,
 		"toolCallId": c.call.ID,
 		"arguments":  arguments,

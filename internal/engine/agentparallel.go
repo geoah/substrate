@@ -306,6 +306,12 @@ func (l *agentLoop) prepareCall(c *toolRun, pending int) {
 		settle(toolError(fmt.Sprintf("read budget exhausted (%d rows)", reads.Rows)))
 		return
 	}
+	// A held read can execute after this loop has finished. Its card keeps
+	// the reservation, so leave a share for each remaining read and never
+	// allocate the same rows to two independently approvable cards.
+	if l.in.autonomy == autonomyAsk {
+		pending = reads.Calls - l.readCalls + 1
+	}
 	pending = max(1, pending)
 	c.readShare = min(left, (left+pending-1)/pending)
 	l.readReserved += c.readShare

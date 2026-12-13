@@ -19,11 +19,20 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 		if _, changes := sp.props["requireGrant"]; changes && (t.scoped || t.installedCode() || t.policyDecision || !substrate.IsPerson(t.actor)) {
 			return fmt.Errorf("%w: only the owner chooses whether a connection requires grants", substrate.ErrForbidden)
 		}
+		if choice, changes := sp.props["requireGrant"]; changes && choice != true && sp.existing != nil && sp.existing.Props["requireGrant"] == true && propString(sp.existing, "preset") == "sandbox" {
+			return fmt.Errorf("%w: a managed sandbox requires grants", substrate.ErrForbidden)
+		}
 		return nil
 	}
 	if sp.ty.Identity == typeThread {
-		if _, ok := sp.props["autonomy"]; ok && !t.exempts(typeThread) {
-			return fmt.Errorf("%w: choose tool review when sending a chat message", substrate.ErrForbidden)
+		if !t.exempts(typeThread) {
+			if choice, ok := sp.props["autonomy"]; ok && (sp.existing == nil || !jsonEqual(choice, sp.existing.Props["autonomy"])) {
+				return fmt.Errorf("%w: choose tool review when sending a chat message", substrate.ErrForbidden)
+			}
+			// The parent determines review and where approval cards appear.
+			if parent, ok := sp.props[threadRelPare]; ok && (sp.existing == nil || !jsonEqual(parent, sp.existing.Props[threadRelPare])) {
+				return fmt.Errorf("%w: only the agent loop sets a conversation's parent", substrate.ErrForbidden)
+			}
 		}
 		return nil
 	}
@@ -59,6 +68,12 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 	if isEnv {
 		if propString(server, "preset") != "sandbox" {
 			return fmt.Errorf("%w: an environment needs a sandbox connection", substrate.ErrValidation)
+		}
+		// Keep the access restriction on the connection itself. A deleted
+		// environment's tombstone is eventually collected.
+		if server.Props["requireGrant"] != true {
+			_, err = t.patch(eref{Kind: vocabulary.KindLLMMCPServer, ID: id}, substrate.PatchInput{Properties: map[string]any{"requireGrant": true}})
+			return err
 		}
 		return nil
 	}
@@ -102,8 +117,8 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 	return nil
 }
 
-// Build the catalog once per discovery pass, even with many servers. Include
-// deleted registrations so a revoked environment never becomes unmanaged.
+// Build the catalog once per discovery pass, even with many servers. A
+// tombstone suppresses access until the durable connection setting takes over.
 // Execution, evidence reads and approval settlement always read live rows.
 type connectionCatalog struct {
 	environments map[string]*erow
@@ -148,6 +163,10 @@ func (l *agentLoop) executionServer(ctx context.Context, row *erow, ag *vocabula
 	}
 	s.requiresGrant = true
 	s.environment = env
+	if env == nil && propString(row, "preset") == "sandbox" {
+		// A managed worker needs a live registration as well as a grant.
+		return s, nil
+	}
 	kinds := []string{vocabulary.KindLLMGrant, vocabulary.KindLLMMCPServer}
 	if env != nil {
 		if env.DeletedAt != nil || env.Props["enabled"] != true || propString(env, "lifecycle") != "ondemand" || propRefID(env.Props["provider"]) != row.ID || propString(row, "preset") != "sandbox" || !substrate.IsPerson(substrate.OnBehalfOfFrom(ctx)) {

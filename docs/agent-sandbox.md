@@ -333,9 +333,9 @@ SUBSTRATE_TEST_DESKTOP_IMAGE="$SUBSTRATE_SANDBOX_DESKTOP_IMAGE" go test -count=1
 ```
 
 Restart the worker with this variable alongside the normal script image
-and bearer, then refresh the sandbox connection. The repository project
-and AWS configuration can both be absent. Leave `desktop_stop` available
-as an immediate write. Blocking it also blocks new sessions.
+and bearer, then refresh the sandbox connection. No repository project
+is needed. Leave `desktop_stop` available as an immediate write.
+Blocking it also blocks new sessions.
 
 1. Ask Moss to use the calculator to add two numbers. Review the app and
    worker on the `desktop_start` card. The session expires within ten
@@ -351,12 +351,15 @@ as an immediate write. Blocking it also blocks new sessions.
    Observe again to verify the outcome.
 4. Select **Stop desktop** above the chat composer to discard the guest,
    even while the agent is busy. The agent may also call `desktop_stop`.
-   The owner control requires agents revision 10. If cleanup cannot be
-   confirmed, retry the stop, verify the worker directly or wait for the
-   guest timeout. Restarting the worker loses access to an older session.
+   The person who approved the launch can still stop that session after
+   pausing the environment or changing or revoking the agent's grant.
+   The original worker connection must still be available and allow
+   `desktop_stop`. If cleanup cannot be confirmed, retry the stop, verify
+   the worker directly or wait for the guest timeout. Restarting the
+   worker loses access to an older session.
 
-To turn off either feature, stop active sessions, resolve pending releases,
-remove the corresponding setting, restart the worker and refresh its
+To turn off the desktop, stop active sessions, remove
+`SUBSTRATE_SANDBOX_DESKTOP_IMAGE`, restart the worker and refresh its
 tools. Denying tools on the connection takes effect at dispatch and on
 approval. Keep the worker bearer private. A direct bearer holder can bypass
 the engine's chat controls.

@@ -17,8 +17,13 @@ import (
 // access and works even when the agent has no connector or environment.
 // Keep explicit aliases intact and avoid collisions with other tools.
 func (l *agentLoop) threadTools() []vocabulary.AgentTool {
-	if l.in.mode == "judge" {
+	if l.in.mode == agentModeJudge {
 		// Policy evaluation must remain tool-free.
+		return nil
+	}
+	// A tool-free agent may use a model that cannot accept function tools.
+	// An explicit threadtask declaration is sufficient to opt in on its own.
+	if len(l.ag.Tools)+len(l.ag.Subagents)+len(l.ag.ToolsFrom)+len(l.ag.MCPFrom) == 0 {
 		return nil
 	}
 	taken := map[string]bool{}
@@ -27,6 +32,9 @@ func (l *agentLoop) threadTools() []vocabulary.AgentTool {
 			return l.ag.Tools
 		}
 		taken[t.Name] = true
+	}
+	if fn, err := l.ds.registry().ResolveFunction(vocabulary.HostFunctionThreadTask); err != nil || !fn.IsHost() {
+		return l.ag.Tools
 	}
 	for _, id := range l.ag.Subagents {
 		taken[id[strings.LastIndexByte(id, '/')+1:]] = true
@@ -122,6 +130,7 @@ func (l *agentLoop) threadTasks(ctx context.Context) ([]map[string]any, error) {
 	rows, err := l.ds.db.QueryContext(ctx, `
 		SELECT t.id,t.props,a.props->>'output' FROM records t
 		LEFT JOIN records a ON a.kind = `+artifact+` AND a.deleted_at IS NULL
+			AND a.id = substr(t.props->'result'->>'ref', length(`+artifact+`) + 2)
 			AND t.props->'result'->>'ref' = a.kind || '/' || a.id
 			AND a.props->'task'->>'ref' = t.kind || '/' || t.id
 		WHERE t.kind = `+task+` AND t.deleted_at IS NULL AND `+thread+`

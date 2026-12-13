@@ -472,24 +472,24 @@ func TestARetriedCompletionsSummedPromptDoesNotCompactTheThread(t *testing.T) {
 			if err != nil {
 				return
 			}
-			partial := head + `,"usage":{"input_tokens":500,"output_tokens":5}`
+			partial := head + `,"usage":{"input_tokens":1000,"output_tokens":5}`
 			_, _ = fmt.Fprintf(buf, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nRetry-After-Ms: 0\r\nContent-Length: %d\r\n\r\n%s",
 				len(partial)+1000, partial)
 			_ = buf.Flush()
 			_ = conn.Close()
 		default:
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprint(w, head+`,"usage":{"input_tokens":500,"output_tokens":5}}`)
+			_, _ = fmt.Fprint(w, head+`,"usage":{"input_tokens":1000,"output_tokens":5}}`)
 		}
 	}))
 	t.Cleanup(srv.Close)
-	// The window is 1000 with the threshold at 800: one attempt's 500 is under
-	// it, the two attempts' 1000 over it.
+	// Leave room for the tool definitions. A single 1000-token attempt
+	// fits below the 1800-token threshold. Their sum still exceeds it.
 	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
 		Kind: typeProvider, ID: "compactllm",
 		Properties: map[string]any{
 			"wire": "anthropic", "baseURL": srv.URL, "apiKey": "row-key-compactllm",
-			"pricing": []any{map[string]any{"model": "compact", "inputPer1M": "1", "outputPer1M": "5", "contextWindow": 1000}},
+			"pricing": []any{map[string]any{"model": "compact", "inputPer1M": "1", "outputPer1M": "5", "contextWindow": 2000}},
 		},
 	}); err != nil {
 		t.Fatalf("put llm/provider row compactllm: %v", err)

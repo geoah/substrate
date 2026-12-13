@@ -83,6 +83,7 @@ data:
   # 33: resume workspaces and page large remote results.
   # 34: use short-lived offline desktop observations.
   # 35: inspect CI for reviewed repository tasks and allow longer checks.
+  # 36: use an available environment for calculations in any conversation.
   version: 36
 ---
 # ---- Moss: the owner's assistant, with a name and a temperament ------------
