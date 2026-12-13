@@ -37,6 +37,7 @@ type pull struct {
 
 type publication struct {
 	branch, parent, tree string
+	directory, baseTree  string
 }
 
 func (p publication) matches(got commit) bool {
@@ -47,6 +48,10 @@ func (p publication) matches(got commit) bool {
 // A retry reconciles both resources, including a closed PR whose branch
 // was deleted. The worker never updates refs, merges, or reopens a PR.
 func (c *Client) Publish(ctx context.Context, taskID, sha string, before, after Files, title, body string) (PullRequest, error) {
+	return c.publish(ctx, taskID, sha, before, after, title, body, "")
+}
+
+func (c *Client) publish(ctx context.Context, taskID, sha string, before, after Files, title, body, directory string) (PullRequest, error) {
 	if !taskName.MatchString(taskID) || !commitID.MatchString(sha) || c.base == "substrate/"+taskID {
 		return PullRequest{}, errors.New("invalid task, base branch or commit")
 	}
@@ -65,7 +70,16 @@ func (c *Client) Publish(ctx context.Context, taskID, sha string, before, after 
 	if err != nil {
 		return PullRequest{}, err
 	}
-	if parent.Tree.SHA != treeID(before) || parent.Tree.SHA == p.tree {
+	original := treeID(before)
+	if directory != "" {
+		p.directory, p.baseTree = directory, parent.Tree.SHA
+		p.tree, err = c.replaceDirectory(ctx, parent.Tree.SHA, directory, original, p.tree)
+		if err != nil {
+			return PullRequest{}, err
+		}
+		original = parent.Tree.SHA
+	}
+	if parent.Tree.SHA != original || parent.Tree.SHA == p.tree {
 		return PullRequest{}, errors.New("the reviewed change is empty or starts from a different Git tree")
 	}
 	if prior, err := c.findPull(ctx, p); err != nil || prior.Number != 0 {
@@ -173,6 +187,15 @@ func (c *Client) createBranch(ctx context.Context, p publication, before, after 
 	var tree object
 	if err := c.request(ctx, "/git/trees", map[string]any{"tree": entries}, &tree); err != nil {
 		return "", err
+	}
+	if p.directory != "" {
+		if tree.SHA != treeID(after) {
+			return "", errors.New("unexpected GitHub subtree")
+		}
+		entry := map[string]string{"path": p.directory, "mode": "040000", "type": "tree", "sha": tree.SHA}
+		if err := c.request(ctx, "/git/trees", map[string]any{"base_tree": p.baseTree, "tree": []any{entry}}, &tree); err != nil {
+			return "", err
+		}
 	}
 	if tree.SHA != p.tree {
 		return "", errors.New("GitHub created a tree that differs from the reviewed change")
