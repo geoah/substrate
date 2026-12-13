@@ -1188,6 +1188,7 @@ struct IslandChatPanel<Conversation: View>: View {
     #endif
 
     private var eyebrow: String {
+        if agent == TodayKinds.workspace { return "MNEME PATCH" }
         if agent == TodayKinds.sandbox { return "MNEME SANDBOX" }
         if agent == TodayKinds.investigator { return "INVESTIGATE WITH MNEME" }
         return about == nil ? "MOSS" : "CHAT WITH MOSS"
@@ -1206,7 +1207,9 @@ struct IslandChatPanel<Conversation: View>: View {
             back: back,
             close: close,
             lead: {
-                IslandTypeBadge(symbol: agent == TodayKinds.sandbox ? "shippingbox" : "sparkles", tone: .moss, size: 32)
+                IslandTypeBadge(
+                    symbol: agent == TodayKinds.workspace
+                        ? LinkedAgentThread.Provider.workspace.symbol : (agent == TodayKinds.sandbox ? "shippingbox" : "sparkles"), tone: .moss, size: 32)
             },
             headerTrailing: { EmptyView() },
             headerAction: {

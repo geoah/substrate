@@ -1161,15 +1161,16 @@ extension DayEngine {
             agentBrief: agentBrief,
             conversations: conversations
         )
-        if let door = SandboxProvider.door(for: task, context: result, day: day), let id = door.thread {
+        for worker in SandboxProvider.allCases {
+            guard let door = worker.door(for: task, context: result, day: day), let id = door.thread else { continue }
             let summary = day.chatThreads[id]
             let waiting = (summary?.waitingOnPerson ?? 0) > 0 || day.approvals.contains { $0.thread == id && $0.isPending }
             let receipt = day.sandboxResults[id]
-            let title = waiting ? "Needs review" : receipt?.label ?? "Task conversation"
+            let title = waiting ? "Needs review" : receipt?.label ?? (worker == .workspace ? "Patch discussion" : "Task conversation")
             let preview = waiting ? "Review the request in Substrate" : receipt?.preview ?? summary?.lastReply
             result.conversations.append(
                 LinkedAgentThread(
-                    id: "sandbox:" + id, provider: .sandbox,
+                    id: "\(worker.rawValue):\(id)", provider: worker == .workspace ? .workspace : .sandbox,
                     title: title, preview: preview, status: summary?.status, updatedAt: summary?.updatedAt, chatDoor: door))
         }
         result.offers = offers(for: task, context: result)

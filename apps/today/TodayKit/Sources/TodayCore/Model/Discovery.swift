@@ -120,6 +120,8 @@ public struct Discovery: Codable, Equatable, Sendable {
     /// Only the providers whose agent and tool declarations matched during discovery.
     public var investigator: Bool? = false
     public var sandbox: Bool? = false
+    /// The server's description of the repository scope, empty when unavailable.
+    public var workspaceTarget: String? = ""
     /// Whether `~/t3/start` is available.
     public var t3Start: Bool?
     var t3Routes: [T3Route]?
@@ -197,7 +199,8 @@ public struct Discovery: Codable, Equatable, Sendable {
         return known != TodayKinds.linkable || taskParent == nil || correctionReason == nil || correctionWaiting == nil || appleEvents == nil
             || sessionList == nil || memoryRelations == nil || prepBriefKind == nil || projectBriefKind == nil
             || attachmentKind == nil || playbookKind == nil || scheduledActions == nil
-            || githubSubmitReview == nil || investigator == nil || sandbox == nil || t3Start == nil || t3Send == nil || actionFunctions == nil
+            || githubSubmitReview == nil || investigator == nil || sandbox == nil || workspaceTarget == nil || t3Start == nil || t3Send == nil
+            || actionFunctions == nil
             || now.timeIntervalSince(at ?? .distantPast) > maxAge
     }
 

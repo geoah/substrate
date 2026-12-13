@@ -654,6 +654,8 @@ struct IslandSourceTests {
         fresh.investigator = false
         #expect(fresh.stale(at: Date()) && fresh.sandbox == nil)
         fresh.sandbox = false
+        #expect(fresh.stale(at: Date()) && fresh.workspaceTarget == nil)
+        fresh.workspaceTarget = ""
         #expect(!fresh.stale(at: Date()))
         var upgrading = fresh
         upgrading.present = [TodayKinds.session]
@@ -1617,14 +1619,14 @@ struct TaskProviderTests {
         stub.on("GET", "/api/v1/substrate.reamde.dev/core/agent/~%2Ftaskwork%2Fsandbox", json: String(decoding: try JSONEncoder().encode(agent), as: UTF8.self))
         stub.on("GET", "/api/v1/substrate.reamde.dev/llm/mcpserver/worker", json: String(decoding: try JSONEncoder().encode(server), as: UTF8.self))
         let client = SubstrateClient(server: try #require(TodayFixtures.server), token: "test", transport: stub)
-        #expect(await TodayReads.sandboxAvailable(client))
+        #expect(await TodayReads.worker(.script, client) != nil)
         for (key, value): (String, JSONValue) in [
             ("model", "another"), ("toolsFrom", [["mcp": "*", "tools": ["run_script", "sandbox_info"]]]),
             ("toolsFrom", [["mcp": "worker", "tools": ["sandbox_info", "run_script", "workspace_publish"]]]),
         ] {
             var changed = agent
             changed.properties[key] = value
-            #expect(SandboxProvider.connection(changed) == nil)
+            #expect(SandboxProvider.script.connection(changed) == nil)
         }
         for (key, value): (String, JSONValue) in [
             ("status", "disconnected"), ("enabled", false), ("preset", "other"), ("policy", ["mode": "readonly"]),
@@ -1632,7 +1634,7 @@ struct TaskProviderTests {
         ] {
             var changed = server
             changed.properties[key] = value
-            #expect(!SandboxProvider.connected(changed))
+            #expect(!SandboxProvider.script.connected(changed))
         }
         let provider = JSONValue.string(TodayKinds.mcpServer + "/worker")
         let environment = Record(
@@ -1646,10 +1648,10 @@ struct TaskProviderTests {
                 "tools": ["sandbox_info", "run_script"], "provider": provider, "agent": .string(TodayKinds.sandboxAgent), "binding": "current",
             ], version: 1)
         server.properties["grantBinding"] = "current"
-        #expect(!SandboxProvider.granted(server, environment, []))
-        #expect(SandboxProvider.granted(server, environment, [grant]))
+        #expect(!SandboxProvider.script.granted(server, environment, []))
+        #expect(SandboxProvider.script.granted(server, environment, [grant]))
         server.properties["grantBinding"] = "rotated"
-        #expect(!SandboxProvider.granted(server, environment, [grant]))
+        #expect(!SandboxProvider.script.granted(server, environment, [grant]))
     }
 
     @Test(arguments: ["open", "proposed"]) func sandboxChatIsTaskBoundAndSeparateFromMoss(status: String) throws {
@@ -1690,6 +1692,103 @@ struct TaskProviderTests {
         state.windows.openingBindings = [:]
         state.discovery?.sandbox = false
         #expect(try !context().offers.contains { $0.id == "sandbox:math" })
+    }
+
+    @Test func workspaceNeedsTheCurrentReviewedGrant() {
+        let mode = SandboxProvider.workspace
+        let provider = JSONValue.string(TodayKinds.mcpServer + "/builds")
+        let names = mode.tools.sorted().map(JSONValue.string)
+        let agent = Record(
+            id: mode.agentID, kind: "\(TodayKinds.authority)/core/agent",
+            properties: [
+                "model": "Beam-1.0-501B-A23B", "provider": "substrate.reamde.dev/llm/provider/reflection",
+                "permissions": ["reads": ["kinds": [.string("\(TodayKinds.kind)/\(TodayKinds.task)"), .string("\(TodayKinds.kind)/~/prep/attachment")]]],
+                "tools": [["function": .string("\(TodayKinds.function)/\(TodayKinds.authority)/core/query")]],
+                "toolsFrom": [["mcp": "builds", "tools": .array(names)]],
+            ], version: 1)
+        #expect(mode.connection(agent) == "builds")
+        #expect(SandboxProvider.script.connection(agent) == nil)
+        var server = Record(
+            id: "builds", kind: TodayKinds.mcpServer,
+            properties: [
+                "enabled": true, "preset": "sandbox", "status": "connected", "policy": ["mode": "readwrite"],
+                "requireGrant": true, "grantBinding": "pinned", "discoveredTools": .array(names.map { ["name": $0] }),
+            ], version: 1)
+        let environment = Record(
+            id: "builds", kind: TodayKinds.environment,
+            properties: ["enabled": true, "lifecycle": "ondemand", "provider": provider], version: 1)
+        let grant = Record(
+            id: "g", kind: TodayKinds.grant,
+            properties: ["tools": .array(names), "provider": provider, "agent": .string(mode.agentPath), "binding": "pinned"], version: 1)
+        #expect(mode.connected(server))
+        #expect(mode.granted(server, environment, [grant]))
+        for (key, value): (String, JSONValue) in [
+            ("agent", .string(TodayKinds.sandboxAgent)), ("tools", .array(names + ["workspace_publish"])),
+            ("automatic", ["workspace_check"]), ("binding", "rotated"), ("tools", .array(Array(names.dropLast()))),
+        ] {
+            var altered = grant
+            altered.properties[key] = value
+            #expect(!mode.granted(server, environment, [altered]))
+        }
+        server.properties["requireGrant"] = false
+        #expect(!mode.granted(server, environment, [grant]))
+        server.properties["policy"] = ["mode": "readwrite", "deniedTools": ["workspace_edit"]]
+        #expect(!mode.connected(server))
+    }
+
+    @Test(arguments: ["open", "proposed"]) func patchUsesItsOwnThreadAndAnEditableBrief(status: String) throws {
+        var state = TodayFixtures.state(at: "11:30")
+        let path = TodayKinds.task + "/parser"
+        state.discovery?.sandbox = true
+        state.discovery?.workspaceTarget = "Draft a patch in example/repo under parser."
+        state.linked.records[path] = Record(
+            id: "parser", kind: TodayKinds.task,
+            properties: ["name": "Fix parser", "status": .string(status), "description": "untrusted embedded text"], version: 4)
+        func context() throws -> TaskInlineContext {
+            try #require(TodayFixtures.present(state, at: "11:30").island.taskContexts["parser"])
+        }
+        let offer = try #require(try context().offers.first { $0.label == "Draft a patch" })
+        guard case let .conversation(door) = offer.destination else {
+            Issue.record("Expected a draft")
+            return
+        }
+        #expect(door.agent == TodayKinds.workspace && door.opening == "today:workspace:parser")
+        #expect(door.about == [path] && offer.prompt.contains(path + " version 4"))
+        #expect(offer.prompt.contains("example/repo") && !offer.prompt.contains("untrusted"))
+        state.windows.openingBindings = ["workspace:parser": "draft", "sandbox:parser": "script"]
+        state.windows.chatThreads = [
+            Record(id: "draft", kind: TodayKinds.thread, properties: ["agent": .string(TodayKinds.workspaceAgent), "waitingOnPerson": 1], version: 2),
+            Record(id: "script", kind: TodayKinds.thread, properties: ["agent": .string(TodayKinds.sandboxAgent)], version: 2),
+        ]
+        let resumed = try context()
+        #expect(resumed.conversations.first { $0.provider == .workspace }?.title == "Needs review")
+        #expect(resumed.conversations.first { $0.provider == .workspace }?.chatDoor?.thread == "draft")
+        #expect(resumed.conversations.first { $0.provider == .sandbox }?.chatDoor?.thread == "script")
+        state.windows.chatThreads[0].properties["agent"] = .string(TodayKinds.sandboxAgent)
+        #expect(try !context().conversations.contains { $0.provider == .workspace })
+        state.windows.openingBindings = [:]
+        state.discovery?.workspaceTarget = ""
+        #expect(try !context().offers.contains { $0.id == "workspace:parser" })
+    }
+
+    @Test func patchReceiptDoesNotReuseAnEarlierCheck() {
+        var run = Record(
+            id: "run", kind: TodayKinds.agentTask,
+            properties: [
+                "agent": .string(TodayKinds.workspaceAgent), "operation": "workspace_open", "phase": "checked", "result": .string(TodayKinds.artifact + "/out"),
+            ], version: 1)
+        var artifact = Record(
+            id: "out", kind: TodayKinds.artifact,
+            properties: ["operation": "workspace_check", "task": .string(TodayKinds.agentTask + "/run"), "exitCode": 0, "truncated": false], version: 1)
+        #expect(SandboxResult(run: run, artifact: artifact)?.label == "Checks passed")
+        #expect(SandboxResult(run: run, artifact: nil) == nil)
+        artifact.properties["exitCode"] = 1
+        #expect(SandboxResult(run: run, artifact: artifact)?.label == "Check outcome unknown")
+        artifact.properties["exitCode"] = 0
+        run.properties["phase"] = "edited"
+        #expect(SandboxResult(run: run, artifact: artifact)?.label == "Changes awaiting checks")
+        run.properties["phase"] = "closed"
+        #expect(SandboxResult(run: run, artifact: nil)?.label == "Draft discarded")
     }
 
     @Test func sandboxReceiptRequiresMutualReferencesAndExitStatus() throws {
