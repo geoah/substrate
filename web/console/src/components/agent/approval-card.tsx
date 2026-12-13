@@ -13,6 +13,7 @@ import { ShieldQuestionIcon } from "lucide-react"
 
 import { ResolvedBy } from "@/components/agent/resolved-by"
 import { StateBadge } from "@/components/identity/state-badge"
+import { StageTag } from "@/components/nav/stage-tag"
 import { Button } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
 import { Spinner } from "@/components/ui/spinner"
@@ -31,6 +32,8 @@ import {
   LLM_PACKAGE_NAME,
 } from "@/lib/api/http"
 import { recordQueryOptions } from "@/lib/api/records"
+import { sandboxAction } from "@/lib/sandbox"
+import { refId } from "@/lib/tools"
 import { APPROVAL_KIND } from "@/lib/core-kinds"
 
 const CARD =
@@ -147,10 +150,40 @@ export function ApprovalCard({ id }: { id: string }) {
 
   const pending = view.state === "pending"
   const review = reviewFor(view)
+  const action = view.mcp?.sandbox ? sandboxAction(view.mcp.tool) : undefined
   const description =
     typeof fn.data?.properties.description === "string"
       ? firstSentence(fn.data.properties.description)
       : ""
+
+  const argumentsList = view.arguments.length > 0 && (
+    <dl className="grid grid-cols-[minmax(5rem,max-content)_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg bg-panel px-3 py-2 text-[13px]">
+      {view.arguments.map((a) => (
+        <div key={a.name} className="contents">
+          <dt className="text-muted-foreground">{a.label}</dt>
+          <dd className="max-h-48 min-w-0 overflow-y-auto [overflow-wrap:anywhere] whitespace-pre-wrap">
+            {view.mcp &&
+            (review || ["script", "review", "command"].includes(a.name)) ? (
+              <code className="font-mono whitespace-pre-wrap">
+                {review &&
+                view.mcp.tool === "desktop_action" &&
+                ["text", "label"].includes(a.name)
+                  ? JSON.stringify(a.value)
+                  : a.value}
+              </code>
+            ) : (
+              a.value
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
+  const failure = view.state === "failed" && view.error && (
+    <p className="text-[12.5px] [overflow-wrap:anywhere] text-destructive">
+      {view.error}
+    </p>
+  )
 
   async function decide(approve: boolean) {
     if (!view) return
@@ -188,19 +221,43 @@ export function ApprovalCard({ id }: { id: string }) {
         />
       )}
       <div className="flex flex-col gap-0.5 text-[13px]">
-        <span>
-          {agentWord(view.agent)} {pending ? "wants" : "asked"} to run{" "}
-          <span className="font-mono text-[12.5px] [overflow-wrap:anywhere]">
-            {view.mcp?.tool ?? view.tool}
-          </span>
-        </span>
-        {view.mcp && (
-          <span className="text-muted-foreground">
-            MCP server{" "}
-            <code className="text-[12.5px] [overflow-wrap:anywhere]">
-              {view.mcp.server}
-            </code>
-          </span>
+        {action && view.mcp ? (
+          <>
+            <span>
+              {agentWord(view.agent)} {pending ? "wants" : "asked"} to{" "}
+              {action.toLowerCase()}.
+            </span>
+            <span className="[overflow-wrap:anywhere] text-muted-foreground">
+              Sandbox <StageTag stage="alpha" />
+              <span className="sr-only"> (alpha)</span>
+              {pending && ` · ${refId(view.mcp.server)}`}
+            </span>
+            <details className="text-muted-foreground">
+              <summary className="cursor-pointer">Developer details</summary>
+              <code className="[overflow-wrap:anywhere]">
+                {view.mcp.server} · {view.mcp.tool}
+              </code>
+              {!pending && argumentsList}
+              {failure}
+            </details>
+          </>
+        ) : (
+          <>
+            <span>
+              {agentWord(view.agent)} {pending ? "wants" : "asked"} to run{" "}
+              <span className="font-mono text-[12.5px] [overflow-wrap:anywhere]">
+                {view.mcp?.tool ?? view.tool}
+              </span>
+            </span>
+            {view.mcp && (
+              <span className="text-muted-foreground">
+                MCP server{" "}
+                <code className="text-[12.5px] [overflow-wrap:anywhere]">
+                  {view.mcp.server}
+                </code>
+              </span>
+            )}
+          </>
         )}
         {description && (
           <span className="[overflow-wrap:anywhere] text-muted-foreground">
@@ -208,40 +265,8 @@ export function ApprovalCard({ id }: { id: string }) {
           </span>
         )}
       </div>
-      {view.arguments.length > 0 && (
-        <dl className="grid grid-cols-[minmax(5rem,max-content)_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg bg-panel px-3 py-2 text-[13px]">
-          {view.arguments.map((a) => (
-            <div key={a.name} className="contents">
-              <dt className="text-muted-foreground">
-                {review && a.name === "functionArn"
-                  ? "Function ARN"
-                  : review && a.name === "artifact"
-                    ? "Artifact (SHA-256)"
-                    : a.label}
-              </dt>
-              <dd className="max-h-48 min-w-0 overflow-y-auto [overflow-wrap:anywhere] whitespace-pre-wrap">
-                {view.mcp &&
-                (review || ["script", "review", "command"].includes(a.name)) ? (
-                  <code className="font-mono whitespace-pre-wrap">
-                    {review &&
-                    view.mcp.tool === "desktop_action" &&
-                    ["text", "label"].includes(a.name)
-                      ? JSON.stringify(a.value)
-                      : a.value}
-                  </code>
-                ) : (
-                  a.value
-                )}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      {view.state === "failed" && view.error && (
-        <p className="text-[12.5px] [overflow-wrap:anywhere] text-destructive">
-          {view.error}
-        </p>
-      )}
+      {(!action || pending) && argumentsList}
+      {!action && failure}
       {error && (
         <p className="text-[12.5px] text-destructive">
           That didn’t go through: {error}

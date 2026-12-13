@@ -182,6 +182,38 @@ it("shows what would run and approves with the state alone", async () => {
   })
 })
 
+it("keeps the exact sandbox script visible for review and the operation name under details", async () => {
+  workerApproval("run_script", { script: "echo '<b>hello</b>'" })
+  expect(
+    await screen.findByText("Secretary wants to run a script.")
+  ).toBeTruthy()
+  const code = screen.getByText(/echo '/, { selector: "code" })
+  expect(code.childElementCount).toBe(0)
+  expect(code.closest("details")).toBeNull()
+  const details = screen.getByText("Developer details").closest("details")!
+  expect(details.open).toBe(false)
+  expect(details.textContent).toContain("run_script")
+})
+
+it("folds reviewed sandbox inputs into the completed card", async () => {
+  serve(
+    approval("done", {
+      function: undefined,
+      mcp: {
+        sandbox: true,
+        tool: "run_script",
+        server: { ref: "substrate.reamde.dev/llm/mcpserver/worker" },
+      },
+      arguments: { script: "echo approved" },
+    })
+  )
+  renderCard()
+  const input = await screen.findByText("echo approved")
+  expect(input.closest("details")?.open).toBe(false)
+  fireEvent.click(screen.getByText("Developer details"))
+  expect(input.closest("details")?.open).toBe(true)
+})
+
 it("shows the remote server, tool and exact script as plain text", async () => {
   const server = "substrate.reamde.dev/llm/mcpserver/worker-1"
   const script = 'for i in one two\ndo\n  echo "<b>$i</b>"\ndone\n'

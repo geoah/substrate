@@ -1,7 +1,7 @@
 /** The sidebar: the workspace menu at the top (appearance, sign out), global
  * search (⌘K), top-level places (Home, Agents, and Observations where
  * measured), favorites, the Data section (All data immediately above collection
- * groups), and a single Manage footer (Providers, Tools, History, Settings). */
+ * groups), and a single Manage footer (Providers, Sandboxes, Tools, History, Settings). */
 
 import { useMemo, useState, type ReactNode } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -16,6 +16,7 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   BotIcon,
+  BoxIcon,
   ChevronDownIcon,
   ChevronsUpDownIcon,
   DatabaseIcon,
@@ -67,6 +68,8 @@ import {
 } from "@/hooks/use-console-preferences"
 import { useListedGroups } from "@/hooks/use-listed-groups"
 import { useProvidersInUse } from "@/hooks/use-model-keys"
+import { CHAT_AUTONOMY_REVISION } from "@/lib/api/agents"
+import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
 import { logout } from "@/lib/api/auth"
 import { catalogQueryOptions } from "@/lib/api/catalog"
 import { splitKind } from "@/lib/api/http"
@@ -106,6 +109,7 @@ type Place =
   | "/agents"
   | "/tools"
   | "/providers"
+  | "/sandboxes"
   | "/history"
   | "/settings"
 
@@ -147,6 +151,13 @@ function NavRow({
       <span className="ml-auto flex shrink-0 items-center">{extra}</span>
     </Link>
   )
+}
+
+function SandboxesRow() {
+  const discovery = useQuery(discoveryQueryOptions)
+  return hasFeature(discovery.data, "agents", CHAT_AUTONOMY_REVISION) ? (
+    <NavRow to="/sandboxes" icon={BoxIcon} label="Sandboxes" stage="alpha" />
+  ) : null
 }
 
 /** Observations, a place only where something records measurements: a kind
@@ -673,6 +684,7 @@ export function AppSidebar({
             extra={<ProviderCount />}
             onPrefetch={prefetchProviders}
           />
+          <SandboxesRow />
           <NavRow to="/tools" icon={WrenchIcon} label="Tools" />
           <NavRow to="/history" icon={HistoryIcon} label="History" />
           <SettingsNav />
