@@ -25,7 +25,8 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 		return nil
 	}
 	if sp.ty.Identity == typeThread {
-		if !t.exempts(typeThread) {
+		// A kind move carries an existing conversation and its original parent.
+		if !t.exempts(typeThread) && !t.movingRecords {
 			if choice, ok := sp.props["autonomy"]; ok && (sp.existing == nil || !jsonEqual(choice, sp.existing.Props["autonomy"])) {
 				return fmt.Errorf("%w: choose tool review when sending a chat message", substrate.ErrForbidden)
 			}
