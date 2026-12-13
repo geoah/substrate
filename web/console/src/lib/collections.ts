@@ -287,13 +287,17 @@ export function packageTitle(authority: string, pkg: string): string {
   return `${packageDisplayName(pkg)} package`
 }
 
-/** Provider groups start folded; every other group starts open. The stored
- * `collapsed` list records a group only while it differs from its default,
- * so a provider group the reader opened is stored under its `:open` key. */
+function startsFolded(type: CollectionGroupKind): boolean {
+  return type === "provider" || type === "system"
+}
+
+/** Provider and Substrate groups start folded. The stored `collapsed` list
+ * records a group only while it differs from its default, so an opened
+ * provider or Substrate group is stored under its `:open` key. */
 export function groupToggleKey(
   g: Pick<CollectionGroup, "id" | "type">
 ): string {
-  return g.type === "provider" ? `${g.id}:open` : g.id
+  return startsFolded(g.type) ? `${g.id}:open` : g.id
 }
 
 export function isGroupOpen(
@@ -301,5 +305,5 @@ export function isGroupOpen(
   collapsed: readonly string[]
 ): boolean {
   const stored = collapsed.includes(groupToggleKey(g))
-  return g.type === "provider" ? stored : !stored
+  return startsFolded(g.type) ? stored : !stored
 }

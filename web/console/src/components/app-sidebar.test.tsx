@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-/** The sidebar's collection groups: one per package, one per provider;
- * primary collections by default, internal kinds by preference; provider
- * groups start folded;
+/** The sidebar's collection groups: one per package, one per provider, and
+ * Substrate; provider and Substrate groups start folded;
  * favorites and folds persist on the console preference record.
  *
  * The group components are rendered on their own rather than through
@@ -198,21 +197,25 @@ afterEach(() => {
 })
 
 describe("everyday groups", () => {
-  it("finds a hidden kind in All data and saves its visibility for the sidebar too", async () => {
+  it("opens Substrate independently of the internal kinds preference in All data", async () => {
     const kinds = [
       kind("substrate.reamde.dev/llm/model"),
       kind("substrate.reamde.dev/llm/provider"),
       kind("substrate.reamde.dev/core/agent"),
       kind("substrate.reamde.dev/core/function"),
+      kind("substrate.reamde.dev/core/contact"),
+      kind("substrate.reamde.dev/llm/instruction"),
+      kind("substrate.reamde.dev/llm/memory"),
       {
         ...kind("substrate.reamde.dev/core/consolepreference"),
         definition: { properties: { showInternalKinds: { type: "bool" } } },
       },
     ]
-    const [system] = collectionGroups(kinds)
     renderTree(
       <>
-        <CollectionGroupNav group={system} />
+        <SidebarProvider>
+          <AppSidebar onSearch={() => {}} />
+        </SidebarProvider>
         <NuqsTestingAdapter>
           <AllDataPage />
         </NuqsTestingAdapter>
@@ -223,7 +226,38 @@ describe("everyday groups", () => {
       name: "Show internal kinds",
     })
     await waitFor(() => expect(toggle.disabled).toBe(false))
+    const nav = within(screen.getByRole("navigation", { name: "Data" }))
+    const substrate = nav.getByRole("button", { name: /^Substrate/ })
+    expect(substrate.getAttribute("aria-expanded")).toBe("false")
     expect(screen.queryByText("Models")).toBeNull()
+    await press(/^Substrate/)
+    await waitFor(() =>
+      expect(storedPreferences.collapsed).toEqual(["group:system:open"])
+    )
+    expect(substrate.getAttribute("aria-expanded")).toBe("true")
+    expect(storedPreferences.showInternalKinds).toBeFalsy()
+    for (const [label, path] of [
+      ["Agents", "core/agent"],
+      ["Functions", "core/function"],
+      ["Models", "llm/model"],
+      ["Providers", "llm/provider"],
+    ]) {
+      expect(nav.getByRole("link", { name: label }).getAttribute("href")).toBe(
+        `/data/substrate.reamde.dev/${path}`
+      )
+    }
+    for (const [label, group] of [
+      ["Contacts", "group:package:substrate.reamde.dev/core/contact"],
+      ["Instructions", "group:package:substrate.reamde.dev/llm"],
+      ["Memories", "group:package:substrate.reamde.dev/llm"],
+    ]) {
+      expect(
+        nav
+          .getByRole("link", { name: label })
+          .closest("[data-group]")
+          ?.getAttribute("data-group")
+      ).toBe(group)
+    }
     const input = screen.getByRole("textbox", { name: "Filter collections" })
     fireEvent.change(input, { target: { value: "llm/model" } })
     fireEvent.keyDown(input, { key: "Enter" })
@@ -238,17 +272,12 @@ describe("everyday groups", () => {
     expect(screen.getByRole("table").textContent).toContain(
       "substrate.reamde.dev/llm/model"
     )
-    for (const [label, path] of [
-      ["Agents", "core/agent"],
-      ["Functions", "core/function"],
-      ["Providers", "llm/provider"],
-    ]) {
-      expect(await href(label)).toBe(`/data/substrate.reamde.dev/${path}`)
-    }
     fireEvent.click(toggle)
     await waitFor(() => expect(storedPreferences.showInternalKinds).toBe(false))
+    expect(nav.getByRole("link", { name: "Models" })).toBeTruthy()
+    await press(/^Substrate/)
+    expect(substrate.getAttribute("aria-expanded")).toBe("false")
     expect(screen.queryByText("Models")).toBeNull()
-    expect(screen.queryByText("Substrate")).toBeNull()
   })
 
   it("heads each package's primary collections with the package", async () => {

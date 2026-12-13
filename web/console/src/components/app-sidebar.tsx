@@ -34,10 +34,10 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
+import { ActorMark } from "@/components/identity/actor-ref"
 import { IdentityHoverCard } from "@/components/identity/identity-hover-card"
 import { KindGlyph } from "@/components/identity/kind-glyph"
 import { KindCard } from "@/components/identity/kind-ref"
-import { ProviderBadge } from "@/components/identity/provider-badge"
 import { StageTag } from "@/components/nav/stage-tag"
 import { SETTINGS_NAV_ITEMS } from "@/components/settings-page/settings-routes"
 import { Button } from "@/components/ui/button"
@@ -255,7 +255,12 @@ function KindRow({ kind }: { kind: KindInfo }) {
 /** One group: a folding heading and its visible collections. */
 export function CollectionGroupNav({ group }: { group: CollectionGroup }) {
   const { preferences, busy, change } = useSidebarPreferences()
-  const kinds = listedKinds(group.kinds, preferences.showInternalKinds)
+  // Opening Substrate reveals its internal kinds here independently of the
+  // preference that lists them in All data and search.
+  const kinds = listedKinds(
+    group.kinds,
+    group.type === "system" || preferences.showInternalKinds
+  )
   if (!kinds.length) return null
   const open = isGroupOpen(group, preferences.collapsed)
   const key = groupToggleKey(group)
@@ -282,7 +287,13 @@ export function CollectionGroupNav({ group }: { group: CollectionGroup }) {
           )}
         />
         {group.provider && (
-          <ProviderBadge provider={group.provider} size="xs" />
+          <ActorMark
+            identity={{ cls: "bundle", provider: group.provider }}
+            size="xs"
+          />
+        )}
+        {group.type === "system" && (
+          <ActorMark identity={{ cls: "engine" }} size="xs" />
         )}
         <span className="truncate">{group.label}</span>
         {!open && (
