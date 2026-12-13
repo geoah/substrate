@@ -1,0 +1,157 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/geoah/substrate/internal/agentgithub"
+	"github.com/geoah/substrate/internal/agentguest"
+)
+
+// Each open and check uses a new actor. Only the worker reads kubeconfig.
+// The operator controls the binary, target cluster and immutable template.
+type actorConfig struct {
+	CLI       string `json:"cli"`
+	TokenFile string `json:"apiTokenFile"`
+	Context   string `json:"context"`
+	Space     string `json:"atespace"`
+	Template  string `json:"template"`
+	Image     string `json:"image"`
+	Directory string `json:"directory"`
+	SHA       string `json:"sha"`
+}
+
+var dnsLabel = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+
+func (c *actorConfig) validate(p project) error {
+	if !filepath.IsAbs(c.CLI) || !filepath.IsAbs(c.TokenFile) || !bounded(c.Context, 256) || !dnsLabel.MatchString(c.Space) || !dnsLabel.MatchString(c.Template) ||
+		!imageID.MatchString(c.Image) || !agentgithub.ValidDirectory(c.Directory) || !commitPattern.MatchString(c.SHA) || p.TokenFile != "" || p.ArtifactPath != "" {
+		return errors.New("configure a pinned actor, checkout and directory without worker credentials or artifacts")
+	}
+	return agentgithub.ValidateProject(p.Repository, p.Base)
+}
+
+func (c *actorConfig) command(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, c.CLI, append([]string{"--context", c.Context, "--token-file", c.TokenFile}, args...)...) //nolint:gosec // G204: fixed operator executable, no shell.
+	cmd.Env = []string{"LANG=C"}
+	for _, key := range []string{"HOME", "PATH", "KUBECONFIG", "TMPDIR"} {
+		if value := os.Getenv(key); value != "" {
+			cmd.Env = append(cmd.Env, key+"="+value)
+		}
+	}
+	cmd.WaitDelay = time.Second
+	return cmd
+}
+
+func (c *actorConfig) call(ctx context.Context, files agentgithub.Files, check string) (agentguest.Response, error) {
+	var empty agentguest.Response
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return empty, err
+	}
+	id := "workspace-" + hex.EncodeToString(nonce[:])
+	// Even a lost create response may leave an actor occupying the pool.
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if err := c.command(cleanup, "delete", "actor", id, "-a", c.Space).Run(); err != nil {
+			slog.Error("could not confirm actor deletion", "actor", id, "atespace", c.Space)
+		}
+	}()
+	if err := c.command(ctx, "create", "actor", id, "-a", c.Space, "--template", c.Template).Run(); err != nil {
+		return empty, errors.New("cannot create Agent Substrate actor")
+	}
+	pctx, stop := context.WithCancel(ctx)
+	defer stop()
+	proxy := c.command(pctx, "proxy", "actor", id, "0:80", "-a", c.Space, "--address", "127.0.0.1")
+	r, w := io.Pipe()
+	defer r.Close()
+	proxy.Stderr = w
+	if err := proxy.Start(); err != nil {
+		return empty, errors.New("cannot start actor proxy")
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = proxy.Wait()
+		_ = w.Close()
+		close(done)
+	}()
+	defer func() { stop(); _ = r.Close(); <-done }()
+	scanner := bufio.NewScanner(r)
+	for scanner.Scan() {
+		if addr, ok := strings.CutPrefix(scanner.Text(), "Proxying 127.0.0.1:"); ok {
+			port, _, found := strings.Cut(addr, " -> ")
+			if !found || len(port) > 5 || port == "" || strings.Trim(port, "0123456789") != "" {
+				break
+			}
+			go func() { _, _ = io.Copy(io.Discard, r) }()
+			return exchange(ctx, "http://127.0.0.1:"+port, agentguest.Request{SHA: c.SHA, Directory: c.Directory, Check: check, Files: files})
+		}
+	}
+	return empty, errors.New("actor proxy did not bind a loopback port")
+}
+
+func exchange(ctx context.Context, base string, input agentguest.Request) (agentguest.Response, error) {
+	var out agentguest.Response
+	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	// An actor resumes lazily on first access. Retry only readiness. The
+	// check itself may have run even when its reply was lost.
+	ready, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	for {
+		req, err := http.NewRequestWithContext(ready, http.MethodGet, base+"/ready", nil)
+		if err != nil {
+			return out, err
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusNoContent {
+				break
+			}
+		}
+		select {
+		case <-ready.Done():
+			return out, errors.New("actor did not become ready")
+		case <-time.After(350 * time.Millisecond):
+		}
+	}
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return out, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/run", bytes.NewReader(raw))
+	if err != nil {
+		return out, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return out, errors.New("actor request interrupted")
+	}
+	defer resp.Body.Close()
+	var reply struct {
+		Files     agentgithub.Files `json:"files"`
+		ExitCode  *int              `json:"exitCode"`
+		Output    string            `json:"output"`
+		Truncated bool              `json:"truncated"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 24<<20)).Decode(&reply) != nil || reply.ExitCode == nil || len(reply.Output) > maxOutput {
+		return out, errors.New("invalid or incomplete actor reply")
+	}
+	return agentguest.Response{Files: reply.Files, ExitCode: *reply.ExitCode, Output: reply.Output, Truncated: reply.Truncated}, nil
+}

@@ -46,6 +46,7 @@ import (
 )
 
 type options struct {
+	workspaceGitHub       *workspaceGrant
 	outsideCode           string
 	unconfinedOutsideCode bool
 	kindsFS               fs.FS
@@ -620,6 +621,7 @@ func WithTestLiveDialer(fn live.DialFactory) Option {
 }
 
 type service struct {
+	workspaceGitHub       *workspaceGrant
 	outsideCode           string
 	unconfinedOutsideCode bool
 	dsn                   string
@@ -1251,16 +1253,17 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		return nil, err
 	}
 	s := &service{
-		dsn:          dsn,
-		admin:        admin,
-		base:         reg,
-		credKey:      credKey,
-		credKeyID:    hostKeyID(credKey),
-		dataRoot:     o.dataRoot,
-		instanceID:   instanceID,
-		catchUpBatch: o.catchUpBatch,
-		valuesBudget: o.valuesBudget,
-		blobs:        o.blobs,
+		dsn:             dsn,
+		admin:           admin,
+		base:            reg,
+		credKey:         credKey,
+		workspaceGitHub: o.workspaceGitHub,
+		credKeyID:       hostKeyID(credKey),
+		dataRoot:        o.dataRoot,
+		instanceID:      instanceID,
+		catchUpBatch:    o.catchUpBatch,
+		valuesBudget:    o.valuesBudget,
+		blobs:           o.blobs,
 
 		searchMatchMax: o.searchMatchMax,
 		searchBudget:   o.searchBudget,

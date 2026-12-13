@@ -24,13 +24,14 @@ import (
 // A worker serves one configured repository. Files are data in a snapshot,
 // never a host checkout. Only the broker has a network and credentials.
 type project struct {
-	Directory         string `json:"directory"`
-	Repository        string `json:"repository"`
-	Base              string `json:"base"`
-	TokenFile         string `json:"tokenFile"`
-	Check             string `json:"check"`
-	ArtifactPath      string `json:"artifactPath,omitempty"`
-	AllowPullRequests bool   `json:"allowPullRequests,omitempty"`
+	Actor             *actorConfig `json:"agentSubstrate,omitempty"`
+	Directory         string       `json:"directory"`
+	Repository        string       `json:"repository"`
+	Base              string       `json:"base"`
+	TokenFile         string       `json:"tokenFile"`
+	Check             string       `json:"check"`
+	ArtifactPath      string       `json:"artifactPath,omitempty"`
+	AllowPullRequests bool         `json:"allowPullRequests,omitempty"`
 }
 
 type source interface {
@@ -71,13 +72,21 @@ func openWorkspaces(path, image string) (*workspaceStore, error) {
 	if err := strictjson.DecodeBytes(data, &cfg, false); err != nil {
 		return nil, err
 	}
-	if !filepath.IsAbs(cfg.Directory) || !imageID.MatchString(image) || !bounded(cfg.Check, 4096) ||
+	if !filepath.IsAbs(cfg.Directory) || (cfg.Actor == nil && !imageID.MatchString(image)) || !bounded(cfg.Check, 4096) ||
 		(cfg.ArtifactPath != "" && !agentgithub.ValidPath(cfg.ArtifactPath)) {
 		return nil, errors.New("configure an absolute workspace directory, check command, pinned image and valid optional artifact path")
 	}
-	github, err := agentgithub.New(cfg.Repository, cfg.Base, cfg.TokenFile)
-	if err != nil {
-		return nil, err
+	var github source
+	if cfg.Actor != nil {
+		if err := cfg.Actor.validate(cfg); err != nil {
+			return nil, err
+		}
+		image = cfg.Actor.Image
+	} else {
+		github, err = agentgithub.New(cfg.Repository, cfg.Base, cfg.TokenFile)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := os.MkdirAll(cfg.Directory, 0o700); err != nil {
 		return nil, err
@@ -263,7 +272,27 @@ func (s *workspaceStore) open(ctx context.Context, a workspaceArgs, w *workspace
 	if count >= maxTasks {
 		return nil, errors.New("worker at task capacity")
 	}
-	files, err := s.github.Fetch(ctx, a.SHA)
+	var files agentgithub.Files
+	if cfg := s.config.Actor; cfg != nil {
+		if a.SHA != cfg.SHA {
+			return nil, errors.New("use the pinned SHA from workspace_status")
+		}
+		reply, runErr := cfg.call(ctx, nil, "")
+		if runErr != nil {
+			return nil, runErr
+		}
+		files = reply.Files
+		if len(files) == 0 {
+			return nil, errors.New("no files in configured directory")
+		}
+		for name := range files {
+			if !strings.HasPrefix(name, cfg.Directory+"/") {
+				return nil, errors.New("unexpected checkout path")
+			}
+		}
+	} else {
+		files, err = s.github.Fetch(ctx, a.SHA)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -303,7 +332,18 @@ func (s *workspaceStore) check(ctx context.Context, a workspaceArgs, w *workspac
 	if err := s.save(a.Scope, w); err != nil {
 		return nil, err
 	}
-	out, build, err := s.run(ctx, s.image, w.Files, a.Command, s.config.ArtifactPath)
+	var out result
+	var build []byte
+	var err error
+	if cfg := s.config.Actor; cfg != nil {
+		reply, runErr := cfg.call(ctx, w.Files, a.Command)
+		if runErr != nil {
+			return nil, runErr
+		}
+		out = result{ExitCode: reply.ExitCode, Output: reply.Output, Truncated: reply.Truncated}
+	} else {
+		out, build, err = s.run(ctx, s.image, w.Files, a.Command, s.config.ArtifactPath)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -351,8 +391,14 @@ func (s *workspaceStore) publish(ctx context.Context, a workspaceArgs, w *worksp
 	w.PublishIntent = intent
 	w.PublishAttempts++
 	w.Phase = "publication uncertain"
+	if s.config.Actor != nil {
+		w.Phase = "submitted to server, use workspace_ci to confirm publication"
+	}
 	if err := s.save(a.Scope, w); err != nil {
 		return nil, err
+	}
+	if s.config.Actor != nil {
+		return map[string]any{"githubProposal": s.patch(w)}, nil
 	}
 	pr, err := s.github.Publish(ctx, w.Task, w.SHA, w.Original, w.Files, a.Title, a.Body)
 	if err != nil {

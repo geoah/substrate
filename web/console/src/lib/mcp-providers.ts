@@ -297,6 +297,7 @@ export function evaluateMCPToolAllowed(
       case "desktop_observe":
       case "workspace_status":
       case "workspace_read":
+      case "workspace_ci":
       case "workspace_diff":
         return { allowed: true, effect: "read" + suffix }
       case "desktop_stop":

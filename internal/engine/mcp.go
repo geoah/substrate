@@ -694,6 +694,9 @@ func (l *agentLoop) dispatchMCPTool(ctx context.Context, c *toolRun, offered *re
 		if _, ok := args["_scope"]; ok {
 			return toolError("worker scope is supplied by the engine"), false
 		}
+		if _, ok := args["githubAccount"]; ok {
+			return toolError("the engine selects the GitHub account"), false
+		}
 		if _, ok := args["review"]; ok {
 			return toolError("the worker supplies the review"), false
 		}
@@ -739,7 +742,12 @@ func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMC
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	res, err := client.CallTool(cctx, tool.remoteName, args)
+	wireArgs := args
+	if propString(row, "preset") == "sandbox" && tool.remoteName == "workspace_publish" {
+		wireArgs = maps.Clone(args)
+		delete(wireArgs, "githubAccount")
+	}
+	res, err := client.CallTool(cctx, tool.remoteName, wireArgs)
 	if err != nil {
 		if late, timedOut := toolTimedOut(ctx, cctx, timeout); timedOut {
 			return late, false
@@ -749,6 +757,11 @@ func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMC
 	if res.IsError {
 		wrapped := wrapMCPToolResult(tool.serverLabel, tool.remoteName, res.Content)
 		return capToolResult(toolError(wrapped), l.mcpResultCap(tool.maxResultBytes)), false
+	}
+
+	res.Content, err = l.finishWorkspace(cctx, row, tool, args, res.Content)
+	if err != nil {
+		return toolError(err.Error()), false
 	}
 
 	// A model call has a tally. The owner's stop already has the exact

@@ -22,6 +22,7 @@ import (
 
 // Config is the full service configuration.
 type Config struct {
+	WorkspaceGitHub               string `envconfig:"SUBSTRATE_WORKSPACE_GITHUB"`
 	OutsideCode                   string `envconfig:"SUBSTRATE_OUTSIDE_CODE" default:"allow"`
 	InsecureUnconfinedOutsideCode bool   `envconfig:"SUBSTRATE_INSECURE_UNCONFINED_OUTSIDE_CODE" default:"false"`
 	Port                          string `envconfig:"PORT" default:"8080"`

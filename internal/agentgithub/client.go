@@ -34,26 +34,45 @@ type Client struct {
 	repository string
 	base       string
 	tokenFile  string
+	credential func(context.Context) (string, error)
 	http       *http.Client
 }
 
 // New pins the operator's owner/repo and base branch. Supply an absolute
 // path to a short-lived installation token rotated by the operator.
 func New(repository, base, tokenFile string) (*Client, error) {
+	if !filepath.IsAbs(tokenFile) {
+		return nil, errors.New("expected an absolute GitHub token path")
+	}
+	if err := ValidateProject(repository, base); err != nil {
+		return nil, err
+	}
+	return &Client{repository: repository, base: base, tokenFile: tokenFile, http: egress.ConfinedClient()}, nil
+}
+
+// NewBroker asks the server to resolve the bound account on each request.
+func NewBroker(repository, base string, credential func(context.Context) (string, error)) (*Client, error) {
+	if err := ValidateProject(repository, base); err != nil {
+		return nil, err
+	}
+	if credential == nil {
+		return nil, errors.New("a credential source is required")
+	}
+	return &Client{repository: repository, base: base, credential: credential, http: egress.ConfinedClient()}, nil
+}
+
+func ValidateProject(repository, base string) error {
 	_, repo, _ := strings.Cut(repository, "/")
 	if !repoName.MatchString(repository) || repo == "." || repo == ".." ||
-		!baseName.MatchString(base) || !ValidPath(base) || strings.Contains(base, "..") ||
-		!filepath.IsAbs(tokenFile) {
-		return nil, errors.New("expected owner/repo, a valid base branch and an absolute GitHub token path")
+		!baseName.MatchString(base) || !ValidPath(base) || strings.Contains(base, "..") {
+		return errors.New("expected owner/repo and a valid base branch")
 	}
 	for part := range strings.SplitSeq(base, "/") {
 		if strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
-			return nil, errors.New("invalid GitHub base branch")
+			return errors.New("invalid GitHub base branch")
 		}
 	}
-	return &Client{
-		repository: repository, base: base, tokenFile: tokenFile, http: egress.ConfinedClient(),
-	}, nil
+	return nil
 }
 
 func (c *Client) token() (string, error) {
@@ -89,7 +108,12 @@ func (c *Client) request(ctx context.Context, route string, in, out any) error {
 	if err != nil {
 		return errors.New("invalid GitHub request")
 	}
-	token, err := c.token()
+	var token string
+	if c.credential != nil {
+		token, err = c.credential(ctx)
+	} else {
+		token, err = c.token()
+	}
 	if err != nil {
 		return err
 	}

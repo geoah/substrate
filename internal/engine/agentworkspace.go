@@ -25,7 +25,7 @@ func (s agentMCPServer) sandboxPermission(name string, ceiling []string) (bool, 
 	}
 	effect, approval := vocabulary.FunctionEffectExternal, vocabulary.FunctionApprovalRequired
 	switch name {
-	case "desktop_observe", "workspace_status", "workspace_read", "workspace_diff":
+	case "desktop_observe", "workspace_status", "workspace_read", "workspace_diff", "workspace_ci":
 		effect, approval = vocabulary.FunctionEffectRead, mcpApprovalNone
 	case "desktop_stop", "workspace_edit", "workspace_checkpoint":
 		effect, approval = vocabulary.FunctionEffectWrite, mcpApprovalNone
@@ -66,7 +66,11 @@ func (l *agentLoop) workerScope(ctx context.Context, row *erow) (string, error) 
 	if !substrate.IsPerson(substrate.OnBehalfOfFrom(ctx)) || l.rootThread() == "" {
 		return "", errors.New("a workspace requires a person's conversation")
 	}
-	if err := l.ds.heldReads(ctx, vocabulary.KindLLMMCPServer); err != nil {
+	kinds := []string{vocabulary.KindLLMMCPServer}
+	if l.githubGrant(ctx, row) != nil {
+		kinds = append(kinds, githubAccountKind)
+	}
+	if err := l.ds.heldReads(ctx, kinds...); err != nil {
 		return "", err
 	}
 	data, _ := json.Marshal([]any{l.ds.info.ID, l.ds.turnPerson(ctx), l.rootThread(), l.ag.Identity(), mcpConnectionDigest(row)})
@@ -136,6 +140,13 @@ func (l *agentLoop) preparePublication(ctx context.Context, row *erow, args map[
 		if page.Next == 0 && review.Len() == page.Bytes {
 			out := maps.Clone(args)
 			out["review"] = review.String()
+			if grant := l.githubGrant(ctx, row); grant != nil {
+				stamp, err := grant.stamp(ctx, l.ds)
+				if err != nil {
+					return nil, err
+				}
+				out["githubAccount"] = stamp
+			}
 			return out, nil
 		}
 		if page.Next != review.Len() {
