@@ -81,7 +81,32 @@ func TestAConfinedEgressIsRefusedWhereItCannotBeHeld(t *testing.T) {
 	}
 }
 
-// ModeOff is the one mode that must never refuse: it is the escape hatch.
+func TestIsolatedScriptsRequireOfflineConfinement(t *testing.T) {
+	full := Report{OS: "linux", LandlockABI: MinLandlockABI, Seccomp: true, ConnectGate: true}
+	noFS, noFilter := full, full
+	noFS.LandlockABI--
+	noFilter.Seccomp = false
+	for _, tc := range []struct {
+		mode   Mode
+		report Report
+		policy Policy
+	}{
+		{ModeOff, full, Policy{}},
+		{ModeBestEffort, noFS, Policy{}},
+		{ModeBestEffort, noFilter, Policy{}},
+		{ModeEnforce, full, Policy{Network: true}},
+		{ModeEnforce, full, Policy{NotifyConnect: true}},
+		{ModeEnforce, full, Policy{Outside: true}},
+	} {
+		c := &Confiner{mode: tc.mode, report: tc.report}
+		tc.policy.IsolatedScript = true
+		if err := c.Wrap(exec.Command("/bin/true"), tc.policy); err == nil {
+			t.Errorf("admitted isolated script with %+v", tc)
+		}
+	}
+}
+
+// ModeOff is the escape hatch for ordinary functions.
 func TestOffNeverRefuses(t *testing.T) {
 	c := New(ModeOff)
 	if err := c.Wrap(exec.Command("/bin/true"), Policy{}); err != nil {

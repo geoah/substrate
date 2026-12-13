@@ -159,6 +159,61 @@ presets:
         - archive_*
       timeoutSeconds: 20
 
+  - id: github
+    label: GitHub
+    description: Search code, issues and pull requests, then read files, commits
+      and reviews with a fine-grained GitHub personal access token.
+    docsURL: https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md
+    transport: streamablehttp
+    defaultURL: https://api.githubcopilot.com/mcp/readonly
+    toolPrefix: github
+    authType: bearer
+    defaultPolicy:
+      mode: readonly
+      trustReadOnlyHint: false
+      allowedTools:
+        - get_me
+        - search_repositories
+        - search_code
+        - search_issues
+        - search_pull_requests
+        - get_file_contents
+        - get_commit
+        - list_commits
+        - list_branches
+        - list_tags
+        - list_releases
+        - get_latest_release
+        - get_release_by_tag
+        - list_issues
+        - issue_read
+        - list_pull_requests
+        - pull_request_read
+      deniedTools:
+        - delete_*
+        - merge_*
+        - push_*
+        - create_*
+        - update_*
+        - "*_write"
+      timeoutSeconds: 30
+
+  - id: sandbox
+    label: Substrate sandbox
+    description: Connect a self-hosted worker for offline scripts and optional
+      repository tasks and desktop sessions. Choose read and write to enable
+      its configured actions.
+    transport: streamablehttp
+    toolPrefix: sandbox
+    authType: bearer
+    defaultPolicy:
+      mode: readonly
+      trustReadOnlyHint: false
+      allowedTools:
+        - sandbox_info
+      deniedTools: []
+      timeoutSeconds: 40
+
   - id: custom
     label: Custom MCP Server
     description: Connect any remote HTTP or SSE MCP server with custom auth

@@ -33,11 +33,12 @@ import (
 // A `tools:` entry names ONE of them the way it names any other function: by
 // identity, under `function:`. There is no second arm — see agentBuiltinByIdentity.
 const (
-	AgentToolQuery   = "query"
-	AgentToolPropose = "propose"
-	AgentToolWrite   = "write"
-	AgentToolAsk     = "ask"
-	AgentToolWait    = "wait"
+	AgentToolQuery      = "query"
+	AgentToolPropose    = "propose"
+	AgentToolWrite      = "write"
+	AgentToolAsk        = "ask"
+	AgentToolWait       = "wait"
+	AgentToolThreadTask = "threadtask"
 	// AgentToolVocabulary declares or changes kinds: a batch of declaration
 	// documents, every one held to the agent's writes.
 	AgentToolVocabulary = "vocabulary"
@@ -56,11 +57,12 @@ const (
 // they resolve like any callable, and this is the only place that knows which of
 // them the engine implements in the loop rather than the runner.
 var agentBuiltinByIdentity = map[string]string{
-	HostFunctionQuery:   AgentToolQuery,
-	HostFunctionPropose: AgentToolPropose,
-	HostFunctionWrite:   AgentToolWrite,
-	HostFunctionAsk:     AgentToolAsk,
-	HostFunctionWait:    AgentToolWait,
+	HostFunctionQuery:      AgentToolQuery,
+	HostFunctionPropose:    AgentToolPropose,
+	HostFunctionWrite:      AgentToolWrite,
+	HostFunctionAsk:        AgentToolAsk,
+	HostFunctionWait:       AgentToolWait,
+	HostFunctionThreadTask: AgentToolThreadTask,
 
 	HostFunctionVocabulary:   AgentToolVocabulary,
 	HostFunctionEdit:         AgentToolEdit,
@@ -340,7 +342,7 @@ type AgentTool struct {
 // run, and a model picks worse from a longer list.
 const MaxAgentOfferedTools = 64
 
-// MaxAgentMCPTools caps how many remote MCP tools one run exposes from
+// MaxAgentMCPTools caps how many remote MCP tools one turn exposes from
 // cached server discoveries, separate from MaxAgentOfferedTools.
 const MaxAgentMCPTools = 32
 
@@ -389,6 +391,9 @@ type AgentBudgets struct {
 	MaxToolCalls    int
 	DeadlineSeconds int
 	Depth           int
+	// Optional higher ceilings apply only to an explicit high-effort chat.
+	HighEffortMaxTurns     int
+	HighEffortMaxToolCalls int
 	// ToolTimeoutSeconds bounds one `query` or function tool call; a call
 	// past it is a tool error the model sees, never a failed run. A
 	// background function call ignores it (decision record 0200). Zero is
@@ -486,7 +491,7 @@ var agentPermissionKeys = map[string]bool{"reads": true, "writes": true}
 var agentBudgetKeys = map[string]bool{
 	"maxTurns": true, "maxToolCalls": true, "deadlineSeconds": true, "depth": true,
 	"spendCentsPerDay": true, "toolTimeoutSeconds": true, "maxToolResultBytes": true,
-	"maxParallelTools": true,
+	"maxParallelTools": true, "highEffortMaxTurns": true, "highEffortMaxToolCalls": true,
 }
 
 var agentCompactionKeys = map[string]bool{
@@ -512,12 +517,12 @@ var deletedAgentToolKeys = map[string]string{
 	"callable": "function — a tool entry names a function, and only a function",
 }
 
-// agentBuiltinIdentities lists the nine host functions in the order the
+// agentBuiltinIdentities lists the host functions in the order the
 // errors name them.
 var agentBuiltinIdentities = []string{
 	HostFunctionQuery, HostFunctionPropose, HostFunctionWrite, HostFunctionAsk, HostFunctionWait,
 	HostFunctionVocabulary, HostFunctionEdit, HostFunctionNeighborhood,
-	HostFunctionSchedule,
+	HostFunctionSchedule, HostFunctionThreadTask,
 }
 
 // buildPackageAgents parses one authority's agent documents — load.go's one-line
@@ -1034,6 +1039,14 @@ func (l *loader) parseAgentBudgets(where string, data map[string]any, a *Agent) 
 	}
 	if a.Budgets.MaxToolCalls, ok = l.boundedInt(where+": data.budgets.maxToolCalls", budgets, "maxToolCalls",
 		DefaultAgentToolCalls, MaxAgentToolCalls); !ok {
+		return false
+	}
+	if a.Budgets.HighEffortMaxTurns, ok = l.boundedIntFrom(where+": data.budgets.highEffortMaxTurns", budgets,
+		"highEffortMaxTurns", 0, a.Budgets.MaxTurns, MaxAgentTurns); !ok {
+		return false
+	}
+	if a.Budgets.HighEffortMaxToolCalls, ok = l.boundedIntFrom(where+": data.budgets.highEffortMaxToolCalls", budgets,
+		"highEffortMaxToolCalls", 0, a.Budgets.MaxToolCalls, MaxAgentToolCalls); !ok {
 		return false
 	}
 	if a.Budgets.DeadlineSeconds, ok = l.boundedInt(where+": data.budgets.deadlineSeconds", budgets, "deadlineSeconds",

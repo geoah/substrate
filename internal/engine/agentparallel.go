@@ -100,17 +100,22 @@ func (l *agentLoop) concurrentSafe(calls []llm.ToolCall) []bool {
 	return safe
 }
 
+// These two host functions draw from the shared row budget.
+func isReadBuiltin(builtin string) bool {
+	return builtin == vocabulary.AgentToolQuery || builtin == vocabulary.AgentToolNeighborhood
+}
+
 // toolConcurrentSafe is `query`; a function whose permissions grant no
 // effect, no mutation and no call that could carry one, and whose declared
 // effect is read (or undeclared, without egress); and a sub-agent
 // whose effective emit is empty, which no tool below it can widen. `write`,
 // `propose` and `ask` write, and run in order. A name the agent does not
 // carry answers an error and touches nothing.
-func isReadBuiltin(builtin string) bool {
-	return builtin == vocabulary.AgentToolQuery || builtin == vocabulary.AgentToolNeighborhood
-}
-
 func (l *agentLoop) toolConcurrentSafe(name string) bool {
+	// A read that lands a review card performs a write.
+	if l.in.autonomy == autonomyAsk {
+		return false
+	}
 	tool, ok := l.byName[name]
 	if !ok {
 		return true
@@ -123,25 +128,28 @@ func (l *agentLoop) toolConcurrentSafe(name string) bool {
 	case tool.sub != nil:
 		return len(effectiveEmit(tool.sub.Emit, l.emit, true)) == 0
 	case tool.mcp != nil:
-		return tool.mcp.effect == vocabulary.FunctionEffectRead
+		return tool.mcp.effect == vocabulary.FunctionEffectRead && tool.mcp.approval != vocabulary.FunctionApprovalRequired
 	default:
-		fn := tool.fn
-		caps := fn.Caps
-		if len(caps.Emit) != 0 || len(caps.Mutations) != 0 || len(caps.Call) != 0 || len(caps.Agents) != 0 {
-			return false
-		}
-		// A declared effect beyond read reaches past the repository (a sent
-		// message, a payment), where two calls' order is the owner's to
-		// see. An undeclared one with egress may be the same, so only a
-		// declared read keeps egress concurrent.
-		switch fn.Effect {
-		case vocabulary.FunctionEffectRead:
-			return true
-		case "":
-			return len(caps.Network) == 0
-		default:
-			return false
-		}
+		return localFunctionRead(tool.fn)
+	}
+}
+
+func localFunctionRead(fn *vocabulary.Function) bool {
+	caps := fn.Caps
+	if len(caps.Emit) != 0 || len(caps.Mutations) != 0 || len(caps.Call) != 0 || len(caps.Agents) != 0 {
+		return false
+	}
+	// A declared effect beyond read reaches past the repository (a sent
+	// message, a payment), where two calls' order is the owner's to
+	// see. An undeclared one with egress may be the same, so only a
+	// declared read keeps egress concurrent.
+	switch fn.Effect {
+	case vocabulary.FunctionEffectRead:
+		return true
+	case "":
+		return len(caps.Network) == 0
+	default:
+		return false
 	}
 }
 
@@ -297,6 +305,12 @@ func (l *agentLoop) prepareCall(c *toolRun, pending int) {
 	if left <= 0 {
 		settle(toolError(fmt.Sprintf("read budget exhausted (%d rows)", reads.Rows)))
 		return
+	}
+	// A held read can execute after this loop has finished. Its card keeps
+	// the reservation, so leave a share for each remaining read and never
+	// allocate the same rows to two independently approvable cards.
+	if l.in.autonomy == autonomyAsk {
+		pending = reads.Calls - l.readCalls + 1
 	}
 	pending = max(1, pending)
 	c.readShare = min(left, (left+pending-1)/pending)

@@ -307,6 +307,13 @@ func run() error {
 		slog.Warn("orphan collection is on: the gc sweep tombstones a mapping target whose sources have all been gone for this long",
 			"grace", cfg.OrphanGrace)
 	}
+	if cfg.WorkspaceGitHub != "" {
+		opt, err := engine.WithWorkspaceGitHub(cfg.WorkspaceGitHub)
+		if err != nil {
+			return err
+		}
+		opts = append(opts, opt)
+	}
 	if opt := oauthOption(cfg); opt != nil {
 		opts = append(opts, opt)
 	}

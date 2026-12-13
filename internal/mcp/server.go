@@ -80,6 +80,7 @@ type Response struct {
 type Server struct {
 	name, version string
 	tools         []Tool
+	toolsOnly     bool
 	// OnToolCall, when set, hears every tool call the door answered, by the
 	// tool's name and whether its result is an error.
 	OnToolCall func(ctx context.Context, tool string, failed bool)
@@ -88,6 +89,12 @@ type Server struct {
 // NewServer is the door with the substrate's tool set.
 func NewServer(name, version string) *Server {
 	return &Server{name: name, version: version, tools: Tools()}
+}
+
+// NewToolServer serves only the supplied tools. Standalone workers have
+// no substrate API, guide resources, prompts or owner instructions.
+func NewToolServer(name, version string, tools []Tool) *Server {
+	return &Server{name: name, version: version, tools: slices.Clone(tools), toolsOnly: true}
 }
 
 type message struct {
@@ -156,6 +163,9 @@ func (s *Server) Handle(ctx context.Context, api API, body []byte, versionHeader
 	if m.Method != "initialize" && versionHeader != "" && !slices.Contains(Versions, versionHeader) {
 		return answerError(http.StatusBadRequest, m.ID, codeInvalidRequest,
 			fmt.Sprintf("protocol version %q is not one this server speaks: %v", versionHeader, Versions))
+	}
+	if s.toolsOnly && (strings.HasPrefix(m.Method, "resources/") || strings.HasPrefix(m.Method, "prompts/")) {
+		return answerError(http.StatusOK, m.ID, codeMethodNotFound, "method "+m.Method+" is not served")
 	}
 	switch m.Method {
 	case "initialize":
@@ -233,16 +243,18 @@ func (s *Server) initialize(params json.RawMessage) map[string]any {
 	if slices.Contains(Versions, p.ProtocolVersion) {
 		version = p.ProtocolVersion
 	}
-	return map[string]any{
+	capabilities := map[string]any{"tools": map[string]any{"listChanged": false}}
+	info := map[string]any{
 		"protocolVersion": version,
-		"capabilities": map[string]any{
-			"tools":     map[string]any{"listChanged": false},
-			"resources": map[string]any{"listChanged": false, "subscribe": false},
-			"prompts":   map[string]any{"listChanged": false},
-		},
-		"serverInfo":   map[string]any{"name": s.name, "version": s.version},
-		"instructions": Instructions,
+		"capabilities":    capabilities,
+		"serverInfo":      map[string]any{"name": s.name, "version": s.version},
 	}
+	if !s.toolsOnly {
+		capabilities["resources"] = map[string]any{"listChanged": false, "subscribe": false}
+		capabilities["prompts"] = map[string]any{"listChanged": false}
+		info["instructions"] = Instructions
+	}
+	return info
 }
 
 func (s *Server) listTools() []map[string]any {

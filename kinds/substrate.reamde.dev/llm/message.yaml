@@ -24,7 +24,9 @@ data:
   # (decision record 0317). Version 24: `ran`, when a tool row's call
   # ran. Version 25: `modality`, `spokenMs`, `audioBlob` and `bargein` on
   # `cutBy` for live voice turns.
-  version: 25
+  # Version 26: requested effort on chat messages.
+  # Version 27 adds tool review choices for chat.
+  version: 27
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -36,6 +38,22 @@ data:
     singular: message
   displayTemplate: "{role} #{turn}"
   properties:
+    autonomy:
+      type: enum
+      values:
+        - default
+        - ask
+        - read
+        - auto
+      description: the change in tool review requested with this message
+    effort:
+      type: enum
+      values:
+        - low
+        - medium
+        - high
+      description: requested effort for a new chat run, ignored when joining
+        a running turn
     # Whose rules hold the work this record stands for (decision record
     # 0276), written by the engine alone: a run's thread at each turn's
     # claim; a message, an ask or an approval as the run writes it; and each

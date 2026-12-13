@@ -24,7 +24,7 @@ import (
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
-// hostFunctionIDs are the nine, in the order the assertions name them.
+// hostFunctionIDs are the host functions, in the order the assertions name them.
 var hostFunctionIDs = []string{
 	vocabulary.HostFunctionQuery,
 	vocabulary.HostFunctionWrite,
@@ -35,6 +35,7 @@ var hostFunctionIDs = []string{
 	vocabulary.HostFunctionEdit,
 	vocabulary.HostFunctionNeighborhood,
 	vocabulary.HostFunctionSchedule,
+	vocabulary.HostFunctionThreadTask,
 }
 
 // A FRESH REPOSITORY HOLDS THEM. The seed writes the binary's tree into the

@@ -66,7 +66,7 @@ const (
 // exemptKinds are the kinds each exemption writes: an exempt transaction
 // that writes any other kind is held as any write is.
 var exemptKinds = map[exemptOp][]string{
-	exemptConversation: {typeThread, typeMessage, vocabulary.KindLLMApproval},
+	exemptConversation: {typeThread, typeMessage, vocabulary.KindLLMApproval, vocabulary.KindLLMWorkspace, vocabulary.KindLLMTask, vocabulary.KindLLMArtifact},
 	exemptAsk:          {vocabulary.KindLLMInteraction},
 	exemptRunRecord:    {typeTriggerRun},
 }

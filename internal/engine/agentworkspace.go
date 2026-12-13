@@ -1,0 +1,157 @@
+package engine
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/geoah/substrate/internal/mcp"
+	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/vocabulary"
+)
+
+// A private draft is editable after the owner opens it. Only the fixed
+// local operations below may bypass a card. A remote hint or tool override
+// cannot turn publication or execution into a read.
+func (s agentMCPServer) sandboxPermission(name string, ceiling []string) (bool, string, string) {
+	if s.policy["mode"] != mcpPolicyReadwrite || matchMCPToolName(anyStrings(s.policy["deniedTools"]), name) {
+		return false, "", ""
+	}
+	effect, approval := vocabulary.FunctionEffectExternal, vocabulary.FunctionApprovalRequired
+	switch name {
+	case "desktop_observe", "workspace_status", "workspace_read", "workspace_diff", "workspace_ci":
+		effect, approval = vocabulary.FunctionEffectRead, mcpApprovalNone
+	case "desktop_stop", "workspace_edit", "workspace_checkpoint":
+		effect, approval = vocabulary.FunctionEffectWrite, mcpApprovalNone
+	case "desktop_start", "desktop_action", "run_script", "workspace_open", "workspace_check", "workspace_publish", "workspace_close":
+	default:
+		return false, "", ""
+	}
+	for _, obj := range mcpAnySlice(s.policy["toolOverrides"]) {
+		rule, _ := obj.(map[string]any)
+		if rule["tool"] == name && rule["approval"] == vocabulary.FunctionApprovalRequired {
+			approval = vocabulary.FunctionApprovalRequired
+		}
+	}
+	if len(ceiling) > 0 && !slices.Contains(ceiling, effect) {
+		return false, "", ""
+	}
+	return true, effect, approval
+}
+
+// Persistent worker actions use the initiating person's private scope.
+// A scoped app or policy decision cannot stand in for their review.
+func (t *txn) guardWorkerApproval(row *erow) error {
+	target, _ := row.Props["mcp"].(map[string]any)
+	if target["sandbox"] != true || target["tool"] == "run_script" || target["tool"] == "sandbox_info" {
+		return nil
+	}
+	held, ok := storedHoldersOf(row.Props[propHeldTo])
+	if t.scoped || t.policyDecision || !substrate.IsPerson(t.actor) || !ok || held.onBehalfOf != actorID(t.actor) {
+		return fmt.Errorf("%w: only the person who started this task can approve a worker action", substrate.ErrForbidden)
+	}
+	return nil
+}
+
+// Only a signed-in person's conversation has persistent worker state. Use
+// the same identity on a direct call, approval settlement and resumption.
+// Never forward names, credentials or the underlying thread identifier.
+func (l *agentLoop) workerScope(ctx context.Context, row *erow) (string, error) {
+	if !substrate.IsPerson(substrate.OnBehalfOfFrom(ctx)) || l.rootThread() == "" {
+		return "", errors.New("a workspace requires a person's conversation")
+	}
+	kinds := []string{vocabulary.KindLLMMCPServer}
+	if l.githubGrant(ctx, row) != nil {
+		kinds = append(kinds, githubAccountKind)
+	}
+	if err := l.ds.heldReads(ctx, kinds...); err != nil {
+		return "", err
+	}
+	data, _ := json.Marshal([]any{l.ds.info.ID, l.ds.turnPerson(ctx), l.rootThread(), l.ag.Identity(), mcpConnectionDigest(row)})
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+
+func (l *agentLoop) workerArgs(ctx context.Context, row *erow, name string, args map[string]any) (map[string]any, error) {
+	if propString(row, "preset") != "sandbox" || name == "run_script" || name == "sandbox_info" {
+		return args, nil
+	}
+	scope, err := l.workerScope(ctx, row)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]any)
+	maps.Copy(out, args)
+	out["_scope"] = scope
+	return out, nil
+}
+
+// Assemble the review independently of the model. The worker will recompute
+// this exact string against the same task and revision before contacting
+// GitHub. No approval is issued for an incomplete or stale preview.
+func (l *agentLoop) preparePublication(ctx context.Context, row *erow, args map[string]any) (map[string]any, error) {
+	preview, tool, err := l.liveMCPTool(ctx, row.ID, "workspace_diff")
+	if err != nil {
+		return nil, err
+	}
+	if tool.effect != vocabulary.FunctionEffectRead || tool.approval != mcpApprovalNone || mcpConnectionDigest(row) != mcpConnectionDigest(preview) {
+		return nil, errors.New("the current worker must allow workspace_diff as a read before publishing")
+	}
+	params, err := l.workerArgs(ctx, preview, tool.remoteName, map[string]any{"task": args["task"], "revision": args["revision"]})
+	if err != nil {
+		return nil, err
+	}
+	cfg, _, err := l.ds.buildMCPClientConfig(ctx, preview, l.ds.mcpHTTPClient())
+	if err != nil {
+		return nil, errors.New("worker configuration unavailable")
+	}
+	client, err := mcp.NewClient(cfg)
+	if err != nil {
+		return nil, errors.New("worker unavailable")
+	}
+	timeout := tool.timeoutSeconds
+	if n := l.ag.Budgets.ToolTimeoutSeconds; n > 0 {
+		timeout = min(timeout, n)
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+	defer cancel()
+	var review strings.Builder
+	const maxReview = 192 << 10
+	for range 32 {
+		params["offset"] = review.Len()
+		response, err := client.CallTool(ctx, "workspace_diff", params)
+		if err != nil || response.IsError {
+			return nil, errors.New("cannot read the current patch. Check workspace_status and workspace_diff")
+		}
+		var page struct {
+			Chunk string `json:"chunk"`
+			Next  int    `json:"nextOffset"`
+			Bytes int    `json:"bytes"`
+		}
+		if json.Unmarshal([]byte(response.Content), &page) != nil || page.Chunk == "" || page.Bytes > maxReview || review.Len()+len(page.Chunk) > page.Bytes {
+			break
+		}
+		review.WriteString(page.Chunk)
+		if page.Next == 0 && review.Len() == page.Bytes {
+			out := maps.Clone(args)
+			out["review"] = review.String()
+			if grant := l.githubGrant(ctx, row); grant != nil {
+				stamp, err := grant.stamp(ctx, l.ds)
+				if err != nil {
+					return nil, err
+				}
+				out["githubAccount"] = stamp
+			}
+			return out, nil
+		}
+		if page.Next != review.Len() {
+			break
+		}
+	}
+	return nil, errors.New("invalid, incomplete or oversized workspace review")
+}

@@ -13,7 +13,9 @@ import { ShieldQuestionIcon } from "lucide-react"
 
 import { ResolvedBy } from "@/components/agent/resolved-by"
 import { StateBadge } from "@/components/identity/state-badge"
+import { StageTag } from "@/components/nav/stage-tag"
 import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import { Spinner } from "@/components/ui/spinner"
 import { useLiveRecords } from "@/hooks/use-live-records"
 import {
@@ -22,6 +24,7 @@ import {
   approvalViewOf,
   decideApproval,
   type ApprovalState,
+  type ApprovalView,
 } from "@/lib/api/approvals"
 import {
   CORE_AUTHORITY,
@@ -29,6 +32,8 @@ import {
   LLM_PACKAGE_NAME,
 } from "@/lib/api/http"
 import { recordQueryOptions } from "@/lib/api/records"
+import { sandboxAction } from "@/lib/sandbox"
+import { refId } from "@/lib/tools"
 import { APPROVAL_KIND } from "@/lib/core-kinds"
 
 const CARD =
@@ -47,6 +52,66 @@ const HEADINGS: Record<ApprovalState, string> = {
 function firstSentence(text: string): string {
   const cut = text.search(/\.(\s|$)/)
   return (cut > 0 ? text.slice(0, cut + 1) : text).trim()
+}
+
+/** Check the engine's sandbox stamp and remote operation. Other MCP
+ * servers may offer a tool with the same name and different behaviour. */
+function reviewFor(view: ApprovalView) {
+  if (!view.mcp?.sandbox) return undefined
+  switch (view.mcp.tool) {
+    case "desktop_start":
+      return {
+        button: "Start desktop",
+        note: "The agent can observe this app. Each click, keystroke or typed message needs your approval in chat. You can stop the desktop at any time.",
+      }
+    case "desktop_action":
+      return {
+        button: "Approve action",
+        note: "Approve only this action in the displayed session. Check the target and exact input. Never approve typing passwords or secrets.",
+      }
+  }
+  return undefined
+}
+
+function ApprovalDecision({
+  review,
+  deciding,
+  decide,
+}: {
+  review: ReturnType<typeof reviewFor>
+  deciding: "approve" | "decline" | null
+  decide: (approve: boolean) => Promise<void>
+}) {
+  return (
+    <>
+      {review && (
+        <Callout tone="warn" size="compact">
+          {review.note}
+        </Callout>
+      )}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button
+          size="sm"
+          disabled={deciding !== null}
+          onClick={() => {
+            void decide(true)
+          }}
+        >
+          {deciding === "approve" && <Spinner className="size-3" />}
+          {review?.button ?? "Approve"}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={deciding !== null}
+          onClick={() => void decide(false)}
+        >
+          {deciding === "decline" && <Spinner className="size-3" />}
+          Decline
+        </Button>
+      </div>
+    </>
+  )
 }
 
 export function ApprovalCard({ id }: { id: string }) {
@@ -84,10 +149,41 @@ export function ApprovalCard({ id }: { id: string }) {
   if (record.isError || !view) return null
 
   const pending = view.state === "pending"
+  const review = reviewFor(view)
+  const action = view.mcp?.sandbox ? sandboxAction(view.mcp.tool) : undefined
   const description =
     typeof fn.data?.properties.description === "string"
       ? firstSentence(fn.data.properties.description)
       : ""
+
+  const argumentsList = view.arguments.length > 0 && (
+    <dl className="grid grid-cols-[minmax(5rem,max-content)_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg bg-panel px-3 py-2 text-[13px]">
+      {view.arguments.map((a) => (
+        <div key={a.name} className="contents">
+          <dt className="text-muted-foreground">{a.label}</dt>
+          <dd className="max-h-48 min-w-0 overflow-y-auto [overflow-wrap:anywhere] whitespace-pre-wrap">
+            {view.mcp &&
+            (review || ["script", "review", "command"].includes(a.name)) ? (
+              <code className="font-mono whitespace-pre-wrap">
+                {review &&
+                view.mcp.tool === "desktop_action" &&
+                ["text", "label"].includes(a.name)
+                  ? JSON.stringify(a.value)
+                  : a.value}
+              </code>
+            ) : (
+              a.value
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
+  const failure = view.state === "failed" && view.error && (
+    <p className="text-[12.5px] [overflow-wrap:anywhere] text-destructive">
+      {view.error}
+    </p>
+  )
 
   async function decide(approve: boolean) {
     if (!view) return
@@ -125,58 +221,59 @@ export function ApprovalCard({ id }: { id: string }) {
         />
       )}
       <div className="flex flex-col gap-0.5 text-[13px]">
-        <span>
-          {agentWord(view.agent)} {pending ? "wants" : "asked"} to run{" "}
-          <span className="font-mono text-[12.5px]">{view.tool}</span>
-        </span>
+        {action && view.mcp ? (
+          <>
+            <span>
+              {agentWord(view.agent)} {pending ? "wants" : "asked"} to{" "}
+              {action.toLowerCase()}.
+            </span>
+            <span className="[overflow-wrap:anywhere] text-muted-foreground">
+              Sandbox <StageTag stage="alpha" />
+              <span className="sr-only"> (alpha)</span>
+              {pending && ` · ${refId(view.mcp.server)}`}
+            </span>
+            <details className="text-muted-foreground">
+              <summary className="cursor-pointer">Developer details</summary>
+              <code className="[overflow-wrap:anywhere]">
+                {view.mcp.server} · {view.mcp.tool}
+              </code>
+              {!pending && argumentsList}
+              {failure}
+            </details>
+          </>
+        ) : (
+          <>
+            <span>
+              {agentWord(view.agent)} {pending ? "wants" : "asked"} to run{" "}
+              <span className="font-mono text-[12.5px] [overflow-wrap:anywhere]">
+                {view.mcp?.tool ?? view.tool}
+              </span>
+            </span>
+            {view.mcp && (
+              <span className="text-muted-foreground">
+                MCP server{" "}
+                <code className="text-[12.5px] [overflow-wrap:anywhere]">
+                  {view.mcp.server}
+                </code>
+              </span>
+            )}
+          </>
+        )}
         {description && (
           <span className="[overflow-wrap:anywhere] text-muted-foreground">
             {description}
           </span>
         )}
       </div>
-      {view.arguments.length > 0 && (
-        <dl className="grid grid-cols-[minmax(5rem,max-content)_1fr] gap-x-3 gap-y-1.5 rounded-lg bg-panel px-3 py-2 text-[13px]">
-          {view.arguments.map((a) => (
-            <div key={a.name} className="contents">
-              <dt className="text-muted-foreground">{a.label}</dt>
-              <dd className="max-h-48 min-w-0 overflow-y-auto [overflow-wrap:anywhere] whitespace-pre-wrap">
-                {a.value}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      {view.state === "failed" && view.error && (
-        <p className="text-[12.5px] [overflow-wrap:anywhere] text-destructive">
-          {view.error}
-        </p>
-      )}
+      {(!action || pending) && argumentsList}
+      {!action && failure}
       {error && (
         <p className="text-[12.5px] text-destructive">
           That didn’t go through: {error}
         </p>
       )}
       {pending && (
-        <div className="flex items-center gap-1.5">
-          <Button
-            size="sm"
-            disabled={deciding !== null}
-            onClick={() => void decide(true)}
-          >
-            {deciding === "approve" && <Spinner className="size-3" />}
-            Approve
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={deciding !== null}
-            onClick={() => void decide(false)}
-          >
-            {deciding === "decline" && <Spinner className="size-3" />}
-            Decline
-          </Button>
-        </div>
+        <ApprovalDecision review={review} deciding={deciding} decide={decide} />
       )}
     </div>
   )

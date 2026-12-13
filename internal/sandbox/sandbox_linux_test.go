@@ -40,13 +40,13 @@ func newTestConfiner(t *testing.T) *Confiner {
 	return c
 }
 
-// Five cases below run a real confined child, and under
-// SUBSTRATE_TEST_REQUIRE_SANDBOX exactly five must reach the guard.
+// Six cases below run a real confined child, and under
+// SUBSTRATE_TEST_REQUIRE_SANDBOX exactly six must reach the guard.
 // TestFilterAssembles needs no kernel and is not one of them. There is no
 // TestMain off Linux: sandbox_other.go confines nothing by construction, so
 // there is no case there to count.
 func TestMain(m *testing.M) {
-	os.Exit(sandboxtest.Run(m, 5))
+	os.Exit(sandboxtest.Run(m, 6))
 }
 
 // runConfined runs /bin/sh -c under a policy and returns its combined output.
@@ -84,6 +84,21 @@ func shellPolicy(rw ...string) Policy {
 		ReadWrite: rw,
 		NoFile:    1024,
 		FileSize:  64 << 20,
+	}
+}
+
+// Make the Go stub build a large exec argument vector. Under the script's
+// address-space limit, even one more mapping for the Go heap can fail.
+func TestScriptPreparesExecBeforeAddressLimit(t *testing.T) {
+	c := newTestConfiner(t)
+	p := shellPolicy()
+	p.IsolatedScript = true
+	cmd := exec.Command("/bin/sh", "-c", "printf '%s' \"$#\"", "script")
+	for range 12 {
+		cmd.Args = append(cmd.Args, strings.Repeat("x", 64<<10))
+	}
+	if out, err := runConfinedCmd(t, c, p, cmd); err != nil || out != "12" {
+		t.Fatalf("script exec: %v, output %.240q", err, out)
 	}
 }
 
@@ -871,6 +886,26 @@ func runFilter(t *testing.T, prog []sockFilter, d seccompData) uint32 {
 	return 0
 }
 
+func TestIsolatedScriptFilterVerdicts(t *testing.T) {
+	prog := buildScriptFilter()
+	check := func(nr int, arg uint64, want uint32) {
+		t.Helper()
+		data := seccompData{NR: int32(nr), Arch: auditArch, Args: [6]uint64{arg}}
+		if got := runFilter(t, prog, data); got != want {
+			t.Errorf("syscall %d(%d) = %#x, want %#x", nr, arg, got, want)
+		}
+	}
+	for _, nr := range []int{sysSocket, unix.SYS_SETSID, unix.SYS_SETPGID, unix.SYS_KILL, unix.SYS_FCHMODAT} {
+		check(nr, 0, retErrno(unix.EPERM))
+	}
+	for _, nr := range archScriptDenied() {
+		check(nr, 0, retErrno(unix.EPERM))
+	}
+	check(unix.SYS_PRLIMIT64, 1, retErrno(unix.EPERM))
+	check(unix.SYS_PRLIMIT64, 0, seccompRetAllow)
+	check(unix.SYS_WRITE, 1, seccompRetAllow)
+}
+
 // A main filter that cannot be installed is a best-effort degradation only for
 // a body whose promises do not rest on the socket filter stacked over it.
 func TestFilterRequiredWhereTheSocketFilterIsPromised(t *testing.T) {
@@ -881,6 +916,7 @@ func TestFilterRequiredWhereTheSocketFilterIsPromised(t *testing.T) {
 		want bool
 	}{
 		{"offline best-effort body", Policy{}, false},
+		{"isolated script", Policy{IsolatedScript: true}, true},
 		{"enforce", Policy{Require: true}, true},
 		{"confined egress", Policy{EgressOnly: confined}, true},
 		{"network body", Policy{Network: true}, true},

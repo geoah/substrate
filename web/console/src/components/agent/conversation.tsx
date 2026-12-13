@@ -73,6 +73,7 @@ import {
   type QuestionReply,
 } from "@/components/agent/question-reply"
 import { Composer } from "@/components/agent/composer"
+import { DesktopSessions } from "@/components/agent/desktop-sessions"
 import { ThreadHeading } from "@/components/agent/thread-heading"
 import { ContextChips, Transcript } from "@/components/agent/transcript"
 import { Button } from "@/components/ui/button"
@@ -105,6 +106,9 @@ import {
 } from "@/lib/turn-outcome"
 import {
   attachThread,
+  CHAT_AUTONOMY_REVISION,
+  CHAT_EFFORT_REVISION,
+  DESKTOP_STOP_REVISION,
   continueThread,
   fetchEarlierThreadMessages,
   MESSAGE_DURING_RUN_REVISION,
@@ -121,6 +125,7 @@ import {
   type AgentEvent,
   type AgentResult,
   type ChatHandle,
+  type ChatRequest,
 } from "@/lib/api/agents"
 import { pendingApprovalsQueryOptions } from "@/lib/api/approvals"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
@@ -652,6 +657,24 @@ export function Conversation({
     ownIds &&
     Boolean(discovery.data) &&
     hasFeature(discovery.data, "agents", REPLY_IN_WORDS_REVISION)
+  const canSetEffort = hasFeature(
+    discovery.data,
+    "agents",
+    CHAT_EFFORT_REVISION
+  )
+  const canSetAutonomy = hasFeature(
+    discovery.data,
+    "agents",
+    CHAT_AUTONOMY_REVISION
+  )
+  const [reviewChange, setReviewChange] = useState<ChatRequest["autonomy"]>()
+  const savedReview = threadRecord?.properties.autonomy
+  const review =
+    reviewChange ??
+    (savedReview === "ask" || savedReview === "read" || savedReview === "auto"
+      ? savedReview
+      : "default")
+  const [effort, setEffort] = useState<ChatRequest["effort"]>()
   // The question the next message answers in the person's own words, and
   // what it asked; `composerFocus` moves the cursor to the composer.
   const [replying, setReplying] = useState<{
@@ -1384,9 +1407,13 @@ export function Conversation({
   // Puts a message that started no turn back in the composer, unless
   // something was typed there since: then the notice shows it instead, so
   // neither is lost. Answers whether it went back.
-  function giveBack(message: string): boolean {
+  function giveBack(
+    message: string,
+    sentEffort?: ChatRequest["effort"]
+  ): boolean {
     if (draftRef.current.trim()) return false
     onDraft(message)
+    setEffort(sentEffort)
     return true
   }
 
@@ -1454,6 +1481,15 @@ export function Conversation({
     // A message sent again leaves what is being typed alone.
     if (!again && text === draft) onDraft("")
     const messageId = again?.messageId ?? (ownIds ? newMessageId() : undefined)
+    // Spend the choice on one message. Every retry, even after leaving the
+    // thread, uses that message's choice and leaves a new draft alone.
+    const sentAutonomy = again
+      ? again.autonomy
+      : canSetAutonomy
+        ? reviewChange
+        : undefined
+    const sentEffort = again ? again.effort : canSetEffort ? effort : undefined
+    if (!again) setEffort(undefined)
     const sentContext = again
       ? again.context
       : context?.length
@@ -1548,6 +1584,8 @@ export function Conversation({
                 agent: to,
                 thread: sentTo,
                 messageId,
+                effort: sentEffort,
+                autonomy: sentAutonomy,
                 ...(sentContext && { context: sentContext }),
                 ...(sentReply && { repliesTo: sentReply }),
               },
@@ -1596,12 +1634,17 @@ export function Conversation({
         thread: sentTo || undefined,
         message,
         messageId,
+        effort: sentEffort,
+        autonomy: sentAutonomy,
         context: sentContext,
         repliesTo: sentReply,
         onEvent: (ev) => {
           if (run !== runRef.current) return
           if (ev.kind === "thread" && ev.thread) {
             named = true
+            // Future turns inherit the stored choice, even if another
+            // client changes it before the next message.
+            if (sentAutonomy && !again) setReviewChange(undefined)
             // The server holds the message: nothing is left to send again.
             forget()
             setAttachedFor(ev.thread)
@@ -1648,7 +1691,7 @@ export function Conversation({
             kind: "refused",
             reason: refusalWords(err),
             message,
-            restored: giveBack(message),
+            restored: giveBack(message, sentEffort),
           })
         },
         onDone: () => {
@@ -1947,6 +1990,10 @@ export function Conversation({
       onChange={onDraft}
       focusOn={composerFocus}
       onSend={() => send()}
+      autonomy={review}
+      onPickAutonomy={canSetAutonomy ? setReviewChange : undefined}
+      effort={effort}
+      onPickEffort={canSetEffort ? setEffort : undefined}
       onStop={streaming ? stop : undefined}
       stopping={stopping}
       agentId={agentId}
@@ -2248,6 +2295,10 @@ export function Conversation({
         {!isLanding && (
           <footer className="shrink-0 bg-background pt-1">
             <div className="mx-auto w-full max-w-[720px]">
+              {current &&
+                hasFeature(discovery.data, "agents", DESKTOP_STOP_REVISION) && (
+                  <DesktopSessions thread={current} />
+                )}
               {keylessBanner && (
                 <div className="px-3.5 pt-2 sm:px-4 md:px-6">
                   {keylessBanner}

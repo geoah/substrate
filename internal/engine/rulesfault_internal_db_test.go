@@ -119,6 +119,27 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 	"agentedit.go:dispatchEdit": func(t *testing.T, r *runsRepository) (bool, string) {
 		return r.toolRefused(t, "editor", fakeCall{"edit", toolArgs(t, map[string]any{"op": "view", "kind": r.note, "id": fid("n1"), "property": "name"})})
 	},
+	"agenttask.go:dispatchThreadTask": func(t *testing.T, r *runsRepository) (bool, string) {
+		return r.toolRefused(t, "editor", fakeCall{"threadtask", `{"op":"list"}`})
+	},
+	"agentenvironment.go:readConnectionGrants": func(t *testing.T, r *runsRepository) (bool, string) {
+		l := &agentLoop{ds: r.ds}
+		r.fail("roles")
+		defer r.heal()
+		grants, err := l.readConnectionGrants(r.adaCtx(), []string{vocabulary.KindLLMGrant}, nil)
+		return grants == nil && faulted(err), fmt.Sprint(err)
+	},
+	"agentworkspace.go:workerScope": func(t *testing.T, r *runsRepository) (bool, string) {
+		ag, err := r.ds.registry().ResolveAgent(r.pkg + "/scribe")
+		if err != nil {
+			return false, err.Error()
+		}
+		l := &agentLoop{ds: r.ds, ag: ag, threadID: "worker-thread"}
+		r.fail("roles")
+		defer r.heal()
+		scope, err := l.workerScope(r.adaCtx(), &erow{ID: "worker"})
+		return scope == "" && faulted(err), fmt.Sprint(err)
+	},
 	"agentschedule.go:validateScheduleTargetRead": func(t *testing.T, r *runsRepository) (bool, string) {
 		ag, err := r.ds.registry().ResolveAgent(r.pkg + "/scribe")
 		if err != nil {
@@ -468,6 +489,18 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		r.fail("holders")
 		defer r.heal()
 		return errRefused(r.ds.settleLostThreads(context.Background()))
+	},
+	"agentdesktop.go:stopApprovedDesktop": func(t *testing.T, r *runsRepository) (bool, string) {
+		id := r.approvalIn(t, approvalDone)
+		row := approvalRow(t, r.ds, id)
+		expiry := nowUTC().Add(time.Minute).Format(time.RFC3339)
+		row.Props[propDesktopExpiresAt] = expiry
+		row.Props["mcp"] = map[string]any{"sandbox": true, "tool": "desktop_start"}
+		row.Props["arguments"] = map[string]any{"app": "editor"}
+		row.Props["output"] = wrapMCPToolResult("worker", "desktop_start", toolJSON(map[string]any{"session": "session1", "app": "editor", "expiresAt": expiry}))
+		r.fail("holders")
+		defer r.heal()
+		return errRefused(r.ds.stopApprovedDesktop(context.Background(), row))
 	},
 	"approvals.go:runApproval": func(t *testing.T, r *runsRepository) (bool, string) {
 		id := r.approvalIn(t, approvalApproved)

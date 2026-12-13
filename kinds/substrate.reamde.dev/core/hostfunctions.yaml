@@ -1,4 +1,4 @@
-# THE HOST FUNCTIONS: the five callables whose body is the ENGINE.
+# THE HOST FUNCTIONS: the callables whose body is the ENGINE.
 #
 # `runtime: host` names no source. What runs is engine code — the agent loop's
 # query executor, its write executor, the propose writer, the ask writer, the
@@ -488,3 +488,46 @@ data:
     - name: state
       type: string
       description: optional state filter for op list (e.g. scheduled)
+---
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: substrate.reamde.dev/core/threadtask
+data:
+  authority: substrate.reamde.dev
+  package: core
+  description: >-
+    Track work across turns in this conversation on any topic. Use list to
+    recover your recent tasks. Use save with a short stable name and a goal
+    to start one. Reuse the name to checkpoint progress or mark it complete.
+    Omitted fields stay unchanged. An optional artifact saves a result such
+    as a shopping list or draft. No environment is needed. Never include credentials.
+    Keep each field within 4096 bytes.
+  runtime: host
+  arguments:
+    - name: op
+      type: enum
+      values:
+        - list
+        - save
+      required: true
+    - name: name
+      type: string
+      description: a stable name of up to 96 bytes
+    - name: goal
+      type: string
+    - name: phase
+      type: enum
+      values:
+        - active
+        - blocked
+        - completed
+        - cancelled
+    - name: completed
+      type: string
+    - name: next
+      type: string
+    - name: evidence
+      type: string
+    - name: artifact
+      type: string
+      description: a short text result to keep with the task

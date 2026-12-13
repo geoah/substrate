@@ -190,7 +190,9 @@ const listDefaultFirst = 20
 // agentInvocation is one loop entry: who is asked what, under which
 // delivery, how deep, and where the events stream.
 type agentInvocation struct {
-	mode string
+	// Tool review is inherited by child agents, independently of their budgets.
+	autonomy string
+	mode     string
 	// user is the first user message: the delivery envelope (JSON) on
 	// triggered runs, the human's text on chat, the caller's input on call
 	// and sub-agent invocations.
@@ -809,8 +811,10 @@ type agentLoop struct {
 	// agent's declared emit alone.
 	emit []string
 
-	defs   []llm.Tool
-	byName map[string]agentTool
+	defs      []llm.Tool
+	byName    map[string]agentTool
+	mcpSearch *mcpToolSearch
+	evidence  *mcpEvidence
 	// systemPrompt is what system() sends, composed once per run after the
 	// thread opens (composeSystemPrompt): the kinds list is tens of
 	// kilobytes, and one composition per run keeps every turn's prompt the
@@ -844,11 +848,7 @@ type agentLoop struct {
 	rows       []threadRow
 	origin     []int
 	historyLen int
-	// firstContext is the context size the run's first completion reported:
-	// the system prompt, the replayed history and the new user turn,
-	// measured. The settle-time compaction check starts from it.
-	firstContext int
-	measured     bool
+	pressure   toolPressure
 	// leaseAt is the lease this run last wrote on the thread row.
 	leaseAt time.Time
 	// openCost is the thread's costUSD when this run opened it: 0 for a new
@@ -1107,13 +1107,21 @@ loop:
 		// nudge is in its tail and its turn was handed back.
 		entersFinal := false
 		if !final {
+			// An explicit effort is a hard ceiling even in the deadline
+			// reserve. An ordinary run keeps its last chance to save work.
+			bounded := l.in.turnContext.effort != ""
+			if bounded && l.turns >= ag.Budgets.MaxTurns {
+				break
+			}
 			if left < reserve {
 				// The last turn is the run's one chance to record its work,
 				// so a turn and a tool-call budget already spent would refuse
 				// the very write the phase exists for: each grants one past
 				// its counter here, and only here.
 				final, entersFinal = true, true
-				maxToolCalls = max(maxToolCalls, l.toolCalls+1)
+				if !bounded {
+					maxToolCalls = max(maxToolCalls, l.toolCalls+1)
+				}
 			} else if l.turns >= ag.Budgets.MaxTurns {
 				break
 			}
@@ -1149,7 +1157,8 @@ loop:
 			messages = append(messages, llm.Message{Role: llm.RoleUser, Content: finalTurnNudge})
 		}
 		l.turns++
-		res, err := l.complete(lctx, messages)
+		request := l.fitToolResults(messages)
+		res, err := l.complete(lctx, request)
 		if res != nil {
 			// A failed call may carry the usage the endpoint reported beside
 			// it (a reply with no choices, a stream cut off after its input
@@ -1223,15 +1232,7 @@ loop:
 			return nil, failed(fail, errors.Join(fmt.Errorf("agent %s: llm: %w", l.ag.Identity(), err), serr))
 		}
 		content, calls, usage := res.Content, res.ToolCalls, res.Usage
-		if !l.measured {
-			l.measured = true
-			l.firstContext = l.estimateTokens(messages)
-			// A usage that adds up retried attempts sums their prompts, which
-			// measures no window.
-			if usage != nil && usage.Attempts <= 1 && (!usage.Partial || usage.PromptTokens > 0) {
-				l.firstContext = usage.PromptTokens
-			}
-		}
+		l.measureContext(request, usage)
 		l.reasoning.settle(res.Reasoning)
 		if len(calls) == 0 {
 			// The final tool-free reply is the loop's natural end.
@@ -1340,8 +1341,8 @@ loop:
 				})
 			}
 		}
-		// Jobs that finished meanwhile follow the batch's results.
-		messages = l.deliverJobs(messages)
+		l.publishMCPSelection()
+		l.publishEvidenceReader()
 		// Jobs that finished meanwhile follow the batch's results.
 		messages = l.deliverJobs(messages)
 		if stopped, why := l.stopReason(ctx); stopped {
@@ -1814,6 +1815,12 @@ func (l *agentLoop) openThread(ctx context.Context) ([]llm.Message, error) {
 			"startedAt":  nowUTC().Format(time.RFC3339Nano),
 			"leaseUntil": l.leaseAt.Format(time.RFC3339Nano),
 		}
+		if l.in.parent == "" {
+			l.in.autonomy = l.in.turnContext.autonomy
+		}
+		if l.in.autonomy != "" {
+			props["autonomy"] = l.in.autonomy
+		}
 		if l.in.parent != "" {
 			props[threadRelPare] = l.in.parent
 		}
@@ -2042,9 +2049,11 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 		l.openCost, _ = anyFloat(row.Props["costUSD"])
 		l.pinnedStored = row.Props[propThreadPinned]
 		t.claiming = true
-		if _, err = t.patch(eref{Kind: typeThread, ID: l.threadID}, substrate.PatchInput{Properties: map[string]any{
-			"status": threadRunning, "leaseUntil": l.leaseAt.Format(time.RFC3339Nano),
-		}}); err != nil {
+		props := map[string]any{"status": threadRunning, "leaseUntil": l.leaseAt.Format(time.RFC3339Nano)}
+		if err := l.claimToolReview(t, row, props); err != nil {
+			return err
+		}
+		if _, err = t.patch(eref{Kind: typeThread, ID: l.threadID}, substrate.PatchInput{Properties: props}); err != nil {
 			return err
 		}
 		// The claim is that one patch: a later write of the thread in this
@@ -2183,21 +2192,7 @@ func (ds *dataset) threadRows(ctx context.Context, threadID string) ([]threadRow
 // re-derivation still owes the message kind's `thread` refs rows, the row's
 // own properties decide, as condReference falls back.
 func threadMessagesWhere(ctx context.Context, x dbx, b *builder, alias, threadID string) (string, error) {
-	pending, err := refsPending(ctx, x, []string{typeMessage}, msgRelThread)
-	if err != nil {
-		return "", err
-	}
-	if pending {
-		probe, err := json.Marshal(map[string]any{
-			msgRelThread: referenceValueOf(vocabulary.RecordPath(typeThread, threadID)),
-		})
-		if err != nil {
-			return "", err
-		}
-		return alias + `.props @> ` + b.arg(string(probe)) + `::jsonb`, nil
-	}
-	return refsAtSiteSQL(b, alias, nil, msgRelThread, true,
-		[]refTarget{{kind: typeThread, ids: []string{threadID}}}), nil
+	return threadRecordsWhere(ctx, x, b, alias, []string{typeMessage}, threadID)
 }
 
 func (l *agentLoop) putMessage(ctx context.Context, actor substrate.Actor, props map[string]any) error {
@@ -2429,6 +2424,9 @@ func (l *agentLoop) buildTools(ctx context.Context) error {
 		l.defs = append(l.defs, llm.Tool{Name: name, Description: description, Parameters: params})
 	}
 	openObject := map[string]any{"type": "object"}
+	if l.in.mode == agentModeJudge {
+		return nil
+	}
 	for _, t := range l.ag.Tools {
 		fn, err := l.ds.registry().ResolveFunction(t.Callable)
 		if err != nil {
@@ -2482,7 +2480,14 @@ func (l *agentLoop) buildTools(ctx context.Context) error {
 	if err := l.addOfferedTools(ctx); err != nil {
 		return err
 	}
-	return l.addMCPTools(ctx)
+	if err := l.addMCPTools(ctx); err != nil {
+		return err
+	}
+	l.addThreadTask()
+	if len(l.ag.MCPFrom) != 0 {
+		l.evidence = newMCPEvidence(l.byName)
+	}
+	return nil
 }
 
 // queryLimits is the line the engine appends to the `query` card, alias or
@@ -2689,6 +2694,13 @@ func formatBytes(n int) string {
 // the LLM transport itself fails the loop.
 func (l *agentLoop) dispatch(ctx context.Context, c *toolRun) (string, bool) {
 	tool, args := c.tool, c.args
+	if l.reviewLocalCall(c) {
+		out, ok := l.dispatchApproval(ctx, c, tool.fn, args)
+		if !ok && c.readShare > 0 {
+			l.settleRead(c, 0)
+		}
+		return out, ok
+	}
 	switch {
 	case tool.builtin == vocabulary.AgentToolQuery:
 		return l.dispatchQuery(ctx, c, args)
@@ -2706,10 +2718,14 @@ func (l *agentLoop) dispatch(ctx context.Context, c *toolRun) (string, bool) {
 		return l.dispatchVocabulary(ctx, c, args)
 	case tool.builtin == vocabulary.AgentToolEdit:
 		return l.dispatchEdit(ctx, c, args)
+	case tool.builtin == vocabulary.AgentToolThreadTask:
+		return l.dispatchThreadTask(ctx, tool.fn, args)
 	case tool.builtin == vocabulary.AgentToolSchedule:
 		return l.dispatchSchedule(ctx, c, args)
-	case tool.mcp != nil && tool.mcp.approval == vocabulary.FunctionApprovalRequired:
-		return l.dispatchMCPApproval(ctx, c, tool.mcp, args)
+	case tool.builtin == mcpSearchBuiltin:
+		return l.mcpSearch.search(args)
+	case tool.builtin == mcpEvidenceBuiltin:
+		return l.readEvidence(ctx, args)
 	case tool.mcp != nil:
 		return l.dispatchMCPTool(ctx, c, tool.mcp, args)
 	case tool.fn != nil && tool.fn.RequiresApproval():
@@ -3810,7 +3826,7 @@ func (l *agentLoop) dispatchSubAgent(ctx context.Context, c *toolRun, sub *vocab
 	child := continued
 	outcome := &subagentOutcome{}
 	res, err := l.ds.runAgent(cctx, sub, agentInvocation{
-		mode: agentModeSubagent, user: input, notAfter: notAfter, outcome: outcome,
+		mode: agentModeSubagent, autonomy: l.in.autonomy, user: input, notAfter: notAfter, outcome: outcome,
 		parent: l.threadID, root: l.rootThread(), depth: depth, threadID: continued,
 		// A stop of the detached turn stops the child with it, and the
 		// child settles `stopped` on its own bounded writes.

@@ -17,10 +17,10 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"time"
 
@@ -49,12 +49,12 @@ const approvalInterrupted = "interrupted: the server stopped before the approved
 // approvalFrozen are the properties the loop stamps at creation: what the
 // owner read is what runs, so nothing changes them afterwards.
 var approvalFrozen = []string{
-	msgRelThread, "requestedIn", "agent", "function", "mcp", "tool", "toolCallId", "arguments", "writes",
+	msgRelThread, "requestedIn", "agent", "function", "functionDigest", "mcp", "tool", "toolCallId", "arguments", "writes", "readShare",
 }
 
 // approvalRunProps are the properties only the engine's run of the call
 // writes.
-var approvalRunProps = []string{"output", "error", "finishedAt", "reportedAt"}
+var approvalRunProps = []string{"output", "error", "finishedAt", "reportedAt", propDesktopExpiresAt}
 
 // admitApproval validates the creating write: only the loop lands one, born
 // pending, with nothing of a run on it.
@@ -65,6 +65,9 @@ func (t *txn) admitApproval(sp *applySpec) error {
 	}
 	if want, ok := sp.states[propApprovalState]; ok && want != approvalPending {
 		return fmt.Errorf("%w: an approval is born pending — %q skips the owner", substrate.ErrValidation, want)
+	}
+	if _, named := sp.props[propDesktopStop]; named {
+		return fmt.Errorf("%w: only a running desktop can be stopped", substrate.ErrValidation)
 	}
 	for _, name := range approvalRunProps {
 		if _, named := sp.props[name]; named {
@@ -99,6 +102,9 @@ func (t *txn) guardApproval(sp *applySpec) error {
 			}
 		}
 	}
+	if err := t.guardDesktopStop(sp); err != nil {
+		return err
+	}
 	target, transitioning := sp.states[propApprovalState]
 	cur := sp.existing.States[propApprovalState]
 	if !transitioning || target == cur {
@@ -106,11 +112,17 @@ func (t *txn) guardApproval(sp *applySpec) error {
 	}
 	switch target {
 	case approvalApproved, approvalDenied:
-		// An agent approving a call, its own or another's, would make "what
-		// did the person allow" a record of the agent: installed code never
-		// decides one.
-		if t.installedCode() || t.approvalRun {
-			return fmt.Errorf("%w: an approval is decided by a person, never by an agent or installed code", substrate.ErrForbidden)
+		// An app explicitly trusted for this conversation may present an
+		// ordinary decision. Full access alone never confers that authority.
+		remote, _ := sp.existing.Props["mcp"].(map[string]any)
+		delegated := remote["sandbox"] != true && t.decidesOn(sp) && !t.installedCode() && !t.policyDecision
+		if t.approvalRun || (!delegated && !t.personalAgentDecision()) {
+			return fmt.Errorf("%w: this caller cannot decide the approval", substrate.ErrForbidden)
+		}
+		if target == approvalApproved {
+			if err := t.guardWorkerApproval(sp.existing); err != nil {
+				return err
+			}
 		}
 		id := sp.id
 		ds := t.ds
@@ -146,9 +158,11 @@ func (l *agentLoop) dispatchApproval(ctx context.Context, c *toolRun, fn *vocabu
 			return toolError("input: " + err.Error()), false
 		}
 	}
-	if _, _, err := l.ds.admitCallable(ctx, fn.Package, fn.Identity()); err != nil {
+	_, release, err := l.ds.admitCallable(ctx, fn.Package, fn.Identity())
+	if err != nil {
 		return toolError(err.Error()), false
 	}
+	release()
 	id, err := newID()
 	if err != nil {
 		return toolError(err.Error()), false
@@ -158,13 +172,17 @@ func (l *agentLoop) dispatchApproval(ctx context.Context, c *toolRun, fn *vocabu
 		arguments = map[string]any{}
 	}
 	props := map[string]any{
-		msgRelThread: l.rootThread(),
-		"agent":      l.ag.Identity(),
-		"function":   fn.Identity(),
-		"tool":       c.call.Name,
-		"toolCallId": c.call.ID,
-		"arguments":  arguments,
-		"writes":     stringsToAny(l.emit),
+		msgRelThread:     l.rootThread(),
+		"agent":          l.ag.Identity(),
+		"function":       fn.Identity(),
+		"functionDigest": reviewedFunctionDigest(fn),
+		"tool":           c.call.Name,
+		"toolCallId":     c.call.ID,
+		"arguments":      arguments,
+		"writes":         stringsToAny(l.emit),
+	}
+	if c.readShare > 0 {
+		props["readShare"] = c.readShare
 	}
 	if root := l.rootThread(); root != l.threadID {
 		props["requestedIn"] = l.threadID
@@ -192,35 +210,6 @@ func (l *agentLoop) dispatchApproval(ctx context.Context, c *toolRun, fn *vocabu
 // dispatchMCPApproval lands an llm/approval for a remote MCP tool call that
 // requires owner approval instead of dialing the remote server.
 func (l *agentLoop) dispatchMCPApproval(ctx context.Context, c *toolRun, tool *resolvedMCPTool, args map[string]any) (string, bool) {
-	row, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: tool.serverID})
-	if err != nil {
-		return toolError(err.Error()), false
-	}
-	if row == nil || row.DeletedAt != nil || !mcpServerEnabled(row) {
-		return toolError(fmt.Sprintf("mcp server %s is unavailable or disabled", tool.serverID)), false
-	}
-	if status := propString(row, "status"); status != mcpStatusConnected {
-		return toolError(fmt.Sprintf("mcp server %s is %s", tool.serverID, status)), false
-	}
-	rt, ok := findDiscoveredMCPTool(row, tool.remoteName)
-	if !ok {
-		return toolError(fmt.Sprintf("mcp tool %q is no longer present on server %s", tool.remoteName, row.ID)), false
-	}
-	pol := mcpPolicyMap(row)
-	prefix := mcpServerPrefix(row)
-	preset := propString(row, "preset")
-	var ceiling []string
-	for _, entry := range l.ag.MCPFrom {
-		if mcpServerMatchesPattern(entry.MCP, prefix, row.ID, preset) {
-			if len(entry.Tools) == 0 || slices.Contains(entry.Tools, rt.Name) {
-				ceiling = entry.Effect
-				break
-			}
-		}
-	}
-	if allowed, _, _ := evaluateMCPToolPolicy(pol, rt, ceiling); !allowed {
-		return toolError(fmt.Sprintf("mcp tool %q is blocked by policy on server %s", tool.remoteName, row.ID)), false
-	}
 	id, err := newID()
 	if err != nil {
 		return toolError(err.Error()), false
@@ -229,13 +218,19 @@ func (l *agentLoop) dispatchMCPApproval(ctx context.Context, c *toolRun, tool *r
 	if arguments == nil {
 		arguments = map[string]any{}
 	}
+	target := map[string]any{
+		"server":       vocabulary.RecordPath(vocabulary.KindLLMMCPServer, tool.serverID),
+		"tool":         tool.remoteName,
+		"targetDigest": tool.targetDigest,
+		"sandbox":      tool.sandbox,
+	}
+	if tool.desktopConnection != "" {
+		target["desktopConnection"] = tool.desktopConnection
+	}
 	props := map[string]any{
 		msgRelThread: l.rootThread(),
 		"agent":      l.ag.Identity(),
-		"mcp": map[string]any{
-			"server": vocabulary.RecordPath(vocabulary.KindLLMMCPServer, tool.serverID),
-			"tool":   tool.remoteName,
-		},
+		"mcp":        target,
 		"tool":       c.call.Name,
 		"toolCallId": c.call.ID,
 		"arguments":  arguments,
@@ -336,6 +331,42 @@ func (ds *dataset) runApproval(bg context.Context, id string) {
 	}
 }
 
+func reviewedFunctionDigest(fn *vocabulary.Function) string {
+	// Definition includes the body, permission envelope and input contract.
+	raw, _ := json.Marshal(fn.Definition)
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
+
+// The saved grant is a ceiling. A parent can revoke delegation or narrow
+// the child's access while a card is waiting.
+func (l *agentLoop) recheckApproval(ctx context.Context) error {
+	l.emit = effectiveEmit(l.ag.Emit, l.emit, true)
+	if l.threadID == l.in.root {
+		return nil
+	}
+	load := func(id string) (*erow, error) {
+		return l.ds.loadRowDB(ctx, eref{Kind: typeThread, ID: id})
+	}
+	child, err := load(l.threadID)
+	if err != nil {
+		return err
+	}
+	root := l.in.root
+	l.in.root = ""
+	if child == nil || child.DeletedAt != nil || propRefID(child.Props["agent"]) != l.ag.Identity() {
+		return fmt.Errorf("%w: asking conversation unavailable", substrate.ErrForbidden)
+	}
+	if err := l.inheritReview(propRefID(child.Props[threadRelPare]), load); err != nil {
+		return err
+	}
+	if root != l.in.root {
+		return fmt.Errorf("%w: approval belongs to another conversation", substrate.ErrForbidden)
+	}
+	// The owner has already made the decision for this specific call.
+	l.in.autonomy = ""
+	return nil
+}
+
 // runApprovedCall runs the call an approval holds, as the asking agent's
 // foreground call would have run: under its actor, its recorded grant and
 // the function's own lifecycle admission, with the idempotency key the
@@ -361,15 +392,18 @@ func (ds *dataset) runApprovedCall(ctx context.Context, row *erow) (out string, 
 		ds: ds, ag: ag, actor: substrate.Actor(ag.Actor()), threadID: thread,
 		emit: anyStrings(row.Props["writes"]), replyTurn: -1,
 		in: agentInvocation{
+			root:     propRefID(row.Props[msgRelThread]),
 			delivery: "approval/" + row.ID,
 			tally:    &agentTally{effects: map[string]int{}},
 		},
 	}
-	run := &toolRun{}
+	if err := l.recheckApproval(ctx); err != nil {
+		return toolError(err.Error()), false, nil
+	}
 	if fnID := propRefID(row.Props["function"]); fnID == "" {
 		if mcpObj, ok := row.Props["mcp"].(map[string]any); ok {
-			out, ok = l.runApprovedMCPCall(ctx, run, mcpObj, args)
-			return out, ok, run.changes
+			out, ok = l.runApprovedMCPCall(ctx, mcpObj, args)
+			return out, ok, nil
 		}
 		return toolError("approval carries neither function nor mcp target"), false, nil
 	}
@@ -382,69 +416,34 @@ func (ds *dataset) runApprovedCall(ctx context.Context, row *erow) (out string, 
 		return toolError(err.Error()), false, nil
 	}
 	defer release()
-	out, ok = l.dispatchFunction(actx, run, fn, args)
+	// Use the same explicit, offered and implicit aliases as a new turn.
+	if err := l.buildTools(actx); err != nil {
+		return toolError(err.Error()), false, nil
+	}
+	tool := l.byName[propString(row, "tool")]
+	if tool.fn == nil || tool.fn.Identity() != fn.Identity() || reviewedFunctionDigest(tool.fn) != propString(row, "functionDigest") {
+		return toolError("Function or agent access changed. Request a new approval."), false, nil
+	}
+	if tool.fn.IsHost() {
+		return l.runReviewedBuiltin(actx, row, tool, args)
+	}
+	run := &toolRun{}
+	out, ok = l.dispatchFunction(actx, run, tool.fn, args)
 	return out, ok, run.changes
 }
 
-func (l *agentLoop) runApprovedMCPCall(ctx context.Context, run *toolRun, mcpObj, args map[string]any) (string, bool) {
+func (l *agentLoop) runApprovedMCPCall(ctx context.Context, mcpObj, args map[string]any) (string, bool) {
 	serverID := propRefID(mcpObj["server"])
 	remoteTool, _ := mcpObj["tool"].(string)
-	row, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: serverID})
+	row, tool, err := l.liveMCPTool(ctx, serverID, remoteTool)
 	if err != nil {
 		return toolError(err.Error()), false
 	}
-	if row == nil || row.DeletedAt != nil || !mcpServerEnabled(row) {
-		return toolError(fmt.Sprintf("mcp server %s is unavailable or disabled", serverID)), false
+	// Old cards have no verifiable destination. Ask for a fresh call.
+	if target, _ := mcpObj["targetDigest"].(string); target != tool.targetDigest {
+		return toolError("MCP target or policy changed after the approval was requested. Request a new approval."), false
 	}
-	if status := propString(row, "status"); status != mcpStatusConnected {
-		return toolError(fmt.Sprintf("mcp server %s is %s", serverID, status)), false
-	}
-	rt, ok := findDiscoveredMCPTool(row, remoteTool)
-	if !ok {
-		return toolError(fmt.Sprintf("mcp tool %q is no longer present on server %s", remoteTool, row.ID)), false
-	}
-	pol := mcpPolicyMap(row)
-	prefix := mcpServerPrefix(row)
-	preset := propString(row, "preset")
-	var matched bool
-	var effect, approval string
-	for _, entry := range l.ag.MCPFrom {
-		if !mcpServerMatchesPattern(entry.MCP, prefix, row.ID, preset) {
-			continue
-		}
-		if len(entry.Tools) > 0 && !slices.Contains(entry.Tools, rt.Name) {
-			continue
-		}
-		if allowed, ef, ap := evaluateMCPToolPolicy(pol, rt, entry.Effect); allowed {
-			matched = true
-			effect = ef
-			approval = ap
-			break
-		}
-	}
-	if !matched {
-		return toolError(fmt.Sprintf("mcp tool %q is no longer permitted by policy on server %s", remoteTool, row.ID)), false
-	}
-	serverLabel := propString(row, "label")
-	if serverLabel == "" {
-		serverLabel = prefix
-	}
-	timeoutSec := intFrom(pol["timeoutSeconds"])
-	if timeoutSec <= 0 {
-		timeoutSec = mcpDefaultTimeoutSec
-	}
-	tool := &resolvedMCPTool{
-		wireName:       mcpToolName(prefix, rt.Name),
-		serverID:       row.ID,
-		serverLabel:    serverLabel,
-		remoteName:     rt.Name,
-		description:    rt.Description,
-		effect:         effect,
-		approval:       approval,
-		maxResultBytes: intFrom(pol["maxResultBytes"]),
-		timeoutSeconds: timeoutSec,
-	}
-	return l.dispatchMCPTool(ctx, run, tool, args)
+	return l.callMCPTool(ctx, row, tool, args)
 }
 
 // reportApproval writes an approval's outcome in one transaction: its end
@@ -481,8 +480,16 @@ func (ds *dataset) reportApproval(ctx context.Context, row *erow, actor substrat
 		env["ok"] = ok
 		props["finishedAt"] = props["reportedAt"]
 		if ok {
-			env["output"] = parsed["output"]
-			props["output"] = parsed["output"]
+			output := parsed["output"]
+			if parsed["truncated"] == true {
+				// The result cap replaces the entire output envelope.
+				output = parsed
+			}
+			env["output"] = output
+			props["output"] = output
+			if launch, ok := savedDesktop(row.Props, output); ok {
+				props[propDesktopExpiresAt] = launch.ExpiresAt.UTC().Format(time.RFC3339Nano)
+			}
 		} else {
 			msg, _ := parsed["error"].(string)
 			if msg == "" {
@@ -553,6 +560,11 @@ func (ds *dataset) settleInterruptedApprovals(ctx context.Context) error {
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 	for _, row := range rows {
+		// A stop only discards this session. It is safe to retry after a
+		// restart, even when the launch was reported before the stop.
+		if propString(row, propDesktopStop) == desktopStopRequested {
+			ds.queueDesktopStop(row.ID)
+		}
 		if propString(row, "reportedAt") != "" {
 			continue
 		}

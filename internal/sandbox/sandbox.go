@@ -116,6 +116,9 @@ func ParseMode(s string) (Mode, error) {
 // is skipped rather than failing the launch, because the interpreter and
 // toolchain prefixes differ across images.
 type Policy struct {
+	// IsolatedScript is a one-shot offline shell. It always requires both
+	// confinement layers and cannot outlive its process group.
+	IsolatedScript    bool     `json:"isolatedScript,omitempty"`
 	Outside           bool     `json:"outside,omitempty"`
 	Hosts             []string `json:"hosts,omitempty"`
 	ProxyAddress      string   `json:"proxyAddress,omitempty"`
@@ -160,7 +163,7 @@ type Policy struct {
 	// Wrap refuses a policy carrying it on a host that cannot enforce it.
 	EgressOnly []netip.Prefix `json:"egressOnly,omitempty"`
 	// NoFile, FileSize bound the cheap things rlimits actually bound well.
-	// RLIMIT_AS and RLIMIT_NPROC are deliberately absent: AS counts virtual
+	// Ordinary functions omit RLIMIT_AS and RLIMIT_NPROC. AS counts virtual
 	// address space, which the Go runtime and CPython reserve far more of than
 	// they commit, and NPROC is per-UID: a child's NPROC limit is charged
 	// against the SUBSTRATE's process count, so it would starve the server
@@ -482,6 +485,14 @@ func (c *Confiner) Degraded() bool { return c.report.Degraded(c.mode) }
 // than a broken one, which is why ModeEnforce returns the error instead of
 // relying on the caller to notice.
 func (c *Confiner) Wrap(cmd *exec.Cmd, p Policy) error {
+	if p.IsolatedScript {
+		if c.mode == ModeOff || !c.report.FS() || !c.report.Seccomp {
+			return fmt.Errorf("sandbox: isolated scripts require Landlock and seccomp")
+		}
+		if p.Network || p.NotifyConnect || p.Outside {
+			return fmt.Errorf("sandbox: isolated scripts must be offline")
+		}
+	}
 	if p.Outside && !p.UnconfinedOutside && (c.mode == ModeOff || !c.report.FS() || !c.report.Seccomp || !c.report.ConnectGate) {
 		return fmt.Errorf("sandbox: outside code requires confinement")
 	}

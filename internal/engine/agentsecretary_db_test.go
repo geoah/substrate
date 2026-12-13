@@ -86,7 +86,7 @@ func TestSecretaryTakesTheGoogleToolsAlone(t *testing.T) {
 	if len(reqs) != 1 {
 		t.Fatalf("the secretary ran %d turns, want 1", len(reqs))
 	}
-	if got := toolNamesSent(t, reqs[0]); !slices.Equal(got, []string{"query", "gmail_search"}) {
-		t.Fatalf("the secretary's tools = %v, want query and the Google provider's offered tool alone", got)
+	if got := toolNamesSent(t, reqs[0]); !slices.Equal(got, []string{"query", "threadtask", "gmail_search"}) {
+		t.Fatalf("the secretary's tools = %v, want query, threadtask and only the Google provider's offered tool", got)
 	}
 }

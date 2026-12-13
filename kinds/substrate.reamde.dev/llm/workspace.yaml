@@ -1,0 +1,29 @@
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/llm/workspace
+data:
+  authority: substrate.reamde.dev
+  package: llm
+  description: >-
+    The durable link between a conversation and the environment that carries
+    out its work.
+  purpose: internal
+  names:
+    singular: workspace
+  displayTemplate: "{agent} on {environment}"
+  properties:
+    environment:
+      type: reference
+      kind: substrate.reamde.dev/llm/environment
+      required: true
+      description: where the work runs
+    thread:
+      type: reference
+      kind: substrate.reamde.dev/llm/thread
+      required: true
+      description: the root conversation
+    agent:
+      type: reference
+      kind: substrate.reamde.dev/core/agent
+      required: true
+      description: the agent that uses this workspace

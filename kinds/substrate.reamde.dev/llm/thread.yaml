@@ -26,7 +26,8 @@ data:
   # settled the run, from a closed set (decision record 0315).
   # version 22: `liveProvider`, `liveModel`, `liveVoice` and `voiceDate`
   # for live voice sessions sharing chat threads.
-  version: 22
+  # Version 23 adds tool review choices for chat.
+  version: 23
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -46,6 +47,14 @@ data:
     - properties:
         - status
   properties:
+    autonomy:
+      type: enum
+      values:
+        - default
+        - ask
+        - read
+        - auto
+      description: how the owner wants this conversation to review tool calls
     # Whose rules hold the work this record stands for (decision record
     # 0276), written by the engine alone: a run's thread at each turn's
     # claim; a message, an ask or an approval as the run writes it; and each

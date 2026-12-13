@@ -1,0 +1,44 @@
+package engine
+
+import (
+	"errors"
+	"reflect"
+	"testing"
+
+	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/vocabulary"
+)
+
+func TestChatEffortOnlyChangesWorkLimits(t *testing.T) {
+	t.Parallel()
+	declared := vocabulary.AgentBudgets{
+		MaxTurns: 32, MaxToolCalls: 96, DeadlineSeconds: 600, Depth: 2, MaxParallelTools: 4,
+		HighEffortMaxTurns: 64, HighEffortMaxToolCalls: 256, SpendCentsPerDay: new(300),
+	}
+	ag := &vocabulary.Agent{Budgets: declared, Params: map[string]any{"reasoningEffort": "low"}, Emit: []string{"~/notes/note"}}
+	for _, tc := range []struct {
+		effort                string
+		turns, calls, seconds int
+	}{
+		{"", 32, 96, 600},
+		{"low", 4, 12, 120},
+		{"medium", 16, 48, 600},
+		{"high", 64, 256, 600},
+	} {
+		got, err := chatEffort(ag, tc.effort)
+		want := *ag
+		want.Budgets.MaxTurns, want.Budgets.MaxToolCalls, want.Budgets.DeadlineSeconds = tc.turns, tc.calls, tc.seconds
+		if err != nil || !reflect.DeepEqual(got, &want) || ag.Budgets != declared {
+			t.Fatalf("effort %q = %+v, error %v, original %+v", tc.effort, got, err, ag.Budgets)
+		}
+	}
+	ag.Budgets = vocabulary.AgentBudgets{MaxTurns: 1, MaxToolCalls: 2, DeadlineSeconds: 30}
+	for _, effort := range []string{"low", "medium", "high"} {
+		if got, err := chatEffort(ag, effort); err != nil || got.Budgets != ag.Budgets {
+			t.Fatalf("%s widened a limit without an explicit grant: %+v, %v", effort, got, err)
+		}
+	}
+	if _, err := chatEffort(ag, "unlimited"); !errors.Is(err, substrate.ErrValidation) {
+		t.Fatalf("unrecognized effort: %v", err)
+	}
+}

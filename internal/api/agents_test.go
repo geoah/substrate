@@ -250,11 +250,11 @@ func TestChatCarriesTheTimezoneAndTheContextRecords(t *testing.T) {
 	env := newStubEnv(t, chat)
 	paths := []string{"ada.example.com/tasks/task/q4-budget", "ada.example.com/people/person/grace"}
 	rec := env.do(t, http.MethodPost, helperChatPath, stubToken, map[string]any{
-		"thread": "th1", "message": "what is due?", "timezone": "Europe/London", "context": paths,
+		"thread": "th1", "message": "what is due?", "timezone": "Europe/London", "context": paths, "effort": "high",
 	})
 	wantStatus(t, rec, http.StatusOK)
-	want := substrate.ChatInput{Thread: "th1", Message: "what is due?", Timezone: "Europe/London", Context: paths}
-	if chat.got.Thread != want.Thread || chat.got.Message != want.Message || chat.got.Timezone != want.Timezone ||
+	want := substrate.ChatInput{Thread: "th1", Message: "what is due?", Timezone: "Europe/London", Context: paths, Effort: "high"}
+	if chat.got.Thread != want.Thread || chat.got.Message != want.Message || chat.got.Timezone != want.Timezone || chat.got.Effort != want.Effort ||
 		strings.Join(chat.got.Context, " ") != strings.Join(want.Context, " ") {
 		t.Fatalf("the engine got %+v, want %+v", chat.got, want)
 	}

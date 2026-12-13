@@ -1,10 +1,10 @@
 # Context compaction for the agent loop
 
-Status: phase 1 merged in #748 (`internal/engine/agentcompaction.go`);
-phases 2 and 3 are not built. Tracks issue #76. The storage choice is
+Phases 1 and 2 are implemented in `internal/engine/agentcompaction.go`.
+Phase 3 remains optional. Tracks issue #76. The storage choice is
 [decision 0138](../decisions/0138-a-compacted-thread-keeps-its-rows-and-replays-a-summary-message-over-the-range-it-covers.md).
 
-## The problem
+## The original problem
 
 A continued thread replays its whole prose history on every continuation
 (`loadHistory`, `internal/engine/agentloop.go`). Nothing bounds that history:
@@ -288,13 +288,13 @@ call, or empty content rejects the summary. A partial summary is never saved.
    `internal/engine/agentcompaction_db_test.go` on a scripted `fakeLLM`
    (compaction at settle and at open, a pending ask kept raw, a truncated
    summary rejected, an overflow retried once).
-2. **In-run pressure**: clear old tool results in the in-memory list when the
-   last `PromptTokens` crosses the threshold (keep the last 3 tool uses,
-   replace older content with a one-line placeholder; rows untouched). On the
-   Anthropic wire this can be `clear_tool_uses_20250919` server-side instead:
-   one `context_management.edits` entry, sent with the
-   `context-management-2025-06-27` beta header, added to the request body
-   `internal/llm/anthropic.go` builds.
+2. **In-run pressure** (built). Estimate the next request after a tool batch,
+   including newly loaded tool definitions. When it crosses the threshold,
+   replace older successful read results with a short notice in the request.
+   Keep the latest batch and the recent token window intact. Preserve the
+   stored rows, signed reasoning and every call/result pair. A first user
+   turn with no older turns to summarize can recover from an overflow this way.
+   `TestCompactionDuringToolRun` exercises both paths.
 3. **Native summarizer on Anthropic** (optional): let the Anthropic adapter
    summarize with on-demand compaction (the `compact-2026-09-04` beta). The
    adapter speaks the Messages API on net/http, so this adds the compaction
@@ -306,10 +306,9 @@ call, or empty content rejects the summary. A partial summary is never saved.
 
 ## Open decisions
 
-- Should in-run tool work be summarized into a row that later continuations
-  replay? Today tool exchanges are dropped from replay on purpose ("audit,
-  not context"). A phase 2 in-run summary row would change that and carry
-  tool findings forward. Recommend yes, as a separate decision record.
+- [Decision 0201](../decisions/0201-a-continued-thread-replays-its-tool-exchanges.md)
+  makes stored tool results part of replay by default. Phase 2 keeps those
+  results available for replay and for the persistent summarizer.
 - Decided 2026-09-28 (decision 0138): the summarizer is the thread's own
   model (pi, adk-go). Add `compaction.model` for a cheaper one only if cost
   shows up.

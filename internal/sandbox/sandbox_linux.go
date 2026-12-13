@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"runtime"
 	"sync"
+	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -101,9 +103,44 @@ func stubMain(encoded string, argv []string) {
 	if err != nil {
 		dief("resolve %s: %v", argv[0], err)
 	}
-	if err := unix.Exec(target, argv, os.Environ()); err != nil {
-		dief("exec %s: %v", target, err)
+	if p.IsolatedScript {
+		err = execScript(target, argv, os.Environ())
+	} else {
+		err = unix.Exec(target, argv, os.Environ())
 	}
+	dief("exec %s: %v", target, err)
+}
+
+// The Go stub reserves more virtual memory than a script may use. Lowering
+// RLIMIT_AS before preparing exec can make the next heap allocation fatal.
+// Marshal everything first, then set the limit and exec on the locked thread
+// without allocating or handing control back to the scheduler.
+func execScript(target string, argv, env []string) error {
+	path, err := syscall.BytePtrFromString(target)
+	if err != nil {
+		return err
+	}
+	args, err := syscall.SlicePtrFromStrings(argv)
+	if err != nil {
+		return err
+	}
+	vars, err := syscall.SlicePtrFromStrings(env)
+	if err != nil {
+		return err
+	}
+	var lim unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_AS, &lim); err != nil {
+		return err
+	}
+	lim.Max = min(lim.Max, 512<<20)
+	lim.Cur = min(lim.Cur, lim.Max)
+	_, _, errno := syscall.RawSyscall6(unix.SYS_PRLIMIT64, 0, unix.RLIMIT_AS, uintptr(unsafe.Pointer(&lim)), 0, 0, 0)
+	if errno != 0 {
+		return errno
+	}
+	_, _, errno = syscall.RawSyscall(unix.SYS_EXECVE, uintptr(unsafe.Pointer(path)),
+		uintptr(unsafe.Pointer(&args[0])), uintptr(unsafe.Pointer(&vars[0])))
+	return errno
 }
 
 // dief reports a confinement failure on stderr, where the runner's capped
@@ -175,7 +212,7 @@ func (c *Confiner) wrap(cmd *exec.Cmd, p Policy) error {
 		p.ReadExec, p.ReadOnly, p.ReadWrite = nil, nil, nil
 	}
 	// enforce means the CHILD refuses too, not just the boot probe.
-	p.Require = c.mode == ModeEnforce || (p.Outside && !p.UnconfinedOutside)
+	p.Require = c.mode == ModeEnforce || p.IsolatedScript || (p.Outside && !p.UnconfinedOutside)
 	// The connect gate needs a live seccomp layer to install its notify filter.
 	// Without seccomp there is nothing to service, so drop it rather than set up
 	// a socket the stub can never send on (which would hang Serve). Under
@@ -231,6 +268,20 @@ func applyRlimits(p Policy) error {
 	// config secrets it was handed, to disk outside its work dir.
 	if err := setRlimit(unix.RLIMIT_CORE, 0); err != nil {
 		return err
+	}
+	// Short-lived shells can live under a much smaller address-space ceiling
+	// than the ordinary function toolchains. These are per-process limits.
+	// The worker's cgroup bounds aggregate CPU, memory and process count.
+	if p.IsolatedScript {
+		if err := setRlimit(unix.RLIMIT_CPU, 25); err != nil {
+			return err
+		}
+		// execScript installs RLIMIT_AS immediately before execve.
+		// The script worker runs with a dedicated unprivileged uid. This
+		// backstop counts every task under that uid, even in another pod.
+		if err := setRlimit(unix.RLIMIT_NPROC, 512); err != nil {
+			return err
+		}
 	}
 	if p.NoFile > 0 {
 		if err := setRlimit(unix.RLIMIT_NOFILE, p.NoFile); err != nil {

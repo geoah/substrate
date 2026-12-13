@@ -25,12 +25,15 @@ import (
 )
 
 var oneCheckSkips = map[string]string{
+	"agenttask.go:dispatchThreadTask":               "exempt (conversation): only the caller's own task checkpoints and artifacts in this thread",
+	"agentenvironment.go:recordWorkspace":           "exempt (conversation): the workspace, task checkpoint and bounded tool output of a registered environment",
 	"actors.go:disableActor":                        "internal: an app's actor record disabled when its last token goes",
 	"devices.go:DeletePushDevice":                   "internal: a device the push relay refused, deleted only while it holds the key that send carried",
 	"pushsignals.go:pushRead":                       "internal: push's rechecks, a read-only snapshot that writes nothing",
 	"devices.go:sweepDevices":                       "internal: the devices of tokens past their expiry, deleted by the sweep",
 	"actors.go:ensureActor":                         "internal: the actor record of a hand that writes, the system's bookkeeping",
 	"agentcompaction.go:extendLease":                "exempt (conversation): a thread's lease, extended while its compaction runs",
+	"agentdesktop.go:recordDesktopStop":             "exempt (conversation): the outcome of stopping the offline desktop on its launch approval",
 	"agentdecision.go:putThreadSystemRowID":         "exempt (conversation): a decision's resolution row in its thread",
 	"agentjobs.go:endJob":                           "exempt (conversation): a job's tool row ended, and its report",
 	"agentjobs.go:stopIdleThread":                   "internal: a stopped idle thread's settlement and its jobs', after mayContinue admitted the hand that stops it",

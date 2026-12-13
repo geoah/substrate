@@ -191,6 +191,8 @@ func (vs *voiceSession) voiceToolTx(fn func(ctx context.Context, t *txn, threadP
 	})
 }
 
+var errVoiceToolReview = errors.New("this thread requires review in chat")
+
 func (vs *voiceSession) persistVoiceToolStart(callID, name, callable string, args map[string]any) error {
 	argsJSON := "{}"
 	if len(args) > 0 {
@@ -222,8 +224,18 @@ func (vs *voiceSession) persistVoiceToolStart(callID, name, callable string, arg
 			return err
 		}
 		row, err := t.loadRow(eref{Kind: typeThread, ID: vs.threadID}, true)
-		if err != nil || row == nil || row.DeletedAt != nil {
+		if err != nil {
 			return err
+		}
+		if row == nil || row.DeletedAt != nil {
+			return substrate.ErrNotFound
+		}
+		// Fast voice reads and device actions bypass the main loop.
+		// Where review is due, roll back this start and use the ordinary
+		// chat path. Keep the person's pending decisions accessible.
+		read := name == "query" || name == "neighborhood"
+		if name != "list_pending_approvals" && needsReview(propString(row, "autonomy"), read, false) {
+			return errVoiceToolReview
 		}
 		existingCalls, _ := anyFloat(row.Props["toolCalls"])
 		patchProps := map[string]any{"toolCalls": int(existingCalls) + 1}
@@ -311,6 +323,9 @@ func (vs *voiceSession) runDirectVoiceTool(ctx context.Context, call live.ToolCa
 		vs.emitToolProgress(call.ID, ev)
 	}()
 	if err := vs.persistVoiceToolStart(call.ID, call.Name, callable, call.Args); err != nil {
+		if errors.Is(err, errVoiceToolReview) {
+			return map[string]any{"error": "This chat requires tool review. The tool did not run. Use ask_moss if available or continue in chat."}
+		}
 		return map[string]any{"error": "Could not save the tool request. The tool did not run."}
 	}
 	start := vs.ds.svc.now()
@@ -586,7 +601,11 @@ func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, e
 		}
 		note := "[System question %s: %s. Ask the owner concisely.]"
 		if kind == vocabulary.KindLLMApproval {
-			note = "[System approval request %s: %s. Briefly read this request aloud to the owner and ask for an explicit yes to approve or no to deny.]"
+			if voiceScriptApproval(props) {
+				note = "[System approval request %s: %s Direct the owner to the card. Do not ask for spoken approval.]"
+			} else {
+				note = "[System approval request %s: %s. Briefly read this request aloud to the owner and ask for an explicit yes to approve or no to deny.]"
+			}
 		}
 		if err := vs.sendUpstreamSystemNote(fmt.Sprintf(note, id, summary)); err == nil {
 			vs.gate.markAnnounced(id)

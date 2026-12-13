@@ -4,6 +4,8 @@ import { Link } from "@tanstack/react-router"
 import { ChevronRightIcon, PlusIcon } from "lucide-react"
 
 import { IdText } from "@/components/identity/id-text"
+import { StageTag } from "@/components/nav/stage-tag"
+import { stageNote } from "@/lib/stage"
 import { SectionHead } from "@/components/identity/section-head"
 import {
   ProviderLogo,
@@ -41,6 +43,7 @@ interface MCPListRow {
 }
 
 function MCPRow({ row, technical }: { row: MCPListRow; technical: boolean }) {
+  const sandbox = row.presetId === "sandbox"
   const standing = mcpServerStanding(row.record, row.preset)
   const info = mcpBrandInfo(row.presetId, row.name)
   const details = row.record ? mcpServerDetails(row.record) : undefined
@@ -69,6 +72,9 @@ function MCPRow({ row, technical }: { row: MCPListRow; technical: boolean }) {
               className="font-semibold outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"
             >
               {row.name}
+              {sandbox && (
+                <span className="sr-only"> ({stageNote("alpha")})</span>
+              )}
             </Link>
           ) : (
             <Link
@@ -77,20 +83,34 @@ function MCPRow({ row, technical }: { row: MCPListRow; technical: boolean }) {
               className="font-semibold outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"
             >
               {row.name}
+              {sandbox && (
+                <span className="sr-only"> ({stageNote("alpha")})</span>
+              )}
             </Link>
           )}
-          {details && (
+          {sandbox && <StageTag stage="alpha" />}
+          {!sandbox && details && (
             <span className="text-[12px] [overflow-wrap:anywhere] text-faint">
               {details.url}
             </span>
           )}
         </div>
-        {row.description && (
-          <p className="text-[13px] text-muted-foreground">{row.description}</p>
+        {sandbox ? (
+          <p className="text-[13px] text-muted-foreground">
+            Run code in an isolated environment.
+          </p>
+        ) : (
+          row.description && (
+            <p className="text-[13px] text-muted-foreground">
+              {row.description}
+            </p>
+          )
         )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
           <span className={cn(lineToneClass, "[overflow-wrap:anywhere]")}>
-            {standing.line}
+            {sandbox && standing.tone === "attention"
+              ? "Check the sandbox connection"
+              : standing.line}
           </span>
           {technical && <IdText value={row.idText} />}
         </div>

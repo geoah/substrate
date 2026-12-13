@@ -63,14 +63,13 @@ func WithoutScopes(ctx context.Context) context.Context {
 	return context.WithValue(ctx, scopesKey{}, nil)
 }
 
-// A DECISION mark names the one change request an app's token may decide
-// under a `decide:` scope (decision 0195). The API sets it after it has held
-// the request to the grant, and the engine's owner-only gates on accepting a
-// change request open for that record alone: everything else the write
-// touches is still held to the scoped mark.
+// A DECISION mark names the one change request or tool approval an app
+// may decide (decision 0195). The API sets it only after checking the
+// record against the app's decide: or agents: scope. The rest of the
+// write remains scoped.
 type decisionKey struct{}
 
-// WithDecision marks ctx as deciding the change request at path,
+// WithDecision marks ctx as deciding the record at path,
 // `<kind>/<id>`.
 func WithDecision(ctx context.Context, path string) context.Context {
 	return context.WithValue(ctx, decisionKey{}, path)

@@ -671,8 +671,8 @@ type txn struct {
 	// scoped is true when an app's token stands behind the request
 	// (substrate.ScopesFrom): the gates an app's token alone meets read it.
 	scoped bool
-	// decides is the change request an app's token may decide under a
-	// `decide:` scope (substrate.DecisionFrom), "" otherwise; deciding is
+	// decides names the change request or approval reached through the
+	// app's scopes (substrate.DecisionFrom), "" otherwise. deciding is
 	// set once the decided transition is admitted, for the accept's own
 	// materialization (decision 0195).
 	decides  string

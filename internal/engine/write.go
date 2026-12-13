@@ -999,6 +999,9 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 	if err := t.guardRetentionWrite(sp); err != nil {
 		return nil, err
 	}
+	if err := t.guardEnvironmentWrite(sp); err != nil {
+		return nil, err
+	}
 	// An `agentbudget` override is one live record per agent
 	// (agentbudget.go).
 	if err := t.guardAgentBudgetWrite(sp); err != nil {
@@ -1451,6 +1454,13 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 		return nil, err
 	}
 
+	if sp.ty.Identity == vocabulary.KindLLMMCPServer {
+		accepted, err = stampMCPGrantBinding(before, row, sp.resurrect, accepted)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	// The record lands through the fold, as a delta carrying its values: the
 	// same effect the changelog entry below will hold, applied by the same function a
 	// rebuild replays it with (fold.go). `force` is the annotation change that
@@ -1839,6 +1849,16 @@ func (t *txn) installedCode() bool {
 // could open. A person accepting a request installed code proposed is the
 // person's hand, and lands.
 func (t *txn) refuseInstalledPolicyWrite(kind string, op substrate.Op) error {
+	switch kind {
+	case vocabulary.KindLLMGrant, vocabulary.KindLLMEnvironment:
+		if !t.personalAgentDecision() {
+			return fmt.Errorf("%w: only the owner can change environments and grants", substrate.ErrForbidden)
+		}
+	case vocabulary.KindLLMWorkspace, vocabulary.KindLLMTask, vocabulary.KindLLMArtifact:
+		if !t.exempts(kind) && (op != substrate.OpDelete || t.installedCode() || t.scoped || !substrate.IsPerson(t.actor)) {
+			return fmt.Errorf("%w: workspace history is recorded by the engine", substrate.ErrForbidden)
+		}
+	}
 	if kind != vocabulary.KindRecordPatchPolicy || !t.installedCode() {
 		return nil
 	}
@@ -1846,12 +1866,11 @@ func (t *txn) refuseInstalledPolicyWrite(kind string, op substrate.Op) error {
 		substrate.ErrForbidden, kind, op, t.actor)
 }
 
-// decidesOn reports whether this write is an app's decision on the change
-// request its `decide:` scope reaches: a patch of exactly the record the API
-// named after holding it to the grant (decision 0195).
+// decidesOn permits only a patch of the exact request or approval the
+// API checked against the app's grant (decision 0195).
 func (t *txn) decidesOn(sp *applySpec) bool {
 	return t.scoped && t.decides != "" && sp.op == substrate.OpPatch &&
-		sp.ty.Identity == vocabulary.KindRecordPatchRequest &&
+		(sp.ty.Identity == vocabulary.KindRecordPatchRequest || sp.ty.Identity == vocabulary.KindLLMApproval) &&
 		t.decides == vocabulary.RecordPath(sp.ty.Identity, sp.id)
 }
 

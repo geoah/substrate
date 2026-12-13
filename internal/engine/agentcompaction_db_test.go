@@ -18,6 +18,7 @@ import (
 
 	"github.com/geoah/substrate/internal/llm"
 	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/vocabulary"
 )
 
 const compactor = crewPackage + "/compactor"
@@ -471,24 +472,24 @@ func TestARetriedCompletionsSummedPromptDoesNotCompactTheThread(t *testing.T) {
 			if err != nil {
 				return
 			}
-			partial := head + `,"usage":{"input_tokens":500,"output_tokens":5}`
+			partial := head + `,"usage":{"input_tokens":1000,"output_tokens":5}`
 			_, _ = fmt.Fprintf(buf, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nRetry-After-Ms: 0\r\nContent-Length: %d\r\n\r\n%s",
 				len(partial)+1000, partial)
 			_ = buf.Flush()
 			_ = conn.Close()
 		default:
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprint(w, head+`,"usage":{"input_tokens":500,"output_tokens":5}}`)
+			_, _ = fmt.Fprint(w, head+`,"usage":{"input_tokens":1000,"output_tokens":5}}`)
 		}
 	}))
 	t.Cleanup(srv.Close)
-	// The window is 1000 with the threshold at 800: one attempt's 500 is under
-	// it, the two attempts' 1000 over it.
+	// Leave room for the tool definitions. A single 1000-token attempt
+	// fits below the 1800-token threshold. Their sum still exceeds it.
 	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
 		Kind: typeProvider, ID: "compactllm",
 		Properties: map[string]any{
 			"wire": "anthropic", "baseURL": srv.URL, "apiKey": "row-key-compactllm",
-			"pricing": []any{map[string]any{"model": "compact", "inputPer1M": "1", "outputPer1M": "5", "contextWindow": 1000}},
+			"pricing": []any{map[string]any{"model": "compact", "inputPer1M": "1", "outputPer1M": "5", "contextWindow": 2000}},
 		},
 	}); err != nil {
 		t.Fatalf("put llm/provider row compactllm: %v", err)
@@ -522,5 +523,70 @@ func TestARetriedCompletionsSummedPromptDoesNotCompactTheThread(t *testing.T) {
 	}
 	if rows := summaryRows(compactionRows(t, ds, res.Thread)); len(rows) != 0 {
 		t.Fatalf("the thread holds %d summary rows, want none", len(rows))
+	}
+}
+
+// An agent on its first user turn has no history to summarize. Both the
+// proactive check and the one overflow retry can still make room, without
+// dropping a tool pair, paying for a summary or re-running a read.
+func TestCompactionDuringToolRun(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds := openInternalDataset(t)
+	fake := newFakeLLM(t)
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+		Kind: typeProvider, ID: "pressurellm", Properties: map[string]any{
+			"wire": "openai", "baseURL": fake.srv.URL, "apiKey": "row-key-pressurellm",
+			"pricing": []any{map[string]any{"model": "pressure", "inputPer1M": "1", "outputPer1M": "5", "contextWindow": 10000}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const pkg = "pressure.example.dev/research"
+	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
+		vocabulary.PackageManifest(pkg, 0),
+		vocabulary.AgentManifest(pkg, "helper", map[string]any{
+			"description": "research", "prompt": "Read the contacts.", "provider": "pressurellm", "model": "pressure",
+			"tools":       []any{map[string]any{"function": vocabulary.HostFunctionQuery}},
+			"permissions": map[string]any{"reads": map[string]any{"kinds": []any{vocabulary.KindContact}}},
+			"budgets":     map[string]any{"maxTurns": 3, "maxToolCalls": 2},
+			"compaction":  map[string]any{"reserveTokens": 2000, "keepRecentTokens": 40},
+		}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+		Kind: vocabulary.KindContact, Properties: map[string]any{"name": "Lea " + hundred},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	query := []fakeCall{{"query", `{"first":1}`}}
+	for _, overflow := range []bool{false, true} {
+		before := len(fake.requestsOf("pressure"))
+		fake.script("pressure", fakeTurn{calls: query})
+		wantRequests := 3
+		if overflow {
+			fake.script("pressure", fakeTurn{calls: query}, fakeTurn{status: 400, errBody: overflowBody})
+			wantRequests++
+		} else {
+			fake.script("pressure", fakeTurn{calls: query, promptTokens: 7999})
+		}
+		fake.script("pressure", fakeTurn{content: "done"})
+		res, err := ds.CallAgent(ctx, pkg+"/helper", "research")
+		if err != nil || res.Status != threadOK || res.Turns != 3 || res.ToolCalls != 2 {
+			t.Fatalf("overflow=%v: result %+v, err %v", overflow, res, err)
+		}
+		reqs := fake.requestsOf("pressure")[before:]
+		if len(reqs) != wantRequests {
+			t.Fatalf("overflow=%v: got %d requests, want %d", overflow, len(reqs), wantRequests)
+		}
+		first := requestMessages(reqs[1])
+		last := requestMessages(reqs[len(reqs)-1])
+		rows := toolRowsOf(t, ds, res.Thread)
+		if len(first) != 4 || len(last) != 6 || len(rows) != 2 || rows[0]["ok"] != true || rows[1]["ok"] != true ||
+			first[3]["content"] != rows[0]["content"] || last[3]["content"] != omittedReadResult ||
+			last[5]["content"] != rows[1]["content"] || !strings.Contains(msgText(first[3]), "Lea") {
+			t.Fatalf("overflow=%v: first %v, final %v, rows %v", overflow, first, last, rows)
+		}
 	}
 }

@@ -1,0 +1,379 @@
+package agentgithub
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+)
+
+const (
+	taskID     = "0123456789abcdef0123456789abcdef"
+	branch     = "substrate/" + taskID
+	baseSHA    = "1111111111111111111111111111111111111111"
+	headSHA    = "2222222222222222222222222222222222222222"
+	repository = "org/project"
+	prefix     = "/repos/" + repository
+)
+
+func source() Files {
+	return Files{
+		".env.sample": {Data: []byte{}},
+		"pkg.txt":     {Data: []byte("abc")},
+		"pkg/run":     {Data: []byte("echo ok\n"), Executable: true},
+	}
+}
+
+func TestGitTreeAndWorkspaceLimits(t *testing.T) {
+	t.Parallel()
+	// Computed with git hash-object on each nested tree. Git sorts
+	// pkg.txt before pkg/ even though "pkg" alone sorts before "pkg.txt".
+	if got := treeID(source()); got != "22b0ae04e39b0230aa17e35ab9ffb638592a1094" {
+		t.Fatalf("git tree = %s", got)
+	}
+	if err := Validate(Files{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{".", "", "a//b", "a/../b", "/file", "x\\y", "file:stream", "a\x00b", ".GiT/HEAD", "x/.git/a", "x/ .git", "a\r", "b\u202efile", "d/.", strings.Repeat("a", 256)} {
+		if ValidPath(p) {
+			t.Errorf("accepted %q", p)
+		}
+	}
+	if !ValidPath("λ/.example/pkg.txt") {
+		t.Error("rejected an ordinary path")
+	}
+	many := Files{}
+	for i := range MaxFiles + 1 {
+		many[fmt.Sprintf("file-%d", i)] = File{}
+	}
+	large := Files{}
+	data := make([]byte, MaxFileBytes)
+	for i := range MaxTotalBytes/MaxFileBytes + 1 {
+		large[fmt.Sprintf("file-%d", i)] = File{Data: data}
+	}
+	for _, files := range []Files{many, large, {"x": {Data: make([]byte, MaxFileBytes+1)}}, {"a": {}, "a/b/c": {}}} {
+		if err := Validate(files); err == nil {
+			t.Error("accepted a conflicting or oversized workspace")
+		}
+	}
+}
+
+// api records writes and can lose their responses independently of the
+// resulting server state. It never opens a network connection.
+type api struct {
+	mu         sync.Mutex
+	t          *testing.T
+	wantToken  string
+	files      Files
+	after      Files
+	counts     map[string]int
+	remoteHead string
+	pulls      []pull
+	fault      func(*http.Request, string) (int, any)
+}
+
+func setup(t *testing.T) (*Client, *api) {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "access")
+	if err := os.WriteFile(file, []byte("test-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client, err := New(repository, "main", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := &api{
+		t: t, files: source(), counts: map[string]int{}, pulls: []pull{}, wantToken: "test-token",
+		after: Files{
+			"pkg.txt": {Data: []byte("abc"), Executable: true},
+			"pkg/run": {Data: []byte("echo changed\n"), Executable: true},
+			"image":   {Data: []byte{0xff, 0}},
+		},
+	}
+	client.http.Transport = api
+	return client, api
+}
+
+func (a *api) RoundTrip(r *http.Request) (*http.Response, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if r.URL.Scheme != "https" || r.URL.Host != "api.github.com" || !strings.HasPrefix(r.URL.Path, prefix+"/") ||
+		r.Header.Get("Authorization") != "Bearer "+a.wantToken || r.Header.Get("X-GitHub-Api-Version") == "" {
+		a.t.Error("request destination, token or GitHub API version was wrong")
+	}
+	key := r.Method + " " + strings.TrimPrefix(r.URL.Path, prefix)
+	a.counts[key]++
+	code, data := a.respond(r, key)
+	if code == 0 {
+		return nil, fmt.Errorf("lost response, %s", a.wantToken)
+	}
+	body, err := json.Marshal(data)
+	if err != nil {
+		return nil, err
+	}
+	res := &http.Response{
+		StatusCode: code, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(body)), Request: r,
+	}
+	if code == http.StatusFound {
+		res.Header.Set("Location", "https://another.example/test")
+	}
+	return res, nil
+}
+
+func (a *api) respond(r *http.Request, key string) (int, any) {
+	if a.fault != nil {
+		if code, value := a.fault(r, key); code >= 0 {
+			return code, value
+		}
+	}
+	switch key {
+	case "GET /git/ref/heads/main":
+		return 200, reference{Ref: "refs/heads/main", Object: object{SHA: baseSHA, Type: "commit"}}
+	case "GET /git/commits/" + baseSHA:
+		return 200, commit{SHA: baseSHA, Tree: object{SHA: treeID(a.files)}}
+	case "GET /git/trees/" + treeID(a.files):
+		if r.URL.Query().Get("recursive") != "1" {
+			a.t.Error("missing recursive tree query")
+		}
+		entries := []entry{{Type: "tree", Mode: "040000", Path: "pkg", SHA: "a45290815127e6d2dc05aad30c75e4ae16006752"}}
+		for path, f := range a.files {
+			entries = append(entries, entry{Type: "blob", Path: path, Mode: f.mode(), SHA: hex.EncodeToString(objectID("blob", f.Data)), Size: new(len(f.Data))})
+		}
+		return 200, map[string]any{"sha": treeID(a.files), "tree": entries, "truncated": false}
+	case "GET /pulls":
+		want := url.Values{"head": {"org:" + branch}, "state": {"all"}, "per_page": {"2"}}
+		if !reflect.DeepEqual(r.URL.Query(), want) {
+			a.t.Errorf("wrong lookup query %v", r.URL.Query())
+		}
+		return 200, a.pulls
+	case "GET /git/ref/heads/" + branch:
+		if a.remoteHead == "" {
+			return 404, nil
+		}
+		return 200, reference{Ref: "refs/heads/" + branch, Object: object{SHA: a.remoteHead, Type: "commit"}}
+	case "GET /git/commits/" + headSHA:
+		return 200, a.head()
+	case "POST /git/blobs":
+		a.checkBody(r, map[string]string{"content": "/wA=", "encoding": "base64"})
+		return 201, object{SHA: hex.EncodeToString(objectID("blob", a.after["image"].Data))}
+	case "POST /git/trees":
+		a.checkBody(r, map[string]any{"tree": []map[string]string{
+			{"path": "image", "type": "blob", "mode": "100644", "sha": hex.EncodeToString(objectID("blob", a.after["image"].Data))},
+			{"path": "pkg.txt", "type": "blob", "mode": "100755", "sha": "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f"},
+			{"path": "pkg/run", "type": "blob", "mode": "100755", "content": "echo changed\n"},
+		}})
+		return 201, object{SHA: treeID(a.after)}
+	case "POST /git/commits":
+		a.checkBody(r, map[string]any{"message": "change", "tree": treeID(a.after), "parents": []string{baseSHA}})
+		return 201, a.head()
+	case "POST /git/refs":
+		a.checkBody(r, map[string]string{"ref": "refs/heads/" + branch, "sha": headSHA})
+		a.remoteHead = headSHA
+		return 201, reference{Ref: "refs/heads/" + branch, Object: object{SHA: headSHA, Type: "commit"}}
+	case "POST /pulls":
+		a.checkBody(r, map[string]string{"head": branch, "base": "main", "title": "change", "body": "reviewed"})
+		a.pulls = []pull{a.pull("open")}
+		return 201, a.pulls[0]
+	}
+	for _, file := range a.files {
+		sha := hex.EncodeToString(objectID("blob", file.Data))
+		if key == "GET /git/blobs/"+sha {
+			return 200, map[string]string{"sha": sha, "content": base64.StdEncoding.EncodeToString(file.Data), "encoding": "base64"}
+		}
+	}
+	a.t.Errorf("unexpected GitHub operation %q", key)
+	return 500, nil
+}
+
+func (a *api) checkBody(r *http.Request, want any) {
+	a.t.Helper()
+	var got, expected any
+	raw, err := json.Marshal(want)
+	if err != nil || json.Unmarshal(raw, &expected) != nil || json.NewDecoder(r.Body).Decode(&got) != nil || !reflect.DeepEqual(got, expected) {
+		a.t.Errorf("request to %s = %v, want %v", r.URL.Path, got, expected)
+	}
+}
+
+func (a *api) head() commit {
+	return commit{SHA: headSHA, Tree: object{SHA: treeID(a.after)}, Parents: []object{{SHA: baseSHA}}}
+}
+
+func (a *api) pull(state string) pull {
+	p := pull{Number: 23, State: state}
+	p.Base.Ref, p.Base.SHA, p.Base.Repo.FullName = "main", baseSHA, repository
+	p.Head.Ref, p.Head.SHA, p.Head.Repo.FullName = branch, headSHA, repository
+	return p
+}
+
+func TestPinnedCheckoutAndReviewedPull(t *testing.T) {
+	t.Parallel()
+	c, a := setup(t)
+	ctx := t.Context()
+	files, err := c.Fetch(ctx, baseSHA)
+	if err != nil || !reflect.DeepEqual(files, a.files) {
+		t.Fatalf("fetch = %v, %v", files, err)
+	}
+	a.wantToken = "rotated"
+	if err := os.WriteFile(c.tokenFile, []byte(a.wantToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"open", "open", "closed"} {
+		if state == "closed" {
+			a.pulls[0].State, a.remoteHead = state, ""
+		}
+		got, err := c.Publish(ctx, taskID, baseSHA, files, a.after, "change", "reviewed")
+		want := PullRequest{State: state, Number: 23, URL: "https://github.com/org/project/pull/23", Branch: branch, Commit: headSHA}
+		if err != nil || got != want {
+			t.Fatalf("pull = %+v, %v", got, err)
+		}
+	}
+	if a.counts["POST /git/refs"] != 1 || a.counts["POST /pulls"] != 1 {
+		t.Fatalf("duplicated a write %v", a.counts)
+	}
+}
+
+func TestPublishReconcilesLostAnswers(t *testing.T) {
+	t.Parallel()
+	c, a := setup(t)
+	a.fault = func(_ *http.Request, key string) (int, any) {
+		switch key {
+		case "POST /git/refs":
+			a.remoteHead = headSHA
+			return 0, nil
+		case "POST /pulls":
+			a.pulls = []pull{a.pull("open")}
+			return 0, nil
+		}
+		return -1, nil
+	}
+	if got, err := c.Publish(t.Context(), taskID, baseSHA, a.files, a.after, "change", "reviewed"); err != nil || got.Number != 23 ||
+		a.counts["POST /git/refs"] != 1 || a.counts["POST /pulls"] != 1 {
+		t.Fatalf("reconciliation = %+v, %v, calls %v", got, err, a.counts)
+	}
+}
+
+func TestPublishRefusesDifferentChange(t *testing.T) {
+	t.Parallel()
+	for _, which := range []string{"moved", "parent", "tree", "other repo", "retargeted", "tampered before", "ambiguous history", "unchanged"} {
+		t.Run(which, func(t *testing.T) {
+			c, a := setup(t)
+			a.remoteHead = headSHA
+			original := maps.Clone(a.files)
+			after := a.after
+			switch which {
+			case "tampered before":
+				delete(original, "pkg.txt")
+			case "other repo":
+				a.pulls = []pull{a.pull("open")}
+				a.pulls[0].Head.Repo.FullName = "fork/project"
+			case "retargeted":
+				a.pulls = []pull{a.pull("open")}
+				a.pulls[0].Base.Ref = "other"
+			case "ambiguous history":
+				a.pulls = []pull{a.pull("open"), a.pull("closed")}
+			case "unchanged":
+				after = original
+			}
+			a.fault = func(_ *http.Request, key string) (int, any) {
+				if which == "moved" && key == "GET /git/ref/heads/main" {
+					return 200, reference{Ref: "refs/heads/main", Object: object{SHA: headSHA, Type: "commit"}}
+				}
+				if key == "GET /git/commits/"+headSHA {
+					h := a.head()
+					switch which {
+					case "parent":
+						h.Parents = append(h.Parents, object{SHA: headSHA})
+					case "tree":
+						h.Tree.SHA = treeID(a.files)
+					}
+					return 200, h
+				}
+				return -1, nil
+			}
+			if _, err := c.Publish(t.Context(), taskID, baseSHA, original, after, "change", "reviewed"); err == nil {
+				t.Fatal("unexpectedly approved a mismatched publication")
+			}
+			for call := range a.counts {
+				if strings.HasPrefix(call, "POST") {
+					t.Errorf("unexpected write %s", call)
+				}
+			}
+		})
+	}
+}
+
+func TestFetchRefusesPartialOrUnsafeSources(t *testing.T) {
+	t.Parallel()
+	for _, which := range []string{"truncated", "symlink", "submodule", "unsafe", "duplicate", "size", "blob", "redirect", "server error"} {
+		t.Run(which, func(t *testing.T) {
+			c, a := setup(t)
+			a.fault = func(_ *http.Request, key string) (int, any) {
+				switch which {
+				case "redirect":
+					return http.StatusFound, nil
+				case "server error":
+					return 500, a.wantToken
+				case "blob":
+					if strings.HasPrefix(key, "GET /git/blobs/") {
+						return 200, map[string]string{"encoding": "base64", "content": "aA=="}
+					}
+					return -1, nil
+				}
+				if !strings.HasPrefix(key, "GET /git/trees/") {
+					return -1, nil
+				}
+				item := entry{Path: "file", Mode: "100644", Type: "blob", SHA: baseSHA, Size: new(0)}
+				switch which {
+				case "symlink":
+					item.Mode = "120000"
+				case "submodule":
+					item.Mode, item.Type = "160000", "commit"
+				case "unsafe":
+					item.Path = "../secret"
+				case "size":
+					item.Size = new(MaxFileBytes + 1)
+				}
+				entries := []entry{item}
+				if which == "duplicate" {
+					entries = append(entries, item)
+				}
+				return 200, map[string]any{"sha": treeID(a.files), "tree": entries, "truncated": which == "truncated"}
+			}
+			if _, err := c.Fetch(t.Context(), baseSHA); err == nil || strings.Contains(err.Error(), a.wantToken) {
+				t.Fatalf("unsafe response produced %v", err)
+			}
+		})
+	}
+}
+
+func TestRejectsUntrustedConfiguration(t *testing.T) {
+	t.Parallel()
+	for _, pair := range [][2]string{{"https://other.example", "main"}, {"org/..", "main"}, {"org/repo", "../base"}, {"org/repo", "x.lock"}, {"org/repo", "dev?foo"}} {
+		if _, err := New(pair[0], pair[1], "/one/token"); err == nil {
+			t.Fatal("accepted", pair)
+		}
+	}
+	c, a := setup(t)
+	if _, err := c.Fetch(t.Context(), "main"); err == nil || len(a.counts) != 0 {
+		t.Fatal("contacted GitHub for an unpinned reference")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	a.fault = func(_ *http.Request, _ string) (int, any) { return 0, nil }
+	if _, err := c.Fetch(ctx, baseSHA); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancellation = %v", err)
+	}
+}

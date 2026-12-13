@@ -691,6 +691,19 @@ func TestVoiceFastQueryPersistsNativeToolRows(t *testing.T) {
 	if voiceAnyInt(th["toolCalls"]) != 1 {
 		t.Fatalf("thread toolCalls = %v, want 1", th["toolCalls"])
 	}
+
+	// Changing tool review in the same chat also applies to the live session.
+	if err := ds.runRecordTx(ctx, substrate.ActorPerson, exemptConversation, func(tx *txn) error {
+		_, err := tx.patch(eref{Kind: typeThread, ID: sess.Ready().ThreadID}, substrate.PatchInput{Properties: map[string]any{"autonomy": "ask"}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	up.push(live.Event{Kind: live.EventToolCall, Calls: []live.ToolCall{{ID: "call-q-2", Name: "query", Args: map[string]any{"kind": typeProvider}}}})
+	waitFor(t, "voice review refusal", func() bool { return len(up.toolResponses()) >= 2 })
+	if got := up.toolResponses()[1].Output; got["error"] == nil || voiceAnyInt(threadProps(t, ds, sess.Ready().ThreadID)["toolCalls"]) != 1 {
+		t.Fatalf("voice bypassed review: %v", got)
+	}
 }
 
 func TestVoiceAskMossContinuesWithoutDuplicateUserRow(t *testing.T) {
@@ -1258,4 +1271,71 @@ func TestVoiceAgentEndsSessionAfterSignOff(t *testing.T) {
 	if last == "" || referenceID(props["lastMessage"]) != last || props["finishedAt"] == nil {
 		t.Fatalf("thread did not settle at %q: %+v", last, props)
 	}
+}
+
+func TestVoiceScriptApprovalNeedsChat(t *testing.T) {
+	var up *fakeLiveSession
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(func(_ context.Context, cfg live.Config) (live.Session, error) {
+		up = newFakeLiveSession(cfg)
+		return up, nil
+	}))
+	ctx := t.Context()
+	mustPatchInternal(t, ds, typeProvider, "gemini", map[string]any{"apiKey": "test-gemini"})
+	mustPutInternal(t, ds, substrate.PutInput{
+		Kind: vocabulary.KindLLMMCPServer, ID: "worker", Properties: map[string]any{"url": "https://example.com/mcp", "preset": "sandbox"},
+	})
+	sess, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossID, substrate.VoiceSessionRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sess.Close() }()
+	ag, err := ds.registry().ResolveAgent(mossID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop := &agentLoop{
+		ds: ds, ag: ag, actor: substrate.Actor(ag.Actor()), threadID: sess.Ready().ThreadID,
+		in: agentInvocation{tally: &agentTally{effects: map[string]int{}}},
+	}
+	call := &toolRun{call: llm.ToolCall{Name: "mcp_worker_run_script_2", ID: "script"}}
+	tool := &resolvedMCPTool{serverID: "worker", remoteName: "run_script", targetDigest: "test"}
+	out, ok := loop.dispatchMCPApproval(substrate.WithOnBehalfOf(ctx, substrate.ActorPerson), call, tool,
+		map[string]any{"script": strings.Repeat("echo private\n", 30)})
+	if !ok {
+		t.Fatal(out)
+	}
+	var id string
+	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
+		if ev["type"] != "approval.pending" {
+			return false
+		}
+		if ev["summary"] != voiceScriptReview {
+			t.Fatalf("voice should direct the owner to chat without reading the script: %v", ev)
+		}
+		id, _ = ev["id"].(string)
+		return true
+	})
+	waitFor(t, "script review announcement", func() bool {
+		item, ok := sess.(*voiceSession).gate.newestAnnounced()
+		return ok && item.id == id
+	})
+	if notes := strings.Join(up.texts(), " "); !strings.Contains(notes, voiceScriptReview) || strings.Contains(notes, "echo private") || strings.Contains(notes, "yes to approve") {
+		t.Fatalf("unexpected script announcement: %s", notes)
+	}
+	err = sess.SendControl(map[string]any{"type": "approval.decide", "id": id, "decision": "approve"})
+	if !errors.Is(err, substrate.ErrForbidden) {
+		t.Fatalf("approval through the voice control socket: %v", err)
+	}
+	up.push(live.Event{Kind: live.EventInputTranscript, Text: "Yes, approve it", Final: true})
+	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
+		msg, _ := ev["message"].(string)
+		return ev["type"] == "error" && strings.Contains(msg, voiceScriptReview)
+	})
+	if approvalRow(t, ds, id).States[propApprovalState] != approvalPending {
+		t.Fatal("a voice decision approved a script")
+	}
+	up.push(live.Event{Kind: live.EventInputTranscript, Text: "No, deny it", Final: true})
+	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
+		return ev["type"] == "approval.resolved" && ev["id"] == id && ev["to"] == approvalDenied
+	})
 }

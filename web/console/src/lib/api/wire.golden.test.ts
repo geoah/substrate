@@ -1174,6 +1174,8 @@ const agentMention: Shape<AgentMention> = {
 const chatRequest: Shape<ChatRequest> = {
   thread: false,
   message: true,
+  effort: false,
+  autonomy: false,
   messageId: false,
   repliesTo: false,
   timezone: false,
@@ -1811,6 +1813,7 @@ const notOnTheWire: Record<string, string> = {
   ApprovalNotice: "a view the console folds from llm/message records",
   ApprovalView: "a view the console folds from an llm/approval record",
   ApprovalArgument: "one argument of an llm/approval, folded for the card",
+  DesktopSession: "the stop control folded from a completed llm/approval",
   LiveOverlay: "the chat stream's events folded client-side, never serialized",
   LivePlace: "where a live turn's streamed text belongs, kept client-side",
   Placement: "the position a stream event carries, read off AgentEvent",

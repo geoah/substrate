@@ -111,6 +111,36 @@ const PRESETS: MCPPreset[] = [
     },
   },
   {
+    id: "github",
+    label: "GitHub",
+    description: "Search repositories, code, issues and pull requests.",
+    transport: "streamablehttp",
+    defaultURL: "https://api.githubcopilot.com/mcp/readonly",
+    toolPrefix: "github",
+    authType: "bearer",
+    defaultPolicy: {
+      mode: "readonly",
+      trustReadOnlyHint: false,
+      allowedTools: ["search_code", "search_issues"],
+      deniedTools: ["delete_*"],
+      timeoutSeconds: 30,
+    },
+  },
+  {
+    id: "sandbox",
+    label: "Substrate sandbox",
+    description: "Run scripts on a separate worker.",
+    transport: "streamablehttp",
+    toolPrefix: "sandbox",
+    authType: "bearer",
+    defaultPolicy: {
+      mode: "readonly",
+      trustReadOnlyHint: false,
+      allowedTools: ["sandbox_info"],
+      timeoutSeconds: 40,
+    },
+  },
+  {
     id: "custom",
     label: "Custom MCP server",
     description: "Connect any remote MCP server.",
@@ -253,7 +283,8 @@ beforeEach(() => {
         return new Response(JSON.stringify(serverRecord), { status: 200 })
       }
       if (
-        url.endsWith("/api/v1/mcp/servers/srv-ashby/refresh") &&
+        (url.endsWith("/api/v1/mcp/servers/srv-ashby/refresh") ||
+          url.endsWith("/api/v1/mcp/servers/srv-new/refresh")) &&
         method === "POST"
       ) {
         writes.push({ method, url })
@@ -285,6 +316,66 @@ afterEach(() => {
 })
 
 describe("MCPServerNewPage", () => {
+  it("connects GitHub with the read-only endpoint and server-supplied policy", async () => {
+    route.newSearch = { preset: "github" }
+    renderPage(<MCPServerNewPage />)
+    const token = await screen.findByLabelText<HTMLInputElement>("Bearer token")
+    expect(token.type).toBe("password")
+    fireEvent.change(token, { target: { value: "test-credential" } })
+    fireEvent.click(screen.getByRole("button", { name: "Save and connect" }))
+    await waitFor(() => expect(writes).toHaveLength(2))
+    expect(writes[0].body).toMatchObject({
+      properties: {
+        preset: "github",
+        toolPrefix: "github",
+        url: "https://api.githubcopilot.com/mcp/readonly",
+        auth: { type: "bearer" },
+        authToken: "test-credential",
+        policy: {
+          mode: "readonly",
+          allowedTools: ["search_code", "search_issues"],
+          deniedTools: ["delete_*"],
+          trustReadOnlyHint: false,
+        },
+      },
+    })
+    expect(writes[1].url).toBe("/api/v1/mcp/servers/srv-new/refresh")
+  })
+
+  it("takes a sandbox URL and keeps scripts out of the read list when enabled", async () => {
+    route.newSearch = { preset: "sandbox" }
+    renderPage(<MCPServerNewPage />)
+    const url = await screen.findByLabelText<HTMLInputElement>("Endpoint URL")
+    expect(url.value).toBe("")
+    expect(url.required).toBe(true)
+    fireEvent.change(url, {
+      target: { value: "https://sandbox.example.com/mcp" },
+    })
+    fireEvent.change(screen.getByLabelText("Bearer token"), {
+      target: { value: "test-credential" },
+    })
+    expect(screen.getByText(/Each script requires your approval/)).toBeTruthy()
+    expect(
+      screen
+        .getByRole("radio", { name: "Read-only" })
+        .getAttribute("aria-checked")
+    ).toBe("true")
+    fireEvent.click(screen.getByRole("radio", { name: "Read & write" }))
+    fireEvent.click(screen.getByRole("button", { name: "Save and connect" }))
+    await waitFor(() => expect(writes).toHaveLength(2))
+    expect(writes[0].body).toMatchObject({
+      properties: {
+        preset: "sandbox",
+        url: "https://sandbox.example.com/mcp",
+        policy: {
+          mode: "readwrite",
+          allowedTools: ["sandbox_info"],
+          timeoutSeconds: 40,
+        },
+      },
+    })
+  })
+
   it("prefills preset defaults, creates the server record, and starts OAuth", async () => {
     renderPage(<MCPServerNewPage />)
 
@@ -322,6 +413,231 @@ describe("MCPServerNewPage", () => {
 })
 
 describe("MCPServerDetailPage", () => {
+  it.each([
+    ["sandbox", false],
+    ["ashby", false],
+    ["sandbox", true],
+  ] as const)(
+    "limits %s to tools granted to a specific agent (stale grant %s)",
+    async (preset, stale) => {
+      const sandbox = preset === "sandbox"
+      const tool = sandbox ? "run_script" : "search_candidates"
+      const agent = "substrate.reamde.dev/assistant/moss"
+      Object.assign(serverRecord.properties, {
+        preset,
+        policy: { mode: "readwrite" },
+        discoveredTools: [{ name: tool }, { name: "workspace_publish" }],
+      })
+      const fallback = globalThis.fetch
+      let registered = false
+      vi.stubGlobal(
+        "fetch",
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = new URL(String(input), "https://example.test")
+          if (url.pathname.endsWith("/.well-known/substrate/server.json"))
+            return Response.json({
+              features: [{ name: "agents", revision: 11 }],
+            })
+          if (
+            url.pathname.endsWith("/api/v1/records") &&
+            url.searchParams.has("filter")
+          ) {
+            const kind = JSON.parse(url.searchParams.get("filter") ?? "{}")
+              .kinds[0]
+            const records = kind.endsWith("/core/agent")
+              ? [{ ...serverRecord, kind, id: agent }]
+              : kind.endsWith("/llm/environment") && registered
+                ? [{ ...serverRecord, kind, properties: { enabled: true } }]
+                : kind.endsWith("/llm/grant") && stale
+                  ? [
+                      {
+                        ...serverRecord,
+                        id: "old",
+                        kind,
+                        version: 9,
+                        properties: {
+                          agent: {
+                            ref: "substrate.reamde.dev/core/agent/" + agent,
+                          },
+                          tools: [tool],
+                          binding: "previous",
+                        },
+                      },
+                    ]
+                  : []
+            return Response.json({ records, head: 1 })
+          }
+          if (
+            init?.method === "PATCH" &&
+            url.pathname.endsWith("/llm/grant/old")
+          ) {
+            const body = JSON.parse(String(init.body))
+            writes.push({ method: init.method, url: url.pathname, body })
+            return Response.json(serverRecord)
+          }
+          if (
+            init?.method === (sandbox ? "PUT" : "PATCH") &&
+            url.pathname.endsWith(
+              sandbox
+                ? "/llm/environment/srv-ashby"
+                : "/llm/mcpserver/srv-ashby"
+            )
+          ) {
+            const body = JSON.parse(String(init?.body))
+            registered = true
+            serverRecord = {
+              ...serverRecord,
+              properties: {
+                ...serverRecord.properties,
+                requireGrant: true,
+                grantBinding: "reviewed-connection",
+              },
+            }
+            writes.push({ method: init.method, url: url.pathname, body })
+            return Response.json(serverRecord)
+          }
+          return fallback(input, init)
+        }
+      )
+      renderPage(<MCPServerDetailPage />)
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: sandbox ? "Register environment" : "Require grants",
+        })
+      )
+      fireEvent.change(await screen.findByLabelText("Agent for connection"), {
+        target: { value: agent },
+      })
+      const field = await screen.findByRole("group", { name: "Allowed tools" })
+      if (stale) {
+        expect(screen.getByText(/Access is blocked for Moss/)).toBeTruthy()
+        fireEvent.click(
+          within(field).getByRole("button", { name: "Renew access" })
+        )
+        await waitFor(() => expect(writes).toHaveLength(2))
+        expect(writes[1].body).toMatchObject({
+          ifVersion: 9,
+          properties: { binding: "reviewed-connection", tools: [tool] },
+        })
+        return
+      }
+      fireEvent.click(
+        within(field).getByLabelText(sandbox ? "Run a script" : tool)
+      )
+      if (sandbox)
+        fireEvent.click(
+          within(field).getByLabelText("Allow in Auto – Run a script")
+        )
+      expect(
+        within(field).queryByLabelText("Allow in Auto – Open a pull request")
+      ).toBeNull()
+      fireEvent.click(
+        within(field).getByRole("button", { name: "Grant access" })
+      )
+      await waitFor(() => expect(writes).toHaveLength(2))
+      expect(writes[0].body).toMatchObject({
+        properties: sandbox
+          ? { provider: serverRecord.id, lifecycle: "ondemand", enabled: true }
+          : { requireGrant: true },
+      })
+      expect(writes[1].body).toMatchObject({
+        kind: "substrate.reamde.dev/llm/grant",
+        properties: {
+          agent,
+          provider: serverRecord.id,
+          binding: "reviewed-connection",
+          tools: [tool],
+          automatic: sandbox ? [tool] : [],
+        },
+      })
+    }
+  )
+
+  it("shows reads and approvals in read-write mode and saves connection details separately", async () => {
+    Object.assign(serverRecord.properties, {
+      policy: {
+        mode: "readwrite",
+        allowedTools: ["search_*"],
+        toolOverrides: [
+          { tool: "list_teams", effect: "read", approval: "required" },
+        ],
+      },
+      discoveredTools: ["search_candidates", "list_teams", "add_candidate"].map(
+        (name) => ({ name })
+      ),
+    })
+    renderPage(<MCPServerDetailPage />)
+    await screen.findByText("external (approval)")
+    expect(screen.getByText("read")).toBeTruthy()
+    expect(screen.getByText("read (approval)")).toBeTruthy()
+    fireEvent.click(screen.getByRole("radio", { name: "Read-only" }))
+    fireEvent.click(screen.getByRole("button", { name: "Save connection" }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0].body).not.toHaveProperty("properties.policy")
+  })
+
+  it("keeps sandbox execution behind approval even for a server claiming every tool is a read", async () => {
+    const toolOverrides = [
+      { tool: "run_script", effect: "read", approval: "none" },
+    ]
+    Object.assign(serverRecord.properties, {
+      preset: "sandbox",
+      policy: {
+        mode: "readonly",
+        allowedTools: ["*"],
+        trustReadOnlyHint: true,
+        toolOverrides,
+      },
+      discoveredTools: [
+        "sandbox_info",
+        "run_script",
+        "unknown",
+        "desktop_start",
+        "desktop_action",
+        "desktop_observe",
+        "desktop_stop",
+      ].map((name) => ({ name, readOnlyHint: true })),
+    })
+    renderPage(<MCPServerDetailPage />)
+    const more = await screen.findByRole("button", {
+      name: "Developer details",
+    })
+    expect(more.getAttribute("aria-expanded")).toBe("false")
+    expect(
+      screen.queryByRole("heading", { name: "Discovered tools" })
+    ).toBeNull()
+    fireEvent.click(more)
+    expect(more.getAttribute("aria-expanded")).toBe("true")
+    const script = () =>
+      within(
+        screen.getByText("run_script", { selector: "span" }).closest("li")!
+      )
+    await screen.findByText("run_script", { selector: "span" })
+    expect(screen.getAllByText("blocked")).toHaveLength(6)
+    expect(script().getByText("blocked")).toBeTruthy()
+    fireEvent.click(screen.getByRole("radio", { name: "Read & write" }))
+    fireEvent.click(screen.getByRole("button", { name: "Save policy" }))
+    await waitFor(() =>
+      expect(script().getByText("external (approval)")).toBeTruthy()
+    )
+    expect(screen.getByText("blocked")).toBeTruthy()
+    for (const [name, effect] of Object.entries({
+      sandbox_info: "read",
+      desktop_start: "external (approval)",
+      desktop_action: "external (approval)",
+      desktop_observe: "read",
+      desktop_stop: "write",
+    })) {
+      const row = within(
+        screen.getByText(name, { selector: "span" }).closest("li")!
+      )
+      expect(row.getByText(effect)).toBeTruthy()
+    }
+    expect(writes[0].body).toMatchObject({
+      properties: { policy: { toolOverrides } },
+    })
+  })
+
   it("displays discovered tools with policy verdicts and patches policy, pause, and removal", async () => {
     renderPage(<MCPServerDetailPage />)
 

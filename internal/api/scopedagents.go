@@ -593,9 +593,9 @@ func (s *scopedDataset) patchRow(ctx context.Context, actor substrate.Actor, kin
 	if err := s.requireRow(ctx, kind, id); err != nil {
 		return nil, err
 	}
-	if kind == kindRequest {
-		// The engine opens its accept gates for this one request alone: the
-		// grant was held to it above (decision 0195).
+	if kind == kindRequest || kind == kindApproval {
+		// Only this patch passed the row check for decide: or agents:.
+		// The engine still requires a personal decision on sandbox calls.
 		ctx = substrate.WithDecision(ctx, vocabulary.RecordPath(kind, id))
 	}
 	rec, err := s.inner.Patch(ctx, s.writer(actor), kind, id, in)

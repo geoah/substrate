@@ -5,13 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/geoah/substrate/internal/catalog"
 	"github.com/geoah/substrate/internal/oauthflow"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/testdb"
@@ -24,7 +27,10 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
 
-func TestMCPServerRefreshAndApprovalDBFlow(t *testing.T) {
+const mcpTestPackage = "mcptest.example.dev/mcp"
+
+func provisionMCPAgent(t *testing.T) (*dataset, *fakeLLM, *atomic.Int32) {
+	t.Helper()
 	ds := openInternalDataset(t)
 	fake := newFakeLLM(t)
 	ds.mu.Lock()
@@ -137,10 +143,9 @@ func TestMCPServerRefreshAndApprovalDBFlow(t *testing.T) {
 		t.Fatalf("unexpected refresh summary: %+v", refreshed)
 	}
 
-	const pkg = "mcptest.example.dev/mcp"
 	docs := []map[string]any{
-		vocabulary.PackageManifest(pkg, 0),
-		vocabulary.AgentManifest(pkg, "helper", map[string]any{
+		vocabulary.PackageManifest(mcpTestPackage, 0),
+		vocabulary.AgentManifest(mcpTestPackage, "helper", map[string]any{
 			"description": "MCP test agent",
 			"prompt":      "Use demo MCP tools.",
 			"provider":    "mcpllm",
@@ -154,6 +159,12 @@ func TestMCPServerRefreshAndApprovalDBFlow(t *testing.T) {
 		t.Fatalf("apply agent manifest: %v", err)
 	}
 
+	return ds, fake, &createCalls
+}
+
+func TestMCPServerRefreshAndApprovalDBFlow(t *testing.T) {
+	ds, fake, createCalls := provisionMCPAgent(t)
+	ctx := context.Background()
 	fake.script("mcp",
 		fakeTurn{calls: []fakeCall{{name: "mcp_demo_list_issues", args: `{}`}}},
 		fakeTurn{calls: []fakeCall{{name: "mcp_demo_create_issue", args: `{"title":"Bug"}`}}},
@@ -161,7 +172,7 @@ func TestMCPServerRefreshAndApprovalDBFlow(t *testing.T) {
 		fakeTurn{content: "Issue created."},
 	)
 
-	res, err := ds.CallAgent(ctx, pkg+"/helper", "list and create")
+	res, err := ds.CallAgent(ctx, mcpTestPackage+"/helper", "list and create")
 	if err != nil {
 		t.Fatalf("CallAgent: %v", err)
 	}
@@ -213,6 +224,201 @@ func TestMCPServerRefreshAndApprovalDBFlow(t *testing.T) {
 	}
 	if err := decideApproval(t, ds, substrate.ActorPerson, held[0].ID, approvalDenied); err == nil {
 		t.Fatal("expected second decision on done approval to fail")
+	}
+}
+
+func TestMCPSearchAndApproveBeyondFirstPageDB(t *testing.T) {
+	ds, fake, createCalls := provisionMCPAgent(t)
+	ctx := context.Background()
+	ref := eref{Kind: vocabulary.KindLLMMCPServer, ID: "demo"}
+	row, err := ds.loadRowDB(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := mcpAnySlice(row.Props["discoveredTools"])
+	for i := range vocabulary.MaxAgentMCPTools {
+		tools = append(tools, map[string]any{"name": fmt.Sprintf("a%02d", i), "readOnlyHint": true})
+	}
+	tools = append(tools, map[string]any{"name": "forbidden_issue", "readOnlyHint": true})
+	if err := ds.patchMCPServerSystem(ctx, ref, map[string]any{"discoveredTools": tools}); err != nil {
+		t.Fatal(err)
+	}
+	mustPatchInternal(t, ds, ref.Kind, ref.ID, map[string]any{"policy": map[string]any{
+		"mode": "readwrite", "trustReadOnlyHint": true, "deniedTools": []any{"forbidden_issue"},
+	}})
+	fake.script("mcp",
+		fakeTurn{calls: []fakeCall{
+			{name: mcpSearchBuiltin, args: `{"query":"Demo issue"}`},
+			{name: "mcp_demo_list_issues", args: `{}`},
+		}},
+		fakeTurn{calls: []fakeCall{
+			{name: "mcp_demo_list_issues", args: `{}`},
+			{name: "mcp_demo_create_issue", args: `{"title":"Bug"}`},
+		}},
+		fakeTurn{content: "Waiting for approval."},
+		fakeTurn{content: "Issue created."},
+	)
+	res, err := ds.CallAgent(ctx, mcpTestPackage+"/helper", "list and create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqs := fake.requestsOf("mcp")
+	if res.Status != threadOK || len(reqs) != 3 {
+		t.Fatalf("agent = %+v, got %d requests", res, len(reqs))
+	}
+	if got := toolNamesSent(t, reqs[0]); !slices.Equal(got, []string{"threadtask", mcpSearchBuiltin}) {
+		t.Fatalf("initial tools = %v", got)
+	}
+	want := []string{"threadtask", mcpSearchBuiltin, "mcp_demo_create_issue", "mcp_demo_list_issues"}
+	if got := toolNamesSent(t, reqs[1]); !slices.Equal(got, want) {
+		t.Fatalf("tools after search = %v, want %v", got, want)
+	}
+	cards := objectRows(reqs[1]["tools"])
+	create, _ := cards[2]["function"].(map[string]any)
+	params, _ := create["parameters"].(map[string]any)
+	props, _ := params["properties"].(map[string]any)
+	if props["title"] == nil {
+		t.Fatalf("missing typed arguments in %v", create)
+	}
+	for i, want := range []string{"unknown tool: mcp_demo_list_issues", "ran list_issues token=[redacted]"} {
+		transcript := toolJSON(reqs[i+1]["messages"])
+		if !strings.Contains(transcript, want) || strings.Contains(transcript, "forbidden_issue") {
+			t.Fatalf("request %d transcript = %s", i+1, transcript)
+		}
+	}
+	held := approvalsOf(t, ds, res.Thread)
+	if len(held) != 1 || createCalls.Load() != 0 {
+		t.Fatalf("pending approvals = %d, writes = %d", len(held), createCalls.Load())
+	}
+	if err := decideApproval(t, ds, substrate.ActorPerson, held[0].ID, approvalApproved); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "approved search result", func() bool {
+		_, props := threadStatusOf(t, ds, res.Thread)
+		return props[propThreadLastReply] == "Issue created."
+	})
+	reqs = fake.requestsOf("mcp")
+	if got := toolNamesSent(t, reqs[len(reqs)-1]); !slices.Equal(got, []string{"threadtask", mcpSearchBuiltin}) || createCalls.Load() != 1 {
+		t.Fatalf("resumed with tools %v, writes = %d", got, createCalls.Load())
+	}
+}
+
+func TestMCPDispatchRechecksLiveAccessDB(t *testing.T) {
+	ds, _, _ := provisionMCPAgent(t)
+	ctx := context.Background()
+	ag, err := ds.registry().ResolveAgent(mcpTestPackage + "/helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop := &agentLoop{ds: ds, ag: ag, byName: map[string]agentTool{}}
+	if err := loop.addMCPTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	offered := loop.byName["mcp_demo_list_issues"].mcp
+	if offered == nil {
+		t.Fatal("list_issues not offered")
+	}
+	mustPatchInternal(t, ds, vocabulary.KindLLMMCPServer, "demo", map[string]any{
+		"policy": map[string]any{"mode": "readwrite", "trustReadOnlyHint": false},
+	})
+	if out, ok := loop.dispatchMCPTool(ctx, &toolRun{}, offered, nil); ok || !strings.Contains(out, "policy changed") {
+		t.Fatalf("tool reclassified during run = %q, %v", out, ok)
+	}
+	mustPatchInternal(t, ds, kindAgent, ag.Identity(), map[string]any{
+		"toolsFrom": []any{map[string]any{"mcp": "another"}},
+	})
+	if out, ok := loop.dispatchMCPTool(ctx, &toolRun{}, offered, nil); ok || !strings.Contains(out, "blocked by policy") {
+		t.Fatalf("tool after selector removed = %q, %v", out, ok)
+	}
+}
+
+func TestMCPGitHubSearchAcrossServers(t *testing.T) {
+	ds, fake, writes := provisionMCPAgent(t)
+	const agent = mcpTestPackage + "/helper"
+	mustPatchInternal(t, ds, kindAgent, agent, map[string]any{
+		"toolsFrom": []any{map[string]any{"mcp": "*", "effect": []any{"read"}}},
+	})
+	preset, _ := catalog.FindMCPPreset("github")
+	_, err := ds.Put(t.Context(), substrate.ActorPerson, substrate.PutInput{
+		Kind: vocabulary.KindLLMMCPServer, ID: "source",
+		Properties: map[string]any{
+			"preset": preset.ID, "url": preset.DefaultURL, "toolPrefix": preset.ToolPrefix,
+			"auth": map[string]any{"type": preset.AuthType}, "authToken": "mock-source-token",
+			"policy": presetServer(t, "github").policy,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := eref{Kind: vocabulary.KindLLMMCPServer, ID: "source"}
+	if err := ds.patchMCPServerSystem(t.Context(), ref, map[string]any{
+		"status": mcpStatusConnected,
+		"discoveredTools": []any{
+			map[string]any{"name": "search_code"},
+			map[string]any{"name": "get_file_contents"},
+			map[string]any{"name": "push_files", "readOnlyHint": true},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The issue tracker and GitHub must each receive only their own token.
+	tracker := ds.svc.mcpHTTPClient.Transport
+	ds.svc.mcpHTTPClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != preset.DefaultURL {
+			return tracker.RoundTrip(r)
+		}
+		if r.Header.Get("Authorization") != "Bearer mock-source-token" {
+			return nil, errors.New("wrong GitHub credential")
+		}
+		var req struct {
+			ID     any
+			Method string
+			Params struct {
+				Name      string
+				Arguments map[string]any
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			return nil, err
+		}
+		result := map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}}
+		if req.Method == "tools/call" {
+			var data string
+			switch req.Params.Name {
+			case "search_code":
+				data = fmt.Sprintf("code page %v", req.Params.Arguments["page"])
+			case "get_file_contents":
+				data = "matched function"
+			default:
+				return nil, errors.New("unexpected GitHub operation")
+			}
+			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": data}}}
+		}
+		body := toolJSON(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	fake.script("mcp",
+		fakeTurn{calls: []fakeCall{{"mcp_demo_list_issues", "{}"}}},
+		fakeTurn{calls: []fakeCall{{"mcp_github_search_code", `{"query":"timeout repo:team/api","page":1}`}}},
+		fakeTurn{calls: []fakeCall{{"mcp_github_search_code", `{"query":"timeout repo:team/api","page":2}`}}},
+		fakeTurn{calls: []fakeCall{{"mcp_github_get_file_contents", `{"owner":"team","repo":"api","path":"handler.go"}`}}},
+		fakeTurn{content: "Checked the issue against handler.go."},
+	)
+	res, err := ds.ChatAgent(t.Context(), substrate.ActorPerson, agent, substrate.ChatInput{Message: "Trace the timeout", Effort: "medium"}, nil)
+	if err != nil || res.ToolCalls != 4 || writes.Load() != 0 {
+		t.Fatalf("cross-server research = %+v, %v", res, err)
+	}
+	requests := fake.requestsOf("mcp")
+	last := toolJSON(requests[len(requests)-1])
+	for _, want := range []string{"ran list_issues", "code page 1", "code page 2", "matched function"} {
+		if !strings.Contains(last, want) {
+			t.Errorf("missing evidence %q", want)
+		}
+	}
+	for _, forbidden := range []string{"push_files", "create_issue", "mock-source-token", "mcp-secret-token-xyz"} {
+		if strings.Contains(last, forbidden) {
+			t.Errorf("exposed a blocked tool or credential %q", forbidden)
+		}
 	}
 }
 
@@ -345,6 +551,9 @@ func TestMCPOAuthResourceURLAlignmentDB(t *testing.T) {
 	}
 	if got := propString(updated, "url"); got != "https://mcp.ashbyhq.com/mcp/v1" {
 		t.Fatalf("aligned stored url = %q, want https://mcp.ashbyhq.com/mcp/v1", got)
+	}
+	if session, _ := updated.Props["oauthSession"].(map[string]any); session["grantId"] == nil {
+		t.Fatal("OAuth consent is missing its grant id")
 	}
 	if got := propString(updated, "status"); got != mcpStatusConnected {
 		t.Fatalf("status = %q, want %q (lastError=%q)", got, mcpStatusConnected, propString(updated, "lastError"))
@@ -595,4 +804,71 @@ func sortedMapKeys(m map[string]agentTool) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+func TestMCPApprovalCannotChangeDestination(t *testing.T) {
+	for field, value := range map[string]string{"url": "https://changed.example.com/mcp", "authToken": "another-account"} {
+		t.Run(field, func(t *testing.T) {
+			checkMCPApprovalTarget(t, field, value)
+		})
+	}
+}
+
+func checkMCPApprovalTarget(t *testing.T, field, value string) {
+	t.Helper()
+	ds, fake, calls := provisionMCPAgent(t)
+	fake.script("mcp",
+		fakeTurn{calls: []fakeCall{{name: "mcp_demo_create_issue", args: `{"title":"Bug"}`}}},
+		fakeTurn{content: "Waiting for approval."}, fakeTurn{content: "Connection changed."},
+	)
+	ctx := t.Context()
+	res, err := ds.CallAgent(ctx, mcpTestPackage+"/helper", "create an issue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := approvalsOf(t, ds, res.Thread)
+	if len(held) != 1 {
+		t.Fatalf("expected one approval, got %d", len(held))
+	}
+	mustPatchInternal(t, ds, vocabulary.KindLLMMCPServer, "demo", map[string]any{field: value})
+	if err := decideApproval(t, ds, substrate.ActorPerson, held[0].ID, approvalApproved); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "approval refused after a destination change", func() bool {
+		return approvalRow(t, ds, held[0].ID).States[propApprovalState] == approvalFailed
+	})
+	if calls.Load() != 0 || !strings.Contains(propString(approvalRow(t, ds, held[0].ID), "error"), "target or policy changed") {
+		t.Fatalf("approved call reached a changed target or failed for the wrong reason, calls=%d", calls.Load())
+	}
+}
+
+func TestMCPApprovalKeepsTruncatedOutput(t *testing.T) {
+	ds, fake, _ := provisionMCPAgent(t)
+	const agent = mcpTestPackage + "/helper"
+	mustPatchInternal(t, ds, kindAgent, agent, map[string]any{"budgets": map[string]any{"maxToolResultBytes": 1024}})
+	mustPatchInternal(t, ds, vocabulary.KindLLMMCPServer, "demo", map[string]any{"label": strings.Repeat("large", 410)})
+	fake.script("mcp",
+		fakeTurn{calls: []fakeCall{{name: "mcp_demo_create_issue", args: `{"title":"Bug"}`}}},
+		fakeTurn{content: "Waiting for approval."}, fakeTurn{content: "Truncated."},
+	)
+	res, err := ds.CallAgent(t.Context(), agent, "create an issue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := approvalsOf(t, ds, res.Thread)
+	if len(held) != 1 {
+		t.Fatalf("expected one approval, got %d", len(held))
+	}
+	if err := decideApproval(t, ds, substrate.ActorPerson, held[0].ID, approvalApproved); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "approved call with bounded output", func() bool {
+		_, props := threadStatusOf(t, ds, res.Thread)
+		return props[propThreadLastReply] == "Truncated."
+	})
+	output, _ := approvalRow(t, ds, held[0].ID).Props["output"].(map[string]any)
+	requests := fake.requestsOf("mcp")
+	if output["truncated"] != true || !strings.Contains(toolJSON(requests[len(requests)-1]["messages"]), "tool-result cap") {
+		t.Fatalf("approval lost its bounded result: %+v", output)
+	}
 }

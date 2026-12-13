@@ -794,6 +794,10 @@ export interface ChatRequest {
   /** Continues an existing thread; empty or absent opens one. */
   thread?: string
   message: string
+  /** Budget for a new run. A message joining a run keeps its limits. */
+  effort?: "low" | "medium" | "high"
+  /** Change review for this thread when a new turn starts. */
+  autonomy?: "default" | "ask" | "read" | "auto"
   /** The id this client chose for the message (decision 0312): the server
    * writes the user row under it, and a request that repeats it writes
    * nothing and runs nothing. */
@@ -845,6 +849,13 @@ export const MESSAGE_DURING_RUN_REVISION = 6
  * unknown, and a filter on the link as an undeclared property. */
 export const REPLY_IN_WORDS_REVISION = 7
 
+/** Older servers refuse an unknown field in the chat body. */
+export const CHAT_EFFORT_REVISION = 9
+export const CHAT_AUTONOMY_REVISION = 11
+
+/** Approvals on older servers have no desktop expiry to filter on. */
+export const DESKTOP_STOP_REVISION = 10
+
 /** An id for a message this client is about to send: a UUID, which is a
  * legal record id. The fallback is for a page served without a secure
  * context, where `randomUUID` is absent. */
@@ -874,6 +885,8 @@ export function streamChat(
     /** Continues an existing thread; empty opens one. */
     thread?: string
     message: string
+    effort?: ChatRequest["effort"]
+    autonomy?: ChatRequest["autonomy"]
     /** The id this client chose for the message (`newMessageId`). Left out
      * for a server that does not take one (`OWN_MESSAGE_ID_REVISION`): it
      * refuses a body field it does not know. */
@@ -891,6 +904,8 @@ export function streamChat(
     timezone: browserTimezone(),
   }
   if (opts.messageId) body.messageId = opts.messageId
+  if (opts.effort) body.effort = opts.effort
+  if (opts.autonomy) body.autonomy = opts.autonomy
   if (opts.repliesTo && opts.messageId) body.repliesTo = opts.repliesTo
   if (opts.context?.length) body.context = opts.context
   return openAgentStream(

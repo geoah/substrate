@@ -8,8 +8,15 @@
  * what the decision sends is the state alone, never anything derived from
  * them. */
 
-import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/api/http"
-import { patchRecord, recordsQueryOptions } from "@/lib/api/records"
+import { queryOptions } from "@tanstack/react-query"
+
+import { walkPages } from "@/lib/api/compacted"
+import { CORE_AUTHORITY, LLM_PACKAGE_NAME, serverNow } from "@/lib/api/http"
+import {
+  fetchRecordsPage,
+  patchRecord,
+  recordsQueryOptions,
+} from "@/lib/api/records"
 import type { SubstrateRecord } from "@/lib/api/types"
 import { APPROVAL_KIND, CORE_PACKAGE, LLM_PACKAGE } from "@/lib/core-kinds"
 import { readReference } from "./types"
@@ -36,6 +43,8 @@ export interface ApprovalView {
   agent: string
   /** The function the call would run, by identity. */
   function: string
+  /** Remote calls name the server record and tool separately from the alias. */
+  mcp?: { server: string; tool: string; sandbox?: boolean }
   /** The thread whose agent asked, when it is not the conversation. */
   requestedIn?: string
   arguments: ApprovalArgument[]
@@ -67,10 +76,15 @@ export function argumentLabel(name: string): string {
 /** An argument's value as text: a list joined, a flag in words, anything
  * else as JSON. */
 function argumentText(value: unknown): string {
-  if (typeof value === "string") return value
+  if (typeof value === "string")
+    return value.trim() ? value : JSON.stringify(value)
   if (typeof value === "boolean") return value ? "Yes" : "No"
   if (typeof value === "number") return String(value)
-  if (Array.isArray(value) && value.every((v) => typeof v === "string"))
+  if (
+    Array.isArray(value) &&
+    value.length &&
+    value.every((v) => typeof v === "string" && v.trim())
+  )
     return value.join(", ")
   return JSON.stringify(value)
 }
@@ -95,6 +109,11 @@ export function approvalViewOf(record: SubstrateRecord): ApprovalView {
   const requestedIn = p.requestedIn
     ? referentId(p.requestedIn, `${LLM_PACKAGE}/thread`)
     : ""
+  const mcp =
+    p.mcp && typeof p.mcp === "object"
+      ? (p.mcp as Record<string, unknown>)
+      : undefined
+  const server = readReference(mcp?.server)?.path
   return {
     id: record.id,
     version: record.version,
@@ -102,9 +121,12 @@ export function approvalViewOf(record: SubstrateRecord): ApprovalView {
     tool: typeof p.tool === "string" ? p.tool : "",
     agent: referentId(p.agent, `${CORE_PACKAGE}/agent`),
     function: referentId(p.function, `${CORE_PACKAGE}/function`),
+    ...(server && typeof mcp?.tool === "string"
+      ? { mcp: { server, tool: mcp.tool, sandbox: mcp.sandbox === true } }
+      : {}),
     ...(requestedIn ? { requestedIn } : {}),
     arguments: Object.entries(args)
-      .filter(([, v]) => v !== null && v !== undefined && v !== "")
+      .filter(([, v]) => v !== undefined)
       .map(([name, v]) => ({
         name,
         label: argumentLabel(name),
@@ -144,4 +166,84 @@ export function pendingApprovalsQueryOptions(thread: string) {
     },
     first: 20,
   })
+}
+
+export interface DesktopSession {
+  id: string
+  version: number
+  server: string
+  app?: string
+  expiresAt: string
+  requested: boolean
+  failed: boolean
+}
+
+/** The engine stamps desktopExpiresAt from the worker's successful start.
+ * Look up the root conversation, including starts in child threads and
+ * before the loaded transcript. Keep the clock out of the cache key. */
+export function desktopSessionsQueryOptions(thread: string) {
+  return queryOptions({
+    queryKey: ["records", [APPROVAL_KIND], "desktops", thread],
+    queryFn: async ({ signal }): Promise<DesktopSession[]> => {
+      const filter = {
+        referencing: {
+          ref: `${LLM_PACKAGE}/thread/${thread}`,
+          property: "thread",
+        },
+        properties: { desktopExpiresAt: { gt: serverNow().toISOString() } },
+      }
+      const { pages } = await walkPages(
+        `desktop sessions ${thread}`,
+        (after: string | undefined) =>
+          fetchRecordsPage(
+            { kinds: [APPROVAL_KIND], filter, first: 500, after },
+            signal
+          ),
+        (page) => page.cursor || undefined
+      )
+      return pages
+        .flatMap((page) => page.records)
+        .flatMap((record) => {
+          const { desktopExpiresAt, desktopStop } = record.properties
+          const view = approvalViewOf(record)
+          if (
+            view.state !== "done" ||
+            !view.mcp?.sandbox ||
+            view.mcp.tool !== "desktop_start" ||
+            typeof desktopExpiresAt !== "string" ||
+            !Number.isFinite(Date.parse(desktopExpiresAt)) ||
+            desktopStop === "stopped"
+          )
+            return []
+          return [
+            {
+              id: view.id,
+              version: view.version,
+              server: view.mcp.server,
+              app: view.arguments.find((arg) => arg.name === "app")?.value,
+              expiresAt: desktopExpiresAt,
+              requested: desktopStop === "requested",
+              failed: desktopStop === "failed",
+            },
+          ]
+        })
+    },
+  })
+}
+
+/** The engine recovers the session and server from the original approval.
+ * The client can ask to stop that one desktop, against the version read. */
+export function requestDesktopStop(
+  approval: Pick<ApprovalView, "id" | "version">
+) {
+  return patchRecord(
+    CORE_AUTHORITY,
+    LLM_PACKAGE_NAME,
+    APPROVAL_NAME,
+    approval.id,
+    {
+      properties: { desktopStop: "requested" },
+      ifVersion: approval.version,
+    }
+  )
 }

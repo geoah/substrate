@@ -302,6 +302,17 @@ func (ds *dataset) resolveFromUtterance(ctx context.Context, personActor substra
 	}
 }
 
+const voiceScriptReview = "Review the full action on its card in chat. You can approve it there or decline it by voice."
+
+// Voice reads only a short summary. Check the immutable remote operation,
+// since the agent's alias may be different on each server.
+func voiceScriptApproval(props map[string]any) bool {
+	target, _ := props["mcp"].(map[string]any)
+	name, _ := target["tool"].(string)
+	return name == "run_script" || strings.HasPrefix(name, "workspace_") ||
+		target["sandbox"] == true && strings.HasPrefix(name, "desktop_")
+}
+
 func (ds *dataset) decideApprovalFromVoice(ctx context.Context, personActor substrate.Actor, id string, approve bool) error {
 	if !substrate.IsPerson(personActor) && personActor != substrate.ActorPerson {
 		return fmt.Errorf("%w: spoken approval requires a person actor", substrate.ErrForbidden)
@@ -316,6 +327,9 @@ func (ds *dataset) decideApprovalFromVoice(ctx context.Context, personActor subs
 	}
 	nextState := approvalDenied
 	if approve {
+		if voiceScriptApproval(rec.Properties) {
+			return fmt.Errorf("%w: %s", substrate.ErrForbidden, voiceScriptReview)
+		}
 		nextState = approvalApproved
 	}
 	ver := rec.Version
@@ -450,6 +464,9 @@ func matchInteractionOption(utterance string, opts []map[string]any) string {
 func formatApprovalSummary(rec *substrate.Record) string {
 	if rec == nil {
 		return "Pending approval"
+	}
+	if voiceScriptApproval(rec.Properties) {
+		return voiceScriptReview
 	}
 	tool, _ := rec.Properties["tool"].(string)
 	argsRaw, _ := json.Marshal(rec.Properties["arguments"])

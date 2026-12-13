@@ -19,6 +19,8 @@ const MCP_BRANDS: Record<string, BrandStyle> = {
   datadog: { name: "Datadog", color: "var(--brand-datadog)" },
   notion: { name: "Notion", color: "var(--foreground)" },
   linear: { name: "Linear", color: "var(--brand-linear)" },
+  github: { name: "GitHub", color: "var(--foreground)" },
+  sandbox: { name: "Substrate sandbox", color: "var(--muted-foreground)" },
   custom: { name: "Custom MCP", letter: "M", color: "var(--muted-foreground)" },
 }
 
@@ -43,6 +45,7 @@ export interface MCPPolicyDetails {
   trustReadOnlyHint: boolean
   allowedTools: string[]
   deniedTools: string[]
+  toolOverrides: { tool: string; effect: string; approval: string }[]
   timeoutSeconds: number
 }
 
@@ -52,6 +55,7 @@ export interface MCPHeaderItem {
 }
 
 export interface MCPServerDetails {
+  grantBinding: string
   id: string
   label: string
   preset: string
@@ -143,6 +147,7 @@ export function mcpServerDetails(record: SubstrateRecord): MCPServerDetails {
   const mode = asString(pol.mode) === "readwrite" ? "readwrite" : "readonly"
   return {
     id: record.id,
+    grantBinding: asString(p.grantBinding),
     label: asString(p.label, record.id),
     preset: asString(p.preset, "custom"),
     url: asString(p.url),
@@ -165,6 +170,19 @@ export function mcpServerDetails(record: SubstrateRecord): MCPServerDetails {
       trustReadOnlyHint: pol.trustReadOnlyHint === true,
       allowedTools: asStringList(pol.allowedTools),
       deniedTools: asStringList(pol.deniedTools),
+      toolOverrides: Array.isArray(pol.toolOverrides)
+        ? pol.toolOverrides.flatMap((item: unknown) => {
+            if (!item || typeof item !== "object") return []
+            const rule = item as Record<string, unknown>
+            return [
+              {
+                tool: asString(rule.tool),
+                effect: asString(rule.effect),
+                approval: asString(rule.approval),
+              },
+            ]
+          })
+        : [],
       timeoutSeconds:
         typeof pol.timeoutSeconds === "number" && pol.timeoutSeconds > 0
           ? pol.timeoutSeconds
@@ -262,40 +280,60 @@ function globMatch(pattern: string, value: string): boolean {
 
 export function evaluateMCPToolAllowed(
   policy: MCPPolicyDetails,
-  tool: MCPDiscoveredTool
+  tool: MCPDiscoveredTool,
+  preset: string
 ): { allowed: boolean; effect: string } {
   for (const pat of policy.deniedTools) {
     if (globMatch(pat, tool.name)) {
       return { allowed: false, effect: "denied by pattern" }
     }
   }
-  if (
-    policy.allowedTools.length > 0 &&
-    !policy.allowedTools.some((pat) => globMatch(pat, tool.name))
-  ) {
-    return { allowed: false, effect: "not in allowed list" }
-  }
-  if (policy.mode === "readonly") {
-    if (tool.destructiveHint) {
-      return { allowed: false, effect: "destructive in read-only mode" }
+  // The sandbox preset reserves script execution for an explicit approval
+  // even if the server advertises it as a read or a pattern matches it.
+  const rule = policy.toolOverrides.find((r) => r.tool === tool.name)
+  if (preset === "sandbox" && tool.name !== "sandbox_info") {
+    const blocked = { allowed: false, effect: "blocked by sandbox policy" }
+    if (policy.mode !== "readwrite") return blocked
+    const suffix = rule?.approval === "required" ? " (approval)" : ""
+    switch (tool.name) {
+      case "desktop_observe":
+      case "workspace_status":
+      case "workspace_read":
+      case "workspace_ci":
+      case "workspace_diff":
+        return { allowed: true, effect: "read" + suffix }
+      case "desktop_stop":
+      case "workspace_edit":
+      case "workspace_checkpoint":
+        return { allowed: true, effect: "write" + suffix }
+      case "desktop_start":
+      case "desktop_action":
+      case "run_script":
+      case "workspace_open":
+      case "workspace_check":
+      case "workspace_publish":
+      case "workspace_close":
+        return { allowed: true, effect: "external (approval)" }
+      default:
+        return blocked
     }
-    if (policy.trustReadOnlyHint && tool.readOnlyHint) {
-      return { allowed: true, effect: "read" }
-    }
-    if (
-      policy.allowedTools.length > 0 &&
-      policy.allowedTools.some((pat) => globMatch(pat, tool.name))
-    ) {
-      return { allowed: true, effect: "read" }
-    }
-    return { allowed: false, effect: "requires read-write or allowlist" }
   }
-  if (tool.destructiveHint)
-    return { allowed: true, effect: "irreversible (approval)" }
-  if (policy.trustReadOnlyHint && tool.readOnlyHint) {
-    return { allowed: true, effect: "read" }
+  // In read-write mode allowedTools identifies reads. An unlisted tool
+  // can still be called with approval (engine.evaluateMCPToolPolicy).
+  const read =
+    !tool.destructiveHint &&
+    (policy.allowedTools.some((pat) => globMatch(pat, tool.name)) ||
+      (policy.trustReadOnlyHint && tool.readOnlyHint))
+  const effect =
+    rule?.effect ||
+    (read ? "read" : tool.destructiveHint ? "irreversible" : "external")
+  if (policy.mode === "readonly" && (!read || effect !== "read")) {
+    return { allowed: false, effect: "blocked in read-only mode" }
   }
-  return { allowed: true, effect: "external (approval)" }
+  const approval = rule?.approval
+    ? rule.approval === "required"
+    : effect !== "read"
+  return { allowed: true, effect: approval ? `${effect} (approval)` : effect }
 }
 
 export function matchesSectionFilter(

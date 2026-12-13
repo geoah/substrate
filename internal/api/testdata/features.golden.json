@@ -235,7 +235,7 @@
   {
     "name": "agents",
     "stability": "experimental",
-    "revision": 8,
+    "revision": 11,
     "routes": [
       "GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
       "POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
@@ -247,7 +247,7 @@
   {
     "name": "mcp",
     "stability": "experimental",
-    "revision": 4,
+    "revision": 5,
     "routes": [
       "* /mcp",
       "GET /.well-known/oauth-protected-resource/mcp"
