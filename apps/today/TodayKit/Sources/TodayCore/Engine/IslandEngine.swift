@@ -33,12 +33,15 @@ extension DayEngine {
     /// A tool call that waits for the owner: what it would run, with what, and
     /// the two buttons that answer it.
     func approvalPresentation(_ approval: ApprovalItem) -> ApprovalPresentation {
-        .toolCall(
+        let link = SandboxReview.url(server: day.server, thread: approval.thread)
+        let review = ButtonPresentation("Review in Substrate", role: .primary, enabled: link != nil, url: link?.absoluteString)
+        return .toolCall(
             id: approval.id, version: approval.version, tool: approval.tool, callable: approval.function?.split(separator: "/").last.map(String.init),
             agentName: Self.agentName(approval.agent), argumentsSummary: Assistant.summary(ofArguments: approval.arguments), writes: approval.writes,
             createdAt: approval.createdAt,
-            approve: ButtonPresentation("Allow", role: .primary, command: .decideApproval(id: approval.id, approve: true)),
-            deny: ButtonPresentation("Deny", role: .quiet, command: .decideApproval(id: approval.id, approve: false)))
+            approve: approval.needsPersonalReview
+                ? review : ButtonPresentation("Allow", role: .primary, command: .decideApproval(id: approval.id, approve: true)),
+            deny: approval.needsPersonalReview ? review : ButtonPresentation("Deny", role: .quiet, command: .decideApproval(id: approval.id, approve: false)))
     }
 
     /// A change the assistant suggests on a record that exists, as something
@@ -1158,6 +1161,17 @@ extension DayEngine {
             agentBrief: agentBrief,
             conversations: conversations
         )
+        if let door = SandboxProvider.door(for: task, context: result, day: day), let id = door.thread {
+            let summary = day.chatThreads[id]
+            let waiting = (summary?.waitingOnPerson ?? 0) > 0 || day.approvals.contains { $0.thread == id && $0.isPending }
+            let receipt = day.sandboxResults[id]
+            let title = waiting ? "Needs review" : receipt?.label ?? "Task conversation"
+            let preview = waiting ? "Review the request in Substrate" : receipt?.preview ?? summary?.lastReply
+            result.conversations.append(
+                LinkedAgentThread(
+                    id: "sandbox:" + id, provider: .sandbox,
+                    title: title, preview: preview, status: summary?.status, updatedAt: summary?.updatedAt, chatDoor: door))
+        }
         result.offers = offers(for: task, context: result)
         result.evidenceTarget = evidenceTarget(task)
         result.evidenceFiles = (day.evidenceFiles[task.id] ?? []).sorted { ($0.attachedAt, $0.id) > ($1.attachedAt, $1.id) }

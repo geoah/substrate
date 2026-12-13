@@ -2305,20 +2305,8 @@ struct IslandTasksTab: View {
     }
 
     private func badgeStyle(for row: OpenTasksPage.Row, isWaiting: Bool) -> (symbol: String, tone: IslandTypeBadge.Tone) {
-        if row.pill != nil {
-            return (row.originKind?.symbol ?? Glyph.urgent.systemName, .urgent)
-        }
-        if row.suggested {
-            // A suggestion is a task the owner has not taken on yet: the same
-            // icon an open task would have, in grey, with the assistant's
-            // sparkles on its corner (drawn by the badge).
-            let symbol = row.originKind.flatMap { $0 != .record && $0 != .summary ? $0.symbol : nil } ?? Glyph.task.systemName
-            return (symbol, .neutral)
-        }
-        if isWaiting {
-            return (row.originKind?.symbol ?? "hourglass", .caution)
-        }
-        return (row.originKind?.symbol ?? Glyph.task.systemName, .accent)
+        let tone: IslandTypeBadge.Tone = row.pill != nil ? .urgent : row.suggested ? .neutral : isWaiting ? .caution : .accent
+        return ("checklist", tone)
     }
 
     private func sessionRow(_ session: AgentSession) -> some View {
@@ -3196,7 +3184,7 @@ struct IslandTaskPage: View {
     var runs: [AgentRunPresentation] = []
 
     var body: some View {
-        IslandDetailHeader(back: back, place: page.eyebrow, symbol: page.card.originKind?.symbol, glyph: page.glyph, title: page.title, line: page.line) {
+        IslandDetailHeader(back: back, place: page.eyebrow, symbol: "checklist", glyph: page.glyph, title: page.title, line: page.line) {
             if let tick = page.tick { PaneButton(tick, small: true) }
         }
         if let within = page.within { WithinLink(button: within) }

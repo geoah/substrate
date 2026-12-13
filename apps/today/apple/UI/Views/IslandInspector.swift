@@ -111,7 +111,7 @@ struct IslandDetailPanel: View {
             let page = app.page(route)
             switch (route, page) {
             case let (.task, .task(task)):
-                let symbol = task.card.originKind.flatMap { $0 != .record && $0 != .summary ? $0.symbol : nil } ?? "checkmark.circle"
+                let symbol = "checklist"
                 let urgent = task.card.chips.pills.contains { $0.kind == .urgent }
                 let tone: IslandTypeBadge.Tone = task.suggestion != nil ? .moss : (urgent ? .urgent : .neutral)
                 let eyebrow = task.eyebrow.map { "Task · \($0)" } ?? (task.suggestion != nil ? "✨ Suggested task" : "Task")
@@ -1311,7 +1311,7 @@ struct IslandDetailPanel: View {
                 sectionHeading("Actions")
                 HStack(spacing: 10) {
                     decideButton(approval.yes, primary: true)
-                    decideButton(approval.no, primary: false)
+                    if approval.no != approval.yes { decideButton(approval.no, primary: false) }
                 }
             }
         }
@@ -3522,46 +3522,69 @@ private struct TaskWorkControls: View {
 
     var body: some View {
         let specialized = context.actions.contains { $0.id == "work-evidence" || $0.id == "work-reply" }
-        let visible = context.offers.filter { offer in
-            switch offer.destination {
-            case .conversation: return !specialized && pane.draftChat != nil
-            case .session: return context.delivery == nil
-            }
+        let sessions = context.offers.filter {
+            if case .session = $0.destination { return true }
+            return false
         }
         VStack(alignment: .leading, spacing: 8) {
-            if let delivery = context.delivery, context.sessions.isEmpty {
-                Label(delivery.label + (delivery.queued ? " queued" : " sending…"), systemImage: "clock")
+            if let delivery = context.delivery {
+                Label(delivery.label + (delivery.queued ? " request queued" : " sending…"), systemImage: "clock")
                     .font(sizes.text.footnote)
             }
-            if !visible.isEmpty {
-                Menu {
-                    ForEach(visible) { offer in
-                        Button(offer.label) {
-                            switch offer.destination {
-                            case let .conversation(door): pane.draftChat?(door, offer.prompt)
-                            case .session: selected = offer
+            WrapLayout(spacing: 8) {
+                if !sessions.isEmpty {
+                    Menu {
+                        ForEach(sessions) { offer in
+                            Button(offer.label + (offer.suggestedRepository == true ? " (suggested)" : "")) {
+                                selected = offer
                             }
                         }
+                    } label: {
+                        Label("New T3 thread", systemImage: "terminal")
                     }
-                } label: {
-                    Label("Brief an agent", systemImage: "sparkles")
+                    .disabled(context.delivery?.queued == false)
+                    .fixedSize()
                 }
-                .fixedSize()
+                ForEach(context.offers) { offer in
+                    if case let .conversation(door) = offer.destination {
+                        if door.agent == TodayKinds.sandbox {
+                            if door.thread != nil, let chat = pane.chat {
+                                Button(offer.label, systemImage: "shippingbox") { chat(door, nil) }
+                            } else if door.thread == nil, let draft = pane.draftChat {
+                                Button(offer.label, systemImage: "shippingbox") { draft(door, offer.prompt) }
+                            }
+                        } else if !specialized, let draft = pane.draftChat {
+                            Button(offer.label) { draft(door, offer.prompt) }
+                        }
+                    }
+                }
             }
-            if let selected, visible.contains(selected) {
+            .buttonStyle(.today(.secondary))
+            if let sandbox = context.conversations.first(where: { $0.provider == .sandbox }) {
+                Text(sandbox.title).font(sizes.text.bodyStrong)
+                if let preview = sandbox.preview {
+                    Text(verbatim: preview).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(3)
+                }
+            }
+            if let selected, sessions.contains(selected) {
                 let text = Binding(get: { drafts[selected.id] ?? selected.prompt }, set: { drafts[selected.id] = $0 })
-                Text(selected.label).font(sizes.text.bodyStrong)
+                Text(selected.threadTitle ?? selected.label).font(sizes.text.bodyStrong)
+                Text(selected.label + " · " + (selected.routingLabel ?? "Project default model · Configured machine"))
+                    .font(sizes.text.footnote).foregroundStyle(.inkSecond)
                 TextField("Describe the work", text: text, axis: .vertical)
                     .lineLimit(3 ... 9).textFieldStyle(.roundedBorder)
-                Text("This starts a linked session. The task stays open.")
+                Text("The thread will be linked to this task. Its status stays the same.")
                     .font(sizes.text.footnote).foregroundStyle(.inkSecond)
                 WrapLayout(spacing: 8) {
-                    Button("Start session…") { confirming = true }
+                    Button("Start thread…") { confirming = true }
                         .buttonStyle(.today(.primary))
                         .disabled(text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || text.wrappedValue.utf8.count > 16000)
                     Button("Cancel") { self.selected = nil }.buttonStyle(.today(.secondary))
                 }.confirmationDialog("Start in \(selected.label)?", isPresented: $confirming, titleVisibility: .visible) {
-                    Button("Start session") { pane.send(.startWork(selected, prompt: text.wrappedValue)) }
+                    Button("Start thread") {
+                        pane.send(.startWork(selected, prompt: text.wrappedValue, after: context.delivery?.dispatch))
+                        self.selected = nil
+                    }
                     Button("Cancel", role: .cancel) {}
                 } message: {
                     Text(text.wrappedValue)

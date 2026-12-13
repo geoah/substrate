@@ -117,9 +117,12 @@ public struct Discovery: Codable, Equatable, Sendable {
     public var scheduledActions: Bool?
     /// Whether `providers.substrate.reamde.dev/github/submitreview` is available.
     public var githubSubmitReview: Bool?
-    /// Whether `~/t3/start` is available.
+    /// Only the providers whose agent and tool declarations matched during discovery.
     public var investigator: Bool? = false
+    public var sandbox: Bool? = false
+    /// Whether `~/t3/start` is available.
     public var t3Start: Bool?
+    var t3Routes: [T3Route]?
     /// Whether `~/t3/send` is available.
     public var t3Send: Bool?
     /// Discovered `substrate.reamde.dev/core/function` schemas keyed by function id.
@@ -194,7 +197,7 @@ public struct Discovery: Codable, Equatable, Sendable {
         return known != TodayKinds.linkable || taskParent == nil || correctionReason == nil || correctionWaiting == nil || appleEvents == nil
             || sessionList == nil || memoryRelations == nil || prepBriefKind == nil || projectBriefKind == nil
             || attachmentKind == nil || playbookKind == nil || scheduledActions == nil
-            || githubSubmitReview == nil || investigator == nil || t3Start == nil || t3Send == nil || actionFunctions == nil
+            || githubSubmitReview == nil || investigator == nil || sandbox == nil || t3Start == nil || t3Send == nil || actionFunctions == nil
             || now.timeIntervalSince(at ?? .distantPast) > maxAge
     }
 

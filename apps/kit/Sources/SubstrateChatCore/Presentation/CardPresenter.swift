@@ -196,7 +196,8 @@ enum CardPresenter {
             asks: pending ? "\(agent) wants to run" : "\(agent) asked to run",
             tool: record?["tool"]?.text ?? outcome?.tool ?? "", arguments: arguments,
             error: state == "failed" ? record?["error"]?.text ?? outcome?.error : nil,
-            failure: pending ? failure(card, .approval(id)) : nil, busy: card?.busy, approve: "Approve", decline: "Decline")
+            failure: pending ? failure(card, .approval(id)) : nil, busy: card?.busy, approve: "Approve", decline: "Decline",
+            reviewThread: record.map(SandboxReview.required) == true ? record?["thread"]?.referenceID ?? "" : nil)
     }
 
     /// How an approval's card ended, for its call's row: the decision, how

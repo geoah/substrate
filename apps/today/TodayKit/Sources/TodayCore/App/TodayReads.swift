@@ -15,6 +15,7 @@ public struct Windows: Codable, Equatable, Sendable {
     public var accountAddresses: [String: String] = [:]
     /// Recent Moss chat threads (`llm/thread`), for previews and cross-device linking.
     public var chatThreads: [Record] = []
+    public var sandboxResults: [String: SandboxResult] = [:]
     /// Cross-device scope -> threadID bindings resolved from deterministic opening messages.
     public var openingBindings: [String: String] = [:]
     public var readAt: Date?
@@ -29,6 +30,7 @@ public struct Windows: Codable, Equatable, Sendable {
         calendars = try container.decodeIfPresent([Record].self, forKey: .calendars) ?? []
         accountAddresses = try container.decodeIfPresent([String: String].self, forKey: .accountAddresses) ?? [:]
         chatThreads = try container.decodeIfPresent([Record].self, forKey: .chatThreads) ?? []
+        sandboxResults = try container.decodeIfPresent([String: SandboxResult].self, forKey: .sandboxResults) ?? [:]
         openingBindings = try container.decodeIfPresent([String: String].self, forKey: .openingBindings) ?? [:]
         readAt = try container.decodeIfPresent(Date.self, forKey: .readAt)
     }
@@ -47,6 +49,25 @@ enum TodayReads {
     /// Whether the repository declares a kind: its declaration is read.
     static func declaration(_ client: SubstrateClient, _ kind: String) async throws -> Record? {
         try await client.record(TodayKinds.kind, kind)
+    }
+
+    /// Discover the opt-in task worker. Only the availability bit is retained.
+    static func sandboxAvailable(_ client: SubstrateClient) async -> Bool {
+        guard let agent = try? await client.record("\(TodayKinds.authority)/core/agent", TodayKinds.sandbox),
+            let id = SandboxProvider.connection(agent),
+            let server = try? await client.record(TodayKinds.mcpServer, id), server.id == id,
+            SandboxProvider.connected(server)
+        else { return false }
+        guard server["requireGrant"]?.bool == true else { return true }
+        let query = ListQuery(
+            kinds: [TodayKinds.grant],
+            properties: [
+                "agent": ["eq": .string(TodayKinds.sandbox)], "provider": ["eq": .string(id)],
+            ], first: 2)
+        guard let environment = try? await client.record(TodayKinds.environment, id),
+            let grants = try? await client.list(query).records
+        else { return false }
+        return SandboxProvider.granted(server, environment, grants)
     }
 
     static func discover(_ client: SubstrateClient, now: Date) async throws -> Discovery {
@@ -150,17 +171,27 @@ enum TodayReads {
         if found.attachmentKind?.isEmpty == false,
             let investigator = try? await client.record("\(TodayKinds.authority)/core/agent", TodayKinds.investigator)
         {
+            // Older repositories still declare the LiteLLM alias. Match the exact pair the server chose.
+            let provider = investigator["provider"]?.referencePath
+            let model = investigator["model"]?.text
+            let direct = provider == "\(TodayKinds.authority)/llm/provider/reflection" && model == "Beam-1.0-501B-A23B"
+            let legacy = provider == "\(TodayKinds.authority)/llm/provider/litellm" && model == "reflection/Beam-1.0-501B-A23B"
             found.investigator =
-                investigator["model"]?.text == "reflection/Beam-1.0-501B-A23B"
+                (direct || legacy)
                 && investigator["hiddenFromChat"]?.bool != true
-                && investigator["provider"]?.referencePath == "\(TodayKinds.authority)/llm/provider/litellm"
                 && investigator["permissions"]?["writes"]?.array?.isEmpty != false
                 && investigator["toolsFrom"]?.array?.isEmpty != false
                 && investigator["tools"]?.array?.count == 1
                 && investigator["tools"]?.array?.first?["function"]?.referencePath == "\(TodayKinds.function)/\(TodayKinds.authority)/core/query"
         }
+        found.sandbox = await sandboxAvailable(client)
         found.githubSubmitReview = try await probeFunction(TodayKinds.githubSubmitReview)
         found.t3Start = try await probeFunction(TodayKinds.t3Start)
+        if found.t3Start == true, try await probeCandidates([TodayKinds.t3Route]) != "" {
+            // A missing or malformed binding must not silently select a different machine.
+            let record = try? await client.record(TodayKinds.t3Route, "default")
+            found.t3Routes = record?["profiles"]?.array?.compactMap(T3Route.init) ?? []
+        }
         found.t3Send = try await probeFunction(TodayKinds.t3Send)
         found.actionFunctions = descriptors
         if !found.present.contains(TodayKinds.task) {
@@ -247,6 +278,7 @@ enum TodayReads {
             let chatContext = await Self.chatContext(client, meetings: out.meetings, now: now, calendar: calendar)
             out.chatThreads = chatContext.threads
             out.openingBindings = chatContext.bindings
+            out.sandboxResults = await sandboxResults(client, threads: chatContext.threads)
         }
         out.readAt = now
         return out
@@ -273,8 +305,8 @@ enum TodayReads {
         async let openTaskIDsTask: [String] = {
             let query = ListQuery(
                 kinds: [TodayKinds.task],
-                properties: ["status": ["eq": "open"]],
-                first: 100
+                properties: ["status": ["in": ["open", "proposed"]]],
+                first: 200
             )
             return (try? await client.list(query).records.map(\.id)) ?? []
         }()
@@ -288,7 +320,10 @@ enum TodayReads {
             if seenScopes.insert(scope).inserted { scopes.append(scope) }
         }
         addScope(MossSubject.day.scope(on: CivilDay(now, in: calendar)))
-        for id in openTaskIDs where !id.isEmpty { addScope("task:\(id)") }
+        for id in openTaskIDs where !id.isEmpty {
+            addScope("task:\(id)")
+            addScope("sandbox:\(id)")
+        }
         for meeting in meetings where !meeting.id.isEmpty { addScope("meeting:\(meeting.id)") }
 
         var openingToScope: [String: String] = [:]
@@ -324,7 +359,33 @@ enum TodayReads {
             }
         }
 
+        let sandboxIDs = Set(recentThreads.filter { $0["agent"]?.referencePath == TodayKinds.sandboxAgent && $0["mode"]?.text == "chat" }.map(\.id))
+        bindings = bindings.filter { $0.key.hasPrefix("sandbox:") == sandboxIDs.contains($0.value) }
         return (recentThreads, bindings)
+    }
+
+    /// Older workers only have chat. Never substitute a different run's output for a missing receipt.
+    static func sandboxResults(_ client: SubstrateClient, threads: [Record]) async -> [String: SandboxResult] {
+        let ids = threads.filter { $0["agent"]?.referencePath == TodayKinds.sandboxAgent }.map(\.id)
+        guard !ids.isEmpty else { return [:] }
+        let query = ListQuery(
+            kinds: [TodayKinds.agentTask],
+            properties: [
+                "thread": ["in": .array(ids.map(JSONValue.string))], "operation": ["eq": "run_script"],
+            ], first: 100, orderBy: "updatedAt:desc")
+        guard let records = try? await client.list(query).records else { return [:] }
+        var newest: [String: Record] = [:]
+        for record in records where record.deletedAt == nil && record["agent"]?.referencePath == TodayKinds.sandboxAgent {
+            guard let id = record["thread"]?.referenceID, ids.contains(id), newest[id] == nil else { continue }
+            newest[id] = record
+        }
+        let results = newest.values.compactMap { $0["result"]?.referenceID }
+        guard !results.isEmpty, let artifacts = try? await client.list(ListQuery(kinds: [TodayKinds.artifact], ids: results, first: 100)).records
+        else { return [:] }
+        return newest.compactMapValues { run in
+            guard let artifact = artifacts.first(where: { $0.id == run["result"]?.referenceID }) else { return nil }
+            return SandboxResult(run: run, artifact: artifact)
+        }
     }
 
     /// The calendars the meetings name in their `calendar` reference, every

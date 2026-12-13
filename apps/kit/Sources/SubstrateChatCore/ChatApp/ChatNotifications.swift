@@ -194,7 +194,10 @@ public enum ChatNotifications {
             body = "Wants your approval to run \(record["tool"]?.text ?? "a tool")."
             // Approve and Decline only where the notification shows all of
             // what would run.
-            if let shown = shown(record) {
+            if SandboxReview.required(record) {
+                body += " Open the chat to review it in Substrate."
+                category = openCategory
+            } else if let shown = shown(record) {
                 if !shown.isEmpty { body += "\n" + shown }
                 category = approvalCategory
             } else {

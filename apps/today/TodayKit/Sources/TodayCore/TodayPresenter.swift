@@ -32,6 +32,7 @@ public enum TodayPresenter {
             }
         }
         day.chatThreads = summaries
+        day.sandboxResults = state.windows.sandboxResults
         for (scope, threadID) in state.windows.openingBindings where day.threads[scope] == nil {
             let timestamp = summaries[threadID]?.updatedAt ?? state.windows.readAt ?? now
             day.threads[scope] = MossThread(thread: threadID, at: timestamp)

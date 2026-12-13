@@ -650,14 +650,16 @@ struct IslandNestedSuggestionRow: View {
 
                 HStack(spacing: IslandRowActionMetrics.spacing(sizes)) {
                     let isPatch: Bool = if case .patch = approval { true } else { false }
-                    IslandRowActionButton(
-                        button: approval.no,
-                        symbol: (isPatch ? Symbol.thumbsDown : Symbol.dismiss).systemName,
-                        role: .secondary
-                    )
+                    if approval.no != approval.yes {
+                        IslandRowActionButton(
+                            button: approval.no,
+                            symbol: (isPatch ? Symbol.thumbsDown : Symbol.dismiss).systemName,
+                            role: .secondary
+                        )
+                    }
                     IslandRowActionButton(
                         button: approval.yes,
-                        symbol: (isPatch ? Symbol.thumbsUp : Symbol.tick).systemName,
+                        symbol: approval.yes.command == nil ? "arrow.up.right.square" : (isPatch ? Symbol.thumbsUp : Symbol.tick).systemName,
                         role: .primary
                     )
                 }
@@ -696,12 +698,12 @@ struct IslandNestedConversationRow: View {
         let accent: Color =
             switch conversation.provider {
             case .moss: .mossWords
-            case .t3, .other: .accentColor
+            case .sandbox, .t3, .other: .accentColor
             }
         let stripe: Color =
             switch conversation.provider {
             case .moss: TodayLook.moss.color.opacity(0.7)
-            case .t3, .other: Color.accentColor.opacity(0.6)
+            case .sandbox, .t3, .other: Color.accentColor.opacity(0.6)
             }
         let trailingSymbol = conversation.chatDoor != nil ? "chevron.right" : "arrow.up.right.square"
 

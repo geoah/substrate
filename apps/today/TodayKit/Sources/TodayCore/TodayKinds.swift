@@ -98,12 +98,20 @@ public enum TodayKinds {
     /// Provider function that posts a Slack message.
     public static let slackPostMessage = "providers.\(authority)/slack/postmessage"
     /// Function that starts a T3 Code coding session.
+    public static let t3Route = "~/t3/route"
     public static let t3Start = "~/t3/start"
     /// Function that sends a follow-up message to an existing T3 Code thread.
     public static let t3Send = "~/t3/send"
 
     /// The assistants and specialized subagents.
     public static let investigator = "~/prep/investigator"
+    public static let sandbox = "~/taskwork/sandbox"
+    static let sandboxAgent = "\(authority)/core/agent/\(sandbox)"
+    static let mcpServer = "\(authority)/llm/mcpserver"
+    static let environment = "\(authority)/llm/environment"
+    static let grant = "\(authority)/llm/grant"
+    static let agentTask = "\(authority)/llm/task"
+    static let artifact = "\(authority)/llm/artifact"
     public static let assistant = "\(authority)/assistant/moss"
     public static let architect = "\(authority)/assistant/architect"
     public static let librarian = "\(authority)/assistant/librarian"

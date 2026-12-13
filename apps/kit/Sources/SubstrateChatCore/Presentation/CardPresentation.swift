@@ -169,4 +169,5 @@ public struct ApprovalCard: Codable, Equatable, Sendable {
     public var busy: String?
     public var approve: String
     public var decline: String
+    public var reviewThread: String? = nil
 }

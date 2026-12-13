@@ -479,6 +479,7 @@ public extension TodayApp {
                         guard response.output["state"]?.text == "queued",
                             response.output["receipt"]?.text?.hasPrefix("~/t3/launch/") == true,
                             response.output["project"]?.text == dispatch.input["project"]?.text,
+                            dispatch.input["environmentId"] == nil || response.output["environment"] == dispatch.input["environmentId"],
                             response.output["task"]?.text == dispatch.input["task"]?.text
                         else {
                             return .t3Dispatched(id: dispatch.id, error: "Receipt unconfirmed. Check work sessions before retrying.")

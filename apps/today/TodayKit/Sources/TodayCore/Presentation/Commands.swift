@@ -307,7 +307,8 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
 
     // MARK: Settings (choices, at once)
 
-    case startWork(WorkOffer, prompt: String)
+    // Keep the launch payload out of every button on a task page.
+    indirect case startWork(WorkOffer, prompt: String, after: String? = nil)
     case taskEvidence(EvidenceTarget, EvidenceOperation)
     case clearEvidence(EvidenceTarget)
     case submitTaskReview(TaskReview, approve: Bool, body: String)

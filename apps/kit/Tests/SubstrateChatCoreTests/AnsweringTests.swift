@@ -550,6 +550,26 @@ struct QueuedMessages {
 
 @Suite("A card stands while it waits and folds into its call", .timeLimit(.minutes(10)))
 struct FoldedCards {
+    @Test func sandboxApprovalLinksToPersonalReviewOnly() throws {
+        var request = Record(
+            id: "check", kind: Kinds.approval,
+            properties: [
+                "mcp": ["sandbox": true], "thread": ["ref": .string(Kinds.thread + "/work")],
+                "tool": "run_script", "state": "pending", "arguments": ["script": "echo 42"],
+            ], version: 2)
+        let card = CardPresenter.approval(request.id, card: nil, pending: request, outcome: nil)
+        #expect(card.reviewThread == "work" && card.pending)
+        let notice = ChatPush.card(request, thread: "work", row: nil, actions: true)
+        #expect(notice.category == ChatNotifications.openCategory)
+        #expect(notice.body?.contains("echo 42") == false)
+        #expect(card.arguments.first?.value == "echo 42")
+        let url = SandboxReview.url(server: URL(string: "https://example.com?private=one#hash"), thread: "work&x=other")
+        #expect(url?.absoluteString == "https://example.com/agents?thread=work%26x%3Dother")
+        #expect(SandboxReview.url(server: URL(string: "file:///local"), thread: "work") == nil)
+        request.properties["mcp"] = nil
+        #expect(CardPresenter.approval(request.id, card: nil, pending: request, outcome: nil).reviewThread == nil)
+    }
+
     /// A chat whose turn asked the person, settled: the card's id.
     private func asked(_ app: Answering, _ tool: SeededServer.Tool = .ask) async throws -> (ChildKey, String) {
         let key = try await app.chat([.piece(0), .tool(tool), .call, .piece(0)])

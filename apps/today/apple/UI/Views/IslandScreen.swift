@@ -1174,6 +1174,7 @@ private struct PopupHeightModifier: ViewModifier {
 struct IslandChatPanel<Conversation: View>: View {
     @Environment(\.sizes) private var sizes
     var about: String?
+    var agent: String = TodayKinds.assistant
     var subtitle: String? = nil
     var canGoBack = false
     var presentation: IslandSheetPresentation = .popup
@@ -1186,9 +1187,15 @@ struct IslandChatPanel<Conversation: View>: View {
     @State private var keyboardVisible = false
     #endif
 
+    private var eyebrow: String {
+        if agent == TodayKinds.sandbox { return "MNEME SANDBOX" }
+        if agent == TodayKinds.investigator { return "INVESTIGATE WITH MNEME" }
+        return about == nil ? "MOSS" : "CHAT WITH MOSS"
+    }
+
     var body: some View {
         IslandSheetFrame(
-            eyebrow: about == nil ? "MOSS" : "CHAT WITH MOSS",
+            eyebrow: eyebrow,
             title: about ?? "Today's chat",
             subtitle: subtitle,
             canGoBack: canGoBack,
@@ -1199,7 +1206,7 @@ struct IslandChatPanel<Conversation: View>: View {
             back: back,
             close: close,
             lead: {
-                IslandTypeBadge(symbol: "sparkles", tone: .moss, size: 32)
+                IslandTypeBadge(symbol: agent == TodayKinds.sandbox ? "shippingbox" : "sparkles", tone: .moss, size: 32)
             },
             headerTrailing: { EmptyView() },
             headerAction: {
