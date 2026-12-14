@@ -12,18 +12,16 @@ import (
 )
 
 // Manual is the hand-entered data: three lab panels (a `labreport` and one
-// `labresult` per analyte, from the `labs` catalogue) and one weigh-in typed
+// `labresult` per analyte, from the `health` catalogue) and one weigh-in typed
 // in on a hotel scale on the trip's third day when the range holds it, as
-// envelope documents for `substratectl apply`. It needs the `labs` catalogue
-// installed, which brings `health`; the kinds are the first-party ones every
-// repository names the same way (decision record 0192).
+// envelope documents for `substratectl apply`. It needs Health v4 installed.
 type Manual struct{}
 
 // Name is the emitter's name.
 func (Manual) Name() string { return "manual" }
 
 // loinc is the analyte's code as the lab sends it, one of the codes the
-// lab metric it lands on lists (kinds/substrate.reamde.dev/labs/metrics.yaml),
+// lab metric it lands on lists (kinds/substrate.reamde.dev/health/lab_metrics.yaml),
 // and that metric.
 var loinc = map[string]struct{ code, display, metric string }{
 	"glucose_fasting":        {"14771-0", "Fasting glucose [Moles/volume] in Serum or Plasma", "labs/fasting_glucose"},
@@ -75,7 +73,7 @@ func (m Manual) Emit(p *Persona) (*Output, error) {
 		rid := panel.Slug + "/" + panel.Date.String()
 		collected := panel.Date.At(loc, 8, 10)
 		_, off := collected.Zone()
-		docs = append(docs, doc("labs/labreport", rid, map[string]any{
+		docs = append(docs, doc("health/labreport", rid, map[string]any{
 			"lab": panel.Lab, "accession": fmt.Sprintf("%s-%04d%02d%02d-4471", strings.ToUpper(panel.Slug[:3]), panel.Date.Year, panel.Date.Month, panel.Date.Day),
 			"orderedAt": panel.Date.At(loc, 7, 55).Format(time.RFC3339), "issuedAt": panel.Date.At(loc, 16, 40).Format(time.RFC3339),
 			"status": "final", "review": "reviewed", "source": mine("observations/source", panel.Slug), "revision": 1,
@@ -103,8 +101,8 @@ func (m Manual) Emit(p *Persona) (*Output, error) {
 			if r.Name == "hemoglobin" || r.Name == "hba1c" {
 				material = "whole blood"
 			}
-			docs = append(docs, doc("labs/labresult", rid+"/"+r.Name, map[string]any{
-				"report": mine("labs/labreport", rid),
+			docs = append(docs, doc("health/labresult", rid+"/"+r.Name, map[string]any{
+				"report": mine("health/labreport", rid),
 				"metric": ref("observations/metric", code.metric),
 				"source": mine("observations/source", panel.Slug),
 				"coding": map[string]any{"system": "http://loinc.org", "code": code.code, "display": code.display},

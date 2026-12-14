@@ -118,13 +118,19 @@ func TestAnInstallBringsThePublishedPackagesItRequires(t *testing.T) {
 // prescribed medicine and one issue of it, and a document, a message, an
 // allergy, a vaccination, an appointment, a referral and a registration.
 func TestClinicalRecordsLand(t *testing.T) {
+	t.Run("separate catalogues", func(t *testing.T) { checkClinicalRecords(t, clinicalID, labsID) })
+	t.Run("health alone", func(t *testing.T) { checkClinicalRecords(t, healthID, healthID) })
+}
+
+func checkClinicalRecords(t *testing.T, recordsPkg, reportsPkg string) {
+	t.Helper()
 	ctx := context.Background()
 	ds := newDataset(t)
 	c := loadCatalog(t)
-	if _, _, err := c.Install(ctx, substrate.ActorPerson, clinicalID, ds); err != nil {
-		t.Fatalf("install %s: %v", clinicalID, err)
+	if _, _, err := c.Install(ctx, substrate.ActorPerson, recordsPkg, ds); err != nil {
+		t.Fatalf("install %s: %v", recordsPkg, err)
 	}
-	kind := func(name string) string { return clinicalID + "/" + name }
+	kind := func(name string) string { return recordsPkg + "/" + name }
 	put := func(k, id string, props map[string]any) {
 		t.Helper()
 		if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: k, ID: id, Properties: props}); err != nil {
@@ -146,7 +152,7 @@ func TestClinicalRecordsLand(t *testing.T) {
 		"identifiers": []any{map[string]any{"system": "https://fhir.nhs.uk/Id/nhs-number", "value": "9990000000", "label": "NHS number"}},
 		"practice":    practice, "pharmacy": practice, "registeredAt": "2024-01-10",
 	})
-	put(labsID+"/labreport", fid("gp/r1"), map[string]any{"lab": "Riverside Medical Practice", "at": "2026-03-02T09:30:00Z"})
+	put(reportsPkg+"/labreport", fid("gp/r1"), map[string]any{"lab": "Riverside Medical Practice", "at": "2026-03-02T09:30:00Z"})
 	put(kind("encounter"), fid("gp/c1"), map[string]any{
 		"at": "2026-03-02T09:30:00Z", "summary": "Blood pressure review", "type": "Face to face consultation",
 		"class": "inperson", "status": "finished", "precision": "time", "organization": practice,
@@ -159,7 +165,7 @@ func TestClinicalRecordsLand(t *testing.T) {
 			},
 		}},
 		"text":        "**Examination**\n\nO/E - blood pressure reading: 128/82",
-		"reports":     []any{labsID + "/labreport/" + fid("gp/r1")},
+		"reports":     []any{reportsPkg + "/labreport/" + fid("gp/r1")},
 		"appointment": kind("appointment") + "/" + fid("gp/ap1"),
 		"revision":    1,
 	})
