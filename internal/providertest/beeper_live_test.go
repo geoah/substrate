@@ -224,3 +224,66 @@ func TestBeeperLiveThroughWebhook(t *testing.T) {
 	removed.Store(true)
 	send(`{"version":1,"inventory":[]}`)
 }
+
+func TestBeeperMergedMemberEvent(t *testing.T) {
+	ds := newBeeper(t)
+	props := beeperProps(map[string]any{"liveUpdates": true})
+	var deleted atomic.Bool
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		msg := map[string]any{"id": "new", "chatID": "member", "accountID": "network", "senderID": "sender", "timestamp": "2026-01-01T00:01:00Z"}
+		switch r.URL.Path {
+		case "/v1/chats/member":
+			writeJSON(w, map[string]any{"id": "member", "mergedIntoChatID": "room"})
+		case "/v1/chats/room":
+			writeJSON(w, map[string]any{"id": "room", "merge": map[string]any{"chatIDs": []string{"member"}}, "unreadCount": 2})
+		case "/v1/chats/room/messages":
+			items := []any{msg}
+			if deleted.Load() {
+				items = []any{}
+			}
+			writeJSON(w, map[string]any{"items": items})
+		case "/v1/chats/member/messages/new":
+			w.WriteHeader(http.StatusNotFound)
+		case "/v1/chats/room/messages/deep":
+			msg["id"] = "deep"
+			writeJSON(w, msg)
+		default:
+			t.Errorf("unexpected read %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer api.Close()
+	refresh := func() {
+		s := newStepper(t, ds, beeperSyncFn, beeperConfig(api.URL, props))
+		s.setEnvelope(map[string]any{"request": map[string]any{"body": map[string]any{"text": `{"version":1,"chatID":"member","ids":["new"],"event":true}`}}})
+		s.step(nil)
+		s.apply()
+	}
+	refresh()
+	var parent, member *substrate.Record
+	for _, c := range listLive(t, ds, chatKind) {
+		if c.Properties["chatId"] == "room" {
+			parent = c
+		} else if c.Properties["chatId"] == "member" {
+			member = c
+		}
+	}
+	if parent == nil || member == nil || len(refIDs(parent, "preview")) != 1 || !slices.Equal(refIDs(member, "mergedIntoChat"), []string{parent.ID}) {
+		t.Fatal("missing parent, member or preview")
+	}
+	message := mustGet(t, ds, messageKind, refIDs(parent, "preview")[0])
+	if !slices.Equal(refIDs(message, "chat"), []string{member.ID}) || len(refIDs(message, "chatAccount")) != 1 {
+		t.Fatal("the preview lost its source")
+	}
+	repair := liveStep(t, ds, api.URL, props, "deep")
+	repair.step(nil)
+	repair.apply()
+	if len(listLive(t, ds, messageKind)) != 2 {
+		t.Fatal("point read from the parent did not preserve member identity")
+	}
+	deleted.Store(true)
+	refresh()
+	if mustGet(t, ds, messageKind, message.ID).Properties["isDeleted"] != true || mustGet(t, ds, chatKind, parent.ID).Properties["preview"] != nil {
+		t.Fatal("missing member message persisted in the merged conversation")
+	}
+}

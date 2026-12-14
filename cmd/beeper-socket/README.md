@@ -1,6 +1,6 @@
 # Beeper socket bridge
 
-Run one bridge per Beeper inbox with version 30 or later of the
+Run one bridge per Beeper inbox with version 31 or later of the
 [Beeper provider](../../kinds/providers.substrate.reamde.dev/beeper/README.md).
 It holds a WebSocket connection to the Beeper Client API and tells the
 provider which chats to read. All clients see the resulting records.
@@ -51,10 +51,12 @@ updates to existing chats and messages. A paused account skips live reads.
 
 After `ready`, the bridge sends `subscriptions.set` for `["*"]` and checks
 `subscriptions.updated`. It coalesces chat and message upserts and deletes
-over 200 ms and retries a webhook until Substrate accepts it with 202. A
+over 400 ms and retries a webhook until Substrate accepts it with 202. A
 request carries one chat ID and up to eight message IDs. Message contents
-stay out of the webhook. The provider reads the chat, the latest 20 messages
-and individual changed messages outside that page. Even a delete event can
+stay out of the webhook. The provider reads the chat, the latest three messages
+and individual changed messages outside that page. For a merged chat, a
+member event refreshes the visible parent. Its preview points to the
+message in the original member chat. Even a delete event can
 refer to a participant or reaction. The provider confirms removals by reading
 the affected resource and marks missing rows deleted, preserving history.
 
@@ -65,7 +67,9 @@ message records and advance history, but cannot overwrite live changes.
 
 Beeper does not replay events. After subscribing, on a sequence gap and
 every five minutes, the bridge walks the chat list. It refreshes changed
-and missing chats, the first ten, and a rotating twelfth of the remainder.
+and missing chats, the first three, and a rotating sixtieth of the remainder.
+Repairs read 20 messages and check for gaps. They run at most once every
+12 seconds to keep history out of the live delivery queue.
 A cold start visits every listed chat and supplies a digest inventory for
 up to 20,000 chats to check for removals during downtime. A missing digest
 alone never deletes anything. Live events take priority over this work.

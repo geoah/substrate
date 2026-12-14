@@ -87,14 +87,14 @@ func TestSubscriptionAndReconciliation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	go b.watch(ctx)
-	go b.scan(ctx)
+	go b.scanPaced(ctx, 25*time.Millisecond)
 	go b.deliver(ctx)
 	seen := map[string]int{}
-	for seen["room"] == 0 || seen["removed"] == 0 || seen["recovered"] < 2 {
+	for seen["room"] == 0 || seen["removed"] == 0 || seen["recovered"] == 0 || scans.Load() < 4 {
 		select {
 		case h := <-got:
 			seen[h.ChatID]++
-			if h.ChatID == "room" && !slices.Equal(h.IDs, []string{"one", "two"}) {
+			if h.ChatID == "room" && (!h.Event || !slices.Equal(h.IDs, []string{"one", "two"})) {
 				t.Fatalf("unexpected message ids %v", h.IDs)
 			}
 		case <-ctx.Done():
@@ -118,5 +118,15 @@ func TestCoalesceBoundsAndOrigins(t *testing.T) {
 	}
 	if _, err := newBridge("http://localhost", "token", "http://example.com/webhooks/example.com/live"); err == nil {
 		t.Error("accepted public cleartext webhook")
+	}
+}
+
+func TestRepairPriority(t *testing.T) {
+	if got := prioritize([]string{"new", "changed"}, []string{"cold", "changed", "older"}); !slices.Equal(got, []string{"new", "changed", "cold", "older"}) {
+		t.Fatalf("pending repairs: %v", got)
+	}
+	got := coalesce([]hint{{ChatID: "room"}, {ChatID: "room", Event: true}, {ChatID: "other"}})
+	if len(got) != 2 || !got[0].Event || got[1].Event {
+		t.Fatalf("lost live priority: %v", got)
 	}
 }

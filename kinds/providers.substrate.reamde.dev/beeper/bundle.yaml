@@ -191,7 +191,8 @@ data:
   #    absence reads as (decision record 0333).
   # 29: offer `sendmessage` to agents with approval required.
   # 30: targeted reads from the optional Beeper socket bridge.
-  version: 30
+  # 31: refresh a merged conversation when Beeper signals a member.
+  version: 31
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -3688,7 +3689,7 @@ data:
             hashes = doc["inventory"]
             if (isinstance(hashes, list) and len(hashes) <= 20000
                     and all(isinstance(h, str) and len(h) == 32 for h in hashes)):
-                return None, set(hashes)
+                return None, set(hashes), False
             return None
         cid, ids = doc.get("chatID"), doc.get("ids", [])
         if not isinstance(ids, list) or len(ids) > 8:
@@ -3696,10 +3697,10 @@ data:
         if any(not isinstance(i, str) or not i or len(i) > 1024 or i in (".", "..")
                for i in [cid, *ids]):
             return None
-        return cid, list(dict.fromkeys(ids))
+        return cid, list(dict.fromkeys(ids)), doc.get("event") is True
 
 
-    def _read_chat(host, base, token, aid, cid, ids, name_filter):
+    def _read_chat(host, base, token, aid, cid, ids, name_filter, event, origin):
         # Never stage a partial head on a timeout, throttle or failed lookup.
         # Limit the additional point reads and leave time for the host calls.
         deadline = time.monotonic() + 16
@@ -3711,18 +3712,31 @@ data:
             return _call(base, token, path, params, timeout=min(5, remaining))
 
         try:
-            chat = read(_chatpath(cid), {"maxParticipantCount": ALL_PARTICIPANTS})
+            chat = read(_chatpath(cid), {"maxParticipantCount": 0 if event else ALL_PARTICIPANTS})
         except Beeper as e:
             if e.status == 404:
                 return None, [], []
             raise
         if chat.get("id") != cid:
             raise ValueError("unexpected chat")
+        # Socket events name a member of a merged conversation. Re-read the
+        # visible parent under its own version guard before staging effects.
+        if chat.get("mergedIntoChatID"):
+            return chat, None, []
+        if origin != cid and origin not in ((chat.get("merge") or {}).get("chatIDs") or []):
+            raise ValueError("merge changed during refresh")
         filtered = name_filter and name_filter not in (chat.get("title") or "").lower()
-        page = read(_chatpath(cid, "/messages"), {"limit": 1 if filtered else MESSAGE_PAGE})
+        limit = 3 if event else MESSAGE_PAGE
+        page = read(_chatpath(cid, "/messages"), {"limit": 1 if filtered else limit})
         items = page.get("items")
         if not isinstance(items, list):
             raise ValueError("missing messages")
+        if (event and not filtered and page.get("hasMore") and
+                not any(not m.get("isDeleted") and not m.get("isHidden") for m in items)):
+            page = read(_chatpath(cid, "/messages"), {"limit": MESSAGE_PAGE})
+            items = page.get("items")
+            if not isinstance(items, list):
+                raise ValueError("missing messages")
         messages = {}
         for m in items:
             mid = m.get("id")
@@ -3735,9 +3749,11 @@ data:
 
         # Recheck holes in the recent window, including a lost delete while
         # disconnected. Falling off the page is not evidence of deletion.
-        stored = host.records.list(MESSAGE_TYPE,
-                                   where={"chat": {"eq": _chat_ref(host, aid, cid)}},
-                                   order="at:desc", first=MESSAGE_PAGE)
+        # A socket hint already names changed messages. Leave the additional
+        # search for missing rows to reconciliation, off the delivery path.
+        stored = {} if event else host.records.list(
+            MESSAGE_TYPE, where={"chat": {"eq": _chat_ref(host, aid, cid)}},
+            order="at:desc", first=MESSAGE_PAGE)
         floor = min((_iso(m.get("timestamp")) or "" for m in items), default="")
         for row in stored.get("records") or []:
             props = row.get("properties") or {}
@@ -3748,19 +3764,21 @@ data:
                 ids.append(mid)
         missing = []
         for mid in dict.fromkeys(ids):
-            if (cid, mid) in messages:
+            if (origin, mid) in messages or (origin == cid and any(k[1] == mid for k in messages)):
                 continue
             try:
-                m = read(_chatpath(cid, "/messages/" + urllib.parse.quote(mid, safe="")))
+                m = read(_chatpath(origin, "/messages/" + urllib.parse.quote(mid, safe="")))
             except Beeper as e:
                 if e.status != 404:
                     raise
                 missing.append(mid)
                 continue
-            if not m.get("id") or (m.get("chatID") or cid) != cid:
+            source = m.get("chatID") or origin
+            members = (chat.get("merge") or {}).get("chatIDs") or []
+            if not m.get("id") or (source != origin and (origin != cid or source not in members)):
                 raise ValueError("unexpected message")
-            if (cid, m["id"]) not in messages:
-                messages[(cid, m["id"])] = dict(m, chatID=cid, _point=True)
+            if (source, m["id"]) not in messages:
+                messages[(source, m["id"])] = dict(m, chatID=source, _point=True)
         return chat, list(messages.values()), missing
 
 
@@ -3814,19 +3832,25 @@ data:
         if (not hint or not aid or not props.get("liveUpdates") or props.get("syncPaused")
                 or not _before_deadline(props)):
             return {"output": {"skipped": True}}
-        cid, ids = hint
+        cid, ids, event = hint
         if cid is None:
             return _audit(host, base, token, aid, ids)
-        ref = _chat_ref(host, aid, cid)
-        state_id = _chatsync_ref(host, aid, cid)
-        # One transaction per chat, including the guard. A concurrent delivery
-        # that commits first changes the version and forces a fresh HTTP read
-        # on the webhook retry, even for edits that leave lastActivity alone.
-        state = host.records.get(CHATSYNC_TYPE, state_id)
-        old = host.records.get(CHAT_TYPE, ref)
+        origin = cid
         try:
-            chat, messages, missing = _read_chat(
-                host, base, token, aid, cid, ids, (props.get("chatFilter") or "").strip().lower())
+            for _ in range(2):
+                ref = _chat_ref(host, aid, cid)
+                state_id = _chatsync_ref(host, aid, cid)
+                # A concurrent delivery that commits first changes the guard.
+                # Retry from fresh HTTP reads even if lastActivity is unchanged.
+                state = host.records.get(CHATSYNC_TYPE, state_id)
+                chat, messages, missing = _read_chat(
+                    host, base, token, aid, cid, ids,
+                    (props.get("chatFilter") or "").strip().lower(), event, origin)
+                if messages is not None:
+                    break
+                cid = chat["mergedIntoChatID"]
+            else:
+                raise ValueError("nested merge")
         except RateLimited as rl:
             host.effects.patch(ACCOUNT_TYPE, aid, properties={"retryNotBefore": rl.not_before()})
             return {"output": {"rateLimited": True}}
@@ -3836,11 +3860,15 @@ data:
             raise RuntimeError("Beeper live refresh failed") from None
 
         if chat is None:
+            old = host.records.get(CHAT_TYPE, ref)
             if not old or old.get("deletedAt"):
                 return {"output": {"skipped": True}}
             host.effects.patch(CHAT_TYPE, ref, properties=REMOVED_CHAT)
         else:
-            _chat_row(host, aid, chat, whole=True)
+            _chat_row(host, aid, chat, whole=not event)
+            if origin != cid:
+                host.effects.patch(CHAT_TYPE, _chat_ref(host, aid, origin),
+                                   properties={"mergedIntoChat": ref})
             preview = None
             for m in messages:
                 source = m["chatID"]
@@ -3857,7 +3885,7 @@ data:
                 if not (m.get("isDeleted") or m.get("isHidden") or m.get("_point") or preview):
                     preview = rid
             for mid in missing:
-                rid = _message_ref(host, aid, cid, mid)
+                rid = _message_ref(host, aid, origin, mid)
                 if host.records.get(MESSAGE_TYPE, rid):
                     host.effects.patch(MESSAGE_TYPE, rid, properties={
                         "isDeleted": True, "text": None, "attachments": None,

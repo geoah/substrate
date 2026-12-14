@@ -25,6 +25,7 @@ type hint struct {
 	ChatID    string    `json:"chatID,omitempty"`
 	Inventory *[]string `json:"inventory,omitempty"`
 	IDs       []string  `json:"ids,omitempty"`
+	Event     bool      `json:"event,omitempty"`
 }
 
 // Never reuse the webhook client to follow a redirect carrying a secret.
@@ -68,7 +69,7 @@ func (b *bridge) deliver(ctx context.Context) {
 			}
 		}
 		batch := []hint{first}
-		timer := time.NewTimer(200 * time.Millisecond)
+		timer := time.NewTimer(400 * time.Millisecond)
 	collect:
 		for range cap(b.live) {
 			select {
@@ -98,6 +99,7 @@ func (b *bridge) deliver(ctx context.Context) {
 func coalesce(batch []hint) []hint {
 	var out []hint
 	ids := make(map[string][]string)
+	events := make(map[string]bool)
 	var order []string
 	for _, h := range batch {
 		if h.Inventory != nil {
@@ -108,6 +110,7 @@ func coalesce(batch []hint) []hint {
 			order = append(order, h.ChatID)
 			ids[h.ChatID] = nil
 		}
+		events[h.ChatID] = events[h.ChatID] || h.Event
 		for _, id := range h.IDs {
 			if id != "" && !slices.Contains(ids[h.ChatID], id) {
 				ids[h.ChatID] = append(ids[h.ChatID], id)
@@ -117,7 +120,7 @@ func coalesce(batch []hint) []hint {
 	for _, chat := range order {
 		for rest := ids[chat]; ; {
 			n := min(len(rest), maxIDs)
-			out = append(out, hint{Version: 1, ChatID: chat, IDs: rest[:n]})
+			out = append(out, hint{Version: 1, ChatID: chat, IDs: rest[:n], Event: events[chat]})
 			rest = rest[n:]
 			if len(rest) == 0 {
 				break
@@ -189,7 +192,7 @@ func (b *bridge) changes(ctx context.Context, previous index, round int) (index,
 				continue
 			}
 			sum := sha256.Sum256(item)
-			if previous[c.ID] != sum || len(current) < 10 || len(current)%12 == round%12 {
+			if previous[c.ID] != sum || len(current) < 3 || len(current)%60 == round%60 {
 				changed = append(changed, c.ID)
 			}
 			current[c.ID] = sum
@@ -207,14 +210,37 @@ func (b *bridge) changes(ctx context.Context, previous index, round int) (index,
 	return current, changed, nil
 }
 
+// A 202 means spooled, not committed. Pace repairs before they enter the
+// server queue. A fresh scan can overtake a long cold walk at any time.
 func (b *bridge) scan(ctx context.Context) {
+	b.scanPaced(ctx, 12*time.Second)
+}
+
+func (b *bridge) scanPaced(ctx context.Context, spacing time.Duration) {
 	var previous index
+	var pending []string
 	ticker := time.NewTicker(scanInterval)
 	defer ticker.Stop()
+	next := time.NewTimer(0)
+	defer next.Stop()
+	ready := false
 	for round := 0; ; {
+		var send chan hint
+		var h hint
+		if ready && len(pending) != 0 {
+			send, h = b.repair, hint{Version: 1, ChatID: pending[0]}
+		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-next.C:
+			ready = true
+			continue
+		case send <- h:
+			pending = pending[1:]
+			ready = false
+			next.Reset(spacing)
+			continue
 		case <-b.reconcile:
 		case <-ticker.C:
 		}
@@ -240,22 +266,21 @@ func (b *bridge) scan(ctx context.Context) {
 			case b.repair <- hint{Version: 1, Inventory: &hashes}:
 			}
 		}
-		for i, id := range changed {
-			// Leave room for live deliveries during a large initial walk.
-			if i >= 10 {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(600 * time.Millisecond):
-				}
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case b.repair <- hint{Version: 1, ChatID: id}:
-			}
-		}
+		pending = prioritize(changed, pending)
 		previous = current
 		round++
 	}
+}
+
+func prioritize(changed, pending []string) []string {
+	seen := make(map[string]bool, len(changed))
+	for _, id := range changed {
+		seen[id] = true
+	}
+	for _, id := range pending {
+		if !seen[id] {
+			changed = append(changed, id)
+		}
+	}
+	return changed
 }

@@ -132,7 +132,7 @@ func (b *bridge) session(ctx context.Context) {
 		for {
 			n := min(len(f.IDs), maxIDs)
 			select {
-			case b.live <- hint{Version: 1, ChatID: f.ChatID, IDs: f.IDs[:n:n]}:
+			case b.live <- hint{Version: 1, ChatID: f.ChatID, IDs: f.IDs[:n:n], Event: true}:
 			case <-ctx.Done():
 				return
 			}
