@@ -68,3 +68,13 @@ entry is not mistaken for a sleeping computer
 What it writes, where the token comes from, the toggles on the account, how
 far the first walk reaches and how a bounded drain resumes:
 [docs/bundles-catalog.md#beeper](../../../docs/bundles-catalog.md#beeper).
+
+## Live updates
+
+Version 30 accepts chat and message notifications from the optional
+[Beeper socket bridge](../../../cmd/beeper-socket/README.md). The owner
+enables `liveUpdates` on the account and adds a keyed webhook trigger.
+Installing the provider alone opens no webhook and leaves polling unchanged.
+The bridge refreshes the same chat and message records the walk created.
+`chatsync.liveReadAt` records the last completed live refresh. History
+still advances on its own cursors.

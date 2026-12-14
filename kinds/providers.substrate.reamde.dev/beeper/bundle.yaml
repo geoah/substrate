@@ -190,7 +190,8 @@ data:
   #    retention, and `config` and `account` no longer state the `all` that
   #    absence reads as (decision record 0333).
   # 29: offer `sendmessage` to agents with approval required.
-  version: 29
+  # 30: targeted reads from the optional Beeper socket bridge.
+  version: 30
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -336,6 +337,14 @@ data:
       description: >-
         sync this Beeper's networks, people, chats and messages — one toggle,
         because one token opens all of them at once
+    liveUpdates:
+      type: bool
+      writer: person
+      displayName: Live updates
+      description: >-
+        Use the bridge for live chats and messages. While on, the scheduled
+        walk fills missing records and continues history. Turn off when removing
+        the bridge to resume updates through polling.
     enabledContacts:
       type: bool
       writer: person
@@ -924,12 +933,8 @@ data:
 # roster at 100 participants, and the sync asks the single read for
 # `maxParticipantCount=-1`, which is the only way to see every member.
 #
-# `preview` is not a property. The list's item schema is `ChatWithPreview` —
-# a Chat plus the chat's last message WHOLE — and a Message has its own
-# identity and its own endpoint, so §3 makes it a `message` ROW. The sync
-# mirrors it and points nothing at it: Beeper publishes no "latest message"
-# field on the Chat resource itself, and inventing one would be a derived
-# property.
+# The preview points to a message. The list embeds it and a targeted read
+# gets it from the head of the conversation.
 #
 # NO isDirect / isGroup: `type` says which, and a second spelling of one fact
 # is derived. The pagination cursors are the LIST's, not the chat's, and live
@@ -1009,6 +1014,12 @@ data:
       description: >-
         `type` — single for a direct chat, group for a group. Schema-closed,
         so an enum. "Is this a DM" is `type eq single`
+    isDeleted:
+      type: bool
+      displayName: Deleted
+      description: >-
+        Beeper no longer serves this chat. Its messages and their history
+        stay available.
     isReadOnly:
       type: bool
       displayName: Read-only
@@ -1710,6 +1721,13 @@ data:
         the chat this state belongs to. Required and cascading — the state
         dies with the chat. A reference takes no `writer:` (Platform asks)
     # the connector's own state
+    liveReadAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Last live refresh
+      description: >-
+        When the bridge last refreshed this chat. The history cursors move
+        only when the scheduled walk reads a page.
     newestCursor:
       type: string
       writer: [function, agent]
@@ -1761,7 +1779,7 @@ data:
 ---
 # ---- the sync function -----------------------------------------------------
 # A PEP 723 Python body speaking the Beeper Client API over requests. Per
-# invocation it makes AT MOST ONE Beeper HTTP call and pages everything off the
+# history invocation it makes at most one Beeper HTTP call and pages everything off the
 # causal chain through the more/resume contract:
 #
 #   info      ONE GET /v1/info. The only unauthenticated call; stamps the
@@ -1789,7 +1807,7 @@ data:
 # left. An account with pending work is due whatever its cadence says, so the
 # hourly tick is also the continuation.
 #
-# IT READS ONLY, AND IT DOWNLOADS NOTHING. Eight GET routes, listed above.
+# The live path can also read individual messages. No path downloads media.
 # `/v1/assets/download`, `/v1/assets/serve`, every POST, PUT, PATCH and DELETE
 # and every `mxc://` handle are outside its vocabulary: an attachment is
 # mirrored as metadata and its bytes stay where they are.
@@ -1833,7 +1851,7 @@ data:
     #   "requests==2.34.2",
     # ]
     # ///
-    """Beeper Desktop sync — at most one Beeper HTTP call per invocation.
+    """Beeper Desktop sync — one page of history or a targeted webhook refresh.
 
     The token arrives injected on the connector input
     (`config.inputs.connector.properties.accessToken`) and leaves this body only
@@ -1844,9 +1862,10 @@ data:
     provider here, which pins a public https origin and admits loopback only as a
     test seam.
 
-    EIGHT GET ROUTES, AND NO OTHERS. `/v1/info`, `/v1/accounts`, `/v1/bridges`,
+    GET routes only. `/v1/info`, `/v1/accounts`, `/v1/bridges`,
     `/v1/labels`, `/v1/accounts/{id}/contacts/list`, `/v1/chats`,
-    `/v1/chats/{id}` and `/v1/chats/{id}/messages`. Nothing here posts, edits,
+    `/v1/chats/{id}`, `/v1/chats/{id}/messages` and the individual message
+    under that path. Nothing here posts, edits,
     reacts, archives or marks read, and NO MEDIA BYTES ARE EVER FETCHED: an
     attachment's `mxc://` handle and its `srcURL` are mirrored as metadata and
     never opened, and `/v1/assets/*` is outside this body's vocabulary.
@@ -1869,7 +1888,10 @@ data:
     the mirrored row's version on every page of history and fire every trigger
     watching it.
     """
+    import base64
     import datetime as _dt
+    import hashlib
+    import json
     import errno
     import ssl
     import ipaddress
@@ -2342,17 +2364,17 @@ data:
     _ANSWERED = [0]
 
 
-    def _call(base, token, path, params=None):
+    def _call(base, token, path, params=None, timeout=HTTP_TIMEOUT):
         """One GET. Beeper answers a plain JSON body — no `ok` envelope — and
         signals failure with the status and `{message, code}`."""
         r = requests.get(base + path, params=params or None,
                          headers={"Authorization": "Bearer " + token,
                                   "Accept": "application/json"},
-                         timeout=HTTP_TIMEOUT)
+                         timeout=timeout, allow_redirects=False)
         _ANSWERED[0] += 1
         if r.status_code == 429:
             raise RateLimited(r.headers.get("Retry-After"))
-        if r.status_code >= 400:
+        if r.status_code >= 300:
             try:
                 err = r.json()
                 detail = "%s %s" % (r.status_code,
@@ -2432,7 +2454,7 @@ data:
         return {k: v for k, v in props.items() if v != eid}
 
 
-    def _put(host, typ, eid, props):
+    def _put(host, typ, eid, props, create_only=False):
         """Mint-then-patch. The mint is if_absent because a provider key is
         immutable; the patch moves only what this payload carried, so a thinner
         read never erases what a fuller one filled in.
@@ -2445,7 +2467,8 @@ data:
             return
         host.effects.put(typ, eid, properties=_self_free(eid, _live(props)),
                          if_absent=True)
-        host.effects.patch(typ, eid, properties=props)
+        if not create_only:
+            host.effects.patch(typ, eid, properties=props)
 
 
     def _take(dst, src, pairs, cast=None):
@@ -2474,8 +2497,7 @@ data:
             return None
         got = table.get(v)
         if got is None and v != "":
-            host.log("beeper: %s has an undeclared value %r; leaving it unset"
-                     % (where, v))
+            host.log("beeper: %s has an undeclared value; leaving it unset" % where)
         return got
 
 
@@ -2669,7 +2691,15 @@ data:
                          if_absent=True)
 
 
-    def _chat_row(host, aid, c, whole):
+    def _thin_account(host, aid, caid):
+        # The socket can see a newly connected network before /accounts does.
+        ref = _chataccount_ref(host, aid, caid)
+        host.effects.put(CHATACCOUNT_TYPE, ref, properties={
+            "account": aid, "chatAccountId": _clean(caid)}, if_absent=True)
+        return ref
+
+
+    def _chat_row(host, aid, c, whole, create_only=False, preview=None):
         """One chat. `whole` says this came from GET /v1/chats/{chatID} with
         maxParticipantCount=-1, which is the AUTHORITATIVE read: only there may
         the roster be replaced, because a LIST read caps it at 100 and must not
@@ -2701,7 +2731,7 @@ data:
 
         caid = c.get("accountID")
         if caid:
-            props["chatAccount"] = _chataccount_ref(host, aid, caid)
+            props["chatAccount"] = _thin_account(host, aid, caid)
         if c.get("mergedIntoChatID"):
             props["mergedIntoChat"] = _chat_ref(host, aid, c["mergedIntoChatID"])
             _thin_chat(host, aid, c["mergedIntoChatID"])
@@ -2754,7 +2784,9 @@ data:
             props["snooze"] = _obj({
                 "snoozeUntil": _iso((sn or {}).get("snoozeUntil")),
                 "userSnoozedAt": _iso((sn or {}).get("userSnoozedAt"))}) if sn else None
-        _put(host, CHAT_TYPE, _chat_ref(host, aid, cid), props)
+        if preview:
+            props["preview"] = preview
+        _put(host, CHAT_TYPE, _chat_ref(host, aid, cid), props, create_only)
         return _chat_ref(host, aid, cid)
 
 
@@ -2876,7 +2908,7 @@ data:
                  {"account": aid, "userId": _clean(uid)})
 
 
-    def _message_row(host, aid, m):
+    def _message_row(host, aid, m, create_only=False):
         """One message. `timestamp` IS `at`; `mentions` splits losslessly into
         references plus the `@room` sentinel; `seen` stays json because the schema
         declares a three-way union no single declared shape holds."""
@@ -2901,7 +2933,7 @@ data:
             props["editedTimestamp"] = edited
 
         if m.get("accountID"):
-            props["chatAccount"] = _chataccount_ref(host, aid, m["accountID"])
+            props["chatAccount"] = _thin_account(host, aid, m["accountID"])
         if m.get("senderID"):
             props["sender"] = _user_ref(host, aid, m["senderID"])
         if m.get("linkedMessageID"):
@@ -2925,7 +2957,9 @@ data:
         if "sendStatus" in m:
             props["sendStatus"] = _send_status(host, aid, m)
 
-        _put(host, MESSAGE_TYPE, _message_ref(host, aid, cid, mid), props)
+        if props.get("isDeleted"):
+            props.update(text=None, attachments=None, links=None, reactions=None)
+        _put(host, MESSAGE_TYPE, _message_ref(host, aid, cid, mid), props, create_only)
         return _message_ref(host, aid, cid, mid)
 
 
@@ -3446,20 +3480,17 @@ data:
             cid = c.get("id")
             if not cid:
                 continue
-            _chat_row(host, aid, c, whole=False)
+            # In live mode a scan may finish after a newer event. Its only
+            # permission on these rows is an atomic create-if-absent. Include
+            # the preview in that create, never a later unguarded patch.
+            backfill = resume.get("live", False)
             preview = c.get("preview")
+            ref = None
             if isinstance(preview, dict) and preview.get("id"):
-                # The list's own `preview` is a whole Message and its chat is this
-                # one, whatever the payload says. TWO ROWS THAT REFERENCE EACH
-                # OTHER ARE THREE EFFECTS (§3): the chat is minted above, the
-                # message here, and the link is patched on last — the engine
-                # checks a reference's target at write time and the message did
-                # not exist when the chat was created.
                 ref = _message_row(host, aid,
-                                   dict(preview, chatID=preview.get("chatID") or cid))
-                if ref:
-                    host.effects.patch(CHAT_TYPE, _chat_ref(host, aid, cid),
-                                       properties={"preview": ref})
+                                   dict(preview, chatID=preview.get("chatID") or cid),
+                                   create_only=backfill)
+            _chat_row(host, aid, c, whole=False, create_only=backfill, preview=ref)
             if name_filter and name_filter not in (c.get("title") or "").lower():
                 continue
             state = _chatsync_get(host, aid, cid)
@@ -3499,7 +3530,7 @@ data:
                           {"messagesStatus": _capped(_say_chat(e))})
             return _failed(resume, "whole", cid, e, queue=queue[1:])
         if isinstance(body, dict) and body.get("id"):
-            _chat_row(host, aid, body, whole=True)
+            _chat_row(host, aid, body, whole=True, create_only=resume.get("live", False))
             _chatsync_put(host, aid, cid, {"wholeReadAt": _now_iso()})
         return dict(resume, queue=queue[1:])
 
@@ -3554,7 +3585,8 @@ data:
         for m in items:
             if not m.get("id"):
                 continue
-            _message_row(host, aid, dict(m, chatID=m.get("chatID") or cid))
+            _message_row(host, aid, dict(m, chatID=m.get("chatID") or cid),
+                         create_only=resume.get("live", False))
             ts = _iso(m.get("timestamp"))
             if ts and (oldest_seen is None or ts < oldest_seen):
                 oldest_seen = ts
@@ -3640,6 +3672,208 @@ data:
         }
 
 
+    # A webhook is a hint, never a patch. Even a "deleted" event can mean a
+    # participant left or a reaction disappeared. Only a read can decide.
+    def _hint(request):
+        body = (request or {}).get("body")
+        if not isinstance(body, dict):
+            return None
+        try:
+            doc = json.loads(body.get("text") or base64.b64decode(body.get("base64") or ""))
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(doc, dict) or doc.get("version") != 1:
+            return None
+        if "inventory" in doc:
+            hashes = doc["inventory"]
+            if (isinstance(hashes, list) and len(hashes) <= 20000
+                    and all(isinstance(h, str) and len(h) == 32 for h in hashes)):
+                return None, set(hashes)
+            return None
+        cid, ids = doc.get("chatID"), doc.get("ids", [])
+        if not isinstance(ids, list) or len(ids) > 8:
+            return None
+        if any(not isinstance(i, str) or not i or len(i) > 1024 or i in (".", "..")
+               for i in [cid, *ids]):
+            return None
+        return cid, list(dict.fromkeys(ids))
+
+
+    def _read_chat(host, base, token, aid, cid, ids, name_filter):
+        # Never stage a partial head on a timeout, throttle or failed lookup.
+        # Limit the additional point reads and leave time for the host calls.
+        deadline = time.monotonic() + 16
+
+        def read(path, params=None):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            return _call(base, token, path, params, timeout=min(5, remaining))
+
+        try:
+            chat = read(_chatpath(cid), {"maxParticipantCount": ALL_PARTICIPANTS})
+        except Beeper as e:
+            if e.status == 404:
+                return None, [], []
+            raise
+        if chat.get("id") != cid:
+            raise ValueError("unexpected chat")
+        filtered = name_filter and name_filter not in (chat.get("title") or "").lower()
+        page = read(_chatpath(cid, "/messages"), {"limit": 1 if filtered else MESSAGE_PAGE})
+        items = page.get("items")
+        if not isinstance(items, list):
+            raise ValueError("missing messages")
+        messages = {}
+        for m in items:
+            mid = m.get("id")
+            if not mid:
+                continue
+            source = m.get("chatID") or cid
+            messages[(source, mid)] = dict(m, chatID=source)
+        if filtered:
+            return chat, list(messages.values()), []
+
+        # Recheck holes in the recent window, including a lost delete while
+        # disconnected. Falling off the page is not evidence of deletion.
+        stored = host.records.list(MESSAGE_TYPE,
+                                   where={"chat": {"eq": _chat_ref(host, aid, cid)}},
+                                   order="at:desc", first=MESSAGE_PAGE)
+        floor = min((_iso(m.get("timestamp")) or "" for m in items), default="")
+        for row in stored.get("records") or []:
+            props = row.get("properties") or {}
+            mid = props.get("messageId")
+            if (mid and not props.get("isDeleted") and (cid, mid) not in messages
+                    and (not page.get("hasMore") or (_iso(props.get("at")) or "") >= floor)
+                    and len(ids) < 10):
+                ids.append(mid)
+        missing = []
+        for mid in dict.fromkeys(ids):
+            if (cid, mid) in messages:
+                continue
+            try:
+                m = read(_chatpath(cid, "/messages/" + urllib.parse.quote(mid, safe="")))
+            except Beeper as e:
+                if e.status != 404:
+                    raise
+                missing.append(mid)
+                continue
+            if not m.get("id") or (m.get("chatID") or cid) != cid:
+                raise ValueError("unexpected message")
+            if (cid, m["id"]) not in messages:
+                messages[(cid, m["id"])] = dict(m, chatID=cid, _point=True)
+        return chat, list(messages.values()), missing
+
+
+    def _audit(host, base, token, aid, inventory):
+        # Pagination can move while a list is being assembled. A missing
+        # digest just warrants a point read. Never infer a mass deletion.
+        cursor = host.page.resume() or {}
+        page = host.records.list(CHAT_TYPE, where={"account": {"eq": aid}},
+                                 first=100, after=cursor.get("after"))
+        checked = 0
+        for offset, row in enumerate(page.get("records") or []):
+            if offset < cursor.get("offset", 0):
+                continue
+            props = row.get("properties") or {}
+            cid = props.get("chatId")
+            if (not cid or props.get("isDeleted") or props.get("mergedIntoChat")
+                    or hashlib.sha256(cid.encode()).hexdigest()[:32] in inventory):
+                continue
+            try:
+                _call(base, token, _chatpath(cid), timeout=4)
+            except Beeper as e:
+                if e.status == 404:
+                    host.effects.patch(CHAT_TYPE, row["id"], properties=REMOVED_CHAT,
+                                       if_version=host.version(row))
+            except RateLimited as rl:
+                host.effects.patch(ACCOUNT_TYPE, aid, properties={"retryNotBefore": rl.not_before()})
+                return {"output": {"rateLimited": True}}
+            except requests.exceptions.RequestException:
+                break
+            checked += 1
+            if checked >= 4:
+                if cursor.get("pages", 0) >= 199:
+                    break
+                return {"more": host.page.more({"after": cursor.get("after"),
+                                                "offset": offset + 1,
+                                                "pages": cursor.get("pages", 0) + 1})}
+        if page.get("cursor") and cursor.get("pages", 0) < 199:
+            return {"more": host.page.more({"after": page["cursor"],
+                                            "pages": cursor.get("pages", 0) + 1})}
+        return {"output": {"audited": True}}
+
+
+    REMOVED_CHAT = {"isDeleted": True, "preview": None, "unreadCount": 0,
+                    "unreadMentionsCount": 0}
+
+
+    def _refresh(host, base, token, accounts, request):
+        hint = _hint(request)
+        aid = min((k for k, a in accounts.items() if _wants(a)), default=None)
+        props = (accounts.get(aid) or {}).get("properties") or {}
+        if (not hint or not aid or not props.get("liveUpdates") or props.get("syncPaused")
+                or not _before_deadline(props)):
+            return {"output": {"skipped": True}}
+        cid, ids = hint
+        if cid is None:
+            return _audit(host, base, token, aid, ids)
+        ref = _chat_ref(host, aid, cid)
+        state_id = _chatsync_ref(host, aid, cid)
+        # One transaction per chat, including the guard. A concurrent delivery
+        # that commits first changes the version and forces a fresh HTTP read
+        # on the webhook retry, even for edits that leave lastActivity alone.
+        state = host.records.get(CHATSYNC_TYPE, state_id)
+        old = host.records.get(CHAT_TYPE, ref)
+        try:
+            chat, messages, missing = _read_chat(
+                host, base, token, aid, cid, ids, (props.get("chatFilter") or "").strip().lower())
+        except RateLimited as rl:
+            host.effects.patch(ACCOUNT_TYPE, aid, properties={"retryNotBefore": rl.not_before()})
+            return {"output": {"rateLimited": True}}
+        except (Beeper, requests.exceptions.RequestException, TimeoutError, ValueError):
+            # HTTP exceptions can include private paths, query strings and
+            # upstream error bodies. A failed read has no mirror effects.
+            raise RuntimeError("Beeper live refresh failed") from None
+
+        if chat is None:
+            if not old or old.get("deletedAt"):
+                return {"output": {"skipped": True}}
+            host.effects.patch(CHAT_TYPE, ref, properties=REMOVED_CHAT)
+        else:
+            _chat_row(host, aid, chat, whole=True)
+            preview = None
+            for m in messages:
+                source = m["chatID"]
+                if source != cid:
+                    _thin_chat(host, aid, source)
+                mid = m["id"]
+                rid = _message_ref(host, aid, source, mid)
+                before = (host.records.get(MESSAGE_TYPE, rid) or {}).get("properties") or {}
+                if before.get("isDeleted") and not m.get("isDeleted"):
+                    continue
+                if (m.get("isDeleted") or (_iso(m.get("editedTimestamp")) or "") >=
+                        (_iso(before.get("editedTimestamp")) or "")):
+                    _message_row(host, aid, m)
+                if not (m.get("isDeleted") or m.get("isHidden") or m.get("_point") or preview):
+                    preview = rid
+            for mid in missing:
+                rid = _message_ref(host, aid, cid, mid)
+                if host.records.get(MESSAGE_TYPE, rid):
+                    host.effects.patch(MESSAGE_TYPE, rid, properties={
+                        "isDeleted": True, "text": None, "attachments": None,
+                        "links": None, "reactions": None})
+            host.effects.patch(CHAT_TYPE, ref, properties={"preview": preview, "isDeleted": False})
+
+        stamp = {"liveReadAt": _now_iso()}
+        if state and not state.get("deletedAt"):
+            host.effects.patch(CHATSYNC_TYPE, state_id, properties=stamp,
+                               if_version=host.version(state))
+        else:
+            host.effects.put(CHATSYNC_TYPE, state_id, properties=dict(stamp, chat=ref),
+                             if_version=host.version(state))
+        return {"output": {"refreshed": True}}
+
+
     def main(input, host):
         cfg = input.get("config") or {}
         conf = (((cfg.get("inputs") or {}).get("connector") or {}).get("properties")) or {}
@@ -3662,10 +3896,17 @@ data:
                 "computer, your local network or your tailnet (localhost, "
                 "192.168.x.x, 100.x.x.x or a .ts.net name)." % base)
 
+        envelope = input.get("envelope") or {}
+        if "request" in envelope or input.get("mode") == "webhook":
+            return _refresh(host, base, token, accounts, envelope.get("request"))
+
         resume = host.page.resume() or None
         if resume:
             aid = resume.get("account") or ""
             acct = accounts.get(aid)
+            # Config is resolved afresh on each invocation. A queued history
+            # page must see the switch too, including a resumed v29 walk.
+            resume["live"] = bool(((acct or {}).get("properties") or {}).get("liveUpdates"))
             phase = resume.get("phase") or "done"
             if phase == "done":
                 _stamp(host, acct, aid, _carry(dict(resume, phase="done")),

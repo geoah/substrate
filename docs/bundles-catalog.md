@@ -1303,7 +1303,7 @@ machine's Beeper inbox: the networks it bridges, the logins on them, the
 people, the chats and the messages in them. It authenticates with a token
 pasted onto a `config` record and declares no `oauth2` block, because Beeper
 Desktop serves its own OAuth flow on loopback and the host facility has no
-browser to send anywhere. The sync reads only: eight GET routes and no media.
+browser to send anywhere. The sync uses GET and downloads no media.
 `sendmessage` is the one write.
 
 - **Kinds (9)**: `config`, `account`, and the mirrors `bridge` (one network
@@ -1312,8 +1312,12 @@ browser to send anywhere. The sync reads only: eight GET routes and no media.
   the owner puts on a chat), `chat` (one conversation, whose id is a Matrix
   room id) and `message` (one message, `timestamp` bound as its instant),
   beside the state kind `chatsync` (this connector's cursors for one chat).
-- **Functions (2)**: `messagessync` makes at most one Beeper HTTP call per
-  invocation and pages the rest off its own cursor, through eight phases:
+The optional [socket bridge](../cmd/beeper-socket/README.md) refreshes
+individual chats through a keyed webhook on `messagessync`. It runs alongside
+the history walk and uses the same chat, message and sender records.
+
+- **Functions (2)**: the history walk in `messagessync` makes at most one
+  Beeper HTTP call per invocation and pages through eight phases:
   `info`, `accounts`, `bridges`, `labels`, `contacts`, `chats`, `whole` (the
   authoritative `GET /v1/chats/{id}` read, with `maxParticipantCount=-1`, which
   is the only one that returns every participant) and `messages`.
@@ -1363,7 +1367,7 @@ time to sync now, whatever the cadence says; the walk copies it to
 `syncRequestedAck` once it has run out of work. `syncPaused` stops the
 scheduled walk, and work already queued stays queued.
 
-One invocation makes one Beeper call, and the drain bounds ITSELF at 75
+One history invocation makes one Beeper call, and the drain stops at 75
 seconds and 300 calls, inside the engine's 512 invocations and two minutes. A
 cold walk of a large inbox therefore stops cleanly and leaves its queues on the
 account, and because an account with pending work is due whatever its cadence

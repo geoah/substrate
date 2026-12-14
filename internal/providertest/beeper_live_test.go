@@ -1,0 +1,226 @@
+package providertest
+
+import (
+	"encoding/json"
+	"errors"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/geoah/substrate/internal/substrate"
+)
+
+const (
+	chatKind    = beeperPackage + "/chat"
+	messageKind = beeperPackage + "/message"
+)
+
+func liveStep(t *testing.T, ds substrate.Dataset, base string, props map[string]any, ids ...string) *stepper {
+	t.Helper()
+	s := newStepper(t, ds, beeperSyncFn, beeperConfig(base, props))
+	body, err := json.Marshal(map[string]any{"version": 1, "chatID": "room", "ids": append([]string{}, ids...)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.setEnvelope(map[string]any{"request": map[string]any{"body": map[string]any{"text": string(body)}}})
+	return s
+}
+
+func TestBeeperLiveRefresh(t *testing.T) {
+	ds := newBeeper(t)
+	props := beeperProps(map[string]any{"liveUpdates": true})
+	var revision atomic.Int32
+	var points atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !bearer(w, r) || r.Method != http.MethodGet {
+			t.Error("expected authenticated GET")
+			return
+		}
+		rev := revision.Load()
+		chat := map[string]any{"id": "room", "accountID": "network", "unreadCount": 3, "isMuted": true, "isArchived": false, "lastActivity": "2026-01-01T00:02:00Z"}
+		msg := map[string]any{"id": "new", "chatID": "room", "accountID": "network", "senderID": "sender", "text": "new", "timestamp": "2026-01-01T00:02:00Z", "sortKey": "20"}
+		old := maps.Clone(msg)
+		old["id"], old["text"], old["sortKey"], old["timestamp"] = "old", "earlier", "10", "2026-01-01T00:01:00Z"
+		if rev >= 1 {
+			msg["text"], msg["editedTimestamp"] = "edited", "2026-01-01T00:03:00Z"
+			chat["unreadCount"], chat["isMuted"], chat["isArchived"] = 0, false, true
+		}
+		switch r.URL.Path {
+		case "/v1/chats":
+			chat["preview"] = msg
+			writeJSON(w, map[string]any{"items": []any{chat}})
+		case "/v1/chats/room":
+			if rev == 3 {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			writeJSON(w, chat)
+		case "/v1/chats/room/messages":
+			items := []any{msg, old}
+			if rev >= 2 {
+				items = items[1:]
+			}
+			writeJSON(w, map[string]any{"items": items})
+		case "/v1/chats/room/messages/new":
+			w.WriteHeader(http.StatusNotFound)
+		case "/v1/chats/room/messages/deep":
+			points.Add(1)
+			old["id"], old["text"], old["editedTimestamp"] = "deep", "old edit", "2026-01-01T01:00:00Z"
+			writeJSON(w, old)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer api.Close()
+	refresh := func(ids ...string) {
+		s := liveStep(t, ds, api.URL, props, ids...)
+		effects, _, cur := s.step(nil)
+		if len(effects) == 0 || cur != nil {
+			t.Fatal("expected a single transactional refresh")
+		}
+		s.apply()
+	}
+	getChat := func() *substrate.Record {
+		rows := listLive(t, ds, chatKind)
+		if len(rows) != 1 {
+			t.Fatalf("chat count %d", len(rows))
+		}
+		return rows[0]
+	}
+	preview := func(c *substrate.Record) *substrate.Record {
+		refs := refIDs(c, "preview")
+		if len(refs) != 1 {
+			t.Fatal("missing preview")
+		}
+		return mustGet(t, ds, messageKind, refs[0])
+	}
+	refresh("new", "deep", "deep")
+	c := getChat()
+	m := preview(c)
+	if m.Properties["text"] != "new" || c.Properties["isMuted"] != true || points.Load() != 1 ||
+		len(listLive(t, ds, messageKind)) != 3 || len(refIDs(m, "sender")) != 1 || len(refIDs(m, "chatAccount")) != 1 ||
+		!slices.Equal(refIDs(m, "chatAccount"), refIDs(c, "chatAccount")) || !slices.Equal(refIDs(m, "account"), []string{beeperAccount}) {
+		t.Fatalf("wrong live rows: chat %v message %v", c.Properties, m.Properties)
+	}
+	mustGet(t, ds, beeperPackage+"/user", refIDs(m, "sender")[0])
+	mustGet(t, ds, beeperPackage+"/chataccount", refIDs(m, "chatAccount")[0])
+	refresh("new")
+	if getChat().Version != c.Version || preview(getChat()).Version != m.Version {
+		t.Fatal("redelivery rewrote unchanged mirror records")
+	}
+
+	// A poll and an older HTTP refresh both finish after the edit.
+	poll := newStepper(t, ds, beeperSyncFn, beeperConfig(api.URL, props))
+	poll.step(map[string]any{"account": beeperAccount, "phase": "chats", "startedAt": time.Now().Unix(), "calls": 0})
+	late := liveStep(t, ds, api.URL, props, "new")
+	late.step(nil)
+	revision.Store(1)
+	refresh("new")
+	poll.apply()
+	var conflict *substrate.VersionConflictError
+	if err := late.s.Apply(t.Context()); !errors.As(err, &conflict) {
+		t.Fatalf("stale response must lose its version guard: %v", err)
+	}
+	c = getChat()
+	if c.Properties["isMuted"] != false || c.Properties["isArchived"] != true || preview(c).Properties["text"] != "edited" || c.Properties["unreadCount"] == nil {
+		t.Fatalf("stale chat or edit %v %v", c.Properties, preview(c).Properties)
+	}
+	revision.Store(2)
+	refresh() // the deletion event was missed
+	c = getChat()
+	deleted := mustGet(t, ds, messageKind, m.ID)
+	if preview(c).Properties["messageId"] != "old" || deleted.Properties["isDeleted"] != true || deleted.Properties["text"] != nil {
+		t.Fatal("missing deletion or replacement preview")
+	}
+	revision.Store(3)
+	refresh()
+	c = getChat()
+	if c.Properties["isDeleted"] != true || c.Properties["preview"] != nil || len(listLive(t, ds, messageKind)) != 3 {
+		t.Fatal("lost chat history or stale preview after removal")
+	}
+	st := listLive(t, ds, beeperChatsync)[0].Properties
+	if st["liveReadAt"] == nil || st["newestCursor"] != nil || st["oldestCursor"] != nil || st["backfillComplete"] != nil {
+		t.Fatal("live refresh moved history")
+	}
+}
+
+func TestBeeperLiveGuards(t *testing.T) {
+	ds := newBeeper(t)
+	api := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("unexpected upstream read") }))
+	defer api.Close()
+	for _, extra := range []map[string]any{{"liveUpdates": false}, {"enabledMessages": false}, {"syncPaused": true}, {"retryNotBefore": "2099-01-01T00:00:00Z"}} {
+		props := beeperProps(map[string]any{"liveUpdates": true})
+		maps.Copy(props, extra)
+		effects, _, more := liveStep(t, ds, api.URL, props).step(nil)
+		if len(effects) != 0 || more != nil {
+			t.Fatal("disabled or throttled account changed")
+		}
+	}
+}
+
+func TestBeeperLiveThroughWebhook(t *testing.T) {
+	requireUV(t)
+	t.Parallel()
+	svc, ds := newCoreDataset(t)
+	install(t, ds, beeperDir, nil)
+	var removed atomic.Bool
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !bearer(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/chats/room":
+			if removed.Load() {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			writeJSON(w, map[string]any{"id": "room", "lastActivity": "2026-01-01T00:02:00Z"})
+		case "/v1/chats/room/messages":
+			writeJSON(w, map[string]any{"items": []any{map[string]any{"id": "m", "chatID": "room", "timestamp": "2026-01-01T00:02:00Z"}}})
+		default:
+			t.Error("unexpected endpoint")
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer api.Close()
+	mustPut(t, ds, substrate.PutInput{Kind: beeperPackage + "/config", ID: "default", Properties: map[string]any{"apiBase": api.URL, "accessToken": fakeToken}})
+	mustPut(t, ds, substrate.PutInput{Kind: beeperAccountKind, ID: beeperAccount, Properties: beeperProps(map[string]any{"liveUpdates": true})})
+	const key = "example-key-for-local-test"
+	mustPut(t, ds, substrate.PutInput{Kind: "substrate.reamde.dev/core/trigger", ID: "beeper-live", Properties: map[string]any{
+		"enabled": true, "label": "Beeper live", "source": map[string]any{"webhook": map[string]any{"key": key}},
+		"callable": "substrate.reamde.dev/core/function/" + beeperSyncFn,
+	}})
+	send := func(body string) {
+		t.Helper()
+		req := substrate.WebhookRequest{Method: http.MethodPost, ContentType: "application/json", Body: []byte(body)}
+		if _, err := svc.ReceiveWebhook(t.Context(), ds.Repository().ID, "beeper-live", "", req); !errors.Is(err, substrate.ErrNotFound) {
+			t.Fatalf("unkeyed request: %v", err)
+		}
+		if _, err := svc.ReceiveWebhook(t.Context(), ds.Repository().ID, "beeper-live", key, req); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(20 * time.Second)
+		for time.Now().Before(deadline) {
+			rows := listLive(t, ds, chatKind)
+			if len(rows) == 1 && rows[0].Properties["isDeleted"] == removed.Load() {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		status, _ := ds.TriggerStatuses(t.Context())
+		for _, s := range status {
+			if s.ID == "beeper-live" {
+				t.Errorf("webhook failed: %s", s.LastParkedError)
+			}
+		}
+		t.Fatal("webhook did not update the stored chat")
+	}
+	send(`{"version":1,"chatID":"room"}`)
+	removed.Store(true)
+	send(`{"version":1,"inventory":[]}`)
+}
