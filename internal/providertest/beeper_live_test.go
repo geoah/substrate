@@ -287,3 +287,38 @@ func TestBeeperMergedMemberEvent(t *testing.T) {
 		t.Fatal("missing member message persisted in the merged conversation")
 	}
 }
+
+func TestBeeperEventWithOversizedPage(t *testing.T) {
+	ds := newBeeper(t)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/chats/room":
+			writeJSON(w, map[string]any{"id": "room"})
+		case "/v1/chats/room/messages":
+			if r.URL.Query().Get("limit") != "3" {
+				t.Error("unbounded event read")
+			}
+			var items []any
+			for _, id := range []string{"first", "second", "third", "untouched", "edited"} {
+				items = append(items, map[string]any{"id": id, "chatID": "room", "timestamp": "2026-01-01T00:00:00Z"})
+			}
+			writeJSON(w, map[string]any{"items": items, "hasMore": true})
+		default:
+			t.Error("unnecessary point read")
+		}
+	}))
+	defer api.Close()
+	s := newStepper(t, ds, beeperSyncFn, beeperConfig(api.URL, beeperProps(map[string]any{"liveUpdates": true})))
+	s.setEnvelope(map[string]any{"request": map[string]any{"body": map[string]any{"text": `{"version":1,"chatID":"room","event":true,"ids":["edited"]}`}}})
+	s.step(nil)
+	s.apply()
+	rows := listLive(t, ds, messageKind)
+	if len(rows) != 4 {
+		t.Fatalf("got %d messages for one event, want the head and one edit", len(rows))
+	}
+	for _, row := range rows {
+		if row.Properties["messageId"] == "untouched" {
+			t.Error("restaged an unrelated message")
+		}
+	}
+}

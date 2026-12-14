@@ -3737,11 +3737,21 @@ data:
             items = page.get("items")
             if not isinstance(items, list):
                 raise ValueError("missing messages")
+        # Some Client API versions return a full page even for limit=1.
+        # Bound effects here too, retaining a visible preview and every
+        # explicitly named edit in that page.
         messages = {}
-        for m in items:
+        visible = False
+        for pos, m in enumerate(items):
             mid = m.get("id")
             if not mid:
                 continue
+            if filtered and pos > 0:
+                break
+            shown = not m.get("isDeleted") and not m.get("isHidden")
+            if event and pos >= limit and mid not in ids and (visible or not shown):
+                continue
+            visible = visible or shown
             source = m.get("chatID") or cid
             messages[(source, mid)] = dict(m, chatID=source)
         if filtered:
