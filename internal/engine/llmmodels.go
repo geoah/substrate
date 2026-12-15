@@ -27,6 +27,7 @@ const typeModel = "substrate.reamde.dev/llm/model"
 // modelRecord is one live llm/model record as dispatch reads it.
 type modelRecord struct {
 	id, provider, model string
+	live                bool
 	// price is set only where the record's pricing states both base rates: a
 	// record without them describes a model without pricing it.
 	price  *modelPrice
@@ -36,6 +37,7 @@ type modelRecord struct {
 func readModelRecord(row *erow) modelRecord {
 	r := modelRecord{id: row.ID, provider: vocabulary.ReferentID(row.Props["provider"], typeProvider)}
 	r.model, _ = row.Props["model"].(string)
+	r.live, _ = row.Props["live"].(bool)
 	if w, ok := anyFloat(row.Props["contextWindow"]); ok && w > 0 {
 		r.window = int(w)
 	}

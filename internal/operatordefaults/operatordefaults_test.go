@@ -293,6 +293,11 @@ budget:
 		t.Fatalf("gemini live model = %+v (ok=%v)", m, ok)
 	}
 
+	sonioxCfg := strings.ReplaceAll(file, "liveWire: geminilive", "liveWire: sonioxomnio")
+	if c2, err := Parse([]byte(sonioxCfg), "/etc"); err != nil || c2.LLM["gemini"].LiveWire != "sonioxomnio" {
+		t.Fatalf("expected sonioxomnio liveWire to parse cleanly, got err=%v", err)
+	}
+
 	// Refuse bad liveWire and plain ws:// liveBaseURL.
 	badWire := strings.Replace(file, "liveWire: geminilive", "liveWire: bedrock", 1)
 	if _, err := Parse([]byte(badWire), "/etc"); err == nil || !strings.Contains(err.Error(), "liveWire") {

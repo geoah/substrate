@@ -186,6 +186,7 @@
   "substrate.reamde.dev/labs/labreport": "all",
   "substrate.reamde.dev/labs/labresult": "all",
   "substrate.reamde.dev/llm/agentbudget": "all",
+  "substrate.reamde.dev/llm/agentvoice": "all",
   "substrate.reamde.dev/llm/approval": "all",
   "substrate.reamde.dev/llm/artifact": "all",
   "substrate.reamde.dev/llm/environment": "all",

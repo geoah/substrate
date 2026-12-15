@@ -24,6 +24,7 @@ import { GrantsEditor } from "@/components/agent/grants-editor"
 import { MCPAccessEditor } from "@/components/agent/mcp-access-editor"
 import { AddKeyButton } from "@/components/agent/model-key-link"
 import { RunsOn } from "@/components/agent/runs-on"
+import { AgentVoiceConfig } from "@/components/agent/voice-config"
 import { EmptyValue } from "@/components/identity/empty-value"
 import { Facts } from "@/components/identity/facts"
 import { IdText } from "@/components/identity/id-text"
@@ -320,6 +321,16 @@ export function AgentPage() {
         }
       />
       <RunsOn agent={record} />
+
+      {typeof record.properties.voice === "object" &&
+        record.properties.voice !== null &&
+        !Array.isArray(record.properties.voice) && (
+          <AgentVoiceConfig
+            agentId={id}
+            name={name}
+            declared={record.properties.voice as Record<string, unknown>}
+          />
+        )}
 
       <SectionHead title="What it’s allowed to do" />
       <GrantsEditor agent={record} />

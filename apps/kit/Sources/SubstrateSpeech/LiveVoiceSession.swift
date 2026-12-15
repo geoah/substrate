@@ -78,6 +78,9 @@ public final class LiveVoiceSession {
     public private(set) var boundThreadId: String?
     public private(set) var sessionId = ""
     public private(set) var agent = ""
+    public private(set) var provider: String?
+    public private(set) var wire: String?
+    public private(set) var model: String?
     public private(set) var voiceName = ""
     public private(set) var resumed = false
     public private(set) var allowsProactiveSpeech = false
@@ -115,6 +118,7 @@ public final class LiveVoiceSession {
     private var receiveTask: Task<Void, Never>?
     private var seq = 0
     private var generation = 0
+    private var lastPlaybackPosSentAt: TimeInterval = 0
     private var interruption = LiveVoiceInterruption()
 
     #if canImport(AVFoundation)
@@ -320,6 +324,10 @@ public final class LiveVoiceSession {
         threadId = ""
         boundThreadId = nil
         sessionId = ""
+        provider = nil
+        wire = nil
+        model = nil
+        lastPlaybackPosSentAt = 0
         resumed = false
         playing = false
         activeTools = []
@@ -364,8 +372,13 @@ public final class LiveVoiceSession {
         audioEngine?.enqueuePCM16(frame.payload, epoch: frame.epoch)
         #endif
         if !frame.payload.isEmpty {
+            let wasPlaying = playing
             playing = true
             phase = .speaking
+            if !wasPlaying, wire == "sonioxomnio" {
+                lastPlaybackPosSentAt = Date().timeIntervalSinceReferenceDate
+                sendPlaybackPosition(epoch: frame.epoch, playedMs: 0, playing: true)
+            }
         }
         return true
     }
@@ -375,8 +388,15 @@ public final class LiveVoiceSession {
         guard self.epoch == epoch, playing else { return }
         #if canImport(AVFoundation)
         guard audioEngine?.hasPendingAudio != true else { return }
+        if let audioEngine {
+            playedMs = max(playedMs, audioEngine.playedMs())
+        }
         #endif
         playing = false
+        if wire == "sonioxomnio" {
+            lastPlaybackPosSentAt = Date().timeIntervalSinceReferenceDate
+            sendPlaybackPosition(epoch: epoch, playedMs: playedMs, playing: false)
+        }
         if finishing {
             stop()
         } else {
@@ -388,7 +408,7 @@ public final class LiveVoiceSession {
         switch event {
         case let .preferences(enabled):
             proactiveSpeech = allowsProactiveSpeech && enabled
-        case let .sessionReady(sid, tid, ag, voice, _, isResumed, proactive, enabled):
+        case let .sessionReady(sid, tid, ag, voice, _, isResumed, proactive, enabled, prov, wireName, modelName):
             allowsProactiveSpeech = proactive
             proactiveSpeech = proactive && enabled
             sessionId = sid
@@ -397,6 +417,10 @@ public final class LiveVoiceSession {
                 boundThreadId = tid
             }
             agent = ag
+            provider = prov
+            wire = wireName
+            model = modelName
+            lastPlaybackPosSentAt = 0
             voiceName = voice
             resumed = isResumed
             phase = .listening
@@ -415,6 +439,17 @@ public final class LiveVoiceSession {
                 stop()
             }
         case let .transcriptUser(text, isFinal, messageId):
+            if text.isEmpty, !isFinal {
+                if !liveUserFinal {
+                    liveUserText = ""
+                    liveUserMessageId = nil
+                    if let last = transcript.last, last.role == .user, !last.isFinal {
+                        transcript.removeLast()
+                    }
+                    liveRevision += 1
+                }
+                return
+            }
             if liveUserFinal, !liveAssistantText.isEmpty || liveAssistantFinal {
                 liveAssistantText = ""
                 liveAssistantFinal = false
@@ -533,19 +568,36 @@ public final class LiveVoiceSession {
         }
     }
 
-    private func updateAudioLevel(_ level: Float, playing: Bool) {
+    private func updateAudioLevel(_ level: Float, playing isPlaybackChunk: Bool) {
         audioLevel = level
         #if canImport(AVFoundation)
-        if playing, let audioEngine {
+        if self.playing || isPlaybackChunk, let audioEngine {
             playedMs = audioEngine.playedMs()
+            if self.playing, wire == "sonioxomnio" {
+                let now = Date().timeIntervalSinceReferenceDate
+                if now - lastPlaybackPosSentAt >= 0.25 {
+                    lastPlaybackPosSentAt = now
+                    sendPlaybackPosition(epoch: epoch, playedMs: playedMs, playing: true)
+                }
+            }
         }
         #endif
+    }
+
+    private func sendPlaybackPosition(epoch: UInt32, playedMs: Int, playing: Bool) {
+        guard wire == "sonioxomnio", !sessionId.isEmpty else { return }
+        sendControlJSON([
+            "type": "playback.position",
+            "epoch": epoch,
+            "playedMs": max(0, playedMs),
+            "playing": playing,
+        ])
     }
 
     private func sendCapturePCM(_ pcm: Data) {
         guard !isMuted, let task = webSocketTask else { return }
         #if canImport(AVFoundation)
-        if interruption.detect(pcm, duringPlayback: audioEngine?.hasPendingAudio == true) {
+        if wire != "sonioxomnio", interruption.detect(pcm, duringPlayback: audioEngine?.hasPendingAudio == true) {
             bargeIn()
         }
         #endif

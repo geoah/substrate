@@ -157,4 +157,141 @@ describe("VoiceClient", () => {
 
     await client.stop(false)
   })
+
+  it("handles sonioxomnio wire metadata, native full-duplex, playback.position, and non-final clears", async () => {
+    const fakeWS = new FakeWebSocket()
+    const api = new SubstrateClient("https://sub.example.com", "tok-secret")
+    vi.spyOn(api, "json").mockResolvedValue({ ticket: "tkt-soniox" })
+
+    let captureCb: ((pcm: Uint8Array) => void) | undefined
+    let levelsCb:
+      | ((levels: {
+          epoch: number
+          playing: boolean
+          playedMs: number
+          playbackRms: number
+          captureRms: number
+        }) => void)
+      | undefined
+    const flushed: number[] = []
+    let lastSnap: VoiceClientSnapshot | undefined
+
+    const client = new VoiceClient({
+      client: api,
+      agent: "substrate.reamde.dev/assistant/moss",
+      provider: "substrate.reamde.dev/llm/provider/soniox",
+      model: "omnio-v1",
+      webSocketFactory: () => {
+        queueMicrotask(() => fakeWS.triggerOpen())
+        return fakeWS as unknown as WebSocket
+      },
+      audioFactory: (cbs) => {
+        captureCb = cbs.onCapturePCM
+        levelsCb = cbs.onLevels
+        return Promise.resolve({
+          enqueuePCM16: () => {},
+          flushPlayback: (epoch) => flushed.push(epoch),
+          setMuted: () => {},
+          stop: () => Promise.resolve(),
+        })
+      },
+      onStateChange: (s) => {
+        lastSnap = s
+      },
+    })
+
+    await client.start()
+    expect(JSON.parse(fakeWS.sent[0] as string)).toMatchObject({
+      type: "session.start",
+      provider: "substrate.reamde.dev/llm/provider/soniox",
+      model: "omnio-v1",
+    })
+
+    fakeWS.triggerMessage(
+      JSON.stringify({
+        type: "session.ready",
+        sessionId: "s-soniox",
+        threadId: "th-s",
+        agent: "substrate.reamde.dev/assistant/moss",
+        provider: "substrate.reamde.dev/llm/provider/soniox",
+        wire: "sonioxomnio",
+        model: "omnio-v1",
+        voice: "Emma",
+        codec: "pcm16",
+        sampleRateIn: 16000,
+        sampleRateOut: 24000,
+      })
+    )
+    expect(lastSnap?.wire).toBe("sonioxomnio")
+    expect(lastSnap?.provider).toBe("substrate.reamde.dev/llm/provider/soniox")
+    expect(lastSnap?.model).toBe("omnio-v1")
+
+    // Entering playback emits playback.position(playing: true).
+    levelsCb?.({
+      epoch: 1,
+      playing: true,
+      playedMs: 120,
+      playbackRms: 0.2,
+      captureRms: 0.01,
+    })
+    expect(JSON.parse(fakeWS.sent[fakeWS.sent.length - 1] as string)).toEqual({
+      type: "playback.position",
+      epoch: 1,
+      playedMs: 120,
+      playing: true,
+    })
+
+    // Loud mic frames while playing on sonioxomnio do NOT trigger local auto barge-in.
+    const loud = new Int16Array(320).fill(12000)
+    const loudBytes = new Uint8Array(loud.buffer)
+    for (let i = 0; i < 6; i++) captureCb?.(loudBytes)
+    expect(flushed).toEqual([])
+    expect(lastSnap?.epoch).toBe(1)
+
+    // Stopping playback emits playback.position(playing: false).
+    levelsCb?.({
+      epoch: 1,
+      playing: false,
+      playedMs: 480,
+      playbackRms: 0,
+      captureRms: 0,
+    })
+    expect(JSON.parse(fakeWS.sent[fakeWS.sent.length - 1] as string)).toEqual({
+      type: "playback.position",
+      epoch: 1,
+      playedMs: 480,
+      playing: false,
+    })
+
+    // Partial user caption replaces, then empty non-final clears it.
+    fakeWS.triggerMessage(
+      JSON.stringify({
+        type: "transcript.user",
+        text: "hel",
+        final: false,
+        replace: true,
+      })
+    )
+    expect(lastSnap?.transcript.map((t) => t.text)).toEqual(["hel"])
+    fakeWS.triggerMessage(
+      JSON.stringify({
+        type: "transcript.user",
+        text: "hello",
+        final: false,
+        replace: true,
+      })
+    )
+    expect(lastSnap?.transcript.map((t) => t.text)).toEqual(["hello"])
+    fakeWS.triggerMessage(
+      JSON.stringify({
+        type: "transcript.user",
+        text: "",
+        final: false,
+        replace: true,
+      })
+    )
+    expect(lastSnap?.transcript).toEqual([])
+
+    await client.stop(false)
+  })
 })

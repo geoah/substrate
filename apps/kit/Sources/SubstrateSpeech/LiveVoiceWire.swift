@@ -133,7 +133,9 @@ public struct LiveVoiceTranscriptEntry: Equatable, Sendable, Identifiable {
 
 public enum LiveVoiceServerEvent: Equatable, Sendable {
     case sessionReady(
-        sessionId: String, threadId: String, agent: String, voice: String, codec: String, resumed: Bool, proactive: Bool = false, proactiveSpeech: Bool = false)
+        sessionId: String, threadId: String, agent: String, voice: String, codec: String, resumed: Bool,
+        proactive: Bool = false, proactiveSpeech: Bool = false,
+        provider: String? = nil, wire: String? = nil, model: String? = nil)
     case preferences(proactiveSpeech: Bool)
     case sessionEnded
     case transcriptUser(text: String, isFinal: Bool, messageId: String?)
@@ -162,6 +164,10 @@ public enum LiveVoiceServerEvent: Equatable, Sendable {
         let callId = obj["callId"] as? String ?? ""
         switch type {
         case "session.ready":
+            let nonEmpty: (String) -> String? = { key in
+                guard let value = obj[key] as? String, !value.isEmpty else { return nil }
+                return value
+            }
             return .sessionReady(
                 sessionId: obj["sessionId"] as? String ?? "",
                 threadId: obj["threadId"] as? String ?? "",
@@ -170,7 +176,10 @@ public enum LiveVoiceServerEvent: Equatable, Sendable {
                 codec: obj["codec"] as? String ?? "pcm16",
                 resumed: obj["resumed"] as? Bool ?? false,
                 proactive: obj["proactive"] as? Bool ?? false,
-                proactiveSpeech: obj["proactiveSpeech"] as? Bool ?? false
+                proactiveSpeech: obj["proactiveSpeech"] as? Bool ?? false,
+                provider: nonEmpty("provider"),
+                wire: nonEmpty("wire"),
+                model: nonEmpty("model")
             )
         case "session.preferences":
             return .preferences(proactiveSpeech: obj["proactiveSpeech"] as? Bool ?? false)

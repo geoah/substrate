@@ -97,7 +97,9 @@ export type {
 } from "./voice/client"
 export type {
   VoiceAgentCapability,
+  VoiceCapabilitiesResponse,
   VoiceClientTool,
   VoicePendingApproval,
+  VoiceProviderCapability,
   VoiceTranscriptEntry,
 } from "./voice/protocol"

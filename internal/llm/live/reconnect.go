@@ -67,6 +67,30 @@ func (rs *ReconnectableSession) SendToolResponse(ctx context.Context, resp ToolR
 	return rs.getCurrent().SendToolResponse(ctx, resp)
 }
 
+func (rs *ReconnectableSession) SendSystemEvent(ctx context.Context, content string, urgent bool) error {
+	curr := rs.getCurrent()
+	if s, ok := curr.(SystemEventSender); ok {
+		return s.SendSystemEvent(ctx, content, urgent)
+	}
+	return curr.SendText(ctx, content, true)
+}
+
+func (rs *ReconnectableSession) StopAgentOutput(ctx context.Context, playedMs int) error {
+	curr := rs.getCurrent()
+	if c, ok := curr.(OutputController); ok {
+		return c.StopAgentOutput(ctx, playedMs)
+	}
+	return nil
+}
+
+func (rs *ReconnectableSession) ReportPlaybackPosition(ctx context.Context, playedMs int, playing bool) error {
+	curr := rs.getCurrent()
+	if c, ok := curr.(OutputController); ok {
+		return c.ReportPlaybackPosition(ctx, playedMs, playing)
+	}
+	return nil
+}
+
 func (rs *ReconnectableSession) Events() <-chan Event {
 	return rs.events
 }

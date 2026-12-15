@@ -260,4 +260,39 @@ struct LiveVoiceTests {
         session.stop()
         #expect(!session.proactiveSpeech && !session.allowsProactiveSpeech)
     }
+
+    @Test("Session metadata parses provider/wire/model and empty hearing clears do not wipe finalized captions")
+    @MainActor
+    func emptyHearingAndSonioxMetadata() {
+        let session = LiveVoiceSession()
+        let ready =
+            #"{"type":"session.ready","sessionId":"s1","threadId":"th-1","agent":"moss","provider":"soniox","wire":"sonioxomnio","model":"omnio-v1","voice":"Emma","codec":"pcm16"}"#
+        session.handleServerEvent(.parse(Data(ready.utf8)))
+        #expect(session.provider == "soniox")
+        #expect(session.wire == "sonioxomnio")
+        #expect(session.model == "omnio-v1")
+
+        // Provisional user hearing cleared before finalization removes the draft entry.
+        session.handleServerEvent(.transcriptUser(text: "uh", isFinal: false, messageId: nil))
+        #expect(session.liveUserText == "uh")
+        #expect(session.transcript.count == 1)
+        session.handleServerEvent(.transcriptUser(text: "", isFinal: false, messageId: nil))
+        #expect(session.liveUserText.isEmpty)
+        #expect(session.transcript.isEmpty)
+
+        // Trailing empty hearing after a finalized turn preserves both user and assistant captions.
+        session.handleServerEvent(.transcriptUser(text: "Hey, how are you?", isFinal: true, messageId: "u1"))
+        session.handleServerEvent(.transcriptAssistant(text: "I'm well, thanks.", isFinal: true, interrupted: false, spokenMs: 800, messageId: "a1"))
+        session.handleServerEvent(.transcriptUser(text: "", isFinal: false, messageId: nil))
+        #expect(session.liveUserText == "Hey, how are you?")
+        #expect(session.liveUserFinal)
+        #expect(session.liveAssistantText == "I'm well, thanks.")
+        #expect(session.liveAssistantFinal)
+        #expect(session.transcript.count == 2)
+
+        session.stop()
+        #expect(session.provider == nil)
+        #expect(session.wire == nil)
+        #expect(session.model == nil)
+    }
 }

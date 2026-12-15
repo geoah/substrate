@@ -37,7 +37,8 @@ data:
   # 16: `pricing` is deprecated; a model's price is an llm/model record
   # (decision record 0242).
   # 17: `liveWire` and `liveBaseURL` for live bidirectional voice models.
-  version: 17
+  # 18: add `sonioxomnio` to `liveWire`.
+  version: 18
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -77,11 +78,13 @@ data:
       values:
         - value: geminilive
           label: Gemini Live
+        - value: sonioxomnio
+          label: Soniox Omnio
         - value: openairealtime
           label: OpenAI Realtime
       description: the live bidirectional audio wire protocol the endpoint
-        speaks; inferred from the provider row id for gemini and openai when
-        absent
+        speaks; inferred from the provider row id for gemini, soniox and openai
+        when absent
     liveBaseURL:
       type: url
       description: the WebSocket endpoint for live audio sessions; defaults

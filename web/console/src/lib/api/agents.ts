@@ -10,6 +10,8 @@
 
 import { queryOptions } from "@tanstack/react-query"
 
+import type { VoiceCapabilitiesResponse } from "@substrate/client"
+
 import {
   createRecord,
   fetchRecordsPage,
@@ -19,6 +21,7 @@ import {
 } from "./records"
 import { deleteRecord } from "./sync"
 import {
+  API_BASE,
   collectionPath,
   corePath,
   CORE_AUTHORITY,
@@ -37,7 +40,12 @@ import {
   type ServerErrorCode,
   type SubstrateRecord,
 } from "./types"
-import { AGENT_BUDGET_KIND, AGENT_KIND, LLM_MODEL_KIND } from "@/lib/core-kinds"
+import {
+  AGENT_BUDGET_KIND,
+  AGENT_KIND,
+  AGENT_VOICE_KIND,
+  LLM_MODEL_KIND,
+} from "@/lib/core-kinds"
 
 /** The agent rows — declared agents, one per `substrate.reamde.dev/core/agent` record. */
 export function agentsQueryOptions() {
@@ -270,37 +278,109 @@ export function llmModelsQueryOptions(enabled = true) {
 }
 
 /** The owner's overrides of one agent's budgets (`llm/agentbudget`,
- * decision record 0314). The server keeps one live record per agent, so this
- * is one record or none, but an import folds history in without that check,
- * so every record naming the agent is read, every page of them, and the
- * caller picks the one the engine holds to (heldBudget): one left unread
- * could be it, and a save or a removal would leave it standing. A server
- * older than the kind refuses it as unknown, which reads as none. */
+ * decision record 0314). */
 export function agentBudgetsQueryOptions(agentId: string) {
+  return agentOverrideQueryOptions(agentId, "agentbudget", AGENT_BUDGET_KIND)
+}
+
+/** The owner's overrides of one agent's live voice settings (`llm/agentvoice`). */
+export function agentVoiceQueryOptions(agentId: string) {
+  return agentOverrideQueryOptions(agentId, "agentvoice", AGENT_VOICE_KIND)
+}
+
+function agentOverrideQueryOptions(
+  agentId: string,
+  name: "agentbudget" | "agentvoice",
+  kind: string
+) {
   const params: FirstPageParams = {
     authority: CORE_AUTHORITY,
     package: LLM_PACKAGE_NAME,
-    name: "agentbudget",
+    name,
     first: AGENT_BUDGETS_READ,
     filter: { properties: { agent: { eq: `${AGENT_KIND}/${agentId}` } } },
   }
   return queryOptions({
-    queryKey: [...recordsQueryOptions(params).queryKey, "agentbudget"],
+    queryKey: [...recordsQueryOptions(params).queryKey, name],
     queryFn: async ({ signal }): Promise<SubstrateRecord[]> => {
       try {
         const { pages } = await walkPages(
-          AGENT_BUDGET_KIND,
+          kind,
           (after: string | undefined) =>
             fetchRecordsPage({ ...params, after }, signal),
           (page) => page.cursor || undefined
         )
         return pages.flatMap((page) => page.records)
       } catch (error) {
-        if (kindUnknown(error, AGENT_BUDGET_KIND)) return []
+        if (kindUnknown(error, kind)) return []
         throw error
       }
     },
   })
+}
+
+/** Voice providers and agent voice capabilities from `GET /api/v1/voice`. */
+export function voiceCapabilitiesQueryOptions() {
+  return queryOptions({
+    queryKey: ["voice-capabilities"] as const,
+    queryFn: ({ signal }) =>
+      request<VoiceCapabilitiesResponse>(
+        "GET",
+        `${API_BASE}/voice`,
+        undefined,
+        {
+          signal,
+        }
+      ),
+  })
+}
+
+interface SaveAgentVoiceInput {
+  provider?: string | null
+  model?: string | null
+  voice?: string | null
+  mode?: string | null
+}
+
+/** Set the owner's live voice override for one agent. */
+export async function saveAgentVoice(
+  agentId: string,
+  input: SaveAgentVoiceInput,
+  held: SubstrateRecord | undefined,
+  others: readonly SubstrateRecord[]
+): Promise<void> {
+  for (const record of others) await deleteRecord(record)
+  const props: Record<string, unknown> = {}
+  if (input.provider !== undefined) {
+    props.provider = input.provider
+      ? { [REFERENCE_KEY]: `${LLM_PACKAGE}/provider/${input.provider}` }
+      : null
+  }
+  if (input.model !== undefined) props.model = input.model || null
+  if (input.voice !== undefined) props.voice = input.voice || null
+  if (input.mode !== undefined) props.mode = input.mode || null
+  if (held) {
+    await patchRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "agentvoice", held.id, {
+      properties: props,
+    })
+    return
+  }
+  const createProps: Record<string, unknown> = {
+    agent: { [REFERENCE_KEY]: `${AGENT_KIND}/${agentId}` },
+  }
+  for (const [k, v] of Object.entries(props)) {
+    if (v !== null) createProps[k] = v
+  }
+  await createRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "agentvoice", {
+    properties: createProps,
+  })
+}
+
+/** Remove every live voice override for an agent so its manifest default returns. */
+export async function removeAgentVoice(
+  records: readonly SubstrateRecord[]
+): Promise<void> {
+  for (const record of records) await deleteRecord(record)
 }
 
 /** The page size of the overrides read: one override is the rule, so the

@@ -1,0 +1,431 @@
+/** One agent's live voice configuration on its page: shows which live
+ * provider, model, voice, and dual-brain/direct mode it uses for real-time
+ * speech, and lets the owner switch them via an `llm/agentvoice` override
+ * without modifying the shipped agent declaration. */
+
+import { useState } from "react"
+import type { VoiceProviderCapability } from "@substrate/client"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+
+import { EmptyValue } from "@/components/identity/empty-value"
+import { Facts } from "@/components/identity/facts"
+import { Pill } from "@/components/identity/pill"
+import { SectionHead } from "@/components/identity/section-head"
+import { Button } from "@/components/ui/button"
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { Segmented } from "@/components/ui/segmented"
+import { Spinner } from "@/components/ui/spinner"
+import { toast } from "@/components/ui/toast"
+import { providerName } from "@/lib/agent-chat"
+import {
+  agentVoiceQueryOptions,
+  removeAgentVoice,
+  saveAgentVoice,
+  voiceCapabilitiesQueryOptions,
+} from "@/lib/api/agents"
+import { readReference, type SubstrateRecord } from "@/lib/api/types"
+import { LLM_PACKAGE } from "@/lib/core-kinds"
+
+type VoiceMode = "dualbrain" | "direct"
+
+const MODE_OPTIONS: readonly { value: VoiceMode; label: string }[] = [
+  { value: "dualbrain", label: "Dual-brain" },
+  { value: "direct", label: "Direct" },
+]
+
+function wireLabel(wire: string | undefined): string {
+  switch (wire) {
+    case "sonioxomnio":
+      return "Soniox Omnio"
+    case "geminilive":
+      return "Gemini Live"
+    case "openairealtime":
+      return "OpenAI Realtime"
+    default:
+      return wire || "live"
+  }
+}
+
+function providerIdFromRecord(record: SubstrateRecord | undefined): string {
+  const path = readReference(record?.properties.provider)?.path
+  if (!path) return ""
+  const prefix = `${LLM_PACKAGE}/provider/`
+  return path.startsWith(prefix) ? path.slice(prefix.length) : path
+}
+
+function stringProp(
+  obj: Record<string, unknown> | undefined,
+  key: string
+): string {
+  const val = obj?.[key]
+  return typeof val === "string" ? val.trim() : ""
+}
+
+function heldVoiceOverride(
+  records: readonly SubstrateRecord[]
+): SubstrateRecord | undefined {
+  if (records.length === 0) return undefined
+  return [...records].sort((a, b) => a.id.localeCompare(b.id))[0]
+}
+
+export function AgentVoiceConfig({
+  agentId,
+  name,
+  declared,
+}: {
+  agentId: string
+  name: string
+  declared: Record<string, unknown>
+}) {
+  const overrideQuery = useQuery(agentVoiceQueryOptions(agentId))
+  const capsQuery = useQuery(voiceCapabilitiesQueryOptions())
+  const [editing, setEditing] = useState(false)
+
+  const records = overrideQuery.data ?? []
+  const held = heldVoiceOverride(records)
+  const cap = capsQuery.data?.agents.find((a) => a.agent === agentId)
+  const providers = capsQuery.data?.providers ?? []
+
+  const declaredProvider = stringProp(declared, "provider") || "gemini"
+  const declaredModel = stringProp(declared, "model")
+  const declaredVoice = stringProp(declared, "voice") || "Aoede"
+  const declaredMode: VoiceMode =
+    stringProp(declared, "mode") === "direct" ? "direct" : "dualbrain"
+
+  const heldProvider = providerIdFromRecord(held)
+  const heldModel = stringProp(held?.properties, "model")
+  const heldVoice = stringProp(held?.properties, "voice")
+  const heldModeRaw = stringProp(held?.properties, "mode")
+
+  const activeProvider = cap?.provider || heldProvider || declaredProvider
+  const activeModel = cap?.model || heldModel || declaredModel
+  const activeVoice = cap?.voice || heldVoice || declaredVoice
+  const activeMode: VoiceMode =
+    (cap?.mode || heldModeRaw || declaredMode) === "direct"
+      ? "direct"
+      : "dualbrain"
+
+  const activeProvInfo = providers.find((p) => p.id === activeProvider)
+  const providerDisplay = activeProvInfo?.label || providerName(activeProvider)
+  const wireDisplay = wireLabel(cap?.wire || activeProvInfo?.wire)
+
+  return (
+    <>
+      <SectionHead
+        title="Live voice"
+        hint="real-time speech provider, model, and voice"
+        actions={
+          !editing && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!overrideQuery.isSuccess || capsQuery.isPending}
+              onClick={() => setEditing(true)}
+            >
+              Change
+            </Button>
+          )
+        }
+      />
+      {editing ? (
+        <VoiceEditor
+          agentId={agentId}
+          name={name}
+          records={records}
+          held={held}
+          providers={providers}
+          initialProvider={activeProvider}
+          initialModel={activeModel}
+          initialVoice={activeVoice}
+          initialMode={activeMode}
+          onDone={() => setEditing(false)}
+        />
+      ) : (
+        <Facts
+          rows={[
+            [
+              "Provider",
+              overrideQuery.isPending && !cap ? (
+                <span className="text-faint">Reading…</span>
+              ) : (
+                <span className="flex flex-wrap items-center gap-2">
+                  <span>{providerDisplay}</span>
+                  <span className="text-[12px] text-muted-foreground">
+                    ({wireDisplay})
+                  </span>
+                </span>
+              ),
+            ],
+            [
+              "Model",
+              activeModel ? (
+                <span className="font-mono text-[13px]">{activeModel}</span>
+              ) : (
+                <EmptyValue>Provider default</EmptyValue>
+              ),
+            ],
+            ["Voice", activeVoice || <EmptyValue>Provider default</EmptyValue>],
+            ["Mode", activeMode === "direct" ? "Direct" : "Dual-brain"],
+            ...(cap
+              ? ([
+                  [
+                    "Status",
+                    <span className="flex flex-wrap items-center gap-2">
+                      <Pill tone={cap.ready ? "ok" : "bad"}>
+                        {cap.ready ? "Ready" : "Unavailable"}
+                      </Pill>
+                      {!cap.ready && cap.problem && (
+                        <span className="text-[12.5px] text-muted-foreground">
+                          {cap.problem}
+                        </span>
+                      )}
+                    </span>,
+                  ],
+                ] as Array<[string, React.ReactNode]>)
+              : []),
+          ]}
+        />
+      )}
+      {!editing && (
+        <div className="mt-2 flex flex-col gap-0.5 text-[12.5px] text-faint">
+          {held ? (
+            <p>
+              Overridden by you for live voice chats, replacing what the agent
+              declares.
+            </p>
+          ) : (
+            <p>Declared by the agent.</p>
+          )}
+          {records.length > 1 && (
+            <p>
+              {records.length} voice overrides name this agent; saving or
+              resetting cleans up duplicates.
+            </p>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+function VoiceEditor({
+  agentId,
+  name,
+  records,
+  held,
+  providers,
+  initialProvider,
+  initialModel,
+  initialVoice,
+  initialMode,
+  onDone,
+}: {
+  agentId: string
+  name: string
+  records: readonly SubstrateRecord[]
+  held: SubstrateRecord | undefined
+  providers: readonly VoiceProviderCapability[]
+  initialProvider: string
+  initialModel: string
+  initialVoice: string
+  initialMode: VoiceMode
+  onDone: () => void
+}) {
+  const queryClient = useQueryClient()
+  const [provider, setProvider] = useState(initialProvider)
+  const [model, setModel] = useState(initialModel)
+  const [voice, setVoice] = useState(initialVoice)
+  const [mode, setMode] = useState<VoiceMode>(initialMode)
+
+  const selectedProv = providers.find((p) => p.id === provider)
+  const modelSuggestions = Array.from(
+    new Set([
+      ...(selectedProv?.models ?? []),
+      ...(selectedProv?.defaultModel ? [selectedProv.defaultModel] : []),
+    ])
+  )
+
+  const reread = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: agentVoiceQueryOptions(agentId).queryKey,
+      }),
+      queryClient.invalidateQueries({
+        queryKey: voiceCapabilitiesQueryOptions().queryKey,
+      }),
+    ])
+  }
+
+  const save = useMutation({
+    mutationFn: () =>
+      saveAgentVoice(
+        agentId,
+        {
+          provider: provider.trim(),
+          model: model.trim() || null,
+          voice: voice.trim() || null,
+          mode,
+        },
+        held,
+        records.filter((r) => r !== held)
+      ),
+    onSuccess: () => {
+      toast.add({
+        type: "success",
+        title: `Live voice settings updated for ${name}.`,
+      })
+      void reread()
+      onDone()
+    },
+    onError: (err) => {
+      toast.add({
+        type: "error",
+        title: "Saving live voice settings failed",
+        description: err.message,
+      })
+      void reread()
+    },
+  })
+
+  const reset = useMutation({
+    mutationFn: () => removeAgentVoice(records),
+    onSuccess: () => {
+      toast.add({
+        type: "success",
+        title: `${name} now uses its declared live voice settings.`,
+      })
+      void reread()
+      onDone()
+    },
+    onError: (err) => {
+      toast.add({
+        type: "error",
+        title: "Resetting live voice settings failed",
+        description: err.message,
+      })
+      void reread()
+    },
+  })
+
+  const busy = save.isPending || reset.isPending
+  const hasProviderInList = providers.some((p) => p.id === provider)
+
+  const onProviderChange = (nextId: string) => {
+    setProvider(nextId)
+    const nextProv = providers.find((p) => p.id === nextId)
+    if (nextProv) {
+      setModel(nextProv.defaultModel || nextProv.models?.[0] || "")
+      setVoice(nextProv.defaultVoice || "")
+    }
+  }
+
+  return (
+    <form
+      aria-label="Live voice settings"
+      className="mt-2 flex max-w-lg flex-col gap-3 rounded-lg border bg-card p-4"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (provider.trim()) save.mutate()
+      }}
+    >
+      <Field>
+        <FieldLabel htmlFor="agent-voice-provider">Provider</FieldLabel>
+        <select
+          id="agent-voice-provider"
+          aria-label="Live voice provider"
+          className="w-full rounded-md border bg-background px-2.5 py-1.5 text-base sm:text-sm"
+          value={provider}
+          disabled={busy}
+          onChange={(e) => onProviderChange(e.target.value)}
+        >
+          {!hasProviderInList && provider && (
+            <option value={provider}>{providerName(provider)}</option>
+          )}
+          {providers.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label} ({wireLabel(p.wire)}){p.ready ? "" : " — unavailable"}
+            </option>
+          ))}
+        </select>
+        {selectedProv && !selectedProv.ready && selectedProv.problem && (
+          <FieldDescription className="text-destructive">
+            {selectedProv.problem}
+          </FieldDescription>
+        )}
+      </Field>
+
+      <Field>
+        <FieldLabel htmlFor="agent-voice-model">Live model</FieldLabel>
+        <Input
+          id="agent-voice-model"
+          list="agent-voice-models"
+          value={model}
+          placeholder={selectedProv?.defaultModel || "omnio-v1"}
+          className="font-mono"
+          disabled={busy}
+          onChange={(e) => setModel(e.target.value)}
+        />
+        <datalist id="agent-voice-models">
+          {modelSuggestions.map((m) => (
+            <option key={m} value={m} />
+          ))}
+        </datalist>
+      </Field>
+
+      <Field>
+        <FieldLabel htmlFor="agent-voice-name">Synthetic voice</FieldLabel>
+        <Input
+          id="agent-voice-name"
+          value={voice}
+          placeholder={selectedProv?.defaultVoice || "Emma"}
+          disabled={busy}
+          onChange={(e) => setVoice(e.target.value)}
+        />
+        <FieldDescription>
+          Leave blank to use the provider’s default voice (for example Emma or
+          Marcus on Soniox Omnio, Aoede on Gemini Live).
+        </FieldDescription>
+      </Field>
+
+      <Field>
+        <FieldLabel>Mode</FieldLabel>
+        <Segmented
+          label="Live voice mode"
+          value={mode}
+          options={MODE_OPTIONS}
+          onChange={setMode}
+        />
+      </Field>
+
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        <Button type="submit" size="sm" disabled={busy || !provider.trim()}>
+          {save.isPending && <Spinner className="size-3" />}
+          Save
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={onDone}
+        >
+          Cancel
+        </Button>
+        {records.length > 0 && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="ml-auto text-muted-foreground"
+            disabled={busy}
+            onClick={() => reset.mutate()}
+          >
+            {reset.isPending && <Spinner className="size-3" />}
+            Reset to default
+          </Button>
+        )}
+      </div>
+    </form>
+  )
+}

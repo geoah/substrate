@@ -14,6 +14,7 @@ const SlotVoice = "voice"
 // Voice wire protocol names matching llm/provider.liveWire.
 const (
 	VoiceWireGeminiLive     = "geminilive"
+	VoiceWireSonioxOmnio    = "sonioxomnio"
 	VoiceWireOpenAIRealtime = "openairealtime"
 )
 
@@ -74,9 +75,24 @@ var ErrVoiceSessionClosed = errors.New("voice session closed")
 
 // VoiceCapabilities is answered by `GET /api/v1/voice`: which voice-capable
 // agents exist, whether their live provider key resolves (owner or operator),
-// and the runtime defaults for opening a live session.
+// the live-capable providers configured in the repository, and the runtime
+// defaults for opening a live session.
 type VoiceCapabilities struct {
-	Agents []VoiceAgentCapability `json:"agents"`
+	Agents    []VoiceAgentCapability    `json:"agents"`
+	Providers []VoiceProviderCapability `json:"providers,omitempty"`
+}
+
+// VoiceProviderCapability describes one configured live-voice provider row.
+type VoiceProviderCapability struct {
+	ID           string   `json:"id"`
+	Label        string   `json:"label"`
+	Wire         string   `json:"wire"`
+	DefaultModel string   `json:"defaultModel,omitempty"`
+	DefaultVoice string   `json:"defaultVoice,omitempty"`
+	Models       []string `json:"models,omitempty"`
+	Source       string   `json:"source"`
+	Ready        bool     `json:"ready"`
+	Problem      string   `json:"problem,omitempty"`
 }
 
 // VoiceAgentCapability describes one voice-capable agent.
@@ -123,6 +139,8 @@ type VoiceSessionRequest struct {
 	ThreadID        string            `json:"threadId,omitempty"`
 	NewThread       bool              `json:"newThread,omitempty"`
 	Timezone        string            `json:"timezone,omitempty"`
+	Provider        string            `json:"provider,omitempty"`
+	Model           string            `json:"model,omitempty"`
 	Voice           string            `json:"voice,omitempty"`
 	Codec           string            `json:"codec,omitempty"`
 	DeviceID        string            `json:"deviceId,omitempty"`
@@ -138,6 +156,9 @@ type VoiceSessionReady struct {
 	SessionID       string `json:"sessionId"`
 	ThreadID        string `json:"threadId"`
 	Agent           string `json:"agent"`
+	Provider        string `json:"provider,omitempty"`
+	Wire            string `json:"wire,omitempty"`
+	Model           string `json:"model,omitempty"`
 	Voice           string `json:"voice"`
 	Codec           string `json:"codec"`
 	SampleRateIn    int    `json:"sampleRateIn"`

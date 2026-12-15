@@ -22,11 +22,14 @@ import (
 
 const (
 	defaultGeminiLiveAudioModel = live.DefaultGeminiModel
+	defaultSonioxOmnioModel     = live.DefaultSonioxOmnioModel
+	defaultSonioxOmnioVoice     = live.DefaultSonioxOmnioVoice
 	defaultLiveInputSampleRate  = 16000
 	defaultLiveOutputSampleRate = 24000
 	voiceEventChannelBuffer     = 128
 	voiceHistoryReplayRunes     = 32000
 	voiceFallbackCentsPerMinute = 5.0
+	sonioxCentsPerMinute        = 4.0
 )
 
 type resolvedVoiceConfig struct {
@@ -47,20 +50,83 @@ type resolvedVoiceConfig struct {
 	maxLiveCapSec int
 }
 
+func inferLiveWire(provID, explicitLiveWire, textWire string) string {
+	if wire := strings.TrimSpace(explicitLiveWire); wire != "" {
+		return wire
+	}
+	switch provID {
+	case "gemini":
+		return substrate.VoiceWireGeminiLive
+	case "soniox":
+		return substrate.VoiceWireSonioxOmnio
+	case "openai":
+		return substrate.VoiceWireOpenAIRealtime
+	default:
+		return strings.TrimSpace(textWire)
+	}
+}
+
+func defaultVoiceForWire(wire string) string {
+	if wire == substrate.VoiceWireSonioxOmnio {
+		return defaultSonioxOmnioVoice
+	}
+	return vocabulary.DefaultAgentVoiceName
+}
+
 func (ds *dataset) resolveVoiceConfig(ctx context.Context, ag *vocabulary.Agent) (resolvedVoiceConfig, error) {
+	return ds.resolveVoiceConfigWithOverrides(ctx, ag, "", "", "")
+}
+
+func (ds *dataset) resolveVoiceConfigWithOverrides(ctx context.Context, ag *vocabulary.Agent, reqProvider, reqModel, reqVoice string) (resolvedVoiceConfig, error) {
 	if ag == nil || ag.Voice == nil {
 		return resolvedVoiceConfig{}, fmt.Errorf("%w: agent has no voice declaration", substrate.ErrValidation)
 	}
 	v := ag.Voice
 	provID := cmp.Or(strings.TrimSpace(v.Provider), "gemini")
-	mode := cmp.Or(strings.TrimSpace(v.Mode), vocabulary.AgentVoiceModeDualBrain)
+	model := strings.TrimSpace(v.Model)
 	voiceName := cmp.Or(strings.TrimSpace(v.Voice), vocabulary.DefaultAgentVoiceName)
+	mode := cmp.Or(strings.TrimSpace(v.Mode), vocabulary.AgentVoiceModeDualBrain)
 	idleSec := cmp.Or(v.IdleTimeoutSeconds, vocabulary.DefaultAgentVoiceIdleTimeout)
 	maxSec := cmp.Or(v.MaxSessionSeconds, vocabulary.DefaultAgentVoiceMaxSessionSec)
 
+	ov, err := ds.loadAgentVoiceOverride(ctx, ag.Identity())
+	if err != nil {
+		return resolvedVoiceConfig{}, err
+	}
+	if ovProv := strings.TrimSpace(ov.provider); ovProv != "" {
+		if ovProv != provID {
+			model = ""
+			voiceName = ""
+		}
+		provID = ovProv
+	}
+	if ovModel := strings.TrimSpace(ov.model); ovModel != "" {
+		model = ovModel
+	}
+	if ovVoice := strings.TrimSpace(ov.voice); ovVoice != "" {
+		voiceName = ovVoice
+	}
+	if ovMode := strings.TrimSpace(ov.mode); ovMode != "" {
+		mode = ovMode
+	}
+
+	if rp := strings.TrimSpace(reqProvider); rp != "" {
+		if rp != provID {
+			model = ""
+			voiceName = ""
+		}
+		provID = rp
+	}
+	if rm := strings.TrimSpace(reqModel); rm != "" {
+		model = rm
+	}
+	if rv := strings.TrimSpace(reqVoice); rv != "" {
+		voiceName = rv
+	}
+
 	out := resolvedVoiceConfig{
 		providerID:  provID,
-		model:       strings.TrimSpace(v.Model),
+		model:       model,
 		voice:       voiceName,
 		mode:        mode,
 		idleTimeout: time.Duration(idleSec) * time.Second,
@@ -94,35 +160,36 @@ func (ds *dataset) resolveVoiceConfig(ctx context.Context, ag *vocabulary.Agent)
 		out.source = "owner"
 	}
 
-	wire := strings.TrimSpace(pc.liveWire)
-	if wire == "" {
-		switch provID {
-		case "gemini":
-			wire = substrate.VoiceWireGeminiLive
-		case "openai":
-			wire = substrate.VoiceWireOpenAIRealtime
-		default:
-			wire = string(pc.wire)
-		}
-	}
+	wire := inferLiveWire(provID, pc.liveWire, string(pc.wire))
 	out.wire = wire
-	if wire == substrate.VoiceWireGeminiLive {
+	switch wire {
+	case substrate.VoiceWireGeminiLive:
 		switch out.model {
 		case "":
 			out.model = defaultGeminiLiveAudioModel
 		case "gemini-2.5-flash-native-audio-preview":
 			out.model = "gemini-2.5-flash-native-audio-latest"
 		}
+		if out.voice == "" {
+			out.voice = vocabulary.DefaultAgentVoiceName
+		}
+	case substrate.VoiceWireSonioxOmnio:
+		if out.model == "" {
+			out.model = defaultSonioxOmnioModel
+		}
+		if out.voice == "" || (strings.TrimSpace(ov.voice) == "" && strings.TrimSpace(reqVoice) == "" && out.voice == vocabulary.DefaultAgentVoiceName) {
+			out.voice = defaultSonioxOmnioVoice
+		}
 	}
 
 	switch {
-	case wire != substrate.VoiceWireGeminiLive:
-		out.problem = fmt.Sprintf("live wire %q is not active in this build (gemini live supported)", wire)
+	case wire != substrate.VoiceWireGeminiLive && wire != substrate.VoiceWireSonioxOmnio:
+		out.problem = fmt.Sprintf("live wire %q is not active in this build (geminilive and sonioxomnio supported)", wire)
 	case pc.operator != nil:
 		m, allowed := pc.operator.Model(out.model)
 		// The seeded agent upgrades at boot. An operator who only offers
 		// the former Moss model can keep using it until they add Gemini 4.
-		if (!allowed || !m.Live) && ag.Identity() == vocabulary.PackageAssistant+"/moss" && out.model == defaultGeminiLiveAudioModel {
+		if (!allowed || !m.Live) && ag.Identity() == vocabulary.PackageAssistant+"/moss" && wire == substrate.VoiceWireGeminiLive && out.model == defaultGeminiLiveAudioModel {
 			if prior, ok := pc.operator.Model("gemini-2.5-flash-native-audio-latest"); ok && prior.Live {
 				out.model = prior.Model
 				out.ready = true
@@ -142,8 +209,8 @@ func (ds *dataset) resolveVoiceConfig(ctx context.Context, ag *vocabulary.Agent)
 	return out, nil
 }
 
-// VoiceCapabilities lists every voice-enabled agent in this repository and
-// whether its live provider resolves cleanly.
+// VoiceCapabilities lists every voice-enabled agent and live-capable provider
+// in this repository and whether each resolves cleanly.
 func (ds *dataset) VoiceCapabilities(ctx context.Context) (substrate.VoiceCapabilities, error) {
 	agents := ds.registry().Agents()
 	slices.SortFunc(agents, func(a, b *vocabulary.Agent) int {
@@ -172,7 +239,107 @@ func (ds *dataset) VoiceCapabilities(ctx context.Context) (substrate.VoiceCapabi
 			StoreAudio:         cfg.storeAudio,
 		})
 	}
-	return substrate.VoiceCapabilities{Agents: out}, nil
+	providers, err := ds.voiceProviderCapabilities(ctx)
+	if err != nil {
+		return substrate.VoiceCapabilities{}, err
+	}
+	return substrate.VoiceCapabilities{Agents: out, Providers: providers}, nil
+}
+
+func (ds *dataset) voiceProviderCapabilities(ctx context.Context) ([]substrate.VoiceProviderCapability, error) {
+	rows, err := ds.db.QueryContext(ctx,
+		`SELECT `+recordCols+` FROM records WHERE kind = $1 AND deleted_at IS NULL ORDER BY id`,
+		typeProvider)
+	if err != nil {
+		return nil, fmt.Errorf("substrate/engine: read llm/provider rows: %w", err)
+	}
+	var provRows []*erow
+	for rows.Next() {
+		row, rerr := scanRecord(rows)
+		if rerr != nil {
+			_ = rows.Close()
+			return nil, rerr
+		}
+		provRows = append(provRows, row)
+	}
+	if rerr := rows.Err(); rerr != nil {
+		_ = rows.Close()
+		return nil, rerr
+	}
+	_ = rows.Close()
+
+	modelRows, err := queryModelRecords(ctx, ds.db, "", typeModel)
+	if err != nil {
+		return nil, err
+	}
+	liveModelsByProv := map[string][]string{}
+	for _, m := range modelRows {
+		if m.live && m.model != "" {
+			liveModelsByProv[m.provider] = append(liveModelsByProv[m.provider], m.model)
+		}
+	}
+
+	var out []substrate.VoiceProviderCapability
+	for _, row := range provRows {
+		pc, rerr := ds.resolveProvider(ctx, row.ID)
+		liveWireProp, _ := row.Props["liveWire"].(string)
+		textWireProp, _ := row.Props["wire"].(string)
+		wire := inferLiveWire(row.ID, liveWireProp, textWireProp)
+		if pc != nil {
+			wire = inferLiveWire(row.ID, pc.liveWire, string(pc.wire))
+		}
+		if wire != substrate.VoiceWireGeminiLive && wire != substrate.VoiceWireSonioxOmnio {
+			continue
+		}
+
+		defaultModel := defaultGeminiLiveAudioModel
+		if wire == substrate.VoiceWireSonioxOmnio {
+			defaultModel = defaultSonioxOmnioModel
+		}
+		defaultVoice := defaultVoiceForWire(wire)
+
+		capItem := substrate.VoiceProviderCapability{
+			ID:           row.ID,
+			Label:        vendorName(propString(row, "label"), row.ID),
+			Wire:         wire,
+			DefaultModel: defaultModel,
+			DefaultVoice: defaultVoice,
+			Source:       "owner",
+		}
+
+		if pc != nil && pc.operator != nil {
+			capItem.Source = "operator"
+			for _, m := range pc.operator.Models {
+				if m.Live {
+					capItem.Models = append(capItem.Models, m.Model)
+				}
+			}
+			if len(capItem.Models) > 0 {
+				capItem.Ready = true
+				if !slices.Contains(capItem.Models, capItem.DefaultModel) {
+					capItem.DefaultModel = capItem.Models[0]
+				}
+			} else {
+				capItem.Problem = fmt.Sprintf("operator provider %q offers no live voice models", row.ID)
+			}
+		} else {
+			capItem.Models = append([]string(nil), liveModelsByProv[row.ID]...)
+			if len(capItem.Models) == 0 && defaultModel != "" {
+				capItem.Models = []string{defaultModel}
+			} else if len(capItem.Models) > 0 && !slices.Contains(capItem.Models, capItem.DefaultModel) {
+				capItem.DefaultModel = capItem.Models[0]
+			}
+			if rerr != nil {
+				capItem.Problem = rerr.Error()
+			} else if pc != nil && pc.cfg.APIKey == "" {
+				capItem.Problem = fmt.Sprintf("llm/provider row %q has no apiKey and no operator default", row.ID)
+			} else if pc != nil {
+				capItem.Ready = true
+			}
+		}
+		out = append(out, capItem)
+	}
+	return out, nil
 }
 
 // OpenVoiceSession validates agent, credentials, spend/voice budgets, resolves
@@ -207,15 +374,12 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 		return nil, err
 	}
 
-	vcfg, err := ds.resolveVoiceConfig(ctx, ag)
+	vcfg, err := ds.resolveVoiceConfigWithOverrides(ctx, ag, req.Provider, req.Model, req.Voice)
 	if err != nil {
 		return nil, err
 	}
 	if !vcfg.ready {
 		return nil, fmt.Errorf("%w: %s", substrate.ErrValidation, vcfg.problem)
-	}
-	if reqVoice := strings.TrimSpace(req.Voice); reqVoice != "" {
-		vcfg.voice = reqVoice
 	}
 
 	if _, err := ds.refuseAtSpendCap(ctx, ag, req.ThreadID); err != nil {
@@ -228,7 +392,7 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 	var opRes *operatorReservation
 	var maxCeilingCents float64
 	if vcfg.provider.operator != nil {
-		maxCeilingCents = estimateVoiceCeilingCents(vcfg.provider.pricing[vcfg.model], vcfg.maxSession)
+		maxCeilingCents = estimateVoiceCeilingCents(vcfg.wire, vcfg.provider.pricing[vcfg.model], vcfg.maxSession)
 		opRes, err = ds.reserveOperator(ctx, substrate.SlotVoice, maxCeilingCents)
 		if err != nil {
 			return nil, err
@@ -315,16 +479,19 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 	}
 
 	liveCfg := live.Config{
-		Wire:             live.Wire(vcfg.wire),
-		BaseURL:          vcfg.baseURL,
-		APIKey:           vcfg.provider.cfg.APIKey,
-		Model:            vcfg.model,
-		Voice:            vcfg.voice,
-		SystemPrompt:     prompt,
-		Tools:            decls,
-		InputSampleRate:  defaultLiveInputSampleRate,
-		OutputSampleRate: defaultLiveOutputSampleRate,
-		Headers:          maps.Clone(vcfg.provider.cfg.Headers),
+		Wire:              live.Wire(vcfg.wire),
+		BaseURL:           vcfg.baseURL,
+		APIKey:            vcfg.provider.cfg.APIKey,
+		Model:             vcfg.model,
+		Voice:             vcfg.voice,
+		SystemPrompt:      prompt,
+		Tools:             decls,
+		InputSampleRate:   defaultLiveInputSampleRate,
+		OutputSampleRate:  defaultLiveOutputSampleRate,
+		Timezone:          tzName,
+		MaxDuration:       vcfg.maxSession,
+		ClientReferenceID: sessionID,
+		Headers:           maps.Clone(vcfg.provider.cfg.Headers),
 	}
 
 	// A fresh connection without a resumption handle needs the thread as it
@@ -377,6 +544,9 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 			SessionID:       sessionID,
 			ThreadID:        threadID,
 			Agent:           ag.Identity(),
+			Provider:        vcfg.providerID,
+			Wire:            vcfg.wire,
+			Model:           vcfg.model,
 			Voice:           vcfg.voice,
 			Codec:           codecName(inCodec),
 			SampleRateIn:    defaultLiveInputSampleRate,
@@ -503,7 +673,13 @@ func (vs *voiceSession) SendControl(msg map[string]any) error {
 		vs.emitClientJSON(map[string]any{"type": "session.preferences", "proactiveSpeech": enabled})
 		return nil
 	case "barge_in":
-		vs.handleBargeIn(voiceAnyInt(msg["playedMs"]), voiceAnyInt(msg["epoch"]))
+		vs.handleBargeIn(voiceAnyInt(msg["playedMs"]), voiceAnyInt(msg["epoch"]), true)
+		return nil
+	case "playback.position":
+		if ctrl, ok := vs.upstream.(live.OutputController); ok {
+			playing, _ := msg["playing"].(bool)
+			_ = ctrl.ReportPlaybackPosition(vs.sessionCtx, voiceAnyInt(msg["playedMs"]), playing)
+		}
 		return nil
 	case "audio.end":
 		return vs.upstream.SendAudioEnd(vs.sessionCtx)
@@ -688,12 +864,15 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 	vs.touchActivity()
 	switch ev.Kind {
 	case live.EventInputTranscript:
-		if ev.Text == "" && !ev.Final {
+		if ev.Text == "" && !ev.Final && !ev.Replace {
 			return
 		}
 		vs.turnStateMu.Lock()
 		if vs.userTranscript.Len() == 0 {
 			vs.userTarget, _ = vs.gate.newestAnnounced()
+		}
+		if ev.Replace {
+			vs.userTranscript.Reset()
 		}
 		vs.userTranscript.WriteString(ev.Text)
 		full := vs.userTranscript.String()
@@ -716,6 +895,9 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 		if vs.modelInterrupted {
 			vs.turnStateMu.Unlock()
 			return
+		}
+		if ev.Replace {
+			vs.modelTranscript.Reset()
 		}
 		vs.modelTranscript.WriteString(ev.Text)
 		// Gemini can stream words before sound. Hold the provisional text
@@ -758,9 +940,12 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 
 	case live.EventInterrupted:
 		vs.turnStateMu.Lock()
-		emittedMs := live.PCM16DurationMs(vs.modelAudioBytes, defaultLiveOutputSampleRate)
+		playedMs := live.PCM16DurationMs(vs.modelAudioBytes, defaultLiveOutputSampleRate)
+		if ev.HasPlayedMs {
+			playedMs = ev.PlayedMs
+		}
 		vs.turnStateMu.Unlock()
-		vs.handleBargeIn(emittedMs, 0)
+		vs.handleBargeIn(playedMs, 0, false)
 
 	case live.EventTurnComplete:
 		// A client interruption and a provider turn boundary may arrive on
@@ -842,7 +1027,7 @@ func (vs *voiceSession) emitAssistantPreview(text string, epoch uint32) {
 	vs.emitClientJSON(map[string]any{"type": "transcript.assistant", "text": text, "final": false, "epoch": epoch})
 }
 
-func (vs *voiceSession) handleBargeIn(playedMs, expectedEpoch int) {
+func (vs *voiceSession) handleBargeIn(playedMs, expectedEpoch int, fromClient bool) {
 	vs.turnBoundaryMu.Lock()
 	defer vs.turnBoundaryMu.Unlock()
 	vs.turnStateMu.Lock()
@@ -867,6 +1052,12 @@ func (vs *voiceSession) handleBargeIn(playedMs, expectedEpoch int) {
 		playedMs = emittedMs
 	}
 	vs.turnStateMu.Unlock()
+
+	if fromClient && vs.upstream != nil {
+		if ctrl, ok := vs.upstream.(live.OutputController); ok {
+			_ = ctrl.StopAgentOutput(vs.sessionCtx, playedMs)
+		}
+	}
 
 	vs.emitClientJSON(map[string]any{
 		"type":     "turn.interrupted",
@@ -1348,6 +1539,9 @@ func (vs *voiceSession) sendUpstreamSystemNote(text string) error {
 	if vs.closed.Load() || vs.upstream == nil {
 		return nil
 	}
+	if sender, ok := vs.upstream.(live.SystemEventSender); ok {
+		return sender.SendSystemEvent(vs.sessionCtx, text, false)
+	}
 	return vs.upstream.SendText(vs.sessionCtx, text, true)
 }
 
@@ -1509,7 +1703,7 @@ func liveCostUSD(p modelPrice, u *live.Usage) float64 {
 		float64(outAudio)*p.outAudioPer1M) / 1e6
 }
 
-func estimateVoiceCeilingCents(p modelPrice, maxSession time.Duration) float64 {
+func estimateVoiceCeilingCents(wire string, p modelPrice, maxSession time.Duration) float64 {
 	mins := maxSession.Minutes()
 	if mins <= 0 {
 		mins = 30
@@ -1519,6 +1713,9 @@ func estimateVoiceCeilingCents(p modelPrice, maxSession time.Duration) float64 {
 	usd := mins * ((1500*p.inAudioPer1M + 1500*p.outAudioPer1M) / 1e6)
 	cents := usd * 100.0
 	fallback := mins * voiceFallbackCentsPerMinute
+	if wire == substrate.VoiceWireSonioxOmnio {
+		fallback = mins * sonioxCentsPerMinute
+	}
 	if cents < fallback {
 		return fallback
 	}

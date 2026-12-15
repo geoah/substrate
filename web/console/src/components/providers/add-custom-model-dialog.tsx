@@ -26,11 +26,22 @@ import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/api/http"
 import { LLM_PROVIDER_KIND } from "@/lib/operator-defaults"
 
 type WireProtocol = "openai" | "anthropic" | "azure"
+type LiveWireProtocol = "" | "geminilive" | "sonioxomnio" | "openairealtime"
 
 const WIRE_OPTIONS: readonly { value: WireProtocol; label: string }[] = [
   { value: "openai", label: "OpenAI" },
   { value: "anthropic", label: "Anthropic" },
   { value: "azure", label: "Azure OpenAI" },
+]
+
+const LIVE_WIRE_OPTIONS: readonly {
+  value: LiveWireProtocol
+  label: string
+}[] = [
+  { value: "", label: "None" },
+  { value: "sonioxomnio", label: "Soniox Omnio" },
+  { value: "geminilive", label: "Gemini Live" },
+  { value: "openairealtime", label: "OpenAI Realtime" },
 ]
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/
@@ -52,6 +63,15 @@ function validHttpUrl(raw: string): boolean {
   }
 }
 
+function validWsUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === "ws:" || parsed.protocol === "wss:"
+  } catch {
+    return false
+  }
+}
+
 export function AddCustomModelDialog({
   open,
   onOpenChange,
@@ -67,6 +87,8 @@ export function AddCustomModelDialog({
   const [idEdited, setIdEdited] = useState(false)
   const [wire, setWire] = useState<WireProtocol>("openai")
   const [baseURL, setBaseURL] = useState("")
+  const [liveWire, setLiveWire] = useState<LiveWireProtocol>("")
+  const [liveBaseURL, setLiveBaseURL] = useState("")
   const [apiKey, setApiKey] = useState("")
   const [validationError, setValidationError] = useState<string | null>(null)
 
@@ -76,6 +98,8 @@ export function AddCustomModelDialog({
     setIdEdited(false)
     setWire("openai")
     setBaseURL("")
+    setLiveWire("")
+    setLiveBaseURL("")
     setApiKey("")
     setValidationError(null)
   }
@@ -136,6 +160,11 @@ export function AddCustomModelDialog({
       setValidationError("Base URL must start with https:// or http://.")
       return
     }
+    const cleanLiveURL = liveBaseURL.trim()
+    if (cleanLiveURL && !validWsUrl(cleanLiveURL)) {
+      setValidationError("Live WebSocket URL must start with wss:// or ws://.")
+      return
+    }
 
     setValidationError(null)
     setApiKey("")
@@ -143,6 +172,8 @@ export function AddCustomModelDialog({
     const properties: Record<string, unknown> = { wire }
     if (cleanLabel) properties.label = cleanLabel
     if (cleanURL) properties.baseURL = cleanURL
+    if (liveWire) properties.liveWire = liveWire
+    if (cleanLiveURL) properties.liveBaseURL = cleanLiveURL
     if (cleanKey) properties.apiKey = cleanKey
 
     save.mutate({ id: cleanId, properties })
@@ -225,6 +256,48 @@ export function AddCustomModelDialog({
               onChange={(e) => setBaseURL(e.target.value)}
             />
           </Field>
+
+          <Field>
+            <FieldLabel>
+              Live voice wire{" "}
+              <span className="font-normal text-faint">(optional)</span>
+            </FieldLabel>
+            <Segmented
+              label="Live voice wire"
+              value={liveWire}
+              options={LIVE_WIRE_OPTIONS}
+              onChange={(next) => {
+                setLiveWire(next)
+                if (next === "sonioxomnio" && !liveBaseURL.trim()) {
+                  setLiveBaseURL(
+                    "wss://interactions-rt.soniox.com/v1/interactions-websocket"
+                  )
+                }
+              }}
+            />
+          </Field>
+
+          {liveWire !== "" && (
+            <Field>
+              <FieldLabel htmlFor="custom-provider-live-url">
+                Live WebSocket URL{" "}
+                <span className="font-normal text-faint">(optional)</span>
+              </FieldLabel>
+              <Input
+                id="custom-provider-live-url"
+                type="url"
+                value={liveBaseURL}
+                placeholder={
+                  liveWire === "sonioxomnio"
+                    ? "wss://interactions-rt.soniox.com/v1/interactions-websocket"
+                    : "wss://..."
+                }
+                spellCheck={false}
+                autoCapitalize="none"
+                onChange={(e) => setLiveBaseURL(e.target.value)}
+              />
+            </Field>
+          )}
 
           <Field>
             <FieldLabel htmlFor="custom-provider-key">
