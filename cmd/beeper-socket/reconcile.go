@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	maxIDs       = 8
-	scanInterval = 5 * time.Minute
+	maxIDs         = 8
+	scanInterval   = 5 * time.Minute
+	repairInterval = 12 * time.Second
 )
 
 type hint struct {
@@ -213,7 +214,7 @@ func (b *bridge) changes(ctx context.Context, previous index, round int) (index,
 // A 202 means spooled, not committed. Pace repairs before they enter the
 // server queue. A fresh scan can overtake a long cold walk at any time.
 func (b *bridge) scan(ctx context.Context) {
-	b.scanPaced(ctx, 12*time.Second)
+	b.scanPaced(ctx, repairInterval)
 }
 
 func (b *bridge) scanPaced(ctx context.Context, spacing time.Duration) {
@@ -273,14 +274,19 @@ func (b *bridge) scanPaced(ctx context.Context, spacing time.Duration) {
 }
 
 func prioritize(changed, pending []string) []string {
-	seen := make(map[string]bool, len(changed))
-	for _, id := range changed {
-		seen[id] = true
-	}
-	for _, id := range pending {
-		if !seen[id] {
-			changed = append(changed, id)
+	// Leave at least half a normal interval for queued repairs. Otherwise
+	// each scan can push the same cold chats (including removals) back
+	// forever. Live socket events travel separately and always go first.
+	n := min(len(changed), int(scanInterval/repairInterval)/2)
+	queue := make([]string, 0, len(changed)+len(pending))
+	seen := make(map[string]bool, len(pending))
+	for _, group := range [][]string{changed[:n], pending, changed[n:]} {
+		for _, id := range group {
+			if !seen[id] {
+				queue = append(queue, id)
+				seen[id] = true
+			}
 		}
 	}
-	return changed
+	return queue
 }

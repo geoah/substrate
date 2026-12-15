@@ -71,10 +71,11 @@ far the first walk reaches and how a bounded drain resumes:
 
 ## Live updates
 
-Version 30 accepts chat and message notifications from the optional
+The provider accepts chat and message notifications from the optional
 [Beeper socket bridge](../../../cmd/beeper-socket/README.md). The owner
 enables `liveUpdates` on the account and adds a keyed webhook trigger.
 Installing the provider alone opens no webhook and leaves polling unchanged.
 The bridge refreshes the same chat and message records the walk created.
 `chatsync.liveReadAt` records the last completed live refresh. History
-still advances on its own cursors.
+still advances on its own cursors. Version 32 checks for missed deletions
+across the member chats of merged conversations.

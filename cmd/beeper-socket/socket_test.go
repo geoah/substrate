@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -129,4 +130,30 @@ func TestRepairPriority(t *testing.T) {
 	if len(got) != 2 || !got[0].Event || got[1].Event {
 		t.Fatalf("lost live priority: %v", got)
 	}
+}
+
+func TestLargeScanDrainsOlderRepairs(t *testing.T) {
+	// The rotating sample alone can exceed a whole interval's capacity.
+	// An absent chat may only appear once, in the first scan after removal.
+	var pending []string
+	for i := range 50 {
+		pending = append(pending, strconv.Itoa(i))
+	}
+	pending = append(pending, "removed")
+	const capacity = int(scanInterval / repairInterval)
+	for round := range 6 {
+		var changed []string
+		for i := range capacity + 1 {
+			changed = append(changed, strconv.Itoa(1000+round*100+i))
+		}
+		queue := prioritize(changed, pending)
+		if len(queue) != len(pending)+len(changed) || queue[0] != changed[0] {
+			t.Fatal("a repair was dropped or new work lost priority")
+		}
+		if slices.Contains(queue[:capacity], "removed") {
+			return
+		}
+		pending = queue[capacity:]
+	}
+	t.Fatal("repeated scans starved a pending removal")
 }

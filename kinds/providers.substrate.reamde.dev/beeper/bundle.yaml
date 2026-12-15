@@ -192,7 +192,8 @@ data:
   # 29: offer `sendmessage` to agents with approval required.
   # 30: targeted reads from the optional Beeper socket bridge.
   # 31: refresh a merged conversation when Beeper signals a member.
-  version: 31
+  # 32: verify missed deletions in the member chat that owns each message.
+  version: 32
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -3761,31 +3762,41 @@ data:
         # disconnected. Falling off the page is not evidence of deletion.
         # A socket hint already names changed messages. Leave the additional
         # search for missing rows to reconciliation, off the delivery path.
-        stored = {} if event else host.records.list(
-            MESSAGE_TYPE, where={"chat": {"eq": _chat_ref(host, aid, cid)}},
-            order="at:desc", first=MESSAGE_PAGE)
+        # Beeper lists only the merged parent. Its messages still belong to
+        # their original chats, which may reuse the same message ID. Query
+        # one bounded window across them and point-read each gap at its source.
+        members = (chat.get("merge") or {}).get("chatIDs") or []
+        checks = [(origin, mid) for mid in ids]
+        stored = {}
+        if not event:
+            sources = {_chat_ref(host, aid, key): key for key in [cid, *members] if key}
+            stored = host.records.list(
+                MESSAGE_TYPE, where={"chat": {"in": list(sources)}},
+                order="at:desc", first=MESSAGE_PAGE)
         floor = min((_iso(m.get("timestamp")) or "" for m in items), default="")
         for row in stored.get("records") or []:
             props = row.get("properties") or {}
+            ref = props.get("chat")
+            path = ref.get("ref") if isinstance(ref, dict) else ref
+            source = sources.get((path or "").removeprefix(CHAT_TYPE + "/"))
             mid = props.get("messageId")
-            if (mid and not props.get("isDeleted") and (cid, mid) not in messages
+            if (source and mid and not props.get("isDeleted") and (source, mid) not in messages
                     and (not page.get("hasMore") or (_iso(props.get("at")) or "") >= floor)
-                    and len(ids) < 10):
-                ids.append(mid)
+                    and len(checks) < 10):
+                checks.append((source, mid))
         missing = []
-        for mid in dict.fromkeys(ids):
-            if (origin, mid) in messages or (origin == cid and any(k[1] == mid for k in messages)):
+        for owner, mid in dict.fromkeys(checks):
+            if (owner, mid) in messages or (owner == cid and any(k[1] == mid for k in messages)):
                 continue
             try:
-                m = read(_chatpath(origin, "/messages/" + urllib.parse.quote(mid, safe="")))
+                m = read(_chatpath(owner, "/messages/" + urllib.parse.quote(mid, safe="")))
             except Beeper as e:
                 if e.status != 404:
                     raise
-                missing.append(mid)
+                missing.append((owner, mid))
                 continue
-            source = m.get("chatID") or origin
-            members = (chat.get("merge") or {}).get("chatIDs") or []
-            if not m.get("id") or (source != origin and (origin != cid or source not in members)):
+            source = m.get("chatID") or owner
+            if not m.get("id") or (source != owner and (owner != cid or source not in members)):
                 raise ValueError("unexpected message")
             if (source, m["id"]) not in messages:
                 messages[(source, m["id"])] = dict(m, chatID=source, _point=True)
@@ -3894,8 +3905,8 @@ data:
                     _message_row(host, aid, m)
                 if not (m.get("isDeleted") or m.get("isHidden") or m.get("_point") or preview):
                     preview = rid
-            for mid in missing:
-                rid = _message_ref(host, aid, origin, mid)
+            for owner, mid in missing:
+                rid = _message_ref(host, aid, owner, mid)
                 if host.records.get(MESSAGE_TYPE, rid):
                     host.effects.patch(MESSAGE_TYPE, rid, properties={
                         "isDeleted": True, "text": None, "attachments": None,

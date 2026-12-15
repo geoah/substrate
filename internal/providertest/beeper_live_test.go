@@ -163,6 +163,35 @@ func TestBeeperLiveGuards(t *testing.T) {
 	}
 }
 
+func TestBeeperHistoryCreatesChatAndPreview(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chats" || !bearer(w, r) {
+			t.Error("unexpected chat list request")
+			return
+		}
+		writeJSON(w, map[string]any{"items": []any{map[string]any{
+			"id": "room", "title": "Example",
+			"preview": map[string]any{"id": "first", "text": "hello", "timestamp": "2026-01-01T00:02:00Z"},
+		}}})
+	}))
+	t.Cleanup(api.Close)
+	for name, live := range map[string]bool{"polling": false, "live": true} {
+		t.Run(name, func(t *testing.T) {
+			ds := newBeeper(t)
+			props := beeperProps(map[string]any{"liveUpdates": live})
+			s := newStepper(t, ds, beeperSyncFn, beeperConfig(api.URL, props))
+			s.step(map[string]any{"account": beeperAccount, "phase": "chats", "startedAt": time.Now().Unix(), "calls": 0})
+			s.apply()
+			chats, messages := listLive(t, ds, chatKind), listLive(t, ds, messageKind)
+			if len(chats) != 1 || len(messages) != 1 ||
+				!slices.Equal(refIDs(chats[0], "preview"), []string{messages[0].ID}) ||
+				!slices.Equal(refIDs(messages[0], "chat"), []string{chats[0].ID}) {
+				t.Fatalf("missing chat or preview link with liveUpdates=%t", live)
+			}
+		})
+	}
+}
+
 func TestBeeperLiveThroughWebhook(t *testing.T) {
 	requireUV(t)
 	t.Parallel()
@@ -285,6 +314,57 @@ func TestBeeperMergedMemberEvent(t *testing.T) {
 	refresh()
 	if mustGet(t, ds, messageKind, message.ID).Properties["isDeleted"] != true || mustGet(t, ds, chatKind, parent.ID).Properties["preview"] != nil {
 		t.Fatal("missing member message persisted in the merged conversation")
+	}
+}
+
+func TestBeeperMergedRepairAfterMissedDelete(t *testing.T) {
+	ds := newBeeper(t)
+	props := beeperProps(map[string]any{"liveUpdates": true})
+	var deleted, checked atomic.Bool
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/chats/room":
+			writeJSON(w, map[string]any{"id": "room", "merge": map[string]any{"chatIDs": []string{"left", "right"}}})
+		case "/v1/chats/room/messages":
+			// Message IDs need only be unique within their source chat.
+			items := []any{
+				map[string]any{"id": "same", "chatID": "left", "timestamp": "2026-01-01T00:02:00Z", "text": "removed"},
+				map[string]any{"id": "same", "chatID": "right", "timestamp": "2026-01-01T00:01:00Z", "text": "kept"},
+			}
+			if deleted.Load() {
+				items = items[1:]
+			}
+			writeJSON(w, map[string]any{"items": items})
+		case "/v1/chats/left/messages/same":
+			checked.Store(true)
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			t.Errorf("unexpected read %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer api.Close()
+	repair := func() {
+		s := liveStep(t, ds, api.URL, props)
+		s.step(nil)
+		s.apply()
+	}
+	repair()
+	deleted.Store(true)
+	repair()
+	if !checked.Load() {
+		t.Fatal("repair did not check the missing message in its member chat")
+	}
+	var removed, kept int
+	for _, row := range listLive(t, ds, messageKind) {
+		if row.Properties["isDeleted"] == true && row.Properties["text"] == nil {
+			removed++
+		} else if row.Properties["text"] == "kept" {
+			kept++
+		}
+	}
+	if removed != 1 || kept != 1 {
+		t.Fatalf("want one deleted and one remaining message, got %d and %d", removed, kept)
 	}
 }
 

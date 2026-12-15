@@ -1,6 +1,6 @@
 # Beeper socket bridge
 
-Run one bridge per Beeper inbox with version 31 or later of the
+Run one bridge per Beeper inbox with version 32 or later of the
 [Beeper provider](../../kinds/providers.substrate.reamde.dev/beeper/README.md).
 It holds a WebSocket connection to the Beeper Client API and tells the
 provider which chats to read. All clients see the resulting records.
@@ -68,8 +68,10 @@ message records and advance history, but cannot overwrite live changes.
 Beeper does not replay events. After subscribing, on a sequence gap and
 every five minutes, the bridge walks the chat list. It refreshes changed
 and missing chats, the first three, and a rotating sixtieth of the remainder.
-Repairs read 20 messages and check for gaps. They run at most once every
-12 seconds to keep history out of the live delivery queue.
+Repairs check a window of 20 messages across a conversation and its
+members. They confirm gaps by reading each message in its original chat.
+The bridge spaces repairs 12 seconds apart. Between scans it reserves
+half the normal repair capacity for work already queued.
 A cold start visits every listed chat and supplies a digest inventory for
 up to 20,000 chats to check for removals during downtime. A missing digest
 alone never deletes anything. Live events take priority over this work.
