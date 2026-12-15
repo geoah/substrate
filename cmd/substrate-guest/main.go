@@ -1,5 +1,4 @@
-// Command substrate-guest runs inside a disposable, network-denied actor.
-// Its immutable image contains a bare clone at /source. Never run this
+// Command substrate-guest runs inside a network-denied actor. Never run this
 // endpoint on a worker host or expose its listener outside the actor.
 package main
 
@@ -9,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -22,20 +22,54 @@ import (
 )
 
 func main() {
+	var task *taskGuest
+	if sha := os.Getenv("WORKSPACE_SHA"); sha != "" {
+		task = &taskGuest{work: "/opt/substrate-source", state: "/var/lib/substrate-guest", sha: sha}
+		if err := task.prepare(os.Getenv("WORKSPACE_DIRECTORY")); err != nil {
+			slog.Error("cannot prepare workspace", "error", err)
+			os.Exit(1)
+		}
+	}
+	server := http.Server{Addr: ":80", Handler: guestHandler(task, os.Getenv("WORKSPACE_DIRECTORY"), os.Getenv("WORKSPACE_CHECK")), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: agentguest.BackgroundTimeout + time.Minute, IdleTimeout: 15 * time.Second}
+	if err := server.ListenAndServe(); err != nil {
+		os.Exit(1)
+	}
+}
+
+func guestHandler(task *taskGuest, directory, check string) http.Handler {
 	var started atomic.Bool
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	if task != nil {
+		// Agent Substrate's wakeup probe requires exactly 200. The old
+		// worker polls /ready for 204 even for disposable guests.
+		mux.HandleFunc("GET /wakeup", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	}
 	mux.HandleFunc("POST /run", func(w http.ResponseWriter, r *http.Request) {
 		var req agentguest.Request
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 24<<20)).Decode(&req) != nil ||
-			!agentgithub.ValidPath(req.Directory) || req.Directory != os.Getenv("WORKSPACE_DIRECTORY") ||
-			(req.Check != "" && req.Check != os.Getenv("WORKSPACE_CHECK")) || !started.CompareAndSwap(false, true) {
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, agentguest.MaxPayload)).Decode(&req) != nil ||
+			(req.Background && (task == nil || req.Check == "")) || !agentgithub.ValidPath(req.Directory) || req.Directory != directory ||
+			(req.Check != "" && req.Check != check) || !started.CompareAndSwap(false, true) {
 			http.Error(w, "invalid or reused guest", http.StatusBadRequest)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		limit := 90 * time.Second
+		if req.Background {
+			limit = agentguest.BackgroundTimeout
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), limit)
 		defer cancel()
-		out, err := checkout(ctx, req)
+		var out agentguest.Response
+		var err error
+		if task != nil {
+			defer started.Store(false)
+			out, err = task.handle(ctx, req, check)
+		} else if req.Binding != (agentguest.Binding{}) || req.Initialize {
+			http.Error(w, "expected disposable request", http.StatusBadRequest)
+			return
+		} else {
+			out, err = checkout(ctx, req)
+		}
 		if err != nil {
 			http.Error(w, "cannot prepare pinned checkout", http.StatusInternalServerError)
 			return
@@ -43,10 +77,7 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)
 	})
-	server := http.Server{Addr: ":80", Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 15 * time.Second}
-	if err := server.ListenAndServe(); err != nil {
-		os.Exit(1)
-	}
+	return mux
 }
 
 func checkout(ctx context.Context, req agentguest.Request) (agentguest.Response, error) {
@@ -69,11 +100,8 @@ func checkout(ctx context.Context, req agentguest.Request) (agentguest.Response,
 		return out, err
 	}
 	defer root.Close()
-	for dir := req.Directory; dir != "."; dir = path.Dir(dir) {
-		stat, err := root.Lstat(dir)
-		if err != nil || !stat.IsDir() {
-			return out, errors.New("expected a directory without symlinks")
-		}
+	if err := checkDirectory(root, req.Directory); err != nil {
+		return out, err
 	}
 	if req.Check == "" {
 		out.Files, err = readFiles(root, req.Directory)
@@ -82,15 +110,36 @@ func checkout(ctx context.Context, req agentguest.Request) (agentguest.Response,
 	if err := install(root, req.Directory, req.Files); err != nil {
 		return out, err
 	}
+	return runCheck(ctx, work, os.Getenv("WORKSPACE_CHECK"), false)
+}
+
+func checkDirectory(root *os.Root, name string) error {
+	if !agentgithub.ValidDirectory(name) {
+		return errors.New("invalid editable directory")
+	}
+	for dir := name; dir != "."; dir = path.Dir(dir) {
+		stat, err := root.Lstat(dir)
+		if err != nil || !stat.IsDir() {
+			return errors.New("expected a directory without symlinks")
+		}
+	}
+	return nil
+}
+
+func runCheck(ctx context.Context, work, check string, stateful bool) (agentguest.Response, error) {
+	var out agentguest.Response
 	// The request only selects whether to check. The executable command
 	// comes exclusively from the immutable, operator-provisioned template.
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-ec", os.Getenv("WORKSPACE_CHECK")) //nolint:gosec // G204: only the immutable template supplies this build command.
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-ec", check) //nolint:gosec // G204: only the immutable template supplies this build command.
 	cmd.Dir = work
-	cmd.Env = []string{"PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/tmp", "GOCACHE=/tmp/build-cache", "GOPROXY=off", "GOTOOLCHAIN=local", "GOMAXPROCS=4", "CGO_ENABLED=0"}
+	cmd.Env = checkEnv(os.Environ(), stateful)
+	if err := configureCheckCmd(cmd, stateful); err != nil {
+		return out, err
+	}
 	var capture output
 	cmd.Stdout, cmd.Stderr = &capture, &capture
 	cmd.WaitDelay = time.Second
-	err = cmd.Run()
+	err := cmd.Run()
 	if ctx.Err() != nil {
 		return out, ctx.Err()
 	}
@@ -102,6 +151,59 @@ func checkout(ctx context.Context, req agentguest.Request) (agentguest.Response,
 	out.Output = strings.ToValidUTF8(capture.buf.String(), "?")
 	out.Truncated = capture.truncated
 	return out, nil
+}
+
+// Preserve container toolchain variables (GOPATH, GOMODCACHE, BAZEL_*, etc.)
+// while stripping guest control/proxy variables and applying safe offline defaults.
+func checkEnv(base []string, stateful bool) []string {
+	env := make(map[string]string, len(base)+8)
+	var keys []string
+	set := func(k, v string) {
+		if _, ok := env[k]; !ok {
+			keys = append(keys, k)
+		}
+		env[k] = v
+	}
+	for _, pair := range base {
+		k, v, ok := strings.Cut(pair, "=")
+		if !ok || strings.HasPrefix(k, "WORKSPACE_") {
+			continue
+		}
+		switch strings.ToUpper(k) {
+		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "FTP_PROXY":
+			continue
+		}
+		set(k, v)
+	}
+	p := env["PATH"]
+	switch {
+	case p == "":
+		set("PATH", "/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin")
+	case !strings.Contains(":"+p+":", ":/usr/local/go/bin:"):
+		set("PATH", "/usr/local/go/bin:"+p)
+	}
+	for k, v := range map[string]string{
+		"GOPROXY":     "off",
+		"GOTOOLCHAIN": "local",
+		"GOMAXPROCS":  "4",
+		"CGO_ENABLED": "0",
+	} {
+		if _, ok := env[k]; !ok {
+			set(k, v)
+		}
+	}
+	if stateful {
+		set("HOME", "/var/cache/substrate")
+		set("GOCACHE", "/var/cache/substrate/go-build")
+	} else {
+		set("HOME", "/tmp")
+		set("GOCACHE", "/tmp/build-cache")
+	}
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k+"="+env[k])
+	}
+	return out
 }
 
 func readFiles(root *os.Root, dir string) (agentgithub.Files, error) {
@@ -144,22 +246,30 @@ func install(root *os.Root, dir string, files agentgithub.Files) error {
 			return errors.New("file outside writable directory")
 		}
 	}
-	if err := root.RemoveAll(dir); err != nil {
+	stage := path.Join(path.Dir(dir), ".substrate-stage-"+strings.ReplaceAll(dir, "/", "_"))
+	_ = root.RemoveAll(stage)
+	defer func() { _ = root.RemoveAll(stage) }()
+	if err := root.MkdirAll(stage, 0o755); err != nil {
 		return err
 	}
 	for name, f := range files {
-		if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
+		rel := strings.TrimPrefix(name, dir+"/")
+		dst := path.Join(stage, rel)
+		if err := root.MkdirAll(path.Dir(dst), 0o755); err != nil {
 			return err
 		}
 		mode := fs.FileMode(0o644)
 		if f.Executable {
 			mode = 0o755
 		}
-		if err := root.WriteFile(name, f.Data, mode); err != nil {
+		if err := root.WriteFile(dst, f.Data, mode); err != nil {
 			return err
 		}
 	}
-	return nil
+	if err := root.RemoveAll(dir); err != nil {
+		return err
+	}
+	return root.Rename(stage, dir)
 }
 
 type output struct {

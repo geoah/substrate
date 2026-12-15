@@ -6,6 +6,14 @@ a small dataset or run a test in any conversation. Each script starts with an em
 an exit code, combined output and a truncation flag. A nonzero exit code
 means the command failed even when the MCP request succeeded.
 
+For code work, [search a full repository image](#search-a-full-repository-image)
+or [edit a draft](#keep-a-repository-task-across-runs). One Substrate
+repository can have several registered environments. Give each connection
+a distinct label, tool prefix and bearer. Use the connection id on the tool
+card to keep operations together, even when two workers have the same tools.
+The [environment plan](plans/agent-environments.md) covers longer builds,
+live service access and warm workers.
+
 ## Follow work in the console
 
 **Manage → Sandboxes** shows connections, requests
@@ -47,7 +55,15 @@ export SUBSTRATE_SANDBOX_WORKER_IMAGE="$(docker image inspect --format '{{.Id}}'
 bin/substrate-sandbox
 ```
 
-4. Forward the worker's `127.0.0.1:8091/mcp` through a local HTTPS proxy
+Prebuilt worker and static actor-guest images are also published from the
+[Dockerfile](../Dockerfile) (`sandbox` and `guest` targets) as
+`ghcr.io/geoah/substrate-sandbox` and `ghcr.io/geoah/substrate-guest`.
+
+4. To run several workers on one host, give each a distinct
+   `SUBSTRATE_SANDBOX_LOOPBACK_PORT`. The default is 8091. This setting
+   affects only the local listener. Give each worker its own bearer,
+   state directory and connection.
+   Forward the worker's `127.0.0.1:8091/mcp` through a local HTTPS proxy
    accessible only to the intended server. Pass the Authorization header,
    disable body and credential logging, and allow 40 seconds per call.
    Never expose the Docker socket through the proxy. For a private address,
@@ -134,6 +150,140 @@ To verify a local image, set `SUBSTRATE_TEST_SANDBOX_WORKER_IMAGE` to its
 image ID and run `go test -count=1 ./cmd/substrate-sandbox`. This also tests
 the MCP handshake, rejection of malformed inputs and isolation across calls.
 
+## Search a full repository image
+
+For a large codebase, preload the tools and a Git checkout on a dedicated
+Docker worker. Each call starts a fresh container directly on the local
+image. There is no per-call clone, GitHub token or file-count limit on the
+checkout. The image is read-only. Scratch space, time and output have the
+same limits as an isolated script. This works independently of draft
+storage, including on a worker using the isolated script runtime.
+
+**Grant this only to an agent allowed to read the entire image.** Even
+with a draft restricted to one directory, a script here can read all the
+source, Git history present in the image and installed files. Use a
+separate image for general scripts, draft checks and desktops. Protect
+the build context, builder cache, local layers and registry like the
+repository. Source or output returned to the model enters the conversation.
+
+### Prepare or reuse an image
+
+An existing image needs a clean, self-contained checkout at an absolute
+path outside `/workspace`, owned by uid 65532. It must have a Git origin
+of `https://github.com/OWNER/REPO.git`, the exact expected commit,
+`git`, `wc`, `/bin/sh` and `/usr/bin/timeout`. The worker overrides the
+entrypoint. Everything needed for a read must already exist in the image.
+Review the image for volumes, hooks, credentials and tool configuration.
+
+To build one from your own tools image, use the
+[preparation script](../cmd/substrate-sandbox/seed/prepare.sh) and
+[Dockerfile](../cmd/substrate-sandbox/seed/Dockerfile). Use a trusted
+local clone. Verify its remote and revision first. The supplied repository
+name sets the origin in the new copy. The script transfers one commit
+without local configuration, untracked files or history. Tracked secrets
+would still be included. Submodules and Git LFS downloads require
+separate preparation.
+
+```sh
+project=/srv/checkouts/example
+revision=$(git -C "$project" rev-parse --verify 'HEAD^{commit}')
+work=$(mktemp -d)
+cmd/substrate-sandbox/seed/prepare.sh "$project" "$revision" example/site "$work/context"
+docker build --network=none --build-arg TOOLS_IMAGE="$TOOLS_IMAGE" \
+  --iidfile "$work/image" "$work/context"
+printf '{"repository":"example/site","sha":"%s","image":"%s"}\n' \
+  "$revision" "$(cat "$work/image")" > "$work/seed.json"
+```
+
+Set `TOOLS_IMAGE` to a reviewed, digest-pinned base with the commands
+above. Put language tools and dependencies in that base to keep them
+cached across revisions. Move the resulting JSON to private worker
+configuration and remove the temporary build context. For an existing
+local image, use its `docker image inspect --format '{{.Id}}'` value.
+Set `checkout` when the path differs from the default below. The default
+process limit is 64. For toolchains with many threads, set `pidsLimit`
+to an integer from 1 to 256 in this file. It applies only to containers
+running the repository image. Confirm the limit in `workspace_source`.
+Scripts still have one CPU, 512 MiB of memory and 128 MiB of scratch.
+
+```json
+{
+  "repository": "example/site",
+  "sha": "<40 lowercase hexadecimal characters>",
+  "image": "sha256:<64 lowercase hexadecimal characters>",
+  "checkout": "/opt/substrate-source"
+}
+```
+
+### Enable and verify access
+
+1. Set `SUBSTRATE_SANDBOX_SEED` to the JSON file path. Restart the worker.
+   If the same worker offers drafts, both configurations must name the
+   same repository. The draft may be at a newer commit.
+   Before serving requests it starts an offline guest, checks the checkout
+   root, origin and HEAD, counts tracked paths and probes commands on PATH.
+   A failed probe prevents startup. The probe never signs in to a service.
+2. Refresh tools on the sandbox connection. Select **Read and write**,
+   **Register environment** and grant `workspace_source` to the intended
+   agent. Grant `workspace_run` separately if it should request scripts.
+   Each script requires the initiating person's approval even in Auto.
+3. Ask Moss to read the project's instructions and find a symbol at the
+   image revision. `workspace_source` with no arguments returns the
+   repository, SHA, image id, file count and commands detected at startup.
+   Include `repository`, `sha` and `image` on every subsequent read or
+   script. A changed pin fails the call.
+4. Pass `list: true` (optionally scoped by `path`) to page through
+   tracked repository paths, a repository-relative `path` for a UTF-8 text
+   file, a literal `query` for a search, or both to search under a path. Use
+   `nextOffset` as `offset` with the same arguments to continue. A symlink
+   reads as its stored target. For a script, review the exact pins and
+   script, then check the exit code and truncation. Only scratch files under
+   `$TMPDIR` are writable in the workspace. The guest has no draft edits.
+
+To refresh, repeat the build at the new commit, update both pins and
+restart. Use a new connection and grants for a different project. An image
+may lag the branch. Check the live head before relying on its contents.
+To exercise the MCP and Docker path locally, point
+`SUBSTRATE_TEST_SANDBOX_SEED` at a disposable test configuration and run
+`go test -count=1 ./cmd/substrate-sandbox`. The first tracked file must
+be plain text with a short nonempty first line.
+
+## Read Google Cloud status through a worker
+
+Set `SUBSTRATE_SANDBOX_GCLOUD` to the path of a private JSON file on a
+trusted worker with a dedicated Google Cloud CLI installation and profile.
+Leave it unset to omit this tool. An offline image containing the CLI
+has no access to this profile. Keep it outside every image build context.
+
+```json
+{
+  "cli": "/opt/google-cloud-sdk/bin/gcloud",
+  "configDirectory": "/var/lib/workspace/gcloud",
+  "configuration": "agent",
+  "account": "reader@example.org",
+  "project": "example-project",
+  "cluster": "development",
+  "location": "us-central1"
+}
+```
+
+Use a dedicated worker-owned profile with read access to just the target.
+Keep the profile free of impersonation, alternate endpoints, proxy
+settings and credential overrides. The operator maintains its sign-in.
+Omit both cluster fields to offer only a project read. Refresh discovery
+and explicitly grant `workspace_cloud` on a registered environment.
+Each call requires the initiating person's review, including in Auto.
+
+The caller copies the exact account and project into the review and
+selects `operation` of `project` or `cluster`. A cluster read also needs
+the configured name and location. The broker runs only
+[projects describe](https://docs.cloud.google.com/sdk/gcloud/reference/projects/describe)
+or [clusters describe](https://docs.cloud.google.com/sdk/gcloud/reference/container/clusters/describe).
+It checks the returned target and selects status fields. There is no
+shell input, token request, cluster credential export, mutation or raw
+CLI diagnostic in this tool. When sign-in or access fails, report that
+the live state is unknown. Recheck access outside the guest.
+
 ## Keep a repository task across runs
 
 A worker can optionally keep one private GitHub draft per conversation,
@@ -182,31 +332,48 @@ credential for the entire configured project.
    dedicated sandbox connection. Use the server's deny list to remove
    any operations an agent should never perform.
 
+For a monorepo add `"sourceDirectory": "services/parser"` to the project
+JSON. This is an existing directory in Git. The separate `directory`
+setting remains the private storage path on the worker. The broker walks
+and verifies the parent trees, fetches only the selected subtree and
+preserves its siblings on publication. Paths stay repository-relative.
+For example, use `make -C services/parser test` when that directory
+contains a self-contained build. A Docker draft check sees only the
+draft files. Use [Agent Substrate](#run-a-project-on-agent-substrate)
+when the check needs a full checkout around the editable directory.
+It uses its own directory setting.
+
 ### From a brief to a reviewed pull request
 
 Ask Moss to fix a problem in the configured project. It can look up the
-branch head through the separate read-only GitHub preset. Check the
+branch head and check file counts and byte limits with
+`workspace_preflight` on the GitHub worker. This read fetches the
+listing only. The separate read-only GitHub preset also works for head
+lookups. Check the
 repository, branch, exact commit, goal and acceptance criteria on the
-opening card. The broker verifies the base commit and the Git tree before
+opening card. Include the exact `sourceDirectory` for a restricted draft.
+The broker rechecks the base commit and verifies the Git tree before
 persisting it. A different task cannot replace a live draft.
 
 | Operation | What happens |
 | --- | --- |
 | `workspace_status` | Read the project and the current checkpoint, verification and PR outcome. |
 | `workspace_read`, `workspace_diff` | List paths, page through UTF-8 text or inspect the patch. |
-| `workspace_edit` | Replace one unique substring, write a file or remove it in the private draft. This clears previous verification. |
+| `workspace_edit` | Replace one unique substring, write a file or remove it (except the last remaining file) in the private draft. This clears previous verification. |
 | `workspace_checkpoint` | Save completed steps, supporting evidence and the next step. |
 | `workspace_check` | Run the configured command and image offline after approval or standing consent. Retain the result, and a build artifact by SHA-256 on success. |
-| `workspace_publish` | Review the base, full patch, title and body in chat. Approving creates a branch and a PR. |
+| `workspace_ci` | Read GitHub check runs and PR state for the task's published branch in both Docker and Agent Substrate modes. |
+| `workspace_publish` | Review the base, context-bounded patch, title and body in chat. Approving creates a branch and a PR. |
 | `workspace_close` | Approve deletion of the private draft and artifacts. The remote branch and PR remain. |
 
 Use the current task id and revision on every operation that accesses a
 draft. Edits, checkpoints and check attempts advance the revision. A
 failed or interrupted check requires fresh verification. When a check
 fails, read its output, make a targeted edit and repeat the check.
-Approval cards for publishing use the worker's complete patch, including
+Approval cards for publishing use the worker's context-bounded patch, including
 file modes and quoted source lines. The worker recomputes it and refuses
-a mismatch. A changed base requires a fresh draft. The broker verifies
+a mismatch. Publication succeeds if the base branch stayed ahead as a clean
+descendant (`behind_by: 0`), and refuses a diverged base. The broker verifies
 both branch heads again after creating a PR. Inspect the PR manually if
 a branch moved during the request.
 
@@ -222,11 +389,12 @@ returned PR as a receipt. Check GitHub for subsequent changes.
   The worker collects expired files on startup and every minute. Changing
   the connection credential or the project configuration can make a
   draft inaccessible before expiry.
-- Up to 512 regular files at 1 MiB each and 16 MiB total. Symlinks,
+- The editable snapshot holds up to 8,192 regular files at 1 MiB each and
+  16 MiB total. Symlinks,
   submodules and unsafe paths are refused. Edits are text only with at
   most 64 KiB of replacement text. A complete review must fit in 192 KiB.
 - A draft allows 256 edits, 24 checks and five publication attempts.
-  Each check uses the disposable guest limits above. Build artifacts are
+  Docker checks use the disposable guest limits above. Build artifacts are
   limited to 8 MiB. Expiry and counters survive a restart. Normal chat
   budgets and daily spend controls still apply to each run.
 - A separate [large-result reader](plans/agent-evidence.md) can filter,
@@ -242,7 +410,12 @@ The ordinary worker and the server require no cloud account. Install the
 backend on a separate host and dedicate an atespace to this worker.
 The actor API is a private build endpoint. Never expose it as a service.
 
-1. Build `./cmd/substrate-guest` for Linux as a static binary called `guest`.
+For a task that spans several checks, follow [the task actor
+setup](#keep-one-actor-per-task) in place of steps 1 and 2. Both modes
+use the same broker, grants and publication checks.
+
+1. Build `./cmd/substrate-guest` for Linux as a static binary called `guest`
+   (or copy `/usr/local/bin/guest` from `ghcr.io/geoah/substrate-guest`).
    In an empty build context, place it beside a bare clone named `source`
    made with `git clone --depth 1 --bare --branch main` from the approved
    public project. Verify `git --git-dir=source rev-parse HEAD`, remove
@@ -309,18 +482,20 @@ The actor API is a private build endpoint. Never expose it as a service.
 ```
 
 `workspace_status` reports the pinned SHA and editable directory.
-Opening a task and running a check each create a fresh actor, clone the
+By default, opening a task and running a check each create a fresh actor, clone the
 local source and delete the actor on completion or cancellation. Only
 the broker keeps the draft. On a hard worker failure, list actors in the
 dedicated space and delete abandoned `workspace-` actors before retrying.
 
-Keep the editable directory small. It must contain regular files and
-remain nonempty. Both snapshots travel together in the publication
-response, subject to the MCP byte limit and base64 expansion. The server
-reconstructs the approved review and verifies the original subtree and
-each parent tree against GitHub. It refuses changes outside the grant,
-a moved base and a different existing branch. No update, merge or
-deployment permission is exposed. The approval freezes the draft.
+Keep the editable directory nonempty (deleting the last remaining file is
+refused). For Agent Substrate workers, `workspace_publish` sends a compact delta
+carrying only changed, added and deleted paths plus the pinned base tree SHA (up
+to the 512 KiB broker payload ceiling) instead of resending unchanged files. The
+server reconstructs the approved review, verifies the original subtree and every
+changed preimage against GitHub without downloading unchanged blobs, and builds
+the updated Git tree. It refuses changes outside the grant, a diverged base
+and a different existing branch. No update, merge or deployment permission is
+exposed. The approval freezes the draft.
 If the reply is lost, use `workspace_ci` to reconcile the task branch,
 PR and check runs at its current commit. At most 100 runs are returned.
 An empty or partial result cannot establish success. Roll the image,
@@ -331,6 +506,114 @@ task keeps its original expiry. It can be inspected, checked for CI or
 discarded with approval. Editing, execution and publication stay disabled.
 Changing any other project setting invalidates the old binding.
 
+### Keep one actor per task
+
+Set `"stateful": true` under `agentSubstrate` for a new template built
+with the [task guest recipe](../cmd/substrate-guest/Dockerfile.task).
+Disposable templates and ordinary scripts keep their existing behavior.
+Use a private directory per worker, with one worker process writing to it.
+
+1. Prepare the private [build context](#prepare-or-reuse-an-image) at the
+   exact approved commit. Build a static Linux guest for the worker CPU
+   in that context. The recipe checks out the tree once at image build.
+   Supply a trusted digest-pinned `TOOLS_IMAGE` with Git and offline
+   dependencies to override the default Go toolchain. The image and its
+   Git configuration must be credential-free, the tree root-owned and
+   readable by uid 65532, with no pre-existing task state.
+
+   ```sh
+   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+     -o "$work/context/guest" ./cmd/substrate-guest
+   docker build --platform linux/amd64 -f cmd/substrate-guest/Dockerfile.task \
+     -t "$private_tag" "$work/context"
+   ```
+
+2. Publish privately. Pin the registry digest in the template and project.
+   Select the dedicated pool and retain the existing space, certificates
+   and short-lived editor token. Leave actor and golden egress disabled.
+   In the template use the following fields with the project's exact
+   revision, directory and check. Keep CPU and memory limits on the template.
+
+   ```yaml
+   snapshotConfig:
+     preferredFidelity: SNAPSHOT_FIDELITY_ROOTFS
+   containers:
+     - name: checkout
+       image: <private-image>@sha256:<digest>
+       env:
+         - name: WORKSPACE_SHA
+           value: "<commit>"
+         - name: WORKSPACE_DIRECTORY
+           value: pkg/parser
+         - name: WORKSPACE_CHECK
+           value: go test ./pkg/parser
+       securityContext:
+         capabilities:
+           drop: [ALL]
+           add: [NET_BIND_SERVICE, SETUID, SETGID]
+       wakeupProbe:
+         httpGet:
+           path: /wakeup
+           port: 80
+         timeoutSeconds: 60
+   ```
+
+3. Check the live template and wait for its golden tag before starting
+   the worker. The guest verifies the pinned HEAD and directory before
+   serving HTTP 200 on `/wakeup`. The broker uses HTTP 204 on `/ready`.
+   The [Agent Substrate API guide](https://github.com/agent-substrate/substrate/blob/v1.0.1/docs/reference/api-guide.md)
+   describes wakeup and [snapshot fidelity](https://github.com/agent-substrate/substrate/blob/v1.0.1/docs/reference/sandbox-classes.md).
+   Root filesystem snapshots preserve the checkout, task binding and
+   task-local cache while restarting processes. Scratch under `/tmp`
+   may disappear on every suspend.
+4. Check that `workspace_status` reports `stateful`. Open a task, edit
+   a file, run the check twice, restart the worker and inspect the draft.
+   Close it and verify that its actor is gone. Repeat with a second
+   conversation. Neither conversation should see the other's files.
+   Inspect worker timings for activation, exchange and suspension separately.
+
+Opening and checking use the same actor until close, expiry or retirement.
+Each request carries the task id and a strictly increasing revision.
+The broker sends the complete approved directory for each check. Only
+the guest installs it. A separate uid executes the fixed command with
+a writable task cache, read-only project files and no provider credentials.
+Use an out-of-tree build. Foreground checks have a 90-second command
+budget. The draft limits, publication checks and 24-hour lifetime apply
+to all checks.
+
+For longer work, confirm `backgroundCheckSeconds` in `workspace_status`.
+Pass `background: true` to `workspace_check` for up to 15 minutes of
+execution, bounded by task expiry. This requires an explicit review
+even with standing consent for foreground checks. The start receipt
+returns `running`, the task and the new revision. It provides no proof
+that a check passed. A worker accepts one active check. Read the draft
+or diff while waiting. Editing, checkpointing and publishing that draft
+are blocked. Closing the draft cancels the check.
+
+Read `workspace_status` again after the run. Require the same task and
+revision, `checkRunning: false`, `checkpoint.verified: true` and
+`lastCheck.exitCode: 0` before relying on the result. The first status
+read of a completed background revision updates its pending task history.
+No chat turn is scheduled automatically. Closing a chat request leaves
+the reviewed job running. Restarting the broker interrupts a running
+check and preserves the unverified draft.
+
+After each operation the worker suspends synchronously, releasing the
+worker slot even while a person reviews a change. Reads and edits operate
+on the broker draft. `actorState` is the last recorded state, never a
+live probe. Keep the private `.actor` files alongside `.task` files.
+The worker records an allocation before creation and on startup removes
+interrupted, orphaned and retired allocations in the configured target.
+An unconfirmed deletion is retried each minute. `actorCleanupPending`
+on close means the draft is gone and actor cleanup still needs confirmation.
+
+An interrupted run stays unverified. Inspect the current revision before
+requesting another check. A later check can recreate its actor from the
+pinned image and broker draft after cleanup. No command is automatically
+replayed. Keep the same context and atespace until cleanup completes.
+Include `"stateful": true` in retired pins for former task templates.
+For a rollback, drain the task actors with a compatible worker before
+switching back to an older binary.
 
 ## Use an offline desktop
 

@@ -204,6 +204,14 @@ linters:
         text: "G602"
         linters:
           - gosec
+      # runGuest passes only fixed docker flags, a validated local image ID, and
+      # operator-configured shell arguments to the literal `docker` binary; model
+      # input arrives on stdin only, and G702's SSA taint check fires
+      # non-deterministically so an inline nolint directive trips nolintlint.
+      - path: ^cmd/substrate-sandbox/execute\.go$
+        text: "G702"
+        linters:
+          - gosec
 formatters:
   enable:
     - gofumpt

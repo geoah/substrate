@@ -426,7 +426,11 @@ describe("MCPServerDetailPage", () => {
       Object.assign(serverRecord.properties, {
         preset,
         policy: { mode: "readwrite" },
-        discoveredTools: [{ name: tool }, { name: "workspace_publish" }],
+        discoveredTools: [
+          { name: tool },
+          { name: "workspace_publish" },
+          ...(sandbox ? [{ name: "workspace_source" }] : []),
+        ],
       })
       const fallback = globalThis.fetch
       let registered = false
@@ -509,6 +513,9 @@ describe("MCPServerDetailPage", () => {
         target: { value: agent },
       })
       const field = await screen.findByRole("group", { name: "Allowed tools" })
+      if (sandbox) {
+        expect(screen.getByText(/can read the entire repository/)).toBeTruthy()
+      }
       if (stale) {
         expect(screen.getByText(/Access is blocked for Moss/)).toBeTruthy()
         fireEvent.click(
@@ -592,6 +599,10 @@ describe("MCPServerDetailPage", () => {
         "sandbox_info",
         "run_script",
         "unknown",
+        "workspace_source",
+        "workspace_preflight",
+        "workspace_run",
+        "workspace_cloud",
         "desktop_start",
         "desktop_action",
         "desktop_observe",
@@ -613,7 +624,7 @@ describe("MCPServerDetailPage", () => {
         screen.getByText("run_script", { selector: "span" }).closest("li")!
       )
     await screen.findByText("run_script", { selector: "span" })
-    expect(screen.getAllByText("blocked")).toHaveLength(6)
+    expect(screen.getAllByText("blocked")).toHaveLength(10)
     expect(script().getByText("blocked")).toBeTruthy()
     fireEvent.click(screen.getByRole("radio", { name: "Read & write" }))
     fireEvent.click(screen.getByRole("button", { name: "Save policy" }))
@@ -623,6 +634,10 @@ describe("MCPServerDetailPage", () => {
     expect(screen.getByText("blocked")).toBeTruthy()
     for (const [name, effect] of Object.entries({
       sandbox_info: "read",
+      workspace_source: "read",
+      workspace_preflight: "read",
+      workspace_run: "external (approval)",
+      workspace_cloud: "external (approval)",
       desktop_start: "external (approval)",
       desktop_action: "external (approval)",
       desktop_observe: "read",

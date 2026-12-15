@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/geoah/substrate/internal/agentguest"
 )
@@ -37,9 +38,23 @@ func TestActorReadinessAndAmbiguousRun(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	_, err := exchange(t.Context(), server.URL, agentguest.Request{Check: "make test"})
+	_, err := exchange(t.Context(), server.URL, agentguest.Request{Check: "make test"}, nil)
 	if err == nil || checks.Load() != 1 || probes.Load() != 2 {
 		t.Fatal("missing exit code must fail, without replaying the command")
+	}
+
+	notReady := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer notReady.Close()
+	done := make(chan struct{})
+	close(done)
+	start := time.Now()
+	if _, err := exchange(t.Context(), notReady.URL, agentguest.Request{Check: "make test"}, done); err == nil {
+		t.Fatal("expected immediate failure when proxy exits")
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatalf("exchange did not abort on closed proxy channel (%s)", time.Since(start))
 	}
 }
 

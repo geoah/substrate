@@ -61,10 +61,20 @@ func NewBroker(repository, base string, credential func(context.Context) (string
 	return &Client{repository: repository, base: base, credential: credential, http: egress.ConfinedClient()}, nil
 }
 
-func ValidateProject(repository, base string) error {
+// WithTransport overrides the underlying HTTP transport (for tests).
+func (c *Client) WithTransport(rt http.RoundTripper) {
+	if rt != nil {
+		c.http.Transport = rt
+	}
+}
+
+func ValidRepository(repository string) bool {
 	_, repo, _ := strings.Cut(repository, "/")
-	if !repoName.MatchString(repository) || repo == "." || repo == ".." ||
-		!baseName.MatchString(base) || !ValidPath(base) || strings.Contains(base, "..") {
+	return repoName.MatchString(repository) && repo != "." && repo != ".."
+}
+
+func ValidateProject(repository, base string) error {
+	if !ValidRepository(repository) || !baseName.MatchString(base) || !ValidPath(base) || strings.Contains(base, "..") {
 		return errors.New("expected owner/repo and a valid base branch")
 	}
 	for part := range strings.SplitSeq(base, "/") {
@@ -183,6 +193,34 @@ func (c *Client) checkBase(ctx context.Context, sha string) error {
 	return nil
 }
 
+func (c *Client) checkBaseAncestor(ctx context.Context, sha string) (string, error) {
+	head, err := c.branch(ctx, c.base)
+	if err != nil {
+		return "", err
+	}
+	if head == sha {
+		return head, nil
+	}
+	if err := c.requireAncestor(ctx, sha, head); err != nil {
+		return "", err
+	}
+	return head, nil
+}
+
+func (c *Client) requireAncestor(ctx context.Context, ancestor, target string) error {
+	var cmp struct {
+		Status   string `json:"status"`
+		BehindBy int    `json:"behind_by"`
+	}
+	if err := c.request(ctx, "/compare/"+ancestor+"..."+target, nil, &cmp); err != nil {
+		return errors.New("GitHub base branch moved, refresh and review the workspace")
+	}
+	if (cmp.Status != "ahead" && cmp.Status != "identical") || cmp.BehindBy != 0 {
+		return errors.New("GitHub base branch diverged, refresh and review the workspace")
+	}
+	return nil
+}
+
 func (c *Client) getCommit(ctx context.Context, sha string) (commit, error) {
 	var got commit
 	if !commitID.MatchString(sha) {
@@ -202,57 +240,112 @@ type entry struct {
 	Size                  *int
 }
 
-// Fetch reads one whole pinned commit. Reject a partial tree, symlink or
-// submodule before downloading any file. No git hooks or filters run.
-func (c *Client) Fetch(ctx context.Context, sha string) (Files, error) {
-	if !commitID.MatchString(sha) {
-		return nil, errors.New("expected a full Git commit SHA")
+// SourceInfo describes the live branch's file listing. Only opening a
+// workspace downloads blobs and verifies their contents.
+type SourceInfo struct {
+	SHA   string `json:"sha"`
+	Files int    `json:"files"`
+	Bytes int    `json:"bytes"`
+}
+
+type manifest struct {
+	root  string
+	blobs []entry
+	bytes int
+}
+
+func (c *Client) Preflight(ctx context.Context, dir string) (SourceInfo, error) {
+	if dir != "" && !ValidDirectory(dir) {
+		return SourceInfo{}, errors.New("invalid source directory")
 	}
-	if err := c.checkBase(ctx, sha); err != nil {
-		return nil, err
+	sha, err := c.branch(ctx, c.base)
+	if err != nil {
+		return SourceInfo{}, err
 	}
+	m, err := c.manifest(ctx, sha, dir)
+	if err != nil {
+		return SourceInfo{}, err
+	}
+	return SourceInfo{SHA: sha, Files: len(m.blobs), Bytes: m.bytes}, nil
+}
+
+// Walk only immediate ancestors before requesting a recursive listing.
+// An unrelated large directory, symlink or submodule outside the grant
+// must neither enter the snapshot nor disqualify it.
+func (c *Client) manifest(ctx context.Context, sha, dir string) (manifest, error) {
 	parent, err := c.getCommit(ctx, sha)
 	if err != nil {
-		return nil, err
+		return manifest{}, err
+	}
+	root, prefix := parent.Tree.SHA, ""
+	if dir != "" {
+		prefix = dir + "/"
+		for name := range strings.SplitSeq(dir, "/") {
+			child, err := c.childDirectory(ctx, root, name)
+			if err != nil {
+				return manifest{}, err
+			}
+			root = child.sha
+		}
 	}
 	var tree struct {
 		SHA       string
 		Truncated bool
 		Tree      []entry
 	}
-	if err := c.request(ctx, "/git/trees/"+parent.Tree.SHA+"?recursive=1", nil, &tree); err != nil {
-		return nil, err
+	if err := c.request(ctx, "/git/trees/"+root+"?recursive=1", nil, &tree); err != nil {
+		return manifest{}, err
 	}
-	if tree.Truncated || tree.Tree == nil || tree.SHA != parent.Tree.SHA {
-		return nil, errors.New("incomplete GitHub source tree")
+	if tree.Truncated || tree.Tree == nil || tree.SHA != root {
+		return manifest{}, errors.New("incomplete GitHub source tree")
 	}
 	files := Files{}
 	var blobs []entry
 	total := 0
 	for _, item := range tree.Tree {
-		if !ValidPath(item.Path) || !commitID.MatchString(item.SHA) {
-			return nil, errors.New("invalid GitHub tree entry")
+		if !ValidPath(prefix+item.Path) || !commitID.MatchString(item.SHA) {
+			return manifest{}, errors.New("invalid GitHub tree entry")
 		}
 		if item.Type == "tree" && item.Mode == "040000" {
 			continue
 		}
 		if item.Type != "blob" || (item.Mode != "100644" && item.Mode != "100755") {
-			return nil, errors.New("workspaces accept regular files only")
+			return manifest{}, errors.New("workspaces accept regular files only")
 		}
 		if _, exists := files[item.Path]; exists || item.Size == nil || *item.Size < 0 || *item.Size > MaxFileBytes ||
 			len(files) >= MaxFiles || total+*item.Size > MaxTotalBytes {
-			return nil, errors.New("duplicate or oversized GitHub tree entry")
+			return manifest{}, errors.New("duplicate or oversized GitHub tree entry")
 		}
 		total += *item.Size
 		files[item.Path] = File{Executable: item.Mode == "100755"}
 		blobs = append(blobs, item)
 	}
 	if err := Validate(files); err != nil {
+		return manifest{}, err
+	}
+	if dir != "" && len(blobs) == 0 {
+		return manifest{}, errors.New("no files in configured directory")
+	}
+	return manifest{root: root, blobs: blobs, bytes: total}, nil
+}
+
+// Fetch verifies the branch again even if a preflight just succeeded.
+// Paths in the guest and in the review stay relative to the repository.
+func (c *Client) Fetch(ctx context.Context, sha, dir string) (Files, error) {
+	if !commitID.MatchString(sha) || dir != "" && !ValidDirectory(dir) {
+		return nil, errors.New("expected a full Git commit SHA and valid source directory")
+	}
+	if err := c.checkBase(ctx, sha); err != nil {
 		return nil, err
 	}
+	m, err := c.manifest(ctx, sha, dir)
+	if err != nil {
+		return nil, err
+	}
+	files := Files{}
 	// A bounded batch limits concurrent downloads, memory and work after a
 	// failed read. The outer MCP call supplies the deadline for the whole job.
-	for batch := range slices.Chunk(blobs, 4) {
+	for batch := range slices.Chunk(m.blobs, 4) {
 		var wg sync.WaitGroup
 		result := make([]File, len(batch))
 		errs := make([]error, len(batch))
@@ -269,8 +362,15 @@ func (c *Client) Fetch(ctx context.Context, sha string) (Files, error) {
 			files[batch[i].Path] = result[i]
 		}
 	}
-	if treeID(files) != parent.Tree.SHA {
+	if treeID(files) != m.root {
 		return nil, errors.New("downloaded files do not match the pinned Git tree")
+	}
+	if dir != "" {
+		scoped := make(Files, len(files))
+		for path, file := range files {
+			scoped[dir+"/"+path] = file
+		}
+		return scoped, nil
 	}
 	return files, nil
 }

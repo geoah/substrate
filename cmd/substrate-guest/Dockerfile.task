@@ -1,0 +1,20 @@
+# Use the private objects.git context from cmd/substrate-sandbox/seed/prepare.sh
+# plus a static guest binary. The tools layer can be replaced by a reviewed
+# project image with git, /bin/sh and offline dependencies.
+ARG TOOLS_IMAGE=golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
+FROM ${TOOLS_IMAGE} AS tools
+USER 0:0
+RUN command -v git >/dev/null || apk add --no-cache git
+
+FROM tools
+COPY guest /usr/local/bin/guest
+WORKDIR /opt/substrate-source
+COPY objects.git/ .git/
+COPY revision /opt/substrate-revision
+RUN chmod 0555 /usr/local/bin/guest && chmod 0444 /opt/substrate-revision && \
+    test "$(git rev-parse HEAD)" = "$(cat /opt/substrate-revision)" && \
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c core.hooksPath=/dev/null reset --hard HEAD && \
+    chmod -R a+rX /opt/substrate-source/.git && \
+    mkdir -p /var/lib/substrate-guest /var/cache/substrate && \
+    chmod 0700 /var/lib/substrate-guest && chown 65532:65532 /var/cache/substrate
+ENTRYPOINT ["/usr/local/bin/guest"]

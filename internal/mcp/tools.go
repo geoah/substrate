@@ -46,6 +46,15 @@ type Tool struct {
 	Run         func(ctx context.Context, api API, args json.RawMessage) (any, error)
 }
 
+// MaxLargeResult is the maximum serialized payload permitted for LargeResult,
+// kept strictly below MaxResultTextLen so evidence persistence never truncates.
+const MaxLargeResult = 512 << 10
+
+// LargeResult bypasses the default text summary ceiling up to MaxLargeResult.
+type LargeResult struct {
+	Value any
+}
+
 // Hints are the tool's annotations, every one set: a client asks before a
 // tool it is not told is read-only, and reads a missing destructiveHint as
 // true.

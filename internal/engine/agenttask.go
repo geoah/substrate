@@ -148,6 +148,11 @@ func (l *agentLoop) threadTasks(ctx context.Context) ([]map[string]any, error) {
 		delete(p, "agent")
 		delete(p, "thread")
 		p["id"] = id
+		if p["phase"] == "checking" || p["phase"] == "interrupted" {
+			delete(p, "result")
+			out = append(out, p)
+			continue
+		}
 		if output != nil {
 			p["artifact"] = *output
 		}

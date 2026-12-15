@@ -52,12 +52,8 @@ func (c *Client) Publish(ctx context.Context, taskID, sha string, before, after 
 }
 
 func (c *Client) publish(ctx context.Context, taskID, sha string, before, after Files, title, body, directory string) (PullRequest, error) {
-	if !taskName.MatchString(taskID) || !commitID.MatchString(sha) || c.base == "substrate/"+taskID {
-		return PullRequest{}, errors.New("invalid task, base branch or commit")
-	}
-	if strings.TrimSpace(title) == "" || len(title) > 256 || strings.ContainsAny(title, "\r\n\x00") ||
-		len(body) > 32<<10 || !utf8.ValidString(title) || !utf8.ValidString(body) {
-		return PullRequest{}, errors.New("invalid GitHub pull request title or body")
+	if err := c.validatePublishInputs(taskID, sha, title, body); err != nil {
+		return PullRequest{}, err
 	}
 	if err := Validate(before); err != nil {
 		return PullRequest{}, err
@@ -82,15 +78,50 @@ func (c *Client) publish(ctx context.Context, taskID, sha string, before, after 
 	if parent.Tree.SHA != original || parent.Tree.SHA == p.tree {
 		return PullRequest{}, errors.New("the reviewed change is empty or starts from a different Git tree")
 	}
+	entries := make([]treeSpec, 0, len(after))
+	for _, name := range slices.Sorted(maps.Keys(after)) {
+		file := after[name]
+		old, had := before[name]
+		entries = append(entries, treeSpec{
+			path:       name,
+			mode:       file.mode(),
+			unchanged:  had && slices.Equal(old.Data, file.Data),
+			existingID: hex.EncodeToString(objectID("blob", file.Data)),
+			file:       file,
+		})
+	}
+	return c.publishTree(ctx, sha, p, treeID(after), entries, title, body)
+}
+
+type treeSpec struct {
+	path       string
+	mode       string
+	unchanged  bool
+	existingID string
+	file       File
+}
+
+func (c *Client) validatePublishInputs(taskID, sha, title, body string) error {
+	if !taskName.MatchString(taskID) || !commitID.MatchString(sha) || c.base == "substrate/"+taskID {
+		return errors.New("invalid task, base branch or commit")
+	}
+	if strings.TrimSpace(title) == "" || len(title) > 256 || strings.ContainsAny(title, "\r\n\x00") ||
+		len(body) > 32<<10 || !utf8.ValidString(title) || !utf8.ValidString(body) {
+		return errors.New("invalid GitHub pull request title or body")
+	}
+	return nil
+}
+
+func (c *Client) publishTree(ctx context.Context, sha string, p publication, subtreeSHA string, entries []treeSpec, title, body string) (PullRequest, error) {
 	if prior, err := c.findPull(ctx, p); err != nil || prior.Number != 0 {
 		return prior, err
 	}
-	if err := c.checkBase(ctx, sha); err != nil {
+	if _, err := c.checkBaseAncestor(ctx, sha); err != nil {
 		return PullRequest{}, err
 	}
 	head, err := c.branch(ctx, p.branch)
 	if errors.Is(err, errMissing) {
-		head, err = c.createBranch(ctx, p, before, after, title)
+		head, err = c.createBranch(ctx, p, subtreeSHA, entries, title)
 	}
 	if err != nil {
 		return PullRequest{}, err
@@ -98,7 +129,8 @@ func (c *Client) publish(ctx context.Context, taskID, sha string, before, after 
 	if err := c.verifyHead(ctx, p, head); err != nil {
 		return PullRequest{}, err
 	}
-	if err := c.checkBase(ctx, sha); err != nil {
+	baseHead, err := c.checkBaseAncestor(ctx, sha)
+	if err != nil {
 		return PullRequest{}, err
 	}
 
@@ -112,8 +144,13 @@ func (c *Client) publish(ctx context.Context, taskID, sha string, before, after 
 		}
 		return PullRequest{}, fmt.Errorf("GitHub PR unconfirmed, reconcile this task before retrying: %w", err)
 	}
-	if created.Head.SHA != head || created.Base.SHA != sha {
+	if created.Head.SHA != head || created.Base.Ref != c.base {
 		return PullRequest{}, errors.New("a GitHub branch moved during PR creation, inspect the task branch")
+	}
+	if created.Base.SHA != baseHead && created.Base.SHA != sha {
+		if err := c.requireAncestor(ctx, sha, created.Base.SHA); err != nil {
+			return PullRequest{}, errors.New("a GitHub branch moved during PR creation, inspect the task branch")
+		}
 	}
 	return c.result(p, created)
 }
@@ -159,28 +196,26 @@ func (c *Client) result(p publication, got pull) (PullRequest, error) {
 	}, nil
 }
 
-func (c *Client) createBranch(ctx context.Context, p publication, before, after Files, title string) (string, error) {
+func (c *Client) createBranch(ctx context.Context, p publication, subtreeSHA string, specs []treeSpec, title string) (string, error) {
 	// Build the full tree. Omitting a deleted path removes it, including
 	// when the change replaces a directory with a single file.
-	entries := make([]map[string]string, 0, len(after))
-	for _, name := range slices.Sorted(maps.Keys(after)) {
-		file := after[name]
-		entry := map[string]string{"path": name, "type": "blob", "mode": file.mode()}
-		sha := hex.EncodeToString(objectID("blob", file.Data))
-		if old, ok := before[name]; ok && slices.Equal(old.Data, file.Data) {
-			entry["sha"] = sha
-		} else if utf8.Valid(file.Data) {
-			entry["content"] = string(file.Data)
+	entries := make([]map[string]string, 0, len(specs))
+	for _, spec := range specs {
+		entry := map[string]string{"path": spec.path, "type": "blob", "mode": spec.mode}
+		if spec.unchanged {
+			entry["sha"] = spec.existingID
+		} else if utf8.Valid(spec.file.Data) {
+			entry["content"] = string(spec.file.Data)
 		} else {
 			var blob object
-			input := map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString(file.Data)}
+			input := map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString(spec.file.Data)}
 			if err := c.request(ctx, "/git/blobs", input, &blob); err != nil {
 				return "", err
 			}
-			if blob.SHA != sha {
+			if blob.SHA != spec.existingID {
 				return "", errors.New("GitHub created an unexpected blob")
 			}
-			entry["sha"] = sha
+			entry["sha"] = spec.existingID
 		}
 		entries = append(entries, entry)
 	}
@@ -189,7 +224,7 @@ func (c *Client) createBranch(ctx context.Context, p publication, before, after 
 		return "", err
 	}
 	if p.directory != "" {
-		if tree.SHA != treeID(after) {
+		if tree.SHA != subtreeSHA {
 			return "", errors.New("unexpected GitHub subtree")
 		}
 		entry := map[string]string{"path": p.directory, "mode": "040000", "type": "tree", "sha": tree.SHA}
@@ -208,7 +243,7 @@ func (c *Client) createBranch(ctx context.Context, p publication, before, after 
 	if !commitID.MatchString(got.SHA) || !p.matches(got) {
 		return "", errors.New("GitHub created an unexpected commit")
 	}
-	if err := c.checkBase(ctx, p.parent); err != nil {
+	if _, err := c.checkBaseAncestor(ctx, p.parent); err != nil {
 		return "", err
 	}
 	ref := map[string]string{"ref": "refs/heads/" + p.branch, "sha": got.SHA}

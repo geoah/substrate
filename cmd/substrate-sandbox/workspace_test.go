@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,14 +16,35 @@ import (
 )
 
 type workspaceSource struct {
-	fetches, attempts int
-	task, sha         string
+	fetches, attempts    int
+	task, sha, directory string
 }
 
-func (g *workspaceSource) Fetch(_ context.Context, sha string) (agentgithub.Files, error) {
+func (g *workspaceSource) Preflight(_ context.Context, dir string) (agentgithub.SourceInfo, error) {
+	g.directory = dir
+	return agentgithub.SourceInfo{SHA: strings.Repeat("a", 40), Files: 1, Bytes: 9}, nil
+}
+
+func (g *workspaceSource) Fetch(_ context.Context, sha, dir string) (agentgithub.Files, error) {
 	g.fetches++
+	g.directory = dir
 	g.sha = sha
 	return agentgithub.Files{"src/file": {Data: []byte("old line\n")}}, nil
+}
+
+func (g *workspaceSource) Checks(_ context.Context, task, sha string) (any, error) {
+	if task == "" || sha == "" {
+		return nil, errors.New("missing task or sha")
+	}
+	return map[string]any{"pullRequest": agentgithub.PullRequest{Number: 12, Commit: sha, Branch: "substrate/" + task}, "checks": []any{}}, nil
+}
+
+func (g *workspaceSource) PublishDirectory(_ context.Context, dir string, patch agentgithub.Patch, review, _, _ string) (agentgithub.PullRequest, error) {
+	want, err := patch.Review()
+	if err != nil || dir != "src" || review != want || !patch.Verified || patch.SHA != g.sha {
+		return agentgithub.PullRequest{}, errors.New("invalid directory publication")
+	}
+	return agentgithub.PullRequest{Number: 34}, nil
 }
 
 func (g *workspaceSource) Publish(_ context.Context, task, sha string, original, files agentgithub.Files, title, body string) (agentgithub.PullRequest, error) {
@@ -107,6 +130,67 @@ func (f *projectFixture) open() workspaceArgs {
 		f.t.Fatal("opening did not pin one task")
 	}
 	return workspaceArgs{Scope: a.Scope, Task: c.Task, Revision: c.Revision, Command: f.store.config.Check, Image: f.store.image}
+}
+
+func TestWorkspaceScopedProject(t *testing.T) {
+	f := workspaceFixture(t)
+	p := f.store.config
+	configure := func(dir string) {
+		t.Helper()
+		p.SourceDirectory = dir
+		raw, err := json.Marshal(p)
+		if err != nil || os.WriteFile(f.path, raw, 0o600) != nil {
+			t.Fatal("cannot write project")
+		}
+	}
+	for _, dir := range []string{".github", "../outside", "src/.git", "/src"} {
+		configure(dir)
+		if s, err := openWorkspaces(f.path, f.store.image); err == nil {
+			_ = s.disk.Close()
+			t.Fatalf("accepted sourceDirectory %q", dir)
+		}
+	}
+	configure("src")
+	f.restart()
+	a := workspaceArgs{Scope: strings.Repeat("2", 64), Repository: p.Repository, Base: p.Base, Goal: "Fix tests", Criteria: "Tests pass"}
+	info := f.call("preflight", a).(map[string]any)
+	if info["sourceDirectory"] != "src" || f.git.directory != "src" || info["files"] != 1 || f.git.fetches != 0 {
+		t.Fatal(info)
+	}
+	a.SHA = info["sha"].(string)
+	f.refuse("open", a)
+	a.SourceDirectory = "sibling"
+	f.refuse("open", a)
+	if f.git.fetches != 0 {
+		t.Fatal("started a different checkout")
+	}
+	a.SourceDirectory = "src"
+	cp := f.call("open", a).(checkpoint)
+	if f.git.directory != "src" || f.call("status", a).(map[string]any)["sourceDirectory"] != "src" {
+		t.Fatal("lost directory at open")
+	}
+	a.Task, a.Revision = cp.Task, cp.Revision
+	a.Content = new("changed")
+	for _, a.Path = range []string{"src2/file", "src/../file", "other", "src"} {
+		f.refuse("edit", a)
+	}
+	a.Path = "src/file"
+	f.call("edit", a)
+	a.Revision++
+	f.restart()
+	a.Command, a.Image = p.Check, f.store.image
+	f.call("check", a)
+	a.Revision++
+	a.Title, a.Body = "Fix", "Checked"
+	a.Review = f.call("diff", a).(map[string]any)["chunk"].(string)
+	if got := f.call("publish", a).(agentgithub.PullRequest); got.Number != 34 || f.git.attempts != 0 {
+		t.Fatal("used whole repository publisher")
+	}
+	configure("")
+	f.restart()
+	f.refuse("status", a)
+	a.Scope = strings.Repeat("3", 64)
+	f.refuse("open", a)
 }
 
 func TestWorkspaceRestartAndReviewedPublication(t *testing.T) {
@@ -306,5 +390,96 @@ func TestWorkspacePageBoundaries(t *testing.T) {
 		if err != nil || end["chunk"] != "" || end["nextOffset"] != nil {
 			t.Fatal("invalid end of file")
 		}
+	}
+}
+
+func TestWorkspaceDeleteLastFileDockerCIAndReadsDuringCheck(t *testing.T) {
+	f := workspaceFixture(t)
+	hasCI := false
+	for _, tool := range f.store.tools() {
+		if tool.Name == "workspace_ci" {
+			hasCI = true
+		}
+	}
+	if !hasCI {
+		t.Fatal("workspace_ci missing in Docker mode")
+	}
+
+	a := f.open()
+	del := a
+	del.Path = "src/file"
+	del.Delete = true
+	f.refuse("edit", del)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	f.store.run = func(_ context.Context, image string, files agentgithub.Files, command, path string) (result, []byte, error) {
+		once.Do(func() { close(started) })
+		<-release
+		return result{ExitCode: 0, Output: "ok"}, []byte("artifact"), nil
+	}
+
+	var wg sync.WaitGroup
+	var checkErr error
+	wg.Go(func() {
+		_, checkErr = f.store.call(t.Context(), "workspace_check", a)
+	})
+	<-started
+	statusRes, err := f.store.call(t.Context(), "workspace_status", workspaceArgs{Scope: a.Scope})
+	if err != nil {
+		t.Fatalf("status blocked during foreground check: %v", err)
+	}
+	readArgs := a
+	readArgs.Revision = statusRes.(map[string]any)["checkpoint"].(checkpoint).Revision
+	if _, err := f.store.call(t.Context(), "workspace_read", readArgs); err != nil {
+		t.Fatalf("read blocked during foreground check: %v", err)
+	}
+	close(release)
+	wg.Wait()
+	if checkErr != nil {
+		t.Fatal(checkErr)
+	}
+
+	a.Revision++
+	a.Path = "src/file"
+	a.Replace = new("old")
+	a.Content = new("new")
+	f.call("edit", a)
+	a.Revision++
+	f.call("check", a)
+	a.Revision++
+	a.Title, a.Body = "Change", "Tests passed"
+	a.Review = f.call("diff", a).(map[string]any)["chunk"].(string)
+	_, _ = f.store.call(t.Context(), "workspace_publish", a) // simulated lost response on first attempt
+	f.call("publish", a)
+	ci := f.call("ci", a).(map[string]any)
+	if pr, ok := ci["pullRequest"].(agentgithub.PullRequest); !ok || pr.Number != 12 {
+		t.Fatalf("docker workspace_ci = %+v", ci)
+	}
+}
+
+func TestSweepOrderIndependentAndSkipsCorrupt(t *testing.T) {
+	f := workspaceFixture(t)
+	scope1 := strings.Repeat("a", 64)
+	scope2 := strings.Repeat("b", 64)
+	// Write expiresAt BEFORE task in JSON key order to ensure sweep decodes both keys.
+	expiredRaw := fmt.Sprintf(`{"expiresAt":%q,"task":%q}`, f.now.Add(-time.Minute).Format(time.RFC3339), strings.Repeat("1", 32))
+	validRaw := fmt.Sprintf(`{"expiresAt":%q,"task":%q}`, f.now.Add(time.Hour).Format(time.RFC3339), strings.Repeat("2", 32))
+	if err := f.store.disk.WriteFile(scope1+".task", []byte(expiredRaw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.disk.WriteFile(scope2+".task", []byte(validRaw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.disk.WriteFile(strings.Repeat("c", 64)+".task", []byte("{not-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n, err := f.store.sweep()
+	if err != nil || n != 1 {
+		t.Fatalf("sweep = %d, %v", n, err)
+	}
+	if _, err := f.store.disk.Stat(scope1 + ".task"); !os.IsNotExist(err) {
+		t.Fatal("expired snapshot with expiresAt-first ordering was retained")
 	}
 }

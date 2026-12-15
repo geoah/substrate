@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	MaxFiles      = 512
+	MaxFiles      = 8192
 	MaxFileBytes  = 1 << 20
 	MaxTotalBytes = 16 << 20
 	MaxPathBytes  = 512
@@ -94,37 +94,54 @@ func objectID(kind string, data []byte) []byte {
 	return h.Sum(nil)
 }
 
+type treeLeaf struct {
+	mode    string
+	blobSHA []byte
+}
+
 func treeID(files Files) string {
 	return hex.EncodeToString(treeHash(files))
 }
 
 func treeHash(files Files) []byte {
+	leaves := make(map[string]treeLeaf, len(files))
+	for name, file := range files {
+		leaves[name] = treeLeaf{mode: file.mode(), blobSHA: objectID("blob", file.Data)}
+	}
+	return treeHashLeaves(leaves)
+}
+
+func treeIDLeaves(leaves map[string]treeLeaf) string {
+	return hex.EncodeToString(treeHashLeaves(leaves))
+}
+
+func treeHashLeaves(leaves map[string]treeLeaf) []byte {
 	// Git sorts a directory as if its name ended with '/', then encodes
 	// just the basename in the tree object.
-	dirs := make(map[string]Files)
-	entries := make(map[string]File)
-	for name, file := range files {
+	dirs := make(map[string]map[string]treeLeaf)
+	entries := make(map[string]treeLeaf)
+	for name, leaf := range leaves {
 		dir, rest, nested := strings.Cut(name, "/")
 		if !nested {
-			entries[name] = file
+			entries[name] = leaf
 			continue
 		}
 		key := dir + "/"
 		if dirs[key] == nil {
-			dirs[key] = Files{}
-			entries[key] = File{}
+			dirs[key] = make(map[string]treeLeaf)
+			entries[key] = treeLeaf{}
 		}
-		dirs[key][rest] = file
+		dirs[key][rest] = leaf
 	}
 	var out bytes.Buffer
 	for _, key := range slices.Sorted(maps.Keys(entries)) {
 		if sub := dirs[key]; sub != nil {
 			fmt.Fprintf(&out, "40000 %s\x00", strings.TrimSuffix(key, "/"))
-			out.Write(treeHash(sub))
+			out.Write(treeHashLeaves(sub))
 		} else {
-			file := entries[key]
-			fmt.Fprintf(&out, "%s %s\x00", file.mode(), key)
-			out.Write(objectID("blob", file.Data))
+			leaf := entries[key]
+			fmt.Fprintf(&out, "%s %s\x00", leaf.mode, key)
+			out.Write(leaf.blobSHA)
 		}
 	}
 	return objectID("tree", out.Bytes())

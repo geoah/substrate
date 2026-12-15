@@ -222,7 +222,7 @@ func TestPinnedCheckoutAndReviewedPull(t *testing.T) {
 	t.Parallel()
 	c, a := setup(t)
 	ctx := t.Context()
-	files, err := c.Fetch(ctx, baseSHA)
+	files, err := c.Fetch(ctx, baseSHA, "")
 	if err != nil || !reflect.DeepEqual(files, a.files) {
 		t.Fatalf("fetch = %v, %v", files, err)
 	}
@@ -291,6 +291,9 @@ func TestPublishRefusesDifferentChange(t *testing.T) {
 				if which == "moved" && key == "GET /git/ref/heads/main" {
 					return 200, reference{Ref: "refs/heads/main", Object: object{SHA: headSHA, Type: "commit"}}
 				}
+				if which == "moved" && key == "GET /compare/"+baseSHA+"..."+headSHA {
+					return 200, map[string]any{"status": "diverged", "behind_by": 1}
+				}
 				if key == "GET /git/commits/"+headSHA {
 					h := a.head()
 					switch which {
@@ -352,7 +355,7 @@ func TestFetchRefusesPartialOrUnsafeSources(t *testing.T) {
 				}
 				return 200, map[string]any{"sha": treeID(a.files), "tree": entries, "truncated": which == "truncated"}
 			}
-			if _, err := c.Fetch(t.Context(), baseSHA); err == nil || strings.Contains(err.Error(), a.wantToken) {
+			if _, err := c.Fetch(t.Context(), baseSHA, ""); err == nil || strings.Contains(err.Error(), a.wantToken) {
 				t.Fatalf("unsafe response produced %v", err)
 			}
 		})
@@ -367,13 +370,38 @@ func TestRejectsUntrustedConfiguration(t *testing.T) {
 		}
 	}
 	c, a := setup(t)
-	if _, err := c.Fetch(t.Context(), "main"); err == nil || len(a.counts) != 0 {
+	if _, err := c.Fetch(t.Context(), "main", ""); err == nil || len(a.counts) != 0 {
 		t.Fatal("contacted GitHub for an unpinned reference")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	a.fault = func(_ *http.Request, _ string) (int, any) { return 0, nil }
-	if _, err := c.Fetch(ctx, baseSHA); !errors.Is(err, context.Canceled) {
+	if _, err := c.Fetch(ctx, baseSHA, ""); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation = %v", err)
+	}
+}
+
+func TestPublishAllowsAncestorBaseAdvance(t *testing.T) {
+	t.Parallel()
+	c, a := setup(t)
+	const newHead = "3333333333333333333333333333333333333333"
+	a.fault = func(r *http.Request, key string) (int, any) {
+		switch key {
+		case "GET /git/ref/heads/main":
+			return 200, reference{Ref: "refs/heads/main", Object: object{SHA: newHead, Type: "commit"}}
+		case "GET /compare/" + baseSHA + "..." + newHead:
+			return 200, map[string]any{"status": "ahead", "behind_by": 0}
+		case "POST /pulls":
+			a.checkBody(r, map[string]string{"head": branch, "base": "main", "title": "change", "body": "reviewed"})
+			p := a.pull("open")
+			p.Base.SHA = newHead
+			a.pulls = []pull{p}
+			return 201, p
+		}
+		return -1, nil
+	}
+	got, err := c.Publish(t.Context(), taskID, baseSHA, a.files, a.after, "change", "reviewed")
+	if err != nil || got.Number != 23 {
+		t.Fatalf("publish after base advance = %+v, %v", got, err)
 	}
 }

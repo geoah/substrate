@@ -1,5 +1,9 @@
 # A harness for longer tasks
 
+For work spanning service accounts, large codebases and builds, see the
+[environment plan](agent-environments.md) and the
+[repository image setup](../agent-sandbox.md#search-a-full-repository-image).
+
 **Keep the Go loop.** The engine already records every tool result and
 approval, claims one turn per thread, applies the calling person's grants,
 meters provider calls and resumes after a decision. Moving those duties

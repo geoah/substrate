@@ -357,6 +357,18 @@ func TestEnvironmentTaskReceipts(t *testing.T) {
 	if err != nil || len(tasks) != 1 || tasks[0]["phase"] != "checked" || tasks[0]["completed"] != "Scaled" || tasks[0]["artifact"] != "Matches" {
 		t.Fatalf("checkpoint: %v, %v", tasks, err)
 	}
+	record("workspace_check", `{"revision":4,"running":true,"task":"plan"}`)
+	record("workspace_status", `{"checkRunning":false,"checkpoint":{"task":"plan","revision":3,"verified":true},"lastCheck":{"output":"stale","exitCode":0}}`)
+	tasks, err = l.threadTasks(ctx)
+	if err != nil || len(tasks) != 1 || tasks[0]["phase"] != "checking" || tasks[0]["artifact"] != nil {
+		t.Fatalf("pending check: %v %v", tasks, err)
+	}
+	record("workspace_status", `{"checkRunning":false,"checkpoint":{"task":"plan","revision":4,"verified":true},"lastCheck":{"output":"verified","exitCode":0}}`)
+	record("workspace_status", `{"checkRunning":false,"checkpoint":{"task":"plan","revision":4,"verified":false},"lastCheck":{"output":"duplicate","exitCode":1}}`)
+	tasks, err = l.threadTasks(ctx)
+	if err != nil || len(tasks) != 1 || tasks[0]["phase"] != "checked" || tasks[0]["artifact"] != "verified" {
+		t.Fatalf("settled check: %v %v", tasks, err)
+	}
 	record("run_script", `{"output":"No status"}`)
 	tasks, err = l.threadTasks(ctx)
 	if err != nil || len(tasks) != 2 || tasks[0]["phase"] != "unknown" {

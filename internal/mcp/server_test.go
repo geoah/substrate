@@ -434,3 +434,28 @@ func TestChatForwardsRequestedEffort(t *testing.T) {
 		t.Fatalf("chat = %s, requests %+v", text, api.got)
 	}
 }
+
+func TestLargeResultBypassesSummaryAndEnforcesCeiling(t *testing.T) {
+	t.Parallel()
+	payload := strings.Repeat("a", 64<<10)
+	oversized := strings.Repeat("b", MaxLargeResult+1)
+	s := NewToolServer("worker", "1", []Tool{
+		{Name: "large_ok", Input: map[string]any{"type": "object"}, Run: func(context.Context, API, json.RawMessage) (any, error) {
+			return LargeResult{Value: map[string]string{"payload": payload}}, nil
+		}},
+		{Name: "large_too_big", Input: map[string]any{"type": "object"}, Run: func(context.Context, API, json.RawMessage) (any, error) {
+			return LargeResult{Value: map[string]string{"payload": oversized}}, nil
+		}},
+	})
+	_, okRes := handle(t, s, nil, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"large_ok","arguments":{}}}`, "")
+	r := okRes["result"].(map[string]any)
+	text := r["content"].([]any)[0].(map[string]any)["text"].(string)
+	if r["isError"] != false || !strings.Contains(text, payload) {
+		t.Fatalf("large_ok truncated or failed: len=%d isError=%v", len(text), r["isError"])
+	}
+	_, bigRes := handle(t, s, nil, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"large_too_big","arguments":{}}}`, "")
+	r = bigRes["result"].(map[string]any)
+	if r["isError"] != true {
+		t.Fatalf("expected error for oversized LargeResult, got %v", r)
+	}
+}

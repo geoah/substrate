@@ -14,6 +14,15 @@ import (
 	"github.com/geoah/substrate/internal/mcp"
 )
 
+func TestLoopbackAddress(t *testing.T) {
+	for port, want := range map[string]string{"": "127.0.0.1:8091", "18092": "127.0.0.1:18092", "0": "", "65536": "", "0.0.0.0:8091": "", "-1": ""} {
+		got, err := loopbackAddress(port)
+		if got != want || (err != nil) != (want == "") {
+			t.Fatalf("port %q got %q %v", port, got, err)
+		}
+	}
+}
+
 func TestWorkerThroughMCP(t *testing.T) {
 	t.Setenv(egress.AllowVar, "127.0.0.1/32")
 	const token = "test-client"
@@ -71,7 +80,7 @@ func TestWorkerRejectsBrowserRequests(t *testing.T) {
 
 func TestGuestLimits(t *testing.T) {
 	t.Parallel()
-	args := containerArgs("local", "test")
+	args := containerArgs("local", "test", defaultPIDs)
 	for _, arg := range []string{"--rm", "--pull=never", "--user=65532:65532", "--network=none", "--cap-drop=ALL", "--read-only", "--no-healthcheck", "--security-opt=no-new-privileges", "--memory=512m", "--pids-limit=64", "--cpus=1", "--log-driver=none"} {
 		if !slices.Contains(args, arg) {
 			t.Errorf("guest missing %s", arg)
@@ -156,5 +165,18 @@ func TestScriptRuntime(t *testing.T) {
 	}
 	if err != nil || run == nil || image != "isolated" {
 		t.Fatalf("function runner without Docker: %v", err)
+	}
+}
+
+func TestDockerDaemonFailureDistinction(t *testing.T) {
+	t.Parallel()
+	if !isDockerDaemonFailure(nil, nil) {
+		t.Fatal("missing cid must be treated as docker failure")
+	}
+	if !isDockerDaemonFailure([]byte("abc123\n"), []byte("docker: Error response from daemon: oci error\n")) {
+		t.Fatal("daemon error prefix must be treated as docker failure")
+	}
+	if isDockerDaemonFailure([]byte("abc123\n"), []byte("script exited intentionally\n")) {
+		t.Fatal("guest script exit 125 misclassified as daemon failure")
 	}
 }

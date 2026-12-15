@@ -173,6 +173,15 @@ function EnvironmentSettings({ server }: { server: MCPServerDetails }) {
       {environments.isError || save.error ? (
         <p role="alert">{(save.error ?? environments.error)?.message}</p>
       ) : null}
+      {server.discoveredTools.some(
+        (tool) => tool.name === "workspace_source"
+      ) && (
+        <p className="max-w-prose text-[13px] text-muted-foreground">
+          Repository image access requires registration. Both search and scripts
+          can read the entire repository, including files outside a draft. Each
+          script needs your approval.
+        </p>
+      )}
       {environment ? (
         <>
           <p className="text-[13px] text-muted-foreground">

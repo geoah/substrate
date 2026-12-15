@@ -3,6 +3,10 @@
 const actions = new Map([
   ["sandbox_info", "Inspect the sandbox"],
   ["run_script", "Run a script"],
+  ["workspace_source", "Search repository image"],
+  ["workspace_run", "Run a script on the repository image"],
+  ["workspace_cloud", "Read Google Cloud status"],
+  ["workspace_preflight", "Check the branch and draft limits"],
   ["workspace_open", "Open a working copy"],
   ["workspace_read", "Read files"],
   ["workspace_status", "Check progress"],
