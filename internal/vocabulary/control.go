@@ -71,6 +71,7 @@ var controlKinds = map[string]ControlClass{
 	// for a key of the agent's declaration, and raising it spends more:
 	// an admin's, as the declaration is.
 	KindLLMAgentBudget: ControlDeclarations,
+	KindLLMAgentVoice:  ControlDeclarations,
 	CoreKind("actor"):  ControlActors,
 	CoreKind("role"):   ControlRoles,
 }

@@ -1,0 +1,49 @@
+# The owner's override of one agent's live voice configuration: a record
+# naming the agent, allowing the owner to switch its live provider, model,
+# synthetic voice or dualbrain/direct mode without editing the shipped agent
+# declaration. One live record per agent: the write of a second is refused.
+#
+# INTERNAL: a glob in an agent's writes never reaches it; only a grant that
+# names this kind or the owner's token may write it.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/llm/agentvoice
+data:
+  authority: substrate.reamde.dev
+  package: llm
+  description: >-
+    The owner's override of one agent's live bidirectional voice configuration.
+    Each field it sets replaces the agent's declared live voice setting.
+  purpose: internal
+  names:
+    singular: agentvoice
+  label:
+    singular: Agent voice
+    plural: Agent voices
+  displayTemplate: "{agent}"
+  properties:
+    agent:
+      type: reference
+      kind: substrate.reamde.dev/core/agent
+      required: true
+      mustExist: true
+      description: the agent whose live voice configuration this overrides
+    provider:
+      type: reference
+      kind: substrate.reamde.dev/llm/provider
+      description: the llm/provider row used for live voice sessions
+    model:
+      type: string
+      description: the live audio model id sent to the provider
+    voice:
+      type: string
+      description: the synthetic voice id spoken by the model
+    mode:
+      type: enum
+      values:
+        - value: dualbrain
+          label: Dual-brain
+        - value: direct
+          label: Direct
+      description: whether the live model hands deeper work to the main agent
+        loop

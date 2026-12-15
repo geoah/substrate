@@ -1698,6 +1698,9 @@ func (s *scopedDataset) OpenVoiceSession(ctx context.Context, actor substrate.Ac
 			return nil, err
 		}
 	}
+	// App tokens may request a voice, never a different provider or model.
+	req.Provider = ""
+	req.Model = ""
 	return s.inner.OpenVoiceSession(substrate.WithoutScopes(ctx), s.writer(actor), name, req)
 }
 

@@ -25,8 +25,21 @@ export interface VoiceAgentCapability {
   storeAudio: boolean
 }
 
+export interface VoiceProviderCapability {
+  id: string
+  label: string
+  wire: string
+  defaultModel?: string
+  defaultVoice?: string
+  models?: string[]
+  source: string
+  ready: boolean
+  problem?: string
+}
+
 export interface VoiceCapabilitiesResponse {
   agents: VoiceAgentCapability[]
+  providers?: VoiceProviderCapability[]
 }
 
 export interface VoiceTicketResponse {

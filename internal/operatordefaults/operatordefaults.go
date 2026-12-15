@@ -675,8 +675,8 @@ func (d *llmDoc) validate(id, dir string) (*LLM, error) {
 		ID: id, Wire: llm.Wire(d.Wire), TitleModel: d.TitleModel, Defaults: d.Defaults,
 		LiveWire: strings.TrimSpace(d.LiveWire), LiveBaseURL: strings.TrimSpace(d.LiveBaseURL),
 	}
-	if e.LiveWire != "" && e.LiveWire != "geminilive" && e.LiveWire != "openairealtime" {
-		return nil, fmt.Errorf("liveWire %q is one of geminilive, openairealtime", e.LiveWire)
+	if e.LiveWire != "" && e.LiveWire != "geminilive" && e.LiveWire != "sonioxomnio" && e.LiveWire != "openairealtime" {
+		return nil, fmt.Errorf("liveWire %q is one of geminilive, sonioxomnio, openairealtime", e.LiveWire)
 	}
 	if e.LiveBaseURL != "" {
 		u, err := url.Parse(e.LiveBaseURL)

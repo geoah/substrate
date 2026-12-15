@@ -76,6 +76,10 @@ export const LLM_MODEL_KIND = `${LLM_PACKAGE}/model`
  * the one the agent declares, one record per agent (decision record 0314). */
 export const AGENT_BUDGET_KIND = `${LLM_PACKAGE}/agentbudget`
 
+/** The owner's override of one agent's live voice settings: provider, model,
+ * voice, mode, and proactivity, one record per agent. */
+export const AGENT_VOICE_KIND = `${LLM_PACKAGE}/agentvoice`
+
 /** The kinds of a machinery package whose records are the owner's own data:
  * listed under the purpose they declare, in a group of their own, and theirs
  * in every origin. The server's `vocabulary.SeededOwnerData` is this list. */

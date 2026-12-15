@@ -54,6 +54,9 @@ export interface VoiceClientSnapshot {
   threadId?: string
   sessionId?: string
   agent?: string
+  provider?: string
+  wire?: string
+  model?: string
   voice?: string
   resumed: boolean
   work: VoiceWork[]
@@ -94,6 +97,8 @@ export interface VoiceClientOptions {
   threadId?: string
   newThread?: boolean
   timezone?: string
+  provider?: string
+  model?: string
   voice?: string
   clientTools?: VoiceClientTool[]
   onClientTool?: (
@@ -117,6 +122,7 @@ export class VoiceClient {
   private seq = 0
   private speechFrames = 0
   private playing = false
+  private lastPlaybackPosSentAt = 0
   private closed = false
   private generation = 0
   private snapshot = INITIAL_VOICE_SNAPSHOT
@@ -135,6 +141,7 @@ export class VoiceClient {
     const attempt = ++this.generation
     this.speechFrames = 0
     this.playing = false
+    this.lastPlaybackPosSentAt = 0
     this.snapshot = INITIAL_VOICE_SNAPSHOT
     this.update({ phase: "connecting" })
 
@@ -153,8 +160,9 @@ export class VoiceClient {
           ) {
             return
           }
-          // Four consecutive 20 ms frames above the speech threshold.
-          if (this.playing) {
+          // Four consecutive 20 ms frames above the speech threshold. Full-duplex
+          // wires like Soniox Omnio detect speech interruption upstream.
+          if (this.playing && this.snapshot.wire !== "sonioxomnio") {
             const samples = new Int16Array(
               pcm.buffer,
               pcm.byteOffset,
@@ -178,6 +186,29 @@ export class VoiceClient {
           const changed = l.playing !== this.playing
           this.playing = l.playing
           if (!l.playing) this.speechFrames = 0
+          if (this.snapshot.wire === "sonioxomnio" && this.snapshot.sessionId) {
+            const now = Date.now()
+            if (changed && !l.playing) {
+              this.lastPlaybackPosSentAt = now
+              this.sendControl({
+                type: "playback.position",
+                epoch: l.epoch,
+                playedMs: Math.round(l.playedMs),
+                playing: false,
+              })
+            } else if (
+              l.playing &&
+              (changed || now - this.lastPlaybackPosSentAt >= 250)
+            ) {
+              this.lastPlaybackPosSentAt = now
+              this.sendControl({
+                type: "playback.position",
+                epoch: l.epoch,
+                playedMs: Math.round(l.playedMs),
+                playing: true,
+              })
+            }
+          }
           // The worklet reports levels every few milliseconds. They are
           // playback telemetry, not a reason to render the conversation.
           const active = l.playing
@@ -245,6 +276,8 @@ export class VoiceClient {
         type: "session.start",
         agent: this.opts.agent,
         clientTools: this.opts.clientTools,
+        ...(this.opts.provider ? { provider: this.opts.provider } : {}),
+        ...(this.opts.model ? { model: this.opts.model } : {}),
         voice: this.opts.voice,
         threadId: this.opts.threadId || undefined,
         newThread: this.opts.newThread || undefined,
@@ -413,6 +446,9 @@ export class VoiceClient {
           sessionId: asStr(msg.sessionId),
           threadId: asStr(msg.threadId),
           agent: asStr(msg.agent),
+          provider: asStr(msg.provider) || undefined,
+          wire: asStr(msg.wire) || undefined,
+          model: asStr(msg.model) || undefined,
           voice: asStr(msg.voice),
           resumed: Boolean(msg.resumed),
           proactive: msg.proactive === true,
@@ -630,9 +666,15 @@ export class VoiceClient {
     spokenMs?: number,
     messageId?: string
   ): void {
-    if (!text) return
     const list = [...this.snapshot.transcript]
     const last = list[list.length - 1]
+    if (!text) {
+      if (!final && last && last.role === role && !last.final) {
+        list.pop()
+        this.update({ transcript: list })
+      }
+      return
+    }
     if (last && last.role === role && !last.final) {
       list[list.length - 1] = {
         ...last,

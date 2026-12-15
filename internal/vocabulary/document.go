@@ -78,6 +78,9 @@ const KindLLMInstruction = PackageLLM + "/instruction"
 // limit it sets replacing the declared one (record 0314).
 const KindLLMAgentBudget = PackageLLM + "/agentbudget"
 
+// KindLLMAgentVoice is the owner's override of one agent's live voice settings.
+const KindLLMAgentVoice = PackageLLM + "/agentvoice"
+
 // Execution settings and the work a conversation performs with them.
 const (
 	KindLLMEnvironment = PackageLLM + "/environment"

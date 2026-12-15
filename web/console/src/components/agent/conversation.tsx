@@ -126,6 +126,7 @@ import {
   type AgentResult,
   type ChatHandle,
   type ChatRequest,
+  voiceCapabilitiesQueryOptions,
 } from "@/lib/api/agents"
 import { pendingApprovalsQueryOptions } from "@/lib/api/approvals"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
@@ -157,7 +158,6 @@ import { cn } from "@/lib/utils"
 import {
   SubstrateClient,
   VoiceClient,
-  fetchVoiceCapabilities,
   visibleVoiceWork,
   INITIAL_VOICE_SNAPSHOT,
   type VoiceClientSnapshot,
@@ -714,15 +714,12 @@ export function Conversation({
     typeof agent?.properties.voice === "object" &&
     agent.properties.voice !== null
   const voiceCapabilities = useQuery({
-    queryKey: ["voice-capabilities"],
-    queryFn: ({ signal }) =>
-      fetchVoiceCapabilities(
-        new SubstrateClient(window.location.origin, getToken() ?? undefined),
-        signal
-      ),
+    ...voiceCapabilitiesQueryOptions(),
     enabled: voiceSupported && agentVoiceConfigured,
   })
-  const voiceCap = voiceCapabilities.data?.find((a) => a.agent === agentId)
+  const voiceCap = voiceCapabilities.data?.agents.find(
+    (a) => a.agent === agentId
+  )
   const voiceAvailable =
     voiceSupported &&
     agentVoiceConfigured &&

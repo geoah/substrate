@@ -1007,6 +1007,10 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 	if err := t.guardAgentBudgetWrite(sp); err != nil {
 		return nil, err
 	}
+	// An `agentvoice` override is one live record per agent (agentvoice.go).
+	if err := t.guardAgentVoiceWrite(sp); err != nil {
+		return nil, err
+	}
 	// A packed observed record's `stats` is the engine's and its `unit` is
 	// stored as a table code (observed.go): both settle before the managed
 	// check reads the write.

@@ -1,6 +1,6 @@
 // Package live implements provider-neutral bidirectional realtime voice
-// sessions (Gemini Live, OpenAI Realtime). Like internal/llm, it is a pure
-// protocol package with zero database or engine dependencies.
+// sessions (Gemini Live, Soniox Omnio, OpenAI Realtime). Like internal/llm, it
+// is a pure protocol package with zero database or engine dependencies.
 package live
 
 import (
@@ -17,10 +17,14 @@ type Wire string
 
 const (
 	WireGeminiLive     Wire = "geminilive"
+	WireSonioxOmnio    Wire = "sonioxomnio"
 	WireOpenAIRealtime Wire = "openairealtime"
 
-	DefaultGeminiModel   = "gemini-4-live"
-	DefaultGeminiLiveURL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+	DefaultGeminiModel      = "gemini-4-live"
+	DefaultGeminiLiveURL    = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+	DefaultSonioxOmnioModel = "omnio-v1"
+	DefaultSonioxOmnioURL   = "wss://interactions-rt.soniox.com/v1/interactions-websocket"
+	DefaultSonioxOmnioVoice = "Emma"
 )
 
 // Scheduling controls when the live model integrates an asynchronous
@@ -49,19 +53,22 @@ type HistoryTurn struct {
 
 // Config configures a Dial call to a live voice endpoint.
 type Config struct {
-	Wire             Wire
-	BaseURL          string
-	APIKey           string
-	Model            string
-	Voice            string
-	SystemPrompt     string
-	Tools            []ToolDecl
-	History          []HistoryTurn
-	InputSampleRate  int
-	OutputSampleRate int
-	ResumeHandle     string
-	Headers          map[string]string
-	Dialer           *websocket.Dialer
+	Wire              Wire
+	BaseURL           string
+	APIKey            string
+	Model             string
+	Voice             string
+	SystemPrompt      string
+	Tools             []ToolDecl
+	History           []HistoryTurn
+	InputSampleRate   int
+	OutputSampleRate  int
+	Timezone          string
+	MaxDuration       time.Duration
+	ClientReferenceID string
+	ResumeHandle      string
+	Headers           map[string]string
+	Dialer            *websocket.Dialer
 }
 
 // ToolCall is one function invocation requested by the live model.
@@ -112,8 +119,11 @@ type Event struct {
 	PCM                []byte
 	SampleRate         int
 	Text               string
+	Replace            bool
 	Final              bool
 	GenerationComplete bool
+	PlayedMs           int
+	HasPlayedMs        bool
 	Calls              []ToolCall
 	CancelIDs          []string
 	Usage              *Usage
@@ -134,6 +144,19 @@ type Session interface {
 	Close() error
 }
 
+// SystemEventSender is an optional Session extension for wires that distinguish
+// out-of-band system updates from user-typed turns.
+type SystemEventSender interface {
+	SendSystemEvent(ctx context.Context, content string, urgent bool) error
+}
+
+// OutputController is an optional Session extension for wires that track
+// client-side audio playback position and support explicit output cancellation.
+type OutputController interface {
+	StopAgentOutput(ctx context.Context, playedMs int) error
+	ReportPlaybackPosition(ctx context.Context, playedMs int, playing bool) error
+}
+
 // Dial connects to the upstream live voice WebSocket endpoint for cfg.Wire.
 func Dial(ctx context.Context, cfg Config) (Session, error) {
 	if cfg.InputSampleRate <= 0 {
@@ -145,8 +168,10 @@ func Dial(ctx context.Context, cfg Config) (Session, error) {
 	switch cfg.Wire {
 	case WireGeminiLive:
 		return dialGemini(ctx, cfg)
+	case WireSonioxOmnio:
+		return dialSoniox(ctx, cfg)
 	case WireOpenAIRealtime:
-		return nil, fmt.Errorf("llm/live: wire %q is declared for future use; only %q is implemented in this build", cfg.Wire, WireGeminiLive)
+		return nil, fmt.Errorf("llm/live: wire %q is declared for future use; %q and %q are implemented in this build", cfg.Wire, WireGeminiLive, WireSonioxOmnio)
 	default:
 		return nil, fmt.Errorf("llm/live: unknown wire %q", cfg.Wire)
 	}
