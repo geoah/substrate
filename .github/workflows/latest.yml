@@ -1,6 +1,7 @@
 # The images of main: ghcr.io/geoah/substrate:main-<sha12> for every commit on
 # main whose ci run went green, and ghcr.io/geoah/substrate:latest for the tip.
-# The Socket Mode bridge gets the same two names under
+# The Beeper and Slack bridges get the same two names under
+# ghcr.io/geoah/substrate-beeper-socket and
 # ghcr.io/geoah/substrate-slack-socket, and the push relay under
 # ghcr.io/geoah/substrate-push-relay, each built from the same commit.
 #
@@ -115,6 +116,10 @@ jobs:
           cache: false
       # Skips the build when the registry already has main-<sha12>.
       - run: mise run image:main
+      - run: mise run image:main
+        env:
+          IMAGE: ghcr.io/geoah/substrate-beeper-socket
+          TARGET: beeper-socket
       # The Socket Mode bridge (cmd/slack-socket), the Dockerfile's
       # `slack-socket` stage, under its own repository and the same rules.
       - run: mise run image:main
@@ -166,6 +171,9 @@ jobs:
           install: false
           cache: false
       - run: mise run image:latest
+      - run: mise run image:latest
+        env:
+          IMAGE: ghcr.io/geoah/substrate-beeper-socket
       - run: mise run image:latest
         env:
           IMAGE: ghcr.io/geoah/substrate-slack-socket
