@@ -163,18 +163,21 @@ func TestReinstallKeepsAnEditedRecordView(t *testing.T) {
 
 // Each catalogue's views land under its own package, the lab trend view on
 // the seeded metric kind included: installing labs brings health first, and
-// the two hold five views between them, each at the id its package ships.
+// each keeps the views that address its own records.
 func TestFirstPartyRecordViewsLandUnderTheirOwnPackages(t *testing.T) {
 	ds := newDataset(t)
 	c := loadCatalog(t)
 	importVocabulary(t, c, ds, labsID)
 
 	want := map[string]string{
-		healthView("sleep"):   kindDeclarationPath + healthID + "/sleep",
-		healthView("workout"): kindDeclarationPath + healthID + "/workout",
-		labsView("labreport"): kindDeclarationPath + labsID + "/labreport",
-		labsView("labresult"): kindDeclarationPath + labsID + "/labresult",
-		labsView("metric"):    kindDeclarationPath + metricKind,
+		healthView("sleep"):     kindDeclarationPath + healthID + "/sleep",
+		healthView("workout"):   kindDeclarationPath + healthID + "/workout",
+		healthView("labreport"): kindDeclarationPath + healthID + "/labreport",
+		healthView("labresult"): kindDeclarationPath + healthID + "/labresult",
+		healthView("metric"):    kindDeclarationPath + metricKind,
+		labsView("labreport"):   kindDeclarationPath + labsID + "/labreport",
+		labsView("labresult"):   kindDeclarationPath + labsID + "/labresult",
+		labsView("metric"):      kindDeclarationPath + metricKind,
 	}
 	page, err := ds.List(context.Background(), substrate.Query{Filter: substrate.Filter{
 		Kinds: []string{recordViewKind},

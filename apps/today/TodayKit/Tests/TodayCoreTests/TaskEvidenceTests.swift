@@ -38,9 +38,9 @@ struct TaskEvidenceTests {
         let png = try #require(Data(base64Encoded: pixel))
         let image = try #require(EvidenceImage(png: png, capturedAt: captured ? TodayFixtures.at("11:30") : nil))
         let id = "image-" + image.id.uuidString.lowercased()
-        let url = "/api/v1/~/prep/evidencefile/" + id
+        let url = "/api/v1/mneme.rxtx.dev/assistant/evidencefile/" + id
         let output = """
-            {"kind":"~/prep/evidencefile","id":"\(id)","version":1,"properties":{
+            {"kind":"mneme.rxtx.dev/assistant/evidencefile","id":"\(id)","version":1,"properties":{
                 "task":{"ref":"substrate.reamde.dev/tasks/task/sample"},"taskVersion":2,"origin":"\(captured ? "window" : "imported")",
                 "capturedAt":"2026-01-01T12:30:00Z","image":{"digest":"\(digest)","size":68,"status":"stored","mediaType":"image/png"}}}
             """

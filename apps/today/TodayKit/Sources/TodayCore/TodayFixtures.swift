@@ -44,7 +44,7 @@ public enum TodayFixtures {
     static let listKind = TodayKinds.list
     static let taskKind = TodayKinds.task
     static let scheduleKind = "substrate.reamde.dev/health/medicationschedule"
-    static let routineKind = "substrate.reamde.dev/routines/routine"
+    static let routineKind = TodayKinds.routine
     static let eventKind = "providers.substrate.reamde.dev/google/calendarevent"
 
     public static let discovery = Discovery(

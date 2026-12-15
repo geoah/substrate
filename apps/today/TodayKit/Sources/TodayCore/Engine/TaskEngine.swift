@@ -271,7 +271,7 @@ extension DayEngine {
         return card
     }
 
-    /// Chief of Staff preparation brief card and pull-first request CTA (`~/prep/prep`).
+    /// Chief of Staff preparation brief card and pull-first request CTA (`mneme.rxtx.dev/assistant/prep`).
     func prepCard(for task: TaskItem) -> TaskCard.PrepCard? {
         let hasAddon = !(day.discovery.prepBriefKind ?? "").isEmpty
         guard let brief = day.preps[task.path] else {

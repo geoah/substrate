@@ -23,7 +23,6 @@ import (
 // never redeclare them.
 const (
 	healthPackage  = vocabulary.AuthorityPublisher + "/health"
-	labsPackage    = vocabulary.AuthorityPublisher + "/labs"
 	obsObservation = vocabulary.PackageObservations + "/observation"
 	obsTrace       = vocabulary.PackageObservations + "/trace"
 	obsSource      = vocabulary.PackageObservations + "/source"

@@ -1176,7 +1176,7 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
     public var originKind: RecordKind? = nil
     /// Contextual action buttons for this task.
     public var actions: [RecordAction] = []
-    /// Chief of Staff preparation brief and human-approved actions (`~/prep/prep`).
+    /// Chief of Staff preparation brief and human-approved actions (`mneme.rxtx.dev/assistant/prep`).
     public var prep: PrepCard? = nil
     /// Scheduled actions targeting this task (`core/scheduledaction`, state == scheduled).
     public var scheduledActions: [ScheduledActionItem] = []

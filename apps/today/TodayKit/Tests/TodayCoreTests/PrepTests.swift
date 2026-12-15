@@ -83,7 +83,7 @@ struct PrepTests {
 
     private func readyPrepRecord(taskID: String = "t-pr", version: Int = 2) -> Record {
         Record(
-            id: "prep-\(taskID)", kind: "~/prep/prep",
+            id: "prep-\(taskID)", kind: "mneme.rxtx.dev/assistant/prep",
             properties: [
                 "task": .object(["ref": .string("\(TodayKinds.task)/\(taskID)")]),
                 "status": "ready",
@@ -133,8 +133,8 @@ struct PrepTests {
 
         let present = StubTransport()
         present.on(
-            "GET", "/api/v1/substrate.reamde.dev/core/kind/~%2Fprep%2Fprep",
-            json: #"{"id":"~/prep/prep","kind":"substrate.reamde.dev/core/kind","properties":{},"version":1}"#)
+            "GET", "/api/v1/substrate.reamde.dev/core/kind/mneme.rxtx.dev%2Fassistant%2Fprep",
+            json: #"{"id":"mneme.rxtx.dev/assistant/prep","kind":"substrate.reamde.dev/core/kind","properties":{},"version":1}"#)
         present.on(
             "GET", "/api/v1/records",
             json: #"""
@@ -157,11 +157,11 @@ struct PrepTests {
                 """#)
         let clientPresent = SubstrateClient(server: try #require(TodayFixtures.server), token: "test", transport: present)
         let dPresent = try await TodayReads.discover(clientPresent, now: TodayFixtures.at("09:00"))
-        #expect(dPresent.prepBriefKind == "~/prep/prep")
+        #expect(dPresent.prepBriefKind == "mneme.rxtx.dev/assistant/prep")
         #expect(dPresent.githubSubmitReview == true)
         #expect(dPresent.actionFunctions?["~/t3/start"]?.requiresCountdown == true)
-        #expect(dPresent.holds("~/prep/prep"))
-        #expect(dPresent.linked.contains("~/prep/prep"))
+        #expect(dPresent.holds("mneme.rxtx.dev/assistant/prep"))
+        #expect(dPresent.linked.contains("mneme.rxtx.dev/assistant/prep"))
     }
 
     @Test func schemaDrivenCardsRenderEveryCallableWithoutHardcoding() throws {
@@ -172,13 +172,13 @@ struct PrepTests {
 
         var dayWith = Day(now: TodayFixtures.at("10:00"), calendar: TodayFixtures.calendar)
         dayWith.discovery = Discovery(
-            present: [TodayKinds.task], prepBriefKind: "~/prep/prep", githubSubmitReview: true, actionFunctions: Self.sampleDescriptors)
+            present: [TodayKinds.task], prepBriefKind: "mneme.rxtx.dev/assistant/prep", githubSubmitReview: true, actionFunctions: Self.sampleDescriptors)
         dayWith.take([taskRecord()])
         let cardNone = DayEngine(dayWith).taskCard(dayWith.tasks[0])
         #expect(cardNone.prep?.state == TaskCard.PrepCard.State.none)
 
         let multiPrep = Record(
-            id: "prep-t-pr", kind: "~/prep/prep",
+            id: "prep-t-pr", kind: "mneme.rxtx.dev/assistant/prep",
             properties: [
                 "task": .object(["ref": .string("\(TodayKinds.task)/t-pr")]),
                 "status": "ready",
@@ -242,7 +242,7 @@ struct PrepTests {
         let task = taskRecord()
         await startLoad(harness, "11:30") { state in
             state.discovery = Discovery(
-                present: [TodayKinds.task], prepBriefKind: "~/prep/prep", githubSubmitReview: true, actionFunctions: Self.sampleDescriptors)
+                present: [TodayKinds.task], prepBriefKind: "mneme.rxtx.dev/assistant/prep", githubSubmitReview: true, actionFunctions: Self.sampleDescriptors)
             state.linked.records[RecordFold.key(task.kind, task.id)] = task
         }
         harness.clearTrace()
@@ -253,7 +253,7 @@ struct PrepTests {
             return nil
         }.flatMap(\.entries)
         #expect(!written.isEmpty)
-        #expect(written.allSatisfy { $0.kind == "~/prep/prep" && $0.recordID == "prep-t-pr" })
+        #expect(written.allSatisfy { $0.kind == "mneme.rxtx.dev/assistant/prep" && $0.recordID == "prep-t-pr" })
     }
 
     @Test func schemaValidationCountdownEditsDiffAndCustomExecution() async throws {
@@ -261,7 +261,7 @@ struct PrepTests {
         let harness = ControllerHarness(TodayFixtures.app, clock: time, environment: startEnvironment(time), performsEffects: false)
         let task = taskRecord()
         let customPrep = Record(
-            id: "prep-t-pr", kind: "~/prep/prep",
+            id: "prep-t-pr", kind: "mneme.rxtx.dev/assistant/prep",
             properties: [
                 "task": .object(["ref": .string("\(TodayKinds.task)/t-pr")]),
                 "status": "ready",
@@ -288,7 +288,7 @@ struct PrepTests {
             version: 2)
         await startLoad(harness, "11:30") { state in
             state.discovery = Discovery(
-                present: [TodayKinds.task], prepBriefKind: "~/prep/prep", githubSubmitReview: true, actionFunctions: Self.sampleDescriptors)
+                present: [TodayKinds.task], prepBriefKind: "mneme.rxtx.dev/assistant/prep", githubSubmitReview: true, actionFunctions: Self.sampleDescriptors)
             state.linked.records[RecordFold.key(task.kind, task.id)] = task
             state.linked.records[RecordFold.key(customPrep.kind, customPrep.id)] = customPrep
         }
@@ -373,7 +373,7 @@ struct PrepTests {
             return nil
         }
         let approveEntries = prepWrites.flatMap(\.entries).filter {
-            $0.kind == "~/prep/prep" && $0.recordID == "prep-t-pr"
+            $0.kind == "mneme.rxtx.dev/assistant/prep" && $0.recordID == "prep-t-pr"
         }
         let editedLevel = approveEntries.first?.properties?["ownerEdits"]?["notify"]?["level"]
         #expect(editedLevel == .string("warn"))
@@ -385,7 +385,7 @@ struct PrepTests {
         #expect(
             harness.effects.contains(where: { effect in
                 if case let .records(.enqueue(w)) = effect {
-                    return w.entries.contains { $0.kind == "~/prep/prep" && $0.recordID == "prep-t-pr" }
+                    return w.entries.contains { $0.kind == "mneme.rxtx.dev/assistant/prep" && $0.recordID == "prep-t-pr" }
                 }
                 return false
             }))

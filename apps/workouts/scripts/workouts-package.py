@@ -63,9 +63,8 @@ COACH_AGENT_ID = f"{COACH_PACKAGE}/workoutCoach"
 # What the coach reads: everything the app logs, its memories, the health
 # catalogue's workouts and sleep, every observation and what a metric read
 # needs beside it, and the clinical record where the owner holds one (owner,
-# 2026-11-02). The clinical catalogue is not required, so its kinds are a
-# glob (decision record 0080): nothing until the owner installs it, and
-# every clinical kind after.
+# 2026-11-02). Name the individual medical records so the coach
+# cannot read lab results or other kinds added to Health later.
 COACH_READS = [f"{TRAINING}/{name}" for name in ("exercise", "setup", "routine", "session", "set", "memory")] + [
     f"{AUTHORITY}/health/workout",
     f"{AUTHORITY}/health/sleep",
@@ -74,7 +73,18 @@ COACH_READS = [f"{TRAINING}/{name}" for name in ("exercise", "setup", "routine",
     f"{AUTHORITY}/observations/source",
     f"{AUTHORITY}/observations/sourcelink",
     f"{AUTHORITY}/observations/trace",
-    f"{AUTHORITY}/clinical/*",
+    f"{AUTHORITY}/health/patient",
+    f"{AUTHORITY}/health/organization",
+    f"{AUTHORITY}/health/encounter",
+    f"{AUTHORITY}/health/condition",
+    f"{AUTHORITY}/health/allergy",
+    f"{AUTHORITY}/health/immunization",
+    f"{AUTHORITY}/health/medicationrequest",
+    f"{AUTHORITY}/health/medicationdispense",
+    f"{AUTHORITY}/health/appointment",
+    f"{AUTHORITY}/health/referral",
+    f"{AUTHORITY}/health/document",
+    f"{AUTHORITY}/health/communication",
 ]
 # What it writes: routines and what they reference, its memories, and the
 # interaction the ask tool lands. Never sessions or sets, the app's log.

@@ -469,12 +469,12 @@ func (c *client) install(ctx context.Context, pkg string) error {
 }
 
 // installCatalogues installs the first-party catalogues every persona writes
-// into, before any provider: `labs` brings `health`, which the providers'
+// into, before any provider: `labconversion` brings `health`, which the providers'
 // adapters require, and the runner applies a mocked provider by hand, which
 // installs no requirement for it (decision record 0192). It runs after a
 // provider's guard, so a refused load writes nothing.
 func (c *client) installCatalogues(ctx context.Context) error {
-	return c.install(ctx, "substrate.reamde.dev/labs")
+	return c.install(ctx, "substrate.reamde.dev/labconversion")
 }
 
 // importSamples imports the listed samples in order. A sample the repository holds at the version this
@@ -867,7 +867,7 @@ func copyDir(src, dst string) error {
 const firstParty = "substrate.reamde.dev"
 
 // applyYAML writes every document of one file generate wrote. Each names a
-// first-party kind (the observations and labs packages every repository
+// first-party kind (the observations and health packages every repository
 // holds under the substrate's authority, decision record 0192) or one of this
 // repository's own, so a file naming any other authority is refused before
 // anything is written.

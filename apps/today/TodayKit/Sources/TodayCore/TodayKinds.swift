@@ -10,8 +10,9 @@ public enum TodayKinds {
     public static let list = "\(authority)/tasks/list"
     public static let task = "\(authority)/tasks/task"
 
-    // Routines: the trait a series binds, and the one log kind.
+    // Routines share a series trait with medication schedules.
     public static let series = "\(authority)/routines/series"
+    public static let routine = "\(authority)/routines/routine"
     public static let log = "\(authority)/routines/routinelog"
     /// What a dose is of: read for its strength, which a dose's row says.
     public static let medication = "\(authority)/health/medication"
@@ -64,32 +65,28 @@ public enum TodayKinds {
 
     /// A grounded semantic relationship in the owner's personal knowledge graph (`mneme.rxtx.dev/memory/relation`).
     public static let memoryRelation = "mneme.rxtx.dev/memory/relation"
-    /// Chief of Staff preparation brief candidates (`~/prep/prep` or published `prep/prep`).
+    /// Chief of Staff preparation brief candidates (`mneme.rxtx.dev/assistant/prep` or published `prep/prep`).
     public static let prepBriefCandidates = [
-        "~/prep/prep",
+        "mneme.rxtx.dev/assistant/prep",
         "mnemosyne.reamde.dev/prep/prep",
-        "mneme.rxtx.dev/prep/prep",
     ]
-    /// Chief of Staff project living brief candidates (`~/prep/projectbrief`, etc.).
+    /// Chief of Staff project living brief candidates (`mneme.rxtx.dev/assistant/projectbrief`, etc.).
     public static let projectBriefCandidates = [
-        "~/prep/projectbrief",
+        "mneme.rxtx.dev/assistant/projectbrief",
         "mnemosyne.reamde.dev/prep/projectbrief",
-        "mneme.rxtx.dev/prep/projectbrief",
         "\(authority)/today/projectbrief",
     ]
-    /// Chief of Staff contextual attachment candidates (`~/prep/attachment`, etc.).
+    /// Chief of Staff contextual attachment candidates (`mneme.rxtx.dev/assistant/attachment`, etc.).
     public static let attachmentCandidates = [
-        "~/prep/attachment",
+        "mneme.rxtx.dev/assistant/attachment",
         "mnemosyne.reamde.dev/prep/attachment",
-        "mneme.rxtx.dev/prep/attachment",
     ]
-    /// Chief of Staff automation playbook candidates (`~/prep/playbook`, etc.).
+    /// Chief of Staff automation playbook candidates (`mneme.rxtx.dev/assistant/playbook`, etc.).
     public static let playbookCandidates = [
-        "~/prep/playbook",
+        "mneme.rxtx.dev/assistant/playbook",
         "mnemosyne.reamde.dev/prep/playbook",
-        "mneme.rxtx.dev/prep/playbook",
     ]
-    public static let evidenceFile = "~/prep/evidencefile"
+    public static let evidenceFile = "mneme.rxtx.dev/assistant/evidencefile"
     /// Core scheduled one-shot/recurring patch or agent follow-up action (`core/scheduledaction`).
     public static let scheduledAction = "\(authority)/core/scheduledaction"
     /// Provider function that submits a GitHub pull request review.
@@ -104,7 +101,7 @@ public enum TodayKinds {
     public static let t3Send = "~/t3/send"
 
     /// The assistants and specialized subagents.
-    public static let investigator = "~/prep/investigator"
+    public static let investigator = "mneme.rxtx.dev/assistant/investigator"
     public static let sandbox = "~/taskwork/sandbox"
     static let sandboxAgent = "\(authority)/core/agent/\(sandbox)"
     public static let workspace = "~/taskwork/workspace"

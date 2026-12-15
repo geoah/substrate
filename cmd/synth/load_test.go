@@ -242,11 +242,11 @@ func indexOf(list []string, want string) int {
 	return -1
 }
 
-// The hand-entered records are the labs catalogue's kinds, so a load of
-// `manual` alone installs it (which brings health) before its first write,
+// The hand-entered records are Health kinds, so a load of
+// `manual` alone installs labconversion (which brings Health) before its first write,
 // and writes them under the first-party names whatever the repository is
 // called (decision record 0192).
-func TestLoadInstallsLabsBeforeTheManualRecords(t *testing.T) {
+func TestLoadInstallsLabConversionBeforeTheManualRecords(t *testing.T) {
 	f := newFakeSubstrate(t)
 	dir := generated(t, synth.Manual{})
 	if out, err := f.runLoad(t, "-dir", dir, "-providers", "manual"); err != nil {
@@ -260,15 +260,15 @@ func TestLoadInstallsLabsBeforeTheManualRecords(t *testing.T) {
 			break
 		}
 	}
-	i := indexOf(seen, "POST /api/v1/catalog/substrate.reamde.dev/labs/add")
+	i := indexOf(seen, "POST /api/v1/catalog/substrate.reamde.dev/labconversion/add")
 	if i < 0 || firstPut < 0 || i > firstPut {
-		t.Errorf("substrate.reamde.dev/labs installed at request %d, the first record written at %d", i, firstPut)
+		t.Errorf("substrate.reamde.dev/labconversion installed at request %d, the first record written at %d", i, firstPut)
 	}
 	if len(f.records) == 0 {
 		t.Error("the load wrote no record")
 	}
 	for path := range f.records {
-		if !strings.HasPrefix(path, "substrate.reamde.dev/labs/") && !strings.HasPrefix(path, "substrate.reamde.dev/observations/") {
+		if !strings.HasPrefix(path, "substrate.reamde.dev/health/") && !strings.HasPrefix(path, "substrate.reamde.dev/observations/") {
 			t.Errorf("the load wrote %s, outside the first-party kinds", path)
 		}
 	}

@@ -14,7 +14,7 @@ import FoundationNetworking
 
 @Suite("Chief of Staff Nested UI, Scheduled Actions & T3")
 struct ChiefOfStaffUITests {
-    private static let projectBriefKind = "~/prep/projectbrief"
+    private static let projectBriefKind = "mneme.rxtx.dev/assistant/projectbrief"
 
     private func projectBriefRecord(
         id: String = "l-substrate",
@@ -671,7 +671,7 @@ struct ChiefOfStaffUITests {
             version: 1)
 
         let socBrief = Record(
-            id: "l-soc2", kind: "~/prep/projectbrief",
+            id: "l-soc2", kind: "mneme.rxtx.dev/assistant/projectbrief",
             properties: [
                 "project": .string("\(TodayKinds.list)/l-soc2"),
                 "status": "ready",
@@ -708,7 +708,7 @@ struct ChiefOfStaffUITests {
             ],
             version: 1)
         let extBrief = Record(
-            id: "l-extapi", kind: "~/prep/projectbrief",
+            id: "l-extapi", kind: "mneme.rxtx.dev/assistant/projectbrief",
             properties: [
                 "project": .string("\(TodayKinds.list)/l-extapi"),
                 "status": "ready",
@@ -816,11 +816,11 @@ struct ChiefOfStaffUITests {
             for status in ContextAttachment.Status.allCases {
                 let rec = Record(
                     id: "att-\(phase.rawValue)-\(status.rawValue)",
-                    kind: "~/prep/attachment",
+                    kind: "mneme.rxtx.dev/assistant/attachment",
                     properties: [
                         "target": .string("providers.substrate.reamde.dev/google/calendarevent/evt-1"),
                         "targetSlot": "2026-11-19T14:00:00Z",
-                        "playbook": .string("~/prep/playbook/pb-1"),
+                        "playbook": .string("mneme.rxtx.dev/assistant/playbook/pb-1"),
                         "phase": .string(phase.rawValue),
                         "status": .string(status.rawValue),
                         "scheduledFor": "2026-11-19T12:00:00Z",
@@ -855,7 +855,7 @@ struct ChiefOfStaffUITests {
                 for attachesTo in Playbook.AttachesTo.allCases {
                     let rec = Record(
                         id: "pb-\(autonomy.rawValue)-\(trigger.rawValue)-\(attachesTo.rawValue)",
-                        kind: "~/prep/playbook",
+                        kind: "mneme.rxtx.dev/assistant/playbook",
                         properties: [
                             "title": "Interview Scorecard",
                             "enabled": true,
@@ -904,7 +904,7 @@ struct ChiefOfStaffUITests {
             ],
             version: 1)
         let preUp = Record(
-            id: "att-up-pre", kind: "~/prep/attachment",
+            id: "att-up-pre", kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "target": .string("\(evtKind)/series-up"),
                 "targetSlot": .string(TodayFixtures.stamp(TodayFixtures.at("14:00"))),
@@ -918,7 +918,7 @@ struct ChiefOfStaffUITests {
             ],
             version: 1)
         let postUp = Record(
-            id: "att-up-post", kind: "~/prep/attachment",
+            id: "att-up-post", kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "target": .string("\(evtKind)/series-up"),
                 "targetSlot": .string(TodayFixtures.stamp(TodayFixtures.at("14:00"))),
@@ -929,11 +929,11 @@ struct ChiefOfStaffUITests {
             ],
             version: 1)
         let prePast = Record(
-            id: "att-past-pre", kind: "~/prep/attachment",
+            id: "att-past-pre", kind: "mneme.rxtx.dev/assistant/attachment",
             properties: ["target": .string("\(evtKind)/evt-past"), "phase": "pre", "status": "ready", "badge": "Prepped", "title": "Prep"],
             version: 1)
         let postPast = Record(
-            id: "att-past-post", kind: "~/prep/attachment",
+            id: "att-past-post", kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "target": .string("\(evtKind)/evt-past"),
                 "phase": "post",
@@ -980,8 +980,8 @@ struct ChiefOfStaffUITests {
         var state = TodayFixtures.state(at: "11:30")
         state.discovery = TodayCore.Discovery(
             present: TodayKinds.linkable,
-            attachmentKind: "~/prep/attachment",
-            playbookKind: "~/prep/playbook",
+            attachmentKind: "mneme.rxtx.dev/assistant/attachment",
+            playbookKind: "mneme.rxtx.dev/assistant/playbook",
             t3Start: true,
             t3Send: true,
             actionFunctions: [TodayKinds.t3Start: .init(id: TodayKinds.t3Start, effect: "external", approval: "required")]
@@ -1004,11 +1004,11 @@ struct ChiefOfStaffUITests {
             ],
             version: 1)
         let att = Record(
-            id: "att-1", kind: "~/prep/attachment",
+            id: "att-1", kind: "mneme.rxtx.dev/assistant/attachment",
             properties: ["target": .string("\(TodayKinds.task)/t-codex"), "phase": "brief", "status": "queued", "title": "Test summary"],
             version: 4)
         let pb = Record(
-            id: "pb-1", kind: "~/prep/playbook",
+            id: "pb-1", kind: "mneme.rxtx.dev/assistant/playbook",
             properties: ["title": "Daily Triage", "enabled": true, "autonomy": "propose", "triggerKind": "schedule", "attachesTo": "day"],
             version: 2)
         for rec in [tMail, tSession, sess, att, pb] {
@@ -1041,9 +1041,11 @@ struct ChiefOfStaffUITests {
         await harness.send(.skipAttachment(id: "att-1", version: 4))
         await harness.send(.togglePlaybook(id: "pb-1", version: 2, enabled: false))
         let entries = startWrites(harness).flatMap(\.entries)
-        #expect(entries.contains { $0.kind == "~/prep/attachment" && $0.recordID == "att-1" && $0.properties?["status"] == .string("requested") })
-        #expect(entries.contains { $0.kind == "~/prep/attachment" && $0.recordID == "att-1" && $0.properties?["status"] == .string("skipped") })
-        #expect(entries.contains { $0.kind == "~/prep/playbook" && $0.recordID == "pb-1" && $0.properties?["enabled"] == .bool(false) })
+        #expect(
+            entries.contains { $0.kind == "mneme.rxtx.dev/assistant/attachment" && $0.recordID == "att-1" && $0.properties?["status"] == .string("requested") })
+        #expect(
+            entries.contains { $0.kind == "mneme.rxtx.dev/assistant/attachment" && $0.recordID == "att-1" && $0.properties?["status"] == .string("skipped") })
+        #expect(entries.contains { $0.kind == "mneme.rxtx.dev/assistant/playbook" && $0.recordID == "pb-1" && $0.properties?["enabled"] == .bool(false) })
     }
 
     @Test func dayBriefAttachmentSurfacesForMatchingDateAndDeduplicatesQueue() throws {
@@ -1053,7 +1055,7 @@ struct ChiefOfStaffUITests {
 
         let readyDay = Record(
             id: "att-day-20261119",
-            kind: "~/prep/attachment",
+            kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "targetSlot": .string(todaySlot),
                 "phase": "digest",
@@ -1075,7 +1077,7 @@ struct ChiefOfStaffUITests {
             version: 2)
         let tomorrowDay = Record(
             id: "att-day-20261120",
-            kind: "~/prep/attachment",
+            kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "targetSlot": .string(tomorrowSlot),
                 "phase": "digest",
@@ -1086,7 +1088,7 @@ struct ChiefOfStaffUITests {
             version: 1)
         let skippedDay = Record(
             id: "att-day-skipped",
-            kind: "~/prep/attachment",
+            kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "targetSlot": .string(todaySlot),
                 "phase": "digest",
@@ -1097,7 +1099,7 @@ struct ChiefOfStaffUITests {
             version: 1)
         let requestedDigest = Record(
             id: "att-day-extra",
-            kind: "~/prep/attachment",
+            kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "targetSlot": .string(todaySlot),
                 "phase": "digest",
@@ -1108,7 +1110,7 @@ struct ChiefOfStaffUITests {
             version: 1)
         let queuedDigest = Record(
             id: "att-day-queued",
-            kind: "~/prep/attachment",
+            kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "targetSlot": .string(todaySlot),
                 "phase": "digest",
@@ -1138,7 +1140,7 @@ struct ChiefOfStaffUITests {
 
         let attachment = Record(
             id: "att-pr",
-            kind: "~/prep/attachment",
+            kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "target": .string("substrate.reamde.dev/tasks/task/t-pr"),
                 "phase": "brief",
@@ -1213,7 +1215,7 @@ struct ChiefOfStaffUITests {
     @Test func runAttachmentOptimisticWriteStampsUpdatedAtAndRequestedStatus() async throws {
         let existingBrief = Record(
             id: "att-day-20261119",
-            kind: "~/prep/attachment",
+            kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "phase": "digest",
                 "status": "ready",
@@ -1232,15 +1234,15 @@ struct ChiefOfStaffUITests {
         await startLoad(harness, "19:05") { st in
             st.discovery = TodayCore.Discovery(
                 present: TodayKinds.linkable,
-                attachmentKind: "~/prep/attachment",
-                playbookKind: "~/prep/playbook"
+                attachmentKind: "mneme.rxtx.dev/assistant/attachment",
+                playbookKind: "mneme.rxtx.dev/assistant/playbook"
             )
             st.linked.records[RecordFold.key(existingBrief.kind, existingBrief.id)] = existingBrief
         }
         harness.clearTrace()
         await harness.send(.runAttachment(id: "att-day-20261119", version: 4))
         let entries = startWrites(harness).flatMap(\.entries)
-        let entry = try #require(entries.first { $0.kind == "~/prep/attachment" && $0.recordID == "att-day-20261119" })
+        let entry = try #require(entries.first { $0.kind == "mneme.rxtx.dev/assistant/attachment" && $0.recordID == "att-day-20261119" })
         #expect(entry.properties?["status"] == .string("requested"))
         #expect(entry.properties?["updatedAt"] != nil)
     }
@@ -1274,7 +1276,7 @@ struct ChiefOfStaffUITests {
         )
         let preJosh = Record(
             id: "att-pre-josh",
-            kind: "~/prep/attachment",
+            kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "target": .string("\(evtKind)/gcal-event-josh-debrief"),
                 "phase": "pre",
@@ -1294,7 +1296,7 @@ struct ChiefOfStaffUITests {
         )
         let postJosh = Record(
             id: "att-post-josh",
-            kind: "~/prep/attachment",
+            kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "target": .string("\(evtKind)/gcal-event-josh-debrief"),
                 "phase": "post",
@@ -1306,7 +1308,7 @@ struct ChiefOfStaffUITests {
         )
         let unloadedPast = Record(
             id: "att-unloaded-past",
-            kind: "~/prep/attachment",
+            kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "target": .string("\(evtKind)/gcal-event-unloaded"),
                 "phase": "post",
@@ -1318,7 +1320,7 @@ struct ChiefOfStaffUITests {
         )
         let unloadedUpcoming = Record(
             id: "att-unloaded-upcoming",
-            kind: "~/prep/attachment",
+            kind: "mneme.rxtx.dev/assistant/attachment",
             properties: [
                 "target": .string("\(evtKind)/gcal-event-unloaded-upcoming"),
                 "phase": "pre",
@@ -1375,8 +1377,8 @@ struct ChiefOfStaffUITests {
         // Stale past waiting attachments (>6h) are excluded from Upcoming automations, while upcoming queued attachments remain.
         #expect(app.island.now.queuedAttachments.first { $0.id == "att-unloaded-past" } == nil)
         let decodedPast = try #require(app.island.attachments.first { $0.id == "att-unloaded-past" })
-        #expect(decodedPast.path == "~/prep/attachment/att-unloaded-past")
+        #expect(decodedPast.path == "mneme.rxtx.dev/assistant/attachment/att-unloaded-past")
         let decodedUpcoming = try #require(app.island.now.queuedAttachments.first { $0.id == "att-unloaded-upcoming" })
-        #expect(decodedUpcoming.path == "~/prep/attachment/att-unloaded-upcoming")
+        #expect(decodedUpcoming.path == "mneme.rxtx.dev/assistant/attachment/att-unloaded-upcoming")
     }
 }

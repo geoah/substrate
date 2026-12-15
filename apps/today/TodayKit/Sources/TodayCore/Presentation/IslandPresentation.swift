@@ -623,7 +623,7 @@ public struct LinkedAgentThread: Codable, Equatable, Hashable, Sendable, Identif
     }
 }
 
-/// Inline pre/post-meeting context merged from `today/dossier` and `~/prep/attachment` records.
+/// Inline pre/post-meeting context merged from `today/dossier` and `mneme.rxtx.dev/assistant/attachment` records.
 public struct MeetingInlineContext: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var badge: String?
@@ -675,7 +675,7 @@ public struct MeetingInlineContext: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// Inline task context merged from `today/session`s, `PrepBrief`, `~/prep/attachment`s,
+/// Inline task context merged from `today/session`s, `PrepBrief`, `mneme.rxtx.dev/assistant/attachment`s,
 /// origin/artifact links, and smart default executable actions.
 public struct TaskInlineContext: Codable, Equatable, Sendable, Identifiable {
     public static let mossThreadTitle = "Moss thread"
@@ -927,9 +927,9 @@ public struct IslandPresentation: Codable, Equatable, Sendable {
     public var meetingContexts: [String: MeetingInlineContext] = [:]
     /// Inline task contexts keyed by task ID.
     public var taskContexts: [String: TaskInlineContext] = [:]
-    /// All decoded contextual attachments (`~/prep/attachment`).
+    /// All decoded contextual attachments (`mneme.rxtx.dev/assistant/attachment`).
     public var attachments: [ContextAttachment] = []
-    /// All automation playbooks (`~/prep/playbook`).
+    /// All automation playbooks (`mneme.rxtx.dev/assistant/playbook`).
     public var playbooks: [Playbook] = []
     /// Whether `~/t3/start` is available on the server.
     public var canStartT3 = false

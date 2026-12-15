@@ -283,6 +283,11 @@ func cataloguesAtConsole(t *testing.T, fixture string) *catalog.Catalog {
 	if err := os.CopyFS(dir, kinds.Served()); err != nil {
 		t.Fatal(err)
 	}
+	// The old consoles predate the Health lab views. The fixture supplies
+	// the complete view set those binaries understood.
+	if err := os.Remove(filepath.Join(dir, vocabulary.AuthorityPublisher, "health", "lab_views.yaml")); err != nil {
+		t.Fatal(err)
+	}
 	raw, err := os.ReadFile(filepath.Join(fixture, "health-views.yaml"))
 	if err != nil {
 		t.Fatal(err)

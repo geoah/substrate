@@ -267,7 +267,7 @@ public struct UpdatesPage: Codable, Equatable, Sendable {
     public var groups: [Group]
     /// Living briefs and deltas/proposals per project (populated independently of digest recency).
     public var projectStatuses: [ProjectStatus] = []
-    /// Emergent unfiled fires brief (`~/prep/projectbrief`, `id == "emergent"`), surfaced in Updates.
+    /// Emergent unfiled fires brief (`mneme.rxtx.dev/assistant/projectbrief`, `id == "emergent"`), surfaced in Updates.
     public var emergentBrief: ProjectBrief? = nil
     /// Suggested tasks and reconciler patch suggestions without an assigned project.
     public var unfiledProposals: [ProjectStatus.Proposal] = []
@@ -570,7 +570,7 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
     public var timeline: [TimelineLine]
     /// "Ask Moss about this project": one line that opens its conversation.
     public var moss: MossBox?
-    /// Chief of Staff living project brief (`~/prep/projectbrief`), if available.
+    /// Chief of Staff living project brief (`mneme.rxtx.dev/assistant/projectbrief`), if available.
     public var livingBrief: ProjectBrief? = nil
     /// Button that requests a refresh of the living project brief.
     public var refreshBrief: ButtonPresentation? = nil

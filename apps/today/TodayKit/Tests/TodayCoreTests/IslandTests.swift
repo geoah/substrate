@@ -1540,7 +1540,7 @@ struct TaskActionTests {
     @Test(arguments: [true, false]) func reviewRechecksTheEvidenceBeforeOneSubmission(current: Bool) async throws {
         let clock = TestClock(now: TodayFixtures.at("11:30"))
         let transport = StubTransport()
-        let check = "/api/v1/substrate.reamde.dev/core/function/~%2Fprep%2Ftaskcontext/call"
+        let check = "/api/v1/substrate.reamde.dev/core/function/mneme.rxtx.dev%2Fassistant%2Ftaskcontext/call"
         let post = "/api/v1/substrate.reamde.dev/core/function/providers.substrate.reamde.dev%2Fgithub%2Fsubmitreview/call"
         let sha = String(repeating: "a", count: 40)
         let path = "providers.substrate.reamde.dev/github/pullrequest/fix"
@@ -1565,14 +1565,15 @@ struct TaskActionTests {
         let harness = ControllerHarness(TodayFixtures.app, clock: clock, environment: env, performsEffects: false)
         await startLoad(harness, "11:30") { state in
             state.discovery = TodayCore.Discovery(
-                present: TodayKinds.linkable, attachmentKind: "~/prep/attachment",
+                present: TodayKinds.linkable, attachmentKind: "mneme.rxtx.dev/assistant/attachment",
                 actionFunctions: [
-                    TodayKinds.githubRefresh: .init(id: TodayKinds.githubRefresh), "~/prep/taskcontext": .init(id: "~/prep/taskcontext"),
+                    TodayKinds.githubRefresh: .init(id: TodayKinds.githubRefresh),
+                    "mneme.rxtx.dev/assistant/taskcontext": .init(id: "mneme.rxtx.dev/assistant/taskcontext"),
                     TodayKinds.githubSubmitReview: .init(id: TodayKinds.githubSubmitReview, approval: "required"),
                 ])
             state.linked.records[target] = Record(id: "fix", kind: TodayKinds.task, properties: ["name": "Review the fix", "status": "open"], version: 2)
-            state.linked.records["~/prep/attachment/work-fix"] = Record(
-                id: "work-fix", kind: "~/prep/attachment",
+            state.linked.records["mneme.rxtx.dev/assistant/attachment/work-fix"] = Record(
+                id: "work-fix", kind: "mneme.rxtx.dev/assistant/attachment",
                 properties: [
                     "target": .string(target), "phase": "live", "status": "ready", "badge": "Ready",
                     "links": [["id": "fix", "kind": "pr", "record": .string(path), "url": .string(url), "subtitle": "Open"]],
@@ -1660,7 +1661,12 @@ struct TaskProviderTests {
             properties: [
                 "model": "Beam-1.0-501B-A23B", "provider": ["ref": "substrate.reamde.dev/llm/provider/reflection"],
                 "permissions": [
-                    "reads": ["kinds": [["ref": .string("\(TodayKinds.kind)/\(TodayKinds.task)")], ["ref": .string("\(TodayKinds.kind)/~/prep/attachment")]]]
+                    "reads": [
+                        "kinds": [
+                            ["ref": .string("\(TodayKinds.kind)/\(TodayKinds.task)")],
+                            ["ref": .string("\(TodayKinds.kind)/mneme.rxtx.dev/assistant/attachment")],
+                        ]
+                    ]
                 ],
                 "tools": [["function": ["ref": .string("\(TodayKinds.function)/\(TodayKinds.authority)/core/query")]]],
                 "toolsFrom": [["mcp": "worker", "tools": ["sandbox_info", "run_script"]]],
@@ -1758,7 +1764,9 @@ struct TaskProviderTests {
             id: mode.agentID, kind: "\(TodayKinds.authority)/core/agent",
             properties: [
                 "model": "Beam-1.0-501B-A23B", "provider": "substrate.reamde.dev/llm/provider/reflection",
-                "permissions": ["reads": ["kinds": [.string("\(TodayKinds.kind)/\(TodayKinds.task)"), .string("\(TodayKinds.kind)/~/prep/attachment")]]],
+                "permissions": [
+                    "reads": ["kinds": [.string("\(TodayKinds.kind)/\(TodayKinds.task)"), .string("\(TodayKinds.kind)/mneme.rxtx.dev/assistant/attachment")]]
+                ],
                 "tools": [["function": .string("\(TodayKinds.function)/\(TodayKinds.authority)/core/query")]],
                 "toolsFrom": [["mcp": "builds", "tools": .array(names)]],
             ], version: 1)
@@ -1896,12 +1904,12 @@ struct TaskProviderTests {
         ] {
             let stub = StubTransport()
             stub.on(
-                "GET", "/api/v1/substrate.reamde.dev/core/kind/~%2Fprep%2Fattachment",
-                json: #"{"kind":"substrate.reamde.dev/core/kind","id":"~/prep/attachment","properties":{}}"#)
+                "GET", "/api/v1/substrate.reamde.dev/core/kind/mneme.rxtx.dev%2Fassistant%2Fattachment",
+                json: #"{"kind":"substrate.reamde.dev/core/kind","id":"mneme.rxtx.dev/assistant/attachment","properties":{}}"#)
             stub.on(
-                "GET", "/api/v1/substrate.reamde.dev/core/agent/~%2Fprep%2Finvestigator",
+                "GET", "/api/v1/substrate.reamde.dev/core/agent/mneme.rxtx.dev%2Fassistant%2Finvestigator",
                 json: """
-                    {"id":"~/prep/investigator","kind":"substrate.reamde.dev/core/agent","properties":{
+                    {"id":"mneme.rxtx.dev/assistant/investigator","kind":"substrate.reamde.dev/core/agent","properties":{
                       "provider":{"ref":"substrate.reamde.dev/llm/provider/\(provider)"},"model":"\(model)",
                       "tools":[{"function":{"ref":"substrate.reamde.dev/core/function/substrate.reamde.dev/core/query"}}]}}
                     """)

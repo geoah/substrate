@@ -1,7 +1,7 @@
 # The `labs` catalogue: blood tests and what a lab reports (decision record
 # 0192). A lab report and its results are typed kinds, and a result binds
 # core's `observed(single)` beside its own properties, so the observed index
-# reads it like any observation. The 22 lab metrics (metrics.yaml, ids
+# reads it like any observation. The 22 lab metrics (Health lab_metrics.yaml, ids
 # `labs/<name>`) and the analytes that say how each one converts between unit
 # systems (metrics_analytes.yaml) are data, and `convertlab` writes a result
 # in the paired unit system too.
@@ -18,7 +18,8 @@ data:
   # 1: the lab half of the health sample at its version 8 (analyte,
   # labreport, labresult, convertlab and the lab metrics, renamed from
   # `health/<name>` to `labs/<name>`).
-  version: 1
+  # 2: Health supplies the shared metric definitions.
+  version: 2
 ---
 # ---- the bundle document: the install unit ------------------------------------
 # Kinds, one function and the lab metrics and analytes as data. The record
@@ -36,6 +37,8 @@ data:
     and each result converted between mmol/L and mg/dL.
   requires:
     - substrate.reamde.dev/health
+  requiresAtLeast:
+    substrate.reamde.dev/health: 4
   installs:
     - substrate.reamde.dev/labs/analyte
     - substrate.reamde.dev/labs/labreport

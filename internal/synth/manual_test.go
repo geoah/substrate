@@ -16,19 +16,19 @@ import (
 // The kinds the manual records are, the first-party ones every repository
 // names the same way (decision record 0192).
 const (
-	labResultKind   = "substrate.reamde.dev/labs/labresult"
+	labResultKind   = "substrate.reamde.dev/health/labresult"
 	observationKind = "substrate.reamde.dev/observations/observation"
 	sourceKind      = "substrate.reamde.dev/observations/source"
 	metricPath      = "substrate.reamde.dev/observations/metric/"
 )
 
 // catalogueCodes is every code each shipped metric lists, by metric id, from
-// the health and labs catalogues.
+// the Health catalogue.
 func catalogueCodes(t *testing.T) map[string]map[string]bool {
 	t.Helper()
 	out := map[string]map[string]bool{}
-	for _, pkg := range []string{"health", "labs"} {
-		raw, err := os.ReadFile(filepath.Join("..", "..", "kinds", "substrate.reamde.dev", pkg, "metrics.yaml"))
+	for _, file := range []string{"metrics.yaml", "lab_metrics.yaml"} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "kinds", "substrate.reamde.dev", "health", file))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -81,7 +81,7 @@ func manualDocs(t *testing.T, o Options) []map[string]any {
 	}
 }
 
-// The hand-entered records in the shapes the labs catalogue declares: a lab
+// The hand-entered records in the shapes Health declares: a lab
 // result's code is one its metric lists, each reference range bound a
 // quantity, a US panel in mg/dL on the mass twins for convertlab to bridge,
 // and the hotel weigh-in held for the day like the catalogue's body gauges.
@@ -98,7 +98,7 @@ func TestManualWritesTheLabsCataloguesShapes(t *testing.T) {
 			results++
 			metric := strings.TrimPrefix(props["metric"].(map[string]any)["ref"].(string), metricPath)
 			if !strings.HasPrefix(metric, "labs/") {
-				t.Errorf("%s is a lab result on %s, outside the labs catalogue", id, metric)
+				t.Errorf("%s is a lab result on %s, outside the lab metric namespace", id, metric)
 			}
 			code := props["coding"].(map[string]any)["code"].(string)
 			if !codes[metric][code] {
@@ -130,7 +130,7 @@ func TestManualWritesTheLabsCataloguesShapes(t *testing.T) {
 				t.Errorf("the hotel weigh-in %s is on %v, want health/body_mass", id, ref)
 			}
 		default:
-			if kind != sourceKind && kind != "substrate.reamde.dev/labs/labreport" {
+			if kind != sourceKind && kind != "substrate.reamde.dev/health/labreport" {
 				t.Errorf("%s is a %s, which the manual records never are", id, kind)
 			}
 		}

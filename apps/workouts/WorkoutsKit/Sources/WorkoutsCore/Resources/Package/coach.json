@@ -1,6 +1,6 @@
 {
   "package": "substrate.reamde.dev/trainingcoach",
-  "version": 7,
+  "version": 8,
   "documents": [
     {
       "kind": "substrate.reamde.dev/core/package",
@@ -10,7 +10,7 @@
       "data": {
         "authority": "substrate.reamde.dev",
         "package": "trainingcoach",
-        "version": 7
+        "version": 8
       }
     },
     {
@@ -23,9 +23,11 @@
         "package": "trainingcoach",
         "description": "Your workout coach: an AI agent that reads your training and health data, remembers your answers and writes routines you agree to. Installed by Substrate Workouts.",
         "requires": [
+          "substrate.reamde.dev/health",
           "substrate.reamde.dev/training"
         ],
         "requiresAtLeast": {
+          "substrate.reamde.dev/health": 4,
           "substrate.reamde.dev/training": 2
         },
         "inputs": {
@@ -102,7 +104,18 @@
               "substrate.reamde.dev/observations/source",
               "substrate.reamde.dev/observations/sourcelink",
               "substrate.reamde.dev/observations/trace",
-              "substrate.reamde.dev/clinical/*"
+              "substrate.reamde.dev/health/patient",
+              "substrate.reamde.dev/health/organization",
+              "substrate.reamde.dev/health/encounter",
+              "substrate.reamde.dev/health/condition",
+              "substrate.reamde.dev/health/allergy",
+              "substrate.reamde.dev/health/immunization",
+              "substrate.reamde.dev/health/medicationrequest",
+              "substrate.reamde.dev/health/medicationdispense",
+              "substrate.reamde.dev/health/appointment",
+              "substrate.reamde.dev/health/referral",
+              "substrate.reamde.dev/health/document",
+              "substrate.reamde.dev/health/communication"
             ],
             "budgets": {
               "calls": 40,

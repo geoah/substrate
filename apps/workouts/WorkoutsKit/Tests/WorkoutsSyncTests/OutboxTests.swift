@@ -295,7 +295,7 @@ struct SignInTests {
         let coach = try PackageManifest.coach()
         #expect(
             manifest.details.map { "\($0.package ?? "")@\($0.version ?? 0)" } == [
-                "substrate.reamde.dev/health@1", "\(training.package)@\(training.version)", "\(coach.package)@\(coach.version)",
+                "substrate.reamde.dev/health@4", "\(training.package)@\(training.version)", "\(coach.package)@\(coach.version)",
             ])
         #expect(training.version >= 4 && coach.version >= 2)
         #expect(manifest.details.allSatisfy { $0.type == AuthorizationDetail.Types.package && !$0.optional })
