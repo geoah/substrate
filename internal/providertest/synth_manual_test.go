@@ -1,9 +1,9 @@
 package providertest
 
 // The contract between internal/synth's hand-entered records and the shipped
-// labs catalogue (decision record 0192): every document of `labs.yaml`
-// written as `load` writes it, then the catalogue's own `labs-on-labresult`
-// trigger runs `convertlab`, which writes each lab result on a paired metric
+// Health catalogue (decision record 0192): every document of `labs.yaml`
+// written as `load` writes it, then the catalogue's own `health-on-labresult`
+// trigger runs `convertresult`, which writes each lab result on a paired metric
 // in the other unit system. A change to the lab result's shape, to a
 // metric's codes, or to an analyte pair that the emitter does not follow
 // fails here.
@@ -23,8 +23,8 @@ import (
 )
 
 const (
-	labResult  = labsPackage + "/labresult"
-	labAnalyte = labsPackage + "/analyte"
+	labResult  = healthPackage + "/labresult"
+	labAnalyte = healthPackage + "/analyte"
 )
 
 func TestSynthManualRecordsLandAndConvert(t *testing.T) {
@@ -38,9 +38,9 @@ func TestSynthManualRecordsLandAndConvert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The labs catalogue through the catalog's door, which brings health.
+	// Installing labconversion brings Health and the analyte definitions.
 	_, ds := newCoreDataset(t)
-	installShipped(t, ds, labsPackage)
+	installShipped(t, ds, "substrate.reamde.dev/labconversion")
 
 	// Every document, in file order, as `synth load` writes it.
 	dec := yaml.NewDecoder(bytes.NewReader(out.Files[0].Body))
