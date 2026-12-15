@@ -9,7 +9,7 @@ import { extendLibrary, mergePromptOptions } from "./libraryHelpers"
 import { LIBRARY_META } from "./libraryMeta"
 import { DASHBOARD_DARK_THEME, DASHBOARD_LIGHT_THEME } from "./theme"
 
-// OpenUI's functions, which only its page library ships: the clock and
+// Extra functions from OpenUI's page library: the clock and
 // calendar (@Today, @AddDays, @DaysBetween), grouping rows (@GroupBy,
 // @Bucket, @Between) and text (@Format, @Plural). A library takes
 // functions beside its components, so the dashboard library is extended
@@ -71,6 +71,7 @@ const dashboards = extendLibrary(
 // Substrate Apps' own record-reading rules. Filtering them keeps the prompt
 // under the 64 KiB agent limit cleanly.
 const NOT_FOR_DASHBOARDS = [
+  "A date filter's $variable holds",
   "Without a data tool,",
   "Previous values are the same measure",
   "With a data tool,",

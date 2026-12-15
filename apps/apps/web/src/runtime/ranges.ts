@@ -11,7 +11,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/
 const PRESET = /^(\d{1,4})([dwmy])$/
 
 const SPELLING =
-  'range takes a preset counted back from today ("7d", "30d", "12m", "1y", "ytd", "mtd", "today"), two days as "2026-01-01..2026-01-31", or "all"'
+  'range takes a preset counted back from today ("7d", "30d", "12m", "1y", "ytd", "mtd", "qtd", "today", "yesterday"), two days as "2026-01-01..2026-01-31", or "all"'
 
 function iso(day: Date): string {
   const y = day.getFullYear()
@@ -62,6 +62,17 @@ export function resolveRange(range: unknown, today: Date): DayRange | null {
   if (text === "all") return null
   const end = iso(today)
   if (text === "today") return { from: end, to: end }
+  if (text === "yesterday") {
+    const day = iso(plusDays(today, -1))
+    return { from: day, to: day }
+  }
+  if (text === "qtd") {
+    const month = today.getMonth()
+    return {
+      from: iso(new Date(today.getFullYear(), month - (month % 3), 1)),
+      to: end,
+    }
+  }
   if (text === "ytd") return { from: `${today.getFullYear()}-01-01`, to: end }
   if (text === "mtd") return { from: `${end.slice(0, 8)}01`, to: end }
   const preset = PRESET.exec(text)
