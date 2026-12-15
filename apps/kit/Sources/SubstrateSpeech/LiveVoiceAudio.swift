@@ -167,9 +167,9 @@ public final class LiveVoiceAudioEngine: @unchecked Sendable {
 
     public func playedMs() -> Int {
         lock.lock()
-        let start = playbackStart ?? 0
+        let start = playbackStart
         lock.unlock()
-        guard let now = playerSampleTime() else { return 0 }
+        guard let start, let now = playerSampleTime() else { return 0 }
         return Int(max(0, now - start) * 1000 / 24000)
     }
 

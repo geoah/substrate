@@ -73,9 +73,10 @@ type sonioxSession struct {
 	outputRate int
 	now        func() time.Time
 
-	outputs         []*sonioxOutputTracker
-	canceledIDs     map[int]bool
-	lastAudioSentAt time.Time
+	outputs          []*sonioxOutputTracker
+	canceledIDs      map[int]bool
+	lastAudioSentAt  time.Time
+	hasActiveHearing bool
 }
 
 func dialSoniox(ctx context.Context, cfg Config) (*sonioxSession, error) {
@@ -691,14 +692,24 @@ func (s *sonioxSession) readLoop() {
 func (s *sonioxSession) dispatchInbound(env *sonioxInbound) (stop bool) {
 	switch env.Type {
 	case "user_hearing":
+		text := env.Final + env.Nonfinal
+		if text == "" {
+			if !s.hasActiveHearing {
+				return false
+			}
+			s.hasActiveHearing = false
+		} else {
+			s.hasActiveHearing = true
+		}
 		s.emit(Event{
 			Kind:    EventInputTranscript,
-			Text:    env.Final + env.Nonfinal,
+			Text:    text,
 			Final:   false,
 			Replace: true,
 		})
 
 	case "user_input":
+		s.hasActiveHearing = false
 		if env.Typed {
 			return false
 		}

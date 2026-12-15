@@ -457,3 +457,69 @@ func TestSonioxAudioChunkingAndErrorToolResult(t *testing.T) {
 		t.Fatalf("expected error-only tool_result, got %v", gotToolErr)
 	}
 }
+
+func TestSonioxEmptyUserHearingSuppression(t *testing.T) {
+	newSession := func() *sonioxSession {
+		return &sonioxSession{
+			events:      make(chan Event, 16),
+			done:        make(chan struct{}),
+			canceledIDs: map[int]bool{},
+		}
+	}
+	drain := func(s *sonioxSession) []Event {
+		var out []Event
+		for {
+			select {
+			case ev := <-s.events:
+				out = append(out, ev)
+			default:
+				return out
+			}
+		}
+	}
+
+	t.Run("trailing empty user_hearing after user_input is suppressed", func(t *testing.T) {
+		s := newSession()
+		s.dispatchInbound(&sonioxInbound{Type: "user_hearing", Nonfinal: "Hey"})
+		s.dispatchInbound(&sonioxInbound{Type: "user_input", Text: "Hey", Typed: false})
+		s.dispatchInbound(&sonioxInbound{Type: "user_hearing", Final: "", Nonfinal: ""})
+
+		got := drain(s)
+		if len(got) != 2 {
+			t.Fatalf("expected 2 events, got %d: %+v", len(got), got)
+		}
+		if got[0].Kind != EventInputTranscript || got[0].Text != "Hey" || got[0].Final || !got[0].Replace {
+			t.Fatalf("unexpected first event: %+v", got[0])
+		}
+		if got[1].Kind != EventInputTranscript || got[1].Text != "Hey" || !got[1].Final || !got[1].Replace {
+			t.Fatalf("unexpected second event: %+v", got[1])
+		}
+	})
+
+	t.Run("idle empty user_hearing emits nothing", func(t *testing.T) {
+		s := newSession()
+		s.dispatchInbound(&sonioxInbound{Type: "user_hearing"})
+		s.dispatchInbound(&sonioxInbound{Type: "user_hearing"})
+		if got := drain(s); len(got) != 0 {
+			t.Fatalf("expected no events, got %+v", got)
+		}
+	})
+
+	t.Run("retracted false start emits one empty clear and drops repeats", func(t *testing.T) {
+		s := newSession()
+		s.dispatchInbound(&sonioxInbound{Type: "user_hearing", Nonfinal: "uh"})
+		s.dispatchInbound(&sonioxInbound{Type: "user_hearing"})
+		s.dispatchInbound(&sonioxInbound{Type: "user_hearing"})
+
+		got := drain(s)
+		if len(got) != 2 {
+			t.Fatalf("expected 2 events, got %d: %+v", len(got), got)
+		}
+		if got[0].Text != "uh" || got[0].Final || !got[0].Replace {
+			t.Fatalf("unexpected first event: %+v", got[0])
+		}
+		if got[1].Kind != EventInputTranscript || got[1].Text != "" || got[1].Final || !got[1].Replace {
+			t.Fatalf("unexpected second event: %+v", got[1])
+		}
+	})
+}
