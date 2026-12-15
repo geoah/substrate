@@ -234,9 +234,7 @@ describe("VoiceClient", () => {
       playbackRms: 0.2,
       captureRms: 0.01,
     })
-    expect(
-      JSON.parse(fakeWS.sent[fakeWS.sent.length - 1] as string)
-    ).toEqual({
+    expect(JSON.parse(fakeWS.sent[fakeWS.sent.length - 1] as string)).toEqual({
       type: "playback.position",
       epoch: 1,
       playedMs: 120,
@@ -258,9 +256,7 @@ describe("VoiceClient", () => {
       playbackRms: 0,
       captureRms: 0,
     })
-    expect(
-      JSON.parse(fakeWS.sent[fakeWS.sent.length - 1] as string)
-    ).toEqual({
+    expect(JSON.parse(fakeWS.sent[fakeWS.sent.length - 1] as string)).toEqual({
       type: "playback.position",
       epoch: 1,
       playedMs: 480,
