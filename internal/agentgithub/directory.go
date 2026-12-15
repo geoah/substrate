@@ -9,7 +9,9 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // ValidDirectory limits a grant to one existing directory, outside
@@ -17,6 +19,26 @@ import (
 func ValidDirectory(name string) bool {
 	first, _, _ := strings.Cut(name, "/")
 	return ValidPath(name) && !strings.EqualFold(first, ".github") && strings.Count(name, "/") < 8
+}
+
+// ValidEditablePath permits regular paths outside `.github`.
+func ValidEditablePath(name string) bool {
+	first, _, _ := strings.Cut(name, "/")
+	return ValidPath(name) && !strings.EqualFold(first, ".github")
+}
+
+// NormalizeEditableScope maps "." to "" (repository root scope).
+func NormalizeEditableScope(dir string) string {
+	if dir == "." {
+		return ""
+	}
+	return dir
+}
+
+// ValidEditableScope accepts "" / "." (full repository) or a valid subdirectory.
+func ValidEditableScope(dir string) bool {
+	norm := NormalizeEditableScope(dir)
+	return norm == "" || ValidDirectory(norm)
 }
 
 // PublishDirectory binds a proposal to the approval shown in chat. Both
@@ -54,23 +76,55 @@ func (c *Client) PublishDirectory(ctx context.Context, dir string, p Patch, revi
 	return c.publish(ctx, p.Task, p.SHA, before, after, title, body, dir)
 }
 
-// PublishDirectoryDelta applies a reviewed Delta against dir without requiring
-// unchanged files in the broker payload.
+// PublishDirectoryDelta applies a reviewed Delta against dir (or "" / "." for
+// full repository root) without requiring unchanged files in the broker payload.
 func (c *Client) PublishDirectoryDelta(ctx context.Context, dir string, d Delta, review, title, body string) (PullRequest, error) {
-	if !ValidDirectory(dir) || d.Repository != c.repository || d.Base != c.base || !d.Verified ||
-		len(d.OutputDigest) != 64 || !commitID.MatchString(d.OriginalTreeSHA) ||
-		(len(d.Changed) == 0 && len(d.Deleted) == 0) {
-		return PullRequest{}, errors.New("invalid or unverified GitHub proposal")
-	}
-	if _, err := hex.DecodeString(d.OutputDigest); err != nil {
-		return PullRequest{}, errors.New("invalid check digest")
-	}
 	if err := c.validatePublishInputs(d.Task, d.SHA, title, body); err != nil {
 		return PullRequest{}, err
 	}
-	if expected, err := d.Review(); err != nil || review != expected {
-		return PullRequest{}, errors.New("GitHub proposal differs from the approved patch")
+	normDir, rootAfter, baseTree, subtreeSHA, specs, err := c.prepareDeltaPublication(ctx, dir, d, review)
+	if err != nil {
+		return PullRequest{}, err
 	}
+	p := publication{
+		branch: "substrate/" + d.Task, parent: d.SHA, tree: rootAfter,
+		directory: normDir, baseTree: baseTree,
+	}
+	return c.publishTree(ctx, d.SHA, p, subtreeSHA, specs, title, body)
+}
+
+// UpdateDirectoryDelta appends one commit from a verified Delta to the open PR.
+func (c *Client) UpdateDirectoryDelta(ctx context.Context, dir string, d Delta, expectedHead, review, message string) (PullRequest, error) {
+	if err := c.validateUpdateInputs(d.Task, d.SHA, expectedHead, message); err != nil {
+		return PullRequest{}, err
+	}
+	normDir, rootAfter, baseTree, subtreeSHA, specs, err := c.prepareDeltaPublication(ctx, dir, d, review)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	return c.updateBranchTree(ctx, d.Task, d.SHA, expectedHead, normDir, baseTree, rootAfter, subtreeSHA, specs, message)
+}
+
+func (c *Client) prepareDeltaPublication(ctx context.Context, dir string, d Delta, review string) (normDir, rootAfter, baseTree, subtreeSHA string, specs []treeSpec, err error) {
+	normDir = NormalizeEditableScope(dir)
+	if !ValidEditableScope(normDir) || d.Repository != c.repository || d.Base != c.base || !d.Verified ||
+		len(d.OutputDigest) != 64 || !commitID.MatchString(d.OriginalTreeSHA) ||
+		(len(d.Changed) == 0 && len(d.Deleted) == 0) {
+		return "", "", "", "", nil, errors.New("invalid or unverified GitHub proposal")
+	}
+	if _, err := hex.DecodeString(d.OutputDigest); err != nil {
+		return "", "", "", "", nil, errors.New("invalid check digest")
+	}
+	if expected, err := d.Review(); err != nil || review != expected {
+		return "", "", "", "", nil, errors.New("GitHub proposal differs from the approved patch")
+	}
+	if normDir == "" {
+		return c.prepareRootDelta(ctx, d)
+	}
+	return c.prepareScopedDelta(ctx, normDir, d)
+}
+
+func (c *Client) prepareScopedDelta(ctx context.Context, dir string, d Delta) (normDir, rootAfter, baseTree, subtreeSHA string, specs []treeSpec, err error) {
 	strip := func(src Files) (Files, error) {
 		out := make(Files, len(src))
 		for name, file := range src {
@@ -84,46 +138,46 @@ func (c *Client) PublishDirectoryDelta(ctx context.Context, dir string, d Delta,
 	}
 	origChanged, err := strip(d.OriginalChanged)
 	if err != nil {
-		return PullRequest{}, err
+		return "", "", "", "", nil, err
 	}
 	changed, err := strip(d.Changed)
 	if err != nil {
-		return PullRequest{}, err
+		return "", "", "", "", nil, err
 	}
 	deleted := make([]string, 0, len(d.Deleted))
 	for _, name := range d.Deleted {
 		local, ok := strings.CutPrefix(name, dir+"/")
 		if !ok || !ValidPath(name) {
-			return PullRequest{}, errors.New("path outside GitHub grant")
+			return "", "", "", "", nil, errors.New("path outside GitHub grant")
 		}
 		deleted = append(deleted, local)
 	}
 	parent, err := c.getCommit(ctx, d.SHA)
 	if err != nil {
-		return PullRequest{}, err
+		return "", "", "", "", nil, err
 	}
 	dirTree, err := c.directoryTreeSHA(ctx, parent.Tree.SHA, dir)
 	if err != nil {
-		return PullRequest{}, err
+		return "", "", "", "", nil, err
 	}
 	if dirTree != d.OriginalTreeSHA {
-		return PullRequest{}, errors.New("GitHub checkout does not match the pinned directory")
+		return "", "", "", "", nil, errors.New("GitHub checkout does not match the pinned directory")
 	}
 	baseLeaves, baseSizes, err := c.recursiveTreeLeaves(ctx, d.OriginalTreeSHA, dir+"/")
 	if err != nil {
-		return PullRequest{}, err
+		return "", "", "", "", nil, err
 	}
 	for local, orig := range origChanged {
 		baseLeaf, ok := baseLeaves[local]
 		if !ok || baseLeaf.mode != orig.mode() || !bytes.Equal(baseLeaf.blobSHA, objectID("blob", orig.Data)) {
-			return PullRequest{}, errors.New("GitHub checkout does not match the reviewed preimage")
+			return "", "", "", "", nil, errors.New("GitHub checkout does not match the reviewed preimage")
 		}
 	}
 	afterLeaves := maps.Clone(baseLeaves)
 	afterSizes := maps.Clone(baseSizes)
 	for _, local := range deleted {
 		if _, ok := afterLeaves[local]; !ok {
-			return PullRequest{}, errors.New("deleted file missing in GitHub checkout")
+			return "", "", "", "", nil, errors.New("deleted file missing in GitHub checkout")
 		}
 		delete(afterLeaves, local)
 		delete(afterSizes, local)
@@ -131,32 +185,32 @@ func (c *Client) PublishDirectoryDelta(ctx context.Context, dir string, d Delta,
 	for local, file := range changed {
 		if _, had := origChanged[local]; !had {
 			if _, exists := baseLeaves[local]; exists {
-				return PullRequest{}, errors.New("changed file missing preimage")
+				return "", "", "", "", nil, errors.New("changed file missing preimage")
 			}
 		}
 		afterLeaves[local] = treeLeaf{mode: file.mode(), blobSHA: objectID("blob", file.Data)}
 		afterSizes[local] = len(file.Data)
 	}
 	if len(afterLeaves) == 0 || len(afterLeaves) > MaxFiles {
-		return PullRequest{}, errors.New("invalid or empty workspace tree")
+		return "", "", "", "", nil, errors.New("invalid or empty workspace tree")
 	}
 	totalBytes := 0
 	for local, size := range afterSizes {
 		totalBytes += size
 		if size > MaxFileBytes || totalBytes > MaxTotalBytes {
-			return PullRequest{}, errors.New("workspace exceeds the file or total byte limit")
+			return "", "", "", "", nil, errors.New("workspace exceeds the file or total byte limit")
 		}
 		for ancestor := path.Dir(local); ancestor != "."; ancestor = path.Dir(ancestor) {
 			if _, conflict := afterLeaves[ancestor]; conflict {
-				return PullRequest{}, errors.New("file and directory paths overlap")
+				return "", "", "", "", nil, errors.New("file and directory paths overlap")
 			}
 		}
 	}
 	afterSubtree := treeIDLeaves(afterLeaves)
 	if afterSubtree == d.OriginalTreeSHA {
-		return PullRequest{}, errors.New("the reviewed change is empty")
+		return "", "", "", "", nil, errors.New("the reviewed change is empty")
 	}
-	specs := make([]treeSpec, 0, len(afterLeaves))
+	specs = make([]treeSpec, 0, len(afterLeaves))
 	for _, local := range slices.Sorted(maps.Keys(afterLeaves)) {
 		leaf := afterLeaves[local]
 		file, edited := changed[local]
@@ -174,15 +228,255 @@ func (c *Client) PublishDirectoryDelta(ctx context.Context, dir string, d Delta,
 			file:       file,
 		})
 	}
-	rootAfter, err := c.replaceDirectory(ctx, parent.Tree.SHA, dir, d.OriginalTreeSHA, afterSubtree)
+	rootAfter, err = c.replaceDirectory(ctx, parent.Tree.SHA, dir, d.OriginalTreeSHA, afterSubtree)
 	if err != nil {
-		return PullRequest{}, err
+		return "", "", "", "", nil, err
 	}
-	p := publication{
-		branch: "substrate/" + d.Task, parent: d.SHA, tree: rootAfter,
-		directory: dir, baseTree: parent.Tree.SHA,
+	return dir, rootAfter, parent.Tree.SHA, afterSubtree, specs, nil
+}
+
+func validateEditableFiles(files Files) error {
+	if err := Validate(files); err != nil {
+		return err
 	}
-	return c.publishTree(ctx, d.SHA, p, afterSubtree, specs, title, body)
+	for name := range files {
+		if !ValidEditablePath(name) {
+			return errors.New("path outside GitHub grant")
+		}
+	}
+	return nil
+}
+
+func (c *Client) prepareRootDelta(ctx context.Context, d Delta) (normDir, rootAfter, baseTree, subtreeSHA string, specs []treeSpec, err error) {
+	if err := validateEditableFiles(d.OriginalChanged); err != nil {
+		return "", "", "", "", nil, err
+	}
+	if err := validateEditableFiles(d.Changed); err != nil {
+		return "", "", "", "", nil, err
+	}
+	if len(d.Deleted) > MaxFiles {
+		return "", "", "", "", nil, errors.New("too many deleted files")
+	}
+	deletedSet := make(map[string]bool, len(d.Deleted))
+	for _, name := range d.Deleted {
+		if !ValidEditablePath(name) || deletedSet[name] {
+			return "", "", "", "", nil, errors.New("invalid deleted path in GitHub grant")
+		}
+		deletedSet[name] = true
+		if _, has := d.Changed[name]; has {
+			return "", "", "", "", nil, errors.New("deleted file also present in changed files")
+		}
+		if _, had := d.OriginalChanged[name]; !had {
+			return "", "", "", "", nil, errors.New("deleted file missing preimage")
+		}
+	}
+	parent, err := c.getCommit(ctx, d.SHA)
+	if err != nil {
+		return "", "", "", "", nil, err
+	}
+	if parent.Tree.SHA != d.OriginalTreeSHA {
+		return "", "", "", "", nil, errors.New("GitHub checkout does not match the pinned directory")
+	}
+
+	treeCache := map[string]map[string]rawTreeEntry{}
+	readDir := func(treeSHA string) (map[string]rawTreeEntry, error) {
+		if cached, ok := treeCache[treeSHA]; ok {
+			return cached, nil
+		}
+		entries, err := c.readDirEntries(ctx, treeSHA)
+		if err != nil {
+			return nil, err
+		}
+		treeCache[treeSHA] = entries
+		return entries, nil
+	}
+
+	// Verify every preimage and ensure added paths do not overwrite existing blobs or dirs.
+	for name, orig := range d.OriginalChanged {
+		leaf, found, err := lookupTreeEntry(parent.Tree.SHA, name, readDir)
+		if err != nil {
+			return "", "", "", "", nil, err
+		}
+		if !found || leaf.mode != orig.mode() || !bytes.Equal(leaf.sha, objectID("blob", orig.Data)) {
+			return "", "", "", "", nil, errors.New("GitHub checkout does not match the reviewed preimage")
+		}
+	}
+	for name := range d.Changed {
+		if _, had := d.OriginalChanged[name]; had {
+			continue
+		}
+		_, found, err := lookupTreeEntry(parent.Tree.SHA, name, readDir)
+		if err != nil {
+			return "", "", "", "", nil, err
+		}
+		if found {
+			return "", "", "", "", nil, errors.New("changed file missing preimage")
+		}
+	}
+
+	afterHash, err := applySparseDelta(parent.Tree.SHA, d.Changed, d.Deleted, readDir)
+	if err != nil {
+		return "", "", "", "", nil, err
+	}
+	if len(afterHash) == 0 {
+		return "", "", "", "", nil, errors.New("invalid or empty workspace tree")
+	}
+	rootAfter = hex.EncodeToString(afterHash)
+	if rootAfter == parent.Tree.SHA {
+		return "", "", "", "", nil, errors.New("the reviewed change is empty")
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(d.Changed)) {
+		file := d.Changed[name]
+		orig, had := d.OriginalChanged[name]
+		blobSHA := objectID("blob", file.Data)
+		specs = append(specs, treeSpec{
+			path:       name,
+			mode:       file.mode(),
+			unchanged:  had && bytes.Equal(objectID("blob", orig.Data), blobSHA),
+			existingID: hex.EncodeToString(blobSHA),
+			file:       file,
+		})
+	}
+	for _, name := range slices.Sorted(slices.Values(d.Deleted)) {
+		specs = append(specs, treeSpec{path: name, deleted: true})
+	}
+	return "", rootAfter, parent.Tree.SHA, "", specs, nil
+}
+
+func (c *Client) readDirEntries(ctx context.Context, treeSHA string) (map[string]rawTreeEntry, error) {
+	var tree struct {
+		SHA       string
+		Truncated bool
+		Tree      []entry
+	}
+	if err := c.request(ctx, "/git/trees/"+treeSHA, nil, &tree); err != nil {
+		return nil, err
+	}
+	bad := errors.New("GitHub checkout does not match the pinned directory")
+	if tree.Truncated || tree.SHA != treeSHA {
+		return nil, bad
+	}
+	entries := make(map[string]rawTreeEntry, len(tree.Tree))
+	for _, e := range tree.Tree {
+		id, err := hex.DecodeString(e.SHA)
+		if err != nil || !commitID.MatchString(e.SHA) || strings.ContainsAny(e.Path, "/\x00") || len(id) != 20 {
+			return nil, bad
+		}
+		mode := strings.TrimPrefix(e.Mode, "0")
+		if e.Type == "tree" {
+			if mode != "40000" {
+				return nil, errors.New("workspaces accept regular files only")
+			}
+		} else if e.Type != "blob" || (mode != "100644" && mode != "100755") {
+			return nil, errors.New("workspaces accept regular files only")
+		}
+		if _, dup := entries[e.Path]; dup {
+			return nil, bad
+		}
+		entries[e.Path] = rawTreeEntry{name: e.Path, mode: mode, sha: id}
+	}
+	if hex.EncodeToString(treeHashEntries(entries)) != treeSHA {
+		return nil, bad
+	}
+	return entries, nil
+}
+
+func lookupTreeEntry(rootSHA, relPath string, readDir func(string) (map[string]rawTreeEntry, error)) (rawTreeEntry, bool, error) {
+	cur := rootSHA
+	rest := relPath
+	for {
+		seg, tail, nested := strings.Cut(rest, "/")
+		entries, err := readDir(cur)
+		if err != nil {
+			return rawTreeEntry{}, false, err
+		}
+		item, ok := entries[seg]
+		if !ok {
+			return rawTreeEntry{}, false, nil
+		}
+		if !nested {
+			if item.mode == "40000" {
+				return rawTreeEntry{}, false, errors.New("file and directory paths overlap")
+			}
+			return item, true, nil
+		}
+		if item.mode != "40000" {
+			return rawTreeEntry{}, false, errors.New("file and directory paths overlap")
+		}
+		cur = hex.EncodeToString(item.sha)
+		rest = tail
+	}
+}
+
+type sparseChange struct {
+	file    File
+	deleted bool
+}
+
+func applySparseDelta(rootSHA string, changed Files, deleted []string, readDir func(string) (map[string]rawTreeEntry, error)) ([]byte, error) {
+	ops := map[string]sparseChange{}
+	for name, file := range changed {
+		ops[name] = sparseChange{file: file}
+	}
+	for _, name := range deleted {
+		ops[name] = sparseChange{deleted: true}
+	}
+	return updateSparseTreeNode(rootSHA, ops, readDir)
+}
+
+func updateSparseTreeNode(baseSHA string, ops map[string]sparseChange, readDir func(string) (map[string]rawTreeEntry, error)) ([]byte, error) {
+	var entries map[string]rawTreeEntry
+	if baseSHA != "" {
+		base, err := readDir(baseSHA)
+		if err != nil {
+			return nil, err
+		}
+		entries = maps.Clone(base)
+	} else {
+		entries = make(map[string]rawTreeEntry)
+	}
+	subOps := make(map[string]map[string]sparseChange)
+	for name, op := range ops {
+		seg, tail, nested := strings.Cut(name, "/")
+		if !nested {
+			if existing, ok := entries[seg]; ok && existing.mode == "40000" {
+				return nil, errors.New("file and directory paths overlap")
+			}
+			if op.deleted {
+				delete(entries, seg)
+			} else {
+				entries[seg] = rawTreeEntry{name: seg, mode: op.file.mode(), sha: objectID("blob", op.file.Data)}
+			}
+			continue
+		}
+		if existing, ok := entries[seg]; ok && existing.mode != "40000" {
+			return nil, errors.New("file and directory paths overlap")
+		}
+		if subOps[seg] == nil {
+			subOps[seg] = make(map[string]sparseChange)
+		}
+		subOps[seg][tail] = op
+	}
+	for _, dir := range slices.Sorted(maps.Keys(subOps)) {
+		var childBase string
+		if existing, ok := entries[dir]; ok {
+			childBase = hex.EncodeToString(existing.sha)
+		}
+		childSHA, err := updateSparseTreeNode(childBase, subOps[dir], readDir)
+		if err != nil {
+			return nil, err
+		}
+		if len(childSHA) == 0 {
+			delete(entries, dir)
+		} else {
+			entries[dir] = rawTreeEntry{name: dir, mode: "40000", sha: childSHA}
+		}
+	}
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	return treeHashEntries(entries), nil
 }
 
 func (c *Client) directoryTreeSHA(ctx context.Context, root, dir string) (string, error) {
@@ -305,15 +599,60 @@ func (c *Client) replaceDirectory(ctx context.Context, root, dir, before, after 
 	return hex.EncodeToString(objectID("tree", child.parent)), nil
 }
 
-type checkRun struct {
-	Name       string `json:"name"`
-	Status     string `json:"status"`
-	Conclusion string `json:"conclusion"`
-	SHA        string `json:"head_sha,omitempty"`
+type checkRunOutput struct {
+	Title   string `json:"title,omitempty"`
+	Summary string `json:"summary,omitempty"`
 }
 
-// Checks follows the actual task branch, never a model-supplied URL or ref.
+type checkRun struct {
+	Name       string          `json:"name"`
+	Status     string          `json:"status"`
+	Conclusion string          `json:"conclusion"`
+	HTMLURL    string          `json:"html_url,omitempty"`
+	Output     *checkRunOutput `json:"output,omitempty"`
+	SHA        string          `json:"head_sha,omitempty"`
+}
+
+type prReview struct {
+	Author      string `json:"author,omitempty"`
+	State       string `json:"state"`
+	Body        string `json:"body,omitempty"`
+	SubmittedAt string `json:"submittedAt,omitempty"`
+}
+
+type prComment struct {
+	Author    string `json:"author,omitempty"`
+	Path      string `json:"path,omitempty"`
+	Line      int    `json:"line,omitempty"`
+	Body      string `json:"body"`
+	CreatedAt string `json:"createdAt,omitempty"`
+}
+
+type commitStatusEntry struct {
+	Context     string `json:"context"`
+	State       string `json:"state"`
+	Description string `json:"description,omitempty"`
+}
+
+func clampUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end]
+}
+
+// Checks reads the PR state and check runs for the task branch.
 func (c *Client) Checks(ctx context.Context, task, base string) (any, error) {
+	return c.ChecksDetailed(ctx, task, base, false)
+}
+
+// ChecksDetailed reads the PR state, check runs (with bounded summaries),
+// and optionally PR reviews, review comments, issue comments, and statuses.
+func (c *Client) ChecksDetailed(ctx context.Context, task, base string, includeReviews bool) (any, error) {
 	if !taskName.MatchString(task) || !commitID.MatchString(base) {
 		return nil, errors.New("invalid task or base")
 	}
@@ -326,15 +665,24 @@ func (c *Client) Checks(ctx context.Context, task, base string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(got.Parents) != 1 || got.Parents[0].SHA != base {
+	if len(got.Parents) == 0 {
 		return nil, errors.New("unexpected task branch history")
 	}
-	pr, err := c.findPull(ctx, publication{branch: branch, parent: base, tree: got.Tree.SHA})
+	if len(got.Parents) != 1 || got.Parents[0].SHA != base {
+		if err := c.requireAncestor(ctx, base, head); err != nil {
+			return nil, errors.New("unexpected task branch history")
+		}
+	}
+	rawPR, err := c.lookupTaskPull(ctx, branch)
 	if err != nil {
 		return nil, err
 	}
-	if pr.Number == 0 || pr.Commit != head {
+	if rawPR.Number == 0 || rawPR.Head.SHA != head {
 		return nil, errors.New("no matching published pull request")
+	}
+	pr, err := c.result(publication{branch: branch}, rawPR)
+	if err != nil {
+		return nil, err
 	}
 	var runs struct {
 		Total int        `json:"total_count"`
@@ -350,7 +698,94 @@ func (c *Client) Checks(ctx context.Context, task, base string) (any, error) {
 		if r.SHA != head || r.Name == "" || r.Status == "" {
 			return nil, errors.New("invalid check run")
 		}
+		if r.Output != nil {
+			out := *r.Output
+			out.Title = clampUTF8(out.Title, 256)
+			out.Summary = clampUTF8(out.Summary, 1024)
+			runs.Runs[i].Output = &out
+		}
 		runs.Runs[i].SHA = ""
 	}
-	return map[string]any{"pullRequest": pr, "checks": runs.Runs, "total": runs.Total, "partial": len(runs.Runs) < runs.Total}, nil
+	out := map[string]any{"pullRequest": pr, "checks": runs.Runs, "total": runs.Total, "partial": len(runs.Runs) < runs.Total}
+	if !includeReviews {
+		return out, nil
+	}
+	var combinedStatus struct {
+		State    string `json:"state"`
+		Statuses []struct {
+			Context     string `json:"context"`
+			State       string `json:"state"`
+			Description string `json:"description"`
+		} `json:"statuses"`
+	}
+	if err := c.request(ctx, "/commits/"+head+"/status?per_page=30", nil, &combinedStatus); err == nil {
+		var statuses []commitStatusEntry
+		for _, s := range combinedStatus.Statuses {
+			if s.Context != "" {
+				statuses = append(statuses, commitStatusEntry{
+					Context: clampUTF8(s.Context, 256), State: clampUTF8(s.State, 64), Description: clampUTF8(s.Description, 256),
+				})
+			}
+		}
+		out["status"] = map[string]any{"state": combinedStatus.State, "statuses": statuses}
+	} else if !errors.Is(err, errMissing) {
+		return nil, err
+	}
+	var rawReviews []struct {
+		User struct {
+			Login string `json:"login"`
+		} `json:"user"`
+		State       string `json:"state"`
+		Body        string `json:"body"`
+		SubmittedAt string `json:"submitted_at"`
+	}
+	if err := c.request(ctx, "/pulls/"+strconv.Itoa(pr.Number)+"/reviews?per_page=30", nil, &rawReviews); err != nil {
+		return nil, err
+	}
+	reviews := make([]prReview, 0, len(rawReviews))
+	for _, r := range rawReviews {
+		reviews = append(reviews, prReview{
+			Author: clampUTF8(r.User.Login, 128), State: clampUTF8(r.State, 64),
+			Body: clampUTF8(r.Body, 1024), SubmittedAt: r.SubmittedAt,
+		})
+	}
+	out["reviews"] = reviews
+	var rawReviewComments []struct {
+		User struct {
+			Login string `json:"login"`
+		} `json:"user"`
+		Path      string `json:"path"`
+		Line      int    `json:"line"`
+		Body      string `json:"body"`
+		CreatedAt string `json:"created_at"`
+	}
+	if err := c.request(ctx, "/pulls/"+strconv.Itoa(pr.Number)+"/comments?per_page=50", nil, &rawReviewComments); err != nil {
+		return nil, err
+	}
+	reviewComments := make([]prComment, 0, len(rawReviewComments))
+	for _, rc := range rawReviewComments {
+		reviewComments = append(reviewComments, prComment{
+			Author: clampUTF8(rc.User.Login, 128), Path: clampUTF8(rc.Path, MaxPathBytes),
+			Line: rc.Line, Body: clampUTF8(rc.Body, 1024), CreatedAt: rc.CreatedAt,
+		})
+	}
+	out["reviewComments"] = reviewComments
+	var rawIssueComments []struct {
+		User struct {
+			Login string `json:"login"`
+		} `json:"user"`
+		Body      string `json:"body"`
+		CreatedAt string `json:"created_at"`
+	}
+	if err := c.request(ctx, "/issues/"+strconv.Itoa(pr.Number)+"/comments?per_page=30", nil, &rawIssueComments); err != nil {
+		return nil, err
+	}
+	comments := make([]prComment, 0, len(rawIssueComments))
+	for _, ic := range rawIssueComments {
+		comments = append(comments, prComment{
+			Author: clampUTF8(ic.User.Login, 128), Body: clampUTF8(ic.Body, 1024), CreatedAt: ic.CreatedAt,
+		})
+	}
+	out["comments"] = comments
+	return out, nil
 }

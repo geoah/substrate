@@ -72,7 +72,11 @@ func (g *taskGuest) bind(req agentguest.Request) error {
 	if err != nil {
 		return err
 	}
-	const tmp = "binding.pending"
+	return atomicWrite(dir, "binding", raw)
+}
+
+func atomicWrite(dir *os.Root, name string, raw []byte) error {
+	tmp := name + ".pending"
 	f, err := dir.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -89,7 +93,7 @@ func (g *taskGuest) bind(req agentguest.Request) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := dir.Rename(tmp, "binding"); err != nil {
+	if err := dir.Rename(tmp, name); err != nil {
 		return err
 	}
 	d, err := dir.Open(".")
@@ -113,20 +117,40 @@ func (g *taskGuest) handle(ctx context.Context, req agentguest.Request, check st
 	if err := checkDirectory(root, req.Directory); err != nil {
 		return out, err
 	}
-	if req.Check == "" {
-		if !req.Initialize || req.Revision != 1 || len(req.Files) != 0 {
+	if req.Check == "" && req.Command == "" {
+		if !req.Initialize || req.Revision != 1 || len(req.Files) != 0 || len(req.Deleted) != 0 {
 			return out, errors.New("only a new task may read the initial directory")
+		}
+		if req.Directory == "." {
+			out.Files, out.TreeSHA, err = readRootFiles(ctx, g.work, root)
+			return out, err
 		}
 		out.Files, err = readFiles(root, req.Directory)
 		return out, err
 	}
-	if len(req.Files) == 0 || req.Revision < 2 || req.Check != check {
-		return out, errors.New("missing draft or mismatched check")
+	if req.Revision < 2 || (req.Check != "" && req.Check != check) || (req.Check == "" && req.Command == "") {
+		return out, errors.New("missing command or mismatched check")
 	}
-	if err := install(root, req.Directory, req.Files); err != nil {
+	if !req.DeltaOnly && len(req.Files) == 0 {
+		return out, errors.New("missing draft files")
+	}
+	if req.DeltaOnly || req.Directory == "." {
+		stateRoot, serr := os.OpenRoot(g.state)
+		if serr != nil {
+			return out, serr
+		}
+		defer stateRoot.Close()
+		if err := installRoot(ctx, root, stateRoot, g.work, req.Files, req.Deleted); err != nil {
+			return out, err
+		}
+	} else if err := install(root, req.Directory, req.Files); err != nil {
 		return out, err
 	}
-	out, err = runCheck(ctx, g.work, check, true)
+	cmd := check
+	if req.Command != "" {
+		cmd = req.Command
+	}
+	out, err = runCheck(ctx, g.work, cmd, true)
 	out.Binding = req.Binding
 	return out, err
 }

@@ -30,13 +30,14 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	server := http.Server{Addr: ":80", Handler: guestHandler(task, os.Getenv("WORKSPACE_DIRECTORY"), os.Getenv("WORKSPACE_CHECK")), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: agentguest.BackgroundTimeout + time.Minute, IdleTimeout: 15 * time.Second}
+	allowExec := os.Getenv("WORKSPACE_ALLOW_EXEC") == "true"
+	server := http.Server{Addr: ":80", Handler: guestHandler(task, os.Getenv("WORKSPACE_DIRECTORY"), os.Getenv("WORKSPACE_CHECK"), allowExec), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: agentguest.BackgroundTimeout + time.Minute, IdleTimeout: 15 * time.Second}
 	if err := server.ListenAndServe(); err != nil {
 		os.Exit(1)
 	}
 }
 
-func guestHandler(task *taskGuest, directory, check string) http.Handler {
+func guestHandler(task *taskGuest, directory, check string, allowExec bool) http.Handler {
 	var started atomic.Bool
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -48,7 +49,10 @@ func guestHandler(task *taskGuest, directory, check string) http.Handler {
 	mux.HandleFunc("POST /run", func(w http.ResponseWriter, r *http.Request) {
 		var req agentguest.Request
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, agentguest.MaxPayload)).Decode(&req) != nil ||
-			(req.Background && (task == nil || req.Check == "")) || !agentgithub.ValidPath(req.Directory) || req.Directory != directory ||
+			(req.Check != "" && req.Command != "") ||
+			(req.Command != "" && (task == nil || !allowExec || len(req.Command) > 16<<10 || strings.ContainsRune(req.Command, 0))) ||
+			(req.Background && (task == nil || (req.Check == "" && req.Command == ""))) ||
+			!agentgithub.ValidEditableScope(req.Directory) || req.Directory != directory ||
 			(req.Check != "" && req.Check != check) || !started.CompareAndSwap(false, true) {
 			http.Error(w, "invalid or reused guest", http.StatusBadRequest)
 			return
@@ -64,7 +68,7 @@ func guestHandler(task *taskGuest, directory, check string) http.Handler {
 		if task != nil {
 			defer started.Store(false)
 			out, err = task.handle(ctx, req, check)
-		} else if req.Binding != (agentguest.Binding{}) || req.Initialize {
+		} else if req.Binding != (agentguest.Binding{}) || req.Initialize || req.Command != "" || req.DeltaOnly || len(req.Deleted) != 0 {
 			http.Error(w, "expected disposable request", http.StatusBadRequest)
 			return
 		} else {
@@ -114,6 +118,13 @@ func checkout(ctx context.Context, req agentguest.Request) (agentguest.Response,
 }
 
 func checkDirectory(root *os.Root, name string) error {
+	if name == "." {
+		stat, err := root.Lstat(".")
+		if err != nil || !stat.IsDir() {
+			return errors.New("expected a directory without symlinks")
+		}
+		return nil
+	}
 	if !agentgithub.ValidDirectory(name) {
 		return errors.New("invalid editable directory")
 	}
@@ -277,8 +288,116 @@ type output struct {
 	truncated bool
 }
 
+func readRootFiles(ctx context.Context, work string, root *os.Root) (agentgithub.Files, string, error) {
+	treeOut, err := exec.CommandContext(ctx, "git", "-C", work, "rev-parse", "HEAD^{tree}").Output()
+	if err != nil {
+		return nil, "", err
+	}
+	treeSHA := strings.TrimSpace(string(treeOut))
+	listed, err := exec.CommandContext(ctx, "git", "-C", work, "ls-files", "-z").Output()
+	if err != nil {
+		return nil, "", err
+	}
+	out := agentgithub.Files{}
+	total := 0
+	for item := range bytes.SplitSeq(listed, []byte{0}) {
+		if len(item) == 0 {
+			continue
+		}
+		name := string(item)
+		if !agentgithub.ValidEditablePath(name) {
+			continue
+		}
+		info, err := root.Lstat(name)
+		if err != nil {
+			return nil, "", err
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		if info.Size() > agentgithub.MaxFileBytes || len(out) >= agentgithub.MaxFiles {
+			return nil, "", errors.New("unsupported file")
+		}
+		total += int(info.Size())
+		if total > agentgithub.MaxTotalBytes {
+			return nil, "", errors.New("checkout too large")
+		}
+		data, err := root.ReadFile(name)
+		if err != nil {
+			return nil, "", err
+		}
+		out[name] = agentgithub.File{Data: data, Executable: info.Mode()&0o111 != 0}
+	}
+	return out, treeSHA, agentgithub.Validate(out)
+}
+
+func installRoot(ctx context.Context, root, stateRoot *os.Root, workDir string, changed agentgithub.Files, deleted []string) error {
+	if err := agentgithub.Validate(changed); err != nil {
+		return err
+	}
+	for name := range changed {
+		if !agentgithub.ValidEditablePath(name) {
+			return errors.New("path outside editable scope")
+		}
+	}
+	for _, name := range deleted {
+		if !agentgithub.ValidEditablePath(name) {
+			return errors.New("path outside editable scope")
+		}
+		if _, dup := changed[name]; dup {
+			return errors.New("deleted file also present in changed files")
+		}
+	}
+	if out, err := exec.CommandContext(ctx, "git", "-C", workDir, "checkout", "--", ".").CombinedOutput(); err != nil {
+		return errors.New("cannot reset tracked files: " + string(out))
+	}
+	if prevRaw, err := stateRoot.ReadFile("added.json"); err == nil {
+		var prevAdded []string
+		if json.Unmarshal(prevRaw, &prevAdded) == nil {
+			for _, name := range prevAdded {
+				if agentgithub.ValidEditablePath(name) {
+					_ = root.Remove(name)
+				}
+			}
+		}
+	}
+	var added []string
+	for name := range changed {
+		if _, err := root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+			added = append(added, name)
+		}
+	}
+	addedRaw, err := json.Marshal(added)
+	if err != nil {
+		return err
+	}
+	if err := atomicWrite(stateRoot, "added.json", addedRaw); err != nil {
+		return err
+	}
+	for _, name := range deleted {
+		if err := root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	for name, f := range changed {
+		if parent := path.Dir(name); parent != "." {
+			if err := root.MkdirAll(parent, 0o755); err != nil {
+				return err
+			}
+		}
+		mode := fs.FileMode(0o644)
+		if f.Executable {
+			mode = 0o755
+		}
+		if err := root.WriteFile(name, f.Data, mode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (o *output) Write(p []byte) (int, error) {
-	n := min(len(p), (12<<10)-o.buf.Len())
+	n := min(len(p), agentguest.MaxOutput-o.buf.Len())
 	o.truncated = o.truncated || n < len(p)
 	_, err := o.buf.Write(p[:n])
 	return len(p), err

@@ -19,7 +19,12 @@ import { sandboxAction } from "@/lib/sandbox"
 import { refId } from "@/lib/tools"
 
 const pkg = { authority: CORE_AUTHORITY, package: LLM_PACKAGE_NAME }
-const automatable = new Set(["run_script", "workspace_open", "workspace_check"])
+const automatable = new Set([
+  "run_script",
+  "workspace_open",
+  "workspace_check",
+  "workspace_exec",
+])
 
 export function ConnectionAccess({
   server,

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/geoah/substrate/internal/agentgithub"
+	"github.com/geoah/substrate/internal/agentguest"
 )
 
 type result struct {
@@ -70,7 +71,7 @@ func containerArgs(image, name string, pids int) []string {
 }
 
 func execute(ctx context.Context, image, script string) (result, error) {
-	return runGuest(ctx, image, defaultPIDs, strings.NewReader(script), nil, "-s")
+	return runGuest(ctx, image, defaultPIDs, maxOutput, strings.NewReader(script), nil, "-s")
 }
 
 // The source goes into a private tmpfs. Only the command configured on the
@@ -106,7 +107,7 @@ if test -n "$2"; then
   test -f "./$2" && test ! -L "./$2" || exit 1
   cat "./$2"
 fi`
-	out, err := runGuest(ctx, image, defaultPIDs, &input, &artifact, "-c", bootstrap, "workspace", command, artifactPath)
+	out, err := runGuest(ctx, image, defaultPIDs, agentguest.MaxOutput, &input, &artifact, "-c", bootstrap, "workspace", command, artifactPath)
 	if err != nil || out.ExitCode != 0 || artifactPath == "" {
 		return out, nil, err
 	}
@@ -116,7 +117,7 @@ fi`
 	return out, artifact.bytes, nil
 }
 
-func runGuest(ctx context.Context, image string, pids int, stdin io.Reader, artifact *capture, shellArgs ...string) (result, error) {
+func runGuest(ctx context.Context, image string, pids, outLimit int, stdin io.Reader, artifact *capture, shellArgs ...string) (result, error) {
 	if !imageID.MatchString(image) {
 		return result{}, errors.New("sandbox requires a local image ID")
 	}
@@ -138,7 +139,7 @@ func runGuest(ctx context.Context, image string, pids int, stdin io.Reader, arti
 	cmd := exec.CommandContext(ctx, "docker", dockerArgs...)
 	cmd.Env = dockerEnv()
 	cmd.Stdin = stdin
-	var output capture
+	output := capture{limit: outLimit}
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if artifact != nil {
 		cmd.Stdout = artifact

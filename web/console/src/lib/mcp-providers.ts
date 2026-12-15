@@ -301,6 +301,7 @@ export function evaluateMCPToolAllowed(
       case "workspace_preflight":
       case "workspace_status":
       case "workspace_read":
+      case "workspace_search":
       case "workspace_ci":
       case "workspace_diff":
         return { allowed: true, effect: "read" + suffix }
@@ -315,6 +316,7 @@ export function evaluateMCPToolAllowed(
       case "workspace_cloud":
       case "workspace_open":
       case "workspace_check":
+      case "workspace_exec":
       case "workspace_publish":
       case "workspace_close":
         return { allowed: true, effect: "external (approval)" }

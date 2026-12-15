@@ -453,3 +453,164 @@ func TestTaskActorPublishReturnsLargeDelta(t *testing.T) {
 		t.Fatalf("Delta.Review() mismatch: err=%v", err)
 	}
 }
+
+func TestTaskActorExecAndPRIteration(t *testing.T) {
+	f, actors, a := taskFixture(t)
+	cfg := f.store.config
+	cfg.AllowExec = true
+	cfg.AllowedExecPrefixes = []string{"go test"}
+	cfg.Actor.Directory = "."
+	raw, _ := json.Marshal(cfg)
+	if err := os.WriteFile(f.path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.restart()
+	actors.calls = nil
+	rootTree := strings.Repeat("7", 40)
+	baseFiles := agentgithub.Files{
+		"README.md":  {Data: []byte("base\n")},
+		"remove.txt": {Data: []byte("drop me\n")},
+	}
+	bgStarted := make(chan struct{})
+	bgRelease := make(chan struct{})
+	drv := &rootActorDriver{
+		testActors: actors,
+		files:      baseFiles,
+		treeSHA:    rootTree,
+		release:    bgRelease,
+		started:    bgStarted,
+	}
+	f.store.actors = drv
+
+	c := f.call("open", a).(checkpoint)
+	a.Task, a.Revision = c.Task, c.Revision
+
+	// Foreground workspace_exec sends DeltaOnly against "." without setting Verified.
+	a.Path, a.Content = "README.md", new("step1\n")
+	a.Revision = f.call("edit", a).(checkpoint).Revision
+	a.Path, a.Content, a.Delete = "remove.txt", nil, true
+	a.Revision = f.call("edit", a).(checkpoint).Revision
+
+	ex := f.call("exec", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Command: "go test ./pkg"}).(map[string]any)
+	a.Revision = ex["revision"].(int)
+	if ex["exitCode"] != 0 || ex["output"] != "ran:go test ./pkg" {
+		t.Fatalf("foreground exec = %+v", ex)
+	}
+	lastCall := actors.calls[len(actors.calls)-1]
+	if !lastCall.DeltaOnly || len(lastCall.Deleted) != 1 || lastCall.Deleted[0] != "remove.txt" || lastCall.Files["README.md"].Data == nil {
+		t.Fatalf("expected root delta + delete in actor request: %+v", lastCall)
+	}
+	st := f.call("status", workspaceArgs{Scope: a.Scope}).(map[string]any)
+	if st["checkpoint"].(checkpoint).Verified || st["lastExec"].(*result).Output != "ran:go test ./pkg" {
+		t.Fatalf("unexpected verified/lastExec after foreground exec: %+v", st)
+	}
+
+	// Background workspace_exec holds actor while checkRunning=true, then updates lastExec.
+	drv.blockCommand = "go test ./..."
+	bg := f.call("exec", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Command: "go test ./...", Background: true}).(map[string]any)
+	a.Revision = bg["revision"].(int)
+	if bg["running"] != true {
+		t.Fatalf("background exec start = %+v", bg)
+	}
+	<-bgStarted
+	job := f.store.pending
+	stRun := f.call("status", workspaceArgs{Scope: a.Scope}).(map[string]any)
+	if stRun["checkRunning"] != true || stRun["actorState"] != "running" {
+		t.Fatalf("expected running status, got %+v", stRun)
+	}
+	close(bgRelease)
+	<-job.done
+	stDone := f.call("status", workspaceArgs{Scope: a.Scope}).(map[string]any)
+	if stDone["checkRunning"] != false || stDone["checkpoint"].(checkpoint).Verified || stDone["lastExec"].(*result).Output != "ran:go test ./..." {
+		t.Fatalf("background exec completion mismatch: %+v", stDone)
+	}
+
+	// Check -> Publish 1 -> workspace_confirm -> Edit 2 -> Check 2 -> Publish 2 -> Closed confirm.
+	a.Revision = f.call("check", a).(map[string]any)["revision"].(int)
+	review1 := f.call("diff", a).(map[string]any)["chunk"].(string)
+	pub1 := a
+	pub1.Review, pub1.Title, pub1.Body = review1, "Root fix", "Part 1"
+	out1 := f.call("publish", pub1).(mcp.LargeResult).Value.(map[string]any)
+	if _, hasHead := out1["expectedHead"]; hasHead {
+		t.Fatalf("commit 1 unexpectedly sent expectedHead: %+v", out1)
+	}
+	// Draft is frozen while PublishIntent is pending.
+	f.refuse("edit", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Path: "README.md", Content: new("blocked")})
+
+	sha1 := strings.Repeat("b", 40)
+	sha2 := strings.Repeat("c", 40)
+	pr1 := agentgithub.PullRequest{Number: 42, Branch: "substrate/" + a.Task, Commit: sha1, State: "open"}
+	f.refuse("confirm", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision + 1, PullRequest: &pr1})
+	f.call("confirm", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, PullRequest: &pr1})
+
+	// Check that workspace_ci with includeReviews forwards includeReviews on Agent Substrate worker.
+	ci := f.call("ci", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, IncludeReviews: true}).(map[string]any)
+	if ci["task"] != a.Task || ci["includeReviews"] != true {
+		t.Fatalf("actor workspace_ci = %+v", ci)
+	}
+
+	// Edit 2 -> Check 2 -> Publish 2 carries expectedHead == sha1.
+	a.Path, a.Content, a.Delete = "README.md", new("step2\n"), false
+	a.Revision = f.call("edit", a).(checkpoint).Revision
+	a.Revision = f.call("check", a).(map[string]any)["revision"].(int)
+	review2 := f.call("diff", a).(map[string]any)["chunk"].(string)
+	pub2 := a
+	pub2.Review, pub2.Title, pub2.Body = review2, "Root fix v2", "Part 2"
+	out2 := f.call("publish", pub2).(mcp.LargeResult).Value.(map[string]any)
+	if out2["expectedHead"] != sha1 {
+		t.Fatalf("commit 2 expectedHead = %v, want %s", out2["expectedHead"], sha1)
+	}
+
+	// Stale confirm carrying commit1 while commit2 is pending must NOT unfreeze PublishIntent.
+	f.call("confirm", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, PullRequest: &pr1})
+	f.refuse("edit", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Path: "README.md", Content: new("still frozen")})
+
+	// Confirm commit 2 -> advances PublishedHead and unfreezes.
+	pr2 := agentgithub.PullRequest{Number: 42, Branch: "substrate/" + a.Task, Commit: sha2, State: "open"}
+	f.call("confirm", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, PullRequest: &pr2})
+	stAfter2 := f.call("status", workspaceArgs{Scope: a.Scope}).(map[string]any)
+	if stAfter2["publishedHead"] != sha2 {
+		t.Fatalf("publishedHead = %v, want %s", stAfter2["publishedHead"], sha2)
+	}
+
+	// Confirming closed PR updates PR state so subsequent edits + checks cannot reopen a closed PR.
+	prClosed := pr2
+	prClosed.State = "closed"
+	f.call("confirm", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, PullRequest: &prClosed})
+	a.Path, a.Content = "README.md", new("step3\n")
+	a.Revision = f.call("edit", a).(checkpoint).Revision
+	a.Revision = f.call("check", a).(map[string]any)["revision"].(int)
+	pub3 := a
+	pub3.Review = f.call("diff", a).(map[string]any)["chunk"].(string)
+	pub3.Title, pub3.Body = "Closed", "Should fail"
+	f.refuse("publish", pub3)
+}
+
+type rootActorDriver struct {
+	*testActors
+	files        agentgithub.Files
+	treeSHA      string
+	blockCommand string
+	started      chan struct{}
+	release      chan struct{}
+}
+
+func (d *rootActorDriver) run(_ context.Context, _ string, in agentguest.Request) (agentguest.Response, error) {
+	d.calls = append(d.calls, in)
+	reply := agentguest.Response{Binding: in.Binding}
+	if in.Initialize {
+		reply.Files = d.files
+		reply.TreeSHA = d.treeSHA
+		return reply, nil
+	}
+	if in.Command != "" {
+		if d.blockCommand != "" && in.Command == d.blockCommand {
+			close(d.started)
+			<-d.release
+		}
+		reply.Output = "ran:" + in.Command
+		return reply, nil
+	}
+	reply.Output = "check ok"
+	return reply, nil
+}

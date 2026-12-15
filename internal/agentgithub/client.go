@@ -106,13 +106,24 @@ func (c *Client) token() (string, error) {
 // in errors returned to the model.
 func (c *Client) request(ctx context.Context, route string, in, out any) error {
 	method, status := http.MethodGet, http.StatusOK
+	if in != nil {
+		method, status = http.MethodPost, http.StatusCreated
+	}
+	return c.requestMethod(ctx, method, status, route, in, out)
+}
+
+func (c *Client) patch(ctx context.Context, route string, in, out any) error {
+	return c.requestMethod(ctx, http.MethodPatch, http.StatusOK, route, in, out)
+}
+
+func (c *Client) requestMethod(ctx context.Context, method string, status int, route string, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		data, err := json.Marshal(in)
 		if err != nil {
 			return errors.New("cannot encode GitHub request")
 		}
-		method, status, body = http.MethodPost, http.StatusCreated, bytes.NewReader(data)
+		body = bytes.NewReader(data)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "https://api.github.com/repos/"+c.repository+route, body)
 	if err != nil {

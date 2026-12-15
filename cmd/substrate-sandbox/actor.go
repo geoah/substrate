@@ -48,7 +48,7 @@ var dnsLabel = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 
 func (c *actorConfig) validate(p project) error {
 	if !filepath.IsAbs(c.CLI) || !filepath.IsAbs(c.TokenFile) || !bounded(c.Context, 256) || !dnsLabel.MatchString(c.Space) || !dnsLabel.MatchString(c.Template) ||
-		!imageID.MatchString(c.Image) || !agentgithub.ValidDirectory(c.Directory) || !commitPattern.MatchString(c.SHA) || p.TokenFile != "" || p.ArtifactPath != "" {
+		!imageID.MatchString(c.Image) || !agentgithub.ValidEditableScope(c.Directory) || !commitPattern.MatchString(c.SHA) || p.TokenFile != "" || p.ArtifactPath != "" {
 		return errors.New("configure a pinned actor, checkout and directory without worker credentials or artifacts")
 	}
 	if len(c.Retired) > 16 {
@@ -210,13 +210,14 @@ func exchange(ctx context.Context, base string, input agentguest.Request, done <
 	defer resp.Body.Close()
 	var reply struct {
 		agentguest.Binding
+		TreeSHA   string            `json:"treeSHA,omitempty"`
 		Files     agentgithub.Files `json:"files"`
 		ExitCode  *int              `json:"exitCode"`
 		Output    string            `json:"output"`
 		Truncated bool              `json:"truncated"`
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, agentguest.MaxPayload)).Decode(&reply) != nil || reply.Binding != input.Binding || reply.ExitCode == nil || len(reply.Output) > maxOutput {
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, agentguest.MaxPayload)).Decode(&reply) != nil || reply.Binding != input.Binding || reply.ExitCode == nil || len(reply.Output) > agentguest.MaxOutput {
 		return out, errors.New("invalid or incomplete actor reply")
 	}
-	return agentguest.Response{Binding: reply.Binding, Files: reply.Files, ExitCode: *reply.ExitCode, Output: reply.Output, Truncated: reply.Truncated}, nil
+	return agentguest.Response{Binding: reply.Binding, TreeSHA: reply.TreeSHA, Files: reply.Files, ExitCode: *reply.ExitCode, Output: reply.Output, Truncated: reply.Truncated}, nil
 }

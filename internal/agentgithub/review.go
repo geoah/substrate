@@ -18,6 +18,7 @@ type Patch struct {
 	Revision                    int
 	Verified                    bool
 	OutputDigest                string
+	OriginalTreeSHA             string `json:"originalTreeSHA,omitempty"`
 	Original, Files             Files
 }
 
@@ -63,6 +64,10 @@ func (p Patch) Delta(dir string) (Delta, error) {
 			subtree[local] = file
 		}
 	}
+	origTree := treeID(subtree)
+	if dir == "" && p.OriginalTreeSHA != "" {
+		origTree = p.OriginalTreeSHA
+	}
 	d := Delta{
 		Repository:      p.Repository,
 		Base:            p.Base,
@@ -71,7 +76,7 @@ func (p Patch) Delta(dir string) (Delta, error) {
 		Revision:        p.Revision,
 		Verified:        p.Verified,
 		OutputDigest:    p.OutputDigest,
-		OriginalTreeSHA: treeID(subtree),
+		OriginalTreeSHA: origTree,
 	}
 	paths := maps.Clone(p.Original)
 	maps.Copy(paths, p.Files)

@@ -84,7 +84,7 @@ cd "$1"
 test "$(git rev-parse --show-toplevel)" = "$1"
 test "$(git rev-parse --verify HEAD)" = "$2"
 `
-	return runGuest(ctx, s.Image, s.PIDsLimit, strings.NewReader(stdin), stdout, append([]string{"-c", verify + program, "source", s.Checkout, s.SHA}, args...)...)
+	return runGuest(ctx, s.Image, s.PIDsLimit, maxOutput, strings.NewReader(stdin), stdout, append([]string{"-c", verify + program, "source", s.Checkout, s.SHA}, args...)...)
 }
 
 type seedArgs struct {

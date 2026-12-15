@@ -9,8 +9,10 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/geoah/substrate/internal/agentgithub"
+	"github.com/geoah/substrate/internal/mcp"
 	"github.com/geoah/substrate/internal/strictjson"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
@@ -39,7 +41,7 @@ func WithWorkspaceGitHub(raw string) (Option, error) {
 	u, err := url.Parse(g.URL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
 		!strings.HasPrefix(g.RepositoryID, "rnd-") || !strings.HasPrefix(g.Person, "idn-") || g.Agent == "" || g.Server == "" || g.Account == "" ||
-		!agentgithub.ValidDirectory(g.Directory) || agentgithub.ValidateProject(g.Project, g.Base) != nil {
+		!agentgithub.ValidEditableScope(g.Directory) || agentgithub.ValidateProject(g.Project, g.Base) != nil {
 		return nil, errors.New("invalid SUBSTRATE_WORKSPACE_GITHUB binding")
 	}
 	return func(o *options) { o.workspaceGitHub = &g }, nil
@@ -99,16 +101,18 @@ func (g *workspaceGrant) broker(ctx context.Context, ds *dataset, stamp string) 
 	return client, nil
 }
 
-func (l *agentLoop) finishWorkspace(ctx context.Context, row *erow, tool *resolvedMCPTool, args map[string]any, content string) (string, error) {
+func (l *agentLoop) finishWorkspace(ctx context.Context, mcpClient *mcp.Client, row *erow, tool *resolvedMCPTool, args map[string]any, content string) (string, error) {
 	if propString(row, "preset") != "sandbox" || (tool.remoteName != "workspace_publish" && tool.remoteName != "workspace_ci") {
 		return content, nil
 	}
 	var response struct {
-		Delta       *agentgithub.Delta       `json:"githubDelta"`
-		Proposal    *agentgithub.Patch       `json:"githubProposal"`
-		PullRequest *agentgithub.PullRequest `json:"pullRequest"`
-		Task        string                   `json:"task"`
-		SHA         string                   `json:"sha"`
+		Delta          *agentgithub.Delta       `json:"githubDelta"`
+		Proposal       *agentgithub.Patch       `json:"githubProposal"`
+		PullRequest    *agentgithub.PullRequest `json:"pullRequest"`
+		Task           string                   `json:"task"`
+		SHA            string                   `json:"sha"`
+		IncludeReviews bool                     `json:"includeReviews"`
+		ExpectedHead   string                   `json:"expectedHead"`
 	}
 	if json.Unmarshal([]byte(content), &response) != nil {
 		return "", errors.New("missing workspace broker response")
@@ -140,7 +144,14 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, row *erow, tool *resolv
 		if e != nil {
 			return "", e
 		}
-		result, err = client.Checks(ctx, response.Task, response.SHA)
+		result, err = client.ChecksDetailed(ctx, response.Task, response.SHA, response.IncludeReviews)
+		if err == nil {
+			if m, ok := result.(map[string]any); ok {
+				if pr, ok := m["pullRequest"].(agentgithub.PullRequest); ok {
+					confirmWorkspace(ctx, mcpClient, args, pr)
+				}
+			}
+		}
 	} else {
 		if tool.approval != vocabulary.FunctionApprovalRequired {
 			return "", errors.New("proposal does not match approved task")
@@ -158,7 +169,11 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, row *erow, tool *resolv
 			if delta.Task != args["task"] || delta.Revision != intFrom(args["revision"]) {
 				return "", errors.New("proposal does not match approved task")
 			}
-			result, err = client.PublishDirectoryDelta(ctx, g.Directory, delta, review, title, body)
+			if response.ExpectedHead != "" {
+				result, err = client.UpdateDirectoryDelta(ctx, g.Directory, delta, response.ExpectedHead, review, title)
+			} else {
+				result, err = client.PublishDirectoryDelta(ctx, g.Directory, delta, review, title, body)
+			}
 		} else {
 			patch := *response.Proposal
 			if patch.Task != args["task"] || patch.Revision != intFrom(args["revision"]) {
@@ -166,9 +181,28 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, row *erow, tool *resolv
 			}
 			result, err = client.PublishDirectory(ctx, g.Directory, patch, review, title, body)
 		}
+		if err == nil {
+			if pr, ok := result.(agentgithub.PullRequest); ok {
+				confirmWorkspace(ctx, mcpClient, args, pr)
+			}
+		}
 	}
 	if err != nil {
 		return "", err
 	}
 	return toolJSON(result), nil
+}
+
+func confirmWorkspace(ctx context.Context, mcpClient *mcp.Client, args map[string]any, pr agentgithub.PullRequest) {
+	if mcpClient == nil || pr.Number <= 0 || pr.Commit == "" {
+		return
+	}
+	confirmCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, _ = mcpClient.CallTool(confirmCtx, "workspace_confirm", map[string]any{
+		"_scope":      args["_scope"],
+		"task":        args["task"],
+		"revision":    intFrom(args["revision"]),
+		"pullRequest": pr,
+	})
 }

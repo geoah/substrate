@@ -25,7 +25,7 @@ import (
 
 const (
 	maxScript = 64 << 10
-	maxOutput = 12 << 10
+	maxOutput = 24 << 10
 	runWindow = 30 * time.Second
 )
 
@@ -150,7 +150,7 @@ func workerHandler(token, image string, run runner, extra ...mcp.Tool) http.Hand
 	tools := append(workerTools(image, run), extra...)
 	busy := make(chan struct{}, 1)
 	for i, t := range tools {
-		if t.Name != "run_script" && t.Name != "workspace_check" && t.Name != "workspace_source" && t.Name != "workspace_run" && t.Name != "workspace_cloud" {
+		if t.Name != "run_script" && t.Name != "workspace_check" && t.Name != "workspace_exec" && t.Name != "workspace_source" && t.Name != "workspace_run" && t.Name != "workspace_cloud" {
 			continue
 		}
 		tools[i].Run = func(ctx context.Context, api mcp.API, raw json.RawMessage) (any, error) {

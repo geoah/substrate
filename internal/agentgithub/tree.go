@@ -146,3 +146,30 @@ func treeHashLeaves(leaves map[string]treeLeaf) []byte {
 	}
 	return objectID("tree", out.Bytes())
 }
+
+type rawTreeEntry struct {
+	name string
+	mode string // "40000", "100644", or "100755"
+	sha  []byte
+}
+
+func treeSortKey(name, mode string) string {
+	if mode == "40000" {
+		return name + "/"
+	}
+	return name
+}
+
+func treeHashEntries(entries map[string]rawTreeEntry) []byte {
+	keys := make(map[string]rawTreeEntry, len(entries))
+	for _, e := range entries {
+		keys[treeSortKey(e.name, e.mode)] = e
+	}
+	var out bytes.Buffer
+	for _, k := range slices.Sorted(maps.Keys(keys)) {
+		e := keys[k]
+		fmt.Fprintf(&out, "%s %s\x00", e.mode, e.name)
+		out.Write(e.sha)
+	}
+	return objectID("tree", out.Bytes())
+}
