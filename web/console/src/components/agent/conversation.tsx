@@ -58,6 +58,7 @@ import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
   ArrowDownIcon,
+  ArrowRightLeftIcon,
   CircleAlertIcon,
   CirclePauseIcon,
   KeyRoundIcon,
@@ -67,6 +68,7 @@ import {
 
 import { AgentMark } from "@/components/agent/agent-mark"
 import { PendingApprovals } from "@/components/agent/approval-card"
+import { HandoffDialog } from "@/components/agent/handoff-dialog"
 import { AddKeyButton } from "@/components/agent/model-key-link"
 import {
   QuestionReplyContext,
@@ -76,10 +78,12 @@ import { Composer } from "@/components/agent/composer"
 import { DesktopSessions } from "@/components/agent/desktop-sessions"
 import { ThreadHeading } from "@/components/agent/thread-heading"
 import { ContextChips, Transcript } from "@/components/agent/transcript"
+import { Pill } from "@/components/identity/pill"
 import { Button } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
 import { Spinner } from "@/components/ui/spinner"
 import { useLiveRecords } from "@/hooks/use-live-records"
+import { useModelKeys } from "@/hooks/use-model-keys"
 import {
   agentName,
   examplePrompts,
@@ -108,9 +112,13 @@ import {
   attachThread,
   CHAT_AUTONOMY_REVISION,
   CHAT_EFFORT_REVISION,
+  CHAT_SESSION_CONFIG_REVISION,
   DESKTOP_STOP_REVISION,
   continueThread,
+  environmentsQueryOptions,
   fetchEarlierThreadMessages,
+  grantsQueryOptions,
+  llmModelsQueryOptions,
   MESSAGE_DURING_RUN_REVISION,
   newMessageId,
   OWN_MESSAGE_ID_REVISION,
@@ -129,8 +137,14 @@ import {
   voiceCapabilitiesQueryOptions,
 } from "@/lib/api/agents"
 import { pendingApprovalsQueryOptions } from "@/lib/api/approvals"
+import {
+  ACCOUNT_CONFIG_TRAIT,
+  traitRecordsQueryOptions,
+} from "@/lib/api/bundles"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
 import { CORE_AUTHORITY, LLM_PACKAGE, LLM_PACKAGE_NAME } from "@/lib/api/http"
+import { kindsQueryOptions } from "@/lib/api/kinds"
+import { recordsQueryOptions } from "@/lib/api/records"
 import {
   dropQueued,
   EMPTY_OVERLAY,
@@ -152,8 +166,16 @@ import {
   type TurnView,
 } from "@/lib/api/transcript"
 import { ApiError, type SubstrateRecord } from "@/lib/api/types"
-import { APPROVAL_KIND } from "@/lib/core-kinds"
+import { APPROVAL_KIND, MCP_SERVER_KIND } from "@/lib/core-kinds"
+import {
+  chooseRunsOn,
+  modelAvailable,
+  modelFacts,
+  rowName,
+} from "@/lib/llm-models"
 import { splitRecordPath } from "@/lib/record-path"
+import { accountViewsOf } from "@/lib/sync"
+import { refId } from "@/lib/tools"
 import { cn } from "@/lib/utils"
 import {
   SubstrateClient,
@@ -574,12 +596,17 @@ export function Conversation({
   onDraft,
   pickable,
   secondaryPickable,
+  allAgents,
   onPickAgent,
+  onCreateAgent,
   keylessProvider,
   autoSend = false,
   onAutoSent,
   context,
   onContextDone,
+  handoffFrom,
+  onHandoffDone,
+  onHandoffToAgent,
   onSpoke,
   actions,
 }: {
@@ -600,7 +627,10 @@ export function Conversation({
   pickable?: string[]
   /** Supporting agents offered under "Other agents" on a new chat. */
   secondaryPickable?: string[]
+  /** All chat-capable agents available for handoff targets. */
+  allAgents?: SubstrateRecord[]
   onPickAgent?: (agent: string) => void
+  onCreateAgent?: () => void
   /** The provider row id, when the agent's provider has no key. */
   keylessProvider?: string
   /** Send the draft as soon as the conversation opens, once: another page
@@ -613,6 +643,12 @@ export function Conversation({
   context?: string[]
   /** The context was sent, or the person removed it. */
   onContextDone?: () => void
+  /** Source thread id when continuing with another agent. */
+  handoffFrom?: string
+  /** Clears the pending handoff banner once sent or removed. */
+  onHandoffDone?: () => void
+  /** Opens a new chat handing off the current thread to another agent. */
+  onHandoffToAgent?: (targetAgent: string, fromThread: string) => void
   /** The person sent a message into this chat, or asked it to go on. */
   onSpoke?: () => void
   /** The header's buttons. */
@@ -667,6 +703,36 @@ export function Conversation({
     "agents",
     CHAT_AUTONOMY_REVISION
   )
+  const canConfigureSession = hasFeature(
+    discovery.data,
+    "agents",
+    CHAT_SESSION_CONFIG_REVISION
+  )
+  const modelsQuery = useQuery(llmModelsQueryOptions(canConfigureSession))
+  const keys = useModelKeys(canConfigureSession)
+  const environmentsQuery = useQuery(
+    environmentsQueryOptions(canConfigureSession)
+  )
+  const grantsQuery = useQuery(
+    grantsQueryOptions(undefined, canConfigureSession)
+  )
+  const mcpServersQuery = useQuery({
+    ...recordsQueryOptions({
+      kinds: [MCP_SERVER_KIND],
+      filter: { properties: { preset: { eq: "sandbox" } } },
+      first: 100,
+    }),
+    enabled: canConfigureSession,
+  })
+  const accountsQuery = useQuery({
+    ...traitRecordsQueryOptions(ACCOUNT_CONFIG_TRAIT),
+    enabled: canConfigureSession,
+  })
+  const kindsQuery = useQuery({
+    ...kindsQueryOptions,
+    enabled: canConfigureSession,
+  })
+
   const [reviewChange, setReviewChange] = useState<ChatRequest["autonomy"]>()
   const savedReview = threadRecord?.properties.autonomy
   const review =
@@ -675,6 +741,16 @@ export function Conversation({
       ? savedReview
       : "default")
   const [effort, setEffort] = useState<ChatRequest["effort"]>()
+  const [sessionModel, setSessionModel] = useState<string>()
+  const [sessionReasoningChange, setSessionReasoningChange] = useState<string>()
+  const savedReasoning =
+    typeof threadRecord?.properties.reasoningEffort === "string"
+      ? threadRecord.properties.reasoningEffort
+      : undefined
+  const sessionReasoning = sessionReasoningChange ?? savedReasoning
+  const [sessionEnvironment, setSessionEnvironment] = useState<string>()
+  const [sessionAccounts, setSessionAccounts] = useState<string[]>()
+  const [handoffOpen, setHandoffOpen] = useState(false)
   // The question the next message answers in the person's own words, and
   // what it asked; `composerFocus` moves the cursor to the composer.
   const [replying, setReplying] = useState<{
@@ -708,6 +784,121 @@ export function Conversation({
   // moment later; reading it from here keeps the run's next turn on it.
   const [minted, setMinted] = useState("")
   const current = thread || minted
+
+  const sessionRunCtx = useMemo(
+    () => ({
+      models: modelsQuery.data?.records,
+      rows: keys.rows,
+      keyOf: keys.keyOf,
+      resolves: keys.resolves,
+    }),
+    [modelsQuery.data?.records, keys.rows, keys.keyOf, keys.resolves]
+  )
+  const modelOptions = useMemo(() => {
+    if (!canConfigureSession) return []
+    return (modelsQuery.data?.records ?? [])
+      .filter((r) => !r.deletedAt && r.properties.live !== true)
+      .map((r) => {
+        const facts = modelFacts(r)
+        const avail = modelAvailable(facts.row, facts.model, sessionRunCtx)
+        return {
+          id: r.id,
+          label: facts.label || facts.model,
+          providerLabel: rowName(keys.rows, facts.row),
+          available: avail.available,
+        }
+      })
+  }, [canConfigureSession, modelsQuery.data?.records, sessionRunCtx, keys.rows])
+
+  const environmentOptions = useMemo(() => {
+    if (!canConfigureSession || !agentId) return []
+    const servers = new Map(
+      (mcpServersQuery.data?.records ?? []).map((s) => [s.id, s])
+    )
+    const grants = grantsQuery.data?.records ?? []
+    return (environmentsQuery.data?.records ?? [])
+      .filter((env) => {
+        if (
+          env.deletedAt ||
+          env.properties.enabled !== true ||
+          env.properties.lifecycle !== "ondemand"
+        ) {
+          return false
+        }
+        const srv = servers.get(env.id)
+        if (
+          !srv ||
+          srv.deletedAt ||
+          srv.properties.enabled === false ||
+          srv.properties.status !== "connected" ||
+          typeof srv.properties.grantBinding !== "string" ||
+          !srv.properties.grantBinding
+        ) {
+          return false
+        }
+        const binding = srv.properties.grantBinding
+        return grants.some(
+          (g) =>
+            !g.deletedAt &&
+            refId(g.properties.agent) === agentId &&
+            refId(g.properties.provider) === env.id &&
+            g.properties.binding === binding
+        )
+      })
+      .map((env) => {
+        const label =
+          typeof env.properties.label === "string" && env.properties.label
+            ? env.properties.label
+            : env.id
+        const repo =
+          typeof env.properties.repository === "string"
+            ? env.properties.repository
+            : ""
+        const base =
+          typeof env.properties.base === "string" ? env.properties.base : ""
+        const dir =
+          typeof env.properties.directory === "string"
+            ? env.properties.directory
+            : ""
+        const detail = repo
+          ? `${base ? `${repo}@${base}` : repo}${dir && dir !== "." ? ` · ${dir}` : ""}`
+          : undefined
+        return { id: env.id, label, detail }
+      })
+  }, [
+    canConfigureSession,
+    agentId,
+    mcpServersQuery.data?.records,
+    grantsQuery.data?.records,
+    environmentsQuery.data?.records,
+  ])
+
+  const accountOptions = useMemo(() => {
+    if (!canConfigureSession) return []
+    return accountViewsOf(
+      accountsQuery.data?.records ?? [],
+      kindsQuery.data ?? []
+    ).map((v) => ({
+      path: `${v.record.kind}/${v.record.id}`,
+      label: v.label,
+      provider: v.provider.split("/").pop() ?? v.provider,
+    }))
+  }, [canConfigureSession, accountsQuery.data?.records, kindsQuery.data])
+
+  const effectiveKeylessProvider = useMemo(() => {
+    if (!current && sessionModel && canConfigureSession) {
+      if (chooseRunsOn([sessionModel], sessionRunCtx).canStart === true) {
+        return undefined
+      }
+    }
+    return keylessProvider
+  }, [
+    current,
+    sessionModel,
+    canConfigureSession,
+    sessionRunCtx,
+    keylessProvider,
+  ])
   const voiceSupported =
     Boolean(discovery.data) && hasFeature(discovery.data, "voice")
   const agentVoiceConfigured =
@@ -1456,7 +1647,7 @@ export function Conversation({
       }
       return
     }
-    if (!to || keylessProvider) return
+    if (!to || effectiveKeylessProvider) return
     stickRef.current = true
     setScrolledUp(false)
     if (typeof requestAnimationFrame === "function") {
@@ -1487,6 +1678,31 @@ export function Conversation({
         : undefined
     const sentEffort = again ? again.effort : canSetEffort ? effort : undefined
     if (!again) setEffort(undefined)
+    const sentModel = again
+      ? again.model
+      : !current && canConfigureSession
+        ? sessionModel
+        : undefined
+    const sentReasoning = again
+      ? again.reasoningEffort
+      : canConfigureSession
+        ? sessionReasoningChange
+        : undefined
+    const sentEnvironment = again
+      ? again.environment
+      : !current && canConfigureSession
+        ? sessionEnvironment
+        : undefined
+    const sentAccounts = again
+      ? again.accounts
+      : !current && canConfigureSession && sessionAccounts?.length
+        ? sessionAccounts
+        : undefined
+    const sentHandoffFrom = again
+      ? again.handoffFrom
+      : !current && canConfigureSession
+        ? handoffFrom
+        : undefined
     const sentContext = again
       ? again.context
       : context?.length
@@ -1583,6 +1799,11 @@ export function Conversation({
                 messageId,
                 effort: sentEffort,
                 autonomy: sentAutonomy,
+                ...(sentModel && { model: sentModel }),
+                ...(sentReasoning && { reasoningEffort: sentReasoning }),
+                ...(sentEnvironment && { environment: sentEnvironment }),
+                ...(sentAccounts?.length && { accounts: sentAccounts }),
+                ...(sentHandoffFrom && { handoffFrom: sentHandoffFrom }),
                 ...(sentContext && { context: sentContext }),
                 ...(sentReply && { repliesTo: sentReply }),
               },
@@ -1633,6 +1854,11 @@ export function Conversation({
         messageId,
         effort: sentEffort,
         autonomy: sentAutonomy,
+        model: sentModel,
+        reasoningEffort: sentReasoning,
+        environment: sentEnvironment,
+        accounts: sentAccounts,
+        handoffFrom: sentHandoffFrom,
         context: sentContext,
         repliesTo: sentReply,
         onEvent: (ev) => {
@@ -1642,6 +1868,8 @@ export function Conversation({
             // Future turns inherit the stored choice, even if another
             // client changes it before the next message.
             if (sentAutonomy && !again) setReviewChange(undefined)
+            if (sentReasoning && !again) setSessionReasoningChange(undefined)
+            if (sentHandoffFrom && !again) onHandoffDone?.()
             // The server holds the message: nothing is left to send again.
             forget()
             setAttachedFor(ev.thread)
@@ -1817,7 +2045,7 @@ export function Conversation({
   // on the stored rows and writes no message.
   function goOn() {
     const thread = current
-    if (!thread || turnBlocked || keylessProvider) return
+    if (!thread || turnBlocked || effectiveKeylessProvider) return
     // A server with no `continue` route goes on only when written to.
     if (!ownIds) return send(CONTINUE_MESSAGE)
     onSpoke?.()
@@ -1946,8 +2174,26 @@ export function Conversation({
       : (ended ?? cut)
   const isLanding = !current && turns.length === 0 && !streaming && !loading
 
-  const keylessBanner = keylessProvider && (
-    <KeylessCallout provider={keylessProvider} />
+  const keylessBanner = effectiveKeylessProvider && (
+    <KeylessCallout provider={effectiveKeylessProvider} />
+  )
+  const handoffBanner = !current && handoffFrom && (
+    <div className="flex items-center justify-between gap-2 text-[13px] text-muted-foreground">
+      <span>
+        Continuing from{" "}
+        <Link
+          to="/agents"
+          search={{ thread: handoffFrom }}
+          className="font-medium text-foreground hover:underline"
+        >
+          previous chat
+        </Link>
+        .
+      </span>
+      <Button size="sm" variant="ghost" onClick={() => onHandoffDone?.()}>
+        Remove
+      </Button>
+    </div>
   )
   const contextBanner = context && context.length > 0 && (
     <div className="flex items-center justify-between gap-2">
@@ -1991,16 +2237,36 @@ export function Conversation({
       onPickAutonomy={canSetAutonomy ? setReviewChange : undefined}
       effort={effort}
       onPickEffort={canSetEffort ? setEffort : undefined}
+      model={sessionModel}
+      models={modelOptions}
+      onPickModel={
+        !current && canConfigureSession ? setSessionModel : undefined
+      }
+      reasoningEffort={sessionReasoning}
+      onPickReasoningEffort={
+        canConfigureSession ? setSessionReasoningChange : undefined
+      }
+      environment={sessionEnvironment}
+      environments={environmentOptions}
+      onPickEnvironment={
+        !current && canConfigureSession ? setSessionEnvironment : undefined
+      }
+      accounts={sessionAccounts}
+      availableAccounts={accountOptions}
+      onPickAccounts={
+        !current && canConfigureSession ? setSessionAccounts : undefined
+      }
       onStop={streaming ? stop : undefined}
       stopping={stopping}
       agentId={agentId}
       agents={current ? undefined : pickable}
       secondaryAgents={current ? undefined : secondaryPickable}
       onPickAgent={current ? undefined : onPickAgent}
+      onCreateAgent={current ? undefined : onCreateAgent}
       busy={busy && !canQueue}
       queues={canQueue}
       blockedReason={voiceActive ? undefined : blockedReason}
-      disabled={!agentId || (!voiceActive && Boolean(keylessProvider))}
+      disabled={!agentId || (!voiceActive && Boolean(effectiveKeylessProvider))}
       voiceAvailable={voiceAvailable}
       voiceActive={voiceActive}
       voicePhase={voiceSnap.phase}
@@ -2065,7 +2331,7 @@ export function Conversation({
             }
             blocked={
               turnBlocked ??
-              (keylessProvider ? "Add an API key first" : undefined)
+              (effectiveKeylessProvider ? "Add an API key first" : undefined)
             }
           />
         ))}
@@ -2090,6 +2356,76 @@ export function Conversation({
                 thread={current}
               />
             </div>
+            {(() => {
+              const pinnedModelId =
+                typeof threadRecord?.properties.modelRecord === "string"
+                  ? threadRecord.properties.modelRecord
+                  : ""
+              const foundModel = pinnedModelId
+                ? modelsQuery.data?.records.find((r) => r.id === pinnedModelId)
+                : undefined
+              const pinnedModelLabel = pinnedModelId
+                ? foundModel
+                  ? modelFacts(foundModel).label || modelFacts(foundModel).model
+                  : pinnedModelId
+                : ""
+              const pinnedEnvId =
+                refId(threadRecord?.properties.environment) ?? ""
+              const foundEnv = pinnedEnvId
+                ? environmentsQuery.data?.records.find(
+                    (r) => r.id === pinnedEnvId
+                  )
+                : undefined
+              const pinnedEnvLabel = pinnedEnvId
+                ? foundEnv &&
+                  typeof foundEnv.properties.label === "string" &&
+                  foundEnv.properties.label
+                  ? foundEnv.properties.label
+                  : pinnedEnvId
+                : ""
+              const pinnedAccounts = Array.isArray(
+                threadRecord?.properties.accounts
+              )
+                ? threadRecord.properties.accounts.filter(
+                    (x): x is string => typeof x === "string"
+                  )
+                : []
+              const pinnedHandoffFrom =
+                refId(threadRecord?.properties.handedOffFrom) ?? ""
+              if (
+                !pinnedModelLabel &&
+                !pinnedEnvLabel &&
+                pinnedAccounts.length === 0 &&
+                !pinnedHandoffFrom
+              ) {
+                return null
+              }
+              return (
+                <div className="hidden min-w-0 items-center gap-1 md:flex">
+                  {pinnedModelLabel && (
+                    <Pill tone="neutral">{pinnedModelLabel}</Pill>
+                  )}
+                  {pinnedEnvLabel && (
+                    <Pill tone="neutral">{pinnedEnvLabel}</Pill>
+                  )}
+                  {pinnedAccounts.length > 0 && (
+                    <Pill tone="neutral">
+                      {pinnedAccounts.length}{" "}
+                      {pinnedAccounts.length === 1 ? "account" : "accounts"}
+                    </Pill>
+                  )}
+                  {pinnedHandoffFrom && (
+                    <Link
+                      to="/agents"
+                      search={{ thread: pinnedHandoffFrom }}
+                      className="text-xs text-muted-foreground hover:underline"
+                    >
+                      From previous chat
+                    </Link>
+                  )}
+                </div>
+              )
+            })()}
             {agentId && (
               <span className="hidden shrink-0 items-center gap-1.5 text-[12.5px] text-muted-foreground sm:inline-flex">
                 <AgentMark id={agentId} size="xs" />
@@ -2097,6 +2433,24 @@ export function Conversation({
               </span>
             )}
             <div className="flex shrink-0 items-center gap-1">
+              {canConfigureSession &&
+                current &&
+                allAgents &&
+                allAgents.length > 0 &&
+                onHandoffToAgent && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    title="Continue with another agent"
+                    aria-label="Continue with agent"
+                    onClick={() => setHandoffOpen(true)}
+                  >
+                    <ArrowRightLeftIcon />
+                    <span className="hidden sm:inline">
+                      Continue with agent
+                    </span>
+                  </Button>
+                )}
               {streaming && (
                 <Button
                   size="sm"
@@ -2136,6 +2490,7 @@ export function Conversation({
                       )}
                     </div>
                     {keylessBanner}
+                    {handoffBanner}
                     {contextBanner}
                     {replyingBanner}
                     {sendFailureNotes}
@@ -2226,7 +2581,9 @@ export function Conversation({
                     onContinue={goOn}
                     blocked={
                       turnBlocked ??
-                      (keylessProvider ? "Add an API key first" : undefined)
+                      (effectiveKeylessProvider
+                        ? "Add an API key first"
+                        : undefined)
                     }
                   />
                 )}
@@ -2301,6 +2658,11 @@ export function Conversation({
                   {keylessBanner}
                 </div>
               )}
+              {handoffBanner && (
+                <div className="px-3.5 pt-2 sm:px-4 md:px-6">
+                  {handoffBanner}
+                </div>
+              )}
               {contextBanner && (
                 <div className="px-3.5 pt-2 sm:px-4 md:px-6">
                   {contextBanner}
@@ -2316,6 +2678,17 @@ export function Conversation({
           </footer>
         )}
       </div>
+      {current && allAgents && allAgents.length > 0 && onHandoffToAgent && (
+        <HandoffDialog
+          open={handoffOpen}
+          onOpenChange={setHandoffOpen}
+          sourceThreadId={current}
+          sourceTitle={title}
+          currentAgentId={agentId}
+          agents={allAgents}
+          onConfirm={(target) => onHandoffToAgent(target, current)}
+        />
+      )}
     </QuestionReplyContext.Provider>
   )
 }

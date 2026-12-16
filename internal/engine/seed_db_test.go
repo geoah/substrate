@@ -266,6 +266,7 @@ func TestCreationSeedsTheAssistantAndNoSample(t *testing.T) {
 	slices.Sort(agents)
 	want := []string{
 		"substrate.reamde.dev/assistant/architect",
+		"substrate.reamde.dev/assistant/coder",
 		"substrate.reamde.dev/assistant/librarian",
 		"substrate.reamde.dev/assistant/moss",
 		"substrate.reamde.dev/assistant/secretary",

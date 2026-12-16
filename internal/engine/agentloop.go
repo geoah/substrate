@@ -299,6 +299,13 @@ type agentInvocation struct {
 	// from it plus the call path and ordinal, so a RETRIED delivery hands an
 	// external deduper the same keys. Thread ids are trace-only.
 	delivery string
+	// Optional session configuration selected when opening or continuing a thread.
+	modelRecord        string
+	reasoningEffort    string
+	environment        string
+	accounts           []string
+	accountsRestricted bool
+	handoffFrom        string
 }
 
 // agentTally is the root roll-up: one number answers "what did this chain
@@ -928,6 +935,42 @@ func (ds *dataset) runAgent(ctx context.Context, ag *vocabulary.Agent, in agentI
 // On success the loop is in runningThreads and the caller must call run on
 // the returned context, which carries the spend admission.
 func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in agentInvocation) (_ context.Context, _ *agentLoop, err error) {
+	if in.threadID != "" {
+		threadRow, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: in.threadID})
+		if err != nil {
+			return nil, nil, err
+		}
+		if threadRow == nil || threadRow.DeletedAt != nil || threadRow.Kind != typeThread {
+			return nil, nil, fmt.Errorf("%w: thread %s", substrate.ErrNotFound, in.threadID)
+		}
+		storedModel := propString(threadRow, "modelRecord")
+		storedReasoning := propString(threadRow, "reasoningEffort")
+		storedEnv := propRefID(threadRow.Props["environment"])
+		storedAccounts := normalizeAccounts(anyStrings(threadRow.Props["accounts"]))
+		if in.handoffFrom != "" {
+			return nil, nil, fmt.Errorf("%w: handoffFrom only opens a new thread", substrate.ErrValidation)
+		}
+		if in.modelRecord != "" && in.modelRecord != storedModel {
+			return nil, nil, fmt.Errorf("%w: thread %s keeps its pinned model; start a new thread to change models", substrate.ErrValidation, in.threadID)
+		}
+		if in.environment != "" && in.environment != storedEnv {
+			return nil, nil, fmt.Errorf("%w: thread %s keeps its pinned environment; start a new thread to change environments", substrate.ErrValidation, in.threadID)
+		}
+		if in.accountsRestricted && (len(storedAccounts) == 0 || !slices.Equal(in.accounts, storedAccounts)) {
+			return nil, nil, fmt.Errorf("%w: thread %s keeps its pinned accounts; start a new thread to change accounts", substrate.ErrValidation, in.threadID)
+		}
+		in.modelRecord = storedModel
+		if in.reasoningEffort == "" {
+			in.reasoningEffort = storedReasoning
+		}
+		in.environment = storedEnv
+		in.accounts = storedAccounts
+		in.accountsRestricted = len(storedAccounts) > 0
+	}
+	ctx = withModelOverride(ctx, in.modelRecord)
+	if in.parent != "" && in.environment != "" {
+		in.turnContext = in.turnContext.appendXML(ds.sessionEnvironmentBlock(ctx, in.environment))
+	}
 	root := in.tally == nil
 	// A root run the dispatcher or a hand's entry did not already check meets
 	// the spend caps here, before a thread opens (spend.go): a sub-agent runs
@@ -953,6 +996,12 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 	params, err := mergeParams(provider.id, provider.defaults, ag.Params)
 	if err != nil {
 		return nil, nil, err
+	}
+	if in.reasoningEffort != "" {
+		if !slices.Contains(vocabulary.AgentReasoningEfforts, in.reasoningEffort) {
+			return nil, nil, fmt.Errorf("%w: unsupported reasoningEffort %q", substrate.ErrValidation, in.reasoningEffort)
+		}
+		params.ReasoningEffort = in.reasoningEffort
 	}
 	client, err := llm.New(provider.wire, provider.cfg)
 	if err != nil {
@@ -1824,6 +1873,25 @@ func (l *agentLoop) openThread(ctx context.Context) ([]llm.Message, error) {
 		if l.in.parent != "" {
 			props[threadRelPare] = l.in.parent
 		}
+		if l.in.modelRecord != "" {
+			props["modelRecord"] = l.in.modelRecord
+		}
+		if l.in.reasoningEffort != "" {
+			props["reasoningEffort"] = l.in.reasoningEffort
+		}
+		if l.in.environment != "" {
+			props["environment"] = l.in.environment
+		}
+		if l.in.accountsRestricted && len(l.in.accounts) > 0 {
+			accounts := make([]any, len(l.in.accounts))
+			for i, a := range l.in.accounts {
+				accounts[i] = a
+			}
+			props["accounts"] = accounts
+		}
+		if l.in.handoffFrom != "" {
+			props["handedOffFrom"] = l.in.handoffFrom
+		}
 		if subject := l.provisionalSubject(); subject != "" {
 			props[propThreadSubject] = subject
 		}
@@ -2001,6 +2069,11 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 		if agent := referenceID(row.Props["agent"]); agent != l.ag.Identity() {
 			return fmt.Errorf("%w: thread %s belongs to agent %q — open a new thread", substrate.ErrValidation, l.in.threadID, agent)
 		}
+		if propString(row, "modelRecord") != l.in.modelRecord ||
+			propRefID(row.Props["environment"]) != l.in.environment ||
+			!slices.Equal(normalizeAccounts(anyStrings(row.Props["accounts"])), l.in.accounts) {
+			return fmt.Errorf("%w: thread %s session configuration changed", substrate.ErrValidation, l.in.threadID)
+		}
 		// Checked under the row lock, so a resume admitted just before a
 		// stop settled still finds the stop.
 		status, _ := row.Props["status"].(string)
@@ -2050,6 +2123,9 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 		l.pinnedStored = row.Props[propThreadPinned]
 		t.claiming = true
 		props := map[string]any{"status": threadRunning, "leaseUntil": l.leaseAt.Format(time.RFC3339Nano)}
+		if l.in.reasoningEffort != "" && l.in.reasoningEffort != propString(row, "reasoningEffort") {
+			props["reasoningEffort"] = l.in.reasoningEffort
+		}
 		if err := l.claimToolReview(t, row, props); err != nil {
 			return err
 		}
@@ -3622,13 +3698,13 @@ func (l *agentLoop) dispatchFunction(ctx context.Context, c *toolRun, fn *vocabu
 	key := fmt.Sprintf("%s/agent/%s/%d", l.in.delivery, l.ag.Identity(), c.seq)
 	// The loop's effective emit rides the origin: an agent the function
 	// body runs starts under it, as a sub-agent does (record 0121).
-	fctx := withCallOrigin(ctx, callOrigin{
+	fctx := withCallOrigin(ctx, withCallOriginAccounts(callOrigin{
 		causedBy: l.in.causedBy, stack: l.in.callStack,
 		emitCeiling: l.emit, ceilinged: true,
 		// An agent the body runs is part of this detached turn: a stop
 		// reaches it as it reaches a sub-agent.
 		stopHub: l.in.stopHub,
-	})
+	}, l.in.accountsRestricted, l.in.accounts))
 	// The timeout bounds the body alone: the effects below apply under the
 	// loop's context, so a call cut short applies none of them.
 	rctx, cancel, bound := l.toolContext(fctx, fn)
@@ -3828,6 +3904,7 @@ func (l *agentLoop) dispatchSubAgent(ctx context.Context, c *toolRun, sub *vocab
 	res, err := l.ds.runAgent(cctx, sub, agentInvocation{
 		mode: agentModeSubagent, autonomy: l.in.autonomy, user: input, notAfter: notAfter, outcome: outcome,
 		parent: l.threadID, root: l.rootThread(), depth: depth, threadID: continued,
+		environment: l.in.environment, accounts: l.in.accounts, accountsRestricted: l.in.accountsRestricted,
 		// A stop of the detached turn stops the child with it, and the
 		// child settles `stopped` on its own bounded writes.
 		stopHub:  l.in.stopHub,

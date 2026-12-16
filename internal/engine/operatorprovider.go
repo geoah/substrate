@@ -173,6 +173,15 @@ func (ds *dataset) agentProviderID(ctx context.Context, ag *vocabulary.Agent) (s
 // model, since it chooses one against the row's prices. It opens no secret,
 // so a dispatcher pass can ask it of every trigger.
 func (ds *dataset) agentRowAndModel(ctx context.Context, ag *vocabulary.Agent, threadID string) (string, string, error) {
+	if recID, err := ds.effectiveModelRecord(ctx, threadID); err != nil {
+		return "", "", err
+	} else if recID != "" {
+		choice, err := ds.resolveModelRecord(ctx, recID)
+		if errors.Is(err, substrate.ErrValidation) {
+			return "", "", nil
+		}
+		return choice.provider, choice.model, err
+	}
 	if len(ag.RunsOn) > 0 {
 		choice, err := ds.chooseRunsOn(ctx, ag, threadID)
 		if errors.Is(err, substrate.ErrValidation) {

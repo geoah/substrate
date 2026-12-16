@@ -14,6 +14,7 @@ import (
 	"github.com/geoah/substrate/internal/agentgithub"
 	"github.com/geoah/substrate/internal/mcp"
 	"github.com/geoah/substrate/internal/strictjson"
+	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
@@ -22,15 +23,16 @@ const githubAccountKind = "providers.substrate.reamde.dev/github/account"
 // A server operator can bind a single worker to one owner's existing
 // GitHub account. A matching tool name or MCP preset alone grants nothing.
 type workspaceGrant struct {
-	RepositoryID string `json:"repositoryID"`
-	Person       string `json:"person"`
-	Agent        string `json:"agent"`
-	Server       string `json:"server"`
-	URL          string `json:"url"`
-	Account      string `json:"account"`
-	Project      string `json:"project"`
-	Base         string `json:"base"`
-	Directory    string `json:"directory"`
+	RepositoryID    string `json:"repositoryID"`
+	Person          string `json:"person"`
+	Agent           string `json:"agent"`
+	Server          string `json:"server"`
+	URL             string `json:"url"`
+	Account         string `json:"account"`
+	Project         string `json:"project"`
+	Base            string `json:"base"`
+	Directory       string `json:"directory"`
+	fromEnvironment bool
 }
 
 func WithWorkspaceGitHub(raw string) (Option, error) {
@@ -47,10 +49,47 @@ func WithWorkspaceGitHub(raw string) (Option, error) {
 	return func(o *options) { o.workspaceGitHub = &g }, nil
 }
 
+func (l *agentLoop) accountAllowed(kind, id string) bool {
+	if !l.in.accountsRestricted {
+		return true
+	}
+	return slices.Contains(l.in.accounts, vocabulary.RecordPath(kind, id))
+}
+
 func (l *agentLoop) githubGrant(ctx context.Context, row *erow) *workspaceGrant {
+	if l.ds == nil || row == nil || propString(row, "preset") != "sandbox" || !substrate.IsPerson(substrate.OnBehalfOfFrom(ctx)) {
+		return nil
+	}
+	if env, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: row.ID}); err == nil &&
+		env != nil && env.DeletedAt == nil && env.Props["enabled"] == true && propString(env, "lifecycle") == "ondemand" {
+		acct := propString(env, "githubAccount")
+		repo := propString(env, "repository")
+		base := propString(env, "base")
+		dir := propString(env, "directory")
+		serverURL := propString(row, "url")
+		if acct != "" && repo != "" && base != "" && dir != "" && serverURL != "" &&
+			agentgithub.ValidateProject(repo, base) == nil && agentgithub.ValidEditableScope(dir) {
+			if !l.accountAllowed(githubAccountKind, acct) {
+				return nil
+			}
+			return &workspaceGrant{
+				RepositoryID:    l.ds.info.ID,
+				Person:          l.ds.turnPerson(ctx),
+				Agent:           l.ag.Identity(),
+				Server:          row.ID,
+				URL:             serverURL,
+				Account:         acct,
+				Project:         repo,
+				Base:            base,
+				Directory:       dir,
+				fromEnvironment: true,
+			}
+		}
+	}
 	g := l.ds.svc.workspaceGitHub
-	if g == nil || row.ID != g.Server || propString(row, "preset") != "sandbox" || propString(row, "url") != g.URL ||
-		l.ds.info.ID != g.RepositoryID || l.ds.turnPerson(ctx) != g.Person || l.ag.Identity() != g.Agent {
+	if g == nil || row.ID != g.Server || propString(row, "url") != g.URL ||
+		l.ds.info.ID != g.RepositoryID || l.ds.turnPerson(ctx) != g.Person || l.ag.Identity() != g.Agent ||
+		!l.accountAllowed(githubAccountKind, g.Account) {
 		return nil
 	}
 	return g
@@ -68,6 +107,15 @@ func (g *workspaceGrant) account(ctx context.Context, ds *dataset) (string, erro
 }
 
 func (g *workspaceGrant) stamp(ctx context.Context, ds *dataset) (string, error) {
+	if g.fromEnvironment {
+		env, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: g.Server})
+		if err != nil || env == nil || env.DeletedAt != nil || env.Props["enabled"] != true ||
+			propString(env, "lifecycle") != "ondemand" || propString(env, "githubAccount") != g.Account ||
+			propString(env, "repository") != g.Project || propString(env, "base") != g.Base ||
+			propString(env, "directory") != g.Directory {
+			return "", errAccountUnavailable
+		}
+	}
 	ref, err := g.account(ctx, ds)
 	if err != nil {
 		return "", err

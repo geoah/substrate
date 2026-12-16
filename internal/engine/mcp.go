@@ -442,6 +442,9 @@ func (l *agentLoop) addMCPTools(ctx context.Context) error {
 		if !mcpServerEnabled(row) || propString(row, "status") != mcpStatusConnected {
 			continue
 		}
+		if l.in.environment != "" && propString(row, "preset") == "sandbox" && row.ID != l.in.environment {
+			continue
+		}
 		server, err := l.executionServer(ctx, row, l.ag, access)
 		if err != nil {
 			return err
@@ -709,6 +712,9 @@ func (l *agentLoop) liveMCPTool(ctx context.Context, serverID, name string) (*er
 	}
 	if row == nil || row.DeletedAt != nil || !mcpServerEnabled(row) {
 		return nil, nil, fmt.Errorf("mcp server %s is unavailable or disabled", serverID)
+	}
+	if l.in.environment != "" && propString(row, "preset") == "sandbox" && row.ID != l.in.environment {
+		return nil, nil, fmt.Errorf("mcp server %s is outside this session's selected environment", serverID)
 	}
 	if status := propString(row, "status"); status != mcpStatusConnected {
 		return nil, nil, fmt.Errorf("mcp server %s is %s", serverID, status)

@@ -119,6 +119,7 @@ export function ThreadList({
   onSelect,
   onNewChat,
   onAddAgents,
+  onCreateAgent,
   unread,
   onMarkUnread,
   onMarkRead,
@@ -152,6 +153,8 @@ export function ThreadList({
   onNewChat: (agent?: string) => void
   /** Offers the shipped samples that bring agents. */
   onAddAgents?: () => void
+  /** Opens the dialog to author a new custom local agent. */
+  onCreateAgent?: () => void
   /** The chats the person has not read through. */
   unread?: ReadonlySet<string>
   /** Marks a chat unread, or read; absent where the server keeps no marks,
@@ -290,7 +293,11 @@ export function ThreadList({
   const showFilterBar =
     !showAutomated && (primaryAgents.length > 1 || Boolean(agent))
   const showOptionsMenu = Boolean(
-    onView || onAddAgents || hiddenCount > 0 || listed.length > 0
+    onView ||
+    onAddAgents ||
+    onCreateAgent ||
+    hiddenCount > 0 ||
+    listed.length > 0
   )
 
   const agentNeedle = agentQuery.trim().toLowerCase()
@@ -376,13 +383,16 @@ export function ThreadList({
                       : "All agents"}
                   </DropdownMenuItem>
                 )}
+                {(onAddAgents || onCreateAgent) && <DropdownMenuSeparator />}
+                {onCreateAgent && (
+                  <DropdownMenuItem onClick={onCreateAgent}>
+                    <PlusIcon /> New agent
+                  </DropdownMenuItem>
+                )}
                 {onAddAgents && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onClick={onAddAgents}>
-                      <PlusIcon /> Add agents
-                    </DropdownMenuItem>
-                  </>
+                  <DropdownMenuItem onClick={onAddAgents}>
+                    <PlusIcon /> Add agents
+                  </DropdownMenuItem>
                 )}
               </DropdownMenuContent>
             </DropdownMenu>
@@ -738,6 +748,21 @@ export function ThreadList({
                 </p>
               )}
           </div>
+          {onCreateAgent && (
+            <div className="flex justify-end border-t pt-3">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setAgentsOpen(false)
+                  onCreateAgent()
+                }}
+              >
+                <PlusIcon />
+                New agent
+              </Button>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>

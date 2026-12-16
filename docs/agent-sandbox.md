@@ -103,6 +103,17 @@ draft keeps one task through successive checkpoints and checks. Keeping
 a record in Substrate does not extend the worker's file retention.
 The other review choices are in [tool review](agents.md#tool-review).
 
+#### Record-backed repository publishing
+
+Each `llm/environment` record can also bind its own repository, base branch,
+editable directory, runtime (`docker` or `agentsubstrate`), and connected
+GitHub account (`repository`, `base`, `directory`, `runtime`, `githubAccount`)
+directly from the connection page. When set on an enabled `ondemand`
+environment, that binding is the primary multi-repository publishing path
+across `workspace_publish` and `workspace_ci`, while `SUBSTRATE_WORKSPACE_GITHUB`
+remains available as a single-binding fallback. Disabling the environment or
+changing its binding invalidates active broker stamps.
+
 ### Use the function runner for scripts
 
 Set `SUBSTRATE_SANDBOX_SCRIPT_RUNTIME=isolated` to use the Linux function
@@ -466,11 +477,14 @@ use the same broker, grants and publication checks.
    server. Use the sandbox preset, a strong bearer, a result limit of
    1 MiB and an HTTP timeout of 120 seconds. Make sure the agent's tool
    deadline allows the check to finish.
-5. To publish, connect the GitHub provider account with `repo` scope
-   and set `SUBSTRATE_WORKSPACE_GITHUB` on the **server** to one JSON
-   binding. Obtain the stable repository and person IDs from `/identity`.
-   The worker receives no GitHub credential. Leave the binding absent
-   and `allowPullRequests` false for a test-only worker.
+5. To publish from multiple repositories, configure `repository`, `base`,
+   `directory`, `runtime`, and `githubAccount` on each `llm/environment` record
+   (above). For a single-binding deployment fallback, connect the GitHub
+   provider account with `repo` scope and set `SUBSTRATE_WORKSPACE_GITHUB` on
+   the **server** to one JSON binding. Obtain the stable repository and person
+   IDs from `/identity`. The worker receives no GitHub credential. Leave both
+   the environment GitHub account and `SUBSTRATE_WORKSPACE_GITHUB` unset and
+   `allowPullRequests` false for a test-only worker.
 
 ```json
 {

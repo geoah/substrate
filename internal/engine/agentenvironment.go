@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/geoah/substrate/internal/agentgithub"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
@@ -38,6 +39,18 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 			// The parent determines review and where approval cards appear.
 			if parent, ok := sp.props[threadRelPare]; ok && (sp.existing == nil || !jsonEqual(parent, sp.existing.Props[threadRelPare])) {
 				return fmt.Errorf("%w: only the agent loop sets a conversation's parent", substrate.ErrForbidden)
+			}
+			for _, field := range []string{"modelRecord", "reasoningEffort", "environment", "accounts", "handedOffFrom"} {
+				if val, ok := sp.props[field]; ok && (sp.existing == nil || !jsonEqual(val, sp.existing.Props[field])) {
+					return fmt.Errorf("%w: only the agent loop sets a conversation's %s", substrate.ErrForbidden, field)
+				}
+			}
+			if sp.existing != nil {
+				for _, field := range []string{"agent", "provider", "model"} {
+					if val, ok := sp.props[field]; ok && !jsonEqual(val, sp.existing.Props[field]) {
+						return fmt.Errorf("%w: only the agent loop sets a conversation's %s", substrate.ErrForbidden, field)
+					}
+				}
 			}
 		}
 		return nil
@@ -74,6 +87,37 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 	if isEnv {
 		if propString(server, "preset") != "sandbox" {
 			return fmt.Errorf("%w: an environment needs a sandbox connection", substrate.ErrValidation)
+		}
+		repo, _ := prop("repository").(string)
+		base, _ := prop("base").(string)
+		dir, _ := prop("directory").(string)
+		ghAcct, _ := prop("githubAccount").(string)
+		runtime, _ := prop("runtime").(string)
+		if repo != "" || base != "" {
+			if err := agentgithub.ValidateProject(repo, base); err != nil {
+				return fmt.Errorf("%w: %w", substrate.ErrValidation, err)
+			}
+		}
+		if dir != "" && !agentgithub.ValidEditableScope(dir) {
+			return fmt.Errorf("%w: directory must be \".\" or a valid GitHub path", substrate.ErrValidation)
+		}
+		if runtime != "" && runtime != "docker" && runtime != "agentsubstrate" {
+			return fmt.Errorf("%w: unsupported environment runtime %q", substrate.ErrValidation, runtime)
+		}
+		if ghAcct != "" {
+			if repo == "" || base == "" || dir == "" {
+				return fmt.Errorf("%w: githubAccount requires repository, base, and directory", substrate.ErrValidation)
+			}
+			acctRow, err := t.loadRow(eref{Kind: githubAccountKind, ID: ghAcct}, false)
+			if err != nil {
+				if errors.Is(err, substrate.ErrNotFound) || errors.Is(err, substrate.ErrValidation) {
+					return fmt.Errorf("%w: choose an existing GitHub account", substrate.ErrValidation)
+				}
+				return err
+			}
+			if acctRow == nil || acctRow.DeletedAt != nil {
+				return fmt.Errorf("%w: choose an existing GitHub account", substrate.ErrValidation)
+			}
 		}
 		// Keep the access restriction on the connection itself. A deleted
 		// environment's tombstone is eventually collected.

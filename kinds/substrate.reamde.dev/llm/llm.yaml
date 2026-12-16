@@ -59,7 +59,9 @@ data:
   # version 13: seed Gemini 4 Live alongside the earlier audio model.
   # Version 14 adds environments, grants and records of workspace activity.
   # Version 15 adds sonioxomnio liveWire and the llm/agentvoice override kind.
-  version: 15
+  # Version 16 adds repository and GitHub metadata on environments plus
+  # session configuration overrides on threads.
+  version: 16
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

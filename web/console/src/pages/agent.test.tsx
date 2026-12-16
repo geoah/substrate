@@ -28,6 +28,7 @@ import { DEFAULT_SETTINGS } from "@/lib/console-preferences"
 const params = { id: "" }
 
 vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => vi.fn(),
   Link: ({
     to,
     params: linkParams,

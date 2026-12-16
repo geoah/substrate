@@ -35,13 +35,14 @@ export interface AgentRunsRead {
   pending: boolean
 }
 
-/** `agents`: the agents a surface shows; the model records are read only
- * where one of them is on `runsOn`. */
+/** `agents`: the agents a surface shows; the model records are read when
+ * `loadModels` is true or one of `agents` is on `runsOn`. */
 export function useAgentRuns(
-  agents: readonly (SubstrateRecord | undefined)[]
+  agents: readonly (SubstrateRecord | undefined)[],
+  loadModels = false
 ): AgentRunsRead {
   const keys = useModelKeys()
-  const needed = agents.some((a) => a && agentRunsOn(a))
+  const needed = loadModels || agents.some((a) => a && agentRunsOn(a))
   const read = useQuery(llmModelsQueryOptions(needed))
   const models = read.data?.records
   return useMemo(() => {

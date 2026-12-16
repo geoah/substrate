@@ -517,6 +517,19 @@ export function threadRuns(
   threadId: string,
   ctx: AgentRunsContext
 ): Pick<AgentRuns, "row" | "canRun" | "keyRow"> {
+  if (
+    threadId &&
+    thread &&
+    typeof thread.properties.modelRecord === "string" &&
+    thread.properties.modelRecord
+  ) {
+    const choice = chooseRunsOn([thread.properties.modelRecord], ctx)
+    return {
+      row: choice.chosen?.facts?.row ?? choice.entries[0]?.facts?.row,
+      canRun: choice.canStart,
+      keyRow: choice.keyRow,
+    }
+  }
   const ids = agentRunsOn(agent)
   if (!threadId || !ids) return agentRuns(agent, ctx)
   if (!thread) return {}

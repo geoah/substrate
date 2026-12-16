@@ -397,6 +397,15 @@ func (ds *dataset) runApprovedCall(ctx context.Context, row *erow) (out string, 
 			tally:    &agentTally{effects: map[string]int{}},
 		},
 	}
+	if rootID := l.rootThread(); rootID != "" {
+		if rootRow, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: rootID}); err != nil {
+			return toolError("cannot read thread configuration: " + err.Error()), false, nil
+		} else if rootRow != nil && rootRow.DeletedAt == nil {
+			l.in.environment = propRefID(rootRow.Props["environment"])
+			l.in.accounts = normalizeAccounts(anyStrings(rootRow.Props["accounts"]))
+			l.in.accountsRestricted = len(l.in.accounts) > 0
+		}
+	}
 	if err := l.recheckApproval(ctx); err != nil {
 		return toolError(err.Error()), false, nil
 	}

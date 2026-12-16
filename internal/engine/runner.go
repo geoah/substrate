@@ -197,7 +197,9 @@ func (ds *dataset) runCallableRaw(ctx context.Context, fn *vocabulary.Function, 
 		ds: ds, stack: append(slices.Clone(origin.stack), fn.Identity()),
 		causedBy: origin.causedBy, threads: origin.threads, scrub: newScrubber(),
 		emitCeiling: origin.emitCeiling, ceilinged: origin.ceilinged,
-		stopHub: origin.stopHub,
+		stopHub:            origin.stopHub,
+		accountsRestricted: origin.accountsRestricted,
+		allowedAccounts:    origin.allowedAccounts,
 	}
 	// The runner's `config` field, resolved per invocation (invocationconfig.go):
 	// a bundle function receives its bundle's `inject: functions` inputs,
@@ -317,6 +319,10 @@ type invocation struct {
 	// stopHub is the detached chat turn whose function tool this root runs
 	// as, nil otherwise: an agent a body under it runs is stopped with it.
 	stopHub *turnHub
+	// accountsRestricted and allowedAccounts enforce the calling thread's
+	// first-party provider account allowlist across host calls and agents.
+	accountsRestricted bool
+	allowedAccounts    map[string]bool
 	// effects accumulates the sub-calls' decoded effects, in call order.
 	// They apply in the CALLER's delivery transaction, before the caller's
 	// own — each decoded against ITS function's capability envelope. A
@@ -752,6 +758,8 @@ func (b *callBackend) callAgent(ctx context.Context, ident string, args any) (an
 		// down, so the agent this body runs writes no kind its calling
 		// agent could not. A delivery or call-API root carries none.
 		emitCeiling: slices.Clone(b.inv.emitCeiling), ceilinged: b.inv.ceilinged,
+		accounts:           sortedKeys(b.inv.allowedAccounts),
+		accountsRestricted: b.inv.accountsRestricted,
 	})
 	if err != nil {
 		return nil, b.inv.scrub.err(fmt.Errorf("call %s: %w", ag.Identity(), err))
@@ -770,12 +778,14 @@ func agentStackKey(identity string) string {
 // to record an agent thread the body opens, and the calling agent's emit
 // ceiling when an agent loop runs the function as a tool.
 type callOrigin struct {
-	causedBy    int64
-	stack       []string
-	threads     *agentThreads
-	emitCeiling []string
-	ceilinged   bool
-	stopHub     *turnHub
+	causedBy           int64
+	stack              []string
+	threads            *agentThreads
+	emitCeiling        []string
+	ceilinged          bool
+	stopHub            *turnHub
+	accountsRestricted bool
+	allowedAccounts    map[string]bool
 }
 
 // agentThreads records the first agent thread a function body opened
@@ -887,6 +897,22 @@ func withCallOrigin(ctx context.Context, o callOrigin) context.Context {
 func callOriginOf(ctx context.Context) callOrigin {
 	o, _ := ctx.Value(callOriginKey{}).(callOrigin)
 	return o
+}
+
+func withCallOriginAccounts(o callOrigin, restricted bool, accounts []string) callOrigin {
+	o.accountsRestricted = restricted
+	if restricted {
+		o.allowedAccounts = make(map[string]bool, len(accounts))
+		for _, a := range accounts {
+			o.allowedAccounts[a] = true
+		}
+	}
+	return o
+}
+
+func allowedAccountsFrom(ctx context.Context) (map[string]bool, bool) {
+	o := callOriginOf(ctx)
+	return o.allowedAccounts, o.accountsRestricted
 }
 
 // CallFunction is the callable invocation API (`mode: call`): arbitrary

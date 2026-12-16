@@ -478,3 +478,359 @@ func TestWithWorkspaceGitHubRootAndFinishUpdateDeltaConfirm(t *testing.T) {
 		t.Fatalf("workspace_confirm callbacks = %v", confirmedCommits)
 	}
 }
+
+func TestRecordBackedMultiRepoEnvironmentPublishing(t *testing.T) {
+	ds, _, _ := provisionMCPAgent(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
+		{
+			"kind":     kindPackage,
+			"metadata": map[string]any{"id": "providers.substrate.reamde.dev/github"},
+			"data":     map[string]any{"authority": "providers.substrate.reamde.dev", "package": "github", "version": 1},
+		},
+		{
+			"kind":     kindKind,
+			"metadata": map[string]any{"id": githubAccountKind},
+			"data": map[string]any{
+				"authority": "providers.substrate.reamde.dev", "package": "github",
+				"names":           map[string]any{"singular": "account"},
+				"displayTemplate": "{label}",
+				"properties": map[string]any{
+					"label":         map[string]any{"type": "string"},
+					"tokenRef":      map[string]any{"type": "secret", "writer": "system"},
+					"tokenStatus":   map[string]any{"type": "string", "writer": "system"},
+					"grantedScopes": map[string]any{"type": "string", "repeated": true, "writer": "system"},
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	addAccount := func(id, secret string) {
+		t.Helper()
+		if _, err := ds.Put(ctx, substrate.ActorSystem, substrate.PutInput{
+			Kind: githubAccountKind, ID: id, Properties: map[string]any{"label": id, "grantedScopes": []any{"repo"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		acct := eref{Kind: githubAccountKind, ID: id}
+		if err := ds.inTx(ctx, actorOAuth, true, func(t *txn) error {
+			ref, err := newID()
+			if err != nil {
+				return err
+			}
+			if err := t.putCredential(ref, acct, &oauth2.Token{AccessToken: secret, Expiry: time.Now().Add(time.Hour)}); err != nil {
+				return err
+			}
+			_, err = t.patch(acct, substrate.PatchInput{Properties: map[string]any{propTokenRef: ref, propTokenStatus: tokenStatusConnected}})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addAccount("gh-alpha", "secret-alpha")
+	addAccount("gh-beta", "secret-beta")
+
+	emptySrv := mcp.NewToolServer("sandbox", "1", nil)
+	ds.svc.mcpHTTPClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			raw, _ := io.ReadAll(r.Body)
+			code, resp := emptySrv.Handle(r.Context(), nil, raw, "")
+			hdr := http.Header{"Content-Type": {"application/json"}, "MCP-Session-Id": {"s1"}}
+			return &http.Response{StatusCode: code, Header: hdr, Body: io.NopCloser(bytes.NewReader(resp)), Request: r}, nil
+		}),
+	}
+	addSandboxServer := func(id, url string) *erow {
+		t.Helper()
+		if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+			Kind: vocabulary.KindLLMMCPServer,
+			ID:   id,
+			Properties: map[string]any{
+				"label":        id,
+				"preset":       "sandbox",
+				"enabled":      true,
+				"transport":    "streamablehttp",
+				"url":          url,
+				"toolPrefix":   strings.ReplaceAll(id, "-", "_"),
+				"auth":         map[string]any{"type": "none"},
+				"requireGrant": true,
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ds.RefreshMCPServer(ctx, substrate.ActorPerson, id); err != nil {
+			t.Fatal(err)
+		}
+		row, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	srvAlpha := addSandboxServer("env-alpha", "https://alpha.example/mcp")
+	srvBeta := addSandboxServer("env-beta", "https://beta.example/mcp")
+
+	// Guard checks on llm/environment repository/base/directory/runtime/githubAccount.
+	badCases := []map[string]any{
+		{"label": "Bad Repo", "provider": "env-alpha", "lifecycle": "ondemand", "enabled": true, "repository": "not-a-repo", "base": "main"},
+		{"label": "Bad Base", "provider": "env-alpha", "lifecycle": "ondemand", "enabled": true, "repository": "team/alpha", "base": "bad..ref"},
+		{"label": "Bad Dir", "provider": "env-alpha", "lifecycle": "ondemand", "enabled": true, "directory": ".github/workflows"},
+		{"label": "Bad Runtime", "provider": "env-alpha", "lifecycle": "ondemand", "enabled": true, "runtime": "kubernetes"},
+		{"label": "Incomplete GH", "provider": "env-alpha", "lifecycle": "ondemand", "enabled": true, "githubAccount": "gh-alpha", "repository": "team/alpha", "base": "main"},
+		{"label": "Missing GH", "provider": "env-alpha", "lifecycle": "ondemand", "enabled": true, "githubAccount": "missing", "repository": "team/alpha", "base": "main", "directory": "."},
+	}
+	for _, props := range badCases {
+		if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+			Kind: vocabulary.KindLLMEnvironment, ID: "env-alpha", Properties: props,
+		}); err == nil {
+			t.Fatalf("expected guardEnvironmentWrite error for %+v", props)
+		}
+	}
+
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+		Kind: vocabulary.KindLLMEnvironment,
+		ID:   "env-alpha",
+		Properties: map[string]any{
+			"label": "Alpha", "provider": "env-alpha", "lifecycle": "ondemand", "enabled": true,
+			"repository": "team/alpha", "base": "main", "directory": ".", "githubAccount": "gh-alpha", "runtime": "agentsubstrate",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+		Kind: vocabulary.KindLLMEnvironment,
+		ID:   "env-beta",
+		Properties: map[string]any{
+			"label": "Beta", "provider": "env-beta", "lifecycle": "ondemand", "enabled": true,
+			"repository": "team/beta", "base": "release", "directory": "pkg/app", "githubAccount": "gh-beta", "runtime": "docker",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ag, err := ds.registry().ResolveAgent(mcpTestPackage + "/helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ds.svc.workspaceGitHub stays nil: publishing must resolve solely from llm/environment.
+	l := agentLoop{ds: ds, ag: ag, threadID: "thread-multi"}
+	gAlpha := l.githubGrant(ctx, srvAlpha)
+	gBeta := l.githubGrant(ctx, srvBeta)
+	if gAlpha == nil || gAlpha.Project != "team/alpha" || gAlpha.Account != "gh-alpha" || gAlpha.Directory != "." {
+		t.Fatalf("unexpected alpha grant: %+v", gAlpha)
+	}
+	if gBeta == nil || gBeta.Project != "team/beta" || gBeta.Base != "release" || gBeta.Account != "gh-beta" || gBeta.Directory != "pkg/app" {
+		t.Fatalf("unexpected beta grant: %+v", gBeta)
+	}
+
+	// Accounts allowlist hides env-alpha when only gh-beta is allowed.
+	scoped := agentLoop{
+		ds: ds, ag: ag, threadID: "thread-scoped",
+		in: agentInvocation{accountsRestricted: true, accounts: []string{vocabulary.RecordPath(githubAccountKind, "gh-beta")}},
+	}
+	if scoped.githubGrant(ctx, srvAlpha) != nil || scoped.githubGrant(ctx, srvBeta) == nil {
+		t.Fatal("accounts allowlist did not filter githubGrant")
+	}
+
+	const (
+		taskAlpha = "0123456789abcdef0123456789abcde1"
+		taskBeta  = "0123456789abcdef0123456789abcde2"
+		baseSHA   = "1111111111111111111111111111111111111111"
+		headAlpha = "2222222222222222222222222222222222222221"
+		headBeta  = "2222222222222222222222222222222222222222"
+	)
+	oldData := []byte("v1\n")
+	newData := []byte("v2\n")
+	oldBlob := gitObjectSHA("blob", oldData)
+	newBlob := gitObjectSHA("blob", newData)
+
+	alphaTreeOrig := gitTreeSHA([]struct{ mode, name, sha string }{{"100644", "app.txt", oldBlob}})
+	alphaTreeNext := gitTreeSHA([]struct{ mode, name, sha string }{{"100644", "app.txt", newBlob}})
+	betaAppOrig := gitTreeSHA([]struct{ mode, name, sha string }{{"100644", "mod.go", oldBlob}})
+	betaAppNext := gitTreeSHA([]struct{ mode, name, sha string }{{"100644", "mod.go", newBlob}})
+	betaPkgOrig := gitTreeSHA([]struct{ mode, name, sha string }{{"40000", "app", betaAppOrig}})
+	betaPkgNext := gitTreeSHA([]struct{ mode, name, sha string }{{"40000", "app", betaAppNext}})
+	betaRootOrig := gitTreeSHA([]struct{ mode, name, sha string }{{"40000", "pkg", betaPkgOrig}})
+	betaRootNext := gitTreeSHA([]struct{ mode, name, sha string }{{"40000", "pkg", betaPkgNext}})
+
+	patchAlpha := agentgithub.Patch{
+		Repository: "team/alpha", Base: "main", SHA: baseSHA, Task: taskAlpha, Revision: 1, Verified: true, OutputDigest: strings.Repeat("a", 64),
+		Original: agentgithub.Files{"app.txt": {Data: oldData}},
+		Files:    agentgithub.Files{"app.txt": {Data: newData}},
+	}
+	patchBeta := agentgithub.Patch{
+		Repository: "team/beta", Base: "release", SHA: baseSHA, Task: taskBeta, Revision: 1, Verified: true, OutputDigest: strings.Repeat("b", 64),
+		Original: agentgithub.Files{"pkg/app/mod.go": {Data: oldData}},
+		Files:    agentgithub.Files{"pkg/app/mod.go": {Data: newData}},
+	}
+	reviewAlpha, err := patchAlpha.Review()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deltaAlpha, err := patchAlpha.Delta("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewBeta, err := patchBeta.Review()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deltaBeta, err := patchBeta.Delta("pkg/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var alphaPub, betaPub atomic.Int32
+	var alphaBranchHead, betaBranchHead string
+	ds.svc.githubTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		reply := func(code int, v any) (*http.Response, error) {
+			b, _ := json.Marshal(v)
+			return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(b)), Request: r}, nil
+		}
+		auth := r.Header.Get("Authorization")
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/repos/team/alpha"):
+			if auth != "Bearer secret-alpha" {
+				t.Fatalf("alpha request used wrong token %q", auth)
+			}
+			key := r.Method + " " + strings.TrimPrefix(r.URL.Path, "/repos/team/alpha")
+			switch key {
+			case "GET /pulls":
+				return reply(200, []any{})
+			case "GET /git/commits/" + baseSHA:
+				return reply(200, map[string]any{"sha": baseSHA, "tree": map[string]string{"sha": alphaTreeOrig}})
+			case "GET /git/trees/" + alphaTreeOrig:
+				return reply(200, map[string]any{"sha": alphaTreeOrig, "tree": []map[string]any{{"path": "app.txt", "mode": "100644", "type": "blob", "sha": oldBlob, "size": len(oldData)}}})
+			case "GET /git/ref/heads/main":
+				return reply(200, map[string]any{"ref": "refs/heads/main", "object": map[string]string{"type": "commit", "sha": baseSHA}})
+			case "GET /compare/" + baseSHA + "..." + baseSHA:
+				return reply(200, map[string]any{"status": "identical", "behind_by": 0})
+			case "GET /git/ref/heads/substrate/" + taskAlpha:
+				if alphaBranchHead == "" {
+					return reply(404, map[string]string{"message": "Not Found"})
+				}
+				return reply(200, map[string]any{"ref": "refs/heads/substrate/" + taskAlpha, "object": map[string]string{"type": "commit", "sha": alphaBranchHead}})
+			case "POST /git/trees":
+				return reply(201, map[string]string{"sha": alphaTreeNext})
+			case "POST /git/commits":
+				return reply(201, map[string]any{"sha": headAlpha, "tree": map[string]string{"sha": alphaTreeNext}, "parents": []map[string]string{{"sha": baseSHA}}})
+			case "POST /git/refs":
+				alphaBranchHead = headAlpha
+				return reply(201, map[string]any{"ref": "refs/heads/substrate/" + taskAlpha, "object": map[string]string{"type": "commit", "sha": headAlpha}})
+			case "GET /git/commits/" + headAlpha:
+				return reply(200, map[string]any{"sha": headAlpha, "tree": map[string]string{"sha": alphaTreeNext}, "parents": []map[string]string{{"sha": baseSHA}}})
+			case "POST /pulls":
+				alphaPub.Add(1)
+				return reply(201, map[string]any{
+					"number": 11, "state": "open",
+					"base": map[string]any{"ref": "main", "sha": baseSHA, "repo": map[string]string{"full_name": "team/alpha"}},
+					"head": map[string]any{"ref": "substrate/" + taskAlpha, "sha": headAlpha, "repo": map[string]string{"full_name": "team/alpha"}},
+				})
+			}
+		case strings.HasPrefix(r.URL.Path, "/repos/team/beta"):
+			if auth != "Bearer secret-beta" {
+				t.Fatalf("beta request used wrong token %q", auth)
+			}
+			key := r.Method + " " + strings.TrimPrefix(r.URL.Path, "/repos/team/beta")
+			switch key {
+			case "GET /pulls":
+				return reply(200, []any{})
+			case "GET /git/commits/" + baseSHA:
+				return reply(200, map[string]any{"sha": baseSHA, "tree": map[string]string{"sha": betaRootOrig}})
+			case "GET /git/trees/" + betaRootOrig:
+				return reply(200, map[string]any{"sha": betaRootOrig, "tree": []map[string]any{{"path": "pkg", "mode": "040000", "type": "tree", "sha": betaPkgOrig}}})
+			case "GET /git/trees/" + betaPkgOrig:
+				return reply(200, map[string]any{"sha": betaPkgOrig, "tree": []map[string]any{{"path": "app", "mode": "040000", "type": "tree", "sha": betaAppOrig}}})
+			case "GET /git/trees/" + betaAppOrig:
+				return reply(200, map[string]any{"sha": betaAppOrig, "tree": []map[string]any{{"path": "mod.go", "mode": "100644", "type": "blob", "sha": oldBlob, "size": len(oldData)}}})
+			case "GET /git/ref/heads/release":
+				return reply(200, map[string]any{"ref": "refs/heads/release", "object": map[string]string{"type": "commit", "sha": baseSHA}})
+			case "GET /compare/" + baseSHA + "..." + baseSHA:
+				return reply(200, map[string]any{"status": "identical", "behind_by": 0})
+			case "GET /git/ref/heads/substrate/" + taskBeta:
+				if betaBranchHead == "" {
+					return reply(404, map[string]string{"message": "Not Found"})
+				}
+				return reply(200, map[string]any{"ref": "refs/heads/substrate/" + taskBeta, "object": map[string]string{"type": "commit", "sha": betaBranchHead}})
+			case "POST /git/trees":
+				var body struct {
+					BaseTree string `json:"base_tree"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				switch body.BaseTree {
+				case "":
+					return reply(201, map[string]string{"sha": betaAppNext})
+				case betaRootOrig:
+					return reply(201, map[string]string{"sha": betaRootNext})
+				default:
+					return reply(201, map[string]string{"sha": betaPkgNext})
+				}
+			case "POST /git/commits":
+				return reply(201, map[string]any{"sha": headBeta, "tree": map[string]string{"sha": betaRootNext}, "parents": []map[string]string{{"sha": baseSHA}}})
+			case "POST /git/refs":
+				betaBranchHead = headBeta
+				return reply(201, map[string]any{"ref": "refs/heads/substrate/" + taskBeta, "object": map[string]string{"type": "commit", "sha": headBeta}})
+			case "GET /git/commits/" + headBeta:
+				return reply(200, map[string]any{"sha": headBeta, "tree": map[string]string{"sha": betaRootNext}, "parents": []map[string]string{{"sha": baseSHA}}})
+			case "POST /pulls":
+				betaPub.Add(1)
+				return reply(201, map[string]any{
+					"number": 22, "state": "open",
+					"base": map[string]any{"ref": "release", "sha": baseSHA, "repo": map[string]string{"full_name": "team/beta"}},
+					"head": map[string]any{"ref": "substrate/" + taskBeta, "sha": headBeta, "repo": map[string]string{"full_name": "team/beta"}},
+				})
+			}
+		}
+		t.Fatalf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
+		return nil, nil
+	})
+
+	stampAlpha, err := gAlpha.stamp(ctx, ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stampBeta, err := gBeta.stamp(ctx, ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubTool := &resolvedMCPTool{remoteName: "workspace_publish", approval: vocabulary.FunctionApprovalRequired}
+
+	outAlpha, err := l.finishWorkspace(ctx, nil, srvAlpha, pubTool,
+		map[string]any{"task": taskAlpha, "revision": 1, "review": reviewAlpha, "title": "Alpha PR", "body": "Body", "githubAccount": stampAlpha},
+		toolJSON(map[string]any{"githubDelta": deltaAlpha}))
+	if err != nil || !strings.Contains(outAlpha, `"number":11`) || alphaPub.Load() != 1 {
+		t.Fatalf("alpha finishWorkspace = %q, err=%v pub=%d", outAlpha, err, alphaPub.Load())
+	}
+
+	outBeta, err := l.finishWorkspace(ctx, nil, srvBeta, pubTool,
+		map[string]any{"task": taskBeta, "revision": 1, "review": reviewBeta, "title": "Beta PR", "body": "Body", "githubAccount": stampBeta},
+		toolJSON(map[string]any{"githubDelta": deltaBeta}))
+	if err != nil || !strings.Contains(outBeta, `"number":22`) || betaPub.Load() != 1 {
+		t.Fatalf("beta finishWorkspace = %q, err=%v pub=%d", outBeta, err, betaPub.Load())
+	}
+
+	// Editing env-alpha repository or disabling env-beta must invalidate old stamps.
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindLLMEnvironment, "env-alpha", substrate.PatchInput{
+		Properties: map[string]any{"repository": "team/other"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gAlpha.stamp(ctx, ds); err == nil {
+		t.Fatal("expected gAlpha.stamp to fail after repository change")
+	}
+	if _, err := l.finishWorkspace(ctx, nil, srvAlpha, pubTool,
+		map[string]any{"task": taskAlpha, "revision": 1, "review": reviewAlpha, "title": "Alpha PR", "body": "Body", "githubAccount": stampAlpha},
+		toolJSON(map[string]any{"githubDelta": deltaAlpha})); err == nil {
+		t.Fatal("expected finishWorkspace to reject stale stamp after repository change")
+	}
+
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindLLMEnvironment, "env-beta", substrate.PatchInput{
+		Properties: map[string]any{"enabled": false},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gBeta.stamp(ctx, ds); err == nil {
+		t.Fatal("expected gBeta.stamp to fail after environment disabled")
+	}
+}

@@ -34,6 +34,11 @@ type ChatOpts = {
   messageId?: string
   effort?: ChatRequest["effort"]
   autonomy?: ChatRequest["autonomy"]
+  model?: string
+  reasoningEffort?: string
+  environment?: string
+  accounts?: string[]
+  handoffFrom?: string
   onEvent: (event: AgentEvent) => void
   onError?: (error: Error) => void
   onDone?: () => void
@@ -2431,3 +2436,352 @@ function runningThread(id: string): SubstrateRecord {
     updatedAt: "2026-10-17T10:00:00Z",
   }
 }
+
+describe("session configuration (revision 12)", () => {
+  function stubSessionApis() {
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "https://example.test")
+      if (url.pathname.endsWith("/api/v1/operator/defaults")) {
+        return new Response(null, { status: 404 })
+      }
+      if (!url.pathname.endsWith("/api/v1/records")) {
+        return Response.json({ records: [], head: 1 })
+      }
+      const filter = JSON.parse(url.searchParams.get("filter") ?? "{}") as {
+        kinds?: string[]
+        implements?: string
+      }
+      if (filter.implements) {
+        return Response.json({
+          records: [
+            {
+              id: "gh-1",
+              kind: "providers.substrate.reamde.dev/github/account",
+              properties: { login: "work-gh", tokenStatus: "connected" },
+              labels: {},
+              version: 1,
+              createdAt: "2026-12-01T00:00:00Z",
+              updatedAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+          head: 1,
+        })
+      }
+      const kind = filter.kinds?.[0] ?? ""
+      if (kind.endsWith("/core/kind")) {
+        return Response.json({
+          records: [
+            {
+              id: "providers.substrate.reamde.dev/github/account",
+              kind,
+              properties: {
+                authority: "providers.substrate.reamde.dev",
+                package: "github",
+                names: { singular: "account" },
+              },
+              labels: {},
+              version: 1,
+              createdAt: "2026-12-01T00:00:00Z",
+              updatedAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+          head: 1,
+        })
+      }
+      if (kind.endsWith("/llm/provider")) {
+        return Response.json({
+          records: [
+            {
+              id: "anthropic",
+              kind,
+              properties: {
+                name: "Anthropic",
+                wire: "anthropic",
+                apiKey: "set",
+              },
+              labels: {},
+              version: 1,
+              createdAt: "2026-12-01T00:00:00Z",
+              updatedAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+          head: 1,
+        })
+      }
+      if (kind.endsWith("/llm/model")) {
+        return Response.json({
+          records: [
+            {
+              id: "m-sonnet",
+              kind,
+              properties: {
+                provider: {
+                  ref: "substrate.reamde.dev/llm/provider/anthropic",
+                },
+                model: "claude-sonnet",
+                label: "Claude Sonnet",
+              },
+              labels: {},
+              version: 1,
+              createdAt: "2026-12-01T00:00:00Z",
+              updatedAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+          head: 1,
+        })
+      }
+      if (kind.endsWith("/llm/environment")) {
+        return Response.json({
+          records: [
+            {
+              id: "env-a",
+              kind,
+              properties: {
+                label: "Worker A",
+                provider: { ref: "substrate.reamde.dev/llm/mcpserver/env-a" },
+                enabled: true,
+                lifecycle: "ondemand",
+                repository: "team/app",
+                base: "main",
+              },
+              labels: {},
+              version: 1,
+              createdAt: "2026-12-01T00:00:00Z",
+              updatedAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+          head: 1,
+        })
+      }
+      if (kind.endsWith("/llm/mcpserver")) {
+        return Response.json({
+          records: [
+            {
+              id: "env-a",
+              kind,
+              properties: {
+                preset: "sandbox",
+                enabled: true,
+                status: "connected",
+                grantBinding: "b1",
+              },
+              labels: {},
+              version: 1,
+              createdAt: "2026-12-01T00:00:00Z",
+              updatedAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+          head: 1,
+        })
+      }
+      if (kind.endsWith("/llm/grant")) {
+        return Response.json({
+          records: [
+            {
+              id: "g1",
+              kind,
+              properties: {
+                agent: { ref: "substrate.reamde.dev/core/agent/helper" },
+                provider: { ref: "substrate.reamde.dev/llm/mcpserver/env-a" },
+                binding: "b1",
+              },
+              labels: {},
+              version: 1,
+              createdAt: "2026-12-01T00:00:00Z",
+              updatedAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+          head: 1,
+        })
+      }
+      return Response.json({ records: [], head: 1 })
+    })
+  }
+
+  it("forwards session model, reasoning, environment, accounts, and handoff, unblocking keyless agents and keeping retries identical", async () => {
+    agentsRevision = 12
+    stubSessionApis()
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const onHandoffDone = vi.fn()
+    function NewChat() {
+      const [draft, setDraft] = useState("")
+      return (
+        <Conversation
+          agentId="helper"
+          thread=""
+          title="New chat"
+          onThread={() => {}}
+          draft={draft}
+          onDraft={setDraft}
+          keylessProvider="openai"
+          handoffFrom="t-prev"
+          onHandoffDone={onHandoffDone}
+        />
+      )
+    }
+
+    render(
+      <QueryClientProvider client={client}>
+        <NewChat />
+      </QueryClientProvider>
+    )
+
+    // Initially blocked on keyless default provider until a runnable session model is chosen.
+    type("Implement fix")
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled
+    ).toBe(true)
+
+    await screen.findByRole("button", { name: /Model for this session/i })
+    fireEvent.click(
+      screen.getByRole("button", { name: /Model for this session/i })
+    )
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", { name: /Claude Sonnet/i })
+    )
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled
+    ).toBe(false)
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Reasoning effort for this session/i })
+    )
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "High" }))
+
+    await screen.findByRole("button", {
+      name: /Environment for this session/i,
+    })
+    fireEvent.click(
+      screen.getByRole("button", { name: /Environment for this session/i })
+    )
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", { name: /Worker A/i })
+    )
+
+    await screen.findByRole("button", { name: /Accounts for this session/i })
+    fireEvent.click(
+      screen.getByRole("button", { name: /Accounts for this session/i })
+    )
+    fireEvent.click(
+      await screen.findByRole("menuitemcheckbox", { name: /work-gh/i })
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toMatchObject({
+      agent: "helper",
+      message: "Implement fix",
+      model: "m-sonnet",
+      reasoningEffort: "high",
+      environment: "env-a",
+      accounts: ["providers.substrate.reamde.dev/github/account/gh-1"],
+      handoffFrom: "t-prev",
+    })
+
+    // Stream fails before thread arrives -> retry keeps all five session fields.
+    act(() => {
+      calls[0].onError?.(new TransportError("connection dropped"))
+    })
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[1]).toMatchObject({
+      messageId: calls[0].messageId,
+      model: "m-sonnet",
+      reasoningEffort: "high",
+      environment: "env-a",
+      accounts: ["providers.substrate.reamde.dev/github/account/gh-1"],
+      handoffFrom: "t-prev",
+    })
+
+    act(() => {
+      calls[1].onEvent({ kind: "thread", thread: "t-new" })
+    })
+    expect(onHandoffDone).toHaveBeenCalledOnce()
+  })
+
+  it("renders pinned session badges and lets an active thread hand off to another agent", async () => {
+    agentsRevision = 12
+    stubSessionApis()
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const onHandoffToAgent = vi.fn()
+    const threadRecord: SubstrateRecord = {
+      id: "t-open",
+      kind: "substrate.reamde.dev/llm/thread",
+      version: 1,
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-01T00:00:00Z",
+      labels: {},
+      properties: {
+        status: "ok",
+        modelRecord: "m-sonnet",
+        reasoningEffort: "medium",
+        environment: { ref: "substrate.reamde.dev/llm/environment/env-a" },
+        accounts: ["providers.substrate.reamde.dev/github/account/gh-1"],
+        handedOffFrom: { ref: "substrate.reamde.dev/llm/thread/t-origin" },
+      },
+    }
+    const agents: SubstrateRecord[] = [
+      {
+        id: "substrate.reamde.dev/assistant/moss",
+        kind: "substrate.reamde.dev/core/agent",
+        version: 1,
+        createdAt: "2026-12-01T00:00:00Z",
+        updatedAt: "2026-12-01T00:00:00Z",
+        labels: {},
+        properties: { purpose: "primary" },
+      },
+      {
+        id: "substrate.reamde.dev/assistant/coder",
+        kind: "substrate.reamde.dev/core/agent",
+        version: 1,
+        createdAt: "2026-12-01T00:00:00Z",
+        updatedAt: "2026-12-01T00:00:00Z",
+        labels: {},
+        properties: { purpose: "primary" },
+      },
+    ]
+
+    render(
+      <QueryClientProvider client={client}>
+        <Conversation
+          agentId="substrate.reamde.dev/assistant/moss"
+          allAgents={agents}
+          thread="t-open"
+          threadRecord={threadRecord}
+          title="Debug session"
+          onThread={() => {}}
+          draft=""
+          onDraft={() => {}}
+          onHandoffToAgent={onHandoffToAgent}
+        />
+      </QueryClientProvider>
+    )
+
+    expect(await screen.findByText("Claude Sonnet")).toBeTruthy()
+    expect(await screen.findByText("Worker A")).toBeTruthy()
+    expect(screen.getByText("1 account")).toBeTruthy()
+    expect(screen.getByText("From previous chat")).toBeTruthy()
+
+    expect(
+      screen.queryByRole("button", { name: /Model for this session/i })
+    ).toBeNull()
+    expect(
+      screen.queryByRole("button", { name: /Environment for this session/i })
+    ).toBeNull()
+    expect(
+      screen.queryByRole("button", { name: /Accounts for this session/i })
+    ).toBeNull()
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue with agent" }))
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Continue with Coder/i })
+    )
+    expect(onHandoffToAgent).toHaveBeenCalledWith(
+      "substrate.reamde.dev/assistant/coder",
+      "t-open"
+    )
+  })
+})

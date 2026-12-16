@@ -240,3 +240,31 @@ it("offers setup for an empty repository and makes no activity requests on old s
     "/providers/mcp/new?preset=sandbox"
   )
 })
+
+it("shows repository binding and runtime pills on connected sandbox rows", async () => {
+  show({
+    mcpserver: [
+      row("worker", {
+        label: "Worker A",
+        preset: "sandbox",
+        enabled: true,
+        status: "connected",
+        policy: { mode: "readwrite" },
+      }),
+    ],
+    environment: [
+      row("worker", {
+        label: "Worker A",
+        enabled: true,
+        lifecycle: "ondemand",
+        runtime: "agentsubstrate",
+        repository: "team/project",
+        base: "main",
+        directory: "pkg/service",
+      }),
+    ],
+  })
+  expect(await screen.findByText("Worker A")).toBeTruthy()
+  expect(screen.getByText("Agent Substrate")).toBeTruthy()
+  expect(screen.getByText("team/project@main · pkg/service")).toBeTruthy()
+})

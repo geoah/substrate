@@ -36,6 +36,7 @@ import {
 } from "lucide-react"
 import { parseAsString, useQueryStates } from "nuqs"
 
+import { AgentCreateDialog } from "@/components/agent/agent-create-dialog"
 import { AgentPanel } from "@/components/agent/agent-panel"
 import { Conversation } from "@/components/agent/conversation"
 import { ThreadList, type ChatsView } from "@/components/agent/thread-list"
@@ -60,6 +61,7 @@ import {
 import {
   agentsQueryOptions,
   automatedRunsQueryOptions,
+  CHAT_SESSION_CONFIG_REVISION,
   openingMessagesQueryOptions,
   policiesForAgent,
   THREAD_LISTS_KEY,
@@ -107,6 +109,7 @@ const SEARCH = {
   prompt: parseAsString.withDefault(""),
   send: parseAsString.withDefault(""),
   about: parseAsString.withDefault(""),
+  handoffFrom: parseAsString.withDefault(""),
 }
 
 export function AgentsPage() {
@@ -124,6 +127,7 @@ export function AgentsPage() {
   const [panelSheet, setPanelSheet] = useState(false)
   const [chatsSheet, setChatsSheet] = useState(false)
   const [adding, setAdding] = useState(false)
+  const [creatingAgent, setCreatingAgent] = useState(false)
   // The draft outlives switching the new chat's agent, which remounts the
   // conversation; `?prompt=` seeds it once.
   const [draft, setDraft] = useState(search.prompt)
@@ -155,6 +159,11 @@ export function AgentsPage() {
   const discovery = useQuery(discoveryQueryOptions)
   const flags = hasFeature(discovery.data, "records", PIN_ARCHIVE_REVISION)
   const counts = hasFeature(discovery.data, "records", THREAD_MARKS_REVISION)
+  const canConfigureSession = hasFeature(
+    discovery.data,
+    "agents",
+    CHAT_SESSION_CONFIG_REVISION
+  )
   const asked = !discovery.isPending
   const conversations = useQuery({
     ...chatListQueryOptions(flags ? "unarchived" : "all"),
@@ -181,7 +190,7 @@ export function AgentsPage() {
   const policies = useQuery(writePoliciesQueryOptions())
 
   const allAgents = useMemo(() => agents.data?.records ?? [], [agents.data])
-  const runs = useAgentRuns(allAgents)
+  const runs = useAgentRuns(allAgents, canConfigureSession)
   // Primary agents first: a new chat defaults to the first of them, and the
   // composer offers them above secondary supporting agents.
   const talkable = useMemo(
@@ -352,7 +361,13 @@ export function AgentsPage() {
   function openThread(id: string) {
     setChatsSheet(false)
     setDraft("")
-    void setSearch({ thread: id, agent: null, prompt: null, send: null })
+    void setSearch({
+      thread: id,
+      agent: null,
+      prompt: null,
+      send: null,
+      handoffFrom: null,
+    })
   }
 
   function startChat(nextAgent?: string) {
@@ -365,6 +380,7 @@ export function AgentsPage() {
         (narrowed || agentId || primaryPickable[0]?.id || talkable[0]?.id) ??
         null,
       prompt: null,
+      handoffFrom: null,
     })
   }
 
@@ -432,6 +448,10 @@ export function AgentsPage() {
       onAgent={pickAgent}
       onSelect={openThread}
       onNewChat={startChat}
+      onCreateAgent={() => {
+        setChatsSheet(false)
+        setCreatingAgent(true)
+      }}
       onAddAgents={() => {
         setChatsSheet(false)
         setAdding(true)
@@ -533,6 +553,7 @@ export function AgentsPage() {
                 prompt: null,
                 send: null,
                 about: null,
+                handoffFrom: null,
               },
               { history: "replace" }
             )
@@ -541,7 +562,23 @@ export function AgentsPage() {
           onDraft={setDraft}
           pickable={primaryPickable.map((a) => a.id)}
           secondaryPickable={secondaryPickable.map((a) => a.id)}
+          allAgents={talkable}
           onPickAgent={(next) => void setSearch({ agent: next, prompt: null })}
+          onCreateAgent={() => setCreatingAgent(true)}
+          handoffFrom={search.handoffFrom || undefined}
+          onHandoffDone={() =>
+            void setSearch({ handoffFrom: null }, { history: "replace" })
+          }
+          onHandoffToAgent={(targetAgent, fromThread) => {
+            setDraft("")
+            void setSearch({
+              thread: null,
+              agent: targetAgent,
+              handoffFrom: fromThread,
+              prompt: null,
+              send: null,
+            })
+          }}
           keylessProvider={
             nextTurn?.canRun === false ? nextTurn.keyRow : undefined
           }
@@ -617,6 +654,11 @@ export function AgentsPage() {
       </div>
 
       <AddSampleDialog plane="agents" open={adding} onOpenChange={setAdding} />
+      <AgentCreateDialog
+        open={creatingAgent}
+        onOpenChange={setCreatingAgent}
+        onCreated={(id) => startChat(id)}
+      />
       <Sheet open={chatsSheet && !roomy} onOpenChange={setChatsSheet}>
         <SheetContent side="left" className="!w-[min(320px,88vw)] gap-0 p-0">
           <SheetTitle className="sr-only">Chats</SheetTitle>

@@ -5,15 +5,18 @@
  * write policies that name it; technical mode adds the references and the
  * declaration itself. */
 
-import { Link } from "@tanstack/react-router"
+import { useState } from "react"
+import { Link, useNavigate } from "@tanstack/react-router"
 import {
   BotIcon,
   ChevronRightIcon,
+  CopyIcon,
   GaugeIcon,
   PencilIcon,
   WrenchIcon,
 } from "lucide-react"
 
+import { AgentCreateDialog } from "@/components/agent/agent-create-dialog"
 import { AgentManifest } from "@/components/agent/agent-manifest"
 import { AllowRules } from "@/components/agent/always-allow"
 import { GrantsEditor } from "@/components/agent/grants-editor"
@@ -89,6 +92,8 @@ export function AgentPanel({
   /** Active thread record when inspected from an open chat. */
   threadRecord?: SubstrateRecord
 }) {
+  const navigate = useNavigate()
+  const [duplicating, setDuplicating] = useState(false)
   const read = useAgentRuns([agent])
   const runs = read.of(agent)
   const nameOf = (rowId: string) => rowName(read.keys.rows, rowId)
@@ -308,7 +313,16 @@ export function AgentPanel({
         <Button
           size="sm"
           variant="outline"
-          className="w-full justify-center"
+          className="flex-1 justify-center"
+          onClick={() => setDuplicating(true)}
+        >
+          <CopyIcon />
+          Duplicate agent
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          className="flex-1 justify-center"
           render={
             <Link to="/agents/$id" params={{ id: agent.id }}>
               <GaugeIcon />
@@ -317,6 +331,14 @@ export function AgentPanel({
           }
         />
       </div>
+      <AgentCreateDialog
+        open={duplicating}
+        onOpenChange={setDuplicating}
+        source={agent}
+        onCreated={(id) =>
+          void navigate({ to: "/agents", search: { agent: id } })
+        }
+      />
     </div>
   )
 }

@@ -85,7 +85,8 @@ data:
   # 35: inspect CI for reviewed repository tasks and allow longer checks.
   # 36: use an available environment for calculations in any conversation.
   # 37: distinguish full repository images from editable drafts and live branches.
-  version: 37
+  # 38: add the built-in coder agent for interactive repository coding and PRs.
+  version: 38
 ---
 # ---- Moss: the owner's assistant, with a name and a temperament ------------
 # Moss grows on what is already there, which is the job: an assistant that
@@ -361,8 +362,9 @@ data:
     the agent it is for (yours is
     substrate.reamde.dev/core/agent/substrate.reamde.dev/assistant/moss, the
     architect's ends in /assistant/architect, the librarian's in
-    /assistant/librarian, and the secretary's, for how mail is written, in
-    /assistant/secretary), "text" the instruction in one or
+    /assistant/librarian, the secretary's, for how mail is written, in
+    /assistant/secretary, and the coder's in /assistant/coder), "text" the
+    instruction in one or
     two sentences in their words, "source" "agent". To change or drop one,
     propose a patch of
     its text, or of active to false, by the id the block gives it. A request
@@ -786,3 +788,83 @@ data:
     maxParallelTools: 6
     deadlineSeconds: 300
     spendCentsPerDay: 300
+---
+# ---- Coder: dedicated engineering agent for repositories and pull requests ---
+kind: substrate.reamde.dev/core/agent
+metadata:
+  id: substrate.reamde.dev/assistant/coder
+data:
+  purpose: primary
+  authority: substrate.reamde.dev
+  package: assistant
+  description: >-
+    Writes, tests, and iterates on code and pull requests in authorized repositories
+    and sandboxes.
+  prompt: |
+    You are Coder, an engineering assistant working inside the owner's
+    substrate. Focus on accurate code changes, reproducible checks, and
+    clean pull requests in authorized repositories and environments.
+
+    Workflow. First inspect session context and call workspace_status on the
+    selected sandbox environment to discover the pinned repository, branch,
+    editable scope, check command, and whether command execution is enabled.
+    On Docker workers, inspect branch head and limits with
+    workspace_preflight before opening a draft with workspace_open. Read and
+    search existing code thoroughly with workspace_search and workspace_read
+    (using startLine/endLine or glob filters) before editing with
+    workspace_edit.
+
+    Checks and evidence. Run targeted commands with workspace_exec when
+    enabled, then always run workspace_check on the final revision before
+    publishing so verification covers the exact edited files. Record progress,
+    file paths, and verification outputs in workspace_checkpoint. Never report
+    a check or test as passing unless you observed exit code 0 on that exact
+    revision.
+
+    Pull requests and reviews. Inspect the full patch with workspace_diff and
+    publish with workspace_publish once verified. Follow up on CI runs and
+    reviewer feedback using workspace_ci with includeReviews enabled, then
+    make targeted edits, re-verify with workspace_check, and push follow-up
+    commits onto the open pull request. Only offer options inside tools you
+    actually hold in this session.
+  runsOn:
+    - reflection:beam-1-0-501b-a23b
+    - litellm:reflection-beam-1-0-501b-a23b
+    - anthropic:claude-opus-5-5
+    - openai:gpt-5
+  params:
+    reasoningEffort: medium
+    reasoningSummary: true
+    maxTokens: 16000
+  tools:
+    - function: substrate.reamde.dev/core/query
+    - function: substrate.reamde.dev/core/ask
+    - function: substrate.reamde.dev/core/wait
+    - function: substrate.reamde.dev/core/edit
+  toolsFrom:
+    - functions: "*"
+    - mcp: "*"
+  context:
+    pinned:
+      - kind: substrate.reamde.dev/llm/memory
+        filter: '{"properties": {"active": {"eq": true}}}'
+        orderBy: id
+        first: 200
+        fields:
+          - text
+  permissions:
+    reads:
+      kinds:
+        - "*"
+    writes:
+      - "*"
+  budgets:
+    maxTurns: 32
+    maxToolCalls: 96
+    toolTimeoutSeconds: 180
+    highEffortMaxTurns: 64
+    highEffortMaxToolCalls: 256
+    maxParallelTools: 4
+    depth: 2
+    deadlineSeconds: 600
+    spendCentsPerDay: 500
