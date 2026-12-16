@@ -1301,6 +1301,7 @@ export function Conversation({
     })
     el.addEventListener("scroll", onScroll, { passive: true })
     follow.observe(content)
+    follow.observe(el)
     return () => {
       el.removeEventListener("scroll", onScroll)
       follow.disconnect()

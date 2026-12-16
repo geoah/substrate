@@ -298,25 +298,25 @@ describe("AgentsPage", () => {
     const conv = screen.getByTestId("conversation")
     const convWrap = conv.parentElement!
     const paneRoot = convWrap.parentElement!
-    const aside = paneRoot.querySelector("aside")
+    const aside = paneRoot.querySelector("aside")!
 
-    expect(paneRoot.className).toContain("flex")
-    expect(paneRoot.className).toContain("min-h-0")
-    expect(paneRoot.className).toContain("flex-1")
-    expect(paneRoot.className).toContain("overflow-hidden")
-
+    expect(Array.from(paneRoot.classList)).toEqual(
+      expect.arrayContaining(["flex", "min-h-0", "flex-1", "overflow-hidden"])
+    )
     expect(aside).toBeTruthy()
-    expect(aside!.className).toContain("flex")
-    expect(aside!.className).toContain("min-h-0")
-    expect(aside!.className).toContain("flex-col")
-    expect(aside!.className).toContain("overflow-hidden")
-
-    expect(convWrap.className).toContain("flex")
-    expect(convWrap.className).toContain("min-h-0")
-    expect(convWrap.className).toContain("min-w-0")
-    expect(convWrap.className).toContain("flex-1")
-    expect(convWrap.className).toContain("flex-col")
-    expect(convWrap.className).toContain("overflow-hidden")
+    expect(Array.from(aside.classList)).toEqual(
+      expect.arrayContaining(["flex", "min-h-0", "flex-col", "overflow-hidden"])
+    )
+    expect(Array.from(convWrap.classList)).toEqual(
+      expect.arrayContaining([
+        "flex",
+        "min-h-0",
+        "min-w-0",
+        "flex-1",
+        "flex-col",
+        "overflow-hidden",
+      ])
+    )
 
     expect(Array.from(paneRoot.children)).toEqual([aside, convWrap])
   })
