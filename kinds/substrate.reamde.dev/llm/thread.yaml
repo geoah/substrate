@@ -27,7 +27,9 @@ data:
   # version 22: `liveProvider`, `liveModel`, `liveVoice` and `voiceDate`
   # for live voice sessions sharing chat threads.
   # Version 23 adds tool review choices for chat.
-  version: 23
+  # Version 24 adds per-session model, reasoning effort, environment, account
+  # allowlist, and source-thread handoff metadata.
+  version: 24
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -290,3 +292,26 @@ data:
       inverse: subagentThreads
       inverseDescription: the sub-agent runs this thread called
       description: the calling agent's thread, on sub-agent threads
+    modelRecord:
+      type: string
+      fts: false
+      description: the llm/model record id explicitly selected for this thread
+    reasoningEffort:
+      type: string
+      fts: false
+      description: the reasoning effort override carried by turns on this
+        thread
+    environment:
+      type: reference
+      kind: substrate.reamde.dev/llm/environment
+      description: the execution environment scoped to this thread
+    accounts:
+      type: string
+      repeated: true
+      fts: false
+      description: the allowed first-party provider account record paths scoped
+        to this thread
+    handedOffFrom:
+      type: reference
+      kind: substrate.reamde.dev/llm/thread
+      description: the source thread this conversation was handed off from

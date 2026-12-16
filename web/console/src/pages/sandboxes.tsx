@@ -16,7 +16,10 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { useLiveRecords } from "@/hooks/use-live-records"
 import { agentName, threadSubject } from "@/lib/agent-chat"
-import { CHAT_AUTONOMY_REVISION } from "@/lib/api/agents"
+import {
+  CHAT_AUTONOMY_REVISION,
+  environmentsQueryOptions,
+} from "@/lib/api/agents"
 import { approvalViewOf } from "@/lib/api/approvals"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
 import { recordQueryOptions, recordsQueryOptions } from "@/lib/api/records"
@@ -24,6 +27,7 @@ import { readReference, type Page, type SubstrateRecord } from "@/lib/api/types"
 import {
   APPROVAL_KIND,
   CORE_AUTHORITY,
+  ENVIRONMENT_KIND,
   LLM_PACKAGE,
   LLM_PACKAGE_NAME,
   MCP_SERVER_KIND,
@@ -34,7 +38,6 @@ import { sandboxAction } from "@/lib/sandbox"
 import { refId } from "@/lib/tools"
 
 const TASK = `${LLM_PACKAGE}/task`
-const ENVIRONMENT = `${LLM_PACKAGE}/environment`
 const link = "text-[13px] font-medium text-primary-text hover:underline"
 const quiet = "text-[13px] text-muted-foreground"
 const list = "divide-y border-y text-sm [overflow-wrap:anywhere]"
@@ -115,10 +118,8 @@ function SandboxOverview() {
       first: 100,
     })
   )
-  const environments = useQuery(
-    recordsQueryOptions({ kinds: [ENVIRONMENT], first: 100 })
-  )
-  const kinds = [APPROVAL_KIND, TASK, ENVIRONMENT, MCP_SERVER_KIND]
+  const environments = useQuery(environmentsQueryOptions())
+  const kinds = [APPROVAL_KIND, TASK, ENVIRONMENT_KIND, MCP_SERVER_KIND]
   useLiveRecords(
     kinds,
     kinds.map((kind) => ["records", [kind]])
@@ -164,6 +165,24 @@ function SandboxOverview() {
                 (r) => r.id === server.id
               )
               const [status, tone, description] = connectionStatus(server, env)
+              const repo =
+                typeof env?.properties.repository === "string"
+                  ? env.properties.repository
+                  : ""
+              const base =
+                typeof env?.properties.base === "string"
+                  ? env.properties.base
+                  : ""
+              const dir =
+                typeof env?.properties.directory === "string"
+                  ? env.properties.directory
+                  : ""
+              const runtime =
+                env?.properties.runtime === "docker"
+                  ? "Docker"
+                  : env?.properties.runtime === "agentsubstrate"
+                    ? "Agent Substrate"
+                    : ""
               return (
                 <li
                   key={server.id}
@@ -173,6 +192,13 @@ function SandboxOverview() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium">{server.label}</span>
                       <Pill tone={tone}>{status}</Pill>
+                      {runtime && <Pill tone="neutral">{runtime}</Pill>}
+                      {repo && (
+                        <Pill tone="neutral">
+                          {base ? `${repo}@${base}` : repo}
+                          {dir && dir !== "." ? ` · ${dir}` : ""}
+                        </Pill>
+                      )}
                     </div>
                     <p className={quiet}>{description}</p>
                   </div>

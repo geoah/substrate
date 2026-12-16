@@ -12,9 +12,15 @@
 
 import { useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { Link } from "@tanstack/react-router"
-import { BotIcon, MessageSquarePlusIcon, PencilIcon } from "lucide-react"
+import { Link, useNavigate } from "@tanstack/react-router"
+import {
+  BotIcon,
+  CopyIcon,
+  MessageSquarePlusIcon,
+  PencilIcon,
+} from "lucide-react"
 
+import { AgentCreateDialog } from "@/components/agent/agent-create-dialog"
 import { AgentManifest } from "@/components/agent/agent-manifest"
 import { AgentMark } from "@/components/agent/agent-mark"
 import { AgentRef } from "@/components/agent/agent-ref"
@@ -159,6 +165,8 @@ function ToolChipList({
 
 export function AgentPage() {
   const { id } = agentRoute.useParams()
+  const navigate = useNavigate()
+  const [duplicating, setDuplicating] = useState(false)
   const [technical] = useTechnicalDetails()
   const agent = useQuery(
     recordQueryOptions(CORE_AUTHORITY, CORE_PACKAGE_NAME, "agent", id)
@@ -248,6 +256,14 @@ export function AgentPage() {
                 }
               />
             )}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setDuplicating(true)}
+            >
+              <CopyIcon />
+              Duplicate
+            </Button>
             <Button
               size="sm"
               variant="outline"
@@ -467,6 +483,14 @@ export function AgentPage() {
           <AgentManifest agent={record} />
         </section>
       )}
+      <AgentCreateDialog
+        open={duplicating}
+        onOpenChange={setDuplicating}
+        source={record}
+        onCreated={(nextId) =>
+          void navigate({ to: "/agents/$id", params: { id: nextId } })
+        }
+      />
     </DocPage>
   )
 }

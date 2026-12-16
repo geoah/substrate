@@ -44,6 +44,8 @@ import {
   AGENT_BUDGET_KIND,
   AGENT_KIND,
   AGENT_VOICE_KIND,
+  ENVIRONMENT_KIND,
+  GRANT_KIND,
   LLM_MODEL_KIND,
 } from "@/lib/core-kinds"
 
@@ -870,6 +872,40 @@ export async function readAgentStream(
 /** One chat turn as the client sends it (substrate.ChatInput): the message,
  * the thread it continues, and the two fields the server renders into the
  * turn context after the message (decision 0196). */
+/** The sandbox environment records: paired with llm/mcpserver rows, carrying
+ * repository, base, directory, githubAccount, and runtime. */
+export function environmentsQueryOptions(enabled = true) {
+  return queryOptions({
+    ...recordsQueryOptions({
+      kinds: [ENVIRONMENT_KIND],
+      first: 100,
+    }),
+    enabled,
+  })
+}
+
+/** Access grants linking agents to MCP servers and sandbox environments. When
+ * `providerId` is omitted, lists all grants (for session environment filtering). */
+export function grantsQueryOptions(providerId?: string, enabled = true) {
+  return queryOptions({
+    ...recordsQueryOptions({
+      kinds: [GRANT_KIND],
+      ...(providerId
+        ? {
+            filter: {
+              referencing: {
+                property: "provider",
+                ref: `${CORE_AUTHORITY}/${LLM_PACKAGE_NAME}/mcpserver/${providerId}`,
+              },
+            },
+          }
+        : {}),
+      first: 200,
+    }),
+    enabled,
+  })
+}
+
 export interface ChatRequest {
   /** Continues an existing thread; empty or absent opens one. */
   thread?: string
@@ -878,6 +914,16 @@ export interface ChatRequest {
   effort?: "low" | "medium" | "high"
   /** Change review for this thread when a new turn starts. */
   autonomy?: "default" | "ask" | "read" | "auto"
+  /** Pin a specific llm/model record for the new thread (`CHAT_SESSION_CONFIG_REVISION`). */
+  model?: string
+  /** Pin the reasoning effort for the session (`CHAT_SESSION_CONFIG_REVISION`). */
+  reasoningEffort?: string
+  /** Pin one llm/environment record (plus its paired sandbox mcpserver) for the session. */
+  environment?: string
+  /** Allowlist of connected provider account paths (`<kind>/<id>`) for the session. */
+  accounts?: string[]
+  /** Previous llm/thread id whose context is handed off into this new thread. */
+  handoffFrom?: string
   /** The id this client chose for the message (decision 0312): the server
    * writes the user row under it, and a request that repeats it writes
    * nothing and runs nothing. */
@@ -932,6 +978,7 @@ export const REPLY_IN_WORDS_REVISION = 7
 /** Older servers refuse an unknown field in the chat body. */
 export const CHAT_EFFORT_REVISION = 9
 export const CHAT_AUTONOMY_REVISION = 11
+export const CHAT_SESSION_CONFIG_REVISION = 12
 
 /** Approvals on older servers have no desktop expiry to filter on. */
 export const DESKTOP_STOP_REVISION = 10
@@ -967,6 +1014,13 @@ export function streamChat(
     message: string
     effort?: ChatRequest["effort"]
     autonomy?: ChatRequest["autonomy"]
+    /** Session model, reasoning effort, environment, account allowlist, and
+     * handoff thread (`CHAT_SESSION_CONFIG_REVISION`). */
+    model?: string
+    reasoningEffort?: string
+    environment?: string
+    accounts?: string[]
+    handoffFrom?: string
     /** The id this client chose for the message (`newMessageId`). Left out
      * for a server that does not take one (`OWN_MESSAGE_ID_REVISION`): it
      * refuses a body field it does not know. */
@@ -986,6 +1040,11 @@ export function streamChat(
   if (opts.messageId) body.messageId = opts.messageId
   if (opts.effort) body.effort = opts.effort
   if (opts.autonomy) body.autonomy = opts.autonomy
+  if (opts.model) body.model = opts.model
+  if (opts.reasoningEffort) body.reasoningEffort = opts.reasoningEffort
+  if (opts.environment) body.environment = opts.environment
+  if (opts.accounts !== undefined) body.accounts = opts.accounts
+  if (opts.handoffFrom) body.handoffFrom = opts.handoffFrom
   if (opts.repliesTo && opts.messageId) body.repliesTo = opts.repliesTo
   if (opts.context?.length) body.context = opts.context
   return openAgentStream(

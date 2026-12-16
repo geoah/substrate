@@ -147,6 +147,9 @@ func (ds *dataset) resolveFunctionConfig(ctx context.Context, fn *vocabulary.Fun
 			return nil, nil, nil, err
 		}
 		for _, row := range rows {
+			if allowed, restricted := allowedAccountsFrom(ctx); restricted && !allowed[vocabulary.RecordPath(t.Identity, row.ID)] {
+				continue
+			}
 			entry, esecrets := ds.injectedRecordConfig(ctx, t, row)
 			secrets = append(secrets, esecrets...)
 			if oauthEnabled {

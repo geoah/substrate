@@ -3,9 +3,19 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { SectionHead } from "@/components/identity/section-head"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { agentName } from "@/lib/agent-chat"
-import { agentsQueryOptions, CHAT_AUTONOMY_REVISION } from "@/lib/api/agents"
+import {
+  agentsQueryOptions,
+  CHAT_AUTONOMY_REVISION,
+  CHAT_SESSION_CONFIG_REVISION,
+} from "@/lib/api/agents"
+import {
+  ACCOUNT_CONFIG_TRAIT,
+  traitRecordsQueryOptions,
+} from "@/lib/api/bundles"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
+import { kindsQueryOptions } from "@/lib/api/kinds"
 import {
   createRecord,
   patchRecord,
@@ -16,6 +26,7 @@ import type { SubstrateRecord } from "@/lib/api/types"
 import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/core-kinds"
 import type { MCPServerDetails } from "@/lib/mcp-providers"
 import { sandboxAction } from "@/lib/sandbox"
+import { accountViewsOf } from "@/lib/sync"
 import { refId } from "@/lib/tools"
 
 const pkg = { authority: CORE_AUTHORITY, package: LLM_PACKAGE_NAME }
@@ -35,10 +46,16 @@ export function ConnectionAccess({
 }) {
   const discovery = useQuery(discoveryQueryOptions)
   if (!hasFeature(discovery.data, "agents", CHAT_AUTONOMY_REVISION)) return null
+  const sessionConfigSupported = hasFeature(
+    discovery.data,
+    "agents",
+    CHAT_SESSION_CONFIG_REVISION
+  )
   return server.preset === "sandbox" ? (
     <EnvironmentSettings
       key={server.id + "/" + server.grantBinding}
       server={server}
+      sessionConfigSupported={sessionConfigSupported}
     />
   ) : (
     <AccountAccess
@@ -104,7 +121,13 @@ function AccountAccess({
   )
 }
 
-function EnvironmentSettings({ server }: { server: MCPServerDetails }) {
+function EnvironmentSettings({
+  server,
+  sessionConfigSupported,
+}: {
+  server: MCPServerDetails
+  sessionConfigSupported: boolean
+}) {
   const client = useQueryClient()
   const environments = useQuery(
     recordsQueryOptions({
@@ -194,6 +217,13 @@ function EnvironmentSettings({ server }: { server: MCPServerDetails }) {
             its chats. Connection restrictions still apply.
           </p>
           <AgentGrants server={server} />
+          {sessionConfigSupported && (
+            <EnvironmentRepositorySettings
+              key={environment.id}
+              server={server}
+              environment={environment}
+            />
+          )}
         </>
       ) : (
         <p className="max-w-prose text-[13px] text-muted-foreground">
@@ -202,6 +232,170 @@ function EnvironmentSettings({ server }: { server: MCPServerDetails }) {
         </p>
       )}
     </section>
+  )
+}
+
+function EnvironmentRepositorySettings({
+  server,
+  environment,
+}: {
+  server: MCPServerDetails
+  environment: SubstrateRecord
+}) {
+  const client = useQueryClient()
+  const accounts = useQuery(traitRecordsQueryOptions(ACCOUNT_CONFIG_TRAIT))
+  const kinds = useQuery(kindsQueryOptions)
+  const initialRepo =
+    typeof environment.properties.repository === "string"
+      ? environment.properties.repository
+      : ""
+  const initialBase =
+    typeof environment.properties.base === "string"
+      ? environment.properties.base
+      : ""
+  const initialDir =
+    typeof environment.properties.directory === "string"
+      ? environment.properties.directory
+      : ""
+  const initialRuntime =
+    typeof environment.properties.runtime === "string"
+      ? environment.properties.runtime
+      : ""
+  const initialGithubAccount =
+    typeof environment.properties.githubAccount === "string"
+      ? environment.properties.githubAccount
+      : ""
+
+  const [syncedVersion, setSyncedVersion] = useState(environment.version)
+  const [repository, setRepository] = useState(initialRepo)
+  const [base, setBase] = useState(initialBase)
+  const [directory, setDirectory] = useState(initialDir)
+  const [runtime, setRuntime] = useState(initialRuntime)
+  const [githubAccount, setGithubAccount] = useState(initialGithubAccount)
+
+  if (syncedVersion !== environment.version) {
+    setSyncedVersion(environment.version)
+    setRepository(initialRepo)
+    setBase(initialBase)
+    setDirectory(initialDir)
+    setRuntime(initialRuntime)
+    setGithubAccount(initialGithubAccount)
+  }
+
+  const accountViews = accountViewsOf(
+    accounts.data?.records ?? [],
+    kinds.data ?? []
+  )
+  const hasSavedAccount =
+    !githubAccount || accountViews.some((v) => v.record.id === githubAccount)
+
+  const save = useMutation({
+    mutationFn: () =>
+      patchRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "environment", server.id, {
+        properties: {
+          repository: repository.trim() || null,
+          base: base.trim() || null,
+          directory: directory.trim() || null,
+          runtime: runtime || null,
+          githubAccount: githubAccount || null,
+        },
+        ifVersion: environment.version,
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["records"] }),
+  })
+
+  return (
+    <div className="mt-6 border-t pt-4">
+      <h3 className="text-sm font-medium">Repository & GitHub publishing</h3>
+      <p className="mt-1 max-w-prose text-[13px] text-muted-foreground">
+        Bind a repository and GitHub account so this environment can publish
+        pull requests and read CI status independently of other repositories.
+      </p>
+      <form
+        className="mt-3 max-w-md space-y-3"
+        onSubmit={(event) => {
+          event.preventDefault()
+          save.mutate()
+        }}
+      >
+        <label className="block space-y-1 text-sm">
+          <span>Repository</span>
+          <Input
+            aria-label="Repository"
+            placeholder="owner/name"
+            value={repository}
+            onChange={(event) => setRepository(event.target.value)}
+          />
+        </label>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="block space-y-1 text-sm">
+            <span>Base branch</span>
+            <Input
+              aria-label="Base branch"
+              placeholder="main"
+              value={base}
+              onChange={(event) => setBase(event.target.value)}
+            />
+          </label>
+          <label className="block space-y-1 text-sm">
+            <span>Directory</span>
+            <Input
+              aria-label="Directory"
+              placeholder="."
+              value={directory}
+              onChange={(event) => setDirectory(event.target.value)}
+            />
+          </label>
+        </div>
+        <p className="text-[12px] text-muted-foreground">
+          Use <code>.</code> for the full repository outside{" "}
+          <code>.github</code>, or name a relative subdirectory.
+        </p>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="block space-y-1 text-sm">
+            <span>Runtime</span>
+            <select
+              aria-label="Runtime"
+              className="w-full rounded-md border bg-background px-2 py-1.5 text-base sm:text-sm"
+              value={runtime}
+              onChange={(event) => setRuntime(event.target.value)}
+            >
+              <option value="">Not specified</option>
+              <option value="docker">Docker</option>
+              <option value="agentsubstrate">Agent Substrate</option>
+            </select>
+          </label>
+          <label className="block space-y-1 text-sm">
+            <span>GitHub account</span>
+            <select
+              aria-label="GitHub account"
+              className="w-full rounded-md border bg-background px-2 py-1.5 text-base sm:text-sm"
+              value={githubAccount}
+              onChange={(event) => setGithubAccount(event.target.value)}
+            >
+              <option value="">None</option>
+              {!hasSavedAccount && (
+                <option value={githubAccount}>{githubAccount}</option>
+              )}
+              {accountViews.map((v) => (
+                <option key={v.record.id} value={v.record.id}>
+                  {v.provider ? `${v.label} (${v.provider})` : v.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {save.error && <p role="alert">{save.error.message}</p>}
+        {save.isSuccess && (
+          <p role="status" className="text-[13px] text-muted-foreground">
+            Repository settings saved.
+          </p>
+        )}
+        <Button size="sm" type="submit" disabled={save.isPending}>
+          Save repository settings
+        </Button>
+      </form>
+    </div>
   )
 }
 

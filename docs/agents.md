@@ -730,10 +730,14 @@ an agent with `toolsFrom` is refused as one, exactly as one with `tools:`.
 
 The shipped assistant, `substrate.reamde.dev/assistant/moss`, takes `*`,
 and the notes sample's `stats` function is offered as `notes_stats`. Its
-secretary, `substrate.reamde.dev/assistant/secretary`, takes
+coding counterpart, `substrate.reamde.dev/assistant/coder`, is also seeded as
+a primary agent oriented toward code edits, offline checks, and pull-request
+workflows in authorized repositories and sandboxes. Its secretary,
+`substrate.reamde.dev/assistant/secretary`, takes
 `providers.substrate.reamde.dev/google/*` alone: a seeded agent loads before
 the provider is installed, and the pattern picks its tools up once it is. The console lists an agent's offered
-tools on its page.
+tools on its page, where owners can also duplicate or author new agents in their
+local namespace (`~/<package>/<name>`).
 
 ## The engine's guidance
 
@@ -2430,6 +2434,19 @@ the same effort. A message sent during a running turn cannot change that
 turn's budget. Continue, an automatic resume, a trigger and a direct call
 all use the normal declaration. An explicit effort also holds during the
 deadline reserve. It never grants an extra turn or tool call.
+
+### Session options
+
+Starting at `agents` revision 12, a person opening a chat can override the
+session's model (`model` naming a live non-audio `llm/model` record),
+`reasoningEffort`, sandbox `environment` (an enabled, granted `llm/environment`
+id), connected provider `accounts` allowlist (`<kind>/<id>` paths), and
+`handoffFrom` (another readable `llm/thread` id whose recent messages and task
+summaries seed `<handoff_context>`). The chosen `model`, `environment`,
+`accounts`, and `handedOffFrom` stamp onto the thread for its lifetime (including
+sub-agents, host calls, and approvals), while `reasoningEffort` may be changed
+between idle turns. In the console, open threads can also trigger **Continue
+with agent** to hand context off into a new session.
 
 ### A message with its own id
 

@@ -38,3 +38,104 @@ it("keeps a draft while connecting and separates stopping sound, muting, and opt
   fireEvent.click(send())
   expect(onSend).toHaveBeenCalledOnce()
 })
+
+it("offers model, reasoning, environment, accounts, and agent creation only when unlocked", () => {
+  const onPickModel = vi.fn()
+  const onPickReasoningEffort = vi.fn()
+  const onPickEnvironment = vi.fn()
+  const onPickAccounts = vi.fn()
+  const onCreateAgent = vi.fn()
+
+  const { rerender } = render(
+    <Composer
+      value="Fix bug"
+      onChange={vi.fn()}
+      busy={false}
+      onSend={vi.fn()}
+      agentId="substrate.reamde.dev/assistant/coder"
+      agents={["substrate.reamde.dev/assistant/coder"]}
+      onPickAgent={vi.fn()}
+      onCreateAgent={onCreateAgent}
+      models={[
+        {
+          id: "m-sonnet",
+          label: "Claude Sonnet",
+          providerLabel: "Anthropic",
+          available: true,
+        },
+        {
+          id: "m-nokey",
+          label: "GPT-5",
+          providerLabel: "OpenAI",
+          available: false,
+        },
+      ]}
+      onPickModel={onPickModel}
+      onPickReasoningEffort={onPickReasoningEffort}
+      environments={[
+        { id: "env-a", label: "Worker A", detail: "team/app@main" },
+      ]}
+      onPickEnvironment={onPickEnvironment}
+      availableAccounts={[
+        {
+          path: "providers.substrate.reamde.dev/github/account/gh1",
+          label: "work-gh",
+          provider: "github",
+        },
+      ]}
+      onPickAccounts={onPickAccounts}
+    />
+  )
+
+  fireEvent.click(screen.getByRole("button", { name: /Coder/i }))
+  fireEvent.click(screen.getByRole("menuitem", { name: /New agent/i }))
+  expect(onCreateAgent).toHaveBeenCalledOnce()
+
+  fireEvent.click(
+    screen.getByRole("button", { name: /Model for this session/i })
+  )
+  const disabledModel = screen.getByRole("menuitemradio", { name: /GPT-5/i })
+  expect(disabledModel.getAttribute("aria-disabled")).toBe("true")
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /Claude Sonnet/i }))
+  expect(onPickModel).toHaveBeenCalledWith("m-sonnet")
+
+  fireEvent.click(screen.getByRole("button", { name: /Reasoning effort/i }))
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "High" }))
+  expect(onPickReasoningEffort).toHaveBeenCalledWith("high")
+
+  fireEvent.click(
+    screen.getByRole("button", { name: /Environment for this session/i })
+  )
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /Worker A/i }))
+  expect(onPickEnvironment).toHaveBeenCalledWith("env-a")
+
+  fireEvent.click(
+    screen.getByRole("button", { name: /Accounts for this session/i })
+  )
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /work-gh/i }))
+  expect(onPickAccounts).toHaveBeenCalledWith([
+    "providers.substrate.reamde.dev/github/account/gh1",
+  ])
+
+  // Existing threads omit model/environment/accounts pickers while retaining reasoning between turns.
+  rerender(
+    <Composer
+      value="Next turn"
+      onChange={vi.fn()}
+      busy={false}
+      onSend={vi.fn()}
+      agentId="substrate.reamde.dev/assistant/coder"
+      onPickReasoningEffort={onPickReasoningEffort}
+    />
+  )
+  expect(
+    screen.queryByRole("button", { name: /Model for this session/i })
+  ).toBeNull()
+  expect(
+    screen.queryByRole("button", { name: /Environment for this session/i })
+  ).toBeNull()
+  expect(
+    screen.queryByRole("button", { name: /Accounts for this session/i })
+  ).toBeNull()
+  expect(screen.getByRole("button", { name: /Reasoning effort/i })).toBeTruthy()
+})

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/geoah/substrate/internal/substrate"
@@ -306,6 +307,10 @@ func (ds *dataset) ChatAgent(ctx context.Context, actor substrate.Actor, name st
 	if err := ds.validateAutonomy(ctx, actor, in.Autonomy); err != nil {
 		return nil, err
 	}
+	normAccounts, err := ds.validateSessionChat(ctx, actor, ag, in)
+	if err != nil {
+		return nil, err
+	}
 	ag, err = chatEffort(ag, in.Effort)
 	if err != nil {
 		return nil, err
@@ -375,6 +380,8 @@ func (ds *dataset) ChatAgent(ctx context.Context, actor substrate.Actor, name st
 			return agentInvocation{
 				user: in.Message, userActor: actor, messageID: in.MessageID, repliesTo: in.RepliesTo,
 				turnContext: turnCtx.withRunBudget(ag), threadID: in.Thread,
+				modelRecord: in.Model, reasoningEffort: in.ReasoningEffort, environment: in.Environment,
+				accounts: normAccounts, accountsRestricted: len(normAccounts) > 0, handoffFrom: in.HandoffFrom,
 			}, nil
 		})
 		// A turn took the thread between the two steps (the one an earlier
@@ -600,7 +607,149 @@ func (ds *dataset) sentMessage(ctx context.Context, actor substrate.Actor, ag *v
 	if propString(row, "effort") != in.Effort {
 		return taken("was sent with another effort")
 	}
+	if in.Thread == "" {
+		if in.Model != propString(trow, "modelRecord") {
+			return taken("was sent with another model")
+		}
+		if in.Environment != propRefID(trow.Props["environment"]) {
+			return taken("was sent with another environment")
+		}
+		if !slices.Equal(normalizeAccounts(in.Accounts), normalizeAccounts(anyStrings(trow.Props["accounts"]))) {
+			return taken("was sent with another account selection")
+		}
+		if in.HandoffFrom != propRefID(trow.Props["handedOffFrom"]) {
+			return taken("was sent with another handoff")
+		}
+		if in.ReasoningEffort != propString(trow, "reasoningEffort") {
+			return taken("was sent with another reasoning effort")
+		}
+	} else {
+		if in.Model != "" && in.Model != propString(trow, "modelRecord") {
+			return taken("was sent with another model")
+		}
+		if in.Environment != "" && in.Environment != propRefID(trow.Props["environment"]) {
+			return taken("was sent with another environment")
+		}
+		if len(in.Accounts) > 0 && !slices.Equal(normalizeAccounts(in.Accounts), normalizeAccounts(anyStrings(trow.Props["accounts"]))) {
+			return taken("was sent with another account selection")
+		}
+		if in.HandoffFrom != "" {
+			return taken("was sent with another handoff")
+		}
+		if in.ReasoningEffort != "" && in.ReasoningEffort != propString(trow, "reasoningEffort") {
+			return taken("was sent with another reasoning effort")
+		}
+	}
 	return thread, nil
+}
+
+func normalizeAccounts(accounts []string) []string {
+	if len(accounts) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, raw := range accounts {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || seen[trimmed] {
+			continue
+		}
+		seen[trimmed] = true
+		out = append(out, trimmed)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (ds *dataset) validateSessionChat(ctx context.Context, actor substrate.Actor, ag *vocabulary.Agent, in substrate.ChatInput) ([]string, error) {
+	if in.Model != "" || in.ReasoningEffort != "" || in.Environment != "" || len(in.Accounts) > 0 {
+		if !ds.personalControl(ctx, ds.db, actor) {
+			return nil, fmt.Errorf("%w: only a person chooses session model, reasoning effort, environment or accounts", substrate.ErrForbidden)
+		}
+	}
+	if in.ReasoningEffort != "" && !slices.Contains(vocabulary.AgentReasoningEfforts, in.ReasoningEffort) {
+		return nil, fmt.Errorf("%w: unsupported reasoningEffort %q", substrate.ErrValidation, in.ReasoningEffort)
+	}
+	if in.Model != "" {
+		if _, err := ds.resolveModelRecord(ctx, in.Model); err != nil {
+			return nil, err
+		}
+	}
+	if in.Environment != "" {
+		if !vocabulary.ValidID(in.Environment) {
+			return nil, fmt.Errorf("%w: environment %q is not a valid id", substrate.ErrValidation, in.Environment)
+		}
+		env, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: in.Environment})
+		if err != nil {
+			return nil, err
+		}
+		if env == nil || env.DeletedAt != nil || env.Props["enabled"] != true || propString(env, "lifecycle") != "ondemand" {
+			return nil, fmt.Errorf("%w: environment %q is unavailable or disabled", substrate.ErrValidation, in.Environment)
+		}
+		srv, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: in.Environment})
+		if err != nil {
+			return nil, err
+		}
+		if srv == nil || srv.DeletedAt != nil || !mcpServerEnabled(srv) || propString(srv, "preset") != "sandbox" {
+			return nil, fmt.Errorf("%w: environment %q sandbox connection is unavailable", substrate.ErrValidation, in.Environment)
+		}
+		binding := propString(srv, "grantBinding")
+		grants, err := ds.liveRowsOf(ctx, vocabulary.KindLLMGrant)
+		if err != nil {
+			return nil, err
+		}
+		hasGrant := false
+		for _, g := range grants {
+			if propRefID(g.Props["provider"]) == in.Environment && propRefID(g.Props["agent"]) == ag.Identity() &&
+				binding != "" && propString(g, "binding") == binding {
+				hasGrant = true
+				break
+			}
+		}
+		if !hasGrant {
+			return nil, fmt.Errorf("%w: agent %s lacks an active grant for environment %q", substrate.ErrValidation, ag.Identity(), in.Environment)
+		}
+	}
+	normAccounts := normalizeAccounts(in.Accounts)
+	if len(normAccounts) > 16 {
+		return nil, fmt.Errorf("%w: at most 16 accounts may be bound to a session", substrate.ErrValidation)
+	}
+	for _, path := range normAccounts {
+		kind, id, ok := vocabulary.SplitRecordPath(path)
+		if !ok {
+			return nil, fmt.Errorf("%w: account %q is not a record path, <kind>/<id>", substrate.ErrValidation, path)
+		}
+		ty, err := ds.resolveType(kind)
+		if err != nil || !ty.Implements(vocabulary.TraitAccountConfigCore) {
+			return nil, fmt.Errorf("%w: account %q is not a connected provider account", substrate.ErrValidation, path)
+		}
+		row, err := ds.loadRowDB(ctx, eref{Kind: ty.Identity, ID: id})
+		if err != nil {
+			return nil, err
+		}
+		if row == nil || row.DeletedAt != nil {
+			return nil, fmt.Errorf("%w: account %q does not exist", substrate.ErrValidation, path)
+		}
+	}
+	if in.HandoffFrom != "" {
+		if in.Thread != "" {
+			return nil, fmt.Errorf("%w: handoffFrom only opens a new thread", substrate.ErrValidation)
+		}
+		if !vocabulary.ValidID(in.HandoffFrom) {
+			return nil, fmt.Errorf("%w: handoffFrom %q is not a valid thread id", substrate.ErrValidation, in.HandoffFrom)
+		}
+		if err := ds.heldReads(ctx, typeThread, typeMessage); err != nil {
+			return nil, err
+		}
+		src, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: in.HandoffFrom})
+		if err != nil {
+			return nil, err
+		}
+		if src == nil || src.DeletedAt != nil || src.Kind != typeThread {
+			return nil, fmt.Errorf("%w: source thread %s", substrate.ErrNotFound, in.HandoffFrom)
+		}
+	}
+	return normAccounts, nil
 }
 
 // repeatedSendWait bounds how long a repeated send waits for the turn its

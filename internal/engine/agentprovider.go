@@ -14,6 +14,22 @@ import (
 // the model it sends. threadID is the thread the run continues, "" for a new
 // one: an agent on runsOn keeps a continued thread on its own model.
 func (ds *dataset) resolveAgentProvider(ctx context.Context, ag *vocabulary.Agent, threadID string) (*providerConfig, string, error) {
+	if recID, err := ds.effectiveModelRecord(ctx, threadID); err != nil {
+		return nil, "", err
+	} else if recID != "" {
+		choice, err := ds.resolveModelRecord(ctx, recID)
+		if err != nil {
+			return nil, "", err
+		}
+		provider, err := ds.resolveProvider(ctx, choice.provider)
+		if err != nil {
+			return nil, "", err
+		}
+		if err := ds.checkOperatorModel(provider, "agent "+ag.Identity(), choice.model); err != nil {
+			return nil, "", err
+		}
+		return provider, choice.model, nil
+	}
 	if len(ag.RunsOn) > 0 {
 		choice, err := ds.chooseRunsOn(ctx, ag, threadID)
 		if err != nil {

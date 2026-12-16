@@ -60,11 +60,11 @@ export interface ModelKeys {
   error: Error | null
 }
 
-export function useModelKeys(): ModelKeys {
+export function useModelKeys(enabled = true): ModelKeys {
   const discovery = useQuery(discoveryQueryOptions)
   const offered = hasFeature(discovery.data, OPERATOR_DEFAULTS_FEATURE)
-  const operator = useQuery(operatorDefaultsQueryOptions)
-  const rowsRead = useQuery(llmProvidersQueryOptions())
+  const operator = useQuery({ ...operatorDefaultsQueryOptions, enabled })
+  const rowsRead = useQuery({ ...llmProvidersQueryOptions(), enabled })
   const rows = rowsRead.data?.records
   const read = operator.data
   const readError = read === undefined ? operator.error : null

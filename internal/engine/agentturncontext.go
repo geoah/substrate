@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,6 +80,122 @@ func (tc turnContext) answering(interaction string) turnContext {
 	}
 	tc.text = text + entry + turnContextEnd
 	return tc
+}
+
+func (tc turnContext) appendXML(block string) turnContext {
+	if block == "" {
+		return tc
+	}
+	if tc.text == "" {
+		tc.text = block
+		return tc
+	}
+	tc.text = tc.text + "\n" + block
+	return tc
+}
+
+func (ds *dataset) sessionEnvironmentBlock(ctx context.Context, envID string) string {
+	if envID == "" {
+		return ""
+	}
+	row, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: envID})
+	if err != nil || row == nil || row.DeletedAt != nil {
+		return ""
+	}
+	var attrs []string
+	attrs = append(attrs, fmt.Sprintf("id=%q", row.ID))
+	for _, pair := range []struct{ key, attr string }{
+		{"label", "label"},
+		{"repository", "repository"},
+		{"base", "base"},
+		{"directory", "directory"},
+		{"runtime", "runtime"},
+	} {
+		if v := propString(row, pair.key); v != "" {
+			attrs = append(attrs, fmt.Sprintf("%s=%q", pair.attr, v))
+		}
+	}
+	return fmt.Sprintf("<session_environment %s/>", strings.Join(attrs, " "))
+}
+
+func (ds *dataset) handoffContextBlock(ctx context.Context, sourceThreadID string) (string, error) {
+	trow, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: sourceThreadID})
+	if err != nil {
+		return "", err
+	}
+	if trow == nil || trow.DeletedAt != nil || trow.Kind != typeThread {
+		return "", fmt.Errorf("%w: source thread %s", substrate.ErrNotFound, sourceThreadID)
+	}
+	rows, err := ds.threadRows(ctx, sourceThreadID)
+	if err != nil {
+		return "", err
+	}
+	type snippet struct {
+		role, text string
+	}
+	var msgs []snippet
+	for _, r := range rows {
+		role, _ := r.props["role"].(string)
+		if role != "user" && role != "assistant" {
+			continue
+		}
+		text, _ := r.props["content"].(string)
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		if cut := cutRunes(text, 1200); cut != text {
+			text = cut + " ...(truncated)"
+		}
+		msgs = append(msgs, snippet{role: role, text: text})
+	}
+	if len(msgs) > 12 {
+		msgs = msgs[len(msgs)-12:]
+	}
+	var taskLines []string
+	if tasks, err := ds.liveRowsOf(ctx, vocabulary.KindLLMTask); err == nil {
+		for _, t := range tasks {
+			if propRefID(t.Props["thread"]) != sourceThreadID {
+				continue
+			}
+			line := fmt.Sprintf("task %s: phase=%q goal=%q", t.ID, propString(t, "phase"), propString(t, "goal"))
+			if completed := propString(t, "completed"); completed != "" {
+				line += fmt.Sprintf(" completed=%q", cutRunes(completed, 200))
+			}
+			if next := propString(t, "next"); next != "" {
+				line += fmt.Sprintf(" next=%q", cutRunes(next, 200))
+			}
+			if evidence := propString(t, "evidence"); evidence != "" {
+				line += fmt.Sprintf(" evidence=%q", cutRunes(evidence, 200))
+			}
+			taskLines = append(taskLines, line)
+		}
+		slices.Sort(taskLines)
+		if len(taskLines) > 8 {
+			taskLines = taskLines[:8]
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "<handoff_context source_thread=%q source_agent=%q", trow.ID, referenceID(trow.Props["agent"]))
+	if subj := propString(trow, propThreadSubject); subj != "" {
+		fmt.Fprintf(&b, " subject=%q", cutRunes(subj, 200))
+	}
+	b.WriteString(">\n")
+	for _, line := range taskLines {
+		if b.Len()+len(line)+1 > 15<<10 {
+			break
+		}
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	for _, m := range msgs {
+		entry := fmt.Sprintf("[%s]\n%s\n", m.role, m.text)
+		if b.Len()+len(entry) > 16<<10-32 {
+			break
+		}
+		b.WriteString(entry)
+	}
+	b.WriteString("</handoff_context>")
+	return b.String(), nil
 }
 
 // loadZone resolves an IANA zone name. `Local` is refused: it names the
@@ -211,6 +328,16 @@ func (ds *dataset) chatTurnContext(ctx context.Context, ag *vocabulary.Agent, in
 	tc := renderTurnContext(at, loc, about)
 	tc.effort = in.Effort
 	tc.autonomy = in.Autonomy
+	if in.Thread == "" && in.Environment != "" {
+		tc = tc.appendXML(ds.sessionEnvironmentBlock(ctx, in.Environment))
+	}
+	if in.HandoffFrom != "" {
+		handoff, err := ds.handoffContextBlock(ctx, in.HandoffFrom)
+		if err != nil {
+			return turnContext{}, err
+		}
+		tc = tc.appendXML(handoff)
+	}
 	return tc, nil
 }
 

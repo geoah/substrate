@@ -78,6 +78,59 @@ func queryModelRecords(ctx context.Context, q dbx, where string, args ...any) ([
 	return out, rows.Err()
 }
 
+type modelOverrideKey struct{}
+
+func withModelOverride(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, modelOverrideKey{}, id)
+}
+
+func modelOverrideFrom(ctx context.Context) string {
+	id, _ := ctx.Value(modelOverrideKey{}).(string)
+	return id
+}
+
+func (ds *dataset) effectiveModelRecord(ctx context.Context, threadID string) (string, error) {
+	if id := modelOverrideFrom(ctx); id != "" {
+		return id, nil
+	}
+	if threadID == "" {
+		return "", nil
+	}
+	thread, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: threadID})
+	if err != nil {
+		return "", err
+	}
+	if thread == nil || thread.DeletedAt != nil || thread.Kind != typeThread {
+		return "", nil
+	}
+	return propString(thread, "modelRecord"), nil
+}
+
+func (ds *dataset) resolveModelRecord(ctx context.Context, id string) (agentChoice, error) {
+	row, err := ds.loadRowDB(ctx, eref{Kind: typeModel, ID: id})
+	if err != nil {
+		return agentChoice{}, err
+	}
+	if row == nil || row.DeletedAt != nil || row.Kind != typeModel {
+		return agentChoice{}, fmt.Errorf("%w: llm/model %q does not resolve", substrate.ErrValidation, id)
+	}
+	rec := readModelRecord(row)
+	if rec.live {
+		return agentChoice{}, fmt.Errorf("%w: llm/model %q is a live audio model and cannot run chat turns", substrate.ErrValidation, id)
+	}
+	reason, err := ds.modelAvailable(ctx, rec.provider, rec.model)
+	if err != nil {
+		return agentChoice{}, err
+	}
+	if reason != "" {
+		return agentChoice{}, fmt.Errorf("%w: llm/model %q: %s", substrate.ErrValidation, id, reason)
+	}
+	return agentChoice{provider: rec.provider, model: rec.model, entry: id}, nil
+}
+
 // priceFromRecords fills in what the row's own entries leave open, entries
 // being the models an entry priced. A record prices a model no entry names
 // and gives a window to an entry that states none. The write keeps one record

@@ -25,6 +25,11 @@ export interface SentRequest {
   messageId: string
   effort?: ChatRequest["effort"]
   autonomy?: ChatRequest["autonomy"]
+  model?: string
+  reasoningEffort?: string
+  environment?: string
+  accounts?: string[]
+  handoffFrom?: string
   context?: string[]
   /** The question the message answers in the person's own words. */
   repliesTo?: string

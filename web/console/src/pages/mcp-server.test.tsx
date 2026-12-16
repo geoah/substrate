@@ -689,4 +689,198 @@ describe("MCPServerDetailPage", () => {
       url: "/api/v1/substrate.reamde.dev/llm/mcpserver/srv-ashby",
     })
   })
+
+  it("configures and clears repository and GitHub publishing fields on a registered environment", async () => {
+    let envVersion = 2
+    let envProps: Record<string, unknown> = {
+      label: "Worker",
+      provider: { ref: "substrate.reamde.dev/llm/mcpserver/srv-ashby" },
+      lifecycle: "ondemand",
+      enabled: true,
+    }
+    serverRecord = {
+      id: "srv-ashby",
+      kind: "substrate.reamde.dev/llm/mcpserver",
+      version: 3,
+      createdAt: "2026-04-06T00:00:00Z",
+      updatedAt: "2026-04-06T00:00:00Z",
+      properties: {
+        preset: "sandbox",
+        label: "Sandbox",
+        url: "https://sandbox.example/mcp",
+        enabled: true,
+        status: "connected",
+        requireGrant: true,
+        grantBinding: "reviewed",
+        auth: { type: "none" },
+        discoveredTools: [{ name: "workspace_diff" }],
+      },
+      labels: {},
+    }
+    const envWrites: unknown[] = []
+    vi.stubGlobal(
+      "fetch",
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), "https://example.test")
+        if (url.pathname.endsWith("/.well-known/substrate/server.json")) {
+          return Response.json({ features: [{ name: "agents", revision: 12 }] })
+        }
+        if (
+          url.pathname.endsWith(
+            "/api/v1/substrate.reamde.dev/llm/mcpserver/srv-ashby"
+          )
+        ) {
+          return Response.json(serverRecord)
+        }
+        if (
+          url.pathname.endsWith(
+            "/api/v1/substrate.reamde.dev/llm/environment/srv-ashby"
+          ) &&
+          init?.method === "PATCH"
+        ) {
+          const body = JSON.parse(String(init.body)) as {
+            properties: Record<string, unknown>
+          }
+          envWrites.push(body)
+          envVersion++
+          envProps = { ...envProps, ...body.properties }
+          return Response.json({
+            id: "srv-ashby",
+            kind: "substrate.reamde.dev/llm/environment",
+            version: envVersion,
+            createdAt: "2026-04-06T00:00:00Z",
+            updatedAt: "2026-04-06T00:00:00Z",
+            properties: envProps,
+            labels: {},
+          })
+        }
+        if (url.pathname.endsWith("/api/v1/records")) {
+          const filter = JSON.parse(url.searchParams.get("filter") ?? "{}") as {
+            kinds?: string[]
+            implements?: string
+          }
+          if (filter.implements) {
+            return Response.json({
+              records: [
+                {
+                  id: "gh-1",
+                  kind: "providers.substrate.reamde.dev/github/account",
+                  version: 1,
+                  createdAt: "2026-04-06T00:00:00Z",
+                  updatedAt: "2026-04-06T00:00:00Z",
+                  properties: { login: "work-gh", tokenStatus: "connected" },
+                  labels: {},
+                },
+              ],
+              head: 1,
+            })
+          }
+          const kind = filter.kinds?.[0] ?? ""
+          if (kind === "substrate.reamde.dev/core/kind") {
+            return Response.json({
+              records: [
+                {
+                  id: "providers.substrate.reamde.dev/github/account",
+                  kind,
+                  version: 1,
+                  createdAt: "2026-04-06T00:00:00Z",
+                  updatedAt: "2026-04-06T00:00:00Z",
+                  properties: {
+                    authority: "providers.substrate.reamde.dev",
+                    package: "github",
+                    names: { singular: "account" },
+                  },
+                  labels: {},
+                },
+              ],
+              head: 1,
+            })
+          }
+          if (kind.endsWith("/llm/environment")) {
+            return Response.json({
+              records: [
+                {
+                  id: "srv-ashby",
+                  kind,
+                  version: envVersion,
+                  createdAt: "2026-04-06T00:00:00Z",
+                  updatedAt: "2026-04-06T00:00:00Z",
+                  properties: envProps,
+                  labels: {},
+                },
+              ],
+              head: 1,
+            })
+          }
+          return Response.json({ records: [], head: 1 })
+        }
+        return Response.json({ records: [], head: 1 })
+      }
+    )
+
+    renderPage(<MCPServerDetailPage />)
+    fireEvent.change(await screen.findByLabelText("Repository"), {
+      target: { value: "team/app" },
+    })
+    fireEvent.change(screen.getByLabelText("Base branch"), {
+      target: { value: "main" },
+    })
+    fireEvent.change(screen.getByLabelText("Directory"), {
+      target: { value: "pkg/app" },
+    })
+    fireEvent.change(screen.getByLabelText("Runtime"), {
+      target: { value: "agentsubstrate" },
+    })
+    await screen.findByRole("option", { name: /work-gh/i })
+    fireEvent.change(screen.getByLabelText("GitHub account"), {
+      target: { value: "gh-1" },
+    })
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save repository settings" })
+    )
+
+    await waitFor(() => expect(envWrites).toHaveLength(1))
+    expect(envWrites[0]).toEqual({
+      ifVersion: 2,
+      properties: {
+        repository: "team/app",
+        base: "main",
+        directory: "pkg/app",
+        runtime: "agentsubstrate",
+        githubAccount: "gh-1",
+      },
+    })
+
+    await screen.findByText("Repository settings saved.")
+    fireEvent.change(screen.getByLabelText("Repository"), {
+      target: { value: "" },
+    })
+    fireEvent.change(screen.getByLabelText("Base branch"), {
+      target: { value: "" },
+    })
+    fireEvent.change(screen.getByLabelText("Directory"), {
+      target: { value: "" },
+    })
+    fireEvent.change(screen.getByLabelText("Runtime"), {
+      target: { value: "" },
+    })
+    fireEvent.change(screen.getByLabelText("GitHub account"), {
+      target: { value: "" },
+    })
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save repository settings" })
+    )
+
+    await waitFor(() => expect(envWrites).toHaveLength(2))
+    expect(envWrites[1]).toEqual({
+      ifVersion: 3,
+      properties: {
+        repository: null,
+        base: null,
+        directory: null,
+        runtime: null,
+        githubAccount: null,
+      },
+    })
+  })
 })

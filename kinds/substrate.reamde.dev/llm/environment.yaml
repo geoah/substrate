@@ -34,3 +34,25 @@ data:
       type: bool
       required: true
       description: whether new work may use this environment
+    repository:
+      type: string
+      description: the GitHub repository (owner/name) bound to this environment
+    base:
+      type: string
+      description: the default base branch targeted by pull requests from
+        this environment
+    directory:
+      type: string
+      description: the editable repository scope ("." for the full repository
+        outside .github, or a relative subdirectory)
+    githubAccount:
+      type: string
+      description: the providers.substrate.reamde.dev/github/account record
+        id used by the server to broker pull request publishing and CI checks
+    runtime:
+      type: enum
+      values:
+        - docker
+        - agentsubstrate
+      description: the sandbox runtime advertised by this environment for
+        discovery and console display

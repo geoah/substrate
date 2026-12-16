@@ -80,6 +80,13 @@ export const AGENT_BUDGET_KIND = `${LLM_PACKAGE}/agentbudget`
  * voice, mode, and proactivity, one record per agent. */
 export const AGENT_VOICE_KIND = `${LLM_PACKAGE}/agentvoice`
 
+/** One sandbox execution environment record paired with its mcpserver row. */
+export const ENVIRONMENT_KIND = `${LLM_PACKAGE}/environment`
+
+/** One access grant giving an agent scoped permission to an MCP server or
+ * environment. */
+export const GRANT_KIND = `${LLM_PACKAGE}/grant`
+
 /** The kinds of a machinery package whose records are the owner's own data:
  * listed under the purpose they declare, in a group of their own, and theirs
  * in every origin. The server's `vocabulary.SeededOwnerData` is this list. */

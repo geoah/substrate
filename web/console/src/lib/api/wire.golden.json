@@ -648,11 +648,16 @@
     "trigger": true
   },
   "ChatRequest": {
+    "accounts": false,
     "autonomy": false,
     "context": false,
     "effort": false,
+    "environment": false,
+    "handoffFrom": false,
     "message": true,
     "messageId": false,
+    "model": false,
+    "reasoningEffort": false,
     "repliesTo": false,
     "thread": false,
     "timezone": false

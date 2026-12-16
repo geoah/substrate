@@ -260,3 +260,15 @@ export function takeOverPackage(packageId: string): Promise<SubstrateRecord> {
     confirm: packageId,
   })
 }
+
+/** Apply declaration documents (e.g. a new core/package or core/agent)
+ * through the vocabulary apply route. */
+export function applyVocabulary(
+  documents: Array<Record<string, unknown>>
+): Promise<{ records?: SubstrateRecord[] }> {
+  return request<{ records?: SubstrateRecord[] }>(
+    "POST",
+    rootPath("vocabulary", "apply"),
+    { documents }
+  )
+}

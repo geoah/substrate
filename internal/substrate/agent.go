@@ -320,4 +320,17 @@ type ChatInput struct {
 	// most MaxChatContextRecords. Each is read under the agent's `reads`
 	// grant, and one the grant does not reach refuses the turn.
 	Context []string `json:"context,omitempty"`
+	// Model names an optional llm/model record id to pin for a new chat thread.
+	Model string `json:"model,omitempty"`
+	// ReasoningEffort overrides params.reasoningEffort for this turn and is
+	// carried forward on the thread.
+	ReasoningEffort string `json:"reasoningEffort,omitempty"`
+	// Environment names an optional llm/environment id to bind to a new chat thread.
+	Environment string `json:"environment,omitempty"`
+	// Accounts optionally restricts a new chat thread to specific first-party
+	// provider account record paths (<kind>/<id>).
+	Accounts []string `json:"accounts,omitempty"`
+	// HandoffFrom optionally names a source llm/thread whose context seeds a
+	// new chat thread on the target agent.
+	HandoffFrom string `json:"handoffFrom,omitempty"`
 }

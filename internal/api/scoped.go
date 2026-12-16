@@ -1413,6 +1413,11 @@ func (s *scopedDataset) ChatAgent(ctx context.Context, actor substrate.Actor, na
 			return nil, err
 		}
 	}
+	if in.HandoffFrom != "" {
+		if err := s.requireThread(ctx, in.HandoffFrom); err != nil {
+			return nil, err
+		}
+	}
 	// The engine reads each context record under the agent's grant and
 	// stores it on a row this token reads, so the token must read each one
 	// itself, and a refusal is the scoped read's own answer, not an

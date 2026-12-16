@@ -14,10 +14,15 @@ import {
   BellIcon,
   BellOffIcon,
   ChevronDownIcon,
+  CpuIcon,
   MicIcon,
   MicOffIcon,
+  PlusIcon,
   ShieldCheckIcon,
+  SparklesIcon,
   SquareIcon,
+  TerminalIcon,
+  UsersIcon,
   XIcon,
 } from "lucide-react"
 
@@ -25,7 +30,9 @@ import { AgentMark } from "@/components/agent/agent-mark"
 import { Button, buttonVariants } from "@/components/ui/button"
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
@@ -167,6 +174,262 @@ function EffortMenu({
   )
 }
 
+const REASONING_LEVELS = [
+  { value: "default", label: "Agent default" },
+  { value: "none", label: "None" },
+  { value: "minimal", label: "Minimal" },
+  { value: "low", label: "Low" },
+  { value: "medium", label: "Medium" },
+  { value: "high", label: "High" },
+  { value: "xhigh", label: "Extra high" },
+  { value: "max", label: "Max" },
+] as const
+
+function ModelMenu({
+  model,
+  models,
+  onPick,
+}: {
+  model?: string
+  models: Array<{
+    id: string
+    label: string
+    providerLabel: string
+    available?: boolean
+  }>
+  onPick: (id: string | undefined) => void
+}) {
+  const chosen = models.find((m) => m.id === model)
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`Model for this session, ${chosen?.label ?? "Agent default"}`}
+        title={chosen?.label ?? "Agent default model"}
+        className={cn(
+          buttonVariants({ variant: "ghost", size: "xs" }),
+          !chosen && "text-muted-foreground"
+        )}
+      >
+        <CpuIcon />
+        <span className="max-w-28 truncate">{chosen?.label ?? "Model"}</span>
+        <ChevronDownIcon className="hidden sm:block" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="end" className="max-h-72 w-64">
+        <DropdownMenuRadioGroup
+          value={chosen ? chosen.id : "default"}
+          onValueChange={(value) =>
+            onPick(models.find((m) => m.id === value)?.id)
+          }
+        >
+          <DropdownMenuLabel>Model for this chat</DropdownMenuLabel>
+          <DropdownMenuRadioItem value="default" className="py-1.5">
+            <span>
+              Agent default
+              <span className="block text-xs text-muted-foreground">
+                Use the agent’s configured model order
+              </span>
+            </span>
+          </DropdownMenuRadioItem>
+          {models.map((m) => (
+            <DropdownMenuRadioItem
+              key={m.id}
+              value={m.id}
+              disabled={m.available === false}
+              className="py-1.5"
+            >
+              <span className="min-w-0">
+                <span className="block truncate">{m.label}</span>
+                <span className="block text-xs text-muted-foreground">
+                  {m.providerLabel}
+                  {m.available === false ? " · no key" : ""}
+                </span>
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function ReasoningMenu({
+  value,
+  onPick,
+}: {
+  value?: string
+  onPick: (value: string | undefined) => void
+}) {
+  const chosen =
+    REASONING_LEVELS.find((l) => l.value === value) ?? REASONING_LEVELS[0]
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`Reasoning effort for this session, ${chosen.label}`}
+        title={`Reasoning: ${chosen.label}`}
+        className={cn(
+          buttonVariants({ variant: "ghost", size: "xs" }),
+          !value && "text-muted-foreground"
+        )}
+      >
+        <SparklesIcon />
+        <span className={value ? "" : "hidden sm:inline"}>
+          {value ? chosen.label : "Reasoning"}
+        </span>
+        <ChevronDownIcon className="hidden sm:block" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="end" className="w-52">
+        <DropdownMenuRadioGroup
+          value={chosen.value}
+          onValueChange={(next) => {
+            const found = REASONING_LEVELS.find((l) => l.value === next)
+            onPick(found?.value === "default" ? undefined : found?.value)
+          }}
+        >
+          <DropdownMenuLabel>Reasoning effort</DropdownMenuLabel>
+          {REASONING_LEVELS.map((level) => (
+            <DropdownMenuRadioItem
+              key={level.value}
+              value={level.value}
+              className="py-1"
+            >
+              {level.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function EnvironmentMenu({
+  environment,
+  environments,
+  onPick,
+}: {
+  environment?: string
+  environments: Array<{ id: string; label: string; detail?: string }>
+  onPick: (id: string | undefined) => void
+}) {
+  const chosen = environments.find((e) => e.id === environment)
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`Environment for this session, ${chosen?.label ?? "Any granted"}`}
+        title={chosen?.label ?? "Sandbox environment"}
+        className={cn(
+          buttonVariants({ variant: "ghost", size: "xs" }),
+          !chosen && "text-muted-foreground"
+        )}
+      >
+        <TerminalIcon />
+        <span className="max-w-28 truncate">
+          {chosen?.label ?? "Environment"}
+        </span>
+        <ChevronDownIcon className="hidden sm:block" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="end" className="max-h-72 w-64">
+        <DropdownMenuRadioGroup
+          value={chosen ? chosen.id : "any"}
+          onValueChange={(value) =>
+            onPick(environments.find((e) => e.id === value)?.id)
+          }
+        >
+          <DropdownMenuLabel>Sandbox environment</DropdownMenuLabel>
+          <DropdownMenuRadioItem value="any" className="py-1.5">
+            <span>
+              Any granted
+              <span className="block text-xs text-muted-foreground">
+                Allow every sandbox granted to this agent
+              </span>
+            </span>
+          </DropdownMenuRadioItem>
+          {environments.map((env) => (
+            <DropdownMenuRadioItem
+              key={env.id}
+              value={env.id}
+              className="py-1.5"
+            >
+              <span className="min-w-0">
+                <span className="block truncate">{env.label}</span>
+                {env.detail && (
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {env.detail}
+                  </span>
+                )}
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function AccountsMenu({
+  selected,
+  accounts,
+  onPick,
+}: {
+  selected?: string[]
+  accounts: Array<{ path: string; label: string; provider: string }>
+  onPick: (paths: string[] | undefined) => void
+}) {
+  const set = new Set(selected ?? [])
+  const count = set.size
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`Accounts for this session, ${count ? `${count} selected` : "All"}`}
+        title={count ? `${count} accounts selected` : "All connected accounts"}
+        className={cn(
+          buttonVariants({ variant: "ghost", size: "xs" }),
+          count === 0 && "text-muted-foreground"
+        )}
+      >
+        <UsersIcon />
+        <span className={count ? "" : "hidden sm:inline"}>
+          {count
+            ? `${count} ${count === 1 ? "account" : "accounts"}`
+            : "Accounts"}
+        </span>
+        <ChevronDownIcon className="hidden sm:block" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="end" className="max-h-72 w-64">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Allowed provider accounts</DropdownMenuLabel>
+          <DropdownMenuItem onClick={() => onPick(undefined)}>
+            All connected accounts
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          {accounts.map((acc) => {
+            const checked = set.has(acc.path)
+            return (
+              <DropdownMenuCheckboxItem
+                key={acc.path}
+                checked={checked}
+                onCheckedChange={() => {
+                  const nextSet = new Set(set)
+                  if (checked) nextSet.delete(acc.path)
+                  else nextSet.add(acc.path)
+                  const list = [...nextSet]
+                  onPick(list.length > 0 ? list : undefined)
+                }}
+              >
+                <span className="min-w-0">
+                  <span className="block truncate">{acc.label}</span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {acc.provider}
+                  </span>
+                </span>
+              </DropdownMenuCheckboxItem>
+            )
+          })}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 export function Composer({
   value,
   onChange,
@@ -175,10 +438,22 @@ export function Composer({
   onPickEffort,
   autonomy,
   onPickAutonomy,
+  model,
+  models,
+  onPickModel,
+  reasoningEffort,
+  onPickReasoningEffort,
+  environment,
+  environments,
+  onPickEnvironment,
+  accounts,
+  availableAccounts,
+  onPickAccounts,
   agentId,
   agents,
   secondaryAgents,
   onPickAgent,
+  onCreateAgent,
   busy,
   blockedReason,
   disabled,
@@ -207,12 +482,29 @@ export function Composer({
   onPickAutonomy?: (value: ChatRequest["autonomy"]) => void
   effort?: ChatRequest["effort"]
   onPickEffort?: (value: ChatRequest["effort"]) => void
+  model?: string
+  models?: Array<{
+    id: string
+    label: string
+    providerLabel: string
+    available?: boolean
+  }>
+  onPickModel?: (value: string | undefined) => void
+  reasoningEffort?: string
+  onPickReasoningEffort?: (value: string | undefined) => void
+  environment?: string
+  environments?: Array<{ id: string; label: string; detail?: string }>
+  onPickEnvironment?: (value: string | undefined) => void
+  accounts?: string[]
+  availableAccounts?: Array<{ path: string; label: string; provider: string }>
+  onPickAccounts?: (paths: string[] | undefined) => void
   agentId?: string
   /** Primary agents a new chat may go to; absent on an existing thread. */
   agents?: string[]
   /** Supporting agents offered under "Other agents" in the picker. */
   secondaryAgents?: string[]
   onPickAgent?: (agent: string) => void
+  onCreateAgent?: () => void
   /** A run is in flight. */
   busy: boolean
   /** Why a send cannot go right now, shown beside the button while the
@@ -277,7 +569,9 @@ export function Composer({
                 : "Listening"
 
   const canPickAgent = Boolean(
-    agents && onPickAgent && agents.length + (secondaryAgents?.length ?? 0) > 1
+    agents &&
+    onPickAgent &&
+    (agents.length + (secondaryAgents?.length ?? 0) > 1 || onCreateAgent)
   )
 
   return (
@@ -366,18 +660,28 @@ export function Composer({
                 {secondaryAgents && secondaryAgents.length > 0 && (
                   <>
                     <DropdownMenuSeparator />
-                    <DropdownMenuLabel className="text-[11.5px] font-normal text-faint">
-                      Other agents
-                    </DropdownMenuLabel>
-                    {secondaryAgents.map((id) => (
-                      <DropdownMenuItem
-                        key={id}
-                        onClick={() => onPickAgent(id)}
-                      >
-                        <AgentMark id={id} size="xs" />
-                        {agentName(id)}
-                      </DropdownMenuItem>
-                    ))}
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel className="text-[11.5px] font-normal text-faint">
+                        Other agents
+                      </DropdownMenuLabel>
+                      {secondaryAgents.map((id) => (
+                        <DropdownMenuItem
+                          key={id}
+                          onClick={() => onPickAgent(id)}
+                        >
+                          <AgentMark id={id} size="xs" />
+                          {agentName(id)}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuGroup>
+                  </>
+                )}
+                {onCreateAgent && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onClick={onCreateAgent}>
+                      <PlusIcon /> New agent…
+                    </DropdownMenuItem>
                   </>
                 )}
               </DropdownMenuContent>
@@ -389,6 +693,44 @@ export function Composer({
             </span>
           ) : null}
           <span className="flex-1" />
+          {onPickModel &&
+            models &&
+            models.length > 0 &&
+            !voiceActive &&
+            !busy &&
+            !queues && (
+              <ModelMenu model={model} models={models} onPick={onPickModel} />
+            )}
+          {onPickReasoningEffort && !voiceActive && !busy && !queues && (
+            <ReasoningMenu
+              value={reasoningEffort}
+              onPick={onPickReasoningEffort}
+            />
+          )}
+          {onPickEnvironment &&
+            environments &&
+            environments.length > 0 &&
+            !voiceActive &&
+            !busy &&
+            !queues && (
+              <EnvironmentMenu
+                environment={environment}
+                environments={environments}
+                onPick={onPickEnvironment}
+              />
+            )}
+          {onPickAccounts &&
+            availableAccounts &&
+            availableAccounts.length > 0 &&
+            !voiceActive &&
+            !busy &&
+            !queues && (
+              <AccountsMenu
+                selected={accounts}
+                accounts={availableAccounts}
+                onPick={onPickAccounts}
+              />
+            )}
           {onPickAutonomy && !voiceActive && !busy && !queues && (
             <ReviewMenu choice={autonomy} onPick={onPickAutonomy} />
           )}

@@ -397,6 +397,17 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		_, err := r.ds.StopAgentTurn(r.person(r.boID, bo), bo, thread)
 		return errRefused(err)
 	},
+	"agents.go:validateSessionChat": func(t *testing.T, r *runsRepository) (bool, string) {
+		thread := r.staged(t, "scribe", fakeTurn{content: "first."})
+		ag, err := r.ds.registry().ResolveAgent(r.pkg + "/scribe")
+		if err != nil {
+			return false, err.Error()
+		}
+		r.fail("roles")
+		defer r.heal()
+		_, err = r.ds.validateSessionChat(r.adaCtx(), substrate.ActorPerson, ag, substrate.ChatInput{HandoffFrom: thread})
+		return errRefused(err)
+	},
 
 	// Work read back from its record.
 	"agentdecision.go:continueThreadFrom": func(t *testing.T, r *runsRepository) (bool, string) {
