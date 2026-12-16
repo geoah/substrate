@@ -310,7 +310,7 @@ export function ThreadList({
   const matchedBackground = filterAgents(background)
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-panel/45">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-panel/45">
       <div className="flex shrink-0 flex-col gap-2 px-3 pt-3 pb-2">
         <div className={cn("flex items-center gap-1", inSheet && "pr-9")}>
           {(showArchived || showAutomated) && (
@@ -550,7 +550,7 @@ export function ThreadList({
               ? "Archived chats"
               : "Chats"
         }
-        className="min-h-0 flex-1 overflow-y-auto px-2 pb-3"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3"
       >
         {loading ||
         (showArchived && archivedLoading) ||

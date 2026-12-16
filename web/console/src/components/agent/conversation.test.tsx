@@ -2784,4 +2784,32 @@ describe("session configuration (revision 12)", () => {
       "t-open"
     )
   })
+
+  it("keeps the transcript scroller flex-sized and contained inside the clipped conversation column", async () => {
+    stubRows([
+      message("m2", 1, "assistant", "Hello there"),
+      message("m1", 0, "user", "Hi"),
+    ])
+    const { container } = mount("t-scroll")
+    await screen.findByText("Hello there")
+
+    const convRoot = container.firstElementChild as HTMLElement
+    expect(convRoot.className).toContain("flex-1")
+    expect(convRoot.className).toContain("overflow-hidden")
+
+    const scroller = container.querySelector(".overflow-y-auto") as HTMLElement
+    expect(scroller).toBeTruthy()
+    expect(scroller.className).toContain("min-h-0")
+    expect(scroller.className).toContain("flex-1")
+    expect(scroller.className).toContain("overscroll-contain")
+    expect(scroller.className).not.toContain("h-full")
+
+    const scrollWrap = scroller.parentElement as HTMLElement
+    expect(scrollWrap.className).toContain("relative")
+    expect(scrollWrap.className).toContain("flex")
+    expect(scrollWrap.className).toContain("min-h-0")
+    expect(scrollWrap.className).toContain("flex-1")
+    expect(scrollWrap.className).toContain("flex-col")
+    expect(scrollWrap.className).toContain("overflow-hidden")
+  })
 })

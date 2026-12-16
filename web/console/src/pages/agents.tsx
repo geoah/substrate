@@ -508,149 +508,147 @@ export function AgentsPage() {
   )
 
   return (
-    <div
-      ref={containerRef}
-      className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]"
-      style={{
-        gridTemplateColumns: showDockedChats
-          ? "252px minmax(0,1fr)"
-          : "minmax(0,1fr)",
-      }}
-    >
-      {showDockedChats && (
-        <aside className="min-h-0 border-r border-border/70">{list}</aside>
-      )}
-      <div className="min-h-0 min-w-0">
-        <Conversation
-          key={conversationKey}
-          agentId={agentId}
-          agent={agent}
-          thread={threadId}
-          threadRecord={threadRecord}
-          title={title}
-          leading={
-            !showDockedChats ? (
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label={roomy ? "Show chats" : "Chats"}
-                title={roomy ? "Show chats" : "Chats"}
-                className="-ml-1 shrink-0 text-muted-foreground"
-                onClick={() =>
-                  roomy ? setChatsOpen(true) : setChatsSheet(true)
-                }
-              >
-                {roomy ? <PanelLeftOpenIcon /> : <MessagesSquareIcon />}
-              </Button>
-            ) : undefined
-          }
-          onThread={(minted) => {
-            setAdopted({ from: conversationKey, to: minted })
-            void setSearch(
-              {
-                thread: minted,
-                agent: null,
-                prompt: null,
-                send: null,
-                about: null,
-                handoffFrom: null,
-              },
-              { history: "replace" }
-            )
-          }}
-          draft={draft}
-          onDraft={setDraft}
-          pickable={primaryPickable.map((a) => a.id)}
-          secondaryPickable={secondaryPickable.map((a) => a.id)}
-          allAgents={talkable}
-          onPickAgent={(next) => void setSearch({ agent: next, prompt: null })}
-          onCreateAgent={() => setCreatingAgent(true)}
-          handoffFrom={search.handoffFrom || undefined}
-          onHandoffDone={() =>
-            void setSearch({ handoffFrom: null }, { history: "replace" })
-          }
-          onHandoffToAgent={(targetAgent, fromThread) => {
-            setDraft("")
-            void setSearch({
-              thread: null,
-              agent: targetAgent,
-              handoffFrom: fromThread,
-              prompt: null,
-              send: null,
-            })
-          }}
-          keylessProvider={
-            nextTurn?.canRun === false ? nextTurn.keyRow : undefined
-          }
-          // Sent once the agent and the provider rows are read, so a keyless
-          // provider holds the question instead of sending it into a
-          // refusal. Waiting for a known key would hold it forever where the
-          // agent names a provider row that is not there, or the provider
-          // read failed; sent, a refusal is shown and the question stays in
-          // the composer.
-          autoSend={
-            search.send === "1" &&
-            !threadId &&
-            Boolean(search.prompt) &&
-            Boolean(agent) &&
-            !runs.pending
-          }
-          onAutoSent={() =>
-            void setSearch({ send: null }, { history: "replace" })
-          }
-          context={search.about ? [search.about] : undefined}
-          onContextDone={() =>
-            void setSearch({ about: null }, { history: "replace" })
-          }
-          // Saying something in a chat takes it out of the archive: the
-          // person is following it again, and its reply should find them.
-          // The message is not held for it; an unarchive that fails is
-          // said, and the header still offers it.
-          onSpoke={() => {
-            if (threadId && flags && archivedIds.has(threadId))
-              void archive(threadId, false)
-          }}
-          actions={
-            <>
-              {threadId && flags && archivedIds.has(threadId) && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  title="This chat is archived: it is out of your list"
-                  onClick={() => void archive(threadId, false)}
-                >
-                  <ArchiveRestoreIcon />
-                  <span className="hidden sm:inline">Unarchive</span>
-                </Button>
-              )}
-              {!showDockedChats && (
+    <>
+      <div ref={containerRef} className="flex min-h-0 flex-1 overflow-hidden">
+        {showDockedChats && (
+          <aside className="flex min-h-0 w-[252px] shrink-0 flex-col overflow-hidden border-r border-border/70">
+            {list}
+          </aside>
+        )}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <Conversation
+            key={conversationKey}
+            agentId={agentId}
+            agent={agent}
+            thread={threadId}
+            threadRecord={threadRecord}
+            title={title}
+            leading={
+              !showDockedChats ? (
                 <Button
                   size="icon-sm"
                   variant="ghost"
-                  aria-label="New chat"
-                  title="New chat"
-                  className="text-muted-foreground"
-                  onClick={() => startChat()}
+                  aria-label={roomy ? "Show chats" : "Chats"}
+                  title={roomy ? "Show chats" : "Chats"}
+                  className="-ml-1 shrink-0 text-muted-foreground"
+                  onClick={() =>
+                    roomy ? setChatsOpen(true) : setChatsSheet(true)
+                  }
                 >
-                  <SquarePenIcon />
+                  {roomy ? <PanelLeftOpenIcon /> : <MessagesSquareIcon />}
                 </Button>
-              )}
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label={
-                  panelSheet ? "Hide about this agent" : "About this agent"
-                }
-                title="Agent details"
-                aria-pressed={panelSheet}
-                className="text-muted-foreground"
-                onClick={() => setPanelSheet((v) => !v)}
-              >
-                <InfoIcon />
-              </Button>
-            </>
-          }
-        />
+              ) : undefined
+            }
+            onThread={(minted) => {
+              setAdopted({ from: conversationKey, to: minted })
+              void setSearch(
+                {
+                  thread: minted,
+                  agent: null,
+                  prompt: null,
+                  send: null,
+                  about: null,
+                  handoffFrom: null,
+                },
+                { history: "replace" }
+              )
+            }}
+            draft={draft}
+            onDraft={setDraft}
+            pickable={primaryPickable.map((a) => a.id)}
+            secondaryPickable={secondaryPickable.map((a) => a.id)}
+            allAgents={talkable}
+            onPickAgent={(next) =>
+              void setSearch({ agent: next, prompt: null })
+            }
+            onCreateAgent={() => setCreatingAgent(true)}
+            handoffFrom={search.handoffFrom || undefined}
+            onHandoffDone={() =>
+              void setSearch({ handoffFrom: null }, { history: "replace" })
+            }
+            onHandoffToAgent={(targetAgent, fromThread) => {
+              setDraft("")
+              void setSearch({
+                thread: null,
+                agent: targetAgent,
+                handoffFrom: fromThread,
+                prompt: null,
+                send: null,
+              })
+            }}
+            keylessProvider={
+              nextTurn?.canRun === false ? nextTurn.keyRow : undefined
+            }
+            // Sent once the agent and the provider rows are read, so a keyless
+            // provider holds the question instead of sending it into a
+            // refusal. Waiting for a known key would hold it forever where the
+            // agent names a provider row that is not there, or the provider
+            // read failed; sent, a refusal is shown and the question stays in
+            // the composer.
+            autoSend={
+              search.send === "1" &&
+              !threadId &&
+              Boolean(search.prompt) &&
+              Boolean(agent) &&
+              !runs.pending
+            }
+            onAutoSent={() =>
+              void setSearch({ send: null }, { history: "replace" })
+            }
+            context={search.about ? [search.about] : undefined}
+            onContextDone={() =>
+              void setSearch({ about: null }, { history: "replace" })
+            }
+            // Saying something in a chat takes it out of the archive: the
+            // person is following it again, and its reply should find them.
+            // The message is not held for it; an unarchive that fails is
+            // said, and the header still offers it.
+            onSpoke={() => {
+              if (threadId && flags && archivedIds.has(threadId))
+                void archive(threadId, false)
+            }}
+            actions={
+              <>
+                {threadId && flags && archivedIds.has(threadId) && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    title="This chat is archived: it is out of your list"
+                    onClick={() => void archive(threadId, false)}
+                  >
+                    <ArchiveRestoreIcon />
+                    <span className="hidden sm:inline">Unarchive</span>
+                  </Button>
+                )}
+                {!showDockedChats && (
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="New chat"
+                    title="New chat"
+                    className="text-muted-foreground"
+                    onClick={() => startChat()}
+                  >
+                    <SquarePenIcon />
+                  </Button>
+                )}
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={
+                    panelSheet ? "Hide about this agent" : "About this agent"
+                  }
+                  title="Agent details"
+                  aria-pressed={panelSheet}
+                  className="text-muted-foreground"
+                  onClick={() => setPanelSheet((v) => !v)}
+                >
+                  <InfoIcon />
+                </Button>
+              </>
+            }
+          />
+        </div>
       </div>
 
       <AddSampleDialog plane="agents" open={adding} onOpenChange={setAdding} />
@@ -674,6 +672,6 @@ export function AgentsPage() {
           {panel}
         </SheetContent>
       </Sheet>
-    </div>
+    </>
   )
 }

@@ -618,7 +618,12 @@ function ShellBody() {
         </header>
         <div
           ref={pageRef}
-          className="flex min-h-0 flex-1 flex-col overflow-auto"
+          className={cn(
+            "flex min-h-0 flex-1 flex-col",
+            pathname.replace(/\/+$/, "") === "/agents"
+              ? "overflow-hidden"
+              : "overflow-auto"
+          )}
         >
           <Outlet />
         </div>
