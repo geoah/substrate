@@ -130,6 +130,7 @@ func run(args []string) error {
 type driver struct {
 	base, authority, token string
 	http                   *http.Client
+	sleep                  func(time.Duration)
 }
 
 func (d *driver) kind(pkgKind string) string { return d.authority + "/" + pkgKind }
@@ -164,7 +165,11 @@ func (d *driver) do(method, path string, body any, headers map[string]string) (i
 		if err != nil || status != http.StatusTooManyRequests || attempt == pacedAttempts {
 			return status, raw, err
 		}
-		time.Sleep(wait)
+		if d.sleep != nil {
+			d.sleep(wait)
+		} else {
+			time.Sleep(wait)
+		}
 	}
 }
 
@@ -199,8 +204,8 @@ func (d *driver) send(method, path string, payload []byte, hasBody bool, headers
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	wait := time.Second
-	if seconds, convErr := strconv.Atoi(resp.Header.Get("Retry-After")); convErr == nil && seconds > 0 {
-		wait = min(time.Duration(seconds)*time.Second, pacedWait)
+	if seconds, convErr := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After"))); convErr == nil && seconds > 0 {
+		wait = time.Duration(min(seconds, int(pacedWait/time.Second))) * time.Second
 	}
 	return resp.StatusCode, raw, wait, err
 }
