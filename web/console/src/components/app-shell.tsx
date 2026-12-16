@@ -350,6 +350,17 @@ export function pageTitle(crumbs: Crumb[], recordTitle?: string): string {
   return parent ? `${last} · ${parent}` : last
 }
 
+/** The page container's overflow class: `/agents` owns its own split-pane
+ * scrolling, while every other route scrolls inside the shell container. */
+// eslint-disable-next-line react-refresh/only-export-components -- a pure route reading, exported for its test
+export function pageContainerOverflow(
+  pathname: string
+): "overflow-hidden" | "overflow-auto" {
+  return pathname.replace(/\/+$/, "") === "/agents"
+    ? "overflow-hidden"
+    : "overflow-auto"
+}
+
 /** Names the page in the browser tab, always in everyday words since a tab
  * is read at a glance, and answers what to announce: the same words, once a
  * record's title has landed, and only after the reader has moved (the first
@@ -618,7 +629,10 @@ function ShellBody() {
         </header>
         <div
           ref={pageRef}
-          className="flex min-h-0 flex-1 flex-col overflow-auto"
+          className={cn(
+            "flex min-h-0 flex-1 flex-col",
+            pageContainerOverflow(pathname)
+          )}
         >
           <Outlet />
         </div>

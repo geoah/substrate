@@ -1301,6 +1301,7 @@ export function Conversation({
     })
     el.addEventListener("scroll", onScroll, { passive: true })
     follow.observe(content)
+    follow.observe(el)
     return () => {
       el.removeEventListener("scroll", onScroll)
       follow.disconnect()
@@ -2359,14 +2360,14 @@ export function Conversation({
 
   return (
     <QuestionReplyContext.Provider value={questionReply}>
-      <div className="flex h-full min-h-0 min-w-0 flex-col">
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {isLanding ? (
-          <header className="flex h-11 shrink-0 items-center justify-between gap-2 px-3 sm:px-4">
+          <header className="flex h-11 min-w-0 shrink-0 items-center justify-between gap-2 overflow-hidden px-3 sm:px-4">
             <div className="flex items-center gap-1">{leading}</div>
             <div className="flex items-center gap-1">{actions}</div>
           </header>
         ) : (
-          <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border/60 px-3 sm:gap-2.5 sm:px-5">
+          <header className="flex h-12 min-w-0 shrink-0 items-center gap-2 overflow-hidden border-b border-border/60 px-3 sm:gap-2.5 sm:px-5">
             {leading}
             <div className="min-w-0 flex-1">
               <ThreadHeading
@@ -2488,8 +2489,11 @@ export function Conversation({
           </header>
         )}
 
-        <div className="relative min-h-0 flex-1">
-          <div ref={scrollRef} className="h-full overflow-y-auto">
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div
+            ref={scrollRef}
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+          >
             {isLanding ? (
               <div
                 ref={setContent}

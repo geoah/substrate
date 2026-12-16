@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 
 import { seedActors } from "@/lib/actors.test-fixtures"
 
-import { crumbsFor, pageTitle } from "./app-shell"
+import { crumbsFor, pageContainerOverflow, pageTitle } from "./app-shell"
 
 describe("crumbsFor", () => {
   it("names the fixed pages", () => {
@@ -251,5 +251,15 @@ describe("pageTitle", () => {
       "Untitled task · Tasks"
     )
     expect(pageTitle(crumbsFor("/nowhere"))).toBe("Substrate")
+  })
+})
+
+describe("pageContainerOverflow", () => {
+  it("clips the outer page container on /agents while keeping other routes scrollable", () => {
+    expect(pageContainerOverflow("/agents")).toBe("overflow-hidden")
+    expect(pageContainerOverflow("/agents/")).toBe("overflow-hidden")
+    expect(pageContainerOverflow("/agents/helper")).toBe("overflow-auto")
+    expect(pageContainerOverflow("/data")).toBe("overflow-auto")
+    expect(pageContainerOverflow("/")).toBe("overflow-auto")
   })
 })

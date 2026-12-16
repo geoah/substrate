@@ -292,4 +292,32 @@ describe("AgentsPage", () => {
     )
     expect(messageCalls).toHaveLength(0)
   })
+
+  it("keeps the split pane and both columns clipped flex containers outside overlays", () => {
+    renderPage("?agent=helper")
+    const conv = screen.getByTestId("conversation")
+    const convWrap = conv.parentElement!
+    const paneRoot = convWrap.parentElement!
+    const aside = paneRoot.querySelector("aside")!
+
+    expect(Array.from(paneRoot.classList)).toEqual(
+      expect.arrayContaining(["flex", "min-h-0", "flex-1", "overflow-hidden"])
+    )
+    expect(aside).toBeTruthy()
+    expect(Array.from(aside.classList)).toEqual(
+      expect.arrayContaining(["flex", "min-h-0", "flex-col", "overflow-hidden"])
+    )
+    expect(Array.from(convWrap.classList)).toEqual(
+      expect.arrayContaining([
+        "flex",
+        "min-h-0",
+        "min-w-0",
+        "flex-1",
+        "flex-col",
+        "overflow-hidden",
+      ])
+    )
+
+    expect(Array.from(paneRoot.children)).toEqual([aside, convWrap])
+  })
 })

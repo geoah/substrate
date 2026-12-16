@@ -2784,4 +2784,90 @@ describe("session configuration (revision 12)", () => {
       "t-open"
     )
   })
+
+  it("keeps the transcript scroller flex-sized and contained inside the clipped conversation column", async () => {
+    const observed: Element[] = []
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe(el: Element) {
+          observed.push(el)
+        }
+        disconnect() {}
+      }
+    )
+    stubRows([
+      message("m2", 1, "assistant", "Hello there"),
+      message("m1", 0, "user", "Hi"),
+    ])
+    const { container } = mount("t-scroll")
+    await screen.findByText("Hello there")
+
+    const convRoot = container.firstElementChild as HTMLElement
+    expect(Array.from(convRoot.classList)).toEqual(
+      expect.arrayContaining([
+        "flex",
+        "h-full",
+        "min-h-0",
+        "min-w-0",
+        "flex-1",
+        "flex-col",
+        "overflow-hidden",
+      ])
+    )
+
+    const header = convRoot.querySelector(":scope > header") as HTMLElement
+    const footer = convRoot.querySelector(":scope > footer") as HTMLElement
+    expect(Array.from(header.classList)).toEqual(
+      expect.arrayContaining(["shrink-0", "min-w-0", "overflow-hidden"])
+    )
+    expect(footer.classList.contains("shrink-0")).toBe(true)
+
+    const scroller = container.querySelector(".overflow-y-auto") as HTMLElement
+    expect(scroller).toBeTruthy()
+    expect(Array.from(scroller.classList)).toEqual(
+      expect.arrayContaining([
+        "min-h-0",
+        "flex-1",
+        "overflow-y-auto",
+        "overscroll-contain",
+      ])
+    )
+    expect(scroller.classList.contains("h-full")).toBe(false)
+
+    const scrollWrap = scroller.parentElement as HTMLElement
+    expect(Array.from(scrollWrap.classList)).toEqual(
+      expect.arrayContaining([
+        "relative",
+        "flex",
+        "min-h-0",
+        "flex-1",
+        "flex-col",
+        "overflow-hidden",
+      ])
+    )
+
+    const content = scroller.firstElementChild as HTMLElement
+    expect(observed).toContain(content)
+    expect(observed).toContain(scroller)
+  })
+
+  it("centers landing content inside the flex-sized conversation scroller", () => {
+    const { container } = mount("")
+    const convRoot = container.firstElementChild as HTMLElement
+    const header = convRoot.querySelector(":scope > header") as HTMLElement
+    expect(Array.from(header.classList)).toEqual(
+      expect.arrayContaining(["shrink-0", "min-w-0", "overflow-hidden"])
+    )
+    const scroller = container.querySelector(".overflow-y-auto") as HTMLElement
+    const landingContent = scroller.firstElementChild as HTMLElement
+    expect(Array.from(landingContent.classList)).toEqual(
+      expect.arrayContaining([
+        "flex",
+        "min-h-full",
+        "flex-col",
+        "justify-center",
+      ])
+    )
+  })
 })

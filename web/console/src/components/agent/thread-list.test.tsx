@@ -623,6 +623,33 @@ describe("ThreadList sheet spacing", () => {
     const heading = await screen.findByRole("heading", { name: "Chats" })
     expect(heading.parentElement?.className).not.toContain("pr-9")
   })
+
+  it("keeps the thread list root clipped and the nav scroller flex-contained", async () => {
+    renderTechnical()
+    const nav = await screen.findByRole("navigation", { name: "Chats" })
+    const root = nav.parentElement as HTMLElement
+    const controls = root.firstElementChild as HTMLElement
+
+    expect(Array.from(root.classList)).toEqual(
+      expect.arrayContaining([
+        "flex",
+        "h-full",
+        "min-h-0",
+        "flex-1",
+        "flex-col",
+        "overflow-hidden",
+      ])
+    )
+    expect(controls.classList.contains("shrink-0")).toBe(true)
+    expect(Array.from(nav.classList)).toEqual(
+      expect.arrayContaining([
+        "min-h-0",
+        "flex-1",
+        "overflow-y-auto",
+        "overscroll-contain",
+      ])
+    )
+  })
 })
 
 function renderTechnical(inSheet?: boolean) {
