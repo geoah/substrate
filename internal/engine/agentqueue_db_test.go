@@ -405,8 +405,8 @@ func TestAQueuedMessageStartsTheNextTurnWhenABudgetEndsTheRun(t *testing.T) {
 	call := fakeTurn{calls: []fakeCall{{"annotate", `{"id":"01h2xcejqtf2nbrexx3vqjhp41"}`}}}
 	last := call
 	last.arrived, last.release = arrived, release
-	// budgeter stops after two turns, both spent on tool calls.
-	fake.script("budget", call, last, fakeTurn{content: "both are annotated"})
+	// budgeter stops after two turns, the second call refused on the answer turn.
+	fake.script("budget", call, last, fakeTurn{content: "only one was annotated"})
 	turn := startChat(ds, crewPackage+"/budgeter", substrate.ChatInput{Message: "annotate twice", MessageID: "m0"})
 	waitArrived(t, arrived, "the run's last allowed call")
 	thread := turn.log.waitFor(t, substrate.AgentEventThread).Thread
@@ -425,7 +425,7 @@ func TestAQueuedMessageStartsTheNextTurnWhenABudgetEndsTheRun(t *testing.T) {
 		t.Fatalf("%d model calls, want 3", len(reqs))
 	}
 	wantConversation(t, "the next turn", reqs[2],
-		"user:annotate twice", "assistant", "tool", "assistant", "tool", "user:then tell me")
+		"user:annotate twice", "assistant", "tool", "assistant", "tool", "user:then tell me", "user:"+chatBudgetNudge)
 }
 
 // A message never ran twice and is never lost across a restart: the row is

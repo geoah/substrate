@@ -1481,6 +1481,14 @@ terminates on the final tool-free
 reply, any budget, or its deadline; over-budget is a settled outcome (thread
 `overbudget` with a reason), never a park.
 
+In a chat with at least two model turns, the engine warns the model on
+its penultimate turn that this is its last chance to use tools. It reserves
+the final turn for an answer using the results so far. The request still
+carries the tool declarations for replay, with tool choice disabled. If the
+model calls a tool anyway the engine records a refusal and ends the run
+at the turn limit. Neither notice enters the transcript. A turn already
+inside the deadline reserve follows the deadline rule below.
+
 A deadline that passes, inside a model call included, settles the run's one
 thread `overbudget` with reason `deadline exceeded`. A trigger delivery is
 then not retried, a direct call answers 200 with that status, the reason and
