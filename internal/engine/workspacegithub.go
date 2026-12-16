@@ -81,7 +81,7 @@ func (g *workspaceGrant) broker(ctx context.Context, ds *dataset, stamp string) 
 	if err != nil {
 		return nil, err
 	}
-	return agentgithub.NewBroker(g.Project, g.Base, func(ctx context.Context) (string, error) {
+	client, err := agentgithub.NewBroker(g.Project, g.Base, func(ctx context.Context) (string, error) {
 		current, err := g.stamp(ctx, ds)
 		if err != nil || stamp != current {
 			return "", errAccountUnavailable
@@ -92,6 +92,11 @@ func (g *workspaceGrant) broker(ctx context.Context, ds *dataset, stamp string) 
 		}
 		return tok.AccessToken, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	client.WithTransport(ds.svc.githubTransport)
+	return client, nil
 }
 
 func (l *agentLoop) finishWorkspace(ctx context.Context, row *erow, tool *resolvedMCPTool, args map[string]any, content string) (string, error) {
@@ -99,17 +104,25 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, row *erow, tool *resolv
 		return content, nil
 	}
 	var response struct {
-		Proposal *agentgithub.Patch `json:"githubProposal"`
-		Task     string             `json:"task"`
-		SHA      string             `json:"sha"`
+		Delta       *agentgithub.Delta       `json:"githubDelta"`
+		Proposal    *agentgithub.Patch       `json:"githubProposal"`
+		PullRequest *agentgithub.PullRequest `json:"pullRequest"`
+		Task        string                   `json:"task"`
+		SHA         string                   `json:"sha"`
 	}
-	if json.Unmarshal([]byte(content), &response) != nil || tool.remoteName == "workspace_publish" && response.Proposal == nil {
-		if _, bound := args["githubAccount"]; bound || tool.remoteName == "workspace_ci" {
+	if json.Unmarshal([]byte(content), &response) != nil {
+		return "", errors.New("missing workspace broker response")
+	}
+	if tool.remoteName == "workspace_publish" && response.Delta == nil && response.Proposal == nil {
+		if _, bound := args["githubAccount"]; bound {
 			return "", errors.New("missing workspace broker response")
 		}
 		return content, nil // A self-contained worker returns its own PR receipt.
 	}
 	g := l.githubGrant(ctx, row)
+	if tool.remoteName == "workspace_ci" && g == nil && response.PullRequest != nil {
+		return content, nil // A self-contained worker returns its own CI check result.
+	}
 	if g == nil {
 		return "", errors.New("no GitHub grant for this worker and agent")
 	}
@@ -129,8 +142,7 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, row *erow, tool *resolv
 		}
 		result, err = client.Checks(ctx, response.Task, response.SHA)
 	} else {
-		patch := *response.Proposal
-		if tool.approval != vocabulary.FunctionApprovalRequired || patch.Task != args["task"] || patch.Revision != intFrom(args["revision"]) {
+		if tool.approval != vocabulary.FunctionApprovalRequired {
 			return "", errors.New("proposal does not match approved task")
 		}
 		stamp, _ := args["githubAccount"].(string)
@@ -141,7 +153,19 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, row *erow, tool *resolv
 		review, _ := args["review"].(string)
 		title, _ := args["title"].(string)
 		body, _ := args["body"].(string)
-		result, err = client.PublishDirectory(ctx, g.Directory, patch, review, title, body)
+		if response.Delta != nil {
+			delta := *response.Delta
+			if delta.Task != args["task"] || delta.Revision != intFrom(args["revision"]) {
+				return "", errors.New("proposal does not match approved task")
+			}
+			result, err = client.PublishDirectoryDelta(ctx, g.Directory, delta, review, title, body)
+		} else {
+			patch := *response.Proposal
+			if patch.Task != args["task"] || patch.Revision != intFrom(args["revision"]) {
+				return "", errors.New("proposal does not match approved task")
+			}
+			result, err = client.PublishDirectory(ctx, g.Directory, patch, review, title, body)
+		}
 	}
 	if err != nil {
 		return "", err

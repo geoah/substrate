@@ -127,12 +127,31 @@ it("shows the chat and outcome, loading only the requested result on expansion",
         operation: "workspace_open",
         goal: "Prepare the menu",
       }),
+      row("checking", {
+        agent,
+        thread: ref("thread", "child"),
+        workspace,
+        phase: "checking",
+        operation: "workspace_check",
+        goal: "Verify recipes",
+      }),
+      row("interrupted", {
+        agent,
+        workspace,
+        phase: "interrupted",
+        operation: "workspace_run",
+        goal: "workspace_run",
+      }),
     ],
   })
   expect(await screen.findByText("Dinner for six")).toBeTruthy()
   expect(screen.getByText("alpha")).toBeTruthy()
   expect(screen.getByText("Completed")).toBeTruthy()
   expect(screen.getByText("Changes saved")).toBeTruthy()
+  expect(screen.getByText("Checking")).toBeTruthy()
+  expect(screen.getByText("Interrupted")).toBeTruthy()
+  expect(screen.getByText("Run against repository")).toBeTruthy()
+  expect(screen.getByText(/Repository script/)).toBeTruthy()
   expect(screen.getByText("Paused")).toBeTruthy()
   expect(screen.getByText("Manage").getAttribute("href")).toBe(
     "/providers/mcp/worker"

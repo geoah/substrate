@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,10 +45,32 @@ func main() {
 		os.Exit(1)
 	}
 	var extra []mcp.Tool
+	if path := os.Getenv("SUBSTRATE_SANDBOX_GCLOUD"); path != "" {
+		tool, err := cloudTool(path)
+		if err != nil {
+			slog.Error("invalid cloud configuration", "error", err)
+			os.Exit(1)
+		}
+		extra = append(extra, tool)
+	}
+	var seedRepository string
+	if path := os.Getenv("SUBSTRATE_SANDBOX_SEED"); path != "" {
+		seed, err := openSeed(context.Background(), path, image)
+		if err != nil {
+			slog.Error("invalid sandbox seed", "error", err)
+			os.Exit(1)
+		}
+		extra = append(extra, seed.toolsForAgent()...)
+		seedRepository = seed.Repository
+	}
 	if path := os.Getenv("SUBSTRATE_SANDBOX_PROJECT"); path != "" {
 		store, err := openWorkspaces(path, image)
 		if err != nil {
 			slog.Error("invalid sandbox project", "error", err)
+			os.Exit(1)
+		}
+		if seedRepository != "" && seedRepository != store.config.Repository {
+			slog.Error("the source image and draft must name the same repository")
 			os.Exit(1)
 		}
 		if _, err := store.sweep(); err != nil {
@@ -66,8 +89,13 @@ func main() {
 		extra = append(extra, tools...)
 	}
 	// Cleartext stays on loopback. Listening on the network requires both TLS files.
+	addr, err := loopbackAddress(os.Getenv("SUBSTRATE_SANDBOX_LOOPBACK_PORT"))
+	if err != nil {
+		slog.Error("invalid sandbox port", "error", err)
+		os.Exit(1)
+	}
 	srv := &http.Server{
-		Addr: "127.0.0.1:8091", Handler: workerHandler(token, scriptImage, run, extra...),
+		Addr: addr, Handler: workerHandler(token, scriptImage, run, extra...),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 150 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
 	}
@@ -85,6 +113,17 @@ func main() {
 }
 
 type runner func(ctx context.Context, image, script string) (result, error)
+
+func loopbackAddress(port string) (string, error) {
+	if port == "" {
+		port = "8091"
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 {
+		return "", errors.New("SUBSTRATE_SANDBOX_LOOPBACK_PORT must be a port between 1 and 65535")
+	}
+	return "127.0.0.1:" + strconv.FormatUint(n, 10), nil
+}
 
 func scriptRuntime(name, image string) (string, runner, error) {
 	switch name {
@@ -111,10 +150,21 @@ func workerHandler(token, image string, run runner, extra ...mcp.Tool) http.Hand
 	tools := append(workerTools(image, run), extra...)
 	busy := make(chan struct{}, 1)
 	for i, t := range tools {
-		if t.Name != "run_script" && t.Name != "workspace_check" {
+		if t.Name != "run_script" && t.Name != "workspace_check" && t.Name != "workspace_source" && t.Name != "workspace_run" && t.Name != "workspace_cloud" {
 			continue
 		}
 		tools[i].Run = func(ctx context.Context, api mcp.API, raw json.RawMessage) (any, error) {
+			// An agent may batch independent file reads. Serialize those
+			// without increasing the number of concurrent guests.
+			if t.Name == "workspace_source" {
+				select {
+				case busy <- struct{}{}:
+					defer func() { <-busy }()
+					return t.Run(ctx, api, raw)
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
 			select {
 			case busy <- struct{}{}:
 				defer func() { <-busy }()
@@ -124,7 +174,7 @@ func workerHandler(token, image string, run runner, extra ...mcp.Tool) http.Hand
 			return t.Run(ctx, api, raw)
 		}
 	}
-	server := mcp.NewToolServer("substrate-sandbox", "3", tools)
+	server := mcp.NewToolServer("substrate-sandbox", "4", tools)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

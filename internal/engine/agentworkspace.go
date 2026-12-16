@@ -23,13 +23,19 @@ func (s agentMCPServer) sandboxPermission(name string, ceiling []string) (bool, 
 	if s.policy["mode"] != mcpPolicyReadwrite || matchMCPToolName(anyStrings(s.policy["deniedTools"]), name) {
 		return false, "", ""
 	}
+	// Adding a seed exposes the whole project, beyond any draft's
+	// editable directory. Cloud reads also have a separate identity.
+	// Existing unmanaged connections never inherit either.
+	if (name == "workspace_source" || name == "workspace_run" || name == "workspace_cloud") && (s.environment == nil || s.grant == nil) {
+		return false, "", ""
+	}
 	effect, approval := vocabulary.FunctionEffectExternal, vocabulary.FunctionApprovalRequired
 	switch name {
-	case "desktop_observe", "workspace_status", "workspace_read", "workspace_diff", "workspace_ci":
+	case "desktop_observe", "workspace_source", "workspace_preflight", "workspace_status", "workspace_read", "workspace_diff", "workspace_ci":
 		effect, approval = vocabulary.FunctionEffectRead, mcpApprovalNone
 	case "desktop_stop", "workspace_edit", "workspace_checkpoint":
 		effect, approval = vocabulary.FunctionEffectWrite, mcpApprovalNone
-	case "desktop_start", "desktop_action", "run_script", "workspace_open", "workspace_check", "workspace_publish", "workspace_close":
+	case "desktop_start", "desktop_action", "run_script", "workspace_run", "workspace_cloud", "workspace_open", "workspace_check", "workspace_publish", "workspace_close":
 	default:
 		return false, "", ""
 	}

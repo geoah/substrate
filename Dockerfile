@@ -245,6 +245,42 @@ EXPOSE 8095
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/substrate-voice-pe"]
 
+# ---- sandbox ------------------------------------------------------------
+# Standalone sandbox worker (cmd/substrate-sandbox), built optionally via
+# `docker build --target sandbox .`.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS sandbox-build
+ARG TARGETOS TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w" \
+      -o /out/substrate-sandbox ./cmd/substrate-sandbox
+
+FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 AS sandbox
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
+COPY --from=sandbox-build /out/substrate-sandbox /usr/local/bin/substrate-sandbox
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/substrate-sandbox"]
+
+# ---- guest --------------------------------------------------------------
+# Static actor guest binary (cmd/substrate-guest) packaged in scratch so
+# project images can `COPY --from=ghcr.io/geoah/substrate-guest:... /usr/local/bin/guest /usr/local/bin/guest`.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS guest-build
+ARG TARGETOS TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w" \
+      -o /out/guest ./cmd/substrate-guest
+
+FROM scratch AS guest
+COPY --from=guest-build /out/guest /usr/local/bin/guest
+ENTRYPOINT ["/usr/local/bin/guest"]
+
 # ---- runtime ------------------------------------------------------------
 # The shared function runner executes inline bundle code as child processes, so
 # the image must carry the language it runs: python3, the host every function

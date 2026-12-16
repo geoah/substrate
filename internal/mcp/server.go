@@ -290,6 +290,17 @@ func (s *Server) call(ctx context.Context, api API, t Tool, args json.RawMessage
 	if plain, ok := out.(plainText); ok {
 		return toolResult(string(plain), false)
 	}
+	if large, ok := out.(LargeResult); ok {
+		text, err := encode(large.Value)
+		if err != nil {
+			return toolResult("the answer could not be encoded: "+err.Error(), true)
+		}
+		if len(text) > MaxLargeResult {
+			return toolResult(fmt.Sprintf("the answer is %d KiB, past the %d KiB maximum MCP payload",
+				len(text)>>10, MaxLargeResult>>10), true)
+		}
+		return toolResult(text, false)
+	}
 	text, err := encode(out)
 	if err != nil {
 		return toolResult("the answer could not be encoded: "+err.Error(), true)

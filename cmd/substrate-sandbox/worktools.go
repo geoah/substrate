@@ -11,33 +11,36 @@ import (
 	"unicode/utf8"
 
 	"github.com/geoah/substrate/internal/agentgithub"
+	"github.com/geoah/substrate/internal/agentguest"
 	"github.com/geoah/substrate/internal/mcp"
 	"github.com/geoah/substrate/internal/strictjson"
 )
 
 type workspaceArgs struct {
-	Scope      string  `json:"_scope"`
-	Task       string  `json:"task"`
-	Revision   int     `json:"revision"`
-	Repository string  `json:"repository"`
-	Base       string  `json:"base"`
-	SHA        string  `json:"sha"`
-	Goal       string  `json:"goal"`
-	Criteria   string  `json:"criteria"`
-	Completed  string  `json:"completed"`
-	Next       string  `json:"next"`
-	Evidence   string  `json:"evidence"`
-	Path       string  `json:"path"`
-	Content    *string `json:"content"`
-	Replace    *string `json:"replace"`
-	Delete     bool    `json:"delete"`
-	Executable *bool   `json:"executable"`
-	Offset     int     `json:"offset"`
-	Command    string  `json:"command"`
-	Image      string  `json:"image"`
-	Review     string  `json:"review"`
-	Title      string  `json:"title"`
-	Body       string  `json:"body"`
+	Scope           string  `json:"_scope"`
+	Task            string  `json:"task"`
+	Revision        int     `json:"revision"`
+	Repository      string  `json:"repository"`
+	SourceDirectory string  `json:"sourceDirectory"`
+	Base            string  `json:"base"`
+	SHA             string  `json:"sha"`
+	Goal            string  `json:"goal"`
+	Criteria        string  `json:"criteria"`
+	Completed       string  `json:"completed"`
+	Next            string  `json:"next"`
+	Evidence        string  `json:"evidence"`
+	Path            string  `json:"path"`
+	Content         *string `json:"content"`
+	Replace         *string `json:"replace"`
+	Background      bool    `json:"background"`
+	Delete          bool    `json:"delete"`
+	Executable      *bool   `json:"executable"`
+	Offset          int     `json:"offset"`
+	Command         string  `json:"command"`
+	Image           string  `json:"image"`
+	Review          string  `json:"review"`
+	Title           string  `json:"title"`
+	Body            string  `json:"body"`
 }
 
 func workInput(required, optional string) map[string]any {
@@ -47,7 +50,7 @@ func workInput(required, optional string) map[string]any {
 		switch field {
 		case "revision", "offset":
 			kind = "integer"
-		case "executable", "delete":
+		case "executable", "delete", "background", "list":
 			kind = "boolean"
 		}
 		props[field] = map[string]any{"type": kind}
@@ -75,17 +78,28 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		})
 	}
 	const current = "task revision"
-	add("workspace_status", "Resume this conversation's saved task. Returns the configured project, check command and image, task id, current revision, progress, verification and publication status.", "", "", true)
-	add("workspace_open", "Start a private 24-hour workspace at the configured GitHub branch's exact head SHA. Specify the goal and acceptance criteria. Use workspace_status first.", "repository base sha goal criteria", "", false)
+	add("workspace_status", "Resume this conversation's saved task. Returns the configured project, check command and image, task id, current revision, progress, verification, publication status and last recorded actor state.", "", "", true)
+	if s.config.Actor == nil {
+		add("workspace_preflight", "Resolve the live GitHub base SHA and check the configured file listing against draft limits. No file contents, draft or build. Use the returned pins for workspace_open.", "", "", true)
+	}
+	openFields := "repository base sha goal criteria"
+	if s.config.SourceDirectory != "" {
+		openFields += " sourceDirectory"
+	}
+	add("workspace_open", "Start a private 24-hour draft. Copy the repository, base, exact SHA and any sourceDirectory from this worker. Specify the goal and acceptance criteria. Use workspace_status first.", openFields, "", false)
 	add("workspace_read", "Read a UTF-8 file, or list paths when path is omitted. Supply nextOffset as offset to continue.", current, "path offset", true)
 	add("workspace_edit", "Set one file to content, optionally replacing one exact unique substring named replace. Or pass delete=true. Each edit increments revision and invalidates verification.", current+" path", "content replace delete executable", false)
 	add("workspace_checkpoint", "Save the complete progress summary, next action and evidence references for a later run. Use the returned revision.", current+" completed next evidence", "", false)
-	add("workspace_check", "Run the configured build and tests in a fresh, offline guest. Copy command and image from status. Read status after interruption. A failed check invalidates earlier verification.", current+" command image", "", false)
+	options := ""
+	description := "Run the configured check offline. Copy command and image from status. Read status after interruption. Each attempt invalidates earlier verification."
+	if cfg := s.config.Actor; cfg != nil && cfg.Stateful {
+		options = "background"
+		description += " For long builds pass background=true and read workspace_status for checkRunning and lastCheck. Close cancels the check."
+	}
+	add("workspace_check", description, current+" command image", options, false)
 	add("workspace_diff", "Inspect the exact patch and base for a review. Page with nextOffset as offset.", current, "offset", true)
 	if s.config.AllowPullRequests {
-		if s.config.Actor != nil {
-			add("workspace_ci", "Read GitHub check runs for this task's published branch and commit. Reports pending checks and failures.", current, "", true)
-		}
+		add("workspace_ci", "Read GitHub check runs for this task's published branch and commit. Reports pending checks and failures.", current, "", true)
 		add("workspace_publish", "Open one GitHub pull request from a verified task. The server attaches the exact diff to the approval. Reconcile uncertain publication with identical arguments.", current+" title body", "", false)
 	}
 	add("workspace_close", "Discard this task's private workspace, progress and artifacts. The remote pull request remains.", current, "", false)
@@ -96,16 +110,79 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	if !scopePattern.MatchString(a.Scope) {
 		return nil, errors.New("missing worker scope")
 	}
-	if !s.mu.TryLock() {
-		return nil, errors.New("workspace worker busy")
-	}
-	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	w, err := s.load(a.Scope)
+	if name == "workspace_preflight" && s.github != nil {
+		info, err := s.github.Preflight(ctx, s.config.SourceDirectory)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"repository": s.config.Repository, "base": s.config.Base, "sourceDirectory": s.config.SourceDirectory,
+			"sha": info.SHA, "files": info.Files, "bytes": info.Bytes,
+		}, nil
+	}
+	readOnly := name == "workspace_status" || name == "workspace_read" || name == "workspace_diff"
+	s.mu.Lock()
+	locked := true
+	unlock := func() {
+		if locked {
+			locked = false
+			s.mu.Unlock()
+		}
+	}
+	defer func() {
+		if locked {
+			s.mu.Unlock()
+		}
+	}()
+	if !readOnly {
+		if s.inFlight[a.Scope] {
+			return nil, errors.New("workspace operation already in progress for this conversation")
+		}
+		s.setInFlight(a.Scope, true)
+		defer func() {
+			if !locked {
+				s.mu.Lock()
+				locked = true
+			}
+			s.setInFlight(a.Scope, false)
+		}()
+	}
+	w, expiredScope, err := s.loadUnlockedCheck(a.Scope)
 	if err != nil {
 		return nil, err
+	}
+	if expiredScope && !s.inFlight[a.Scope] {
+		// Expired actor cleanup can call kubectl-ate; reconcile outside mu.
+		if readOnly {
+			s.setInFlight(a.Scope, true)
+			defer func() {
+				if !locked {
+					s.mu.Lock()
+					locked = true
+				}
+				s.setInFlight(a.Scope, false)
+			}()
+		}
+		unlock()
+		s.reconcileActor(a.Scope, "")
+		s.mu.Lock()
+		locked = true
+	}
+	if s.pending != nil {
+		if s.running(a.Scope) {
+			if name == "workspace_open" || name == "workspace_check" ||
+				name == "workspace_edit" || name == "workspace_checkpoint" || name == "workspace_publish" {
+				return nil, errors.New("check in progress. Read workspace_status or close to cancel")
+			}
+		} else if name == "workspace_open" || name == "workspace_check" {
+			return nil, errors.New("another workspace check is running on this worker. Try again shortly")
+		}
+	}
+	if s.actorBusy && s.config.Actor != nil && (name == "workspace_open" || name == "workspace_check") {
+		return nil, errors.New("another workspace check is running on this worker. Try again shortly")
 	}
 	if w != nil && w.retired != nil {
 		switch name {
@@ -121,20 +198,35 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			status["sha"] = cfg.SHA
 			status["directory"] = cfg.Directory
 			status["runtime"] = "agent-substrate"
+			status["stateful"] = cfg.Stateful
+		} else {
+			status["runtime"] = "docker"
+			if dir := s.config.SourceDirectory; dir != "" {
+				status["sourceDirectory"] = dir
+			}
 		}
 		if w != nil {
 			if w.retired != nil {
 				status["image"] = w.retired.Image
 				status["sha"] = w.retired.SHA
+				status["stateful"] = w.retired.Stateful
 				status["readOnly"] = true
 				status["publishing"] = false
 			}
 			status["checkpoint"] = w.checkpoint
 			status["lastCheck"] = w.LastCheck
 		}
+		if status["stateful"] == true {
+			status["actorState"] = s.actorState(a.Scope, w)
+			status["backgroundCheckSeconds"] = int(agentguest.BackgroundTimeout.Seconds())
+			status["checkRunning"] = s.running(a.Scope)
+			if s.running(a.Scope) {
+				status["actorState"] = "running"
+			}
+		}
 		return status, nil
 	case "workspace_open":
-		return s.open(ctx, a, w)
+		return s.openLocked(ctx, a, w, &locked)
 	}
 	if w == nil || a.Task != w.Task || a.Revision != w.Revision {
 		return nil, errStale
@@ -156,21 +248,40 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		}
 		return page(review, a.Offset)
 	case "workspace_close":
-		return map[string]bool{"discarded": true}, s.disk.Remove(a.Scope + ".task")
+		needReconcile, err := s.discardLocked(a.Scope)
+		if err != nil {
+			return nil, err
+		}
+		if needReconcile {
+			unlock()
+			s.reconcileActor(a.Scope, "")
+			s.mu.Lock()
+			locked = true
+		}
+		out := map[string]bool{"discarded": true}
+		if s.config.Actor != nil && (s.running(a.Scope) || s.actorState(a.Scope, nil) != "unassigned") {
+			out["actorCleanupPending"] = true
+		}
+		return out, nil
 	case "workspace_ci":
-		if s.config.Actor == nil || w.PublishIntent == "" {
+		if w.PublishIntent == "" || (s.config.Actor == nil && s.github == nil) {
 			return nil, errors.New("no publication to check")
 		}
-		return map[string]string{"task": w.Task, "sha": w.SHA}, nil
+		if s.config.Actor != nil {
+			return map[string]string{"task": w.Task, "sha": w.SHA}, nil
+		}
+		task, sha := w.Task, w.SHA
+		unlock()
+		return s.github.Checks(ctx, task, sha)
 	case "workspace_publish":
-		return s.publish(ctx, a, w)
+		return s.publishLocked(ctx, a, w, &locked)
 	}
 	if w.PublishIntent != "" {
 		return nil, errors.New("publication started. This patch is frozen")
 	}
 	switch name {
 	case "workspace_edit":
-		if cfg := s.config.Actor; cfg != nil && !strings.HasPrefix(a.Path, cfg.Directory+"/") {
+		if dir := s.config.editableDirectory(); dir != "" && !strings.HasPrefix(a.Path, dir+"/") {
 			return nil, errors.New("edit outside configured directory")
 		}
 		if err := w.edit(a); err != nil {
@@ -182,7 +293,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		}
 		w.Completed, w.Next, w.Evidence = a.Completed, a.Next, a.Evidence
 	case "workspace_check":
-		return s.check(ctx, a, w)
+		return s.checkLocked(ctx, a, w, &locked)
 	default:
 		return nil, errors.New("unknown workspace operation")
 	}
@@ -201,6 +312,9 @@ func (w *workspace) edit(a workspaceArgs) error {
 	if a.Delete {
 		if !exists || a.Content != nil || a.Replace != nil || a.Executable != nil {
 			return errors.New("delete requires an existing path alone")
+		}
+		if len(w.Files) <= 1 {
+			return errors.New("cannot delete the last file in the workspace")
 		}
 		delete(w.Files, a.Path)
 	} else {

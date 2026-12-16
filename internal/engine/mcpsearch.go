@@ -148,6 +148,11 @@ func (l *agentLoop) mountMCPTools(tools []*resolvedMCPTool) {
 		if desc == "" {
 			desc = fmt.Sprintf("MCP tool %s on %s", tool.remoteName, tool.serverLabel)
 		}
+		// Two workers may have the same prefix and different grants. Alias
+		// suffixes are assigned per operation and cannot identify a worker.
+		if tool.sandbox {
+			desc = fmt.Sprintf("Sandbox connection %q. %s", tool.serverID, desc)
+		}
 		l.byName[tool.wireName] = agentTool{mcp: tool}
 		l.defs = append(l.defs, llm.Tool{
 			Name: tool.wireName, Description: desc, Parameters: mcp.SanitizeSchema(tool.inputSchema),

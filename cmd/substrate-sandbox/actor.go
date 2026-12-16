@@ -22,9 +22,10 @@ import (
 	"github.com/geoah/substrate/internal/agentguest"
 )
 
-// Each open and check uses a new actor. Only the worker reads kubeconfig.
+// Only the worker reads kubeconfig.
 // The operator controls the binary, target cluster and immutable template.
 type retiredTemplate struct {
+	Stateful bool   `json:"stateful,omitempty"`
 	Template string `json:"template"`
 	Image    string `json:"image"`
 	SHA      string `json:"sha"`
@@ -39,6 +40,7 @@ type actorConfig struct {
 	Image     string            `json:"image"`
 	Directory string            `json:"directory"`
 	SHA       string            `json:"sha"`
+	Stateful  bool              `json:"stateful,omitempty"`
 	Retired   []retiredTemplate `json:"retired,omitempty"`
 }
 
@@ -83,13 +85,30 @@ func (c *actorConfig) call(ctx context.Context, files agentgithub.Files, check s
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		if err := c.command(cleanup, "delete", "actor", id, "-a", c.Space).Run(); err != nil {
+		if err := c.remove(cleanup, id); err != nil {
 			slog.Error("could not confirm actor deletion", "actor", id, "atespace", c.Space)
 		}
 	}()
-	if err := c.command(ctx, "create", "actor", id, "-a", c.Space, "--template", c.Template).Run(); err != nil {
+	if err := c.create(ctx, id); err != nil {
 		return empty, errors.New("cannot create Agent Substrate actor")
 	}
+	return c.run(ctx, id, agentguest.Request{SHA: c.SHA, Directory: c.Directory, Check: check, Files: files})
+}
+
+func (c *actorConfig) execLogged(ctx context.Context, op, id string, args ...string) error {
+	cmd := c.command(ctx, args...)
+	var stderr capture
+	stderr.limit = 4 << 10
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err != nil {
+		slog.Warn("actor command failed", "op", op, "actor", id, "atespace", c.Space, "error", err, "stderr", strings.ToValidUTF8(string(stderr.bytes), "?"))
+	}
+	return err
+}
+
+func (c *actorConfig) run(ctx context.Context, id string, input agentguest.Request) (agentguest.Response, error) {
+	var empty agentguest.Response
 	pctx, stop := context.WithCancel(ctx)
 	defer stop()
 	proxy := c.command(pctx, "proxy", "actor", id, "0:80", "-a", c.Space, "--address", "127.0.0.1")
@@ -106,21 +125,49 @@ func (c *actorConfig) call(ctx context.Context, files agentgithub.Files, check s
 		close(done)
 	}()
 	defer func() { stop(); _ = r.Close(); <-done }()
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		if addr, ok := strings.CutPrefix(scanner.Text(), "Proxying 127.0.0.1:"); ok {
-			port, _, found := strings.Cut(addr, " -> ")
-			if !found || len(port) > 5 || port == "" || strings.Trim(port, "0123456789") != "" {
-				break
+
+	lines := make(chan string, 16)
+	var errTail capture
+	errTail.limit = 4 << 10
+	go func() {
+		defer close(lines)
+		scanner := bufio.NewScanner(r)
+		for scanner.Scan() {
+			line := scanner.Text()
+			_, _ = errTail.Write([]byte(line + "\n"))
+			select {
+			case lines <- line:
+			default:
 			}
-			go func() { _, _ = io.Copy(io.Discard, r) }()
-			return exchange(ctx, "http://127.0.0.1:"+port, agentguest.Request{SHA: c.SHA, Directory: c.Directory, Check: check, Files: files})
+		}
+	}()
+
+	bindTimer := time.NewTimer(30 * time.Second)
+	defer bindTimer.Stop()
+	for {
+		select {
+		case line, ok := <-lines:
+			if !ok {
+				slog.Warn("actor proxy closed before binding", "actor", id, "stderr", strings.ToValidUTF8(string(errTail.bytes), "?"))
+				return empty, errors.New("actor proxy did not bind a loopback port")
+			}
+			if addr, ok := strings.CutPrefix(line, "Proxying 127.0.0.1:"); ok {
+				port, _, found := strings.Cut(addr, " -> ")
+				if !found || len(port) > 5 || port == "" || strings.Trim(port, "0123456789") != "" {
+					return empty, errors.New("actor proxy did not bind a loopback port")
+				}
+				return exchange(ctx, "http://127.0.0.1:"+port, input, done)
+			}
+		case <-bindTimer.C:
+			slog.Warn("actor proxy bind timed out", "actor", id, "stderr", strings.ToValidUTF8(string(errTail.bytes), "?"))
+			return empty, errors.New("actor proxy did not bind a loopback port")
+		case <-ctx.Done():
+			return empty, ctx.Err()
 		}
 	}
-	return empty, errors.New("actor proxy did not bind a loopback port")
 }
 
-func exchange(ctx context.Context, base string, input agentguest.Request) (agentguest.Response, error) {
+func exchange(ctx context.Context, base string, input agentguest.Request, done <-chan struct{}) (agentguest.Response, error) {
 	var out agentguest.Response
 	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	// An actor resumes lazily on first access. Retry only readiness. The
@@ -140,6 +187,8 @@ func exchange(ctx context.Context, base string, input agentguest.Request) (agent
 			}
 		}
 		select {
+		case <-done:
+			return out, errors.New("actor proxy exited before ready")
 		case <-ready.Done():
 			return out, errors.New("actor did not become ready")
 		case <-time.After(350 * time.Millisecond):
@@ -160,13 +209,14 @@ func exchange(ctx context.Context, base string, input agentguest.Request) (agent
 	}
 	defer resp.Body.Close()
 	var reply struct {
+		agentguest.Binding
 		Files     agentgithub.Files `json:"files"`
 		ExitCode  *int              `json:"exitCode"`
 		Output    string            `json:"output"`
 		Truncated bool              `json:"truncated"`
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 24<<20)).Decode(&reply) != nil || reply.ExitCode == nil || len(reply.Output) > maxOutput {
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, agentguest.MaxPayload)).Decode(&reply) != nil || reply.Binding != input.Binding || reply.ExitCode == nil || len(reply.Output) > maxOutput {
 		return out, errors.New("invalid or incomplete actor reply")
 	}
-	return agentguest.Response{Files: reply.Files, ExitCode: *reply.ExitCode, Output: reply.Output, Truncated: reply.Truncated}, nil
+	return agentguest.Response{Binding: reply.Binding, Files: reply.Files, ExitCode: *reply.ExitCode, Output: reply.Output, Truncated: reply.Truncated}, nil
 }

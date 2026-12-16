@@ -226,7 +226,7 @@ func (l *agentLoop) readConnectionGrants(ctx context.Context, kinds []string, ca
 // for one remote draft. A standalone script is a task in its own right.
 func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, args map[string]any, content string) error {
 	switch op {
-	case "run_script", "workspace_open", "workspace_edit", "workspace_checkpoint", "workspace_check", "workspace_publish", "workspace_close":
+	case "run_script", "workspace_run", "workspace_status", "workspace_open", "workspace_edit", "workspace_checkpoint", "workspace_check", "workspace_publish", "workspace_close":
 	default:
 		return nil
 	}
@@ -243,8 +243,21 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 		result = answer
 	}
 	remote, _ := args["task"].(string)
+	// A background result is recorded on the first observation of the
+	// finished revision. Other status reads must leave task history alone.
+	settling := op == "workspace_status"
+	if settling {
+		cp, _ := result["checkpoint"].(map[string]any)
+		remote, _ = cp["task"].(string)
+		if remote == "" || result["checkRunning"] != false || intFrom(cp["revision"]) < 1 {
+			return nil
+		}
+		check, _ := result["lastCheck"].(map[string]any)
+		result = map[string]any{"revision": cp["revision"], "verified": cp["verified"], "exitCode": check["exitCode"], "output": check["output"], "truncated": check["truncated"]}
+		op = "workspace_check"
+	}
 	switch op {
-	case "run_script":
+	case "run_script", "workspace_run":
 		remote = ""
 	case "workspace_open":
 		remote, _ = result["task"].(string)
@@ -264,8 +277,11 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 	hasExit = hasExit && float64(int(exit)) == exit
 	phase := "unknown"
 	switch op {
-	case "run_script":
+	case "run_script", "workspace_run":
 		goal = "Run an isolated script"
+		if op == "workspace_run" {
+			goal = "Run a script on a repository image"
+		}
 		if hasExit {
 			phase = "completed"
 			if exit != 0 {
@@ -279,7 +295,11 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 	case "workspace_edit":
 		phase = "edited"
 	case "workspace_check":
-		if verified, ok := result["verified"].(bool); ok {
+		if result["running"] == true {
+			phase = "checking"
+		} else if settling && !hasExit {
+			phase = "interrupted"
+		} else if verified, ok := result["verified"].(bool); ok {
 			phase = "failed"
 			if verified && hasExit && exit == 0 {
 				phase = "checked"
@@ -295,7 +315,7 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 		}
 	}
 	props["phase"] = phase
-	if op != "run_script" {
+	if op != "run_script" && op != "workspace_run" {
 		if rev := intFrom(result["revision"]); rev > 0 {
 			props["revision"] = rev
 		}
@@ -310,6 +330,9 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 		if err != nil {
 			return err
 		}
+		if settling && workspace == nil {
+			return nil
+		}
 		if workspace == nil {
 			_, err = t.put(substrate.PutInput{Kind: vocabulary.KindLLMWorkspace, ID: wid, Properties: map[string]any{
 				"thread": l.rootThread(), "agent": l.ag.Identity(), "environment": row.ID,
@@ -321,6 +344,9 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 		task, err := t.loadRow(eref{Kind: vocabulary.KindLLMTask, ID: tid}, false)
 		if err != nil {
 			return err
+		}
+		if settling && (task == nil || propString(task, "phase") != "checking" || intFrom(task.Props["revision"]) != intFrom(props["revision"])) {
+			return nil
 		}
 		if task == nil {
 			if goal == "" {
@@ -334,7 +360,7 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 		} else if intFrom(task.Props["revision"]) > intFrom(props["revision"]) && props["revision"] != nil {
 			return nil
 		}
-		if op == "run_script" || op == "workspace_check" || op == "workspace_publish" {
+		if op == "run_script" || op == "workspace_run" || (op == "workspace_check" && phase != "checking" && phase != "interrupted") || op == "workspace_publish" {
 			output, _ := result["output"].(string)
 			if op == "workspace_publish" {
 				output = content

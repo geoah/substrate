@@ -118,3 +118,113 @@ func TestMCPWorkspaceApprovalBindsFullWorkerReview(t *testing.T) {
 		t.Fatal("private scope in model input")
 	}
 }
+
+func TestRepositoryImageGrantsAndReview(t *testing.T) {
+	ds, fake, _ := provisionMCPAgent(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	const agent = mcpTestPackage + "/helper"
+	var reads, runs atomic.Int32
+	tool := func(name string, n *atomic.Int32) mcp.Tool {
+		return mcp.Tool{Name: name, Hints: mcp.Hints{ReadOnly: true}, Input: map[string]any{"type": "object"}, Run: func(_ context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
+			var a struct {
+				Scope string `json:"_scope"`
+			}
+			if json.Unmarshal(raw, &a) != nil || len(a.Scope) != 64 {
+				t.Error("missing scope")
+			}
+			n.Add(1)
+			return map[string]any{"exitCode": 0, "output": "match"}, nil
+		}}
+	}
+	mountTestSandbox(t, ds, tool("workspace_source", &reads), tool("workspace_run", &runs), tool("workspace_cloud", &runs))
+	ag, err := ds.registry().ResolveAgent(agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop := agentLoop{ds: ds, ag: ag}
+	for _, name := range []string{"workspace_source", "workspace_run", "workspace_cloud"} {
+		if _, _, err := loop.liveMCPTool(ctx, "demo", name); err == nil {
+			t.Fatal("unmanaged server gained source access")
+		}
+	}
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMEnvironment, ID: "demo", Properties: map[string]any{
+		"label": "Code", "provider": "demo", "enabled": true, "lifecycle": "ondemand",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMGrant, ID: "code", Properties: map[string]any{
+		"binding": reviewedConnection(t, ds), "provider": "demo", "agent": agent, "tools": []any{"workspace_source", "workspace_run", "workspace_cloud"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindLLMGrant, "code", substrate.PatchInput{Properties: map[string]any{
+		"binding": reviewedConnection(t, ds), "automatic": []any{"workspace_run"},
+	}}); err == nil {
+		t.Fatal("granted automatic source execution")
+	}
+	_, cloud, err := loop.liveMCPTool(ctx, "demo", "workspace_cloud")
+	if err != nil || cloud.approval != vocabulary.FunctionApprovalRequired || cloud.automatic {
+		t.Fatal("cloud access bypassed review", err)
+	}
+	fake.script("mcp", fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_source", `{}`}}},
+		fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_run", `{"repository":"example/project","image":"pin","sha":"commit","script":"git status"}`}}},
+		fakeTurn{content: "Waiting."}, fakeTurn{content: "Grant revoked."})
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, substrate.ChatInput{Message: "Inspect the project", Autonomy: "auto"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards := approvalsOf(t, ds, res.Thread)
+	if len(cards) != 1 || reads.Load() != 1 || runs.Load() != 0 {
+		t.Fatalf("cards %d reads %d executions %d", len(cards), reads.Load(), runs.Load())
+	}
+	args, _ := cards[0].Props["arguments"].(map[string]any)
+	if args["image"] != "pin" || args["sha"] != "commit" || args["repository"] != "example/project" || args["script"] != "git status" || args["_scope"] != nil {
+		t.Fatal("image or script missing from review")
+	}
+	if _, err := ds.Delete(ctx, substrate.ActorPerson, vocabulary.KindLLMGrant, "code", substrate.DeleteInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := decideApproval(t, ds, substrate.ActorPerson, cards[0].ID, approvalApproved); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "revoked image approval", func() bool { return approvalRow(t, ds, cards[0].ID).States[propApprovalState] == approvalFailed })
+	if runs.Load() != 0 {
+		t.Fatal("executed after grant revocation")
+	}
+}
+
+func TestBackgroundCheckRequiresReview(t *testing.T) {
+	ds, fake, _ := provisionMCPAgent(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	const agent = mcpTestPackage + "/helper"
+	var calls atomic.Int32
+	mountTestSandbox(t, ds, mcp.Tool{Name: "workspace_check", Input: map[string]any{"type": "object"}, Run: func(_ context.Context, _ mcp.API, _ json.RawMessage) (any, error) {
+		calls.Add(1)
+		return map[string]any{"revision": 2, "verified": true, "exitCode": 0}, nil
+	}})
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMEnvironment, ID: "demo", Properties: map[string]any{
+		"label": "Build", "provider": "demo", "enabled": true, "lifecycle": "ondemand",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMGrant, ID: "checks", Properties: map[string]any{
+		"binding": reviewedConnection(t, ds), "provider": "demo", "agent": agent, "tools": []any{"workspace_check"}, "automatic": []any{"workspace_check"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	fake.script("mcp", fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_check", `{"task":"first","revision":1}`}}},
+		fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_check", `{"task":"first","revision":2,"background":true}`}}},
+		fakeTurn{content: "Waiting."})
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, substrate.ChatInput{Message: "Check the draft", Autonomy: "auto"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards := approvalsOf(t, ds, res.Thread)
+	if len(cards) != 1 || calls.Load() != 1 {
+		t.Fatalf("expected one immediate check and one pending review, got %d and %d", calls.Load(), len(cards))
+	}
+	args, _ := cards[0].Props["arguments"].(map[string]any)
+	if args["background"] != true || args["task"] != "first" || intFrom(args["revision"]) != 2 {
+		t.Fatal("missing background review details")
+	}
+}

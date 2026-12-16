@@ -111,3 +111,18 @@ func TestMCPDiscoveryRequiresMatchingGrant(t *testing.T) {
 		t.Fatalf("missing approval on grant from second matching selector: %v", tool)
 	}
 }
+
+func TestSandboxCardsIdentifyConnection(t *testing.T) {
+	t.Parallel()
+	loop := agentLoop{byName: map[string]agentTool{}}
+	loop.mountMCPTools([]*resolvedMCPTool{
+		{sandbox: true, wireName: "mcp_work_workspace_run", serverID: "build", description: "Run"},
+		{sandbox: true, wireName: "mcp_work_workspace_source", serverID: "research", description: "Read"},
+		{sandbox: true, wireName: "mcp_work_workspace_source_2", serverID: "build", description: "Read"},
+	})
+	for i, want := range []string{"build", "research", "build"} {
+		if got := loop.defs[i].Description; !strings.Contains(got, fmt.Sprintf("%q", want)) {
+			t.Fatalf("%s omits %s", got, want)
+		}
+	}
+}

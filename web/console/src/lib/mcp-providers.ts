@@ -297,6 +297,8 @@ export function evaluateMCPToolAllowed(
     const suffix = rule?.approval === "required" ? " (approval)" : ""
     switch (tool.name) {
       case "desktop_observe":
+      case "workspace_source":
+      case "workspace_preflight":
       case "workspace_status":
       case "workspace_read":
       case "workspace_ci":
@@ -309,6 +311,8 @@ export function evaluateMCPToolAllowed(
       case "desktop_start":
       case "desktop_action":
       case "run_script":
+      case "workspace_run":
+      case "workspace_cloud":
       case "workspace_open":
       case "workspace_check":
       case "workspace_publish":

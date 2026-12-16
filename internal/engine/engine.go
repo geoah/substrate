@@ -697,6 +697,8 @@ type service struct {
 	oauth *oauthflow.Client
 	// mcpHTTPClient overrides the transport used by MCP clients in tests only.
 	mcpHTTPClient *http.Client
+	// githubTransport overrides the HTTP transport used by workspaceGitHub brokers in tests only.
+	githubTransport http.RoundTripper
 	// credKey seals the sealed store (AES-256-GCM); empty stores plain.
 	credKey []byte
 	// credKeyID is hostKeyID(credKey): what every DEK wrap this host writes

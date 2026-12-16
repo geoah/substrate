@@ -2,8 +2,10 @@
 # main whose ci run went green, and ghcr.io/geoah/substrate:latest for the tip.
 # The Beeper and Slack bridges get the same two names under
 # ghcr.io/geoah/substrate-beeper-socket and
-# ghcr.io/geoah/substrate-slack-socket, and the push relay under
-# ghcr.io/geoah/substrate-push-relay, each built from the same commit.
+# ghcr.io/geoah/substrate-slack-socket, the push relay under
+# ghcr.io/geoah/substrate-push-relay, the sandbox worker under
+# ghcr.io/geoah/substrate-sandbox, and the guest binary under
+# ghcr.io/geoah/substrate-guest, each built from the same commit.
 #
 # Neither is a stable release tag in the usual sense: `latest` moves with
 # every green commit on main, and neither has release notes behind it. Both
@@ -133,6 +135,16 @@ jobs:
         env:
           IMAGE: ghcr.io/geoah/substrate-push-relay
           TARGET: push-relay
+      # The sandbox worker (cmd/substrate-sandbox), the Dockerfile's `sandbox` stage.
+      - run: mise run image:main
+        env:
+          IMAGE: ghcr.io/geoah/substrate-sandbox
+          TARGET: sandbox
+      # The static sandbox guest binary (cmd/substrate-guest), the Dockerfile's `guest` stage.
+      - run: mise run image:main
+        env:
+          IMAGE: ghcr.io/geoah/substrate-guest
+          TARGET: guest
 
   latest:
     name: point latest at main's tip
@@ -180,3 +192,9 @@ jobs:
       - run: mise run image:latest
         env:
           IMAGE: ghcr.io/geoah/substrate-push-relay
+      - run: mise run image:latest
+        env:
+          IMAGE: ghcr.io/geoah/substrate-sandbox
+      - run: mise run image:latest
+        env:
+          IMAGE: ghcr.io/geoah/substrate-guest

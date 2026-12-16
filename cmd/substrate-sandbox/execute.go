@@ -10,7 +10,9 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,9 +31,14 @@ type capture struct {
 	bytes     []byte
 	truncated bool
 	limit     int
+	skip      int
 }
 
 func (c *capture) Write(p []byte) (int, error) {
+	size := len(p)
+	skip := min(c.skip, size)
+	c.skip -= skip
+	p = p[skip:]
 	limit := c.limit
 	if limit == 0 {
 		limit = maxOutput
@@ -39,16 +46,18 @@ func (c *capture) Write(p []byte) (int, error) {
 	n := min(len(p), limit-len(c.bytes))
 	c.bytes = append(c.bytes, p[:n]...)
 	c.truncated = c.truncated || n < len(p)
-	return len(p), nil
+	return size, nil
 }
 
-func containerArgs(image, name string) []string {
+const defaultPIDs = 64
+
+func containerArgs(image, name string, pids int) []string {
 	// Only the worker chooses the image, name and options. The program
 	// arrives on stdin, never in argv or a host filesystem mount.
 	return []string{
 		"run", "--rm", "--pull=never", "--name", name, "--interactive",
 		"--network=none", "--read-only", "--no-healthcheck", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-		"--user=65532:65532", "--pids-limit=64", "--cpus=1", "--memory=512m", "--memory-swap=512m",
+		"--user=65532:65532", "--pids-limit=" + strconv.Itoa(pids), "--cpus=1", "--memory=512m", "--memory-swap=512m",
 		"--ulimit=nofile=256:256", "--ulimit=cpu=25:25", "--log-driver=none",
 		"--tmpfs=/workspace:rw,exec,nosuid,nodev,size=128m,mode=1777", "--workdir=/workspace",
 		"--env=HOME=/workspace", "--env=TMPDIR=/workspace",
@@ -61,7 +70,7 @@ func containerArgs(image, name string) []string {
 }
 
 func execute(ctx context.Context, image, script string) (result, error) {
-	return runGuest(ctx, image, strings.NewReader(script), nil, "-s")
+	return runGuest(ctx, image, defaultPIDs, strings.NewReader(script), nil, "-s")
 }
 
 // The source goes into a private tmpfs. Only the command configured on the
@@ -97,7 +106,7 @@ if test -n "$2"; then
   test -f "./$2" && test ! -L "./$2" || exit 1
   cat "./$2"
 fi`
-	out, err := runGuest(ctx, image, &input, &artifact, "-c", bootstrap, "workspace", command, artifactPath)
+	out, err := runGuest(ctx, image, defaultPIDs, &input, &artifact, "-c", bootstrap, "workspace", command, artifactPath)
 	if err != nil || out.ExitCode != 0 || artifactPath == "" {
 		return out, nil, err
 	}
@@ -107,14 +116,26 @@ fi`
 	return out, artifact.bytes, nil
 }
 
-func runGuest(ctx context.Context, image string, stdin io.Reader, artifact *capture, shellArgs ...string) (result, error) {
+func runGuest(ctx context.Context, image string, pids int, stdin io.Reader, artifact *capture, shellArgs ...string) (result, error) {
 	if !imageID.MatchString(image) {
 		return result{}, errors.New("sandbox requires a local image ID")
 	}
 	ctx, cancel := context.WithTimeout(ctx, runWindow)
 	defer cancel()
 	name := "substrate-" + strings.ToLower(rand.Text())
-	cmd := exec.CommandContext(ctx, "docker", append(containerArgs(image, name), shellArgs...)...) //nolint:gosec // G204: fixed executable, pinned image and operator command. Model data is stdin only.
+	cidDir, err := os.MkdirTemp("", "substrate-cid-*")
+	if err != nil {
+		return result{}, errors.New("sandbox unavailable, check the worker runtime and local image")
+	}
+	defer func() { _ = os.RemoveAll(cidDir) }()
+	cidFile := filepath.Join(cidDir, "cid")
+	args := containerArgs(image, name, pids)
+	dockerArgs := make([]string, 0, len(args)+len(shellArgs)+1)
+	dockerArgs = append(dockerArgs, args[0], "--cidfile="+cidFile)
+	dockerArgs = append(dockerArgs, args[1:]...)
+	dockerArgs = append(dockerArgs, shellArgs...)
+	// Fixed executable, pinned image, and operator command; model data is stdin only.
+	cmd := exec.CommandContext(ctx, "docker", dockerArgs...)
 	cmd.Env = dockerEnv()
 	cmd.Stdin = stdin
 	var output capture
@@ -123,7 +144,7 @@ func runGuest(ctx context.Context, image string, stdin io.Reader, artifact *capt
 		cmd.Stdout = artifact
 	}
 	cmd.WaitDelay = time.Second
-	err := cmd.Run()
+	err = cmd.Run()
 	if ctx.Err() != nil {
 		// Killing the client alone leaves the daemon running the guest.
 		cleanup, done := context.WithTimeout(context.Background(), 5*time.Second)
@@ -134,12 +155,26 @@ func runGuest(ctx context.Context, image string, stdin io.Reader, artifact *capt
 		return result{}, ctx.Err()
 	}
 	var exit *exec.ExitError
-	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() < 0 || exit.ExitCode() == 125) {
-		return result{}, errors.New("sandbox unavailable, check the worker runtime and local image")
+	if err != nil {
+		if !errors.As(err, &exit) || exit.ExitCode() < 0 {
+			return result{}, errors.New("sandbox unavailable, check the worker runtime and local image")
+		}
+		if exit.ExitCode() == 125 {
+			cid, cidErr := os.ReadFile(cidFile)
+			if cidErr != nil || isDockerDaemonFailure(cid, output.bytes) {
+				return result{}, errors.New("sandbox unavailable, check the worker runtime and local image")
+			}
+		}
 	}
 	return result{
-		ExitCode: cmd.ProcessState.ExitCode(), Output: strings.ToValidUTF8(string(output.bytes), "�"), Truncated: output.truncated,
+		ExitCode: cmd.ProcessState.ExitCode(), Output: strings.ToValidUTF8(string(output.bytes), "?"), Truncated: output.truncated,
 	}, nil
+}
+
+// isDockerDaemonFailure distinguishes a Docker CLI/daemon failure on exit 125
+// from a guest script intentionally exiting 125.
+func isDockerDaemonFailure(cid, output []byte) bool {
+	return len(bytes.TrimSpace(cid)) == 0 || bytes.HasPrefix(bytes.TrimSpace(output), []byte("docker:"))
 }
 
 // Neither the Docker client nor any of its helpers needs the MCP token.

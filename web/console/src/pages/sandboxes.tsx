@@ -336,6 +336,10 @@ function taskStatus(phase: unknown): [string, PillTone] {
   switch (phase) {
     case "completed":
       return ["Completed", "ok"]
+    case "checking":
+      return ["Checking", "accent"]
+    case "interrupted":
+      return ["Interrupted", "warn"]
     case "failed":
     case "check failed":
       return ["Failed", "bad"]
@@ -369,11 +373,19 @@ function WorkItem({
   const name = names.get(refId(workspace?.properties.environment) ?? "")
   const thread = included?.[readReference(p.thread)?.path ?? ""]
   const script = p.operation === "run_script"
+  const repoScript = p.operation === "workspace_run"
   const title = script
     ? (threadSubject(thread) ?? "Run a script")
-    : typeof p.goal === "string" && p.goal && !p.goal.startsWith("workspace_")
-      ? p.goal
-      : "Work on files"
+    : repoScript
+      ? (threadSubject(thread) ?? "Run against repository")
+      : typeof p.goal === "string" && p.goal && !p.goal.startsWith("workspace_")
+        ? p.goal
+        : "Work on files"
+  const kindLabel = repoScript
+    ? "Repository script"
+    : script
+      ? "Script"
+      : "Working copy"
   const [label, tone] = taskStatus(p.phase)
   const agent = refId(p.agent)
   return (
@@ -387,7 +399,7 @@ function WorkItem({
       <p className={quiet}>
         {[
           agent && agentName(agent),
-          script ? "Script" : "Working copy",
+          kindLabel,
           name,
           tableDateTime(task.updatedAt),
         ]
