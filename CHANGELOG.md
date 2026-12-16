@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.140.0](https://github.com/geoah/substrate/compare/v0.139.0...v0.140.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* **agents:** Before upgrading, back up the database, data root and archive together. Resolve any pending tool approvals first. Older approvals lack a verifiable target and need a new request after upgrade. Use a personal sign-in to decide approvals, manage grants and set tool review. Apps cannot make those decisions. This release writes vocabulary dialect 9. To roll back, restore the database, data root and archive together from the pre-upgrade copy before starting the previous server.
+
+### Added
+
+* **agents:** add coding diff UI, workspace status bar, and durable async watches ([#1673](https://github.com/geoah/substrate/issues/1673)) ([2a9bd12](https://github.com/geoah/substrate/commit/2a9bd122627669edde65136f1a6777815eac4252))
+* **agents:** add multi-repo environments, coder agent, and per-session config ([#1672](https://github.com/geoah/substrate/issues/1672)) ([49c4ce8](https://github.com/geoah/substrate/commit/49c4ce854cb4387bbbbe6c2f2d687c4da74c0daf))
+* **agents:** add shared task tracking, tool review and optional sandbox workspaces ([#1656](https://github.com/geoah/substrate/issues/1656)) ([715f5ab](https://github.com/geoah/substrate/commit/715f5ab8d0587c18dddcebed74705ab79855bf0d))
+* **beeper:** refresh mirrored chats and messages from WebSocket events ([#1666](https://github.com/geoah/substrate/issues/1666)) ([281f22e](https://github.com/geoah/substrate/commit/281f22e447dc62291da45ab28684cb877c277592))
+* **console:** group sidebar collections under Your data and Providers ([#1659](https://github.com/geoah/substrate/issues/1659)) ([ee72d81](https://github.com/geoah/substrate/commit/ee72d81fdaa8b5e7e8341867cee55fdd96d53f51))
+* **console:** render Markdown tables in chat ([#1652](https://github.com/geoah/substrate/issues/1652)) ([fc8882b](https://github.com/geoah/substrate/commit/fc8882b37089f977f6e23c9ddca7b8960238e8b6))
+* **console:** show internal kinds on demand and jump to tables with ⌘K ([#1655](https://github.com/geoah/substrate/issues/1655)) ([fa8161c](https://github.com/geoah/substrate/commit/fa8161c7f0ba807eada94826419684c3a5b707b7))
+* **health:** consolidate medical records and labs and update Workouts and Today consumers ([#1661](https://github.com/geoah/substrate/issues/1661)) ([e9ce3c9](https://github.com/geoah/substrate/commit/e9ce3c9e5adc58d2c651911b98e4a3e0d0133f61))
+* **sandbox:** interactive coding workspace tools and PR iteration ([#1670](https://github.com/geoah/substrate/issues/1670)) ([9d12d95](https://github.com/geoah/substrate/commit/9d12d95cc5f6485fa87b91a9dc67f8687139ef7f))
+* **sandbox:** stateful task actors, seed images, and delta PR publishing ([#1669](https://github.com/geoah/substrate/issues/1669)) ([0384ec0](https://github.com/geoah/substrate/commit/0384ec04f701161c57dd75282136de9561197b65))
+* **today:** act on suggested tasks, review changes and attach evidence ([#1644](https://github.com/geoah/substrate/issues/1644)) ([4eb9a79](https://github.com/geoah/substrate/commit/4eb9a7911ee503d2e2f76ccfaea93bc699b200e0))
+* **today:** draft and check private repository patches with Mneme ([#1658](https://github.com/geoah/substrate/issues/1658)) ([5ca34bd](https://github.com/geoah/substrate/commit/5ca34bdb69bfd9930c602a8a14bf988e6cb8c379))
+* **today:** link reviewed sandbox work and routed T3 threads to tasks ([#1657](https://github.com/geoah/substrate/issues/1657)) ([d4caee2](https://github.com/geoah/substrate/commit/d4caee2ff1718a073a8dff2f50c79e7d155ee8ff))
+* **today:** show open pull requests and agent threads under tasks ([#1660](https://github.com/geoah/substrate/issues/1660)) ([6c7b657](https://github.com/geoah/substrate/commit/6c7b657ddaaaf3265259569ef20d92a7d9e0c880))
+* **voice:** support Soniox Omnio live model and per-agent voice config ([#1668](https://github.com/geoah/substrate/issues/1668)) ([10db036](https://github.com/geoah/substrate/commit/10db03697340fcc5a952e57ca6947cb1b4051fd4))
+
+
+### Fixed
+
+* **agents:** reserve the last chat turn for an answer and guide Moss through corrections ([#1676](https://github.com/geoah/substrate/issues/1676)) ([da0c489](https://github.com/geoah/substrate/commit/da0c48984d56e1f294e1513fee7253fe59ead5ba))
+* **chat:** end voice sessions on sign-off and keep spoken turns visible on iOS ([#1654](https://github.com/geoah/substrate/issues/1654)) ([ba78469](https://github.com/geoah/substrate/commit/ba7846947cc5ca7e28125e959838f54ad4bc5ded))
+* **console:** contain chat scrolling within the conversation transcript ([#1674](https://github.com/geoah/substrate/issues/1674)) ([9368482](https://github.com/geoah/substrate/commit/936848214e5bcd90a52d0fe14f2c720862058415))
+* **site:** serve an extensionless /site/ path from its .html file ([#1637](https://github.com/geoah/substrate/issues/1637)) ([f7d8942](https://github.com/geoah/substrate/commit/f7d8942ae0a7e5f738af0ca75f1af92039140980))
+
 ## [0.139.0](https://github.com/geoah/substrate/compare/v0.138.1...v0.139.0) (2026-12-12)
 
 
