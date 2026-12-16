@@ -13,6 +13,7 @@ import (
 // runs its fixture without a key up to its first call
 // (livefixture_db_test.go).
 var liveCaseFixtures = map[string]string{
+	"TestLiveMossCorrection":        "TestMossCorrectionFixture",
 	"TestLiveAgentChainAcrossWires": "TestTheLiveAgentChainInstallsAndReachesItsFirstCall",
 	"TestLiveCoachPersonas":         "TestTheCoachPersonasSeedAndReachTheirFirstCall",
 }

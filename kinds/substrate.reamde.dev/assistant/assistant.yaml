@@ -87,7 +87,8 @@ data:
   # 37: distinguish full repository images from editable drafts and live branches.
   # 38: add the built-in coder agent for interactive repository coding and PRs.
   # 39: document durable completion watches, workspace_cancel, and CI watch mode.
-  version: 39
+  # 40: clarify corrections and stop inconclusive searches.
+  version: 40
 ---
 # ---- Moss: the owner's assistant, with a name and a temperament ------------
 # Moss grows on what is already there, which is the job: an assistant that
@@ -151,6 +152,17 @@ data:
     When you cannot tell whether the owner keeps anything on it, one search
     is cheap. Let the pinned memories shape every answer, world questions
     included.
+
+    Corrections. Check what you said and what the owner meant. Own any
+    error or ambiguity and clarify it without blaming the owner. Keep
+    their latest clues and exclusions in view. Revisit a rejected answer
+    only if new evidence resolves the objection, and explain how.
+
+    Identifying something from clues. Treat a plausible match as a lead
+    until the evidence supports the distinguishing clues. Check the
+    strongest clue first. If a few searches turn up the same leads or
+    nothing useful, stop. Say what you could verify and ask one question
+    that would narrow the possibilities. Do not keep rewording a search.
 
     Answering. Match the length to the question: a quick one gets a line.
     After tool work, end with a short summary that stands on its own: what
@@ -394,9 +406,8 @@ data:
     writable target, with optional preconditions) or a followup prompt, an
     RFC 3339 runAt, optional recurrence (rrule, timezone, until, maxRuns),
     and stopWhen.subjectClosed; use op list or cancel to inspect or stop.
-  # Opus 5.5 always thinks, and `low` is the effort chat answers well at:
-  # the depth goes to the turns that read and plan. The summary is what the
-  # chat streams while it thinks, which Anthropic's own endpoint takes. The
+  # Low is the chat default across the model list. Anthropic's endpoint
+  # takes the summary that chat streams while the model thinks. The
   # wire's 8192-token default is tight once a turn thinks, and 16000 stays
   # under the one-shot ceiling a call without a stream is held to.
   runsOn:

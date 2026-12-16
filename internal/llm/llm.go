@@ -334,7 +334,10 @@ type Request struct {
 	System   string
 	Messages []Message
 	Tools    []Tool
-	Params   Params
+	// DisableTools retains the declarations needed to replay tool history
+	// but requires a reply without further calls.
+	DisableTools bool
+	Params       Params
 	// Cache nil asks for no caching: a one-off call (a title, a summary)
 	// would pay a cache write for a prefix nothing reads back.
 	Cache *Cache

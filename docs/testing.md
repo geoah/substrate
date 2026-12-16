@@ -619,6 +619,22 @@ The engine half also wants a database, like every other `*_db_test.go`: Docker
 for the pgvector container, or `SUBSTRATE_TEST_DATABASE_URL` pointing at one.
 Without keys the skip happens first, so no container is started.
 
+### Comparing how Moss handles corrections
+
+Run the fictional music search on its own with
+`SUBSTRATE_TEST_MOSS_CORRECTION=1 go test -count=1 -v -run '^TestLiveMossCorrection$' ./internal/engine`.
+This opts into up to six paid completions. Beam uses `REFLECTION_BASE_URL`
+and `REFLECTION_API_KEY` at low and high reasoning effort. Claude Opus
+uses `ANTHROPIC_API_KEY` at low effort. A missing provider skips its cases.
+
+Each model gets the same two checkpoints with the shipped Moss system
+prompt. Read the first reply for whether it clears up the ambiguous “no”
+without blaming the person. In the second, look for a question that narrows
+the search and check that the answer respects both exclusions. The test
+flags a further search or an empty reply. It never runs a requested tool.
+`TestMossCorrectionFixture` exercises the setup offline and reports the
+system and tool sizes for a fresh chat.
+
 ### Keys
 
 `mise` reads a **gitignored** `.mise.local.toml` beside `.mise.toml` — or in

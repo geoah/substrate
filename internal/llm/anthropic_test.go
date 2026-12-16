@@ -1448,3 +1448,15 @@ func TestAnthropicFlagsAFailedToolResult(t *testing.T) {
 		}
 	}
 }
+
+func TestAnthropicAnswerOnly(t *testing.T) {
+	t.Parallel()
+	req := Request{Tools: []Tool{{Name: "lookup"}}}
+	if anthropicParams(req).ToolChoice != nil {
+		t.Fatal("ordinary request changed tool choice")
+	}
+	req.DisableTools = true
+	if p := anthropicParams(req); len(p.Tools) != 1 || p.ToolChoice["type"] != "none" {
+		t.Fatal("answer must preserve tool declarations and disable calls")
+	}
+}

@@ -439,6 +439,9 @@ func (c *openaiClient) complete(ctx context.Context, req Request, onDelta func(D
 			},
 		})
 	}
+	if req.DisableTools && len(oreq.Tools) > 0 {
+		oreq.ToolChoice = "none"
+	}
 	c.patchCache(patch, req, len(messages), len(oreq.Tools))
 	if onDelta == nil {
 		var body []byte

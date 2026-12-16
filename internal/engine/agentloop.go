@@ -1207,7 +1207,8 @@ loop:
 		}
 		l.turns++
 		request := l.fitToolResults(messages)
-		res, err := l.complete(lctx, request)
+		req := l.turnRequest(request, final)
+		res, err := l.complete(lctx, req)
 		if res != nil {
 			// A failed call may carry the usage the endpoint reported beside
 			// it (a reply with no choices, a stream cut off after its input
@@ -1329,6 +1330,13 @@ loop:
 			// The budget is charged in call order before the run launches, so
 			// which calls it refuses never depends on which finished first.
 			for _, c := range run {
+				if req.DisableTools {
+					// A provider may ignore tool_choice. Pair the call
+					// with a refusal without dispatching it.
+					c.out, c.ok = toolError("the chat reached its turn limit before this call could run"), false
+					c.refused = true
+					continue
+				}
 				if l.toolCalls >= maxToolCalls {
 					// The v4 lesson: refuse with a synthetic result the model
 					// SEES, so it can land a final reply instead of a silent
@@ -1396,6 +1404,9 @@ loop:
 		messages = l.deliverJobs(messages)
 		if stopped, why := l.stopReason(ctx); stopped {
 			status, reason = threadStopped, why
+			break loop
+		}
+		if req.DisableTools {
 			break loop
 		}
 		if lctx.Err() != nil || final {
@@ -3987,15 +3998,38 @@ func (l *agentLoop) cache() *llm.Cache {
 	return &llm.Cache{Key: l.threadID, TTL: ttl}
 }
 
-// complete runs one model turn through the provider's wire adapter:
-// streaming (deltas through emit) when a client is attached, one-shot
-// otherwise. The wire lives in internal/llm; the loop only ever sees the
-// neutral request and result.
-func (l *agentLoop) complete(ctx context.Context, messages []llm.Message) (*llm.Result, error) {
+const (
+	chatBudgetNudge = "This is your last chance to use tools. Only one reply without tools remains after this. Answer now if you can."
+	chatAnswerNudge = "This is your last turn. Answer now using what you have. Tools are unavailable. Say what remains uncertain or unfinished and ask for a useful missing detail if needed."
+)
+
+// turnRequest keeps budget notices out of replay, overflow retries' history
+// and the cursor measuring new messages. A deadline turn can still save work.
+func (l *agentLoop) turnRequest(messages []llm.Message, deadlineTurn bool) llm.Request {
 	req := llm.Request{
 		Model: l.model, System: l.system(), Messages: messages,
 		Tools: l.defs, Params: l.params, Cache: l.cache(),
 	}
+	if deadlineTurn || l.in.mode != agentModeChat || l.ag.Budgets.MaxTurns < 2 {
+		return req
+	}
+	switch l.ag.Budgets.MaxTurns - l.turns {
+	case 1:
+		if len(req.Tools) > 0 {
+			req.Messages = append(slices.Clip(messages), llm.Message{Role: llm.RoleUser, Content: chatBudgetNudge})
+		}
+	case 0:
+		req.DisableTools = true
+		req.Messages = append(slices.Clip(messages), llm.Message{Role: llm.RoleUser, Content: chatAnswerNudge})
+	}
+	return req
+}
+
+// complete runs one model turn through the provider's wire adapter:
+// streaming (deltas through emit) when a client is attached, one-shot
+// otherwise. The wire lives in internal/llm; the loop only ever sees the
+// neutral request and result.
+func (l *agentLoop) complete(ctx context.Context, req llm.Request) (*llm.Result, error) {
 	l.reasoning = turnReasoning{}
 	l.partial.Reset()
 	var onDelta func(llm.Delta)

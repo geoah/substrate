@@ -17,11 +17,14 @@ func TestChatEffortBoundsOneRunAndTravelsWithTheSend(t *testing.T) {
 	query := fakeTurn{calls: []fakeCall{{"mcp_demo_list_issues", "{}"}}}
 	fake.script("mcp", query, query, query, query, fakeTurn{content: "done"})
 	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, input, nil)
-	if err != nil || res.Status != threadOverBudget || res.Turns != 4 || res.ToolCalls != 4 {
+	if err != nil || res.Status != threadOverBudget || res.Turns != 4 || res.ToolCalls != 3 {
 		t.Fatalf("low run = %+v, error %v", res, err)
 	}
 	if rows := threadMessages(t, ds, res.Thread); rows[0]["effort"] != "low" || !strings.Contains(rows[0]["context"].(string), "4 model turns") {
 		t.Fatalf("user row did not record the selected budget: %+v", rows[0])
+	}
+	if rows := toolRowsOf(t, ds, res.Thread); len(rows) != 4 || rows[3]["ok"] != false || !strings.Contains(rows[3]["content"].(string), "turn limit") {
+		t.Fatalf("provider ignored tool choice, expected a refusal: %+v", rows)
 	}
 	input.Effort = "high"
 	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, input, nil); !errors.Is(err, substrate.ErrMessageIDTaken) {
@@ -59,5 +62,26 @@ func TestChatEffortHighUsesOnlyTheDeclaredExtraTurns(t *testing.T) {
 	}
 	if res := run(""); res.Status != threadOverBudget || res.Turns != 2 || res.ToolCalls != 1 {
 		t.Fatalf("subsequent ordinary chat = %+v", res)
+	}
+}
+
+func TestChatReservesAnAnswerAfterTools(t *testing.T) {
+	t.Parallel()
+	ds, fake, _ := provisionMCPAgent(t)
+	const agent = mcpTestPackage + "/helper"
+	query := fakeTurn{calls: []fakeCall{{"mcp_demo_list_issues", "{}"}}}
+	fake.script("mcp", query, query, query, fakeTurn{content: "Which project?"})
+	res, err := ds.ChatAgent(t.Context(), substrate.ActorPerson, agent, substrate.ChatInput{Message: "Find it", Effort: "low"}, nil)
+	if err != nil || res.Status != threadOK || res.Turns != 4 || res.ToolCalls != 3 || res.Reply != "Which project?" {
+		t.Fatalf("chat = %+v, error %v", res, err)
+	}
+	reqs := fake.requestsOf("mcp")
+	if len(reqs) != 4 || reqs[2]["tool_choice"] != nil || reqs[3]["tool_choice"] != "none" || reqs[3]["tools"] == nil {
+		t.Fatal("expected tools through turn three and replay with tool choice disabled on turn four")
+	}
+	wantConversation(t, "warning", reqs[2], "user:Find it", "assistant", "tool", "assistant", "tool", "user:"+chatBudgetNudge)
+	wantConversation(t, "answer", reqs[3], "user:Find it", "assistant", "tool", "assistant", "tool", "assistant", "tool", "user:"+chatAnswerNudge)
+	if rows := rolesByTurn(t, ds, res.Thread); len(rows) != 8 {
+		t.Fatalf("budget notices leaked into history: %v", rows)
 	}
 }

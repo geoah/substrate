@@ -258,6 +258,7 @@ type anthropicRequest struct {
 	System       []anthropicText        `json:"system,omitempty"`
 	Messages     []anthropicTurn        `json:"messages,omitempty"`
 	Tools        []anthropicTool        `json:"tools,omitempty"`
+	ToolChoice   map[string]string      `json:"tool_choice,omitempty"`
 	Temperature  *float64               `json:"temperature,omitempty"`
 	OutputConfig *anthropicOutputConfig `json:"output_config,omitempty"`
 	Thinking     map[string]any         `json:"thinking,omitempty"`
@@ -408,6 +409,9 @@ func anthropicParams(req Request) anthropicRequest {
 	}
 	if n := len(params.Tools); n > 0 {
 		params.Tools[n-1].CacheControl = cc
+		if req.DisableTools {
+			params.ToolChoice = map[string]string{"type": "none"}
+		}
 	}
 	return params
 }

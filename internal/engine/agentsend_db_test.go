@@ -532,22 +532,25 @@ func TestContinueGivesAnOverBudgetRunAFreshBudget(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	ds, fake := openAgentDataset(t)
-	// budgeter stops after two turns: both spent on tool calls.
+	// budgeter stops after two turns: the second call refused on the answer turn.
 	call := fakeTurn{calls: []fakeCall{{"annotate", `{"id":"01h2xcejqtf2nbrexx3vqjhp41"}`}}}
 	fake.script("budget", call, call)
 	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, crewPackage+"/budgeter", substrate.ChatInput{Message: "annotate twice"}, nil)
 	if err != nil || res.Status != threadOverBudget {
 		t.Fatalf("the budgeted turn = %+v, %v, want overbudget", res, err)
 	}
-	fake.script("budget", fakeTurn{content: "both are annotated"})
+	fake.script("budget", fakeTurn{content: "only one was annotated"})
 	cont, err := ds.ContinueAgentTurn(ctx, substrate.ActorPerson, res.Thread, nil)
-	if err != nil || cont.Status != threadOK || cont.Reply != "both are annotated" {
+	if err != nil || cont.Status != threadOK || cont.Reply != "only one was annotated" {
 		t.Fatalf("continue an overbudget thread = %+v, %v", cont, err)
 	}
-	// The rows ended on a tool result, which the model answers as it stands.
-	sent := lastRequestMessages(t, fake, "budget")
-	if last := sent[len(sent)-1]; last["role"] != "tool" {
-		t.Fatalf("the continuation's request ended with %+v, want the last tool result", last)
+	// The new two-turn budget warns again, after the refusal. The old
+	// answer-only notice must not carry over to the continuation.
+	req := fake.requestsOf("budget")[2]
+	wantConversation(t, "continuation", req,
+		"user:annotate twice", "assistant", "tool", "assistant", "tool", "user:"+chatBudgetNudge)
+	if req["tool_choice"] != nil {
+		t.Fatal("continuation still has tools disabled")
 	}
 }
 
