@@ -1,0 +1,624 @@
+import { useEffect, useMemo, useState } from "react"
+import { ChevronRightIcon, Maximize2Icon } from "lucide-react"
+
+import { MessageText } from "@/components/agent/message-text"
+import { TokenSpan } from "@/components/code-block"
+import { CopyButton } from "@/components/identity/copy-button"
+import { Pill, type PillTone } from "@/components/identity/pill"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Segmented } from "@/components/ui/segmented"
+import type { CodeToken } from "@/lib/shiki"
+import { cn } from "@/lib/utils"
+import type {
+  DiffFile,
+  DiffFileStatus,
+  DiffHunk,
+  DiffLine,
+  ParsedWorkspaceReview,
+} from "@/lib/workspace-diff"
+
+type DiffLayout = "unified" | "split"
+type BodyView = "preview" | "raw"
+
+interface IndexedLine {
+  line: DiffLine
+  oldTokenIdx: number | null
+  newTokenIdx: number | null
+}
+
+interface SplitRow {
+  left: IndexedLine | null
+  right: IndexedLine | null
+}
+
+interface HighlightState {
+  key: string
+  oldTokens: CodeToken[][] | null
+  newTokens: CodeToken[][] | null
+}
+
+const MAX_HIGHLIGHT_LINES = 1500
+
+function indexHunkLines(hunks: DiffHunk[]): {
+  oldLines: string[]
+  newLines: string[]
+  hunks: Array<{ header: string; lines: IndexedLine[] }>
+} {
+  const oldLines: string[] = []
+  const newLines: string[] = []
+  const indexed = hunks.map((hunk) => ({
+    header: hunk.header,
+    lines: hunk.lines.map((line) => {
+      let oldTokenIdx: number | null = null
+      let newTokenIdx: number | null = null
+      if (line.kind !== "add") {
+        oldTokenIdx = oldLines.length
+        oldLines.push(line.text)
+      }
+      if (line.kind !== "del") {
+        newTokenIdx = newLines.length
+        newLines.push(line.text)
+      }
+      return { line, oldTokenIdx, newTokenIdx }
+    }),
+  }))
+  return { oldLines, newLines, hunks: indexed }
+}
+
+function pairSplitRows(lines: IndexedLine[]): SplitRow[] {
+  const rows: SplitRow[] = []
+  let i = 0
+  while (i < lines.length) {
+    const cur = lines[i]
+    if (cur.line.kind === "context") {
+      rows.push({ left: cur, right: cur })
+      i++
+      continue
+    }
+    const dels: IndexedLine[] = []
+    while (i < lines.length && lines[i].line.kind === "del") {
+      dels.push(lines[i])
+      i++
+    }
+    const adds: IndexedLine[] = []
+    while (i < lines.length && lines[i].line.kind === "add") {
+      adds.push(lines[i])
+      i++
+    }
+    const count = Math.max(dels.length, adds.length)
+    for (let k = 0; k < count; k++) {
+      rows.push({
+        left: k < dels.length ? dels[k] : null,
+        right: k < adds.length ? adds[k] : null,
+      })
+    }
+  }
+  return rows
+}
+
+function useDiffFileHighlight(
+  filePath: string,
+  oldLines: string[],
+  newLines: string[],
+  enabled: boolean
+): { oldTokens: CodeToken[][] | null; newTokens: CodeToken[][] | null } {
+  const key = `${filePath}\0${oldLines.length}\0${newLines.length}\0${oldLines[0] ?? ""}\0${newLines[0] ?? ""}`
+  const [state, setState] = useState<HighlightState | null>(null)
+  const eligible =
+    enabled && oldLines.length + newLines.length <= MAX_HIGHLIGHT_LINES
+
+  useEffect(() => {
+    if (!eligible) return undefined
+    let cancelled = false
+    void (async () => {
+      try {
+        const { highlightLines } = await import("@/lib/shiki")
+        const [oldTokens, newTokens] = await Promise.all([
+          oldLines.length ? highlightLines(oldLines, filePath) : null,
+          newLines.length ? highlightLines(newLines, filePath) : null,
+        ])
+        if (!cancelled) {
+          setState({ key, oldTokens, newTokens })
+        }
+      } catch {
+        // Leave plain text untouched if highlighting fails cleanly.
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [eligible, key, filePath, oldLines, newLines])
+
+  if (!eligible || state?.key !== key) {
+    return { oldTokens: null, newTokens: null }
+  }
+  return { oldTokens: state.oldTokens, newTokens: state.newTokens }
+}
+
+function fileStatusMeta(status: DiffFileStatus): [string, PillTone] {
+  switch (status) {
+    case "added":
+      return ["Added", "ok"]
+    case "deleted":
+      return ["Deleted", "bad"]
+    default:
+      return ["Modified", "neutral"]
+  }
+}
+
+function TokenizedLine({
+  text,
+  tokens,
+}: {
+  text: string
+  tokens?: CodeToken[]
+}) {
+  if (!tokens) return <>{text}</>
+  return (
+    <>
+      {tokens.map((tok, idx) => (
+        <TokenSpan key={idx} token={tok} />
+      ))}
+    </>
+  )
+}
+
+function DiffFileCard({
+  file,
+  expanded,
+  onToggle,
+  layout,
+}: {
+  file: DiffFile
+  expanded: boolean
+  onToggle: () => void
+  layout: DiffLayout
+}) {
+  const [statusLabel, statusTone] = fileStatusMeta(file.status)
+  const indexed = useMemo(() => indexHunkLines(file.hunks), [file.hunks])
+  const { oldTokens, newTokens } = useDiffFileHighlight(
+    file.path,
+    indexed.oldLines,
+    indexed.newLines,
+    expanded
+  )
+  const modeChanged =
+    file.oldMode !== "absent" &&
+    file.newMode !== "absent" &&
+    file.oldMode !== file.newMode
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-border-strong bg-background">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-panel px-2.5 py-1.5">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={expanded}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+        >
+          <ChevronRightIcon
+            aria-hidden
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-transform",
+              expanded && "rotate-90"
+            )}
+          />
+          <span className="min-w-0 truncate font-mono text-xs text-foreground">
+            {file.path}
+          </span>
+        </button>
+        <div className="flex shrink-0 items-center gap-2 text-xs">
+          {modeChanged && (
+            <span className="font-mono text-xs text-muted-foreground">
+              {file.oldMode} → {file.newMode}
+            </span>
+          )}
+          <Pill tone={statusTone} dot={false}>
+            {statusLabel}
+          </Pill>
+          <span className="font-mono text-xs text-ok">+{file.additions}</span>
+          <span className="font-mono text-xs text-destructive">
+            -{file.deletions}
+          </span>
+        </div>
+      </div>
+
+      {expanded && (
+        <div className="overflow-x-auto border-t border-border">
+          {indexed.hunks.length === 0 ? (
+            <p className="px-3 py-2 text-xs text-muted-foreground">
+              {modeChanged
+                ? `File permissions changed (${file.oldMode} → ${file.newMode}).`
+                : "Empty file change."}
+            </p>
+          ) : layout === "unified" ? (
+            <table className="w-full border-collapse font-mono text-xs leading-relaxed">
+              <tbody>
+                {indexed.hunks.map((hunk, hIdx) => (
+                  <UnifiedHunkRows
+                    key={hIdx}
+                    hunk={hunk}
+                    oldTokens={oldTokens}
+                    newTokens={newTokens}
+                  />
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <table className="w-full border-collapse font-mono text-xs leading-relaxed">
+              <tbody>
+                {indexed.hunks.map((hunk, hIdx) => (
+                  <SplitHunkRows
+                    key={hIdx}
+                    hunk={hunk}
+                    oldTokens={oldTokens}
+                    newTokens={newTokens}
+                  />
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function UnifiedHunkRows({
+  hunk,
+  oldTokens,
+  newTokens,
+}: {
+  hunk: { header: string; lines: IndexedLine[] }
+  oldTokens: CodeToken[][] | null
+  newTokens: CodeToken[][] | null
+}) {
+  return (
+    <>
+      <tr className="bg-panel text-muted-foreground">
+        <td
+          colSpan={4}
+          className="border-y border-border px-2.5 py-0.5 text-xs select-none first:border-t-0"
+        >
+          {hunk.header}
+        </td>
+      </tr>
+      {hunk.lines.map((entry, idx) => {
+        const { line, oldTokenIdx, newTokenIdx } = entry
+        const rowTone =
+          line.kind === "add"
+            ? "bg-ok-soft"
+            : line.kind === "del"
+              ? "bg-bad-soft"
+              : ""
+        const tokens =
+          line.kind === "del"
+            ? oldTokenIdx !== null
+              ? oldTokens?.[oldTokenIdx]
+              : undefined
+            : newTokenIdx !== null
+              ? newTokens?.[newTokenIdx]
+              : undefined
+        const marker =
+          line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "
+        return (
+          <tr key={idx} className={rowTone}>
+            <td className="text-faint-text w-9 px-1.5 text-right select-none">
+              {line.oldLine ?? ""}
+            </td>
+            <td className="text-faint-text w-9 border-r border-border px-1.5 text-right select-none">
+              {line.newLine ?? ""}
+            </td>
+            <td className="w-5 px-1 text-center text-muted-foreground select-none">
+              {marker}
+            </td>
+            <td className="pr-3 whitespace-pre text-foreground">
+              <TokenizedLine text={line.text} tokens={tokens} />
+            </td>
+          </tr>
+        )
+      })}
+    </>
+  )
+}
+
+function SplitHunkRows({
+  hunk,
+  oldTokens,
+  newTokens,
+}: {
+  hunk: { header: string; lines: IndexedLine[] }
+  oldTokens: CodeToken[][] | null
+  newTokens: CodeToken[][] | null
+}) {
+  const rows = useMemo(() => pairSplitRows(hunk.lines), [hunk.lines])
+  return (
+    <>
+      <tr className="bg-panel text-muted-foreground">
+        <td
+          colSpan={4}
+          className="border-y border-border px-2.5 py-0.5 text-xs select-none first:border-t-0"
+        >
+          {hunk.header}
+        </td>
+      </tr>
+      {rows.map((row, idx) => {
+        const leftTone =
+          row.left?.line.kind === "del"
+            ? "bg-bad-soft"
+            : row.left
+              ? ""
+              : "bg-panel/40"
+        const rightTone =
+          row.right?.line.kind === "add"
+            ? "bg-ok-soft"
+            : row.right
+              ? ""
+              : "bg-panel/40"
+        const leftTokens =
+          row.left && row.left.oldTokenIdx !== null
+            ? oldTokens?.[row.left.oldTokenIdx]
+            : undefined
+        const rightTokens =
+          row.right && row.right.newTokenIdx !== null
+            ? newTokens?.[row.right.newTokenIdx]
+            : undefined
+        return (
+          <tr key={idx}>
+            <td
+              className={cn(
+                "text-faint-text w-9 px-1.5 text-right select-none",
+                leftTone
+              )}
+            >
+              {row.left?.line.oldLine ?? ""}
+            </td>
+            <td
+              className={cn(
+                "w-1/2 border-r border-border pr-2 pl-1.5 whitespace-pre text-foreground",
+                leftTone
+              )}
+            >
+              {row.left ? (
+                <TokenizedLine text={row.left.line.text} tokens={leftTokens} />
+              ) : (
+                ""
+              )}
+            </td>
+            <td
+              className={cn(
+                "text-faint-text w-9 px-1.5 text-right select-none",
+                rightTone
+              )}
+            >
+              {row.right?.line.newLine ?? ""}
+            </td>
+            <td
+              className={cn(
+                "w-1/2 pr-2 pl-1.5 whitespace-pre text-foreground",
+                rightTone
+              )}
+            >
+              {row.right ? (
+                <TokenizedLine
+                  text={row.right.line.text}
+                  tokens={rightTokens}
+                />
+              ) : (
+                ""
+              )}
+            </td>
+          </tr>
+        )
+      })}
+    </>
+  )
+}
+
+function DiffViewerBody({
+  review,
+  rawReview,
+  title,
+  body,
+  inDialog = false,
+  onExpand,
+}: {
+  review: ParsedWorkspaceReview
+  rawReview: string
+  title?: string
+  body?: string
+  inDialog?: boolean
+  onExpand?: () => void
+}) {
+  const [layout, setLayout] = useState<DiffLayout>("unified")
+  const [bodyView, setBodyView] = useState<BodyView>("preview")
+  const [expandedFiles, setExpandedFiles] = useState<Set<number>>(
+    () =>
+      new Set(review.files.length <= 5 ? review.files.map((_, idx) => idx) : [])
+  )
+
+  const allExpanded = expandedFiles.size === review.files.length
+  const shortSha = review.baseSha.slice(0, 7)
+
+  function toggleFile(idx: number) {
+    setExpandedFiles((prev) => {
+      const next = new Set(prev)
+      if (next.has(idx)) next.delete(idx)
+      else next.add(idx)
+      return next
+    })
+  }
+
+  function toggleAll() {
+    if (allExpanded) {
+      setExpandedFiles(new Set())
+    } else {
+      setExpandedFiles(new Set(review.files.map((_, idx) => idx)))
+    }
+  }
+
+  return (
+    <div
+      className={cn(
+        "flex min-w-0 flex-col gap-2.5",
+        inDialog && "min-h-0 flex-1 overflow-hidden"
+      )}
+    >
+      {(title || body) && (
+        <div className="rounded-lg border border-border bg-panel/60 px-3 py-2.5">
+          {title && (
+            <h4 className="text-sm font-medium [overflow-wrap:anywhere] text-foreground">
+              {title}
+            </h4>
+          )}
+          {body && (
+            <div className="mt-2 flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-muted-foreground">
+                  Pull request description
+                </span>
+                <Segmented
+                  value={bodyView}
+                  options={[
+                    { value: "preview", label: "Preview" },
+                    { value: "raw", label: "Raw" },
+                  ]}
+                  onChange={setBodyView}
+                  label="Pull request description format"
+                />
+              </div>
+              {bodyView === "preview" ? (
+                <div className="max-h-44 overflow-y-auto text-[13px]">
+                  <MessageText text={body} />
+                </div>
+              ) : (
+                <pre className="max-h-44 overflow-auto rounded-md bg-background/80 p-2 font-mono text-xs whitespace-pre-wrap text-foreground">
+                  {body}
+                </pre>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-panel px-2.5 py-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+          <span className="font-mono font-medium text-foreground">
+            {review.repository}
+          </span>
+          <span className="font-mono text-muted-foreground">
+            {shortSha ? `${review.base}@${shortSha}` : review.base} →{" "}
+            {review.branch}
+          </span>
+          {review.revision !== null && (
+            <Pill tone="neutral" dot={false}>
+              Revision {review.revision}
+            </Pill>
+          )}
+          {review.verified === true && <Pill tone="ok">Checks verified</Pill>}
+          {review.verified === false && <Pill tone="warn">Unverified</Pill>}
+          <span className="text-muted-foreground">
+            {review.files.length} {review.files.length === 1 ? "file" : "files"}
+          </span>
+          <span className="font-mono text-ok">+{review.totalAdditions}</span>
+          <span className="font-mono text-destructive">
+            -{review.totalDeletions}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Segmented
+            value={layout}
+            options={[
+              { value: "unified", label: "Unified" },
+              { value: "split", label: "Split" },
+            ]}
+            onChange={setLayout}
+            label="Diff layout"
+          />
+          <Button size="sm" variant="ghost" onClick={toggleAll}>
+            {allExpanded ? "Collapse all" : "Expand all"}
+          </Button>
+          <CopyButton value={rawReview} label="Copy diff" />
+          {!inDialog && onExpand && (
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label="Expand diff"
+              onClick={onExpand}
+            >
+              <Maximize2Icon className="size-3.5" />
+              Expand
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <div
+        className={cn(
+          "flex flex-col gap-2",
+          inDialog
+            ? "min-h-0 flex-1 overflow-y-auto pr-1"
+            : "max-h-[420px] overflow-y-auto"
+        )}
+      >
+        {review.files.map((file, idx) => (
+          <DiffFileCard
+            key={file.path}
+            file={file}
+            expanded={expandedFiles.has(idx)}
+            onToggle={() => toggleFile(idx)}
+            layout={layout}
+          />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+export function WorkspaceDiffViewer({
+  review,
+  rawReview,
+  title,
+  body,
+  expandTitle = "Pull request diff",
+}: {
+  review: ParsedWorkspaceReview
+  rawReview: string
+  title?: string
+  body?: string
+  expandTitle?: string
+}) {
+  const [dialogOpen, setDialogOpen] = useState(false)
+  return (
+    <>
+      <DiffViewerBody
+        review={review}
+        rawReview={rawReview}
+        title={title}
+        body={body}
+        onExpand={() => setDialogOpen(true)}
+      />
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent className="flex h-[88vh] max-w-[92vw] flex-col sm:max-w-[92vw]">
+          <DialogHeader>
+            <DialogTitle>{expandTitle}</DialogTitle>
+          </DialogHeader>
+          <DiffViewerBody
+            review={review}
+            rawReview={rawReview}
+            title={title}
+            body={body}
+            inDialog
+          />
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}

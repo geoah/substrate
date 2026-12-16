@@ -317,6 +317,9 @@ func run() error {
 	if opt := oauthOption(cfg); opt != nil {
 		opts = append(opts, opt)
 	}
+	if cfg.PublicURL != "" {
+		opts = append(opts, engine.WithPublicURL(cfg.PublicURL))
+	}
 	if cfg.InsecureDisableTOTP {
 		// Loud, and at boot: from here on a password is the whole credential.
 		slog.Warn("SUBSTRATE_INSECURE_DISABLE_TOTP is set: the second factor is NOT verified — local development only")
@@ -701,6 +704,11 @@ func (d *triggerDispatcher) run(ctx context.Context, id string) {
 
 // dispatchRepository runs one repository's dispatcher pass and logs it.
 func dispatchRepository(ctx context.Context, ds substrate.Dataset) {
+	if n, err := ds.ProcessWorkspaceWatches(ctx); err != nil {
+		slog.Error("workspace watch dispatch", "repository", ds.Repository().ID, "error", err)
+	} else if n > 0 {
+		slog.Info("workspace watch dispatch", "repository", ds.Repository().ID, "settled", n)
+	}
 	if n, err := ds.ProcessScheduledActions(ctx); err != nil {
 		slog.Error("scheduled action dispatch", "repository", ds.Repository().ID, "error", err)
 	} else if n > 0 {

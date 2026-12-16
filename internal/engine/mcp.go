@@ -758,6 +758,12 @@ func (l *agentLoop) dispatchMCPTool(ctx context.Context, c *toolRun, offered *re
 		if _, ok := args["review"]; ok {
 			return toolError("the worker supplies the review"), false
 		}
+		if _, ok := args["callbackUrl"]; ok {
+			return toolError("the engine manages watch callbacks"), false
+		}
+		if _, ok := args["callbackToken"]; ok {
+			return toolError("the engine manages watch callbacks"), false
+		}
 		if _, err := l.workerScope(ctx, row); err != nil {
 			return toolError(err.Error()), false
 		}
@@ -776,18 +782,18 @@ func (l *agentLoop) dispatchMCPTool(ctx context.Context, c *toolRun, offered *re
 	return l.callMCPTool(ctx, row, live, args)
 }
 
-func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMCPTool, args map[string]any) (string, bool) {
+func (l *agentLoop) invokeRawMCPTool(ctx context.Context, row *erow, tool *resolvedMCPTool, args map[string]any) (string, string, bool) {
 	args, err := l.workerArgs(ctx, row, tool.remoteName, args)
 	if err != nil {
-		return toolError(err.Error()), false
+		return "", toolError(err.Error()), false
 	}
 	cfg, secrets, err := l.ds.buildMCPClientConfig(ctx, row, l.ds.mcpHTTPClient())
 	if err != nil {
-		return toolError(scrubSecretStrings(err.Error(), secrets)), false
+		return "", toolError(scrubSecretStrings(err.Error(), secrets)), false
 	}
 	client, err := mcp.NewClient(cfg)
 	if err != nil {
-		return toolError(scrubSecretStrings(err.Error(), secrets)), false
+		return "", toolError(scrubSecretStrings(err.Error(), secrets)), false
 	}
 
 	timeout := time.Duration(tool.timeoutSeconds) * time.Second
@@ -803,47 +809,75 @@ func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMC
 	defer cancel()
 
 	wireArgs := args
-	if propString(row, "preset") == "sandbox" && tool.remoteName == "workspace_publish" {
-		wireArgs = maps.Clone(args)
-		delete(wireArgs, "githubAccount")
+	if propString(row, "preset") == "sandbox" {
+		switch tool.remoteName {
+		case "workspace_publish":
+			wireArgs = maps.Clone(args)
+			delete(wireArgs, "githubAccount")
+		case "workspace_ci":
+			wireArgs = maps.Clone(args)
+			delete(wireArgs, "watch")
+			delete(wireArgs, "on")
+			delete(wireArgs, "timeoutMinutes")
+		}
 	}
 	res, err := client.CallTool(cctx, tool.remoteName, wireArgs)
 	if err != nil {
 		if late, timedOut := toolTimedOut(ctx, cctx, timeout); timedOut {
-			return late, false
+			return "", late, false
 		}
-		return toolError(scrubSecretStrings(err.Error(), secrets)), false
+		return "", toolError(scrubSecretStrings(err.Error(), secrets)), false
 	}
 	if res.IsError {
 		wrapped := wrapMCPToolResult(tool.serverLabel, tool.remoteName, res.Content)
-		return capToolResult(toolError(wrapped), l.mcpResultCap(tool.maxResultBytes)), false
+		return "", capToolResult(toolError(wrapped), l.mcpResultCap(tool.maxResultBytes)), false
 	}
-
-	res.Content, err = l.finishWorkspace(cctx, client, row, tool, args, res.Content)
+	content, err := l.finishWorkspace(cctx, client, row, tool, args, res.Content)
 	if err != nil {
-		return toolError(err.Error()), false
+		return "", toolError(err.Error()), false
+	}
+	return content, "", true
+}
+
+func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMCPTool, args map[string]any) (string, bool) {
+	wireInput := args
+	var pendingCB *pendingWatchEntry
+	if propString(row, "preset") == "sandbox" && (tool.remoteName == "workspace_check" || tool.remoteName == "workspace_exec") && args["background"] == true {
+		var cbArgs map[string]any
+		pendingCB, cbArgs = l.prepareSandboxWatchCallback(args)
+		if cbArgs != nil {
+			wireInput = cbArgs
+		}
+		if pendingCB != nil {
+			defer pendingCB.cleanup()
+		}
+	}
+	rawContent, errOut, ok := l.invokeRawMCPTool(ctx, row, tool, wireInput)
+	if !ok {
+		return errOut, false
 	}
 
 	if tool.registered {
-		if err := l.recordWorkspace(ctx, row, tool.remoteName, args, res.Content); err != nil {
+		if err := l.recordWorkspace(ctx, row, tool.remoteName, args, rawContent); err != nil {
 			l.ds.svc.log.Warn("workspace operation completed but history could not be saved", "tool", tool.remoteName, "error", err)
 			return toolError("Operation completed but its history could not be saved. Check status before retrying."), false
 		}
 	}
+	rawContent = l.registerWorkspaceWatches(ctx, row, tool, args, rawContent, pendingCB)
 	// A model call has a tally. The owner's stop already has the exact
 	// launch card and records its own outcome.
-	if l.in.tally != nil && tool.remoteName == "desktop_stop" && propString(row, "preset") == "sandbox" && res.Content == desktopStopReceipt {
+	if l.in.tally != nil && tool.remoteName == "desktop_stop" && propString(row, "preset") == "sandbox" && rawContent == desktopStopReceipt {
 		session, _ := args["session"].(string)
 		l.noteDesktopStop(ctx, row, session)
 	}
 	if l.in.tally != nil && tool.effect != vocabulary.FunctionEffectRead {
 		l.in.tally.addEffect("mcp:" + tool.effect)
 	}
-	wrapped := wrapMCPToolResult(tool.serverLabel, tool.remoteName, res.Content)
+	wrapped := wrapMCPToolResult(tool.serverLabel, tool.remoteName, rawContent)
 	out := toolJSON(map[string]any{"output": wrapped})
 	limit := l.mcpResultCap(tool.maxResultBytes)
 	if len(out) > limit && l.evidence != nil && !(tool.sandbox && tool.remoteName == "desktop_observe") && tool.effect == vocabulary.FunctionEffectRead && tool.approval == mcpApprovalNone {
-		if head := l.evidence.capture(tool, res.Content, limit); head != "" {
+		if head := l.evidence.capture(tool, rawContent, limit); head != "" {
 			return head, true
 		}
 	}

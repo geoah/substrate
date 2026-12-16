@@ -87,6 +87,12 @@ export const ENVIRONMENT_KIND = `${LLM_PACKAGE}/environment`
  * environment. */
 export const GRANT_KIND = `${LLM_PACKAGE}/grant`
 
+/** One tracked coding or script task inside a sandbox workspace. */
+export const TASK_KIND = `${LLM_PACKAGE}/task`
+
+/** One durable background watch waiting on sandbox work or GitHub PR events. */
+export const WATCH_KIND = `${LLM_PACKAGE}/watch`
+
 /** The kinds of a machinery package whose records are the owner's own data:
  * listed under the purpose they declare, in a group of their own, and theirs
  * in every origin. The server's `vocabulary.SeededOwnerData` is this list. */

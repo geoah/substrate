@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,9 +13,12 @@ import (
 	"io/fs"
 	"log/slog"
 	"maps"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -544,6 +549,10 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 	if a.Background && (s.config.Actor == nil || !s.config.Actor.Stateful) {
 		return nil, errors.New("background checks require a stateful actor")
 	}
+	cbURL, cbToken, err := validWatchCallback(a.Background, a.CallbackURL, a.CallbackToken)
+	if err != nil {
+		return nil, err
+	}
 	if w.Checks >= maxChecks {
 		return nil, errors.New("workspace check limit reached")
 	}
@@ -557,14 +566,13 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 	if a.Background {
 		limit := min(agentguest.BackgroundTimeout+time.Minute, w.ExpiresAt.Sub(s.now()))
 		run, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
-		job := &pendingCheck{scope: a.Scope, cancel: cancel, done: make(chan struct{})}
+		job := &pendingCheck{scope: a.Scope, cancel: cancel, done: make(chan struct{}), callbackURL: cbURL, callbackToken: cbToken}
 		s.pending = job
 		go s.runBackground(run, job, w)
 		return map[string]any{"task": w.Task, "revision": w.Revision, "running": true}, nil
 	}
 	var out result
 	var build []byte
-	var err error
 	if cfg := s.config.Actor; cfg != nil {
 		s.actorBusy = true
 		*locked = false
@@ -631,7 +639,12 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 	if a.Background && (s.config.Actor == nil || !s.config.Actor.Stateful) {
 		return nil, errors.New("background execution requires a stateful actor")
 	}
+	cbURL, cbToken, err := validWatchCallback(a.Background, a.CallbackURL, a.CallbackToken)
+	if err != nil {
+		return nil, err
+	}
 	w.Revision++
+	w.LastExec = nil
 	prevPhase := w.Phase
 	if a.Background {
 		w.Phase = "checking"
@@ -642,13 +655,12 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 	if a.Background {
 		limit := min(agentguest.BackgroundTimeout+time.Minute, w.ExpiresAt.Sub(s.now()))
 		run, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
-		job := &pendingCheck{scope: a.Scope, cancel: cancel, done: make(chan struct{}), isExec: true, command: a.Command, prevPhase: prevPhase}
+		job := &pendingCheck{scope: a.Scope, cancel: cancel, done: make(chan struct{}), isExec: true, command: a.Command, prevPhase: prevPhase, callbackURL: cbURL, callbackToken: cbToken}
 		s.pending = job
 		go s.runBackground(run, job, w)
 		return map[string]any{"task": w.Task, "revision": w.Revision, "running": true}, nil
 	}
 	var out result
-	var err error
 	if cfg := s.config.Actor; cfg != nil {
 		s.actorBusy = true
 		*locked = false
@@ -689,16 +701,70 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 // The broker has one active actor slot. Only the actor lease can change
 // outside mu. Keep the durable draft unverified until the actor suspends.
 type pendingCheck struct {
-	scope     string
-	cancel    context.CancelFunc
-	done      chan struct{}
-	isExec    bool
-	command   string
-	prevPhase string
+	scope         string
+	cancel        context.CancelFunc
+	done          chan struct{}
+	isExec        bool
+	command       string
+	prevPhase     string
+	callbackURL   string
+	callbackToken string
 }
 
 func (s *workspaceStore) running(scope string) bool {
 	return s.pending != nil && s.pending.scope == scope
+}
+
+func validWatchCallback(background bool, rawURL, token string) (string, string, error) {
+	if rawURL == "" && token == "" {
+		return "", "", nil
+	}
+	if !background {
+		return "", "", errors.New("watch callbacks apply only to background runs")
+	}
+	if rawURL == "" || token == "" {
+		return "", "", errors.New("callbackUrl and callbackToken must both be provided")
+	}
+	if len(rawURL) > 1024 || len(token) < 16 || len(token) > 256 || strings.ContainsAny(token, "\r\n\x00") {
+		return "", "", errors.New("invalid watch callback URL or token")
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u.User != nil || u.Host == "" {
+		return "", "", errors.New("invalid watch callback URL")
+	}
+	host := u.Hostname()
+	if u.Scheme != "https" && !(u.Scheme == "http" && (host == "127.0.0.1" || host == "::1")) {
+		return "", "", errors.New("watch callback URL must use https or loopback http")
+	}
+	return rawURL, token, nil
+}
+
+func (s *workspaceStore) cancelLocked(ctx context.Context, scope string, w *workspace, locked *bool) (any, error) {
+	job := s.pending
+	if job == nil || job.scope != scope {
+		return map[string]any{
+			"task": w.Task, "revision": w.Revision, "canceled": false, "running": false, "phase": w.Phase,
+		}, nil
+	}
+	job.cancel()
+	*locked = false
+	s.mu.Unlock()
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-job.done:
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	s.mu.Lock()
+	*locked = true
+	current, expired, err := s.loadUnlockedCheck(scope)
+	if err == nil && !expired && current != nil && current.Task == w.Task {
+		w = current
+	}
+	return map[string]any{
+		"task": w.Task, "revision": w.Revision, "canceled": true, "running": s.running(scope), "phase": w.Phase,
+	}, nil
 }
 
 func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w *workspace) {
@@ -738,10 +804,58 @@ func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w
 			_, err = s.finishCheck(job.scope, current, out, nil)
 		}
 	}
+	finalPhase := current.Phase
 	s.setInFlight(job.scope, false)
 	s.mu.Unlock()
 	if err != nil {
 		slog.Error("background check result unavailable", "error", err)
+		return
+	}
+	if job.callbackURL != "" && job.callbackToken != "" {
+		s.postWatchCallback(job.callbackURL, job.callbackToken, job.scope, w.Task, w.Revision, finalPhase)
+	}
+}
+
+func (s *workspaceStore) postWatchCallback(callbackURL, token, scope, task string, revision int, phase string) {
+	body, err := json.Marshal(map[string]any{
+		"scope":    scope,
+		"task":     task,
+		"revision": revision,
+		"phase":    phase,
+	})
+	if err != nil {
+		return
+	}
+	ts := strconv.FormatInt(s.now().Unix(), 10)
+	mac := hmac.New(sha256.New, []byte(token))
+	_, _ = mac.Write([]byte(ts + "\n"))
+	_, _ = mac.Write(body)
+	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+
+	reqCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, callbackURL, bytes.NewReader(body))
+	if err != nil {
+		slog.Warn("watch callback request invalid", "error", err)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Substrate-Watch-Timestamp", ts)
+	req.Header.Set("X-Substrate-Watch-Signature", sig)
+	hc := &http.Client{
+		Timeout: 5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		slog.Warn("watch callback delivery failed", "error", err)
+		return
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= http.StatusBadRequest {
+		slog.Warn("watch callback rejected", "status", resp.StatusCode)
 	}
 }
 

@@ -1,24 +1,31 @@
 import { useState } from "react"
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { ChevronRightIcon, PlusIcon } from "lucide-react"
 
+import { ApprovalCard } from "@/components/agent/approval-card"
+import { ExternalLink } from "@/components/external-link"
 import { PageHeader } from "@/components/identity/page-header"
 import { DocPage } from "@/components/identity/page-layout"
 import { Pill, type PillTone } from "@/components/identity/pill"
 import { SectionHead } from "@/components/identity/section-head"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
 import { useLiveRecords } from "@/hooks/use-live-records"
 import { agentName, threadSubject } from "@/lib/agent-chat"
 import {
+  activeWatchesQueryOptions,
+  cancelWorkspaceWatch,
   CHAT_AUTONOMY_REVISION,
   environmentsQueryOptions,
+  WORKSPACE_WATCH_REVISION,
 } from "@/lib/api/agents"
 import { approvalViewOf } from "@/lib/api/approvals"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
@@ -28,16 +35,22 @@ import {
   APPROVAL_KIND,
   CORE_AUTHORITY,
   ENVIRONMENT_KIND,
-  LLM_PACKAGE,
   LLM_PACKAGE_NAME,
   MCP_SERVER_KIND,
+  TASK_KIND,
+  WATCH_KIND,
 } from "@/lib/core-kinds"
 import { tableDateTime, shortDateTime } from "@/lib/format"
 import { mcpServerDetails, type MCPServerDetails } from "@/lib/mcp-providers"
-import { sandboxAction } from "@/lib/sandbox"
+import {
+  sandboxAction,
+  taskStatus,
+  watchKindLabel,
+  watchStatus,
+} from "@/lib/sandbox"
 import { refId } from "@/lib/tools"
+import { extractPullRequestLink, safeHttpsUrl } from "@/lib/workspace-diff"
 
-const TASK = `${LLM_PACKAGE}/task`
 const link = "text-[13px] font-medium text-primary-text hover:underline"
 const quiet = "text-[13px] text-muted-foreground"
 const list = "divide-y border-y text-sm [overflow-wrap:anywhere]"
@@ -67,7 +80,13 @@ export function SandboxesPage() {
       ) : discovery.isError ? (
         <Retry what="server features" retry={discovery.refetch} />
       ) : hasFeature(discovery.data, "agents", CHAT_AUTONOMY_REVISION) ? (
-        <SandboxOverview />
+        <SandboxOverview
+          watchesEnabled={hasFeature(
+            discovery.data,
+            "agents",
+            WORKSPACE_WATCH_REVISION
+          )}
+        />
       ) : (
         <p className="mt-6 text-sm">
           This server doesn’t support sandbox activity yet.
@@ -110,7 +129,7 @@ function connectionStatus(
   return ["Enabled", "ok", "Starts on demand for agents you allow."]
 }
 
-function SandboxOverview() {
+function SandboxOverview({ watchesEnabled }: { watchesEnabled: boolean }) {
   const connections = useQuery(
     recordsQueryOptions({
       kinds: [MCP_SERVER_KIND],
@@ -119,7 +138,9 @@ function SandboxOverview() {
     })
   )
   const environments = useQuery(environmentsQueryOptions())
-  const kinds = [APPROVAL_KIND, TASK, ENVIRONMENT_KIND, MCP_SERVER_KIND]
+  const kinds = watchesEnabled
+    ? [APPROVAL_KIND, TASK_KIND, ENVIRONMENT_KIND, MCP_SERVER_KIND, WATCH_KIND]
+    : [APPROVAL_KIND, TASK_KIND, ENVIRONMENT_KIND, MCP_SERVER_KIND]
   useLiveRecords(
     kinds,
     kinds.map((kind) => ["records", [kind]])
@@ -129,6 +150,7 @@ function SandboxOverview() {
   return (
     <>
       <Requests names={names} />
+      <ActiveWatches names={names} enabled={watchesEnabled} />
       <section aria-labelledby="sandbox-connections">
         <SectionHead
           id="sandbox-connections"
@@ -237,6 +259,7 @@ function ChatLink({
 }
 
 function Requests({ names }: { names: Map<string, string> }) {
+  const [expandedId, setExpandedId] = useState<string | null>(null)
   const query = useQuery(
     recordsQueryOptions({
       kinds: [APPROVAL_KIND],
@@ -258,31 +281,48 @@ function Requests({ names }: { names: Map<string, string> }) {
     if (!view.mcp?.sandbox || view.mcp.tool.startsWith("desktop_")) return []
     const name = names.get(refId(view.mcp.server) ?? "")
     const pending = view.state === "pending"
+    const expanded = expandedId === r.id
     return (
-      <li
-        key={r.id}
-        className="flex flex-wrap items-center justify-between gap-2 py-3"
-      >
-        <div className="min-w-0 flex-1 basis-48">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">
-              {sandboxAction(view.mcp.tool) ?? "Use a sandbox"}
-            </span>
-            <Pill tone={pending ? "warn" : "neutral"}>
-              {pending
-                ? "Needs approval"
-                : view.state === "running"
-                  ? "Running"
-                  : "Approved"}
-            </Pill>
+      <li key={r.id} className="py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 flex-1 basis-48">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">
+                {sandboxAction(view.mcp.tool) ?? "Use a sandbox"}
+              </span>
+              <Pill tone={pending ? "warn" : "neutral"}>
+                {pending
+                  ? "Needs approval"
+                  : view.state === "running"
+                    ? "Running"
+                    : "Approved"}
+              </Pill>
+            </div>
+            <p className={quiet}>
+              {[agentName(view.agent), name, tableDateTime(r.updatedAt)]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
           </div>
-          <p className={quiet}>
-            {[agentName(view.agent), name, tableDateTime(r.updatedAt)]
-              .filter(Boolean)
-              .join(" · ")}
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {pending && (
+              <Button
+                size="sm"
+                variant="outline"
+                aria-expanded={expanded}
+                onClick={() => setExpandedId(expanded ? null : r.id)}
+              >
+                {expanded ? "Hide review" : "Review & decide"}
+              </Button>
+            )}
+            <ChatLink thread={refId(r.properties.thread)} review={pending} />
+          </div>
         </div>
-        <ChatLink thread={refId(r.properties.thread)} review={pending} />
+        {pending && expanded && (
+          <div className="mt-2.5">
+            <ApprovalCard id={r.id} />
+          </div>
+        )}
       </li>
     )
   })
@@ -301,11 +341,125 @@ function Requests({ names }: { names: Map<string, string> }) {
   )
 }
 
+function ActiveWatches({
+  names,
+  enabled,
+}: {
+  names: Map<string, string>
+  enabled: boolean
+}) {
+  const client = useQueryClient()
+  const [cancelingId, setCancelingId] = useState<string | null>(null)
+  const [cancelError, setCancelError] = useState<string | null>(null)
+  const query = useQuery(activeWatchesQueryOptions(enabled))
+
+  if (!enabled) return null
+  if (query.isError)
+    return <Retry what="active watches" retry={query.refetch} />
+  const watches = query.data?.records ?? []
+  if (!watches.length) return null
+
+  async function cancelWatch(watch: SubstrateRecord) {
+    setCancelingId(watch.id)
+    setCancelError(null)
+    try {
+      await cancelWorkspaceWatch(watch.id, watch.version)
+      await client.invalidateQueries()
+    } catch (err) {
+      setCancelError(err instanceof Error ? err.message : String(err))
+      void client.invalidateQueries()
+    } finally {
+      setCancelingId(null)
+    }
+  }
+
+  return (
+    <section aria-labelledby="sandbox-watches">
+      <SectionHead
+        id="sandbox-watches"
+        title="Active watches"
+        hint="Background sandbox work and pull request checks"
+      />
+      {cancelError && (
+        <Callout tone="bad" size="compact" className="mb-3">
+          Couldn’t cancel watch: {cancelError}
+        </Callout>
+      )}
+      <ul className={list}>
+        {watches.map((watch) => {
+          const p = watch.properties
+          const cancelRequested = p.cancelRequested === true
+          const [label, tone] = watchStatus(p.state, cancelRequested)
+          const serverLabel = names.get(refId(p.server) ?? "")
+          const repo = typeof p.repository === "string" ? p.repository : ""
+          const prUrl = safeHttpsUrl(p.prUrl)
+          const prNum =
+            typeof p.prNumber === "number" &&
+            Number.isInteger(p.prNumber) &&
+            p.prNumber > 0
+              ? p.prNumber
+              : null
+          const summary = typeof p.lastSummary === "string" ? p.lastSummary : ""
+          const thread = refId(p.rootThread) ?? refId(p.thread)
+          const busy = cancelingId === watch.id || cancelRequested
+          return (
+            <li
+              key={watch.id}
+              className="flex flex-wrap items-center justify-between gap-2 py-3"
+            >
+              <div className="min-w-0 flex-1 basis-56">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{watchKindLabel(p.kind)}</span>
+                  <Pill tone={tone} live={!cancelRequested}>
+                    {label}
+                  </Pill>
+                  {repo && (
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {repo}
+                    </span>
+                  )}
+                  {prUrl && prNum && (
+                    <ExternalLink href={prUrl} className={link}>
+                      PR #{prNum}
+                    </ExternalLink>
+                  )}
+                </div>
+                {summary && <p className="mt-0.5 text-[13px]">{summary}</p>}
+                <p className={quiet}>
+                  {[
+                    agentName(refId(p.agent) ?? ""),
+                    serverLabel,
+                    tableDateTime(watch.updatedAt),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void cancelWatch(watch)}
+                >
+                  {cancelingId === watch.id && <Spinner className="size-3" />}
+                  {cancelRequested ? "Canceling…" : "Cancel"}
+                </Button>
+                <ChatLink thread={thread} />
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
 function RecentWork({ names }: { names: Map<string, string> }) {
   const [first, setFirst] = useState(10)
   const query = useQuery(
     recordsQueryOptions({
-      kinds: [TASK],
+      kinds: [TASK_KIND],
       first,
       orderBy: "updatedAt:desc",
       expand: ["workspace", "thread"],
@@ -358,33 +512,6 @@ function RecentWork({ names }: { names: Map<string, string> }) {
   )
 }
 
-function taskStatus(phase: unknown): [string, PillTone] {
-  switch (phase) {
-    case "completed":
-      return ["Completed", "ok"]
-    case "checking":
-      return ["Checking", "accent"]
-    case "interrupted":
-      return ["Interrupted", "warn"]
-    case "failed":
-    case "check failed":
-      return ["Failed", "bad"]
-    case "opened":
-      return ["Opened", "neutral"]
-    case "edited":
-      return ["Changes saved", "neutral"]
-    case "checked":
-    case "verified":
-      return ["Checks passed", "ok"]
-    case "published":
-      return ["Pull request opened", "ok"]
-    case "closed":
-      return ["Discarded", "neutral"]
-    default:
-      return ["Outcome unconfirmed", "warn"]
-  }
-}
-
 function WorkItem({
   task,
   names,
@@ -421,6 +548,11 @@ function WorkItem({
         : "Working copy"
   const [label, tone] = taskStatus(p.phase)
   const agent = refId(p.agent)
+  const prLink =
+    p.phase === "published"
+      ? (extractPullRequestLink(p.evidence) ??
+        extractPullRequestLink(p.completed))
+      : null
   return (
     <li className="py-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -447,6 +579,11 @@ function WorkItem({
           <ChatLink
             thread={refId(workspace?.properties.thread) ?? refId(p.thread)}
           />
+          {prLink && (
+            <ExternalLink href={prLink.url} className={link}>
+              PR #{prLink.number}
+            </ExternalLink>
+          )}
           <CollapsibleTrigger className="inline-flex min-h-7 cursor-pointer items-center gap-1 text-[12.5px] text-muted-foreground hover:text-foreground">
             <ChevronRightIcon className="size-3.5 group-data-open/details:rotate-90" />
             Developer details

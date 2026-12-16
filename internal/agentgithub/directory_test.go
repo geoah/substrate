@@ -695,3 +695,82 @@ func TestChecksDetailedMultiCommitAndReviews(t *testing.T) {
 		t.Fatalf("unexpected commit status: %+v", st)
 	}
 }
+
+func TestChecksDetailedDecodesWatchMetadata(t *testing.T) {
+	c, a := setup(t)
+	baseSHA := strings.Repeat("1", 40)
+	taskID := "abcdef0123456789abcdef0123456789"
+	branch := "substrate/" + taskID
+	head := strings.Repeat("6", 40)
+
+	a.fault = func(_ *http.Request, key string) (int, any) {
+		switch key {
+		case "GET /git/ref/heads/" + branch:
+			return 200, reference{Ref: "refs/heads/" + branch, Object: object{SHA: head, Type: "commit"}}
+		case "GET /git/commits/" + head:
+			return 200, commit{SHA: head, Tree: object{SHA: strings.Repeat("3", 40)}, Parents: []object{{SHA: baseSHA}}}
+		case "GET /compare/" + baseSHA + "..." + head:
+			return 200, map[string]any{"status": "ahead", "behind_by": 0}
+		case "GET /pulls":
+			p := a.pull("closed")
+			p.Merged = true
+			p.Base.SHA = baseSHA
+			p.Head.Ref = branch
+			p.Head.SHA = head
+			return 200, []pull{p}
+		case "GET /commits/" + head + "/check-runs":
+			return 200, map[string]any{
+				"total_count": 1,
+				"check_runs": []map[string]any{{
+					"id":           444,
+					"name":         "ci/unit",
+					"status":       "completed",
+					"conclusion":   "success",
+					"head_sha":     head,
+					"completed_at": "2026-12-02T00:05:00Z",
+				}},
+			}
+		case "GET /commits/" + head + "/status":
+			return 200, map[string]any{"state": "success", "statuses": []any{}}
+		case "GET /pulls/23/reviews":
+			return 200, []map[string]any{{
+				"id": 777, "user": map[string]string{"login": "reviewer"}, "state": "APPROVED", "body": "LGTM", "submitted_at": "2026-12-02T00:06:00Z",
+			}}
+		case "GET /pulls/23/comments":
+			return 200, []map[string]any{{
+				"id": 888, "user": map[string]string{"login": "reviewer"}, "path": "src/a.go", "line": 4, "body": "nit", "created_at": "2026-12-02T00:01:00Z", "updated_at": "2026-12-02T00:02:00Z",
+			}}
+		case "GET /issues/23/comments":
+			return 200, []map[string]any{{
+				"id": 999, "user": map[string]string{"login": "maintainer"}, "body": "merged!", "created_at": "2026-12-02T00:03:00Z", "updated_at": "2026-12-02T00:04:00Z",
+			}}
+		}
+		return -1, nil
+	}
+
+	raw, err := c.ChecksDetailed(t.Context(), taskID, baseSHA, true)
+	if err != nil {
+		t.Fatalf("ChecksDetailed: %v", err)
+	}
+	res := raw.(map[string]any)
+	pr := res["pullRequest"].(PullRequest)
+	if !pr.Merged || pr.State != "closed" || pr.Number != 23 {
+		t.Fatalf("unexpected PR metadata: %+v", pr)
+	}
+	runs := res["checks"].([]checkRun)
+	if len(runs) != 1 || runs[0].ID != 444 || runs[0].CompletedAt != "2026-12-02T00:05:00Z" {
+		t.Fatalf("unexpected checkRun metadata: %+v", runs)
+	}
+	reviews := res["reviews"].([]prReview)
+	if len(reviews) != 1 || reviews[0].ID != 777 {
+		t.Fatalf("unexpected review metadata: %+v", reviews)
+	}
+	inline := res["reviewComments"].([]prComment)
+	if len(inline) != 1 || inline[0].ID != 888 || inline[0].UpdatedAt != "2026-12-02T00:02:00Z" {
+		t.Fatalf("unexpected inline comment metadata: %+v", inline)
+	}
+	issue := res["comments"].([]prComment)
+	if len(issue) != 1 || issue[0].ID != 999 || issue[0].UpdatedAt != "2026-12-02T00:04:00Z" {
+		t.Fatalf("unexpected issue comment metadata: %+v", issue)
+	}
+}

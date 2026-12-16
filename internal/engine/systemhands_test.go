@@ -146,6 +146,11 @@ var systemHands = map[string]string{
 	"scheduledactions.go:claimScheduledAction":                                                            "decides: scheduled action CAS claim to running state",
 	"scheduledactions.go:recoverStaleScheduledActions":                                                    "decides: interrupted scheduled actions settled failed on open",
 	"scheduledactions.go:settleScheduledAction":                                                           "decides: scheduled action outcome, run counter, and next recurrence fire time",
+	"agentwatches.go:cancelThreadWatches":                                                                 "decides: owner thread stop canceling active workspace watches",
+	"agentwatches.go:persistWorkspaceWatch":                                                               "decides: durable workspace watch upsert and metadata update",
+	"agentwatches.go:pollGitHubCIWatch":                                                                   "decides: PR check-run and review snapshot updates and expired GitHub watch cleanup",
+	"agentwatches.go:settleWorkspaceWatchWithChecks":                                                      "decides: durable workspace watch settlement and system event delivery",
+	"agentwatches.go:updateWatchPollState":                                                                "decides: durable workspace watch next poll timestamp and snapshot state",
 	"vocabularywrite.go:clearGroupQuarantine":                                                             "decides: a package's quarantine mark lifted",
 }
 

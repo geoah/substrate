@@ -24,6 +24,7 @@ import (
 // carry history from the column into the properties.
 var bodyLiteralAllowed = map[string]string{
 	"workspacegithub.go":  "a GitHub pull request body in the approved tool arguments",
+	"agentwatches.go":     "GitHub review and comment bodies returned by workspace_ci",
 	"webhooks.go":         "a webhook request's body",
 	"webhooksignature.go": "a webhook request's body",
 	"conversion_0004_move_body_into_properties.go":                "the step that moved it",

@@ -268,3 +268,128 @@ it("shows repository binding and runtime pills on connected sandbox rows", async
   expect(screen.getByText("Agent Substrate")).toBeTruthy()
   expect(screen.getByText("team/project@main · pkg/service")).toBeTruthy()
 })
+
+it("expands an inline approval card on Review & decide and manages active watches on rev 13", async () => {
+  const held = {
+    thread,
+    agent,
+    state: "pending",
+    arguments: { script: "echo inline-review-script" },
+  }
+  const calls: Array<{ url: string; method: string; body?: string }> = []
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "https://example.test")
+      const method = init?.method ?? "GET"
+      calls.push({
+        url: url.pathname + url.search,
+        method,
+        body: init?.body ? String(init.body) : undefined,
+      })
+      if (url.pathname.endsWith("server.json")) {
+        return Response.json({ features: [{ name: "agents", revision: 13 }] })
+      }
+      if (method === "PATCH") {
+        return Response.json({ id: "w1", version: 8 })
+      }
+      if (url.pathname.includes("/approval/real")) {
+        return Response.json({
+          id: "real",
+          kind: `${LLM_PACKAGE}/approval`,
+          version: 4,
+          properties: {
+            ...held,
+            mcp: { server, sandbox: true, tool: "run_script" },
+          },
+          updatedAt: "2026-12-13T13:45:00Z",
+        })
+      }
+      const kind = JSON.parse(url.searchParams.get("filter") ?? "{}")
+        .kinds[0].split("/")
+        .pop()
+      if (kind === "approval") {
+        return Response.json({
+          records: [
+            {
+              id: "real",
+              version: 4,
+              properties: {
+                ...held,
+                mcp: { server, sandbox: true, tool: "run_script" },
+              },
+              updatedAt: "2026-12-13T13:45:00Z",
+            },
+          ],
+          head: 1,
+        })
+      }
+      if (kind === "watch") {
+        return Response.json({
+          records: [
+            {
+              id: "w1",
+              version: 7,
+              properties: {
+                kind: "githubci",
+                state: "active",
+                agent,
+                server,
+                rootThread: thread,
+                repository: "acme/widgets",
+                prNumber: 42,
+                prUrl: "https://github.com/acme/widgets/pull/42",
+                lastSummary: "Waiting on build",
+              },
+              updatedAt: "2026-12-13T13:45:00Z",
+            },
+          ],
+          head: 1,
+        })
+      }
+      return Response.json({ records: [], head: 1 })
+    }
+  )
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <SandboxesPage />
+    </QueryClientProvider>
+  )
+
+  const reviewBtn = await screen.findByRole("button", {
+    name: "Review & decide",
+  })
+  expect(screen.queryByText("echo inline-review-script")).toBeNull()
+  fireEvent.click(reviewBtn)
+  expect(await screen.findByText("echo inline-review-script")).toBeTruthy()
+  expect(screen.getByRole("button", { name: "Hide review" })).toBeTruthy()
+
+  const watchesRegion = within(
+    screen.getByRole("region", { name: "Active watches" })
+  )
+  expect(watchesRegion.getByText("Pull request CI")).toBeTruthy()
+  expect(watchesRegion.getByText("Waiting on build")).toBeTruthy()
+  expect(
+    watchesRegion.getByRole("link", { name: /PR #42/ }).getAttribute("href")
+  ).toBe("https://github.com/acme/widgets/pull/42")
+  fireEvent.click(watchesRegion.getByRole("button", { name: "Cancel" }))
+  await vi.waitFor(() =>
+    expect(calls.some((c) => c.method === "PATCH")).toBe(true)
+  )
+  const patch = calls.find((c) => c.method === "PATCH")
+  expect(patch?.url).toContain("/llm/watch/w1")
+  expect(JSON.parse(patch?.body ?? "{}")).toEqual({
+    properties: { cancelRequested: true },
+    ifVersion: 7,
+  })
+
+  // Below revision 13, SandboxesPage must not request llm/watch.
+  cleanup()
+  const oldCalls = show({}, 12)
+  expect(await screen.findByText(/No work recorded/)).toBeTruthy()
+  expect(oldCalls.some((u) => u.search.includes("/watch"))).toBe(false)
+})

@@ -78,6 +78,7 @@ import { Composer } from "@/components/agent/composer"
 import { DesktopSessions } from "@/components/agent/desktop-sessions"
 import { ThreadHeading } from "@/components/agent/thread-heading"
 import { ContextChips, Transcript } from "@/components/agent/transcript"
+import { WorkspaceStatusBar } from "@/components/agent/workspace-status-bar"
 import { Pill } from "@/components/identity/pill"
 import { Button } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
@@ -130,6 +131,7 @@ import {
   TurnFailedError,
   threadMessagesQueryOptions,
   transcriptOrder,
+  WORKSPACE_WATCH_REVISION,
   type AgentEvent,
   type AgentResult,
   type ChatHandle,
@@ -166,7 +168,12 @@ import {
   type TurnView,
 } from "@/lib/api/transcript"
 import { ApiError, type SubstrateRecord } from "@/lib/api/types"
-import { APPROVAL_KIND, MCP_SERVER_KIND } from "@/lib/core-kinds"
+import {
+  APPROVAL_KIND,
+  MCP_SERVER_KIND,
+  TASK_KIND,
+  WATCH_KIND,
+} from "@/lib/core-kinds"
 import {
   chooseRunsOn,
   modelAvailable,
@@ -1040,20 +1047,32 @@ export function Conversation({
   // Invalidate the thread record, lists, approvals and this thread's
   // messages rather than every message query across the app: a turn that
   // settles through a path this page did not drive must still be read.
+  const watchesEnabled = hasFeature(
+    discovery.data,
+    "agents",
+    WORKSPACE_WATCH_REVISION
+  )
+  const pinnedEnvId = refId(threadRecord?.properties.environment) ?? ""
   const liveInvalidate = useMemo<QueryKey[]>(() => {
     if (!current) return []
     return [
       ["records", [APPROVAL_KIND]],
+      ["records", [TASK_KIND]],
+      ...(watchesEnabled ? [["records", [WATCH_KIND]]] : []),
       [...THREAD_LISTS_KEY],
       ["record", CORE_AUTHORITY, LLM_PACKAGE_NAME, "thread", current],
       threadMessagesQueryOptions(current).queryKey,
     ]
-  }, [current])
+  }, [current, watchesEnabled])
   useLiveRecords(
     current
-      ? voiceActive
-        ? [APPROVAL_KIND, `${LLM_PACKAGE}/thread`, `${LLM_PACKAGE}/message`]
-        : [APPROVAL_KIND, `${LLM_PACKAGE}/thread`]
+      ? [
+          APPROVAL_KIND,
+          `${LLM_PACKAGE}/thread`,
+          TASK_KIND,
+          ...(watchesEnabled ? [WATCH_KIND] : []),
+          ...(voiceActive ? [`${LLM_PACKAGE}/message`] : []),
+        ]
       : [],
     liveInvalidate
   )
@@ -2652,6 +2671,18 @@ export function Conversation({
               {current &&
                 hasFeature(discovery.data, "agents", DESKTOP_STOP_REVISION) && (
                   <DesktopSessions thread={current} />
+                )}
+              {current &&
+                hasFeature(
+                  discovery.data,
+                  "agents",
+                  CHAT_AUTONOMY_REVISION
+                ) && (
+                  <WorkspaceStatusBar
+                    thread={current}
+                    environmentId={pinnedEnvId || undefined}
+                    watchesEnabled={watchesEnabled}
+                  />
                 )}
               {keylessBanner && (
                 <div className="px-3.5 pt-2 sm:px-4 md:px-6">

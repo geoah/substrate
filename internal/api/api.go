@@ -392,6 +392,7 @@ func New(cfg Config) http.Handler {
 	// bearer header). A GET falls through to the SPA like /login does.
 	r.Post("/webhooks/{repository}/{trigger}", h.postWebhook)
 	r.Post("/webhooks/{repository}/{trigger}/{key}", h.postWebhook)
+	r.Post("/webhooks/sandbox/{repository}/{watch}", h.postSandboxWatchWebhook)
 	// What the repositories here publish (decision record 0291), bearer-less
 	// and outside /api for the same reason: another server reads it by the
 	// address the authority's `_substrate` record names.

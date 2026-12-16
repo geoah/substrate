@@ -285,3 +285,98 @@ it("shows where a decided call ended, and offers nothing", async () => {
   expect(screen.getByText("google answered HTTP 403")).toBeTruthy()
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
 })
+
+it("renders the structured diff viewer and publish CTA for sandbox workspace_publish", async () => {
+  const review = [
+    "Repository acme/widgets",
+    "Base main at 0123456789abcdef0123456789abcdef01234567",
+    "Branch substrate/task123",
+    "Revision 3",
+    "Verified true",
+    "Check output SHA-256 " + "c".repeat(64),
+    "",
+    'File "src/app.ts" (100644 to 100644)',
+    "@@ -1,1 +1,2 @@",
+    '  "const x = 1"',
+    '+ "const unsafe = \\"<script>alert(1)</script>\\""',
+  ].join("\n")
+  serve(
+    approval("pending", {
+      function: undefined,
+      tool: "coder_workspace_publish",
+      mcp: {
+        server: { ref: "substrate.reamde.dev/llm/mcpserver/worker-1" },
+        sandbox: true,
+        tool: "workspace_publish",
+      },
+      arguments: {
+        task: "task123",
+        revision: 3,
+        title: "Add widget safety check",
+        body: "**Checked** locally",
+        review,
+      },
+    })
+  )
+  renderCard()
+  expect(await screen.findByText("acme/widgets")).toBeTruthy()
+  expect(screen.getByText("src/app.ts")).toBeTruthy()
+  expect(screen.getByText("Add widget safety check")).toBeTruthy()
+  expect(screen.getByText("Checked").tagName).toBe("STRONG")
+  expect(screen.getByRole("button", { name: "Open pull request" })).toBeTruthy()
+  const injected = screen.getByText(
+    (_, el) =>
+      el?.tagName === "TD" &&
+      el.textContent?.trim() === 'const unsafe = "<script>alert(1)</script>"'
+  )
+  expect(injected.querySelector("script")).toBeNull()
+})
+
+it("shows a PR link on decided sandbox workspace_publish and Background pill on background exec", async () => {
+  serve(
+    approval("done", {
+      function: undefined,
+      mcp: {
+        server: { ref: "substrate.reamde.dev/llm/mcpserver/worker-1" },
+        sandbox: true,
+        tool: "workspace_publish",
+      },
+      arguments: { task: "task123", revision: 3 },
+      output: JSON.stringify({
+        answer: {
+          number: 42,
+          url: "https://github.com/acme/widgets/pull/42",
+        },
+      }),
+    })
+  )
+  renderCard()
+  const prLink = await screen.findByRole("link", { name: /PR #42/ })
+  expect(prLink.getAttribute("href")).toBe(
+    "https://github.com/acme/widgets/pull/42"
+  )
+
+  cleanup()
+  serve(
+    approval("pending", {
+      function: undefined,
+      mcp: {
+        server: { ref: "substrate.reamde.dev/llm/mcpserver/worker-1" },
+        sandbox: true,
+        tool: "workspace_exec",
+      },
+      arguments: {
+        task: "task123",
+        revision: 4,
+        command: "go test ./...",
+        background: true,
+      },
+    })
+  )
+  renderCard()
+  expect(
+    await screen.findByText("Background", { selector: '[data-slot="pill"]' })
+  ).toBeTruthy()
+  expect(screen.getByRole("button", { name: "Run command" })).toBeTruthy()
+  expect(screen.getByText("go test ./...")).toBeTruthy()
+})

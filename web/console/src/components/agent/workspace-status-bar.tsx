@@ -1,0 +1,201 @@
+import { useState } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
+
+import { ExternalLink } from "@/components/external-link"
+import { Pill } from "@/components/identity/pill"
+import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
+import { Spinner } from "@/components/ui/spinner"
+import {
+  cancelWorkspaceWatch,
+  environmentsQueryOptions,
+  threadTasksQueryOptions,
+  threadWatchesQueryOptions,
+} from "@/lib/api/agents"
+import { readReference, type SubstrateRecord } from "@/lib/api/types"
+import { taskStatus, watchKindLabel, watchStatus } from "@/lib/sandbox"
+import { refId } from "@/lib/tools"
+import { safeHttpsUrl } from "@/lib/workspace-diff"
+
+function prLinkFromWatch(watch: SubstrateRecord) {
+  const url = safeHttpsUrl(watch.properties.prUrl)
+  const num = watch.properties.prNumber
+  if (!url || typeof num !== "number" || !Number.isInteger(num) || num <= 0) {
+    return null
+  }
+  return { number: num, url }
+}
+
+function repoBadgeLabel(
+  envRecord: SubstrateRecord | undefined,
+  watchRecord: SubstrateRecord | undefined
+): string {
+  const repo =
+    typeof envRecord?.properties.repository === "string" &&
+    envRecord.properties.repository
+      ? envRecord.properties.repository
+      : typeof watchRecord?.properties.repository === "string"
+        ? watchRecord.properties.repository
+        : ""
+  if (!repo) return ""
+  const base =
+    typeof envRecord?.properties.base === "string" && envRecord.properties.base
+      ? envRecord.properties.base
+      : typeof watchRecord?.properties.base === "string"
+        ? watchRecord.properties.base
+        : ""
+  return base ? `${repo}@${base}` : repo
+}
+
+export function WorkspaceStatusBar({
+  thread,
+  environmentId,
+  watchesEnabled = false,
+}: {
+  thread: string
+  environmentId?: string
+  watchesEnabled?: boolean
+}) {
+  const client = useQueryClient()
+  const [cancelingId, setCancelingId] = useState<string | null>(null)
+  const [cancelError, setCancelError] = useState<string | null>(null)
+
+  const tasks = useQuery(threadTasksQueryOptions(thread))
+  const watches = useQuery(threadWatchesQueryOptions(thread, watchesEnabled))
+  const environments = useQuery(
+    environmentsQueryOptions(Boolean(environmentId))
+  )
+
+  const taskRecords = tasks.data?.records ?? []
+  const latestTask =
+    taskRecords.find((r) => Boolean(readReference(r.properties.workspace))) ??
+    taskRecords[0]
+  const watchRecords = watches.data?.records ?? []
+  const activeWatches = watchRecords.filter(
+    (w) => w.properties.state === "active"
+  )
+
+  if (!latestTask && activeWatches.length === 0) return null
+
+  const envRecord = environmentId
+    ? environments.data?.records.find((r) => r.id === environmentId)
+    : undefined
+  const repoLabel = repoBadgeLabel(
+    envRecord,
+    activeWatches[0] ?? watchRecords[0]
+  )
+  const prLink =
+    watchRecords.map(prLinkFromWatch).find((item) => item !== null) ?? null
+
+  const phaseInfo = latestTask ? taskStatus(latestTask.properties.phase) : null
+  const revision =
+    typeof latestTask?.properties.revision === "number"
+      ? latestTask.properties.revision
+      : undefined
+
+  async function cancelWatch(watch: SubstrateRecord) {
+    setCancelingId(watch.id)
+    setCancelError(null)
+    try {
+      await cancelWorkspaceWatch(watch.id, watch.version)
+      await client.invalidateQueries()
+    } catch (err) {
+      setCancelError(err instanceof Error ? err.message : String(err))
+      void client.invalidateQueries()
+    } finally {
+      setCancelingId(null)
+    }
+  }
+
+  return (
+    <div
+      data-slot="workspace-status-bar"
+      className="px-3.5 pt-2 sm:px-4 md:px-6"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-panel/70 px-3 py-1.5 text-[12.5px]">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {repoLabel && (
+            <span className="font-mono text-xs text-foreground">
+              {repoLabel}
+            </span>
+          )}
+          {phaseInfo && (
+            <Pill
+              tone={phaseInfo[1]}
+              live={latestTask?.properties.phase === "checking"}
+            >
+              {phaseInfo[0]}
+            </Pill>
+          )}
+          {revision !== undefined && (
+            <span className="font-mono text-xs text-muted-foreground">
+              rev {revision}
+            </span>
+          )}
+          {prLink && (
+            <ExternalLink
+              href={prLink.url}
+              className="text-xs font-medium text-primary-text hover:underline"
+            >
+              PR #{prLink.number}
+            </ExternalLink>
+          )}
+          {activeWatches.map((w) => {
+            const p = w.properties
+            const cancelRequested = p.cancelRequested === true
+            const [wLabel, wTone] = watchStatus(p.state, cancelRequested)
+            const summary =
+              typeof p.lastSummary === "string" ? p.lastSummary : ""
+            const busy = cancelingId === w.id || cancelRequested
+            return (
+              <span
+                key={w.id}
+                className="inline-flex min-w-0 flex-wrap items-center gap-1.5"
+              >
+                <Pill
+                  tone={wTone}
+                  live={p.state === "active" && !cancelRequested}
+                >
+                  {watchKindLabel(p.kind)} · {wLabel}
+                </Pill>
+                {summary && (
+                  <span className="max-w-xs truncate text-muted-foreground">
+                    {summary}
+                  </span>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-2 text-xs"
+                  disabled={busy}
+                  aria-label={`Cancel ${watchKindLabel(p.kind)}`}
+                  onClick={() => void cancelWatch(w)}
+                >
+                  {cancelingId === w.id && <Spinner className="size-3" />}
+                  {cancelRequested ? "Canceling…" : "Cancel"}
+                </Button>
+              </span>
+            )
+          })}
+          {!repoLabel && latestTask && (
+            <span className="font-mono text-xs text-muted-foreground">
+              {refId(latestTask.properties.workspace) ?? latestTask.id}
+            </span>
+          )}
+        </div>
+        <Link
+          to="/sandboxes"
+          className="shrink-0 text-xs font-medium text-primary-text hover:underline"
+        >
+          Sandboxes
+        </Link>
+      </div>
+      {cancelError && (
+        <Callout tone="bad" size="compact" className="mt-1.5">
+          Couldn’t cancel watch: {cancelError}
+        </Callout>
+      )}
+    </div>
+  )
+}

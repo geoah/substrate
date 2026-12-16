@@ -359,12 +359,15 @@ var featureTable = []feature{
 	// Revision 11 adds chat review modes, thread tasks and connection grants.
 	// Revision 12 adds per-session model, reasoningEffort, environment,
 	// accounts allowlist, and thread handoff.
-	{name: "agents", stability: substrate.StabilityExperimental, revision: 12, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 13 adds durable workspace watches and the signed sandbox watch
+	// completion webhook.
+	{name: "agents", stability: substrate.StabilityExperimental, revision: 13, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
 		"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
 		"POST /api/v1/substrate.reamde.dev/llm/thread/{id}/stop",
 		"POST /api/v1/substrate.reamde.dev/llm/thread/{id}/continue",
+		"POST /webhooks/sandbox/{repository}/{watch}",
 	}},
 	// The MCP door (decision 0230): an assistant's tools over the REST verbs,
 	// experimental while the protocol's stateless revision and the tool set

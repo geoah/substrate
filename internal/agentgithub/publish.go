@@ -19,6 +19,7 @@ type PullRequest struct {
 	Branch string `json:"branch"`
 	Commit string `json:"commit"`
 	Number int    `json:"number"`
+	Merged bool   `json:"merged,omitempty"`
 }
 
 type pullBranch struct {
@@ -29,10 +30,12 @@ type pullBranch struct {
 }
 
 type pull struct {
-	Number int
-	State  string
-	Base   pullBranch
-	Head   pullBranch
+	Number   int
+	State    string
+	Merged   bool
+	MergedAt string `json:"merged_at"`
+	Base     pullBranch
+	Head     pullBranch
 }
 
 type publication struct {
@@ -321,6 +324,7 @@ func (c *Client) result(p publication, got pull) (PullRequest, error) {
 	return PullRequest{
 		URL:   fmt.Sprintf("https://github.com/%s/pull/%d", c.repository, got.Number),
 		State: got.State, Branch: p.branch, Commit: got.Head.SHA, Number: got.Number,
+		Merged: got.Merged || got.MergedAt != "",
 	}, nil
 }
 

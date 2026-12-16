@@ -47,7 +47,12 @@ export interface ApprovalView {
   mcp?: { server: string; tool: string; sandbox?: boolean }
   /** The thread whose agent asked, when it is not the conversation. */
   requestedIn?: string
+  thread?: string
   arguments: ApprovalArgument[]
+  rawArguments?: Record<string, unknown>
+  output?: string
+  updatedAt?: string
+  finishedAt?: string
   error?: string
 }
 
@@ -109,6 +114,7 @@ export function approvalViewOf(record: SubstrateRecord): ApprovalView {
   const requestedIn = p.requestedIn
     ? referentId(p.requestedIn, `${LLM_PACKAGE}/thread`)
     : ""
+  const thread = p.thread ? referentId(p.thread, `${LLM_PACKAGE}/thread`) : ""
   const mcp =
     p.mcp && typeof p.mcp === "object"
       ? (p.mcp as Record<string, unknown>)
@@ -125,6 +131,7 @@ export function approvalViewOf(record: SubstrateRecord): ApprovalView {
       ? { mcp: { server, tool: mcp.tool, sandbox: mcp.sandbox === true } }
       : {}),
     ...(requestedIn ? { requestedIn } : {}),
+    ...(thread ? { thread } : {}),
     arguments: Object.entries(args)
       .filter(([, v]) => v !== undefined)
       .map(([name, v]) => ({
@@ -132,6 +139,12 @@ export function approvalViewOf(record: SubstrateRecord): ApprovalView {
         label: argumentLabel(name),
         value: argumentText(v),
       })),
+    ...(Object.keys(args).length > 0 ? { rawArguments: args } : {}),
+    ...(typeof p.output === "string" && p.output ? { output: p.output } : {}),
+    ...(record.updatedAt ? { updatedAt: record.updatedAt } : {}),
+    ...(typeof p.finishedAt === "string" && p.finishedAt
+      ? { finishedAt: p.finishedAt }
+      : {}),
     ...(typeof p.error === "string" && p.error ? { error: p.error } : {}),
   }
 }

@@ -1,0 +1,160 @@
+# Durable background watch on an asynchronous sandbox build/check/exec or a
+# GitHub pull request's CI checks and reviews, written by the engine alone and
+# polled or resumed across server restarts while holders remain valid.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/llm/watch
+data:
+  authority: substrate.reamde.dev
+  package: llm
+  description: >-
+    A durable watch over a running background sandbox operation or GitHub
+    pull request CI and reviews, notifying its conversation when it settles
+    or changes state.
+  version: 1
+  purpose: internal
+  names:
+    singular: watch
+  displayTemplate: "{kind} {state}"
+  indices:
+    - properties:
+        - state
+        - nextCheckAt
+  properties:
+    heldTo:
+      type: object
+      writer: system
+      description: whose rules hold this watch, written by the engine
+      fields:
+        onBehalfOf:
+          type: reference
+          kind: substrate.reamde.dev/core/actor
+          description: the person the watch acts for
+        continuedBy:
+          type: reference
+          kind: substrate.reamde.dev/core/actor
+          repeated: true
+          description: each person or app that continued the work
+        tokens:
+          type: reference
+          kind: substrate.reamde.dev/core/token
+          repeated: true
+          description: the tokens the work was started and continued with
+    thread:
+      type: reference
+      kind: substrate.reamde.dev/llm/thread
+      required: true
+      description: the thread notified when this watch settles or changes
+        state
+    rootThread:
+      type: reference
+      kind: substrate.reamde.dev/llm/thread
+      required: true
+      description: the root conversation thread owning this watch
+    agent:
+      type: reference
+      kind: substrate.reamde.dev/core/agent
+      required: true
+      description: the agent that started this watched operation
+    task:
+      type: reference
+      kind: substrate.reamde.dev/llm/task
+      description: the task record updated when this watch settles
+    environment:
+      type: reference
+      kind: substrate.reamde.dev/llm/environment
+      description: the environment record bound when this watch started
+    server:
+      type: reference
+      kind: substrate.reamde.dev/llm/mcpserver
+      description: the MCP server serving this watch
+    kind:
+      type: enum
+      required: true
+      values:
+        - value: sandboxcheck
+          label: Sandbox check
+        - value: sandboxexec
+          label: Sandbox command
+        - value: githubci
+          label: GitHub CI
+      description: what asynchronous target this watch tracks
+    remoteTask:
+      type: string
+      required: true
+      description: the 32-hex worker task identifier
+    revision:
+      type: int
+      required: true
+      description: the workspace revision bound to this watch
+    repository:
+      type: string
+      description: the owner/repo tracked by this watch
+    base:
+      type: string
+      description: the target base branch tracked by this watch
+    baseSha:
+      type: string
+      description: the base commit SHA associated with this watch
+    headSha:
+      type: string
+      description: the head commit SHA associated with a GitHub PR watch
+    prNumber:
+      type: int
+      description: the pull request number when watching GitHub CI or reviews
+    prUrl:
+      type: string
+      description: the pull request URL when watching GitHub CI or reviews
+    includeReviews:
+      type: bool
+      description: whether GitHub polls include PR reviews and comments
+    watchMode:
+      type: enum
+      values:
+        - ci
+        - reviews
+        - all
+      description: which GitHub events wake the conversation
+    state:
+      type: enum
+      required: true
+      values:
+        - active
+        - completed
+        - failed
+        - canceled
+        - expired
+      description: whether this watch is active or settled
+    cancelRequested:
+      type: bool
+      description: true when the owner or thread stop requested cancellation
+    lastSummary:
+      type: text
+      description: latest concise status summary observed by this watch
+    lastFingerprint:
+      type: string
+      description: SHA-256 digest of the last normalized status snapshot
+    lastChecks:
+      type: json
+      description: latest normalized CI check and review counts
+    callbackSecretRef:
+      type: secret
+      writer: system
+      description: sealed reference to the HMAC secret authenticating sandbox
+        callbacks
+    nextCheckAt:
+      type: datetime
+      description: earliest RFC 3339 instant for the next poll pass
+    expiresAt:
+      type: datetime
+      required: true
+      description: RFC 3339 instant when this watch stops polling
+    attempts:
+      type: int
+      description: number of polls attempted for this watch
+    error:
+      type: text
+      description: failure message when the watch fails or cannot be verified
+    finishedAt:
+      type: datetime
+      description: RFC 3339 instant when this watch settled

@@ -47,6 +47,7 @@ import (
 
 type options struct {
 	workspaceGitHub       *workspaceGrant
+	publicURL             string
 	outsideCode           string
 	unconfinedOutsideCode bool
 	kindsFS               fs.FS
@@ -367,6 +368,11 @@ type options struct {
 // Option configures Open.
 type Option func(*options)
 
+// WithPublicURL configures this server's public base URL for callbacks.
+func WithPublicURL(url string) Option {
+	return func(o *options) { o.publicURL = strings.TrimRight(strings.TrimSpace(url), "/") }
+}
+
 // WithKindsFS loads the shipped schema manifests from fsys (every .yaml
 // document under it, recursively).
 func WithKindsFS(fsys fs.FS) Option { return func(o *options) { o.kindsFS = fsys } }
@@ -622,6 +628,7 @@ func WithTestLiveDialer(fn live.DialFactory) Option {
 
 type service struct {
 	workspaceGitHub       *workspaceGrant
+	publicURL             string
 	outsideCode           string
 	unconfinedOutsideCode bool
 	dsn                   string
@@ -1308,6 +1315,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		shippedModels:    shippedModelIDs(shippedRecords),
 		bulkSeed:         !o.perRecordSeed,
 		log:              o.log,
+		publicURL:        o.publicURL,
 		bg:               newBackground(),
 		datasets:         map[string]*dataset{},
 		opening:          map[string]chan struct{}{},
