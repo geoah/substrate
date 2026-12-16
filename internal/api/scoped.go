@@ -1542,6 +1542,14 @@ func (s *scopedDataset) ProcessScheduledActions(context.Context) (int, error) {
 	return 0, errScope("scheduled actions")
 }
 
+func (s *scopedDataset) ProcessWorkspaceWatches(context.Context) (int, error) {
+	return 0, errScope("workspace watches")
+}
+
+func (s *scopedDataset) TriggerWorkspaceWatch(context.Context, string, string, string, []byte) error {
+	return errScope("workspace watches")
+}
+
 // PutBlob stores bytes for a grant that writes a kind declaring a blob-ref
 // property, which is where such a write finds them (docs/plans/app-setup.md).
 // The answer is the digest and size of what the app sent and the name and

@@ -131,6 +131,7 @@ var routeList = map[string]access{
 	"DELETE /tokens/{id}":                                                    accessRules,
 	"POST /totp":                                                             accessPublic,
 	"POST /totp/enroll":                                                      accessPublic,
+	"POST /webhooks/sandbox/{repository}/{watch}":                            accessPublic,
 	"POST /webhooks/{repository}/{trigger}":                                  accessPublic,
 	"POST /webhooks/{repository}/{trigger}/{key}":                            accessPublic,
 }

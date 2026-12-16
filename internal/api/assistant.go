@@ -422,6 +422,14 @@ func (a *assistantDataset) ProcessScheduledActions(context.Context) (int, error)
 	return 0, errAssistant("the scheduled action dispatcher")
 }
 
+func (a *assistantDataset) ProcessWorkspaceWatches(context.Context) (int, error) {
+	return 0, errAssistant("workspace watches")
+}
+
+func (a *assistantDataset) TriggerWorkspaceWatch(context.Context, string, string, string, []byte) error {
+	return errAssistant("workspace watches")
+}
+
 // StartOAuth begins a provider account's connect flow, whose consent URL
 // carries the flow's credential and is the owner's to open in their browser.
 func (a *assistantDataset) StartOAuth(context.Context, substrate.Actor, string) (string, error) {

@@ -2448,6 +2448,20 @@ sub-agents, host calls, and approvals), while `reasoningEffort` may be changed
 between idle turns. In the console, open threads can also trigger **Continue
 with agent** to hand context off into a new session.
 
+### Durable workspace watches
+
+Starting at `agents` revision 13, background sandbox checks
+(`workspace_check(background: true)`), background sandbox commands
+(`workspace_exec(background: true)`), and PR CI/review monitoring
+(`workspace_ci(watch: true)`) create `llm/watch` records held to the caller's
+holders (`heldTo`). Sandbox completion webhooks arrive at
+`POST /webhooks/sandbox/{repository}/{watch}` signed with HMAC-SHA256 and
+trigger authoritative status reconciliation before delivering a system message to
+the thread. Owners can request cancellation by patching `{cancelRequested: true}`
+onto the `llm/watch` record; stopping a thread via
+`POST /api/v1/substrate.reamde.dev/llm/thread/{id}/stop` also cancels active
+watches on that thread.
+
 ### A message with its own id
 
 A chat body may name the id of its own message

@@ -201,6 +201,7 @@
   "substrate.reamde.dev/llm/task": "all",
   "substrate.reamde.dev/llm/thread": "all",
   "substrate.reamde.dev/llm/threadmark": "all",
+  "substrate.reamde.dev/llm/watch": "all",
   "substrate.reamde.dev/llm/workspace": "all",
   "substrate.reamde.dev/observations/metric": "all",
   "substrate.reamde.dev/observations/observation": "all",

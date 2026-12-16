@@ -177,6 +177,57 @@ func (h *handler) postWebhook(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, substrate.WebhookAccepted{Fire: fid})
 }
 
+const maxSandboxWatchWebhookBody = 8 << 10
+
+func (h *handler) postSandboxWatchWebhook(w http.ResponseWriter, r *http.Request) {
+	clear := bodyDeadline(w, webhookInlineDeadline)
+	defer clear()
+	named, watchID := pathParam(r, "repository"), pathParam(r, "watch")
+	ctx := r.Context()
+	repository, err := h.svc.RepositoryIDOf(ctx, named)
+	if err != nil {
+		w.Header().Set("Connection", "close")
+		refuseUnread(w, r, err)
+		return
+	}
+	if watchID == "" {
+		w.Header().Set("Connection", "close")
+		refuseUnread(w, r, substrate.ErrNotFound)
+		return
+	}
+	ds, err := h.svc.Dataset(ctx, repository)
+	if err != nil {
+		w.Header().Set("Connection", "close")
+		refuseUnread(w, r, err)
+		return
+	}
+	select {
+	case webhookSem <- struct{}{}:
+		defer func() { <-webhookSem }()
+	default:
+		w.Header().Set("Connection", "close")
+		writeUnavailable(w, time.Second, "webhook door is busy, retry")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxSandboxWatchWebhookBody+1))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, codeBadRequest, "unreadable watch callback body")
+		return
+	}
+	if len(body) > maxSandboxWatchWebhookBody {
+		writeError(w, http.StatusRequestEntityTooLarge, codeBadRequest, "watch callback body exceeds 8 KiB")
+		return
+	}
+	clear()
+	ts := r.Header.Get("X-Substrate-Watch-Timestamp")
+	sig := r.Header.Get("X-Substrate-Watch-Signature")
+	if err := ds.TriggerWorkspaceWatch(ctx, watchID, ts, sig, body); err != nil {
+		writeWebhookError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+}
+
 // refuseUnread answers a refusal the door makes before it takes a slot. While
 // every slot is held, a 404 here answers as the busy door does: a keyless
 // signed trigger reaches the slot and gets the busy 503, so a missing one

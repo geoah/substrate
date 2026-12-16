@@ -61,7 +61,8 @@ data:
   # Version 15 adds sonioxomnio liveWire and the llm/agentvoice override kind.
   # Version 16 adds repository and GitHub metadata on environments plus
   # session configuration overrides on threads.
-  version: 16
+  # Version 17 adds durable async workspace watches (`llm/watch`).
+  version: 17
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

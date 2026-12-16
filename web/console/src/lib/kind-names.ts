@@ -205,6 +205,7 @@ const WORDS = new Set([
   "view",
   "visit",
   "voice",
+  "watch",
   "web",
   "workflow",
   "workspace",

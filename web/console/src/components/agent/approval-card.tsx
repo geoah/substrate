@@ -11,7 +11,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { ShieldQuestionIcon } from "lucide-react"
 
+import { ExternalLink } from "@/components/external-link"
 import { ResolvedBy } from "@/components/agent/resolved-by"
+import { WorkspaceDiffViewer } from "@/components/agent/workspace-diff-viewer"
+import { CopyButton } from "@/components/identity/copy-button"
+import { Pill } from "@/components/identity/pill"
 import { StateBadge } from "@/components/identity/state-badge"
 import { StageTag } from "@/components/nav/stage-tag"
 import { Button } from "@/components/ui/button"
@@ -35,6 +39,10 @@ import { recordQueryOptions } from "@/lib/api/records"
 import { sandboxAction } from "@/lib/sandbox"
 import { refId } from "@/lib/tools"
 import { APPROVAL_KIND } from "@/lib/core-kinds"
+import {
+  parsePublishedPullRequest,
+  parseWorkspaceReview,
+} from "@/lib/workspace-diff"
 
 const CARD =
   "flex flex-col gap-2.5 rounded-surface border border-border-strong bg-background px-3.5 py-3 text-sm"
@@ -68,6 +76,16 @@ function reviewFor(view: ApprovalView) {
       return {
         button: "Approve action",
         note: "Approve only this action in the displayed session. Check the target and exact input. Never approve typing passwords or secrets.",
+      }
+    case "workspace_publish":
+      return {
+        button: "Open pull request",
+        note: "Review the exact diff and target branch below before opening or updating this pull request.",
+      }
+    case "workspace_exec":
+      return {
+        button: "Run command",
+        note: "Runs the exact command below inside the sandbox working copy without changing check verification.",
       }
   }
   return undefined
@@ -156,28 +174,91 @@ export function ApprovalCard({ id }: { id: string }) {
       ? firstSentence(fn.data.properties.description)
       : ""
 
-  const argumentsList = view.arguments.length > 0 && (
-    <dl className="grid grid-cols-[minmax(5rem,max-content)_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg bg-panel px-3 py-2 text-[13px]">
-      {view.arguments.map((a) => (
-        <div key={a.name} className="contents">
-          <dt className="text-muted-foreground">{a.label}</dt>
-          <dd className="max-h-48 min-w-0 overflow-y-auto [overflow-wrap:anywhere] whitespace-pre-wrap">
-            {view.mcp &&
-            (review || ["script", "review", "command"].includes(a.name)) ? (
-              <code className="font-mono whitespace-pre-wrap">
-                {review &&
-                view.mcp.tool === "desktop_action" &&
-                ["text", "label"].includes(a.name)
-                  ? JSON.stringify(a.value)
-                  : a.value}
-              </code>
-            ) : (
-              a.value
-            )}
-          </dd>
-        </div>
-      ))}
-    </dl>
+  const rawArgs = view.rawArguments
+  const rawReviewText =
+    view.mcp?.sandbox &&
+    view.mcp.tool === "workspace_publish" &&
+    typeof rawArgs?.review === "string"
+      ? rawArgs.review
+      : ""
+  const parsedReview = rawReviewText
+    ? parseWorkspaceReview(rawReviewText)
+    : null
+  const prTitle =
+    typeof rawArgs?.title === "string" && rawArgs.title
+      ? rawArgs.title
+      : undefined
+  const prBody =
+    typeof rawArgs?.body === "string" && rawArgs.body ? rawArgs.body : undefined
+  const publishedPR =
+    view.mcp?.sandbox &&
+    view.mcp.tool === "workspace_publish" &&
+    view.state === "done"
+      ? parsePublishedPullRequest(view.output)
+      : null
+  const isBackgroundSandboxCall =
+    Boolean(view.mcp?.sandbox) &&
+    ["workspace_exec", "workspace_check", "workspace_run"].includes(
+      view.mcp?.tool ?? ""
+    ) &&
+    rawArgs?.background === true
+  const isCopyableCommandTool =
+    Boolean(view.mcp?.sandbox) &&
+    ["workspace_exec", "workspace_check", "workspace_run"].includes(
+      view.mcp?.tool ?? ""
+    )
+  const displayArgs = parsedReview
+    ? view.arguments.filter(
+        (a) => a.name !== "review" && a.name !== "title" && a.name !== "body"
+      )
+    : view.arguments
+
+  const argumentsList = (displayArgs.length > 0 || parsedReview) && (
+    <div className="flex flex-col gap-2">
+      {parsedReview && (
+        <WorkspaceDiffViewer
+          review={parsedReview}
+          rawReview={rawReviewText}
+          title={prTitle}
+          body={prBody}
+        />
+      )}
+      {displayArgs.length > 0 && (
+        <dl className="grid grid-cols-[minmax(5rem,max-content)_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg bg-panel px-3 py-2 text-[13px]">
+          {displayArgs.map((a) => (
+            <div key={a.name} className="contents">
+              <dt className="text-muted-foreground">{a.label}</dt>
+              <dd className="max-h-64 min-w-0 overflow-y-auto [overflow-wrap:anywhere] whitespace-pre-wrap">
+                {isCopyableCommandTool &&
+                ["command", "script"].includes(a.name) ? (
+                  <div className="flex items-start justify-between gap-2 rounded bg-background/70 p-2">
+                    <code className="min-w-0 flex-1 font-mono whitespace-pre-wrap">
+                      {a.value}
+                    </code>
+                    <CopyButton
+                      value={a.value}
+                      label={`Copy ${a.label.toLowerCase()}`}
+                    />
+                  </div>
+                ) : view.mcp &&
+                  (review ||
+                    ["script", "review", "command"].includes(a.name)) ? (
+                  <code className="font-mono whitespace-pre-wrap">
+                    {review &&
+                    view.mcp.tool === "desktop_action" &&
+                    ["text", "label"].includes(a.name)
+                      ? JSON.stringify(a.value)
+                      : a.value}
+                  </code>
+                ) : (
+                  a.value
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
   )
   const failure = view.state === "failed" && view.error && (
     <p className="text-[12.5px] [overflow-wrap:anywhere] text-destructive">
@@ -209,6 +290,19 @@ export function ApprovalCard({ id }: { id: string }) {
       <div className="flex flex-wrap items-center gap-2 font-medium">
         <ShieldQuestionIcon className="size-4 shrink-0 text-faint" />
         <span>{HEADINGS[view.state]}</span>
+        {isBackgroundSandboxCall && (
+          <Pill tone="neutral" dot={false}>
+            Background
+          </Pill>
+        )}
+        {publishedPR && (
+          <ExternalLink
+            href={publishedPR.url}
+            className="text-xs font-medium text-primary-text hover:underline"
+          >
+            PR #{publishedPR.number}
+          </ExternalLink>
+        )}
         {!pending && (
           <StateBadge value={view.state} className="ml-auto text-[12.5px]" />
         )}

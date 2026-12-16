@@ -919,6 +919,11 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 			}
 		}
 	}
+	if sp.ty.Identity == vocabulary.KindLLMWatch && !t.exempts(vocabulary.KindLLMWatch) {
+		if err := t.guardWorkspaceWatch(sp); err != nil {
+			return nil, err
+		}
+	}
 	// Scheduled actions are created by agents solely through the core/schedule
 	// host function (agentschedule.go) and driven by the scheduler dispatcher
 	// (scheduledactions.go), while owners may pause/reschedule/cancel via REST.
@@ -1861,6 +1866,10 @@ func (t *txn) refuseInstalledPolicyWrite(kind string, op substrate.Op) error {
 	case vocabulary.KindLLMWorkspace, vocabulary.KindLLMTask, vocabulary.KindLLMArtifact:
 		if !t.exempts(kind) && (op != substrate.OpDelete || t.installedCode() || t.scoped || !substrate.IsPerson(t.actor)) {
 			return fmt.Errorf("%w: workspace history is recorded by the engine", substrate.ErrForbidden)
+		}
+	case vocabulary.KindLLMWatch:
+		if !t.exempts(kind) && !((op == substrate.OpDelete || op == substrate.OpPatch) && !t.installedCode() && !t.scoped && substrate.IsPerson(t.actor)) {
+			return fmt.Errorf("%w: workspace watches are managed by the engine", substrate.ErrForbidden)
 		}
 	}
 	if kind != vocabulary.KindRecordPatchPolicy || !t.installedCode() {

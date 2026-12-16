@@ -47,6 +47,8 @@ import {
   ENVIRONMENT_KIND,
   GRANT_KIND,
   LLM_MODEL_KIND,
+  TASK_KIND,
+  WATCH_KIND,
 } from "@/lib/core-kinds"
 
 /** The agent rows — declared agents, one per `substrate.reamde.dev/core/agent` record. */
@@ -906,6 +908,65 @@ export function grantsQueryOptions(providerId?: string, enabled = true) {
   })
 }
 
+/** Workspace tasks recorded for one conversation thread, newest first. */
+export function threadTasksQueryOptions(threadId: string, enabled = true) {
+  return queryOptions({
+    ...recordsQueryOptions({
+      kinds: [TASK_KIND],
+      filter: {
+        referencing: {
+          property: "thread",
+          ref: `${LLM_PACKAGE}/thread/${threadId}`,
+        },
+      },
+      expand: ["workspace"],
+      orderBy: "updatedAt:desc",
+      first: 20,
+    }),
+    enabled: enabled && Boolean(threadId),
+  })
+}
+
+/** Durable background watches rooted on one conversation thread, newest first. */
+export function threadWatchesQueryOptions(threadId: string, enabled = true) {
+  return queryOptions({
+    ...recordsQueryOptions({
+      kinds: [WATCH_KIND],
+      filter: {
+        referencing: {
+          property: "rootThread",
+          ref: `${LLM_PACKAGE}/thread/${threadId}`,
+        },
+      },
+      orderBy: "updatedAt:desc",
+      first: 20,
+    }),
+    enabled: enabled && Boolean(threadId),
+  })
+}
+
+/** Active durable background watches across the repository, newest first. */
+export function activeWatchesQueryOptions(enabled = true) {
+  return queryOptions({
+    ...recordsQueryOptions({
+      kinds: [WATCH_KIND],
+      filter: { properties: { state: { eq: "active" } } },
+      orderBy: "updatedAt:desc",
+      first: 50,
+    }),
+    enabled,
+  })
+}
+
+/** Ask the engine to cancel an active workspace watch and any running sandbox
+ * background command tied to it. */
+export function cancelWorkspaceWatch(watchId: string, version: number) {
+  return patchRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "watch", watchId, {
+    properties: { cancelRequested: true },
+    ifVersion: version,
+  })
+}
+
 export interface ChatRequest {
   /** Continues an existing thread; empty or absent opens one. */
   thread?: string
@@ -979,6 +1040,7 @@ export const REPLY_IN_WORDS_REVISION = 7
 export const CHAT_EFFORT_REVISION = 9
 export const CHAT_AUTONOMY_REVISION = 11
 export const CHAT_SESSION_CONFIG_REVISION = 12
+export const WORKSPACE_WATCH_REVISION = 13
 
 /** Approvals on older servers have no desktop expiry to filter on. */
 export const DESKTOP_STOP_REVISION = 10

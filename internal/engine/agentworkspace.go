@@ -33,7 +33,7 @@ func (s agentMCPServer) sandboxPermission(name string, ceiling []string) (bool, 
 	switch name {
 	case "desktop_observe", "workspace_source", "workspace_preflight", "workspace_status", "workspace_read", "workspace_search", "workspace_diff", "workspace_ci":
 		effect, approval = vocabulary.FunctionEffectRead, mcpApprovalNone
-	case "desktop_stop", "workspace_edit", "workspace_checkpoint":
+	case "desktop_stop", "workspace_edit", "workspace_checkpoint", "workspace_cancel":
 		effect, approval = vocabulary.FunctionEffectWrite, mcpApprovalNone
 	case "desktop_start", "desktop_action", "run_script", "workspace_run", "workspace_cloud", "workspace_open", "workspace_check", "workspace_exec", "workspace_publish", "workspace_close":
 	default:

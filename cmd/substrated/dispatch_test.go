@@ -372,6 +372,14 @@ func (d *dispatchDataset) ProcessScheduledActions(context.Context) (int, error) 
 	return 0, nil
 }
 
+func (d *dispatchDataset) ProcessWorkspaceWatches(context.Context) (int, error) {
+	return 0, nil
+}
+
+func (d *dispatchDataset) TriggerWorkspaceWatch(context.Context, string, string, string, []byte) error {
+	return nil
+}
+
 func (d *dispatchDataset) calls() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()

@@ -850,6 +850,7 @@ func (ds *dataset) StopAgentTurn(ctx context.Context, actor substrate.Actor, thr
 	// A stop of the thread stops its background jobs too, turn or none
 	// (decision record 0200).
 	stopped := ds.jobs.stop(threadID, actor)
+	ds.cancelThreadWatches(ctx, threadID)
 	if errors.Is(err, substrate.ErrNoRunningTurn) && stopped > 0 {
 		return ds.stopIdleThread(ctx, actor, threadID)
 	}

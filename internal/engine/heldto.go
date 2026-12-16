@@ -48,7 +48,7 @@ const propHeldTo = "heldTo"
 
 // heldKinds are the records a run's work stands for.
 var heldKinds = map[string]bool{
-	typeThread: true, typeMessage: true, vocabulary.KindLLMInteraction: true, vocabulary.KindLLMApproval: true,
+	typeThread: true, typeMessage: true, vocabulary.KindLLMInteraction: true, vocabulary.KindLLMApproval: true, vocabulary.KindLLMWatch: true,
 }
 
 // errAskAgain refuses work whose item was written before its holders were

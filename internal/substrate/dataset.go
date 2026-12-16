@@ -283,6 +283,10 @@ type Dataset interface {
 	StartMCPOAuth(ctx context.Context, actor Actor, id string) (MCPOAuthStart, error)
 	// ProcessScheduledActions runs one pass executing due scheduledaction records.
 	ProcessScheduledActions(ctx context.Context) (int, error)
+	// ProcessWorkspaceWatches runs one pass polling due or canceled workspace watches.
+	ProcessWorkspaceWatches(ctx context.Context) (int, error)
+	// TriggerWorkspaceWatch validates a signed sandbox completion webhook and wakes its watch.
+	TriggerWorkspaceWatch(ctx context.Context, watchID, timestamp, signature string, body []byte) error
 
 	// --- blobs ---
 	// The content-addressed byte store, repository-scoped: store bytes

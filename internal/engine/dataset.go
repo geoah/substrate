@@ -170,6 +170,10 @@ type dataset struct {
 	// jobs is the background calls agent loops of this process started, by
 	// thread (agentjobs.go).
 	jobs agentJobs
+	// runningWatches prevents concurrent poll passes from overlapping one watch.
+	runningWatches sync.Map
+	// pendingWatchCallbacks maps in-flight pre-minted watch IDs to secrets during dial.
+	pendingWatchCallbacks sync.Map
 	// chatTurns counts the detached chat turns this process runs for each
 	// person of the repository, from admission to settle (agents.go
 	// ChatAgent), against the service's chatTurnsPerPerson.

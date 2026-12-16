@@ -513,6 +513,30 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		defer r.heal()
 		return errRefused(r.ds.stopApprovedDesktop(context.Background(), row))
 	},
+	"agentwatches.go:pollWorkspaceWatch": func(t *testing.T, r *runsRepository) (bool, string) {
+		thread := r.staged(t, "scribe", fakeTurn{content: "first."})
+		const watchID = "rules-fault-watch-1"
+		if err := r.ds.persistWorkspaceWatch(r.adaCtx(), watchID, false, map[string]any{
+			"thread":     thread,
+			"rootThread": thread,
+			"agent":      r.pkg + "/scribe",
+			"kind":       watchKindSandboxCheck,
+			"remoteTask": "0123456789abcdef0123456789abcdef",
+			"revision":   1,
+			"state":      watchStateActive,
+			"expiresAt":  nowUTC().Add(time.Hour).Format(time.RFC3339),
+		}); err != nil {
+			return false, err.Error()
+		}
+		r.fail("holders")
+		changed := r.ds.pollWorkspaceWatch(context.Background(), watchID)
+		r.heal()
+		wrow, err := r.ds.loadRowDB(context.Background(), eref{Kind: vocabulary.KindLLMWatch, ID: watchID})
+		if err != nil || wrow == nil {
+			return false, fmt.Sprint("watch reload: ", err)
+		}
+		return !changed && propString(wrow, "state") == watchStateActive, fmt.Sprintf("changed=%v state=%q", changed, propString(wrow, "state"))
+	},
 	"approvals.go:runApproval": func(t *testing.T, r *runsRepository) (bool, string) {
 		id := r.approvalIn(t, approvalApproved)
 		r.fail("holders")

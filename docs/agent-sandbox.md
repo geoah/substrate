@@ -374,9 +374,10 @@ persisting it. A different task cannot replace a live draft.
 | `workspace_search` | Search live UTF-8 files in the working copy for a literal single-line query, optionally filtered by `path` or `glob`. |
 | `workspace_edit` | Replace one unique substring, write a file or remove it (except the last remaining file) in the private draft. This clears previous verification. |
 | `workspace_checkpoint` | Save completed steps, supporting evidence and the next step. |
-| `workspace_check` | Run the configured command and image offline after approval or standing consent. Retain the result, and a build artifact by SHA-256 on success. |
-| `workspace_exec` | When `"allowExec": true` (and optional `"allowedExecPrefixes"`), run an offline command against current edits without changing check verification. |
-| `workspace_ci` | Read GitHub check runs and PR state (plus PR reviews, comments and commit status with `includeReviews: true`) for the task's published branch. |
+| `workspace_check` | Run the configured command and image offline after approval or standing consent. Pass `background: true` for long runs watched automatically via `llm/watch`. Retain the result, and a build artifact by SHA-256 on success. |
+| `workspace_exec` | When `"allowExec": true` (and optional `"allowedExecPrefixes"`), run an offline command against current edits without changing check verification. Supports `background: true` with durable watch wakeup. |
+| `workspace_cancel` | Cancel a running background check or command on the task without discarding draft edits or closing the workspace. |
+| `workspace_ci` | Read GitHub check runs and PR state (plus PR reviews and comments with `includeReviews: true`). Pass `watch: true` with `on` (`ci\|reviews\|all`) and `timeoutMinutes` to wake the thread on CI settlement or new review activity. |
 | `workspace_publish` | Review the base, context-bounded patch, title and body in chat. Approving creates a PR or pushes a follow-up commit to an open task PR. |
 | `workspace_close` | Approve deletion of the private draft and artifacts. The remote branch and PR remain. |
 
@@ -608,21 +609,45 @@ budget. The draft limits, publication checks and 24-hour lifetime apply
 to all checks.
 
 For longer work, confirm `backgroundCheckSeconds` in `workspace_status`.
-Pass `background: true` to `workspace_check` for up to 15 minutes of
+Pass `background: true` to `workspace_check` or `workspace_exec` for up to 15 minutes of
 execution, bounded by task expiry. This requires an explicit review
 even with standing consent for foreground checks. The start receipt
 returns `running`, the task and the new revision. It provides no proof
 that a check passed. A worker accepts one active check. Read the draft
 or diff while waiting. Editing, checkpointing and publishing that draft
-are blocked. Closing the draft cancels the check.
+are blocked. Call `workspace_cancel` (or click **Cancel** in the console's
+workspace status bar or Sandboxes page) to abort the running process while
+keeping draft edits, or close the draft to discard everything.
 
-Read `workspace_status` again after the run. Require the same task and
+When the server has a public URL and `agents` feature revision 13+, starting
+`workspace_check(background: true)` or `workspace_exec(background: true)`
+registers a durable `llm/watch` record (`sandboxcheck` or `sandboxexec`) with
+an engine-minted sealed `callbackSecretRef` and passes `callbackUrl` and
+`callbackToken` to the broker (`POST /webhooks/sandbox/{repository}/{watch}`).
+The broker posts an HMAC-SHA256-signed completion callback (`X-Substrate-Watch-Timestamp`
+and `X-Substrate-Watch-Signature`), while the background dispatcher also polls on
+exponential backoff if callbacks are unreachable. Settlement writes the final task
+history and delivers a `workspaceWatchCompleted` system message so the thread
+resumes automatically without polling `workspace_status`. Stopping a thread
+cancels its active watches and issues `workspace_cancel` to the broker.
+
+Similarly, `workspace_ci` with `watch: true` (`on: "ci" | "reviews" | "all"`,
+`timeoutMinutes` 5–240) registers a `githubci` watch that coalesces unchanged
+polls and delivers `workspaceWatchEvent` notifications when CI finishes or fails,
+new PR reviews or comments arrive, or the PR merges or closes.
+
+In the console (`agents` rev 13+), pending `workspace_publish` approvals render
+a structured **WorkspaceDiffViewer** (unified/split toggle, collapsible file
+cards, lazy Shiki syntax highlighting, PR Markdown preview/raw toggle, and an
+expanded dialog view), a live **WorkspaceStatusBar** sits above the chat
+composer showing repo/branch, task phase, active watches, and published PR links,
+and the Sandboxes page supports inline **Review & decide** plus **Active
+watches** management.
+
+Read `workspace_status` again after a manual run. Require the same task and
 revision, `checkRunning: false`, `checkpoint.verified: true` and
-`lastCheck.exitCode: 0` before relying on the result. The first status
-read of a completed background revision updates its pending task history.
-No chat turn is scheduled automatically. Closing a chat request leaves
-the reviewed job running. Restarting the broker interrupts a running
-check and preserves the unverified draft.
+`lastCheck.exitCode: 0` before relying on the result. Restarting the broker
+interrupts a running check and preserves the unverified draft.
 
 After each operation the worker suspends synchronously, releasing the
 worker slot even while a person reviews a change. Reads and edits operate

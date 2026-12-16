@@ -605,15 +605,18 @@ type checkRunOutput struct {
 }
 
 type checkRun struct {
-	Name       string          `json:"name"`
-	Status     string          `json:"status"`
-	Conclusion string          `json:"conclusion"`
-	HTMLURL    string          `json:"html_url,omitempty"`
-	Output     *checkRunOutput `json:"output,omitempty"`
-	SHA        string          `json:"head_sha,omitempty"`
+	ID          int64           `json:"id,omitempty"`
+	Name        string          `json:"name"`
+	Status      string          `json:"status"`
+	Conclusion  string          `json:"conclusion"`
+	HTMLURL     string          `json:"html_url,omitempty"`
+	CompletedAt string          `json:"completedAt,omitempty"`
+	Output      *checkRunOutput `json:"output,omitempty"`
+	SHA         string          `json:"head_sha,omitempty"`
 }
 
 type prReview struct {
+	ID          int64  `json:"id,omitempty"`
 	Author      string `json:"author,omitempty"`
 	State       string `json:"state"`
 	Body        string `json:"body,omitempty"`
@@ -621,11 +624,13 @@ type prReview struct {
 }
 
 type prComment struct {
+	ID        int64  `json:"id,omitempty"`
 	Author    string `json:"author,omitempty"`
 	Path      string `json:"path,omitempty"`
 	Line      int    `json:"line,omitempty"`
 	Body      string `json:"body"`
 	CreatedAt string `json:"createdAt,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type commitStatusEntry struct {
@@ -685,8 +690,17 @@ func (c *Client) ChecksDetailed(ctx context.Context, task, base string, includeR
 		return nil, err
 	}
 	var runs struct {
-		Total int        `json:"total_count"`
-		Runs  []checkRun `json:"check_runs"`
+		Total int `json:"total_count"`
+		Runs  []struct {
+			ID          int64           `json:"id"`
+			Name        string          `json:"name"`
+			Status      string          `json:"status"`
+			Conclusion  string          `json:"conclusion"`
+			HTMLURL     string          `json:"html_url"`
+			CompletedAt string          `json:"completed_at"`
+			Output      *checkRunOutput `json:"output"`
+			SHA         string          `json:"head_sha"`
+		} `json:"check_runs"`
 	}
 	if err := c.request(ctx, "/commits/"+head+"/check-runs?per_page=100", nil, &runs); err != nil {
 		return nil, err
@@ -694,19 +708,24 @@ func (c *Client) ChecksDetailed(ctx context.Context, task, base string, includeR
 	if runs.Runs == nil || runs.Total < len(runs.Runs) {
 		return nil, errors.New("invalid check response")
 	}
-	for i, r := range runs.Runs {
+	checks := make([]checkRun, 0, len(runs.Runs))
+	for _, r := range runs.Runs {
 		if r.SHA != head || r.Name == "" || r.Status == "" {
 			return nil, errors.New("invalid check run")
 		}
+		var outCopy *checkRunOutput
 		if r.Output != nil {
 			out := *r.Output
 			out.Title = clampUTF8(out.Title, 256)
 			out.Summary = clampUTF8(out.Summary, 1024)
-			runs.Runs[i].Output = &out
+			outCopy = &out
 		}
-		runs.Runs[i].SHA = ""
+		checks = append(checks, checkRun{
+			ID: r.ID, Name: r.Name, Status: r.Status, Conclusion: r.Conclusion,
+			HTMLURL: r.HTMLURL, CompletedAt: r.CompletedAt, Output: outCopy,
+		})
 	}
-	out := map[string]any{"pullRequest": pr, "checks": runs.Runs, "total": runs.Total, "partial": len(runs.Runs) < runs.Total}
+	out := map[string]any{"pullRequest": pr, "checks": checks, "total": runs.Total, "partial": len(checks) < runs.Total}
 	if !includeReviews {
 		return out, nil
 	}
@@ -732,6 +751,7 @@ func (c *Client) ChecksDetailed(ctx context.Context, task, base string, includeR
 		return nil, err
 	}
 	var rawReviews []struct {
+		ID   int64 `json:"id"`
 		User struct {
 			Login string `json:"login"`
 		} `json:"user"`
@@ -745,12 +765,13 @@ func (c *Client) ChecksDetailed(ctx context.Context, task, base string, includeR
 	reviews := make([]prReview, 0, len(rawReviews))
 	for _, r := range rawReviews {
 		reviews = append(reviews, prReview{
-			Author: clampUTF8(r.User.Login, 128), State: clampUTF8(r.State, 64),
+			ID: r.ID, Author: clampUTF8(r.User.Login, 128), State: clampUTF8(r.State, 64),
 			Body: clampUTF8(r.Body, 1024), SubmittedAt: r.SubmittedAt,
 		})
 	}
 	out["reviews"] = reviews
 	var rawReviewComments []struct {
+		ID   int64 `json:"id"`
 		User struct {
 			Login string `json:"login"`
 		} `json:"user"`
@@ -758,6 +779,7 @@ func (c *Client) ChecksDetailed(ctx context.Context, task, base string, includeR
 		Line      int    `json:"line"`
 		Body      string `json:"body"`
 		CreatedAt string `json:"created_at"`
+		UpdatedAt string `json:"updated_at"`
 	}
 	if err := c.request(ctx, "/pulls/"+strconv.Itoa(pr.Number)+"/comments?per_page=50", nil, &rawReviewComments); err != nil {
 		return nil, err
@@ -765,17 +787,19 @@ func (c *Client) ChecksDetailed(ctx context.Context, task, base string, includeR
 	reviewComments := make([]prComment, 0, len(rawReviewComments))
 	for _, rc := range rawReviewComments {
 		reviewComments = append(reviewComments, prComment{
-			Author: clampUTF8(rc.User.Login, 128), Path: clampUTF8(rc.Path, MaxPathBytes),
-			Line: rc.Line, Body: clampUTF8(rc.Body, 1024), CreatedAt: rc.CreatedAt,
+			ID: rc.ID, Author: clampUTF8(rc.User.Login, 128), Path: clampUTF8(rc.Path, MaxPathBytes),
+			Line: rc.Line, Body: clampUTF8(rc.Body, 1024), CreatedAt: rc.CreatedAt, UpdatedAt: rc.UpdatedAt,
 		})
 	}
 	out["reviewComments"] = reviewComments
 	var rawIssueComments []struct {
+		ID   int64 `json:"id"`
 		User struct {
 			Login string `json:"login"`
 		} `json:"user"`
 		Body      string `json:"body"`
 		CreatedAt string `json:"created_at"`
+		UpdatedAt string `json:"updated_at"`
 	}
 	if err := c.request(ctx, "/issues/"+strconv.Itoa(pr.Number)+"/comments?per_page=30", nil, &rawIssueComments); err != nil {
 		return nil, err
@@ -783,7 +807,8 @@ func (c *Client) ChecksDetailed(ctx context.Context, task, base string, includeR
 	comments := make([]prComment, 0, len(rawIssueComments))
 	for _, ic := range rawIssueComments {
 		comments = append(comments, prComment{
-			Author: clampUTF8(ic.User.Login, 128), Body: clampUTF8(ic.Body, 1024), CreatedAt: ic.CreatedAt,
+			ID: ic.ID, Author: clampUTF8(ic.User.Login, 128), Body: clampUTF8(ic.Body, 1024),
+			CreatedAt: ic.CreatedAt, UpdatedAt: ic.UpdatedAt,
 		})
 	}
 	out["comments"] = comments

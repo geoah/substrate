@@ -49,6 +49,11 @@ type workspaceArgs struct {
 	Review          string                   `json:"review"`
 	Title           string                   `json:"title"`
 	Body            string                   `json:"body"`
+	CallbackURL     string                   `json:"callbackUrl"`
+	CallbackToken   string                   `json:"callbackToken"`
+	Watch           bool                     `json:"watch"`
+	On              string                   `json:"on"`
+	TimeoutMinutes  int                      `json:"timeoutMinutes"`
 }
 
 func workInput(required, optional string) map[string]any {
@@ -56,9 +61,9 @@ func workInput(required, optional string) map[string]any {
 	for _, field := range strings.Fields(required + " " + optional) {
 		kind := "string"
 		switch field {
-		case "revision", "offset", "startLine", "endLine":
+		case "revision", "offset", "startLine", "endLine", "timeoutMinutes":
 			kind = "integer"
-		case "executable", "delete", "background", "list", "includeReviews":
+		case "executable", "delete", "background", "list", "includeReviews", "watch":
 			kind = "boolean"
 		case "pullRequest":
 			kind = "object"
@@ -115,9 +120,10 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		}
 		add("workspace_exec", "Run a command against the current edits inside the sandbox without changing check verification.", current+" command", execOpts, false)
 	}
+	add("workspace_cancel", "Cancel a running background check or command on this task without discarding draft edits.", current, "", false)
 	add("workspace_diff", "Inspect the exact patch and base for a review. Page with nextOffset as offset.", current, "offset", true)
 	if s.config.AllowPullRequests {
-		add("workspace_ci", "Read GitHub check runs (and optional reviews/comments with includeReviews=true) for this task's published branch and commit.", current, "includeReviews", true)
+		add("workspace_ci", "Read GitHub check runs (and optional reviews/comments with includeReviews=true) for this task's published branch and commit. Pass watch=true to wake the conversation on CI completion or new reviews.", current, "includeReviews watch on timeoutMinutes", true)
 		add("workspace_publish", "Open or update the task pull request from a verified task. The server attaches the exact diff to the approval. Reconcile uncertain publication with identical arguments.", current+" title body", "", false)
 		add("workspace_confirm", "Internal: record confirmed pull request commit after broker publication.", current+" pullRequest", "", false)
 	}
@@ -205,7 +211,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	}
 	if w != nil && w.retired != nil {
 		switch name {
-		case "workspace_status", "workspace_read", "workspace_search", "workspace_diff", "workspace_ci", "workspace_close":
+		case "workspace_status", "workspace_read", "workspace_search", "workspace_diff", "workspace_ci", "workspace_cancel", "workspace_close":
 		default:
 			return nil, errors.New("this task uses a retired template. Inspect its checks or request a new workspace in another conversation")
 		}
@@ -334,6 +340,8 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			return nil, err
 		}
 		return page(review, a.Offset)
+	case "workspace_cancel":
+		return s.cancelLocked(ctx, a.Scope, w, &locked)
 	case "workspace_close":
 		needReconcile, err := s.discardLocked(a.Scope)
 		if err != nil {
