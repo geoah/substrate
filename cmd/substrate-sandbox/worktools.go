@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -17,30 +19,36 @@ import (
 )
 
 type workspaceArgs struct {
-	Scope           string  `json:"_scope"`
-	Task            string  `json:"task"`
-	Revision        int     `json:"revision"`
-	Repository      string  `json:"repository"`
-	SourceDirectory string  `json:"sourceDirectory"`
-	Base            string  `json:"base"`
-	SHA             string  `json:"sha"`
-	Goal            string  `json:"goal"`
-	Criteria        string  `json:"criteria"`
-	Completed       string  `json:"completed"`
-	Next            string  `json:"next"`
-	Evidence        string  `json:"evidence"`
-	Path            string  `json:"path"`
-	Content         *string `json:"content"`
-	Replace         *string `json:"replace"`
-	Background      bool    `json:"background"`
-	Delete          bool    `json:"delete"`
-	Executable      *bool   `json:"executable"`
-	Offset          int     `json:"offset"`
-	Command         string  `json:"command"`
-	Image           string  `json:"image"`
-	Review          string  `json:"review"`
-	Title           string  `json:"title"`
-	Body            string  `json:"body"`
+	Scope           string                   `json:"_scope"`
+	Task            string                   `json:"task"`
+	Revision        int                      `json:"revision"`
+	Repository      string                   `json:"repository"`
+	SourceDirectory string                   `json:"sourceDirectory"`
+	Base            string                   `json:"base"`
+	SHA             string                   `json:"sha"`
+	Goal            string                   `json:"goal"`
+	Criteria        string                   `json:"criteria"`
+	Completed       string                   `json:"completed"`
+	Next            string                   `json:"next"`
+	Evidence        string                   `json:"evidence"`
+	Path            string                   `json:"path"`
+	Content         *string                  `json:"content"`
+	Replace         *string                  `json:"replace"`
+	Background      bool                     `json:"background"`
+	Delete          bool                     `json:"delete"`
+	Executable      *bool                    `json:"executable"`
+	Offset          int                      `json:"offset"`
+	StartLine       int                      `json:"startLine"`
+	EndLine         int                      `json:"endLine"`
+	Glob            string                   `json:"glob"`
+	Query           string                   `json:"query"`
+	IncludeReviews  bool                     `json:"includeReviews"`
+	PullRequest     *agentgithub.PullRequest `json:"pullRequest"`
+	Command         string                   `json:"command"`
+	Image           string                   `json:"image"`
+	Review          string                   `json:"review"`
+	Title           string                   `json:"title"`
+	Body            string                   `json:"body"`
 }
 
 func workInput(required, optional string) map[string]any {
@@ -48,10 +56,12 @@ func workInput(required, optional string) map[string]any {
 	for _, field := range strings.Fields(required + " " + optional) {
 		kind := "string"
 		switch field {
-		case "revision", "offset":
+		case "revision", "offset", "startLine", "endLine":
 			kind = "integer"
-		case "executable", "delete", "background", "list":
+		case "executable", "delete", "background", "list", "includeReviews":
 			kind = "boolean"
+		case "pullRequest":
+			kind = "object"
 		}
 		props[field] = map[string]any{"type": kind}
 	}
@@ -87,7 +97,8 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		openFields += " sourceDirectory"
 	}
 	add("workspace_open", "Start a private 24-hour draft. Copy the repository, base, exact SHA and any sourceDirectory from this worker. Specify the goal and acceptance criteria. Use workspace_status first.", openFields, "", false)
-	add("workspace_read", "Read a UTF-8 file, or list paths when path is omitted. Supply nextOffset as offset to continue.", current, "path offset", true)
+	add("workspace_read", "Read a UTF-8 file (optionally bounded by startLine..endLine), or list paths when path is omitted (optionally filtered by glob). Supply nextOffset as offset to continue.", current, "path glob startLine endLine offset", true)
+	add("workspace_search", "Search live UTF-8 files in this workspace for a literal single-line query, optionally scoped by path or glob. Page with nextOffset as offset.", current+" query", "path glob offset", true)
 	add("workspace_edit", "Set one file to content, optionally replacing one exact unique substring named replace. Or pass delete=true. Each edit increments revision and invalidates verification.", current+" path", "content replace delete executable", false)
 	add("workspace_checkpoint", "Save the complete progress summary, next action and evidence references for a later run. Use the returned revision.", current+" completed next evidence", "", false)
 	options := ""
@@ -97,10 +108,18 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		description += " For long builds pass background=true and read workspace_status for checkRunning and lastCheck. Close cancels the check."
 	}
 	add("workspace_check", description, current+" command image", options, false)
+	if s.config.AllowExec {
+		execOpts := ""
+		if cfg := s.config.Actor; cfg != nil && cfg.Stateful {
+			execOpts = "background"
+		}
+		add("workspace_exec", "Run a command against the current edits inside the sandbox without changing check verification.", current+" command", execOpts, false)
+	}
 	add("workspace_diff", "Inspect the exact patch and base for a review. Page with nextOffset as offset.", current, "offset", true)
 	if s.config.AllowPullRequests {
-		add("workspace_ci", "Read GitHub check runs for this task's published branch and commit. Reports pending checks and failures.", current, "", true)
-		add("workspace_publish", "Open one GitHub pull request from a verified task. The server attaches the exact diff to the approval. Reconcile uncertain publication with identical arguments.", current+" title body", "", false)
+		add("workspace_ci", "Read GitHub check runs (and optional reviews/comments with includeReviews=true) for this task's published branch and commit.", current, "includeReviews", true)
+		add("workspace_publish", "Open or update the task pull request from a verified task. The server attaches the exact diff to the approval. Reconcile uncertain publication with identical arguments.", current+" title body", "", false)
+		add("workspace_confirm", "Internal: record confirmed pull request commit after broker publication.", current+" pullRequest", "", false)
 	}
 	add("workspace_close", "Discard this task's private workspace, progress and artifacts. The remote pull request remains.", current, "", false)
 	return out
@@ -114,7 +133,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		return nil, err
 	}
 	if name == "workspace_preflight" && s.github != nil {
-		info, err := s.github.Preflight(ctx, s.config.SourceDirectory)
+		info, err := s.github.Preflight(ctx, s.config.editableDirectory())
 		if err != nil {
 			return nil, err
 		}
@@ -123,7 +142,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			"sha": info.SHA, "files": info.Files, "bytes": info.Bytes,
 		}, nil
 	}
-	readOnly := name == "workspace_status" || name == "workspace_read" || name == "workspace_diff"
+	readOnly := name == "workspace_status" || name == "workspace_read" || name == "workspace_search" || name == "workspace_diff"
 	s.mu.Lock()
 	locked := true
 	unlock := func() {
@@ -173,27 +192,30 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	}
 	if s.pending != nil {
 		if s.running(a.Scope) {
-			if name == "workspace_open" || name == "workspace_check" ||
+			if name == "workspace_open" || name == "workspace_check" || name == "workspace_exec" ||
 				name == "workspace_edit" || name == "workspace_checkpoint" || name == "workspace_publish" {
 				return nil, errors.New("check in progress. Read workspace_status or close to cancel")
 			}
-		} else if name == "workspace_open" || name == "workspace_check" {
+		} else if name == "workspace_open" || name == "workspace_check" || name == "workspace_exec" {
 			return nil, errors.New("another workspace check is running on this worker. Try again shortly")
 		}
 	}
-	if s.actorBusy && s.config.Actor != nil && (name == "workspace_open" || name == "workspace_check") {
+	if s.actorBusy && s.config.Actor != nil && (name == "workspace_open" || name == "workspace_check" || name == "workspace_exec") {
 		return nil, errors.New("another workspace check is running on this worker. Try again shortly")
 	}
 	if w != nil && w.retired != nil {
 		switch name {
-		case "workspace_status", "workspace_read", "workspace_diff", "workspace_ci", "workspace_close":
+		case "workspace_status", "workspace_read", "workspace_search", "workspace_diff", "workspace_ci", "workspace_close":
 		default:
 			return nil, errors.New("this task uses a retired template. Inspect its checks or request a new workspace in another conversation")
 		}
 	}
 	switch name {
 	case "workspace_status":
-		status := map[string]any{"repository": s.config.Repository, "base": s.config.Base, "command": s.config.Check, "image": s.image, "artifactPath": s.config.ArtifactPath, "publishing": s.config.AllowPullRequests}
+		status := map[string]any{"repository": s.config.Repository, "base": s.config.Base, "command": s.config.Check, "image": s.image, "artifactPath": s.config.ArtifactPath, "publishing": s.config.AllowPullRequests, "allowExec": s.config.AllowExec}
+		if len(s.config.AllowedExecPrefixes) > 0 {
+			status["allowedExecPrefixes"] = s.config.AllowedExecPrefixes
+		}
 		if cfg := s.config.Actor; cfg != nil {
 			status["sha"] = cfg.SHA
 			status["directory"] = cfg.Directory
@@ -215,6 +237,12 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			}
 			status["checkpoint"] = w.checkpoint
 			status["lastCheck"] = w.LastCheck
+			if w.LastExec != nil {
+				status["lastExec"] = w.LastExec
+			}
+			if w.PublishedHead != "" {
+				status["publishedHead"] = w.PublishedHead
+			}
 		}
 		if status["stateful"] == true {
 			status["actorState"] = s.actorState(a.Scope, w)
@@ -234,13 +262,72 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	switch name {
 	case "workspace_read":
 		if a.Path == "" {
-			return page(strings.Join(slices.Sorted(maps.Keys(w.Files)), "\n"), a.Offset)
+			if a.StartLine != 0 || a.EndLine != 0 {
+				return nil, errors.New("startLine and endLine require a file path")
+			}
+			names := slices.Sorted(maps.Keys(w.Files))
+			if a.Glob != "" {
+				filtered := names[:0]
+				for _, n := range names {
+					ok, err := matchWorkspaceGlob(n, a.Glob)
+					if err != nil {
+						return nil, err
+					}
+					if ok {
+						filtered = append(filtered, n)
+					}
+				}
+				names = filtered
+			}
+			return page(strings.Join(names, "\n"), a.Offset)
+		}
+		if a.Glob != "" {
+			return nil, errors.New("glob applies only when path is omitted")
 		}
 		file, ok := w.Files[a.Path]
 		if !ok || !agentgithub.TextFile(file.Data) {
 			return nil, errors.New("file missing or not UTF-8 text")
 		}
+		if a.StartLine != 0 || a.EndLine != 0 {
+			if a.Offset != 0 {
+				return nil, errors.New("cannot combine offset with line numbers")
+			}
+			return pageLineRange(string(file.Data), a.StartLine, a.EndLine)
+		}
 		return page(string(file.Data), a.Offset)
+	case "workspace_search":
+		if !bounded(a.Query, 512) || strings.ContainsAny(a.Query, "\r\n") || (a.Path != "" && !agentgithub.ValidPath(a.Path)) {
+			return nil, errors.New("supply a single-line literal query up to 512 bytes")
+		}
+		var matches []string
+		for _, n := range slices.Sorted(maps.Keys(w.Files)) {
+			if a.Path != "" && n != a.Path && !strings.HasPrefix(n, a.Path+"/") {
+				continue
+			}
+			if a.Glob != "" {
+				ok, err := matchWorkspaceGlob(n, a.Glob)
+				if err != nil {
+					return nil, err
+				}
+				if !ok {
+					continue
+				}
+			}
+			file := w.Files[n]
+			if !agentgithub.TextFile(file.Data) {
+				continue
+			}
+			lines := strings.Split(strings.TrimSuffix(string(file.Data), "\n"), "\n")
+			if len(file.Data) == 0 {
+				continue
+			}
+			for i, line := range lines {
+				if strings.Contains(line, a.Query) {
+					matches = append(matches, fmt.Sprintf("%s:%d:%s", n, i+1, line))
+				}
+			}
+		}
+		return page(strings.Join(matches, "\n"), a.Offset)
 	case "workspace_diff":
 		review, err := s.review(w)
 		if err != nil {
@@ -264,17 +351,57 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		}
 		return out, nil
 	case "workspace_ci":
-		if w.PublishIntent == "" || (s.config.Actor == nil && s.github == nil) {
+		if (w.PublishIntent == "" && w.PR == nil) || (s.config.Actor == nil && s.github == nil) {
 			return nil, errors.New("no publication to check")
 		}
 		if s.config.Actor != nil {
-			return map[string]string{"task": w.Task, "sha": w.SHA}, nil
+			res := map[string]any{"task": w.Task, "sha": w.SHA}
+			if a.IncludeReviews {
+				res["includeReviews"] = true
+			}
+			return res, nil
 		}
-		task, sha := w.Task, w.SHA
+		task, sha, includeReviews := w.Task, w.SHA, a.IncludeReviews
 		unlock()
-		return s.github.Checks(ctx, task, sha)
+		return s.github.ChecksDetailed(ctx, task, sha, includeReviews)
 	case "workspace_publish":
 		return s.publishLocked(ctx, a, w, &locked)
+	case "workspace_confirm":
+		if !s.config.AllowPullRequests || a.PullRequest == nil || a.PullRequest.Number <= 0 ||
+			a.PullRequest.Branch != "substrate/"+w.Task || !commitPattern.MatchString(a.PullRequest.Commit) ||
+			(a.PullRequest.State != "open" && a.PullRequest.State != "closed") ||
+			(w.PublishIntent == "" && w.PR == nil) {
+			return nil, errors.New("invalid pull request confirmation")
+		}
+		if w.PublishIntent != "" {
+			if w.Revision != w.PublishRevision {
+				return nil, errors.New("invalid pull request confirmation")
+			}
+			if w.PublishedHead != "" && a.PullRequest.Commit == w.PublishedHead {
+				if w.PR != nil && a.PullRequest.State != w.PR.State {
+					w.PR.State = a.PullRequest.State
+					if err := s.save(a.Scope, w); err != nil {
+						return nil, err
+					}
+				}
+				return w.checkpoint, nil
+			}
+			pr := *a.PullRequest
+			w.PR = &pr
+			w.PublishedHead = pr.Commit
+			w.PublishedRevision = w.PublishRevision
+			w.PublishIntent = ""
+			w.PublishRevision = 0
+			w.Phase = "published"
+			return w.checkpoint, s.save(a.Scope, w)
+		}
+		if w.PR != nil && a.PullRequest.Number == w.PR.Number && a.PullRequest.State != w.PR.State {
+			w.PR.State = a.PullRequest.State
+			if err := s.save(a.Scope, w); err != nil {
+				return nil, err
+			}
+		}
+		return w.checkpoint, nil
 	}
 	if w.PublishIntent != "" {
 		return nil, errors.New("publication started. This patch is frozen")
@@ -294,6 +421,8 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		w.Completed, w.Next, w.Evidence = a.Completed, a.Next, a.Evidence
 	case "workspace_check":
 		return s.checkLocked(ctx, a, w, &locked)
+	case "workspace_exec":
+		return s.execLocked(ctx, a, w, &locked)
 	default:
 		return nil, errors.New("unknown workspace operation")
 	}
@@ -301,8 +430,59 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	return w.checkpoint, s.save(a.Scope, w)
 }
 
+func matchWorkspaceGlob(name, pattern string) (bool, error) {
+	if matched, err := path.Match(pattern, name); err != nil {
+		return false, errors.New("invalid glob pattern")
+	} else if matched {
+		return true, nil
+	}
+	if matched, err := path.Match(pattern, path.Base(name)); err != nil {
+		return false, errors.New("invalid glob pattern")
+	} else if matched {
+		return true, nil
+	}
+	return !strings.ContainsAny(pattern, "*?[") && strings.HasPrefix(name, pattern), nil
+}
+
+func pageLineRange(text string, startLine, endLine int) (map[string]any, error) {
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	if len(text) == 0 {
+		lines = nil
+	}
+	if startLine <= 0 {
+		startLine = 1
+	}
+	if endLine <= 0 || endLine > len(lines) {
+		endLine = len(lines)
+	}
+	if startLine > len(lines) && len(lines) > 0 {
+		return nil, errors.New("startLine beyond end of file")
+	}
+	if len(lines) > 0 && startLine > endLine {
+		return nil, errors.New("startLine must not exceed endLine")
+	}
+	var b strings.Builder
+	const limit = 16 << 10
+	emittedEnd := startLine - 1
+	truncated := false
+	for i := startLine; i <= endLine && i <= len(lines); i++ {
+		line := fmt.Sprintf("%d: %s\n", i, lines[i-1])
+		if b.Len()+len(line) > limit {
+			truncated = true
+			break
+		}
+		b.WriteString(line)
+		emittedEnd = i
+	}
+	out := map[string]any{
+		"chunk": b.String(), "startLine": startLine, "endLine": emittedEnd,
+		"totalLines": len(lines), "truncated": truncated,
+	}
+	return out, nil
+}
+
 func (w *workspace) edit(a workspaceArgs) error {
-	if w.Edits >= maxEdits || !agentgithub.ValidPath(a.Path) {
+	if w.Edits >= maxEdits || !agentgithub.ValidEditablePath(a.Path) {
 		return errors.New("edit limit reached or invalid relative file path")
 	}
 	f, exists := w.Files[a.Path]
@@ -364,7 +544,7 @@ func page(text string, offset int) (map[string]any, error) {
 }
 
 func (s *workspaceStore) patch(w *workspace) agentgithub.Patch {
-	return agentgithub.Patch{Repository: s.config.Repository, Base: s.config.Base, SHA: w.SHA, Task: w.Task, Revision: w.Revision, Verified: w.Verified, OutputDigest: w.OutputDigest, Original: w.Original, Files: w.Files}
+	return agentgithub.Patch{Repository: s.config.Repository, Base: s.config.Base, SHA: w.SHA, Task: w.Task, Revision: w.Revision, Verified: w.Verified, OutputDigest: w.OutputDigest, OriginalTreeSHA: w.RootTreeSHA, Original: w.Original, Files: w.Files}
 }
 
 func (s *workspaceStore) review(w *workspace) (string, error) {

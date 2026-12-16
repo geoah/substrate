@@ -381,6 +381,67 @@ func TestEnvironmentTaskReceipts(t *testing.T) {
 	}
 }
 
+func TestEnvironmentTaskExecReceipts(t *testing.T) {
+	ds, _, _ := provisionRecipe(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	ag, err := ds.registry().ResolveAgent(mcpTestPackage + "/helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: "demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := agentLoop{ds: ds, ag: ag, actor: substrate.Actor(ag.Actor()), threadID: "coding"}
+
+	if err := l.recordWorkspace(ctx, row, "workspace_open", map[string]any{"task": "plan", "goal": "Fix build"}, `{"task":"plan","revision":1,"phase":"active"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.recordWorkspace(ctx, row, "workspace_check", map[string]any{"task": "plan", "revision": 2}, `{"revision":2,"verified":true,"exitCode":0,"output":"Matches"}`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Foreground workspace_exec records its own command task without changing the working copy task phase.
+	if err := l.recordWorkspace(ctx, row, "workspace_exec", map[string]any{"task": "plan", "revision": 2, "command": "go version"}, `{"revision":3,"exitCode":0,"output":"go1.25"}`); err != nil {
+		t.Fatal(err)
+	}
+	// Background workspace_exec records pending "checking", ignores stale status, and settles from lastExec.
+	if err := l.recordWorkspace(ctx, row, "workspace_exec", map[string]any{"task": "plan", "revision": 3, "command": "go test ./...", "background": true}, `{"task":"plan","revision":4,"running":true}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.recordWorkspace(ctx, row, "workspace_status", map[string]any{}, `{"checkRunning":false,"checkpoint":{"task":"plan","revision":3,"verified":true},"lastExec":{"exitCode":0,"output":"stale"}}`); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := l.threadTasks(ctx)
+	if err != nil || len(tasks) != 3 {
+		t.Fatalf("expected 3 tasks (open, fg exec, bg exec), got %v %v", tasks, err)
+	}
+	findOpPhase := func(op, wantPhase string) map[string]any {
+		for _, item := range tasks {
+			if item["operation"] == op && item["phase"] == wantPhase {
+				return item
+			}
+		}
+		return nil
+	}
+	if findOpPhase("workspace_open", "checked") == nil || findOpPhase("workspace_exec", "completed") == nil || findOpPhase("workspace_exec", "checking") == nil {
+		t.Fatalf("unexpected task states before settle: %+v", tasks)
+	}
+
+	if err := l.recordWorkspace(ctx, row, "workspace_status", map[string]any{}, `{"checkRunning":false,"checkpoint":{"task":"plan","revision":4,"verified":true},"lastExec":{"exitCode":2,"output":"exec failed"}}`); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err = l.threadTasks(ctx)
+	if err != nil || len(tasks) != 3 {
+		t.Fatalf("after settle: %v %v", tasks, err)
+	}
+	failedExec := findOpPhase("workspace_exec", "failed")
+	draftTask := findOpPhase("workspace_open", "checked")
+	if draftTask == nil || failedExec == nil || failedExec["artifact"] != "exec failed" || failedExec["exitCode"] != 2 || failedExec["goal"] != "Run a command in the workspace" {
+		t.Fatalf("unexpected settled exec/draft tasks: %+v", tasks)
+	}
+}
+
 func TestAutonomyResumedChild(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

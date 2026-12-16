@@ -374,18 +374,25 @@ function WorkItem({
   const thread = included?.[readReference(p.thread)?.path ?? ""]
   const script = p.operation === "run_script"
   const repoScript = p.operation === "workspace_run"
+  const exec = p.operation === "workspace_exec"
   const title = script
     ? (threadSubject(thread) ?? "Run a script")
     : repoScript
       ? (threadSubject(thread) ?? "Run against repository")
-      : typeof p.goal === "string" && p.goal && !p.goal.startsWith("workspace_")
-        ? p.goal
-        : "Work on files"
+      : exec
+        ? (threadSubject(thread) ?? "Run a command")
+        : typeof p.goal === "string" &&
+            p.goal &&
+            !p.goal.startsWith("workspace_")
+          ? p.goal
+          : "Work on files"
   const kindLabel = repoScript
     ? "Repository script"
     : script
       ? "Script"
-      : "Working copy"
+      : exec
+        ? "Workspace command"
+        : "Working copy"
   const [label, tone] = taskStatus(p.phase)
   const agent = refId(p.agent)
   return (

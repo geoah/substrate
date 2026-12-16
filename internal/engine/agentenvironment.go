@@ -226,7 +226,7 @@ func (l *agentLoop) readConnectionGrants(ctx context.Context, kinds []string, ca
 // for one remote draft. A standalone script is a task in its own right.
 func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, args map[string]any, content string) error {
 	switch op {
-	case "run_script", "workspace_run", "workspace_status", "workspace_open", "workspace_edit", "workspace_checkpoint", "workspace_check", "workspace_publish", "workspace_close":
+	case "run_script", "workspace_run", "workspace_status", "workspace_open", "workspace_edit", "workspace_checkpoint", "workspace_check", "workspace_exec", "workspace_publish", "workspace_close":
 	default:
 		return nil
 	}
@@ -246,29 +246,45 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 	// A background result is recorded on the first observation of the
 	// finished revision. Other status reads must leave task history alone.
 	settling := op == "workspace_status"
+	var statusResult map[string]any
 	if settling {
-		cp, _ := result["checkpoint"].(map[string]any)
+		statusResult = result
+		cp, _ := statusResult["checkpoint"].(map[string]any)
 		remote, _ = cp["task"].(string)
-		if remote == "" || result["checkRunning"] != false || intFrom(cp["revision"]) < 1 {
+		if remote == "" || statusResult["checkRunning"] != false || intFrom(cp["revision"]) < 1 {
 			return nil
 		}
-		check, _ := result["lastCheck"].(map[string]any)
+		check, _ := statusResult["lastCheck"].(map[string]any)
 		result = map[string]any{"revision": cp["revision"], "verified": cp["verified"], "exitCode": check["exitCode"], "output": check["output"], "truncated": check["truncated"]}
 		op = "workspace_check"
 	}
+	taskKey := remote
 	switch op {
 	case "run_script", "workspace_run":
 		remote = ""
+		taskKey = ""
 	case "workspace_open":
 		remote, _ = result["task"].(string)
+		taskKey = remote
+	case "workspace_exec":
+		if remote != "" {
+			if rev := intFrom(result["revision"]); rev > 0 {
+				taskKey = fmt.Sprintf("%s/exec/%d", remote, rev)
+			} else {
+				remote = ""
+				taskKey = ""
+			}
+		} else {
+			taskKey = ""
+		}
 	}
 	id, err := newID()
 	if err != nil {
 		return err
 	}
 	tid := id
-	if remote != "" {
-		tid = fmt.Sprintf("%x", sha256.Sum256([]byte(wid+"/"+remote)))
+	if taskKey != "" {
+		tid = fmt.Sprintf("%x", sha256.Sum256([]byte(wid+"/"+taskKey)))
 	}
 	props := map[string]any{"thread": l.threadID, "agent": l.ag.Identity(), "workspace": wid}
 	goal, _ := args["goal"].(string)
@@ -303,6 +319,20 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 			phase = "failed"
 			if verified && hasExit && exit == 0 {
 				phase = "checked"
+			}
+		}
+	case "workspace_exec":
+		if goal == "" {
+			goal = "Run a command in the workspace"
+		}
+		if result["running"] == true {
+			phase = "checking"
+		} else if settling && !hasExit {
+			phase = "interrupted"
+		} else if hasExit {
+			phase = "completed"
+			if exit != 0 {
+				phase = "failed"
 			}
 		}
 	case "workspace_publish":
@@ -341,6 +371,54 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 				return err
 			}
 		}
+		if settling {
+			rev := intFrom(props["revision"])
+			execKey := fmt.Sprintf("%s/exec/%d", remote, rev)
+			execTID := fmt.Sprintf("%x", sha256.Sum256([]byte(wid+"/"+execKey)))
+			execTask, err := t.loadRow(eref{Kind: vocabulary.KindLLMTask, ID: execTID}, false)
+			if err != nil {
+				return err
+			}
+			if execTask != nil && propString(execTask, "phase") == "checking" && intFrom(execTask.Props["revision"]) == rev {
+				lastExec, _ := statusResult["lastExec"].(map[string]any)
+				execResult := map[string]any{
+					"revision": rev, "exitCode": lastExec["exitCode"],
+					"output": lastExec["output"], "truncated": lastExec["truncated"],
+				}
+				execExit, execHasExit := execResult["exitCode"].(float64)
+				execHasExit = execHasExit && float64(int(execExit)) == execExit
+				execPhase := "interrupted"
+				if execHasExit {
+					execPhase = "failed"
+					if execExit == 0 {
+						execPhase = "completed"
+					}
+				}
+				execProps := map[string]any{
+					"thread": l.threadID, "agent": l.ag.Identity(), "workspace": wid,
+					"phase": execPhase, "revision": rev,
+				}
+				for _, k := range []string{"completed", "next", "evidence", "expiresAt"} {
+					if v, ok := statusResult[k].(string); ok && v != "" {
+						execProps[k] = v
+					}
+				}
+				if execPhase != "interrupted" {
+					output, _ := execResult["output"].(string)
+					var code *int
+					if execHasExit {
+						status := int(execExit)
+						code = &status
+					}
+					if err := t.putTaskArtifact(id, execTID, "workspace_exec", toolJSON(execResult), output, execResult["truncated"] == true, code); err != nil {
+						return err
+					}
+					execProps["result"] = id
+				}
+				_, err = t.put(substrate.PutInput{Kind: vocabulary.KindLLMTask, ID: execTID, Properties: execProps})
+				return err
+			}
+		}
 		task, err := t.loadRow(eref{Kind: vocabulary.KindLLMTask, ID: tid}, false)
 		if err != nil {
 			return err
@@ -360,7 +438,7 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 		} else if intFrom(task.Props["revision"]) > intFrom(props["revision"]) && props["revision"] != nil {
 			return nil
 		}
-		if op == "run_script" || op == "workspace_run" || (op == "workspace_check" && phase != "checking" && phase != "interrupted") || op == "workspace_publish" {
+		if op == "run_script" || op == "workspace_run" || ((op == "workspace_check" || op == "workspace_exec") && phase != "checking" && phase != "interrupted") || op == "workspace_publish" {
 			output, _ := result["output"].(string)
 			if op == "workspace_publish" {
 				output = content

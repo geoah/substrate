@@ -39,9 +39,21 @@ func (g *workspaceSource) Checks(_ context.Context, task, sha string) (any, erro
 	return map[string]any{"pullRequest": agentgithub.PullRequest{Number: 12, Commit: sha, Branch: "substrate/" + task}, "checks": []any{}}, nil
 }
 
+func (g *workspaceSource) ChecksDetailed(ctx context.Context, task, sha string, _ bool) (any, error) {
+	return g.Checks(ctx, task, sha)
+}
+
 func (g *workspaceSource) PublishDirectory(_ context.Context, dir string, patch agentgithub.Patch, review, _, _ string) (agentgithub.PullRequest, error) {
 	want, err := patch.Review()
 	if err != nil || dir != "src" || review != want || !patch.Verified || patch.SHA != g.sha {
+		return agentgithub.PullRequest{}, errors.New("invalid directory publication")
+	}
+	return agentgithub.PullRequest{Number: 34}, nil
+}
+
+func (g *workspaceSource) PublishDirectoryDelta(_ context.Context, dir string, delta agentgithub.Delta, review, _, _ string) (agentgithub.PullRequest, error) {
+	want, err := delta.Review()
+	if err != nil || dir != "src" || review != want || !delta.Verified || delta.SHA != g.sha {
 		return agentgithub.PullRequest{}, errors.New("invalid directory publication")
 	}
 	return agentgithub.PullRequest{Number: 34}, nil
@@ -57,6 +69,14 @@ func (g *workspaceSource) Publish(_ context.Context, task, sha string, original,
 		return agentgithub.PullRequest{}, context.DeadlineExceeded
 	}
 	return agentgithub.PullRequest{Number: 12, Branch: "substrate/" + task}, nil
+}
+
+func (g *workspaceSource) UpdatePullRequest(_ context.Context, _, _, _ string, _, _ agentgithub.Files, _ string) (agentgithub.PullRequest, error) {
+	return agentgithub.PullRequest{Number: 12, Commit: g.sha}, nil
+}
+
+func (g *workspaceSource) UpdateDirectoryDelta(_ context.Context, _ string, _ agentgithub.Delta, _, _, _ string) (agentgithub.PullRequest, error) {
+	return agentgithub.PullRequest{Number: 34, Commit: g.sha}, nil
 }
 
 type projectFixture struct {
@@ -481,5 +501,193 @@ func TestSweepOrderIndependentAndSkipsCorrupt(t *testing.T) {
 	}
 	if _, err := f.store.disk.Stat(scope1 + ".task"); !os.IsNotExist(err) {
 		t.Fatal("expired snapshot with expiresAt-first ordering was retained")
+	}
+}
+
+type iterativeGitHub struct {
+	*workspaceSource
+	commit1, commit2 string
+	updateCalls      int
+	gotExpectedHead  string
+	gotIncludeRev    bool
+}
+
+func (g *iterativeGitHub) Publish(_ context.Context, task, sha string, _, _ agentgithub.Files, _, _ string) (agentgithub.PullRequest, error) {
+	return agentgithub.PullRequest{Number: 77, State: "open", Branch: "substrate/" + task, Commit: g.commit1}, nil
+}
+
+func (g *iterativeGitHub) UpdatePullRequest(_ context.Context, task, _, expectedHead string, _, files agentgithub.Files, message string) (agentgithub.PullRequest, error) {
+	g.updateCalls++
+	g.gotExpectedHead = expectedHead
+	if expectedHead != g.commit1 || message != "Commit two" || !strings.Contains(string(files["src/file"].Data), "commit2") {
+		return agentgithub.PullRequest{}, fmt.Errorf("unexpected UpdatePullRequest: head=%s msg=%q", expectedHead, message)
+	}
+	return agentgithub.PullRequest{Number: 77, State: "open", Branch: "substrate/" + task, Commit: g.commit2}, nil
+}
+
+func (g *iterativeGitHub) ChecksDetailed(_ context.Context, task, _ string, includeReviews bool) (any, error) {
+	g.gotIncludeRev = includeReviews
+	return map[string]any{
+		"pullRequest": agentgithub.PullRequest{Number: 77, State: "open", Branch: "substrate/" + task, Commit: g.commit2},
+		"checks":      []any{},
+		"reviews":     []any{map[string]any{"author": "reviewer", "state": "COMMENTED"}},
+	}, nil
+}
+
+func TestWorkspaceReadRangeSearchExecAndDockerPRIteration(t *testing.T) {
+	f0 := workspaceFixture(t)
+	a0 := f0.open()
+
+	// Exec is refused until AllowExec is enabled.
+	execArgs := a0
+	execArgs.Command = "cat src/file"
+	f0.refuse("exec", execArgs)
+
+	f := workspaceFixture(t)
+	cfg := f.store.config
+	cfg.AllowExec = true
+	cfg.AllowedExecPrefixes = []string{"go test", "cat "}
+	raw, _ := json.Marshal(cfg)
+	if err := os.WriteFile(f.path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.restart()
+	a := f.open()
+	iterGit := &iterativeGitHub{
+		workspaceSource: &f.git,
+		commit1:         strings.Repeat("b", 40),
+		commit2:         strings.Repeat("c", 40),
+	}
+	f.store.github = iterGit
+	var ranCommands []string
+	f.store.run = func(_ context.Context, _ string, files agentgithub.Files, command, _ string) (result, []byte, error) {
+		ranCommands = append(ranCommands, command)
+		if command == "make check" {
+			return result{ExitCode: 0, Output: "checked"}, []byte("artifact"), nil
+		}
+		return result{ExitCode: 0, Output: "exec:" + command + ":" + string(files["src/file"].Data)}, nil, nil
+	}
+
+	// Verify status exposes allowExec & allowedExecPrefixes.
+	st := f.call("status", workspaceArgs{Scope: a.Scope}).(map[string]any)
+	if st["allowExec"] != true || len(st["allowedExecPrefixes"].([]string)) != 2 {
+		t.Fatalf("status missing exec config: %+v", st)
+	}
+
+	// Edit a multi-line file and add a large searchable file to exercise glob, range read, and search paging.
+	a.Path = "src/file"
+	a.Content = new("line1\nmatch-here one\nline3\nline4\n")
+	a.Revision = f.call("edit", a).(checkpoint).Revision
+
+	var bigSearch strings.Builder
+	for i := range 450 {
+		fmt.Fprintf(&bigSearch, "row %03d needle\n", i)
+	}
+	a.Path = "src/big.txt"
+	a.Content = new(bigSearch.String())
+	a.Revision = f.call("edit", a).(checkpoint).Revision
+
+	// Glob filter in workspace_read list mode.
+	listArgs := workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Glob: "*.txt"}
+	listed := f.call("read", listArgs).(map[string]any)
+	if !strings.Contains(listed["chunk"].(string), "src/big.txt") || strings.Contains(listed["chunk"].(string), "src/file") {
+		t.Fatalf("glob list mismatch: %+v", listed)
+	}
+	f.refuse("read", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Glob: "["})
+
+	// Line-range read on src/file.
+	ranged := f.call("read", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Path: "src/file", StartLine: 2, EndLine: 3}).(map[string]any)
+	if ranged["chunk"] != "2: match-here one\n3: line3\n" || ranged["totalLines"] != 4 {
+		t.Fatalf("line-range read mismatch: %+v", ranged)
+	}
+	clamped := f.call("read", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Path: "src/file", StartLine: 3, EndLine: 99}).(map[string]any)
+	if clamped["endLine"] != 4 {
+		t.Fatalf("expected clamped endLine 4, got %+v", clamped)
+	}
+	f.refuse("read", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Path: "src/file", StartLine: 4, EndLine: 2})
+	f.refuse("read", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Path: "src/file", StartLine: 10})
+	f.refuse("read", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, StartLine: 1})
+
+	// Search across live edits and page results.
+	sr := f.call("search", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Query: "match-here", Glob: "file"}).(map[string]any)
+	if sr["chunk"] != "src/file:2:match-here one" {
+		t.Fatalf("search mismatch: %+v", sr)
+	}
+	p1 := f.call("search", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Query: "needle", Path: "src/big.txt"}).(map[string]any)
+	next, hasNext := p1["nextOffset"].(int)
+	if !hasNext || next <= 0 {
+		t.Fatalf("expected paged search output, got %+v", p1)
+	}
+	p2 := f.call("search", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Query: "needle", Path: "src/big.txt", Offset: next}).(map[string]any)
+	if p2["chunk"] == "" {
+		t.Fatal("second search page empty")
+	}
+	f.refuse("search", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Query: "bad\nline"})
+
+	// workspace_exec allows valid prefix without setting Verified, rejects blocked prefix/boundary.
+	ex := workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Command: "cat src/file"}
+	exRes := f.call("exec", ex).(map[string]any)
+	if exRes["exitCode"] != 0 || !strings.Contains(exRes["output"].(string), "exec:cat src/file:") {
+		t.Fatalf("exec failed: %+v", exRes)
+	}
+	a.Revision = exRes["revision"].(int)
+	f.refuse("exec", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Command: "go testevil"})
+	f.refuse("exec", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Command: "rm -rf /"})
+	st = f.call("status", workspaceArgs{Scope: a.Scope}).(map[string]any)
+	if st["checkpoint"].(checkpoint).Verified {
+		t.Fatal("workspace_exec unexpectedly marked task Verified")
+	}
+
+	// Check -> Commit 1 -> Exec preserves Verified -> Edit2 -> Check2 -> Commit 2 -> CI with includeReviews.
+	a.Command, a.Image = f.store.config.Check, f.store.image
+	chk1 := f.call("check", a).(map[string]any)
+	a.Revision = chk1["revision"].(int)
+	postVerifiedExec := f.call("exec", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, Command: "go test ./pkg"}).(map[string]any)
+	a.Revision = postVerifiedExec["revision"].(int)
+	st = f.call("status", workspaceArgs{Scope: a.Scope}).(map[string]any)
+	if !st["checkpoint"].(checkpoint).Verified || st["checkpoint"].(checkpoint).Phase != "verified" {
+		t.Fatalf("exec after check cleared verified status: %+v", st["checkpoint"])
+	}
+
+	fullDiff := func(args workspaceArgs) string {
+		var b strings.Builder
+		off := 0
+		for {
+			args.Offset = off
+			page := f.call("diff", args).(map[string]any)
+			b.WriteString(page["chunk"].(string))
+			next, ok := page["nextOffset"].(int)
+			if !ok {
+				return b.String()
+			}
+			off = next
+		}
+	}
+
+	pub1 := a
+	pub1.Title, pub1.Body = "Commit one", "Initial fix"
+	pub1.Review = fullDiff(a)
+	pr1 := f.call("publish", pub1).(agentgithub.PullRequest)
+	if pr1.Commit != iterGit.commit1 {
+		t.Fatalf("commit 1 = %+v", pr1)
+	}
+
+	a.Path, a.Content = "src/file", new("commit2\n")
+	a.Revision = f.call("edit", a).(checkpoint).Revision
+	a.Revision = f.call("check", a).(map[string]any)["revision"].(int)
+	pub2 := a
+	pub2.Title, pub2.Body = "Commit two", "Follow-up"
+	pub2.Review = fullDiff(a)
+	pr2 := f.call("publish", pub2).(agentgithub.PullRequest)
+	if pr2.Commit != iterGit.commit2 || iterGit.updateCalls != 1 || iterGit.gotExpectedHead != iterGit.commit1 {
+		t.Fatalf("commit 2 = %+v calls=%d expectedHead=%s", pr2, iterGit.updateCalls, iterGit.gotExpectedHead)
+	}
+
+	ci := f.call("ci", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, IncludeReviews: true}).(map[string]any)
+	if !iterGit.gotIncludeRev || len(ci["reviews"].([]any)) != 1 {
+		t.Fatalf("ci includeReviews mismatch: gotIncludeRev=%v ci=%+v", iterGit.gotIncludeRev, ci)
+	}
+	if len(ranCommands) < 4 {
+		t.Fatalf("expected exec + check runs, got %v", ranCommands)
 	}
 }

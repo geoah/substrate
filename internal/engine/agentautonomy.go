@@ -181,7 +181,7 @@ func (l *agentLoop) runReviewedBuiltin(ctx context.Context, row *erow, tool agen
 // Only explicitly named, isolated operations may use standing consent.
 // Publishing, disposal and computer use always need their own decision.
 func eligibleAutomatic(name string) bool {
-	return name == "run_script" || name == "workspace_open" || name == "workspace_check"
+	return name == "run_script" || name == "workspace_open" || name == "workspace_check" || name == "workspace_exec"
 }
 
 func (s agentMCPServer) automatic(name string) bool {

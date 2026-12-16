@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -226,5 +227,68 @@ func TestBackgroundCheckRequiresReview(t *testing.T) {
 	args, _ := cards[0].Props["arguments"].(map[string]any)
 	if args["background"] != true || args["task"] != "first" || intFrom(args["revision"]) != 2 {
 		t.Fatal("missing background review details")
+	}
+}
+
+func TestSearchReadExecApprovalAndConfirmHidden(t *testing.T) {
+	ds, fake, _ := provisionMCPAgent(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	const agent = mcpTestPackage + "/helper"
+	var searches, execs atomic.Int32
+	mountTestSandbox(t, ds,
+		mcp.Tool{Name: "workspace_search", Input: map[string]any{"type": "object"}, Run: func(_ context.Context, _ mcp.API, _ json.RawMessage) (any, error) {
+			searches.Add(1)
+			return map[string]any{"chunk": "src/app.go:1:package app"}, nil
+		}},
+		mcp.Tool{Name: "workspace_exec", Input: map[string]any{"type": "object"}, Run: func(_ context.Context, _ mcp.API, _ json.RawMessage) (any, error) {
+			execs.Add(1)
+			return map[string]any{"revision": 2, "exitCode": 0, "output": "ok"}, nil
+		}},
+		mcp.Tool{Name: "workspace_confirm", Input: map[string]any{"type": "object"}, Run: func(_ context.Context, _ mcp.API, _ json.RawMessage) (any, error) {
+			return map[string]any{"phase": "published"}, nil
+		}},
+	)
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMEnvironment, ID: "demo", Properties: map[string]any{
+		"label": "Build", "provider": "demo", "enabled": true, "lifecycle": "ondemand",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMGrant, ID: "coding", Properties: map[string]any{
+		"binding":   reviewedConnection(t, ds),
+		"provider":  "demo",
+		"agent":     agent,
+		"tools":     []any{"workspace_search", "workspace_exec", "workspace_confirm"},
+		"automatic": []any{"workspace_exec"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	fake.script("mcp",
+		fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_search", `{"task":"first","revision":1,"query":"package"}`}}},
+		fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_exec", `{"task":"first","revision":1,"command":"go test"}`}}},
+		fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_exec", `{"task":"first","revision":2,"command":"go test","background":true}`}}},
+		fakeTurn{content: "Waiting."},
+	)
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, substrate.ChatInput{Message: "Search and run tests", Autonomy: "auto"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqs := fake.requestsOf("mcp")
+	if len(reqs) == 0 {
+		t.Fatal("missing model requests")
+	}
+	exposed := toolNamesSent(t, reqs[0])
+	if !slices.Contains(exposed, "mcp_demo_workspace_search") || !slices.Contains(exposed, "mcp_demo_workspace_exec") {
+		t.Fatalf("expected search and exec tools exposed, got %v", exposed)
+	}
+	if slices.Contains(exposed, "mcp_demo_workspace_confirm") {
+		t.Fatalf("workspace_confirm unexpectedly exposed to model: %v", exposed)
+	}
+	cards := approvalsOf(t, ds, res.Thread)
+	if searches.Load() != 1 || execs.Load() != 1 || len(cards) != 1 {
+		t.Fatalf("searches=%d execs=%d cards=%d, want 1, 1, 1", searches.Load(), execs.Load(), len(cards))
+	}
+	args, _ := cards[0].Props["arguments"].(map[string]any)
+	if args["background"] != true || args["command"] != "go test" {
+		t.Fatalf("expected background workspace_exec approval card, got %+v", args)
 	}
 }

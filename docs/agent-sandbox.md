@@ -89,7 +89,7 @@ Revoking a grant removes that agent's access. The registration id is the
 connection id. Only `ondemand` is enabled. The `persistent` lifecycle
 reserves a place for a future host daemon and must remain disabled.
 
-For `run_script`, `workspace_open` and `workspace_check`, you can also
+For `run_script`, `workspace_open`, `workspace_check` and `workspace_exec`, you can also
 select **Allow in Auto**. That gives a standing approval for the operation
 only in chats where you choose **Auto**. Review the worker's isolation and
 data access before enabling it. An explicit required review on the server
@@ -333,7 +333,8 @@ credential for the entire configured project.
    any operations an agent should never perform.
 
 For a monorepo add `"sourceDirectory": "services/parser"` to the project
-JSON. This is an existing directory in Git. The separate `directory`
+JSON (or `"."` for full-repository scope outside `.github`). This is an
+existing directory in Git. The separate `directory`
 setting remains the private storage path on the worker. The broker walks
 and verifies the parent trees, fetches only the selected subtree and
 preserves its siblings on publication. Paths stay repository-relative.
@@ -358,12 +359,14 @@ persisting it. A different task cannot replace a live draft.
 | Operation | What happens |
 | --- | --- |
 | `workspace_status` | Read the project and the current checkpoint, verification and PR outcome. |
-| `workspace_read`, `workspace_diff` | List paths, page through UTF-8 text or inspect the patch. |
+| `workspace_read`, `workspace_diff` | List paths (with optional `glob`), page through UTF-8 text or `startLine`..`endLine` slices, or inspect the patch. |
+| `workspace_search` | Search live UTF-8 files in the working copy for a literal single-line query, optionally filtered by `path` or `glob`. |
 | `workspace_edit` | Replace one unique substring, write a file or remove it (except the last remaining file) in the private draft. This clears previous verification. |
 | `workspace_checkpoint` | Save completed steps, supporting evidence and the next step. |
 | `workspace_check` | Run the configured command and image offline after approval or standing consent. Retain the result, and a build artifact by SHA-256 on success. |
-| `workspace_ci` | Read GitHub check runs and PR state for the task's published branch in both Docker and Agent Substrate modes. |
-| `workspace_publish` | Review the base, context-bounded patch, title and body in chat. Approving creates a branch and a PR. |
+| `workspace_exec` | When `"allowExec": true` (and optional `"allowedExecPrefixes"`), run an offline command against current edits without changing check verification. |
+| `workspace_ci` | Read GitHub check runs and PR state (plus PR reviews, comments and commit status with `includeReviews: true`) for the task's published branch. |
+| `workspace_publish` | Review the base, context-bounded patch, title and body in chat. Approving creates a PR or pushes a follow-up commit to an open task PR. |
 | `workspace_close` | Approve deletion of the private draft and artifacts. The remote branch and PR remain. |
 
 Use the current task id and revision on every operation that accesses a
@@ -379,9 +382,11 @@ a branch moved during the request.
 
 An interrupted publication freezes the draft. Read status, then repeat
 the identical publish request if appropriate. The broker reconciles
-`substrate/<task id>` and existing PRs before writing. It never updates
-an existing branch or reopens a closed PR. The worker records the
-returned PR as a receipt. Check GitHub for subsequent changes.
+`substrate/<task id>` and existing PRs before writing. Once confirmed open,
+further verified edits push follow-up commits onto the same branch instead
+of opening a second PR. It never updates a branch moved outside the task or
+reopens a closed PR. Check GitHub for subsequent reviews, or read
+`workspace_ci` with `includeReviews: true`.
 
 ### Limits
 
@@ -488,16 +493,21 @@ the broker keeps the draft. On a hard worker failure, list actors in the
 dedicated space and delete abandoned `workspace-` actors before retrying.
 
 Keep the editable directory nonempty (deleting the last remaining file is
-refused). For Agent Substrate workers, `workspace_publish` sends a compact delta
+refused; `"."` exposes the whole checkout except `.github`). For Agent
+Substrate workers, `workspace_publish` sends a compact delta
 carrying only changed, added and deleted paths plus the pinned base tree SHA (up
 to the 512 KiB broker payload ceiling) instead of resending unchanged files. The
-server reconstructs the approved review, verifies the original subtree and every
-changed preimage against GitHub without downloading unchanged blobs, and builds
-the updated Git tree. It refuses changes outside the grant, a diverged base
-and a different existing branch. No update, merge or deployment permission is
-exposed. The approval freezes the draft.
-If the reply is lost, use `workspace_ci` to reconcile the task branch,
-PR and check runs at its current commit. At most 100 runs are returned.
+server reconstructs the approved review, verifies the original subtree (or root
+manifest without `.github`) and every changed preimage against GitHub without
+downloading unchanged blobs, creates or updates the PR commit, and automatically
+confirms the landed commit with the worker (`workspace_confirm`, internal only) so
+further edits can continue. It refuses changes outside the grant, a diverged
+base, an externally moved head and a different existing branch. No merge or
+deployment permission is exposed. The approval freezes the draft until
+confirmation completes.
+If the reply is lost, use `workspace_ci` (optionally `includeReviews: true`)
+to reconcile the task branch, PR, review comments and check runs at its current commit, which also
+confirms the landed publication when the PR head matches. At most 100 runs are returned.
 An empty or partial result cannot establish success. Roll the image,
 template name and project pin together when the base moves. To preserve
 draft access during rotation, list up to 16 previous objects containing
@@ -544,9 +554,11 @@ Use a private directory per worker, with one worker process writing to it.
          - name: WORKSPACE_SHA
            value: "<commit>"
          - name: WORKSPACE_DIRECTORY
-           value: pkg/parser
+           value: pkg/parser # or "." for the whole checkout outside .github
          - name: WORKSPACE_CHECK
            value: go test ./pkg/parser
+         - name: WORKSPACE_ALLOW_EXEC
+           value: "true" # optional: required for workspace_exec with allowExec=true
        securityContext:
          capabilities:
            drop: [ALL]

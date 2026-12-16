@@ -764,7 +764,7 @@ func (l *agentLoop) dispatchMCPTool(ctx context.Context, c *toolRun, offered *re
 	}
 	// A detached check may outlive the turn. Standing consent covers
 	// foreground checks only.
-	if (live.sandbox && live.remoteName == "workspace_check" && args["background"] == true) || l.reviewRemoteCall(ctx, live) {
+	if (live.sandbox && (live.remoteName == "workspace_check" || live.remoteName == "workspace_exec") && args["background"] == true) || l.reviewRemoteCall(ctx, live) {
 		return l.dispatchMCPApproval(ctx, c, live, args)
 	}
 	return l.callMCPTool(ctx, row, live, args)
@@ -813,7 +813,7 @@ func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMC
 		return capToolResult(toolError(wrapped), l.mcpResultCap(tool.maxResultBytes)), false
 	}
 
-	res.Content, err = l.finishWorkspace(cctx, row, tool, args, res.Content)
+	res.Content, err = l.finishWorkspace(cctx, client, row, tool, args, res.Content)
 	if err != nil {
 		return toolError(err.Error()), false
 	}

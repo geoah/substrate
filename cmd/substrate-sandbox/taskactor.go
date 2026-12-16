@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/geoah/substrate/internal/agentgithub"
 	"github.com/geoah/substrate/internal/agentguest"
 )
 
@@ -134,10 +135,32 @@ func (s *workspaceStore) discardLocked(scope string) (bool, error) {
 	return s.config.Actor != nil, nil
 }
 
-func (s *workspaceStore) runActor(ctx context.Context, scope string, w *workspace, check string, background bool) (agentguest.Response, error) {
+func (s *workspaceStore) rootDeltaFiles(w *workspace) (agentgithub.Files, []string) {
+	changed := agentgithub.Files{}
+	var deleted []string
+	for name, before := range w.Original {
+		after, ok := w.Files[name]
+		if !ok {
+			deleted = append(deleted, name)
+		} else if before.Executable != after.Executable || !bytes.Equal(before.Data, after.Data) {
+			changed[name] = after
+		}
+	}
+	for name, after := range w.Files {
+		if _, had := w.Original[name]; !had {
+			changed[name] = after
+		}
+	}
+	return changed, deleted
+}
+
+func (s *workspaceStore) runActor(ctx context.Context, scope string, w *workspace, check, command string, background bool) (agentguest.Response, error) {
 	var empty agentguest.Response
 	cfg := s.config.Actor
 	if !cfg.Stateful {
+		if command != "" {
+			return empty, errors.New("arbitrary commands require a stateful task actor")
+		}
 		return cfg.call(ctx, w.Files, check)
 	}
 	lease, err := s.lease(scope)
@@ -176,7 +199,19 @@ func (s *workspaceStore) runActor(ctx context.Context, scope string, w *workspac
 	}
 	input := agentguest.Request{
 		Binding: agentguest.Binding{Task: w.Task, Revision: w.Revision}, Initialize: fresh, Background: background,
-		SHA: cfg.SHA, Directory: cfg.Directory, Check: check, Files: w.Files,
+		SHA: cfg.SHA, Directory: cfg.Directory, Check: check, Command: command,
+	}
+	if check != "" || command != "" {
+		if agentgithub.NormalizeEditableScope(cfg.Directory) == "" {
+			changed, deleted := s.rootDeltaFiles(w)
+			input.DeltaOnly = true
+			input.Files = changed
+			input.Deleted = deleted
+		} else {
+			input.Files = w.Files
+		}
+	} else {
+		input.Files = w.Files
 	}
 	ready := time.Now()
 	out, err := s.actors.run(ctx, lease.ID, input)
@@ -197,6 +232,6 @@ func (s *workspaceStore) runActor(ctx context.Context, scope string, w *workspac
 		return empty, err
 	}
 	committed = true
-	slog.Info("workspace actor suspended", "fresh", fresh, "check", check != "", "activation", ready.Sub(start), "exchange", ran.Sub(ready), "suspension", time.Since(ran))
+	slog.Info("workspace actor suspended", "fresh", fresh, "check", check != "" || command != "", "activation", ready.Sub(start), "exchange", ran.Sub(ready), "suspension", time.Since(ran))
 	return out, nil
 }

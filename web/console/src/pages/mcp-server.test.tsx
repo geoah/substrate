@@ -601,7 +601,11 @@ describe("MCPServerDetailPage", () => {
         "unknown",
         "workspace_source",
         "workspace_preflight",
+        "workspace_read",
+        "workspace_search",
         "workspace_run",
+        "workspace_exec",
+        "workspace_confirm",
         "workspace_cloud",
         "desktop_start",
         "desktop_action",
@@ -624,19 +628,23 @@ describe("MCPServerDetailPage", () => {
         screen.getByText("run_script", { selector: "span" }).closest("li")!
       )
     await screen.findByText("run_script", { selector: "span" })
-    expect(screen.getAllByText("blocked")).toHaveLength(10)
+    expect(screen.getAllByText("blocked")).toHaveLength(14)
     expect(script().getByText("blocked")).toBeTruthy()
     fireEvent.click(screen.getByRole("radio", { name: "Read & write" }))
     fireEvent.click(screen.getByRole("button", { name: "Save policy" }))
     await waitFor(() =>
       expect(script().getByText("external (approval)")).toBeTruthy()
     )
-    expect(screen.getByText("blocked")).toBeTruthy()
+    expect(screen.getAllByText("blocked")).toHaveLength(2)
     for (const [name, effect] of Object.entries({
       sandbox_info: "read",
       workspace_source: "read",
       workspace_preflight: "read",
+      workspace_read: "read",
+      workspace_search: "read",
       workspace_run: "external (approval)",
+      workspace_exec: "external (approval)",
+      workspace_confirm: "blocked",
       workspace_cloud: "external (approval)",
       desktop_start: "external (approval)",
       desktop_action: "external (approval)",
