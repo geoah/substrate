@@ -46,6 +46,9 @@ func TestParseQueryCallRefusesOnlyWhatTheArgumentsSay(t *testing.T) {
 		"an unknown reducer": {map[string]any{"kind": widget, "aggregate": map[string]any{
 			"property": map[string]any{"name": "name"}, "range": window, "reducers": []any{"bogus"},
 		}}, `"bogus" is not a reducer`},
+		"a filtered ranking": {map[string]any{"kind": widget, "q": "bolt", "filter": map[string]any{
+			"properties": map[string]any{"at": window},
+		}}, "omit q and put the search words in filter.search"},
 		"a malformed filter":      {map[string]any{"filter": map[string]any{"at": map[string]any{"gte": "2026-01-01"}}}, "filter takes"},
 		"count beside a ranking":  {map[string]any{"kind": widget, "q": "bolt", "count": true}, "count is not supported with q"},
 		"a malformed order":       {map[string]any{"kind": widget, "orderBy": 7}, "orderBy is a list of {property, desc}"},
@@ -65,6 +68,9 @@ func TestParseQueryCallRefusesOnlyWhatTheArgumentsSay(t *testing.T) {
 		}
 	}
 	for name, args := range map[string]map[string]any{
+		"a filtered search": {"kind": widget, "filter": map[string]any{
+			"search": "bolt", "properties": map[string]any{"at": window},
+		}},
 		"a metric no record holds": {"aggregate": map[string]any{
 			"metric": map[string]any{"ref": "substrate.reamde.dev/observations/metric/bolts"}, "latest": true,
 		}},

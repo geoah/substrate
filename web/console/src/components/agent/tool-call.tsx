@@ -6,9 +6,8 @@
  * spelling the rows are stamped with, and adds the request and the response
  * verbatim.
  *
- * A call that worked on one record names it in its line ("Changed the
- * description of “Dune”"); one that worked on several lists the first few
- * under the line as chips that open them, without opening the card.
+ * Changes link directly to their records below the line. A read of one
+ * record keeps the link in the details. Several results show as chips.
  *
  * A live card and the same card replayed off the records are one component:
  * `ToolCallView` (lib/api/transcript.ts) is filled from the stream while the
@@ -280,21 +279,19 @@ function ToolCall({
     resolved,
     [proposed, asked, approval].filter((id): id is string => Boolean(id))
   ).filter((detail) => !(known && detail.type === "output"))
-  // Several records, and the changes of a call whose line says something
-  // else (a function's own words), show under the line; one record the line
-  // already names keeps its link in the details.
-  const host = HOST_FUNCTIONS.includes(resolved.function ?? "")
+  // Keep a direct link even for a single change. The summary is a
+  // disclosure button, so the links belong beside it, outside the button.
   const inline = all.filter(
     (detail) =>
       (detail.type === "found" && detail.records.length > 1) ||
-      (detail.type === "changed" &&
-        (detail.changes.length > 1 || (!host && !resolved.subagent)))
+      (detail.type === "changed" && !technical)
   )
   const details = all.filter((detail) => !inline.includes(detail))
   // A failed call that LANDED a request was not a failure: the policy held
   // the write for review, and the line says so instead of crying red.
   const held = failed && proposed !== undefined
-  const opens = technical || details.length > 0
+  const opens =
+    technical || details.length > 0 || inline.some((d) => d.type === "changed")
   const callable = technical ? callableOf(call, resolved) : ""
   const rawCallable = callableOf(call, resolved)
   const hasRaw = Boolean(

@@ -122,6 +122,63 @@ describe("the transcript", () => {
     expect(screen.getByText("You have three items.")).toBeTruthy()
   })
 
+  it("keeps function changes and live and stored writes outside the read summary", () => {
+    const kind = "ada.localhost/tasks/task"
+    const saved = (id: string) => ({
+      id,
+      name: "write",
+      arguments: JSON.stringify({ op: "put", kind }),
+      output: JSON.stringify({ record: { kind, id } }),
+      ok: true,
+    })
+    const { container } = render(
+      <Transcript
+        turns={[
+          turn({
+            key: "reads",
+            role: "assistant",
+            tools: ["a", "b"].map((id) => ({
+              id,
+              name: "query",
+              arguments: "{}",
+              ok: true,
+            })),
+          }),
+          turn({
+            key: "writes",
+            role: "assistant",
+            tools: [
+              {
+                id: "c",
+                name: "save_item",
+                arguments: "{}",
+                ok: true,
+                output: '{"effects":1}',
+                changes: [{ kind, id: "c", op: "put", seq: 1 }],
+              },
+              {
+                ...saved("d"),
+                changes: [{ kind, id: "d", op: "put", seq: 2 }],
+              },
+            ],
+          }),
+          turn({ key: "live", role: "assistant", tools: [saved("e")] }),
+          turn({ key: "answer", role: "assistant", content: "Done." }),
+        ]}
+      />
+    )
+    expect(screen.getByRole("button", { name: /Checked 2 steps/ })).toBeTruthy()
+    const links = container.querySelectorAll(
+      'a[data-to="/data/$authority/$pkg/$name/$id"]'
+    )
+    expect(
+      Array.from(
+        links,
+        (link) => JSON.parse(link.getAttribute("data-params") ?? "{}").id
+      )
+    ).toEqual(["c", "d", "e"])
+  })
+
   it("renders the records a reply names as their marks", () => {
     const { container } = render(
       <Transcript

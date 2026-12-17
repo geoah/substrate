@@ -223,7 +223,7 @@ describe("the tool line", () => {
     expect(screen.getByText("Searched for “handover”")).toBeTruthy()
   })
 
-  it("says what a write changed once opened, the record as its mark", () => {
+  it("links a single change immediately and still opens its raw details", () => {
     const { container } = renderCard(
       call({
         name: "write",
@@ -245,13 +245,14 @@ describe("the tool line", () => {
     expect(screen.getByText("Changed the name of a widget")).toBeTruthy()
     const mark = () =>
       container.querySelector('a[data-to="/data/$authority/$pkg/$name/$id"]')
-    // Closed, the line is the whole card: it already names the one record.
-    expect(screen.queryByText("Changed")).toBeNull()
-    expect(mark()).toBeNull()
+    expect(screen.getByText("Changed")).toBeTruthy()
+    expect(mark()).toBeTruthy()
     fireEvent.click(
       screen.getByRole("button", { name: /Changed the name of a widget/ })
     )
-    expect(screen.getByText("Changed")).toBeTruthy()
+    expect(
+      screen.getByRole("button", { name: "Show raw details" })
+    ).toBeTruthy()
     expect(JSON.parse(mark()?.getAttribute("data-params") ?? "{}")).toEqual({
       authority: "crew.test.dev",
       pkg: "crew",
@@ -270,7 +271,7 @@ describe("the tool line", () => {
         output: '{"record":{"id":"w2","kind":"crew.test.dev/crew/widget"}}',
       })
     )
-    fireEvent.click(screen.getByRole("button", { name: /Added a widget/ }))
+    expect(screen.getByText("Added a widget")).toBeTruthy()
     expect(screen.getByText("Saved")).toBeTruthy()
     const mark = container.querySelector(
       'a[data-to="/data/$authority/$pkg/$name/$id"]'

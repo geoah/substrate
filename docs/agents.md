@@ -271,7 +271,9 @@ entry could name only a function.
 - **`substrate.reamde.dev/core/query`** is the read, and it speaks the
   [records route](api.md#the-records-route)'s grammar as a tool: `kind` + `id`
   reads one record; `q` (with `filter.kinds` or `kind`, and optionally
-  `mode`, `first` and `filter.purposes`) is the ranked read. A `q`, and a
+  `mode`, `first` and `filter.purposes`) is the ranked read. To search within
+  a date range or another property constraint, put the search words in
+  `filter.search` alongside `filter.properties` and omit `q`. A `q`, and a
   list with `filter.search`, must name one or more kinds: one that names
   none is a tool error telling the model to pick kinds from the kinds list in
   its system prompt (below,
