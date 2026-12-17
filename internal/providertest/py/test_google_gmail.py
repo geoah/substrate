@@ -24,6 +24,33 @@ BODY = _load()
 TOKEN = "AAEXAMPLETOKEN0000000000000000000000000000000000"
 
 
+class PayloadTest(unittest.TestCase):
+    def plan(self, payload, thin=False):
+        message = {"id": "m", "threadId": "t", "payload": payload}
+        _, _, records, _ = BODY["_plan"](None, "acct", [message],
+                                          thin={"m"} if thin else (), omit_payload=True)
+        return records[0]
+
+    def test_omitting_the_tree_still_reconciles_attachments(self):
+        planned = self.plan({"mimeType": "multipart/mixed", "parts": [
+            {"filename": "report.pdf", "partId": "1",
+             "body": {"attachmentId": "file", "size": 200}},
+            {"filename": "icon.png", "partId": "2",
+             "body": {"data": "YWJj", "size": 3}}]})
+        self.assertIsNone(planned["props"]["payload"])
+        self.assertTrue(planned["hasPayload"])
+        self.assertEqual(planned["bytes"], 0)
+        self.assertEqual(planned["attachments"][0]["attachmentId"], "file")
+        self.assertEqual(planned["attachments"][1],
+                         {"filename": "icon.png", "partId": "2", "size": 3, "headers": []})
+
+    def test_incomplete_reads_leave_an_existing_tree_and_body_alone(self):
+        for planned in (self.plan({"headers": []}, thin=True), self.plan(None)):
+            self.assertFalse(planned["hasPayload"])
+            self.assertNotIn("payload", planned["props"])
+            self.assertNotIn("body", planned["props"])
+
+
 class RelayTest(unittest.TestCase):
     """A relay address names a thread or a notification reason, never a
     party."""

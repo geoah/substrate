@@ -83,6 +83,14 @@ approve, takes the backup, deploys and verifies. In Claude Code:
 /plugin install substrate-runbooks@substrate
 ```
 
+### Repository maintenance
+
+The same plugin includes a [maintenance runbook](skills/substrate-runbook-maintenance/SKILL.md).
+Ask an agent to check storage or [reclaim disk space](docs/operations.md#reclaiming-disk-space).
+It previews table sizes, explains who will be offline and waits for approval.
+Reclaiming unused space preserves history. Removing older versions requires
+separate approval.
+
 ### Working on this code
 
 ```bash

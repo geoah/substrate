@@ -919,12 +919,140 @@ person who deleted, and counts as theirs ([decision
 
 The first archive pass that starts after a compaction writes again only the
 pieces holding a line it changed; one already running publishes the cut it
-read first. `substratectl repository history <repository>` measures
-a repository's history by kind, entries and bytes, from the table, beside a
-live server; `repository compact` runs a whole compaction by hand, in one
-transaction that holds every write to the repository for as long as it
-runs, so it is for a repository that is stopped or idle, and the pass is the
-paced way to the same end.
+read first. For an offline pass under the same policy, use
+`substratectl repository apply-retention <repository>`. The separate
+`repository compact` command overrides the retention of **every kind**,
+including those set to `all`, up to the requested seq or the head.
+
+## Reclaiming disk space
+
+The [maintenance runbook](../skills/substrate-runbook-maintenance/SKILL.md)
+walks an agent through the measurements below and asks for approval before
+making changes. It ships with the [runbooks plugin](../README.md#upgrading).
+
+Postgres can reuse space left by updates, deletes and rolled-back writes
+while the table files stay large. You can return that space to the
+filesystem **without shortening history**. If you also want to reduce the
+history you keep, do that first so you only rewrite the tables once.
+
+**Upgrade and measure.** Before upgrading, stop the writers and verify a
+backup of Postgres and a matching copy of the data root and archive. Secure
+the credential key separately. Keep the backup independent of the running
+archive, which follows compaction.
+Start the upgraded server once and use its matching `substratectl`. Migration
+0034 sets the autovacuum vacuum scale factor to 5% on `records`, `refs`,
+`property_marks` and `changelog` where the cluster setting is higher and the
+table has no override. TOAST inherits it unless separately configured.
+This can increase background I/O and make space reusable sooner. Startup
+does no table rewrite for this migration.
+
+With the server running, use its database, data root, archive settings and
+credential key for the [operator commands](#operator-recovery).
+
+```sh
+substratectl database reclaim
+substratectl repository list
+substratectl repository history ada.example.com
+substratectl repository verify ada.example.com
+```
+
+The first command reports allocated bytes across all repositories in the
+selected tables, including indexes and TOAST. Estimated dead rows cannot
+tell you how much space a rewrite will save. The history report shows
+payload sizes by kind after storage compression (`storedBytes` in JSON)
+and as JSON text (`bytes`). Neither includes row or index overhead. The
+archive, blobs and Postgres WAL are separate from these measurements.
+
+Check the last pass, progress through the index of effects on other
+records, per-kind windows, holds and damage. Compare again after a scheduled
+pass. A count of zero deletes since Postgres last reset its statistics
+cannot establish that compaction failed. Seven days of trigger history
+(`P7D`) still leaves the latest state, delivery positions and remembered
+deletions. A pass that runs out of time resumes at its checkpoint. Check
+`SUBSTRATE_COMPACTION_INTERVAL` and the server's logs if progress stalls.
+Resolve verification failures before proceeding.
+
+**Optional history cleanup.** For a Google mirror, review the
+[account storage settings](bundles-catalog.md#google) before a full sync.
+Clearing a value can leave its earlier copies in history. To keep only
+30 days of event changes plus the state at the cutoff, the owner can run
+the following against the live API. If an override already exists, edit
+its record instead. This affects all Google calendars in that repository.
+
+```sh
+substratectl retention providers.substrate.reamde.dev/google/calendarevent
+substratectl apply -f - <<'YAML'
+kind: substrate.reamde.dev/core/retention
+data:
+  properties:
+    appliesTo:
+      ref: substrate.reamde.dev/core/kind/providers.substrate.reamde.dev/google/calendarevent
+    retention: P30D
+YAML
+substratectl retention providers.substrate.reamde.dev/google/calendarevent
+```
+
+Separately, `SUBSTRATE_DELETIONS_KEPT=720h` permits forgetting the entire
+history of eligible records purged over 30 days ago, even for kinds that
+keep `all`. The server setting applies to **every repository**. The default
+`0` remembers deletions indefinitely. Use the intended value in the offline
+command's environment too. A resume below the new horizon gets
+`410 compacted` and needs a fresh read. Changing either policy back cannot
+recover discarded values. The next scheduled pass can start removing them
+as soon as the policy takes effect.
+
+**Maintenance window.** Stop every Substrate server using this database.
+Leave Postgres running. If you want to catch up on retention now, run
+`substratectl repository apply-retention ada.example.com` once for each
+chosen repository. It runs even with scheduling off. The pass skips the
+sleeps and two-minute deadline, keeps the usual batch limits and commits
+each batch. Pending erasures still have their 30-second window and can
+need another pass. Inspect `repository history` again for holds, damage or
+work left for later passes. A stopped pass can be run again. Skip this
+command for physical cleanup alone.
+
+As the table owner, run `substratectl database reclaim --apply` for all
+tables in the preview, or add `--table refs` for just the reference table.
+This affects **all repositories** in the selected tables. Each
+[Postgres VACUUM FULL](https://www.postgresql.org/docs/current/sql-vacuum.html)
+needs an exclusive lock and space for another copy of the table and indexes,
+plus temporary files and WAL. Check free space first. The command works
+smallest first, waits at most ten seconds for a lock and reports before
+and after sizes. Each table commits separately. If a later one fails,
+use the preview and `--table` to resume. A rewrite can save little or even
+grow a table.
+
+For the supplied Compose file, this sequence reclaims space with all
+history intact. The optional retention step belongs between stop and
+reclaim, using the same volumes and settings.
+
+```sh
+docker compose exec substrate substratectl database reclaim
+docker compose stop substrate
+docker compose run --rm --no-deps --entrypoint substratectl substrate database reclaim --apply
+docker compose start substrate
+```
+
+If you have chosen to remove eligible history, this is the optional
+command to insert after stopping the server. It reads the credential key
+the supplied entrypoint normally loads. The supplied Compose file keeps
+every deletion. To opt in for this one pass, add
+`-e SUBSTRATE_DELETIONS_KEPT=720h` before `--entrypoint` only after
+reviewing the consequences above.
+
+```sh
+docker compose run --rm --no-deps --entrypoint /bin/sh substrate -c '
+  set -e
+  SUBSTRATE_CREDENTIAL_KEY="${SUBSTRATE_CREDENTIAL_KEY:-$(cat /keys/credential.key)}"
+  export SUBSTRATE_CREDENTIAL_KEY
+  exec substratectl repository apply-retention ada.example.com
+'
+```
+
+After restarting, repeat the measurements. If history changed, let the
+archive pass publish the changed pieces and run `repository verify` again.
+A rollback to a binary that predates the migration needs the pre-upgrade
+database and corresponding files.
 
 ## There is no LLM configuration
 
@@ -2042,7 +2170,8 @@ that serves no repository stops.
 
 | Command | What tells it | What it does |
 | --- | --- | --- |
-| `repository rebuild`, `repository compact`, `repository reindex`, `repository rotate-generation`, the `archive` commands, and a `user reset` that writes a person's actor | it opens as the writer, and its start takes the database's writer lock before it keys, checks or imports any repository: the server holds it, so it refuses there; a server of a release before the lock holds only the leases, and the first one the command meets refuses it | beside a running server it refuses having written to no repository, whatever repository it names, a set-aside one included, and the refusal names the holder; with the server stopped, its own start decides again and refuses a repository it finds damaged, as the server does |
+| `database reclaim --apply` | it takes the database writer lock and every repository lease without opening any repository | refuses beside a running writer and rewrites only the selected tables |
+| `repository rebuild`, `repository compact`, `repository apply-retention`, `repository reindex`, `repository rotate-generation`, the `archive` commands, and a `user reset` that writes a person's actor | it opens as the writer, and its start takes the database's writer lock before it keys, checks or imports any repository: the server holds it, so it refuses there; a server of a release before the lock holds only the leases, and the first one the command meets refuses it | beside a running server it refuses having written to no repository, whatever repository it names, a set-aside one included, and the refusal names the holder; with the server stopped, its own start decides again and refuses a repository it finds damaged, as the server does |
 | an import or a restore | it happens at a start, the server's or a writer command's | the same as above |
 | `repository reembed` | it opens read-only beside the server and runs no start, so it reads the leases before it writes its queue rows | refuses a repository the running server holds no lease of while it holds others' (`set aside`), and writes no queue row for it |
 | `repository verify`, `repository list` | they read and write nothing | they run, and name what does not verify or read `set aside` |
@@ -3011,7 +3140,8 @@ commands that open the engine also read `SUBSTRATE_DATA_ROOT`, and the
 `SUBSTRATE_ARCHIVE` settings the server runs with, so they read the archive
 the server writes; none of them runs an archive pass.
 
-**Seven of them run beside a live server; four need it stopped.** `repository list` and `repository inspect` read the tables
+**Beside a live server.** `database reclaim` without `--apply`,
+`repository list` and `repository inspect` read the tables
 directly; `archive verify` reads `SUBSTRATE_ARCHIVE` directly without connecting
 to Postgres (it needs no `DATABASE_URL`, and needs `SUBSTRATE_DATA_ROOT` only
 when `SUBSTRATE_ARCHIVE` is unset); `repository verify`, `repository history`, `repository reembed`
@@ -3019,6 +3149,9 @@ and `user reset` open the engine read-only, so they apply no migration, run
 no boot check and append nothing: `verify` reports what it finds instead of
 repairing it, `reembed` writes queue rows, which are not changelog entries,
 and `user reset` writes a person's sign-in, which no repository holds.
+
+**With the server stopped.** `database reclaim --apply` takes the writer
+locks without opening a repository. `repository apply-retention`,
 `repository rebuild`, `repository compact`, `repository reindex` and
 `repository rotate-generation` open the
 repository as its writer, and a running server holds its
@@ -3036,14 +3169,14 @@ SUBSTRATE_CREDENTIAL_KEY=… DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratec
 SUBSTRATE_CREDENTIAL_KEY=… SUBSTRATE_ARCHIVE=… substratectl archive verify rnd-0vrkvsgbs6bnz2sjy4196kccck
 DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratectl repository rebuild ada.example.com
 DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratectl repository compact ada.example.com
-DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratectl repository history ada.example.com
+SUBSTRATE_CREDENTIAL_KEY=… DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratectl repository history ada.example.com
 DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratectl repository reindex ada.example.com --observed
 DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratectl repository rotate-generation ada.example.com
 SUBSTRATE_CREDENTIAL_KEY=… DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratectl user reset ada.example.com
 ```
 
-Every command that connects to Postgres takes a repository by its name, as above,
-or its id (`repository list` prints both); `archive verify` does not connect to
+Commands that name a repository in Postgres take its name, as above,
+or its id (`repository list` prints both). `archive verify` does not connect to
 Postgres, so it takes the repository id alone.
 
 **On the compose deployment, run them inside the container.** The image
@@ -3058,7 +3191,12 @@ that should open them reads the file when the variable is empty:
 
 ```
 docker compose exec substrate substratectl repository list
-docker compose exec substrate sh -c 'SUBSTRATE_CREDENTIAL_KEY="${SUBSTRATE_CREDENTIAL_KEY:-$(cat /keys/credential.key)}" exec substratectl repository verify ada.example.com'
+docker compose exec substrate sh -ec '
+  SUBSTRATE_CREDENTIAL_KEY="${SUBSTRATE_CREDENTIAL_KEY:-$(cat /keys/credential.key)}"
+  export SUBSTRATE_CREDENTIAL_KEY
+  substratectl repository history ada.example.com
+  exec substratectl repository verify ada.example.com
+'
 docker compose exec substrate substratectl user reset ada.example.com
 ```
 
@@ -3226,9 +3364,9 @@ the exec path needs nothing open at all.
   archive pass](#the-archive), and the next compaction goes past it. It is
   one transaction over the whole history, under the lock every write waits
   for, so like a rebuild it holds the repository's writes for as long as it
-  runs: the [compaction pass](#the-compaction-pass) is the paced way to the
-  same end, and the door is for a repository that is stopped or idle. Stop
-  the server first, as for a rebuild.
+  runs. Stop the server first. This overrides the retention of every kind.
+  For a pass that respects the repository's policies, use
+  [`repository apply-retention`](#reclaiming-disk-space).
 - **`repository reindex <repository> --observed`** queues every record of
   every kind that binds the `observed` trait for the background pass that
   derives the [observed index](observations.md#the-observed-index) again:

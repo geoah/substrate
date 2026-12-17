@@ -298,10 +298,9 @@ func referencePathOf(v any) string {
 	return ""
 }
 
-// syncRefs makes the stored index equal what the record's properties now say:
-// the record's whole row set is deleted and re-derived. Called inside the write
-// transaction after the fold, so the index and the row it projects commit
-// together or not at all.
+// syncRefs makes the stored index equal what the record's properties now say.
+// The write holds the record lock, so a background re-derivation cannot
+// change its refs between reading the index and writing the difference.
 //
 // A ROW CARRIES NO TIMESTAMP. A clock is not a function of the row's own
 // durable state: a live re-projection would stamp a re-derived row with the
@@ -315,6 +314,13 @@ func (t *txn) syncRefs(ref eref, ty *vocabulary.Kind, props map[string]any) erro
 		return nil
 	}
 	want := deriveRefs(ty, props)
+	if !t.replaying && len(want) != 0 {
+		before, err := t.storedRefRows(ref)
+		if err != nil {
+			return fmt.Errorf("substrate/engine: read refs of %s %s: %w", ref.Kind, ref.ID, err)
+		}
+		return t.syncRefsFrom(ref, before, want)
+	}
 	if _, err := t.exec(`DELETE FROM refs WHERE src_kind = $1 AND src = $2`, ref.Kind, ref.ID); err != nil {
 		return fmt.Errorf("substrate/engine: refs of %s %s: %w", ref.Kind, ref.ID, err)
 	}
@@ -324,6 +330,32 @@ func (t *txn) syncRefs(ref eref, ty *vocabulary.Kind, props map[string]any) erro
 		}
 	}
 	return nil
+}
+
+// A live write may overtake an upgrade's background re-derivation. The
+// stored index can still reflect the previous declaration, so deriving it
+// from the previous values under today's declaration could miss a repair.
+func (t *txn) storedRefRows(ref eref) ([]refRow, error) {
+	rows, err := t.query(`
+		SELECT property, path, ord, dst_kind, dst, props FROM refs
+		WHERE src_kind = $1 AND src = $2`, ref.Kind, ref.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []refRow
+	for rows.Next() {
+		var r refRow
+		var raw []byte
+		if err := rows.Scan(&r.Property, &r.Path, &r.Ord, &r.Dst.Kind, &r.Dst.ID, &raw); err != nil {
+			return nil, err
+		}
+		if r.Props, err = decodeNumberPreserving(raw); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // insertRefRow writes one refs row of ref.
@@ -341,24 +373,17 @@ func (t *txn) insertRefRow(ref eref, r refRow) error {
 	return nil
 }
 
-// syncRefsFrom is syncRefs for a write whose row's refs rows are known
-// before it (before): it deletes the rows the write no longer derives and
-// inserts the ones it newly derives, each by its key, and leaves the rest
-// standing. Only a replay knows before: it holds every kind's declaration
-// still from its first line to its last (repodir.go refold), so a live row's
-// stored rows are exactly what its properties before the write derive. And
-// only a replay needs it: its one transaction keeps every refs row it
-// deletes in the index until it commits, so deleting and inserting a
-// record's whole row set on each write cost each write every row the earlier
-// ones left, and a list that grows by one on every write (a link's citing
-// sources) folded slower line by line.
-func (t *txn) syncRefsFrom(ref eref, ty *vocabulary.Kind, props map[string]any, before []refRow) error {
+// syncRefsFrom leaves unchanged rows and both of their index entries alone.
+// A replay holds the declarations still from its first line to its last
+// (repodir.go refold), so it can derive before without a read. A live write
+// uses the stored rows.
+func (t *txn) syncRefsFrom(ref eref, before, want []refRow) error {
 	was := make(map[[3]string]refRow, len(before))
 	for _, r := range before {
 		was[r.key()] = r
 	}
 	var add []refRow
-	for _, r := range deriveRefs(ty, props) {
+	for _, r := range want {
 		k := r.key()
 		b, held := was[k]
 		if held && sameRefRow(b, r) {
@@ -367,13 +392,22 @@ func (t *txn) syncRefsFrom(ref eref, ty *vocabulary.Kind, props map[string]any, 
 		}
 		add = append(add, r)
 	}
-	for _, r := range before {
-		if _, gone := was[r.key()]; !gone {
-			continue
+	// A shrinking list can lose many rows at once. Keep that one DELETE
+	// even if another reference on the record stays.
+	if len(was) > 0 {
+		var properties, paths []string
+		var ords []int64
+		for _, r := range was {
+			properties = append(properties, r.Property)
+			paths = append(paths, r.Path)
+			ords = append(ords, int64(r.Ord))
 		}
-		if _, err := t.exec(`DELETE FROM refs WHERE src_kind = $1 AND src = $2 AND property = $3 AND path = $4 AND ord = $5`,
-			ref.Kind, ref.ID, r.Property, r.Path, r.Ord); err != nil {
-			return fmt.Errorf("substrate/engine: refs of %s %s (%s): %w", ref.Kind, ref.ID, r.Property, err)
+		if _, err := t.exec(`
+			DELETE FROM refs WHERE src_kind = $1 AND src = $2
+			AND (property, path, ord) IN (
+				SELECT * FROM unnest($3::text[], $4::text[], $5::bigint[])
+			)`, ref.Kind, ref.ID, properties, paths, ords); err != nil {
+			return fmt.Errorf("substrate/engine: refs of %s %s: %w", ref.Kind, ref.ID, err)
 		}
 	}
 	for _, r := range add {

@@ -24,7 +24,7 @@ the trusted `oauth2:` metadata) and `triggers.yaml` is the delivery wiring
 | `contact` | one People `Person`, from the address book or the directory |
 | `contactgroup` | one `ContactGroup` a contact is filed under |
 | `gmailthread` | one Gmail thread |
-| `gmailmessage` | one Gmail message, its MIME tree included |
+| `gmailmessage` | one Gmail message, its MIME tree included by default |
 | `gmailattachment` | one message part carrying a filename |
 | `gmaillabel` | one Gmail label |
 | `calendar` | one `calendarList` entry |
@@ -33,7 +33,8 @@ the trusted `oauth2:` metadata) and `triggers.yaml` is the delivery wiring
 | `calendarevent` | one single event, or one exception of a series |
 | `drivefile` | one Drive file, with the export text of a Doc, Sheet or deck |
 
-What it writes, what it deliberately does not, the scopes, `backfillDepth`,
+What it writes, the optional `gmailPayload` and `calendarVersions`
+account settings, the scopes, `backfillDepth`,
 how each stream walks and how to connect it:
 [docs/bundles-catalog.md#google](../../../docs/bundles-catalog.md#google).
 The tools, what each needs turned on and what none of them is checked by:

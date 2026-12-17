@@ -32,6 +32,7 @@ substratectl export                       # the recovery export, the repository'
 **The operator's hat** speaks to the box's Postgres directly and holds no token
 at all: `user reset`, `repository list`, `repository inspect`, `repository
 verify`, `repository rebuild`, `repository compact`, `repository history`,
+`repository apply-retention`, `database reclaim`,
 `repository rotate-generation`, `repository reembed`, `repository reindex`, and `archive verify`, `archive report`, `archive resolve`,
 `archive remove` and `archive import`, which verify and settle an archive that is not
 as the database left it
@@ -41,12 +42,12 @@ to Postgres and only needs `SUBSTRATE_DATA_ROOT` when `SUBSTRATE_ARCHIVE` is
 unset — every one of them needs `--dsn` (or `DATABASE_URL`, or
 `SUBSTRATE_DATABASE_URL` when that is unset) and refuses without it before
 touching anything. The ones that open the engine (`verify`, `rebuild`,
-`compact`, `reembed`, `reindex`, `rotate-generation`, `user reset` and the other
+`compact`, `history`, `apply-retention`, `reembed`, `reindex`, `rotate-generation`, `user reset` and the other
 `archive` ones) also need `SUBSTRATE_DATA_ROOT`, and read the `SUBSTRATE_ARCHIVE`
 settings the server runs with, so `verify` holds the same archive to the
 table; `repository inspect` reads the database alone, and `repository list`
 reads it, and the data root and the archive when `SUBSTRATE_DATA_ROOT` is
-set. Every command that connects to Postgres takes the repository by its name or by
+set. Commands that name a repository in Postgres take its name or
 its id, and `repository list` prints both (`archive verify` does not connect to
 Postgres, so it takes the repository id alone); the directory under the data
 root and the archive's prefix are named by the id. `repository list` also shows each repository's archive mark
@@ -60,6 +61,18 @@ directory under the data root or an archive with no row is listed as `set
 aside` or `not imported`. An archive that does not answer leaves the
 database's rows and the data root's directories listed, and the command
 says on stderr that the archive was not read.
+To [reclaim disk space](operations.md#reclaiming-disk-space), start with
+`substratectl database reclaim` for table and index sizes across all
+repositories and `substratectl repository history <repository>` for stored
+payload sizes, retention and pass progress. Both run beside a live server.
+Use the server's credential key for history and retention.
+With the server stopped, `repository apply-retention <repository>` runs one
+pass under the repository's policies and permanently removes eligible
+history. Skip that step to keep all history. `database reclaim --apply`
+rewrites the selected tables to return unused space to the filesystem.
+Use `--table refs` to limit either the measurement or rewrite to one table.
+The database command needs only the DSN.
+
 [Running a substrate](operations.md) is where that hat lives.
 
 A request for a repository the server set aside answers the reason

@@ -128,6 +128,10 @@ func (ds *dataset) compactionFault(stage string) error {
 // lines its parked failures, its drains and its parked webhook fires name),
 // which grow with what waits to be delivered, not with the history.
 const (
+	// Finding distinct ids can scan a whole window. Read ahead by id
+	// only, so a backlog of short records doesn't need that scan for
+	// every 25 of them. Nothing advances until a batch commits.
+	compactionPageRecords        = 1000
 	compactionBatchRecords       = 25
 	compactionBatchLines         = 1000
 	compactionBatchBytes   int64 = 32 << 20
@@ -190,34 +194,76 @@ type CompactionPassReport struct {
 
 // CompactionPass runs one compaction pass over the repository, bounded by
 // the context and the pass's budget.
-func (ds *dataset) CompactionPass(ctx context.Context) (report CompactionPassReport, err error) {
-	started := time.Now()
+func (ds *dataset) CompactionPass(ctx context.Context) (CompactionPassReport, error) {
 	ctx, cancel := context.WithTimeout(ctx, compactionBudget)
 	defer cancel()
-	defer func() {
-		if err == nil {
-			ds.notePass(context.WithoutCancel(ctx), !report.Finished)
-		}
-	}()
-	pace := func(ctx context.Context, took time.Duration) error {
+	report, err := ds.runCompactionPass(ctx, func(ctx context.Context, took time.Duration) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(took):
 			return nil
 		}
+	})
+	if err = budgetEnded(err); err == nil {
+		if err := ds.notePass(context.WithoutCancel(ctx), !report.Finished); err != nil {
+			ds.svc.log.Warn("substrate: the compaction pass's end was not recorded", "repository", ds.info.ID, "error", err)
+		}
 	}
+	return report, err
+}
+
+// ApplyRetention runs one pass with the server stopped. It keeps all the
+// batch limits, holds, checkpoints and the 30-second share for pending
+// erasures. It has no two-minute cutoff or sleep between batches.
+// A caller's deadline is an error here, never a successful partial pass.
+func (s *service) ApplyRetention(ctx context.Context, repository string) (CompactionPassReport, error) {
+	if s.readOnly {
+		return CompactionPassReport{}, ErrDirectoryReadOnly
+	}
+	repo, err := s.repositoryByKey(ctx, repository)
+	if err != nil {
+		return CompactionPassReport{}, err
+	}
+	ds, err := s.open(ctx, repo)
+	if err != nil {
+		return CompactionPassReport{}, err
+	}
+	ctx, endPass, err := ds.beginCompactionPass(ctx)
+	if err != nil {
+		return CompactionPassReport{}, err
+	}
+	defer endPass()
+	progress := s.progress("apply retention", "repository", repo.ID)
+	var batches int
+	report, err := ds.runCompactionPass(ctx, func(ctx context.Context, _ time.Duration) error {
+		batches++
+		progress.report("batches", batches)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return s.lease.err()
+	})
+	if err == nil {
+		err = ds.notePass(ctx, !report.Finished)
+	}
+	return report, err
+}
+
+func (ds *dataset) runCompactionPass(ctx context.Context, pace func(context.Context, time.Duration) error) (report CompactionPassReport, err error) {
+	started := time.Now()
+	defer func() { report.Took = time.Since(started) }()
 	// A note of a line that does not verify goes once its row is whole
 	// again; the ones that stay hold the pass below them (damage.go).
 	still, err := ds.lookAtDamage(ctx)
 	if err != nil {
-		return report, budgetEnded(err)
+		return report, err
 	}
 	ds.noticeDamage(still)
 	indexed, err := ds.backfillForeign(ctx, func(ctx context.Context) error { return pace(ctx, 0) })
 	report.Indexed = indexed
 	if err != nil || !indexed {
-		return report, budgetEnded(err)
+		return report, err
 	}
 	// What a call left of an erasure (erase.go): a crash between its two
 	// transactions, a hold that ended, a row written back, the steps of one
@@ -225,8 +271,7 @@ func (ds *dataset) CompactionPass(ctx context.Context) (report CompactionPassRep
 	erased, err := ds.eraseNow(ctx, nil, false, time.Now().Add(ds.erasureShare()), pace)
 	report.Erased = len(erased.Erased)
 	if err != nil {
-		report.Took = time.Since(started)
-		return report, budgetEnded(err)
+		return report, err
 	}
 	kinds, err := ds.compactionKinds(ctx)
 	if err != nil {
@@ -248,18 +293,15 @@ func (ds *dataset) CompactionPass(ctx context.Context) (report CompactionPassRep
 			report.Kinds = append(report.Kinds, kind)
 		}
 		if err != nil {
-			report.Took = time.Since(started)
-			return report, budgetEnded(err)
+			return report, err
 		}
 	}
 	forgotten, err := ds.forgetDeletions(ctx, now, pace)
 	report.Forgotten = forgotten
 	if err != nil {
-		report.Took = time.Since(started)
-		return report, budgetEnded(err)
+		return report, err
 	}
 	report.Finished = true
-	report.Took = time.Since(started)
 	return report, nil
 }
 
@@ -341,14 +383,19 @@ func (ds *dataset) forgetDeletions(ctx context.Context, now time.Time, pace func
 			held = seq
 		}
 	}
+	var pending []purgedRecord
 	for after := (eref{}); ; {
-		page, err := ds.purgedRecords(ctx, from, cutoff, after)
-		if err != nil || len(page) == 0 {
+		if len(pending) == 0 {
+			pending, err = ds.purgedRecords(ctx, from, cutoff, after)
 			if err != nil {
 				return forgotten, err
 			}
-			break
+			if len(pending) == 0 {
+				break
+			}
 		}
+		page := pending[:min(len(pending), ds.batchRecords())]
+		pending = pending[len(page):]
 		after = page[len(page)-1].ref
 		refs := make([]eref, len(page))
 		purged := map[eref]int64{}
@@ -465,7 +512,7 @@ func (ds *dataset) forgetDeletions(ctx context.Context, now time.Time, pace func
 	if held > 0 {
 		cutoff = min(cutoff, held-1)
 	}
-	_, err = ds.db.ExecContext(ctx, `
+	err = ds.execCompaction(ctx, `
 		INSERT INTO compaction_state (forgot_upto) VALUES ($1)
 		ON CONFLICT (repository) DO UPDATE SET forgot_upto = EXCLUDED.forgot_upto, updated_at = now()`, cutoff)
 	return forgotten, err
@@ -618,8 +665,10 @@ func (ds *dataset) startOverBelow(ctx context.Context, upTo int64) error {
 // how far the pass looked for deletions to forget, the trigger that holds
 // that back, and per kind the seq the pass compacted up to.
 type CompactionStatus struct {
-	Horizon    int64 `json:"horizon"`
-	ForgotUpTo int64 `json:"forgotUpTo"`
+	ForeignUpTo int64 `json:"foreignUpTo"`
+	ForeignDone bool  `json:"foreignDone"`
+	Horizon     int64 `json:"horizon"`
+	ForgotUpTo  int64 `json:"forgotUpTo"`
 	// LastPass is when the last pass ended, and LastPassEnded whether its
 	// budget ended it, leaving the rest to the next.
 	LastPass      *time.Time      `json:"lastPass,omitempty"`
@@ -650,10 +699,11 @@ type WaitingErasure struct {
 
 // CompactedKind is one kind's compaction mark.
 type CompactedKind struct {
-	Kind    string `json:"kind"`
-	UpTo    int64  `json:"upTo"`
-	Records int64  `json:"records"`
-	Removed int64  `json:"removed"`
+	Kind       string `json:"kind"`
+	UpTo       int64  `json:"upTo"`
+	WindowUpTo int64  `json:"windowUpTo,omitempty"`
+	Records    int64  `json:"records"`
+	Removed    int64  `json:"removed"`
 	// Held is how many of its records wait on a hold that ends (a parked
 	// failure's line, a drain's, the webhook spool) for the rest of their
 	// compaction.
@@ -676,9 +726,10 @@ func (s *service) CompactionStatus(ctx context.Context, repository string) (Comp
 		return st, err
 	}
 	if err := ds.db.QueryRowContext(ctx, `
-		SELECT coalesce((SELECT horizon FROM compaction_state), 0), coalesce((SELECT forgot_upto FROM compaction_state), 0),
-			(SELECT pass_at FROM compaction_state), coalesce((SELECT pass_ended FROM compaction_state), false)`).
-		Scan(&st.Horizon, &st.ForgotUpTo, &st.LastPass, &st.LastPassEnded); err != nil {
+		SELECT coalesce(horizon, 0), coalesce(forgot_upto, 0), pass_at, coalesce(pass_ended, false),
+		       coalesce(foreign_upto, 0), coalesce(foreign_done, false)
+		FROM (SELECT 1) one LEFT JOIN compaction_state ON true`).
+		Scan(&st.Horizon, &st.ForgotUpTo, &st.LastPass, &st.LastPassEnded, &st.ForeignUpTo, &st.ForeignDone); err != nil {
 		return st, err
 	}
 	if st.LastPass != nil {
@@ -718,7 +769,7 @@ func (s *service) CompactionStatus(ctx context.Context, repository string) (Comp
 		st.Erasures = append(st.Erasures, w)
 	}
 	rows, err := ds.db.QueryContext(ctx, `
-		SELECT m.kind, m.upto, m.records, m.removed,
+		SELECT m.kind, m.upto, m.window_upto, m.records, m.removed,
 			(SELECT count(*) FROM compaction_held h WHERE h.record_kind = m.kind), m.updated_at
 		FROM compaction_marks m ORDER BY m.kind`)
 	if err != nil {
@@ -727,7 +778,7 @@ func (s *service) CompactionStatus(ctx context.Context, repository string) (Comp
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var k CompactedKind
-		if err := rows.Scan(&k.Kind, &k.UpTo, &k.Records, &k.Removed, &k.Held, &k.At); err != nil {
+		if err := rows.Scan(&k.Kind, &k.UpTo, &k.WindowUpTo, &k.Records, &k.Removed, &k.Held, &k.At); err != nil {
 			return st, err
 		}
 		k.At = k.At.UTC()
@@ -799,15 +850,21 @@ func (ds *dataset) keptForm(ctx context.Context, refs []eref, keep map[eref]bool
 	return out, rows.Err()
 }
 
-// purgedRecords is the next batch of records, after after, whose purge is
+// purgedRecords is the next page of records, after after, whose purge is
 // on a line in (from, to] and which have no row now.
 func (ds *dataset) purgedRecords(ctx context.Context, from, to int64, after eref) ([]purgedRecord, error) {
+	// A live write can recreate a purged record. Only read ahead across
+	// batches in the offline command, where the set of live ids is stable.
+	limit := ds.batchRecords()
+	if ds.svc.operator {
+		limit = compactionPageRecords
+	}
 	rows, err := ds.db.QueryContext(ctx, `
 		SELECT c.kind, c.record_id, max(c.seq) FROM changelog c
 		WHERE c.op = 'gc' AND c.seq > $1 AND c.seq <= $2 AND (c.kind, c.record_id) > ($3, $4)
 		  AND NOT EXISTS (SELECT 1 FROM records r WHERE r.kind = c.kind AND r.id = c.record_id)
 		GROUP BY c.kind, c.record_id
-		ORDER BY c.kind, c.record_id LIMIT $5`, from, to, after.Kind, after.ID, ds.batchRecords())
+		ORDER BY c.kind, c.record_id LIMIT $5`, from, to, after.Kind, after.ID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -929,7 +986,7 @@ func (ds *dataset) compactKind(ctx context.Context, kind string, before time.Tim
 		cutoff = min(cutoff, cut-1)
 		if cut-1 < mark {
 			mark, windowUpTo, windowAfter = cut-1, 0, ""
-			if _, err := ds.db.ExecContext(ctx, dropWindow, kind, mark); err != nil {
+			if err := ds.execCompaction(ctx, dropWindow, kind, mark); err != nil {
 				return 0, 0, err
 			}
 		}
@@ -957,7 +1014,7 @@ func (ds *dataset) compactKind(ctx context.Context, kind string, before time.Tim
 		if last != ids[len(ids)-1] || len(ids) == ds.batchRecords() {
 			next = last
 		}
-		if _, err := ds.db.ExecContext(ctx, `
+		if err := ds.execCompaction(ctx, `
 			INSERT INTO compaction_marks (kind, held_after) VALUES ($1, $2)
 			ON CONFLICT (repository, kind) DO UPDATE SET held_after = EXCLUDED.held_after`, kind, next); err != nil {
 			return records, removed, err
@@ -968,7 +1025,7 @@ func (ds *dataset) compactKind(ctx context.Context, kind string, before time.Tim
 		windowUpTo = min(windowUpTo, cutoff)
 		if windowUpTo <= mark {
 			if stored {
-				if _, err := ds.db.ExecContext(ctx, dropWindow, kind, mark); err != nil {
+				if err := ds.execCompaction(ctx, dropWindow, kind, mark); err != nil {
 					return records, removed, err
 				}
 			}
@@ -991,7 +1048,7 @@ func (ds *dataset) compactKind(ctx context.Context, kind string, before time.Tim
 		} else if cut > 0 {
 			upto, cutoff = min(upto, cut-1), min(cutoff, cut-1)
 		}
-		if _, err := ds.db.ExecContext(ctx, dropWindow, kind, upto); err != nil {
+		if err := ds.execCompaction(ctx, dropWindow, kind, upto); err != nil {
 			return records, removed, err
 		}
 		mark, windowUpTo, windowAfter = upto, 0, ""
@@ -1051,17 +1108,21 @@ func (ds *dataset) lineBatch(ids []string, lines map[string]lineSize) ([]string,
 func (ds *dataset) compactWindow(ctx context.Context, kind string, from, to int64, after string,
 	pace func(context.Context, time.Duration) error, tally func(CompactReport),
 ) error {
+	var pending []string
 	for {
-		ids, err := ds.windowRecords(ctx, kind, from, to, after)
-		if err != nil || len(ids) == 0 {
-			return err
+		if len(pending) == 0 {
+			ids, err := ds.windowRecords(ctx, kind, from, to, after)
+			if err != nil || len(ids) == 0 {
+				return err
+			}
+			pending = ids
 		}
+		ids := pending[:min(len(pending), ds.batchRecords())]
 		lines, err := ds.recordLines(ctx, kind, ids, to)
 		if err != nil {
 			return err
 		}
 		batch, total, last := ds.lineBatch(ids, lines)
-		started := time.Now()
 		switch {
 		case len(batch) == 1 && !ds.within(total):
 			id := batch[0]
@@ -1076,6 +1137,7 @@ func (ds *dataset) compactWindow(ctx context.Context, kind string, from, to int6
 				return err
 			}
 		default:
+			started := time.Now()
 			report, err := ds.compactBatch(ctx, kind, batch, to, func(t *txn, r CompactReport) error {
 				_, err := t.exec(windowProgress, kind, to, last, r.Records+r.Triggers, r.Removed)
 				return err
@@ -1084,11 +1146,12 @@ func (ds *dataset) compactWindow(ctx context.Context, kind string, from, to int6
 			if err != nil {
 				return err
 			}
+			if err := pace(ctx, time.Since(started)); err != nil {
+				return err
+			}
 		}
 		after = last
-		if err := pace(ctx, time.Since(started)); err != nil {
-			return err
-		}
+		pending = pending[len(batch):]
 	}
 }
 
@@ -1128,7 +1191,6 @@ func (ds *dataset) compactHeld(ctx context.Context, kind string, ids []string, c
 		}
 		return nil
 	}
-	started := time.Now()
 	if len(batch) == 1 && !ds.within(total) {
 		id := batch[0]
 		_, err = ds.compactLong(ctx, kind, id, cutoff, func(t *txn, _ CompactReport, done bool) error {
@@ -1142,11 +1204,11 @@ func (ds *dataset) compactHeld(ctx context.Context, kind string, ids []string, c
 			}
 			return keep(t)
 		}, func(t *txn) error { return holdRecord(t, kind, id) }, pace, tally)
-	} else {
-		var report CompactReport
-		report, err = ds.compactBatch(ctx, kind, batch, cutoff, func(t *txn, _ CompactReport) error { return keep(t) })
-		tally(report)
+		return last, err
 	}
+	started := time.Now()
+	report, err := ds.compactBatch(ctx, kind, batch, cutoff, func(t *txn, _ CompactReport) error { return keep(t) })
+	tally(report)
 	if err != nil {
 		return "", err
 	}
@@ -1171,7 +1233,9 @@ func (ds *dataset) compactHeld(ctx context.Context, kind string, ids []string, c
 // record that cannot be compacted within them costs a bounded read at each
 // later pass. A step takes at least one new line, so no record is held by
 // its bytes alone. progress runs in each step's transaction, done where the step
-// is the last or the record is passed by; it answers whether it was.
+// is the last or the record is passed by; it answers whether it was. Pace
+// every step here, including the last. Pacing the whole record again would
+// charge the pass's budget for earlier steps and their pauses twice.
 func (ds *dataset) compactLong(ctx context.Context, kind, id string, to int64,
 	progress func(t *txn, r CompactReport, done bool) error, passBy func(t *txn) error,
 	pace func(context.Context, time.Duration) error, tally func(CompactReport),
@@ -1206,13 +1270,13 @@ func (ds *dataset) compactLong(ctx context.Context, kind, id string, to int64,
 			return progress(t, r, done)
 		})
 		tally(report)
-		if err != nil || done {
+		if err != nil {
+			return passed, err
+		}
+		if err := pace(ctx, time.Since(started)); err != nil || done {
 			return passed, err
 		}
 		prev = step
-		if err := pace(ctx, time.Since(started)); err != nil {
-			return false, err
-		}
 	}
 }
 
@@ -1405,15 +1469,22 @@ func (ds *dataset) cutoffBefore(ctx context.Context, t time.Time) (int64, error)
 	return seq, err
 }
 
+// execCompaction writes a checkpoint or damage note outside a batch,
+// with the same lease checks as the batch.
+func (ds *dataset) execCompaction(ctx context.Context, query string, args ...any) error {
+	return ds.withCompactionTx(ctx, false, func(t *txn) error {
+		_, err := t.exec(query, args...)
+		return err
+	})
+}
+
 // notePass records when a pass ended and whether its budget ended it, for
 // the operator's status: a pass that keeps ending on its budget is a pass
 // that does not keep up.
-func (ds *dataset) notePass(ctx context.Context, ended bool) {
-	if _, err := ds.db.ExecContext(ctx, `
+func (ds *dataset) notePass(ctx context.Context, ended bool) error {
+	return ds.execCompaction(ctx, `
 		INSERT INTO compaction_state (pass_at, pass_ended) VALUES (now(), $1)
-		ON CONFLICT (repository) DO UPDATE SET pass_at = EXCLUDED.pass_at, pass_ended = EXCLUDED.pass_ended, updated_at = now()`, ended); err != nil {
-		ds.svc.log.Warn("substrate: the compaction pass's end was not recorded", "repository", ds.info.ID, "error", err)
-	}
+		ON CONFLICT (repository) DO UPDATE SET pass_at = EXCLUDED.pass_at, pass_ended = EXCLUDED.pass_ended, updated_at = now()`, ended)
 }
 
 // heldRecords is the next batch of records of kind, in byte order after
@@ -1437,17 +1508,17 @@ func (ds *dataset) heldRecords(ctx context.Context, kind, after string) ([]strin
 	return out, rows.Err()
 }
 
-// windowRecords is the next batch of records of kind, in byte order after
+// windowRecords is the next page of records of kind, in byte order after
 // after, with a line or an effect on another record's line in (from, to].
 func (ds *dataset) windowRecords(ctx context.Context, kind string, from, to int64, after string) ([]string, error) {
 	rows, err := ds.db.QueryContext(ctx, `
 		SELECT id FROM (
-			SELECT DISTINCT record_id AS id FROM changelog
+			SELECT record_id AS id FROM changelog
 			WHERE kind = $1 AND seq > $2 AND seq <= $3 AND record_id > $4
 			UNION
-			SELECT DISTINCT record_id FROM changelog_foreign
+			SELECT record_id FROM changelog_foreign
 			WHERE record_kind = $1 AND seq > $2 AND seq <= $3 AND record_id > $4
-		) w ORDER BY id LIMIT $5`, kind, from, to, after, ds.batchRecords())
+		) w ORDER BY id LIMIT $5`, kind, from, to, after, compactionPageRecords)
 	if err != nil {
 		return nil, err
 	}
@@ -1462,6 +1533,28 @@ func (ds *dataset) windowRecords(ctx context.Context, kind string, from, to int6
 	}
 	slices.Sort(out)
 	return out, rows.Err()
+}
+
+// beginCompactionPass registers the pass before it reads any horizons or
+// candidate ids. A lease retake must cancel and drain an offline pass too,
+// before the writer can use the repository again (resetForRetake).
+func (ds *dataset) beginCompactionPass(ctx context.Context) (context.Context, func(), error) {
+	run := &ds.compactionRun
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	if err := ds.svc.lease.err(); err != nil {
+		return nil, nil, err
+	}
+	if run.done != nil && !closedChan(run.done) {
+		return nil, nil, errors.New("substrate/engine: a compaction pass is already running")
+	}
+	pass, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	run.cancel, run.done = cancel, done
+	return pass, func() {
+		cancel()
+		close(done)
+	}, nil
 }
 
 // startCompactor runs the repository's compaction passes, one per interval,
@@ -1488,15 +1581,13 @@ func (ds *dataset) startCompactor() {
 				return
 			case <-tick.C:
 			}
-			pass, endPass := context.WithCancel(ctx)
-			passDone := make(chan struct{})
-			ds.compactionRun.mu.Lock()
-			ds.compactionRun.cancel, ds.compactionRun.done = endPass, passDone
-			ds.compactionRun.mu.Unlock()
+			pass, endPass, err := ds.beginCompactionPass(ctx)
+			if err != nil {
+				continue
+			}
 			report, err := ds.CompactionPass(pass)
 			ended := pass.Err() != nil
 			endPass()
-			close(passDone)
 			switch {
 			case err != nil && !ended:
 				ds.svc.log.Error("substrate: a compaction pass failed; the next one tries again",
@@ -1549,7 +1640,10 @@ func (ds *dataset) endCompactionPass() bool {
 type HistoryKind struct {
 	Kind    string `json:"kind"`
 	Entries int64  `json:"entries"`
-	Bytes   int64  `json:"bytes"`
+	// Bytes retains the JSON text measurement for existing readers.
+	Bytes       int64  `json:"bytes"`
+	StoredBytes int64  `json:"storedBytes"`
+	Retention   string `json:"retention"`
 	// Oldest is when the kind's oldest kept line was written.
 	Oldest time.Time `json:"oldest"`
 }
@@ -1566,9 +1660,14 @@ func (s *service) HistoryByKind(ctx context.Context, repository string) ([]Histo
 	if err != nil {
 		return nil, err
 	}
+	overrides, err := ds.retentionOverrides(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reg := ds.registry()
 	rows, err := ds.db.QueryContext(ctx, `
-		SELECT kind, count(*), sum(octet_length(payload::text)), min(ts)
-		FROM changelog GROUP BY kind ORDER BY 3 DESC, 1`)
+		SELECT kind, count(*), sum(octet_length(payload::text)), sum(pg_column_size(payload)), min(ts)
+		FROM changelog GROUP BY kind ORDER BY 4 DESC, 1`)
 	if err != nil {
 		return nil, err
 	}
@@ -1576,9 +1675,10 @@ func (s *service) HistoryByKind(ctx context.Context, repository string) ([]Histo
 	var out []HistoryKind
 	for rows.Next() {
 		var h HistoryKind
-		if err := rows.Scan(&h.Kind, &h.Entries, &h.Bytes, &h.Oldest); err != nil {
+		if err := rows.Scan(&h.Kind, &h.Entries, &h.Bytes, &h.StoredBytes, &h.Oldest); err != nil {
 			return nil, err
 		}
+		h.Retention = kindRetentionIn(reg, overrides, h.Kind).Effective
 		h.Oldest = h.Oldest.UTC()
 		out = append(out, h)
 	}

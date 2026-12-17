@@ -240,6 +240,7 @@ user and no privileged endpoint: ` + "`user reset`" + `, ` + "`repository inspec
 		a.takeoverCommand(),
 		// The box.
 		a.userCommand(),
+		a.databaseCommand(),
 		a.repositoryCommand(),
 		a.archiveCommand(),
 		a.versionCommand(),

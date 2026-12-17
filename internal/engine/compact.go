@@ -86,7 +86,8 @@ package engine
 // inside a savepoint, into a record cleared first, reads the rows, and rolls
 // the savepoint back: the one fold, and no second account of what an effect
 // does. The replay includes the effects that stay (a resync, an earlier
-// purge, everything under them), since they moved the rows too. A record's own rows are a function
+// purge, everything under them), unless a final purge clears everything
+// they wrote (replayFamily). A record's own rows are a function
 // of the effects that address it, which is what lets one record replay
 // alone; the former-id rows are the exception, and they are why `former`
 // and `resync` stay.
@@ -1207,11 +1208,14 @@ func (t *txn) captureState(k compactKey, p *compactPlan, lines map[int64]compact
 // effects in order, and read the rows back as a state entry.
 func (sc *txn) replayFamily(k compactKey, occ, replaced []compactOcc, lines map[int64]compactLine) (foldOp, error) {
 	ref := k.ref
-	if k.family == familyRecord {
-		if err := sc.applyPurge(ref); err != nil {
-			return foldOp{}, err
-		}
-	} else {
+	// A final purge clears every row the preceding effects would write.
+	// Replaying those rows just to delete them still leaves dead tuples
+	// after rollback. Keep their writers, and replay them only for a unit
+	// or conversion, whose intermediate changes count towards the revision.
+	purged := occ[len(occ)-1].kind == foldPurge && !isUnitGraphKind(ref.Kind)
+	switch {
+	case k.family == familyLedger:
+		sc.heldLedger = newHeldLedgerRows()
 		if err := sc.keepPagedCursorsOf(ref.ID); err != nil {
 			return foldOp{}, err
 		}
@@ -1219,6 +1223,10 @@ func (sc *txn) replayFamily(k compactKey, occ, replaced []compactOcc, lines map[
 			if _, err := sc.exec(`DELETE FROM `+table+` WHERE trigger_id = $1`, ref.ID); err != nil {
 				return foldOp{}, err
 			}
+		}
+	case !purged:
+		if err := sc.applyPurge(ref); err != nil {
+			return foldOp{}, err
 		}
 	}
 	isReplaced := map[compactOcc]bool{}
@@ -1241,6 +1249,19 @@ func (sc *txn) replayFamily(k compactKey, occ, replaced []compactOcc, lines map[
 	// its mark, so the marks the state reads are the ones the replay left.
 	for i, o := range occ {
 		op := ops[i]
+		if isReplaced[o] {
+			if l := lines[o.seq]; l.addr == ref && !l.forget {
+				writers[stateHand{Actor: l.links.Actor, OnBehalfOf: l.links.OnBehalfOf, Op: string(l.op)}] = true
+			}
+			if op.Kind == foldState && op.State != nil {
+				for _, h := range op.State.Writers {
+					writers[h] = true
+				}
+			}
+		}
+		if purged && i < len(occ)-1 {
+			continue
+		}
 		if i > 0 && occ[i-1].seq != o.seq {
 			if err := sc.settleTakenOut(); err != nil {
 				return foldOp{}, err
@@ -1253,14 +1274,6 @@ func (sc *txn) replayFamily(k compactKey, occ, replaced []compactOcc, lines map[
 		}
 		if isReplaced[o] {
 			moves += sc.unitMoves - before
-			if l := lines[o.seq]; l.addr == ref && !l.forget {
-				writers[stateHand{Actor: l.links.Actor, OnBehalfOf: l.links.OnBehalfOf, Op: string(l.op)}] = true
-			}
-			if op.Kind == foldState && op.State != nil {
-				for _, h := range op.State.Writers {
-					writers[h] = true
-				}
-			}
 		}
 		switch {
 		case op.Kind == foldRecord && op.Delta != nil && op.Delta.Created:
@@ -1282,6 +1295,9 @@ func (sc *txn) replayFamily(k compactKey, occ, replaced []compactOcc, lines map[
 		return foldOp{}, err
 	}
 	if k.family == familyLedger {
+		if err := sc.writeHeldLedger(); err != nil {
+			return foldOp{}, err
+		}
 		l, err := sc.readLedger(ref.ID)
 		if err != nil {
 			return foldOp{}, err
@@ -1504,61 +1520,25 @@ func (t *txn) applyCompactEdits(edits map[int64]*compactEdit, lines map[int64]co
 	}
 	slices.Sort(seqs)
 	report.From = seqs[0]
-	changed := map[int64]bool{}
-	reframe := map[int64]bool{}
+	// Determine which rows survive before writing any of them. A line
+	// can need both a new payload and a new transaction boundary. Write
+	// both together with their checksum, leaving only one old tuple.
+	changed := map[int64]int64{} // seq to new transaction end, zero to keep its end
+	var removed []int64
 	for _, seq := range seqs {
 		ed := edits[seq]
-		var stored []byte
-		if err := t.row(`SELECT payload::text FROM changelog WHERE seq = $1`, seq).Scan(&stored); err != nil {
-			return fmt.Errorf("substrate/engine: compact seq %d: %w", seq, err)
-		}
-		payload, err := decodeNumberPreserving(stored)
-		if err != nil {
-			return fmt.Errorf("substrate/engine: compact seq %d: %w", seq, err)
-		}
-		effects, _ := payload[foldPayloadKey].([]any)
-		kept := make([]any, 0, len(effects))
-		for i, e := range effects {
-			if op, ok := ed.replace[i]; ok {
-				generic, err := genericEffect(op)
-				if err != nil {
-					return err
-				}
-				kept = append(kept, generic)
-				continue
-			}
-			if !ed.remove[i] {
-				kept = append(kept, e)
-			}
-		}
-		if len(kept) == 0 && seq == head {
-			// The head stays, with no effect: the next write takes the seq
-			// after it, and a seq is never used twice. A forget's line is
-			// one, once its intent is taken off it (erase.go).
-			kept = []any{}
-		} else if len(kept) == 0 {
-			if _, err := t.exec(`DELETE FROM changelog WHERE seq = $1`, seq); err != nil {
-				return err
-			}
-			report.Removed++
-			if l := lines[seq]; l.txn == seq {
-				reframe[seq] = true
-			}
-			delete(changed, seq)
+		// The head stays even with no effects. Its seq is never reused.
+		if seq != head && len(ed.replace) == 0 && len(ed.remove) == lines[seq].effects {
+			removed = append(removed, seq)
 			continue
 		}
-		payload[foldPayloadKey] = kept
-		for _, key := range ed.drop {
-			delete(payload, key)
-		}
-		raw, err := json.Marshal(payload)
-		if err != nil {
+		changed[seq] = 0
+	}
+	if len(removed) > 0 {
+		if _, err := t.exec(`DELETE FROM changelog WHERE seq = ANY($1)`, removed); err != nil {
 			return err
 		}
-		if _, err := t.exec(`UPDATE changelog SET payload = $2::jsonb WHERE seq = $1`, seq, raw); err != nil {
-			return fmt.Errorf("substrate/engine: compact seq %d: %w", seq, err)
-		}
-		changed[seq] = true
+		report.Removed += len(removed)
 	}
 	// A transaction's lines are consecutive seqs ending at its `txn`, which
 	// the archive cuts its pieces on, so what is left of one is the run
@@ -1566,7 +1546,10 @@ func (t *txn) applyCompactEdits(edits map[int64]*compactEdit, lines map[int64]co
 	// the end ends it now, if it is one of them. `txn` has no index, so the
 	// run is found by walking the key back from the end, at the cost of the
 	// transaction's lines and never of the history.
-	for end := range reframe {
+	for _, end := range removed {
+		if lines[end].txn != end {
+			continue
+		}
 		var newEnd sql.NullInt64
 		if err := t.row(`
 			SELECT (SELECT seq FROM (SELECT seq, txn FROM changelog WHERE seq < $1 ORDER BY seq DESC LIMIT 1) p WHERE txn = $1)`,
@@ -1577,9 +1560,8 @@ func (t *txn) applyCompactEdits(edits map[int64]*compactEdit, lines map[int64]co
 			continue
 		}
 		rows, err := t.query(`
-			UPDATE changelog SET txn = $2 WHERE seq <= $2 AND txn = $1
-			AND seq > (SELECT coalesce(max(seq), 0) FROM changelog WHERE seq < $2 AND txn IS DISTINCT FROM $1)
-			RETURNING seq`, end, newEnd.Int64)
+			SELECT seq FROM changelog WHERE seq <= $2 AND txn = $1
+			AND seq > coalesce((SELECT seq FROM changelog WHERE seq < $2 AND txn IS DISTINCT FROM $1 ORDER BY seq DESC LIMIT 1), 0)`, end, newEnd.Int64)
 		if err != nil {
 			return err
 		}
@@ -1589,13 +1571,13 @@ func (t *txn) applyCompactEdits(edits map[int64]*compactEdit, lines map[int64]co
 				_ = rows.Close()
 				return err
 			}
-			changed[seq] = true
+			changed[seq] = newEnd.Int64
 		}
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
 	}
-	if err := t.restampChecksums(changed, report); err != nil {
+	if err := t.rewriteCompactLines(changed, edits, report); err != nil {
 		return err
 	}
 	report.touched = append(report.touched, seqs...)
@@ -1628,30 +1610,73 @@ func genericEffect(op foldOp) (any, error) {
 	return out, dec.Decode(&out)
 }
 
-// restampChecksums stamps the checksum of every line in changed from its
-// stored columns, as settleChecksums does at a commit.
-func (t *txn) restampChecksums(changed map[int64]bool, report *CompactReport) error {
-	if len(changed) == 0 {
-		return nil
+// editedPayload keeps numbers as written. A forget's own line can be
+// the head and remain with an empty fold once its intent comes off it.
+func (ed *compactEdit) editedPayload(stored []byte) ([]byte, error) {
+	payload, err := decodeNumberPreserving(stored)
+	if err != nil {
+		return nil, err
 	}
+	effects, _ := payload[foldPayloadKey].([]any)
+	kept := make([]any, 0, len(effects))
+	for i, e := range effects {
+		if op, ok := ed.replace[i]; ok {
+			generic, err := genericEffect(op)
+			if err != nil {
+				return nil, err
+			}
+			kept = append(kept, generic)
+		} else if !ed.remove[i] {
+			kept = append(kept, e)
+		}
+	}
+	payload[foldPayloadKey] = kept
+	for _, key := range ed.drop {
+		delete(payload, key)
+	}
+	return json.Marshal(payload)
+}
+
+// rewriteCompactLines stamps the checksum over the final frame and
+// Postgres's rendering of the edited jsonb, as settleChecksums does at
+// commit. A line that only moves to a new end keeps its stored payload.
+func (t *txn) rewriteCompactLines(changed map[int64]int64, edits map[int64]*compactEdit, report *CompactReport) error {
 	seqs := make([]int64, 0, len(changed))
 	for seq := range changed {
 		seqs = append(seqs, seq)
 		report.From = min(report.From, seq)
 	}
-	rows, err := queryChecksumRows(t.ctx, t.tx, `WHERE seq = ANY($1) ORDER BY seq`, seqs)
-	if err != nil {
-		return err
-	}
-	for _, r := range rows {
-		_, sum, err := changelogfile.Encode(r.entry.fileEntry())
+	slices.Sort(seqs)
+	for page := range slices.Chunk(seqs, rebuildBatch) {
+		rows, err := queryChecksumRows(t.ctx, t.tx, `WHERE seq = ANY($1) ORDER BY seq`, page)
 		if err != nil {
-			return fmt.Errorf("substrate/engine: seq %d does not encode after the compaction: %w", r.entry.Seq, err)
-		}
-		if _, err := t.exec(`UPDATE changelog SET hash = $2 WHERE seq = $1`, r.entry.Seq, sum[:]); err != nil {
 			return err
 		}
-		report.Rewritten++
+		for _, r := range rows {
+			e := r.entry
+			var raw []byte
+			if ed := edits[e.Seq]; ed != nil {
+				raw, err = ed.editedPayload(e.PayloadText)
+				if err != nil {
+					return fmt.Errorf("substrate/engine: compact seq %d: %w", e.Seq, err)
+				}
+				if err := t.row(`SELECT $1::jsonb::text`, raw).Scan(&e.PayloadText); err != nil {
+					return err
+				}
+			}
+			if end := changed[e.Seq]; end != 0 {
+				e.Txn = end
+			}
+			_, sum, err := changelogfile.Encode(e.fileEntry())
+			if err != nil {
+				return fmt.Errorf("substrate/engine: seq %d does not encode after the compaction: %w", e.Seq, err)
+			}
+			if _, err := t.exec(`UPDATE changelog SET hash = $2, txn = nullif($3::bigint, 0),
+				payload = coalesce($4::jsonb, payload) WHERE seq = $1`, e.Seq, sum[:], e.Txn, raw); err != nil {
+				return err
+			}
+			report.Rewritten++
+		}
 	}
 	return nil
 }
@@ -1746,6 +1771,11 @@ func (ds *dataset) compacted(report CompactReport) {
 // the changelog lock first, which every writer takes, and refuses a history
 // in a newer dialect than this binary's.
 func (ds *dataset) withCompactionTx(ctx context.Context, lock bool, fn func(t *txn) error) error {
+	// The writer lease lives on a separate session. As in inTx, check
+	// both before starting work and immediately before committing it.
+	if err := ds.svc.lease.err(); err != nil {
+		return err
+	}
 	if lock {
 		// A copy of the spool and its snapshot see no compaction between
 		// them (spoolCopy).
@@ -1774,6 +1804,9 @@ func (ds *dataset) withCompactionTx(ctx context.Context, lock bool, fn func(t *t
 		}
 	}
 	if err := fn(t); err != nil {
+		return err
+	}
+	if err := ds.svc.lease.err(); err != nil {
 		return err
 	}
 	return tx.Commit()

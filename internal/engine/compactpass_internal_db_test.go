@@ -521,6 +521,87 @@ func TestABatchStaysInsideTheIndex(t *testing.T) {
 	}
 }
 
+// The offline pass uses a pooled connection, separate from the session
+// holding the writer lease. A lost lease must stop it even mid-batch,
+// and a retake must be able to cancel it between batches.
+func TestOfflineRetentionStopsAtLeaseLoss(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	var d *dataset
+	var stopAt string
+	d = openInternalDataset(t, WithCompactionInterval(-1), WithTestCompactionBatches(1, 0, nil),
+		WithTestCompactionRetention(func(kind string) (bool, time.Duration) { return kind != ledgerTask, 0 }),
+		WithTestCompactionFault(func(stage string) error {
+			if stage != stopAt {
+				return nil
+			}
+			switch stage {
+			case compactionInBatch:
+				d.svc.lease.lost.Store(true)
+			case compactionAfterBatch:
+				// Cancel through the handle the retake uses (endCompactionPass).
+				d.compactionRun.mu.Lock()
+				defer d.compactionRun.mu.Unlock()
+				if d.compactionRun.cancel == nil || closedChan(d.compactionRun.done) {
+					return errors.New("the offline pass did not register for cancellation")
+				}
+				d.compactionRun.cancel()
+			case compactionBeforeMark:
+				d.svc.lease.stale.Store(true)
+			}
+			return nil
+		}))
+	for _, id := range []string{fid("first"), fid("second")} {
+		for _, name := range []string{"before", "after"} {
+			if _, err := d.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+				Kind: ledgerTask, ID: id, Properties: map[string]any{"name": name},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// Drive the lease's latches here, without a heartbeat retaking it.
+	lease := d.svc.lease
+	lease.mu.Lock()
+	defer lease.mu.Unlock()
+	pass := func(stage string, wantErr error, wantLines int) {
+		t.Helper()
+		stopAt = stage
+		report, err := d.svc.ApplyRetention(ctx, d.info.ID)
+		lease.lost.Store(false)
+		lease.stale.Store(false)
+		if !errors.Is(err, wantErr) || report.Finished != (wantErr == nil) {
+			t.Fatalf("pass stopping at %q: finished %v, error %v, want %v", stage, report.Finished, err, wantErr)
+		}
+		var lines int
+		if err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM changelog WHERE kind = $1`, ledgerTask).Scan(&lines); err != nil || lines != wantLines {
+			t.Fatalf("after %q: %d lines, want %d, error %v", stage, lines, wantLines, err)
+		}
+		status, err := d.svc.CompactionStatus(ctx, d.info.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (status.LastPass != nil) != report.Finished {
+			t.Fatalf("after %q: unexpected last pass %v", stage, status.LastPass)
+		}
+		var mark CompactedKind
+		for _, k := range status.Kinds {
+			if k.Kind == ledgerTask {
+				mark = k
+			}
+		}
+		wantRecords := int64(4 - wantLines)
+		wantWindow := wantRecords > 0 && !report.Finished
+		if mark.Records != wantRecords || (mark.UpTo > 0) != report.Finished || (mark.WindowUpTo > 0) != wantWindow {
+			t.Fatalf("after %q: unexpected checkpoint %+v", stage, mark)
+		}
+	}
+	pass(compactionInBatch, ErrWriterLeaseLost, 4)
+	pass(compactionAfterBatch, context.Canceled, 3)
+	pass(compactionBeforeMark, ErrWriterLeaseStale, 2)
+	pass("", nil, 2)
+}
+
 // A window larger than one pass is finished over several (compactKind): with
 // batches of three records and a budget of two batches a pass, each pass
 // takes the window on from where the last one stopped, the window completes,
