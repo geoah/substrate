@@ -3184,7 +3184,7 @@ func parseQueryCall(scope queryScope, args map[string]any) (queryCall, string) {
 		// both ranking arms cap candidates before hydration and a predicate
 		// applied afterwards would not produce the filtered top-k.
 		if arm := rankedFilterArm(q.Filter); arm != "" {
-			return queryCall{}, "filter." + arm + " is not supported with q: a ranked read narrows by filter.kinds and filter.purposes alone"
+			return queryCall{}, "filter." + arm + " is not supported with q: a ranked read narrows by filter.kinds and filter.purposes alone. To filter by other fields, omit q and put the search words in filter.search instead"
 		}
 		if argSet(args["count"]) {
 			return queryCall{}, "count is not supported with q: a ranking has no set to count; list with filter.search and count instead"

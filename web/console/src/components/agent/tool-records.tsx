@@ -1,7 +1,6 @@
 /** The records one tool call worked on, under its line and without opening
  * it: the first few as chips that open the record, and the rest on asking.
- * A call that worked on one record names it in its line instead and keeps
- * the link in its details, so the line is not said twice. */
+ * A read of one record keeps the link in its details. */
 
 import { useState } from "react"
 

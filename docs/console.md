@@ -1003,8 +1003,9 @@ opens the agent's panel as a sheet.
   are bubbles; the agent's consecutive turns read as one reply, each tool call
   as one line saying what it did and whether it worked. A call that worked on
   one record names it ("Changed the description of “Dune”", "Looked up
-  “Ada”"), and its record is linked when the line is opened. A call that
-  found or changed several shows the first three as chips under its line,
+  “Ada”"). A read of one record links it inside the expanded line. A write
+  links the changed record directly below the line. A call that found or
+  changed several shows the first three as chips under its line,
   without opening it, and the rest on **and N more**. A web search shows its
   results as numbered source pills and a page read shows the page as one,
   each opening in a new tab; a finished reply lists the pages it cites as a
@@ -1014,8 +1015,8 @@ opens the agent's panel as a sheet.
   with nothing more to say than its check mark does not open. An opened line
   offers **Show raw details**: the function and the request and response
   verbatim. Several routine calls in a row fold into one line, **Checked _N_
-  steps**, which opens them. Only what you act on sits under the line whether it is
-  open or not: a suggested change and a batch of questions. A batch of
+  steps**, which opens them. Writes and calls with recorded changes stay
+  visible. Suggested changes and questions also stay in view. A batch of
   questions offers its options with **Answer**, **Dismiss**, and **Answer
   in your own words**: that puts the cursor in the message box, which says
   which question the next message answers, and sending it answers the

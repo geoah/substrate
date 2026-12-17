@@ -35,7 +35,7 @@ import {
 } from "@/components/ui/collapsible"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import { agentName, resolveTool } from "@/lib/agent-chat"
-import { HOST_FUNCTIONS } from "@/lib/agent-grants"
+import { HOST_FUNCTIONS, HOST_FUNCTION_WRITE } from "@/lib/agent-grants"
 import { thinkingLabel } from "@/lib/thinking-time"
 import {
   approvalIdOf,
@@ -317,7 +317,11 @@ function isRoutineToolCall(
   if (call.ok !== true || (call.job && call.job !== "completed")) return false
   if (requestIdOf(call) || interactionIdOf(call) || approvalIdOf(call))
     return false
+  // A stored call carries its change stamps even for a bundle function.
+  // During streaming, a host write can arrive before the stamps do.
+  if (call.changes?.length || call.subagentWrites?.records) return false
   const resolved = resolveTool(agent, call.name, call.callable)
+  if (resolved.function === HOST_FUNCTION_WRITE) return false
   if (
     resolved.function &&
     !HOST_FUNCTIONS.includes(resolved.function) &&
