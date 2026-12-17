@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.140.1](https://github.com/geoah/substrate/compare/v0.140.0...v0.140.1) (2026-12-17)
+
+
+### Fixed
+
+* **agents:** keep record changes visible in chat and explain filtered searches ([#1677](https://github.com/geoah/substrate/issues/1677)) ([e755753](https://github.com/geoah/substrate/commit/e755753d906063b176d6f07261cb16fbc082fccc))
+
 ## [0.140.0](https://github.com/geoah/substrate/compare/v0.139.0...v0.140.0) (2026-12-16)
 
 
