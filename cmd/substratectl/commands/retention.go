@@ -25,7 +25,8 @@ declaration states, its own key else its package's (empty reads as all);
 OVERRIDE is this repository's substrate.reamde.dev/core/retention record for
 the kind, if one stands; EFFECTIVE is the one that applies.
 
-Nothing drops an entry by it yet: the compaction that does is a later release.`,
+A compaction pass can permanently remove earlier versions once their
+effective retention expires. Use repository history to inspect progress.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cl, err := a.client()

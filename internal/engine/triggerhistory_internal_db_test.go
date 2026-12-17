@@ -18,8 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/geoah/substrate/internal/runner"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/testdb"
+	"github.com/geoah/substrate/internal/vocabulary"
 )
 
 // triggerLines counts the lines addressed to trigger id, and of them the
@@ -325,6 +327,93 @@ func busySchedule(t *testing.T, d *dataset, n int) {
 		}); err != nil {
 			t.Fatalf("move the schedule: %v", err)
 		}
+	}
+}
+
+// A rollback leaves dead tuples. The capture of a busy schedule should cost
+// one resume row, and a purged record should leave no new row to vacuum.
+func TestCompactionDoesNotRewriteDiscardedRows(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := openCoreDataset(t, WithCompactionInterval(-1))
+	if _, err := d.ensureScheduleState(ctx, ledgerHourly); err != nil {
+		t.Fatal(err)
+	}
+	busySchedule(t, d, 12)
+	fired := firedAtOf(t, d, ledgerHourly)
+	run := eref{Kind: typeTriggerRun}
+	if err := d.inTx(ctx, substrate.ActorSystem, true, func(tx *txn) error {
+		if err := tx.putSystemRun(runRecord{
+			trigger: ledgerHourly, callable: vocabulary.RecordPath(kindFunction, "hourly"), mode: runner.ModeSchedule,
+			status: runStatusOK, attempt: 1, startedAt: tx.now,
+		}, false); err != nil {
+			return err
+		}
+		if err := tx.row(`SELECT id FROM records WHERE kind = $1`, run.Kind).Scan(&run.ID); err != nil {
+			return err
+		}
+		_, err := tx.softDelete(run)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.RunGC(ctx); err != nil {
+		t.Fatal(err)
+	}
+	compact := func(ref eref) xactReads {
+		t.Helper()
+		var reads xactReads
+		if err := d.withCompactionTx(ctx, true, func(tx *txn) error {
+			changelogWrites := func() (updates, deletes int) {
+				t.Helper()
+				if err := tx.row(`SELECT n_tup_upd, n_tup_del FROM pg_stat_xact_user_tables
+					WHERE relid = 'changelog'::regclass`).Scan(&updates, &deletes); err != nil {
+					t.Fatal(err)
+				}
+				return updates, deletes
+			}
+			before := readXact(t, tx.tx)
+			priorUpdates, priorDeletes := changelogWrites()
+			report, err := tx.compactRecords(1<<62, []eref{ref})
+			if err != nil {
+				return err
+			}
+			if report.Removed == 0 {
+				return fmt.Errorf("nothing compacted for %v", ref)
+			}
+			updates, deletes := changelogWrites()
+			updates -= priorUpdates
+			deletes -= priorDeletes
+			if updates != report.Rewritten || deletes != report.Removed {
+				t.Errorf("%v cost %d updates and %d deletes for %d rewritten and %d removed lines",
+					ref, updates, deletes, report.Rewritten, report.Removed)
+			}
+			reads = readXact(t, tx.tx)
+			for table, count := range reads {
+				count.written -= before[table].written
+				reads[table] = count
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return reads
+	}
+	writes := compact(run)
+	for _, table := range []string{"records", "refs", "property_marks"} {
+		if n := writes[table].written; n != 0 {
+			t.Errorf("a purged record cost %d writes to %s, want none", n, table)
+		}
+	}
+	writes = compact(eref{Kind: typeTrigger, ID: ledgerHourly})
+	if n := writes["trigger_schedule"].written; n != 2 {
+		t.Errorf("a schedule cost %d writes, want a clear and a final insert", n)
+	}
+	if _, err := d.svc.RebuildRepository(ctx, testdb.Repository(t)); err != nil {
+		t.Fatal(err)
+	}
+	if got := firedAtOf(t, d, ledgerHourly); !got.Equal(fired) {
+		t.Errorf("rebuilt schedule last fired at %s, want %s", got, fired)
 	}
 }
 

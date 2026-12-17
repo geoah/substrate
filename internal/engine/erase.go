@@ -507,7 +507,7 @@ func (t *txn) stripCheckpoints(found map[int64][]checkpointAt) (CompactReport, e
 			ed.replace[at.effect] = *op
 		}
 		if edits[seq] != nil {
-			known[seq] = compactLine{seq: seq, txn: txn.Int64}
+			known[seq] = compactLine{seq: seq, txn: txn.Int64, effects: len(effects)}
 		}
 	}
 	if len(edits) == 0 {
@@ -555,7 +555,10 @@ func (t *txn) stripMergeCopies(seqs []int64) (CompactReport, error) {
 	for _, seq := range seqs {
 		var txn sql.NullInt64
 		var copies bool
-		err := t.row(`SELECT txn, payload ? 'moved' OR payload ? 'skipped' FROM changelog WHERE seq = $1`, seq).Scan(&txn, &copies)
+		var effects int
+		err := t.row(`SELECT txn, payload ? 'moved' OR payload ? 'skipped',
+			coalesce(jsonb_array_length(payload->'`+foldPayloadKey+`'), 0)
+			FROM changelog WHERE seq = $1`, seq).Scan(&txn, &copies, &effects)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -566,7 +569,7 @@ func (t *txn) stripMergeCopies(seqs []int64) (CompactReport, error) {
 			continue
 		}
 		edits[seq] = &compactEdit{remove: map[int]bool{}, replace: map[int]foldOp{}, drop: []string{"moved", "skipped"}}
-		known[seq] = compactLine{seq: seq, txn: txn.Int64}
+		known[seq] = compactLine{seq: seq, txn: txn.Int64, effects: effects}
 	}
 	if len(edits) == 0 {
 		return report, nil
@@ -637,7 +640,7 @@ func (t *txn) removeIntents(ref eref, lines []int64) (CompactReport, int64, erro
 				ed.remove[i] = true
 			}
 		}
-		known[seq] = compactLine{seq: seq, txn: txn}
+		known[seq] = compactLine{seq: seq, txn: txn, effects: len(effects)}
 	}
 	if len(edits) == 0 {
 		return report, 0, nil

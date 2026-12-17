@@ -74,6 +74,7 @@ type options struct {
 	compactionKept     func(kind string) historyKept
 	compactionNow      func() time.Time
 	deletionsKept      time.Duration
+	retentionSeeds     []eref
 	compactionFault    func(stage string) error
 	purgeKeepsHistory  bool
 	// oldResyncErasure is an erasure's treatment of a resync as the builds
@@ -771,10 +772,12 @@ type service struct {
 	// compacting is whether this process runs the compaction passes, as
 	// archiving is for the archive's (compactpass.go).
 	compacting         bool
+	operator           bool
 	compactionInterval time.Duration
 	compactionKept     func(kind string) historyKept
 	compactionNow      func() time.Time
 	deletionsKept      time.Duration
+	retentionSeeds     []eref
 	compactionFault    func(stage string) error
 	compactionBatches  [2]int
 	compactionBatch    func(kind string, ids []string, upTo int64, lines int)
@@ -1336,10 +1339,12 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		archiving:             o.archive != nil && !o.dirReadOnly && !o.operator,
 		archiveInterval:       o.archiveInterval,
 		compacting:            o.compactionInterval > 0 && !o.dirReadOnly && !o.operator,
+		operator:              o.operator,
 		compactionInterval:    o.compactionInterval,
 		compactionKept:        o.compactionKept,
 		compactionNow:         o.compactionNow,
 		deletionsKept:         o.deletionsKept,
+		retentionSeeds:        o.retentionSeeds,
 		compactionFault:       o.compactionFault,
 		verifyStoreRead:       o.verifyStoreRead,
 		compactionBatches:     o.compactionBatches,

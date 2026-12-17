@@ -58,9 +58,8 @@ func (t *txn) noteDamage(seq int64, by string) error {
 // noteDamageAlone notes a line that does not verify on a commit of its own,
 // for a reader whose own work the refusal rolls back.
 func (ds *dataset) noteDamageAlone(ctx context.Context, seq int64, by string) error {
-	_, err := ds.db.ExecContext(context.WithoutCancel(ctx), `
+	return ds.execCompaction(context.WithoutCancel(ctx), `
 		INSERT INTO changelog_damage (seq, noted_by) VALUES ($1, $2) ON CONFLICT DO NOTHING`, seq, by)
-	return err
 }
 
 // knownDamage is the lowest line known not to verify, 0 for none, read
@@ -116,7 +115,7 @@ func (ds *dataset) lookAtDamage(ctx context.Context) ([]int64, error) {
 			still = append(still, seq)
 			continue
 		}
-		if _, err := ds.db.ExecContext(ctx, `DELETE FROM changelog_damage WHERE seq = $1`, seq); err != nil {
+		if err := ds.execCompaction(ctx, `DELETE FROM changelog_damage WHERE seq = $1`, seq); err != nil {
 			return nil, err
 		}
 	}

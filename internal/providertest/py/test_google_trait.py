@@ -14,6 +14,7 @@ import json
 import os
 import unittest
 import urllib.error
+from unittest.mock import patch
 
 STREAMS = ("contacts", "gmail", "calendar", "drive")
 NOW = "2026-10-13T10:00:00Z"
@@ -674,6 +675,75 @@ def _cancelled_exception(sref, slot):
 RULE = {"recurrence": "RRULE:FREQ=WEEKLY;BYDAY=MO", "at": "2026-09-28T16:15:00Z",
         "summary": "Monday Ops", "status": "confirmed"}
 ZONE = {"timezone": "America/New_York"}
+
+
+class CalendarVersionsTest(unittest.TestCase):
+    def test_sync_now_rereads_the_pending_calendar_after_a_handoff(self):
+        calendars = ("work", "home")
+        host = _CalHost([])
+        for cid in calendars:
+            cref = CAL["_calendar_id"](host, ACCT, cid)
+            host.store[CAL["SYNC_TYPE"], cref] = {
+                "properties": {"syncToken": "old", "syncWalk": CAL["WALK"]}}
+        reads = []
+
+        def get(_base, _token, path, params):
+            if path == CAL["LIST_PATH"]:
+                return {"items": [{"id": cid, "accessRole": "owner"} for cid in calendars]}
+            self.assertNotIn("syncToken", params)
+            reads.append(path)
+            return {"items": [{"id": "lunch", "etag": "old", "updated": NOW,
+                               "start": {"dateTime": NOW}, "end": {"dateTime": WALL}}],
+                    "nextSyncToken": "new"}
+
+        props = {"calendarVersions": "omit", "enabledCalendar": True, "syncFrequency": "off"}
+        acct = {"id": ACCT, "properties": props}
+
+        def request(at):
+            props["syncRequestedAt"] = at
+            cur = CAL["_fresh"]([ACCT])
+            for _ in range(20):
+                result = CAL["_drain"](host, ACCT, acct, props, "", "", cur, CAL["_Notes"](cur))
+                if "more" not in result:
+                    op, _, rid, stamp = host.effects.ops[-1]
+                    self.assertEqual((op, rid), ("patch", ACCT))
+                    self.assertEqual(stamp["calendarSyncRequestedAck"], at)
+                    props.update(stamp)
+                    return
+                cur = result["more"]["more"]
+            self.fail("Calendar sync did not finish")
+
+        with patch.dict(CAL, {"_get": get}):
+            # Run out of time between calendars, after the first token commits.
+            with patch.dict(CAL, {"_over_budget": lambda cur: cur["cals"] == ["home"]}):
+                request(REQUESTED)
+            self.assertEqual(props["calendarPending"], ["home"])
+            self.assertEqual(props["syncStreams"]["calendar"]["pending"], 1)
+            request(NOW)
+        self.assertEqual(props["calendarPending"], [])
+        self.assertEqual(props["syncStreams"]["calendar"]["pending"], 0)
+        self.assertEqual(reads, [CAL["_events_path"](cid) for cid in calendars])
+        events = [p for op, kind, _, p in host.effects.ops if op == "put" and kind == EVENT]
+        self.assertEqual([(p["etag"], p["updated"]) for p in events], [(None, None)] * 2)
+
+    def test_only_full_reads_clear_previous_version_fields(self):
+        host = _CalHost([])
+        master = {"id": "m", "recurrence": ["RRULE:FREQ=WEEKLY"],
+                  "start": {"dateTime": NOW, "timeZone": "UTC"},
+                  "end": {"dateTime": WALL, "timeZone": "UTC"},
+                  "etag": "new", "updated": NOW}
+        exception = {"id": "exc", "recurringEventId": "m", "status": "cancelled",
+                     "originalStartTime": {"dateTime": NOW}, "etag": "new", "updated": NOW}
+        page = {"items": [master, exception], "nextSyncToken": "next"}
+        with patch.dict(CAL, {"_get": lambda *_: page}):
+            CAL["_events"](host, ACCT, "", "", {"cals": ["work"]}, _NoNotes(),
+                           omit_versions=True)
+        puts = {kind: props for op, kind, _, props in host.effects.ops if op == "put"}
+        for name in ("etag", "updated"):
+            self.assertIsNone(puts[SERIES][name])
+            self.assertNotIn(name, puts[EVENT])
+        self.assertEqual(puts[EVENT]["status"], "cancelled")
+        self.assertEqual(puts[SERIES]["recurrence"], "RRULE:FREQ=WEEKLY")
 
 
 class DeletedSeriesTest(unittest.TestCase):

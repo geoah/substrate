@@ -44,15 +44,7 @@ func (l *writerLease) migrateHolding(ctx context.Context, log *slog.Logger) erro
 	if err != nil {
 		return err
 	}
-	got, holder, err := l.lockDatabase(ctx, conn)
-	if err != nil {
-		return fmt.Errorf("substrate/engine: take the database's writer lock: %w", err)
-	}
-	if !got {
-		return databaseWriterRefusal{holder: holder}
-	}
-	l.writer = true
-	if err := l.holdEveryRepository(ctx, conn); err != nil {
+	if err := l.takeWriterLocks(ctx, conn); err != nil {
 		return err
 	}
 	if err := migrateOn(ctx, conn, math.MaxInt, readVectorVersion, log, l.guardMigration); err != nil {
@@ -67,6 +59,20 @@ func (l *writerLease) migrateHolding(ctx context.Context, log *slog.Logger) erro
 	}
 	l.startMark = mark
 	return nil
+}
+
+// takeWriterLocks excludes the server and older writers for as long as
+// this session is held. Called with mu held or on an unshared lease.
+func (l *writerLease) takeWriterLocks(ctx context.Context, conn *sql.Conn) error {
+	got, holder, err := l.lockDatabase(ctx, conn)
+	if err != nil {
+		return fmt.Errorf("substrate/engine: take the database's writer lock: %w", err)
+	}
+	if !got {
+		return databaseWriterRefusal{holder: holder}
+	}
+	l.writer = true
+	return l.holdEveryRepository(ctx, conn)
 }
 
 // newStartMark mints a start's mark: random, so no other start, and no copy

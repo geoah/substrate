@@ -18,6 +18,7 @@ import (
 	"github.com/geoah/substrate/internal/config"
 	"github.com/geoah/substrate/internal/engine"
 	"github.com/geoah/substrate/internal/vocabulary"
+	"github.com/geoah/substrate/kinds"
 )
 
 // A repository is the store: one changelog, its fold and its side stores, one per
@@ -36,7 +37,7 @@ func (a *app) repositoryCommand() *cobra.Command {
 		Aliases: []string{"repositories", "repo"},
 	}
 	cmd.AddCommand(a.repositoryListCommand(), a.repositoryInspectCommand(),
-		a.repositoryRebuildCommand(), a.repositoryCompactCommand(), a.repositoryHistoryCommand(), a.repositoryReembedCommand(),
+		a.repositoryRebuildCommand(), a.repositoryCompactCommand(), a.repositoryApplyRetentionCommand(), a.repositoryHistoryCommand(), a.repositoryReembedCommand(),
 		a.repositoryVerifyCommand(),
 		a.repositoryRotateGenerationCommand(), a.repositoryReindexCommand())
 	return cmd
@@ -367,12 +368,12 @@ func (a *app) repositoryHistoryCommand() *cobra.Command {
 		Use:   "history <repository>",
 		Short: "Measure a repository's history by kind: entries and bytes, largest first",
 		Long: `Measure a repository's history by kind: how many entries are addressed to each
-kind's records, how many bytes their payloads hold as stored, and when the
-oldest of them was written. Postgres sums it, so the command reads no line and
-runs beside a live server. It is what a kind's retention is chosen from. It
-also says where the compaction pass stands: the repository's horizon, the
-record trigger that holds forgetting deletions back, and how far each kind is
-compacted.`,
+kind's records, their effective retention, their payload bytes as stored and
+as JSON text, and the oldest entry. The share is by stored payload bytes,
+excluding row and index overhead. Postgres sums them beside a live server.
+
+The report includes the compaction pass's progress, the repository's horizon
+and the record trigger that holds forgetting deletions back.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			svc, err := a.openEngineReadOnly(cmd.Context())
@@ -391,26 +392,34 @@ compacted.`,
 			if output == "json" {
 				return printJSON(a.out, map[string]any{"kinds": kinds, "compaction": status})
 			}
-			var entries, bytes int64
+			var entries, stored, bytes int64
 			for _, k := range kinds {
-				entries, bytes = entries+k.Entries, bytes+k.Bytes
+				entries += k.Entries
+				stored += k.StoredBytes
+				bytes += k.Bytes
 			}
-			fmt.Fprintf(a.out, "%-60s %10s %12s %6s  %s\n", "KIND", "ENTRIES", "BYTES", "SHARE", "OLDEST")
+			fmt.Fprintf(a.out, "%-60s %10s %12s %12s %6s  %-10s %s\n", "KIND", "ENTRIES", "STORED BYTES", "JSON BYTES", "SHARE", "RETENTION", "OLDEST")
 			for _, k := range kinds {
 				share := 0.0
-				if bytes > 0 {
-					share = 100 * float64(k.Bytes) / float64(bytes)
+				if stored > 0 {
+					share = 100 * float64(k.StoredBytes) / float64(stored)
 				}
-				fmt.Fprintf(a.out, "%-60s %10d %12d %5.1f%%  %s\n", k.Kind, k.Entries, k.Bytes, share, k.Oldest.Format(time.RFC3339))
+				fmt.Fprintf(a.out, "%-60s %10d %12d %12d %5.1f%%  %-10s %s\n", k.Kind, k.Entries, k.StoredBytes, k.Bytes, share, k.Retention, k.Oldest.Format(time.RFC3339))
 			}
-			fmt.Fprintf(a.out, "%-60s %10d %12d\n", "total", entries, bytes)
+			fmt.Fprintf(a.out, "%-60s %10d %12d %12d\n", "total", entries, stored, bytes)
 			fmt.Fprintf(a.out, "\nhorizon: seq %d (a resume from below it is told compacted); deletions looked at up to seq %d\n", status.Horizon, status.ForgotUpTo)
+			if !status.ForeignDone {
+				fmt.Fprintf(a.out, "indexing effects on other records, reached seq %d before compaction\n", status.ForeignUpTo)
+			}
 			if p := status.LastPass; p != nil {
 				if status.LastPassEnded {
 					fmt.Fprintf(a.out, "the last pass ran out of its budget at %s: the next goes on from where it stopped\n", p.Format(time.RFC3339))
 				} else {
 					fmt.Fprintf(a.out, "the last pass finished at %s\n", p.Format(time.RFC3339))
 				}
+			}
+			if status.LastPass == nil {
+				fmt.Fprintln(a.out, "no compaction pass has recorded its end")
 			}
 			if len(status.Damaged) > 0 {
 				fmt.Fprintf(a.out, "seq %v found not to verify: nothing at or above seq %d is compacted or erased until its row is written back from a whole copy; the next pass then goes on by itself\n", status.Damaged, status.Damaged[0])
@@ -430,10 +439,13 @@ compacted.`,
 				}
 			}
 			if h := status.HeldBy; h != nil {
-				fmt.Fprintf(a.out, "held back by trigger %s, its cursor at seq %d since %s: no deletion past it is forgotten\n", h.Trigger, h.Seq, h.Since.Format(time.RFC3339))
+				fmt.Fprintf(a.out, "lowest enabled trigger cursor: %s at seq %d since %s, no deletion past it is forgotten\n", h.Trigger, h.Seq, h.Since.Format(time.RFC3339))
 			}
 			for _, k := range status.Kinds {
 				fmt.Fprintf(a.out, "compacted %s up to seq %d: %d records, %d entries removed, last at %s\n", k.Kind, k.UpTo, k.Records, k.Removed, k.At.Format(time.RFC3339))
+				if k.WindowUpTo > k.UpTo {
+					fmt.Fprintf(a.out, "  partway through the window ending at seq %d\n", k.WindowUpTo)
+				}
 				if k.Held > 0 {
 					fmt.Fprintf(a.out, "  %d of its records wait on a parked failure, a drain or the webhook spool for the rest of their compaction; a round of their retries takes %d passes\n", k.Held, k.HeldRound)
 				}
@@ -443,6 +455,65 @@ compacted.`,
 	}
 	cmd.Flags().StringVarP(&output, "output", "o", "", "output format: json")
 	return cmd
+}
+
+func (a *app) repositoryApplyRetentionCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "apply-retention <repository>",
+		Short: "Run the repository's configured retention pass offline",
+		Long: `Stop the server and take a backup first. Run one compaction pass without
+the hourly schedule, sleeps or two-minute cutoff. Each batch commits separately.
+The pass permanently removes history past each kind's effective retention and
+gives pending erasures their usual 30-second window. It forgets purged records
+only when this command's SUBSTRATE_DELETIONS_KEPT is positive. That can advance
+the resume horizon. Set SUBSTRATE_CREDENTIAL_KEY to the server's key.
+Holds and damage still limit the pass. Use repository history to inspect them.
+
+Use database reclaim --apply afterwards to return unused pages to disk.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			policy, err := config.LoadCompaction()
+			if err != nil {
+				return err
+			}
+			seeds, err := vocabulary.ShippedRecordsFS(kinds.Seed())
+			if err != nil {
+				return err
+			}
+			svc, err := a.openEngineWrite(ctx,
+				engine.WithDeletionsKept(policy.DeletionsKept), engine.WithRetentionSeeds(seeds))
+			if err != nil {
+				return err
+			}
+			defer func() { _ = svc.Close() }()
+			if policy.DeletionsKept > 0 {
+				fmt.Fprintf(a.errOut, "forgetting eligible deletions older than %s\n", policy.DeletionsKept)
+			}
+			report, err := svc.ApplyRetention(ctx, args[0])
+			if err != nil {
+				return fmt.Errorf("retention pass stopped, earlier batches remain committed: %w", err)
+			}
+			fmt.Fprintf(a.out, "compacted %d records, removed %d entries by kind retention, forgot %d deletions, finished %d erasures in %s\n",
+				report.Records, report.Removed, report.Forgotten, report.Erased, report.Took.Round(time.Millisecond))
+			status, err := svc.CompactionStatus(ctx, args[0])
+			if err != nil {
+				return err
+			}
+			var held int64
+			for _, k := range status.Kinds {
+				held += k.Held
+			}
+			fmt.Fprintf(a.out, "horizon: seq %d, %d held records, %d waiting erasures\n", status.Horizon, held, len(status.Erasures))
+			if len(status.Damaged) > 0 {
+				return fmt.Errorf("compaction limited by damage at seq %d, inspect repository history and verify the repository", status.Damaged[0])
+			}
+			if status.HeldBy != nil && policy.DeletionsKept > 0 {
+				fmt.Fprintf(a.out, "lowest enabled trigger cursor: %s at seq %d, no deletion past it is forgotten\n", status.HeldBy.Trigger, status.HeldBy.Seq)
+			}
+			return nil
+		},
+	}
 }
 
 func (a *app) repositoryCompactCommand() *cobra.Command {
@@ -461,6 +532,8 @@ a compaction cannot keep is the values a record held before its state: the
 activity view reads them as not kept, and a rebuild can no longer bring a
 state from before the compaction back. A copy taken before it still holds them.
 
+This overrides every kind's retention, even "all". Use 'repository
+apply-retention' for a pass that respects the repository's policies.
 With no --up-to, every record is compacted up to its newest entry. The
 archive's next pass writes its pieces again from the lowest entry the
 compaction changed.

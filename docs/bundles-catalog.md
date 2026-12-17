@@ -280,8 +280,9 @@ their own, `enabledGmailWrite` (`gmail.modify`) and `enabledCalendarWrite`
   `google-drive-on-connect` fire their stream's sync while the account is
   `connected`, carries that stream's toggle, and has no `<stream>LastSyncedAt`
   yet. `google-contacts-scheduled`, `google-gmail-scheduled`,
-  `google-calendar-scheduled` and `google-drive-scheduled` tick hourly and
-  sync every account due by its own `syncFrequency`.
+  `google-calendar-scheduled` and `google-drive-scheduled` sync every account
+  due by its own `syncFrequency`. Contacts checks hourly and the other
+  streams check every 15 minutes.
   `google-contacts-on-request`, `google-gmail-on-request`,
   `google-calendar-on-request` and `google-drive-on-request` fire while
   `syncRequestedAt` and that stream's own `<stream>SyncRequestedAck` disagree.
@@ -308,16 +309,16 @@ other three streams sync on. The facility reads the connected address from
 `oauth2/v3/userinfo` into `account.email`, which is why `userinfo.email` rides
 on every toggle rather than on one.
 
-**The owner sets six toggles, a cadence and a depth.** `enabledContacts`
+**The owner sets access, cadence and depth.** `enabledContacts`
 syncs the address book and the Workspace directory, `enabledGmail` the
 threads, messages, attachments and labels, `enabledCalendar` the calendar
 list, its series and its events, and `enabledDrive` the files and their
 exported text. `enabledGmailWrite` and `enabledCalendarWrite` sync nothing:
-they are what the writing tools need. `syncFrequency` is `off`, `hourly` or `daily` (default
-`daily`): the hourly tick syncs a stream whose own anchor is older than that,
-and `off` stops the schedule without touching a toggle or a cursor.
+they are what the writing tools need. `syncFrequency` is `off`, `every15m`,
+`hourly` or `daily` (default `daily`). Choosing `off` stops the schedule
+without touching a toggle or a cursor.
 `backfillDepth` is `none`, `last30d`, `last90d`, `last1y` or `all` (default
-`last30d`) and bounds the first window only: gmail, calendar and drive each
+`last30d`) and bounds the backfill window. Gmail, Calendar and Drive each
 stamp their own backfill anchor on their first run and compute the floor from
 that stored instant, so no reach creeps forward, and contacts ignores the
 property because the People sync token gives it full-plus-incremental with no
@@ -326,6 +327,56 @@ each stream echoes the value it acted on into its own
 `<stream>SyncRequestedAck`, and the account-level `syncRequestedAck` follows
 once every enabled stream has answered. `syncPaused` stops every stream on the
 account without disabling one.
+
+**Smaller Google mirrors.** Both storage settings default to `keep` in
+version 61. Each applies to one account. Neither changes Google's data or
+requests another scope.
+
+- `calendarVersions=omit` clears Google's `etag` and `updated` on each full
+  read of an event or series. After that, changes to those fields alone
+  create no new record version. Changes to attendees, times, recurrence
+  and other content still land.
+- `gmailPayload=omit` clears the MIME tree on each full message read. You
+  lose the original HTML, inline attachment bytes and any text beyond the
+  reading index. You keep the headers, addresses, labels, attachment
+  metadata and up to 8,000 characters of readable text. Choose `keep` if
+  you need a local copy of the original parts.
+
+Back up before clearing values. A pin protects a value from a mapping.
+The Google sync writes these fields directly and can clear even a pinned
+value. Use `substratectl catalog` to review the upgrade, then choose either
+or both settings for the account.
+
+```sh
+substratectl add providers.substrate.reamde.dev/google
+accountKind=providers.substrate.reamde.dev/google/account
+substratectl get "$accountKind"
+# Set account to the id from the listing.
+substratectl patch "$accountKind" "$account" \
+  --prop calendarVersions=omit --prop gmailPayload=omit
+```
+
+The settings apply to every full read, including incremental updates.
+For example, changing a label on an older message can trigger a full
+read and clear its MIME tree even outside the backfill window.
+Metadata-only mail reads and cancelled event exceptions leave the
+selected fields alone.
+
+To update existing records, let pending syncs finish and use **Sync now**
+on the account. This asks every enabled stream to sync. Gmail and Calendar
+read the window set by `backfillDepth` again.
+
+For large accounts, check the `STREAMS` column of `substratectl sync status`
+after each run. While it shows pending calendars (such as
+`calendar=ok(2 pending)`), use **Sync now** again before the next scheduled
+run. A scheduled run can use stored sync tokens and skip unchanged events
+on the remaining calendars. To prevent that, you can set `syncFrequency` to
+`off` before starting and restore it afterwards. With the schedule off,
+use **Sync now** to finish pending Gmail reads too.
+
+Setting an option back to `keep` and syncing again can restore only what
+Google still serves. Earlier versions stay in the changelog until their
+[retention](substratectl.md#how-long-history-is-kept) allows compaction.
 
 **Contacts walks two endpoints into one kind.** `people/me/connections` is the
 account's own address book and `people:listDirectoryPeople` is its Workspace
@@ -342,8 +393,8 @@ skipped directory never fails the contacts sync.
 watermark before a single message is fetched, and `gmailHistoryId` is stamped
 only when the drain completes and owes nothing, so a message that changes
 mid-drain falls inside the next run's window. A second run reads
-`users.history.list` from it; only a 404 drops to a windowed full re-read
-followed by a sweep scoped to that same window. `messages.list` asks for
+`users.history.list` from it. A 404 or **Sync now** starts a full re-read
+followed by a sweep scoped to the backfill window. `messages.list` asks for
 `includeSpamTrash=true`, so a message in Spam is mirrored with the `SPAM`
 label rather than reconciled away. `gmailBackfillResume` holds the page token,
 the window floor, the sweep evidence, and the message ids a page listed that
@@ -353,9 +404,9 @@ the fire did not hydrate.
 per calendar, so draining a calendar's events never bumps the `calendar` row's
 version and one calendar's advance cannot skip another's tail. The token
 commits only from the page that carries `nextSyncToken`, and only once that
-page's reconciliation has finished. Only a 410 drops to a full re-read of that
-one calendar plus a sweep of it, and a token whose `syncWalk` is not the
-current walk reads as absent, which costs the same full re-read. The walk asks
+page's reconciliation has finished. A 410 starts a full re-read and sweep
+of that calendar. **Sync now** requests the same for each calendar, and
+a token whose `syncWalk` is out of date also forces a full read. The walk asks
 for `singleEvents=false`: a recurring master is one `calendarseries` row
 carrying its rule, a modified or cancelled exception is a `calendarevent` row
 pointing at the series through `recurrenceOf` and naming its slot in
@@ -402,9 +453,10 @@ every connection reports, and whichever stream finishes stamps them.
 No attachment bytes: `gmailattachment` carries the part's `filename`,
 `mimeType`, `size`, its own headers and the `attachmentId` a later
 `users.messages.attachments.get` would read the bytes by, and this closure
-never makes that call. An inline part's bytes ride on `gmailmessage.payload`,
-the MIME tree stored whole, and past about 1 MB the overflowing parts keep
-`size` and `attachmentId` and lose `data`. No Drive file bytes either:
+never makes that call. By default, inline parts ride on
+`gmailmessage.payload`, the MIME tree stored whole. Past about 1 MB the
+overflowing parts keep `size` and `attachmentId` and lose `data`.
+No Drive file bytes either:
 `drivefile.text` is the `files.export` of a Doc, a Sheet or a Slides deck,
 capped at 200 KB (`exportTruncated` says when the cap cut one), and every
 other type has no `text`. The Drive fields mask leaves `capabilities`,

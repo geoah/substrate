@@ -175,7 +175,7 @@ func jsonb(v any) ([]byte, error) {
 // data after a kind upgrade stays silent (no version bump, no changelog row)
 // and the stamp keeps naming the definition under which the stored columns
 // were last written.
-func (t *txn) upsertRecord(r *erow, fts [3]string, force, resurrect bool) (changed, created bool, version int64, err error) {
+func (t *txn) upsertRecord(r *erow, fts [3]string, delta *rowDelta) (changed, created bool, version int64, err error) {
 	states, err := jsonb(r.States)
 	if err != nil {
 		return false, false, 0, err
@@ -197,6 +197,11 @@ func (t *txn) upsertRecord(r *erow, fts [3]string, force, resurrect bool) (chang
 	if t.queueRecord(r, fts, states, props, labels, finalizers) {
 		return true, true, 1, nil
 	}
+	// Choosing the stored column keeps its TOAST chunks. A label edit
+	// leaves properties alone, and even a changed property may derive the
+	// same search vector. Compare the vector itself as a declaration change
+	// may still be waiting for the background re-derivation.
+	writesProps := len(delta.Set) != 0 || len(delta.Del) != 0
 	row := t.row(`
 		INSERT INTO records (
 			id, kind, title, states, at, ends_at, due_at, props, labels,
@@ -215,10 +220,10 @@ func (t *txn) upsertRecord(r *erow, fts [3]string, force, resurrect bool) (chang
 			at         = EXCLUDED.at,
 			ends_at    = EXCLUDED.ends_at,
 			due_at     = EXCLUDED.due_at,
-			props      = EXCLUDED.props,
+			props      = CASE WHEN $18::bool THEN EXCLUDED.props ELSE records.props END,
 			labels     = EXCLUDED.labels,
 			finalizers = EXCLUDED.finalizers,
-			fts        = EXCLUDED.fts,
+			fts        = CASE WHEN records.fts = EXCLUDED.fts THEN records.fts ELSE EXCLUDED.fts END,
 			kind_version = EXCLUDED.kind_version,
 			deleted_at = CASE WHEN $15::bool THEN NULL ELSE records.deleted_at END,
 			version    = records.version + 1,
@@ -230,12 +235,12 @@ func (t *txn) upsertRecord(r *erow, fts [3]string, force, resurrect bool) (chang
 		   OR records.at         IS DISTINCT FROM EXCLUDED.at
 		   OR records.ends_at    IS DISTINCT FROM EXCLUDED.ends_at
 		   OR records.due_at     IS DISTINCT FROM EXCLUDED.due_at
-		   OR records.props      IS DISTINCT FROM EXCLUDED.props
+		   OR ($18::bool AND records.props IS DISTINCT FROM EXCLUDED.props)
 		   OR records.labels     IS DISTINCT FROM EXCLUDED.labels
 		   OR records.finalizers IS DISTINCT FROM EXCLUDED.finalizers
 		RETURNING version, (xmax = 0)`,
 		r.ID, r.Kind, r.Title, states, r.At, r.EndsAt, r.DueAt, props, labels,
-		finalizers, fts[0], fts[1], fts[2], t.now, resurrect, force, r.KindVersion)
+		finalizers, fts[0], fts[1], fts[2], t.now, delta.Restored, delta.Force, r.KindVersion, writesProps)
 	err = row.Scan(&version, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		// The conflict fired and the WHERE excluded it: the stored row is

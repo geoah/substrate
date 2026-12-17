@@ -32,6 +32,9 @@ type Operator interface {
 	CompactionStatus(ctx context.Context, repository string) (CompactionStatus, error)
 	// HistoryByKind measures a repository's history by kind (compactpass.go).
 	HistoryByKind(ctx context.Context, repository string) ([]HistoryKind, error)
+	// ApplyRetention skips pacing and the overall deadline. Pending
+	// erasures still get their usual 30 seconds before kind compaction.
+	ApplyRetention(ctx context.Context, repository string) (CompactionPassReport, error)
 	// CompactRepository replaces each record's history up to a seq with one
 	// state entry (compact.go).
 	CompactRepository(ctx context.Context, repository string, upTo int64) (CompactReport, error)

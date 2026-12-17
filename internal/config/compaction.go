@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"time"
+
+	"github.com/kelseyhightower/envconfig"
 )
 
 // Compaction is the compaction pass's settings (decision 0300): how often
@@ -18,6 +20,15 @@ type Compaction struct {
 	// deletion, since a deleted record's history is the owner's (decision
 	// 0334).
 	DeletionsKept time.Duration `envconfig:"SUBSTRATE_DELETIONS_KEPT" default:"0"`
+}
+
+// LoadCompaction reads the server's policy for an offline pass.
+func LoadCompaction() (Compaction, error) {
+	var c Compaction
+	if err := envconfig.Process("", &c); err != nil {
+		return c, err
+	}
+	return c, c.Validate()
 }
 
 // Every is the pass's interval, 0 when it is off.

@@ -261,15 +261,19 @@ func parseVectorVersion(version string) ([3]int, bool) {
 // boot's run half way; each migration commits with its row, so what it sees
 // is a prefix, and it refuses that as pending.
 func checkMigrated(ctx context.Context, db *sql.DB) error {
-	migrations, err := loadMigrations()
-	if err != nil {
-		return err
-	}
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("substrate/engine: migration conn: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
+	return checkMigratedOn(ctx, conn)
+}
+
+func checkMigratedOn(ctx context.Context, conn *sql.Conn) error {
+	migrations, err := loadMigrations()
+	if err != nil {
+		return err
+	}
 	var exists bool
 	if err := conn.QueryRowContext(ctx, `SELECT to_regclass('schema_migrations') IS NOT NULL`).Scan(&exists); err != nil {
 		return fmt.Errorf("substrate/engine: look for schema_migrations: %w", err)

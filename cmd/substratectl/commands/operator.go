@@ -89,18 +89,17 @@ func (a *app) openEngineExclusive(ctx context.Context) (engine.Operator, error) 
 	return a.openEngineWithKey(ctx, os.Getenv(credentialKeyEnv), false)
 }
 
-// openEngineWrite opens the substrate engine for a command that must open
-// every sealed file under the key (repository snapshot). The credential key is
-// REQUIRED, with no escape. Like openEngineExclusive it needs the server
-// stopped.
-func (a *app) openEngineWrite(ctx context.Context) (engine.Operator, error) {
+// openEngineWrite requires the server key before opening as a writer.
+// Opening can migrate the database even if the command would later fail
+// to unseal a repository.
+func (a *app) openEngineWrite(ctx context.Context, extra ...engine.Option) (engine.Operator, error) {
 	credKey := os.Getenv(credentialKeyEnv)
 	if credKey == "" {
 		return nil, fmt.Errorf(
 			"refusing: set %s to the key the server runs with; this command opens sealed material under it",
 			credentialKeyEnv)
 	}
-	return a.openEngineWithKey(ctx, credKey, false)
+	return a.openEngineWithKey(ctx, credKey, false, extra...)
 }
 
 // openEngineSignIn opens the substrate engine for the write that touches no
@@ -121,7 +120,7 @@ func (a *app) openEngineSignIn(ctx context.Context) (engine.Operator, error) {
 }
 
 // openEngineWithKey is the shared opener the three hats route through.
-func (a *app) openEngineWithKey(ctx context.Context, credKey string, readOnly bool) (engine.Operator, error) {
+func (a *app) openEngineWithKey(ctx context.Context, credKey string, readOnly bool, extra ...engine.Option) (engine.Operator, error) {
 	// A present key must be key material of the right shape, or the engine
 	// refuses to open under it. Report that here, before the DSN, rather than
 	// wrapped in an open error. An absent key is the read hat's keyless case
@@ -173,6 +172,7 @@ func (a *app) openEngineWithKey(ctx context.Context, credKey string, readOnly bo
 		engine.WithLogger(log),
 	}
 	opts = append(opts, engine.WithArchive(archiveStore))
+	opts = append(opts, extra...)
 	// The repositories the operator accepted restoring without their secrets,
 	// read as the server reads them: a command that opens as the writer
 	// restores and takes archives as the server's start does, and a listing

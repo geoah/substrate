@@ -604,7 +604,7 @@ func (t *txn) foldRecordOp(op foldOp) (foldResult, error) {
 	keyBefore := row.Props["apiKey"]
 	gone := takenOutOf(row, op.Delta)
 	op.Delta.applyTo(row)
-	changed, created, version, err := t.upsertRecord(row, t.foldFTS(row), op.Delta.Force, op.Delta.Restored)
+	changed, created, version, err := t.upsertRecord(row, t.foldFTS(row), op.Delta)
 	if err != nil {
 		return foldResult{}, err
 	}
@@ -763,7 +763,7 @@ func (t *txn) projectRow(ref eref, row *erow, created bool, usesBefore []string,
 	}
 	switch {
 	case ty != nil && declaresReference(ty) && refsBefore != nil:
-		if err := t.syncRefsFrom(ref, ty, row.Props, *refsBefore); err != nil {
+		if err := t.syncRefsFrom(ref, *refsBefore, deriveRefs(ty, row.Props)); err != nil {
 			return err
 		}
 	case ty == nil || declaresReference(ty):

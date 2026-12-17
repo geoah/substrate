@@ -31,6 +31,18 @@ import (
 
 func shippedRecordRef(r vocabulary.ShippedRecord) eref { return eref{Kind: r.Kind, ID: r.ID} }
 
+// WithRetentionSeeds lets an offline pass recognize the records a server
+// would seed without installing them or upgrading the repository's kinds.
+// An owner can have deleted one before the seed first shipped it, so its
+// history alone cannot say whether it needs a permanent deletion.
+func WithRetentionSeeds(records []vocabulary.ShippedRecord) Option {
+	return func(o *options) {
+		for _, r := range records {
+			o.retentionSeeds = append(o.retentionSeeds, shippedRecordRef(r))
+		}
+	}
+}
+
 // shippedRecordRefs is every record an open's seeds would consider writing,
 // read from the lists they write from and where each seed runs: the records
 // the seeded packages ship (here), the units and conversions (unitseed.go),
@@ -40,6 +52,9 @@ func shippedRecordRef(r vocabulary.ShippedRecord) eref { return eref{Kind: r.Kin
 // record this binary no longer ships is not in it.
 func (s *service) shippedRecordRefs() (map[eref]bool, error) {
 	out := map[eref]bool{}
+	for _, r := range s.retentionSeeds {
+		out[r] = true
+	}
 	if s.seedRecords {
 		for _, r := range s.shippedRecords {
 			out[shippedRecordRef(r)] = true

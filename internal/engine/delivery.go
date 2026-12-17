@@ -149,9 +149,9 @@ const (
 		ON CONFLICT (repository, trigger_id) DO UPDATE SET fired_at = EXCLUDED.fired_at, updated_at = EXCLUDED.updated_at`
 )
 
-// heldLedgerRows is the resume rows a rebuild's replay holds back until its
-// last line (rebuild.go): each trigger's cursor and schedule row and each
-// chain's page row, as the last effect on it wrote it. One such row takes an
+// heldLedgerRows holds resume rows until a rebuild or compaction finishes
+// replaying a ledger. It keeps each trigger's cursor and schedule row and
+// each chain's page row as its last effect wrote it. One such row takes an
 // effect per delivery, fire or page, and the replay is one transaction,
 // which keeps every version of a row it writes until it commits: written as
 // each effect folded, the row of a trigger that delivered a hundred thousand

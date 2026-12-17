@@ -362,7 +362,9 @@ data:
   # 59: keep googlefetchurl callable by functions rather than offered to agents.
   # 60: add `every15m` to `syncFrequency` in `account` and `_due` across all four
   #    sync functions, and run Gmail/Calendar/Drive scheduled triggers every 15m.
-  version: 60
+  # 61: an owner can omit Gmail's MIME tree and Calendar's event version
+  #    fields independently. Both mirrors keep their previous defaults.
+  version: 61
 ---
 kind: substrate.reamde.dev/core/bundle
 metadata:
@@ -1470,6 +1472,36 @@ data:
       displayName: Backfill depth
       description: "how far back the first sync of Gmail, Calendar and Drive
         reaches; Contacts always syncs the whole address book"
+    # An owner-written boolean is a service to enable in the account form.
+    # These settings ask for no scopes. Absent on older accounts means keep.
+    gmailPayload:
+      type: enum
+      values:
+        - value: keep
+          label: Keep original MIME data
+        - value: omit
+          label: Omit original MIME data
+      default: keep
+      writer: person
+      displayName: Gmail message storage
+      description: >-
+        Omitting the MIME tree clears HTML and inline attachment bytes on
+        each full read. You keep headers, attachment metadata and up to 8,000
+        characters of readable text.
+    calendarVersions:
+      type: enum
+      values:
+        - value: keep
+          label: Keep version fields
+        - value: omit
+          label: Omit version fields
+      default: keep
+      writer: person
+      displayName: Calendar event storage
+      description: >-
+        Omitting Google's etag and updated fields clears them on each full
+        event or series read so changes to those fields alone create no new
+        versions.
     # Connector STATE the sync bodies own (writer: [function, agent] — only installed
     # bundle code may set these). Two tiers:
     #
@@ -8163,7 +8195,8 @@ data:
 #                     this row was decoded from, and `format=full` does not
 #                     return it. A reader that wants the wire bytes calls
 #                     `users.messages.get?format=raw`.
-#   `payload`      -> STORED WHOLE, and decoded beside itself. The recursive
+#   `payload`      -> Stored unless the owner sets `gmailPayload=omit`. The
+#                     decodes are made in either case. The recursive
 #                     MIME tree is `payload: json`, base64url `data` INCLUDED
 #                     — version 18 deleted every `data` key in the tree, which
 #                     is the principal content of a MIME message. Beside it,
@@ -8220,10 +8253,10 @@ data:
   package: google
   description: >-
     An email in Gmail. One Gmail Message, Gmail API v1, from users.messages.get?format=FULL.
-    `internalDate` IS the temporal trait's `at`. The MIME tree is STORED whole
-    on `payload`, encoded bytes included, with its lossless header and address
-    decodes beside it. Omits the response envelope and the separate base64
-    `raw` representation, which FULL does not return.
+    `internalDate` IS the temporal trait's `at`. The header and address decodes
+    stay even when the account omits the MIME tree on `payload`. Omits the
+    response envelope and the separate base64 `raw` representation, which
+    FULL does not return.
   purpose: supporting
   names:
     singular: gmailmessage
@@ -8280,7 +8313,7 @@ data:
       displayName: Size
       description: "`sizeEstimate` — Gmail's estimated size of the whole message
         in bytes. Null when the response carried none."
-    # THE TREE ITSELF, kept exactly. `payload` is a MessagePart whose `parts`
+    # The optional MIME tree. `payload` is a MessagePart whose `parts`
     # are MessageParts: recursive, which is the one shape §1 admits as `json`.
     # It stays BESIDE its decodes rather than instead of them — the decodes
     # are what is typed and queryable, and this is what makes them auditable
@@ -8295,9 +8328,10 @@ data:
     payload:
       type: json
       displayName: Payload
-      description: "`payload` — the MIME tree exactly as Gmail returned it,
-        base64url `data` included; recursive, so the one shape kept as json.
-        Past ~1 MB the overflowing parts keep size and attachmentId."
+      description: >-
+        Gmail's MIME tree with up to 1 MB of base64url data. Overflowing parts
+        keep size and attachmentId. A full read clears the tree when the account
+        sets `gmailPayload=omit`.
     classificationLabelValues:
       type: object
       repeated: true
@@ -8382,9 +8416,10 @@ data:
       type: text
       embed: true
       displayName: Body (derived)
-      description: "DERIVED index, NOT the source: the text/plain parts decoded
-        in their declared charsets and joined in MIME order, else the text/html
-        flattened to markdown. Truncated; exact bytes on `payload`."
+      description: >-
+        Up to 8,000 characters of decoded plain text or HTML flattened to
+        Markdown. This reading index remains when the account omits the MIME
+        tree on `payload`.
     # --- relations: the thread, and the addresses the headers name ----------
     # `onDelete: cascade` and `required`, because Gmail never sends a message
     # without a thread and retracting a thread retracts its messages.
@@ -8540,11 +8575,9 @@ data:
 # ---- the gmail mirror: one attachment --------------------------------------
 # THE RESOURCE, NAMED: this is a FILENAME-SELECTED PROJECTION of Gmail's
 # `MessagePart` (Gmail API v1, inside `users.messages.get?format=FULL`). It
-# is not a complete MessagePart and does not pretend to be one — the complete
-# part, with its children, their order and their exact encoded bytes, is on
-# `gmailmessage.payload`, which stores the tree whole. What this kind is FOR
-# is the question a tree cannot answer: "which mail carried this spreadsheet",
-# as a query rather than a scan of every message's json.
+# lets a query find which mail carried a particular file. The original
+# part and its children are on `gmailmessage.payload` when the account
+# keeps the MIME tree, subject to the byte budget.
 #
 # So it carries exactly the part's own identity (`partId`), the two
 # `MessagePart.body` fields a caller needs to fetch the bytes (`attachmentId`,
@@ -8577,9 +8610,8 @@ data:
     A file attached to an email in Gmail. The filename-bearing MessagePart
     of a Message (Gmail API v1, format=FULL), projected: its ids, its own
     headers and the handle a later users.messages.attachments.get reads the
-    bytes by. The COMPLETE part, children and exact bytes included, is on
-    `gmailmessage.payload`. No envelope and no hypermedia to omit; no instant,
-    so no temporal trait.
+    bytes by. The complete part is on `gmailmessage.payload` when retained.
+    No envelope, hypermedia or instant, so no temporal trait.
   purpose: supporting
   names:
     singular: gmailattachment
@@ -8604,8 +8636,8 @@ data:
       type: string
       displayName: Attachment ID
       description: "`MessagePart.body.attachmentId` — the handle users.messages.attachments.get
-        reads the bytes by. Null on an INLINE part, whose bytes ride on `gmailmessage.payload`
-        instead."
+        reads the bytes by. Null on an inline part, whose bytes are available
+        only when retained on `gmailmessage.payload`."
     # --- the object's own scalars -------------------------------------------
     filename:
       type: string
@@ -8710,7 +8742,7 @@ data:
       users.getProfile          the run-start historyId watermark
       users.messages.list       ids, includeSpamTrash=true (see below)
       users.history.list        the incremental delta
-      users.messages.get?FULL   the Message resource, whole, payload included
+      users.messages.get?FULL   the Message resource, payload optional on disk
       users.threads.get?minimal the Thread RESOURCE's own snippet/historyId/
                                 messages — the only authority for those three
 
@@ -8720,6 +8752,8 @@ data:
     out is written NULL and deletes. A field this sync derives from `payload`
     follows the payload: when the response carries no `payload` at all, NOTHING
     payload-derived is written, so a thinner read can never erase a fuller row.
+    With `gmailPayload=omit` a full read still decodes the message and reconciles
+    its attachments, but clears the stored tree including inline bytes.
     `classificationLabelValues` is the one field written on presence only — it
     is filled by a Workspace add-on surface this scope may not be able to read,
     so its absence is not evidence that the message has none.
@@ -9036,7 +9070,7 @@ data:
     # What a body the flatten clock stopped ends with: the reading index is
     # short, and the reader is told so and told where the letter is.
     FLATTEN_NOTE = ("\n\n[This body is cut short: flattening the message's html "
-                    "took too long. The full html is in `payload`.]")
+                    "took too long. Open the original in Gmail.]")
 
 
     class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -10229,8 +10263,8 @@ data:
     def _body(payload, host, mid, deadline=None):
         """THE DERIVED READING INDEX, and nothing more.
 
-        Not the source and never presented as it: the exact encoded bytes of
-        every part are on `payload`. This is the text/plain parts decoded in
+        This index remains available when the account omits the original
+        parts on `payload`. It uses the text/plain parts decoded in
         their declared charsets and joined in MIME order, or — when the message
         offers no plain alternative — the text/html flattened to markdown; then
         truncated at BODY_MAX so a mailing list digest cannot fill a row. It
@@ -10336,7 +10370,7 @@ data:
     # planning one hydrate batch
     # --------------------------------------------------------------------------
 
-    def _plan(host, aid, msgs, thin=(), deadline=None):
+    def _plan(host, aid, msgs, thin=(), deadline=None, omit_payload=False):
         """Turn a hydrate batch into ORDERED write intents.
 
         `thin` names the messages read with `format=metadata` after their full
@@ -10393,7 +10427,8 @@ data:
             payload = msg.get("payload")
             atts = []
             full = isinstance(payload, dict) and mid not in thin
-            if full:
+            kept = 0
+            if full and not omit_payload:
                 keep, kept, dropped = _keep(payload)
                 if dropped:
                     host.log("google-gmail: message %s carries more than %d bytes "
@@ -10401,6 +10436,11 @@ data:
                              "and size without their `data`"
                              % (mid, PAYLOAD_MAX, dropped))
                 props["payload"] = _tree(payload, (), keep)
+            elif full:
+                # A put merges. Clear an older tree only when a full read
+                # can also refresh the body and attachment records.
+                props["payload"] = None
+            if full:
                 props["mimeType"] = (str(payload["mimeType"])
                                      if "mimeType" in payload else None)
             if isinstance(payload, dict):
@@ -10432,24 +10472,14 @@ data:
                     entries, rows = _addrs(_values(lines, header))
                     props[name] = entries or None
                     addresses.extend(rows)
-            kept = 0
             if full:
                 props["body"] = _body(payload, host, mid, deadline) or None
                 _attachments(payload, (), atts)
-                kept = _kept_bytes(props["payload"])
             threads.add(tid)
             records.append({"id": mid, "threadId": tid, "props": props,
                             "attachments": atts, "hasPayload": full,
                             "bytes": kept})
         return sorted(set(addresses)), threads, records, skipped
-
-
-    def _kept_bytes(tree):
-        """The base64 `data` a stored payload tree carries, which is what a
-        message row costs the response frame."""
-        inv = []
-        _inventory(tree, (), inv)
-        return sum(size for _, size, _ in inv)
 
 
     # --------------------------------------------------------------------------
@@ -11922,7 +11952,7 @@ data:
         return any(str(m) not in deferred for m in (cur.get("pending") or []) if m)
 
 
-    def _hydrate(host, batch, aid, base, token, cur):
+    def _hydrate(host, batch, aid, base, token, cur, omit_payload):
         pending = [str(m) for m in (cur.get("pending") or []) if m]
         # The ids a fetch deferred EARLIER IN THIS RUN wait for the next fire,
         # and the ids this run has fetched already (a held walk's pending
@@ -11988,7 +12018,7 @@ data:
             began = _clock()
             found, threads_of, planned, incomplete = _plan(
                 host, aid, [msg], {mid} if outcome == "thin" else (),
-                deadline=_clock() + FLATTEN_SECONDS)
+                deadline=_clock() + FLATTEN_SECONDS, omit_payload=omit_payload)
             _timed("flatten", began)
             addresses.update(found)
             tids |= threads_of
@@ -12392,7 +12422,8 @@ data:
                     _end_delta(cur)
                 _hold_pending(host, aid, cur, why)
                 return _stamp(host, batch, aid, acct, cur)
-            return _hydrate(host, batch, aid, base, token, cur)
+            return _hydrate(host, batch, aid, base, token, cur,
+                            omit_payload=props.get("gmailPayload") == "omit")
         if phase == "backfill":
             return _backfill(host, batch, aid, acct, base, token, cur)
         if phase == "history":
@@ -12850,7 +12881,7 @@ data:
 #
 # Omitted, as classes: `kind: "calendar#event"` (the constant discriminator)
 # and the LIST's own `etag` and `nextSyncToken` (the response envelope). The
-# ITEM's `etag` stays.
+# item's `etag` stays by default.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: providers.substrate.reamde.dev/google/calendarseries
@@ -12858,12 +12889,9 @@ data:
   authority: providers.substrate.reamde.dev
   package: google
   description: >-
-    A repeating event on your Google calendar. A Calendar API v3 Event CARRYING
-    `recurrence` (`events.list`, singleEvents=false), whole, its rule decoded
-    beside its lines. `at`/`endsAt` are `start`/`end` in each object's own
-    zone. Never expanded into rows; a records read computes occurrences. Omits
-    the response envelope (`kind`, the list's `etag` and `nextSyncToken`)
-    and nothing else. No sibling call.
+    A repeating Google Calendar event with its recurrence lines and decoded
+    rule. A records read computes occurrences. `at` and `endsAt` use the start
+    and end time zones. The account can omit `etag` and `updated`.
   purpose: supporting
   names:
     singular: calendarseries
@@ -12892,8 +12920,7 @@ data:
     etag:
       type: string
       displayName: ETag
-      description: the event's own `etag` (not the list's, which is the response
-        envelope)
+      description: the event's own `etag`, omitted when the account sets `calendarVersions=omit`
     iCalUID:
       type: string
       displayName: iCal UID
@@ -13752,8 +13779,8 @@ data:
     updated:
       type: datetime
       displayName: Updated
-      description: "the event's `updated` instant — Google's own last-modified
-        stamp, and what an idempotence assertion watches move"
+      description: Google's last-modified instant, omitted when the account
+        sets `calendarVersions=omit`
 ---
 # ---- the calendar mirror: one event ----------------------------------------
 # A Google `Event` WITHOUT `recurrence`: a single event, or one MODIFIED
@@ -13782,12 +13809,9 @@ data:
   authority: providers.substrate.reamde.dev
   package: google
   description: >-
-    A single event on your Google calendar. A Calendar API v3 Event WITHOUT
-    `recurrence` (`events.list`, singleEvents=false), whole: a single event,
-    or an exception naming the series it overrides and the slot it replaces,
-    cancelled ones included. `at`/`endsAt` are `start`/`end` in each object's
-    own zone. Omits the response envelope (`kind`, the list's `etag` and `nextSyncToken`).
-    No sibling call.
+    A single Google Calendar event or an exception naming the series and slot
+    it replaces, including a cancelled occurrence. `at` and `endsAt` use the
+    start and end time zones. The account can omit `etag` and `updated`.
   names:
     singular: calendarevent
   traits:
@@ -13812,8 +13836,7 @@ data:
     etag:
       type: string
       displayName: ETag
-      description: the event's own `etag` (not the list's, which is the response
-        envelope)
+      description: the event's own `etag`, omitted when the account sets `calendarVersions=omit`
     iCalUID:
       type: string
       displayName: iCal UID
@@ -14638,8 +14661,8 @@ data:
     updated:
       type: datetime
       displayName: Updated
-      description: "the event's `updated` instant — Google's own last-modified
-        stamp, and what an idempotence assertion watches move"
+      description: Google's last-modified instant, omitted when the account
+        sets `calendarVersions=omit`
 ---
 kind: substrate.reamde.dev/core/function
 metadata:
@@ -17429,7 +17452,7 @@ data:
         return cur
 
 
-    def _events(host, aid, base, token, cur, notes):
+    def _events(host, aid, base, token, cur, notes, omit_versions):
         cals = list(cur.get("cals") or [])
         if not cals:
             cur["phase"] = "finish"
@@ -17485,9 +17508,15 @@ data:
                         "mastered": [], "candidates": [], "stripOverflow": False,
                         "seenOverflow": False, "tombs": [], "pendingToken": ""})
             resp = _get(base, token, _events_path(cid), _params(cur))
+        items = resp.get("items") or []
+        if omit_versions:
+            # Missing fields clear previous values on full reads and leave
+            # thin tombstones alone. The engine suppresses identical puts.
+            for item in items:
+                item.pop("etag", None)
+                item.pop("updated", None)
         kept, dropped, skipped = _stage_events(
-            host, aid, cref, resp.get("items") or [],
-            cur.get("calTz") or "", cur, notes)
+            host, aid, cref, items, cur.get("calTz") or "", cur, notes)
         cur["records"] = int(cur.get("records") or 0) + kept
         cur["cancelled"] = int(cur.get("cancelled") or 0) + dropped
         cur["skipped"] = int(cur.get("skipped") or 0) + skipped
@@ -17793,7 +17822,8 @@ data:
         if phase == "purge":
             return _purge(host, aid, cur)
         if phase == "events":
-            return _events(host, aid, base, token, cur, notes)
+            return _events(host, aid, base, token, cur, notes,
+                           omit_versions=props.get("calendarVersions") == "omit")
         if phase == "tombstones":
             cals = list(cur.get("cals") or [])
             if cals and _tombstones(

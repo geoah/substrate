@@ -9,10 +9,10 @@
   "plugins": [
     {
       "name": "substrate-runbooks",
-      "description": "Runbooks for operating and building on a substrate: upgrading a server and everything that depends on it to a newer release",
+      "description": "Upgrade a Substrate deployment, assess repository storage and reclaim database space with operator approval.",
       "source": "./skills",
       "homepage": "https://github.com/geoah/substrate",
-      "skills": ["./substrate-runbook-upgrade"]
+      "skills": ["./substrate-runbook-upgrade", "./substrate-runbook-maintenance"]
     }
   ]
 }
