@@ -178,7 +178,7 @@ boot.
 | `SUBSTRATE_DATA_ROOT`          | required                               | The directory that holds what Postgres does not: `repositories/<id>/` with each repository's blob bytes and webhook spool, and, unless `SUBSTRATE_ARCHIVE` names another place, the archive under `archive/`. See [the repository directory](#the-repository-directory). It must be an absolute path, it must outlive the container, and a host without one refuses to boot, naming the variable. |
 | `SUBSTRATE_ARCHIVE`            | unset: `<SUBSTRATE_DATA_ROOT>/archive` | Where each repository is copied after its writes commit ([the archive](#the-archive)): unset is a directory under the data root; an absolute path is that directory; `s3://<bucket>[/<prefix>]` is a bucket of an S3-compatible service, reached with the `SUBSTRATE_ARCHIVE_S3_*` settings below; `off` writes no archive, so back Postgres up. Any other value refuses the boot, naming the variable. No request is made at boot: a store that cannot be reached is a delay the server reports, never a boot that fails. |
 | `SUBSTRATE_ARCHIVE_INTERVAL`   | `10s`                                  | How often each repository's archive pass runs: with the store answering, the longest a confirmed write waits before it is in the archive. A positive duration. |
-| `SUBSTRATE_COMPACTION_INTERVAL` | `1h`                                 | How often each repository's [compaction pass](#the-compaction-pass) runs, a duration of a minute or more, or `off`, when history only grows. |
+| `SUBSTRATE_COMPACTION_INTERVAL` | `1h`                                 | How often each repository's [compaction pass](#the-compaction-pass) runs, a duration of a minute or more. Set `off` to disable scheduled passes. An operator can still remove eligible history offline with [`repository apply-retention`](#reclaiming-disk-space). |
 | `SUBSTRATE_DELETIONS_KEPT`     | `0`                                    | How long a deletion is remembered before the compaction pass forgets the record's history and moves the repository's horizon. `0`, the default, keeps every deletion ([decision 0334](decisions/0334-every-deletion-is-kept-unless-a-deployment-sets-how-long.md)); a positive duration (`720h`) has the pass forget older ones. |
 | `SUBSTRATE_ARCHIVE_S3_ENDPOINT` | unset: Amazon's                       | The URL of an S3-compatible service that is not Amazon's own, such as `https://s3.example.com`. |
 | `SUBSTRATE_ARCHIVE_S3_REGION`  | `us-east-1`                            | The region the requests are signed for. |
@@ -747,7 +747,7 @@ id trail) passes a bound alone, each step reads that and one new line. Beside it
 records' lines, a batch's transaction also reads the repository's barriers
 (the lines its parked failures, drains and parked webhook fires name), which
 grow with what waits to be delivered, not with the history.
-The pass sleeps as long as each batch took and stops after two minutes,
+The scheduled pass sleeps as long as each batch took and stops after two minutes,
 leaving the rest to the next pass, so about half of its two minutes are
 pauses, and it runs every `SUBSTRATE_COMPACTION_INTERVAL` (an hour by
 default, a minute at least). After an upgrade, a long history is therefore
@@ -962,6 +962,11 @@ tell you how much space a rewrite will save. The history report shows
 payload sizes by kind after storage compression (`storedBytes` in JSON)
 and as JSON text (`bytes`). Neither includes row or index overhead. The
 archive, blobs and Postgres WAL are separate from these measurements.
+
+If you parse the history table, replace `BYTES` with `STORED BYTES` and
+`JSON BYTES`, and read `RETENTION` before `OLDEST`. The order and `SHARE`
+now use stored payload bytes. Scripts can use `-o json` to read the named
+fields instead.
 
 Check the last pass, progress through the index of effects on other
 records, per-kind windows, holds and damage. Compare again after a scheduled
