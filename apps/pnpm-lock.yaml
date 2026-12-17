@@ -63,14 +63,14 @@ importers:
         specifier: 0.0.6
         version: 0.0.6(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)(zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.3.1))
       '@openuidev/lang-core':
-        specifier: 1.3.0
-        version: 1.3.0(zod@4.6.7)
+        specifier: 1.3.1
+        version: 1.3.1(zod@4.6.7)
       '@openuidev/react-components':
-        specifier: 0.0.6
-        version: 0.0.6(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)(zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.3.1))
+        specifier: 0.0.8
+        version: 0.0.8(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)(zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.3.1))
       '@openuidev/react-lang':
-        specifier: 1.3.0
-        version: 1.3.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
+        specifier: 1.3.1
+        version: 1.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
       '@substrate/client':
         specifier: workspace:*
         version: link:../../kit/web/client
@@ -669,8 +669,8 @@ packages:
       react-dom: ^18.0.0 || ^19.0.0
       zod: ^3.25.0 || ^4.0.0
 
-  '@openuidev/lang-core@1.3.0':
-    resolution: {integrity: sha512-vaCeGPUb5++Vqc4LBf0HlACLH/i5xGwKDFyFr8soFG8Pje45H0NzFQKFfzHHlTFmAL91phOS7Jm/AITvWLUa7Q==}
+  '@openuidev/lang-core@1.3.1':
+    resolution: {integrity: sha512-WHUbbaW6DCOYY6Zsf9bSqfF94L9uGv5brqU/6yo1bdoeIfrSuI0S67E+yDgWI/BqYiEaT84tLtCJOQssWoFZRw==}
     peerDependencies:
       '@modelcontextprotocol/sdk': '>=1.0.0'
       zod: ^3.25.0 || ^4.0.0
@@ -681,8 +681,8 @@ packages:
   '@openuidev/observability@0.0.4':
     resolution: {integrity: sha512-4fjIrWu3TqTlfDE/m7cG10CH1vV7wQk5GPwMOmXeF9vJtkg92dg4Bdk3AjKgud7H7Xypwwjgt52VcLGZCE2CJQ==}
 
-  '@openuidev/react-components@0.0.6':
-    resolution: {integrity: sha512-qDjtrOzKKg9mha9F8J2B8sP1BzOChK+IRItAjI90A/WHMDkqQNuV75lqLZFI3RbMTFoI/Uvn4Lgg7ASDrRG2wQ==}
+  '@openuidev/react-components@0.0.8':
+    resolution: {integrity: sha512-QYDNbmmYO6+YO+XVUFhioybOQMlAEHAUFYqdct+vBYy4dmHiGCFW+1JW6ViBmFtm8hym6C5D4exJ7RKlXUQq3g==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
       react: ^18.3.1 || ^19.0.0
@@ -690,8 +690,8 @@ packages:
       zod: ^3.25.0 || ^4.0.0
       zustand: ^4.5.5
 
-  '@openuidev/react-lang@1.3.0':
-    resolution: {integrity: sha512-R/qUaNpWMXYM2Tvkg0omeL8XcFdLucAd131fEanp9KoYzS+Gm3p/3lHPcEj8zjMKMCPCX8SHlLuJZl1R/5qIJw==}
+  '@openuidev/react-lang@1.3.1':
+    resolution: {integrity: sha512-KifCc57L4b982XMKE6FZqFCX8d5n/BlC6sk22gj9ZrC3r3YBKa4Xfgamd9hslPT8poKARTvwbpYQfJB+JLg2wA==}
     peerDependencies:
       '@modelcontextprotocol/sdk': '>=1.0.0'
       react: '*'
@@ -3317,8 +3317,8 @@ snapshots:
 
   '@openuidev/dashboard-library@1.1.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1)(zod@4.6.7)(zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.3.1))':
     dependencies:
-      '@openuidev/react-components': 0.0.6(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)(zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.3.1))
-      '@openuidev/react-lang': 1.3.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
+      '@openuidev/react-components': 0.0.8(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)(zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.3.1))
+      '@openuidev/react-lang': 1.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
       d3-geo: 3.1.2
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
@@ -3340,8 +3340,8 @@ snapshots:
 
   '@openuidev/dashboard-library@1.2.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1)(zod@4.6.7)(zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.3.1))':
     dependencies:
-      '@openuidev/react-components': 0.0.6(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)(zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.3.1))
-      '@openuidev/react-lang': 1.3.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
+      '@openuidev/react-components': 0.0.8(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)(zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.3.1))
+      '@openuidev/react-lang': 1.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
       d3-geo: 3.1.2
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
@@ -3361,20 +3361,20 @@ snapshots:
       - supports-color
       - zustand
 
-  '@openuidev/devtools@0.3.2(@openuidev/observability@0.0.4)(@openuidev/react-lang@1.3.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@openuidev/devtools@0.3.2(@openuidev/observability@0.0.4)(@openuidev/react-lang@1.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@openuidev/observability': 0.0.4
       lucide-react: 0.575.0(react@19.3.1)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
     optionalDependencies:
-      '@openuidev/react-lang': 1.3.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
+      '@openuidev/react-lang': 1.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
 
   '@openuidev/intelligent-ui-library@0.0.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)(zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.3.1))':
     dependencies:
-      '@openuidev/lang-core': 1.3.0(zod@4.6.7)
-      '@openuidev/react-components': 0.0.6(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)(zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.3.1))
-      '@openuidev/react-lang': 1.3.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
+      '@openuidev/lang-core': 1.3.1(zod@4.6.7)
+      '@openuidev/react-components': 0.0.8(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)(zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.3.1))
+      '@openuidev/react-lang': 1.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
       clsx: 2.1.1
       katex: 0.16.47
       lucide-react: 0.562.0(react@19.3.1)
@@ -3392,9 +3392,9 @@ snapshots:
 
   '@openuidev/intelligent-ui-library@0.0.6(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)(zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.3.1))':
     dependencies:
-      '@openuidev/lang-core': 1.3.0(zod@4.6.7)
-      '@openuidev/react-components': 0.0.6(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)(zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.3.1))
-      '@openuidev/react-lang': 1.3.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
+      '@openuidev/lang-core': 1.3.1(zod@4.6.7)
+      '@openuidev/react-components': 0.0.8(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)(zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.3.1))
+      '@openuidev/react-lang': 1.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
       clsx: 2.1.1
       katex: 0.16.47
       lucide-react: 0.562.0(react@19.3.1)
@@ -3410,13 +3410,13 @@ snapshots:
       - supports-color
       - zustand
 
-  '@openuidev/lang-core@1.3.0(zod@4.6.7)':
+  '@openuidev/lang-core@1.3.1(zod@4.6.7)':
     dependencies:
       zod: 4.6.7
 
   '@openuidev/observability@0.0.4': {}
 
-  '@openuidev/react-components@0.0.6(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)(zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.3.1))':
+  '@openuidev/react-components@0.0.8(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)(zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.3.1))':
     dependencies:
       '@floating-ui/react-dom': 2.1.9(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@radix-ui/react-accordion': 1.3.4(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -3460,10 +3460,10 @@ snapshots:
       - csstype
       - supports-color
 
-  '@openuidev/react-lang@1.3.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)':
+  '@openuidev/react-lang@1.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)':
     dependencies:
-      '@openuidev/devtools': 0.3.2(@openuidev/observability@0.0.4)(@openuidev/react-lang@1.3.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@openuidev/lang-core': 1.3.0(zod@4.6.7)
+      '@openuidev/devtools': 0.3.2(@openuidev/observability@0.0.4)(@openuidev/react-lang@1.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@openuidev/lang-core': 1.3.1(zod@4.6.7)
       '@openuidev/observability': 0.0.4
       react: 19.3.1
       zod: 4.6.7
