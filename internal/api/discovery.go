@@ -54,20 +54,15 @@ type discoveryDoc struct {
 	Site *substrate.SiteInfo `json:"site,omitempty"`
 }
 
-// registrationInfo is the register door's shape. It states a requirement,
-// never a verdict: what a caller must present, decided by configuration,
-// with no repository opened and nothing about any user in it. The door is
-// always open; what varies is what it asks for.
+// Registration policy is public. The presence of a factor on one
+// particular identity is private.
 type registrationInfo struct {
-	// InviteRequired is false only on a deployment with no
-	// SUBSTRATE_INVITE_CODE — a local one. A client reads it to stop asking
-	// for a code nothing reads; the door admits without one either way.
+	Closed         bool `json:"closed"`
 	InviteRequired bool `json:"inviteRequired"`
-	// TOTPRequired is false only on a deployment that booted with
-	// SUBSTRATE_INSECURE_DISABLE_TOTP — a local one. A client reads it to
-	// stop asking for a code nothing checks; it is not permission to skip
-	// anything, because the service refuses on its own terms either way.
-	TOTPRequired bool `json:"totpRequired"`
+	// Older clients use totpRequired to decide whether to ask for a
+	// code on an enrolled account. Keep that independent of enrollment.
+	TOTPRequired           bool `json:"totpRequired"`
+	TOTPEnrollmentRequired bool `json:"totpEnrollmentRequired"`
 	// NameHost is the host a short name is completed under, at a
 	// registration and a rename: the host of SUBSTRATE_PUBLIC_URL, never the
 	// address a request arrived at (decision record 0288). Always present,
@@ -167,6 +162,7 @@ type vocabularyInfo struct {
 
 // getDiscovery serves GET /.well-known/substrate/server.json. No auth, no DB.
 func (h *handler) getDiscovery(w http.ResponseWriter, _ *http.Request) {
+	enabled, required := h.svc.TOTPPolicy()
 	doc := discoveryDoc{
 		Versions:   []apiVersionInfo{{Name: APIVersion, Status: "served"}},
 		Server:     serverInfo{Version: build.Version(), Build: build.Commit(), Instance: h.svc.InstanceID()},
@@ -190,9 +186,11 @@ func (h *handler) getDiscovery(w http.ResponseWriter, _ *http.Request) {
 			Authorize: "/oauth/authorize", Token: "/oauth/token",
 		},
 		Registration: registrationInfo{
-			InviteRequired: h.inviteCode != "",
-			TOTPRequired:   !h.totpDisabled,
-			NameHost:       h.names.Host,
+			Closed:                 h.registrationClosed,
+			InviteRequired:         !h.registrationClosed && h.inviteCode != "",
+			TOTPRequired:           enabled,
+			TOTPEnrollmentRequired: required,
+			NameHost:               h.names.Host,
 		},
 	}
 	if h.site != nil {

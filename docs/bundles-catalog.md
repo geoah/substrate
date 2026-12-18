@@ -109,9 +109,9 @@ from **Providers** ([console](console.md#providers)): *Add* it if it is not
 there yet; *Sign-in details* asks for the client id and secret of an OAuth
 client you create with the provider, and shows the callback URL to register
 as that client's redirect URI; *Connect your account* asks what to bring in
-and how often, and *Create and connect* opens the provider in a new tab, where
-once you approve the account's first sync starts on its own. The current step
-is highlighted with its one action.
+and how often, and *Create and connect* opens a new tab. After approving at
+the provider, check the destination repository, account and access and
+confirm in that tab to start the first sync.
 
 Over the API and the CLI, Google, GitHub and WHOOP take
 the same four steps, because the host runs the flow and the bundle only declares it
@@ -130,8 +130,10 @@ the same four steps, because the host runs the flow and the bundle only declares
    `syncFrequency` and a `backfillDepth`. It starts `tokenStatus: pending`.
 4. **Connect** (`substratectl bundle connect <authority>/<package>/<kind>/<id>`,
    or `POST …/oauth/start` with the account's record path as `record`; a bare
-   id is refused). Consent at the provider, and the callback
-   stores the grant, sets `tokenStatus: connected`, and fires each enabled
+   id is refused). Open the CLI's pairing link and sign in to the same
+   repository as the person who started the connection. Approve at the
+   provider, then confirm the account and destination in the browser.
+   Confirmation sets `tokenStatus: connected` and fires each enabled
    stream's on-connect trigger.
 
 Linear, Notion, Beeper and Slack take a pasted key or token instead: their

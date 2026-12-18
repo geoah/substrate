@@ -1,12 +1,16 @@
 package engine
 
 import (
+	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/geoah/substrate/internal/egress"
 	"github.com/geoah/substrate/internal/mcp"
+	"github.com/geoah/substrate/internal/oauthflow"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
@@ -271,5 +275,48 @@ func TestAlignMCPEndpointURL(t *testing.T) {
 				t.Fatalf("alignMCPEndpointURL(%q, %q) = %q, want %q", tc.storedURL, tc.resource, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestMCPManualOAuthEndpointsCheckedBeforeRequests(t *testing.T) {
+	t.Setenv(egress.AllowVar, "")
+	const (
+		server    = "https://mcp.example.com/mcp"
+		authorize = "https://accounts.example.com/authorize"
+		token     = "https://accounts.example.com/token"
+	)
+	calls := 0
+	ds := &dataset{svc: &service{oauth: &oauthflow.Client{HTTP: &http.Client{
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			calls++
+			return nil, errors.New("unexpected network request")
+		}),
+	}}}}
+	for _, tc := range []struct{ server, authorize, token string }{
+		{"https://user:password@example.com", authorize, token},
+		{"http://example.com", authorize, token},
+		{server, "https://[::1]/auth", token},
+		{server, authorize + "#fragment", ""},
+		{server, authorize, "http://example.com/token"},
+		{server, "", "https://[::ffff:127.0.0.1]/token"},
+		{server, authorize, "https://name:password@example.com/token"},
+	} {
+		cfg := map[string]any{"authorizeURL": tc.authorize, "tokenURL": tc.token, "clientId": "client"}
+		row := &erow{Props: map[string]any{"url": tc.server, "auth": map[string]any{"type": "oauth2", "oauth": cfg}, "oauthSession": cfg}}
+		if _, err := ds.startMCPGrant(t.Context(), row); err == nil || calls != 0 || strings.Contains(err.Error(), "password") {
+			t.Fatal("invalid endpoint reached discovery or appeared in an error")
+		}
+		if _, _, err := ds.mcpOAuthEndpoints(t.Context(), row); err == nil || calls != 0 {
+			t.Fatal("accepted invalid stored endpoints for exchange or refresh")
+		}
+	}
+	cfg := map[string]any{"authorizeURL": authorize, "tokenURL": token, "clientId": "client"}
+	row := &erow{Props: map[string]any{"url": server, "auth": map[string]any{"type": "oauth2", "oauth": cfg}, "oauthClientSecret": "fixture-secret"}}
+	if grant, err := ds.startMCPGrant(t.Context(), row); err != nil || calls != 0 || grant.Endpoints.TokenURL != token || grant.Endpoints.ClientSecret != "fixture-secret" || grant.RegisteredSecret != "" {
+		t.Fatalf("valid manual setup: %v", err)
+	}
+	delete(cfg, "tokenURL")
+	if _, err := ds.startMCPGrant(t.Context(), row); err == nil || calls != 0 {
+		t.Fatal("a configured client secret needs a pinned token endpoint")
 	}
 }

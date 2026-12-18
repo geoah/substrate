@@ -498,38 +498,33 @@ type tokenResult struct {
 	Identity   string `json:"identity,omitempty"`
 }
 
-// discoveryDoc is the slice of GET /.well-known/substrate/server.json the
-// door reads. The pointers are the point: a substrate that predates a field,
-// and one that cannot be reached at all, must both read as "required" rather
-// than as "no".
+// totpRequired always reports verification. Servers before discovery
+// revision 5 permit an explicit skip and omit totpEnrollmentRequired.
 type discoveryDoc struct {
 	Registration struct {
-		InviteRequired *bool `json:"inviteRequired"`
-		TOTPRequired   *bool `json:"totpRequired"`
+		Closed                 bool  `json:"closed"`
+		InviteRequired         *bool `json:"inviteRequired"`
+		TOTPEnrollmentRequired bool  `json:"totpEnrollmentRequired"`
+		TOTPRequired           *bool `json:"totpRequired"`
 	} `json:"registration"`
 }
 
-// doorPolicy is what the door asks a person for. Anything short of an
-// explicit NO is a yes: prompting for a code the door wanted anyway costs a
-// moment, while skipping one it wanted refuses the request. A local substrate
-// is the only thing that answers no to either — no SUBSTRATE_INVITE_CODE for
-// the invite, SUBSTRATE_INSECURE_DISABLE_TOTP for the second factor.
 type doorPolicy struct {
-	inviteRequired bool
-	totpRequired   bool
+	closed, inviteRequired               bool
+	totpRequired, totpEnrollmentRequired bool
 }
 
-// door reads the policy once; both answers ride one request.
 func (c *client) door(ctx context.Context) doorPolicy {
-	strict := doorPolicy{inviteRequired: true, totpRequired: true}
 	var doc discoveryDoc
 	if err := c.do(ctx, http.MethodGet, pathDiscovery, nil, nil, &doc); err != nil {
-		return strict
+		return doorPolicy{inviteRequired: true, totpRequired: true}
 	}
 	reg := doc.Registration
 	return doorPolicy{
-		inviteRequired: reg.InviteRequired == nil || *reg.InviteRequired,
-		totpRequired:   reg.TOTPRequired == nil || *reg.TOTPRequired,
+		closed:                 reg.Closed,
+		inviteRequired:         reg.InviteRequired == nil || *reg.InviteRequired,
+		totpRequired:           reg.TOTPRequired == nil || *reg.TOTPRequired,
+		totpEnrollmentRequired: reg.TOTPEnrollmentRequired,
 	}
 }
 

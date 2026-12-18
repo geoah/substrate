@@ -37,11 +37,12 @@ export function safeReturnPath(value: unknown): string | undefined {
 }
 
 /** The path a reader whose session just ended returns to after signing in
- * again: an app's approval page, because that is a flow somebody else
+ * again: an approval or pairing page, because that is a flow somebody else
  * started and cannot resume on their own. Everywhere else lands on
  * Home. */
 export function returnAfterExpiry(pathname: string): string | undefined {
-  return pathname.startsWith("/authorize/")
+  return pathname.startsWith("/authorize/") ||
+    pathname.startsWith("/connect/pair-")
     ? safeReturnPath(pathname)
     : undefined
 }

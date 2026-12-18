@@ -1,255 +1,372 @@
-/** The browser's half of the bearer contract: the token secret is minted once
- * — by `POST /login`, `POST /register` or `POST /tokens` — and never leaves
- * localStorage. The fetch layer reads it on every call; a 401 anywhere drops
- * it and fires the expiry handler the app installs at startup (which routes to
- * the login page).
- *
- * A session IS a token record: there is no session concept beside
- * it, which is why the tokens page is also the sessions page and why logging
- * out revokes the record it is holding. Beside the secret we keep the
- * repository that was signed in to, the name of the person who signed in (the
- * password-factor endpoints need it in their body) and the id of the token
- * record this browser holds (what logging out revokes). */
+/** One token record is one sign-in. The browser writes its secret and
+ * metadata together. A document never picks up a different sign-in from
+ * storage: even a callback already queued by an editor belongs to the
+ * document that opened it. The Apple shell supplies its own frozen session. */
 
 import {
   shellSession as givenSession,
   renamed as shellRenamed,
   signedOut,
+  type ShellSession,
 } from "@/lib/shell"
 
-// The `substrate.*` keys are the component's name; the tests pin them.
-const TOKEN_KEY = "substrate.token"
-const REPOSITORY_KEY = "substrate.repository"
-const IDENTITY_KEY = "substrate.identity"
-// The id of the token record this browser holds: what logging out revokes.
-const TOKEN_ID_KEY = "substrate.tokenid"
+import { openSession, sealSession } from "./session-storage"
+import { ApiError } from "./types"
 
-let unauthorizedHandler: (() => void) | null = null
-// The app's sign-in is given to the page once, frozen, and outlives the
-// session it held: once the page ends it, it is never read again, or the
-// login route would read it as still signed in and send the page back.
+const SESSION_KEY = "substrate.session"
+const LEGACY_KEYS = [
+  "substrate.token",
+  "substrate.repository",
+  "substrate.tokenid",
+  "substrate.identity",
+] as const
+
+// A token is minted once, so its record id is a non-secret generation that
+// survives reload and rename. The names alone can be reassigned.
+const VIEW_PREFIX = "substrate.sessionView."
+
+function forgetViews(tokenId?: string) {
+  try {
+    const prefix = tokenId ? VIEW_PREFIX + tokenId + "." : undefined
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i)
+      if (
+        key &&
+        (key.startsWith("substrate.browse.") ||
+          key.startsWith("substrate.table.") ||
+          key === "substrate.console.views" ||
+          (prefix && key.startsWith(prefix)))
+      )
+        localStorage.removeItem(key)
+    }
+  } catch {
+    // Private browsing may deny storage.
+  }
+}
+
+export function sessionViewKey(name: string): string {
+  const id = getTokenId()
+  if (!id && pinned !== undefined) throw new Error("No active sign-in")
+  return VIEW_PREFIX + (id ?? "anonymous") + "." + name
+}
+
+// A synchronous comparison with the sealed value fences work against
+// other tabs even before a storage event arrives. A different value is
+// opened only by a new document, never adopted by the current one.
+function slot(): string | null | undefined {
+  try {
+    return localStorage.getItem(SESSION_KEY)
+  } catch {
+    return undefined
+  }
+}
+
+let browser: { value: ReturnType<typeof slot>; session: ShellSession } | null =
+  null
+
+function stored(): ShellSession | null {
+  const value = slot()
+  if (browser && browser.value === value) return browser.session
+  if (value != null) return null
+  try {
+    // A console predating the single write, including the Apple app's
+    // one-time retirement of a password sign-in.
+    const secret = localStorage.getItem("substrate.token")
+    if (!secret) return null
+    return {
+      secret,
+      repository: localStorage.getItem("substrate.repository") ?? "",
+      tokenId: localStorage.getItem("substrate.tokenid") ?? "",
+      identity: localStorage.getItem("substrate.identity") ?? undefined,
+    }
+  } catch {
+    return null
+  }
+}
+
+function same(a: ShellSession | null, b: ShellSession | null) {
+  return (
+    a?.secret === b?.secret &&
+    a?.repository === b?.repository &&
+    a?.identity === b?.identity &&
+    a?.tokenId === b?.tokenId
+  )
+}
+
+/** Finish restoring or upgrading the password sign-in before starting
+ * the router. Missing storage cannot cost an existing sign-in: remove
+ * the old keys only after the replacement is committed. */
+export async function restoreSession(): Promise<void> {
+  for (;;) {
+    const value = slot()
+    if (value != null) {
+      const session = await openSession(value)
+      if (slot() !== value) continue
+      browser = session ? { value, session } : null
+      return
+    }
+    const legacy = stored()
+    if (!legacy || appHoldsSession()) return
+    const sealed = await sealSession(legacy)
+    if (slot() !== value || !same(legacy, stored())) continue
+    if (sealed) {
+      try {
+        localStorage.setItem(SESSION_KEY, sealed)
+        browser = { value: sealed, session: legacy }
+        dropLegacy()
+      } catch {
+        // The old session remains readable if the write failed.
+      }
+    }
+    return
+  }
+}
+
 let endedSecret: string | null = null
-
-// The name the page renamed the app's sign-in's repository to, for the
-// sign-in it renamed: the session the app gave is frozen for the page's
-// life, and the app gives the new name at the next load.
 let renamedTo: { secret: string; repository: string } | null = null
 
-/** The app's sign-in, until the page ends it, under the name the page last
- * renamed its repository to. */
-function shellSession() {
+function read(): ShellSession | null {
   const given = givenSession()
-  if (!given || given.secret === endedSecret) return undefined
+  if (!given) return stored()
+  if (given.secret === endedSecret) return null
   return renamedTo?.secret === given.secret
     ? { ...given, repository: renamedTo.repository }
     : given
 }
 
-/** Whether the app holds the page's sign-in, now or until the page ended it:
- * then the app, not the page, revokes the token. */
 export function appHoldsSession(): boolean {
   return givenSession() !== undefined
 }
-// Every cached answer belongs to ONE repository, and no query key names which:
-// signing in as somebody else in the same tab would otherwise keep answering
-// from the previous repository's cache — a sidebar listing kinds this
-// repository never imported, whose collection then 404s as `unknown
-// collection`. The handler the app installs drops the cache; session.ts fires
-// it on every identity change and imports no cache itself.
-let sessionChangedHandler: (() => void) | null = null
+
+export interface Logout {
+  revocation: Promise<boolean>
+  loginHint?: string
+}
+
+type Change = "local" | "renamed" | "external" | "ended" | Logout
+let sessionChangedHandler: ((change: Change) => void) | null = null
+let unauthorizedHandler: (() => void) | null = null
+let pinned: ShellSession | null | undefined
+let pinnedSlot: ReturnType<typeof slot>
+let lifetime = new AbortController()
+
+function changed(change: Change, next: ShellSession | null) {
+  const previous = lifetime
+  // A mounted browser document that lost its token has no next generation.
+  // Its only remaining work is the explicit revoke and leaving the page.
+  pinned = sessionChangedHandler ? next : undefined
+  pinnedSlot = slot()
+  if (pinned !== null || appHoldsSession()) lifetime = new AbortController()
+  previous.abort()
+  sessionChangedHandler?.(change)
+}
+
+// Storage events can be delayed until after a submit or a response. Read
+// the slot synchronously too. Once superseded, this document stays closed
+// even while navigation is pending or the browser has gone offline.
+function current(): ShellSession | null {
+  if (lifetime.signal.aborted) return null
+  const session = read()
+  if (
+    !appHoldsSession() &&
+    pinned !== undefined &&
+    (pinnedSlot !== slot() || !same(pinned, session))
+  ) {
+    changed("external", null)
+    return null
+  }
+  return session
+}
+
+function checkStorage() {
+  if (!appHoldsSession()) current()
+}
+
+/** Pin the sign-in before mounting the router. A restored tab may have
+ * been frozen the entire time another tab was signing in. */
+export function setSessionChangedHandler(
+  handler: ((change: Change) => void) | null
+): void {
+  sessionChangedHandler = handler
+  pinned = handler ? read() : undefined
+  pinnedSlot = slot()
+  if (!handler && lifetime.signal.aborted) lifetime = new AbortController()
+  if (typeof window === "undefined") return
+  if (handler) {
+    forgetViews()
+    window.addEventListener("storage", checkStorage)
+    window.addEventListener("pageshow", checkStorage)
+    window.addEventListener("focus", checkStorage)
+    document.addEventListener("visibilitychange", checkStorage)
+  } else {
+    window.removeEventListener("storage", checkStorage)
+    window.removeEventListener("pageshow", checkStorage)
+    window.removeEventListener("focus", checkStorage)
+    document.removeEventListener("visibilitychange", checkStorage)
+  }
+}
 
 export function getToken(): string | null {
-  // In the Apple app the app holds the sign-in, in the Keychain, and the page
-  // keeps none of its own.
-  const shell = shellSession()
-  if (shell) return shell.secret
-  try {
-    return localStorage.getItem(TOKEN_KEY)
-  } catch {
-    return null
-  }
+  return current()?.secret ?? null
 }
 
-/** The repository this browser is signed in to. It is also what the
- * password-factor endpoints need in their body, so the account page never has
- * to ask for it. */
 export function getRepository(): string | null {
-  const shell = shellSession()
-  if (shell) return shell.repository
-  try {
-    return localStorage.getItem(REPOSITORY_KEY)
-  } catch {
-    return null
-  }
+  return current()?.repository || null
 }
 
-/** The name the person signed in to this browser signs in with: what the
- * password-factor endpoints name in their body, so the account page never has
- * to ask for it. A session from before identities (decision 0274) kept none,
- * and its person signs in with the repository's name. */
 export function getIdentityName(): string | null {
-  const shell = shellSession()
-  if (shell) return shell.identity ?? shell.repository
-  try {
-    return (
-      localStorage.getItem(IDENTITY_KEY) ?? localStorage.getItem(REPOSITORY_KEY)
-    )
-  } catch {
-    return null
-  }
+  const session = current()
+  return session?.identity || session?.repository || null
 }
 
-/** The token record this browser is holding, so the tokens page can mark its
- * own row and logging out can delete it. */
 export function getTokenId(): string | null {
-  const shell = shellSession()
-  if (shell) return shell.tokenId
-  try {
-    return localStorage.getItem(TOKEN_ID_KEY)
-  } catch {
-    return null
-  }
-}
-
-// The writes below store the token secret in localStorage AS CLEAR TEXT, and
-// CodeQL names each one (js/clear-text-storage-of-sensitive-data). That is
-// the design, not an oversight:
-//
-//   - The secret IS the session. The console holds a bearer token like every
-//     other client; there is no cookie and no server-side session to keep it
-//     in instead, and it has to survive a reload somewhere.
-//   - Encrypting it here would be theater. The page's own script would need
-//     the key, on the same origin, so anything that can read localStorage
-//     (same-origin script, an XSS foothold, a person at this keyboard) could
-//     read the key beside the ciphertext. That is obfuscation, not
-//     protection, and it would still be flagged as the secret it is.
-//
-// What actually bounds the exposure: the stored value is one REVOCABLE token
-// record (the tokens page lists it, logout deletes it, expiry is enforced
-// server-side at authenticate), scoped to one repository, and never the
-// password, which is not stored anywhere. A 401 drops it (sessionExpired).
-
-/** Store just the secret — the login probe path, before the repository and
- * the token id are known, and the tests. `saveSession` is the full write. */
-export function setToken(token: string): void {
-  localStorage.setItem(TOKEN_KEY, token)
-  sessionChanged()
-}
-
-/** The full sign-in write: the secret, the repository, the held token's id
- * and the person's name, as a mint (login/register/token) hands them back.
- * Clear text on purpose; the block above setToken says why. */
-export function saveSession(
-  secret: string,
-  repository: string,
-  tokenId: string,
-  identity?: string
-): void {
-  localStorage.setItem(TOKEN_KEY, secret)
-  localStorage.setItem(REPOSITORY_KEY, repository)
-  localStorage.setItem(TOKEN_ID_KEY, tokenId)
-  if (identity) localStorage.setItem(IDENTITY_KEY, identity)
-  else localStorage.removeItem(IDENTITY_KEY)
-  sessionChanged()
-}
-
-/** The repository's name after a rename: the token and its id stay, since
- * a rename moves neither. In the Apple app the app holds the sign-in, so it
- * is told, keeps the name with it, and gives it to the page at its next
- * load; the page reads the new name at once. */
-export function setRepository(repository: string): void {
-  const shell = shellSession()
-  if (shell) {
-    renamedTo = { secret: shell.secret, repository }
-    shellRenamed(shell.tokenId, repository)
-  } else {
-    localStorage.setItem(REPOSITORY_KEY, repository)
-  }
-  sessionChanged()
-}
-
-/** Drops everything `hasSession` reads. In the Apple app that is the app's
- * sign-in, so the app is told to forget it. */
-export function clearSession(): void {
-  dropStored()
-  const shell = shellSession()
-  if (shell) {
-    endedSecret = shell.secret
-    signedOut(shell.tokenId)
-  }
-  sessionChanged()
-}
-
-function dropStored(): void {
-  try {
-    localStorage.removeItem(TOKEN_KEY)
-    localStorage.removeItem(REPOSITORY_KEY)
-    localStorage.removeItem(IDENTITY_KEY)
-    localStorage.removeItem(TOKEN_ID_KEY)
-  } catch {
-    /* storage disabled — nothing to drop */
-  }
-}
-
-/** In the Apple app, a token this page kept from a password sign-in before
- * the app held the sign-in is still live: it is revoked with itself, as
- * signing out does, and dropped. One the server would not revoke now is kept
- * for the next start, rather than forgotten while live. */
-export async function retireStoredSession(
-  fetcher: typeof fetch = fetch
-): Promise<void> {
-  const shell = shellSession()
-  if (!shell) return
-  let token: string | null, id: string | null
-  try {
-    token = localStorage.getItem(TOKEN_KEY)
-    id = localStorage.getItem(TOKEN_ID_KEY)
-  } catch {
-    return
-  }
-  if (!token) return
-  if (token !== shell.secret) {
-    // Without its record's id a kept token cannot be revoked here, and
-    // dropping it would forget a live token: it is left as it is.
-    if (!id) return
-    try {
-      const res = await fetcher(`/tokens/${encodeURIComponent(id)}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      // A 401 or 404 is a token already gone.
-      if (!res.ok && res.status !== 401 && res.status !== 404) return
-    } catch {
-      return
-    }
-  }
-  dropStored()
+  return current()?.tokenId || null
 }
 
 export function hasSession(): boolean {
   return getToken() !== null
 }
 
-/** Installed once at startup by whoever owns the query cache. It fires on
- * every write below, so a new call site cannot forget to drop the previous
- * repository's answers. */
-export function setSessionChangedHandler(handler: (() => void) | null): void {
-  sessionChangedHandler = handler
+/** Capture before the first await. Abort frees the transport. Rechecking
+ * also covers buffered bodies and transports that do not honour abort. */
+export function sessionRequest(signal?: AbortSignal) {
+  const token = getToken()
+  const generation = lifetime.signal
+  const bound = signal
+    ? typeof AbortSignal.any === "function"
+      ? AbortSignal.any([signal, generation])
+      : signal
+    : generation
+  const active = () =>
+    token === getToken() && !generation.aborted && !bound.aborted
+  return {
+    token,
+    signal: bound,
+    active,
+    check() {
+      signal?.throwIfAborted?.()
+      if (!active()) throw new ApiError("auth", "The sign-in changed.", 401)
+    },
+  }
 }
 
-function sessionChanged(): void {
-  sessionChangedHandler?.()
+function dropLegacy() {
+  for (const key of LEGACY_KEYS) localStorage.removeItem(key)
 }
 
-/** Installed once at startup with a router-aware redirect; the fetch layer
- * calls `sessionExpired` and never imports the router itself. */
+export function setToken(token: string): void {
+  void saveSession(token, "", "")
+}
+
+function remember(session: ShellSession, sealed: string | null) {
+  // On an insecure origin or with storage blocked the sign-in is confined
+  // to this page. An opaque marker still ends stale tabs when possible.
+  const value =
+    sealed ?? "tab." + crypto.getRandomValues(new Uint32Array(4)).join(".")
+  try {
+    localStorage.setItem(SESSION_KEY, value)
+    browser = { value, session }
+    dropLegacy()
+  } catch {
+    dropStored()
+    browser = { value: slot(), session }
+  }
+}
+
+export async function saveSession(
+  secret: string,
+  repository: string,
+  tokenId: string,
+  identity?: string
+): Promise<void> {
+  const previous = current()
+  if (lifetime.signal.aborted) return
+  const session = { secret, repository, tokenId, identity }
+  const generation = lifetime.signal
+  const pending = sealSession(session)
+  const sealed = pending && (await pending)
+  if (!same(previous, current()) || generation.aborted) return
+  remember(session, sealed)
+  forgetViews(previous?.tokenId)
+  if (previous?.tokenId && sessionChangedHandler) changed("external", null)
+  else changed("local", session)
+}
+
+export async function setRepository(repository: string): Promise<void> {
+  const session = current()
+  if (!session) return
+  const next = {
+    ...session,
+    repository,
+    identity: session.identity ?? session.repository,
+  }
+  if (appHoldsSession()) {
+    renamedTo = { secret: session.secret, repository }
+    shellRenamed(session.tokenId, repository)
+  } else {
+    const generation = lifetime.signal
+    const pending = sealSession(next)
+    const sealed = pending && (await pending)
+    if (!same(session, current()) || generation.aborted) return
+    remember(next, sealed)
+  }
+  changed("renamed", appHoldsSession() ? read() : next)
+}
+
+export function clearSession(logout?: Logout): void {
+  const session = current()
+  if (lifetime.signal.aborted) return
+  if (appHoldsSession()) {
+    if (session) {
+      endedSecret = session.secret
+      signedOut(session.tokenId)
+    }
+  } else dropStored()
+  forgetViews(session?.tokenId)
+  changed(logout ?? "ended", null)
+}
+
+function dropStored(): void {
+  browser = null
+  try {
+    dropLegacy()
+    localStorage.removeItem(SESSION_KEY)
+  } catch {
+    // Storage disabled.
+  }
+}
+
+/** An Apple app may still have the page's earlier password sign-in to
+ * retire. A failed revoke leaves it for the next start. */
+export async function retireStoredSession(
+  fetcher: typeof fetch = fetch
+): Promise<void> {
+  const shell = givenSession()
+  if (!shell) return
+  const session = stored()
+  if (!session) return
+  const { secret, tokenId } = session
+  if (secret !== shell.secret) {
+    if (!tokenId) return
+    try {
+      const res = await fetcher(`/tokens/${encodeURIComponent(tokenId)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${secret}` },
+      })
+      if (!res.ok && res.status !== 401 && res.status !== 404) return
+    } catch {
+      return
+    }
+  }
+  if (same(session, stored())) dropStored()
+}
+
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler
 }
 
-/** A 401 came back on an authenticated call: the token is dead whatever the
- * page was doing, so the session drops before anyone re-renders. */
 export function sessionExpired(): void {
+  if (!hasSession()) return
   clearSession()
   unauthorizedHandler?.()
 }

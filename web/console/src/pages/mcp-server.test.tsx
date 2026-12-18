@@ -255,7 +255,7 @@ beforeEach(() => {
           { status: 201 }
         )
       }
-      if (url.endsWith("/api/v1/mcp/servers/srv-new/oauth/start")) {
+      if (url.endsWith("/api/v1/mcp/servers/srv-new/oauth/start?pair=0")) {
         writes.push({ method, url })
         return new Response(
           JSON.stringify({
@@ -376,6 +376,18 @@ describe("MCPServerNewPage", () => {
     })
   })
 
+  it("requires a client ID and token URL before saving a client secret", async () => {
+    renderPage(<MCPServerNewPage />)
+    fireEvent.change(await screen.findByLabelText("Client secret"), {
+      target: { value: "fixture-secret" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Save and sign in" }))
+    expect(
+      await screen.findByText(/Enter a client ID and token URL/)
+    ).toBeTruthy()
+    expect(writes).toHaveLength(0)
+  })
+
   it("prefills preset defaults, creates the server record, and starts OAuth", async () => {
     renderPage(<MCPServerNewPage />)
 
@@ -401,7 +413,7 @@ describe("MCPServerNewPage", () => {
     })
     expect(writes[1]).toEqual({
       method: "POST",
-      url: "/api/v1/mcp/servers/srv-new/oauth/start",
+      url: "/api/v1/mcp/servers/srv-new/oauth/start?pair=0",
     })
     expect(route.navigate).toHaveBeenCalledWith({
       to: "/providers/mcp/$id",
@@ -559,6 +571,40 @@ describe("MCPServerDetailPage", () => {
       })
     }
   )
+
+  it("keeps a legacy static client only after confirming the original token URL", async () => {
+    const tokenURL = "https://auth.example.com/token"
+    Object.assign(serverRecord.properties, {
+      auth: { type: "oauth2", oauth: { clientId: "demo" } },
+      oauthClientSecret: "<redacted>",
+      oauthRefreshToken: "<redacted>",
+      oauthSession: {
+        tokenURL,
+        authorizeURL: "https://auth.example.com/authorize",
+      },
+    })
+    renderPage(<MCPServerDetailPage />)
+    await screen.findByText(/enter the token URL from your provider/)
+    const field = screen.getByLabelText("Token URL")
+    expect((field as HTMLInputElement).value).toBe("")
+    const save = screen.getByRole("button", { name: "Save connection" })
+    fireEvent.change(field, {
+      target: { value: "https://other.example.com/token" },
+    })
+    fireEvent.click(save)
+    await screen.findByText(/settings differ from the saved grant/)
+    expect(writes).toHaveLength(0)
+    fireEvent.change(field, { target: { value: tokenURL } })
+    fireEvent.click(save)
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0].body).toMatchObject({
+      ifVersion: 3,
+      properties: {
+        auth: { type: "oauth2", oauth: { clientId: "demo", tokenURL } },
+      },
+    })
+    expect(writes[0].body).not.toHaveProperty("properties.oauthClientSecret")
+  })
 
   it("shows reads and approvals in read-write mode and saves connection details separately", async () => {
     Object.assign(serverRecord.properties, {

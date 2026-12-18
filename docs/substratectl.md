@@ -33,7 +33,7 @@ substratectl export                       # the recovery export, the repository'
 at all: `user reset`, [`user quarantine --all`](operations.md#quarantine-after-a-restore),
 `repository list`, `repository inspect`, `repository
 verify`, `repository rebuild`, `repository compact`, `repository history`,
-`repository apply-retention`, `database reclaim`,
+`repository apply-retention`, `database reclaim`, `database check-python`,
 `repository rotate-generation`, `repository reembed`, `repository reindex`, and `archive verify`, `archive report`, `archive resolve`,
 `archive remove` and `archive import`, which verify and settle an archive that is not
 as the database left it
@@ -63,6 +63,13 @@ directory under the data root or an archive with no row is listed as `set
 aside` or `not imported`. An archive that does not answer leaves the
 database's rows and the data root's directories listed, and the command
 says on stderr that the archive was not read.
+
+Before upgrading, run `substratectl database check-python` in the target
+server image. It reads the database without migrations and checks the
+[wheel requirements of existing functions](operations.md#upgrading-the-binary)
+under Linux confinement. It needs package index access and no data root.
+A failed check prints the repository id and function and exits nonzero.
+
 To [reclaim disk space](operations.md#reclaiming-disk-space), start with
 `substratectl database reclaim` for table and index sizes across all
 repositories and `substratectl repository history <repository>` for stored
@@ -91,8 +98,9 @@ no server and no token.
 it asks for a TOTP enrollment, prints it once for an authenticator, and hands
 back one code with the password you choose. `--totp-secret` brings your own
 seed and skips the enrollment call, which is what makes an unattended
-registration possible. `--skip-totp` registers without a second factor, which
-the owner can turn on later in the console's Settings. `--identity` is the
+registration possible. Where permitted, `--skip-totp` registers with just
+a password of at least 15 characters. The owner can enable a second
+factor later in the console's Settings. `--identity` is the
 name you sign in with, and the repository registration creates takes it too
 unless `--repository` names another; the repository's name BECOMES its
 authority. The packages you declare kinds in live in the repository's local
@@ -132,9 +140,12 @@ prints the moment it lapses ([renaming a repository](auth.md#renaming-a-reposito
 
 `substratectl token create --label backup` mints a token for a script or a device and
 prints the secret exactly once; `--expires` takes a duration (`720h`) or an
-RFC 3339 instant. `token list` and `token revoke <id>` are metadata and one
-delete. A password or second-factor change goes through the console, which
-sends **no bearer token at all**: the
+RFC 3339 instant. On a server that
+[limits token lifetime](operations.md#limiting-token-lifetime), the new
+token ends no later than the one in your context. Use `token list` to check
+the effective expiry and `token revoke <id>` to revoke one token. A password
+or second-factor change goes through the console, which sends **no bearer
+token at all**: the
 [password-factor rule](auth.md#the-credential-and-the-password-factor-rule)
 refuses one as evidence.
 

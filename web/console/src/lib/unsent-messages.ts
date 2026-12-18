@@ -8,6 +8,7 @@
 import { useSyncExternalStore } from "react"
 
 import type { ChatRequest } from "@/lib/api/agents"
+import type { AllowanceLimit } from "@/lib/allowance"
 import { getRepository } from "@/lib/api/session"
 
 /** How long the chat waits before each time it sends an unanswered message
@@ -64,6 +65,8 @@ export interface Unsent {
   kind: "refused" | "unanswered"
   /** The server's words (refusalWords), or what failed. */
   reason: string
+  /** Kept across chat switches so an old refusal can show a past reset. */
+  allowance?: AllowanceLimit & { provider?: string }
   message: string
   /** The request an unanswered message went out as, whole: sending that
    * same request again cannot send the message twice, because the server
@@ -140,7 +143,7 @@ export function moveUnsent(from: string, to: string) {
   write(to, [...(lists.get(to) ?? []), ...list])
 }
 
-/** Forgets every entry; for tests. */
+/** Forget unsent messages when the sign-in ends. */
 export function resetUnsent() {
   lists.clear()
   for (const listener of listeners) listener()

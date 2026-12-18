@@ -4,6 +4,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -44,23 +45,32 @@ const (
 // spray is capped at globalBurst attempts per interval substrate-wide, and
 // ordinary concurrent logins fit under it.
 //
-// It is still one bucket for everybody. One client naming a different
-// repository on each attempt is held back by this bucket alone, so a
-// sustained flood from anywhere drains it, and every login, registration and
-// credential change on the substrate answers 429 until the flood stops. That is the trade for
-// having no lockout. No per-address key fixes it behind the supported reverse
-// proxy, where every caller's transport peer is the proxy.
+// A deployment that can identify client addresses can also cap a
+// single address across names. The global bucket remains necessary
+// for a distributed spray.
 const (
 	globalKey       = "global"
 	globalBurst     = 32
 	globalAllowance = authAllowance * globalBurst
+	// An address can spend at most a quarter of the global burst across
+	// names. Bearer lookups have a separate budget. A successful lookup
+	// immediately returns its credit so ordinary requests stay on the
+	// existing per-person pace.
+	authPeerKey     = "auth-peer|"
+	authPeerBurst   = globalBurst / 4
+	bearerPeerKey   = "bearer-peer|"
+	bearerPeerBurst = 64
 )
 
-// allowanceFor is a key's bucket ceiling and per-interval refill: the global
-// key holds globalBurst attempts, every other key holds one.
+// allowanceFor is a key's bucket ceiling and per-interval refill.
 func allowanceFor(key string) float64 {
-	if key == globalKey {
+	switch {
+	case key == globalKey:
 		return globalAllowance
+	case strings.HasPrefix(key, authPeerKey):
+		return authAllowance * authPeerBurst
+	case strings.HasPrefix(key, bearerPeerKey):
+		return authAllowance * bearerPeerBurst
 	}
 	return authAllowance
 }
@@ -101,6 +111,12 @@ func (l *rateLimiter) allow(cost int, keys ...string) (bool, time.Duration) {
 	l.trimLocked(now)
 	var wait time.Duration
 	for _, key := range keys {
+		// A new bucket starts full. Only allocate it after the other
+		// keys admit this request, so a paced client rotating names
+		// cannot evict everyone else's buckets.
+		if l.buckets[key] == nil && float64(cost) <= allowanceFor(key) {
+			continue
+		}
 		b := l.bucketLocked(key, now)
 		if short := float64(cost) - b.units; short > 1e-9 {
 			// Time for the missing units to accrue, at this key's refill rate.
@@ -113,9 +129,19 @@ func (l *rateLimiter) allow(cost int, keys ...string) (bool, time.Duration) {
 		return false, wait
 	}
 	for _, key := range keys {
-		l.buckets[key].units -= float64(cost)
+		l.bucketLocked(key, now).units -= float64(cost)
 	}
 	return true, 0
+}
+
+// refund returns a reserved lookup after the service has answered. A
+// bucket evicted while the lookup ran is already full on its next use.
+func (l *rateLimiter) refund(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if b := l.buckets[key]; b != nil {
+		b.units = math.Min(allowanceFor(key), b.units+costRequest)
+	}
 }
 
 // spare reports whether every key could pay cost now, charging none: a door
@@ -187,8 +213,8 @@ func retryAfterSeconds(d time.Duration) int {
 	return s
 }
 
-// peerIP is the rate-limiting identity: the real peer address, never a
-// header-derived one.
+// peerIP uses the client selected by peerAddress, falling back to the
+// transport address if no middleware ran.
 func peerIP(r *http.Request) string {
 	addr, _ := r.Context().Value(ctxKeyPeer).(string)
 	if addr == "" {

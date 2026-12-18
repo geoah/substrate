@@ -262,6 +262,7 @@ type Dataset interface {
 	UninstallBundle(ctx context.Context, id string) error
 	PurgeBundle(ctx context.Context, id string) (int, error)
 	StartOAuth(ctx context.Context, actor Actor, record string) (string, error)
+	OAuthConsent(ctx context.Context, id, action string) (OAuthConsent, error)
 	TypesImplementing(ctx context.Context, trait string) ([]KindInfo, error)
 	// InstallBundleClosure admits the vocabulary closure AND the shipped
 	// delivery wiring as ONE repository transaction, so a data-document failure

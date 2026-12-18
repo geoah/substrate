@@ -55,9 +55,9 @@ reads none.
 makes an unattended registration possible; without it the seed comes from the
 substrate and the code is prompted for.
 
---skip-totp registers without a second factor: no enrollment and no code, and
-signing in asks for the password alone. The owner can turn one on later in the
-console's Settings.
+Where the server allows it, --skip-totp registers without a second factor.
+Choose at least 15 characters for a password-only sign-in. The owner can
+turn on a second factor later in the console's Settings.
 
   substratectl register --identity geoah --skip-totp --password-stdin < password
 
@@ -82,24 +82,14 @@ own host (geoah -> geoah.substrate.example.com).`,
 					existing.Server, defaultServer)
 			}
 			cl := newClient(server, "", a.hc)
-			// The door's shape is read AT MOST ONCE, and only when an answer
-			// changes what happens next: a caller carrying an invite code, a
-			// seed and a code has already decided, and a password that fails
-			// its own confirmation spends no request. A substrate that reads
-			// no invite code is not asked for one; one that verifies no
-			// second factor is not asked for an enrollment either, because
-			// buying a seed nobody will hold, to prove it with a code nothing
-			// checks, is ceremony. The commit then sends no secret, and the
-			// substrate mints the one it seals.
-			var read *doorPolicy
-			door := func() doorPolicy {
-				if read == nil {
-					d := cl.door(cmd.Context())
-					read = &d
-				}
-				return *read
+			door := cl.door(cmd.Context())
+			if door.closed {
+				return errors.New("registration is closed on this server")
 			}
-			if invite == "" && door().inviteRequired {
+			if skipTOTP && door.totpEnrollmentRequired {
+				return errors.New("this server requires a second factor: omit --skip-totp to enroll an authenticator")
+			}
+			if invite == "" && door.inviteRequired {
 				invite, err = a.secret(false, "Invite code: ")
 				if err != nil {
 					return err
@@ -126,11 +116,8 @@ own host (geoah -> geoah.substrate.example.com).`,
 			if err != nil {
 				return err
 			}
-			totpRequired := !skipTOTP
-			if totpRequired && (secret == "" || code == "") {
-				totpRequired = door().totpRequired
-			}
-			if secret == "" && totpRequired {
+			enroll := !skipTOTP && (door.totpRequired || door.totpEnrollmentRequired)
+			if secret == "" && enroll {
 				enrollment, err := cl.registerEnroll(cmd.Context(), registerBeginRequest{
 					InviteCode: invite, Identity: identity,
 				})
@@ -142,7 +129,7 @@ own host (geoah -> geoah.substrate.example.com).`,
 				fmt.Fprintln(a.out, "  nothing is stored until the code below is accepted")
 				fmt.Fprintln(a.out)
 			}
-			if totpRequired || code != "" {
+			if enroll || code != "" {
 				if code, err = a.askCode(code, "TOTP code from the new enrollment: "); err != nil {
 					return err
 				}
@@ -197,7 +184,7 @@ own host (geoah -> geoah.substrate.example.com).`,
 	f.StringVar(&label, "label", "", "label for the first token (default: substratectl@<hostname>)")
 	f.StringVar(&contextName, "context", "", "name for the stored context (default: the repository's name)")
 	f.BoolVar(&passwordStdin, "password-stdin", false, "read the password from stdin (one line) instead of prompting")
-	f.BoolVar(&skipTOTP, "skip-totp", false, "register without a second factor; it can be turned on later in Settings")
+	f.BoolVar(&skipTOTP, "skip-totp", false, "register without a second factor where the server permits it")
 	cmd.MarkFlagsMutuallyExclusive("skip-totp", "totp-secret")
 	cmd.MarkFlagsMutuallyExclusive("skip-totp", "totp-code")
 	return cmd

@@ -166,7 +166,11 @@ func namesAPerson(w http.ResponseWriter, identity, door string) bool {
 // honest user losing their own allowance.
 func (h *handler) authGate(w http.ResponseWriter, r *http.Request, repository string, cost int) bool {
 	name := limiterRepository(repository)
-	keys := []string{peerIP(r) + "|" + name, "user|" + name, globalKey}
+	ip := peerIP(r)
+	keys := []string{ip + "|" + name, "user|" + name, globalKey}
+	if h.authPeerLimits {
+		keys = append(keys, authPeerKey+ip)
+	}
 	if ok, wait := h.authRate.allow(cost, keys...); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(wait)))
 		writeError(w, http.StatusTooManyRequests, codeRateLimited, "too many requests")
@@ -175,10 +179,13 @@ func (h *handler) authGate(w http.ResponseWriter, r *http.Request, repository st
 	return true
 }
 
-// inviteOK compares the presented invite code with the configured one in
-// constant time. No configured code means the door reads none: whatever was
-// presented, including nothing, admits, and discovery has said so.
+// The same gate applies to both calls. Enrollment is stateless, so a
+// caller may reach the commit without ever asking for a seed.
 func (h *handler) inviteOK(w http.ResponseWriter, presented string) bool {
+	if h.registrationClosed {
+		writeError(w, http.StatusForbidden, codeForbidden, "registration is closed")
+		return false
+	}
 	if h.inviteCode == "" {
 		return true
 	}
@@ -345,28 +352,28 @@ func (h *handler) postPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := substrate.LoginInput{Identity: identity, Password: req.Password, TOTPCode: req.TOTPCode}
+	var signedOut *int
+	var err error
 	if req.SignOutEverywhere {
 		if req.NewPassword == "" {
 			writeError(w, http.StatusUnprocessableEntity, codeValidation, "newPassword is required")
 			return
 		}
-		ended, err := h.svc.SignOutEverywhere(r.Context(), in, req.NewPassword)
-		if errors.Is(err, substrate.ErrSignOutIncomplete) {
-			writeSignOutIncomplete(w, r, err)
-			return
-		}
-		if err != nil {
-			writeAuthFailure(w, r, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, substrate.SessionCredential{Identity: identity, SignedOut: &ended})
+		var ended int
+		ended, err = h.svc.SignOutEverywhere(r.Context(), in, req.NewPassword)
+		signedOut = &ended
+	} else {
+		signedOut, err = h.svc.ChangePassword(r.Context(), in, req.NewPassword)
+	}
+	if errors.Is(err, substrate.ErrSignOutIncomplete) {
+		writeSignOutIncomplete(w, r, err)
 		return
 	}
-	if err := h.svc.ChangePassword(r.Context(), in, req.NewPassword); err != nil {
+	if err != nil {
 		writeAuthFailure(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, substrate.SessionCredential{Identity: identity})
+	writeJSON(w, http.StatusOK, substrate.SessionCredential{Identity: identity, SignedOut: signedOut})
 }
 
 // writeSignOutIncomplete answers a password change whose sign out everywhere

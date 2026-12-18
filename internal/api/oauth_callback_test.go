@@ -7,9 +7,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/geoah/substrate/internal/substrate"
 )
 
-// oauthSvc is the stub service with a canned CompleteOAuth outcome, so the
+// oauthSvc is the stub service with a canned ReviewOAuth outcome, so the
 // test drives the return-page: what the engine answers for a real consent is
 // the OAuth facility's suite.
 type oauthSvc struct {
@@ -18,7 +20,7 @@ type oauthSvc struct {
 	err    error
 }
 
-func (s oauthSvc) CompleteOAuth(context.Context, string, string) (string, error) {
+func (s oauthSvc) ReviewOAuth(context.Context, string, string) (string, error) {
 	return s.record, s.err
 }
 
@@ -36,39 +38,19 @@ func getCallback(h http.Handler) *httptest.ResponseRecorder {
 	return rec
 }
 
-// The connected account, as the engine answers it: the record path, so the
-// console can tell which row's consent came back.
-const callbackRecord = "providers.substrate.reamde.dev/google/account/owner"
-
-// The success return-page posts the exact console contract and offers the
-// fallback redirect into the configured console, the record path
-// percent-encoded in the query.
-func TestOAuthCallbackSuccessReturnPage(t *testing.T) {
-	rec := getCallback(callbackHandler(callbackRecord, nil, "https://console.example.com"))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d", rec.Code)
+// A successful exchange gives the browser an opaque review handle. The
+// console cannot report a successful connection until the person confirms.
+func TestOAuthCallbackRedirectsToReview(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, callbackPath, nil)
+	req.AddCookie(oauthCookie("abc", "proof"))
+	rec := httptest.NewRecorder()
+	callbackHandler("review-id", nil, "https://console.example.com").ServeHTTP(rec, req)
+	wantStatus(t, rec, http.StatusSeeOther)
+	if got := rec.Header().Get("Location"); got != "https://console.example.com/connect/review-id" {
+		t.Fatalf("unexpected review redirect %q", got)
 	}
-	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
-		t.Fatalf("content-type = %q, want html", ct)
-	}
-	body := rec.Body.String()
-	// The postMessage payload — source, ok:true, record — and the console origin
-	// as the targetOrigin (scheme+host, no path).
-	for _, want := range []string{
-		`"source":"substrate-oauth"`,
-		`"ok":true`,
-		`"record":"` + callbackRecord + `"`,
-		`postMessage(msg, "https://console.example.com")`,
-		`window.close()`,
-		`window.location.replace("https://console.example.com/registry?connected=providers.substrate.reamde.dev%2Fgoogle%2Faccount%2Fowner")`,
-		"you can close this tab",
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("success page missing %q\n%s", want, body)
-		}
-	}
-	if strings.Contains(body, `"ok":false`) {
-		t.Fatal("success page must not post ok:false")
+	if cookies := rec.Result().Cookies(); len(cookies) != 2 || cookies[0].MaxAge >= 0 || cookies[1].Value != "proof" || !cookies[0].Secure || !cookies[1].Secure {
+		t.Fatal("expected the proof to move from callback to review")
 	}
 }
 
@@ -103,7 +85,7 @@ func TestOAuthCallbackFailureReturnPage(t *testing.T) {
 // to whatever window became the opener. It renders no redirect: it just says
 // the tab can be closed.
 func TestOAuthCallbackNoConsoleURL(t *testing.T) {
-	rec := getCallback(callbackHandler(callbackRecord, nil, ""))
+	rec := getCallback(callbackHandler("", context.DeadlineExceeded, ""))
 	body := rec.Body.String()
 	if !strings.Contains(body, `postMessage(msg, window.location.origin)`) {
 		t.Fatalf("with no console URL the page must post to its own origin\n%s", body)
@@ -113,9 +95,6 @@ func TestOAuthCallbackNoConsoleURL(t *testing.T) {
 	}
 	if strings.Contains(body, "window.location.replace") {
 		t.Fatalf("local dev must render no redirect\n%s", body)
-	}
-	if !strings.Contains(body, "you can close this tab") {
-		t.Fatalf("local dev must still render the close hint\n%s", body)
 	}
 }
 
@@ -147,5 +126,47 @@ func TestOAuthCallbackCorrelationIsTheRequestID(t *testing.T) {
 	warns := logs.at(slog.LevelWarn)
 	if len(warns) != 1 || warns[0].attrs["correlation"] != id || warns[0].attrs["request"] != id {
 		t.Fatalf("WARN lines = %+v, want one naming correlation and request %s", warns, id)
+	}
+}
+
+func TestOAuthBrowserProofIsAlwaysSecure(t *testing.T) {
+	for _, origin := range []string{"http://localhost:8080", "http://127.0.0.1", "http://[::1]", "https://localhost", "http://proxy.example", "http://localhost.example"} {
+		req := httptest.NewRequest(http.MethodGet, origin, nil)
+		c := oauthCookie("state", "proof")
+		if !c.Secure || !strings.HasPrefix(c.Name, "__Host-") || c.Domain != "" || c.Path != "/" || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode {
+			t.Errorf("unexpected proof cookie for %s", origin)
+		}
+		req.AddCookie(c)
+		if oauthProof(req, "state") != "proof" || oauthProof(req, "another") != "" {
+			t.Errorf("proof binding for %s", origin)
+		}
+		req.AddCookie(c)
+		if oauthProof(req, "state") != "" {
+			t.Errorf("accepted ambiguous cookies on %s", origin)
+		}
+	}
+}
+
+// A missing Origin should never strand a CLI user with a browser proof
+// attached to the terminal. An explicit request wins in either direction.
+func TestOAuthHandoffForBrowserAndDevice(t *testing.T) {
+	const origin = "https://console.example.com"
+	for _, tc := range []struct {
+		query, origin string
+		paired        bool
+	}{
+		{"", "", true},
+		{"", origin, false},
+		{"?pair=0", "", false},
+		{"?pair=1", origin, true},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/oauth/start"+tc.query, nil)
+		if tc.origin != "" {
+			req.Header.Set("Origin", tc.origin)
+		}
+		browser := substrate.OAuthBrowserFrom(oauthStartContext(req))
+		if browser.Pair != tc.paired || browser.Proof == "" {
+			t.Errorf("wrong handoff for query %q and origin %q", tc.query, tc.origin)
+		}
 	}
 }

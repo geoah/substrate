@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"text/template"
@@ -295,62 +294,19 @@ func (h *handler) postOAuthStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, codeBadRequest, "an account record is required, named in full as <authority>/<package>/<kind>/<id>")
 		return
 	}
-	url, err := ds.StartOAuth(r.Context(), ActorFrom(r.Context()), req.Record)
+	ctx := oauthStartContext(r)
+	url, err := ds.StartOAuth(ctx, ActorFrom(r.Context()), req.Record)
 	if err != nil {
 		writeSubstrateError(w, r, err)
 		return
 	}
+	setOAuthProof(w, ctx, url)
 	writeJSON(w, http.StatusOK, substrate.OAuthStarted{URL: url})
 }
 
-// getOAuthCallback completes a consent. Unauthenticated: the provider
-// redirects the browser here, and the HMAC-signed one-time state is what
-// names the repository and the record. It answers with a small self-contained
-// return-page, not JSON: the console opens the consent in a tab keeping
-// window.opener, and the page postMessages the outcome back and closes,
-// falling back to a redirect into the console.
-//
-// Failures reflect NO provider detail to the browser — only a correlation id
-// the operator joins against the server log, where the fixed message + the
-// engine's real error are recorded. The correlation is the request's id, the
-// one its X-Request-Id carries.
-func (h *handler) getOAuthCallback(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	record, err := h.svc.CompleteOAuth(r.Context(), q.Get("state"), q.Get("code"))
-	if err != nil {
-		corr := requestIDFrom(r.Context())
-		slog.Warn("oauth callback failed", append(requestLogAttrs(r), "correlation", corr, "error", err)...)
-		h.writeOAuthReturnPage(w, oauthOutcome{correlation: corr})
-		return
-	}
-	h.writeOAuthReturnPage(w, oauthOutcome{ok: true, record: record})
-}
-
-// oauthOutcome is what the return-page reports: success carries the connected
-// record's path; failure carries only the correlation id.
-type oauthOutcome struct {
-	ok          bool
-	record      string
-	correlation string
-}
-
-// writeOAuthReturnPage renders the self-contained consent return-page. The
-// contract the (deployed) console listens for:
-//
-//	success: window.opener.postMessage({source:"substrate-oauth", ok:true,
-//	         record:"<kind>/<id>"}, origin); window.close(); fallback
-//	         window.location.replace(base+"/registry?connected=<kind>/<id>"),
-//	         the path percent-encoded
-//	failure: postMessage({source:"substrate-oauth", ok:false,
-//	         correlation:"<id>"}, origin); fallback
-//	         window.location.replace(base+"/registry?error=<id>")
-//
-// origin is the console scheme+host (targetOrigin); base is its full URL.
-// With no configured console the target is the page's own origin, which is
-// where this server serves the console, and no redirect is rendered: the
-// page just says the tab can be closed. It is never "*", which would hand
-// the outcome to whatever window became the opener.
-func (h *handler) writeOAuthReturnPage(w http.ResponseWriter, o oauthOutcome) {
+// Only failures return directly to the opener. The console sends success
+// after the signed-in person confirms the connection.
+func (h *handler) writeOAuthFailure(w http.ResponseWriter, correlation string) {
 	// originJS is a JavaScript expression: a quoted origin, or the page's own.
 	originJS := "window.location.origin"
 	base := ""
@@ -362,24 +318,15 @@ func (h *handler) writeOAuthReturnPage(w http.ResponseWriter, o oauthOutcome) {
 		}
 	}
 
-	msg := map[string]any{"source": "substrate-oauth", "ok": o.ok}
-	var redirect, heading string
-	if o.ok {
-		msg["record"] = o.record
-		heading = "Connected — you can close this tab."
-		if base != "" {
-			redirect = base + "/registry?connected=" + url.QueryEscape(o.record)
-		}
-	} else {
-		msg["correlation"] = o.correlation
-		heading = "Could not complete the connection (correlation " + o.correlation + ")."
-		if base != "" {
-			redirect = base + "/registry?error=" + url.QueryEscape(o.correlation)
-		}
+	msg := map[string]any{"source": "substrate-oauth", "ok": false, "correlation": correlation}
+	heading := "Could not complete the connection (correlation " + correlation + ")."
+	redirect := ""
+	if base != "" {
+		redirect = base + "/registry?error=" + url.QueryEscape(correlation)
 	}
 
-	// json.Marshal produces safe JS string/object literals — the record path
-	// and correlation id are interpolated ONLY through it, never raw.
+	// json.Marshal produces safe JS string/object literals — the correlation id
+	// is interpolated only through it, never raw.
 	msgJSON, _ := json.Marshal(msg)
 	redirectJS := ""
 	if redirect != "" {

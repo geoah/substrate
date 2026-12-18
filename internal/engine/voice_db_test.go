@@ -609,6 +609,7 @@ func TestVoiceOperatorBillingSlotVoice(t *testing.T) {
 	if len(settledLedger) != 1 || settledLedger[0].slot != substrate.SlotVoice || settledLedger[0].settled < 299 || settledLedger[0].settled > 301 {
 		t.Fatalf("settled operator ledger = %+v, want SlotVoice ~300 cents", settledLedger)
 	}
+	globalTotals(t, ds.db, clock.Now(), 300, 1, 200000)
 }
 
 func TestVoiceFastQueryPersistsNativeToolRows(t *testing.T) {
@@ -1338,4 +1339,42 @@ func TestVoiceScriptApprovalNeedsChat(t *testing.T) {
 	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
 		return ev["type"] == "approval.resolved" && ev["id"] == id && ev["to"] == approvalDenied
 	})
+}
+
+func TestVoiceOperatorLimitUsesTheVoiceKey(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cfg := &operatordefaults.Config{
+		LLM: map[string]*operatordefaults.LLM{
+			"anthropic": {
+				ID: "anthropic", Wire: llm.WireAnthropic, APIKey: operatordefaults.NewSecret(operatorTestKey),
+				Models: []operatordefaults.Model{{Model: "claude-opus-5-5", InputPer1M: "0", OutputPer1M: "0"}}, MaxOutputTokens: 64,
+			},
+			"gemini": {
+				ID: "gemini", Wire: llm.WireOpenAI, LiveWire: substrate.VoiceWireGeminiLive, APIKey: operatordefaults.NewSecret(operatorTestKey),
+				Models: []operatordefaults.Model{{Model: defaultGeminiLiveAudioModel, Live: true, InputPer1M: "0", OutputPer1M: "0"}},
+			},
+		},
+		Budget: operatordefaults.Budget{CentsPerDay: 1000, Global: &operatordefaults.GlobalBudget{
+			CentsPerDay: 1000, RequestsPerDay: 0, TokensPerDay: 100000, MaxConcurrent: 1,
+		}},
+	}
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithOperatorDefaults(cfg, "Example"),
+		WithTestLiveDialer(func(_ context.Context, cfg live.Config) (live.Session, error) {
+			return newFakeLiveSession(cfg), nil
+		}))
+	var refusal *substrate.AllowanceError
+	if _, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossID, substrate.VoiceSessionRequest{}); !errors.Is(err, substrate.ErrAllowance) ||
+		!errors.As(err, &refusal) || refusal.LimitKind != substrate.LimitPaused || refusal.RetryAt != "" {
+		t.Fatalf("operator voice with requests paused: %v", err)
+	}
+	mustPatchInternal(t, ds, typeProvider, "gemini", map[string]any{"apiKey": "owner-gemini-fixture"})
+	sess, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossID, substrate.VoiceSessionRequest{})
+	if err != nil {
+		t.Fatalf("own voice key with operator text paused: %v", err)
+	}
+	_ = sess.Close()
+	if n := len(operatorLedger(t, ds)); n != 0 {
+		t.Fatalf("own voice key left %d operator reservations", n)
+	}
 }

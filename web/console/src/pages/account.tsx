@@ -37,6 +37,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import {
   CODE_DIGITS,
+  MIN_PASSWORD,
+  MIN_PASSWORD_ONLY,
   changePassword,
   deleteRepository,
   identityQueryOptions,
@@ -55,14 +57,13 @@ import {
 } from "@/lib/api/discovery"
 import { recordQueryOptions } from "@/lib/api/records"
 import {
+  appHoldsSession,
   clearSession,
   getIdentityName,
   getRepository,
   setRepository,
 } from "@/lib/api/session"
 import { ApiError, type TOTPEnrollment } from "@/lib/api/types"
-
-const MIN_PASSWORD = 8
 
 /** The `auth` revision that added signing out everywhere: the route, and the
  * password change's option. */
@@ -100,7 +101,12 @@ function useSignedOutEverywhere(): (ended: number | undefined) => void {
           ? "Signed out everywhere."
           : `Signed out everywhere: ${ended} ${ended === 1 ? "sign-in" : "sign-ins"} ended.`,
     })
-    void navigate({ to: "/login", replace: true })
+    void navigate({
+      to: "/login",
+      replace: true,
+      reloadDocument: !appHoldsSession(),
+      ignoreBlocker: true,
+    })
   }
 }
 
@@ -133,14 +139,14 @@ function useIdentityName(): string {
 function useCodeOwed(): boolean {
   // The policy's read is also what doorNamesAPerson follows, and its answer
   // renders this again.
-  const { totpRequired } = useAuthPolicy()
+  const { totpRequired, totpEnrollmentRequired } = useAuthPolicy()
   const personDoor = doorNamesAPerson()
   const person = useQuery({ ...identityQueryOptions, enabled: personDoor })
   const credential = useQuery({ ...credentialQuery, enabled: !personDoor })
   const secondFactor = personDoor
     ? person.data?.secondFactor
     : credential.data && credential.data.properties.totpRef !== undefined
-  return totpRequired && (secondFactor ?? true)
+  return totpEnrollmentRequired || (totpRequired && (secondFactor ?? true))
 }
 
 function describe(err: unknown): string {
@@ -180,8 +186,9 @@ async function copy(value: string) {
 export function AccountRows({ afterName }: { afterName?: ReactNode } = {}) {
   const [repository, setName] = useState(getRepository() ?? "")
   const identity = useIdentityName()
-  const { totpRequired } = useAuthPolicy()
+  const { totpRequired, totpEnrollmentRequired } = useAuthPolicy()
   const codeOwed = useCodeOwed()
+  const signedOut = useSignedOutEverywhere()
   const renameOffered = useRenameOffered()
   const [technical] = useTechnicalDetails()
   const [open, setOpen] = useState<"password" | "totp" | "rename" | null>(null)
@@ -256,7 +263,11 @@ export function AccountRows({ afterName }: { afterName?: ReactNode } = {}) {
       />
       <SettingRow
         title="Password"
-        description={`Changing it needs your current password${codeOwed ? " and a code" : ""}. Browsers, scripts and apps stay signed in unless you also sign out everywhere.`}
+        description={
+          totpEnrollmentRequired
+            ? "Changing your password or replacing your authenticator signs you out on every device. Apps and scripts will need new tokens."
+            : `Changing it needs your current password${codeOwed ? " and a code" : ""}. Your server may sign you out on all devices and revoke script and app access.`
+        }
         control={
           <Button
             variant="outline"
@@ -272,6 +283,10 @@ export function AccountRows({ afterName }: { afterName?: ReactNode } = {}) {
           <PasswordForm
             identity={identity}
             codeOwed={codeOwed}
+            minimum={
+              totpRequired && !codeOwed ? MIN_PASSWORD_ONLY : MIN_PASSWORD
+            }
+            mandatory={totpEnrollmentRequired}
             onDone={() => setOpen(null)}
           />
         )}
@@ -303,7 +318,9 @@ export function AccountRows({ afterName }: { afterName?: ReactNode } = {}) {
             <TotpForm
               identity={identity}
               enabling={!codeOwed}
-              onDone={() => setOpen(null)}
+              onDone={() =>
+                totpEnrollmentRequired ? signedOut(undefined) : setOpen(null)
+              }
             />
           )}
         </SettingRow>
@@ -531,7 +548,7 @@ function RenameRepositoryForm({
       setBusy(false)
       return
     }
-    setRepository(renamed.name)
+    await setRepository(renamed.name)
     await queryClient.invalidateQueries()
     const held = renamed.formerNames.find((f) => f.name === repository)
     toast.add({
@@ -663,7 +680,12 @@ function DeleteRepositoryForm({
     clearSession()
     queryClient.clear()
     toast.add({ type: "success", title: `Deleted ${repository}.` })
-    void navigate({ to: "/register", replace: true })
+    void navigate({
+      to: "/register",
+      replace: true,
+      reloadDocument: !appHoldsSession(),
+      ignoreBlocker: true,
+    })
   }
 
   return (
@@ -746,10 +768,14 @@ function DeleteRepositoryForm({
 function PasswordForm({
   identity,
   codeOwed,
+  minimum,
+  mandatory,
   onDone,
 }: {
   identity: string
   codeOwed: boolean
+  minimum: number
+  mandatory: boolean
   onDone: () => void
 }) {
   const [password, setPassword] = useState("")
@@ -767,7 +793,7 @@ function PasswordForm({
     identity !== "" &&
     password.length > 0 &&
     (!codeOwed || normalizeCode(code) !== null) &&
-    next.length >= MIN_PASSWORD &&
+    Array.from(next).length >= minimum &&
     matches
 
   async function submit() {
@@ -783,7 +809,11 @@ function PasswordForm({
         next,
         offered && everywhere
       )
-      if (offered && everywhere) {
+      if (
+        answer.signedOut !== undefined ||
+        mandatory ||
+        (offered && everywhere)
+      ) {
         signedOut(answer.signedOut)
         return
       }
@@ -849,9 +879,7 @@ function PasswordForm({
             value={next}
             onChange={(e) => setNext(e.target.value)}
           />
-          <FieldDescription>
-            At least {MIN_PASSWORD} characters.
-          </FieldDescription>
+          <FieldDescription>At least {minimum} characters.</FieldDescription>
         </Field>
         <Field data-invalid={(confirm.length > 0 && !matches) || undefined}>
           <FieldLabel htmlFor="pw-confirm">Confirm new password</FieldLabel>
@@ -867,7 +895,7 @@ function PasswordForm({
             <FieldError errors={[{ message: "The two passwords differ." }]} />
           )}
         </Field>
-        {offered && (
+        {offered && !mandatory && (
           <Field>
             <div className="flex items-start gap-2">
               <input

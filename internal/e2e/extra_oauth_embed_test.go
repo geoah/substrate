@@ -20,11 +20,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
+	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -61,8 +61,8 @@ const (
 func init() {
 	registerCase(800, "OAU-01", "An account connects through the OAuth facility",
 		"`oauth/start` answers a consent URL built from the bundle's declared endpoints and the config "+
-			"record's client, with a signed state and a PKCE challenge; the callback with that state exchanges "+
-			"the code once, proving the verifier, and the account reads connected with its scopes and no token "+
+			"record's client, with a signed state and a PKCE challenge. The same browser exchanges "+
+			"the code once and confirms the account. It reads connected with its scopes and no token "+
 			"in sight.",
 		xhCaseOAuthConnect)
 	registerCase(810, "OAU-02", "A tampered or replayed state is refused",
@@ -152,6 +152,7 @@ func (p *xhProvider) refresh(i int) url.Values {
 
 // xhOAuth is what OAU-01 connected, for the two cases after it.
 var xhOAuth struct {
+	browser  *http.Client
 	provider *xhProvider
 	account  string // the account's record path
 	state    string // the state OAU-01's callback completed with
@@ -212,42 +213,47 @@ func xhStart(c *C) string {
 	var started struct {
 		URL string `json:"url"`
 	}
-	status, raw := c.do(http.MethodPost, "/api/v1/oauth/start", map[string]any{"record": xhOAuth.account}, &started)
+	jar, err := cookiejar.New(nil)
+	c.requiref(err == nil, "creating the consent browser: %v", err)
+	xhOAuth.browser = &http.Client{
+		Transport: c.r.hc.Transport, Timeout: c.r.hc.Timeout, Jar: jar,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	status, raw, err := httpJSON(xhOAuth.browser, c.r.base, c.r.token, http.MethodPost, "/api/v1/oauth/start?pair=0", map[string]any{"record": xhOAuth.account})
+	c.requiref(err == nil, "oauth/start: %v", err)
 	if status == http.StatusUnprocessableEntity && strings.Contains(string(raw), "oauth is not configured") {
 		return ""
 	}
-	c.requiref(status == http.StatusOK && started.URL != "", "oauth/start answered %d: %s", status, raw)
+	c.requiref(status == http.StatusOK && json.Unmarshal(raw, &started) == nil && started.URL != "", "oauth/start answered %d", status)
 	return started.URL
 }
 
-// xhOutcome finds the message the return page posts back to the console:
-// `{"source":"substrate-oauth","ok":…}` with the record or the correlation.
-var xhOutcome = regexp.MustCompile(`\{[^{}]*"source":"substrate-oauth"[^{}]*\}`)
-
-// xhCallback plays the browser the provider redirects: an unauthenticated GET
-// of the callback. The answer is the return page, and the one JSON object it
-// posts back is the outcome, which is what this returns. The step leaves the
-// query out: a signed state is the callback's only credential until it is
-// spent.
+// xhCallback follows the return in the same browser without a bearer.
+// Only the subsequent authenticated review and confirmation can connect it.
 func xhCallback(c *C, state, code string) (ok bool, outcome string) {
 	c.t.Helper()
 	path := "/api/v1/oauth/callback?" + url.Values{"state": {state}, "code": {code}}.Encode()
-	status, raw, err := httpJSON(c.r.hc, c.r.base, "", http.MethodGet, path, nil)
-	// A transport error quotes the URL, query and all; only its cause is kept.
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		err = ue.Err
+	resp, err := xhOAuth.browser.Get(c.r.base + path)
+	c.requiref(err == nil, "GET /api/v1/oauth/callback failed")
+	defer resp.Body.Close()
+	c.stepf("`GET /api/v1/oauth/callback` (state and code withheld) answered %d", resp.StatusCode)
+	if resp.StatusCode == http.StatusOK {
+		body, err := io.ReadAll(resp.Body)
+		c.requiref(err == nil && strings.Contains(string(body), `"ok":false`), "expected a failure page")
+		return false, string(body)
 	}
-	c.requiref(err == nil, "GET /api/v1/oauth/callback: %v", err)
-	c.stepf("`GET /api/v1/oauth/callback` (state and code withheld) answered %d", status)
-	c.requiref(status == http.StatusOK, "the callback answered %d", status)
-	outcome = string(xhOutcome.Find(raw))
-	var msg struct {
-		OK *bool `json:"ok"`
+	location, err := resp.Location()
+	c.requiref(resp.StatusCode == http.StatusSeeOther && err == nil && strings.HasPrefix(location.Path, "/connect/review-"), "missing review redirect")
+	id := strings.TrimPrefix(location.Path, "/connect/")
+	for _, action := range []string{"review", "confirm"} {
+		status, raw, err := httpJSON(xhOAuth.browser, c.r.base, c.r.token, http.MethodPost, "/api/v1/oauth/consent", map[string]string{"id": id, "action": action})
+		var answer struct {
+			Record string `json:"record"`
+		}
+		c.requiref(err == nil && status == http.StatusOK && json.Unmarshal(raw, &answer) == nil && answer.Record == xhOAuth.account,
+			"oauth/consent %s answered %d", action, status)
 	}
-	c.requiref(outcome != "" && json.Unmarshal([]byte(outcome), &msg) == nil && msg.OK != nil,
-		"the callback page carries no outcome message")
-	return *msg.OK, outcome
+	return true, xhOAuth.account
 }
 
 // --- OAU-01 --------------------------------------------------------------
@@ -289,7 +295,7 @@ func xhCaseOAuthConnect(c *C) {
 	c.stepf("`oauth/start` answered the consent URL at the bundle's `/authorize` with client `%s`, scopes %v, a signed state and an S256 challenge", xhClientID, scopes)
 
 	ok, page := xhCallback(c, q.Get("state"), xhCode)
-	c.requiref(ok && strings.Contains(page, xhOAuth.account), "the callback did not report the account connected: %s", page)
+	c.requiref(ok && strings.Contains(page, xhOAuth.account), "confirmation did not connect the account: %s", page)
 	exchanges, _ := p.counts()
 	c.requiref(exchanges == 1, "the provider saw %d code exchanges, want 1", exchanges)
 	form := p.exchange(0)
@@ -300,7 +306,7 @@ func xhCaseOAuthConnect(c *C) {
 	c.requiref(form.Get("code") == xhCode && form.Get("redirect_uri") == q.Get("redirect_uri"),
 		"the exchange sent code %q and redirect_uri %q", form.Get("code"), form.Get("redirect_uri"))
 	xhOAuth.state = q.Get("state")
-	c.stepf("the callback with the state and the code answered the connected page; the server exchanged the code once, with the verifier the challenge was made from")
+	c.stepf("the server exchanged the code once with the correct verifier and the same browser confirmed the connection")
 
 	status, raw = c.do(http.MethodGet, "/api/v1/"+xhOAuth.account, nil, nil)
 	c.requiref(status == http.StatusOK, "reading the account answered %d: %s", status, raw)

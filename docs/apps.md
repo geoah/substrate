@@ -55,9 +55,10 @@ words. From top to bottom:
   triggers and mappings respond to its changes like any other, so they may
   run code you installed, call services that charge you, or change records
   the app cannot reach itself.
-- **Access lasts**: 7, 30 or 90 days, or until you revoke it. There is no
-  refresh: when it ends, the app asks again. A token approved until revoked
-  works for whoever holds it until you revoke it, a leaked one included.
+- **Access lasts** up to 7, 30 or 90 days, or until you revoke it. If the
+  server [limits token lifetime](operations.md#limiting-token-lifetime),
+  every choice also ends by the approving token's deadline. When access
+  ends the app asks again. There is no refresh.
 
 When you approved the app before, it asks your repository again, and the
 page is headed by what changed since, with the host beneath: **Renew
@@ -572,8 +573,8 @@ revoke the database refuses is logged and retried for several minutes).
 `scope` lists what the owner approved, which may be less than the app asked
 for, and a `webhook:` scope for each webhook it set up. `repository` is the
 authority the token opens, and `token_id` the token record the owner lists the
-app under. `expires_in` is absent when the owner approved the app until they
-revoke it: the token has no expiry.
+app under. `expires_in` reports the granted lifetime in seconds, including
+any shorter server limit. It is absent only for a token with no expiry.
 
 A request that carried `authorization_details` is answered with them as
 granted (RFC 9396 §7): each package with the `version` now held, each
@@ -637,7 +638,8 @@ approved:
   `write` scopes names a kind of the package, an account unless the token
   reads the account's kind, a webhook unless the token holds that
   `webhook:`. Treat `unknown` as nothing to ask about;
-- `expiresAt`: when the token ends, absent for one approved until revoked.
+- `expiresAt` gives the token's deadline and is absent only for a token with
+  no expiry.
 
 When anything needs action, send the owner through the authorization
 endpoint again with the whole request. The approval page compares the

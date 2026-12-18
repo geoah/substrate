@@ -362,6 +362,22 @@ func TestLoginAsksForNoCodeOfAnAccountWithoutAFactor(t *testing.T) {
 	}
 }
 
+func TestRegisterRefusesClosedOrMandatorySkipBeforePrompting(t *testing.T) {
+	for _, closed := range []bool{true, false} {
+		h := newHarness(t)
+		h.fake.closed = closed
+		h.fake.totpEnrollmentRequired = true
+		want := "requires a second factor"
+		if closed {
+			want = "registration is closed"
+		}
+		_, _, err := h.run("register", "--server", h.server, "--skip-totp")
+		if err == nil || !strings.Contains(err.Error(), want) || len(h.fake.doorRequests()) != 0 {
+			t.Fatalf("want %q before registration, got %v and requests %v", want, err, h.fake.doorRequests())
+		}
+	}
+}
+
 // --skip-totp registers without a second factor: no enrollment round trip, no
 // code, and the skip said outright.
 func TestRegisterSkipsTheSecondFactorWhenAsked(t *testing.T) {
@@ -651,7 +667,7 @@ func TestRegisterWithOwnSeedSkipsTheEnrollment(t *testing.T) {
 	h.mustRun("register", "--server", h.server, "--invite-code", "let-me-in",
 		"--repository", "geoah", "--password-stdin",
 		"--totp-secret", "MFRGGZDFMZTWQ2LK", "--totp-code", "123456")
-	if got := h.fake.requests; len(got) != 1 || got[0] != "POST /register" {
+	if got := h.fake.doorRequests(); len(got) != 1 || got[0] != "POST /register" {
 		t.Fatalf("requests = %v, want the commit alone", got)
 	}
 }
@@ -663,8 +679,8 @@ func TestRegisterRefusesAMismatchedPassword(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "do not match") {
 		t.Fatalf("err = %v, want a mismatch refusal", err)
 	}
-	if len(h.fake.requests) != 0 {
-		t.Errorf("a mismatched password spent requests: %v", h.fake.requests)
+	if got := h.fake.doorRequests(); len(got) != 0 {
+		t.Errorf("a mismatched password spent requests: %v", got)
 	}
 }
 
@@ -1852,6 +1868,7 @@ func TestStreamChangesSkipsHeartbeats(t *testing.T) {
 // Without one it must refuse cleanly rather than dial something at random.
 func TestOperatorCommandsRefuseWithoutADatabaseURL(t *testing.T) {
 	for _, args := range [][]string{
+		{"database", "check-python"},
 		{"repository", "list"},
 		{"repository", "inspect", "geoah"},
 		{"repository", "rebuild", "geoah"},

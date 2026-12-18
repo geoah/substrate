@@ -87,21 +87,10 @@ type Config struct {
 	// fallback redirect target. Empty posts to the page's own origin, where
 	// this server serves the console, and renders no redirect.
 	ConsoleURL string
-	// InviteCode gates the ONE door into a fresh substrate: set, the register
-	// endpoints admit only a request that presents it. EMPTY, THE DOOR READS
-	// NO CODE — anyone who reaches it may create a repository — and discovery
-	// reports `registration.inviteRequired: false` so a client hides the
-	// field instead of asking for something nothing reads. The local
-	// substrate is the one deployment meant to run that way.
-	InviteCode string
-	// TOTPDisabled mirrors the service's own dev escape hatch
-	// (SUBSTRATE_INSECURE_DISABLE_TOTP): the second factor is not verified, so
-	// the door stops DEMANDING a code — the credential changes take the
-	// password alone, and discovery reports `registration.totpRequired: false`
-	// so a client hides the field instead of asking for something nothing
-	// checks. It changes no verification: refusing is the service's job either
-	// way.
-	TOTPDisabled bool
+	// RegistrationClosed refuses both registration calls, even with a
+	// matching InviteCode. Otherwise an empty code leaves registration open.
+	RegistrationClosed bool
+	InviteCode         string
 	// RequireWebhookAuth keeps webhook credentials out of URLs. The
 	// service also checks the trigger and each request before delivery.
 	RequireWebhookAuth bool
@@ -123,6 +112,9 @@ type Config struct {
 	// requests per (client IP, repository), per repository and globally; zero
 	// selects the default.
 	AuthInterval time.Duration
+	// AuthPeerLimits adds address-wide limits across sign-in names and
+	// on bearer lookups. Enable only where the API can identify clients.
+	AuthPeerLimits bool
 	// RequestsPerPerson is how many requests a second one person may send
 	// once their token is read, and RequestBurstPerPerson how many they may
 	// send at once (SUBSTRATE_REQUESTS_PER_PERSON,
@@ -164,9 +156,8 @@ type Config struct {
 	// fetches its server.json through the confined client, which never dials
 	// a loopback or private address; a test answers from memory.
 	ServerInstances serverInstances
-	// TrustedProxies are the proxies whose X-Forwarded-For names the client
-	// every per-address pace keys on (SUBSTRATE_TRUSTED_PROXIES). Empty reads
-	// no forwarded header.
+	// TrustedProxies contains only active proxies. The server passes an
+	// empty list unless SUBSTRATE_TRUST_FORWARDED_FOR is enabled.
 	TrustedProxies []netip.Prefix
 
 	// setUpEnded, when set, is told each set up's request id once its
@@ -179,13 +170,17 @@ type handler struct {
 	svc      substrate.Service
 	now      func() time.Time
 	authRate *rateLimiter
+
+	authPeerLimits bool
+	bearerRate     *rateLimiter
 	// personRate paces each person's requests once their token is read
 	// (personrate.go), and ownTokenRate the requests a person sends with a
 	// token of their own to manage their tokens, which no app's reaches.
-	personRate         *personRate
-	ownTokenRate       *personRate
+	personRate   *personRate
+	ownTokenRate *personRate
+
 	inviteCode         string
-	totpDisabled       bool
+	registrationClosed bool
 	requireWebhookAuth bool
 	// operatorDefaults lists the operator defaults read in discovery.
 	operatorDefaults bool
@@ -256,8 +251,6 @@ func New(cfg Config) http.Handler {
 		authRate:     newRateLimiter(interval, now),
 		personRate:   newPersonRate(cfg.RequestsPerPerson, cfg.RequestBurstPerPerson, now),
 		ownTokenRate: newPersonRate(cfg.RequestsPerPerson, cfg.RequestBurstPerPerson, now),
-		inviteCode:   cfg.InviteCode,
-		totpDisabled: cfg.TOTPDisabled,
 		catalog:      cfg.Catalog,
 		consoleURL:   strings.TrimRight(cfg.ConsoleURL, "/"),
 		draining:     cfg.Draining,
@@ -273,6 +266,11 @@ func New(cfg Config) http.Handler {
 		setUpEnded:   cfg.setUpEnded,
 		checkTurns:   newCheckTurns(maxCheckPlans),
 		voiceTickets: newVoiceTicketStore(now),
+
+		authPeerLimits:     cfg.AuthPeerLimits,
+		bearerRate:         newRateLimiter(interval, now),
+		inviteCode:         cfg.InviteCode,
+		registrationClosed: cfg.RegistrationClosed,
 	}
 	h.requireWebhookAuth = cfg.RequireWebhookAuth
 	h.operatorDefaults = cfg.OperatorDefaults
@@ -309,10 +307,8 @@ func New(cfg Config) http.Handler {
 	// X-Real-IP or True-Client-IP whether or not anything in front of this
 	// server sets them, so a caller could name its own address by sending a
 	// header (GHSA-3fxj-6jh8-hvhx and friends; chi deprecated it in v5.3.0).
-	// peerAddress records the transport peer, which is what the rate limiter
-	// keys on, and no other handler reads RemoteAddr. It reads
-	// X-Forwarded-For only from a peer the operator lists in
-	// SUBSTRATE_TRUSTED_PROXIES (peer.go).
+	// peerAddress reads X-Forwarded-For only from an explicitly trusted
+	// transport peer (peer.go).
 	//
 	// securityHeaders is first so that every response carries them, the
 	// router's own 404 and 405 and a recovered panic's 500 among them. cors
@@ -490,24 +486,20 @@ func isAPIPath(path string) bool {
 // actions and sub-resources, and the generic record surface last.
 func (h *handler) mountResources(r chi.Router) {
 	{
-		// The OAuth callback carries no bearer: the provider redirects the
-		// browser here, and the HMAC-signed state IS the authentication. It
-		// sits at the version root, not under an authority, so no kind can
-		// shadow it. The state and the code are one-time, and the page names
-		// the connected record, so no copy of it may be stored.
+		// State and a separate browser proof let the callback stage a
+		// pending grant. Activation requires a fresh bearer check below.
 		r.With(noStore).Get("/oauth/callback", h.getOAuthCallback)
 
-		// The two bearer routes whose answer is itself a secret. noStore
+		// The bearer routes whose answer is itself a secret. noStore
 		// wraps the bearer check, so its 401 is not stored either.
 		r.Group(func(r chi.Router) {
 			r.Use(noStore, h.requireAuth)
 			// The owner's recovery export: the repository directory as of
 			// one committed point, as a tar (decision 0069).
 			r.Get(exportRoute, h.getExport)
-			// The host OAuth facility's authenticated half: start a connect
-			// flow for an account record. The consent URL it answers carries
-			// the signed state, which is that flow's credential.
+			// The browser reviews and confirms under its own bearer.
 			r.Post("/oauth/start", h.postOAuthStart)
+			r.Post("/oauth/consent", h.postOAuthConsent)
 			r.Post("/mcp/servers/{id}/oauth/start", h.postMCPOAuthStart)
 			// A live speech session: its answer is the vendor's credential
 			// (speech.go).

@@ -514,15 +514,11 @@ func (ds *dataset) spendOf(ctx context.Context, ag *vocabulary.Agent) (agentUSD,
 	return sums.byAgent[ident] + byAgent[ident], sums.all + all, nil
 }
 
-// spendHold says why a root run of ag is held, or "" when it may run: the
-// person's caps (personSpendHold), then the allowance where the provider row
-// the run takes is operator-served (operatorspend.go allowanceHold), whose
-// text opens with allowancePrefix. threadID is the thread the run continues,
-// "" for a new one.
-func (ds *dataset) spendHold(ctx context.Context, ag *vocabulary.Agent, threadID string) (string, error) {
+// The owner's rolling caps take precedence over an operator allowance.
+func (ds *dataset) spendHold(ctx context.Context, ag *vocabulary.Agent, threadID string) (spendHold, error) {
 	text, err := ds.personSpendHold(ctx, ag)
 	if err != nil || text != "" {
-		return text, err
+		return spendHold{text: text}, err
 	}
 	return ds.allowanceHold(ctx, ag, threadID)
 }
@@ -598,15 +594,12 @@ func spendRefusal(text string) error {
 // answers the context the run goes on with, marked admitted, or the refusal.
 func (ds *dataset) refuseAtSpendCap(ctx context.Context, ag *vocabulary.Agent, threadID string) (context.Context, error) {
 	ds.spend.expireCap()
-	text, err := ds.spendHold(ctx, ag, threadID)
+	hold, err := ds.spendHold(ctx, ag, threadID)
 	if err != nil {
 		return ctx, err
 	}
-	if isAllowanceHold(text) {
-		return ctx, allowanceHoldRefusal(text)
-	}
-	if text != "" {
-		return ctx, spendRefusal(text)
+	if err := hold.refusal(); err != nil {
+		return ctx, err
 	}
 	return withSpendAdmitted(ctx, ag), nil
 }
@@ -619,21 +612,21 @@ func (ds *dataset) refuseAtSpendCap(ctx context.Context, ag *vocabulary.Agent, t
 // the operator's key (functionAllowanceHold). A function that runs an agent,
 // or calls an operator-paid function, meets the refusal inside its body.
 func (ds *dataset) holdDelivery(ctx context.Context, tr *trigger) (context.Context, bool, error) {
-	var text string
+	var hold spendHold
 	var err error
 	switch {
 	case tr.Agent != nil:
-		text, err = ds.spendHold(ctx, tr.Agent, "")
+		hold, err = ds.spendHold(ctx, tr.Agent, "")
 	case tr.Callable != nil:
-		text, err = ds.functionAllowanceHold(ctx, tr.Callable)
+		hold, err = ds.functionAllowanceHold(ctx, tr.Callable)
 	default:
 		return ctx, false, nil
 	}
 	if err != nil {
 		return ctx, false, err
 	}
-	ds.noteHold(tr, text)
-	if text != "" {
+	ds.noteHold(tr, hold.text)
+	if hold.text != "" {
 		return ctx, true, nil
 	}
 	if tr.Agent != nil {
@@ -682,11 +675,11 @@ func (ds *dataset) refuseAtAllowance(ctx context.Context, tr *trigger) error {
 	if tr.Callable == nil {
 		return nil
 	}
-	text, err := ds.functionAllowanceHold(ctx, tr.Callable)
-	if err != nil || text == "" {
+	hold, err := ds.functionAllowanceHold(ctx, tr.Callable)
+	if err != nil {
 		return err
 	}
-	return allowanceHoldRefusal(text)
+	return hold.refusal()
 }
 
 // spendAdmittedKey marks a context whose root run of one agent was already

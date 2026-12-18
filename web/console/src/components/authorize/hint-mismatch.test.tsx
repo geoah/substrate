@@ -7,11 +7,9 @@ import { afterEach, expect, it, vi } from "vitest"
 
 import { HintMismatch } from "./hint-mismatch"
 
-const navigate = vi.fn()
-const logout = vi.fn(async () => undefined)
+const logout = vi.fn()
 
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }))
-vi.mock("@/lib/api/auth", () => ({ logout: () => logout() }))
+vi.mock("@/lib/api/auth", () => ({ logout: (hint: string) => logout(hint) }))
 
 afterEach(() => {
   cleanup()
@@ -27,11 +25,5 @@ it("names both repositories and signs out toward the one the app asked for", asy
     screen.getByText(/Approving here connects it to bob\.example\.com/)
   ).toBeTruthy()
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }))
-  await vi.waitFor(() => expect(navigate).toHaveBeenCalled())
-  expect(logout).toHaveBeenCalledOnce()
-  expect(navigate).toHaveBeenCalledWith({
-    to: "/login",
-    search: { login_hint: "ada.example.com" },
-    replace: true,
-  })
+  expect(logout).toHaveBeenCalledExactlyOnceWith("ada.example.com")
 })

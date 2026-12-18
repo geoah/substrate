@@ -28,6 +28,54 @@ class FakeWebSocket extends EventTarget {
 }
 
 describe("VoiceClient", () => {
+  it("preserves a fatal quota refusal and clears it on the next session", async () => {
+    const api = new SubstrateClient("https://sub.example.com", "fixture")
+    vi.spyOn(api, "json").mockResolvedValue({ ticket: "ticket" })
+    const sockets: FakeWebSocket[] = []
+    const client = new VoiceClient({
+      client: api,
+      agent: "substrate.reamde.dev/assistant/moss",
+      webSocketFactory: () => {
+        const socket = new FakeWebSocket()
+        sockets.push(socket)
+        queueMicrotask(() => socket.triggerOpen())
+        return socket as unknown as WebSocket
+      },
+      audioFactory: async () => ({
+        enqueuePCM16: vi.fn(),
+        flushPlayback: vi.fn(),
+        setMuted: vi.fn(),
+        stop: vi.fn().mockResolvedValue(undefined),
+      }),
+      onStateChange: vi.fn(),
+    })
+    await client.start()
+    const retryAt = "2026-12-19T00:00:00Z"
+    sockets[0].triggerMessage(
+      JSON.stringify({
+        type: "error",
+        fatal: true,
+        message: "Daily token limit",
+        code: "guard",
+        reason: "quota",
+        limitKind: "shared_tokens",
+        retryAt,
+      })
+    )
+    expect(client.getSnapshot()).toMatchObject({
+      phase: "error",
+      error: "Daily token limit",
+      errorReason: "quota",
+      limitKind: "shared_tokens",
+      retryAt,
+    })
+    await client.start()
+    expect(client.getSnapshot().limitKind).toBeUndefined()
+    expect(client.getSnapshot().retryAt).toBeUndefined()
+    expect(client.getSnapshot().errorReason).toBeUndefined()
+    await client.stop()
+  })
+
   it("mints a ticket, sends session.start, enforces epoch fence, and handles approvals", async () => {
     const fakeWS = new FakeWebSocket()
     const enqueued: number[] = []

@@ -15,11 +15,12 @@ import { NuqsAdapter } from "nuqs/adapters/tanstack-router"
 import { PageError } from "@/components/page-error"
 import { ShellOrLanding } from "@/components/site/shell-or-landing"
 import { LOCAL_AUTHORITY } from "@/lib/api/http"
-import { getRepository, hasSession } from "@/lib/api/session"
+import { getRepository, getTokenId, hasSession } from "@/lib/api/session"
 import { ActorPage } from "@/pages/actor"
 import { AgentPage } from "@/pages/agent"
 import { AgentsPage } from "@/pages/agents"
 import { AuthorityPage, PackagePage } from "@/pages/authority"
+import { ConnectPage } from "@/pages/connect"
 import { AuthorizePage } from "@/pages/authorize"
 import { ChangeRequestDetailPage } from "@/pages/change-request-detail"
 import { HomePage } from "@/pages/home"
@@ -58,7 +59,18 @@ import {
 import { OwnerNamePage } from "@/pages/owner-name"
 import { AssistantsPage } from "@/pages/assistants"
 
-const rootRoute = createRootRoute()
+const rootRoute = createRootRoute({
+  beforeLoad: ({ location }) => {
+    const owner = location.state.consoleToken
+    if (owner && owner !== getTokenId()) {
+      throw redirect({
+        to: hasSession() ? "/" : "/login",
+        replace: true,
+        search: {},
+      })
+    }
+  },
+})
 
 /** The authority the shipped samples are published under: an old Registry
  * address naming one is a sample to add from All data. */
@@ -162,6 +174,20 @@ export const authorizeRoute = createRoute({
     }
   },
   component: AuthorizePage,
+})
+
+export const connectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/connect/$id",
+  beforeLoad: ({ params }) => {
+    if (!hasSession()) {
+      throw redirect({
+        to: "/login",
+        search: { redirect: `/connect/${encodeURIComponent(params.id)}` },
+      })
+    }
+  },
+  component: ConnectPage,
 })
 
 /** The shell's gate. A signed-out reader goes to the sign-in, except at `/`
@@ -560,6 +586,7 @@ const routeTree = rootRoute.addChildren([
   loginRoute,
   registerRoute,
   authorizeRoute,
+  connectRoute,
   shellRoute.addChildren([
     homeRoute,
     changelogRoute,
@@ -620,6 +647,9 @@ export const router = createRouter({
 })
 
 declare module "@tanstack/react-router" {
+  interface HistoryState {
+    consoleToken?: string
+  }
   interface Register {
     router: typeof router
   }

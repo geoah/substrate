@@ -54,15 +54,12 @@ service as `SUBSTRATE_INVITE_CODE`, gates that door: with one set,
 `/register` and `/register/enroll` admit only a request that presents it, and
 a wrong one is `401 auth`. The code is compared in constant time.
 
-With no code configured the door reads none: anyone who can reach the
-substrate may register, a code sent anyway is ignored, and the boot log says
-so. That is the shape of the local substrate — `docker compose up` and every
-`mise run dev*` task run it — and the wrong one for anything else. There is
-no separate closed state: a substrate that has its user keeps strangers out
-with a code nobody is given. A deployment states which door it runs,
-unauthenticated, at `GET /.well-known/substrate/server.json`
-(`registration.inviteRequired`), and the console and `substratectl` read it
-before they ask anybody for a code.
+By default, with no code configured anyone who can reach the substrate
+may register. The operator can explicitly require a configured code or
+close registration entirely. When closed, both registration calls answer
+`403 forbidden` even with a valid code. Check `registration.closed` first,
+then `registration.inviteRequired` at `GET /.well-known/substrate/server.json`.
+See [operator settings](operations.md#the-invite-code).
 
 Users cannot see each other, and there is no admin user. The operator acts on
 the box, through
@@ -93,13 +90,24 @@ POST /register
        "repository": "ada.example.com", "identity": "ada.example.com"}
 ```
 
-A registration may skip the second factor instead: `"skipTotp": true` in
+By default a registration may skip the second factor with `"skipTotp": true` in
 place of `totpSecret` and `totpCode`, and no `/register/enroll` call before
 it. The account then signs in with its password alone until its owner turns a
 factor on ([below](#the-credential-and-the-password-factor-rule)). The skip
 is explicit: a registration that sends neither an enrollment nor `skipTotp` is
 refused `422`, so a client that lost its enrollment on the way does not create
 an account without one by accident.
+
+Where `registration.totpEnrollmentRequired` is true, a skip or missing enrollment
+gets `422 validation`. The server must verify a code from the candidate
+seed. The operator can [require a second factor](operations.md#requiring-a-second-factor)
+for existing accounts as well.
+
+New passwords take 8 to 1,024 Unicode code points. A password-only account
+needs **at least 15** when setting or changing a password, except on the
+local server with verification disabled. The server rejects repeated
+single characters and a small built-in list of common passwords. It checks
+the entire password locally. Existing passwords continue to verify.
 
 `identity` is the name the person signs in with, and the repository
 registration creates takes the same name unless the request names another in
@@ -322,11 +330,18 @@ repositories they may open.
 
 **There is no session concept beside the token.** A session _is_ a token
 record: the console holds one exactly like a script does, logging out revokes
-it, and there is no sessions table to reap. One consequence worth stating: a
-password change signs nothing out unless it asks to. Live tokens survive it,
-because a token is data access and the credential is the account; a change
-that sends `"signOutEverywhere": true` also
-[signs out everywhere](#signing-out-everywhere).
+it, and there is no sessions table to reap. By default a password change
+leaves tokens in place unless it sends `"signOutEverywhere": true`. A server
+with a [token lifetime limit](operations.md#limiting-token-lifetime) always
+[signs out everywhere](#signing-out-everywhere) on password change, even
+when the client omits that field or sends `false`.
+
+When TOTP is mandatory, the server checks the
+`totpVersion` of each token against the current version of the identity's
+factors. Only a registration or sign-in with both factors under that policy
+can establish this proof. A script or app token inherits the proof from the
+token that minted or approved it. Changing either factor invalidates the
+proof.
 
 Every failure (an unknown name, a wrong password, a wrong code) answers
 one identical `401 auth`, and the engine does the same password-hashing and
@@ -335,9 +350,10 @@ HMAC work on all three so timing is not an oracle either.
 Sign-in is two steps for an account with a second factor. A login with the
 right password and no code answers `401` with the code `totp_required`
 instead, and the client asks for the code and sends the login again with it.
-An account without a factor signs in at the first step, and a code it is sent
-is ignored. The `totp_required` answer comes only after the password
-verified, so a caller without the password learns nothing from it; a caller
+With optional enrollment, an account without a factor signs in at the
+first step. When TOTP is mandatory that account gets `401 auth` until
+[operator recovery](#losing-both-factors). The `totp_required` answer
+comes only after the password verified, so a caller without the password learns nothing from it; a caller
 with the password learns that it is right and that the account has a factor.
 The credential changes below answer a missing code the same way.
 
@@ -386,10 +402,9 @@ Five things follow from a token being a record:
   lookup that finds the token record, and the repository holding that record
   _is_ the request's repository
   ([0143](decisions/0143-a-token-has-full-access-to-its-repository-and-a-login-token-does-not-expire.md)).
-  It authenticates while the person it names may open that repository: one
-  a restore brought back naming a person this server does not hold is
-  refused until `user reset` gives the repository its person back
-  ([below](#losing-both-factors)). A change the server makes to who may open
+  The person it names must still be able to open that repository.
+  [Recovery after restore](#losing-both-factors) can restore that access.
+  Mandatory TOTP also requires the proof described above. A change the server makes to who may open
   a repository (a repository deleted, a person no actor names any more)
   holds every token of that repository to the table from before it commits
   until it is proved to have ended, so it takes effect at once; a change
@@ -428,15 +443,33 @@ Five things follow from a token being a record:
   revokes. The loader refuses a function or agent whose `permissions.writes`
   names `substrate.reamde.dev/core/token` or `/credential`, and a stored one
   quarantines its package at the next open.
-- **Expiry is optional and server-enforced.** A token past its `expiresAt`
-  fails authentication with an `auth` error, no revoke step needed. A token
-  without one lives until it is deleted. Login and registration mint theirs
-  without one, so a session lasts until it is signed out
+- **Expiry is server-enforced.** At `expiresAt` authentication fails with
+  an `auth` error, no revoke step needed. By default a token without an
+  expiry lives until deleted, and login and registration mint theirs
+  without one
   ([0143](decisions/0143-a-token-has-full-access-to-its-repository-and-a-login-token-does-not-expire.md)).
 - **They list and read like anything else.**
   `GET /api/v1/records?filter={"kinds":["substrate.reamde.dev/core/token"]}`
   is an ordinary list, and every mint and revocation is a row in the
   [changelog](changelog.md).
+
+With a positive [`SUBSTRATE_TOKEN_MAX_AGE`](operations.md#limiting-token-lifetime),
+every token expires at the earlier of its stored expiry and its creation
+time plus that age. This includes existing tokens. `GET /tokens` shows the
+effective deadline. The generic record API shows the stored property.
+New tokens also inherit the deadline of the token used to mint them or
+approve the app, including a full-access app or an assistant. Only a fresh
+sign-in starts a new interval. Revoking one token still ends just that token.
+
+Under this policy, scheduled actions and an agent's reads, writes, tool
+calls and model requests also check the tokens the work carries,
+including after the request ends.
+An expired or revoked token stops further work at those checks. Calls
+already sent can finish. Signing out leaves separately authorized provider
+connections in place. With the policy off, an existing schedule keeps its
+authorization across sign-in expiry. Revoking its token still stops it.
+An expired bearer cannot start a new authenticated request under either
+setting.
 
 Present one on every request under `/api`:
 
@@ -543,8 +576,7 @@ repository they may open, with each repository's tokens that name no person:
 | An app's, from the authorization flow | yes | A full token can approve an app, `full` access included, so the same reason holds. The app asks to be approved again. |
 
 This browser or script is one of them: after a sign out everywhere every
-client signs in again. Sign-in tokens still have no expiry; this is how they
-end at once.
+client signs in again. This works whether or not the tokens have an expiry.
 
 ```http
 POST /signout/everywhere
@@ -555,8 +587,9 @@ POST /signout/everywhere
 It takes both current factors in the body and refuses a bearer token, like
 the credential changes below: it is how a person takes the account back from
 a leaked token, so a token is no evidence for it. A password change does the
-same in the same request with `"signOutEverywhere": true`, because the code
-it carries is spent once; its answer carries `signedOut` too. Every open
+same in the same request with `"signOutEverywhere": true` or whenever the
+server limits token lifetime. The code is spent once and the response
+includes `signedOut` in either case. Every open
 stream of every ended token ends with an `auth` error as soon as the sign-out
 commits, and an export or a blob's bytes going out stop between two writes.
 Nothing a token set going before it mints afterwards: a token is minted
@@ -677,7 +710,7 @@ presented directly in the request body. A bearer token alone is refused —
 request with the right password and no code, on an account that has a factor,
 answers `401 totp_required`, as a login does.
 
-Turning a factor on, for an account registered without one, is the same two
+When enrollment is optional, turning a factor on uses the same two
 calls that replace one: `/totp/enroll` with the password and no code, then
 `/totp` with the password, the candidate seed and one code from it. The
 console's Settings offers it as **Turn on**. There is no call that turns a
@@ -704,33 +737,35 @@ lock, so two requests racing on one code cannot both win.
 
 ## Rate limits
 
-Registration, login and the credential endpoints are the substrate's
-unauthenticated write paths beside the [webhook door](api.md#webhooks), so they
-share one posture. Attempts are paced to
-one per five seconds, keyed by (client IP, repository) and by repository alone,
-under one global bucket of 32 attempts per five seconds for the whole
-substrate. One user action counts as one attempt
-even when it takes two requests: `/register/enroll` and `/register` share an
-attempt, so the pair goes through back to back while the next registration
-still waits out the interval. The peer address is the transport's,
-never a header's. A refusal is `429 rate_limited` with a `Retry-After`.
+Registration, login and the endpoints that check the person's credentials
+share a limit of one attempt per five seconds for each (client IP, identity)
+pair and for each identity across all addresses. A global bucket holds 32
+attempts and refills over five seconds. The two registration requests,
+`/register/enroll` and `/register`, each cost half an attempt. A refusal
+is `429 rate_limited` with a `Retry-After`. Failures never lock an account.
 
-There is no failure lockout: a
-lockout keyed off the caller is a denial-of-service lever rather than a
-defense, so pacing is all there is. The global bucket is the cost of that
-choice. A client that names a different repository on each attempt is held
-back by the global bucket alone, so a sustained flood from anywhere drains it,
-and every login, registration and credential change answers `429` until the
-flood stops. Behind the reverse proxy every caller has the proxy's address
-([TLS and the reverse proxy](operations.md#tls-and-the-reverse-proxy)), so
-no per-address limit could tell the flood from an honest login.
+By default the client address is the transport peer. A server can
+[trust specific proxies](operations.md#client-addresses-and-authentication-limits)
+to supply it. Independently, `SUBSTRATE_AUTH_PEER_LIMITS=true` adds two
+continuously refilling buckets for each client address.
 
-Each attempt runs argon2id at 64 MiB, an attempt naming a repository that
-does not exist included. The server runs at most one per two CPUs at once
-(between one and four) and queues the rest, so a burst of attempts costs
-latency, not memory.
+- Registration, login and credential checks share eight attempts across
+  identities per five seconds, within the global allowance.
+- Bearer authentication on the API, MCP and voice routes has 64 lookups
+  per five seconds. A lookup reserves a slot before reaching the service
+  and returns it immediately on success or a service error. An invalid
+  token spends the slot. When the bucket is empty, even a valid token
+  must wait for credit before the server can check it.
 
-Everything authenticated is unmetered.
+Clients sharing one address share these allowances. A distributed flood
+can still drain the global bucket, so keep protections at the ingress.
+
+Each password check runs argon2id at 64 MiB, even for an unknown identity.
+The server runs at most one per two CPUs at once (between one and four)
+and queues the rest to bound memory use.
+
+Once authenticated, requests remain subject to
+[`SUBSTRATE_REQUESTS_PER_PERSON`](operations.md#configuration).
 
 ## Actors are attribution, not authorization
 
@@ -765,7 +800,7 @@ A deployment states, unauthenticated at
 factor:
 
 ```json
-{ "registration": { "inviteRequired": false, "totpRequired": false } }
+{ "registration": { "closed": false, "inviteRequired": false, "totpRequired": false, "totpEnrollmentRequired": false } }
 ```
 
 The console and `substratectl` read it before they ask a person for anything,
@@ -786,9 +821,9 @@ seals a fresh password hash and seed on their identity and prints a fresh
 enrollment. It writes no repository, so the server keeps running. The data
 is untouched; the person gets new keys. Named by a repository nobody can sign
 in to (one restored without its sign-in), it gives that repository a person:
-the one its person's actor names, under the same id, so the tokens the
-directory carried authenticate again. A repository whose actor names a
-person this server already holds has that person, whom the boot let in:
+the one its person's actor names, under the same id. Tokens from before
+the reset can authenticate again unless TOTP is mandatory. A repository
+whose actor names a person this server already holds has that person, whom the boot let in:
 the reset is refused, names them, and makes no other.
 [Running a substrate](operations.md#operator-recovery) covers it.
 

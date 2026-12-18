@@ -98,3 +98,21 @@ func TestDiscoveryReportsInviteRequiredWithInviteCode(t *testing.T) {
 		t.Fatalf("discovery must report the invite code as required: %+v", doc["registration"])
 	}
 }
+
+func TestClosedRegistrationRefusesBothCalls(t *testing.T) {
+	for _, code := range []string{"", testInviteCode} {
+		env := newStubEnv(t, nil, func(c *Config) {
+			c.RegistrationClosed = true
+			c.InviteCode = code
+		})
+		rec := env.do(t, http.MethodGet, "/.well-known/substrate/server.json", "", nil)
+		doc := decodeJSON[discoveryDoc](t, rec)
+		if !doc.Registration.Closed || doc.Registration.InviteRequired {
+			t.Fatalf("closed registration = %+v", doc.Registration)
+		}
+		for _, path := range []string{registerEnrolPath, registerPath} {
+			rec := env.do(t, http.MethodPost, path, "", map[string]any{"identity": stubRepository, "inviteCode": code})
+			wantErrorCode(t, rec, http.StatusForbidden, codeForbidden)
+		}
+	}
+}

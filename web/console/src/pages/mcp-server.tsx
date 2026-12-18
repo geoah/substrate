@@ -208,6 +208,11 @@ function buildMCPPayload({
       auth.oauth = oauth
     }
     if (oauthClientSecret.trim()) {
+      if (!oauthClientId.trim() || !oauthTokenURL.trim()) {
+        throw new Error(
+          "Enter a client ID and token URL with the client secret."
+        )
+      }
       properties.oauthClientSecret = oauthClientSecret.trim()
     }
   } else if (authType === "bearer") {
@@ -1116,6 +1121,37 @@ function ConfiguredMCPServerView({
         timeoutSeconds,
         isCreate: false,
       })
+      if (
+        details.oauthTokenURLToConfirm &&
+        authType === "oauth2" &&
+        oauthTokenURL.trim() &&
+        !oauthClientSecret.trim()
+      ) {
+        if (
+          oauthTokenURL.trim() !== details.oauthTokenURLToConfirm ||
+          url.trim() !== details.url ||
+          transport !== details.transport ||
+          oauthClientId.trim() !== details.oauthClientId ||
+          oauthAuthorizeURL.trim() !== details.oauthAuthorizeURL ||
+          oauthScopesRaw !== joinPatterns(details.oauthScopes)
+        ) {
+          throw new Error(
+            "The settings differ from the saved grant. Check the token URL with your provider or enter a replacement client secret to reconnect."
+          )
+        }
+        // Preserve optional authentication fields and implicit defaults
+        // exactly, including fields the console doesn't edit.
+        const auth = record.properties.auth as Record<string, unknown>
+        properties.auth = {
+          ...auth,
+          oauth: {
+            ...(auth.oauth as Record<string, unknown>),
+            tokenURL: oauthTokenURL.trim(),
+          },
+        }
+        delete properties.preset
+        delete properties.transport
+      }
       return patchRecord(
         CORE_AUTHORITY,
         LLM_PACKAGE_NAME,
@@ -1460,7 +1496,7 @@ function ConfiguredMCPServerView({
         <SectionHead
           id="mcp-connection-edit"
           title="Connection & authentication"
-          hint="leave blank secret fields untouched to preserve saved credentials"
+          hint="Changing the URL, transport or authentication settings clears saved credentials. Enter replacement secrets here and reconnect OAuth if needed."
         />
         <form
           onSubmit={(e) => {
@@ -1556,7 +1592,7 @@ function ConfiguredMCPServerView({
                   autoComplete="new-password"
                   value={oauthClientSecret}
                   onChange={(e) => setOauthClientSecret(e.target.value)}
-                  placeholder="Leave blank to keep stored"
+                  placeholder="Enter a replacement secret"
                 />
               </div>
               <div className="space-y-1.5">
@@ -1570,6 +1606,13 @@ function ConfiguredMCPServerView({
               </div>
               <div className="space-y-1.5 sm:col-span-2">
                 <Label htmlFor="mcp-edit-token-url">Token URL</Label>
+                {details.oauthTokenURLToConfirm && (
+                  <p className="text-[12.5px] text-muted-foreground">
+                    To keep this connection, enter the token URL from your
+                    provider’s documentation and save without changing any other
+                    authentication settings. Leave the replacement secret blank.
+                  </p>
+                )}
                 <Input
                   id="mcp-edit-token-url"
                   value={oauthTokenURL}
@@ -1589,7 +1632,7 @@ function ConfiguredMCPServerView({
                 autoComplete="new-password"
                 value={bearerToken}
                 onChange={(e) => setBearerToken(e.target.value)}
-                placeholder="Leave blank to keep stored token"
+                placeholder="Enter a replacement token"
               />
             </div>
           )}
@@ -1610,7 +1653,7 @@ function ConfiguredMCPServerView({
                         [sh.name]: e.target.value,
                       }))
                     }
-                    placeholder="Leave all secret headers blank to keep stored credentials"
+                    placeholder="Enter a replacement value"
                   />
                 </div>
               ))}

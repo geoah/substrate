@@ -58,10 +58,11 @@ type Endpoints struct {
 }
 
 // State identifies the account record a flow is connecting: the repository
-// and the record path ride the signed state through the provider redirect. Nonce is the flow's one-time handle: the engine persists its hash
-// when the flow starts and consumes it atomically at the callback, so a signed
-// state — the callback's sole authentication — authorizes exactly one
-// completion inside its TTL, never a replay.
+// and the record path ride the signed state through the provider redirect.
+// The engine binds the nonce to a separate browser proof and consumes
+// that pair atomically.
+// A callback can stage a grant once. Only an authenticated confirmation
+// can activate it.
 type State struct {
 	// Kind is empty for provider accountconfig OAuth flows, or "mcp" for
 	// remote MCP server OAuth flows.
@@ -116,9 +117,11 @@ func (c *Client) now() time.Time {
 // provider. Built per call so the allowlist is read fresh, not frozen at
 // package init before a test's t.Setenv.
 func defaultClient() *http.Client {
+	tr := egress.Transport()
+	tr.Proxy = nil // The dial gate must see the destination itself.
 	return &http.Client{
 		Timeout:   callTimeout,
-		Transport: egress.Transport(),
+		Transport: tr,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return fmt.Errorf("oauthflow: refusing to follow a redirect to %s on a credential-bearing request", req.URL.Host)
 		},
@@ -126,10 +129,16 @@ func defaultClient() *http.Client {
 }
 
 func (c *Client) httpClient() *http.Client {
+	hc := defaultClient()
 	if c.HTTP != nil {
-		return c.HTTP
+		if c.HTTP.Transport != nil {
+			hc.Transport = c.HTTP.Transport
+		}
+		if c.HTTP.Timeout > 0 {
+			hc.Timeout = c.HTTP.Timeout
+		}
 	}
-	return defaultClient()
+	return hc
 }
 
 // config renders the oauth2 library's shape. The auth style is declared, not

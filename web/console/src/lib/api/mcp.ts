@@ -8,6 +8,7 @@ import {
   rootPath,
   seg,
 } from "./http"
+import { oauthStart } from "./oauth"
 import { recordsQueryOptions } from "./records"
 import type {
   MCPOAuthStart,
@@ -50,9 +51,10 @@ export function refreshMCPServer(id: string): Promise<MCPServerRefresh> {
 }
 
 export function startMCPOAuth(id: string): Promise<MCPOAuthStart> {
-  return request<MCPOAuthStart>(
-    "POST",
-    rootPath("mcp", "servers", id, "oauth", "start")
+  return oauthStart<MCPOAuthStart>(
+    rootPath("mcp", "servers", id, "oauth", "start"),
+    undefined,
+    (result) => result.authorizeURL
   )
 }
 

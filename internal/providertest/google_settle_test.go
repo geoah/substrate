@@ -19,7 +19,9 @@ import (
 	"time"
 
 	"github.com/geoah/substrate/internal/engine"
+	"github.com/geoah/substrate/internal/engine/enginetest"
 	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/testdb"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
@@ -100,7 +102,12 @@ func newGoogleFailing(t *testing.T) *googleFailing {
 	})
 	g.fake.serve(t, mux)
 
-	g.svc, g.ds = newCoreDataset(t, engine.WithOAuth("test-state-key", oauthCallback, g.fake.ts.Client()))
+	g.svc = newService(t, engine.WithOAuth("test-state-key", oauthCallback, g.fake.ts.Client()))
+	var err error
+	g.ds, err = enginetest.OAuthRepository(g.svc, testdb.Repository(t))
+	if err != nil {
+		t.Fatal(err)
+	}
 	install(t, g.ds, googleDir, func(docs []map[string]any) {
 		rewriteOAuthEndpoints(t, docs, g.fake.ts.URL, "https://accounts.google.com",
 			"https://oauth2.googleapis.com", "https://www.googleapis.com")
@@ -135,12 +142,18 @@ func (g *googleFailing) account(t *testing.T, id string, streams ...string) {
 // or a reconnect alike.
 func (g *googleFailing) connect(t *testing.T, id string) {
 	t.Helper()
-	consent, err := g.ds.StartOAuth(context.Background(), substrate.ActorPerson,
+	ctx, err := enginetest.OAuthSession(g.ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	consent, err := g.ds.StartOAuth(ctx, substrate.ActorPerson,
 		vocabulary.RecordPath(googleAccountKind, id))
 	if err != nil {
 		t.Fatalf("start the consent for %s: %v", id, err)
 	}
-	completeOAuth(t, g.svc, oauthState(t, consent), "code-123")
+	if _, err := enginetest.ConfirmOAuth(ctx, g.svc, g.ds, oauthState(t, consent), "code-123"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // edit is an owner edit of one account, which an open on-connect guard

@@ -150,6 +150,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import http.cookiejar
 import io
 import json
 import os
@@ -217,6 +218,18 @@ class API:
     def __init__(self, server: str, token: str):
         self.server = server.rstrip("/")
         self.token = token
+        # Browser and Go cookie jars treat loopback as a secure origin.
+        # Keep Python's test-only exception bound to this mock server.
+        origin = urllib.parse.urlsplit(self.server)
+        self.cookies = http.cookiejar.CookieJar()
+        if origin.scheme == "http" and origin.hostname in ("127.0.0.1", "localhost", "::1"):
+            class LoopbackPolicy(http.cookiejar.DefaultCookiePolicy):
+                def return_ok_secure(self, cookie, request):
+                    if (cookie.name.startswith("__Host-substrate-oauth-")
+                            and request.type == "http" and request.host == origin.netloc):
+                        return True
+                    return super().return_ok_secure(cookie, request)
+            self.cookies.set_policy(LoopbackPolicy())
 
     # Four agents share one dev substrate and any of them may restart it
     # under the others. A refused connection or a 503 is therefore a NORMAL
@@ -227,13 +240,16 @@ class API:
     def call(self, method: str, path: str, body=None, redirect=True, timeout=60):
         url = self.server + path if path.startswith("/") else path
         data = json.dumps(body).encode() if body is not None else None
-        opener = urllib.request.build_opener() if redirect else \
-            urllib.request.build_opener(_NoRedirect)
+        handlers = [] if redirect else [_NoRedirect]
+        if path.startswith("/"):
+            handlers.append(urllib.request.HTTPCookieProcessor(self.cookies))
+        opener = urllib.request.build_opener(*handlers)
         deadline = time.time() + self.RETRY_SECONDS
         announced = False
         while True:
             req = urllib.request.Request(url, data=data, method=method)
-            req.add_header("Authorization", "Bearer " + self.token)
+            if path.startswith("/") and not path.startswith("/api/v1/oauth/callback?"):
+                req.add_unredirected_header("Authorization", "Bearer " + self.token)
             if data:
                 req.add_header("Content-Type", "application/json")
             try:
@@ -1060,7 +1076,7 @@ def pending_work(props: dict) -> int:
 def connect_oauth(api: API, akind: str, account_id: str) -> None:
     """The host facility's round trip against the mock's stub. The account is
     named by its record path: oauth/start refuses a bare id (record 0102)."""
-    st, body, _ = api.call("POST", "/api/v1/oauth/start",
+    st, body, _ = api.call("POST", "/api/v1/oauth/start?pair=0",
                            {"record": "%s/%s" % (akind, account_id)})
     if st >= 400:
         die("oauth/start refused: %s\n"
@@ -1068,15 +1084,23 @@ def connect_oauth(api: API, akind: str, account_id: str) -> None:
             "key. If this bundle has no oauth2: block it is a TOKEN bundle: "
             "put \"auth\": \"token\" in e2e.json.)" % json.dumps(body)[:400])
     consent = body["url"]
-    print("    consent  %s" % consent[:110])
+    print("    consent at %s" % urllib.parse.urlsplit(consent).hostname)
     st, _, headers = api.call("GET", consent, redirect=False)
     location = headers.get("Location") or headers.get("location")
     if st != 302 or not location:
         die("the mock did not redirect the consent (%s)" % st)
-    st, _, _ = api.call("GET", location)
-    if st >= 400:
-        die("the substrate callback refused the code (%s) — the server log "
-            "holds the correlation id" % st)
+    callback = urllib.parse.urlsplit(location)
+    if callback.path != "/api/v1/oauth/callback":
+        die("unexpected callback path")
+    st, _, headers = api.call("GET", callback.path + "?" + callback.query, redirect=False)
+    page = urllib.parse.urlsplit(headers.get("Location") or headers.get("location") or "")
+    if st != 303 or not page.path.startswith("/connect/review-"):
+        die("the substrate callback refused the code (%s)" % st)
+    for action in ("review", "confirm"):
+        st, answer, _ = api.call("POST", "/api/v1/oauth/consent",
+                                 {"id": page.path.removeprefix("/connect/"), "action": action})
+        if st != 200 or answer.get("record") != "%s/%s" % (akind, account_id):
+            die("oauth/consent %s failed (%s)" % (action, st))
 
     props = wait_for(lambda: (lambda p: p if p.get("tokenStatus") == "connected"
                               else None)(account_props(api, akind, account_id)), 20)

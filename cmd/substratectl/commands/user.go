@@ -91,9 +91,10 @@ reset one. There is no self-serve recovery.
 to yet (restored without its sign-in) is named by its name or id instead, and
 gets a sign-in named after it, or --identity.
 
-You choose the new password; the substrate issues the new TOTP enrollment and
-prints it exactly once. Hand both over out of band — and tell the person to
-change the password once they are back in.
+Choose the new password. The substrate prints a new TOTP enrollment
+exactly once. Hand both over out of band and ask the person to replace
+both after signing in. Servers requiring TOTP reject tokens from before
+the reset. On other servers, sign out everywhere to revoke them.
 
 The server may keep running: the reset writes the sign-in, which no
 repository's history holds. The one exception is a repository whose history
@@ -142,7 +143,8 @@ the repository, and the reset asks for the server to be stopped first.
 			fmt.Fprintf(a.out, "the sign-in of %s is reset\n", name)
 			fmt.Fprintln(a.out, "  the password is the one you just typed; the old one no longer works")
 			a.printEnrollment(enrollment.URI, enrollment.Secret)
-			fmt.Fprintln(a.out, "  hand both over out of band; the person's tokens are untouched")
+			fmt.Fprintln(a.out, "  hand both over out of band and replace both after signing in")
+			fmt.Fprintln(a.out, "  servers requiring TOTP reject earlier tokens. Otherwise sign out everywhere to revoke them")
 			return nil
 		},
 	}

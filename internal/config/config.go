@@ -81,15 +81,11 @@ type Config struct {
 	Archive Archive
 	// Compaction is the compaction pass's (compaction.go).
 	Compaction Compaction
-	// InviteCode gates the ONE door into a fresh substrate: registering
-	// creates a repository and its user, and with a code set the door
-	// admits only a request that presents it. UNSET, THE DOOR READS NO CODE
-	// and anyone who can reach the substrate may register — the right shape
-	// for the laptop the README's quick start runs on, and the wrong one for
-	// anything else, so the boot says so. There is no closed state: a
-	// substrate that has its user keeps strangers out with a code nobody is
-	// given, and discovery reports `registration.inviteRequired` either way.
-	InviteCode string `envconfig:"SUBSTRATE_INVITE_CODE" default:""`
+	// Registration is open, invite or closed. Unset preserves the original
+	// gate: an invite code when configured, otherwise open.
+	Registration string `envconfig:"SUBSTRATE_REGISTRATION"`
+	InviteCode   string `envconfig:"SUBSTRATE_INVITE_CODE" default:""`
+	RequireTOTP  bool   `envconfig:"SUBSTRATE_REQUIRE_TOTP" default:"false"`
 
 	// ConversionCeiling bounds the live records one declaration change (a
 	// vocabulary apply, a provider upgrade, the boot upgrade) may rewrite in
@@ -115,6 +111,9 @@ type Config struct {
 	// `filter.orphaned` lists it, so the destructive half is something a
 	// deployment asks for by naming a window. A negative value is refused.
 	OrphanGrace time.Duration `envconfig:"SUBSTRATE_ORPHAN_GRACE" default:"0"`
+	// TokenMaxAge limits sign-ins and everything they mint or approve.
+	// A positive age also signs the person out everywhere on password change.
+	TokenMaxAge time.Duration `envconfig:"SUBSTRATE_TOKEN_MAX_AGE" default:"0"`
 
 	// TriggerInterval is the trigger dispatcher's tick: how often every
 	// repository is checked for a trigger due to run, so it bounds the delay
@@ -171,8 +170,7 @@ type Config struct {
 	// every day, where enrolling an authenticator to reach a throwaway
 	// repository is friction with nothing behind it. NEVER set it on a
 	// deployment anybody can reach: a leaked password is then the account.
-	// The seed is still minted and still stored, so turning it back off
-	// restores the factor the user enrolled.
+	// An existing enrollment survives the switch.
 	InsecureDisableTOTP bool `envconfig:"SUBSTRATE_INSECURE_DISABLE_TOTP" default:"false"`
 
 	// InsecureAuthorityDocs is a comma-separated list of `authority=path`:
@@ -253,15 +251,13 @@ type Config struct {
 	// agreed to it) turns it off.
 	MetricsAnonymize bool `envconfig:"SUBSTRATE_METRICS_ANONYMIZE" default:"true"`
 
-	// TrustedProxies lists the reverse proxies in front of the server, as
-	// comma-separated CIDRs or addresses. A request whose transport peer is
-	// one of them is paced by the client its X-Forwarded-For names (read
-	// from the right, past every listed hop) rather than by the proxy, so
-	// the per-address paces on login, webhooks and app sign-in do not lump
-	// every client together. Empty, the default, reads no forwarded header:
-	// a header a client can send cannot name the client. List only proxies
-	// that overwrite or append to X-Forwarded-For.
-	TrustedProxies string `envconfig:"SUBSTRATE_TRUSTED_PROXIES" default:""`
+	// Earlier servers parsed and logged TrustedProxies but never used it.
+	// An upgrade must not start trusting headers on the strength of that list.
+	TrustedProxies    string `envconfig:"SUBSTRATE_TRUSTED_PROXIES" default:""`
+	TrustForwardedFor bool   `envconfig:"SUBSTRATE_TRUST_FORWARDED_FOR" default:"false"`
+	// AuthPeerLimits is a separate choice because clients can share an
+	// address even when the proxy reports it correctly.
+	AuthPeerLimits bool `envconfig:"SUBSTRATE_AUTH_PEER_LIMITS" default:"false"`
 
 	// There is NO LLM configuration here. Completions and embeddings alike are
 	// bought through a repository's own llm/provider records, which carry the
@@ -295,6 +291,27 @@ const MinArchiveBytesPerSecond int64 = 64 << 10
 // console URL without a scheme) or fail only after the boot (a port the
 // listener cannot take) is refused here too, naming the variable.
 func (c Config) Validate() error {
+	if c.RequireTOTP && c.InsecureDisableTOTP {
+		return errors.New("SUBSTRATE_REQUIRE_TOTP and SUBSTRATE_INSECURE_DISABLE_TOTP cannot both be true")
+	}
+	switch c.Registration {
+	case "closed":
+		// Closing registration takes precedence even during code rotation.
+	case "invite":
+		if strings.TrimSpace(c.InviteCode) == "" {
+			return errors.New("SUBSTRATE_REGISTRATION=invite requires SUBSTRATE_INVITE_CODE")
+		}
+	case "open":
+		if c.InviteCode != "" {
+			return errors.New("SUBSTRATE_REGISTRATION=open conflicts with SUBSTRATE_INVITE_CODE")
+		}
+	case "":
+		if c.RequireTOTP && strings.TrimSpace(c.InviteCode) == "" {
+			return errors.New("with SUBSTRATE_REQUIRE_TOTP and no invite code, set SUBSTRATE_REGISTRATION to closed or explicitly open")
+		}
+	default:
+		return errors.New("SUBSTRATE_REGISTRATION must be closed, invite or open")
+	}
 	if c.OutsideCode != "" && c.OutsideCode != "allow" && c.OutsideCode != "refuse" {
 		return fmt.Errorf("SUBSTRATE_OUTSIDE_CODE must be allow or refuse")
 	}
@@ -315,6 +332,9 @@ func (c Config) Validate() error {
 	}
 	if c.OrphanGrace < 0 {
 		return errors.New("SUBSTRATE_ORPHAN_GRACE must not be negative: unset or 0 collects no orphans, and a positive duration (168h) is the window a marked record waits out before the sweep takes it")
+	}
+	if c.TokenMaxAge < 0 {
+		return errors.New("SUBSTRATE_TOKEN_MAX_AGE must be a positive duration such as 12h, or 0 for no server limit")
 	}
 	if c.TriggerInterval <= 0 {
 		return fmt.Errorf("SUBSTRATE_TRIGGER_INTERVAL is %s: it is how often the trigger dispatcher checks every repository for a delivery due, and it must be a positive duration (5s is the default)", c.TriggerInterval)
@@ -363,11 +383,22 @@ func (c Config) Validate() error {
 	return ValidateCredentialKey(c.CredentialKey)
 }
 
-// TrustedProxyPrefixes parses SUBSTRATE_TRUSTED_PROXIES (peer.ParseTrusted):
-// each entry is a CIDR (`10.42.0.0/16`) or one address, which stands for
-// itself alone.
+// TrustedProxyPrefixes returns only the proxies the API may trust. Keep
+// validating the list even when it is inactive, as earlier servers did.
 func (c Config) TrustedProxyPrefixes() ([]netip.Prefix, error) {
-	return peer.ParseTrusted(c.TrustedProxies)
+	prefixes, err := peer.ParseTrusted(c.TrustedProxies)
+	if err != nil || !c.TrustForwardedFor {
+		return nil, err
+	}
+	if len(prefixes) == 0 {
+		return nil, errors.New("SUBSTRATE_TRUST_FORWARDED_FOR requires at least one proxy address or CIDR in SUBSTRATE_TRUSTED_PROXIES")
+	}
+	for _, p := range prefixes {
+		if p.Bits() == 0 {
+			return nil, fmt.Errorf("SUBSTRATE_TRUSTED_PROXIES cannot trust every address (%s) with SUBSTRATE_TRUST_FORWARDED_FOR enabled", p)
+		}
+	}
+	return prefixes, nil
 }
 
 // AuthorityDocs parses SUBSTRATE_INSECURE_AUTHORITY_DOCS into authority and

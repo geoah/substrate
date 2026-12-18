@@ -222,6 +222,12 @@ func TestEnvironmentOwnerBoundaries(t *testing.T) {
 	if err := patch(vocabulary.KindLLMMCPServer, "demo", map[string]any{"grantBinding": previous}); err == nil || live() {
 		t.Fatalf("caller could replay a prior binding: %v", err)
 	}
+	if err := patch(vocabulary.KindLLMMCPServer, "demo", map[string]any{"authToken": "replacement"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ds.RefreshMCPServer(ctx, substrate.ActorPerson, "demo"); err != nil || live() {
+		t.Fatalf("reconnecting without a new grant: %v", err)
+	}
 	if err := patch(vocabulary.KindLLMGrant, "kitchen", map[string]any{"binding": reviewedConnection(t, ds)}); err != nil || !live() {
 		t.Fatalf("explicit renewal: %v", err)
 	}
@@ -242,7 +248,7 @@ func TestConnectionGrantBindingChangesWithConsent(t *testing.T) {
 	}
 	refresh := func(consent, token string) string {
 		t.Helper()
-		if err := ds.patchMCPServerSystem(t.Context(), ref, map[string]any{
+		if err := ds.patchTestMCPServer(t.Context(), ref, map[string]any{
 			"oauthSession":     map[string]any{"grantId": consent},
 			"oauthAccessToken": token,
 		}); err != nil {
@@ -531,7 +537,7 @@ func TestConnectionGrantUsesLiteralRemoteName(t *testing.T) {
 	const agent = mcpTestPackage + "/helper"
 	name := "issues.list." + strings.Repeat("detail", 12)
 	ref := eref{Kind: vocabulary.KindLLMMCPServer, ID: "demo"}
-	if err := ds.patchMCPServerSystem(ctx, ref, map[string]any{"discoveredTools": []any{map[string]any{"name": name, "readOnlyHint": true}}}); err != nil {
+	if err := ds.patchTestMCPServer(ctx, ref, map[string]any{"discoveredTools": []any{map[string]any{"name": name, "readOnlyHint": true}}}); err != nil {
 		t.Fatal(err)
 	}
 	mustPatchInternal(t, ds, ref.Kind, ref.ID, map[string]any{"requireGrant": true})

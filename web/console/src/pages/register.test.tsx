@@ -66,7 +66,9 @@ vi.mock("@/router", () => ({
  * after the reader has already submitted the first step. */
 const policy = vi.hoisted(() => ({
   inviteRequired: true,
+  closed: false,
   totpRequired: true,
+  totpEnrollmentRequired: false,
   /** The host the server completes a short name under: jsdom's own. */
   nameHost: "localhost",
   live: false,
@@ -121,7 +123,7 @@ const PASSWORD = "correct horse battery"
 
 /** Step one now collects the password too, BEFORE the QR is revealed — a
  * password manager saves the new login first, then attaches the OTP. */
-async function enroll() {
+async function enroll(password = PASSWORD) {
   fireEvent.change(screen.getByLabelText("Invite code"), {
     target: { value: "INV-1" },
   })
@@ -129,10 +131,10 @@ async function enroll() {
     target: { value: "geoah" },
   })
   fireEvent.change(screen.getByLabelText("Password"), {
-    target: { value: PASSWORD },
+    target: { value: password },
   })
   fireEvent.change(screen.getByLabelText("Confirm password"), {
-    target: { value: PASSWORD },
+    target: { value: password },
   })
   fireEvent.click(screen.getByRole("button", { name: "Continue" }))
   await screen.findByText("SEED")
@@ -171,6 +173,8 @@ describe("RegisterPage", () => {
     navigate.mockClear()
     policy.inviteRequired = true
     policy.totpRequired = true
+    policy.closed = false
+    policy.totpEnrollmentRequired = false
     policy.nameHost = "localhost"
     policy.live = false
     policy.features = []
@@ -436,6 +440,36 @@ describe("RegisterPage", () => {
       totpCode: "123456",
       label: "console",
     })
+  })
+
+  it("shows only a sign-in link when registration is closed", () => {
+    policy.closed = true
+    render(<RegisterPage />)
+    expect(screen.getByRole("link", { name: "Sign in" })).toBeTruthy()
+    expect(screen.queryByLabelText("Password")).toBeNull()
+  })
+
+  it("requires a code when the server mandates enrollment", async () => {
+    policy.totpEnrollmentRequired = true
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, ENROLLMENT))
+    render(<RegisterPage />)
+    await enroll()
+    expect(
+      screen.queryByRole("button", { name: "Skip two-factor for now" })
+    ).toBeNull()
+    expect(screen.getByLabelText("One-time code")).toBeTruthy()
+  })
+
+  it("counts code points when deciding if an optional enrollment can be skipped", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, ENROLLMENT))
+    render(<RegisterPage />)
+    await enroll("🦊🐻🐱🐶🐢🐬🐟🐨")
+    expect(
+      screen
+        .getByRole("button", { name: "Skip two-factor for now" })
+        .hasAttribute("disabled")
+    ).toBe(true)
+    expect(screen.getByText(/at least 15 characters/)).toBeTruthy()
   })
 
   it("skips the second factor from the authenticator step, sending no seed", async () => {

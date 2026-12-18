@@ -28,11 +28,10 @@ func init() {
 			"entry count; the stop's last archive pass leaves the archive at that head, every line of it held "+
 			"to the table; the next write lands at head+1.",
 		xoCaseRestart)
-	registerCase(920, "OPR-03", "`user reset` re-keys the sign-in and leaves the tokens",
+	registerCase(920, "OPR-03", "`user reset` re-keys the sign-in",
 		"`user reset` runs beside the running server, because a person's sign-in is no repository's "+
 			"history (decision 0274): it writes a new password and TOTP seed, after which the old password "+
-			"is a 401, the new one logs in at once, and the tokens minted before the reset still "+
-			"authenticate.",
+			"is a 401 and the new one logs in at once.",
 		xoCaseUserReset)
 }
 
@@ -236,7 +235,8 @@ func xoCaseUserReset(c *C) {
 		c.skipf("%s, %s and %s are not all set, and `user reset` seals the new factors under the credential key", envCtl, envDSN, envCredKey)
 		return
 	}
-	_, totp := xaDoor(c)
+	policy := xaDoor(c)
+	totp := policy.verifiesCodes()
 	newPassword := "e2e-reset-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 
 	// Beside the running server: the reset writes the person's sign-in,
@@ -250,7 +250,7 @@ func xoCaseUserReset(c *C) {
 		}
 	}
 	c.requiref(seed != "", "the reset printed no TOTP seed: %s", xoRedact(out))
-	c.requiref(strings.Contains(out, "the person's tokens are untouched"), "the reset does not say what it did to the tokens: %s", xoRedact(out))
+	c.requiref(strings.Contains(out, "servers requiring TOTP reject earlier tokens"), "the reset does not say what it did to the tokens: %s", xoRedact(out))
 	// The credentials move the moment the reset lands, so the report prints
 	// the ones that work even if the start below fails.
 	oldPassword, oldSeed, oldLast := r.password, r.totpSecret, r.lastStep
@@ -298,6 +298,11 @@ func xoCaseUserReset(c *C) {
 	c.stepf("`/login` with the reset password minted a token that authenticates")
 
 	status, _ = c.do(http.MethodGet, "/tokens", nil, nil)
+	if policy.mandatory() {
+		c.requiref(status == http.StatusUnauthorized, "the old token answered %d after the reset, want 401", status)
+		r.token = minted.Secret
+		return
+	}
 	c.requiref(status == http.StatusOK, "the run's token, minted at registration, answered %d after the reset, want 200", status)
 	c.stepf("the run's own token, minted before the reset, still authenticates: a reset re-keys the factors and leaves the tokens")
 }

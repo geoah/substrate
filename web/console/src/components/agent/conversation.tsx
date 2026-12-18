@@ -85,6 +85,13 @@ import { Callout } from "@/components/ui/callout"
 import { Spinner } from "@/components/ui/spinner"
 import { useLiveRecords } from "@/hooks/use-live-records"
 import { useModelKeys } from "@/hooks/use-model-keys"
+import { useNow } from "@/hooks/use-now"
+import {
+  allowanceFields,
+  allowanceReset,
+  allowanceWords,
+  type AllowanceLimit,
+} from "@/lib/allowance"
 import {
   agentName,
   examplePrompts,
@@ -179,6 +186,7 @@ import {
   modelAvailable,
   modelFacts,
   rowName,
+  threadRuns,
 } from "@/lib/llm-models"
 import { splitRecordPath } from "@/lib/record-path"
 import { accountViewsOf } from "@/lib/sync"
@@ -191,7 +199,7 @@ import {
   INITIAL_VOICE_SNAPSHOT,
   type VoiceClientSnapshot,
 } from "@substrate/client"
-import { getToken } from "@/lib/api/session"
+import { sessionRequest } from "@/lib/api/session"
 import { CopyButton } from "@/components/identity/copy-button"
 import {
   addUnsent,
@@ -261,7 +269,7 @@ const UNFINISHED_TONES: Record<
 
 /** A failure a stream reported before the thread's record caught up: the
  * server's words, and the cause where the turn itself failed. */
-interface TurnFailure {
+interface TurnFailure extends AllowanceLimit {
   message: string
   cause?: string
   retryAfter?: number
@@ -275,6 +283,7 @@ function failureOf(err: Error): TurnFailure {
     ? {
         message: err.message,
         cause: err.turnCause,
+        ...allowanceFields(err),
         ...(err.retryAfter ? { retryAfter: err.retryAfter } : {}),
         at: Date.now(),
       }
@@ -387,6 +396,37 @@ function UnfinishedNote({
   )
 }
 
+/** A refusal before a turn opened, or when starting live voice. The
+ * composer already offers the retry, and no thread may exist to continue. */
+function AllowanceNote({
+  limit,
+  provider,
+}: {
+  limit: AllowanceLimit
+  provider?: string
+}) {
+  const { title, detail, retry } = allowanceWords(limit, useNow(60_000))
+  return (
+    <>
+      <p className="font-medium">{title}</p>
+      <p>{detail}</p>
+      {!retry && (
+        <div>
+          {provider ? (
+            <AddKeyButton providerId={provider} />
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              render={<Link to="/providers">Add your own key</Link>}
+            />
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
 /** What became of a send that started no turn. */
 function OutcomeNote({
   outcome,
@@ -401,7 +441,7 @@ function OutcomeNote({
   /** Why it can't be sent now, as the composer says it. */
   blocked?: string
 }) {
-  const { kind, reason, message, restored } = outcome
+  const { kind, reason, message, restored, allowance } = outcome
   const lead =
     kind === "refused"
       ? `Your message wasn’t sent. ${restored ? "It was put back in the box below, and a copy is here." : "A copy is here."}`
@@ -410,15 +450,20 @@ function OutcomeNote({
         : "The server didn’t answer, so your message may not have arrived. Look for it in the chat, or for a new chat in the chat list, before sending it again. It is below, to copy."
   return (
     <Callout
-      tone={kind === "refused" ? "bad" : "warn"}
+      tone={kind === "refused" && !allowance ? "bad" : "warn"}
       role="alert"
       className="flex flex-col gap-1.5"
     >
+      {allowance && (
+        <AllowanceNote limit={allowance} provider={allowance.provider} />
+      )}
       <p>{lead}</p>
-      <p className="text-muted-foreground">
-        {kind === "refused" ? "The server said: " : "What failed: "}
-        {reason}
-      </p>
+      {!allowance && (
+        <p className="text-muted-foreground">
+          {kind === "refused" ? "The server said: " : "What failed: "}
+          {reason}
+        </p>
+      )}
       {/* Always the saved copy: the composer may have been cleared since
           (switching chats clears it). */}
       <div className="flex items-start gap-2">
@@ -780,7 +825,7 @@ export function Conversation({
     [repliesInWords, replying]
   )
   // A continue the server refused, in the server's words.
-  const [goOnError, setGoOnError] = useState<string | null>(null)
+  const [goOnError, setGoOnError] = useState<ApiError | null>(null)
   // The settle whose re-read outlived RELOAD_WAIT_MS.
   const [slowFor, setSlowFor] = useState(0)
   // A turn no client can stream holds the thread (a triggered run): the page
@@ -1243,12 +1288,14 @@ export function Conversation({
       return
     }
     if (!agentId) return
+    const session = sessionRequest()
     await voiceClientRef.current?.stop()
+    if (!session.active()) return
     voiceThreadRef.current = current
     const vc = new VoiceClient({
       client: new SubstrateClient(
         window.location.origin,
-        getToken() ?? undefined
+        session.token ?? undefined
       ),
       agent: agentId,
       threadId: current || undefined,
@@ -1412,6 +1459,17 @@ export function Conversation({
       case "done":
         if (ev.result) {
           resultRef.current = ev.result
+          if (
+            ev.result.status === "error" &&
+            ev.result.cause === "allowance_spent"
+          ) {
+            setError({
+              cause: ev.result.cause,
+              message: ev.result.reason ?? "",
+              ...allowanceFields(ev.result),
+              at: Date.now(),
+            })
+          }
           update(settleMentions(liveRef.current, ev.result.mentions))
         }
         break
@@ -1623,6 +1681,19 @@ export function Conversation({
     onDraft(message)
     setEffort(sentEffort)
     return true
+  }
+
+  function refusedAllowance(
+    err: ApiError,
+    model?: string
+  ): Unsent["allowance"] {
+    if (err.reason !== "quota") return undefined
+    const provider = model
+      ? chooseRunsOn([model], sessionRunCtx).chosen?.facts?.row
+      : typeof threadRecord?.properties.provider === "string"
+        ? threadRecord.properties.provider
+        : agent && threadRuns(agent, threadRecord, current, sessionRunCtx).row
+    return { ...allowanceFields(err), provider }
   }
 
   // What a stream's `idle` line means for the page: no chat turn runs on the
@@ -1935,6 +2006,7 @@ export function Conversation({
           addUnsent(sentKey, {
             kind: "refused",
             reason: refusalWords(err),
+            allowance: refusedAllowance(err, sentModel),
             message,
             restored: giveBack(message, sentEffort),
           })
@@ -2046,6 +2118,7 @@ export function Conversation({
             addUnsent(sentKey, {
               kind: "refused",
               reason: err.message,
+              allowance: refusedAllowance(err),
               message,
               restored: giveBack(message),
             })
@@ -2111,7 +2184,7 @@ export function Conversation({
         setStopping(false)
         // The thread moved on since the page read it: read it again.
         void client.invalidateQueries({ queryKey: ["records"] })
-        if (err.reason !== "nothing_to_continue") setGoOnError(err.message)
+        if (err.reason !== "nothing_to_continue") setGoOnError(err)
       },
       onDone: () => {
         if (run !== runRef.current) return
@@ -2128,18 +2201,26 @@ export function Conversation({
       ? agent.properties.description
       : ""
   const name = agentId ? agentName(agentId) : "an agent"
-  // A provider's wait counts down while its note shows, and is gone once it
-  // is over: the clock ticks only while there is a wait left to show.
+  // A provider's wait counts down. A daily limit needs a single wake-up
+  // at the reset so an open chat can offer Try again.
+  const refusedLimit = goOnError && refusedAllowance(goOnError)
+  const reset = allowanceReset(
+    refusedLimit?.retryAt ?? error?.retryAt ?? threadRecord?.properties.retryAt
+  )
   const waiting =
     (threadRecord ? threadWaitLeft(threadRecord, now) : undefined) ??
     (error?.retryAfter
       ? waitLeft({ status: "error", ...error, finishedAt: error.at }, now)
       : undefined)
   useEffect(() => {
-    if (waiting === undefined) return
-    const timer = setTimeout(() => setNow(Date.now()), 1000)
+    if (waiting === undefined && (reset === undefined || reset <= now)) return
+    const delay =
+      waiting === undefined && reset !== undefined
+        ? Math.min(reset - Date.now(), 86_400_000)
+        : 1000
+    const timer = setTimeout(() => setNow(Date.now()), delay)
     return () => clearTimeout(timer)
-  }, [waiting, now])
+  }, [waiting, now, reset])
   // The thread's last turn, when it ended before it finished. Read off the
   // stored thread, so a reload says it too, and only once nothing runs.
   const unfinished =
@@ -2159,6 +2240,7 @@ export function Conversation({
             cause: error.cause,
             reason: error.message,
             retryAfter: error.retryAfter,
+            ...allowanceFields(error),
             finishedAt: error.at,
             provider:
               typeof threadRecord?.properties.provider === "string"
@@ -2187,7 +2269,14 @@ export function Conversation({
   // A turn that was stopped, failed or ran out of room may have left a
   // message unread, one sent while it ran: the note says so, and that going
   // on reads it.
-  const ended = unfinished ?? reported
+  const ended =
+    refusedLimit && !busy
+      ? turnOutcome(
+          { status: "error", cause: "allowance_spent", ...refusedLimit },
+          name,
+          now
+        )
+      : (unfinished ?? reported)
   const outcome =
     ended && !ended.detail && !busy && hasUnansweredMessage(everyRow)
       ? { ...ended, detail: unreadMessageNote(ended.action) }
@@ -2331,9 +2420,17 @@ export function Conversation({
           </Button>
         </div>
       )}
-      {voiceSnap.phase === "error" && voiceSnap.error && (
-        <Callout tone="bad">{voiceSnap.error}</Callout>
-      )}
+      {voiceSnap.phase === "error" &&
+        (voiceSnap.errorReason === "quota" ? (
+          <Callout tone="warn" role="alert" className="flex flex-col gap-1.5">
+            <AllowanceNote
+              limit={voiceSnap}
+              provider={voiceSnap.provider ?? voiceCap?.provider}
+            />
+          </Callout>
+        ) : (
+          voiceSnap.error && <Callout tone="bad">{voiceSnap.error}</Callout>
+        ))}
       {resending && (
         <p role="status" className="text-sm text-muted-foreground">
           The server didn’t answer. Sending your message again…
@@ -2617,9 +2714,9 @@ export function Conversation({
                     agent={agent}
                   />
                 )}
-                {goOnError && outcome && (
+                {goOnError && !refusedLimit && outcome && (
                   <Callout tone="bad">
-                    That didn’t start. The server said: {goOnError}
+                    That didn’t start. The server said: {goOnError.message}
                   </Callout>
                 )}
                 {sendFailureNotes}

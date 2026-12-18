@@ -291,6 +291,9 @@ func (ds *dataset) runJob(bg context.Context, j *agentJob, jl *agentLoop, p *pen
 // run that started it may have released its own. A panic is the job's
 // failure, so the row still ends.
 func (ds *dataset) runJobCall(ctx context.Context, jl *agentLoop, p *pendingJob) (out string, ok bool) {
+	if err := ds.checkRunTokens(ctx); err != nil {
+		return toolError(err.Error()), false
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			ds.svc.log.Error("substrate: a background job panicked", "thread", jl.threadID, "panic", fmt.Sprint(r))

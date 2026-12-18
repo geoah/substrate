@@ -789,7 +789,10 @@ function TriggerProgress({ status }: { status?: TriggerStatus }) {
       data-slot="trigger-progress"
       className={cn(
         "tabular-nums",
-        (status.lag ?? 0) > 0 || status.parked > 0 || status.error
+        (status.lag ?? 0) > 0 ||
+          status.parked > 0 ||
+          status.error ||
+          status.held
           ? "text-warning"
           : "text-faint"
       )}

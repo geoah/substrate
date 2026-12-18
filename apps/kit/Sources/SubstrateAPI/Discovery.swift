@@ -183,22 +183,27 @@ public struct Discovery: Codable, Hashable, Sendable {
         }
     }
 
-    /// What the register and login doors ask for. Absent reads as asked:
-    /// a form that offers a field the server ignores costs a person less
-    /// than one that hides a field the server wants.
+    /// totpRequired reports verification for enrolled people. Discovery
+    /// revision 5 adds a separate flag for mandatory enrollment.
     public struct Registration: Codable, Hashable, Sendable {
+        public var closed: Bool?
         public var inviteRequired: Bool
         public var totpRequired: Bool
+        public var totpEnrollmentRequired: Bool?
 
-        public init(inviteRequired: Bool = true, totpRequired: Bool = true) {
+        public init(inviteRequired: Bool = true, totpRequired: Bool = true, closed: Bool? = nil, totpEnrollmentRequired: Bool? = nil) {
+            self.closed = closed
             self.inviteRequired = inviteRequired
             self.totpRequired = totpRequired
+            self.totpEnrollmentRequired = totpEnrollmentRequired
         }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            closed = c.value(.closed, or: nil)
             inviteRequired = c.value(.inviteRequired, or: true)
             totpRequired = c.value(.totpRequired, or: true)
+            totpEnrollmentRequired = c.value(.totpEnrollmentRequired, or: nil)
         }
     }
 

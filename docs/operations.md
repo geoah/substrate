@@ -253,7 +253,9 @@ boot.
 | `WEB_DIR`                      | —                                      | The built console, served at `/`. Empty disables static serving.                                          |
 | `SUBSTRATE_SITE_DIR`           | unset (no site)                        | An absolute path to a site directory: a `site.yaml` naming the brand the console's sign-in, register and landing pages show, and files served at `/site/`. An invalid `site.yaml` refuses the boot, naming the problem. See [a site for the deployment](#a-site-for-the-deployment). |
 | `SUBSTRATE_OPERATOR_DEFAULTS`  | unset (no operator defaults)           | An absolute path to the operator defaults file: the LLM providers, embeddings, provider function keys and speech-to-text vendors the operator pays for on behalf of every repository, and the daily allowance bounding them. It may not sit inside `SUBSTRATE_SITE_DIR`. An invalid file refuses the boot, naming the problem. See [operator defaults](#operator-defaults). |
-| `SUBSTRATE_INVITE_CODE`        | — (unset: registration asks for no code) | Gates registration. **Set it before anyone else can reach the port.** See below.                            |
+| `SUBSTRATE_REGISTRATION` | unset | `closed`, `invite` or `open`. Unset follows the invite code. [Choosing a registration policy](#the-invite-code). |
+| `SUBSTRATE_INVITE_CODE` | unset | Shared registration code. Required for `invite`. |
+| `SUBSTRATE_REQUIRE_TOTP` | `false` | Require a verified authenticator for every person and reject tokens without a current proof. [Rollout and recovery](#requiring-a-second-factor). |
 | `SUBSTRATE_DATA_ROOT`          | required                               | The directory that holds what Postgres does not: `repositories/<id>/` with each repository's blob bytes and webhook spool, and, unless `SUBSTRATE_ARCHIVE` names another place, the archive under `archive/`. See [the repository directory](#the-repository-directory). It must be an absolute path, it must outlive the container, and a host without one refuses to boot, naming the variable. |
 | `SUBSTRATE_ARCHIVE`            | unset: `<SUBSTRATE_DATA_ROOT>/archive` | Where each repository is copied after its writes commit ([the archive](#the-archive)): unset is a directory under the data root; an absolute path is that directory; `s3://<bucket>[/<prefix>]` is a bucket of an S3-compatible service, reached with the `SUBSTRATE_ARCHIVE_S3_*` settings below; `off` writes no archive, so back Postgres up. Any other value refuses the boot, naming the variable. No request is made at boot: a store that cannot be reached is a delay the server reports, never a boot that fails. |
 | `SUBSTRATE_ARCHIVE_INTERVAL`   | `10s`                                  | How often each repository's archive pass runs: with the store answering, the longest a confirmed write waits before it is in the archive. A positive duration. |
@@ -267,6 +269,7 @@ boot.
 | `SUBSTRATE_REPOSITORY_CONNECTIONS` | `16`                            | The Postgres connections every repository of the process shares, however many repositories it has opened. One repository takes at most half of them, and never more than eight, so two busy repositories cannot take the whole pool. A process holds at most this cap plus 12 more: 4 for the admin pool, 5 for the maintenance pool, 2 for repository migrations running at once (each dials a connection of its own) and 1 for a commit-time catch-up after a foreign writer. The default therefore holds a process to 16 + 12 = 28. Keep the cap plus 12, for every process on the database, under the cluster's `max_connections`. At least 4; a lower value refuses the boot, naming the variable. |
 | `SUBSTRATE_ARCHIVE_BYTES_PER_SECOND` | `8388608`                       | The most bytes per second the process's archive passes copy, over every repository together ([the archive](#the-archive)). A pass encodes and checksums every line it copies, one core busy for as long as the bytes last, so the default, 8 MiB, keeps it under half a core on a four-core arm64 box, where the first pass over a 27 GB history takes about an hour; the passes also pause while any function or agent runs, whatever the cap, for at most 30 s at a time. `0` removes the cap; a negative value, or one above `0` and below `65536`, refuses the boot, naming the variable. |
 | `SUBSTRATE_CONVERSION_CEILING` | `10000`                                | The most live records one declaration change (a vocabulary apply, a provider upgrade, the boot upgrade) may rewrite in its transaction ([vocabulary evolution](vocabulary.md#backfilling-and-remapping)). A plan above it is refused and the previews list the refusal; `0` removes the ceiling. |
+| `SUBSTRATE_TOKEN_MAX_AGE` | `0` (no server limit) | A positive duration such as `12h` limits existing and new bearer tokens, bounds delegation by the approving token's deadline and signs the person out everywhere on password change. A negative or malformed duration refuses startup. See [limiting token lifetime](#limiting-token-lifetime). |
 | `SUBSTRATE_ORPHAN_GRACE`       | — (unset: nothing is collected)        | Turns the GC sweep's **orphan collection** on, and sets the window a marked record waits out first (`168h`, `720h`). A mapping target with no live source, nothing above the machine tier holding a property, and nothing live pointing at it is tombstoned once its mark is older than this. Unset or `0` collects nothing, which is the default: the mark is derived either way and `filter.orphaned` lists it. See [collecting orphaned mapping targets](#collecting-orphaned-mapping-targets). |
 | `SUBSTRATE_TRIGGER_INTERVAL`   | `5s`                                   | How often the trigger dispatcher checks every repository for a delivery due, so the longest a record write waits for the trigger it fires. Each tick lists the repositories and runs one pass per idle repository, at most eight passes at once; a host with many repositories may want a slower tick, a test suite that waits on deliveries a faster one. Zero or negative refuses the boot, naming the variable. |
 | `SUBSTRATE_REQUIRE_WEBHOOK_AUTH` | `false` | Set to `true` on a hosted server. Every enabled webhook trigger needs a key or a timestamped signature. Webhook keys must travel in the Authorization header. See [webhook authentication](#webhook-authentication). |
@@ -287,7 +290,9 @@ boot.
 | `SUBSTRATE_OAUTH_STATE_KEY`    | —                                      | Signs OAuth flow state. With a callback URL set and this unset, the server mints a random key per boot and warns: flows in progress break on restart. |
 | `SUBSTRATE_OAUTH_CALLBACK_URL` | —                                      | The one redirect URI every provider app registers. Unset, the OAuth facility is off and no flow can start. |
 | `SUBSTRATE_CONSOLE_URL`        | —                                      | The console origin the OAuth return-page posts to and falls back to redirecting into. Empty is local dev. |
-| `SUBSTRATE_TRUSTED_PROXIES`   | —                                      | The reverse proxies in front of the server, as comma-separated CIDRs or addresses (`10.42.0.0/16`). A request that arrives from one of them is paced by the client its `X-Forwarded-For` names, read from the right past every listed hop, so login, webhook token lookups and app sign-in pace each client rather than the proxy. Empty reads no forwarded header. List only proxies that write `X-Forwarded-For` themselves and drop or append to the one a client sends; see [Behind a reverse proxy](#tls-and-the-reverse-proxy). |
+| `SUBSTRATE_TRUSTED_PROXIES` | — | Comma-separated addresses or CIDRs of reverse proxies you control. The server validates this list at boot and uses it only with `SUBSTRATE_TRUST_FORWARDED_FOR=true`. |
+| `SUBSTRATE_TRUST_FORWARDED_FOR` | `false` | Use `X-Forwarded-For` from listed proxies for per-address limits. Requires a nonempty list without a `/0` prefix. See [Client addresses and authentication limits](#client-addresses-and-authentication-limits) before enabling. |
+| `SUBSTRATE_AUTH_PEER_LIMITS` | `false` | Add [authentication limits](auth.md#rate-limits) per client address across names and on bearer lookups. Independent of header trust. Clients behind one NAT share both allowances. |
 | `SUBSTRATE_PUBLIC_URL`         | —                                      | This server's origin as apps reach it (`https://` and a host, no path): the issuer of [app authorization](apps.md), and the host a short repository name is completed under at registration and rename ([the default name](auth.md#the-default-name)); a name under `localhost` or an IP address is admitted only where this is itself one of those, which is development. Empty derives the issuer from each request's `Host`, `https` unless the host is loopback, and refuses a short name at registration. Set it on every deployment. `mise run dev` and `compose.yaml` set it to `http://localhost:<port>`. |
 | `SUBSTRATE_WORKSPACE_GITHUB` | unset | Optional [GitHub publishing binding](agent-sandbox.md#run-a-project-on-agent-substrate) for one owner, agent, worker, GitHub account, project, branch and directory. Contains no token. |
 | `SUBSTRATE_OUTSIDE_CODE` | `allow` | `allow` or `refuse`: admission and execution of code from document-published packages. A refusal also stops code installed before the setting changed. |
@@ -299,6 +304,36 @@ boot.
 `SUBSTRATE_CREDENTIAL_KEY` is the one that must be backed up apart from the
 archive: without it, sealed material is unreadable
 ([backups](#backups)).
+
+### Limiting token lifetime
+
+For a server that requires periodic sign-in, set `SUBSTRATE_TOKEN_MAX_AGE`
+in the server process environment. Choose the longest interval you allow
+between sign-ins. For example, `12h` gives a sign-in at 09:00 until 21:00.
+A script token or app approved at 20:00 has at most one hour left. An
+earlier expiry still wins. Use does not extend the deadline.
+
+1. Tell users when the change takes effect. Check that they can sign in
+   again and plan to replace script and assistant tokens and reapprove
+   apps. This applies to CLI contexts, browsers and native apps alike.
+2. Set `SUBSTRATE_TOKEN_MAX_AGE=12h` (or your chosen duration) and restart
+   the server. Existing tokens count from **their original creation time**.
+   Older ones can stop working immediately. Each token issued before rollout
+   is assessed independently. For a clean cutover, have each person run
+   `substratectl logout --everywhere` with their current factors.
+3. Sign in again. Check `expiresAt` in the sign-in response or `GET /tokens`
+   and reissue the credentials you need. After a password change, expect
+   every session of that person to end. If the server reports an incomplete
+   sign-out, follow the response and [sign out everywhere](auth.md#signing-out-everywhere)
+   again. After an operator's `user reset`, do this separately with the new
+   factors. Revoke outside provider access with the provider if needed.
+
+**Before raising or removing the limit**, revoke any older tokens you want
+to keep inactive. The server applies the age limit on read, so relaxing it
+can make an unrevoked token usable again up to its stored expiry, or
+indefinitely if it had none. New tokens store their deadline at mint.
+Setting the variable to `0` or unsetting it and restarting restores the
+default policy. It leaves stored deadlines and revocations intact.
 
 ## Webhook authentication
 
@@ -1364,6 +1399,11 @@ speech:                            # keyed by vendor: openai, elevenlabs, soniox
     maxLiveSeconds: 600            # optional; at most 3600
 budget:
   centsPerDay: 200                 # the allowance in US cents: per repository, everything operator-paid
+  global:                          # optional, shared by every repository
+    centsPerDay: 5000
+    requestsPerDay: 2000
+    tokensPerDay: 5000000
+    maxConcurrent: 8
   repositories:                    # optional; a repository's own allowance, by its id or full name
     rnd-0abcdefghjkmnpqrstvwxyz012:
       centsPerDay: 1000
@@ -1373,6 +1413,23 @@ Key material is never written in the file: every key is `{file: /path}`, an
 absolute path read once at boot, or `{env: NAME}`. Each package `install`,
 `oauthClients` and `functionSecrets` name must be one this binary ships as a
 provider.
+
+**Upgrading account connections to revision 2.** Serve the console, API and
+`SUBSTRATE_OAUTH_CALLBACK_URL` on one HTTPS origin, preserve the Host,
+Cookie and Set-Cookie headers and serve the console at `/connect/*`.
+Browser proof cookies always carry `Secure`, including behind a proxy.
+Use HTTPS for development if your browser rejects these on loopback.
+Pause new connection starts for fifteen minutes before upgrading to let
+pending authorizations finish. Upgrade the server and bundled console
+together. Unfinished authorizations need a fresh start. Existing connected
+accounts need no migration. Older CLI and native clients that send no
+`Origin` get a pairing link automatically. Update them for explicit pairing.
+For headless clients, request `?pair=1` on the start and open the returned
+link in a signed-in browser. Follow the
+[confirmation steps](bundles.md#the-oauth-facility) before testing sync.
+A rollback restores the old consent behavior. Stop new starts and callbacks
+for at least fifteen minutes before rolling back server and clients together
+so no old pending flow can resume. There is no database downgrade step.
 
 An OAuth client the operator registers lists the server's one callback,
 `SUBSTRATE_OAUTH_CALLBACK_URL` (`https://<your-substrate-host>/api/v1/oauth/callback`),
@@ -1394,15 +1451,69 @@ one `embeddings` entry, a missing `budget.centsPerDay`, and any key the format
 does not know. Rotating a key is a file change and a restart; removing an
 entry withdraws it from every repository at the next start.
 
+### Shared operator limits
+
+Add `budget.global` to the defaults file and restart to bound what **all
+repositories together** can use on the operator's keys. Leave the block out
+to keep the per-repository allowances alone. Each call must fit both its
+repository's allowance and the shared limits. A repository override cannot
+raise the shared limits. Calls on a person's own key use none of them.
+
+Within the block all four limits are required, each a whole number at or
+above zero. To pause all operator-paid calls, set `requestsPerDay` to zero.
+
+- `centsPerDay` covers the same US cents as the repository allowance. A
+  zero price consumes no cents and still counts towards the other limits.
+- `requestsPerDay` counts each admitted completion, embeddings batch,
+  function invocation, transcription, speech credential mint and live voice
+  session once, including failures. A title or summary is its own completion.
+  Retries within one call and individual HTTP requests a function makes
+  share that call's reservation.
+- `tokensPerDay` covers completion input (including cached tokens) and
+  output, embeddings input and live voice. A completion reserves the prompt
+  estimate plus its output ceiling. A complete report replaces that estimate.
+  Missing or partial usage keeps at least the estimate unless the call could
+  not have been billed. Voice reserves 3,000 audio tokens per minute of the
+  maximum session and keeps at least that many for an opened session, as
+  usage events can be incomplete. Speech and functions consume no tokens.
+- `maxConcurrent` limits operator-paid calls running in the server at once,
+  across UTC midnight too. A voice session holds its place until it closes.
+  A speech credential mint releases its place when the mint ends, since the
+  app then streams directly to the vendor. A busy server refuses the next
+  call with the allowance's `quota` reason. Retry when a call finishes.
+
+The [limit error](api.md#operator-limit-errors) identifies a daily
+spending, request or token limit, busy service or pause. Zero concurrent
+slots or zero requests pauses all covered calls. Zero spending or token
+limits pause calls that would consume that resource.
+
+Migration 0036 follows the release acknowledgement in 0035. It records
+daily usage even with shared limits disabled.
+Before upgrading, take a matching backup of PostgreSQL, the data root
+and archive, and retain the credential key separately. Earlier servers
+refuse the newer database. Rollback requires the pre-upgrade copies.
+
+A call counts on the UTC day it starts. Reservations commit before the
+call leaves, so concurrent calls see the amounts already reserved. Postgres
+keeps anonymous daily totals in `operator_usage_days`, even with the block
+omitted. Deleting or recreating a repository, restarting the server or
+changing prices leaves past charges in place. The first upgrade counts the
+requests and cents still in the ledger for the day. Token counts start at
+the upgrade. The operator defaults API shows only the repository's own
+allowance and usage.
+
+Use provider-side spending and rate limits too. The server enforces
+admission against estimates and the prices in the defaults file. A vendor
+can report more tokens or charge more than the reservation. Compare the
+daily totals with the vendor's usage and invoices and keep prices current.
+
 The ledger, `operator_spend_reservations`, is the operator's: no changelog
 entry writes it, so a rebuild, an import and a restore leave the day's
 allowance as it was, and no export carries it. A reservation still open an
 hour after it opened (a crash, a lost settle) is settled at its ceiling. The
 reserved ceiling prices the prompt at a token per three bytes plus a
-quarter, at the higher of the input and cache-write rates, and
-`maxOutputTokens` at the output rate, so the ledger overcounts rather than
-under; a vendor whose bill exceeds that estimate is the overshoot to watch
-on the vendor's own dashboard. The person's own spend cap
+quarter, at the highest of the input, cache-read and cache-write rates,
+and the completion ceiling at the output rate. The person's own spend cap
 ([0149](decisions/0149-a-spend-cap-holds-an-agent-trigger-a-third-state-beside-running-and-parked.md))
 is separate and unchanged.
 
@@ -1590,16 +1701,76 @@ Landlock but booted without it in the list makes the boot line say
 
 ## The invite code
 
-`SUBSTRATE_INVITE_CODE` gates the one way a user gets created. Set,
-registration admits only a request that presents it. Unset, registration asks
-for no code and anyone who reaches the port may register: the laptop default,
-which `compose.yaml` ships and the boot log warns about. There is no closed
-state: once the box has its user, keep strangers out with a code nobody is
-given. Registration is rate-limited (paced, with no failure lockout) whether
-or not the code is set ([users and tokens](auth.md)).
+Set `SUBSTRATE_REGISTRATION` explicitly on a hosted server. Restart the
+server after changing the environment. With Compose, use
+`docker compose up -d` to recreate the container.
 
-There is no admin user and no operator password. Everything privileged happens
-on the box, through the DSN.
+| Setting | What the server admits |
+| --- | --- |
+| `closed` | No new registrations. Both `POST /register/enroll` and `POST /register` return `403 forbidden` even with a valid code. Existing sign-ins still work. |
+| `invite` | Only requests carrying `SUBSTRATE_INVITE_CODE`. Missing or blank code configuration stops startup. |
+| `open` | Anyone who can reach the server. Startup refuses a configured invite code. |
+| unset | A configured code gates registration. Otherwise registration is open by default. When TOTP is mandatory, omitting the code requires an explicit choice of `closed` or `open`. |
+
+The code is shared and reusable. Anyone holding it can create more than
+one repository, each with its own operator allowance. For a limited signup
+window, generate a fresh code (for example with `openssl rand -hex 32`),
+use `invite` and return to `closed` afterwards. Closing registration also
+blocks an enrollment begun earlier. Remove the old code before reopening.
+A wrong code gets `401 auth`. Registration is rate-limited in all modes.
+
+## Requiring a second factor
+
+For a server with its people already enrolled, use these settings together.
+
+```sh
+SUBSTRATE_REGISTRATION=closed
+SUBSTRATE_REQUIRE_TOTP=true
+SUBSTRATE_INSECURE_DISABLE_TOTP=false
+```
+
+For the first registration use `invite` and supply a code. A server that
+both requires TOTP and disables verification refuses to start. Verification
+is enabled by default in the binary and **disabled by default in Compose**.
+
+1. Upgrade clients before requiring enrollment. Older clients can still sign
+   in, but may offer a skip the server will refuse. Keep registration closed and
+   TOTP verification enabled. Leave `SUBSTRATE_REQUIRE_TOTP=false` during
+   enrollment. Confirm that the operator can run
+   [user reset](#operator-recovery) with the correct database and credential
+   key. Check for people who still need an authenticator using the operator's
+   database connection.
+
+   ```sql
+   SELECT name FROM identities WHERE COALESCE(octet_length(totp), 0) = 0 ORDER BY name;
+   ```
+
+2. Have those people turn on the second factor in Settings and verify a
+   fresh sign-in. Schedule a sign-in for **everyone**, including people who
+   already use an authenticator. Scripts need new tokens and apps need new
+   approvals.
+3. Set `SUBSTRATE_REQUIRE_TOTP=true` and restart. Verify
+   `registration.totpRequired` and `registration.totpEnrollmentRequired` are both true
+   in `GET /.well-known/substrate/server.json`, and check `registration.closed`.
+   Existing identities and data stay in place. A person without an
+   authenticator can no longer sign in, enroll with a password alone or
+   change credentials. Other people can sign in normally.
+4. If someone missed enrollment or lost a factor, verify their identity
+   out of band. Run `substratectl user reset <name>` on the server and
+   deliver the new password and authenticator setup securely. Have them
+   sign in with both factors and replace the temporary credentials. Keep
+   the mandatory policy on during recovery.
+
+In mandatory mode a bearer must trace to a sign-in or registration under
+that policy with the current factors. Earlier tokens and authorizations
+cannot be used to mint replacements. A password change, authenticator
+replacement or operator reset invalidates the previous proof on the next
+authentication check, including for cached tokens. The records remain
+until revoked. **Before relaxing the policy**, have each person sign out
+everywhere to revoke old tokens. Switching back to optional mode or an
+older binary can otherwise make unexpired tokens usable again. Restoring
+a backup can bring back both a token and the matching factors. Check
+enrollment and revoke unwanted tokens before exposing a restored server.
 
 ## Who may share a server
 
@@ -1757,37 +1928,59 @@ it trusts:
   `Content-Length` and write lines as they happen; Caddy flushes a response
   with no `Content-Length` to the client as it arrives, so nothing needs
   setting.
-- **The client's address, if you list the proxy.** By default the server
-  reads no `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Real-IP` or `Forwarded`
-  header, because a header anyone can send cannot name the caller. The
-  per-address paces (login, webhook token lookups, `GET /oauth/authorize`)
-  then key on the transport peer, which behind a proxy is the proxy for every
-  caller: two people signing in to an app within a few seconds of each other
-  share one pace, and one client sending made-up webhook tokens pauses every
-  app's deliveries. Set `SUBSTRATE_TRUSTED_PROXIES` to the address the
-  server sees the proxy connect from (`127.0.0.1` for the binary behind the
-  Caddyfile above; a container's port mapping shows the bridge gateway
-  instead) and the server reads the client from `X-Forwarded-For`, from the
-  right, past every listed hop. Caddy writes the header and ignores one a
-  client sent unless told to trust it. The proxy itself must see the client's
-  address: a Kubernetes `LoadBalancer` Service with the default
-  `externalTrafficPolicy: Cluster` rewrites it to a node's, so set the
-  proxy's Service to `Local`.
+- **The client's address.** By default the server uses the transport peer
+  for per-address limits. It ignores `X-Forwarded-Proto`, `X-Real-IP` and
+  `Forwarded` even if you [enable X-Forwarded-For](#client-addresses-and-authentication-limits).
 - **HTTPS in the settings that name the deployment.** `SUBSTRATE_CONSOLE_URL`
   is `https://substrate.example.com` and `SUBSTRATE_OAUTH_CALLBACK_URL` is
-  `https://substrate.example.com/api/v1/oauth/callback`. The OAuth return page
-  posts its result only to the console URL's origin, and an `http://` origin
-  never matches a console served over HTTPS.
+  `https://substrate.example.com/api/v1/oauth/callback`. The browser needs the same
+  host for its consent cookie and the same origin for its console session.
 - **The browser headers pass through untouched.** Every response carries
   `Strict-Transport-Security: max-age=31536000; includeSubDomains`, a
   `Content-Security-Policy` with `frame-ancestors 'none'`,
   `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and
   `Referrer-Policy: no-referrer`; every response of the authentication
-  routes, the token routes, the OAuth start and callback and `GET
+  routes, the token routes, OAuth start, callback and consent routes and `GET
   /api/v1/export` carries `Cache-Control: no-store`. The server sets them
   itself, so the proxy adds nothing and must replace none. A browser honors
   HSTS only when it arrives over HTTPS, which is why the header is harmless on
   a loopback laptop.
+
+### Client addresses and authentication limits
+
+**Upgrading requires no changes.** Earlier servers validated and logged
+`SUBSTRATE_TRUSTED_PROXIES` but used the transport peer. An existing list
+alone still leaves that behavior in place and now produces a warning.
+The separate push relay continues to use its own proxy list as before.
+
+1. If the server sits behind a proxy, review the list before enabling
+   header trust. Set `SUBSTRATE_TRUSTED_PROXIES` to the addresses the server
+   sees the proxies connect from (`127.0.0.1` for the Caddyfile above).
+   Include only hops you control. A whole subnet that also contains clients
+   lets those clients choose the address charged for a request. Each proxy
+   must replace `X-Forwarded-For` or append the address it saw. Verify that
+   the first proxy sees the client address. A container port mapping may
+   show the bridge gateway. On Kubernetes, check the proxy Service's
+   `externalTrafficPolicy`. With `Cluster` the proxy may see a node's
+   address, while `Local` preserves the client address.
+2. To use those addresses, set `SUBSTRATE_TRUST_FORWARDED_FOR=true` and
+   restart. An empty list or a `/0` prefix now prevents startup. Invalid
+   addresses always prevent startup. For a listed peer the server walks
+   `X-Forwarded-For` from the right past listed hops to the first untrusted
+   address. A malformed hop stops the walk at the last trusted address.
+   A missing header or unlisted peer leaves the transport address in use.
+   This affects existing limits on login, webhook token lookups and
+   `GET /oauth/authorize` even if the next step is skipped.
+3. To add [per-address authentication limits](auth.md#rate-limits), set
+   `SUBSTRATE_AUTH_PEER_LIMITS=true` and restart. A directly connected
+   server can use this setting alone. Leave it off if many clients share
+   an address and could block each other's sign-ins or API requests.
+   Check the boot messages for the enabled settings and watch for
+   `429 rate_limited` responses.
+
+To return to the previous behavior, unset both switches and restart. If
+disabling only header trust, remember that any enabled per-address limits
+will then apply to the proxy as a whole.
 
 ## What happens at boot
 
@@ -2535,6 +2728,42 @@ in an env var, a default or the boot is listed there; the
 section as its body. [Releasing](releasing.md) says how a section is written
 and how a release is cut.
 
+**Check Python wheels before switching binaries.** In the target server
+image, with the operator's database connection and the server's sandbox
+and index access, run the new CLI against the current database.
+
+```sh
+substratectl database check-python
+```
+
+The check reads each repository's live Python function records through
+a connection scoped to that repository. It applies no migrations. For
+each PEP 723 block, it installs direct and transitive dependencies into
+a fresh temporary environment and removes it. It requires Linux
+confinement and the connect gate, contacts package indexes and any
+declared dependency URLs, and starts no function. Check the reported
+counts and keep the report private. The check covers stored declarations
+at the time of the read. Repeat it after changes or a restore, and test
+any new package versions separately.
+
+**Hold the upgrade if the check fails.** Use the repository id and function
+reference in the report to review the affected declaration. Check index
+access and the target Python version and platform. Replace any source-only
+dependency with a compatible wheel release and reapply the function, or
+upgrade its published package. If no such release exists, arrange for a
+wheel built separately in a trusted build environment before proceeding.
+Rerun the check. A missed dependency can cause that function's deliveries
+to park at restart. Other functions and stored records remain available.
+
+Allow space and index access for a cold wheel cache per installation.
+The old shared cache is ignored. A server killed before it can reap a
+process may leave an unused environment. With the server stopped, the
+runner cache under `substrate-runner/py` can be removed and rebuilt on the
+next start. This runner change alone requires no database conversion.
+For a rollback, stop the server and use a clean runtime cache for the
+older binary. Follow the backup and migration rules below for
+other changes in the same release.
+
 **Take a backup before you deploy** ([backups](#backups)). Stop the server,
 whose last pass leaves each repository's archive at the head it stopped at,
 then copy the database (a dump), the data root and the archive, if it is
@@ -2933,7 +3162,8 @@ the database does not, and copies its blobs and spool into the data root
 ([what happens at boot](#what-happens-at-boot)). A repository whose name
 another repository in the database holds is refused. The people in a
 repository come back with it, each with the password and second factor the
-archive's last pass found, so the tokens it carried authenticate again
+archive's last pass found. Tokens it carried can authenticate again
+when they meet the [current policy](#requiring-a-second-factor)
 ([decision 0274](decisions/0274-a-person-signs-in-as-an-identity-beside-the-repositories-and-picks-the-repository.md)).
 A person the database already held keeps the sign-in it has; a person in
 several of the repositories one start restores takes the copy changed last;
@@ -3133,8 +3363,8 @@ open is damage, not a loss to accept. The owner puts each one back:
   one of several) ([operator recovery](#operator-recovery)), which needs
   this host's key and the database, runs beside the server, and sets a new
   password and TOTP enrollment to hand to the person. A token minted before
-  the move, a console session or an app's, is a record and travels, and it
-  opens the repository again once the reset gives its person back.
+  the move travels with the records. It can work again after reset
+  unless the server [requires a second factor](#requiring-a-second-factor).
 - **Each connected account.** An account whose OAuth token stayed behind
   reads `tokenStatus: erroring`, its `tokenError` saying the sign-in did not
   move with the repository, and the console shows it with its reconnect
@@ -3587,14 +3817,16 @@ the exec path needs nothing open at all.
 - **`user reset <name>`** is the answer to a person who has lost both
   factors. `<name>` is the name they sign in with. It seals a fresh password
   hash and seed on their identity and prints a fresh TOTP enrollment. The data
-  and the tokens are untouched; the person gets new keys. There is no
+  and the token records are untouched. When the server
+  [requires a second factor](#requiring-a-second-factor), it refuses all
+  tokens from before the reset. There is no
   self-serve recovery, deliberately. It writes no repository, so the server
   keeps running and takes the new factors at once. Named by a repository
   (its id where its name is a person's too) whose person actor names a
   person this server does not hold, one a restore left out or an export did
   not carry, it gives that person back under the identity the actor names,
-  so their tokens open it again, with the name the actor carries or
-  `--identity`, which also picks one of several. A repository whose
+  with the name the actor carries or `--identity`, which also picks one
+  of several. A repository whose
   restored history took its person out (their actor disabled or deleted)
   gets a new person with an actor of their own, which is a write into the
   repository: the reset asks for the server to be stopped, and is run again
@@ -3607,9 +3839,9 @@ the container around the new value. Not `docker compose restart`: that restarts
 the process the container already has, with the environment it was created
 with, so the command goes on refusing and nothing says why.
 
-**A lost second factor is an operator's job, and only an operator's.** Every
-credential-change endpoint requires the current TOTP code, and no route resets
-a lost credential. So `user reset`, run on the box or through
+**A lost second factor is an operator's job, and only an operator's.**
+An enrolled person needs the current TOTP code to change credentials.
+No route resets a lost credential. So `user reset`, run on the box or through
 `docker compose exec`, is the whole of the escape from a lockout in v1. A
 deployment nobody can exec into is a deployment where a lost authenticator is
 permanent.

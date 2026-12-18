@@ -17,6 +17,7 @@
  * `true` or `false`: a saved view that lists the rows nobody has sorted yet
  * is one. */
 
+import { sessionViewKey } from "@/lib/api/session"
 import type { Cond, RecordFilter } from "@/lib/api/types"
 import type { DeclaredProperty } from "@/lib/definition"
 import { enumLabel } from "@/lib/grid-values"
@@ -328,7 +329,7 @@ export interface BrowsePrefs {
 }
 
 function prefsKey(group: string, name: string): string {
-  return `substrate.browse.${group}/${name}`
+  return sessionViewKey(`browse.${group}/${name}`)
 }
 
 /** The reader's last view of a collection, or null for a collection this

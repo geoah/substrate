@@ -130,6 +130,8 @@ func (h *handler) serveMCP(w http.ResponseWriter, r *http.Request) {
 	ctx, status, code, msg, cause := h.authenticate(r.WithContext(withMCPDoor(r.Context())))
 	if ctx == nil {
 		switch status {
+		case http.StatusTooManyRequests:
+			h.writeAuthFailure(w, r, status, code, msg, cause, true)
 		case http.StatusServiceUnavailable:
 			writeUnavailableCause(w, r, cause, unavailablePayload(cause, msg))
 		case http.StatusUnauthorized:
@@ -226,7 +228,9 @@ func (d *doorAPI) Do(ctx context.Context, req mcp.Request) mcp.Response {
 	if err != nil {
 		return failed(http.StatusBadRequest, codeBadRequest, "the request could not be made: "+err.Error())
 	}
-	in.Host, in.RemoteAddr = d.outer.Host, d.outer.RemoteAddr
+	// An in-process request has no forwarding headers. Keep the client the
+	// outer request established so tools never share the proxy's allowance.
+	in.Host, in.RemoteAddr = d.outer.Host, peerIP(d.outer)
 	in.Header.Set("Authorization", d.outer.Header.Get("Authorization"))
 	in.Header.Set("Accept", "application/json")
 	if ctype != "" {

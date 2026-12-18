@@ -427,42 +427,53 @@ a property of any shape, a scalar, an object or a reference, and enforced in
 the write path for REST and the CLI alike, not just in the console, which
 offers only the properties a person may write for editing. The write path
 reads the type of the write's actor, and the system may write any property:
-the OAuth callback's patch is the system's, so it writes the facility's own
+the OAuth confirmation patch is the system's, so it writes the facility's own
 properties, clears `syncError` and `syncErrorAt` at the bundle tier, and
 stamps `syncRequestedAt` at the owner tier as the owner's request
 ([0176](decisions/0176-a-reconnect-requests-a-sync.md)), each half only where
 the kind gives it to the hand it stands for.
 
-The flow itself is two endpoints. `POST …/oauth/start` takes the
-account record as `record`, its record path
-`<authority>/<package>/<kind>/<id>` and nothing shorter, and answers the
-consent URL as `url`. A bare id is refused, and the refusal lists every
-account the repository holds under it, so two providers whose accounts share
-a name (`owner` under each) are two records, named apart
-([0102](decisions/0102-the-oauth-surface-takes-the-full-identity-only.md)).
-It is the person's alone (a full-access token, never an app's or installed code)
-and refuses while the client input does not resolve. The state is HMAC-signed
-over the repository, the record path, and a random nonce, expires in fifteen
-minutes, and
-is persisted beside a sealed PKCE verifier, so a captured state cannot replay:
-the callback consumes it exactly once. The provider redirects the browser to
-`GET …/oauth/callback`, which is unauthenticated because that
-signed one-time state is the whole authentication, and which exchanges the
-code, seals the token in the credential store, and patches the account in one
-transaction — a secret-typed `tokenRef`, never a raw token on a record or any
-read surface.
+An administrator starts a connection with a full-access token. The token
+must belong to a person who can still write the account. The whole flow,
+including pairing, expires fifteen minutes after it starts.
 
-The callback answers HTML rather than JSON: a small self-contained page that
-posts the outcome back to the console that opened it and closes. Success posts
-`{source: "substrate-oauth", ok: true, record}`, `record` the connected
-account's path; failure posts the same shape with
-`ok: false` and a `correlation` id, the only thing a failure ever reflects,
-joined against the server log — no provider detail reaches the browser. With no
-opener, the page falls back to a redirect to the console's old registry
-address (`/registry?connected=<kind>/<id>`, the path percent-encoded, or
-`?error=<correlation>` on failure), which the console sends on to Providers. `substratectl bundle connect
-<authority>/<package>/<kind>/<id>` is the same start endpoint from the command
-line.
+1. In a browser, `POST /api/v1/oauth/start?pair=0` with the account's full record
+   path in `record` (`<authority>/<package>/<kind>/<id>`,
+   [0102](decisions/0102-the-oauth-surface-takes-the-full-identity-only.md)).
+   For an MCP server use `POST /api/v1/mcp/servers/{id}/oauth/start?pair=0`.
+   Open the returned `url` (MCP's `authorizeURL`) in the same browser. The
+   response sets an independent, short-lived, host-only Secure and HttpOnly cookie
+   for this attempt. Keep the browser signed in.
+2. The provider redirects to `GET /api/v1/oauth/callback`. The server checks
+   the cookie and the HMAC-signed state, spends its nonce once and exchanges
+   the code with PKCE. The grant stays sealed in temporary storage outside
+   the account, credentials, changelog and sync. On success a 303 sends the
+   browser to `/connect/<id>`. Failure shows only a correlation id.
+3. The console sends `POST /api/v1/oauth/consent` with
+   `{"id":"<id>","action":"review"}`. Review the repository, record,
+   authorization server, provider account where available, granted scopes
+   and any MCP destination. If the provider omits the scope field the
+   requested scopes are shown. Submit the same request with action
+   `confirm` to connect or `cancel` to discard the grant. This requires the
+   same browser and bearer session. The server rechecks both the initiating
+   and confirming sessions, the person's access, the account version and
+   the client and destination settings before committing the credential and
+   account change together. Any change requires a fresh start. Sync or MCP
+   discovery can now begin. Only confirmation reports success to the tab
+   that opened the connection.
+
+For a CLI or native app, use `?pair=1` on either start request. For
+older clients that omit the parameter, a start without an `Origin` header
+returns a pairing link. With an origin it starts in the same browser.
+Both paths require a signed-in browser to confirm the connection.
+`substratectl bundle connect <authority>/<package>/<kind>/<id>` prints
+the resulting pairing link. Open it in the intended browser, sign in as the
+same person to the same repository and check the destination and requested
+permissions. The console uses the same review request with the pairing id.
+Choosing **Pair and continue** sends action `pair`, spends the link and
+starts the browser flow above with its own cookie and provider `url`.
+Keep both sessions active until confirmation. Cancelling or abandoning the
+flow leaves any previous connection unchanged.
 
 The facility then keeps the grant alive without the bundle: a service loop
 trades the refresh token for every credential expiring within ten minutes,
@@ -541,7 +552,7 @@ provider ([operator defaults](api.md#operator-defaults)).
 
 Each account records the client its grant was issued to, in `oauthClient`, a
 `writer: system` object of `clientId` and `source` (`operator` or `own`) that
-the callback writes; Google, GitHub and WHOOP declare it. A grant works only
+confirmation writes. Google, GitHub and WHOOP declare it. A grant works only
 with the client that issued it, so the refresh loop and an invocation compare
 the record with the client resolving now. On a mismatch the account is not
 refreshed, an invocation gets no token for it, and the account reads

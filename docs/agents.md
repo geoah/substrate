@@ -564,6 +564,29 @@ prefix or preset and narrow its reach to particular tools and effects.
       effect: [read]
 ```
 
+Use an HTTPS endpoint without embedded credentials or a fragment.
+Discovery and credential requests do not follow redirects. If you supply an
+OAuth client secret, enter the client ID and token URL too. A partial
+endpoint override must agree with the server's discovery document.
+
+For an existing static client that discovered its token URL, confirm the
+endpoint before the next refresh. In **Providers → MCP servers**, open the
+connection, enter the exact token URL from the provider's documentation
+and save without changing other settings. Leave the replacement secret
+blank. The server keeps the existing grant only when that URL matches the
+one already used by the same client. Verify the URL independently. A
+discovery response alone cannot authorize sending the secret.
+
+Starting a reconnect leaves an existing grant in place. If discovery
+returns a different client, issuer or endpoint, verify the new settings
+with the provider before changing the connection. An edit or refresh
+during sign-in can require another attempt.
+
+Other changes to the URL, transport or authentication settings clear saved
+credentials and cached tools, even when the connection allows all agents.
+Enter any replacement secrets with the edit, reconnect OAuth if applicable,
+and refresh the tools. Changing a label or policy keeps the credentials.
+
 The engine filters the cached discoveries before building the model's tool
 list. At most 32 eligible remote tools go straight to the model. Above 32,
 the model starts with a local `search_mcp_tools` tool. For example,
@@ -1370,7 +1393,7 @@ that finishes clears both.
 | `error` | `provider_rejected` | the vendor refused the request as it stands: a parameter the model does not take, a tool it cannot read, content it will not process |
 | `error` | `model_unavailable` | the vendor does not offer the model to this key |
 | `error` | `context_too_long` | the conversation is too long for the model, after the one compaction retry |
-| `error` | `allowance_spent` | the operator's allowance for the day is used up |
+| `error` | `allowance_spent` | an [operator limit](api.md#operator-limit-errors) refused the call |
 | `error` | `interrupted` | the server stopped serving the run before it settled |
 | `error` | `write_failed` | a write of the run's own rows failed |
 | `error` | `internal` | anything else |
@@ -2055,9 +2078,14 @@ fields are ignored for it. An agent that names a model outside the entry's
 sent where the agent names no `maxTokens` and caps one that names more. Each
 such call is charged to the repository's allowance for the UTC day: the
 file's `budget.centsPerDay`, or the repository's own line under
-`budget.repositories` ([operations](operations.md#operator-defaults)). At the
-limit a trigger is held and a chat or a call is refused, naming the site and
-when the allowance resets. The agent's and the repository's own
+`budget.repositories` ([operations](operations.md#operator-defaults)). The
+operator can also [limit usage across repositories](operations.md#shared-operator-limits)
+with `budget.global`, including calls priced at zero. At a limit a trigger
+is held and a chat or a call is refused. Read
+[`limitKind` and `retryAt`](api.md#operator-limit-errors) on the refusal
+or on the settled thread. A daily limit gives a UTC reset time. When
+all concurrent calls are busy, retry shortly. A pause has no deadline.
+The agent's and the repository's own
 [spend caps](#the-daily-spend-cap) hold beside it. Writing a key on
 the row moves it to your key, and clearing the key moves it back. A deleted
 row stays deleted: recreate it under the same id, without a key, to use the

@@ -2,7 +2,9 @@ package runner
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -160,7 +162,7 @@ def main(input, host):
 }
 
 func TestUVDispatchRunsBody(t *testing.T) {
-	// A PEP 723 body runs through `uv run`, provisioning its own env. No
+	// A PEP 723 body runs in the environment provisioned by uv. No
 	// external dependency here (requires-python only), so it needs no network —
 	// it proves dispatch and the intact protocol (host calls, effects).
 	if !hasUV() {
@@ -197,6 +199,77 @@ def main(input, host):
 	r.mu.Unlock()
 	if live != 1 {
 		t.Fatalf("expected one process for the uv body, got %d", live)
+	}
+}
+
+// Identical declarations in different repositories get separate cache
+// roots. Check the actual interpreter location, including a cold
+// restart. No packages are downloaded.
+func TestUVCachePerInstallation(t *testing.T) {
+	if !hasUV() {
+		t.Skip("uv not on PATH")
+	}
+	r := New()
+	requireConnectGate(t, r)
+	base, err := r.pyDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := Spec{
+		Function: "env.g.test", Runtime: "python",
+		Source: `# /// script
+# dependencies = []
+# requires-python = ">=3.9"
+# ///
+import sys
+def main(input, host):
+    return {"output": sys.prefix}
+`,
+	}
+	for _, repo := range []string{"first", "second", "first"} {
+		spec.Repository = repo
+		res, err := r.Invoke(t.Context(), spec, testInput(), nil)
+		r.Reconcile(t.Context(), repo, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prefix, _ := res.Output.(string)
+		cache := filepath.Join(base, spec.workID()+"-uv")
+		if rel, err := filepath.Rel(cache, prefix); err != nil || !filepath.IsLocal(rel) {
+			t.Fatalf("%s interpreter prefix %q outside %q", repo, prefix, cache)
+		}
+	}
+}
+
+// A local directory with static metadata needs no index access. It
+// supplies no wheel, so provisioning must stop at the build policy.
+func TestUVRequiresWheels(t *testing.T) {
+	if !hasUV() {
+		t.Skip("uv not on PATH")
+	}
+	r := New()
+	requireConnectGate(t, r)
+	work, cache := t.TempDir(), t.TempDir()
+	src := filepath.Join(work, "source")
+	if err := os.Mkdir(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileRO(filepath.Join(src, "pyproject.toml"), []byte(`[project]
+name = "offline-only"
+version = "1"
+`)); err != nil {
+		t.Fatal(err)
+	}
+	block := `# /// script
+# dependencies = ["offline-only @ file://` + src + `"]
+# ///`
+	python, err := pythonInterpreter(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = r.syncWheels(t.Context(), work, cache, block, python)
+	if err == nil || !strings.Contains(err.Error(), "Building source distributions is disabled") {
+		t.Fatalf("want a wheel-only refusal, got %v", err)
 	}
 }
 

@@ -68,6 +68,6 @@ first. A completed table stays done even if the next fails.`,
 	}
 	reclaim.Flags().BoolVar(&apply, "apply", false, "rewrite the selected tables offline with VACUUM FULL")
 	reclaim.Flags().StringVar(&table, "table", "", "limit the operation to one table listed by the preview")
-	cmd.AddCommand(reclaim)
+	cmd.AddCommand(reclaim, a.databaseCheckPythonCommand())
 	return cmd
 }

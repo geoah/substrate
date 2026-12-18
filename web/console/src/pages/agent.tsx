@@ -77,6 +77,7 @@ import {
   runCost,
   runDurationMs,
   runFailed,
+  runReason,
   runSettledAt,
   runStartWords,
   runStartedAt,
@@ -892,10 +893,7 @@ function RunsTable({ threads }: { threads: SubstrateRecord[] }) {
       {threads.map((thread) => {
         const status = runStatus(thread)
         const at = runStartedAt(thread)
-        const reason =
-          typeof thread.properties.reason === "string"
-            ? thread.properties.reason
-            : undefined
+        const reason = runReason(thread)
         const tokens = runTokens(thread)
         const cost = runCost(thread)
         return (

@@ -19,6 +19,7 @@ import "time"
 // AgentResult is one settled agent invocation: the final reply, the thread
 // that recorded it, and the rolled-up tally (sub-agents included).
 type AgentResult struct {
+	AllowanceLimit
 	// Reply is the assistant's final tool-free turn; empty when a budget
 	// ended the loop first.
 	Reply string `json:"reply"`
@@ -199,6 +200,7 @@ const (
 // AgentEvent is one streamed loop event (the chat transport; ndjson on the
 // wire, one object per line like the changes feed).
 type AgentEvent struct {
+	AllowanceLimit
 	Kind string `json:"kind"`
 	// Thread rides the first event: the thread id, minted or continued.
 	Thread string `json:"thread,omitempty"`

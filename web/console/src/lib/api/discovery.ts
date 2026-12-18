@@ -19,10 +19,11 @@ import { request } from "./http"
 import type { SiteInfo } from "./types"
 
 export interface AuthPolicy {
-  /** False only where no invite code is configured, so the door reads none. */
+  closed: boolean
   inviteRequired: boolean
-  /** False only where the second factor is switched off. */
+  /** An optional authenticator is still verified once enrolled. */
   totpRequired: boolean
+  totpEnrollmentRequired: boolean
   /** The host a short repository name is completed under: the host of the
    * server's public URL, never the address this page was reached at
    * (decision 0288). Empty where the server has none, and then a name is
@@ -102,8 +103,10 @@ export const discoveryQueryOptions = queryOptions({
  * refuse every sign-in, while the reverse merely asks for a digit nobody
  * reads. */
 export const STRICT_AUTH_POLICY: AuthPolicy = {
+  closed: false,
   inviteRequired: true,
   totpRequired: true,
+  totpEnrollmentRequired: true,
 }
 
 /** Whether the document lists a feature by name and, with `atLeast`, at that
@@ -151,18 +154,20 @@ function fetchDoorDoc(): Promise<DiscoveryDoc | null> {
 export function fetchAuthPolicy(): Promise<AuthPolicy> {
   // Unreachable discovery must not leave the door unrenderable: assume the
   // strict shape, which is the only safe reading of an answer nobody gave.
-  return fetchDoorDoc().then((doc) =>
-    doc
-      ? {
-          inviteRequired: doc.registration?.inviteRequired !== false,
-          totpRequired: doc.registration?.totpRequired !== false,
-          nameHost:
-            typeof doc.registration?.nameHost === "string"
-              ? doc.registration.nameHost
-              : undefined,
-        }
-      : STRICT_AUTH_POLICY
-  )
+  return fetchDoorDoc().then((doc) => {
+    const reg = doc?.registration
+    if (!reg) return STRICT_AUTH_POLICY
+    // Enrolled accounts still owe a code on a server that permits
+    // password-only registration. Older servers omit the enrollment flag.
+    return {
+      closed: reg.closed === true,
+      inviteRequired: reg.inviteRequired !== false,
+      totpRequired: reg.totpRequired !== false,
+      totpEnrollmentRequired:
+        reg.totpEnrollmentRequired ?? reg.totpRequired === undefined,
+      nameHost: typeof reg.nameHost === "string" ? reg.nameHost : undefined,
+    }
+  })
 }
 
 /** Whether the door's discovery lists a feature: false where discovery did

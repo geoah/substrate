@@ -739,7 +739,7 @@ func (p *proc) idleFor(now time.Time) time.Duration {
 // installed: an interpreter is tens of megabytes of RSS whether or not its
 // trigger ever fires again. So an idle body is closed and restarted on
 // demand: the cost of a restart is one register roundtrip, and for a uv body
-// the environment is already provisioned.
+// its installation's wheel cache is already warm.
 const (
 	idleTTL      = 10 * time.Minute
 	reapInterval = time.Minute

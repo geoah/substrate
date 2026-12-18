@@ -73,6 +73,12 @@ import FoundationNetworking
         #expect(doc.servesApps)
     }
 
+    @Test func registrationDistinguishesOptionalEnrollmentAndClosure() throws {
+        let json = #"{"registration":{"closed":true,"inviteRequired":false,"totpRequired":true,"totpEnrollmentRequired":false}}"#
+        let doc = try JSONDecoder().decode(Discovery.self, from: Data(json.utf8))
+        #expect(doc.registration == Discovery.Registration(inviteRequired: false, totpRequired: true, closed: true, totpEnrollmentRequired: false))
+    }
+
     @Test func aMissingOrOddFieldTakesItsDefault() throws {
         let bare = try JSONDecoder().decode(Discovery.self, from: Data("{}".utf8))
         #expect(bare.server.version == nil)

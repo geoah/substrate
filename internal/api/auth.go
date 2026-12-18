@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/geoah/substrate/internal/authorize"
@@ -145,7 +146,19 @@ func (h *handler) authenticateSecret(r *http.Request, secret string) (ctx contex
 	if secret == "" {
 		return nil, http.StatusUnauthorized, codeAuth, "missing bearer token", nil
 	}
+	// Reserve before hitting the service, including concurrent lookups.
+	// Only a bad credential spends credit after the service answers.
+	var key string
+	if h.authPeerLimits {
+		key = bearerPeerKey + peerIP(r)
+		if ok, _ := h.bearerRate.allow(costRequest, key); !ok {
+			return nil, http.StatusTooManyRequests, codeRateLimited, "too many authentication attempts", nil
+		}
+	}
 	ds, tok, err := h.svc.Authenticate(r.Context(), secret)
+	if h.authPeerLimits && !errors.Is(err, substrate.ErrAuth) {
+		h.bearerRate.refund(key)
+	}
 	if err != nil {
 		// A genuine bad/expired/unknown token is 401. A well-formed token whose
 		// repository could not be OPENED is not an auth failure — it
@@ -161,7 +174,7 @@ func (h *handler) authenticateSecret(r *http.Request, secret string) (ctx contex
 	// but the check is repeated here so the guarantee does not rest on one
 	// implementation: a token past its expiry is an auth failure, not a
 	// forbidden, since the credential itself is spent.
-	if exp := tok.ExpiresAt; exp != nil && h.now().After(*exp) {
+	if exp := tok.ExpiresAt; exp != nil && !h.now().Before(*exp) {
 		return nil, http.StatusUnauthorized, codeAuth, "token expired", nil
 	}
 	ctx = r.Context()
@@ -331,6 +344,9 @@ func (h *handler) writeAuthFailure(w http.ResponseWriter, r *http.Request, statu
 	if status == http.StatusServiceUnavailable {
 		writeUnavailableCause(w, r, cause, unavailablePayload(cause, msg))
 		return
+	}
+	if status == http.StatusTooManyRequests {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(h.bearerRate.interval/bearerPeerBurst)))
 	}
 	if status == http.StatusUnauthorized {
 		// RFC 9728 §5.1: a client that holds no token, or a dead one,

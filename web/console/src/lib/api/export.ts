@@ -3,7 +3,7 @@
  * whole credential, as it is for every record the archive carries. */
 
 import { envelopeError, rootPath } from "./http"
-import { getToken, sessionExpired } from "./session"
+import { sessionRequest, sessionExpired } from "./session"
 
 const FALLBACK_NAME = "substrate-export.tar"
 
@@ -16,21 +16,27 @@ export function exportFileName(disposition: string | null): string {
 /** Read the archive and hand it to the browser as a download. */
 export async function downloadExport(): Promise<string> {
   const headers: Record<string, string> = {}
-  const token = getToken()
+  const session = sessionRequest()
+  session.check()
+  const { token, signal } = session
   if (token) headers.Authorization = `Bearer ${token}`
-  const res = await fetch(rootPath("export"), { headers })
+  const res = await fetch(rootPath("export"), { headers, signal })
+  session.check()
   if (!res.ok) {
-    if (res.status === 401) sessionExpired()
     let body: unknown
     try {
       body = await res.json()
     } catch {
       body = undefined
     }
+    session.check()
+    if (res.status === 401 && token) sessionExpired()
     throw envelopeError(res.status, body)
   }
   const name = exportFileName(res.headers.get("Content-Disposition"))
-  const url = URL.createObjectURL(await res.blob())
+  const blob = await res.blob()
+  session.check()
+  const url = URL.createObjectURL(blob)
   try {
     const link = document.createElement("a")
     link.href = url

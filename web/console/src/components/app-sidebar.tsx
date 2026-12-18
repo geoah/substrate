@@ -4,12 +4,7 @@
 
 import { useMemo, useState, type ReactNode } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import {
-  Link,
-  useNavigate,
-  useParams,
-  useRouterState,
-} from "@tanstack/react-router"
+import { Link, useParams, useRouterState } from "@tanstack/react-router"
 import {
   ActivityIcon,
   ArrowDownIcon,
@@ -498,21 +493,10 @@ function RepositoryMark({ repository }: { repository: string }) {
  * sidebar names the repository. */
 export function RepositoryMenu() {
   const { isMobile } = useSidebar()
-  const navigate = useNavigate()
   const { preferences, set } = useConsolePreferences()
   const repository = getRepository() ?? "substrate"
 
   const [confirming, setConfirming] = useState(false)
-  const [signingOut, setSigningOut] = useState(false)
-  async function signOut() {
-    // Signing out revokes the token record this browser holds; a session IS
-    // that record. The local copy is dropped either way, so a refused revoke
-    // never strands the reader in a console they cannot use.
-    setSigningOut(true)
-    await logout()
-    void navigate({ to: "/login", replace: true })
-  }
-
   return (
     <>
       <DropdownMenu>
@@ -571,8 +555,7 @@ export function RepositoryMenu() {
       </DropdownMenu>
       {confirming && (
         <SignOutDialog
-          pending={signingOut}
-          onConfirm={() => void signOut()}
+          onConfirm={() => void logout()}
           onClose={() => setConfirming(false)}
         />
       )}

@@ -314,7 +314,7 @@ func (h *handler) webhookGranted(r *http.Request, repository, trigger, key strin
 	if err != nil || !tok.Scoped() {
 		return none, false
 	}
-	if exp := tok.ExpiresAt; exp != nil && h.now().After(*exp) {
+	if exp := tok.ExpiresAt; exp != nil && !h.now().Before(*exp) {
 		return none, false
 	}
 	grant, err := scope.NewGrant(tok.Scopes)

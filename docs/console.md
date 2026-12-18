@@ -8,13 +8,30 @@ so nothing it does needs an endpoint no other client has.
 The server image includes the console. The optional Substrate Apps builder
 runs separately. See [deploy the console and Substrate Apps](operations.md#deploy-the-console-and-substrate-apps).
 
-Signing in is the same exchange [substratectl](substratectl.md) makes: the
-repository and the password, then the current 6-digit code where the account
-has a second factor ([users and tokens](auth.md)). The console then holds a token
-exactly like a script does: a session is its [token record](auth.md#tokens),
-which is why signing out revokes it. A substrate that is open for registration
-also serves a registration page at `/register`, with the invite code as its
-first field where the substrate reads one.
+Sign in with your name and password, then the current 6-digit code if your
+account has a second factor ([users and tokens](auth.md)). If you can open
+several repositories, choose one. All tabs on this server in the same browser
+profile share one [token record](auth.md#tokens). Signing out, signing in or
+renaming the repository in one tab resets the other tabs. Save edits first.
+Use separate browser profiles to keep two sign-ins open at once.
+
+The console saves the sign-in encrypted in this browser. On upgrade it
+keeps an older sign-in until it can save the encrypted copy. Where secure
+browser storage is unavailable, including over plain HTTP away from
+localhost, a new sign-in lasts only until you reload or leave the page and
+cannot open another tab. Use HTTPS and allow site storage to stay signed in
+across reloads.
+
+**Sign out** clears this browser’s sign-in immediately and asks the server to
+revoke that token. If the server can’t confirm, the console warns you that a
+copy of the token may still work. Once online, sign in again and use
+**Settings → Sessions → Sign out everywhere** to end all sign-ins,
+including apps and scripts ([what this ends](auth.md#signing-out-everywhere)).
+Signing out of this browser alone leaves other tokens and connected providers
+in place. It cannot undo a write the server already received.
+
+Register at `/register`, with the invite code as the first field where the
+server reads one.
 
 Registration has no key step. A server older than the console (below `auth`
 revision 2, [decision 0264](decisions/0264-a-repositorys-secrets-travel-with-its-host-key-or-are-left-behind-by-the-operators-choice.md))
@@ -223,9 +240,13 @@ carries it across. A read takes the record first, then `localStorage`,
 then the default, and every written setting is mirrored into `localStorage` as
 well, so the sign-in page already starts from it.
 
-A few conveniences are per browser by design and live only in
-`localStorage`: whether the sidebar is open, a collection's last filters, sort,
-nesting and grouping, its columns, and the Search page's ranking choice.
+The sidebar and the Search page’s ranking choice stay with the browser.
+A collection’s last filters, sort, nesting, grouping and columns, along with
+views kept only in this browser on older servers, stay with one sign-in.
+They survive a reload or rename and clear on sign-out. The console discards
+older local views whose sign-in it cannot identify. Views saved in the
+repository remain available. Signing out does not erase browser history,
+bookmarks or downloaded files.
 
 ## Home
 
@@ -1327,7 +1348,10 @@ back to it:
   it), and the sync's schedule and depth. On an OAuth
   provider its one button is **Create and connect**: it creates the account
   and opens the provider's [consent](bundles.md#the-oauth-facility) in a new
-  tab, and the account reads connected when the approval returns.
+  tab. After approval, review the repository, account and permissions in
+  that tab. **Confirm connection** activates the grant. In a native app,
+  first pair the system browser by signing in as the same person to the
+  same repository and choosing **Pair and continue**.
 - **Accounts**: one row per account, with how its sync is doing in plain
   words, when it last synced and how often it does, and the verbs an account
   takes: **Connect** or **Reconnect**, **Sync now**, **Pause**, change what it
@@ -1810,8 +1834,8 @@ its head and listed under Settings in the sidebar.
 one card with **Sign out…**; **Other sign-ins**, a table of every other
 browser and script holding a token, newest first, each with when it signed
 in, when it expires and **Sign out…**, folded after five behind **Show all
-_N_ sessions**; and **Sign out everywhere**. A session is a token record, and
-signing one out deletes it.
+_N_ sessions**; and **Sign out everywhere**. Signing one out asks the
+server to delete its token record.
 
 **Apps** (`/settings/apps`): a table of each app you approved through
 [app authorization](apps.md): the app, its publisher, its access, when you

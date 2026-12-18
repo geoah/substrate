@@ -450,7 +450,7 @@ func TestTheDNSResolverIsHostAndPort(t *testing.T) {
 }
 
 func TestTrustedProxyPrefixes(t *testing.T) {
-	got, err := Config{TrustedProxies: " 10.42.0.0/16, 127.0.0.1 ,,fd00::/8, ::ffff:10.0.0.9"}.TrustedProxyPrefixes()
+	got, err := Config{TrustForwardedFor: true, TrustedProxies: " 10.42.0.0/16, 127.0.0.1 ,,fd00::/8, ::ffff:10.0.0.9"}.TrustedProxyPrefixes()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -465,6 +465,35 @@ func TestTrustedProxyPrefixes(t *testing.T) {
 	}
 	if _, err := (Config{TrustedProxies: "10.42.0.0/16, proxy.internal"}).TrustedProxyPrefixes(); err == nil || !strings.Contains(err.Error(), `"proxy.internal"`) {
 		t.Fatalf("a hostname entry = %v, want a refusal naming it", err)
+	}
+}
+
+func TestClientLimitsRefuseInvalidSettingsAtBoot(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/substrate")
+	t.Setenv("SUBSTRATE_DATA_ROOT", t.TempDir())
+	t.Setenv("SUBSTRATE_CREDENTIAL_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	t.Setenv("SUBSTRATE_TRUSTED_PROXIES", "192.0.2.7")
+	t.Setenv("SUBSTRATE_TRUST_FORWARDED_FOR", "true")
+	t.Setenv("SUBSTRATE_AUTH_PEER_LIMITS", "true")
+	for _, key := range []string{"SUBSTRATE_TRUST_FORWARDED_FOR", "SUBSTRATE_AUTH_PEER_LIMITS"} {
+		t.Setenv(key, "invalid")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("invalid %s: %v", key, err)
+		}
+		t.Setenv(key, "true")
+	}
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{"", " , ", "192.0.2.7,invalid", "0.0.0.0/0", "192.0.2.7,::/0"} {
+		c.TrustedProxies = raw
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "SUBSTRATE_TRUSTED_PROXIES") {
+			t.Errorf("trusted proxies %q: %v, want a refusal naming the list", raw, err)
+		}
 	}
 }
 
@@ -486,5 +515,37 @@ func TestRequireWebhookAuthIsOptIn(t *testing.T) {
 	t.Setenv(variable, "invalid")
 	if _, err := Load(); err == nil {
 		t.Fatal("invalid webhook policy accepted")
+	}
+}
+
+func TestRegistrationPolicy(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		mode, code                  string
+		required, disabled, refused bool
+	}{
+		{"", "", false, false, false},
+		{"", "", false, true, false},
+		{"", "invite", true, false, false},
+		{"", "", true, false, true},
+		{"open", "", true, false, false},
+		{"open", "invite", false, false, true},
+		{"invite", "", false, false, true},
+		{"invite", "  ", true, false, true},
+		{"invite", "invite", true, false, false},
+		{"closed", "", true, false, false},
+		{"closed", "invite", true, false, false},
+		{"closed", "", true, true, true},
+		{"typo", "", false, false, true},
+	} {
+		cfg := Config{
+			Registration: tc.mode, InviteCode: tc.code, RequireTOTP: tc.required, InsecureDisableTOTP: tc.disabled,
+			Data: Data{Root: "/srv/substrate"}, Archive: Archive{Interval: time.Minute}, Port: "8080",
+			RepositoryConnections: 16, TriggerInterval: time.Second, TriggerLaneWorkers: 1,
+			HealthFailingAfter: time.Hour, CredentialKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		}
+		if err := cfg.Validate(); (err != nil) != tc.refused {
+			t.Errorf("configuration %+v: %v", tc, err)
+		}
 	}
 }

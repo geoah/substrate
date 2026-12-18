@@ -25,10 +25,12 @@
     "id": false,
     "job": false,
     "kind": true,
+    "limitKind": false,
     "ok": false,
     "output": false,
     "result": false,
     "retryAfter": false,
+    "retryAt": false,
     "startedAt": false,
     "status": false,
     "text": false,
@@ -50,11 +52,13 @@
     "costUSD": true,
     "effects": true,
     "effectsByAction": false,
+    "limitKind": false,
     "mentions": false,
     "promptTokens": true,
     "reason": false,
     "reply": true,
     "retryAfter": false,
+    "retryAt": false,
     "status": true,
     "thread": true,
     "toolCalls": true,
@@ -737,11 +741,13 @@
     "code": true,
     "generation": false,
     "head": false,
+    "limitKind": false,
     "message": true,
     "problemDetails": false,
     "problems": false,
     "reason": false,
-    "repositories": false
+    "repositories": false,
+    "retryAt": false
   },
   "FormerName": {
     "name": true,
@@ -861,6 +867,16 @@
     "repository": false,
     "secret": true,
     "token": true
+  },
+  "OAuthConsent": {
+    "destination": false,
+    "email": false,
+    "pair": true,
+    "provider": true,
+    "record": true,
+    "repository": true,
+    "scopes": false,
+    "url": false
   },
   "OAuthStarted": {
     "url": true
@@ -1287,8 +1303,10 @@
     "lastParkedAt": false,
     "lastParkedError": false,
     "lastPassAt": false,
+    "limitKind": false,
     "parked": true,
     "pending": true,
+    "retryAt": false,
     "webhookPath": false
   },
   "UnitConversion": {

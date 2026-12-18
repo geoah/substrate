@@ -78,7 +78,7 @@ export function LoginPage() {
   // Where the sign-in returns to: an app's approval page, or the page whose
   // session ran out. Only a path on this console is followed.
   const returnTo = safeReturnPath(search.redirect)
-  const { inviteRequired, nameHost } = useAuthPolicy()
+  const { closed, inviteRequired, nameHost } = useAuthPolicy()
   const site = useSite()
   const host = nameHost ?? substrateHostname()
   const [apiError, setApiError] = useState<string | null>(null)
@@ -146,7 +146,7 @@ export function LoginPage() {
     }
     // The door answers with the repository and the person it RESOLVED, so a
     // bare label is stored as the name it completed.
-    saveSession(
+    await saveSession(
       minted.secret,
       minted.repository ?? identity,
       minted.token.id,
@@ -162,7 +162,7 @@ export function LoginPage() {
       title="Sign in to your Substrate"
       description={site ? `Welcome back to ${site.name}.` : "Welcome back."}
       footer={
-        nativeShell()?.appStore ? undefined : (
+        closed || nativeShell()?.appStore ? undefined : (
           <>
             {inviteRequired ? "Have an invite?" : "New here?"}{" "}
             <Link

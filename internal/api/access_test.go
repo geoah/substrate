@@ -56,6 +56,7 @@ var routeList = map[string]access{
 	"POST /api/v1/merge":                                                     accessAdmin,
 	"POST /api/v1/neighborhood":                                              accessRules,
 	"GET /api/v1/oauth/callback":                                             accessPublic,
+	"POST /api/v1/oauth/consent":                                             accessAdmin,
 	"POST /api/v1/oauth/start":                                               accessAdmin,
 	"GET /api/v1/operator/defaults":                                          accessAdmin,
 	"POST /api/v1/packages/publish":                                          accessAdmin,

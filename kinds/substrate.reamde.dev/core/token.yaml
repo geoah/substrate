@@ -11,9 +11,8 @@ data:
     owner approved and the app's client id. A token without scopes has full
     access to its repository; sessions are these records, login mints one,
     and revoking one is an ordinary record delete.
-  # version 13: `identity`, the person the token acts for (decision record
-  # 0274).
-  version: 13
+  # version 14: the version of the factors behind a mandatory TOTP sign-in.
+  version: 14
   purpose: internal
   names:
     singular: token
@@ -82,6 +81,12 @@ data:
       managed: true
       description: the id of the identity of the person the token acts for;
         absent on a token no person stands behind
+    totpVersion:
+      type: datetime
+      managed: true
+      description: >-
+        The version of the identity's factors proved when TOTP was required.
+        A token minted or approved by that sign-in inherits its proof.
     # Deprecated and no longer read: retained so old token records remain
     # valid after the agent authorization detail was retired (decision 0214).
     agents:

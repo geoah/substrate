@@ -23,7 +23,7 @@ configured admits only a request that presents it; the local substrate from
 [Users, tokens, and actors](auth.md#the-invite-code) has the detail.
 
 Registration needs a repository name and a password from you, and offers a
-TOTP second factor, which you may skip and turn on later in Settings
+TOTP second factor. Where enrollment is optional, you can skip it and turn it on later in Settings
 ([decision record 0237](decisions/0237-a-second-factor-is-the-owners-choice-and-sign-in-asks-for-the-code-only-of-an-account-that-has-one.md)). The name is
 yours permanently. The local substrate
 [verifies no second factor](auth.md#the-second-factor-can-be-switched-off-locally),
@@ -64,8 +64,8 @@ substratectl register --identity ada.example.com --invite-code CODE \
     --totp-secret BASE32SEED --totp-code 123456 --password-stdin < password
 ```
 
-`--skip-totp` registers without a second factor instead: no enrollment and no
-code, and signing in asks for the password alone.
+Where the server allows it, `--skip-totp` registers without a second
+factor. Choose at least 15 characters for a password-only sign-in.
 
 Underneath, registration is two HTTP calls, and only the second writes
 anything. The response carries the token secret, shown exactly once.

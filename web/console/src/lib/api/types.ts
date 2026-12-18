@@ -7,6 +7,12 @@
  * `<name>` (records 0098, 0101). There is NO tenant and NO group: one user
  * owns one repository, and authorities replace the old group concept. */
 
+import {
+  allowanceFields,
+  allowanceMessage,
+  type AllowanceLimit,
+} from "@/lib/allowance"
+
 /** The closed set of codes the server answers with, in `error.code`. Clients
  * switch on it. errorcodes.golden.json is the server's list, and
  * errorcodes.golden.test.ts holds this union to it. */
@@ -42,9 +48,9 @@ export type ErrorCode = ServerErrorCode | ClientErrorCode
  * aggregate read selects an observed index the server is re-deriving.
  * `key_refused` rides an `unavailable` (503) too: the vendor refused the key
  * a model call carried, and the message names the vendor and the card to add
- * a working key on. `quota` rides a `guard` (403): the repository's allowance
- * from the operator for the UTC day is used up, and the message names the
- * site and when it resets. `stale_revision` rides a `validation` (422): the
+ * a working key on. `quota` rides a `guard` (403): the operator's allowance
+ * cannot cover the call. `limitKind` distinguishes a daily limit from a
+ * busy or paused service. `stale_revision` rides a `validation` (422): the
  * write's `revision` is below the stored one, so a newer write landed first
  * and this one never will. `in_doubt` rides an `internal` (500) or an
  * `unavailable` (503): the write may have landed, because the server lost the
@@ -113,7 +119,7 @@ export interface ProblemDetail {
  * `compacted` refusal only: the changelog head and history generation to
  * re-list from and resume at. `reason` narrows the code where a client acts
  * on the case; a reason the console does not know is read as its code. */
-export interface ErrorPayload {
+export interface ErrorPayload extends AllowanceLimit {
   code: ServerErrorCode
   reason?: ErrorReason
   message: string
@@ -142,6 +148,8 @@ export class ApiError extends Error {
   problemDetails: ProblemDetail[]
   retryAfter?: number
   reason?: ErrorReason
+  limitKind?: string
+  retryAt?: string
   /** The repositories to pick from, on a sign-in refused with
    * `repository_required`. */
   repositories?: RepositoryChoice[]
@@ -154,9 +162,10 @@ export class ApiError extends Error {
     problemDetails: ProblemDetail[] = [],
     retryAfter?: number,
     reason?: ErrorReason,
-    repositories?: RepositoryChoice[]
+    repositories?: RepositoryChoice[],
+    limit: AllowanceLimit = {}
   ) {
-    super(message)
+    super(reason === "quota" ? allowanceMessage(limit) : message)
     this.name = "ApiError"
     this.code = code
     this.status = status
@@ -165,6 +174,7 @@ export class ApiError extends Error {
     this.retryAfter = retryAfter
     this.reason = reason
     this.repositories = repositories
+    if (reason === "quota") Object.assign(this, allowanceFields(limit))
   }
 }
 
@@ -1811,6 +1821,18 @@ export interface OAuthStarted {
   url: string
 }
 
+/** A pending device pairing or grant, read only by its signed-in browser. */
+export interface OAuthConsent {
+  repository: string
+  record: string
+  provider: string
+  destination?: string
+  email?: string
+  scopes?: string[]
+  pair: boolean
+  url?: string
+}
+
 /** What a public webhook door answers with `202`: the fire id the delivery
  * runs under. The callable's output is never a response. */
 export interface WebhookAccepted {
@@ -1821,7 +1843,7 @@ export interface WebhookAccepted {
  * (`substrate.TriggerStatus`): its cursor and the changelog head for a
  * record source, the last fire for a schedule, and the parked and pending
  * counts every source carries. `…/trigger/status` lists one per trigger. */
-export interface TriggerStatus {
+export interface TriggerStatus extends AllowanceLimit {
   id: string
   /** `record` | `schedule` | `webhook`. */
   kind: string
@@ -1857,10 +1879,9 @@ export interface TriggerStatus {
    * and when it parked; both absent while `parked` is 0. */
   lastParkedError?: string
   lastParkedAt?: string
-  /** Why the dispatcher holds this agent trigger's deliveries: the spend cap
-   * reached and the spend so far. Nothing is claimed or parked while held;
-   * the next pass after the spend falls under the cap, or the cap is raised,
-   * delivers. Absent while not held. */
+  /** Why the dispatcher holds deliveries. An owner's spend cap has only
+   * this text. An operator allowance can also name its `limitKind`. Nothing
+   * is claimed or parked while held. */
   held?: string
   /** Names a trigger the dispatcher cannot run: an unparseable row or a
    * callable that no longer resolves. */

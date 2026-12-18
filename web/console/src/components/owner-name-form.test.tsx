@@ -49,10 +49,10 @@ describe("OwnerNameForm", () => {
   const onSaved = vi.fn()
   const onSecondary = vi.fn()
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
-    saveSession("substrate_tok_current", "ada.example.org", "tok-1")
+    await saveSession("substrate_tok_current", "ada.example.org", "tok-1")
     onSaved.mockReset()
     onSecondary.mockReset()
   })

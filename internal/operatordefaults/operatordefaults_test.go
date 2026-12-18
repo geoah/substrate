@@ -308,3 +308,41 @@ budget:
 		t.Fatalf("expected liveBaseURL refusal, got %v", err)
 	}
 }
+
+func TestGlobalBudget(t *testing.T) {
+	t.Parallel()
+	const base = "budget:\n  centsPerDay: 10\n"
+	const limits = "  global:\n    centsPerDay: 30\n    requestsPerDay: 20\n    tokensPerDay: 1000\n    maxConcurrent: 2\n"
+	for _, tc := range []struct {
+		name, block string
+		want        *GlobalBudget
+	}{
+		{"omitted", "", nil},
+		{"all limits", limits, &GlobalBudget{CentsPerDay: 30, RequestsPerDay: 20, TokensPerDay: 1000, MaxConcurrent: 2}},
+		{"YAML integers", strings.Replace(limits, "1000", "1_000", 1), &GlobalBudget{CentsPerDay: 30, RequestsPerDay: 20, TokensPerDay: 1000, MaxConcurrent: 2}},
+		{"zero is a limit", strings.Replace(limits, "20", "0", 1), &GlobalBudget{CentsPerDay: 30, TokensPerDay: 1000, MaxConcurrent: 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Parse([]byte(base+tc.block), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.Budget.Global; (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+				t.Fatalf("global = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+	for _, block := range []string{
+		"  global:\n", "  global: {}\n", "  global: false\n",
+		strings.Replace(limits, "    requestsPerDay: 20\n", "", 1),
+		strings.Replace(limits, "30", "-1", 1),
+		strings.Replace(limits, "20", "0.5", 1),
+		strings.Replace(limits, "1000", "9223372036854775808", 1),
+		strings.Replace(limits, "maxConcurrent: 2", "maxConcurrent: null", 1),
+		limits + "    extra: 1\n", limits + "    centsPerDay: 40\n",
+	} {
+		if _, err := Parse([]byte(base+block), ""); err == nil || !strings.Contains(err.Error(), "budget.global") {
+			t.Errorf("global block %q: %v, want a budget.global refusal", block, err)
+		}
+	}
+}

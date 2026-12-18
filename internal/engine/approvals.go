@@ -372,6 +372,9 @@ func (l *agentLoop) recheckApproval(ctx context.Context) error {
 // the function's own lifecycle admission, with the idempotency key the
 // approval names.
 func (ds *dataset) runApprovedCall(ctx context.Context, row *erow) (out string, ok bool, changes []changeEntry) {
+	if err := ds.checkRunTokens(ctx); err != nil {
+		return toolError(err.Error()), false, nil
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			ds.svc.log.Error("substrate: an approved call panicked", "approval", row.ID, "panic", fmt.Sprint(r))

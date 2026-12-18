@@ -1,18 +1,19 @@
 package engine
 
 // The allowance ledger and its gate (decision 0235). Every call the operator
-// pays for, an LLM completion on an operator-served row or an embeddings
-// request on the operator's embeddings entry, first RESERVES a conservative
+// pays for (completions, embeddings, functions, speech and voice) RESERVES a
 // ceiling in operator_spend_reservations, in one transaction that sums the
 // repository's reservations for the UTC calendar day under an advisory lock,
 // and is refused when the sum would pass the allowance: the repository's own
 // entry under the defaults file's budget.repositories, else its
-// budget.centsPerDay (operatorallowance.go). The call then SETTLES to its
+// budget.centsPerDay (operatorallowance.go). The same insert locks and adds
+// to the global UTC day's totals, so budget.global can still refuse the call
+// and roll back both charges before it leaves. The call then SETTLES to its
 // reported cost, failed or not. A call that reported no usage, or only part
 // of it, keeps its ceiling unless it reported nothing and failed in a way the
 // endpoint cannot have billed (egress.ErrUnprocessed), and a reservation
 // still open an hour after it opened (a crash, a lost settle) is settled at
-// its ceiling, so the ledger only ever overcounts. The ceiling covers one
+// its ceiling. A vendor may exceed the estimate. The ceiling covers one
 // billable attempt, so an operator-paid client never retries an attempt that
 // may have been billed (llm.Config.RetryOnlyUnbilled).
 //
@@ -31,11 +32,13 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/geoah/substrate/internal/egress"
@@ -65,42 +68,79 @@ func allowanceDay(now time.Time) (start, end time.Time) {
 	return start, start.Add(24 * time.Hour)
 }
 
+type operatorUsage struct {
+	cents  float64
+	tokens int64
+}
+
 // operatorReservation is one open reservation.
 type operatorReservation struct {
 	id      int64
-	ceiling float64
+	ceiling operatorUsage
+	release func()
 }
 
-// allowanceRefusal is the error a call past the allowance answers.
-func (ds *dataset) allowanceRefusal(used, limit float64, resets time.Time) error {
-	return fmt.Errorf("%w: %s", substrate.ErrAllowance, ds.allowanceDetail(used, limit, resets))
+// A spendHold keeps the human explanation beside its classification until
+// dispatch decides whether to wait or return the refusal to a caller.
+type spendHold struct {
+	text  string
+	limit substrate.AllowanceLimit
 }
 
-// allowanceDetail names the site, what is left of today's allowance in whole
-// cents rounded down, when it resets and the way out. Calls still running
-// count at their ceiling, so "used up" can come back as the day's calls
-// settle. It opens with allowancePrefix, which is how a hold's text is told
-// from the person's own cap.
-func (ds *dataset) allowanceDetail(used, limit float64, resets time.Time) string {
+func (h spendHold) refusal() error {
+	if h.text == "" {
+		return nil
+	}
+	if h.limit.LimitKind == "" {
+		return spendRefusal(h.text)
+	}
+	return &substrate.AllowanceError{AllowanceLimit: h.limit, Message: h.text}
+}
+
+func dailyHold(kind, text string, reset time.Time) spendHold {
+	return spendHold{text: text, limit: substrate.AllowanceLimit{
+		LimitKind: kind, RetryAt: reset.UTC().Format(time.RFC3339),
+	}}
+}
+
+const allowancePrefix = "today's allowance from "
+
+// Pending calls count at their ceiling. Settlement may free room sooner.
+func (ds *dataset) repositoryHold(used, limit float64, resets time.Time) spendHold {
+	if limit == 0 {
+		return ds.pausedHold()
+	}
 	state := "is used up"
 	if left := int64(math.Floor(limit - used + allowanceEpsilon)); left > 0 {
 		state = fmt.Sprintf("has %d of %d cents left, not enough for the next call", left, int64(limit))
 	}
-	return fmt.Sprintf("%s%s %s; it resets at %s UTC; add your own key to keep going",
-		allowancePrefix, ds.siteName(), state, resets.UTC().Format("15:04"))
+	text := fmt.Sprintf(allowancePrefix+"%s %s; it resets at %s UTC; add your own key to keep going",
+		ds.siteName(), state, resets.UTC().Format("15:04"))
+	return dailyHold(substrate.LimitRepositorySpend, text, resets)
 }
 
 // reserveOperator reserves ceiling cents for one operator-paid call of slot,
 // or refuses with ErrAllowance. Reservations of one repository serialize on
 // an advisory lock, so two calls cannot both find room for one.
 func (ds *dataset) reserveOperator(ctx context.Context, slot string, ceiling float64) (*operatorReservation, error) {
+	return ds.reserveUsage(ctx, slot, operatorUsage{cents: ceiling})
+}
+
+func (ds *dataset) reserveUsage(ctx context.Context, slot string, ceiling operatorUsage) (*operatorReservation, error) {
+	if ds.svc.readOnly {
+		return nil, ErrDirectoryReadOnly
+	}
+	if err := ds.svc.lease.err(); err != nil {
+		return nil, err
+	}
+	if ceiling.cents < 0 || math.IsNaN(ceiling.cents) || math.IsInf(ceiling.cents, 0) || ceiling.tokens < 0 {
+		return nil, fmt.Errorf("%w: invalid operator usage estimate", substrate.ErrAllowance)
+	}
 	cents, err := ds.allowanceCents(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("substrate/engine: reserve operator spend: %w", err)
 	}
 	limit := float64(cents)
-	now := ds.svc.operatorNow().UTC()
-	dayStart, dayEnd := allowanceDay(now)
 	tx, err := ds.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("substrate/engine: reserve operator spend: %w", err)
@@ -109,6 +149,8 @@ func (ds *dataset) reserveOperator(ctx context.Context, slot string, ceiling flo
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(`+advisoryKeySQL+`)`, ds.scope.lockKey("operatorspend")); err != nil {
 		return nil, fmt.Errorf("substrate/engine: reserve operator spend: %w", err)
 	}
+	now := ds.svc.operatorNow().UTC().Truncate(time.Microsecond)
+	dayStart, dayEnd := allowanceDay(now)
 	if err := expireOperatorReservations(ctx, tx, now); err != nil {
 		return nil, err
 	}
@@ -116,16 +158,34 @@ func (ds *dataset) reserveOperator(ctx context.Context, slot string, ceiling flo
 	if err != nil {
 		return nil, err
 	}
-	if used+ceiling > limit+allowanceEpsilon {
-		return nil, ds.allowanceRefusal(used, limit, dayEnd)
+	if used+ceiling.cents > limit+allowanceEpsilon {
+		return nil, ds.repositoryHold(used, limit, dayEnd).refusal()
 	}
 	r := &operatorReservation{ceiling: ceiling}
 	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO operator_spend_reservations (slot, opened_at, ceiling_cents)
-		VALUES ($1, $2, $3::float8) RETURNING id`, slot, now, ceiling).Scan(&r.id); err != nil {
+		INSERT INTO operator_spend_reservations (slot, opened_at, ceiling_cents, tokens)
+		VALUES ($1, $2, $3::float8, $4) RETURNING id`, slot, now, ceiling.cents, ceiling.tokens).Scan(&r.id); err != nil {
 		return nil, fmt.Errorf("substrate/engine: reserve operator spend: %w", err)
 	}
+	if g := ds.svc.operatorDefaults.Budget.Global; g != nil {
+		// The insert already counted this request and locked the day's row.
+		hold, err := ds.globalAllowanceHold(ctx, tx, dayStart, nil)
+		if err != nil {
+			return nil, err
+		}
+		if hold.text != "" {
+			return nil, hold.refusal()
+		}
+		if ds.svc.operatorActive.Add(1) > g.MaxConcurrent {
+			ds.svc.operatorActive.Add(-1)
+			return nil, ds.busyHold().refusal()
+		}
+		r.release = sync.OnceFunc(func() { ds.svc.operatorActive.Add(-1) })
+	}
 	if err := tx.Commit(); err != nil {
+		if r.release != nil {
+			r.release()
+		}
 		return nil, fmt.Errorf("substrate/engine: reserve operator spend: %w", err)
 	}
 	return r, nil
@@ -163,42 +223,50 @@ func operatorSpendSince(ctx context.Context, q dbx, since time.Time) (float64, e
 // ceiling the expiry charged. It runs on a context the call's own
 // cancellation does not reach: a stopped turn still settles.
 func (ds *dataset) settleOperator(ctx context.Context, r *operatorReservation, cents float64) {
+	ds.settleUsage(ctx, r, operatorUsage{cents: cents})
+}
+
+func (ds *dataset) settleUsage(ctx context.Context, r *operatorReservation, usage operatorUsage) {
 	if r == nil {
 		return
 	}
+	if r.release != nil {
+		defer r.release()
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), operatorSettleTimeout)
 	defer cancel()
-	if cents < 0 || math.IsNaN(cents) || math.IsInf(cents, 0) {
-		cents = r.ceiling
+	if usage.cents < 0 || math.IsNaN(usage.cents) || math.IsInf(usage.cents, 0) {
+		usage.cents = r.ceiling.cents
+	}
+	if usage.tokens < 0 {
+		usage.tokens = r.ceiling.tokens
 	}
 	if _, err := ds.db.ExecContext(ctx, `
-		UPDATE operator_spend_reservations SET settled_cents = $2::float8, settled_at = $3
-		 WHERE id = $1 AND settled_at IS NULL`, r.id, cents, ds.svc.operatorNow().UTC()); err != nil {
+		UPDATE operator_spend_reservations SET settled_cents = $2::float8, settled_at = $3, tokens = $4
+		 WHERE id = $1 AND settled_at IS NULL`, r.id, usage.cents, ds.svc.operatorNow().UTC(), usage.tokens); err != nil {
 		// The row stays open and the expiry settles it at its ceiling.
 		ds.svc.log.Warn("substrate: an operator-paid call's settle was not written; its ceiling stands",
 			"repository", ds.info.ID, "reservation", r.id, "error", err)
 	}
 }
 
-// settleCall settles r after the call it reserved for. cents is what the
-// usage the endpoint reported costs, and whole says it reported all of it.
-// The call settles to cents when whole, whether or not it then failed (a
-// reply with no choices, a vector of the wrong width); to nothing when it
+// settleCall settles r after the call it reserved for. A call counts as
+// one request even if unbilled. It settles to the reported cents and
+// tokens when whole, even on a reply with no choices or a vector of the
+// wrong width. It settles to nothing when it
 // reported nothing and failed in a way the endpoint cannot have billed
 // (egress.ErrUnprocessed: no request left, or every one was refused with a
-// redirect or a 4xx); and otherwise at its ceiling, or at cents where a
-// partial report already passes the ceiling. A dropped answer, a timeout, a
+// redirect or a 4xx). Otherwise it keeps at least its ceiling for both
+// tokens and cents. A dropped answer, a timeout, a
 // 5xx, a reply that does not decode and a success with no usage or part of
 // it all keep the ceiling: the endpoint may have done the work.
-func (ds *dataset) settleCall(ctx context.Context, r *operatorReservation, callErr error, cents float64, whole bool) {
-	switch {
-	case whole:
-		ds.settleOperator(ctx, r, cents)
-	case cents == 0 && errors.Is(callErr, egress.ErrUnprocessed):
-		ds.settleOperator(ctx, r, 0)
-	default:
-		ds.settleOperator(ctx, r, max(cents, r.ceiling))
+func (ds *dataset) settleCall(ctx context.Context, r *operatorReservation, callErr error, usage operatorUsage, whole bool) {
+	unbilled := usage == (operatorUsage{}) && errors.Is(callErr, egress.ErrUnprocessed)
+	if !whole && !unbilled {
+		usage.cents = max(usage.cents, r.ceiling.cents)
+		usage.tokens = max(usage.tokens, r.ceiling.tokens)
 	}
+	ds.settleUsage(ctx, r, usage)
 }
 
 // operatorSpendToday is the day's spend in cents, split by slot.
@@ -226,8 +294,7 @@ func (ds *dataset) operatorSpendToday(ctx context.Context) (used float64, bySlot
 
 // --- the LLM gate -----------------------------------------------------------
 
-// Prompt estimation for a reservation. The ceiling must not be beaten by the
-// call it covers, so the estimate is generous: a token per three bytes, a
+// The reservation estimates a token per three bytes, a
 // quarter more on top, and a fixed allowance for the wire's own framing.
 const (
 	promptBytesPerToken = 3
@@ -260,17 +327,20 @@ func (c *operatorLLMClient) Complete(ctx context.Context, req llm.Request, onDel
 		ttl = req.Cache.TTL
 	}
 	price := c.price[req.Model].forTTL(ttl)
-	ceiling := llmCeilingCents(req, price)
-	r, err := c.ds.reserveOperator(ctx, substrate.SlotLLM, ceiling)
+	r, err := c.ds.reserveUsage(ctx, substrate.SlotLLM, llmCeiling(req, price))
 	if err != nil {
 		return nil, err
 	}
 	res, err := c.inner.Complete(ctx, req, onDelta)
-	cents, whole := 0.0, false
+	var usage operatorUsage
+	whole := false
 	if res != nil && res.Usage != nil {
-		cents, whole = price.cost(res.Usage)*100, !res.Usage.Partial
+		u := res.Usage
+		usage.cents = price.cost(u) * 100
+		usage.tokens = int64(u.PromptTokens) + int64(u.CompletionTokens)
+		whole = !u.Partial && u.PromptTokens >= 0 && u.CompletionTokens >= 0 && usage.tokens > 0
 	}
-	c.ds.settleCall(ctx, r, err, cents, whole)
+	c.ds.settleCall(ctx, r, err, usage, whole)
 	return res, err
 }
 
@@ -284,16 +354,17 @@ func operatorMaxTokens(asked, ceiling int) int {
 	return asked
 }
 
-// llmCeilingCents prices a request at its worst: the estimated prompt at the
-// higher of the input and cache-write rates, and every completion token the
+// llmCeiling prices a request at its worst: the estimated prompt at the
+// higher of the input and cache rates, and every completion token the
 // request allows at the output rate.
-func llmCeilingCents(req llm.Request, p modelPrice) float64 {
-	in := max(p.inPer1M, p.cacheWritePer1M)
-	usd := (float64(estimatePromptTokens(req))*in + float64(req.Params.MaxTokens)*p.outPer1M) / 1e6
-	return usd * 100
+func llmCeiling(req llm.Request, p modelPrice) operatorUsage {
+	in := max(p.inPer1M, p.cacheWritePer1M, p.cacheReadPer1M)
+	prompt := estimatePromptTokens(req)
+	usd := (float64(prompt)*in + float64(req.Params.MaxTokens)*p.outPer1M) / 1e6
+	return operatorUsage{cents: usd * 100, tokens: int64(prompt) + int64(req.Params.MaxTokens)}
 }
 
-// estimatePromptTokens over-estimates the tokens a request's prompt takes.
+// estimatePromptTokens includes tools and prior reasoning replayed on the wire.
 func estimatePromptTokens(req llm.Request) int {
 	n := len(req.System)
 	for _, m := range req.Messages {
@@ -313,50 +384,51 @@ func estimatePromptTokens(req llm.Request) int {
 
 // --- the embeddings gate ------------------------------------------------------
 
-// embedCeilingCents prices an embeddings request at its worst, on the same
+// embedCeiling prices an embeddings request at its worst, on the same
 // generous estimate a prompt takes.
-func embedCeilingCents(texts []string, per1M float64) float64 {
+func embedCeiling(texts []string, per1M float64) operatorUsage {
 	n := 0
 	for _, t := range texts {
 		n += len(t)
 	}
 	tokens := math.Ceil(float64(n)/promptBytesPerToken*promptMargin) + float64(8*len(texts))
-	return tokens * per1M / 1e6 * 100
+	return operatorUsage{cents: tokens * per1M / 1e6 * 100, tokens: int64(tokens)}
 }
 
 // operatorEmbed is one embeddings request on the operator's entry: reserved,
 // made, settled to the tokens the endpoint reported, which EmbedUsage returns
 // beside an answer it then refused. A count of zero is no report.
 func (p *embedProvider) operatorEmbed(ctx context.Context, texts []string) ([][]float32, error) {
-	r, err := p.gate.reserveOperator(ctx, substrate.SlotEmbeddings, embedCeilingCents(texts, p.per1M))
+	r, err := p.gate.reserveUsage(ctx, substrate.SlotEmbeddings, embedCeiling(texts, p.per1M))
 	if err != nil {
 		return nil, err
 	}
 	vecs, usage, err := p.request(ctx, texts)
-	p.gate.settleCall(ctx, r, err, float64(usage.PromptTokens)*p.per1M/1e6*100, usage.PromptTokens > 0)
+	report := operatorUsage{cents: float64(usage.PromptTokens) * p.per1M / 1e6 * 100, tokens: int64(usage.PromptTokens)}
+	p.gate.settleCall(ctx, r, err, report, usage.PromptTokens > 0)
 	return vecs, err
 }
 
 // --- holding a run before it starts --------------------------------------------
 
-// allowanceHold says why a root run of ag is held at the allowance, or ""
+// allowanceHold says why a root run of ag is held at the allowance, or an empty hold
 // when it may run. threadID is the thread the run continues, "" for a new
 // one, since an agent on runsOn keeps a continued thread on its own row. It
 // holds where the row the run takes is operator-served and the day's
 // spend leaves less than one completion at the most the agent's requests may
 // write. A run admitted here can still meet a refusal at a later call whose
 // prompt does not fit, which fails that run with the same words.
-func (ds *dataset) allowanceHold(ctx context.Context, ag *vocabulary.Agent, threadID string) (string, error) {
+func (ds *dataset) allowanceHold(ctx context.Context, ag *vocabulary.Agent, threadID string) (spendHold, error) {
 	if ds.svc.operatorDefaults == nil {
-		return "", nil
+		return spendHold{}, nil
 	}
 	id, model, err := ds.agentRowAndModel(ctx, ag, threadID)
 	if err != nil {
-		return "", err
+		return spendHold{}, err
 	}
 	entry, err := ds.operatorProviderRow(ctx, id)
 	if err != nil || entry == nil {
-		return "", err
+		return spendHold{}, err
 	}
 	pc := operatorProviderConfig(entry)
 	if model == "" {
@@ -365,34 +437,92 @@ func (ds *dataset) allowanceHold(ctx context.Context, ag *vocabulary.Agent, thre
 	params, err := mergeParams(entry.ID, entry.Defaults, ag.Params)
 	if err != nil {
 		// Dispatch refuses it with its own words.
-		return "", nil
+		return spendHold{}, nil
 	}
-	floor := float64(operatorMaxTokens(params.MaxTokens, entry.MaxOutputTokens)) * pc.pricing[model].outPer1M / 1e6 * 100
+	output := operatorMaxTokens(params.MaxTokens, entry.MaxOutputTokens)
+	return ds.callAllowanceHold(ctx, operatorUsage{
+		cents:  float64(output) * pc.pricing[model].outPer1M / 1e6 * 100,
+		tokens: int64(output) + promptFraming,
+	})
+}
+
+func (ds *dataset) callAllowanceHold(ctx context.Context, floor operatorUsage) (spendHold, error) {
 	used, _, resets, err := ds.operatorSpendToday(ctx)
 	if err != nil {
-		return "", err
+		return spendHold{}, err
 	}
 	cents, err := ds.allowanceCents(ctx)
 	if err != nil {
-		return "", err
+		return spendHold{}, err
 	}
 	limit := float64(cents)
-	if used+floor <= limit+allowanceEpsilon {
-		return "", nil
+	if used+floor.cents > limit+allowanceEpsilon {
+		return ds.repositoryHold(used, limit, resets), nil
 	}
-	return ds.allowanceDetail(used, limit, resets), nil
+	return ds.globalAllowanceHold(ctx, ds.db, resets.Add(-24*time.Hour), &floor)
 }
 
-// allowancePrefix opens every allowance text, so a hold's text is told from
-// the person's own cap, whose texts open with "spend cap".
-const allowancePrefix = "today's allowance from "
+// globalAllowanceHold checks a proposed call at preflight (pending), or the totals
+// already including its reservation in the admitting transaction (nil).
+// Only the refusal travels to the caller, never the shared totals or limits.
+func (ds *dataset) globalAllowanceHold(ctx context.Context, q dbx, day time.Time, pending *operatorUsage) (spendHold, error) {
+	g := ds.svc.operatorDefaults.Budget.Global
+	if g == nil {
+		return spendHold{}, nil
+	}
+	if g.MaxConcurrent == 0 || g.RequestsPerDay == 0 {
+		return ds.pausedHold(), nil
+	}
+	if ds.svc.operatorActive.Load() >= g.MaxConcurrent {
+		return ds.busyHold(), nil
+	}
+	var extra operatorUsage
+	var requests int64
+	if pending != nil {
+		extra, requests = *pending, 1
+	}
+	// Ask only which limits the call crosses. With no reservations today,
+	// preflight still has to check whether the first call fits.
+	var spend, calls, tokens bool
+	err := q.QueryRowContext(ctx, `
+		SELECT cents + $2::float8::numeric > $3::bigint, requests > $4::bigint, tokens > $5::bigint
+		  FROM operator_usage_days WHERE day = $1::date`,
+		day.Format(time.DateOnly), extra.cents, g.CentsPerDay, g.RequestsPerDay-requests, g.TokensPerDay-extra.tokens).Scan(&spend, &calls, &tokens)
+	if pending != nil && errors.Is(err, sql.ErrNoRows) {
+		spend = extra.cents > float64(g.CentsPerDay)
+		tokens = extra.tokens > g.TokensPerDay
+	} else if err != nil {
+		return spendHold{}, fmt.Errorf("substrate/engine: read global operator usage: %w", err)
+	}
+	var kind, what string
+	switch {
+	case spend && g.CentsPerDay == 0, tokens && g.TokensPerDay == 0:
+		return ds.pausedHold(), nil
+	case spend:
+		kind, what = substrate.LimitSharedSpend, "spending"
+	case calls:
+		kind, what = substrate.LimitSharedRequests, "request"
+	case tokens:
+		kind, what = substrate.LimitSharedTokens, "token"
+	default:
+		return spendHold{}, nil
+	}
+	text := ds.siteName() + " cannot cover this call under the shared daily " + what + " limit. The limit resets at 00:00 UTC. You can add your own key to continue."
+	return dailyHold(kind, text, day.Add(24*time.Hour)), nil
+}
 
-// isAllowanceHold reports whether a hold's text is the allowance.
-func isAllowanceHold(text string) bool { return strings.HasPrefix(text, allowancePrefix) }
+func (ds *dataset) pausedHold() spendHold {
+	return spendHold{
+		text:  ds.siteName() + " has paused coverage for this call. You can add your own key to continue.",
+		limit: substrate.AllowanceLimit{LimitKind: substrate.LimitPaused},
+	}
+}
 
-// allowanceHoldRefusal is the error a root run held at the allowance answers.
-func allowanceHoldRefusal(text string) error {
-	return fmt.Errorf("%w: %s", substrate.ErrAllowance, text)
+func (ds *dataset) busyHold() spendHold {
+	return spendHold{
+		text:  ds.siteName() + " is at the concurrent call limit. Try again shortly.",
+		limit: substrate.AllowanceLimit{LimitKind: substrate.LimitConcurrent},
+	}
 }
 
 // isAllowance reports whether err is the allowance refusing a call.

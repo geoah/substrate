@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/geoah/substrate/internal/substrate"
 )
@@ -17,12 +16,8 @@ func (t *txn) requireAddonConsent(id string) error {
 	if row == nil || row.DeletedAt != nil {
 		return fmt.Errorf("%w: the add-on's approving token is no longer live", substrate.ErrForbidden)
 	}
-	if raw, ok := row.Props["expiresAt"]; ok {
-		stamp, _ := raw.(string)
-		expires, err := time.Parse(time.RFC3339, stamp)
-		if err != nil || !expires.After(time.Now()) {
-			return fmt.Errorf("%w: the add-on's approving token has expired", substrate.ErrForbidden)
-		}
+	if _, err := t.ds.svc.liveTokenExpiry(row); err != nil {
+		return fmt.Errorf("%w: the add-on's approving token has expired", substrate.ErrForbidden)
 	}
 	return nil
 }

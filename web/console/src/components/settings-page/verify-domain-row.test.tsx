@@ -43,10 +43,10 @@ describe("VerifyDomainRow", () => {
   let published: boolean
   const calls: string[] = []
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
-    saveSession("substrate_tok_current", "ada.example.org", "tok-1")
+    await saveSession("substrate_tok_current", "ada.example.org", "tok-1")
     verifiedAt = undefined
     authority = "ada.example.org"
     published = false

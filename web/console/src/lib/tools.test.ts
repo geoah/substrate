@@ -695,6 +695,16 @@ describe("triggerProgress", () => {
       triggerProgress({ ...base, kind: "record", cursor: 1240, pending: 2 })
     ).toEqual(["cursor #1240 of #1240", "caught up", "2 pending"])
   })
+  it("shows held deliveries without treating them as parked failures", () => {
+    const progress = triggerProgress({
+      ...base,
+      kind: "schedule",
+      held: "raw reason",
+      limitKind: "paused",
+    })
+    expect(progress.join(" ")).toMatch(/On hold.*paused/)
+    expect(progress.join(" ")).not.toMatch(/raw reason|parked|reset/)
+  })
   it("says when a schedule last fired, and what it parked", () => {
     const now = Date.parse("2026-09-25T12:00:00Z")
     expect(

@@ -5,6 +5,17 @@
  * pages show it for the triggers that run their callables. */
 
 import type { TriggerStatus } from "@/lib/api/types"
+import { allowanceMessage } from "@/lib/allowance"
+
+/** A hold leaves deliveries waiting. It can be an owner's cap (only
+ * `held` is supplied), or one of the operator's limits. */
+export function triggerHold(
+  status: TriggerStatus,
+  now?: number
+): string | undefined {
+  if (typeof status.held !== "string" || !status.held) return undefined
+  return status.limitKind ? allowanceMessage(status, now) : status.held
+}
 
 /** The failing triggers of a set of callables: their ids, and the oldest
  * failingSince among them (undefined when none carries one). */

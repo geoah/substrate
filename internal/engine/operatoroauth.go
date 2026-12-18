@@ -343,7 +343,7 @@ func (ds *dataset) settleOAuthClientStamp(ctx context.Context, account eref, gen
 	}
 	ds.oauthPoint(oauthPointClientStamp)
 	err = ds.inTx(ctx, actorOAuth, true, func(t *txn) error {
-		// completeOAuth's order: the shared registry-dependency lock, then
+		// oauthTarget's order: the shared registry-dependency lock, then
 		// the record, then the credential row it stores under that lock.
 		if err := t.lockRegistryDepShared(); err != nil {
 			return err

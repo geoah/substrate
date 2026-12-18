@@ -471,8 +471,8 @@ describe("everyday groups", () => {
 })
 
 describe("the sidebar navigation structure", () => {
-  beforeEach(() => {
-    saveSession("secret", "ada.example.com", "token-1")
+  beforeEach(async () => {
+    await saveSession("secret", "ada.example.com", "token-1")
   })
 
   it("groups places, Your data (with All data first), and Manage in the footer without a technical switch", async () => {
@@ -542,8 +542,8 @@ describe("the sidebar navigation structure", () => {
 })
 
 describe("the repository", () => {
-  beforeEach(() => {
-    saveSession("secret", "ada.example.com", "token-1")
+  beforeEach(async () => {
+    await saveSession("secret", "ada.example.com", "token-1")
   })
 
   it("names the repository once and opens a clean account menu without duplicate settings or technical toggle", async () => {
@@ -574,8 +574,8 @@ describe("the repository", () => {
 })
 
 describe("signing out from the account menu", () => {
-  beforeEach(() => {
-    saveSession("secret", "ada.example.com", "token-1")
+  beforeEach(async () => {
+    await saveSession("secret", "ada.example.com", "token-1")
   })
 
   it("asks first, in the same words as Settings, and cancelling keeps the session", async () => {
@@ -656,8 +656,8 @@ function PeekHarness() {
 }
 
 describe("a collapsed sidebar", () => {
-  beforeEach(() => {
-    saveSession("secret", "ada.example.com", "token-1")
+  beforeEach(async () => {
+    await saveSession("secret", "ada.example.com", "token-1")
     localStorage.setItem("substrate.console.sidebarOpen", "false")
   })
 

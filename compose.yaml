@@ -122,19 +122,12 @@ services:
       # image sets both; they are repeated so this file says what it runs.
       SUBSTRATE_BIND_ADDRESS: 0.0.0.0
       SUBSTRATE_INSECURE_ALLOW_CLEARTEXT: "true"
-      # THIS IS A LAPTOP. Two settings below make it one, and both are what to
-      # change before anyone else can reach the port (see BIND_ADDRESS).
-      #
-      # No invite code: the register door reads none, so registering is a
-      # repository name and a password. Set one and the door admits only a request
-      # that presents it, which is how a box that has its user keeps
-      # strangers out — there is no separate closed state.
+      # Laptop defaults. For a hosted server, explicitly select closed or
+      # invite, disable the local bypass and plan enrollment before requiring
+      # TOTP (docs/operations.md).
+      SUBSTRATE_REGISTRATION: ${SUBSTRATE_REGISTRATION:-}
       SUBSTRATE_INVITE_CODE: ${SUBSTRATE_INVITE_CODE:-}
-      # No second factor: login and registration take the password alone, the
-      # console and substratectl read that from discovery and stop asking for
-      # a code, and the boot log says so. A seed is still minted and sealed, so
-      # setting this to false later restores the factor. On a reachable
-      # deployment a leaked password would then be the account.
+      SUBSTRATE_REQUIRE_TOTP: ${SUBSTRATE_REQUIRE_TOTP:-false}
       SUBSTRATE_INSECURE_DISABLE_TOTP: ${SUBSTRATE_INSECURE_DISABLE_TOTP:-true}
       # No pushes: a laptop that restores a copy of a real repository holds
       # its devices and, under the same credential key, signs for them, so

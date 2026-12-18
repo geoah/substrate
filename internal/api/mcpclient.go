@@ -35,10 +35,12 @@ func (h *handler) postMCPOAuthStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, codeBadRequest, "mcp server id is required")
 		return
 	}
-	out, err := ds.StartMCPOAuth(r.Context(), ActorFrom(r.Context()), id)
+	ctx := oauthStartContext(r)
+	out, err := ds.StartMCPOAuth(ctx, ActorFrom(r.Context()), id)
 	if err != nil {
 		writeSubstrateError(w, r, err)
 		return
 	}
+	setOAuthProof(w, ctx, out.AuthorizeURL)
 	writeJSON(w, http.StatusOK, out)
 }

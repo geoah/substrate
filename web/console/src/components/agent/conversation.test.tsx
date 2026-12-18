@@ -22,10 +22,35 @@ import {
 } from "@testing-library/react"
 import { useState, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { VoiceClientOptions } from "@substrate/client"
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
 }))
+
+vi.mock("@substrate/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@substrate/client")>()
+  return {
+    ...actual,
+    VoiceClient: class {
+      private options: VoiceClientOptions
+      constructor(options: VoiceClientOptions) {
+        this.options = options
+      }
+      async start() {
+        this.options.onStateChange({
+          ...actual.INITIAL_VOICE_SNAPSHOT,
+          phase: "error",
+          error: "raw voice error",
+          errorReason: "quota",
+          limitKind: "paused",
+          provider: "gemini",
+        })
+      }
+      async stop() {}
+    },
+  }
+})
 
 type ChatOpts = {
   agent: string
@@ -80,7 +105,10 @@ let agentsRevision = 5
 vi.mock("@/lib/api/discovery", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api/discovery")>()
   const doc = () => ({
-    features: [{ name: "agents", revision: agentsRevision }],
+    features: [
+      { name: "agents", revision: agentsRevision },
+      { name: "voice", revision: 1 },
+    ],
   })
   return {
     ...actual,
@@ -101,6 +129,7 @@ import {
   type ChatRequest,
 } from "@/lib/api/agents"
 import { ApiError, type SubstrateRecord } from "@/lib/api/types"
+import { envelopeError } from "@/lib/api/http"
 import { TransportError, TurnFailedError } from "@/lib/api/agents"
 import {
   ID_TAKEN_REFUSAL,
@@ -135,6 +164,7 @@ function Harness({
   autoSend = false,
   onAutoSent,
   threadRecord,
+  agent,
   keylessProvider,
 }: {
   initialThread?: string
@@ -142,6 +172,7 @@ function Harness({
   autoSend?: boolean
   onAutoSent?: () => void
   threadRecord?: SubstrateRecord
+  agent?: SubstrateRecord
   keylessProvider?: string
 }) {
   const [draft, setDraft] = useState(initialDraft)
@@ -149,6 +180,7 @@ function Harness({
   return (
     <Conversation
       agentId="helper"
+      agent={agent}
       thread={thread}
       title="New chat"
       onThread={setThread}
@@ -436,6 +468,88 @@ describe("Conversation", () => {
     fireEvent.click(send)
     expect(calls).toHaveLength(2)
     expect(calls[1].message).toBe("hello there")
+  })
+
+  it("explains a quota refusal before the thread starts and preserves the draft for retry", () => {
+    mount("", { initialDraft: "keep this question" })
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    act(() =>
+      calls[0].onError?.(
+        envelopeError(403, {
+          error: {
+            code: "guard",
+            reason: "quota",
+            message: "raw refusal",
+            limitKind: "shared_spend",
+            retryAt: "2099-12-19T00:00:00Z",
+          },
+        })
+      )
+    )
+    const note = screen.getByRole("alert")
+    expect(note.textContent).toMatch(/shared daily spending limit.*resets on/)
+    expect(note.textContent).not.toContain("raw refusal")
+    expect(screen.getByText("Add your own key")).toBeTruthy()
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(
+      "keep this question"
+    )
+    expect(
+      screen.getByRole("button", { name: "Copy your message" })
+    ).toBeTruthy()
+    expect(calls).toHaveLength(1)
+  })
+
+  it("uses the voice provider for a paused live session and leaves typed text alone", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ agents: [], records: [] }))
+    )
+    const agent = { ...runningThread("helper"), properties: { voice: {} } }
+    mount("", { agent, initialDraft: "still typing" })
+    fireEvent.click(screen.getByRole("button", { name: "Start live voice" }))
+    const note = await screen.findByRole("alert")
+    expect(note.textContent).toContain("paused use of the shared keys")
+    expect(note.textContent).toContain("Add your Gemini key")
+    expect(note.textContent).not.toMatch(/midnight|raw voice error|reset/)
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(
+      "still typing"
+    )
+  })
+
+  it("offers the same retry for a busy shared service on the live stream and a reopened thread", async () => {
+    stubRows([message("m0", 0, "user", "question")])
+    const running = runningThread("t-busy")
+    const { unmount } = mount(running.id, { threadRecord: running })
+    await waitFor(() => expect(attaches).toHaveLength(1))
+    const limit = { limitKind: "concurrent" }
+    act(() =>
+      attaches[0].onError?.(
+        new TurnFailedError("raw message", "allowance_spent", undefined, limit)
+      )
+    )
+    await waitFor(() => expect(attaches).toHaveLength(2))
+    act(() => {
+      attaches[1].onEvent({ kind: "idle", thread: running.id, status: "error" })
+      attaches[1].onDone?.()
+    })
+    expect(await screen.findByText("Try again shortly.")).toBeTruthy()
+    expect(screen.queryByText(/raw message|midnight/)).toBeNull()
+    unmount()
+    mount(running.id, {
+      threadRecord: {
+        ...running,
+        properties: {
+          status: "error",
+          cause: "allowance_spent",
+          provider: "anthropic",
+          ...limit,
+        },
+      },
+    })
+    expect(await screen.findByText("Try again shortly.")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+    expect(continues.map((c) => c.thread)).toEqual([running.id])
+    expect(calls).toHaveLength(0)
   })
 
   it("says the finished run's messages did not reload, releases the composer, and retries", async () => {
@@ -785,6 +899,42 @@ describe("Conversation", () => {
     expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy()
     await act(() => new Promise((r) => setTimeout(r, 50)))
     expect(attaches).toHaveLength(0)
+  })
+
+  it("updates a refused continuation at the daily reset without resending or clearing the draft", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(new Date("2026-12-18T23:59:00Z"))
+    stubRows([message("m0", 0, "user", "question")])
+    const thread = runningThread("t-resume")
+    thread.properties = { status: "stopped", provider: "anthropic" }
+    mount(thread.id, { threadRecord: thread, initialDraft: "new idea" })
+    await screen.findByText("question")
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }))
+    act(() =>
+      continues[0].onError?.(
+        envelopeError(403, {
+          error: {
+            code: "guard",
+            reason: "quota",
+            message: "refused",
+            limitKind: "repository_spend",
+            retryAt: "2026-12-19T00:00:00Z",
+          },
+        })
+      )
+    )
+    expect(screen.getByText(/repository’s daily allowance/)).toBeTruthy()
+    expect(screen.getByText("Add your own key")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull()
+    act(() => {
+      vi.advanceTimersByTime(61_000)
+    })
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy()
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(
+      "new idea"
+    )
+    expect(continues).toHaveLength(1)
+    expect(calls).toHaveLength(0)
   })
 
   it("reads the thread again when a continue's answer is lost", async () => {

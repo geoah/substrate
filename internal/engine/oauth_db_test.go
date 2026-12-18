@@ -22,10 +22,30 @@ import (
 	"time"
 
 	"github.com/geoah/substrate/internal/engine"
+	"github.com/geoah/substrate/internal/engine/enginetest"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/testdb"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
+
+func newOAuthDataset(t *testing.T, opts ...engine.Option) (substrate.Service, substrate.Dataset) {
+	t.Helper()
+	svc, _ := newService(t, opts...)
+	ds, err := enginetest.OAuthRepository(svc, testdb.Repository(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc, ds
+}
+
+func oauthSession(t *testing.T, ds substrate.Dataset) context.Context {
+	t.Helper()
+	ctx, err := enginetest.OAuthSession(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ctx
+}
 
 // fakeProvider is an OAuth provider in a box: /token answers code exchanges
 // and refreshes, /revoke records revocations.
@@ -178,7 +198,7 @@ func (p *fakeProvider) configProps() map[string]any {
 func installOAuthBundle(t *testing.T) (substrate.Service, substrate.Dataset, *fakeProvider, *substrate.Record) {
 	t.Helper()
 	p := newFakeProvider(t)
-	svc, ds := newDataset(t,
+	svc, ds := newOAuthDataset(t,
 		engine.WithOAuth("test-state-key", "https://substrate.example/api/v1/substrate.reamde.dev/core/oauth/callback", p.ts.Client()),
 		engine.WithCredentialKey(engine.TestCredentialKey),
 	)
@@ -227,7 +247,7 @@ func TestOAuthRoundTrip(t *testing.T) {
 		}
 	}
 
-	consent, err := ds.StartOAuth(ctx, owner, vocabulary.RecordPath(account.Kind, account.ID))
+	consent, err := ds.StartOAuth(oauthSession(t, ds), owner, vocabulary.RecordPath(account.Kind, account.ID))
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -240,7 +260,7 @@ func TestOAuthRoundTrip(t *testing.T) {
 		t.Fatalf("consent query: %v", q)
 	}
 
-	record, err := svc.CompleteOAuth(ctx, stateFrom(t, consent), "code-123")
+	record, err := enginetest.ConfirmOAuth(oauthSession(t, ds), svc, ds, stateFrom(t, consent), "code-123")
 	if err != nil {
 		t.Fatalf("callback: %v", err)
 	}
@@ -271,7 +291,7 @@ func TestOAuthRoundTrip(t *testing.T) {
 	}
 
 	// A tampered state is refused, never resolved.
-	if _, err := svc.CompleteOAuth(ctx, stateFrom(t, consent)+"x", "code-123"); err == nil {
+	if _, err := enginetest.ConfirmOAuth(oauthSession(t, ds), svc, ds, stateFrom(t, consent)+"x", "code-123"); err == nil {
 		t.Fatal("a tampered state completed")
 	}
 }
@@ -285,11 +305,11 @@ func TestOAuthRunnerConfigAndRefresh(t *testing.T) {
 	svc, ds, p, account := installOAuthBundle(t)
 	p.expiresIn = 120 // inside the 10m refresh window, outside the 1m inline one
 
-	consent, err := ds.StartOAuth(ctx, owner, vocabulary.RecordPath(account.Kind, account.ID))
+	consent, err := ds.StartOAuth(oauthSession(t, ds), owner, vocabulary.RecordPath(account.Kind, account.ID))
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	if _, err := svc.CompleteOAuth(ctx, stateFrom(t, consent), "code-123"); err != nil {
+	if _, err := enginetest.ConfirmOAuth(oauthSession(t, ds), svc, ds, stateFrom(t, consent), "code-123"); err != nil {
 		t.Fatalf("callback: %v", err)
 	}
 
@@ -365,7 +385,7 @@ func TestOAuthRefreshFailureStoresItsReason(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	p := newFakeProvider(t)
-	svc, ds := newDataset(t,
+	svc, ds := newOAuthDataset(t,
 		engine.WithOAuth("test-state-key", "https://substrate.example/api/v1/substrate.reamde.dev/core/oauth/callback", p.ts.Client()),
 		engine.WithCredentialKey(engine.TestCredentialKey),
 	)
@@ -531,11 +551,11 @@ func TestOAuthAccountDeletionRevokes(t *testing.T) {
 	ctx := context.Background()
 	svc, ds, p, account := installOAuthBundle(t)
 
-	consent, err := ds.StartOAuth(ctx, owner, vocabulary.RecordPath(account.Kind, account.ID))
+	consent, err := ds.StartOAuth(oauthSession(t, ds), owner, vocabulary.RecordPath(account.Kind, account.ID))
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	if _, err := svc.CompleteOAuth(ctx, stateFrom(t, consent), "code-123"); err != nil {
+	if _, err := enginetest.ConfirmOAuth(oauthSession(t, ds), svc, ds, stateFrom(t, consent), "code-123"); err != nil {
 		t.Fatalf("callback: %v", err)
 	}
 	if _, err := ds.Delete(ctx, owner, account.Kind, account.ID, substrate.DeleteInput{}); err != nil {
@@ -586,12 +606,17 @@ func newDatasetWithSchemaDB(t *testing.T, opts ...engine.Option) (substrate.Serv
 	if err != nil {
 		t.Fatalf("open dataset: %v", err)
 	}
+	return svc, ds, rawRepositoryDB(t, dsn)
+}
+
+func rawRepositoryDB(t *testing.T, dsn string) *sql.DB {
+	t.Helper()
 	db, err := engine.OpenScopedDB(dsn, testdb.Repository(t), engine.RoleApp)
 	if err != nil {
 		t.Fatalf("open raw db: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	return svc, ds, db
+	return db
 }
 
 func oauthCredentialCount(t *testing.T, db *sql.DB) int {
@@ -743,10 +768,15 @@ func (p *barrierProvider) configProps() map[string]any {
 func installBarrierOAuthBundle(t *testing.T) (substrate.Service, substrate.Dataset, *sql.DB, *barrierProvider, *substrate.Record) {
 	t.Helper()
 	p := newBarrierProvider(t)
-	svc, ds, db := newDatasetWithSchemaDB(t,
+	svc, dsn := newService(t,
 		engine.WithOAuth("test-state-key", "https://substrate.example/api/v1/substrate.reamde.dev/core/oauth/callback", p.ts.Client()),
 		engine.WithCredentialKey(engine.TestCredentialKey),
 	)
+	ds, err := enginetest.OAuthRepository(svc, testdb.Repository(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := rawRepositoryDB(t, dsn)
 	docs := mbStandardDocs()
 	mbPointOAuthAt(docs, p.ts.URL)
 	if _, err := ds.ApplyVocabularyDocuments(context.Background(), owner, docs); err != nil {
@@ -761,24 +791,23 @@ func installBarrierOAuthBundle(t *testing.T) (substrate.Service, substrate.Datas
 
 func connectOAuthAccount(t *testing.T, svc substrate.Service, ds substrate.Dataset, account *substrate.Record) {
 	t.Helper()
-	consent, err := ds.StartOAuth(context.Background(), owner, vocabulary.RecordPath(account.Kind, account.ID))
+	consent, err := ds.StartOAuth(oauthSession(t, ds), owner, vocabulary.RecordPath(account.Kind, account.ID))
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	if _, err := svc.CompleteOAuth(context.Background(), stateFrom(t, consent), "code-123"); err != nil {
+	if _, err := enginetest.ConfirmOAuth(oauthSession(t, ds), svc, ds, stateFrom(t, consent), "code-123"); err != nil {
 		t.Fatalf("callback: %v", err)
 	}
 }
 
 // A signed state completes exactly once: the pending flow is consumed
-// atomically, so replaying the same state — the callback's sole
-// authentication — is refused and never reaches the provider again.
+// atomically, so replaying the same state with the browser proof
+// is refused and never reaches the provider again.
 func TestOAuthStateCompletesOnceAndCarriesPKCE(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	svc, ds, _, p, account := installBarrierOAuthBundle(t)
 
-	consent, err := ds.StartOAuth(ctx, owner, vocabulary.RecordPath(account.Kind, account.ID))
+	consent, err := ds.StartOAuth(oauthSession(t, ds), owner, vocabulary.RecordPath(account.Kind, account.ID))
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -787,7 +816,7 @@ func TestOAuthStateCompletesOnceAndCarriesPKCE(t *testing.T) {
 		t.Fatalf("consent url carries no PKCE challenge: %s", consent)
 	}
 	state := stateFrom(t, consent)
-	if _, err := svc.CompleteOAuth(ctx, state, "code-123"); err != nil {
+	if _, err := enginetest.ConfirmOAuth(oauthSession(t, ds), svc, ds, state, "code-123"); err != nil {
 		t.Fatalf("first callback: %v", err)
 	}
 	p.mu.Lock()
@@ -798,7 +827,7 @@ func TestOAuthStateCompletesOnceAndCarriesPKCE(t *testing.T) {
 	}
 
 	// The replay: same signed state, same (or another) valid code.
-	if _, err := svc.CompleteOAuth(ctx, state, "code-123"); err == nil {
+	if _, err := enginetest.ConfirmOAuth(oauthSession(t, ds), svc, ds, state, "code-123"); err == nil {
 		t.Fatal("a replayed state completed a second time")
 	} else if !errors.Is(err, substrate.ErrAuth) {
 		t.Fatalf("replay refusal: %v", err)
@@ -812,8 +841,8 @@ func TestOAuthStateCompletesOnceAndCarriesPKCE(t *testing.T) {
 }
 
 // WithOAuth with an empty state key refuses the boot: an empty HMAC key
-// makes every state forgeable, and the state is the unauthenticated
-// callback's whole authentication.
+// makes every state forgeable, even though a browser
+// proof is independently required.
 func TestOAuthEmptyStateKeyRefusesTheBoot(t *testing.T) {
 	t.Parallel()
 	dsn := engine.MigratedDSN(t)
@@ -828,14 +857,13 @@ func TestOAuthEmptyStateKeyRefusesTheBoot(t *testing.T) {
 
 func TestOAuthExchangeErrorHidesProviderDetail(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	svc, ds, _, _, account := installBarrierOAuthBundle(t)
 
-	consent, err := ds.StartOAuth(ctx, owner, vocabulary.RecordPath(account.Kind, account.ID))
+	consent, err := ds.StartOAuth(oauthSession(t, ds), owner, vocabulary.RecordPath(account.Kind, account.ID))
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	_, err = svc.CompleteOAuth(ctx, stateFrom(t, consent), "wrong-code")
+	_, err = enginetest.ConfirmOAuth(oauthSession(t, ds), svc, ds, stateFrom(t, consent), "wrong-code")
 	if err == nil {
 		t.Fatal("a bad code completed")
 	}
@@ -851,8 +879,9 @@ func TestOAuthCallbackRefusesAnAccountDeletedMidExchange(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	svc, ds, db, p, account := installBarrierOAuthBundle(t)
+	session := oauthSession(t, ds)
 
-	consent, err := ds.StartOAuth(ctx, owner, vocabulary.RecordPath(account.Kind, account.ID))
+	consent, err := ds.StartOAuth(session, owner, vocabulary.RecordPath(account.Kind, account.ID))
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -863,7 +892,7 @@ func TestOAuthCallbackRefusesAnAccountDeletedMidExchange(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := svc.CompleteOAuth(ctx, stateFrom(t, consent), "code-123")
+		_, err := enginetest.ConfirmOAuth(session, svc, ds, stateFrom(t, consent), "code-123")
 		done <- err
 	}()
 	select {
@@ -1034,7 +1063,6 @@ func scopeOf(t *testing.T, consentURL string) string {
 // (fake-provider) endpoints. Scopes derive from the account's toggles.
 func TestOAuthEndpointsComeFromTheManifestNotTheConfigRecord(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	svc, ds, p, account := installOAuthBundle(t)
 
 	// An authenticated caller patches a would-be token endpoint on the config.
@@ -1047,7 +1075,7 @@ func TestOAuthEndpointsComeFromTheManifestNotTheConfigRecord(t *testing.T) {
 		},
 	})
 
-	consent, err := ds.StartOAuth(ctx, owner, vocabulary.RecordPath(account.Kind, account.ID))
+	consent, err := ds.StartOAuth(oauthSession(t, ds), owner, vocabulary.RecordPath(account.Kind, account.ID))
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -1061,7 +1089,7 @@ func TestOAuthEndpointsComeFromTheManifestNotTheConfigRecord(t *testing.T) {
 
 	// The code exchange lands on the MANIFEST token endpoint (the fake
 	// provider), never the patched evil one — the exchange succeeds.
-	if _, err := svc.CompleteOAuth(ctx, stateFrom(t, consent), "code-123"); err != nil {
+	if _, err := enginetest.ConfirmOAuth(oauthSession(t, ds), svc, ds, stateFrom(t, consent), "code-123"); err != nil {
 		t.Fatalf("callback (exchange must hit the manifest endpoint): %v", err)
 	}
 	if p.exchanges != 1 {
@@ -1073,13 +1101,12 @@ func TestOAuthEndpointsComeFromTheManifestNotTheConfigRecord(t *testing.T) {
 // toggled-off enabledMail) is never requested.
 func TestOAuthScopesComeFromTheAccountToggles(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	_, ds, _, account := installOAuthBundle(t)
 
 	mustPatch(t, ds, owner, account.Kind, account.ID, substrate.PatchInput{
 		Properties: map[string]any{"enabledMail": false},
 	})
-	consent, err := ds.StartOAuth(ctx, owner, vocabulary.RecordPath(account.Kind, account.ID))
+	consent, err := ds.StartOAuth(oauthSession(t, ds), owner, vocabulary.RecordPath(account.Kind, account.ID))
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -1236,11 +1263,11 @@ func TestOAuthStartTakesTheAccountsFullIdentity(t *testing.T) {
 
 	// The full identity resolves, and so does the callback: the mail account
 	// is connected and the chat account of the same name is untouched.
-	consent, err := ds.StartOAuth(ctx, owner, vocabulary.RecordPath(mail.Kind, mail.ID))
+	consent, err := ds.StartOAuth(oauthSession(t, ds), owner, vocabulary.RecordPath(mail.Kind, mail.ID))
 	if err != nil {
 		t.Fatalf("start by full identity: %v", err)
 	}
-	record, err := svc.CompleteOAuth(ctx, stateFrom(t, consent), "code-123")
+	record, err := enginetest.ConfirmOAuth(oauthSession(t, ds), svc, ds, stateFrom(t, consent), "code-123")
 	if err != nil {
 		t.Fatalf("callback: %v", err)
 	}
@@ -1255,7 +1282,7 @@ func TestOAuthStartTakesTheAccountsFullIdentity(t *testing.T) {
 	}
 
 	// A full identity that names no row is a not-found, not a search.
-	_, err = ds.StartOAuth(ctx, owner, vocabulary.RecordPath(mbAccountType, "nosuch"))
+	_, err = ds.StartOAuth(oauthSession(t, ds), owner, vocabulary.RecordPath(mbAccountType, "nosuch"))
 	wantErr(t, err, substrate.ErrNotFound, "a full identity naming no account")
 }
 
@@ -1289,7 +1316,7 @@ func syncAccountDocs(baseURL string, extra ...map[string]any) []map[string]any {
 func installSyncOAuthBundle(t *testing.T, extra ...map[string]any) (substrate.Service, substrate.Dataset, *fakeProvider, *substrate.Record) {
 	t.Helper()
 	p := newFakeProvider(t)
-	svc, ds := newDataset(t,
+	svc, ds := newOAuthDataset(t,
 		engine.WithOAuth("test-state-key", "https://substrate.example/api/v1/substrate.reamde.dev/core/oauth/callback", p.ts.Client()),
 		engine.WithCredentialKey(engine.TestCredentialKey),
 	)

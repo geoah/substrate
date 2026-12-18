@@ -106,10 +106,10 @@ describe("SpendCapRow", () => {
   let deletedPage: () => Response
   let settingPage: (() => Response) | undefined
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
-    saveSession("substrate_tok_current", "geoah", "tok-1")
+    await saveSession("substrate_tok_current", "geoah", "tok-1")
     stored = undefined
     puts.length = 0
     livePage = () => json(200, { records: THREADS })

@@ -34,6 +34,7 @@ vi.mock("@/lib/api/discovery", () => ({
   useAuthPolicy: () => ({
     inviteRequired: true,
     totpRequired: true,
+    totpEnrollmentRequired: false,
     nameHost: "substrate.example.com",
   }),
   discoveryQueryOptions: { queryKey: ["discovery"], queryFn: () => null },
@@ -65,10 +66,10 @@ function client(): QueryClient {
 describe("renaming the repository", () => {
   const fetchMock = vi.fn<typeof fetch>()
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
-    saveSession(
+    await saveSession(
       "substrate_tok_current",
       "ada.substrate.example.com",
       "tok-1",

@@ -33,7 +33,7 @@ database. `mise tasks` lists the whole family; these are the ones a day needs:
 
 ```bash
 mise run dev            # foreground; dev:up is the same in the background
-mise run dev:totp       # the same substrate with the second factor ENFORCED
+mise run dev:totp       # verify codes for enrolled accounts
 mise run dev:status     # the container, this tree's database, the server, the console, the URLs
 mise run dev:restart    # rebuild and restart; the data stays
 mise run dev:stop       # stop this tree's server; the shared Postgres and the data stay
@@ -84,13 +84,15 @@ over the first and tells you to set `SUBSTRATE_DEV_PORT`.
   its own run.
 - `SUBSTRATE_INSECURE_DISABLE_TOTP` is `true` on every `dev*` task except
   `dev:totp`, so registering and signing in are a repository name and a
-  password. The engine still mints and seals a TOTP seed, and
-  `GET /.well-known/substrate/server.json` reports which door is running
-  (`registration.totpRequired`), which is what the console and `substratectl`
-  read before asking anybody for a code. Test a change to the door under
-  `mise run dev:totp`, where the factor is enforced, and never by setting the
-  variable against anything else
-  ([the local switch](auth.md#the-second-factor-can-be-switched-off-locally)).
+  password. `mise run dev:totp` verifies codes for enrolled people and
+  allows others to skip enrollment by default. To test mandatory enrollment
+  locally, run `SUBSTRATE_REGISTRATION=open SUBSTRATE_REQUIRE_TOTP=true mise run dev:totp`.
+  See [rollout and recovery](operations.md#requiring-a-second-factor) before
+  switching an existing database. Discovery reports verification as
+  `registration.totpRequired` and mandatory enrollment as
+  `registration.totpEnrollmentRequired`. Keep the
+  [local switch](auth.md#the-second-factor-can-be-switched-off-locally)
+  off on hosted servers.
 
 ## The database, the data root and the key are wiped together
 

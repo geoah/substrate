@@ -35,6 +35,7 @@ import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 
 import { chromium } from "playwright-core"
+import { checkSessions } from "./session-smoke.mjs"
 
 const TIMEOUT_MS = 20_000
 // A floor after a route's content shows, for the requests that content starts.
@@ -224,6 +225,7 @@ async function openDoor(origin) {
   const res = await fetch(`${origin}/.well-known/substrate/server.json`)
   if (!res.ok) throw new Error(`server.json answered ${res.status}`)
   const { registration = {} } = await res.json()
+  if (registration.closed) throw new Error("registration is closed")
   if (registration.inviteRequired !== false) {
     throw new Error(
       "this substrate reads an invite code at the register door; the check registers without one"
@@ -231,21 +233,23 @@ async function openDoor(origin) {
   }
   if (registration.totpRequired !== false) {
     throw new Error(
-      "this substrate requires a second factor at the register door; the check registers without one"
+      "this substrate offers a second factor at the register door; the check expects a local server with verification off"
     )
   }
 }
+
+// Keep the synthetic registration's reply in this check. The browser's
+// persisted session is encrypted and has no test-only access path.
+let registrationToken
 
 /** Installs the health catalogue into the signed-in repository (the
  * observation kinds are seeded) and writes, over the last few hours, heart rate and heart rate
  * variability values (two units, so they share a chart on two axes) and
  * step counts (a third unit, a chart of its own). It runs in the page with
- * the token the register form stored, as the console's own requests do. */
+ * the token returned by the register call. */
 async function seedObservations(page) {
-  const problem = await page.evaluate(async () => {
-    const token = localStorage.getItem("substrate.token")
-    const home = localStorage.getItem("substrate.repository")
-    if (!token || !home) return "no signed-in repository to seed"
+  const problem = await page.evaluate(async (token) => {
+    if (!token) return "no signed-in repository to seed"
     const headers = {
       Accept: "application/json",
       Authorization: `Bearer ${token}`,
@@ -302,7 +306,7 @@ async function seedObservations(page) {
       }
     }
     return ""
-  })
+  }, registrationToken)
   if (problem) throw new Error(`seeding measurements: ${problem}`)
 }
 
@@ -310,10 +314,10 @@ async function seedObservations(page) {
  * core setting `ownerContact`, then the contact its value names. Null where
  * either is missing. */
 async function ownerContactName(page) {
-  return page.evaluate(async () => {
+  return page.evaluate(async (token) => {
     const headers = {
       Accept: "application/json",
-      Authorization: `Bearer ${localStorage.getItem("substrate.token")}`,
+      Authorization: `Bearer ${token}`,
     }
     const read = async (path) => {
       const res = await fetch(path, { headers })
@@ -328,7 +332,7 @@ async function ownerContactName(page) {
       `/api/v1/substrate.reamde.dev/core/contact/${encodeURIComponent(id)}`
     )
     return contact?.properties?.name ?? null
-  })
+  }, registrationToken)
 }
 
 function plural(count, one, many) {
@@ -380,7 +384,14 @@ const routes = [
       // there is no second factor; before that it reads "Continue" and the
       // form would buy a seed.
       const create = page.getByRole("button", { name: "Create your Substrate" })
-      await expect(page, '"Create your Substrate" button', () => create.click())
+      const [response] = await Promise.all([
+        page.waitForResponse(
+          (r) =>
+            r.url() === origin + "/register" && r.request().method() === "POST"
+        ),
+        expect(page, '"Create your Substrate" button', () => create.click()),
+      ])
+      if (response.ok()) registrationToken = (await response.json()).secret
       await shows(
         page,
         '"What should we call you?" heading',
@@ -662,12 +673,20 @@ async function render(base) {
 
 const arg = process.argv[2]
 try {
-  if (arg === "--prepare") {
+  if (arg === "--sessions") {
+    const { browser } = await launch()
+    try {
+      await checkSessions(browser)
+      console.log("console:render: ok   sessions across tabs")
+    } finally {
+      await browser.close()
+    }
+  } else if (arg === "--prepare") {
     await prepare()
   } else if (arg && !arg.startsWith("-")) {
     await render(arg)
   } else {
-    die("usage: render-smoke.mjs <base URL> | --prepare")
+    die("usage: render-smoke.mjs <base URL> | --prepare | --sessions")
   }
 } catch (err) {
   die(firstLine(err.message))

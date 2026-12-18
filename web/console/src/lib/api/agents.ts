@@ -12,6 +12,8 @@ import { queryOptions } from "@tanstack/react-query"
 
 import type { VoiceCapabilitiesResponse } from "@substrate/client"
 
+import { allowanceFields, type AllowanceLimit } from "@/lib/allowance"
+
 import {
   createRecord,
   fetchRecordsPage,
@@ -32,7 +34,7 @@ import {
   request,
 } from "./http"
 import { startOverWhenRefused, walkPages } from "./compacted"
-import { getToken, sessionExpired } from "./session"
+import { sessionRequest, sessionExpired } from "./session"
 import {
   ApiError,
   REFERENCE_KEY,
@@ -565,7 +567,7 @@ export type TurnCause =
   | "write_failed"
 
 /** One settled agent invocation (substrate.AgentResult). */
-export interface AgentResult {
+export interface AgentResult extends AllowanceLimit {
   reply: string
   thread: string
   status: string
@@ -604,7 +606,7 @@ export interface AgentMention {
 }
 
 /** One streamed loop event (substrate.AgentEvent). */
-export interface AgentEvent {
+export interface AgentEvent extends AllowanceLimit {
   kind:
     | "thread"
     | "delta"
@@ -701,6 +703,13 @@ export function parseAgentEvent(line: string): AgentEvent | null {
   for (const key of ["tokensBefore", "covered", "turn", "retryAfter", "at"]) {
     if (key in obj && typeof obj[key] !== "number") delete obj[key]
   }
+  for (const target of [obj, obj.result]) {
+    if (!target || typeof target !== "object") continue
+    if ("limitKind" in target && typeof target.limitKind !== "string")
+      delete target.limitKind
+    if ("retryAt" in target && typeof target.retryAt !== "string")
+      delete target.retryAt
+  }
   return obj as unknown as AgentEvent
 }
 
@@ -726,12 +735,21 @@ function threadVerbPath(thread: string, verb: string): string {
 export class TurnFailedError extends Error {
   turnCause: string
   retryAfter?: number
+  limitKind?: string
+  retryAt?: string
 
-  constructor(message: string, turnCause: string, retryAfter?: number) {
+  constructor(
+    message: string,
+    turnCause: string,
+    retryAfter?: number,
+    limit: AllowanceLimit = {}
+  ) {
     super(message)
     this.name = "TurnFailedError"
     this.turnCause = turnCause
     this.retryAfter = retryAfter
+    if (turnCause === "allowance_spent")
+      Object.assign(this, allowanceFields(limit))
   }
 }
 
@@ -748,6 +766,7 @@ function openAgentStream(
   handlers: StreamHandlers
 ): ChatHandle {
   const ctrl = new AbortController()
+  const session = sessionRequest(ctrl.signal)
 
   void (async () => {
     // Whether the server's answer began to arrive. A fetch that rejects
@@ -758,14 +777,16 @@ function openAgentStream(
         Accept: "application/x-ndjson",
       }
       if (init.body !== undefined) headers["Content-Type"] = "application/json"
-      const token = getToken()
+      const { token, signal } = session
+      if (!session.active()) return
       if (token) headers.Authorization = `Bearer ${token}`
       const res = await fetch(path, {
         method: init.method,
         headers,
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
-        signal: ctrl.signal,
+        signal,
       })
+      if (!session.active()) return
       answered = true
       if (res.status === 401) {
         sessionExpired()
@@ -796,9 +817,9 @@ function openAgentStream(
       if (!res.body) {
         throw new TransportError("the server answered without a stream")
       }
-      await readAgentStream(res.body, handlers)
+      await readAgentStream(res.body, handlers, session)
     } catch (cause) {
-      if (ctrl.signal.aborted) return
+      if (!session.active()) return
       // An ApiError keeps its status, so a caller can tell a refusal that
       // will not change (a deleted thread) from a failure worth retrying.
       const message = (cause as Error).message || "chat stream failed"
@@ -823,7 +844,8 @@ function openAgentStream(
  * surface never settles a blank assistant turn on top of an error. */
 export async function readAgentStream(
   body: ReadableStream<Uint8Array>,
-  handlers: StreamHandlers
+  handlers: StreamHandlers,
+  session = sessionRequest()
 ): Promise<void> {
   let errored = false
   const handle = (event: AgentEvent) => {
@@ -844,7 +866,7 @@ export async function readAgentStream(
       const words = event.error || event.text || "the agent run failed"
       handlers.onError?.(
         event.kind === "error" && event.cause
-          ? new TurnFailedError(words, event.cause, event.retryAfter)
+          ? new TurnFailedError(words, event.cause, event.retryAfter, event)
           : new Error(words)
       )
       return
@@ -857,6 +879,7 @@ export async function readAgentStream(
   let buffer = ""
   for (;;) {
     const { done, value } = await reader.read()
+    if (!session.active()) return
     if (done) break
     buffer += decoder.decode(value, { stream: true })
     let nl = buffer.indexOf("\n")
@@ -864,11 +887,12 @@ export async function readAgentStream(
       const event = parseAgentEvent(buffer.slice(0, nl))
       buffer = buffer.slice(nl + 1)
       if (event) handle(event)
+      if (!session.active()) return
     }
   }
   const tail = parseAgentEvent(buffer)
   if (tail) handle(tail)
-  if (!errored) handlers.onDone?.()
+  if (!errored && session.active()) handlers.onDone?.()
 }
 
 /** One chat turn as the client sends it (substrate.ChatInput): the message,

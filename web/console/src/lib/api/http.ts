@@ -11,7 +11,7 @@
 
 import { CORE_AUTHORITY, CORE_PACKAGE_NAME } from "@/lib/core-kinds"
 
-import { getToken, sessionExpired } from "./session"
+import { sessionRequest, sessionExpired } from "./session"
 import { ApiError, type ErrorCode, type ErrorEnvelope } from "./types"
 
 export const API_BASE = "/api/v1"
@@ -99,7 +99,8 @@ export function envelopeError(
     err?.problemDetails ?? [],
     retryAfter,
     err?.reason,
-    err?.repositories
+    err?.repositories,
+    err
   )
 }
 
@@ -158,7 +159,9 @@ export async function request<T>(
     Accept: "application/json",
   }
   if (body !== undefined) headers["Content-Type"] = "application/json"
-  const token = opts.token ?? (opts.anonymous ? null : getToken())
+  const session = sessionRequest(opts.signal)
+  const token = opts.token ?? (opts.anonymous ? null : session.token)
+  session.check()
   if (token) headers.Authorization = `Bearer ${token}`
 
   let res: Response
@@ -167,9 +170,10 @@ export async function request<T>(
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: opts.signal,
+      signal: session.signal,
     })
   } catch (cause) {
+    session.check()
     throw new ApiError(
       "network",
       (cause as Error).message || "network error",
@@ -177,8 +181,10 @@ export async function request<T>(
     )
   }
 
-  noteServerDate(res.headers?.get("Date") ?? null)
+  session.check()
   const text = await res.text()
+  session.check()
+  noteServerDate(res.headers?.get("Date") ?? null)
   let parsed: unknown
   if (text) {
     try {
@@ -195,7 +201,8 @@ export async function request<T>(
       parsed,
       retryHeader ? Number(retryHeader) || undefined : undefined
     )
-    if (res.status === 401 && !opts.anonymous && !opts.token) sessionExpired()
+    if (res.status === 401 && session.token && !opts.anonymous && !opts.token)
+      sessionExpired()
     throw err
   }
   return parsed as T

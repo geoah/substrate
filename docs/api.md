@@ -24,11 +24,10 @@ the one exception is `GET /oauth/authorize`, a page the browser navigates to,
 which answers no CORS headers. A preflight is answered with `204` before routing, allowing
 every method the server serves and echoing the headers it asks for.
 
-The wildcard is safe because nothing authenticates by ambient credential: a
-caller attaches its own bearer token, and the server sets no cookie.
-`Access-Control-Allow-Credentials` is never sent, so a browser attaches no
-cookie or client certificate to a cross-origin call either. An application
-keeps its token itself, which makes guarding that token its own job.
+Each authenticated caller supplies its own bearer token. The short-lived
+cookie for [account consent](bundles.md#the-oauth-facility) binds a callback
+to a browser and cannot authenticate an API call. The server never sends
+`Access-Control-Allow-Credentials`. Applications keep their tokens themselves.
 
 ## REST resources
 
@@ -1175,7 +1174,8 @@ stability, its revision and the `surfaces` that serve it:
  "endpoints": {"register": "/register", "login": "/login", "tokens": "/tokens",
                "password": "/password", "totp": "/totp",
                "authorize": "/oauth/authorize", "token": "/oauth/token"},
- "registration": {"inviteRequired": true, "totpRequired": true, "nameHost": "substrate.example.com"}}
+ "registration": {"closed": false, "inviteRequired": true, "totpRequired": true,
+                  "totpEnrollmentRequired": false, "nameHost": "substrate.example.com"}}
 ```
 
 The example's feature list is abridged; [the features](#the-features) below
@@ -1195,14 +1195,23 @@ the object is keyed so its removal was one key leaving, not a reshaped
 document. A feature's `stability` says how that feature's own routes may
 change.
 
-`registration` is what the register door asks for. `registration.inviteRequired`
-is `false` only on a deployment with
-[no invite code configured](auth.md#the-invite-code), where the door reads
-none; `registration.totpRequired` is `false` only where the second factor is
-[switched off](auth.md#the-second-factor-can-be-switched-off-locally). Both
-describe a local substrate, and a client reads them before it asks a person
-for either code. Neither field is a verdict — the service refuses on its own
-terms either way. `registration.nameHost` is the host a short name is
+As of `discovery` revision 5, read `registration.closed` first. When
+true, neither registration call is available. Otherwise
+`registration.inviteRequired` says whether both calls require an
+[invite code](auth.md#the-invite-code).
+
+| `registration.totpRequired` | `registration.totpEnrollmentRequired` | Registration and sign-in |
+| --- | --- | --- |
+| true | false | Offer enrollment and allow explicit `skipTotp`. Always verify codes for enrolled people. |
+| true | true | Require enrollment and verify codes for every person. |
+| false | false | Local development only. Skip enrollment and code prompts. |
+
+The existing `totpRequired` field continues to report verification for
+enrolled accounts. Servers before revision 5 omit
+`totpEnrollmentRequired` and allow explicit skips.
+Sign-in clients can send the password first and prompt on `401 totp_required`.
+
+`registration.nameHost` is the host a short name is
 completed under at a registration and a rename, the host of
 `SUBSTRATE_PUBLIC_URL`, empty where none is configured, and then a name is
 typed whole ([the default name](auth.md#the-default-name)); a client previews
@@ -1226,7 +1235,7 @@ them:
 
 | Feature | Stability | What it covers |
 | ------- | --------- | -------------- |
-| `discovery` | `stable` | This document and `GET /healthz`. |
+| `discovery` | `stable` | This document and `GET /healthz`. Revision 5 distinguishes closed registration, optional enrollment and mandatory TOTP. |
 | `records` | `stable` | [The records route](#the-records-route), `GET` and `POST /api/v1/records`, the record path with its four verbs, and its `pin` and `release` (revision 4 adds them, and `marks` in place of `propertyMeta`) and `forget` (revision 7 adds it, and the record's `erasure`, `kept` among its fields, on a permanent delete's reply; revision 8 adds `me` in a filter on a reference to an actor; revision 9 adds the `referencedBy` filter arm). |
 | `errors` | `stable` | The [error](#errors) shape and its closed code set. It holds no route: every route answers with it. |
 | `changefeed` | `stable` | `GET /api/v1/changes`, and the `watch=1` tail of the records route ([the changelog and watch](changelog.md)). |
@@ -1239,7 +1248,7 @@ them:
 | `vocabulary` | `beta` | `/api/v1/vocabulary/apply`, `/plan` and `/upgrade`, and a trait's implementors ([vocabulary](vocabulary.md)). Since revision 3 a kind's description says its `control` class ([roles](auth.md#roles)). |
 | `retention` | `experimental` | `GET /api/v1/retention`: how long each kind's history is kept, as declared, overridden and in effect ([retention](#retention)). |
 | `merge` | `beta` | `POST /api/v1/merge` and `POST /api/v1/split`. |
-| `connect` | `beta` | Connecting an account to its provider: `POST /api/v1/oauth/start` and the callback the provider redirects to. |
+| `connect` | `beta` | Revision 2 requires [browser confirmation](bundles.md#the-oauth-facility) with `POST /api/v1/oauth/start`, `GET /api/v1/oauth/callback` and `POST /api/v1/oauth/consent`. Use `?pair=0` in the same browser and `?pair=1` for another device. Without that parameter a request lacking `Origin` starts pairing. |
 | `sync` | `beta` | `GET /api/v1/sync/status`. |
 | `domain` | `beta` | [Verify domain](auth.md#verify-domain): `POST /api/v1/repository/domain` and its `/verify`. |
 | `export` | `beta` | `GET /api/v1/export`, the repository's recovery export: its archive as one tar, the manifest last ([backups](operations.md#backups), [the stored format](stored-format.md#the-archive)). Revision 2 is the archive's layout. |
@@ -1257,7 +1266,7 @@ them:
 | `push` | `experimental` | `GET /api/v1/push/key`, `GET /api/v1/push/badge` and `GET /api/v1/push/events/{eventId}`, the `core/device` kind, and pushes for `reply`, `failed`, `request` and `read` ([push](#push)). Listed only while the operator leaves push on. |
 | `publishing` | `experimental` | Publishing one of the repository's own packages under an authority it proved: `POST /api/v1/packages/publish`, `POST /api/v1/packages/release` (a package's next release, not a record's `…/release`, which is the marks'), `GET /api/v1/packages/releases`, and the document and closures another server installs from under `/published/` ([publishing](publishing.md)). |
 | `neighborhood` | `experimental` | `POST /api/v1/neighborhood`: 1- or 2-hop temporally filtered subgraph traversal over record references. |
-| `mcpClients` | `experimental` | Remote MCP client presets, tool discovery refresh, and OAuth start: `GET /api/v1/mcp/presets`, `POST /api/v1/mcp/servers/{id}/refresh`, and `POST /api/v1/mcp/servers/{id}/oauth/start`. |
+| `mcpClients` | `experimental` | Remote MCP client presets, tool discovery refresh, and OAuth start: `GET /api/v1/mcp/presets`, `POST /api/v1/mcp/servers/{id}/refresh`, and `POST /api/v1/mcp/servers/{id}/oauth/start`. Revision 2 uses the same [pairing and confirmation](bundles.md#the-oauth-facility) as provider accounts. |
 | `voice` | `experimental` | `GET /api/v1/voice`, `POST /api/v1/voice/tickets`, `GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice` and `GET /api/v1/voice/control`: live bidirectional audio sessions and proactive control events. Revision 2 adds [session speech preferences and per-call progress](#live-conversation-events). |
 
 Every entry lists the `rest` surface except `mcp`, which lists `mcp` alone.
@@ -2519,9 +2528,37 @@ loaded an [operator defaults](operations.md#operator-defaults) file,
 with `403`; a full-access one reads it as the owner does. The shape is
 `OperatorDefaults` in `internal/substrate/operatordefaults.go`.
 
-An operator-paid call past the day's allowance answers `403 guard` with the
-reason `quota`, and its message names the site and when the allowance
-resets.
+### Operator limit errors
+
+An operator-paid call that cannot reserve its estimated usage answers
+HTTP 403 with `error.code = "guard"` and `error.reason = "quota"`.
+The `errors` feature at revision 9 adds two optional fields. Read
+`error.limitKind` to decide what to show. A daily refusal includes
+`error.retryAt`, the next midnight UTC in RFC 3339 format. An estimate
+may exceed the remaining allowance before it reaches zero. Some
+reservations settle for less, so a later call can fit sooner.
+
+| `limitKind` | What happened | What to offer |
+| --- | --- | --- |
+| `repository_spend` | The call would exceed this repository's daily allowance. | Show the reset time or use a personal key. |
+| `shared_spend` | The site's daily spending limit would be exceeded. | Show the reset time or use a personal key. |
+| `shared_requests` | Today's shared request count is full. | Show the reset time or use a personal key. |
+| `shared_tokens` | The estimated token count would exceed the shared daily limit. | Show the reset time or use a personal key. |
+| `concurrent` | All available calls are busy. | Try again shortly. |
+| `paused` | The operator has paused coverage for this call. | Use a personal key where available. |
+
+The last two have no scheduled reset. A reset makes the daily allowance
+available again. A request larger than the entire allowance may still
+need a smaller input or a lower output ceiling. Shared totals and limits
+stay private. For an absent or unfamiliar kind, show a general allowance
+message without inferring a reset time.
+
+The same fields appear on a failed chat turn with `cause = "allowance_spent"`
+(`agents` revision 14), on a held trigger beside `held` (`triggers`
+revision 3), and on the fatal voice error frame at session start
+(`voice` revision 3). The voice frame carries `code`, `reason` and
+`message` at its top level. The owner's rolling spend cap still uses
+`spend_cap`. A model context overflow still uses `context_too_long`.
 
 Speech to text the operator pays for, a recording transcribed whole or a
 live session the app streams to the vendor itself, is charged to the same
@@ -2954,7 +2991,7 @@ The code set is closed. The client-error codes:
 | `auth`         | 401  | Missing, invalid, or expired token, a refused login, or a webhook signature that a keyed trigger declares and that a request carrying the key fails; a trigger with no key answers that refusal `404` ([webhooks](#webhooks)). A stream whose token is revoked, or whose person signs out everywhere, ends with it too ([signing out everywhere](auth.md#signing-out-everywhere)). |
 | `totp_required` | 401 | A login or a credential change with the right password and no code, on an account that has a second factor: send it again with the code ([logging in](auth.md#logging-in)). |
 | `not_found`    | 404  | No such record ADDRESSED by the request; a former id is not this, it resolves ([merges](projection.md#merges)). A referent a write's body names is `validation`, not this. |
-| `rate_limited` | 429  | Slow down; the response carries `Retry-After`. The sign-in door paces its attempts, and every request with a token is paced per person ([`SUBSTRATE_REQUESTS_PER_PERSON`](operations.md#configuration)). |
+| `rate_limited` | 429  | Retry after the delay in `Retry-After`. [Authentication limits](auth.md#rate-limits) apply to sign-in attempts and can also apply before bearer lookup. Authenticated requests are paced per person ([`SUBSTRATE_REQUESTS_PER_PERSON`](operations.md#configuration)). |
 
 `bad_request` is also the code on a `405` (a wrong method at an `/api` path),
 on a `413` (a request body past its cap) and on the `431` a webhook request
@@ -2995,7 +3032,7 @@ started, which it serves again only once its
 operator repairs it and restarts the server
 ([a repository set aside](operations.md#a-repository-set-aside-at-start-up));
 `quota` on
-`guard`, an operator-paid call past the repository's allowance for the day;
+`guard`, an operator-paid call refused at an [operator limit](#operator-limit-errors);
 and `stale_revision` on `validation`, a write whose `revision` is below the
 stored one, so a newer write of the record landed first and this one never
 lands ([observations](observations.md#the-rules-the-substrate-refuses)).

@@ -548,7 +548,7 @@ warm per batch, sequentially, under a five-minute aggregate deadline.
 
 A dependency-free body takes the fast path. A body that needs libraries
 declares them with a [PEP 723](https://peps.python.org/pep-0723/) inline
-metadata block, and the runner provisions a cached virtual environment with
+metadata block, and the runner provisions a private virtual environment with
 `uv` at registration:
 
 ```python
@@ -558,10 +558,19 @@ metadata block, and the runner provisions a cached virtual environment with
 # ///
 ```
 
-Dependencies are resolved **at registration**, not at invocation: `uv sync
---script` provisions the environment while the network is still available, and
-the interpreter uv built is then run directly. `uv` is never in the invocation
-path.
+At registration, `uv sync --script --no-build` installs prebuilt wheels for
+the server's Python and platform. This applies to direct and transitive
+dependencies of every function. A dependency available only as source
+prevents registration. Choose a version that publishes a compatible wheel.
+The runner uses the provisioned interpreter directly at invocation.
+
+Each installation has its own wheel cache, keyed by repository, function
+and content. Every process starts with a fresh environment so that package
+startup hooks run only under the body's permissions. The runner removes
+that environment when the process exits. A restart can reuse the private
+wheel cache. Before upgrading, [check existing functions](operations.md#upgrading-the-binary)
+with `substratectl database check-python` and allow for downloads and disk
+space per installation.
 
 ## The sandbox
 
@@ -579,8 +588,8 @@ unprivileged, none requiring a container runtime:
   directory and its own `TMPDIR`; and it may touch nothing else. Notably it
   gets no `/proc` at all, so it cannot read the substrate's own environment,
   which is what makes the environment allowlist below a boundary rather than a
-  gesture, and the shared build and `uv` caches are read-and-execute, so one
-  installation cannot plant an artifact another will run.
+  gesture. Only provisioning can write the installation's `uv` cache. Its
+  body can read and execute the environment.
 - **seccomp** removes the syscall classes a body has no use for: `ptrace` and
   the other reach-into-another-process calls, the mount APIs, `io_uring`,
   `bpf`, the kernel keyring, module loading. It refuses a signal addressed to

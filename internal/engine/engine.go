@@ -114,6 +114,7 @@ type options struct {
 	// mark before the sweep may collect it (WithOrphanCollection). Zero or
 	// less is the default: the mark is made, nothing is collected.
 	orphanGrace time.Duration
+	tokenMaxAge time.Duration
 	// laneWorkers is how many schedule fires one pass runs at once
 	// (WithTriggerLaneWorkers); scheduleLaneWorkers when zero.
 	laneWorkers        int
@@ -172,6 +173,7 @@ type options struct {
 	// insecureDisableTOTP stops verifying the second factor
 	// (WithInsecureDisableTOTP). Dev/test only; never the production default.
 	insecureDisableTOTP bool
+	requireTOTP         bool
 	// dirReadOnly opens the service beside a running server
 	// (WithDirectoryReadOnly): no migration, no boot check, no writer, no
 	// write.
@@ -457,6 +459,14 @@ func WithOrphanCollection(grace time.Duration) Option {
 	return func(o *options) { o.orphanGrace = grace }
 }
 
+// WithTokenMaxAge sets the maximum age of every bearer, including existing
+// ones. A positive age also bounds delegation by the approving token's
+// deadline and ends all of a person's tokens when they change their password.
+// Zero keeps the defaults of decisions 0143 and 0272.
+func WithTokenMaxAge(age time.Duration) Option {
+	return func(o *options) { o.tokenMaxAge = age }
+}
+
 // WithTriggerLaneWorkers sets how many due schedule fires one repository's
 // dispatcher pass runs at once, each of a different trigger
 // (SUBSTRATE_TRIGGER_LANE_WORKERS, decision 0150). Zero, or not given, is
@@ -565,6 +575,12 @@ func WithInsecureAllowSuperuser() Option {
 	return func(o *options) { o.insecureAllowSuperuser = true }
 }
 
+// WithRequiredTOTP requires a verified authenticator on every sign-in
+// and registration, including the sign-in behind a bearer token.
+func WithRequiredTOTP() Option {
+	return func(o *options) { o.requireTOTP = true }
+}
+
 // WithInsecureDisableTOTP STOPS VERIFYING THE SECOND FACTOR. Every door that
 // takes a code — login, registration, the password change, the re-enrollment —
 // accepts any code and an absent one, so the password is the only thing
@@ -572,9 +588,8 @@ func WithInsecureAllowSuperuser() Option {
 // wiped daily (SUBSTRATE_INSECURE_DISABLE_TOTP, which `mise run dev` sets);
 // never set it where the substrate is reachable.
 //
-// A seed is still minted, still sealed and still carried through every
-// credential rewrite, so turning this back off restores the factor rather than
-// locking the user out of an account that has none.
+// Existing enrollments survive the switch. A registration carrying no
+// seed has no factor when verification resumes.
 func WithInsecureDisableTOTP() Option {
 	return func(o *options) { o.insecureDisableTOTP = true }
 }
@@ -656,6 +671,9 @@ type service struct {
 	// nil, and a test sets it before the dataset's first operator-paid call.
 	// The refused-key table's backoff runs on it too.
 	operatorNow func() time.Time
+	// The database's one writer (decision 0325) holds every running call.
+	// Midnight and expiry of a cost reservation release no running call.
+	operatorActive atomic.Int64
 	// keyRefusals is the keys a vendor refused lately, the operator's for
 	// every repository and a person's own for theirs (keyrefusals.go).
 	keyRefusals keyRefusals
@@ -731,6 +749,7 @@ type service struct {
 	// orphanGrace is the sweep's orphan-collection window; zero or less
 	// collects nothing (orphans.go collectOrphans).
 	orphanGrace time.Duration
+	tokenMaxAge time.Duration
 	// laneWorkers is how many schedule fires one pass's schedule lane runs
 	// at once (functions.go scheduleLane).
 	laneWorkers int
@@ -871,6 +890,7 @@ type service struct {
 	// totpDisabled stops verifying the second factor (WithInsecureDisableTOTP):
 	// the password is then the whole credential. Dev only.
 	totpDisabled       bool
+	requireTOTP        bool
 	requireWebhookAuth bool
 	// now is the clock the TOTP verifier reads; nowUTC outside a test.
 	now func() time.Time
@@ -1104,6 +1124,12 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 	for _, fn := range opts {
 		fn(&o)
 	}
+	if o.tokenMaxAge < 0 {
+		return nil, errors.New("substrate/engine: token maximum age must not be negative")
+	}
+	if o.requireTOTP && o.insecureDisableTOTP {
+		return nil, errors.New("substrate/engine: TOTP cannot be both required and disabled")
+	}
 	reg := o.registry
 	var shippedRecords []vocabulary.ShippedRecord
 	switch {
@@ -1296,6 +1322,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 
 		conversionCeiling:  o.conversionCeiling,
 		orphanGrace:        o.orphanGrace,
+		tokenMaxAge:        o.tokenMaxAge,
 		healthFailingAfter: o.healthFailingAfter,
 		healthNow:          o.healthNow,
 		testNamesNow:       o.namesNow,
@@ -1311,6 +1338,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		deliverySlots:      make(chan struct{}, TriggerDeliverySlots),
 		totpDisabled:       o.insecureDisableTOTP,
 		requireWebhookAuth: o.requireWebhookAuth,
+		requireTOTP:        o.requireTOTP,
 		operatorDefaults:   o.operatorDefaults,
 		operatorName:       o.operatorName,
 		operatorInstaller:  o.operatorInstaller,

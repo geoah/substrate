@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/geoah/substrate/internal/catalog"
+	"github.com/geoah/substrate/internal/engine/enginetest"
 	"github.com/geoah/substrate/internal/oauthflow"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/testdb"
@@ -29,9 +30,17 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 
 const mcpTestPackage = "mcptest.example.dev/mcp"
 
-func provisionMCPAgent(t *testing.T) (*dataset, *fakeLLM, *atomic.Int32) {
+func (ds *dataset) patchTestMCPServer(ctx context.Context, ref eref, props map[string]any) error {
+	row, err := ds.loadRowDB(ctx, ref)
+	if err != nil {
+		return err
+	}
+	return ds.patchMCPServerSystem(ctx, row, props)
+}
+
+func provisionMCPAgent(t *testing.T, opts ...Option) (*dataset, *fakeLLM, *atomic.Int32) {
 	t.Helper()
-	ds := openInternalDataset(t)
+	ds := openInternalDataset(t, opts...)
 	fake := newFakeLLM(t)
 	ds.mu.Lock()
 	ds.skipThreadTitles = true
@@ -240,7 +249,7 @@ func TestMCPSearchAndApproveBeyondFirstPageDB(t *testing.T) {
 		tools = append(tools, map[string]any{"name": fmt.Sprintf("a%02d", i), "readOnlyHint": true})
 	}
 	tools = append(tools, map[string]any{"name": "forbidden_issue", "readOnlyHint": true})
-	if err := ds.patchMCPServerSystem(ctx, ref, map[string]any{"discoveredTools": tools}); err != nil {
+	if err := ds.patchTestMCPServer(ctx, ref, map[string]any{"discoveredTools": tools}); err != nil {
 		t.Fatal(err)
 	}
 	mustPatchInternal(t, ds, ref.Kind, ref.ID, map[string]any{"policy": map[string]any{
@@ -351,7 +360,7 @@ func TestMCPGitHubSearchAcrossServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := eref{Kind: vocabulary.KindLLMMCPServer, ID: "source"}
-	if err := ds.patchMCPServerSystem(t.Context(), ref, map[string]any{
+	if err := ds.patchTestMCPServer(t.Context(), ref, map[string]any{
 		"status": mcpStatusConnected,
 		"discoveredTools": []any{
 			map[string]any{"name": "search_code"},
@@ -423,8 +432,11 @@ func TestMCPGitHubSearchAcrossServers(t *testing.T) {
 }
 
 func TestMCPOAuthResourceURLAlignmentDB(t *testing.T) {
-	ds := openInternalDataset(t)
-	ctx := context.Background()
+	ds := openOAuthServer(t)
+	ctx, err := enginetest.OAuthSession(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	oauthTransport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		jsonResp := func(status int, body string, headers ...string) *http.Response {
@@ -536,13 +548,8 @@ func TestMCPOAuthResourceURLAlignmentDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse authorizeURL: %v", err)
 	}
-	st, err := ds.svc.oauth.VerifyState(parsedAuth.Query().Get("state"))
-	if err != nil {
-		t.Fatalf("VerifyState: %v", err)
-	}
-
-	if err := ds.completeMCPOAuth(ctx, st, "auth-code-xyz"); err != nil {
-		t.Fatalf("completeMCPOAuth: %v", err)
+	if _, err := enginetest.ConfirmOAuth(ctx, ds.svc, ds, parsedAuth.Query().Get("state"), "auth-code-xyz"); err != nil {
+		t.Fatalf("confirm MCP OAuth: %v", err)
 	}
 
 	updated, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: srv.ID})
@@ -583,7 +590,7 @@ func TestMCPOAuthResourceURLAlignmentDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("put notion mcpserver: %v", err)
 	}
-	if err := ds.patchMCPOAuthSystem(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: notionSrv.ID}, map[string]any{
+	if _, err := ds.patchMCPOAuthSystem(ctx, &erow{Kind: vocabulary.KindLLMMCPServer, ID: notionSrv.ID, Version: notionSrv.Version}, map[string]any{
 		"oauthSession": map[string]any{
 			"resource":  "https://mcp.notion.com",
 			"expiresAt": "2099-01-01T00:00:00Z",
@@ -749,7 +756,7 @@ func TestMossReceivesConnectedMCPToolsDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("put mcpserver: %v", err)
 	}
-	if err := ds.patchMCPServerSystem(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: srv.ID}, map[string]any{
+	if err := ds.patchTestMCPServer(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: srv.ID}, map[string]any{
 		"status": mcpStatusConnected,
 		"discoveredTools": []any{
 			map[string]any{
@@ -871,4 +878,18 @@ func TestMCPApprovalKeepsTruncatedOutput(t *testing.T) {
 	if output["truncated"] != true || !strings.Contains(toolJSON(requests[len(requests)-1]["messages"]), "tool-result cap") {
 		t.Fatalf("approval lost its bounded result: %+v", output)
 	}
+}
+
+func openOAuthServer(t *testing.T) *dataset {
+	t.Helper()
+	svc, err := OpenForTest(t, context.Background(), MigratedDSN(t), WithDataRoot(t.TempDir()), WithKindsFS(SeedKinds), WithCredentialKey(TestCredentialKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	ds, err := enginetest.OAuthRepository(svc, testdb.Repository(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ds.(*dataset)
 }

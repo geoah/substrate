@@ -87,10 +87,10 @@ describe("publishing a package", () => {
   let publishAnswer: Response | null
   const confirms: unknown[] = []
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
-    saveSession("substrate_tok_current", "ada.example.org", "tok-1")
+    await saveSession("substrate_tok_current", "ada.example.org", "tok-1")
     features = [{ name: "publishing", stability: "experimental", revision: 1 }]
     proven = false
     blockers = []
@@ -278,10 +278,10 @@ describe("releasing a package", () => {
     blockers,
   })
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
-    saveSession("substrate_tok_current", "ada.example.org", "tok-1")
+    await saveSession("substrate_tok_current", "ada.example.org", "tok-1")
     releaseAnswer = null
     planBlockers = []
     fetchMock.mockImplementation(async (url, init) => {

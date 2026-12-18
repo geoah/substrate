@@ -2,7 +2,7 @@
   {
     "name": "discovery",
     "stability": "stable",
-    "revision": 4,
+    "revision": 5,
     "routes": [
       "GET /.well-known/substrate/server.json",
       "GET /healthz"
@@ -27,7 +27,7 @@
   {
     "name": "errors",
     "stability": "stable",
-    "revision": 8,
+    "revision": 9,
     "routes": []
   },
   {
@@ -51,7 +51,7 @@
   {
     "name": "triggers",
     "stability": "stable",
-    "revision": 2,
+    "revision": 3,
     "routes": [
       "DELETE /api/v1/substrate.reamde.dev/core/trigger/{id}/parked/{fid}",
       "GET /api/v1/substrate.reamde.dev/core/trigger/status",
@@ -159,9 +159,10 @@
   {
     "name": "connect",
     "stability": "beta",
-    "revision": 1,
+    "revision": 2,
     "routes": [
       "GET /api/v1/oauth/callback",
+      "POST /api/v1/oauth/consent",
       "POST /api/v1/oauth/start"
     ]
   },
@@ -237,7 +238,7 @@
   {
     "name": "agents",
     "stability": "experimental",
-    "revision": 13,
+    "revision": 14,
     "routes": [
       "GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
       "POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
@@ -315,7 +316,7 @@
   {
     "name": "mcpClients",
     "stability": "experimental",
-    "revision": 1,
+    "revision": 2,
     "routes": [
       "GET /api/v1/mcp/presets",
       "POST /api/v1/mcp/servers/{id}/oauth/start",
@@ -325,7 +326,7 @@
   {
     "name": "voice",
     "stability": "experimental",
-    "revision": 2,
+    "revision": 3,
     "routes": [
       "GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice",
       "GET /api/v1/voice",

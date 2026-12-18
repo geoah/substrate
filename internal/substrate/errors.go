@@ -104,9 +104,8 @@ var (
 	// ReasonObservedRederiving so a client tells it from every other 503.
 	ErrObservedRederiving = fmt.Errorf("%w: the observed index this read selects is being re-derived", ErrUnavailable)
 	// ErrAllowance refuses a call the operator would pay for (decision 0235)
-	// because the repository's allowance for the UTC day is used up, or would
-	// be by this call's reserved ceiling. The message names the site, the
-	// reset and the way out. It wraps ErrGuard, so the API answers 403
+	// when its reservation would exceed a daily or concurrent limit or
+	// the operator paused service. It wraps ErrGuard, so the API answers 403
 	// `guard`, and the payload's reason is ReasonQuota so a client tells it
 	// from every other guard.
 	ErrAllowance = fmt.Errorf("%w: daily allowance", ErrGuard)
@@ -179,6 +178,32 @@ var (
 
 // ReasonObservedRederiving is the ErrorPayload reason of ErrObservedRederiving.
 const ReasonObservedRederiving = "observed_rederiving"
+
+// AllowanceLimit is safe to return across repository boundaries. RetryAt is
+// the UTC reset of a daily budget, never an estimate for a busy service.
+type AllowanceLimit struct {
+	LimitKind string `json:"limitKind,omitempty"`
+	RetryAt   string `json:"retryAt,omitempty"`
+}
+
+const (
+	LimitRepositorySpend = "repository_spend"
+	LimitSharedSpend     = "shared_spend"
+	LimitSharedRequests  = "shared_requests"
+	LimitSharedTokens    = "shared_tokens"
+	LimitConcurrent      = "concurrent"
+	LimitPaused          = "paused"
+)
+
+// AllowanceError preserves the refusal through wrapped and joined errors.
+// Message alone is fit to show the caller, without surrounding diagnostics.
+type AllowanceError struct {
+	AllowanceLimit
+	Message string
+}
+
+func (e *AllowanceError) Error() string { return ErrGuard.Error() + ": " + e.Message }
+func (e *AllowanceError) Unwrap() error { return ErrAllowance }
 
 // ReasonQuota is the ErrorPayload reason of ErrAllowance.
 const ReasonQuota = "quota"
@@ -349,6 +374,7 @@ type ErrorEnvelope struct {
 // `validation`.
 // A client that does not know a reason acts on the code.
 type ErrorPayload struct {
+	AllowanceLimit
 	Code           string          `json:"code"`
 	Reason         string          `json:"reason,omitempty"`
 	Message        string          `json:"message"`
