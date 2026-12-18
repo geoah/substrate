@@ -2959,7 +2959,10 @@ past its header cap receives ([webhooks](#webhooks)). A JSON request body is
 capped at 1 MiB, and the vocabulary batch (`POST /api/v1/vocabulary/apply` and
 `POST /api/v1/vocabulary/plan`) at 32 MiB. A body that has not arrived 30
 seconds after its headers (2 minutes for the vocabulary batch) answers `400`
-with code `bad_request`.
+with code `bad_request`. The form bodies at `POST /oauth/token` and
+`POST /oauth/revoke` have an 8 KiB limit and the same 30-second deadline.
+An incomplete or oversized form answers `400` with OAuth error
+`invalid_request`.
 
 The server-error family is split so a client can tell "try again" from "never
 going to work": `internal` (500, an unexpected fault), `function_failed` (500, a
