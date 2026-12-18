@@ -656,40 +656,58 @@ func (s *scopedDataset) List(ctx context.Context, q substrate.Query) (*substrate
 
 // listDeclarations is a person's list of kind declarations (the console's
 // and `substratectl kinds`' first read): the declarations of the kinds their
-// rules read, each whole, as the one-declaration read serves it. It pages as
-// the engine pages every declaration, so a page may come back short of its
-// size, and never empty while more follow: the CLI ends its walk at an
-// empty page. The size of the whole set is not said, since it counts what
-// the person does not read. Every declaration, read whole, stays an admin's.
+// rules read, each whole, as the one-declaration read serves it. It narrows
+// q.Filter.IDs to readable kinds before paging so cursors only ever point to
+// readable declarations and never leak a hidden kind's ID. The size of the
+// whole set is not said, since it counts what the person does not read. Every
+// declaration, read whole, stays an admin's.
 func (s *scopedDataset) listDeclarations(ctx context.Context, q substrate.Query) (*substrate.Page, error) {
 	if q.Count {
 		return nil, fmt.Errorf("%w: a person's list of kind declarations carries no count: it holds the kinds their roles read", substrate.ErrValidation)
 	}
-	for {
-		page, err := s.inner.List(ctx, q)
+	readable, err := s.readable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := readable
+	if len(q.Filter.IDs) > 0 {
+		ids = make([]string, 0, len(q.Filter.IDs))
+		for _, id := range q.Filter.IDs {
+			localID := s.local(id)
+			if slices.Contains(readable, localID) {
+				ids = append(ids, localID)
+			}
+		}
+		sort.Strings(ids)
+		ids = slices.Compact(ids)
+	}
+	if len(ids) == 0 {
+		return noneReached(q)
+	}
+	q.Filter.IDs = ids
+	page, err := s.inner.List(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	out := *page
+	out.Head, out.Generation = 0, ""
+	out.Records = make([]*substrate.Record, 0, len(page.Records))
+	for _, rec := range page.Records {
+		ok, err := s.reads(ctx, rec.ID)
 		if err != nil {
 			return nil, err
 		}
-		out := *page
-		out.Head, out.Generation = 0, ""
-		out.Records = make([]*substrate.Record, 0, len(page.Records))
-		for _, rec := range page.Records {
-			ok, err := s.reads(ctx, rec.ID)
-			if err != nil {
-				return nil, err
-			}
-			if ok {
-				out.Records = append(out.Records, rec)
-			}
+		if ok {
+			out.Records = append(out.Records, rec)
 		}
-		if out.Included, err = s.cutIncluded(ctx, page.Included); err != nil {
-			return nil, err
-		}
-		if len(out.Records) > 0 || page.Cursor == "" || q.Offset > 0 {
-			return &out, nil
-		}
-		q.After = page.Cursor
 	}
+	if len(out.Records) < len(page.Records) {
+		out.Cursor = ""
+	}
+	if out.Included, err = s.cutIncluded(ctx, page.Included); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // noneReached answers a request the grant now resolves to no kind or no row
@@ -1083,35 +1101,43 @@ func (s *scopedDataset) Search(ctx context.Context, in substrate.SearchInput) (s
 func (s *scopedDataset) Neighborhood(ctx context.Context, in substrate.NeighborhoodInput) (substrate.NeighborhoodResult, error) {
 	empty := substrate.NeighborhoodResult{Nodes: []substrate.NeighborhoodNode{}, Edges: []substrate.NeighborhoodEdge{}}
 	for _, seed := range in.Seeds {
-		if kind, _, ok := vocabulary.SplitRecordPath(seed); ok {
-			okRead, err := s.reaches(ctx, kind)
-			if err != nil {
+		kind, id, ok := vocabulary.SplitRecordPath(seed)
+		if !ok {
+			return empty, fmt.Errorf("%w: seed %q is not a record path \"<kind>/<id>\"", substrate.ErrValidation, seed)
+		}
+		localKind := s.local(kind)
+		gated, err := s.rowGated(ctx, localKind)
+		if err != nil {
+			return empty, err
+		}
+		if gated {
+			if _, err := s.Get(ctx, localKind, id); err != nil {
+				if errors.Is(err, substrate.ErrNotFound) {
+					return empty, fmt.Errorf("%w: %s", substrate.ErrNotFound, seed)
+				}
 				return empty, err
 			}
-			if !okRead {
-				return empty, fmt.Errorf("%w: %s", substrate.ErrNotFound, seed)
-			}
+			continue
 		}
-	}
-	if len(in.Kinds) > 0 {
-		kinds, any, err := s.narrow(ctx, in.Kinds)
+		okRead, err := s.reads(ctx, localKind)
 		if err != nil {
 			return empty, err
 		}
-		if !any && len(in.Seeds) == 0 {
-			return empty, nil
+		if !okRead {
+			return empty, fmt.Errorf("%w: %s", substrate.ErrNotFound, seed)
 		}
-		in.Kinds = kinds
-	} else if len(in.Seeds) == 0 {
-		readable, err := s.readable(ctx)
-		if err != nil {
-			return empty, err
-		}
-		if len(readable) == 0 {
-			return empty, nil
-		}
-		in.Kinds = readable
 	}
+	if err := s.refuseRowGated(ctx, in.Kinds); err != nil {
+		return empty, err
+	}
+	kinds, any, err := s.narrow(ctx, in.Kinds)
+	if err != nil {
+		return empty, err
+	}
+	if !any {
+		return empty, nil
+	}
+	in.Kinds = kinds
 	res, err := s.inner.Neighborhood(ctx, in)
 	if err != nil {
 		return res, err
@@ -1142,6 +1168,15 @@ func (s *scopedDataset) Neighborhood(ctx context.Context, in substrate.Neighborh
 		if keptRefs[nodeKey{kind: e.SrcKind, id: e.SrcID}] && keptRefs[nodeKey{kind: e.DstKind, id: e.DstID}] {
 			edges = append(edges, e)
 		}
+	}
+	if len(kept) < len(res.Nodes) {
+		limit := in.Limit
+		if limit <= 0 {
+			limit = 50
+		} else if limit > 200 {
+			limit = 200
+		}
+		res.Truncated = len(kept) >= limit
 	}
 	res.Nodes = kept
 	res.Edges = edges

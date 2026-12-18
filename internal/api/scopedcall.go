@@ -33,6 +33,10 @@ func (s *scopedDataset) CallFunction(ctx context.Context, actor substrate.Actor,
 	if err != nil {
 		return nil, 0, err
 	}
+	if rt, _ := fn.Properties["runtime"].(string); rt == vocabulary.RuntimeHost {
+		return nil, 0, fmt.Errorf("%w: %s is a built-in host function and cannot be called directly through a scoped or non-admin view; use the records or neighborhood endpoints",
+			substrate.ErrForbidden, name)
+	}
 	reach, err := resolveReach(ctx, s.declarations(), fn)
 	if err != nil {
 		return nil, 0, err

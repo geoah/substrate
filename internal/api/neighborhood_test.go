@@ -108,7 +108,9 @@ func TestPostNeighborhoodScopedFiltering(t *testing.T) {
 	}), "application/json")
 	wantErrorCode(t, rec, http.StatusNotFound, codeNotFound)
 
-	// App with readable seed drops unreadable neighbor and incident edge.
+	// App with readable seed drops unreadable neighbor and incident edge,
+	// narrows Kinds even when Seeds is non-empty, and clears false Truncated.
+	ds.res.Truncated = true
 	rec = env.do(http.MethodPost, "/api/v1/neighborhood", stubToken, jsonBytes(t, map[string]any{
 		"seeds": []string{personKind + "/ada"},
 		"hops":  1,
@@ -117,5 +119,11 @@ func TestPostNeighborhoodScopedFiltering(t *testing.T) {
 	got := decodeJSON[substrate.NeighborhoodResult](t, rec)
 	if len(got.Nodes) != 1 || got.Nodes[0].Record.ID != "ada" || len(got.Edges) != 0 {
 		t.Fatalf("scoped response leaked disallowed node/edge: %+v", got)
+	}
+	if got.Truncated {
+		t.Fatalf("scoped response kept Truncated=true after filtering hidden nodes: %+v", got)
+	}
+	if len(ds.got) != 1 || len(ds.got[0].Kinds) != 1 || ds.got[0].Kinds[0] != personKind {
+		t.Fatalf("scoped neighborhood did not narrow Kinds when Seeds was non-empty: %+v", ds.got)
 	}
 }
