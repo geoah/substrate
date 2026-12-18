@@ -276,7 +276,7 @@ export function RecordHeader({
   const provider = providerOfKind(record.kind)
   // An adapter's output is read only too: the owner corrects it with a
   // record of their own (`AdapterNotice`).
-  const adapter = provider ? undefined : adapterOutput(record)
+  const adapter = provider ? undefined : adapterOutput(record, kind)
   const locked = Boolean(provider) || Boolean(adapter)
   const facts = headerFacts(record, rows)
   const path = `${record.kind}/${record.id}`

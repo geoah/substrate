@@ -79,6 +79,8 @@ const SESSION: KindInfo = {
     names: { singular: "session" },
     properties: {
       sport: { type: "string", description: "the sport" },
+      origin: { type: "reference", kind: "any" },
+      origins: { type: "reference", kind: "any", repeated: true },
       coach: { type: "string", description: "who coached it" },
     },
   },
@@ -189,7 +191,11 @@ function mount(
       }}
     >
       <QueryClientProvider client={client}>
-        <RecordDocument record={record} kind={SESSION} kinds={allKinds} />
+        <RecordDocument
+          record={record}
+          kind={allKinds.find((k) => k.identity === record.kind)}
+          kinds={allKinds}
+        />
       </QueryClientProvider>
     </ConsolePreferencesContext.Provider>
   )
@@ -330,6 +336,34 @@ it("folds incoming via groups already shown by a view's table in Connected to", 
   expect(within(connected).queryByRole("link", { name: /Lap 1/ })).toBeNull()
   fireEvent.click(fold)
   expect(within(connected).getByRole("link", { name: /Lap 1/ })).toBeTruthy()
+})
+
+it("keeps a local record with an origin enum editable on the sheet and in YAML", async () => {
+  const kind = {
+    ...SESSION,
+    authority: "~",
+    identity: "~/fitness/session",
+    definition: {
+      ...SESSION.definition,
+      authority: "~",
+      properties: {
+        origin: { type: "enum", values: ["meeting", "manual"] },
+      },
+    },
+  }
+  const record = {
+    ...RUN,
+    kind: kind.identity,
+    properties: { origin: "meeting" },
+  }
+  mount([], record, false, { kinds: [kind] })
+  expect(document.querySelector("[data-slot=adapter-output]")).toBeNull()
+  expect(
+    document.querySelector("[data-property=origin] [id$=-edit]")
+  ).not.toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "More" }))
+  fireEvent.click(await screen.findByRole("menuitem", { name: "View YAML" }))
+  expect(await screen.findByText("Edit YAML")).toBeTruthy()
 })
 
 it("shows who wrote an adapter's output and offers no edit, only how to correct it", async () => {
