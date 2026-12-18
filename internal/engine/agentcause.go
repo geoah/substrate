@@ -29,6 +29,7 @@ const (
 type turnFailure struct {
 	cause      string
 	retryAfter int
+	limit      substrate.AllowanceLimit
 }
 
 // failureCauses maps the class a wire sorted a failed model call into
@@ -73,6 +74,10 @@ const maxRetryAfterSeconds = 24 * 60 * 60
 // repository's.
 func (l *agentLoop) modelFailure(err error) (turnFailure, string) {
 	if isAllowance(err) {
+		var refusal *substrate.AllowanceError
+		if errors.As(err, &refusal) {
+			return turnFailure{cause: substrate.CauseAllowanceSpent, limit: refusal.AllowanceLimit}, refusal.Message
+		}
 		return turnFailure{cause: substrate.CauseAllowanceSpent}, err.Error()
 	}
 	class, wait := llm.FailureOf(err)
@@ -140,6 +145,20 @@ func (ds *dataset) stampCause(props map[string]any, c turnFailure) {
 	}
 	if c.retryAfter > 0 {
 		props[propThreadRetryAfter] = c.retryAfter
+	}
+	// An upgrade may still have an older thread declaration. On newer
+	// threads a successful turn must clear a previous refusal as well.
+	if _, ok := ty.Prop("limitKind"); ok {
+		props["limitKind"] = nil
+		if c.limit.LimitKind != "" {
+			props["limitKind"] = c.limit.LimitKind
+		}
+	}
+	if _, ok := ty.Prop("retryAt"); ok {
+		props["retryAt"] = nil
+		if c.limit.RetryAt != "" {
+			props["retryAt"] = c.limit.RetryAt
+		}
 	}
 }
 

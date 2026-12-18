@@ -66,6 +66,9 @@ export interface VoiceClientSnapshot {
   transcript: VoiceTranscriptEntry[]
   notice?: string
   error?: string
+  errorReason?: string
+  limitKind?: string
+  retryAt?: string
 }
 
 export function fetchVoiceCapabilities(
@@ -611,6 +614,9 @@ export class VoiceClient {
           this.update({
             phase: "error",
             error: asStr(msg.message) || asStr(msg.reason, "Voice error"),
+            errorReason: asStr(msg.reason) || undefined,
+            limitKind: asStr(msg.limitKind) || undefined,
+            retryAt: asStr(msg.retryAt) || undefined,
           })
           void this.stop(false)
         } else {

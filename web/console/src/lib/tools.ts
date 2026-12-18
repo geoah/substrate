@@ -13,6 +13,7 @@ import {
 } from "@/lib/api/http"
 import { FUNCTION_KIND } from "@/lib/core-kinds"
 import type { KindInfo, SubstrateRecord, TriggerStatus } from "@/lib/api/types"
+import { triggerHold } from "@/lib/health"
 import {
   PROVIDERS_AUTHORITY,
   functionIdentity,
@@ -1282,6 +1283,8 @@ export function triggerProgress(status: TriggerStatus, now?: number): string[] {
     out.push(`last pass ${agoWords(status.lastPassAt, now)}`)
   if (status.pending > 0) out.push(`${status.pending} pending`)
   if (status.parked > 0) out.push(`${status.parked} parked`)
+  const hold = triggerHold(status, now)
+  if (hold) out.push(`On hold. ${hold}`)
   if (status.error) out.push(status.error)
   return out
 }

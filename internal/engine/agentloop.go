@@ -1457,6 +1457,7 @@ loop:
 	if l.in.complete != nil {
 		complete = func(t *txn, status, reason string, cause turnFailure) error {
 			res.Status, res.Reason, res.Cause, res.RetryAfter = status, reason, cause.cause, cause.retryAfter
+			res.AllowanceLimit = cause.limit
 			return l.in.complete(t, res)
 		}
 	}
@@ -1477,6 +1478,7 @@ loop:
 	}
 	status, res.Status, res.Reason = l.settledStatus, l.settledStatus, l.settledReason
 	res.Cause, res.RetryAfter = l.settledCause.cause, l.settledCause.retryAfter
+	res.AllowanceLimit = l.settledCause.limit
 	// The settle-time re-check: a resolution that landed MID-turn lost the
 	// lease to this very run, so its resume was dropped. The rows are right
 	// there — pick them up with a fresh continuation instead of waiting for

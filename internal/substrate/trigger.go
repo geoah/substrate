@@ -35,6 +35,7 @@ const (
 // last fire (schedule sources), how many parked failures it holds and how
 // many accepted webhook requests it has yet to settle.
 type TriggerStatus struct {
+	AllowanceLimit
 	ID       string `json:"id"`
 	Kind     string `json:"kind"` // record | schedule | webhook
 	Callable string `json:"callable"`

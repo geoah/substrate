@@ -269,7 +269,7 @@ func (h *handler) wsAgentVoice(w http.ResponseWriter, r *http.Request) {
 
 	session, err := ds.OpenVoiceSession(ctx, actor, agentName, start.VoiceSessionRequest)
 	if err != nil {
-		_ = writer.writeJSON(map[string]any{"type": "error", "message": err.Error(), "fatal": true})
+		_ = writer.writeJSON(voiceStartError(err))
 		return
 	}
 	defer func() { _ = session.Close() }()
@@ -431,4 +431,24 @@ func (h *handler) wsVoiceControl(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// Voice has already upgraded to a socket when it reserves the session.
+// Keep the existing fatal frame and carry the same quota fields as HTTP.
+type voiceStartFailure struct {
+	Type    string `json:"type"`
+	Fatal   bool   `json:"fatal"`
+	Message string `json:"message"`
+	Code    string `json:"code,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	substrate.AllowanceLimit
+}
+
+func voiceStartError(err error) voiceStartFailure {
+	out := voiceStartFailure{Type: "error", Fatal: true, Message: err.Error()}
+	if _, p := problemFor(err); p.Reason == substrate.ReasonQuota {
+		out.Code, out.Reason, out.Message = p.Code, p.Reason, p.Message
+		out.AllowanceLimit = p.AllowanceLimit
+	}
+	return out
 }

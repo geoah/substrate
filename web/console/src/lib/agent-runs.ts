@@ -6,6 +6,7 @@
  * agent, in words. */
 
 import { threadStartedAt } from "@/lib/agent-chat"
+import { allowanceFields, allowanceMessage } from "@/lib/allowance"
 import { displayPlural, lowerFirst } from "@/lib/kind-names"
 import { readReference, type SubstrateRecord } from "@/lib/api/types"
 import { USD } from "@/lib/money"
@@ -48,6 +49,7 @@ function settledRun(thread: SubstrateRecord): SettledRun {
     ...(typeof p.cause === "string" && { cause: p.cause }),
     ...(typeof p.reason === "string" && { reason: p.reason }),
     ...(typeof p.retryAfter === "number" && { retryAfter: p.retryAfter }),
+    ...allowanceFields(p),
     ...(typeof p.finishedAt === "string" && { finishedAt: p.finishedAt }),
     ...(typeof p.provider === "string" && { provider: p.provider }),
   }
@@ -368,9 +370,17 @@ export interface FailureGroup {
   latest: SubstrateRecord
 }
 
+/** The same refusal as the chat shows, including on the agent's run list. */
+export function runReason(thread: SubstrateRecord): string | undefined {
+  const { cause, reason } = thread.properties
+  if (cause === "allowance_spent")
+    return allowanceMessage(allowanceFields(thread.properties))
+  return typeof reason === "string" ? reason : undefined
+}
+
 function reasonLine(thread: SubstrateRecord): string | undefined {
-  const reason = thread.properties.reason
-  if (typeof reason !== "string") return undefined
+  const reason = runReason(thread)
+  if (!reason) return undefined
   const line = reason.split("\n")[0].trim()
   return line || undefined
 }

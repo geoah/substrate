@@ -1393,7 +1393,7 @@ that finishes clears both.
 | `error` | `provider_rejected` | the vendor refused the request as it stands: a parameter the model does not take, a tool it cannot read, content it will not process |
 | `error` | `model_unavailable` | the vendor does not offer the model to this key |
 | `error` | `context_too_long` | the conversation is too long for the model, after the one compaction retry |
-| `error` | `allowance_spent` | the operator's allowance for the day is used up |
+| `error` | `allowance_spent` | an [operator limit](api.md#operator-limit-errors) refused the call |
 | `error` | `interrupted` | the server stopped serving the run before it settled |
 | `error` | `write_failed` | a write of the run's own rows failed |
 | `error` | `internal` | anything else |
@@ -2081,7 +2081,10 @@ file's `budget.centsPerDay`, or the repository's own line under
 `budget.repositories` ([operations](operations.md#operator-defaults)). The
 operator can also [limit usage across repositories](operations.md#shared-operator-limits)
 with `budget.global`, including calls priced at zero. At a limit a trigger
-is held and a chat or a call is refused, naming the site and when to retry.
+is held and a chat or a call is refused. Read
+[`limitKind` and `retryAt`](api.md#operator-limit-errors) on the refusal
+or on the settled thread. A daily limit gives a UTC reset time. When
+all concurrent calls are busy, retry shortly. A pause has no deadline.
 The agent's and the repository's own
 [spend caps](#the-daily-spend-cap) hold beside it. Writing a key on
 the row moves it to your key, and clearing the key moves it back. A deleted

@@ -52,3 +52,40 @@ func TestAllowanceRefusalCarriesTheQuotaReason(t *testing.T) {
 		t.Fatalf("a plain guard carries reason %q", p.Reason)
 	}
 }
+
+func TestAllowanceRefusalAcrossTransports(t *testing.T) {
+	for _, tc := range []substrate.AllowanceLimit{
+		{LimitKind: substrate.LimitSharedTokens, RetryAt: "2027-01-01T00:00:00Z"},
+		{LimitKind: substrate.LimitConcurrent},
+		{LimitKind: substrate.LimitPaused},
+	} {
+		const message = "The service cannot cover this call."
+		err := &substrate.AgentFailure{Cause: substrate.CauseAllowanceSpent, Err: fmt.Errorf("internal detail: %w", &substrate.AllowanceError{AllowanceLimit: tc, Message: message})}
+		status, p := problemFor(err)
+		ev := errorEvent(err)
+		voice := voiceStartError(err)
+		if status != http.StatusForbidden || p.Code != codeGuard || p.Reason != substrate.ReasonQuota || p.Message != message || p.AllowanceLimit != tc {
+			t.Fatalf("HTTP refusal = %+v", p)
+		}
+		if ev.Kind != substrate.AgentEventError || ev.Cause != substrate.CauseAllowanceSpent || ev.AllowanceLimit != tc || ev.Error != message {
+			t.Fatalf("stream refusal = %+v", ev)
+		}
+		if !voice.Fatal || voice.Reason != p.Reason || voice.Code != p.Code || voice.Message != message || voice.AllowanceLimit != tc {
+			t.Fatalf("voice refusal = %+v", voice)
+		}
+		for _, response := range []any{p, ev, voice} {
+			data, err := json.Marshal(response)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]any
+			if err := json.Unmarshal(data, &fields); err != nil {
+				t.Fatal(err)
+			}
+			_, hasTime := fields["retryAt"]
+			if fields["limitKind"] != tc.LimitKind || hasTime != (tc.RetryAt != "") {
+				t.Fatalf("wrong quota fields: %s", data)
+			}
+		}
+	}
+}

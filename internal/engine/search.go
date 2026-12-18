@@ -540,12 +540,12 @@ func (ds *dataset) semantic(ctx context.Context, provider *embedProvider, q stri
 			return failed(err)
 		}
 		if isAllowance(err) {
-			// The allowance, not the endpoint: the refusal names the site
-			// and the reset, and semantic mode returns it as is.
-			return nil, &semanticDown{
-				note: "Today's allowance from " + ds.siteName() + " is used up, so the query was not embedded and the hits are ranked by their words only.",
-				err:  err,
+			note := "Today's allowance from " + ds.siteName() + " is used up, so the query was not embedded and the hits are ranked by their words only."
+			var refusal *substrate.AllowanceError
+			if errors.As(err, &refusal) && refusal.LimitKind != substrate.LimitRepositorySpend {
+				note = refusal.Message + " Hits are ranked by their words only."
 			}
+			return nil, &semanticDown{note: note, err: err}
 		}
 		// The note and the error name the row and not the endpoint's words:
 		// the client scrubs the row's own key, but a gateway's error can quote
@@ -803,10 +803,7 @@ func (ds *dataset) ProcessEmbedQueue(ctx context.Context, batch int) (int, error
 		group, buying = d.nextGroup(buying)
 		if err := d.buy(ctx, group); err != nil {
 			if isAllowance(err) {
-				// The day's allowance is used up: the queue waits, as it does
-				// for a repository with no provider, and the next day's
-				// passes drain it. Not an error, so the drain loop does not
-				// log one every tick.
+				// Leave the work queued. A later pass checks capacity again.
 				ds.svc.log.Debug("substrate: embed queue waits for the operator's allowance",
 					"repository", ds.info.ID, "error", err)
 				return d.done, nil

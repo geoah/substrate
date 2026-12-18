@@ -281,6 +281,36 @@ describe("agent runs", () => {
     }
   })
 
+  it("reads a stored allowance refusal consistently in the chat and the agent's failure groups", () => {
+    const thread = rec({
+      status: "error",
+      cause: "allowance_spent",
+      reason: "raw detail",
+      limitKind: "shared_tokens",
+      retryAt: "2026-12-19T00:00:00Z",
+      provider: "anthropic",
+    })
+    const before = unfinishedTurn(
+      thread,
+      "Moss",
+      Date.parse("2026-12-18T23:00:00Z")
+    )
+    expect(before?.title).toMatch(/shared daily token limit/)
+    expect(before?.detail).toMatch(/resets on/)
+    expect(before?.action).toMatchObject({
+      kind: "provider",
+      provider: "anthropic",
+    })
+    expect(failureGroups([thread])[0].reason).toContain(before!.title)
+    expect(failureGroups([thread])[0].reason).not.toContain("raw detail")
+    const after = unfinishedTurn(
+      thread,
+      "Moss",
+      Date.parse("2026-12-19T00:00:00Z")
+    )
+    expect(after?.action).toMatchObject({ kind: "continue" })
+  })
+
   it("groups the runs that didn't finish by status and reason, most frequent first", () => {
     const groups = failureGroups([
       rec({

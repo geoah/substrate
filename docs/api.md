@@ -2528,9 +2528,37 @@ loaded an [operator defaults](operations.md#operator-defaults) file,
 with `403`; a full-access one reads it as the owner does. The shape is
 `OperatorDefaults` in `internal/substrate/operatordefaults.go`.
 
-An operator-paid call past the day's allowance answers `403 guard` with the
-reason `quota`, and its message names the site and when the allowance
-resets.
+### Operator limit errors
+
+An operator-paid call that cannot reserve its estimated usage answers
+HTTP 403 with `error.code = "guard"` and `error.reason = "quota"`.
+The `errors` feature at revision 9 adds two optional fields. Read
+`error.limitKind` to decide what to show. A daily refusal includes
+`error.retryAt`, the next midnight UTC in RFC 3339 format. An estimate
+may exceed the remaining allowance before it reaches zero. Some
+reservations settle for less, so a later call can fit sooner.
+
+| `limitKind` | What happened | What to offer |
+| --- | --- | --- |
+| `repository_spend` | The call would exceed this repository's daily allowance. | Show the reset time or use a personal key. |
+| `shared_spend` | The site's daily spending limit would be exceeded. | Show the reset time or use a personal key. |
+| `shared_requests` | Today's shared request count is full. | Show the reset time or use a personal key. |
+| `shared_tokens` | The estimated token count would exceed the shared daily limit. | Show the reset time or use a personal key. |
+| `concurrent` | All available calls are busy. | Try again shortly. |
+| `paused` | The operator has paused coverage for this call. | Use a personal key where available. |
+
+The last two have no scheduled reset. A reset makes the daily allowance
+available again. A request larger than the entire allowance may still
+need a smaller input or a lower output ceiling. Shared totals and limits
+stay private. For an absent or unfamiliar kind, show the server message
+without deriving a deadline from its wording.
+
+The same fields appear on a failed chat turn with `cause = "allowance_spent"`
+(`agents` revision 14), on a held trigger beside `held` (`triggers`
+revision 3), and on the fatal voice error frame at session start
+(`voice` revision 3). The voice frame carries `code`, `reason` and
+`message` at its top level. The owner's rolling spend cap still uses
+`spend_cap`. A model context overflow still uses `context_too_long`.
 
 Speech to text the operator pays for, a recording transcribed whole or a
 live session the app streams to the vendor itself, is charged to the same
@@ -3004,7 +3032,7 @@ started, which it serves again only once its
 operator repairs it and restarts the server
 ([a repository set aside](operations.md#a-repository-set-aside-at-start-up));
 `quota` on
-`guard`, an operator-paid call past the repository's allowance for the day;
+`guard`, an operator-paid call refused at an [operator limit](#operator-limit-errors);
 and `stale_revision` on `validation`, a write whose `revision` is below the
 stored one, so a newer write of the record landed first and this one never
 lands ([observations](observations.md#the-rules-the-substrate-refuses)).

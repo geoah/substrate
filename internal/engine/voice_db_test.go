@@ -1363,7 +1363,9 @@ func TestVoiceOperatorLimitUsesTheVoiceKey(t *testing.T) {
 		WithTestLiveDialer(func(_ context.Context, cfg live.Config) (live.Session, error) {
 			return newFakeLiveSession(cfg), nil
 		}))
-	if _, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossID, substrate.VoiceSessionRequest{}); !errors.Is(err, substrate.ErrAllowance) {
+	var refusal *substrate.AllowanceError
+	if _, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossID, substrate.VoiceSessionRequest{}); !errors.Is(err, substrate.ErrAllowance) ||
+		!errors.As(err, &refusal) || refusal.LimitKind != substrate.LimitPaused || refusal.RetryAt != "" {
 		t.Fatalf("operator voice with requests paused: %v", err)
 	}
 	mustPatchInternal(t, ds, typeProvider, "gemini", map[string]any{"apiKey": "owner-gemini-fixture"})

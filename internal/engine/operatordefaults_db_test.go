@@ -425,8 +425,8 @@ func TestOperatorHoldsARunAtTheLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text, err := ds.spendHold(ctx, ag, ""); err != nil || text != "" {
-		t.Fatalf("hold under the limit = %q, %v", text, err)
+	if hold, err := ds.spendHold(ctx, ag, ""); err != nil || hold.text != "" {
+		t.Fatalf("hold under the limit = %q, %v", hold.text, err)
 	}
 	// 0.99 of the 1 cent is held: a completion of 64 tokens at 5 USD per
 	// million (0.032 cents) no longer fits.
@@ -434,9 +434,9 @@ func TestOperatorHoldsARunAtTheLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	const usedUp = "today's allowance from Example is used up; it resets at 00:00 UTC; add your own key to keep going"
-	text, err := ds.spendHold(ctx, ag, "")
-	if err != nil || text != usedUp {
-		t.Fatalf("hold at the limit = %q, %v", text, err)
+	hold, err := ds.spendHold(ctx, ag, "")
+	if err != nil || hold.text != usedUp {
+		t.Fatalf("hold at the limit = %q, %v", hold.text, err)
 	}
 	_, err = ds.ChatAgent(ctx, substrate.Actor("app:notes.example.org"), crewPackage+"/chatter", substrate.ChatInput{Message: "hi"}, func(substrate.AgentEvent) {})
 	if !errors.Is(err, substrate.ErrAllowance) || !strings.HasSuffix(err.Error(), ": "+usedUp) {
@@ -482,11 +482,11 @@ func TestOnTheOperatorsKeyTheOwnersBudgetReplacesTheDeclaredCap(t *testing.T) {
 	holdOf := func() string {
 		t.Helper()
 		ds.spend.expireCap()
-		text, err := ds.spendHold(ctx, ag, "")
+		hold, err := ds.spendHold(ctx, ag, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		return text
+		return hold.text
 	}
 	wantDeclared := fmt.Sprintf("spend cap reached: agent %s/penny spent 0 of its 0 cents in the last 24 hours (budgets.spendCentsPerDay)", frugal)
 	if text := holdOf(); text != wantDeclared {

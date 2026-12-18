@@ -1482,6 +1482,16 @@ above zero. To pause all operator-paid calls, set `requestsPerDay` to zero.
   app then streams directly to the vendor. A busy server refuses the next
   call with the allowance's `quota` reason. Retry when a call finishes.
 
+The [limit error](api.md#operator-limit-errors) identifies a daily
+spending, request or token limit, busy service or pause. Zero concurrent
+slots or zero requests pauses all covered calls. Zero spending or token
+limits pause calls that would consume that resource.
+
+Migration 0036 records daily usage even with shared limits disabled.
+Before upgrading, take a matching backup of PostgreSQL, the data root
+and archive, and retain the credential key separately. Earlier servers
+refuse the newer database. Rollback requires the pre-upgrade copies.
+
 A call counts on the UTC day it starts. Reservations commit before the
 call leaves, so concurrent calls see the amounts already reserved. Postgres
 keeps anonymous daily totals in `operator_usage_days`, even with the block

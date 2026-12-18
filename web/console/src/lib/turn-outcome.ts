@@ -10,6 +10,7 @@
  * from before causes, fall back to what the `status` alone says. */
 
 import { providerName } from "@/lib/agent-chat"
+import { allowanceWords, type AllowanceLimit } from "@/lib/allowance"
 import type { TurnCause } from "@/lib/api/agents"
 
 export interface TurnOutcome {
@@ -31,14 +32,14 @@ export type TurnAction =
    * was cut short, Try again for one that failed. */
   | { kind: "continue"; label: "Continue" | "Try again" }
   /** Open the provider's card, where its key is written. */
-  | { kind: "provider"; label: string; provider: string }
+  | { kind: "provider"; label: string; provider?: string }
   /** Open the agent's page, where its model and its limits are. */
   | { kind: "agent"; label: string }
   /** Start a new chat with the same agent. */
   | { kind: "new-chat"; label: string }
 
 /** What a run's record says about how it ended. */
-export interface SettledRun {
+export interface SettledRun extends AllowanceLimit {
   status: string
   cause?: string
   /** The server's words, whole. */
@@ -158,12 +159,21 @@ const BY_CAUSE: Record<TurnCause, Entry> = {
     title: "This chat is too long for the model.",
     action: { kind: "new-chat", label: "New chat" },
   }),
-  allowance_spent: ({ run }) => ({
-    tone: "warn",
-    title: "Today’s allowance is used up.",
-    detail: "It resets at midnight UTC.",
-    action: card(run, "Add your own key"),
-  }),
+  allowance_spent: ({ run, now }) => {
+    const { title, detail, retry } = allowanceWords(run, now)
+    return {
+      tone: "warn",
+      title,
+      detail,
+      action: retry
+        ? TRY_AGAIN
+        : {
+            kind: "provider",
+            label: "Add your own key",
+            provider: run.provider,
+          },
+    }
+  },
   interrupted: ({ name }) => ({
     tone: "warn",
     title: `The server restarted while ${name} was working.`,
@@ -349,8 +359,11 @@ export function turnOutcome(
     ? BY_CAUSE[run.cause](words)
     : byStatus(words)
   if (!outcome) return undefined
-  // A stop's and a budget's reason is the engine's own stock phrase, which
-  // the sentence already says; only a failure's words add anything.
-  const said = run.status === "error" ? run.reason?.trim() : undefined
+  // A stop or budget's stock phrase adds nothing. For the operator's
+  // allowance, show only the structured facts, never shared totals.
+  const said =
+    run.status === "error" && run.cause !== "allowance_spent"
+      ? run.reason?.trim()
+      : undefined
   return { ...outcome, ...(said ? { said } : {}) }
 }

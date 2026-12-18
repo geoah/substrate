@@ -267,7 +267,12 @@ func sentinelProblem(err error) (int, substrate.ErrorPayload) {
 	case errors.Is(err, substrate.ErrLossyConversion):
 		return http.StatusForbidden, substrate.ErrorPayload{Code: codeLossy, Message: err.Error()}
 	case errors.Is(err, substrate.ErrAllowance):
-		return http.StatusForbidden, substrate.ErrorPayload{Code: codeGuard, Reason: substrate.ReasonQuota, Message: err.Error()}
+		p := substrate.ErrorPayload{Code: codeGuard, Reason: substrate.ReasonQuota, Message: err.Error()}
+		var refusal *substrate.AllowanceError
+		if errors.As(err, &refusal) {
+			p.AllowanceLimit, p.Message = refusal.AllowanceLimit, refusal.Message
+		}
+		return http.StatusForbidden, p
 	case errors.Is(err, substrate.ErrGuard):
 		return http.StatusForbidden, substrate.ErrorPayload{Code: codeGuard, Message: err.Error()}
 	case errors.Is(err, substrate.ErrForbidden):

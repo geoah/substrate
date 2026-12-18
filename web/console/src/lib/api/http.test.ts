@@ -144,9 +144,60 @@ describe("request", () => {
     expect(err.code).toBe("rate_limited")
     expect(err.retryAfter).toBe(12)
   })
+
+  it("keeps the daily reset on a speech refusal, separate from Retry-After", async () => {
+    const limit = {
+      limitKind: "shared_tokens",
+      retryAt: "2099-12-19T00:00:00Z",
+    }
+    fetchMock.mockResolvedValue(
+      jsonResponse(403, {
+        error: {
+          code: "guard",
+          reason: "quota",
+          message: "raw diagnostics",
+          ...limit,
+        },
+      })
+    )
+    await expect(
+      request("POST", "/api/v1/speech/sessions")
+    ).rejects.toMatchObject({
+      code: "guard",
+      reason: "quota",
+      status: 403,
+      ...limit,
+      message: expect.stringMatching(/shared daily token limit.*resets on/),
+      retryAfter: undefined,
+    })
+  })
 })
 
 describe("envelopeError", () => {
+  it("reads only structured allowance fields and leaves an owner's cap alone", () => {
+    const error = {
+      code: "guard",
+      reason: "quota",
+      message: "paused until midnight",
+    }
+    const legacy = envelopeError(403, { error })
+    expect(legacy.message).not.toMatch(/paused|midnight/)
+    const unknown = envelopeError(403, {
+      error: { ...error, limitKind: "future" },
+    })
+    expect(unknown.message).toBe(legacy.message)
+    const malformed = envelopeError(403, {
+      error: { ...error, limitKind: 1, retryAt: {} },
+    })
+    expect(malformed.limitKind).toBeUndefined()
+    expect(malformed.retryAt).toBeUndefined()
+    expect(
+      envelopeError(403, {
+        error: { ...error, reason: "spend_cap", limitKind: "concurrent" },
+      }).message
+    ).toBe(error.message)
+  })
+
   it("maps every fallback status", () => {
     expect(envelopeError(400, undefined).code).toBe("bad_request")
     expect(envelopeError(401, undefined).code).toBe("auth")

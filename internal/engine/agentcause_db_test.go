@@ -350,6 +350,11 @@ func TestARepositorysOwnAllowanceEndsAndRefusesARunByTheAllowancesNames(t *testi
 	if props["status"] != threadError || props[propThreadCause] != substrate.CauseAllowanceSpent {
 		t.Fatalf("thread = %v, cause %v; want error, allowance_spent", props["status"], props[propThreadCause])
 	}
+	var refusal *substrate.AllowanceError
+	if !errors.As(err, &refusal) || refusal.LimitKind != substrate.LimitRepositorySpend || refusal.RetryAt == "" ||
+		props["limitKind"] != refusal.LimitKind || props["retryAt"] != refusal.RetryAt {
+		t.Fatalf("settled allowance mismatch: %v, %v, %v", refusal, props["limitKind"], props["retryAt"])
+	}
 	if reason, _ := props["reason"].(string); !strings.Contains(reason, "today's allowance from Example") {
 		t.Fatalf("thread reason = %q, want the allowance's words", reason)
 	}

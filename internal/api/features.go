@@ -161,8 +161,9 @@ var featureTable = []feature{
 	// Revision 7: the reasons of an agent run refused before it started
 	// (`turn_cap`, `spend_cap`, `provider_key_missing`) and of an agent call
 	// a provider failed (decision 0315). Revision 8: the reasons `no_relay`
-	// and `push_off`, a push route's refusals.
-	{name: "errors", stability: substrate.StabilityStable, revision: 8, surfaces: []string{surfaceREST}},
+	// and `push_off`, a push route's refusals. Revision 9 adds the
+	// optional limitKind and retryAt on quota refusals.
+	{name: "errors", stability: substrate.StabilityStable, revision: 9, surfaces: []string{surfaceREST}},
 	// The changefeed: paged backward (`?before=`), resumed forward (`?from=`)
 	// and tailed (`?watch=1`, here and on the records route). Revision 2: a
 	// change links the actor record that wrote it, the one it acted for
@@ -182,7 +183,7 @@ var featureTable = []feature{
 	}},
 	// Revision 2: a webhook address names the repository by its id, which
 	// the trigger's `webhookPath` gives out, or by its name.
-	{name: "triggers", stability: substrate.StabilityStable, revision: 2, surfaces: []string{surfaceREST}, routes: []string{
+	{name: "triggers", stability: substrate.StabilityStable, revision: 3, surfaces: []string{surfaceREST}, routes: []string{
 		"GET /api/v1/substrate.reamde.dev/core/trigger/status",
 		"POST /api/v1/substrate.reamde.dev/core/trigger/{id}/replay",
 		"POST /api/v1/substrate.reamde.dev/core/trigger/{id}/run",
@@ -365,7 +366,7 @@ var featureTable = []feature{
 	// accounts allowlist, and thread handoff.
 	// Revision 13 adds durable workspace watches and the signed sandbox watch
 	// completion webhook.
-	{name: "agents", stability: substrate.StabilityExperimental, revision: 13, surfaces: []string{surfaceREST}, routes: []string{
+	{name: "agents", stability: substrate.StabilityExperimental, revision: 14, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
 		"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
@@ -445,7 +446,7 @@ var featureTable = []feature{
 	}},
 	// Full-duplex low-latency live audio conversation with voice-enabled
 	// agents, sharing standard chat threads and async control events.
-	{name: "voice", stability: substrate.StabilityExperimental, revision: 2, surfaces: []string{surfaceREST}, routes: []string{
+	{name: "voice", stability: substrate.StabilityExperimental, revision: 3, surfaces: []string{surfaceREST}, routes: []string{
 		"GET /api/v1/voice",
 		"POST /api/v1/voice/tickets",
 		"GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice",

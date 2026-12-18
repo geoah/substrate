@@ -161,21 +161,21 @@ func (ds *dataset) operatorFunctionConfig(ctx context.Context, b *vocabulary.Bun
 	return settings, &operatorCharge{r: r, cents: price}, nil
 }
 
-// functionAllowanceHold says why a call of fn is held at the allowance, or ""
+// functionAllowanceHold says why a call of fn is held at the allowance, or an empty hold
 // when it may run: fn runs on the operator's key, and the day's spend leaves
 // less than its price. The dispatcher asks it before it claims a delivery
 // (spend.go holdDelivery).
-func (ds *dataset) functionAllowanceHold(ctx context.Context, fn *vocabulary.Function) (string, error) {
+func (ds *dataset) functionAllowanceHold(ctx context.Context, fn *vocabulary.Function) (spendHold, error) {
 	if ds.svc.operatorDefaults == nil || fn == nil {
-		return "", nil
+		return spendHold{}, nil
 	}
 	b, ok := ds.registry().BundleOf(fn.Package)
 	if !ok {
-		return "", nil
+		return spendHold{}, nil
 	}
 	_, price, paid, err := ds.operatorPaidCall(ctx, b, fn)
 	if err != nil || !paid {
-		return "", err
+		return spendHold{}, err
 	}
 	return ds.callAllowanceHold(ctx, operatorUsage{cents: price})
 }
@@ -203,11 +203,11 @@ func (allowanceUnstarted) Is(target error) bool { return target == errUnstartedA
 // allowanceText is the hold text an errUnstartedAtAllowance carries: the
 // allowance's words, without the error's prefixes.
 func allowanceText(err error) string {
-	msg := err.Error()
-	if i := strings.Index(msg, allowancePrefix); i >= 0 {
-		return msg[i:]
+	var refusal *substrate.AllowanceError
+	if errors.As(err, &refusal) {
+		return refusal.Message
 	}
-	return msg
+	return err.Error()
 }
 
 // heldAtAllowance reports whether a delivery attempt failed only because the

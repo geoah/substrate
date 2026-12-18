@@ -12,6 +12,8 @@ import { queryOptions } from "@tanstack/react-query"
 
 import type { VoiceCapabilitiesResponse } from "@substrate/client"
 
+import { allowanceFields, type AllowanceLimit } from "@/lib/allowance"
+
 import {
   createRecord,
   fetchRecordsPage,
@@ -565,7 +567,7 @@ export type TurnCause =
   | "write_failed"
 
 /** One settled agent invocation (substrate.AgentResult). */
-export interface AgentResult {
+export interface AgentResult extends AllowanceLimit {
   reply: string
   thread: string
   status: string
@@ -604,7 +606,7 @@ export interface AgentMention {
 }
 
 /** One streamed loop event (substrate.AgentEvent). */
-export interface AgentEvent {
+export interface AgentEvent extends AllowanceLimit {
   kind:
     | "thread"
     | "delta"
@@ -701,6 +703,13 @@ export function parseAgentEvent(line: string): AgentEvent | null {
   for (const key of ["tokensBefore", "covered", "turn", "retryAfter", "at"]) {
     if (key in obj && typeof obj[key] !== "number") delete obj[key]
   }
+  for (const target of [obj, obj.result]) {
+    if (!target || typeof target !== "object") continue
+    if ("limitKind" in target && typeof target.limitKind !== "string")
+      delete target.limitKind
+    if ("retryAt" in target && typeof target.retryAt !== "string")
+      delete target.retryAt
+  }
   return obj as unknown as AgentEvent
 }
 
@@ -726,12 +735,21 @@ function threadVerbPath(thread: string, verb: string): string {
 export class TurnFailedError extends Error {
   turnCause: string
   retryAfter?: number
+  limitKind?: string
+  retryAt?: string
 
-  constructor(message: string, turnCause: string, retryAfter?: number) {
+  constructor(
+    message: string,
+    turnCause: string,
+    retryAfter?: number,
+    limit: AllowanceLimit = {}
+  ) {
     super(message)
     this.name = "TurnFailedError"
     this.turnCause = turnCause
     this.retryAfter = retryAfter
+    if (turnCause === "allowance_spent")
+      Object.assign(this, allowanceFields(limit))
   }
 }
 
@@ -848,7 +866,7 @@ export async function readAgentStream(
       const words = event.error || event.text || "the agent run failed"
       handlers.onError?.(
         event.kind === "error" && event.cause
-          ? new TurnFailedError(words, event.cause, event.retryAfter)
+          ? new TurnFailedError(words, event.cause, event.retryAfter, event)
           : new Error(words)
       )
       return
