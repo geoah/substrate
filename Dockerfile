@@ -198,6 +198,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
       -o /out/beeper-socket ./cmd/beeper-socket
 
 FROM socket-runtime AS beeper-socket
+LABEL org.opencontainers.image.source="https://github.com/geoah/substrate"
 COPY --from=beeper-socket-build /out/beeper-socket /usr/local/bin/beeper-socket
 ENTRYPOINT ["/usr/local/bin/beeper-socket"]
 

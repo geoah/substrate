@@ -39,7 +39,7 @@ provider which chats to read. All clients see the resulting records.
 4. Set `liveUpdates` on the enabled Beeper account and start
    `go run ./cmd/beeper-socket` or the `beeper-socket` Dockerfile target.
    The image on green main builds is
-   `ghcr.io/geoah/substrate-beeper-socket:main-<sha12>`.
+   `ghcr.io/geoah/substrate/beeper-socket:main-<sha12>`.
    Check `GET /healthz` on port 8080 for a confirmed subscription and
    recent scan and webhook acceptance. Check the trigger for parked runs
    and `chatsync.liveReadAt` for committed refreshes.
