@@ -228,7 +228,9 @@ func (d *doorAPI) Do(ctx context.Context, req mcp.Request) mcp.Response {
 	if err != nil {
 		return failed(http.StatusBadRequest, codeBadRequest, "the request could not be made: "+err.Error())
 	}
-	in.Host, in.RemoteAddr = d.outer.Host, d.outer.RemoteAddr
+	// An in-process request has no forwarding headers. Keep the client the
+	// outer request established so tools never share the proxy's allowance.
+	in.Host, in.RemoteAddr = d.outer.Host, peerIP(d.outer)
 	in.Header.Set("Authorization", d.outer.Header.Get("Authorization"))
 	in.Header.Set("Accept", "application/json")
 	if ctype != "" {

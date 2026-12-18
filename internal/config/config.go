@@ -251,16 +251,12 @@ type Config struct {
 	// agreed to it) turns it off.
 	MetricsAnonymize bool `envconfig:"SUBSTRATE_METRICS_ANONYMIZE" default:"true"`
 
-	// TrustedProxies lists the reverse proxies in front of the server, as
-	// comma-separated CIDRs or addresses. A request whose transport peer is
-	// one of them is paced by the client its X-Forwarded-For names (read
-	// from the right, past every listed hop) rather than by the proxy, so
-	// the per-address paces on login, webhooks and app sign-in do not lump
-	// every client together. Empty, the default, reads no forwarded header:
-	// a header a client can send cannot name the client. List only proxies
-	// that overwrite or append to X-Forwarded-For.
-	TrustedProxies string `envconfig:"SUBSTRATE_TRUSTED_PROXIES" default:""`
-	// AuthPeerLimits requires distinct client addresses at the HTTP boundary.
+	// Earlier servers parsed and logged TrustedProxies but never used it.
+	// An upgrade must not start trusting headers on the strength of that list.
+	TrustedProxies    string `envconfig:"SUBSTRATE_TRUSTED_PROXIES" default:""`
+	TrustForwardedFor bool   `envconfig:"SUBSTRATE_TRUST_FORWARDED_FOR" default:"false"`
+	// AuthPeerLimits is a separate choice because clients can share an
+	// address even when the proxy reports it correctly.
 	AuthPeerLimits bool `envconfig:"SUBSTRATE_AUTH_PEER_LIMITS" default:"false"`
 
 	// There is NO LLM configuration here. Completions and embeddings alike are
@@ -387,11 +383,22 @@ func (c Config) Validate() error {
 	return ValidateCredentialKey(c.CredentialKey)
 }
 
-// TrustedProxyPrefixes parses SUBSTRATE_TRUSTED_PROXIES (peer.ParseTrusted):
-// each entry is a CIDR (`10.42.0.0/16`) or one address, which stands for
-// itself alone.
+// TrustedProxyPrefixes returns only the proxies the API may trust. Keep
+// validating the list even when it is inactive, as earlier servers did.
 func (c Config) TrustedProxyPrefixes() ([]netip.Prefix, error) {
-	return peer.ParseTrusted(c.TrustedProxies)
+	prefixes, err := peer.ParseTrusted(c.TrustedProxies)
+	if err != nil || !c.TrustForwardedFor {
+		return nil, err
+	}
+	if len(prefixes) == 0 {
+		return nil, errors.New("SUBSTRATE_TRUST_FORWARDED_FOR requires at least one proxy address or CIDR in SUBSTRATE_TRUSTED_PROXIES")
+	}
+	for _, p := range prefixes {
+		if p.Bits() == 0 {
+			return nil, fmt.Errorf("SUBSTRATE_TRUSTED_PROXIES cannot trust every address (%s) with SUBSTRATE_TRUST_FORWARDED_FOR enabled", p)
+		}
+	}
+	return prefixes, nil
 }
 
 // AuthorityDocs parses SUBSTRATE_INSECURE_AUTHORITY_DOCS into authority and

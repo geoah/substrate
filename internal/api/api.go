@@ -156,9 +156,8 @@ type Config struct {
 	// fetches its server.json through the confined client, which never dials
 	// a loopback or private address; a test answers from memory.
 	ServerInstances serverInstances
-	// TrustedProxies are the proxies whose X-Forwarded-For names the client
-	// every per-address pace keys on (SUBSTRATE_TRUSTED_PROXIES). Empty reads
-	// no forwarded header.
+	// TrustedProxies contains only active proxies. The server passes an
+	// empty list unless SUBSTRATE_TRUST_FORWARDED_FOR is enabled.
 	TrustedProxies []netip.Prefix
 
 	// setUpEnded, when set, is told each set up's request id once its
@@ -308,10 +307,8 @@ func New(cfg Config) http.Handler {
 	// X-Real-IP or True-Client-IP whether or not anything in front of this
 	// server sets them, so a caller could name its own address by sending a
 	// header (GHSA-3fxj-6jh8-hvhx and friends; chi deprecated it in v5.3.0).
-	// peerAddress records the transport peer, which is what the rate limiter
-	// keys on, and no other handler reads RemoteAddr. It reads
-	// X-Forwarded-For only from a peer the operator lists in
-	// SUBSTRATE_TRUSTED_PROXIES (peer.go).
+	// peerAddress reads X-Forwarded-For only from an explicitly trusted
+	// transport peer (peer.go).
 	//
 	// securityHeaders is first so that every response carries them, the
 	// router's own 404 and 405 and a recovered panic's 500 among them. cors

@@ -733,33 +733,35 @@ lock, so two requests racing on one code cannot both win.
 
 ## Rate limits
 
-Registration, login and the credential endpoints are the substrate's
-unauthenticated write paths beside the [webhook door](api.md#webhooks), so they
-share one posture. Attempts are paced to
-one per five seconds, keyed by (client IP, repository) and by repository alone,
-under one global bucket of 32 attempts per five seconds for the whole
-substrate. One user action counts as one attempt
-even when it takes two requests: `/register/enroll` and `/register` share an
-attempt, so the pair goes through back to back while the next registration
-still waits out the interval. The peer address is the transport's,
-never a header's. A refusal is `429 rate_limited` with a `Retry-After`.
+Registration, login and the endpoints that check the person's credentials
+share a limit of one attempt per five seconds for each (client IP, identity)
+pair and for each identity across all addresses. A global bucket holds 32
+attempts and refills over five seconds. The two registration requests,
+`/register/enroll` and `/register`, each cost half an attempt. A refusal
+is `429 rate_limited` with a `Retry-After`. Failures never lock an account.
 
-There is no failure lockout: a
-lockout keyed off the caller is a denial-of-service lever rather than a
-defense, so pacing is all there is. The global bucket is the cost of that
-choice. A client that names a different repository on each attempt is held
-back by the global bucket alone, so a sustained flood from anywhere drains it,
-and every login, registration and credential change answers `429` until the
-flood stops. Behind the reverse proxy every caller has the proxy's address
-([TLS and the reverse proxy](operations.md#tls-and-the-reverse-proxy)), so
-no per-address limit could tell the flood from an honest login.
+By default the client address is the transport peer. A server can
+[trust specific proxies](operations.md#client-addresses-and-authentication-limits)
+to supply it. Independently, `SUBSTRATE_AUTH_PEER_LIMITS=true` adds two
+continuously refilling buckets for each client address.
 
-Each attempt runs argon2id at 64 MiB, an attempt naming a repository that
-does not exist included. The server runs at most one per two CPUs at once
-(between one and four) and queues the rest, so a burst of attempts costs
-latency, not memory.
+- Registration, login and credential checks share eight attempts across
+  identities per five seconds, within the global allowance.
+- Bearer authentication on the API, MCP and voice routes has 64 lookups
+  per five seconds. A lookup reserves a slot before reaching the service
+  and returns it immediately on success or a service error. An invalid
+  token spends the slot. When the bucket is empty, even a valid token
+  must wait for credit before the server can check it.
 
-Everything authenticated is unmetered.
+Clients sharing one address share these allowances. A distributed flood
+can still drain the global bucket, so keep protections at the ingress.
+
+Each password check runs argon2id at 64 MiB, even for an unknown identity.
+The server runs at most one per two CPUs at once (between one and four)
+and queues the rest to bound memory use.
+
+Once authenticated, requests remain subject to
+[`SUBSTRATE_REQUESTS_PER_PERSON`](operations.md#configuration).
 
 ## Actors are attribution, not authorization
 
