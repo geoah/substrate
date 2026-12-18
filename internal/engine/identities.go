@@ -173,11 +173,12 @@ func (s *service) identityMaterial(row identityRow) (authMaterial, error) {
 // insertIdentity writes a new identity row. A name another identity holds is
 // refused as taken, whichever of two racing creations loses.
 func insertIdentity(ctx context.Context, q dbx, row *identityRow) error {
+	created := sql.NullTime{Time: row.UpdatedAt, Valid: !row.UpdatedAt.IsZero()}
 	err := q.QueryRowContext(ctx, `
-		INSERT INTO identities (id, name, dek, dek_key_id, password, totp)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO identities (id, name, dek, dek_key_id, password, totp, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, now()), COALESCE($7, now()))
 		RETURNING updated_at, created_at`,
-		row.ID, row.Name, row.DEK, nullString(row.DEKKeyID), row.Hash, row.TOTP).Scan(&row.UpdatedAt, &row.CreatedAt)
+		row.ID, row.Name, row.DEK, nullString(row.DEKKeyID), row.Hash, row.TOTP, created).Scan(&row.UpdatedAt, &row.CreatedAt)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == sqlstateUniqueViolation && pgErr.ConstraintName == "identities_name_key" {
 		return errIdentityTaken(row.Name)
@@ -395,6 +396,11 @@ func (s *service) rewriteIdentityFactors(ctx context.Context, fw factorWrite) (t
 		return zero, err
 	}
 	totp := fw.totp
+	// Replacement must never turn an enrolled sign-in into a password-only
+	// one, including when the operator resets the factors.
+	if totp.Secret == "" && (s.requireTOTP || cur.totp.Secret != "") {
+		return zero, fmt.Errorf("%w: a second factor may be replaced but cannot be removed", substrate.ErrValidation)
+	}
 	if totp.Secret != "" && cur.totp.Secret == totp.Secret && cur.totp.Step > totp.Step {
 		totp.Step = cur.totp.Step
 	}

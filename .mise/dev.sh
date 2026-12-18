@@ -66,12 +66,20 @@ readonly LOGFILE="${STATE}/substrate.log"
 # against one path works against the other. Set one to test the gate
 # (`test:e2e` does).
 readonly INVITE="${SUBSTRATE_INVITE_CODE:-}"
-invite_words() { [ -n "$INVITE" ] && echo "invite code ${INVITE}" || echo "no invite code"; }
+invite_words() {
+	if [ "${SUBSTRATE_REGISTRATION:-}" = "closed" ]; then
+		echo "registration closed"
+	elif [ -n "$INVITE" ]; then
+		echo "invite code required"
+	else
+		echo "no invite code"
+	fi
+}
 # THE SECOND FACTOR IS OFF HERE BY DEFAULT. This substrate is thrown away by
 # `dev:wipe` and registration is one-shot per user, so every fresh start would
 # otherwise mean enrolling an authenticator entry to reach a repository that
 # will not outlive the afternoon. `dev:totp` runs the same substrate with the
-# factor enforced — which is how a change to the door gets tested.
+# factor verified — which is how a change to the door gets tested.
 # Not readonly: `dev:totp` is this same substrate with the factor put back.
 DISABLE_TOTP="${SUBSTRATE_INSECURE_DISABLE_TOTP:-true}"
 # PUSH IS OFF HERE BY DEFAULT. A dev substrate restored from a copy of a real
@@ -354,9 +362,11 @@ db_note() {
 # a factor that is off must never be something you find out by accident.
 totp_note() {
 	if [ "$DISABLE_TOTP" = "true" ]; then
-		echo "  second factor: OFF (repository name + password; mise run dev:totp enforces it)"
+		echo "  second factor: OFF (repository name + password; mise run dev:totp verifies codes)"
+	elif [ "${SUBSTRATE_REQUIRE_TOTP:-false}" = "true" ]; then
+		echo "  second factor: required"
 	else
-		echo "  second factor: enforced"
+		echo "  second factor: optional"
 	fi
 }
 
@@ -539,7 +549,7 @@ cmd_up() {
 	server_start
 }
 
-# cmd_totp is `run` with the second factor ENFORCED — the same database, the
+# cmd_totp is `run` with second factor verification — the same database, the
 # same users, a door that asks for a code. It is how a change to the door is
 # exercised against the shape a deployment actually runs, and it is why the
 # default being off costs nothing.
@@ -609,12 +619,14 @@ cmd_status() {
 		local disc
 		disc="$(curl -fsS "http://127.0.0.1:${PORT}/.well-known/substrate/server.json" 2>/dev/null)"
 		case "$disc" in
+		*'"closed":true'*) echo "  registration:  closed" ;;
 		*'"inviteRequired":false'*) echo "  invite code:   none (anyone who reaches this port may register)" ;;
 		*'"inviteRequired":true'*) echo "  invite code:   required" ;;
 		esac
 		case "$disc" in
+		*'"totpRequired":true'*) echo "  second factor: required" ;;
+		*'"totpEnabled":true'*) echo "  second factor: optional" ;;
 		*'"totpRequired":false'*) echo "  second factor: OFF (repository name + password)" ;;
-		*'"totpRequired":true'*) echo "  second factor: enforced" ;;
 		esac
 		urls
 	else

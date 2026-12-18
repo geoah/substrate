@@ -114,8 +114,9 @@ var featureTable = []feature{
 	// reads (decision 0268). Revision 3: `grammar.actorTypes`, the types of
 	// actor record a write links, in place of the actor spellings (decision
 	// 0270). Revision 4: `registration.nameHost`, the host a short name is
-	// completed under (decision 0288).
-	{name: "discovery", stability: substrate.StabilityStable, revision: 4, surfaces: []string{surfaceREST}, routes: []string{
+	// completed under (decision 0288). Revision 5: registration.closed and
+	// totpEnabled distinguish optional enrollment from mandatory and disabled.
+	{name: "discovery", stability: substrate.StabilityStable, revision: 5, surfaces: []string{surfaceREST}, routes: []string{
 		"GET /.well-known/substrate/server.json",
 		"GET /healthz",
 	}},

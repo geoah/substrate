@@ -1175,7 +1175,8 @@ stability, its revision and the `surfaces` that serve it:
  "endpoints": {"register": "/register", "login": "/login", "tokens": "/tokens",
                "password": "/password", "totp": "/totp",
                "authorize": "/oauth/authorize", "token": "/oauth/token"},
- "registration": {"inviteRequired": true, "totpRequired": true, "nameHost": "substrate.example.com"}}
+ "registration": {"closed": false, "inviteRequired": true, "totpEnabled": true,
+                  "totpRequired": false, "nameHost": "substrate.example.com"}}
 ```
 
 The example's feature list is abridged; [the features](#the-features) below
@@ -1195,14 +1196,22 @@ the object is keyed so its removal was one key leaving, not a reshaped
 document. A feature's `stability` says how that feature's own routes may
 change.
 
-`registration` is what the register door asks for. `registration.inviteRequired`
-is `false` only on a deployment with
-[no invite code configured](auth.md#the-invite-code), where the door reads
-none; `registration.totpRequired` is `false` only where the second factor is
-[switched off](auth.md#the-second-factor-can-be-switched-off-locally). Both
-describe a local substrate, and a client reads them before it asks a person
-for either code. Neither field is a verdict — the service refuses on its own
-terms either way. `registration.nameHost` is the host a short name is
+As of `discovery` revision 5, read `registration.closed` first. When
+true, neither registration call is available. Otherwise
+`registration.inviteRequired` says whether both calls require an
+[invite code](auth.md#the-invite-code).
+
+| `registration.totpEnabled` | `registration.totpRequired` | Registration and sign-in |
+| --- | --- | --- |
+| true | false | Offer enrollment and allow explicit `skipTotp`. Always verify codes for enrolled people. |
+| true | true | Require enrollment and verify codes for every person. |
+| false | false | Local development only. Skip enrollment and code prompts. |
+
+On an older server `totpEnabled` is absent. Its `totpRequired` meant
+verification was enabled, even where registration could skip enrollment.
+Sign-in clients can send the password first and prompt on `401 totp_required`.
+
+`registration.nameHost` is the host a short name is
 completed under at a registration and a rename, the host of
 `SUBSTRATE_PUBLIC_URL`, empty where none is configured, and then a name is
 typed whole ([the default name](auth.md#the-default-name)); a client previews
@@ -1226,7 +1235,7 @@ them:
 
 | Feature | Stability | What it covers |
 | ------- | --------- | -------------- |
-| `discovery` | `stable` | This document and `GET /healthz`. |
+| `discovery` | `stable` | This document and `GET /healthz`. Revision 5 distinguishes closed registration, optional enrollment and mandatory TOTP. |
 | `records` | `stable` | [The records route](#the-records-route), `GET` and `POST /api/v1/records`, the record path with its four verbs, and its `pin` and `release` (revision 4 adds them, and `marks` in place of `propertyMeta`) and `forget` (revision 7 adds it, and the record's `erasure`, `kept` among its fields, on a permanent delete's reply; revision 8 adds `me` in a filter on a reference to an actor; revision 9 adds the `referencedBy` filter arm). |
 | `errors` | `stable` | The [error](#errors) shape and its closed code set. It holds no route: every route answers with it. |
 | `changefeed` | `stable` | `GET /api/v1/changes`, and the `watch=1` tail of the records route ([the changelog and watch](changelog.md)). |

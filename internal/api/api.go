@@ -85,21 +85,10 @@ type Config struct {
 	// fallback redirect target. Empty posts to the page's own origin, where
 	// this server serves the console, and renders no redirect.
 	ConsoleURL string
-	// InviteCode gates the ONE door into a fresh substrate: set, the register
-	// endpoints admit only a request that presents it. EMPTY, THE DOOR READS
-	// NO CODE — anyone who reaches it may create a repository — and discovery
-	// reports `registration.inviteRequired: false` so a client hides the
-	// field instead of asking for something nothing reads. The local
-	// substrate is the one deployment meant to run that way.
-	InviteCode string
-	// TOTPDisabled mirrors the service's own dev escape hatch
-	// (SUBSTRATE_INSECURE_DISABLE_TOTP): the second factor is not verified, so
-	// the door stops DEMANDING a code — the credential changes take the
-	// password alone, and discovery reports `registration.totpRequired: false`
-	// so a client hides the field instead of asking for something nothing
-	// checks. It changes no verification: refusing is the service's job either
-	// way.
-	TOTPDisabled bool
+	// RegistrationClosed refuses both registration calls, even with a
+	// matching InviteCode. Otherwise an empty code leaves registration open.
+	RegistrationClosed bool
+	InviteCode         string
 	// OperatorDefaults says the server booted with an operator defaults file
 	// (SUBSTRATE_OPERATOR_DEFAULTS, decision 0235), so discovery lists the
 	// `operatorDefaults` feature and a client knows to ask for the read.
@@ -178,8 +167,9 @@ type handler struct {
 	// token of their own to manage their tokens, which no app's reaches.
 	personRate   *personRate
 	ownTokenRate *personRate
-	inviteCode   string
-	totpDisabled bool
+
+	inviteCode         string
+	registrationClosed bool
 	// operatorDefaults lists the operator defaults read in discovery.
 	operatorDefaults bool
 	// pushOff and pushDocs are push's switch and its authority reader
@@ -248,8 +238,6 @@ func New(cfg Config) http.Handler {
 		authRate:     newRateLimiter(interval, now),
 		personRate:   newPersonRate(cfg.RequestsPerPerson, cfg.RequestBurstPerPerson, now),
 		ownTokenRate: newPersonRate(cfg.RequestsPerPerson, cfg.RequestBurstPerPerson, now),
-		inviteCode:   cfg.InviteCode,
-		totpDisabled: cfg.TOTPDisabled,
 		catalog:      cfg.Catalog,
 		consoleURL:   strings.TrimRight(cfg.ConsoleURL, "/"),
 		draining:     cfg.Draining,
@@ -265,6 +253,9 @@ func New(cfg Config) http.Handler {
 		setUpEnded:   cfg.setUpEnded,
 		checkTurns:   newCheckTurns(maxCheckPlans),
 		voiceTickets: newVoiceTicketStore(now),
+
+		inviteCode:         cfg.InviteCode,
+		registrationClosed: cfg.RegistrationClosed,
 	}
 	h.operatorDefaults = cfg.OperatorDefaults
 	h.pushOff, h.pushDocs = cfg.PushOff, cfg.PushDocuments

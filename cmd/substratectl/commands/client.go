@@ -498,38 +498,38 @@ type tokenResult struct {
 	Identity   string `json:"identity,omitempty"`
 }
 
-// discoveryDoc is the slice of GET /.well-known/substrate/server.json the
-// door reads. The pointers are the point: a substrate that predates a field,
-// and one that cannot be reached at all, must both read as "required" rather
-// than as "no".
+// Older servers use totpRequired for verification, including when a
+// registration may explicitly skip. Only a server with totpEnabled can
+// distinguish optional enrollment from mandatory enrollment.
 type discoveryDoc struct {
 	Registration struct {
+		Closed         bool  `json:"closed"`
 		InviteRequired *bool `json:"inviteRequired"`
+		TOTPEnabled    *bool `json:"totpEnabled"`
 		TOTPRequired   *bool `json:"totpRequired"`
 	} `json:"registration"`
 }
 
-// doorPolicy is what the door asks a person for. Anything short of an
-// explicit NO is a yes: prompting for a code the door wanted anyway costs a
-// moment, while skipping one it wanted refuses the request. A local substrate
-// is the only thing that answers no to either — no SUBSTRATE_INVITE_CODE for
-// the invite, SUBSTRATE_INSECURE_DISABLE_TOTP for the second factor.
 type doorPolicy struct {
-	inviteRequired bool
-	totpRequired   bool
+	closed, inviteRequired    bool
+	totpEnabled, totpRequired bool
 }
 
-// door reads the policy once; both answers ride one request.
 func (c *client) door(ctx context.Context) doorPolicy {
-	strict := doorPolicy{inviteRequired: true, totpRequired: true}
 	var doc discoveryDoc
 	if err := c.do(ctx, http.MethodGet, pathDiscovery, nil, nil, &doc); err != nil {
-		return strict
+		return doorPolicy{inviteRequired: true, totpEnabled: true}
 	}
 	reg := doc.Registration
+	enabled := reg.TOTPEnabled
+	if enabled == nil {
+		enabled = reg.TOTPRequired
+	}
 	return doorPolicy{
+		closed:         reg.Closed,
 		inviteRequired: reg.InviteRequired == nil || *reg.InviteRequired,
-		totpRequired:   reg.TOTPRequired == nil || *reg.TOTPRequired,
+		totpEnabled:    enabled == nil || *enabled,
+		totpRequired:   reg.TOTPEnabled != nil && reg.TOTPRequired != nil && *reg.TOTPRequired,
 	}
 }
 

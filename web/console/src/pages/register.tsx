@@ -31,6 +31,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { useDocumentTitle } from "@/hooks/use-document-title"
 import {
   CODE_DIGITS,
+  MIN_PASSWORD,
+  MIN_PASSWORD_ONLY,
   normalizeCode,
   olderServersRecoveryKey,
   register,
@@ -48,10 +50,6 @@ import { safeReturnPath } from "@/lib/return-path"
 import { substrateHostname, substrateOrigin } from "@/lib/shell"
 import { useSite } from "@/lib/site"
 import { registerRoute } from "@/router"
-
-/** Long enough that argon2id is not the only thing between a guess and the
- * repository; the server has no opinion beyond non-empty. */
-const MIN_PASSWORD = 8
 
 /** A secret shown for the reader to carry off: mono, selectable, with a copy
  * affordance. Offered as text beside the QR so a manager or a phone that reads
@@ -223,7 +221,8 @@ function OwnDomainGuide({ domain }: { domain: string }) {
  * where the owner goes. */
 export function RegisterPage() {
   useDocumentTitle("Create your Substrate")
-  const { inviteRequired, totpRequired, nameHost } = useAuthPolicy()
+  const { closed, inviteRequired, totpEnabled, totpRequired, nameHost } =
+    useAuthPolicy()
   const site = useSite()
   // Until discovery answers, the page's own host stands in for the preview,
   // and the bare label is what is sent: the server completes it under its
@@ -304,13 +303,14 @@ export function RegisterPage() {
     return navigate({ to: "/", replace: true })
   }
 
+  const length = Array.from(password).length
   const passwordsMatch = password.length > 0 && password === confirm
   // A door that reads no invite code is not owed one; whatever is typed is
   // sent regardless, because the substrate ignores it either way.
   const canEnroll =
     (!inviteRequired || inviteCode.trim().length > 0) &&
     authority.length > 0 &&
-    password.length >= MIN_PASSWORD &&
+    length >= MIN_PASSWORD &&
     passwordsMatch
 
   // DERIVED, not stored: a registration submitted before discovery answered
@@ -318,7 +318,7 @@ export function RegisterPage() {
   // nothing). If the answer then says this substrate verifies no code, that
   // enrollment is a seed with no door behind it, and the second step it would
   // open is a ceremony over a secret nothing will check.
-  const enrollment = totpRequired ? enrolled : null
+  const enrollment = totpEnabled ? enrolled : null
 
   /** Back to step one. The enrollment wrote nothing, so dropping it loses
    * nothing but the seed, and the next Continue buys a fresh one. */
@@ -332,7 +332,7 @@ export function RegisterPage() {
    * buying a seed nobody will ever be shown would be theater. */
   async function beginEnrollment() {
     if (!canEnroll) return
-    if (!totpRequired) {
+    if (!totpEnabled) {
       await finish()
       return
     }
@@ -347,14 +347,19 @@ export function RegisterPage() {
     }
   }
 
-  const canFinish = totpRequired
+  const canFinish = totpEnabled
     ? enrollment !== null && normalizeCode(code) !== null
     : canEnroll
 
   /** Commits the registration, with the enrolled factor or, skipping it,
    * without one. The skip is said to the substrate outright rather than
    * implied by an empty seed, which it refuses. */
-  async function finish(skip = !totpRequired) {
+  async function finish(skip = !totpEnabled) {
+    if (
+      closed ||
+      (skip && (totpRequired || (totpEnabled && length < MIN_PASSWORD_ONLY)))
+    )
+      return
     const normalized = skip ? "" : normalizeCode(code)
     if (normalized === null || !(skip ? canEnroll : canFinish)) return
     setError(null)
@@ -385,7 +390,7 @@ export function RegisterPage() {
       if (err instanceof ApiError && err.code === "auth") {
         // Which factor was wrong is whichever this door read: a skipped
         // factor and a door that reads no invite have nothing to get wrong.
-        const codeSent = totpRequired && !skip
+        const codeSent = totpEnabled && !skip
         setError(
           codeSent && inviteRequired
             ? "The invite code or the 6-digit code is wrong. Check the code your authenticator shows right now and try again."
@@ -477,10 +482,27 @@ export function RegisterPage() {
     )
   }
 
+  if (closed) {
+    return (
+      <DoorLayout
+        title="Registration is closed"
+        description="This server isn’t accepting new accounts."
+      >
+        <Link
+          to="/login"
+          search={{ redirect: returnTo }}
+          className={doorLinkClass}
+        >
+          Sign in
+        </Link>
+      </DoorLayout>
+    )
+  }
+
   return (
     <DoorLayout
       eyebrow={
-        totpRequired ? (enrollment ? "Step 2 of 2" : "Step 1 of 2") : undefined
+        totpEnabled ? (enrollment ? "Step 2 of 2" : "Step 1 of 2") : undefined
       }
       title={enrollment ? "Connect an authenticator" : "Create your Substrate"}
       description={
@@ -629,7 +651,7 @@ export function RegisterPage() {
             />
             <FieldDescription>
               At least {MIN_PASSWORD} characters.{" "}
-              {totpRequired
+              {totpEnabled
                 ? `If you lose it and your authenticator, only ${operator} can reset them.`
                 : `If you lose it, only ${operator} can reset it.`}
             </FieldDescription>
@@ -661,7 +683,7 @@ export function RegisterPage() {
                 disabled={!canEnroll || isBusy}
               >
                 {isBusy && <Spinner />}
-                {totpRequired ? "Continue" : "Create your Substrate"}
+                {totpEnabled ? "Continue" : "Create your Substrate"}
               </Button>
             </Field>
           )}
@@ -743,22 +765,25 @@ export function RegisterPage() {
                   Create your Substrate
                 </Button>
               </Field>
-              <Field>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="h-10"
-                  aria-describedby="skip-totp-note"
-                  disabled={isBusy}
-                  onClick={() => void finish(true)}
-                >
-                  Skip two-factor for now
-                </Button>
-                <FieldDescription id="skip-totp-note" className="text-center">
-                  Signing in will ask only for your password. You can turn
-                  two-factor on later in Settings.
-                </FieldDescription>
-              </Field>
+              {!totpRequired && (
+                <Field>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-10"
+                    aria-describedby="skip-totp-note"
+                    disabled={isBusy || length < MIN_PASSWORD_ONLY}
+                    onClick={() => void finish(true)}
+                  >
+                    Skip two-factor for now
+                  </Button>
+                  <FieldDescription id="skip-totp-note" className="text-center">
+                    {length < MIN_PASSWORD_ONLY
+                      ? `To skip, choose Change and use a password with at least ${MIN_PASSWORD_ONLY} characters.`
+                      : "Signing in will ask only for your password. You can turn two-factor on later in Settings."}
+                  </FieldDescription>
+                </Field>
+              )}
             </FieldGroup>
           </form>
         </div>

@@ -467,3 +467,35 @@ func TestTrustedProxyPrefixes(t *testing.T) {
 		t.Fatalf("a hostname entry = %v, want a refusal naming it", err)
 	}
 }
+
+func TestRegistrationPolicy(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		mode, code                  string
+		required, disabled, refused bool
+	}{
+		{"", "", false, false, false},
+		{"", "", false, true, false},
+		{"", "invite", true, false, false},
+		{"", "", true, false, true},
+		{"open", "", true, false, false},
+		{"open", "invite", false, false, true},
+		{"invite", "", false, false, true},
+		{"invite", "  ", true, false, true},
+		{"invite", "invite", true, false, false},
+		{"closed", "", true, false, false},
+		{"closed", "invite", true, false, false},
+		{"closed", "", true, true, true},
+		{"typo", "", false, false, true},
+	} {
+		cfg := Config{
+			Registration: tc.mode, InviteCode: tc.code, RequireTOTP: tc.required, InsecureDisableTOTP: tc.disabled,
+			Data: Data{Root: "/srv/substrate"}, Archive: Archive{Interval: time.Minute}, Port: "8080",
+			RepositoryConnections: 16, TriggerInterval: time.Second, TriggerLaneWorkers: 1,
+			HealthFailingAfter: time.Hour, CredentialKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		}
+		if err := cfg.Validate(); (err != nil) != tc.refused {
+			t.Errorf("configuration %+v: %v", tc, err)
+		}
+	}
+}

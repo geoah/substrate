@@ -81,15 +81,11 @@ type Config struct {
 	Archive Archive
 	// Compaction is the compaction pass's (compaction.go).
 	Compaction Compaction
-	// InviteCode gates the ONE door into a fresh substrate: registering
-	// creates a repository and its user, and with a code set the door
-	// admits only a request that presents it. UNSET, THE DOOR READS NO CODE
-	// and anyone who can reach the substrate may register — the right shape
-	// for the laptop the README's quick start runs on, and the wrong one for
-	// anything else, so the boot says so. There is no closed state: a
-	// substrate that has its user keeps strangers out with a code nobody is
-	// given, and discovery reports `registration.inviteRequired` either way.
-	InviteCode string `envconfig:"SUBSTRATE_INVITE_CODE" default:""`
+	// Registration is open, invite or closed. Unset preserves the original
+	// gate: an invite code when configured, otherwise open.
+	Registration string `envconfig:"SUBSTRATE_REGISTRATION"`
+	InviteCode   string `envconfig:"SUBSTRATE_INVITE_CODE" default:""`
+	RequireTOTP  bool   `envconfig:"SUBSTRATE_REQUIRE_TOTP" default:"false"`
 
 	// ConversionCeiling bounds the live records one declaration change (a
 	// vocabulary apply, a provider upgrade, the boot upgrade) may rewrite in
@@ -168,8 +164,7 @@ type Config struct {
 	// every day, where enrolling an authenticator to reach a throwaway
 	// repository is friction with nothing behind it. NEVER set it on a
 	// deployment anybody can reach: a leaked password is then the account.
-	// The seed is still minted and still stored, so turning it back off
-	// restores the factor the user enrolled.
+	// An existing enrollment survives the switch.
 	InsecureDisableTOTP bool `envconfig:"SUBSTRATE_INSECURE_DISABLE_TOTP" default:"false"`
 
 	// InsecureAuthorityDocs is a comma-separated list of `authority=path`:
@@ -292,6 +287,27 @@ const MinArchiveBytesPerSecond int64 = 64 << 10
 // console URL without a scheme) or fail only after the boot (a port the
 // listener cannot take) is refused here too, naming the variable.
 func (c Config) Validate() error {
+	if c.RequireTOTP && c.InsecureDisableTOTP {
+		return errors.New("SUBSTRATE_REQUIRE_TOTP and SUBSTRATE_INSECURE_DISABLE_TOTP cannot both be true")
+	}
+	switch c.Registration {
+	case "closed":
+		// Closing registration takes precedence even during code rotation.
+	case "invite":
+		if strings.TrimSpace(c.InviteCode) == "" {
+			return errors.New("SUBSTRATE_REGISTRATION=invite requires SUBSTRATE_INVITE_CODE")
+		}
+	case "open":
+		if c.InviteCode != "" {
+			return errors.New("SUBSTRATE_REGISTRATION=open conflicts with SUBSTRATE_INVITE_CODE")
+		}
+	case "":
+		if c.RequireTOTP && strings.TrimSpace(c.InviteCode) == "" {
+			return errors.New("with SUBSTRATE_REQUIRE_TOTP and no invite code, set SUBSTRATE_REGISTRATION to closed or explicitly open")
+		}
+	default:
+		return errors.New("SUBSTRATE_REGISTRATION must be closed, invite or open")
+	}
 	if c.OutsideCode != "" && c.OutsideCode != "allow" && c.OutsideCode != "refuse" {
 		return fmt.Errorf("SUBSTRATE_OUTSIDE_CODE must be allow or refuse")
 	}

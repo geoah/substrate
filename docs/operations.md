@@ -174,7 +174,9 @@ boot.
 | `WEB_DIR`                      | —                                      | The built console, served at `/`. Empty disables static serving.                                          |
 | `SUBSTRATE_SITE_DIR`           | unset (no site)                        | An absolute path to a site directory: a `site.yaml` naming the brand the console's sign-in, register and landing pages show, and files served at `/site/`. An invalid `site.yaml` refuses the boot, naming the problem. See [a site for the deployment](#a-site-for-the-deployment). |
 | `SUBSTRATE_OPERATOR_DEFAULTS`  | unset (no operator defaults)           | An absolute path to the operator defaults file: the LLM providers, embeddings, provider function keys and speech-to-text vendors the operator pays for on behalf of every repository, and the daily allowance bounding them. It may not sit inside `SUBSTRATE_SITE_DIR`. An invalid file refuses the boot, naming the problem. See [operator defaults](#operator-defaults). |
-| `SUBSTRATE_INVITE_CODE`        | — (unset: registration asks for no code) | Gates registration. **Set it before anyone else can reach the port.** See below.                            |
+| `SUBSTRATE_REGISTRATION` | unset | `closed`, `invite` or `open`. Unset follows the invite code. [Choosing a registration policy](#the-invite-code). |
+| `SUBSTRATE_INVITE_CODE` | unset | Shared registration code. Required for `invite`. |
+| `SUBSTRATE_REQUIRE_TOTP` | `false` | Require a verified authenticator for every person and reject tokens without a current proof. [Rollout and recovery](#requiring-a-second-factor). |
 | `SUBSTRATE_DATA_ROOT`          | required                               | The directory that holds what Postgres does not: `repositories/<id>/` with each repository's blob bytes and webhook spool, and, unless `SUBSTRATE_ARCHIVE` names another place, the archive under `archive/`. See [the repository directory](#the-repository-directory). It must be an absolute path, it must outlive the container, and a host without one refuses to boot, naming the variable. |
 | `SUBSTRATE_ARCHIVE`            | unset: `<SUBSTRATE_DATA_ROOT>/archive` | Where each repository is copied after its writes commit ([the archive](#the-archive)): unset is a directory under the data root; an absolute path is that directory; `s3://<bucket>[/<prefix>]` is a bucket of an S3-compatible service, reached with the `SUBSTRATE_ARCHIVE_S3_*` settings below; `off` writes no archive, so back Postgres up. Any other value refuses the boot, naming the variable. No request is made at boot: a store that cannot be reached is a delay the server reports, never a boot that fails. |
 | `SUBSTRATE_ARCHIVE_INTERVAL`   | `10s`                                  | How often each repository's archive pass runs: with the store answering, the longest a confirmed write waits before it is in the archive. A positive duration. |
@@ -1468,16 +1470,75 @@ Landlock but booted without it in the list makes the boot line say
 
 ## The invite code
 
-`SUBSTRATE_INVITE_CODE` gates the one way a user gets created. Set,
-registration admits only a request that presents it. Unset, registration asks
-for no code and anyone who reaches the port may register: the laptop default,
-which `compose.yaml` ships and the boot log warns about. There is no closed
-state: once the box has its user, keep strangers out with a code nobody is
-given. Registration is rate-limited (paced, with no failure lockout) whether
-or not the code is set ([users and tokens](auth.md)).
+Set `SUBSTRATE_REGISTRATION` explicitly on a hosted server. Restart the
+server after changing the environment. With Compose, use
+`docker compose up -d` to recreate the container.
 
-There is no admin user and no operator password. Everything privileged happens
-on the box, through the DSN.
+| Setting | What the server admits |
+| --- | --- |
+| `closed` | No new registrations. Both `POST /register/enroll` and `POST /register` return `403 forbidden` even with a valid code. Existing sign-ins still work. |
+| `invite` | Only requests carrying `SUBSTRATE_INVITE_CODE`. Missing or blank code configuration stops startup. |
+| `open` | Anyone who can reach the server. Startup refuses a configured invite code. |
+| unset | A configured code gates registration. Otherwise registration is open by default. When TOTP is mandatory, omitting the code requires an explicit choice of `closed` or `open`. |
+
+The code is shared and reusable. Anyone holding it can create more than
+one repository, each with its own operator allowance. For a limited signup
+window, generate a fresh code (for example with `openssl rand -hex 32`),
+use `invite` and return to `closed` afterwards. Closing registration also
+blocks an enrollment begun earlier. Remove the old code before reopening.
+A wrong code gets `401 auth`. Registration is rate-limited in all modes.
+
+## Requiring a second factor
+
+For a server with its people already enrolled, use these settings together.
+
+```sh
+SUBSTRATE_REGISTRATION=closed
+SUBSTRATE_REQUIRE_TOTP=true
+SUBSTRATE_INSECURE_DISABLE_TOTP=false
+```
+
+For the first registration use `invite` and supply a code. A server that
+both requires TOTP and disables verification refuses to start. Verification
+is enabled by default in the binary and **disabled by default in Compose**.
+
+1. Upgrade the server and clients together. Keep registration closed and
+   TOTP verification enabled. Leave `SUBSTRATE_REQUIRE_TOTP=false` during
+   enrollment. Confirm that the operator can run
+   [user reset](#operator-recovery) with the correct database and credential
+   key. Check for people who still need an authenticator using the operator's
+   database connection.
+
+   ```sql
+   SELECT name FROM identities WHERE COALESCE(octet_length(totp), 0) = 0 ORDER BY name;
+   ```
+
+2. Have those people turn on the second factor in Settings and verify a
+   fresh sign-in. Schedule a sign-in for **everyone**, including people who
+   already use an authenticator. Scripts need new tokens and apps need new
+   approvals.
+3. Set `SUBSTRATE_REQUIRE_TOTP=true` and restart. Verify
+   `registration.totpEnabled` and `registration.totpRequired` are both true
+   in `GET /.well-known/substrate/server.json`, and check `registration.closed`.
+   Existing identities and data stay in place. A person without an
+   authenticator can no longer sign in, enroll with a password alone or
+   change credentials. Other people can sign in normally.
+4. If someone missed enrollment or lost a factor, verify their identity
+   out of band. Run `substratectl user reset <name>` on the server and
+   deliver the new password and authenticator setup securely. Have them
+   sign in with both factors and replace the temporary credentials. Keep
+   the mandatory policy on during recovery.
+
+In mandatory mode a bearer must trace to a sign-in or registration under
+that policy with the current factors. Earlier tokens and authorizations
+cannot be used to mint replacements. A password change, authenticator
+replacement or operator reset invalidates the previous proof on the next
+authentication check, including for cached tokens. The records remain
+until revoked. **Before relaxing the policy**, have each person sign out
+everywhere to revoke old tokens. Switching back to optional mode or an
+older binary can otherwise make unexpired tokens usable again. Restoring
+a backup can bring back both a token and the matching factors. Check
+enrollment and revoke unwanted tokens before exposing a restored server.
 
 ## Who may share a server
 
@@ -2803,7 +2864,8 @@ the database does not, and copies its blobs and spool into the data root
 ([what happens at boot](#what-happens-at-boot)). A repository whose name
 another repository in the database holds is refused. The people in a
 repository come back with it, each with the password and second factor the
-archive's last pass found, so the tokens it carried authenticate again
+archive's last pass found. Tokens it carried can authenticate again
+when they meet the [current policy](#requiring-a-second-factor)
 ([decision 0274](decisions/0274-a-person-signs-in-as-an-identity-beside-the-repositories-and-picks-the-repository.md)).
 A person the database already held keeps the sign-in it has; a person in
 several of the repositories one start restores takes the copy changed last;
@@ -2933,8 +2995,8 @@ open is damage, not a loss to accept. The owner puts each one back:
   one of several) ([operator recovery](#operator-recovery)), which needs
   this host's key and the database, runs beside the server, and sets a new
   password and TOTP enrollment to hand to the person. A token minted before
-  the move, a console session or an app's, is a record and travels, and it
-  opens the repository again once the reset gives its person back.
+  the move travels with the records. It can work again after reset
+  unless the server [requires a second factor](#requiring-a-second-factor).
 - **Each connected account.** An account whose OAuth token stayed behind
   reads `tokenStatus: erroring`, its `tokenError` saying the sign-in did not
   move with the repository, and the console shows it with its reconnect
@@ -3386,14 +3448,16 @@ the exec path needs nothing open at all.
 - **`user reset <name>`** is the answer to a person who has lost both
   factors. `<name>` is the name they sign in with. It seals a fresh password
   hash and seed on their identity and prints a fresh TOTP enrollment. The data
-  and the tokens are untouched; the person gets new keys. There is no
+  and the token records are untouched. When the server
+  [requires a second factor](#requiring-a-second-factor), it refuses all
+  tokens from before the reset. There is no
   self-serve recovery, deliberately. It writes no repository, so the server
   keeps running and takes the new factors at once. Named by a repository
   (its id where its name is a person's too) whose person actor names a
   person this server does not hold, one a restore left out or an export did
   not carry, it gives that person back under the identity the actor names,
-  so their tokens open it again, with the name the actor carries or
-  `--identity`, which also picks one of several. A repository whose
+  with the name the actor carries or `--identity`, which also picks one
+  of several. A repository whose
   restored history took its person out (their actor disabled or deleted)
   gets a new person with an actor of their own, which is a write into the
   repository: the reset asks for the server to be stopped, and is run again
@@ -3406,9 +3470,9 @@ the container around the new value. Not `docker compose restart`: that restarts
 the process the container already has, with the environment it was created
 with, so the command goes on refusing and nothing says why.
 
-**A lost second factor is an operator's job, and only an operator's.** Every
-credential-change endpoint requires the current TOTP code, and no route resets
-a lost credential. So `user reset`, run on the box or through
+**A lost second factor is an operator's job, and only an operator's.**
+An enrolled person needs the current TOTP code to change credentials.
+No route resets a lost credential. So `user reset`, run on the box or through
 `docker compose exec`, is the whole of the escape from a lockout in v1. A
 deployment nobody can exec into is a deployment where a lost authenticator is
 permanent.

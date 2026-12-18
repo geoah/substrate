@@ -25,12 +25,16 @@ type Service interface {
 
 	// --- the door ---
 	//
+	// TOTPPolicy reports the verification the service actually performs.
+	// A second factor may be enabled without being required of every person.
+	TOTPPolicy() (enabled, required bool)
+
 	// Registration is two calls and one write. BeginRegistration issues a
 	// TOTP enrollment for an identity and creates NOTHING; Register takes it
 	// back with one code and a password, and only then does anything durable
 	// exist: the identity, its repository, and the first token. An abandoned
-	// registration leaves no row, no seed and no record. The invite code
-	// gating both is the HTTP layer's (it holds the config).
+	// registration leaves no row, no seed and no record. The HTTP layer
+	// applies the closed or invite gate to both calls.
 	BeginRegistration(ctx context.Context, identity string) (TOTPEnrollment, error)
 	Register(ctx context.Context, in RegisterInput) (RegisterResult, error)
 

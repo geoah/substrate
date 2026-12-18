@@ -89,8 +89,9 @@ no server and no token.
 it asks for a TOTP enrollment, prints it once for an authenticator, and hands
 back one code with the password you choose. `--totp-secret` brings your own
 seed and skips the enrollment call, which is what makes an unattended
-registration possible. `--skip-totp` registers without a second factor, which
-the owner can turn on later in the console's Settings. `--identity` is the
+registration possible. Where permitted, `--skip-totp` registers with just
+a password of at least 15 characters. The owner can enable a second
+factor later in the console's Settings. `--identity` is the
 name you sign in with, and the repository registration creates takes it too
 unless `--repository` names another; the repository's name BECOMES its
 authority. The packages you declare kinds in live in the repository's local

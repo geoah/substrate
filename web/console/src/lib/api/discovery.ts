@@ -19,9 +19,10 @@ import { request } from "./http"
 import type { SiteInfo } from "./types"
 
 export interface AuthPolicy {
-  /** False only where no invite code is configured, so the door reads none. */
+  closed: boolean
   inviteRequired: boolean
-  /** False only where the second factor is switched off. */
+  /** An optional authenticator is still verified once enrolled. */
+  totpEnabled: boolean
   totpRequired: boolean
   /** The host a short repository name is completed under: the host of the
    * server's public URL, never the address this page was reached at
@@ -102,7 +103,9 @@ export const discoveryQueryOptions = queryOptions({
  * refuse every sign-in, while the reverse merely asks for a digit nobody
  * reads. */
 export const STRICT_AUTH_POLICY: AuthPolicy = {
+  closed: false,
   inviteRequired: true,
+  totpEnabled: true,
   totpRequired: true,
 }
 
@@ -151,18 +154,22 @@ function fetchDoorDoc(): Promise<DiscoveryDoc | null> {
 export function fetchAuthPolicy(): Promise<AuthPolicy> {
   // Unreachable discovery must not leave the door unrenderable: assume the
   // strict shape, which is the only safe reading of an answer nobody gave.
-  return fetchDoorDoc().then((doc) =>
-    doc
-      ? {
-          inviteRequired: doc.registration?.inviteRequired !== false,
-          totpRequired: doc.registration?.totpRequired !== false,
-          nameHost:
-            typeof doc.registration?.nameHost === "string"
-              ? doc.registration.nameHost
-              : undefined,
-        }
-      : STRICT_AUTH_POLICY
-  )
+  return fetchDoorDoc().then((doc) => {
+    const reg = doc?.registration
+    if (!reg) return STRICT_AUTH_POLICY
+    // Before discovery revision 5, totpRequired meant that enrolled
+    // accounts owed a code. Registration could still explicitly skip.
+    return {
+      closed: reg.closed === true,
+      inviteRequired: reg.inviteRequired !== false,
+      totpEnabled: (reg.totpEnabled ?? reg.totpRequired) !== false,
+      totpRequired:
+        reg.totpEnabled === undefined
+          ? reg.totpRequired === undefined
+          : reg.totpRequired !== false,
+      nameHost: typeof reg.nameHost === "string" ? reg.nameHost : undefined,
+    }
+  })
 }
 
 /** Whether the door's discovery lists a feature: false where discovery did

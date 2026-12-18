@@ -419,7 +419,7 @@ func xeCodeCases() []xeCodeCase {
 		code: "totp_required",
 		name: "the run's right password with no code answers 401, asking for the code (decision 0237)",
 		run: func(c *C) {
-			if !xaTOTPRequired(c) {
+			if !xaDoor(c).verifiesCodes() {
 				c.stepf("`totp_required` is not produced here: this door verifies no code, so no account owes one (the enforced door is `mise run dev:totp`)")
 				return
 			}

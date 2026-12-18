@@ -45,6 +45,8 @@ func (s *stubService) Authenticate(_ context.Context, secret string) (substrate.
 	return s.ds, s.info, nil
 }
 
+func (s *stubService) TOTPPolicy() (enabled, required bool) { return true, false }
+
 func (s *stubService) InstanceID() string { return stubInstanceID }
 
 // RepositoryIDOf answers a name as its own id: the stub's repository is
