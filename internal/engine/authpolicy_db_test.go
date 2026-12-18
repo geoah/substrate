@@ -3,6 +3,7 @@ package engine_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/geoah/substrate/internal/engine"
 	"github.com/geoah/substrate/internal/substrate"
@@ -39,7 +40,7 @@ func TestRequiredTOTPMigrationAndRecovery(t *testing.T) {
 	if _, err := svc.BeginTOTPReenrollment(ctx, signIn); !errors.Is(err, substrate.ErrAuth) {
 		t.Fatalf("password-only enrollment after migration: %v", err)
 	}
-	if err := svc.ChangePassword(ctx, signIn, "a-long-enough-new-password"); !errors.Is(err, substrate.ErrAuth) {
+	if _, err := svc.ChangePassword(ctx, signIn, "a-long-enough-new-password"); !errors.Is(err, substrate.ErrAuth) {
 		t.Fatalf("password-only credential change: %v", err)
 	}
 	if _, err := svc.Login(ctx, substrate.LoginInput{Identity: already.repository, Password: testPassword, TOTPCode: already.code(t)}); err != nil {
@@ -139,7 +140,7 @@ func TestRequiredTOTPRegistrationSurvivesRestartUntilPasswordChange(t *testing.T
 	}
 	in := substrate.LoginInput{Identity: name, Password: testPassword, TOTPCode: user.code(t)}
 	const next = "🦊🐻🐱🐶🐢🐬🐟🐨"
-	if err := svc.ChangePassword(ctx, in, next); err != nil {
+	if _, err := svc.ChangePassword(ctx, in, next); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.Authenticate(ctx, token); !errors.Is(err, substrate.ErrAuth) {
@@ -165,10 +166,46 @@ func TestPasswordOnlyMinimumAppliesToChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := substrate.LoginInput{Identity: name, Password: testPassword}
-	if err := svc.ChangePassword(ctx, in, short); !errors.Is(err, substrate.ErrValidation) {
+	if _, err := svc.ChangePassword(ctx, in, short); !errors.Is(err, substrate.ErrValidation) {
 		t.Fatalf("short password-only change: %v", err)
 	}
 	if _, err := svc.SignOutEverywhere(ctx, in, short); !errors.Is(err, substrate.ErrValidation) {
 		t.Fatalf("short password-only change with sign-out: %v", err)
+	}
+}
+
+func TestAuthPoliciesPropagateToSuccessors(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, _ := newService(t, engine.WithRequiredTOTP(), engine.WithTokenMaxAge(time.Hour), engine.WithRequiredWebhookAuth(true), engine.WithoutLocalFunctions())
+	name := testdb.Repository(t)
+	user, parent, secret := registerUser(t, svc, name)
+	ds, _, err := svc.Authenticate(ctx, secret)
+	if err != nil || parent.ExpiresAt == nil {
+		t.Fatalf("bounded sign-in: %v, %v", parent.ExpiresAt, err)
+	}
+	approval := substrate.WithPrincipal(ctx, parent.ID)
+	child, childSecret, err := ds.MintToken(approval, substrate.MintTokenInput{Label: "script"})
+	if err != nil || child.ExpiresAt == nil || !child.ExpiresAt.Equal(*parent.ExpiresAt) {
+		t.Fatalf("inherited deadline: %v, %v", child.ExpiresAt, err)
+	}
+	if _, _, err := svc.Authenticate(ctx, childSecret); err != nil {
+		t.Fatalf("inherited factor proof: %v", err)
+	}
+	if _, _, err := ds.MintToken(approval, substrate.MintTokenInput{Label: "other", Identity: "other.example.com"}); !errors.Is(err, substrate.ErrAuth) {
+		t.Fatalf("mint for another person: %v", err)
+	}
+	in := substrate.LoginInput{Identity: name, Password: testPassword, TOTPCode: user.code(t)}
+	ended, err := svc.ChangePassword(ctx, in, "a-new-long-test-password")
+	if err != nil || ended == nil || *ended != 2 {
+		t.Fatalf("password change did not revoke both tokens: %v, %v", ended, err)
+	}
+	for _, bearer := range []string{secret, childSecret} {
+		if _, _, err := svc.Authenticate(ctx, bearer); !errors.Is(err, substrate.ErrAuth) {
+			t.Fatalf("token still usable after password change: %v", err)
+		}
+	}
+	if _, _, err := ds.MintToken(approval, substrate.MintTokenInput{Label: "late"}); !errors.Is(err, substrate.ErrAuth) {
+		t.Fatalf("late exchange after password change: %v", err)
 	}
 }
