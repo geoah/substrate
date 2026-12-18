@@ -74,11 +74,10 @@ var webhookHeaderDenylist = map[string]bool{
 }
 
 // postWebhook is POST /webhooks/{repository}/{trigger}[/{key}]: the public door
-// (decision 0045). No bearer; the path names the repository, by its id or by
-// its name (decision 0261), and the trigger,
-// and the trigger's own key, when it declares one, is the credential, read
-// from the trailing path segment, `?key=` or a bearer header; an app's token
-// as the bearer stands in for it under `webhook:` (webhookGranted). The
+// (decision 0045). The path names the repository by id or name (decision
+// 0261) and the trigger. A key travels in a bearer header or, when the host
+// permits it, in the URL. An app's bearer stands in for it under `webhook:`
+// (webhookGranted). The
 // request is read into transport facts here and handed to the service, which
 // answers 404 for every refusal alike, 401 for a request that carried a keyed
 // trigger's key and that the trigger's declared signature refuses (decision
@@ -100,6 +99,11 @@ func (h *handler) postWebhook(w http.ResponseWriter, r *http.Request) {
 		deadline = webhookMultipartDeadline
 	}
 	clear := bodyDeadline(w, deadline)
+	if h.requireWebhookAuth && (pathParam(r, "key") != "" || r.URL.Query().Has("key")) {
+		w.Header().Set("Connection", "close")
+		refuseUnread(w, r, substrate.ErrNotFound)
+		return
+	}
 	named, trigger, key := pathParam(r, "repository"), pathParam(r, "trigger"), webhookKey(r)
 	ctx := r.Context()
 	// The path's name becomes an id here, once (decision record 0287): the

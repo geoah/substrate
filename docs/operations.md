@@ -191,6 +191,7 @@ boot.
 | `SUBSTRATE_TOKEN_MAX_AGE` | `0` (no server limit) | A positive duration such as `12h` limits existing and new bearer tokens, bounds delegation by the approving token's deadline and signs the person out everywhere on password change. A negative or malformed duration refuses startup. See [limiting token lifetime](#limiting-token-lifetime). |
 | `SUBSTRATE_ORPHAN_GRACE`       | — (unset: nothing is collected)        | Turns the GC sweep's **orphan collection** on, and sets the window a marked record waits out first (`168h`, `720h`). A mapping target with no live source, nothing above the machine tier holding a property, and nothing live pointing at it is tombstoned once its mark is older than this. Unset or `0` collects nothing, which is the default: the mark is derived either way and `filter.orphaned` lists it. See [collecting orphaned mapping targets](#collecting-orphaned-mapping-targets). |
 | `SUBSTRATE_TRIGGER_INTERVAL`   | `5s`                                   | How often the trigger dispatcher checks every repository for a delivery due, so the longest a record write waits for the trigger it fires. Each tick lists the repositories and runs one pass per idle repository, at most eight passes at once; a host with many repositories may want a slower tick, a test suite that waits on deliveries a faster one. Zero or negative refuses the boot, naming the variable. |
+| `SUBSTRATE_REQUIRE_WEBHOOK_AUTH` | `false` | Set to `true` on a hosted server. Every enabled webhook trigger needs a key or a timestamped signature. Webhook keys must travel in the Authorization header. See [webhook authentication](#webhook-authentication). |
 | `SUBSTRATE_TRIGGER_LANE_WORKERS` | `4`                                  | How many due schedule fires one repository's dispatcher pass runs at once, each of a different trigger, so syncs due at the same minute start together instead of one after another. Every delivery the dispatcher runs also holds one of 16 process-wide slots, so raising this does not raise what the process runs at once ([what happens at boot](#what-happens-at-boot)). `1` fires one schedule at a time; below `1` or above `16` refuses the boot, naming the variable. |
 | `SUBSTRATE_REQUESTS_PER_PERSON` | `100`                                | How many requests a second one person may send once their token is read, sustained; past it, and past the burst below, a request answers `429 rate_limited` with a `Retry-After`. A person is a repository's sign-in. The default sits far above what a person in the console or an app syncing a device sends, and bounds a script left running in a loop. A watch counts once, when it opens, and a call to the [MCP door](mcp.md) once, whatever its tool asks of the API. A person's requests to manage their tokens (`/tokens`) with a token of their own are paced by a second allowance of the same size, which no app's token reaches, so an app that spent its person's requests cannot keep its person from revoking it. The sign-in door, and every route that takes the factors instead of a token, has its own pacing. `0` paces nothing; a negative value refuses the boot, naming the variable. |
 | `SUBSTRATE_REQUEST_BURST_PER_PERSON` | `500`                           | How many requests one person may send at once before `SUBSTRATE_REQUESTS_PER_PERSON` paces them: five seconds of the default rate, so a page that loads many things at once is not paced. At least `1` beside a positive rate; a lower value refuses the boot, naming the variable. |
@@ -252,6 +253,48 @@ can make an unrevoked token usable again up to its stored expiry, or
 indefinitely if it had none. New tokens store their deadline at mint.
 Setting the variable to `0` or unsetting it and restarting restores the
 default policy. It leaves stored deadlines and revocations intact.
+
+## Webhook authentication
+
+Set `SUBSTRATE_REQUIRE_WEBHOOK_AUTH=true` on a hosted server. Before the
+restart, move senders to [timestamped signatures](functions.md#webhook-signatures)
+where possible. Otherwise set a random `source.webhook.key` on the trigger
+and send it as `Authorization: Bearer <key>` over HTTPS. An approved app can
+supply its [scoped bearer](apps.md#deliver-to-a-webhook) in place of that
+key. The server refuses keys in paths and query strings. Check senders
+that only take a URL. For the [Slack Socket Mode bridge](../cmd/slack-socket/README.md),
+move the key from the URL to `SUBSTRATE_WEBHOOK_KEY`. Rotate keys that may
+have reached URL logs.
+
+The policy applies to every repository. A write, sample import or package
+upgrade that would leave a trigger enabled without a key or a timestamped
+signature is refused. A body-only signature needs a key too. Existing
+records, including restored ones, keep their settings. At repository open,
+look for `webhook blocked by SUBSTRATE_REQUIRE_WEBHOOK_AUTH` in the server
+log. Each warning names the repository id and trigger id. Owners can
+check the error column of `substratectl trigger status`. The endpoint
+answers `404` until the owner protects it. Disable unused triggers.
+
+Drain outstanding requests before switching if you trust their admission.
+While the policy is on, a queued request needs proof that the server
+authenticated it on receipt. Older binaries did not record that proof.
+Such requests park before the callable runs, even after a trigger edit or
+a retry. Inspect the parked deliveries, forget obsolete ones and have the
+sender submit fresh requests where needed. An authenticated wake carries
+no public request and remains available. Turning the policy off or rolling
+back can reopen existing endpoints and allow old requests to run again.
+
+The server recognizes repeats of a timestamped signature across restarts
+with the same database and data root. It cannot recover receipts for
+requests admitted by an older version that kept them in memory. A restore
+into an empty database also loses the receipts of drained requests. On
+that first upgrade or after a restore, keep webhook ingress closed through
+the remaining signature window or rotate the signing secrets before
+accepting requests. Key-only requests and signatures without a
+timestamp have no such window. Deduplicate by a provider event id in the
+authenticated body before performing external work. Even a valid signature
+leaves the content untrusted. Limit the callable's grants and require
+approval for sensitive actions.
 
 ## The repository directory
 
@@ -1947,8 +1990,9 @@ next repository each tick, until a repository's batch applies nothing or fails
 (a 429 included: the next tick resumes) or 50 seconds have passed, and packs a
 batch's text into as few embeddings requests as 256 inputs and 250,000 bytes
 each allow, so a backlog drains at the endpoint's speed. The GC sweep
-also drops `idempotency_keys` rows past their 24 hour retention
-([idempotency and retries](api.md#idempotency-and-retries)), and collects
+also drops expired `idempotency_keys` rows, after 24 hours for
+[API requests](api.md#idempotency-and-retries) and just over two hours for
+[signed webhook receipts](functions.md#webhook-signatures), and collects
 orphaned mapping targets where the deployment asked for it
 ([below](#collecting-orphaned-mapping-targets)). Each enumerates
 repositories and opens each one through the same row-level-security-bound pool

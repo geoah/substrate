@@ -1872,7 +1872,8 @@ account it lands on. The bundle's README is
 The Socket Mode bridge, [`cmd/slack-socket`](../cmd/slack-socket/README.md),
 holds Slack's websocket, acknowledges each `events_api` envelope after this
 trigger accepted it, and POSTs batches of their payloads to
-`/webhooks/<authority>/slack-live-events/<key>` as
+`/webhooks/<authority>/slack-live-events` with
+`Authorization: Bearer <key>` from `SUBSTRATE_WEBHOOK_KEY` and
 `Content-Type: application/json`:
 
 ```json
@@ -1884,8 +1885,9 @@ checks a key only when the trigger declares one. The server refuses to turn
 on a keyless webhook trigger a package shipped
 ([decision 0248](decisions/0248-a-webhook-trigger-a-publisher-ships-is-enabled-only-with-a-key-or-a-signature.md)),
 but this bundle ships none, so installing it opens nothing, and the trigger
-the operator writes is the operator's own, which that rule does not hold to
-a key. The operator writes the whole `slack-live-events` record, with
+the operator writes is the operator's own. A server with
+[required webhook authentication](operations.md#webhook-authentication)
+checks that trigger too. The operator writes the whole `slack-live-events` record, with
 `source.webhook.key` (matching `^[A-Za-z0-9_-]{16,128}$`; `openssl rand -hex
 32` prints one) and `enabled: true`, in one `substratectl apply -f`; the
 bundle's README has the document. It is the operator's record, so a
@@ -2433,9 +2435,11 @@ https://<your-substrate-host>/webhooks/<authority>/pebble-webhook`, where
 open as shipped: adding the sample makes it the repository's own trigger, which the
 server does not hold to a key the way it holds a provider's
 ([decision 0248](decisions/0248-a-webhook-trigger-a-publisher-ships-is-enabled-only-with-a-key-or-a-signature.md)).
-Setting `source.webhook.key` on the `pebble-webhook`
-trigger (16 to 128 characters of `[A-Za-z0-9_-]`) makes the server require that
-key as a trailing path segment, as `?key=<key>`, or as a bearer token
+A server with [required webhook authentication](operations.md#webhook-authentication)
+refuses to add this sample with its open trigger. On a repository that
+already has it, set `source.webhook.key` on the `pebble-webhook` trigger
+(16 to 128 characters of `[A-Za-z0-9_-]`) and send it as
+`Authorization: Bearer <key>`. The default policy also accepts keys in URLs
 ([functions](functions.md#triggers)). In the Index app (Settings, Webhook),
 each gesture has its own URL, headers and payload mode: give both gestures
 this one URL with "Send" set to Transcription only or Both, and leave "Sign
