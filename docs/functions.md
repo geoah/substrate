@@ -563,6 +563,20 @@ Dependencies are resolved **at registration**, not at invocation: `uv sync
 the interpreter uv built is then run directly. `uv` is never in the invocation
 path.
 
+### When the server refuses local functions
+
+An operator can set `SUBSTRATE_LOCAL_FUNCTIONS=refuse` and restart to
+suspend function bodies in packages the repository manages. This includes
+copies of samples. An apply that introduces or changes a body fails before
+activation. A stored body stays declared, but cannot warm or run, even
+through a trigger, another function or an agent. Deliveries can park.
+Ordinary record access continues. Review pending work before restoring
+`allow` and restarting.
+
+Built-in and published packages have separate provenance. To refuse code
+from outside authority documents as well, set `SUBSTRATE_OUTSIDE_CODE=refuse`.
+Neither switch disables built-in host functions or replaces the sandbox.
+
 ## The sandbox
 
 Every function body is arbitrary third-party code, and it runs **one process
