@@ -65,10 +65,10 @@ func requireConnectGate(t *testing.T, r *Runner) {
 	}
 }
 
-// Twenty-five cases in this package guard on the confinement, and under
-// SUBSTRATE_TEST_REQUIRE_SANDBOX exactly twenty-five must reach that guard: a
+// Twenty-six cases in this package guard on the confinement, and under
+// SUBSTRATE_TEST_REQUIRE_SANDBOX exactly twenty-six must reach that guard: a
 // kernel or image change that turns them into skips cannot leave a green build
-// behind, and a twenty-sixth case cannot be added, or one of the twenty-five
+// behind, and a twenty-seventh case cannot be added, or one of the twenty-six
 // removed, without this number moving with it.
 //
 // The gate reads SUBSTRATE_SANDBOX_EGRESS_ALLOW once, at its first connect,
@@ -77,7 +77,7 @@ func TestMain(m *testing.M) {
 	if err := os.Setenv(sandbox.EgressAllowVar, allowedLoopback); err != nil {
 		panic(err)
 	}
-	os.Exit(sandboxtest.Run(m, 25))
+	os.Exit(sandboxtest.Run(m, 26))
 }
 
 // allowedLoopback is the one loopback address the connect gate admits in

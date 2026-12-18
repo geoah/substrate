@@ -18,8 +18,8 @@ import (
 // serves and the capability envelope the manifest declared. Two rules shape
 // every policy here:
 //
-//   - A body can write its work directory and scratch. Its installation's
-//     uv cache is read-and-execute only and private to that installation.
+//   - A body can write its work directory and scratch. Its Python
+//     environment is read-and-execute only. It has no access to uv's cache.
 //   - Nothing is granted under /proc. That is what makes the runner's env
 //     allowlist a boundary rather than a gesture: with no rule naming it,
 //     `open("/proc/1/environ")` cannot reach the substrate's own environment,

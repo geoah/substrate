@@ -1868,6 +1868,7 @@ func TestStreamChangesSkipsHeartbeats(t *testing.T) {
 // Without one it must refuse cleanly rather than dial something at random.
 func TestOperatorCommandsRefuseWithoutADatabaseURL(t *testing.T) {
 	for _, args := range [][]string{
+		{"database", "check-python"},
 		{"repository", "list"},
 		{"repository", "inspect", "geoah"},
 		{"repository", "rebuild", "geoah"},

@@ -260,14 +260,14 @@ version = "1"
 `)); err != nil {
 		t.Fatal(err)
 	}
-	host := filepath.Join(work, "host.py")
-	if err := writeFileRO(host, []byte(`# /// script
-# dependencies = ["offline-only @ file://`+src+`"]
-# ///
-`)); err != nil {
+	block := `# /// script
+# dependencies = ["offline-only @ file://` + src + `"]
+# ///`
+	python, err := pythonInterpreter(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
-	_, err := r.provisionUV(t.Context(), work, cache, 0)
+	err = r.syncWheels(t.Context(), work, cache, block, python)
 	if err == nil || !strings.Contains(err.Error(), "Building source distributions is disabled") {
 		t.Fatalf("want a wheel-only refusal, got %v", err)
 	}
