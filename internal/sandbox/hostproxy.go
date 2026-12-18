@@ -33,16 +33,70 @@ type hostProxy struct {
 
 func declaredHost(host string, patterns []string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	if net.ParseIP(host) != nil || host == "" {
+	if !isValidDNSHost(host) {
 		return false
 	}
 	for _, pattern := range patterns {
 		pattern = strings.ToLower(strings.TrimSuffix(pattern, "."))
-		if host == pattern || (strings.HasPrefix(pattern, "*.") && strings.HasSuffix(host, pattern[1:]) && host != pattern[2:]) {
+		if suffix, wild := strings.CutPrefix(pattern, "*."); wild {
+			if isValidDNSHost(suffix) && strings.HasSuffix(host, "."+suffix) {
+				return true
+			}
+			continue
+		}
+		if host == pattern {
 			return true
 		}
 	}
 	return false
+}
+
+func isValidDNSHost(host string) bool {
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	if strings.ContainsRune(host, '%') {
+		return false
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return false
+	}
+	if net.ParseIP(host) != nil {
+		return false
+	}
+	labels := strings.Split(host, ".")
+	for _, label := range labels {
+		if !isDNSLabel(label) {
+			return false
+		}
+	}
+	return !isAllDigits(labels[len(labels)-1])
+}
+
+func isDNSLabel(s string) bool {
+	if len(s) == 0 || len(s) > 63 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && (c != '-' || i == 0 || i == len(s)-1) {
+			return false
+		}
+	}
+	return true
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // errConfinedLookup is the confined proxy resolver's answer to every name

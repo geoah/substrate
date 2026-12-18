@@ -50,6 +50,9 @@ func Blocked(addr netip.Addr) bool {
 	if !addr.IsValid() {
 		return true
 	}
+	if addr.Zone() != "" {
+		return true
+	}
 	// A zone names an interface, not a different address, and a prefix never
 	// contains a zoned one, so it would carry 64:ff9b::a9fe:a9fe%eth0 past
 	// every prefix test below.

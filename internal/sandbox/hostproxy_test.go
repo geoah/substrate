@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -15,15 +16,119 @@ import (
 )
 
 func TestOutsideHostPatterns(t *testing.T) {
+	patterns := []string{"api.example.com", "*.cdn.example.com", "localhost", "unmapped.invalid."}
 	for _, tc := range []struct {
 		host string
 		want bool
 	}{
-		{"api.example.com", true}, {"a.cdn.example.com", true}, {"cdn.example.com", false}, {"notexample.com", false}, {"other.example.com", false}, {"127.0.0.1", false}, {"API.EXAMPLE.COM.", true},
+		{"api.example.com", true},
+		{"a.cdn.example.com", true},
+		{"a.b.cdn.example.com", true},
+		{"cdn.example.com", false},
+		{"notexample.com", false},
+		{"other.example.com", false},
+		{"127.0.0.1", false},
+		{"API.EXAMPLE.COM.", true},
+		{"localhost", true},
+		{"unmapped.invalid.", true},
+		// Zoned IPv6 literals and non-DNS host forms must never match wildcards.
+		{"2001:db8::1%.cdn.example.com", false},
+		{"2606:4700:4700::1111%.cdn.example.com", false},
+		{"fe80::1%eth0.cdn.example.com", false},
+		{"::1%.cdn.example.com", false},
+		{".cdn.example.com", false},
+		{"a..cdn.example.com", false},
+		{"api.example.com..", false},
+		{"-a.cdn.example.com", false},
+		{"a-.cdn.example.com", false},
+		{"a%20b.cdn.example.com", false},
+		{"[2001:db8::1]", false},
+		{"::1", false},
+		{"0177.0.0.1", false},
+		{"127.1", false},
+		{"2130706433", false},
+		{"", false},
 	} {
-		if got := declaredHost(tc.host, []string{"api.example.com", "*.cdn.example.com"}); got != tc.want {
-			t.Errorf("%s: got %v", tc.host, got)
+		if got := declaredHost(tc.host, patterns); got != tc.want {
+			t.Errorf("%q: got %v, want %v", tc.host, got, tc.want)
 		}
+	}
+	for _, badPattern := range []struct {
+		host    string
+		pattern string
+	}{
+		{"a.b", "*."},
+		{"a", "*"},
+		{"a.1", "*.1"},
+	} {
+		if declaredHost(badPattern.host, []string{badPattern.pattern}) {
+			t.Errorf("invalid wildcard pattern %q matched %q", badPattern.pattern, badPattern.host)
+		}
+	}
+}
+
+func TestHostProxyRejectsZonedIPv6LiteralsAgainstWildcards(t *testing.T) {
+	var asked atomic.Int32
+	system := &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		asked.Add(1)
+		return nil, errors.New("resolver should not be queried")
+	}}
+	p, err := newHostProxyAsking(system, []string{"*.cdn.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+
+	for _, tc := range []struct {
+		rawReq  string
+		want403 bool
+	}{
+		// RFC 6874 percent-encoded zone identifiers reach our handler and must draw 403 Forbidden.
+		{
+			rawReq:  "CONNECT [2001:db8::1%25.cdn.example.com]:443 HTTP/1.1\r\nHost: [2001:db8::1%25.cdn.example.com]:443\r\n\r\n",
+			want403: true,
+		},
+		{
+			rawReq:  "CONNECT [2606:4700:4700::1111%25.cdn.example.com]:443 HTTP/1.1\r\nHost: [2606:4700:4700::1111%25.cdn.example.com]:443\r\n\r\n",
+			want403: true,
+		},
+		{
+			rawReq:  "CONNECT [::1%25.cdn.example.com]:443 HTTP/1.1\r\nHost: [::1%25.cdn.example.com]:443\r\n\r\n",
+			want403: true,
+		},
+		{
+			rawReq:  "GET http://[2001:db8::1%25.cdn.example.com]/ HTTP/1.1\r\nHost: [2001:db8::1%25.cdn.example.com]\r\nConnection: close\r\n\r\n",
+			want403: true,
+		},
+		// Raw unescaped '%' in authority-form is rejected even earlier (400 or 403).
+		{
+			rawReq: "CONNECT [2001:db8::1%.cdn.example.com]:443 HTTP/1.1\r\nHost: [2001:db8::1%.cdn.example.com]:443\r\n\r\n",
+		},
+	} {
+		conn, err := net.Dial("tcp", p.listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(conn, tc.rawReq); err != nil {
+			_ = conn.Close()
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		_ = conn.Close()
+		if err != nil {
+			t.Fatalf("read response for %q: %v", tc.rawReq, err)
+		}
+		_ = resp.Body.Close()
+		if tc.want403 {
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("request %q answered %d, want 403 Forbidden", tc.rawReq, resp.StatusCode)
+			}
+		} else if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("request %q answered %d, want 400 or 403", tc.rawReq, resp.StatusCode)
+		}
+	}
+	if n := asked.Load(); n != 0 {
+		t.Fatalf("resolver was queried %d times for rejected zoned IPv6 hosts", n)
 	}
 }
 
