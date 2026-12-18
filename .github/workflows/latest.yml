@@ -1,6 +1,7 @@
 # The images of main: ghcr.io/geoah/substrate:main-<sha12> for every commit on
 # main whose ci run went green, and ghcr.io/geoah/substrate:latest for the tip.
-# The Beeper and Slack bridges get the same two names under
+# Substrate Apps gets the same tags under ghcr.io/geoah/substrate-apps,
+# the Beeper and Slack bridges under
 # ghcr.io/geoah/substrate-beeper-socket and
 # ghcr.io/geoah/substrate-slack-socket, the push relay under
 # ghcr.io/geoah/substrate-push-relay, the sandbox worker under
@@ -120,6 +121,10 @@ jobs:
       - run: mise run image:main
       - run: mise run image:main
         env:
+          IMAGE: ghcr.io/geoah/substrate-apps
+          TARGET: apps
+      - run: mise run image:main
+        env:
           IMAGE: ghcr.io/geoah/substrate-beeper-socket
           TARGET: beeper-socket
       # The Socket Mode bridge (cmd/slack-socket), the Dockerfile's
@@ -183,6 +188,9 @@ jobs:
           install: false
           cache: false
       - run: mise run image:latest
+      - run: mise run image:latest
+        env:
+          IMAGE: ghcr.io/geoah/substrate-apps
       - run: mise run image:latest
         env:
           IMAGE: ghcr.io/geoah/substrate-beeper-socket

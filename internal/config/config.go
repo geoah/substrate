@@ -131,6 +131,9 @@ type Config struct {
 	// start together without raising what the process runs at once. From 1,
 	// which fires one schedule at a time, to MaxTriggerLaneWorkers.
 	TriggerLaneWorkers int `envconfig:"SUBSTRATE_TRIGGER_LANE_WORKERS" default:"4"`
+	// RequireWebhookAuth closes open endpoints, including those already
+	// stored, and accepts webhook keys only in the Authorization header.
+	RequireWebhookAuth bool `envconfig:"SUBSTRATE_REQUIRE_WEBHOOK_AUTH" default:"false"`
 
 	// RequestsPerPerson is how many requests a second one person may send
 	// once their token is read, and RequestBurstPerPerson how many they may

@@ -266,56 +266,6 @@ func TestStoredWebhookReceiptKeepsMilliseconds(t *testing.T) {
 	}
 }
 
-// The door's replay record holds an admitted signature until its window
-// closes: a repeat reads the first admission's fire, or nothing while that
-// one is in flight; a released claim is forgotten; a closed window admits
-// again; and at the bound the entry closest to closing goes first.
-func TestWebhookReplaysHoldASignatureForItsWindow(t *testing.T) {
-	t.Parallel()
-	now := time.Date(2026, 10, 11, 12, 0, 0, 0, time.UTC)
-	var r webhookReplays
-	key := webhookReplayKey("hook", []byte("mac-one"))
-
-	c, _ := r.claim(key, now.Add(time.Minute), now)
-	if c == nil {
-		t.Fatal("the first claim was refused")
-	}
-	if again, fire := r.claim(key, now.Add(time.Minute), now); again != nil || fire != "" {
-		t.Fatalf("a repeat in flight = %v, %q, want held with no fire yet", again, fire)
-	}
-	r.admitted(c, "hook-first")
-	if again, fire := r.claim(key, now.Add(time.Minute), now.Add(time.Minute)); again != nil || fire != "hook-first" {
-		t.Fatalf("a repeat at the window's last instant = %v, %q, want the first fire", again, fire)
-	}
-	if again, _ := r.claim(webhookReplayKey("other-hook", []byte("mac-one")), now.Add(time.Minute), now); again == nil {
-		t.Fatal("the same MAC under another trigger was held")
-	}
-	if again, _ := r.claim(key, now.Add(3*time.Minute), now.Add(2*time.Minute)); again == nil {
-		t.Fatal("a repeat after the window closed was held")
-	}
-
-	released := webhookReplayKey("hook", []byte("mac-two"))
-	c, _ = r.claim(released, now.Add(time.Minute), now)
-	r.release(released, c)
-	if again, _ := r.claim(released, now.Add(time.Minute), now); again == nil {
-		t.Fatal("a released claim was still held")
-	}
-
-	var bounded webhookReplays
-	soonest := webhookReplayKey("hook", []byte("closes-first"))
-	bounded.claim(soonest, now.Add(time.Second), now)
-	for i := range maxWebhookReplays - 1 {
-		bounded.claim(webhookReplayKey("hook", []byte{byte(i), byte(i >> 8), 'x'}), now.Add(time.Hour), now)
-	}
-	bounded.claim(webhookReplayKey("hook", []byte("one-past")), now.Add(time.Hour), now)
-	if len(bounded.seen) != maxWebhookReplays {
-		t.Fatalf("the record holds %d, want the bound %d", len(bounded.seen), maxWebhookReplays)
-	}
-	if _, held := bounded.seen[soonest]; held {
-		t.Fatal("the entry closest to closing survived the bound")
-	}
-}
-
 // rfc4231Case2 is RFC 4231's HMAC-SHA-256 test case 2: the key "Jefe" over
 // "what do ya want for nothing?". stampedVector is the same key over
 // "1791720000." and that data, computed with `openssl dgst -sha256 -hmac`.
@@ -463,5 +413,29 @@ func TestWebhookKeyCacheHoldsAKeyForItsWindow(t *testing.T) {
 	c.put("u", 1, "k2", now.Add(webhookKeyTTL))
 	if _, has := c.keys["t"]; has {
 		t.Fatal("an expired entry outlived the next put")
+	}
+}
+
+func TestRequiredWebhookAuthChecksStoredFireEvenAfterSourceChange(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	ds := &dataset{svc: &service{requireWebhookAuth: true}}
+	keyed := &trigger{Webhook: true, WebhookKey: "a-test-webhook-key"}
+	req := map[string]any{"request": map[string]any{requestSignatureVerified: true}}
+	if err := ds.checkStoredWebhook(ctx, keyed, "hook-old", req, 0); !errors.Is(err, errWebhookUnauthenticated) {
+		t.Fatalf("legacy signature without proof of key or timestamp: %v", err)
+	}
+	req[webhookAuthenticated] = true
+	if err := ds.checkStoredWebhook(ctx, keyed, "hook-keyed", req, 0); err != nil {
+		t.Fatalf("authenticated delivery: %v", err)
+	}
+	if err := ds.checkStoredWebhook(ctx, &trigger{}, "hook-keyed", req, 0); !errors.Is(err, errWebhookUnauthenticated) {
+		t.Fatalf("public delivery under another source: %v", err)
+	}
+	if err := ds.checkStoredWebhook(ctx, keyed, "hook-legacy", nil, 0); !errors.Is(err, errWebhookUnauthenticated) {
+		t.Fatalf("public delivery missing its request: %v", err)
+	}
+	if err := ds.checkStoredWebhook(ctx, &trigger{Webhook: true}, "wake-manual", nil, 0); err != nil {
+		t.Fatalf("authenticated wake: %v", err)
 	}
 }

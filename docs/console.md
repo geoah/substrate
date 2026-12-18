@@ -5,6 +5,9 @@ substrate itself at `/`, talking to the same public surface as every other
 client. It reads the whole repository and writes through the same public verbs,
 so nothing it does needs an endpoint no other client has.
 
+The server image includes the console. The optional Substrate Apps builder
+runs separately. See [deploy the console and Substrate Apps](operations.md#deploy-the-console-and-substrate-apps).
+
 Sign in with your name and password, then the current 6-digit code if your
 account has a second factor ([users and tokens](auth.md)). If you can open
 several repositories, choose one. All tabs on this server in the same browser
