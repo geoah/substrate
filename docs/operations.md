@@ -287,8 +287,9 @@ boot.
 | `SUBSTRATE_OAUTH_STATE_KEY`    | —                                      | Signs OAuth flow state. With a callback URL set and this unset, the server mints a random key per boot and warns: flows in progress break on restart. |
 | `SUBSTRATE_OAUTH_CALLBACK_URL` | —                                      | The one redirect URI every provider app registers. Unset, the OAuth facility is off and no flow can start. |
 | `SUBSTRATE_CONSOLE_URL`        | —                                      | The console origin the OAuth return-page posts to and falls back to redirecting into. Empty is local dev. |
-| `SUBSTRATE_AUTH_PEER_LIMITS` | `false` | Add a limit of eight sign-in or registration attempts across names per client address per five seconds, alongside the existing global and per-name limits. Bearer authentication on the API, MCP and voice routes has a separate bucket of 64 lookups per address per five seconds. A lookup reserves a slot and immediately returns it on success or a service error. A bad credential spends the slot. Both buckets refill continuously. An exhausted bucket answers 429 with a retry time. Confirm the trusted proxy chain first. Clients behind one address share these limits. |
-| `SUBSTRATE_TRUSTED_PROXIES`   | —                                      | The reverse proxies in front of the server, as comma-separated CIDRs or addresses (`10.42.0.0/16`). A request that arrives from one of them is paced by the client its `X-Forwarded-For` names, read from the right past every listed hop, so login, webhook token lookups and app sign-in pace each client rather than the proxy. Empty reads no forwarded header. List only proxies that write `X-Forwarded-For` themselves and drop or append to the one a client sends; see [Behind a reverse proxy](#tls-and-the-reverse-proxy). |
+| `SUBSTRATE_TRUSTED_PROXIES` | — | Comma-separated addresses or CIDRs of reverse proxies you control. The server validates this list at boot and uses it only with `SUBSTRATE_TRUST_FORWARDED_FOR=true`. |
+| `SUBSTRATE_TRUST_FORWARDED_FOR` | `false` | Use `X-Forwarded-For` from listed proxies for per-address limits. Requires a nonempty list without a `/0` prefix. See [Client addresses and authentication limits](#client-addresses-and-authentication-limits) before enabling. |
+| `SUBSTRATE_AUTH_PEER_LIMITS` | `false` | Add [authentication limits](auth.md#rate-limits) per client address across names and on bearer lookups. Independent of header trust. Clients behind one NAT share both allowances. |
 | `SUBSTRATE_PUBLIC_URL`         | —                                      | This server's origin as apps reach it (`https://` and a host, no path): the issuer of [app authorization](apps.md), and the host a short repository name is completed under at registration and rename ([the default name](auth.md#the-default-name)); a name under `localhost` or an IP address is admitted only where this is itself one of those, which is development. Empty derives the issuer from each request's `Host`, `https` unless the host is loopback, and refuses a short name at registration. Set it on every deployment. `mise run dev` and `compose.yaml` set it to `http://localhost:<port>`. |
 | `SUBSTRATE_WORKSPACE_GITHUB` | unset | Optional [GitHub publishing binding](agent-sandbox.md#run-a-project-on-agent-substrate) for one owner, agent, worker, GitHub account, project, branch and directory. Contains no token. |
 | `SUBSTRATE_OUTSIDE_CODE` | `allow` | `allow` or `refuse`: admission and execution of code from document-published packages. A refusal also stops code installed before the setting changed. |
@@ -1758,22 +1759,9 @@ it trusts:
   `Content-Length` and write lines as they happen; Caddy flushes a response
   with no `Content-Length` to the client as it arrives, so nothing needs
   setting.
-- **The client's address, if you list the proxy.** By default the server
-  reads no `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Real-IP` or `Forwarded`
-  header, because a header anyone can send cannot name the caller. The
-  per-address paces (login, webhook token lookups, `GET /oauth/authorize`)
-  then key on the transport peer, which behind a proxy is the proxy for every
-  caller: two people signing in to an app within a few seconds of each other
-  share one pace, and one client sending made-up webhook tokens pauses every
-  app's deliveries. Set `SUBSTRATE_TRUSTED_PROXIES` to the address the
-  server sees the proxy connect from (`127.0.0.1` for the binary behind the
-  Caddyfile above; a container's port mapping shows the bridge gateway
-  instead) and the server reads the client from `X-Forwarded-For`, from the
-  right, past every listed hop. Caddy writes the header and ignores one a
-  client sent unless told to trust it. The proxy itself must see the client's
-  address: a Kubernetes `LoadBalancer` Service with the default
-  `externalTrafficPolicy: Cluster` rewrites it to a node's, so set the
-  proxy's Service to `Local`.
+- **The client's address.** By default the server uses the transport peer
+  for per-address limits. It ignores `X-Forwarded-Proto`, `X-Real-IP` and
+  `Forwarded` even if you [enable X-Forwarded-For](#client-addresses-and-authentication-limits).
 - **HTTPS in the settings that name the deployment.** `SUBSTRATE_CONSOLE_URL`
   is `https://substrate.example.com` and `SUBSTRATE_OAUTH_CALLBACK_URL` is
   `https://substrate.example.com/api/v1/oauth/callback`. The OAuth return page
@@ -1789,6 +1777,42 @@ it trusts:
   itself, so the proxy adds nothing and must replace none. A browser honors
   HSTS only when it arrives over HTTPS, which is why the header is harmless on
   a loopback laptop.
+
+### Client addresses and authentication limits
+
+**Upgrading requires no changes.** Earlier servers validated and logged
+`SUBSTRATE_TRUSTED_PROXIES` but used the transport peer. An existing list
+alone still leaves that behavior in place and now produces a warning.
+The separate push relay continues to use its own proxy list as before.
+
+1. If the server sits behind a proxy, review the list before enabling
+   header trust. Set `SUBSTRATE_TRUSTED_PROXIES` to the addresses the server
+   sees the proxies connect from (`127.0.0.1` for the Caddyfile above).
+   Include only hops you control. A whole subnet that also contains clients
+   lets those clients choose the address charged for a request. Each proxy
+   must replace `X-Forwarded-For` or append the address it saw. Verify that
+   the first proxy sees the client address. A container port mapping may
+   show the bridge gateway. On Kubernetes, check the proxy Service's
+   `externalTrafficPolicy`. With `Cluster` the proxy may see a node's
+   address, while `Local` preserves the client address.
+2. To use those addresses, set `SUBSTRATE_TRUST_FORWARDED_FOR=true` and
+   restart. An empty list or a `/0` prefix now prevents startup. Invalid
+   addresses always prevent startup. For a listed peer the server walks
+   `X-Forwarded-For` from the right past listed hops to the first untrusted
+   address. A malformed hop stops the walk at the last trusted address.
+   A missing header or unlisted peer leaves the transport address in use.
+   This affects existing limits on login, webhook token lookups and
+   `GET /oauth/authorize` even if the next step is skipped.
+3. To add [per-address authentication limits](auth.md#rate-limits), set
+   `SUBSTRATE_AUTH_PEER_LIMITS=true` and restart. A directly connected
+   server can use this setting alone. Leave it off if many clients share
+   an address and could block each other's sign-ins or API requests.
+   Check the boot messages for the enabled settings and watch for
+   `429 rate_limited` responses.
+
+To return to the previous behavior, unset both switches and restart. If
+disabling only header trust, remember that any enabled per-address limits
+will then apply to the proxy as a whole.
 
 ## What happens at boot
 

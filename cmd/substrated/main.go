@@ -425,14 +425,7 @@ func run() error {
 	// Closed by the server's shutdown (newServer), so the streams it would
 	// otherwise wait on end first.
 	draining := make(chan struct{})
-	trustedProxies, err := cfg.TrustedProxyPrefixes()
-	if err != nil {
-		return err
-	}
-	if len(trustedProxies) > 0 {
-		slog.Info("SUBSTRATE_TRUSTED_PROXIES is set: per-address paces key on the X-Forwarded-For client of a listed proxy", "proxies", cfg.TrustedProxies)
-	}
-	handler := api.New(api.Config{
+	apiCfg := api.Config{
 		Service:          svc,
 		WebDir:           cfg.WebDir,
 		Releases:         api.ReadReleaseNotes(cfg.WebDir),
@@ -449,13 +442,15 @@ func run() error {
 		DomainResolver:   resolver,
 		Metrics:          cfg.Metrics,
 		Draining:         draining,
-		TrustedProxies:   trustedProxies,
-		AuthPeerLimits:   cfg.AuthPeerLimits,
 
 		RequireWebhookAuth:    cfg.RequireWebhookAuth,
 		RequestsPerPerson:     cfg.RequestsPerPerson,
 		RequestBurstPerPerson: cfg.RequestBurstPerPerson,
-	})
+	}
+	if err := configureClientLimits(slog.Default(), cfg, &apiCfg); err != nil {
+		return err
+	}
+	handler := api.New(apiCfg)
 	if cfg.Metrics {
 		// Loud, and at boot, like the other doors: this port answers /metrics
 		// with no token, and only the deployment keeps it off the internet.
@@ -466,6 +461,24 @@ func run() error {
 		return err
 	}
 	return serve(ctx, newServer(handler, draining), ln, stopCh, cancel, shutdownBudget)
+}
+
+func configureClientLimits(log *slog.Logger, cfg config.Config, dst *api.Config) error {
+	proxies, err := cfg.TrustedProxyPrefixes()
+	if err != nil {
+		return err
+	}
+	dst.TrustedProxies = proxies
+	dst.AuthPeerLimits = cfg.AuthPeerLimits
+	if len(proxies) > 0 {
+		log.Info("SUBSTRATE_TRUST_FORWARDED_FOR enabled, using X-Forwarded-For from listed proxies", "prefixes", len(proxies))
+	} else if cfg.TrustedProxies != "" {
+		log.Warn("SUBSTRATE_TRUSTED_PROXIES is inactive, ignoring X-Forwarded-For until SUBSTRATE_TRUST_FORWARDED_FOR is enabled")
+	}
+	if dst.AuthPeerLimits {
+		log.Info("SUBSTRATE_AUTH_PEER_LIMITS enabled, clients sharing an address share authentication limits", "forwarded_for", len(proxies) > 0)
+	}
+	return nil
 }
 
 // bootHeartbeatEvery is how often a boot that has not reached the listener

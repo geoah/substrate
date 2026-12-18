@@ -1,8 +1,7 @@
 // Package peer reads the address a request came from, the one every
-// per-client pace keys on: the transport peer, or, when that peer is a proxy
-// the operator listed in SUBSTRATE_TRUSTED_PROXIES, the client the proxies
-// name in X-Forwarded-For. The server and the push relay both read it here,
-// so a caller is the same caller to both.
+// per-client pace keys on: the transport peer or the client a trusted proxy
+// names in X-Forwarded-For. The server and the push relay each supply their
+// own list of active proxies.
 package peer
 
 import (
