@@ -239,21 +239,6 @@ func (r *Runner) provisionUV(ctx context.Context, work, uvCache string, timeout 
 	// would otherwise fail the resolve too, and a uv that falls back to its own
 	// roots would trust a different set than the bodies it provisions.
 	env := childEnv(append([]string{"UV_CACHE_DIR=" + uvCache, "TMPDIR=" + tmpDir}, trustEnv(pctx)...)...)
-	uvBin, err2 := exec.LookPath("uv")
-	if err = err2; err != nil {
-		return "", fmt.Errorf("runner: uv is not on PATH: %w", err)
-	}
-	// PATH may hold a SYMLINK into a different tree (mise's `.mise-bins/uv`
-	// is one), and Landlock checks the RESOLVED file: a grant derived from
-	// the symlink's directory denies the exec of what it points at. The grant
-	// and the exec both name the target, the same reason pythonInterpreter
-	// asks python for sys.executable instead of trusting PATH. The basename
-	// check leaves a version manager's SHIM alone: that symlink resolves to
-	// the manager's own binary (mise's shims all point at `mise`), which only
-	// re-execs uv when invoked under uv's name.
-	if resolved, errLink := filepath.EvalSymlinks(uvBin); errLink == nil && filepath.Base(resolved) == "uv" {
-		uvBin = resolved
-	}
 	// The cache dir is created HERE, by the parent, because the confined
 	// resolve cannot make it: a Landlock rule names an existing path, and
 	// creating a directory needs the right on its PARENT, which uv is not
@@ -270,14 +255,37 @@ func (r *Runner) provisionUV(ctx context.Context, work, uvCache string, timeout 
 	if err = err2; err != nil {
 		return "", err
 	}
-	policy := provisionPolicy(work, uvCache, uvBin, interpreter)
-
 	// Provisioning has network and cache write access. Never run package
 	// build hooks there, regardless of who declared the function.
 	// Both commands run in work. Their script argument is always the
 	// same literal name, independent of the installation's path.
-	sync := exec.CommandContext(pctx, uvBin, "sync", "--quiet", "--no-build",
+	sync := exec.CommandContext(pctx, "uv", "sync", "--quiet", "--no-build",
 		"--no-config", "--no-python-downloads", "--python", interpreter, "--script", "host.py")
+	find := exec.CommandContext(pctx, "uv", "python", "find", "--no-config", "--no-python-downloads", "--script", "host.py")
+	if sync.Err != nil {
+		return "", fmt.Errorf("runner: uv is not on PATH: %w", sync.Err)
+	}
+	if find.Err != nil || find.Path != sync.Path || !filepath.IsAbs(sync.Path) {
+		return "", fmt.Errorf("runner: uv needs a stable absolute path")
+	}
+	uvBin := sync.Path
+	// PATH may hold a SYMLINK into a different tree (mise's `.mise-bins/uv`
+	// is one), and Landlock checks the RESOLVED file: a grant derived from
+	// the symlink's directory denies the exec of what it points at. The grant
+	// and the exec both name the target, the same reason pythonInterpreter
+	// asks python for sys.executable instead of trusting PATH. The basename
+	// check leaves a version manager's SHIM alone: that symlink resolves to
+	// the manager's own binary (mise's shims all point at `mise`), which only
+	// re-execs uv when invoked under uv's name.
+	if resolved, errLink := filepath.EvalSymlinks(uvBin); errLink == nil && filepath.Base(resolved) == "uv" {
+		uvBin = resolved
+	}
+	// The sandbox stub execs argv[0] directly. Pin both commands and
+	// their filesystem grant to the same absolute executable before
+	// either command runs.
+	sync.Path, sync.Args[0] = uvBin, uvBin
+	find.Path, find.Args[0] = uvBin, uvBin
+	policy := provisionPolicy(work, uvCache, uvBin, interpreter)
 	sync.Dir, sync.Env = work, env
 	if err := r.sandbox.Wrap(sync, policy); err != nil {
 		return "", err
@@ -289,7 +297,6 @@ func (r *Runner) provisionUV(ctx context.Context, work, uvCache string, timeout 
 	}
 	// What comes back is the interpreter OF THE SCRIPT'S ENVIRONMENT, which is
 	// the venv uv just built, not the one pinned above.
-	find := exec.CommandContext(pctx, uvBin, "python", "find", "--no-config", "--no-python-downloads", "--script", "host.py")
 	find.Dir, find.Env = work, env
 	if err := r.sandbox.Wrap(find, policy); err != nil {
 		return "", err
