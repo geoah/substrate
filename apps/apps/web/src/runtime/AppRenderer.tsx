@@ -37,6 +37,8 @@ import { toolActivity, type ToolProvider } from "./tools"
 export interface AppRendererProps {
   /** The OpenUI Lang program: a stored app's, or a reply as it streams. */
   program: string
+  initialState?: Record<string, unknown>
+  onStateUpdate?: (state: Record<string, unknown>) => void
   /** Which component library the program is written in, as the app's
    * record names it; the app library when absent. One this build does not
    * draw (an app an earlier build saved) is said so, and nothing is
@@ -294,6 +296,8 @@ export function AppRenderer(props: AppRendererProps) {
         )}
         <Renderer.Root
           response={props.program}
+          initialState={props.initialState}
+          onStateUpdate={props.onStateUpdate}
           library={library}
           isStreaming={isStreaming}
           toolProvider={tools ?? null}

@@ -581,7 +581,7 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 			return false, err.Error()
 		}
 		as := substrate.WithOnBehalfOf(substrate.WithIdentity(ctx, r.adaID), substrate.ActorPerson)
-		name, _, err := r.ds.writeSpooledWebhook(as, tr, substrate.WebhookRequest{Method: "POST", ContentType: "application/json", Body: []byte(`{}`)}, nowUTC(), false)
+		name, _, err := r.ds.writeSpooledWebhook(as, tr, substrate.WebhookRequest{Method: "POST", ContentType: "application/json", Body: []byte(`{}`)}, nowUTC(), webhookAdmission{})
 		if err != nil {
 			return false, err.Error()
 		}

@@ -18,6 +18,8 @@ import type {
   IdentityInfo,
   MintedToken,
   OperationalList,
+  ReleaseAcknowledgement,
+  ReleaseNotes,
   RepositoryNames,
   SessionCredential,
   TOTPEnrollment,
@@ -56,6 +58,18 @@ export const identityQueryOptions = queryOptions({
   queryKey: ["identity"],
   queryFn: getIdentity,
 })
+
+const releaseNotesPath = "/identity/release-notes"
+
+export function getReleaseNotes(): Promise<ReleaseNotes> {
+  return request<ReleaseNotes>("GET", releaseNotesPath)
+}
+
+export function acknowledgeRelease(
+  input: ReleaseAcknowledgement
+): Promise<void> {
+  return request<void>("POST", releaseNotesPath, input)
+}
 
 // ── registration ────────────────────────────────────────────────────────────
 

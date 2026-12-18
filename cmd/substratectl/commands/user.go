@@ -9,19 +9,58 @@ import (
 	"github.com/geoah/substrate/internal/engine"
 )
 
-// A user is a repository, a password and a TOTP secret. Changing either factor
-// is the console's account page, which presents both current factors in the
-// request body because `POST /password` and `POST /totp` refuse a bearer token
-// as evidence. `reset` is the operator's door on the box, and nothing
-// reachable from the network reaches it.
-
+// Only the operator can recover a sign-in without the current factors.
 func (a *app) userCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "user",
-		Short:   "Operator: reset a user's factors on the box (direct database, no HTTP)",
+		Short:   "Operator: recover sign-ins on the box (direct database, no HTTP)",
 		Aliases: []string{"users"},
 	}
-	cmd.AddCommand(a.userResetCommand())
+	cmd.AddCommand(a.userResetCommand(), a.userQuarantineCommand())
+	return cmd
+}
+
+func (a *app) userQuarantineCommand() *cobra.Command {
+	var all bool
+	cmd := &cobra.Command{
+		Use:   "quarantine --all",
+		Short: "Invalidate every sign-in and token on an offline recovery copy",
+		Long: `Stop the server and isolate the recovery copy first. This runs the
+usual boot check, including archive restores, then revokes every Substrate
+token and replaces every person's password and second factor with discarded
+random values. It affects the entire database, including existing accounts.
+Set SUBSTRATE_DATA_ROOT, SUBSTRATE_ARCHIVE and SUBSTRATE_CREDENTIAL_KEY for
+the recovery copy and supply its database with --dsn or DATABASE_URL.
+
+Keep the server stopped on error. Fix the cause and run again before any
+user reset. Each run invalidates even the factors issued since the last run.
+Verify each person's identity and repository access independently before
+using user reset. Reconcile deleted repositories and connected services
+separately before starting the server. Provider credentials remain in place.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !all {
+				return errors.New("pass --all to invalidate every sign-in and token in the recovery database")
+			}
+			if _, err := a.dsn(); err != nil {
+				return err
+			}
+			svc, err := a.openEngineWrite(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer func() { _ = svc.Close() }()
+			report, err := svc.QuarantineAccess(cmd.Context())
+			if err != nil {
+				return fmt.Errorf("quarantine incomplete, keep the server stopped and retry before resetting anyone: %w", err)
+			}
+			fmt.Fprintf(a.out, "repositories checked %d, identities quarantined %d, tokens revoked %d\n",
+				report.Repositories, report.Identities, report.Tokens)
+			fmt.Fprintln(a.out, "Verify each person and their access before user reset. Reconcile deleted repositories and provider credentials separately.")
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&all, "all", false, "invalidate access across the entire database")
 	return cmd
 }
 

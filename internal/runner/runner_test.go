@@ -536,6 +536,37 @@ def main(input, host):
 	}
 }
 
+func TestParentLimitsLogFrames(t *testing.T) {
+	t.Parallel()
+	backend := widgetBackend()
+	state := &readState{backend: backend}
+	if err := (*readState)(nil).log("before invocation"); err == nil {
+		t.Fatal("accepted a log frame during registration")
+	}
+	for _, line := range []string{strings.Repeat("a", 4097), strings.Repeat("🌱", 4097) + "...[truncated]"} {
+		if err := state.log(line); err == nil {
+			t.Fatal("accepted an oversized log line")
+		}
+	}
+	if len(state.logs) != 0 || len(backend.logs) != 0 {
+		t.Fatal("retained or forwarded an oversized line")
+	}
+	if err := state.log(strings.Repeat("🌱", 4096) + "...[truncated]"); err != nil {
+		t.Fatal(err)
+	}
+	for range 199 {
+		if err := state.log("ok"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := state.log("... 5 more log lines dropped"); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.log("excess"); err == nil || len(state.logs) != 201 || len(backend.logs) != 201 {
+		t.Fatal("failed to stop excess frames before retention and forwarding")
+	}
+}
+
 // TestPythonLogLinesPastTheCapAreCounted: past MAX_LOG_LINES a body's lines
 // are dropped, and the count of them is the invocation's last line.
 func TestPythonLogLinesPastTheCapAreCounted(t *testing.T) {

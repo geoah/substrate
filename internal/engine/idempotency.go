@@ -87,6 +87,9 @@ const (
 	idemAgentCall    idempotentOp = "agent.call"
 	idemMerge        idempotentOp = "merge"
 	idemSplit        idempotentOp = "split"
+	// This key is derived from a verified, timestamped MAC. No client
+	// Idempotency-Key can reserve it or replay its result.
+	idemWebhook idempotentOp = "webhook"
 )
 
 const (

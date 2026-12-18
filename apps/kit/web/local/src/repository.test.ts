@@ -36,6 +36,29 @@ async function kept(name: string): Promise<boolean> {
 }
 
 describe("a repository's link", () => {
+  it("restores views only for the same repository and clears them on sign-out", async () => {
+    const id = `repo-${n++}.example.org`
+    const first = await open(id)
+    await first.storage.writeView!("books", {
+      version: 1,
+      values: { $layout: "grid" },
+    })
+    await first.close()
+    const second = await open(id)
+    expect(await second.storage.readView!("books")).toEqual({
+      version: 1,
+      values: { $layout: "grid" },
+    })
+    expect(await second.storage.readView!("other")).toBeUndefined()
+    const other = await open(`repo-${n++}.example.org`)
+    expect(await other.storage.readView!("books")).toBeUndefined()
+    await other.forget()
+    await second.forget()
+    const fresh = await open(id)
+    expect(await fresh.storage.readView!("books")).toBeUndefined()
+    await fresh.forget()
+  })
+
   it("closes its storage, and a sign-out after it deletes what it kept", async () => {
     const repository = `repo-${n++}.example.org`
     fake.seed(kind, "a1", { name: "Milk" })

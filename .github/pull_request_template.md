@@ -8,7 +8,10 @@
 
 ## What this changes
 
-<!-- What moved, and why. The diff says what; this says why. -->
+<!-- What moved, and why. The diff says what; this says why.
+     Optional console release note override for a feature or fix, on its own
+     line outside this comment: "Release-note: Chat | Search your messages."
+     or "Release-note: omit". See docs/releasing.md for the headings. -->
 
 ## How it was checked
 

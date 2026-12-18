@@ -181,10 +181,14 @@ var wireTypes = map[string]any{
 	"SessionCredential": SessionCredential{},
 	// The person behind a token (GET /identity), and one repository they may
 	// open, which a sign-in refused for want of one lists too.
-	"IdentityInfo":     IdentityInfo{},
-	"RepositoryChoice": RepositoryChoice{},
-	"RepositoryNames":  RepositoryNames{},
-	"FormerName":       FormerName{},
+	"IdentityInfo":           IdentityInfo{},
+	"ReleaseNotes":           ReleaseNotes{},
+	"ServerRelease":          ServerRelease{},
+	"ReleaseChange":          ReleaseChange{},
+	"ReleaseAcknowledgement": ReleaseAcknowledgement{},
+	"RepositoryChoice":       RepositoryChoice{},
+	"RepositoryNames":        RepositoryNames{},
+	"FormerName":             FormerName{},
 	// The approval page (authorize.ts): the parked request it renders, the
 	// approval it posts and the redirect either answer carries.
 	"AuthorizationRequest":      AuthorizationRequest{},

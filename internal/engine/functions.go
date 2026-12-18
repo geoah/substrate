@@ -2414,7 +2414,8 @@ func (ds *dataset) deliverFire(ctx context.Context, tr *trigger, mode, fid strin
 		}
 		lastErr = err
 		if runner.Deterministic(err) || runner.Temporary(err) || errors.Is(err, errPagedParked) || errors.Is(err, errTriggerArguments) ||
-			errors.Is(err, errAgentThreadOpened) || errors.Is(err, errWebhookUnverified) || errors.Is(err, errAgentWebhookTooLarge) {
+			errors.Is(err, errAgentThreadOpened) || errors.Is(err, errWebhookUnverified) ||
+			errors.Is(err, errWebhookUnauthenticated) || errors.Is(err, errAgentWebhookTooLarge) {
 			attempts = attempt + 1
 			break
 		}
@@ -2517,7 +2518,7 @@ func (ds *dataset) deliverFire(ctx context.Context, tr *trigger, mode, fid strin
 // body (a scheduled backfill) drains off the causal chain, the settlement
 // landing only when the drain finishes.
 func (ds *dataset) functionFire(ctx context.Context, tr *trigger, mode, fid string, at time.Time, envelope map[string]any, settle *settlement) (int, error) {
-	if err := ds.checkStoredWebhookSignature(ctx, tr, envelope, settle.retire); err != nil {
+	if err := ds.checkStoredWebhook(ctx, tr, fid, envelope, settle.retire); err != nil {
 		return 0, err
 	}
 	// The lifecycle fence's shared side, admission through effect + fire-state
@@ -3790,6 +3791,9 @@ func (ds *dataset) TriggerStatuses(ctx context.Context) ([]substrate.TriggerStat
 		case lt.Webhook:
 			st.Kind = substrate.TriggerKindWebhook
 			st.WebhookPath = webhookPath(ds.info.ID, lt.ID)
+			if st.Error == "" && ds.svc.requireWebhookAuth && lt.Enabled && !lt.hasWebhookAuth() {
+				st.Error = "webhook blocked: set a key or a timestamped signature"
+			}
 		}
 		if err := ds.db.QueryRowContext(ctx, `
 			WITH f AS (

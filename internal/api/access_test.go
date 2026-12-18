@@ -112,6 +112,8 @@ var routeList = map[string]access{
 	"POST /api/v1/{a1}/{a2}/{a3}/{a4}/release":                               accessRules,
 	"GET /favicon.ico":                                                       accessPublic,
 	"GET /healthz":                                                           accessPublic,
+	"GET /identity/release-notes":                                            accessRules,
+	"POST /identity/release-notes":                                           accessRules,
 	"GET /identity":                                                          accessRules,
 	"POST /login":                                                            accessPublic,
 	"* /mcp":                                                                 accessPublic,

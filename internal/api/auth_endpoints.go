@@ -275,13 +275,14 @@ func (h *handler) postRegister(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	res, err := h.svc.Register(r.Context(), substrate.RegisterInput{
-		Identity:   identity,
-		Repository: repository,
-		Password:   req.Password,
-		TOTPSecret: req.TOTPSecret,
-		TOTPCode:   req.TOTPCode,
-		SkipTOTP:   req.SkipTOTP,
-		Label:      req.Label,
+		SeenRelease: h.currentRelease(),
+		Identity:    identity,
+		Repository:  repository,
+		Password:    req.Password,
+		TOTPSecret:  req.TOTPSecret,
+		TOTPCode:    req.TOTPCode,
+		SkipTOTP:    req.SkipTOTP,
+		Label:       req.Label,
 	})
 	if err != nil {
 		writeSubstrateError(w, r, err)
