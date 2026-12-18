@@ -203,9 +203,6 @@ type dataset struct {
 	// retryingTemporary is set while a dispatcher pass's walk of the
 	// temporary failures that are due runs (temporaryretry.go).
 	retryingTemporary atomic.Bool
-	// webhookReplays is the door's memory of the signatures it admitted
-	// (webhooksignature.go): memory only, so a restart clears it.
-	webhookReplays webhookReplays
 	// webhookSecretWarnings paces the door's warning for a signing secret
 	// that does not resolve (webhooksignature.go).
 	webhookSecretWarnings webhookSecretWarnings

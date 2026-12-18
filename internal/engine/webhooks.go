@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"strings"
 	"time"
@@ -124,7 +125,7 @@ func (s *service) CheckWebhook(ctx context.Context, authority, triggerID, key st
 // keyless one. A request too large for an agent callable answers ErrTooLarge
 // once it has passed the signature. A repeat of a signature the door admitted
 // inside its window answers the first admission's fire id and spools nothing
-// (webhookReplays).
+// (claimSignedWebhook).
 func (s *service) receiveWebhook(ctx context.Context, authority, triggerID, key string, req substrate.WebhookRequest, fire webhookFire) (string, error) {
 	ds, tr, err := s.webhookTarget(ctx, authority, triggerID, key)
 	if err != nil {
@@ -149,28 +150,9 @@ func (s *service) receiveWebhook(ctx context.Context, authority, triggerID, key 
 			return "", fmt.Errorf("%w: webhook carries %d inline bytes, and an agent callable reads at most 1 MiB", substrate.ErrTooLarge, n)
 		}
 	}
-	var replay *webhookReplay
-	var replayKey string
-	if !presented.signedAt.IsZero() {
-		replayKey = webhookReplayKey(tr.ID, presented.mac)
-		var first string
-		if replay, first = ds.webhookReplays.claim(replayKey, presented.signedAt.Add(tr.WebhookSignature.MaxSkew), at); replay == nil {
-			if first == "" {
-				return "", errWebhookReplayInFlight
-			}
-			return first, nil
-		}
-	}
-	name, fid, err := ds.spoolWebhook(ctx, tr, req, at, tr.WebhookSignature != nil)
-	if replay != nil {
-		if err != nil {
-			ds.webhookReplays.release(replayKey, replay)
-		} else {
-			ds.webhookReplays.admitted(replay, fid)
-		}
-	}
-	if err != nil {
-		return "", err
+	name, fid, err := ds.spoolWebhook(ctx, tr, req, at, presented)
+	if err != nil || name == "" {
+		return fid, err
 	}
 	switch fire {
 	case webhookFireDetached:
@@ -261,7 +243,7 @@ func (s *service) webhookTarget(ctx context.Context, authority, triggerID, key s
 		}
 		return nil, nil, err
 	}
-	if !tr.Webhook || !tr.Enabled || !tr.runnable() {
+	if !tr.Webhook || !tr.Enabled || !tr.runnable() || (s.requireWebhookAuth && !tr.hasWebhookAuth()) {
 		return nil, nil, errWebhookRefused
 	}
 	if tr.WebhookKey != "" && !substrate.WebhookGranted(ctx, repo.ID, triggerID) &&
@@ -285,15 +267,14 @@ func (s *service) webhookTarget(ctx context.Context, authority, triggerID, key s
 // inside it, beside the park (recordWebhook), so the drain waits on the
 // changelog lock once. after is the changelog head when the request was
 // spooled: the transaction refuses with errWebhookRecorded when an entry
-// above it already names the fire id. verified says the door checked the
-// trigger's declared signature before it spooled the request.
-func (ds *dataset) admitWebhook(ctx context.Context, triggerID string, declared map[string]bool, req substrate.WebhookRequest, fid string, at time.Time, after int64, verified bool) (foldFailure, error) {
+// above it already names the fire id.
+func (ds *dataset) admitWebhook(ctx context.Context, entry spooledWebhook) (foldFailure, error) {
 	blobs := ds.stageBlobs(actorWebhook)
-	row, err := ds.stageWebhook(ctx, declared, req, fid, at, verified, blobs)
+	row, err := ds.stageWebhook(ctx, entry.declaredSet(), entry.Request.webhookRequest(), entry.webhookAdmission, entry.ReceivedAt, blobs)
 	if err != nil {
 		return foldFailure{}, err
 	}
-	return ds.recordWebhook(ctx, triggerID, row, blobs, after)
+	return ds.recordWebhook(ctx, entry.Trigger, row, blobs, entry.After)
 }
 
 // recordWebhook is admitWebhook's transaction: the staged blobs' manifests,
@@ -313,6 +294,11 @@ func (ds *dataset) recordWebhook(ctx context.Context, triggerID string, row fold
 		}
 		if recorded {
 			return errWebhookRecorded
+		}
+		if strings.HasPrefix(row.FireID, signedWebhookPrefix) {
+			if err := t.rememberSignedWebhook(row.FireID, row.ParkedAt); err != nil {
+				return err
+			}
 		}
 		// The manifests append before the seq is reserved: the delivery
 		// entry has to be the transaction's last.
@@ -339,17 +325,20 @@ func (ds *dataset) recordWebhook(ctx context.Context, triggerID string, row fold
 // staged into the blob store and the pending row built around their digests.
 // It writes nothing to the changelog, so a process that stops after it
 // leaves only objects no manifest names, for the orphan sweep.
-func (ds *dataset) stageWebhook(ctx context.Context, declared map[string]bool, req substrate.WebhookRequest, fid string, at time.Time, verified bool, blobs blobSpool) (foldFailure, error) {
+func (ds *dataset) stageWebhook(ctx context.Context, declared map[string]bool, req substrate.WebhookRequest, admission webhookAdmission, at time.Time, blobs blobSpool) (foldFailure, error) {
 	parts, err := ds.spoolWebhookParts(ctx, blobs, req.Parts)
 	if err != nil {
 		return foldFailure{}, err
 	}
-	envelope := webhookFireEnvelope(fid, at, ds.Repository().Authority, req, parts, verified)
+	envelope := webhookFireEnvelope(admission.FireID, at, ds.Repository().Authority, req, parts, admission.SignatureVerified)
+	if admission.Authenticated {
+		envelope[webhookAuthenticated] = true
+	}
 	payload, err := ds.parkedEnvelope(ctx, envelope, declared, blobs)
 	if err != nil {
 		return foldFailure{}, err
 	}
-	return foldFailure{FireID: fid, LastError: pendingWebhookError, ParkedAt: at, Payload: payload}, nil
+	return foldFailure{FireID: admission.FireID, LastError: pendingWebhookError, ParkedAt: at, Payload: payload}, nil
 }
 
 // webhookFireEnvelope is the envelope a public webhook request is delivered
@@ -634,6 +623,26 @@ func (ds *dataset) deliveryBehalf(ctx context.Context, seq int64) (context.Conte
 	return substrate.WithOnBehalfOf(ctx, key), nil
 }
 
+// webhookAuthenticated marks a request admitted with a key, an app grant
+// in place of a key, or a fresh signed timestamp. Only the door supplies
+// the mark. A trigger keyed later cannot vouch for earlier requests.
+const webhookAuthenticated = "webhookAuthenticated"
+
+var errWebhookUnauthenticated = errors.New("webhook delivery blocked: this server requires an authenticated trigger and proof of authentication at receipt")
+
+// A stored fire can outlive its trigger's source or predate the admission
+// proof. Identify a public delivery by its fire id even if the payload is
+// missing. A wake is authenticated separately and carries no request.
+func (ds *dataset) checkStoredWebhook(ctx context.Context, tr *trigger, fid string, envelope map[string]any, failure int64) error {
+	if ds.svc.requireWebhookAuth && (strings.HasPrefix(fid, webhookFirePrefix) || envelope["request"] != nil) {
+		req, _ := envelope["request"].(map[string]any)
+		if req == nil || !tr.Webhook || !tr.hasWebhookAuth() || envelope[webhookAuthenticated] != true {
+			return errWebhookUnauthenticated
+		}
+	}
+	return ds.checkStoredWebhookSignature(ctx, tr, envelope, failure)
+}
+
 // fireEnvelope is the envelope a fire delivers: the one the caller built (a
 // webhook delivery carrying its request) or, absent that, the bare fire. A
 // parked envelope (parkedEnvelope) comes back with its body referenced, and
@@ -646,6 +655,12 @@ func (ds *dataset) fireEnvelope(ctx context.Context, envelope map[string]any, fi
 	authority := ds.Repository().Authority
 	if envelope == nil {
 		return runner.FireEnvelope(fid, at, authority), nil
+	}
+	// The admission proof is internal to the ledger. Preserve it on the
+	// original envelope for another attempt of this same fire.
+	if _, ok := envelope[webhookAuthenticated]; ok {
+		envelope = maps.Clone(envelope)
+		delete(envelope, webhookAuthenticated)
 	}
 	repo, _ := envelope["repository"].(map[string]any)
 	if repo == nil {

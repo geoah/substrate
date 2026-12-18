@@ -53,7 +53,7 @@ func (s *service) manifestIdentities(ctx context.Context, repository, only strin
 		}
 		out = append(out, changelogfile.ManifestIdentity{
 			ID: r.ID, Name: r.Name, DEK: r.DEK, DEKKeyID: r.DEKKeyID, Hash: r.Hash, TOTP: r.TOTP,
-			CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+			CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, SeenRelease: r.SeenRelease,
 		})
 	}
 	return out, rows.Err()
@@ -74,7 +74,7 @@ func identitiesPrint(ids []changelogfile.ManifestIdentity) (string, error) {
 func identityRowOf(p changelogfile.ManifestIdentity) identityRow {
 	return identityRow{
 		ID: p.ID, Name: p.Name, DEK: p.DEK, DEKKeyID: p.DEKKeyID, Hash: p.Hash, TOTP: p.TOTP,
-		CreatedAt: p.CreatedAt.UTC(), UpdatedAt: p.UpdatedAt.UTC(),
+		CreatedAt: p.CreatedAt.UTC(), UpdatedAt: p.UpdatedAt.UTC(), SeenRelease: p.SeenRelease,
 	}
 }
 
@@ -140,7 +140,15 @@ func (s *service) restoreIdentities(ctx context.Context, tx *sql.Tx, m changelog
 		}
 		switch {
 		case held != nil:
-			if !s.restoredCopy(row.ID, *held) || !row.UpdatedAt.After(*held) {
+			if !s.restoredCopy(row.ID, *held) {
+				continue
+			}
+			// The copy with the latest factors need not be the one with
+			// the latest acknowledgement.
+			if err := advanceSeenRelease(ctx, tx, row.ID, row.SeenRelease); err != nil {
+				return nil, err
+			}
+			if !row.UpdatedAt.After(*held) {
 				continue
 			}
 			// A later copy of a person this process restored: the factors and
@@ -157,9 +165,9 @@ func (s *service) restoreIdentities(ctx context.Context, tx *sql.Tx, m changelog
 			continue
 		default:
 			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO identities (id, name, dek, dek_key_id, password, totp, created_at, updated_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-				row.ID, row.Name, row.DEK, nullString(row.DEKKeyID), row.Hash, row.TOTP, row.CreatedAt, row.UpdatedAt); err != nil {
+				INSERT INTO identities (id, name, dek, dek_key_id, password, totp, created_at, updated_at, seen_release)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+				row.ID, row.Name, row.DEK, nullString(row.DEKKeyID), row.Hash, row.TOTP, row.CreatedAt, row.UpdatedAt, row.SeenRelease); err != nil {
 				return nil, fmt.Errorf("restore person %s: %w", row.Name, err)
 			}
 		}

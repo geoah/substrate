@@ -90,8 +90,9 @@ type TriggerStatus struct {
 	// under the cap, the cap is raised or the allowance resets delivers it.
 	// Absent while the trigger is not held.
 	Held string `json:"held,omitempty"`
-	// Error names a trigger the dispatcher cannot run: an unparseable row or
-	// a callable that no longer resolves.
+	// Error reports a trigger that cannot receive deliveries because the
+	// row cannot be parsed, the callable is unavailable or a webhook
+	// does not meet the host's authentication policy.
 	Error string `json:"error,omitempty"`
 	// Health is `failing` while the trigger's `trigger.failing/<id>` alert
 	// (a core/alert record) is open, and `ok` otherwise. The dispatcher opens

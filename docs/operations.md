@@ -158,6 +158,85 @@ pool to close. Docker's default stop timeout is 10 s, after which it sends
 `SIGKILL`, so `compose.yaml` sets `stop_grace_period: 30s`. Kubernetes'
 default `terminationGracePeriodSeconds` is 30.
 
+## Deploy the console and Substrate Apps
+
+The server image includes the **console** at `/` and the API on the same
+port. **Substrate Apps** is the optional OpenUI builder. It runs on a
+separate origin and connects to a server the user chooses. You can run the
+console alone or add Apps later without moving any data.
+
+### Console
+
+Start with [compose.yaml](../compose.yaml). It provisions Postgres and the
+server, keeps the data and credential key in named volumes, and publishes
+the server on `127.0.0.1:8080`. The image sets `WEB_DIR=/web`. Leave it set
+so the console can handle sign-in and app approvals.
+
+For a public deployment, replace the example host and set these values in
+the Compose environment before starting the server:
+
+```dotenv
+SUBSTRATE_PUBLIC_URL=https://substrate.example.com
+SUBSTRATE_CONSOLE_URL=https://substrate.example.com
+SUBSTRATE_OAUTH_CALLBACK_URL=https://substrate.example.com/api/v1/oauth/callback
+SUBSTRATE_INSECURE_DISABLE_TOTP=false
+```
+
+Set a private `SUBSTRATE_INVITE_CODE` to restrict registration. Without it
+anyone can register. Choose a strong `POSTGRES_PASSWORD` before the first
+boot and [back up](#backups) the credential key separately from the data.
+Run `docker compose up -d --build` from the repository root, or use the
+[published server image](#the-published-image). Follow
+[TLS and the reverse proxy](#tls-and-the-reverse-proxy) to send the whole
+host to port 8080. Open `https://substrate.example.com/` to sign in.
+
+### Substrate Apps
+
+Use a second hostname such as `apps.example.com`. The Apps image serves
+static files and a [client document](apps.md#publish-a-client-id-metadata-document). The browser
+talks directly to the API. The container needs no database, volume, API
+key or server token. Each app the user builds lives in their repository.
+
+`ghcr.io/geoah/substrate-apps` follows the server's green builds of `main`
+for Linux on amd64 and arm64. Choose a published `main-<sha12>` tag for a
+repeatable deployment. The example uses the moving `latest` tag. The Apps
+image has no release version tags.
+
+```bash
+docker run -d --name substrate-apps --restart unless-stopped \
+  --read-only --cap-drop=ALL -p 127.0.0.1:5181:8080 \
+  -e SUBSTRATE_WEB_URL=https://apps.example.com/ \
+  ghcr.io/geoah/substrate-apps:latest
+```
+
+To build locally, run `docker build --target apps -t substrate-apps:local .`
+at the repository root and substitute `substrate-apps:local` in that command.
+The container reads `SUBSTRATE_WEB_URL` at startup. Use the Apps HTTPS
+origin with a trailing slash and no subpath. Keep the console and provider
+callback URLs on the server host.
+
+Add a second site to the proxy on the same machine:
+
+```caddyfile
+apps.example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:5181
+}
+```
+
+Check `curl -fsS https://apps.example.com/client.json`. The server must be
+able to fetch it directly over HTTPS at a public address, without a
+redirect or proxy sign-in. Expect `client_id` to be
+`https://apps.example.com/client.json` and the only redirect to be
+`https://apps.example.com/`.
+
+Open the Apps URL, connect to `https://substrate.example.com` and check the
+host on the console's approval page. Only approve a host you trust with
+[full repository access](apps.md#full-access). Choose **Install** in Apps
+to set up `~/apps`. Building from a prompt needs a configured AI provider
+in the console's **Providers** page. For a loopback-only setup, see the
+[local Apps instructions](../apps/apps/web/README.md#run-it).
+
 ## Configuration
 
 There is no settings surface: configuration is the environment, read once at
@@ -190,6 +269,7 @@ boot.
 | `SUBSTRATE_CONVERSION_CEILING` | `10000`                                | The most live records one declaration change (a vocabulary apply, a provider upgrade, the boot upgrade) may rewrite in its transaction ([vocabulary evolution](vocabulary.md#backfilling-and-remapping)). A plan above it is refused and the previews list the refusal; `0` removes the ceiling. |
 | `SUBSTRATE_ORPHAN_GRACE`       | — (unset: nothing is collected)        | Turns the GC sweep's **orphan collection** on, and sets the window a marked record waits out first (`168h`, `720h`). A mapping target with no live source, nothing above the machine tier holding a property, and nothing live pointing at it is tombstoned once its mark is older than this. Unset or `0` collects nothing, which is the default: the mark is derived either way and `filter.orphaned` lists it. See [collecting orphaned mapping targets](#collecting-orphaned-mapping-targets). |
 | `SUBSTRATE_TRIGGER_INTERVAL`   | `5s`                                   | How often the trigger dispatcher checks every repository for a delivery due, so the longest a record write waits for the trigger it fires. Each tick lists the repositories and runs one pass per idle repository, at most eight passes at once; a host with many repositories may want a slower tick, a test suite that waits on deliveries a faster one. Zero or negative refuses the boot, naming the variable. |
+| `SUBSTRATE_REQUIRE_WEBHOOK_AUTH` | `false` | Set to `true` on a hosted server. Every enabled webhook trigger needs a key or a timestamped signature. Webhook keys must travel in the Authorization header. See [webhook authentication](#webhook-authentication). |
 | `SUBSTRATE_TRIGGER_LANE_WORKERS` | `4`                                  | How many due schedule fires one repository's dispatcher pass runs at once, each of a different trigger, so syncs due at the same minute start together instead of one after another. Every delivery the dispatcher runs also holds one of 16 process-wide slots, so raising this does not raise what the process runs at once ([what happens at boot](#what-happens-at-boot)). `1` fires one schedule at a time; below `1` or above `16` refuses the boot, naming the variable. |
 | `SUBSTRATE_REQUESTS_PER_PERSON` | `100`                                | How many requests a second one person may send once their token is read, sustained; past it, and past the burst below, a request answers `429 rate_limited` with a `Retry-After`. A person is a repository's sign-in. The default sits far above what a person in the console or an app syncing a device sends, and bounds a script left running in a loop. A watch counts once, when it opens, and a call to the [MCP door](mcp.md) once, whatever its tool asks of the API. A person's requests to manage their tokens (`/tokens`) with a token of their own are paced by a second allowance of the same size, which no app's token reaches, so an app that spent its person's requests cannot keep its person from revoking it. The sign-in door, and every route that takes the factors instead of a token, has its own pacing. `0` paces nothing; a negative value refuses the boot, naming the variable. |
 | `SUBSTRATE_REQUEST_BURST_PER_PERSON` | `500`                           | How many requests one person may send at once before `SUBSTRATE_REQUESTS_PER_PERSON` paces them: five seconds of the default rate, so a page that loads many things at once is not paced. At least `1` beside a positive rate; a lower value refuses the boot, naming the variable. |
@@ -219,6 +299,48 @@ boot.
 `SUBSTRATE_CREDENTIAL_KEY` is the one that must be backed up apart from the
 archive: without it, sealed material is unreadable
 ([backups](#backups)).
+
+## Webhook authentication
+
+Set `SUBSTRATE_REQUIRE_WEBHOOK_AUTH=true` on a hosted server. Before the
+restart, move senders to [timestamped signatures](functions.md#webhook-signatures)
+where possible. Otherwise set a random `source.webhook.key` on the trigger
+and send it as `Authorization: Bearer <key>` over HTTPS. An approved app can
+supply its [scoped bearer](apps.md#deliver-to-a-webhook) in place of that
+key. The server refuses keys in paths and query strings. Check senders
+that only take a URL. For the [Slack Socket Mode bridge](../cmd/slack-socket/README.md),
+move the key from the URL to `SUBSTRATE_WEBHOOK_KEY`. Rotate keys that may
+have reached URL logs.
+
+The policy applies to every repository. A write, sample import or package
+upgrade that would leave a trigger enabled without a key or a timestamped
+signature is refused. A body-only signature needs a key too. Existing
+records, including restored ones, keep their settings. At repository open,
+look for `webhook blocked by SUBSTRATE_REQUIRE_WEBHOOK_AUTH` in the server
+log. Each warning names the repository id and trigger id. Owners can
+check the error column of `substratectl trigger status`. The endpoint
+answers `404` until the owner protects it. Disable unused triggers.
+
+Drain outstanding requests before switching if you trust their admission.
+While the policy is on, a queued request needs proof that the server
+authenticated it on receipt. Older binaries did not record that proof.
+Such requests park before the callable runs, even after a trigger edit or
+a retry. Inspect the parked deliveries, forget obsolete ones and have the
+sender submit fresh requests where needed. An authenticated wake carries
+no public request and remains available. Turning the policy off or rolling
+back can reopen existing endpoints and allow old requests to run again.
+
+The server recognizes repeats of a timestamped signature across restarts
+with the same database and data root. It cannot recover receipts for
+requests admitted by an older version that kept them in memory. A restore
+into an empty database also loses the receipts of drained requests. On
+that first upgrade or after a restore, keep webhook ingress closed through
+the remaining signature window or rotate the signing secrets before
+accepting requests. Key-only requests and signatures without a
+timestamp have no such window. Deduplicate by a provider event id in the
+authenticated body before performing external work. Even a valid signature
+leaves the content untrusted. Limit the callable's grants and require
+approval for sensitive actions.
 
 ## The repository directory
 
@@ -1962,8 +2084,9 @@ next repository each tick, until a repository's batch applies nothing or fails
 (a 429 included: the next tick resumes) or 50 seconds have passed, and packs a
 batch's text into as few embeddings requests as 256 inputs and 250,000 bytes
 each allow, so a backlog drains at the endpoint's speed. The GC sweep
-also drops `idempotency_keys` rows past their 24 hour retention
-([idempotency and retries](api.md#idempotency-and-retries)), and collects
+also drops expired `idempotency_keys` rows, after 24 hours for
+[API requests](api.md#idempotency-and-retries) and just over two hours for
+[signed webhook receipts](functions.md#webhook-signatures), and collects
 orphaned mapping targets where the deployment asked for it
 ([below](#collecting-orphaned-mapping-targets)). Each enumerates
 repositories and opens each one through the same row-level-security-bound pool
@@ -2224,6 +2347,7 @@ that serves no repository stops.
 | Command | What tells it | What it does |
 | --- | --- | --- |
 | `database reclaim --apply` | it takes the database writer lock and every repository lease without opening any repository | refuses beside a running writer and rewrites only the selected tables |
+| [`user quarantine --all`](#quarantine-after-a-restore) | it opens as the database's writer | refuses beside a running writer or with any repository set aside |
 | `repository rebuild`, `repository compact`, `repository apply-retention`, `repository reindex`, `repository rotate-generation`, the `archive` commands, and a `user reset` that writes a person's actor | it opens as the writer, and its start takes the database's writer lock before it keys, checks or imports any repository: the server holds it, so it refuses there; a server of a release before the lock holds only the leases, and the first one the command meets refuses it | beside a running server it refuses having written to no repository, whatever repository it names, a set-aside one included, and the refusal names the holder; with the server stopped, its own start decides again and refuses a repository it finds damaged, as the server does |
 | an import or a restore | it happens at a start, the server's or a writer command's | the same as above |
 | `repository reembed` | it opens read-only beside the server and runs no start, so it reads the leases before it writes its queue rows | refuses a repository the running server holds no lease of while it holds others' (`set aside`), and writes no queue row for it |
@@ -2842,6 +2966,12 @@ than restoring a dump. With `SUBSTRATE_ARCHIVE=off` there is no archive, and
 the backup is Postgres's own, a dump or a continuous copy of its WAL, taken with
 the data root's `repositories/`, where the blob bytes are and nowhere else.
 
+**Before starting the server**, check the recovery point against a separately
+protected record of revocations, factor changes, access changes, disconnections
+and deletions. If access may have changed, follow
+[quarantine after a restore](#quarantine-after-a-restore) first. The server
+can run scheduled work even with its listener closed to clients.
+
 **Restore.** Stop the server. Put each repository's archive,
 `repositories/<id>/` whole, into the archive the server reads (an export
 extracts straight into a directory archive), set the same
@@ -2915,6 +3045,76 @@ host's `SUBSTRATE_CREDENTIAL_KEY` does not open (below). Move
 `repositories/<id>/` out of the archive, or restore it from an older copy,
 and restart
 ([a repository set aside at start-up](#a-repository-set-aside-at-start-up)).
+
+### Quarantine after a restore
+
+Use `substratectl user quarantine --all` on an isolated recovery copy when
+you cannot establish that the saved sign-ins and tokens are still current.
+A normal restore keeps both. **This command invalidates access across the
+entire database**, including accounts already there. Never point it at a
+shared database holding accounts you intend to keep active.
+
+1. Keep the server stopped. Block ingress and outbound connections to
+   providers, relays and webhook destinations. Set `SUBSTRATE_PUSH=false`.
+   Work on copies of the database, data root and archive. Check backup
+   encryption, access and retention separately and keep the credential key
+   apart from the backup.
+2. Compare repository ids with the independent record. Exclude deleted
+   repositories from **every** restore source, including the archive a
+   later start will read. If a dump contains one, keep the copy isolated
+   until you can reconcile it or restore only approved repositories into
+   a fresh database. Check each identity's memberships and roles across
+   all its repositories before giving that person access.
+3. Set `DATABASE_URL`, `SUBSTRATE_DATA_ROOT`, `SUBSTRATE_ARCHIVE` and
+   `SUBSTRATE_CREDENTIAL_KEY` for the recovery copy. Run the following with
+   the server still stopped. The first command runs the writer's boot check
+   and can restore the staged archives directly. It starts no dispatcher.
+
+   ```sh
+   substratectl user quarantine --all
+   substratectl repository list
+   substratectl repository verify ada.example.com
+   ```
+
+   Check the counts and inventory and verify every repository. For a dump
+   also run `repository rotate-generation` per repository. The quarantine
+   commits once per repository and once per identity. **On error, stay
+   offline**, fix the cause and repeat it before issuing any new factors.
+   An unreadable archive listing, a deferred restore or a repository set
+   aside needs attention. Repeat after importing another copy. A new run
+   also invalidates any intervening resets and tokens.
+4. Verify each person independently of the backup. Run
+   `substratectl user reset ada.example.com` for each approved sign-in
+   and deliver the new password and TOTP enrollment out of band. Other
+   identities stay reserved and inaccessible. Reissue personal tokens
+   and approve apps again as needed.
+5. **Connected services need separate review.** Quarantine leaves provider
+   accounts, OAuth grants, API keys, MCP connections, scheduled work and
+   queued webhooks in the copy. A restored account can say `connected`
+   after it was disconnected elsewhere. Let pending OAuth flows in a dump
+   expire before reopening callbacks. Revoke old grants and rotate keys
+   at the services, check pending work and webhook secrets, and authorize
+   approved connections afresh. If that cannot be established, keep the
+   copy isolated or [restore without the credential key](#restore-without-the-credential-key)
+   and quarantine that restore too. Starting the server can dispatch work.
+   Allow traffic only after reconciling access and destinations.
+
+The command replaces both factors with random values it discards. It ends
+all live Substrate tokens, including app grants and tokens of people absent
+from an export, through the changelog. A rebuild or a later `user reset`
+keeps those tokens revoked. Older backups and exports remain unchanged.
+Keep the independent record outside the restore and take a new backup after
+recovery.
+
+**Recovery drill.** Use disposable repositories, test identities and a mock
+provider. Take a backup, then revoke a token, change a password, disconnect
+the provider and delete a second repository. Record those changes separately.
+Restore from the backup using the steps above. Confirm the deleted repository
+is absent by id and the mock receives no work. After an isolated restart,
+check that the old token and old password with a fresh code from the old
+enrollment both fail. Verify that only the reset person can sign in with
+new factors and their new token works. Repeat the old-token check after a
+rebuild. A failed check keeps the copy offline.
 
 ### Restore without the credential key
 
@@ -3206,7 +3406,8 @@ and `user reset` writes a person's sign-in, which no repository holds.
 **With the server stopped.** `database reclaim --apply` takes the writer
 locks without opening a repository. `repository apply-retention`,
 `repository rebuild`, `repository compact`, `repository reindex` and
-`repository rotate-generation` open the
+`repository rotate-generation`, as well as
+[`user quarantine --all`](#quarantine-after-a-restore), open the
 repository as its writer, and a running server holds its
 [writer lease](#one-writer-per-repository-and-a-second-is-refused): the
 command refuses, naming the lease, until the server is stopped. Opening as

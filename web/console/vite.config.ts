@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { readFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import tailwindcss from "@tailwindcss/vite"
@@ -24,7 +25,35 @@ const authTarget = {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    // Ship the reviewed user notes alongside the console. The server reads
+    // them at boot so even an older bundled console sees the server's changes.
+    {
+      name: "server-release-notes",
+      apply: "build",
+      generateBundle() {
+        const file = path.resolve(
+          import.meta.dirname,
+          "../../release-notes.json"
+        )
+        // Source references, input hashes and omissions are for review only.
+        this.emitFile({
+          type: "asset",
+          fileName: "release-notes.json",
+          source: JSON.stringify(JSON.parse(readFileSync(file, "utf8")), [
+            "version",
+            "date",
+            "added",
+            "fixed",
+            "scope",
+            "text",
+          ]),
+        })
+      },
+    },
+  ],
   build: {
     rolldownOptions: {
       output: {
@@ -65,6 +94,7 @@ export default defineConfig({
       "/password": authTarget,
       "/totp": authTarget,
       "/tokens": authTarget,
+      "/identity": authTarget,
     },
   },
   test: {

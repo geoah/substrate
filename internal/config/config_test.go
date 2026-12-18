@@ -467,3 +467,24 @@ func TestTrustedProxyPrefixes(t *testing.T) {
 		t.Fatalf("a hostname entry = %v, want a refusal naming it", err)
 	}
 }
+
+func TestRequireWebhookAuthIsOptIn(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/substrate")
+	t.Setenv("SUBSTRATE_DATA_ROOT", t.TempDir())
+	const variable = "SUBSTRATE_REQUIRE_WEBHOOK_AUTH"
+	t.Setenv(variable, "")
+	if err := os.Unsetenv(variable); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := Load(); err != nil || c.RequireWebhookAuth {
+		t.Fatalf("unset: required = %t, err = %v", c.RequireWebhookAuth, err)
+	}
+	t.Setenv(variable, "true")
+	if c, err := Load(); err != nil || !c.RequireWebhookAuth {
+		t.Fatalf("enabled: required = %t, err = %v", c.RequireWebhookAuth, err)
+	}
+	t.Setenv(variable, "invalid")
+	if _, err := Load(); err == nil {
+		t.Fatal("invalid webhook policy accepted")
+	}
+}
