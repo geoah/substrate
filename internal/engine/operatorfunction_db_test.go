@@ -700,6 +700,12 @@ func heldText(t *testing.T, ds *dataset, triggerID string) string {
 	}
 	for _, st := range statuses {
 		if st.ID == triggerID {
+			if st.Held != "" && (st.LimitKind != substrate.LimitRepositorySpend || !strings.HasSuffix(st.RetryAt, "T00:00:00Z")) {
+				t.Fatalf("held trigger has the wrong limit: %+v", st.AllowanceLimit)
+			}
+			if st.Held == "" && st.AllowanceLimit != (substrate.AllowanceLimit{}) {
+				t.Fatalf("resumed trigger kept an old limit: %+v", st.AllowanceLimit)
+			}
 			return st.Held
 		}
 	}

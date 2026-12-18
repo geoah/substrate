@@ -80,23 +80,43 @@ type operatorReservation struct {
 	release func()
 }
 
-// allowanceRefusal is the error a call past the allowance answers.
-func (ds *dataset) allowanceRefusal(used, limit float64, resets time.Time) error {
-	return fmt.Errorf("%w: %s", substrate.ErrAllowance, ds.allowanceDetail(used, limit, resets))
+// A spendHold keeps the human explanation beside its classification until
+// dispatch decides whether to wait or return the refusal to a caller.
+type spendHold struct {
+	text  string
+	limit substrate.AllowanceLimit
 }
 
-// allowanceDetail names the site, what is left of today's allowance in whole
-// cents rounded down, when it resets and the way out. Calls still running
-// count at their ceiling, so "used up" can come back as the day's calls
-// settle. It opens with allowancePrefix, which is how a hold's text is told
-// from the person's own cap.
-func (ds *dataset) allowanceDetail(used, limit float64, resets time.Time) string {
+func (h spendHold) refusal() error {
+	if h.text == "" {
+		return nil
+	}
+	if h.limit.LimitKind == "" {
+		return spendRefusal(h.text)
+	}
+	return &substrate.AllowanceError{AllowanceLimit: h.limit, Message: h.text}
+}
+
+func dailyHold(kind, text string, reset time.Time) spendHold {
+	return spendHold{text: text, limit: substrate.AllowanceLimit{
+		LimitKind: kind, RetryAt: reset.UTC().Format(time.RFC3339),
+	}}
+}
+
+const allowancePrefix = "today's allowance from "
+
+// Pending calls count at their ceiling. Settlement may free room sooner.
+func (ds *dataset) repositoryHold(used, limit float64, resets time.Time) spendHold {
+	if limit == 0 {
+		return ds.pausedHold()
+	}
 	state := "is used up"
 	if left := int64(math.Floor(limit - used + allowanceEpsilon)); left > 0 {
 		state = fmt.Sprintf("has %d of %d cents left, not enough for the next call", left, int64(limit))
 	}
-	return fmt.Sprintf("%s%s %s; it resets at %s UTC; add your own key to keep going",
-		allowancePrefix, ds.siteName(), state, resets.UTC().Format("15:04"))
+	text := fmt.Sprintf(allowancePrefix+"%s %s; it resets at %s UTC; add your own key to keep going",
+		ds.siteName(), state, resets.UTC().Format("15:04"))
+	return dailyHold(substrate.LimitRepositorySpend, text, resets)
 }
 
 // reserveOperator reserves ceiling cents for one operator-paid call of slot,
@@ -139,7 +159,7 @@ func (ds *dataset) reserveUsage(ctx context.Context, slot string, ceiling operat
 		return nil, err
 	}
 	if used+ceiling.cents > limit+allowanceEpsilon {
-		return nil, ds.allowanceRefusal(used, limit, dayEnd)
+		return nil, ds.repositoryHold(used, limit, dayEnd).refusal()
 	}
 	r := &operatorReservation{ceiling: ceiling}
 	if err := tx.QueryRowContext(ctx, `
@@ -153,12 +173,12 @@ func (ds *dataset) reserveUsage(ctx context.Context, slot string, ceiling operat
 		if err != nil {
 			return nil, err
 		}
-		if hold != "" {
-			return nil, allowanceHoldRefusal(hold)
+		if hold.text != "" {
+			return nil, hold.refusal()
 		}
 		if ds.svc.operatorActive.Add(1) > g.MaxConcurrent {
 			ds.svc.operatorActive.Add(-1)
-			return nil, allowanceHoldRefusal(ds.operatorBusyDetail())
+			return nil, ds.busyHold().refusal()
 		}
 		r.release = sync.OnceFunc(func() { ds.svc.operatorActive.Add(-1) })
 	}
@@ -391,24 +411,24 @@ func (p *embedProvider) operatorEmbed(ctx context.Context, texts []string) ([][]
 
 // --- holding a run before it starts --------------------------------------------
 
-// allowanceHold says why a root run of ag is held at the allowance, or ""
+// allowanceHold says why a root run of ag is held at the allowance, or an empty hold
 // when it may run. threadID is the thread the run continues, "" for a new
 // one, since an agent on runsOn keeps a continued thread on its own row. It
 // holds where the row the run takes is operator-served and the day's
 // spend leaves less than one completion at the most the agent's requests may
 // write. A run admitted here can still meet a refusal at a later call whose
 // prompt does not fit, which fails that run with the same words.
-func (ds *dataset) allowanceHold(ctx context.Context, ag *vocabulary.Agent, threadID string) (string, error) {
+func (ds *dataset) allowanceHold(ctx context.Context, ag *vocabulary.Agent, threadID string) (spendHold, error) {
 	if ds.svc.operatorDefaults == nil {
-		return "", nil
+		return spendHold{}, nil
 	}
 	id, model, err := ds.agentRowAndModel(ctx, ag, threadID)
 	if err != nil {
-		return "", err
+		return spendHold{}, err
 	}
 	entry, err := ds.operatorProviderRow(ctx, id)
 	if err != nil || entry == nil {
-		return "", err
+		return spendHold{}, err
 	}
 	pc := operatorProviderConfig(entry)
 	if model == "" {
@@ -417,7 +437,7 @@ func (ds *dataset) allowanceHold(ctx context.Context, ag *vocabulary.Agent, thre
 	params, err := mergeParams(entry.ID, entry.Defaults, ag.Params)
 	if err != nil {
 		// Dispatch refuses it with its own words.
-		return "", nil
+		return spendHold{}, nil
 	}
 	output := operatorMaxTokens(params.MaxTokens, entry.MaxOutputTokens)
 	return ds.callAllowanceHold(ctx, operatorUsage{
@@ -426,18 +446,18 @@ func (ds *dataset) allowanceHold(ctx context.Context, ag *vocabulary.Agent, thre
 	})
 }
 
-func (ds *dataset) callAllowanceHold(ctx context.Context, floor operatorUsage) (string, error) {
+func (ds *dataset) callAllowanceHold(ctx context.Context, floor operatorUsage) (spendHold, error) {
 	used, _, resets, err := ds.operatorSpendToday(ctx)
 	if err != nil {
-		return "", err
+		return spendHold{}, err
 	}
 	cents, err := ds.allowanceCents(ctx)
 	if err != nil {
-		return "", err
+		return spendHold{}, err
 	}
 	limit := float64(cents)
 	if used+floor.cents > limit+allowanceEpsilon {
-		return ds.allowanceDetail(used, limit, resets), nil
+		return ds.repositoryHold(used, limit, resets), nil
 	}
 	return ds.globalAllowanceHold(ctx, ds.db, resets.Add(-24*time.Hour), &floor)
 }
@@ -445,52 +465,64 @@ func (ds *dataset) callAllowanceHold(ctx context.Context, floor operatorUsage) (
 // globalAllowanceHold checks a proposed call at preflight (pending), or the totals
 // already including its reservation in the admitting transaction (nil).
 // Only the refusal travels to the caller, never the shared totals or limits.
-func (ds *dataset) globalAllowanceHold(ctx context.Context, q dbx, day time.Time, pending *operatorUsage) (string, error) {
+func (ds *dataset) globalAllowanceHold(ctx context.Context, q dbx, day time.Time, pending *operatorUsage) (spendHold, error) {
 	g := ds.svc.operatorDefaults.Budget.Global
 	if g == nil {
-		return "", nil
+		return spendHold{}, nil
+	}
+	if g.MaxConcurrent == 0 || g.RequestsPerDay == 0 {
+		return ds.pausedHold(), nil
 	}
 	if ds.svc.operatorActive.Load() >= g.MaxConcurrent {
-		return ds.operatorBusyDetail(), nil
+		return ds.busyHold(), nil
 	}
 	var extra operatorUsage
 	var requests int64
 	if pending != nil {
 		extra, requests = *pending, 1
 	}
-	var over bool
+	// Ask only which limits the call crosses. With no reservations today,
+	// preflight still has to check whether the first call fits.
+	var spend, calls, tokens bool
 	err := q.QueryRowContext(ctx, `
-		SELECT cents + $2::float8::numeric > $3::bigint OR requests > $4::bigint OR tokens > $5::bigint
+		SELECT cents + $2::float8::numeric > $3::bigint, requests > $4::bigint, tokens > $5::bigint
 		  FROM operator_usage_days WHERE day = $1::date`,
-		day.Format(time.DateOnly), extra.cents, g.CentsPerDay, g.RequestsPerDay-requests, g.TokensPerDay-extra.tokens).Scan(&over)
+		day.Format(time.DateOnly), extra.cents, g.CentsPerDay, g.RequestsPerDay-requests, g.TokensPerDay-extra.tokens).Scan(&spend, &calls, &tokens)
 	if pending != nil && errors.Is(err, sql.ErrNoRows) {
-		over = extra.cents > float64(g.CentsPerDay) || requests > g.RequestsPerDay || extra.tokens > g.TokensPerDay
+		spend = extra.cents > float64(g.CentsPerDay)
+		tokens = extra.tokens > g.TokensPerDay
 	} else if err != nil {
-		return "", fmt.Errorf("substrate/engine: read global operator usage: %w", err)
+		return spendHold{}, fmt.Errorf("substrate/engine: read global operator usage: %w", err)
 	}
-	if over {
-		return allowancePrefix + ds.siteName() + " cannot cover this call under the shared daily limit; it resets at 00:00 UTC; add your own key to keep going", nil
+	var kind, what string
+	switch {
+	case spend && g.CentsPerDay == 0, tokens && g.TokensPerDay == 0:
+		return ds.pausedHold(), nil
+	case spend:
+		kind, what = substrate.LimitSharedSpend, "spending"
+	case calls:
+		kind, what = substrate.LimitSharedRequests, "request"
+	case tokens:
+		kind, what = substrate.LimitSharedTokens, "token"
+	default:
+		return spendHold{}, nil
 	}
-	return "", nil
+	text := ds.siteName() + " cannot cover this call under the shared daily " + what + " limit. The limit resets at 00:00 UTC. You can add your own key to continue."
+	return dailyHold(kind, text, day.Add(24*time.Hour)), nil
 }
 
-func (ds *dataset) operatorBusyDetail() string {
-	if ds.svc.operatorDefaults.Budget.Global.MaxConcurrent == 0 {
-		return allowancePrefix + ds.siteName() + " is paused; add your own key to keep going"
+func (ds *dataset) pausedHold() spendHold {
+	return spendHold{
+		text:  ds.siteName() + " has paused coverage for this call. You can add your own key to continue.",
+		limit: substrate.AllowanceLimit{LimitKind: substrate.LimitPaused},
 	}
-	return allowancePrefix + ds.siteName() + " is at the concurrent call limit; retry shortly or add your own key"
 }
 
-// allowancePrefix opens every allowance text, so a hold's text is told from
-// the person's own cap, whose texts open with "spend cap".
-const allowancePrefix = "today's allowance from "
-
-// isAllowanceHold reports whether a hold's text is the allowance.
-func isAllowanceHold(text string) bool { return strings.HasPrefix(text, allowancePrefix) }
-
-// allowanceHoldRefusal is the error a root run held at the allowance answers.
-func allowanceHoldRefusal(text string) error {
-	return fmt.Errorf("%w: %s", substrate.ErrAllowance, text)
+func (ds *dataset) busyHold() spendHold {
+	return spendHold{
+		text:  ds.siteName() + " is at the concurrent call limit. Try again shortly.",
+		limit: substrate.AllowanceLimit{LimitKind: substrate.LimitConcurrent},
+	}
 }
 
 // isAllowance reports whether err is the allowance refusing a call.

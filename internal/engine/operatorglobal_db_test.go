@@ -217,7 +217,7 @@ func TestOperatorGlobalMigration(t *testing.T) {
 	if err := ensureRoles(ctx, raw); err != nil {
 		t.Fatal(err)
 	}
-	if err := MigrateThrough(ctx, dsn, 34); err != nil {
+	if err := MigrateThrough(ctx, dsn, 35); err != nil {
 		t.Fatal(err)
 	}
 	day := time.Now().UTC()
@@ -226,7 +226,7 @@ func TestOperatorGlobalMigration(t *testing.T) {
 		VALUES ('a', 'llm', $1, 6, 1, $1), ('b', 'speech', $1, 3, NULL, NULL), ('b', 'llm', $1, 0, 0, $1)`, day); err != nil {
 		t.Fatal(err)
 	}
-	if err := MigrateThrough(ctx, dsn, 35); err != nil {
+	if err := MigrateThrough(ctx, dsn, 36); err != nil {
 		t.Fatal(err)
 	}
 	app, err := openScoped(dsn, Scope{Repository: "a"}, roleApp)
@@ -290,4 +290,70 @@ func TestOperatorGlobalTokenBudgetSurvivesPriceChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	globalTotals(t, ds.db, day, firstCents, 2, limit)
+}
+
+func TestOperatorLimitPreflightMatchesReservation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	cfg := &operatordefaults.Config{Budget: operatordefaults.Budget{CentsPerDay: 100}}
+	ds := openInternalDataset(t, WithOperatorDefaults(cfg, "Example"))
+	now := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	ds.svc.operatorNow = func() time.Time { return now }
+	const reset = "2027-01-01T00:00:00Z"
+	for _, tc := range []struct {
+		name  string
+		max   operatordefaults.GlobalBudget
+		cost  operatorUsage
+		kind  string
+		retry string
+	}{
+		{"spend", operatordefaults.GlobalBudget{CentsPerDay: 1, RequestsPerDay: 5, TokensPerDay: 100, MaxConcurrent: 1}, operatorUsage{cents: 2}, substrate.LimitSharedSpend, reset},
+		{"tokens", operatordefaults.GlobalBudget{RequestsPerDay: 5, TokensPerDay: 1, MaxConcurrent: 1}, operatorUsage{tokens: 2}, substrate.LimitSharedTokens, reset},
+		{"requests paused", operatordefaults.GlobalBudget{MaxConcurrent: 1}, operatorUsage{}, substrate.LimitPaused, ""},
+		{"slots paused", operatordefaults.GlobalBudget{RequestsPerDay: 5}, operatorUsage{}, substrate.LimitPaused, ""},
+		{"paid calls paused", operatordefaults.GlobalBudget{RequestsPerDay: 5, MaxConcurrent: 1}, operatorUsage{cents: 1}, substrate.LimitPaused, ""},
+		{"token calls paused", operatordefaults.GlobalBudget{RequestsPerDay: 5, MaxConcurrent: 1}, operatorUsage{tokens: 1}, substrate.LimitPaused, ""},
+		{"repository", operatordefaults.GlobalBudget{RequestsPerDay: 5, MaxConcurrent: 1}, operatorUsage{cents: 101}, substrate.LimitRepositorySpend, reset},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg.Budget.Global = &tc.max
+			hold, err := ds.callAllowanceHold(ctx, tc.cost)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = ds.reserveUsage(ctx, substrate.SlotLLM, tc.cost)
+			for _, e := range []error{hold.refusal(), err} {
+				var r *substrate.AllowanceError
+				if !errors.As(e, &r) || !errors.Is(e, substrate.ErrGuard) || r.LimitKind != tc.kind || r.RetryAt != tc.retry || r.Message != hold.text {
+					t.Fatalf("limit = %+v, error = %v, want %q reset %q", hold, e, tc.kind, tc.retry)
+				}
+			}
+		})
+	}
+	if n := len(operatorLedger(t, ds)); n != 0 {
+		t.Fatalf("refusals left %d reservations", n)
+	}
+	cfg.Budget.Global = &operatordefaults.GlobalBudget{RequestsPerDay: 2, MaxConcurrent: 1}
+	first, err := ds.reserveOperator(ctx, substrate.SlotLLM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold, err := ds.callAllowanceHold(ctx, operatorUsage{})
+	if err != nil || hold.limit.LimitKind != substrate.LimitConcurrent || hold.limit.RetryAt != "" || strings.Contains(hold.text, "UTC") {
+		t.Fatalf("busy = %+v, %v", hold, err)
+	}
+	ds.settleOperator(ctx, first, 0)
+	second, err := ds.reserveOperator(ctx, substrate.SlotLLM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds.settleOperator(ctx, second, 0)
+	hold, err = ds.callAllowanceHold(ctx, operatorUsage{})
+	if err != nil || hold.limit.LimitKind != substrate.LimitSharedRequests || hold.limit.RetryAt != reset {
+		t.Fatalf("requests = %+v, %v", hold, err)
+	}
+	now = now.Add(time.Second)
+	if h, err := ds.callAllowanceHold(ctx, operatorUsage{}); err != nil || h.text != "" {
+		t.Fatalf("after midnight: %+v, %v", h, err)
+	}
 }

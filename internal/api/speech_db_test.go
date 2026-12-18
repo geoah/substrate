@@ -207,7 +207,8 @@ func TestSpeechChargesTheOperatorsAllowance(t *testing.T) {
 	before = calls.Load()
 	rec = env.do(t, http.MethodPost, "/api/v1/speech/sessions", env.token, map[string]any{"provider": "soniox"})
 	wantStatus(t, rec, http.StatusForbidden)
-	if p := decodeJSON[substrate.ErrorEnvelope](t, rec).Error; p.Code != codeGuard || p.Reason != substrate.ReasonQuota {
+	if p := decodeJSON[substrate.ErrorEnvelope](t, rec).Error; p.Code != codeGuard || p.Reason != substrate.ReasonQuota ||
+		p.LimitKind != substrate.LimitRepositorySpend || !strings.HasSuffix(p.RetryAt, "T00:00:00Z") {
 		t.Fatalf("refusal = %+v, want guard with quota", p)
 	}
 	if calls.Load() != before {
@@ -268,7 +269,8 @@ func TestSpeechGlobalRequestLimitIncludesFreeCalls(t *testing.T) {
 	wantStatus(t, env.transcribe(t, env.token, "?provider=openai", wav), http.StatusOK)
 	rec := env.transcribe(t, env.token, "?provider=openai", wav)
 	wantStatus(t, rec, http.StatusForbidden)
-	if p := decodeJSON[substrate.ErrorEnvelope](t, rec).Error; p.Code != codeGuard || p.Reason != substrate.ReasonQuota || strings.Contains(p.Message, "98765") {
+	if p := decodeJSON[substrate.ErrorEnvelope](t, rec).Error; p.Code != codeGuard || p.Reason != substrate.ReasonQuota ||
+		p.LimitKind != substrate.LimitSharedRequests || !strings.HasSuffix(p.RetryAt, "T00:00:00Z") || strings.Contains(p.Message, "98765") {
 		t.Fatalf("global refusal = %+v, want quota without shared amounts", p)
 	}
 	if calls.Load() != 1 || env.speechSpend(t) != 0 {

@@ -14,9 +14,11 @@ import {
   policiesForAgent,
   providerEndpoint,
   providerHasKey,
+  readAgentStream,
   stopThread,
   streamChat,
   TransportError,
+  TurnFailedError,
 } from "./agents"
 import type { AgentEvent } from "./agents"
 import { ApiError, type SubstrateRecord } from "./types"
@@ -94,6 +96,24 @@ describe("parseAgentEvent", () => {
     expect(ev?.kind).toBe("done")
     expect(ev?.result?.status).toBe("ok")
   })
+  it("reads allowance fields on a settled result and ignores non-string fields", () => {
+    const result = {
+      status: "error",
+      cause: "allowance_spent",
+      limitKind: "shared_tokens",
+      retryAt: "2026-12-19T00:00:00Z",
+    }
+    expect(
+      parseAgentEvent(JSON.stringify({ kind: "done", result }))?.result
+    ).toEqual(result)
+    expect(
+      parseAgentEvent('{"kind":"error","limitKind":5,"retryAt":null}')
+    ).toEqual({ kind: "error" })
+    expect(
+      parseAgentEvent('{"kind":"done","result":{"limitKind":{},"retryAt":5}}')
+        ?.result
+    ).toEqual({})
+  })
   it("reads a compacted event with its counts", () => {
     expect(
       parseAgentEvent('{"kind":"compacted","tokensBefore":180000,"covered":42}')
@@ -133,6 +153,32 @@ describe("parseAgentEvent", () => {
 
 describe("streamChat post-200 failures", () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  it("keeps the limit kind and reset through the stream's error callback", async () => {
+    const limit = {
+      limitKind: "repository_spend",
+      retryAt: "2026-12-19T00:00:00Z",
+    }
+    const error = {
+      kind: "error",
+      cause: "allowance_spent",
+      error: "refused",
+      ...limit,
+    }
+    const onError = vi.fn()
+    const onDone = vi.fn()
+    await readAgentStream(ndjson([JSON.stringify(error)]).body!, {
+      onEvent: vi.fn(),
+      onError,
+      onDone,
+    })
+    expect(onError.mock.calls[0][0]).toBeInstanceOf(TurnFailedError)
+    expect(onError.mock.calls[0][0]).toMatchObject({
+      turnCause: error.cause,
+      ...limit,
+    })
+    expect(onDone).not.toHaveBeenCalled()
+  })
 
   it("routes an error event to onError and never settles onDone", async () => {
     const r = await runStream([

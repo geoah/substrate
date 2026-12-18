@@ -61,6 +61,30 @@ describe("FailingBadge", () => {
     expect(container.textContent).toBe("")
   })
 
+  it("shows a hold separately from a failure and only for the page’s callables", () => {
+    renderBadge([
+      {
+        ...status("waiting", "ok"),
+        parked: 0,
+        held: "raw message",
+        limitKind: "shared_requests",
+        retryAt: "2099-12-19T00:00:00Z",
+      },
+      { ...status("cap", "ok"), held: "Owner’s cap reached" },
+      { ...status("unrelated", "ok"), callable: "other", held: "hidden" },
+      { ...status("cleared", "ok"), limitKind: "concurrent" },
+    ])
+    expect(screen.getAllByText("On hold")).toHaveLength(2)
+    expect(screen.getByText("waiting")).toBeTruthy()
+    expect(
+      screen.getByText(/shared daily request limit.*resets on/)
+    ).toBeTruthy()
+    expect(screen.getByText("Owner’s cap reached")).toBeTruthy()
+    expect(
+      screen.queryByText(/raw message|Failing|unrelated|cleared/)
+    ).toBeNull()
+  })
+
   it("shows the pill, how long it has failed and the trigger, each labeled", () => {
     const since = new Date(Date.now() - 3 * 60 * 60_000).toISOString()
     renderBadge([status("on-boom", "failing", since)])

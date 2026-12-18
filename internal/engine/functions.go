@@ -3812,12 +3812,14 @@ func (ds *dataset) TriggerStatuses(ctx context.Context) ([]substrate.TriggerStat
 		// The same check the dispatcher makes before it claims a delivery,
 		// so the status says held exactly when the next delivery would be.
 		if lt.Enabled && st.Error == "" {
+			var hold spendHold
 			switch {
 			case lt.Agent != nil:
-				st.Held, err = ds.spendHold(ctx, lt.Agent, "")
+				hold, err = ds.spendHold(ctx, lt.Agent, "")
 			case lt.Callable != nil:
-				st.Held, err = ds.functionAllowanceHold(ctx, lt.Callable)
+				hold, err = ds.functionAllowanceHold(ctx, lt.Callable)
 			}
+			st.Held, st.AllowanceLimit = hold.text, hold.limit
 			if err != nil {
 				return nil, err
 			}

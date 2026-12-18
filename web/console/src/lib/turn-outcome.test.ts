@@ -102,12 +102,74 @@ describe("turnOutcome", () => {
       title: "Anthropic does not offer this model to your key.",
       action: { kind: "provider", provider: "anthropic" },
     })
-    expect(turnOutcome(failed("allowance_spent"), "Moss")).toMatchObject({
-      title: "Today’s allowance is used up.",
-      detail: "It resets at midnight UTC.",
-      action: { kind: "provider", label: "Add your own key" },
+  })
+
+  it.each([
+    ["repository_spend", "this repository’s daily allowance"],
+    ["shared_spend", "shared daily spending limit"],
+    ["shared_requests", "shared daily request limit"],
+    ["shared_tokens", "shared daily token limit"],
+  ])("shows the reset of %s only while it is ahead", (limitKind, words) => {
+    const retryAt = "2026-12-19T00:00:00Z"
+    const run = failed("allowance_spent", { limitKind, retryAt })
+    const before = turnOutcome(run, "Moss", Date.parse(retryAt) - 1000)!
+    expect(before.title).toContain(words)
+    expect(before.detail).toMatch(/resets on .*2026/)
+    expect(before.action).toEqual({
+      kind: "provider",
+      label: "Add your own key",
+      provider: "anthropic",
+    })
+    expect(before.said).toBeUndefined()
+    expect(turnOutcome(run, "Moss", Date.parse(retryAt))).toMatchObject({
+      detail: "The daily limit has since reset.",
+      action: { kind: "continue", label: "Try again" },
     })
   })
+
+  it("distinguishes busy, paused and unknown limits without trusting prose or implying a reset", () => {
+    const refusal = (limitKind?: string) =>
+      turnOutcome(
+        failed("allowance_spent", {
+          limitKind,
+          reason: "99 of 100 shared calls, resets at midnight UTC",
+          retryAt: "2099-12-19T00:00:00Z",
+        }),
+        "Moss"
+      )!
+    expect(refusal("concurrent")).toMatchObject({
+      detail: "Try again shortly.",
+      action: { kind: "continue", label: "Try again" },
+    })
+    expect(refusal("paused")).toMatchObject({
+      title: "The operator has paused use of the shared keys.",
+      action: { kind: "provider", label: "Add your own key" },
+    })
+    for (const kind of [
+      "concurrent",
+      "paused",
+      "toString",
+      "new_limit",
+      undefined,
+    ]) {
+      expect(JSON.stringify(refusal(kind))).not.toMatch(/99|midnight|reset/i)
+    }
+    expect(refusal("new_limit")).toEqual(refusal())
+  })
+
+  it.each([undefined, "not a date", "2026-02-31T00:00:00Z", "2026-12-19"])(
+    "omits an absent or invalid reset (%s)",
+    (retryAt) => {
+      const outcome = turnOutcome(
+        failed("allowance_spent", {
+          limitKind: "shared_spend",
+          retryAt,
+        }),
+        "Moss"
+      )
+      expect(outcome?.detail).toBe("Try again later.")
+    }
+  )
 
   it("does not offer to try again what trying again cannot fix", () => {
     expect(turnOutcome(failed("context_too_long"), "Moss")?.action).toEqual({

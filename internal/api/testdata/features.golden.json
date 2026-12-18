@@ -27,7 +27,7 @@
   {
     "name": "errors",
     "stability": "stable",
-    "revision": 8,
+    "revision": 9,
     "routes": []
   },
   {
@@ -51,7 +51,7 @@
   {
     "name": "triggers",
     "stability": "stable",
-    "revision": 2,
+    "revision": 3,
     "routes": [
       "DELETE /api/v1/substrate.reamde.dev/core/trigger/{id}/parked/{fid}",
       "GET /api/v1/substrate.reamde.dev/core/trigger/status",
@@ -237,7 +237,7 @@
   {
     "name": "agents",
     "stability": "experimental",
-    "revision": 13,
+    "revision": 14,
     "routes": [
       "GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
       "POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
@@ -325,7 +325,7 @@
   {
     "name": "voice",
     "stability": "experimental",
-    "revision": 2,
+    "revision": 3,
     "routes": [
       "GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice",
       "GET /api/v1/voice",

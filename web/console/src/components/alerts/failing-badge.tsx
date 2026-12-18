@@ -1,14 +1,18 @@
 /** The failing badge (#879): on an agent's, a tool's or a provider's page,
  * beside its alerts, a "Failing" pill with how long it has failed and which
  * triggers, while any trigger that runs the page's callables reads
- * `failing`. Nothing renders while every one is healthy. */
+ * `failing`. A held delivery waits without failing or parking. */
 
 import { useQuery } from "@tanstack/react-query"
 
 import { Pill } from "@/components/identity/pill"
 import { triggerStatusesQueryOptions } from "@/lib/api/sync"
 import { relativeTime } from "@/lib/format"
-import { failingTriggersOf } from "@/lib/health"
+import {
+  failingTriggersOf,
+  triggerHold,
+  type FailingTriggers,
+} from "@/lib/health"
 import { cn } from "@/lib/utils"
 
 export function FailingBadge({
@@ -21,7 +25,39 @@ export function FailingBadge({
 }) {
   const statuses = useQuery(triggerStatusesQueryOptions)
   const failing = failingTriggersOf(statuses.data ?? [], callables)
-  if (!failing) return null
+  const held = (statuses.data ?? []).filter(
+    (s) => s.held && callables.includes(s.callable)
+  )
+  if (!failing && !held.length) return null
+  return (
+    <>
+      {held.map((s) => (
+        <div
+          key={s.id}
+          className={cn("mt-6 flex flex-col gap-1.5 text-[13px]", className)}
+        >
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <Pill tone="warn">On hold</Pill>
+            <dl className="flex min-w-0 gap-1">
+              <dt className="text-faint">Trigger</dt>
+              <dd className="font-mono break-all">{s.id}</dd>
+            </dl>
+          </div>
+          <p className="text-muted-foreground">{triggerHold(s)}</p>
+        </div>
+      ))}
+      {failing && <Failure failing={failing} className={className} />}
+    </>
+  )
+}
+
+function Failure({
+  failing,
+  className,
+}: {
+  failing: FailingTriggers
+  className?: string
+}) {
   const many = failing.triggers.length > 1
   return (
     <div

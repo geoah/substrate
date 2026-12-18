@@ -99,7 +99,8 @@ export function envelopeError(
     err?.problemDetails ?? [],
     retryAfter,
     err?.reason,
-    err?.repositories
+    err?.repositories,
+    err
   )
 }
 

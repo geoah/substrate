@@ -29,7 +29,8 @@ data:
   # Version 23 adds tool review choices for chat.
   # Version 24 adds per-session model, reasoning effort, environment, account
   # allowlist, and source-thread handoff metadata.
-  version: 24
+  # Version 25 records why an operator-paid turn was refused.
+  version: 25
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -205,6 +206,13 @@ data:
       description: which failure ended an error run, which budget an overbudget
         one, and what stopped a stopped one, from the engine's closed set;
         absent on a run that finished
+    limitKind:
+      type: string
+      fts: false
+      description: which operator limit prevented the turn from continuing
+    retryAt:
+      type: datetime
+      description: when the daily allowance resets, if the limit resets
     retryAfter:
       type: int
       description: the seconds the provider asked to wait before the run is
