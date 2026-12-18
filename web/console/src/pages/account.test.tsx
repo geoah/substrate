@@ -140,31 +140,6 @@ describe("AccountRows", () => {
     ).toBeUndefined()
   })
 
-  it("ends this sign-in when the server enforces password revocation", async () => {
-    navigate.mockReset()
-    fetchMock.mockResolvedValue(
-      jsonResponse(200, { identity: "geoah", signedOut: 2 })
-    )
-    renderRows()
-    const card = within(open("Change…", "Change your password"))
-    for (const [label, value] of [
-      ["Current password", "old-passphrase"],
-      ["Current code", "123456"],
-      ["New password", "hunter2hunter2"],
-      ["Confirm new password", "hunter2hunter2"],
-    ]) {
-      fireEvent.change(card.getByLabelText(label), { target: { value } })
-    }
-    fireEvent.click(card.getByRole("button", { name: "Change password" }))
-    await waitFor(() => expect(getToken()).toBeNull())
-    expect(navigate).toHaveBeenCalledWith({
-      to: "/login",
-      replace: true,
-      reloadDocument: true,
-      ignoreBlocker: true,
-    })
-  })
-
   it("re-enrolls TOTP in two proven steps", async () => {
     renderRows()
     const card = within(
@@ -261,6 +236,7 @@ describe("AccountRows", () => {
   it.each([
     { reason: "mandatory TOTP", required: true, signedOut: undefined },
     { reason: "server-enforced revocation", required: false, signedOut: 2 },
+    { reason: "no tokens left to revoke", required: false, signedOut: 0 },
   ])(
     "ends the local session after a password change with $reason",
     async ({ required, signedOut }) => {
