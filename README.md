@@ -48,6 +48,10 @@ That is the whole thing: Postgres, the API and the web console at
 substrate asks for no invite code and no second factor. Put an Anthropic key
 on the `anthropic` provider (the console's Providers page) and Moss answers.
 
+The server image includes the console. To let people build apps and
+dashboards over their records, run the optional Substrate Apps image on
+its own host. See [deploy the console and Substrate Apps](docs/operations.md#deploy-the-console-and-substrate-apps).
+
 Under the console, everything is a typed **record** in one **repository**,
 computed from a **changelog** every write appends to, in one order (a
 compaction later replaces what is past a kind's retention, and a permanent

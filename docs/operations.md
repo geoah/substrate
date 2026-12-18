@@ -158,6 +158,85 @@ pool to close. Docker's default stop timeout is 10 s, after which it sends
 `SIGKILL`, so `compose.yaml` sets `stop_grace_period: 30s`. Kubernetes'
 default `terminationGracePeriodSeconds` is 30.
 
+## Deploy the console and Substrate Apps
+
+The server image includes the **console** at `/` and the API on the same
+port. **Substrate Apps** is the optional OpenUI builder. It runs on a
+separate origin and connects to a server the user chooses. You can run the
+console alone or add Apps later without moving any data.
+
+### Console
+
+Start with [compose.yaml](../compose.yaml). It provisions Postgres and the
+server, keeps the data and credential key in named volumes, and publishes
+the server on `127.0.0.1:8080`. The image sets `WEB_DIR=/web`. Leave it set
+so the console can handle sign-in and app approvals.
+
+For a public deployment, replace the example host and set these values in
+the Compose environment before starting the server:
+
+```dotenv
+SUBSTRATE_PUBLIC_URL=https://substrate.example.com
+SUBSTRATE_CONSOLE_URL=https://substrate.example.com
+SUBSTRATE_OAUTH_CALLBACK_URL=https://substrate.example.com/api/v1/oauth/callback
+SUBSTRATE_INSECURE_DISABLE_TOTP=false
+```
+
+Set a private `SUBSTRATE_INVITE_CODE` to restrict registration. Without it
+anyone can register. Choose a strong `POSTGRES_PASSWORD` before the first
+boot and [back up](#backups) the credential key separately from the data.
+Run `docker compose up -d --build` from the repository root, or use the
+[published server image](#the-published-image). Follow
+[TLS and the reverse proxy](#tls-and-the-reverse-proxy) to send the whole
+host to port 8080. Open `https://substrate.example.com/` to sign in.
+
+### Substrate Apps
+
+Use a second hostname such as `apps.example.com`. The Apps image serves
+static files and a [client document](apps.md#publish-a-client-id-metadata-document). The browser
+talks directly to the API. The container needs no database, volume, API
+key or server token. Each app the user builds lives in their repository.
+
+`ghcr.io/geoah/substrate-apps` follows the server's green builds of `main`
+for Linux on amd64 and arm64. Choose a published `main-<sha12>` tag for a
+repeatable deployment. The example uses the moving `latest` tag. The Apps
+image has no release version tags.
+
+```bash
+docker run -d --name substrate-apps --restart unless-stopped \
+  --read-only --cap-drop=ALL -p 127.0.0.1:5181:8080 \
+  -e SUBSTRATE_WEB_URL=https://apps.example.com/ \
+  ghcr.io/geoah/substrate-apps:latest
+```
+
+To build locally, run `docker build --target apps -t substrate-apps:local .`
+at the repository root and substitute `substrate-apps:local` in that command.
+The container reads `SUBSTRATE_WEB_URL` at startup. Use the Apps HTTPS
+origin with a trailing slash and no subpath. Keep the console and provider
+callback URLs on the server host.
+
+Add a second site to the proxy on the same machine:
+
+```caddyfile
+apps.example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:5181
+}
+```
+
+Check `curl -fsS https://apps.example.com/client.json`. The server must be
+able to fetch it directly over HTTPS at a public address, without a
+redirect or proxy sign-in. Expect `client_id` to be
+`https://apps.example.com/client.json` and the only redirect to be
+`https://apps.example.com/`.
+
+Open the Apps URL, connect to `https://substrate.example.com` and check the
+host on the console's approval page. Only approve a host you trust with
+[full repository access](apps.md#full-access). Choose **Install** in Apps
+to set up `~/apps`. Building from a prompt needs a configured AI provider
+in the console's **Providers** page. For a loopback-only setup, see the
+[local Apps instructions](../apps/apps/web/README.md#run-it).
+
 ## Configuration
 
 There is no settings surface: configuration is the environment, read once at

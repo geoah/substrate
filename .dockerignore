@@ -28,3 +28,9 @@ bin/
 # release build reads the console from a context goreleaser lays out, which
 # this file never applies to.
 web/console/dist
+
+# Web apps are rebuilt from source.
+apps/*/web/dist
+apps/kit/web/*/dist
+apps/**/.env
+apps/**/.env.*
