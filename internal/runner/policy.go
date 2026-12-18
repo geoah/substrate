@@ -266,6 +266,7 @@ func provisionPolicy(work, uvCache string, bins ...string) sandbox.Policy {
 		}
 	}
 	return sandbox.Policy{
+		Provision:     true,
 		ReadExec:      readExec,
 		ReadOnly:      systemReadOnly,
 		ReadWrite:     append([]string{work, uvCache}, deviceReadWrite...),
