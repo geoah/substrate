@@ -64,10 +64,10 @@ function sentTo(fetchMock: ReturnType<typeof vi.fn>, path: string) {
 describe("signing out everywhere", () => {
   const fetchMock = vi.fn<typeof fetch>()
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
-    saveSession("substrate_tok_current", "geoah", "tok-1")
+    await saveSession("substrate_tok_current", "geoah", "tok-1")
     offered.value = true
   })
 

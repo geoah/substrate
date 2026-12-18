@@ -262,7 +262,7 @@ export function AccountRows({ afterName }: { afterName?: ReactNode } = {}) {
       />
       <SettingRow
         title="Password"
-        description={`Changing it needs your current password${codeOwed ? " and a code" : ""}. Browsers, scripts and apps stay signed in unless you also sign out everywhere.`}
+        description={`Changing it needs your current password${codeOwed ? " and a code" : ""}. Your server may sign you out on all devices and revoke script and app access.`}
         control={
           <Button
             variant="outline"
@@ -537,7 +537,7 @@ function RenameRepositoryForm({
       setBusy(false)
       return
     }
-    setRepository(renamed.name)
+    await setRepository(renamed.name)
     await queryClient.invalidateQueries()
     const held = renamed.formerNames.find((f) => f.name === repository)
     toast.add({
@@ -794,7 +794,7 @@ function PasswordForm({
         next,
         offered && everywhere
       )
-      if (offered && everywhere) {
+      if (answer.signedOut !== undefined || (offered && everywhere)) {
         signedOut(answer.signedOut)
         return
       }

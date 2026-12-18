@@ -372,14 +372,14 @@ describe("AuthorizePage", () => {
   /** What any other address answers, where a test needs more than absence. */
   let elsewhere: (url: string, init?: RequestInit) => Response | undefined
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal("fetch", fetchMock)
     // jsdom's Location is unforgeable, so the page's navigation is observed
     // through a stand-in.
     vi.stubGlobal("location", { ...window.location, assign })
     localStorage.clear()
     clearSession()
-    saveSession("substrate_tok_owner", "ada.example.com", "tok-owner")
+    await saveSession("substrate_tok_owner", "ada.example.com", "tok-owner")
     answers = {
       GET: () => jsonResponse(200, REQUEST),
       POST: () => jsonResponse(200, { redirect: APPROVED }),

@@ -51,10 +51,10 @@ function renderPage() {
 describe("OwnerNamePage", () => {
   const fetchMock = vi.fn<typeof fetch>()
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
-    saveSession("substrate_tok_current", "ada.example.org", "tok-1")
+    await saveSession("substrate_tok_current", "ada.example.org", "tok-1")
     navigate.mockClear()
   })
 

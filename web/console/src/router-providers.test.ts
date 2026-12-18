@@ -117,8 +117,8 @@ describe("the retired provider addresses", () => {
 describe("an address under the repository's full name", () => {
   afterEach(() => localStorage.clear())
 
-  it("lands a held package's old Registry and settings addresses under ~", () => {
-    saveSession("secret", "ada.example.com", "token-1")
+  it("lands a held package's old Registry and settings addresses under ~", async () => {
+    await saveSession("secret", "ada.example.com", "token-1")
     expect(
       target(bundleDetailRoute, { id: "ada.example.com/tasks" })
     ).toMatchObject({

@@ -53,10 +53,12 @@ export async function checkSessions(browser) {
       return route.fulfill({
         json: {
           registration: { inviteRequired: false, totpRequired: false },
-          features: [{ name: "auth", revision: 5 }],
+          features: [{ name: "auth", revision: 6 }],
         },
       })
     }
+    if (pathname === "/identity/release-notes")
+      return route.fulfill({ json: { releases: [] } })
     if (pathname === "/identity") {
       const name = req.headers().authorization?.slice("Bearer session-".length)
       return route.fulfill({
@@ -97,6 +99,13 @@ export async function checkSessions(browser) {
   try {
     await first.goto(origin + "/login")
     await signIn(first, "ada.example.com")
+    const sealed = await first.evaluate(() =>
+      localStorage.getItem("substrate.session")
+    )
+    assert.ok(sealed.startsWith("v1."))
+    assert.ok(!sealed.includes("session-ada"))
+    await first.reload()
+    await menu(first, "ada.example.com").waitFor()
     const search = first.waitForRequest(
       (r) => r.url().includes("records") && r.url().includes("first-search")
     )
@@ -140,6 +149,45 @@ export async function checkSessions(browser) {
       "/login",
       "/tokens/id-grace.example.com",
     ])
+    await other.close()
+    offline = false
+    // A legacy session upgrades once, surviving reload with no bearer
+    // left behind in either of the browser's Web Storage areas.
+    await first.evaluate(() => {
+      localStorage.setItem("substrate.token", "session-prior.example.com")
+      localStorage.setItem("substrate.tokenid", "id-prior.example.com")
+      localStorage.setItem("substrate.repository", "prior.example.com")
+    })
+    await first.reload()
+    await menu(first, "prior.example.com").waitFor()
+    assert.equal(
+      await first.evaluate(() => localStorage.getItem("substrate.token")),
+      null
+    )
+    await first.reload()
+    await menu(first, "prior.example.com").waitFor()
+    await first.evaluate(() => {
+      const saved = localStorage.getItem("substrate.session")
+      localStorage.setItem("substrate.session", saved.slice(0, -8) + "AAAAAAAA")
+    })
+    await first.reload()
+    await first.getByLabel("Your name").waitFor()
+    await first.addInitScript(() => {
+      Object.defineProperty(globalThis, "indexedDB", {
+        get() {
+          throw new DOMException("storage blocked", "SecurityError")
+        },
+      })
+    })
+    await first.reload()
+    await signIn(first, "temporary.example.com")
+    assert.ok(
+      await first.evaluate(() =>
+        localStorage.getItem("substrate.session").startsWith("tab.")
+      )
+    )
+    await first.reload()
+    await first.getByLabel("Your name").waitFor()
     assert.deepEqual(errors, [])
   } finally {
     pending.resolve()

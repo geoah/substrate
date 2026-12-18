@@ -34,10 +34,10 @@ describe("AgentVoiceConfig", () => {
   }[]
   const writes: { method: string; path: string; body?: unknown }[] = []
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
-    saveSession("substrate_tok_current", "geoah", "tok-1")
+    await saveSession("substrate_tok_current", "geoah", "tok-1")
     overrides = []
     writes.length = 0
 

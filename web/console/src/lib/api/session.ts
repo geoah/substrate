@@ -10,6 +10,7 @@ import {
   type ShellSession,
 } from "@/lib/shell"
 
+import { openSession, sealSession } from "./session-storage"
 import { ApiError } from "./types"
 
 const SESSION_KEY = "substrate.session"
@@ -49,22 +50,25 @@ export function sessionViewKey(name: string): string {
   return VIEW_PREFIX + (id ?? "anonymous") + "." + name
 }
 
-function stored(): ShellSession | null {
+// A synchronous comparison with the sealed value fences work against
+// other tabs even before a storage event arrives. A different value is
+// opened only by a new document, never adopted by the current one.
+function slot(): string | null | undefined {
   try {
-    const raw = localStorage.getItem(SESSION_KEY)
-    if (raw !== null) {
-      const value = JSON.parse(raw) as Partial<ShellSession> | null
-      if (
-        value &&
-        typeof value.secret === "string" &&
-        value.secret &&
-        typeof value.repository === "string" &&
-        typeof value.tokenId === "string" &&
-        (value.identity === undefined || typeof value.identity === "string")
-      )
-        return value as ShellSession
-      return null
-    }
+    return localStorage.getItem(SESSION_KEY)
+  } catch {
+    return undefined
+  }
+}
+
+let browser: { value: ReturnType<typeof slot>; session: ShellSession } | null =
+  null
+
+function stored(): ShellSession | null {
+  const value = slot()
+  if (browser && browser.value === value) return browser.session
+  if (value != null) return null
+  try {
     // A console predating the single write, including the Apple app's
     // one-time retirement of a password sign-in.
     const secret = localStorage.getItem("substrate.token")
@@ -87,6 +91,35 @@ function same(a: ShellSession | null, b: ShellSession | null) {
     a?.identity === b?.identity &&
     a?.tokenId === b?.tokenId
   )
+}
+
+/** Finish restoring or upgrading the password sign-in before starting
+ * the router. Missing storage cannot cost an existing sign-in: remove
+ * the old keys only after the replacement is committed. */
+export async function restoreSession(): Promise<void> {
+  for (;;) {
+    const value = slot()
+    if (value != null) {
+      const session = await openSession(value)
+      if (slot() !== value) continue
+      browser = session ? { value, session } : null
+      return
+    }
+    const legacy = stored()
+    if (!legacy || appHoldsSession()) return
+    const sealed = await sealSession(legacy)
+    if (slot() !== value || !same(legacy, stored())) continue
+    if (sealed) {
+      try {
+        localStorage.setItem(SESSION_KEY, sealed)
+        browser = { value: sealed, session: legacy }
+        dropLegacy()
+      } catch {
+        // The old session remains readable if the write failed.
+      }
+    }
+    return
+  }
 }
 
 let endedSecret: string | null = null
@@ -114,6 +147,7 @@ type Change = "local" | "renamed" | "external" | "ended" | Logout
 let sessionChangedHandler: ((change: Change) => void) | null = null
 let unauthorizedHandler: (() => void) | null = null
 let pinned: ShellSession | null | undefined
+let pinnedSlot: ReturnType<typeof slot>
 let lifetime = new AbortController()
 
 function changed(change: Change, next: ShellSession | null) {
@@ -121,6 +155,7 @@ function changed(change: Change, next: ShellSession | null) {
   // A mounted browser document that lost its token has no next generation.
   // Its only remaining work is the explicit revoke and leaving the page.
   pinned = sessionChangedHandler ? next : undefined
+  pinnedSlot = slot()
   if (pinned !== null || appHoldsSession()) lifetime = new AbortController()
   previous.abort()
   sessionChangedHandler?.(change)
@@ -132,7 +167,11 @@ function changed(change: Change, next: ShellSession | null) {
 function current(): ShellSession | null {
   if (lifetime.signal.aborted) return null
   const session = read()
-  if (!appHoldsSession() && pinned !== undefined && !same(pinned, session)) {
+  if (
+    !appHoldsSession() &&
+    pinned !== undefined &&
+    (pinnedSlot !== slot() || !same(pinned, session))
+  ) {
     changed("external", null)
     return null
   }
@@ -150,6 +189,7 @@ export function setSessionChangedHandler(
 ): void {
   sessionChangedHandler = handler
   pinned = handler ? read() : undefined
+  pinnedSlot = slot()
   if (!handler && lifetime.signal.aborted) lifetime = new AbortController()
   if (typeof window === "undefined") return
   if (handler) {
@@ -191,16 +231,20 @@ export function hasSession(): boolean {
  * also covers buffered bodies and transports that do not honour abort. */
 export function sessionRequest(signal?: AbortSignal) {
   const token = getToken()
+  const generation = lifetime.signal
   const bound = signal
-    ? AbortSignal.any([signal, lifetime.signal])
-    : lifetime.signal
-  const active = () => token === getToken() && !bound.aborted
+    ? typeof AbortSignal.any === "function"
+      ? AbortSignal.any([signal, generation])
+      : signal
+    : generation
+  const active = () =>
+    token === getToken() && !generation.aborted && !bound.aborted
   return {
     token,
     signal: bound,
     active,
     check() {
-      signal?.throwIfAborted()
+      signal?.throwIfAborted?.()
       if (!active()) throw new ApiError("auth", "The sign-in changed.", 401)
     },
   }
@@ -211,28 +255,44 @@ function dropLegacy() {
 }
 
 export function setToken(token: string): void {
-  saveSession(token, "", "")
+  void saveSession(token, "", "")
 }
 
-/** The bearer must survive a reload. Store it once, never in a query
- * key, a history entry or a preference key. */
-export function saveSession(
+function remember(session: ShellSession, sealed: string | null) {
+  // On an insecure origin or with storage blocked the sign-in is confined
+  // to this page. An opaque marker still ends stale tabs when possible.
+  const value =
+    sealed ?? "tab." + crypto.getRandomValues(new Uint32Array(4)).join(".")
+  try {
+    localStorage.setItem(SESSION_KEY, value)
+    browser = { value, session }
+    dropLegacy()
+  } catch {
+    dropStored()
+    browser = { value: slot(), session }
+  }
+}
+
+export async function saveSession(
   secret: string,
   repository: string,
   tokenId: string,
   identity?: string
-): void {
+): Promise<void> {
   const previous = current()
   if (lifetime.signal.aborted) return
   const session = { secret, repository, tokenId, identity }
-  localStorage.setItem(SESSION_KEY, JSON.stringify(session))
-  dropLegacy()
+  const generation = lifetime.signal
+  const pending = sealSession(session)
+  const sealed = pending && (await pending)
+  if (!same(previous, current()) || generation.aborted) return
+  remember(session, sealed)
   forgetViews(previous?.tokenId)
   if (previous?.tokenId && sessionChangedHandler) changed("external", null)
   else changed("local", session)
 }
 
-export function setRepository(repository: string): void {
+export async function setRepository(repository: string): Promise<void> {
   const session = current()
   if (!session) return
   const next = {
@@ -244,8 +304,11 @@ export function setRepository(repository: string): void {
     renamedTo = { secret: session.secret, repository }
     shellRenamed(session.tokenId, repository)
   } else {
-    localStorage.setItem(SESSION_KEY, JSON.stringify(next))
-    dropLegacy()
+    const generation = lifetime.signal
+    const pending = sealSession(next)
+    const sealed = pending && (await pending)
+    if (!same(session, current()) || generation.aborted) return
+    remember(next, sealed)
   }
   changed("renamed", appHoldsSession() ? read() : next)
 }
@@ -264,6 +327,7 @@ export function clearSession(logout?: Logout): void {
 }
 
 function dropStored(): void {
+  browser = null
   try {
     dropLegacy()
     localStorage.removeItem(SESSION_KEY)

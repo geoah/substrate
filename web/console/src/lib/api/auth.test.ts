@@ -276,11 +276,11 @@ describe("the v1 door", () => {
   })
 
   it("logout clears immediately, then revokes only the sign-in it ended", async () => {
-    saveSession("substrate_tok_live", "geoah", "tok-held")
+    await saveSession("substrate_tok_live", "geoah", "tok-held")
     fetchMock.mockResolvedValue(jsonResponse(204, undefined))
     const pending = logout()
     expect(getToken()).toBeNull()
-    saveSession("next", "notes.example.com", "tok-next")
+    await saveSession("next", "notes.example.com", "tok-next")
     await expect(pending).resolves.toBe(true)
     const [url, init] = lastCall()
     expect(url).toBe("/tokens/tok-held")
@@ -296,19 +296,19 @@ describe("the v1 door", () => {
       .mockRejectedValueOnce(new TypeError("offline"))
       .mockResolvedValueOnce(jsonResponse(503, {}))
     for (const token of ["first", "second"]) {
-      saveSession(token, "notes.example.com", "id-" + token)
+      await saveSession(token, "notes.example.com", "id-" + token)
       await expect(logout()).resolves.toBe(false)
       expect(getToken()).toBeNull()
     }
   })
 
   it("a late 401 from logout leaves the next sign-in alone", async () => {
-    saveSession("substrate_tok_dead", "geoah", "tok-held")
+    await saveSession("substrate_tok_dead", "geoah", "tok-held")
     fetchMock.mockResolvedValue(
       jsonResponse(401, { error: { code: "auth", message: "dead token" } })
     )
     const pending = logout()
-    saveSession("next", "notes.example.com", "tok-next")
+    await saveSession("next", "notes.example.com", "tok-next")
     await pending
     expect(getToken()).toBe("next")
   })

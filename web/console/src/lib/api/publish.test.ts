@@ -26,10 +26,10 @@ const RELEASE: Release = {
 describe("the publishing client", () => {
   const fetchMock = vi.fn<typeof fetch>()
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
-    saveSession("substrate_tok_current", "ada.example.org", "tok-1")
+    await saveSession("substrate_tok_current", "ada.example.org", "tok-1")
   })
 
   afterEach(() => {

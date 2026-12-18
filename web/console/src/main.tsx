@@ -10,6 +10,7 @@ import {
   appHoldsSession,
   getRepository,
   getTokenId,
+  restoreSession,
   retireStoredSession,
   setSessionChangedHandler,
   setUnauthorizedHandler,
@@ -36,6 +37,7 @@ preventPinchZoom(window)
 
 // The Apple app holds the sign-in; a token this page kept before it did is
 // revoked, not left live.
+await restoreSession()
 void retireStoredSession()
 
 // A deployment that sets a site names the tab after it and puts its logo in

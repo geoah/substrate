@@ -74,7 +74,7 @@ describe("the shell's gate and the landing page", () => {
   it("lets a signed-in reader through without asking for the site", async () => {
     const fetchMock = serve({ name: "Crane", landing: "/site/landing.html" })
     vi.stubGlobal("fetch", fetchMock)
-    saveSession("substrate_tok_owner", "ada.example.com", "tok-owner")
+    await saveSession("substrate_tok_owner", "ada.example.com", "tok-owner")
     expect(await gate("/")).toBeUndefined()
     expect(fetchMock).not.toHaveBeenCalled()
   })

@@ -78,10 +78,10 @@ function open(button: string, form: string): HTMLElement {
 describe("AccountRows", () => {
   const fetchMock = vi.fn<typeof fetch>()
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
-    saveSession("substrate_tok_current", "geoah", "tok-1")
+    await saveSession("substrate_tok_current", "geoah", "tok-1")
     policy.totpRequired = true
   })
 
@@ -133,6 +133,31 @@ describe("AccountRows", () => {
     expect(
       ((call[1] as RequestInit).headers as Record<string, string>).Authorization
     ).toBeUndefined()
+  })
+
+  it("ends this sign-in when the server enforces password revocation", async () => {
+    navigate.mockReset()
+    fetchMock.mockResolvedValue(
+      jsonResponse(200, { identity: "geoah", signedOut: 2 })
+    )
+    renderRows()
+    const card = within(open("Change…", "Change your password"))
+    for (const [label, value] of [
+      ["Current password", "old-passphrase"],
+      ["Current code", "123456"],
+      ["New password", "hunter2hunter2"],
+      ["Confirm new password", "hunter2hunter2"],
+    ]) {
+      fireEvent.change(card.getByLabelText(label), { target: { value } })
+    }
+    fireEvent.click(card.getByRole("button", { name: "Change password" }))
+    await waitFor(() => expect(getToken()).toBeNull())
+    expect(navigate).toHaveBeenCalledWith({
+      to: "/login",
+      replace: true,
+      reloadDocument: true,
+      ignoreBlocker: true,
+    })
   })
 
   it("re-enrolls TOTP in two proven steps", async () => {
@@ -283,11 +308,11 @@ describe("AccountRows", () => {
 describe("a person whose name is not the repository's", () => {
   const fetchMock = vi.fn<typeof fetch>()
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
     // An app's sign-in keeps no name: the person's read says it.
-    saveSession("substrate_tok_current", "geoah", "tok-1")
+    await saveSession("substrate_tok_current", "geoah", "tok-1")
     policy.totpRequired = true
   })
 
@@ -383,10 +408,10 @@ describe("a person whose name is not the repository's", () => {
 describe("DeleteRepositoryRow", () => {
   const fetchMock = vi.fn<typeof fetch>()
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
-    saveSession("substrate_tok_current", "geoah", "tok-1")
+    await saveSession("substrate_tok_current", "geoah", "tok-1")
     policy.totpRequired = true
   })
 
