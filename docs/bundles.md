@@ -437,12 +437,12 @@ An administrator starts a connection with a full-access token. The token
 must belong to a person who can still write the account. The whole flow,
 including pairing, expires fifteen minutes after it starts.
 
-1. In a browser, `POST /api/v1/oauth/start` with the account's full record
+1. In a browser, `POST /api/v1/oauth/start?pair=0` with the account's full record
    path in `record` (`<authority>/<package>/<kind>/<id>`,
    [0102](decisions/0102-the-oauth-surface-takes-the-full-identity-only.md)).
-   For an MCP server use `POST /api/v1/mcp/servers/{id}/oauth/start`.
+   For an MCP server use `POST /api/v1/mcp/servers/{id}/oauth/start?pair=0`.
    Open the returned `url` (MCP's `authorizeURL`) in the same browser. The
-   response sets an independent, short-lived, host-only HTTP-only cookie
+   response sets an independent, short-lived, host-only Secure and HttpOnly cookie
    for this attempt. Keep the browser signed in.
 2. The provider redirects to `GET /api/v1/oauth/callback`. The server checks
    the cookie and the HMAC-signed state, spends its nonce once and exchanges
@@ -462,7 +462,10 @@ including pairing, expires fifteen minutes after it starts.
    discovery can now begin. Only confirmation reports success to the tab
    that opened the connection.
 
-For a CLI or native app, add `?pair=1` to either start request.
+For a CLI or native app, use `?pair=1` on either start request. For
+older clients that omit the parameter, a start without an `Origin` header
+returns a pairing link. With an origin it starts in the same browser.
+Both paths require a signed-in browser to confirm the connection.
 `substratectl bundle connect <authority>/<package>/<kind>/<id>` prints
 the resulting pairing link. Open it in the intended browser, sign in as the
 same person to the same repository and check the destination and requested

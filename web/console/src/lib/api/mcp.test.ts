@@ -45,7 +45,7 @@ describe("mcp api", () => {
     const out = await startMCPOAuth("srv-1")
     expect(out.authorizeURL).toBe("https://mcp.example.com/auth")
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
-      "/api/v1/mcp/servers/srv-1/oauth/start"
+      "/api/v1/mcp/servers/srv-1/oauth/start?pair=0"
     )
   })
 

@@ -11,7 +11,11 @@ export async function oauthStart<T>(
   link: (result: T) => string
 ): Promise<T> {
   const shell = typeof window !== "undefined" && nativeShell()
-  const result = await request<T>("POST", shell ? path + "?pair=1" : path, body)
+  const result = await request<T>(
+    "POST",
+    path + (shell ? "?pair=1" : "?pair=0"),
+    body
+  )
   if (shell) {
     const url = new URL(link(result))
     if (

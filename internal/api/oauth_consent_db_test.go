@@ -50,9 +50,24 @@ func TestOAuthMCPBrowserAndDestination(t *testing.T) {
 			"clientId": "demo-client", "authorizeURL": "https://auth.example.com/authorize", "tokenURL": provider.URL + "/token", "scopes": []any{"read", "write"},
 		}},
 	})
+	// A CLI or native shell predating the pairing option sends no Origin.
+	// Its link must work in a separate browser with a separate session.
+	const startPath = "/api/v1/mcp/servers/demo/oauth/start"
+	paired := env.do(t, http.MethodPost, startPath, token, nil)
+	wantStatus(t, paired, http.StatusOK)
+	pairLink, err := url.Parse(decodeJSON[substrate.MCPOAuthStart](t, paired).AuthorizeURL)
+	if err != nil || pairLink.Host != "example.com" || !strings.HasPrefix(pairLink.Path, "/connect/pair-") || len(paired.Result().Cookies()) != 0 {
+		t.Fatal("headless start did not return a pairing link")
+	}
+	browser := env.mint(t, substrate.MintTokenInput{Label: "paired-browser", Identity: identity})
+	pair := env.do(t, http.MethodPost, "/api/v1/oauth/consent", browser, map[string]string{"id": strings.TrimPrefix(pairLink.Path, "/connect/"), "action": "pair"})
+	wantStatus(t, pair, http.StatusOK)
+	if cookies := pair.Result().Cookies(); len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly || !strings.HasPrefix(cookies[0].Name, "__Host-") {
+		t.Fatal("pairing did not issue a secure browser proof")
+	}
 	start := func() (string, string) {
 		t.Helper()
-		resp := env.do(t, http.MethodPost, "/api/v1/mcp/servers/demo/oauth/start", token, nil)
+		resp := env.do(t, http.MethodPost, startPath, token, nil, "Origin", "https://example.com")
 		wantStatus(t, resp, http.StatusOK)
 		u, err := url.Parse(decodeJSON[substrate.MCPOAuthStart](t, resp).AuthorizeURL)
 		if err != nil || u.Query().Get("state") == "" {

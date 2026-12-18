@@ -300,7 +300,7 @@ func (h *handler) postOAuthStart(w http.ResponseWriter, r *http.Request) {
 		writeSubstrateError(w, r, err)
 		return
 	}
-	setOAuthProof(w, r, ctx, url)
+	setOAuthProof(w, ctx, url)
 	writeJSON(w, http.StatusOK, substrate.OAuthStarted{URL: url})
 }
 

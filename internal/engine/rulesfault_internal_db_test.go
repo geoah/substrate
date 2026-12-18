@@ -86,6 +86,30 @@ func (r *runsRepository) staged(t *testing.T, agent string, turns ...fakeTurn) s
 }
 
 var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, string){
+	// A pending consent confers no access when the person's current roles
+	// cannot be checked. Drive the transaction past token and target reads.
+	"oauthconsent.go:oauthTarget": func(t *testing.T, r *runsRepository) (bool, string) {
+		tok := r.mint(t, r.adaID, nil)
+		ctx := r.tokenCtx(r.adaID, tok.ID)
+		account := eref{Kind: vocabulary.KindLLMMCPServer, ID: "consent"}
+		if _, err := r.ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+			Kind: account.Kind, ID: account.ID, Properties: map[string]any{
+				"label": "Demo", "transport": "streamablehttp", "url": "https://mcp.example.com/mcp",
+				"auth": map[string]any{"type": "oauth2"},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f := &pendingOAuth{
+			Identity: r.adaID, Initiator: tok.ID, Account: account, Authority: r.ds.Repository().Authority,
+			MCP:     &pendingMCP{Endpoints: oauthEndpoints{AuthURL: "https://auth.example.com/authorize"}},
+			Expires: nowUTC().Add(time.Minute),
+		}
+		r.fail("roles")
+		defer r.heal()
+		_, err := r.ds.checkedOAuthTarget(ctx, f, false)
+		return errRefused(err)
+	},
 	// A delete of another person's device asks whether the hand is an
 	// admin: with the roles unread, it is refused.
 	"devices.go:guardDeviceOwner": func(t *testing.T, r *runsRepository) (bool, string) {

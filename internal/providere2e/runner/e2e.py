@@ -218,7 +218,18 @@ class API:
     def __init__(self, server: str, token: str):
         self.server = server.rstrip("/")
         self.token = token
+        # Browser and Go cookie jars treat loopback as a secure origin.
+        # Keep Python's test-only exception bound to this mock server.
+        origin = urllib.parse.urlsplit(self.server)
         self.cookies = http.cookiejar.CookieJar()
+        if origin.scheme == "http" and origin.hostname in ("127.0.0.1", "localhost", "::1"):
+            class LoopbackPolicy(http.cookiejar.DefaultCookiePolicy):
+                def return_ok_secure(self, cookie, request):
+                    if (cookie.name.startswith("__Host-substrate-oauth-")
+                            and request.type == "http" and request.host == origin.netloc):
+                        return True
+                    return super().return_ok_secure(cookie, request)
+            self.cookies.set_policy(LoopbackPolicy())
 
     # Four agents share one dev substrate and any of them may restart it
     # under the others. A refused connection or a 503 is therefore a NORMAL
@@ -1065,7 +1076,7 @@ def pending_work(props: dict) -> int:
 def connect_oauth(api: API, akind: str, account_id: str) -> None:
     """The host facility's round trip against the mock's stub. The account is
     named by its record path: oauth/start refuses a bare id (record 0102)."""
-    st, body, _ = api.call("POST", "/api/v1/oauth/start",
+    st, body, _ = api.call("POST", "/api/v1/oauth/start?pair=0",
                            {"record": "%s/%s" % (akind, account_id)})
     if st >= 400:
         die("oauth/start refused: %s\n"
