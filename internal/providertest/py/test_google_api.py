@@ -13,6 +13,7 @@ import email
 import importlib.util
 import os
 import unittest
+import urllib.error
 
 SCOPE = "https://www.googleapis.com/auth/"
 
@@ -67,6 +68,25 @@ class PinTest(unittest.TestCase):
                          "http://localhost:8080")
         with self.assertRaisesRegex(RuntimeError, "only a loopback host"):
             api.api_base(config(base="https://googleapis.example.com"), api.GOOGLE_API)
+
+    def test_non_http_schemes_and_credentials_refuse(self):
+        local_file = os.path.abspath(__file__)
+        for bad in (
+            "file://localhost" + local_file,
+            "file://127.0.0.1" + local_file,
+            "ftp://localhost:21/x",
+            "http://user:pass@localhost:8080",
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(RuntimeError, "only a loopback host"):
+                    api.api_base(config(base=bad), api.GOOGLE_API)
+                self.assertFalse(api._pinned(bad, bad), bad)
+        for bad in ("file://localhost" + local_file, "ftp://localhost/x", "data:text/plain,hi"):
+            with self.subTest(opener=bad), self.assertRaises(urllib.error.URLError):
+                api._OPENER.open(bad)
+        with self.assertRaisesRegex(RuntimeError, "only a loopback host"):
+            api.request(config(base="file://localhost"), "at-1", "GET",
+                        api.GOOGLE_API, local_file)
 
 
 class AccountTest(unittest.TestCase):

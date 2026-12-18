@@ -40,7 +40,8 @@ data:
   #    kind a person writes does: it holds the earlier states the service no
   #    longer has, which nothing can fetch again. The header states no
   #    retention (decision record 0333).
-  version: 5
+  # 6: disable non-HTTP(S) urllib handlers in firecrawl_api opener.
+  version: 6
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members (every kind but the
@@ -136,7 +137,24 @@ data:
                   headers, fp)
 
 
-      _OPENER = urllib.request.build_opener(_RefuseRedirect)
+      class _NoFile(urllib.request.FileHandler):
+          def file_open(self, req):
+              raise urllib.error.URLError("non-http scheme refused")
+
+
+      class _NoFTP(urllib.request.FTPHandler):
+          def ftp_open(self, req):
+              raise urllib.error.URLError("non-http scheme refused")
+
+
+      class _NoData(urllib.request.DataHandler):
+          def data_open(self, req):
+              raise urllib.error.URLError("non-http scheme refused")
+
+
+      _OPENER = urllib.request.build_opener(
+          _RefuseRedirect, urllib.request.ProxyHandler({}),
+          _NoFile, _NoFTP, _NoData)
 
 
       def post(cfg, path, body):

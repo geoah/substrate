@@ -37,7 +37,8 @@ data:
   # `slacksync` into this bundle's `slackevents` (Slack bundle version 22).
   #
   # 2: a revoked or expired token is a permanent refusal, as in `slacksync`.
-  version: 2
+  # 3: require http/https schemes on loopback origin checks.
+  version: 3
 ---
 # ---- the bundle document: the install unit --------------------------------
 kind: substrate.reamde.dev/core/bundle
@@ -194,7 +195,9 @@ data:
     def _pinned(base):
         u = urllib.parse.urlsplit(base)
         host = (u.hostname or "").lower()
-        if host in ("127.0.0.1", "localhost", "::1"):
+        if u.password or u.username:
+            return False
+        if u.scheme in ("http", "https") and host in ("127.0.0.1", "localhost", "::1"):
             return True
         return u.scheme == "https" and (
             host == "slack.com" or host.endswith(".slack.com"))

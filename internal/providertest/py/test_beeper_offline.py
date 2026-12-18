@@ -18,6 +18,7 @@ import socket
 import sys
 import types
 import unittest
+from unittest.mock import patch
 
 ACCOUNT_TYPE = "providers.substrate.reamde.dev/beeper/account"
 EARLIER = "2026-10-20T12:45:10.5+00:00"
@@ -337,6 +338,75 @@ class SayTest(unittest.TestCase):
         self.assertEqual(note, "3 couldn't be read: chat histories (not found) x2, "
                                "address books (HTTP 502) x1")
         self.assertNotIn("pending", note)
+
+
+class PrivateOriginTest(unittest.TestCase):
+    """F-08: _private rejects link-local/cloud metadata, multicast, unspecified,
+    reserved, IPv4-mapped non-private, non-HTTP(S) schemes, and *.ts.net names
+    that do not resolve strictly to Tailscale CGNAT or ULA addresses."""
+
+    @staticmethod
+    def _gai(ips):
+        def fake(_host, _port, *_a, **_k):
+            return [(socket.AF_INET6 if ":" in ip else socket.AF_INET,
+                     socket.SOCK_STREAM, 0, "", (ip, 0)) for ip in ips]
+        return fake
+
+    def test_accepts_loopback_rfc1918_and_tailscale_ips(self):
+        for ok_url in (
+            "http://localhost:23373",
+            "http://127.0.0.1:23373",
+            "http://[::1]:23373",
+            "https://desktop.localhost:23373",
+            "http://10.0.0.5:23373",
+            "http://172.16.0.5:23373",
+            "http://192.168.1.5:23373",
+            "http://100.101.102.103:23373",
+            "http://[fd7a:115c:a1e0::1]:23373",
+        ):
+            with self.subTest(url=ok_url):
+                self.assertTrue(BODY["_private"](ok_url), ok_url)
+
+    def test_rejects_metadata_multicast_unspecified_reserved_and_public(self):
+        local_file = os.path.abspath(__file__)
+        for bad_url in (
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::ffff:169.254.169.254]/latest/meta-data/",
+            "http://[fe80::1]:23373",
+            "http://0.0.0.0:23373",
+            "http://[::]:23373",
+            "http://224.0.0.1:23373",
+            "http://[ff02::1]:23373",
+            "http://240.0.0.1:23373",
+            "http://255.255.255.255:23373",
+            "http://192.0.2.1:23373",
+            "http://8.8.8.8:23373",
+            "http://[::ffff:8.8.8.8]:23373",
+            "file://localhost" + local_file,
+            "ftp://localhost:23373",
+            "http://user:pass@localhost:23373",
+            "http://.ts.net:23373",
+        ):
+            with self.subTest(url=bad_url):
+                self.assertFalse(BODY["_private"](bad_url), bad_url)
+
+    def test_ts_net_requires_strict_tailscale_dns_resolution(self):
+        for ips in (["100.64.0.1"], ["100.100.100.100", "fd7a:115c:a1e0::1"]):
+            with patch("socket.getaddrinfo", self._gai(ips)):
+                self.assertTrue(BODY["_private"]("https://mac.tail1234.ts.net:23373"), ips)
+                self.assertTrue(BODY["_private"]("https://mac.tail1234.ts.net.:23373"), ips)
+        for bad_ips in (
+            ["203.0.113.10"],                  # public Tailscale Funnel IP
+            ["100.64.0.1", "203.0.113.10"],    # mixed Tailscale + public
+            ["169.254.169.254"],               # cloud metadata
+            ["192.168.1.1"],                   # non-Tailscale private IP
+            ["127.0.0.1"],                     # loopback rebinding
+            [],                                # empty DNS answer
+        ):
+            with patch("socket.getaddrinfo", self._gai(bad_ips)):
+                self.assertFalse(BODY["_private"]("https://mac.tail1234.ts.net:23373"), bad_ips)
+        with patch("socket.getaddrinfo", side_effect=socket.gaierror(-2, "nxdomain")):
+            self.assertFalse(BODY["_private"]("https://mac.tail1234.ts.net:23373"))
 
 
 if __name__ == "__main__":

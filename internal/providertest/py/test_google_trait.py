@@ -983,5 +983,46 @@ class _NoNotes:
         pass
 
 
+class OriginPinTest(unittest.TestCase):
+    """F-08: every Google sync body pins HTTP(S) loopback or Google alone,
+    rejects file://localhost, ftp://, data:, 0.0.0.0, and credentialed URLs,
+    and disables File/FTP/Data handlers on _OPENER."""
+
+    HOSTS = {
+        "contacts": "people.googleapis.com",
+        "gmail": "gmail.googleapis.com",
+        "calendar": "www.googleapis.com",
+        "drive": "www.googleapis.com",
+    }
+
+    def test_api_base_and_pinned_enforce_http_scheme_and_loopback(self):
+        local_file = os.path.abspath(__file__)
+        for stream, body in BODIES.items():
+            host = self.HOSTS[stream]
+            with self.subTest(stream=stream):
+                self.assertEqual(
+                    body["_api_base"]({"inputs": {"client": {"properties": {"apiBase": "http://127.0.0.1:8080/"}}}}),
+                    "http://127.0.0.1:8080")
+                self.assertTrue(body["_pinned"]("http://127.0.0.1:8080/v1/x", "http://127.0.0.1:8080"))
+                self.assertTrue(body["_pinned"]("https://%s/v1/x" % host, "https://" + host))
+                self.assertFalse(body["_pinned"]("http://127.0.0.1:9999/v1/x", "http://127.0.0.1:8080"))
+                self.assertFalse(body["_pinned"]("https://%s:8443/v1/x" % host, "https://" + host))
+                for bad in (
+                    "file://localhost" + local_file,
+                    "file://127.0.0.1" + local_file,
+                    "ftp://localhost/x",
+                    "http://0.0.0.0:8080",
+                    "http://user:pass@localhost:8080",
+                ):
+                    with self.assertRaises(RuntimeError):
+                        body["_api_base"]({"inputs": {"client": {"properties": {"apiBase": bad}}}})
+                    self.assertFalse(body["_pinned"](bad, "http://127.0.0.1:8080"), bad)
+                for bad in ("file://localhost" + local_file, "ftp://localhost/x", "http://user:pass@localhost:8080"):
+                    self.assertFalse(body["_pinned"](bad, bad), bad)
+                for bad in ("file://localhost" + local_file, "ftp://localhost/x", "data:text/plain,hi"):
+                    with self.assertRaises(urllib.error.URLError):
+                        body["_OPENER"].open(bad)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

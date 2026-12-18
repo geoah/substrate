@@ -113,7 +113,8 @@ data:
   # 28: add `linearfetchurl` to fetch and hydrate one Linear issue URL on demand
   #    with exact `linearsync` deterministic IDs.
   # 29: keep linearfetchurl callable by functions rather than offered to agents.
-  version: 29
+  # 30: require http/https schemes on loopback origin checks and disable non-HTTP(S) urllib handlers.
+  version: 30
 ---
 # ---- the bundle document: the install unit -----------------------------------
 # `installs:` names EXACTLY the package's schema members. No mapping: this
@@ -4727,7 +4728,9 @@ data:
         except ValueError:
             return False
         host = (u.hostname or "").lower()
-        if host in LOOPBACK_HOSTS:
+        if u.username or u.password:
+            return False
+        if u.scheme in ("http", "https") and host in LOOPBACK_HOSTS:
             return True
         return u.scheme == "https" and host == API_HOST and u.port in (None, 443)
 
@@ -5731,10 +5734,32 @@ data:
             return None
 
 
+    class _NoFile(urllib.request.FileHandler):
+        def file_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoFTP(urllib.request.FTPHandler):
+        def ftp_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoData(urllib.request.DataHandler):
+        def data_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    def _build_opener():
+        return urllib.request.build_opener(
+            _NoRedirect, urllib.request.ProxyHandler({}), _NoFile, _NoFTP, _NoData)
+
+
     def _pinned(base):
         u = urllib.parse.urlsplit(base)
         host = (u.hostname or "").lower()
-        if host in LOOPBACK_HOSTS:
+        if u.username or u.password:
+            return False
+        if u.scheme in ("http", "https") and host in LOOPBACK_HOSTS:
             return True
         return u.scheme == "https" and host == API_HOST and u.port in (None, 443)
 
@@ -5811,7 +5836,7 @@ data:
             raise RuntimeError("Refusing to send Linear apiKey to non-Linear origin %r." % api)
         aid = _account(cfg, str(args.get("account") or "").strip())
 
-        opener = urllib.request.build_opener(_NoRedirect)
+        opener = _build_opener()
         body = json.dumps({
             "query": ISSUE_QUERY,
             "operationName": "FetchUrlIssue",

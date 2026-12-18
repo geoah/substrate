@@ -144,7 +144,8 @@ data:
   # 26: a column's `widthRatio` is written as a decimal's string. Notion sends
   #    a bare number, which the engine refuses for a decimal, so a page with a
   #    sized column parked the whole sync.
-  version: 26
+  # 27: require http/https schemes on loopback origin checks.
+  version: 27
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -2364,7 +2365,7 @@ data:
         # this refusal is the defence until host-side egress enforcement exists.
         u = urlparse(url)
         host = (u.hostname or "").lower()
-        if host in LOOPBACK_HOSTS:
+        if not u.username and not u.password and u.scheme in ("http", "https") and host in LOOPBACK_HOSTS:
             return
         if u.scheme == "https" and host == API_HOST and u.port in (None, 443):
             return

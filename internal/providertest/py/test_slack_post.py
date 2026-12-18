@@ -18,6 +18,7 @@ import json
 import os
 import time
 import unittest
+import urllib.error
 import urllib.request
 
 TEAM_KIND = "providers.substrate.reamde.dev/slack/team"
@@ -162,6 +163,15 @@ class PostFirst(unittest.TestCase):
                   answer={"ok": False, "error": "not_in_channel"})
         self.assertIn("not_in_channel", str(refused.exception))
         self.assertEqual([e[0] for e in events], ["post"])
+
+    def test_non_http_schemes_refused(self):
+        local_file = os.path.abspath(__file__)
+        self.assertFalse(BODY["_pinned"]("file://localhost" + local_file))
+        self.assertFalse(BODY["_pinned"]("ftp://localhost/x"))
+        opener = BODY["_build_opener"]()
+        for bad in ("file://localhost" + local_file, "ftp://localhost/x", "data:text/plain,hi"):
+            with self.subTest(bad=bad), self.assertRaises(urllib.error.URLError):
+                opener.open(bad)
 
 
 if __name__ == "__main__":

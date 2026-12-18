@@ -125,7 +125,8 @@ data:
   # 42: keep githubfetchurl callable by functions rather than offered to agents.
   # 43: reconcile open github/pullrequest rows (e.g. githubfetchurl-hydrated or
   # review-requested PRs merged by others) via pullsOpen before pullsFetch.
-  version: 43
+  # 44: require http/https schemes on loopback origin checks and disable non-HTTP(S) urllib handlers.
+  version: 44
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members. No mapping: this
@@ -3208,7 +3209,7 @@ data:
         # defense until host-side egress enforcement exists.
         u = urlparse(url)
         host = (u.hostname or "").lower()
-        if host in LOOPBACK_HOSTS:
+        if not u.username and not u.password and u.scheme in ("http", "https") and host in LOOPBACK_HOSTS:
             return
         # The production origin is exact: host, scheme AND port. Any HTTPS port on
         # api.github.com was admitted before, which is not what "exact origin"
@@ -6529,7 +6530,7 @@ data:
             raise RuntimeError(
                 "The GitHub client's API base carries a user name or password. "
                 "Remove them from the API base setting.")
-        if host in LOOPBACK_HOSTS:
+        if u.scheme in ("http", "https") and host in LOOPBACK_HOSTS:
             return
         if u.scheme == "https" and host == API_HOST and u.port in (None, 443):
             return
@@ -6565,6 +6566,26 @@ data:
     class _NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *a, **k):
             return None
+
+
+    class _NoFile(urllib.request.FileHandler):
+        def file_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoFTP(urllib.request.FTPHandler):
+        def ftp_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoData(urllib.request.DataHandler):
+        def data_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    def _build_opener():
+        return urllib.request.build_opener(
+            _NoRedirect, urllib.request.ProxyHandler({}), _NoFile, _NoFTP, _NoData)
 
 
     def _account(cfg, want):
@@ -6637,7 +6658,7 @@ data:
                      "Accept": "application/vnd.github+json",
                      "Content-Type": "application/json",
                      "X-GitHub-Api-Version": "2022-11-28"})
-        opener = urllib.request.build_opener(_NoRedirect)
+        opener = _build_opener()
         try:
             with opener.open(req, timeout=HTTP_TIMEOUT) as resp:
                 body = json.loads(resp.read().decode("utf-8") or "{}")
@@ -6814,12 +6835,32 @@ data:
             return None
 
 
+    class _NoFile(urllib.request.FileHandler):
+        def file_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoFTP(urllib.request.FTPHandler):
+        def ftp_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoData(urllib.request.DataHandler):
+        def data_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    def _build_opener():
+        return urllib.request.build_opener(
+            _NoRedirect, urllib.request.ProxyHandler({}), _NoFile, _NoFTP, _NoData)
+
+
     def _check_origin(url):
         u = urllib.parse.urlsplit(url)
         host = (u.hostname or "").lower()
         if u.password or u.username:
             raise RuntimeError("The GitHub client API base carries credentials; remove them.")
-        if host in LOOPBACK_HOSTS:
+        if u.scheme in ("http", "https") and host in LOOPBACK_HOSTS:
             return
         if u.scheme == "https" and host == API_HOST and u.port in (None, 443):
             return
@@ -7148,7 +7189,7 @@ data:
             raise RuntimeError("The GitHub sign-in of account %s is not working." % aid)
         client = ((cfg.get("inputs") or {}).get("client") or {})
         base = (((client.get("properties") or {}).get("apiBase") or "").strip() or DEFAULT_API).rstrip("/")
-        opener = urllib.request.build_opener(_NoRedirect)
+        opener = _build_opener()
 
         repo_payload = _get_json(opener, token, "%s/repos/%s" % (base, full), allow_404=True)
         endpoint = "%s/repos/%s/%s/%d" % (base, full, "pulls" if is_pull else "issues", number)

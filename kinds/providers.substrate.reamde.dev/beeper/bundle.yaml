@@ -193,7 +193,8 @@ data:
   # 30: targeted reads from the optional Beeper socket bridge.
   # 31: refresh a merged conversation when Beeper signals a member.
   # 32: verify missed deletions in the member chat that owns each message.
-  version: 32
+  # 33: harden private/Tailscale origin checks and disable non-HTTP(S) urllib handlers.
+  version: 33
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -2042,26 +2043,79 @@ data:
 
     # ---------------------------------------------------------------- origin
 
+    _PRIVATE_NETS = (
+        ipaddress.ip_network("10.0.0.0/8"),
+        ipaddress.ip_network("172.16.0.0/12"),
+        ipaddress.ip_network("192.168.0.0/16"),
+        ipaddress.ip_network("100.64.0.0/10"),
+        ipaddress.ip_network("fc00::/7"),
+    )
+    _TAILSCALE_V4 = ipaddress.ip_network("100.64.0.0/10")
+    _TAILSCALE_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
+
+
+    def _unwrap_ip(addr):
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            return addr.ipv4_mapped
+        return addr
+
+
+    def _private_ip(addr):
+        addr = _unwrap_ip(addr)
+        if addr.is_loopback:
+            return True
+        if (addr.is_link_local or addr.is_multicast
+                or addr.is_unspecified or addr.is_reserved):
+            return False
+        return any(addr.version == net.version and addr in net
+                   for net in _PRIVATE_NETS)
+
+
+    def _tailscale_ip(addr):
+        addr = _unwrap_ip(addr)
+        if (addr.is_link_local or addr.is_multicast
+                or addr.is_unspecified or addr.is_reserved):
+            return False
+        return ((addr.version == 4 and addr in _TAILSCALE_V4)
+                or (addr.version == 6 and addr in _TAILSCALE_V6))
+
+
+    def _tailscale_host(host):
+        try:
+            infos = socket.getaddrinfo(host, None)
+        except OSError:
+            return False
+        if not infos:
+            return False
+        for info in infos:
+            ip_str = info[4][0].split("%", 1)[0]
+            try:
+                addr = ipaddress.ip_address(ip_str)
+            except ValueError:
+                return False
+            if not _tailscale_ip(addr):
+                return False
+        return True
+
+
     def _private(base):
         """Beeper Desktop serves this API on the machine it runs on, or across a
         private network the owner turned remote access on for. Nothing else is a
         place this token may go."""
         u = urllib.parse.urlsplit(base)
-        host = (u.hostname or "").lower()
-        if u.scheme not in ("http", "https"):
+        host = (u.hostname or "").lower().rstrip(".")
+        if u.scheme not in ("http", "https") or not host or u.password or u.username:
             return False
-        if host in ("localhost", "::1") or host.endswith(".localhost"):
+        if host in ("localhost", "::1") or (
+                host.endswith(".localhost") and len(host) > len(".localhost")):
             return True
-        if host.endswith(".ts.net"):          # a tailnet MagicDNS name
-            return True
+        if host.endswith(".ts.net") and len(host) > len(".ts.net"):
+            return _tailscale_host(host)
         try:
             addr = ipaddress.ip_address(host)
         except ValueError:
             return False
-        # `is_private` covers RFC 1918 and loopback; CGNAT (100.64/10) is what a
-        # tailnet hands out and Python does not call it private.
-        return addr.is_private or addr.is_loopback or addr in ipaddress.ip_network(
-            "100.64.0.0/10")
+        return _private_ip(addr)
 
 
     # ------------------------------------------------------------- the clock
@@ -4166,6 +4220,7 @@ data:
     import errno
     import ipaddress
     import json
+    import socket
     import urllib.error
     import urllib.parse
     import urllib.request
@@ -4223,21 +4278,76 @@ data:
                 "Beeper Desktop is running and this server can reach it." % at)
 
 
+    _PRIVATE_NETS = (
+        ipaddress.ip_network("10.0.0.0/8"),
+        ipaddress.ip_network("172.16.0.0/12"),
+        ipaddress.ip_network("192.168.0.0/16"),
+        ipaddress.ip_network("100.64.0.0/10"),
+        ipaddress.ip_network("fc00::/7"),
+    )
+    _TAILSCALE_V4 = ipaddress.ip_network("100.64.0.0/10")
+    _TAILSCALE_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
+
+
+    def _unwrap_ip(addr):
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            return addr.ipv4_mapped
+        return addr
+
+
+    def _private_ip(addr):
+        addr = _unwrap_ip(addr)
+        if addr.is_loopback:
+            return True
+        if (addr.is_link_local or addr.is_multicast
+                or addr.is_unspecified or addr.is_reserved):
+            return False
+        return any(addr.version == net.version and addr in net
+                   for net in _PRIVATE_NETS)
+
+
+    def _tailscale_ip(addr):
+        addr = _unwrap_ip(addr)
+        if (addr.is_link_local or addr.is_multicast
+                or addr.is_unspecified or addr.is_reserved):
+            return False
+        return ((addr.version == 4 and addr in _TAILSCALE_V4)
+                or (addr.version == 6 and addr in _TAILSCALE_V6))
+
+
+    def _tailscale_host(host):
+        try:
+            infos = socket.getaddrinfo(host, None)
+        except OSError:
+            return False
+        if not infos:
+            return False
+        for info in infos:
+            ip_str = info[4][0].split("%", 1)[0]
+            try:
+                addr = ipaddress.ip_address(ip_str)
+            except ValueError:
+                return False
+            if not _tailscale_ip(addr):
+                return False
+        return True
+
+
     def _private(base):
         u = urllib.parse.urlsplit(base)
-        host = (u.hostname or "").lower()
-        if u.scheme not in ("http", "https") or u.password or u.username:
+        host = (u.hostname or "").lower().rstrip(".")
+        if u.scheme not in ("http", "https") or not host or u.password or u.username:
             return False
-        if host in ("localhost", "::1") or host.endswith(".localhost"):
+        if host in ("localhost", "::1") or (
+                host.endswith(".localhost") and len(host) > len(".localhost")):
             return True
-        if host.endswith(".ts.net"):
-            return True
+        if host.endswith(".ts.net") and len(host) > len(".ts.net"):
+            return _tailscale_host(host)
         try:
             addr = ipaddress.ip_address(host)
         except ValueError:
             return False
-        return addr.is_private or addr.is_loopback or addr in ipaddress.ip_network(
-            "100.64.0.0/10")
+        return _private_ip(addr)
 
 
     class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -4245,6 +4355,26 @@ data:
         # Authorization header along; refuse it so the token stays pinned.
         def redirect_request(self, *a, **k):
             return None
+
+
+    class _NoFile(urllib.request.FileHandler):
+        def file_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoFTP(urllib.request.FTPHandler):
+        def ftp_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoData(urllib.request.DataHandler):
+        def data_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    def _build_opener():
+        return urllib.request.build_opener(
+            _NoRedirect, urllib.request.ProxyHandler({}), _NoFile, _NoFTP, _NoData)
 
 
     def main(input, host):
@@ -4284,7 +4414,7 @@ data:
             headers={"Authorization": "Bearer " + token,
                      "Content-Type": "application/json",
                      "Accept": "application/json"})
-        opener = urllib.request.build_opener(_NoRedirect)
+        opener = _build_opener()
         try:
             with opener.open(req, timeout=HTTP_TIMEOUT) as resp:
                 body = json.loads(resp.read().decode("utf-8") or "{}")
