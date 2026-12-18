@@ -4,9 +4,6 @@
  * request belongs to the repository that read it first, so the way to the
  * one the app asked for is to sign out and start again from the app. */
 
-import { useState } from "react"
-import { useNavigate } from "@tanstack/react-router"
-
 import { Warning } from "@/components/authorize/parts"
 import { Button } from "@/components/ui/button"
 import { logout } from "@/lib/api/auth"
@@ -20,13 +17,6 @@ export function HintMismatch({
   /** The repository the console is signed in to. */
   repository: string
 }) {
-  const navigate = useNavigate()
-  const [leaving, setLeaving] = useState(false)
-  async function signOut() {
-    setLeaving(true)
-    await logout()
-    void navigate({ to: "/login", search: { login_hint: hint }, replace: true })
-  }
   return (
     <Warning title="The app asked for another repository">
       <p>
@@ -38,12 +28,7 @@ export function HintMismatch({
         sign out, sign in to {hint} and start again from the app.
       </p>
       <div>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={leaving}
-          onClick={() => void signOut()}
-        >
+        <Button variant="outline" size="sm" onClick={() => void logout(hint)}>
           Sign out
         </Button>
       </div>

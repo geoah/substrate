@@ -18,13 +18,20 @@ VITE_PROXY_SUBSTRATE=https://substrate.example.com pnpm dev
 ```
 
 `VITE_PROXY_SUBSTRATE` is the only knob — nothing in `src/` hardcodes a host.
-Sign in on `/login` with a repository name and a password; the page asks for
+Sign in on `/login` with your name and a password. The page asks for
 the current TOTP code only when the door answers `totp_required`, which it
 does for an account with a second factor (`mise run dev` runs with the factor
-off, `mise run dev:totp` with it on). What comes back is a token RECORD
-and its secret — there is no session beside it, so what the browser keeps in
-localStorage is a `substrate_tok_…` like any other client's, and a 401 anywhere
-drops it.
+off, `mise run dev:totp` with it on).
+
+The browser stores one sign-in in `localStorage` under `substrate.session`.
+This includes a bearer secret readable by scripts on this origin. The token
+record id scopes local views and marks history entries across reloads and
+renames. The app’s native shell supplies its own sign-in. Each browser
+document has one signed-in query client. A change from another tab stops
+requests and streams, clears the client and loads a fresh document at the
+door. A 401 or terminal auth event ends only the sign-in that sent the
+request. Sign-out clears locally before the server answers and reports an
+unconfirmed revocation ([using the console](../../docs/console.md)).
 
 ## Checks
 
@@ -34,6 +41,7 @@ pnpm lint        # eslint with type-checked rules and import layering, then knip
 pnpm fmt:check   # prettier --check
 pnpm test        # vitest run
 pnpm build       # tsc -b && vite build
+node scripts/render-smoke.mjs --sessions  # two Chrome tabs against dist, synthetic API
 ```
 
 `mise run ci:console` runs the type-check, lint, format check and a Vite

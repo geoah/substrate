@@ -19,6 +19,7 @@
 
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query"
 
+import { sessionRequest } from "./session"
 import { releaseHeldBlobs, restoreHeldBlobs } from "./blobs"
 import { fetchChangesPage, type HistoryPosition } from "./changes"
 import { walkPages } from "./compacted"
@@ -704,7 +705,9 @@ export async function createRecord(
     return putRecord(authority, pkg, name, id, rest)
   }
   const body: PutInput = { kind: joinKind(authority, pkg, name), ...input }
+  const session = sessionRequest()
   await restoreHeldBlobs(input.properties)
+  session.check()
   const saved = await request<SubstrateRecord>("POST", RECORDS_PATH, body)
   releaseHeldBlobs(input.properties)
   return saved
@@ -721,7 +724,9 @@ export async function putRecord(
   id: string,
   input: RecordWrite
 ): Promise<SubstrateRecord> {
+  const session = sessionRequest()
   await restoreHeldBlobs(input.properties)
+  session.check()
   const saved = await request<SubstrateRecord>(
     "PUT",
     `${collectionPath(authority, pkg, name)}/${seg(id)}`,
@@ -756,7 +761,9 @@ export async function patchRecord(
   id: string,
   patch: RecordPatch
 ): Promise<SubstrateRecord> {
+  const session = sessionRequest()
   await restoreHeldBlobs(patch.properties)
+  session.check()
   const saved = await request<SubstrateRecord>(
     "PATCH",
     `${collectionPath(authority, pkg, name)}/${seg(id)}`,

@@ -10,7 +10,7 @@
 import { queryOptions } from "@tanstack/react-query"
 
 import { envelopeError, rootPath } from "./http"
-import { getToken, sessionExpired } from "./session"
+import { sessionRequest, sessionExpired } from "./session"
 import { ApiError, type BlobInfo } from "./types"
 
 /** The server's own cap on one blob (`maxBlobBody` in internal/api). */
@@ -39,21 +39,24 @@ export function readBlobInfo(value: unknown): BlobInfo | undefined {
   }
 }
 
-function headers(): Record<string, string> {
+function headers(token: string | null): Record<string, string> {
   const out: Record<string, string> = {}
-  const token = getToken()
   if (token) out.Authorization = `Bearer ${token}`
   return out
 }
 
-async function refusal(res: Response): Promise<ApiError> {
-  if (res.status === 401) sessionExpired()
+async function refusal(
+  res: Response,
+  session: ReturnType<typeof sessionRequest>
+): Promise<ApiError> {
   let body: unknown
   try {
     body = await res.json()
   } catch {
     body = undefined
   }
+  session.check()
+  if (res.status === 401 && session.token) sessionExpired()
   return envelopeError(res.status, body)
 }
 
@@ -66,6 +69,7 @@ export async function putBlob(
   bytes: Blob | ArrayBuffer | Uint8Array | string,
   meta: { name?: string; mediaType?: string } = {}
 ): Promise<BlobInfo> {
+  const session = sessionRequest()
   // The bytes go as a buffer, never as a Blob: the Apple shell forwards the
   // console's requests through a WKURLSchemeHandler, which received a Blob
   // body empty, and a note drawn on an iPad was stored as 0 bytes.
@@ -92,24 +96,29 @@ export async function putBlob(
     : rootPath("blobs")
   let res: Response
   try {
+    session.check()
     res = await fetch(path, {
+      signal: session.signal,
       method: "PUT",
       headers: {
-        ...headers(),
+        ...headers(session.token),
         Accept: "application/json",
         "Content-Type": type,
       },
       body: data as Uint8Array<ArrayBuffer>,
     })
   } catch (cause) {
+    session.check()
     throw new ApiError(
       "network",
       (cause as Error).message || "network error",
       0
     )
   }
-  if (!res.ok) throw await refusal(res)
+  session.check()
+  if (!res.ok) throw await refusal(res, session)
   const info = (await res.json()) as BlobInfo
+  session.check()
   // What was stored is what was sent, or the write that would name it never
   // happens: a transport that loses the body otherwise yields a valid record
   // pointing at an empty or cut-off file.
@@ -138,6 +147,11 @@ const held = new Map<
     at: number
   }
 >()
+
+/** Unsubmitted form data belongs to the sign-in that uploaded it. */
+export function forgetHeldBlobs() {
+  held.clear()
+}
 
 /** How long a held blob is trusted to still stand without storing it again:
  * well inside the server's one-minute grace, so a write a few seconds after
@@ -191,6 +205,7 @@ export async function restoreHeldBlobs(
   properties: Record<string, unknown> | undefined,
   now = Date.now()
 ): Promise<void> {
+  const session = sessionRequest()
   for (const digest of heldIn(properties)) {
     const blob = held.get(digest)
     if (!blob || now - blob.at < HELD_FRESH_MS) continue
@@ -200,6 +215,7 @@ export async function restoreHeldBlobs(
     } catch {
       // The write decides, as above.
     }
+    session.check()
   }
 }
 
@@ -216,21 +232,27 @@ export async function fetchBlob(
   digest: string,
   signal?: AbortSignal
 ): Promise<ArrayBuffer> {
+  const session = sessionRequest(signal)
+  session.check()
   let res: Response
   try {
     res = await fetch(rootPath("blobs", digest), {
-      headers: headers(),
-      signal,
+      headers: headers(session.token),
+      signal: session.signal,
     })
   } catch (cause) {
+    session.check()
     throw new ApiError(
       "network",
       (cause as Error).message || "network error",
       0
     )
   }
-  if (!res.ok) throw await refusal(res)
-  return res.arrayBuffer()
+  session.check()
+  if (!res.ok) throw await refusal(res, session)
+  const bytes = await res.arrayBuffer()
+  session.check()
+  return bytes
 }
 
 export function blobQueryOptions(digest: string | undefined) {

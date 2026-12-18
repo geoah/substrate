@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { sessionViewKey } from "@/lib/api/session"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import {
@@ -481,7 +482,7 @@ describe("browse prefs persistence", () => {
     // Not null: a collection the reader left on All is not one they never
     // opened, and a default view must not replace it (decision 0229).
     expect(loadBrowsePrefs("g", "t")).toEqual({})
-    expect(localStorage.getItem("substrate.browse.g/t")).toBe("{}")
+    expect(localStorage.getItem(sessionViewKey("browse.g/t"))).toBe("{}")
   })
 
   it("remembers the tab picked last, All included", () => {
@@ -512,10 +513,10 @@ describe("browse prefs persistence", () => {
   })
 
   it("survives garbage in the store", () => {
-    localStorage.setItem("substrate.browse.g/t", "{not json")
+    localStorage.setItem(sessionViewKey("browse.g/t"), "{not json")
     expect(loadBrowsePrefs("g", "t")).toBeNull()
     // An entry whose dimensions are garbage keeps none of them.
-    localStorage.setItem("substrate.browse.g/t", '{"filter":[1,2]}')
+    localStorage.setItem(sessionViewKey("browse.g/t"), '{"filter":[1,2]}')
     expect(loadBrowsePrefs("g", "t")).toEqual({})
   })
 })

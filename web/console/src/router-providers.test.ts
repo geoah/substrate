@@ -4,6 +4,7 @@
 
 import { afterEach, describe, expect, it } from "vitest"
 
+import { saveSession } from "@/lib/api/session"
 import {
   bundleDetailRoute,
   bundleSettingsRoute,
@@ -117,7 +118,7 @@ describe("an address under the repository's full name", () => {
   afterEach(() => localStorage.clear())
 
   it("lands a held package's old Registry and settings addresses under ~", () => {
-    localStorage.setItem("substrate.repository", "ada.example.com")
+    saveSession("secret", "ada.example.com", "token-1")
     expect(
       target(bundleDetailRoute, { id: "ada.example.com/tasks" })
     ).toMatchObject({

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { sessionViewKey } from "@/lib/api/session"
 import { afterEach, describe, expect, it } from "vitest"
 
 import {
@@ -116,15 +117,15 @@ describe("save/load round-trip", () => {
   it("removes the entry entirely on an all-default save", () => {
     saveTablePrefs("changelog", { order: ["b", "a"] })
     saveTablePrefs("changelog", {})
-    expect(localStorage.getItem("substrate.table.changelog")).toBeNull()
+    expect(localStorage.getItem(sessionViewKey("table.changelog"))).toBeNull()
     expect(loadTablePrefs("changelog")).toBeNull()
   })
 
   it("survives garbage in the store", () => {
-    localStorage.setItem("substrate.table.changelog", "{not json")
+    localStorage.setItem(sessionViewKey("table.changelog"), "{not json")
     expect(loadTablePrefs("changelog")).toBeNull()
     localStorage.setItem(
-      "substrate.table.changelog",
+      sessionViewKey("table.changelog"),
       JSON.stringify({ order: [1] })
     )
     expect(loadTablePrefs("changelog")).toBeNull()
@@ -140,24 +141,24 @@ describe("save/load round-trip", () => {
     saveTablePrefs("changelog", { sizing: { a: 240 } })
     expect(loadTablePrefs("changelog")).toEqual({ sizing: { a: 240 } })
     saveTablePrefs("changelog", { sizing: {} })
-    expect(localStorage.getItem("substrate.table.changelog")).toBeNull()
+    expect(localStorage.getItem(sessionViewKey("table.changelog"))).toBeNull()
   })
 
   it("drops malformed sizing values on load, keeping the valid ones", () => {
     localStorage.setItem(
-      "substrate.table.changelog",
+      sessionViewKey("table.changelog"),
       JSON.stringify({
         sizing: { a: 240.6, b: "wide", c: -10, d: NaN, e: null },
       })
     )
     expect(loadTablePrefs("changelog")).toEqual({ sizing: { a: 241 } })
     localStorage.setItem(
-      "substrate.table.changelog",
+      sessionViewKey("table.changelog"),
       JSON.stringify({ sizing: { b: "wide" } })
     )
     expect(loadTablePrefs("changelog")).toBeNull()
     localStorage.setItem(
-      "substrate.table.changelog",
+      sessionViewKey("table.changelog"),
       JSON.stringify({ sizing: [240] })
     )
     expect(loadTablePrefs("changelog")).toBeNull()

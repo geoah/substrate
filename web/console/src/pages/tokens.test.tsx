@@ -11,7 +11,7 @@ import {
 import type { ReactElement } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { clearSession, saveSession } from "@/lib/api/session"
+import { clearSession, getToken, saveSession } from "@/lib/api/session"
 
 const navigate = vi.fn().mockResolvedValue(undefined)
 
@@ -477,17 +477,17 @@ describe("Signed in and API tokens", () => {
     expect(navigate).not.toHaveBeenCalled()
   })
 
-  it("signs this browser out and returns to the door", async () => {
+  it("ends this sign-in immediately, even offline", async () => {
     renderWithClient(<SignedInRows />)
     await screen.findByText("ci runner")
     fireEvent.click(
       screen.getByRole("button", { name: "Sign out this browser" })
     )
     const dialog = await screen.findByRole("dialog")
+    fetchMock.mockRejectedValueOnce(new TypeError("offline"))
     fireEvent.click(within(dialog).getByRole("button", { name: "Sign out" }))
-    await waitFor(() =>
-      expect(navigate).toHaveBeenCalledWith({ to: "/login", replace: true })
-    )
+    expect(getToken()).toBeNull()
+    await waitFor(() => expect(deletes()).toHaveLength(1))
   })
 })
 

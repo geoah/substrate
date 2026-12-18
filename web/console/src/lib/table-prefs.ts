@@ -9,6 +9,8 @@
  * the CURRENT column set — unknown ids drop, new columns slot into their
  * natural position instead of piling at an edge. */
 
+import { sessionViewKey } from "@/lib/api/session"
+
 export interface TablePrefs {
   /** Column ids in display order; absent = the natural order. */
   order?: string[]
@@ -37,7 +39,7 @@ function sizingOf(value: unknown): Record<string, number> | undefined {
 }
 
 function prefsKey(surface: string): string {
-  return `substrate.table.${surface}`
+  return sessionViewKey(`table.${surface}`)
 }
 
 export function loadTablePrefs(surface: string): TablePrefs | null {

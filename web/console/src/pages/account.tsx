@@ -57,6 +57,7 @@ import {
 } from "@/lib/api/discovery"
 import { recordQueryOptions } from "@/lib/api/records"
 import {
+  appHoldsSession,
   clearSession,
   getIdentityName,
   getRepository,
@@ -100,7 +101,12 @@ function useSignedOutEverywhere(): (ended: number | undefined) => void {
           ? "Signed out everywhere."
           : `Signed out everywhere: ${ended} ${ended === 1 ? "sign-in" : "sign-ins"} ended.`,
     })
-    void navigate({ to: "/login", replace: true })
+    void navigate({
+      to: "/login",
+      replace: true,
+      reloadDocument: !appHoldsSession(),
+      ignoreBlocker: true,
+    })
   }
 }
 
@@ -674,7 +680,12 @@ function DeleteRepositoryForm({
     clearSession()
     queryClient.clear()
     toast.add({ type: "success", title: `Deleted ${repository}.` })
-    void navigate({ to: "/register", replace: true })
+    void navigate({
+      to: "/register",
+      replace: true,
+      reloadDocument: !appHoldsSession(),
+      ignoreBlocker: true,
+    })
   }
 
   return (

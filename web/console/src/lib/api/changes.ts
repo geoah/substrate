@@ -37,7 +37,7 @@ import {
   type ResumingReader,
 } from "./compacted"
 import { rootPath, envelopeError, request } from "./http"
-import { getToken, sessionExpired } from "./session"
+import { sessionRequest, sessionExpired } from "./session"
 import {
   ApiError,
   type ChangePage,
@@ -589,6 +589,7 @@ export function watchChanges(opts: {
   onCompacted: () => void
 }): WatchHandle {
   const ctrl = new AbortController()
+  const session = sessionRequest(ctrl.signal)
   let cursor = opts.from
   let generation = opts.generation
 
@@ -608,7 +609,7 @@ export function watchChanges(opts: {
 
   void (async () => {
     let opened = false
-    while (!ctrl.signal.aborted) {
+    while (session.active()) {
       opts.onStatus?.(opened ? "retrying" : "connecting")
       try {
         const params = changesSearch(opts.filter)
@@ -620,12 +621,14 @@ export function watchChanges(opts: {
         const headers: Record<string, string> = {
           Accept: "application/x-ndjson",
         }
-        const token = getToken()
+        const { token, signal } = session
+        if (!session.active()) return
         if (token) headers.Authorization = `Bearer ${token}`
         const res = await fetch(`${rootPath("changes")}?${params}`, {
           headers,
-          signal: ctrl.signal,
+          signal,
         })
+        if (!session.active()) return
         if (res.status === 401) {
           sessionExpired()
           opts.onStatus?.("off", "session expired")
@@ -634,11 +637,13 @@ export function watchChanges(opts: {
         // An unresumable cursor is refused before the stream opens (a 410, not
         // a frame). Re-listing is the only recovery — do not reconnect in a loop.
         if (res.status === 410) {
-          compacted(envelopeError(res.status, await parseBody(res)))
+          const refusal = envelopeError(res.status, await parseBody(res))
+          if (session.active()) compacted(refusal)
           return
         }
         if (!res.ok || !res.body) {
           const err = envelopeError(res.status, await parseBody(res))
+          if (!session.active()) return
           if (params.has("values") && refusedValues(err)) {
             // An older server: reopen at once, names alone.
             valuesSupported = false
@@ -655,6 +660,7 @@ export function watchChanges(opts: {
         let terminated = false
         for (;;) {
           const { done, value } = await reader.read()
+          if (!session.active()) return
           if (done) break
           buffer += decoder.decode(value, { stream: true })
           let nl = buffer.indexOf("\n")
@@ -694,6 +700,7 @@ export function watchChanges(opts: {
             if (line.row) {
               cursor = line.row.seq
               opts.onRow(line.row)
+              if (!session.active()) return
             }
           }
           if (terminated) break
@@ -701,14 +708,14 @@ export function watchChanges(opts: {
         if (terminated) return
         // The server ended a healthy stream — reconnect from the cursor.
       } catch (cause) {
-        if (ctrl.signal.aborted) return
+        if (!session.active()) return
         const detail =
           cause instanceof ApiError
             ? cause.message
             : ((cause as Error).message ?? "stream failed")
         opts.onStatus?.("retrying", detail)
       }
-      if (ctrl.signal.aborted) return
+      if (!session.active()) return
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
     }
   })()
