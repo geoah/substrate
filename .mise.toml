@@ -496,6 +496,8 @@ status=0
 actionlint || status=1
 zizmor --offline --config .github/zizmor.yml .github || status=1
 .mise/cicheck.sh || status=1
+python3 .mise/release_notes_test.py || status=1
+python3 .mise/release_notes.py check || status=1
 exit $status
 """
 

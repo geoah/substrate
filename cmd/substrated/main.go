@@ -435,6 +435,7 @@ func run() error {
 	handler := api.New(api.Config{
 		Service:          svc,
 		WebDir:           cfg.WebDir,
+		Releases:         api.ReadReleaseNotes(cfg.WebDir),
 		Site:             siteDir,
 		Catalog:          cat,
 		ConsoleURL:       cfg.ConsoleURL,

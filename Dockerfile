@@ -54,6 +54,7 @@ COPY web/console/package.json web/console/pnpm-lock.yaml* web/console/pnpm-works
 RUN corepack prepare --activate && pnpm install --frozen-lockfile
 COPY apps/kit/web/client/src/ /apps/kit/web/client/src/
 COPY web/console/ ./
+COPY release-notes.json /release-notes.json
 RUN pnpm build
 
 # Substrate Apps runs on its own origin. Vite writes the client document
