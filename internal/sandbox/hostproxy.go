@@ -216,7 +216,7 @@ func newProxyWithRelay(system *net.Resolver, policy Policy, relay func(context.C
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &hostProxy{listener: ln, transport: transport, tunnels: map[net.Conn]bool{}, cancel: cancel}
 	p.server = &http.Server{ReadHeaderTimeout: 10 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if policy.Beeper && !beeperRequest(r) {
+		if policy.Beeper && !policy.beeperRequest(r) {
 			http.Error(w, "Beeper relay requires a Desktop API request", http.StatusForbidden)
 			return
 		}

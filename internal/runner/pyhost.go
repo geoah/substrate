@@ -238,6 +238,7 @@ func (r *Runner) launchPython(ctx context.Context, spec Spec, files *pythonFiles
 	if r.worker {
 		policy.Worker = true
 		policy.Beeper = spec.Beeper
+		policy.BeeperSend = spec.Beeper && spec.Function == "providers.substrate.reamde.dev/beeper/sendmessage"
 		policy.ReadOnly = append(append([]string{}, policy.ReadOnly...), files.work)
 	}
 	policy.EgressOnly = r.bodyEgressOnly()

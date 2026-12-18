@@ -11,6 +11,8 @@
 # under `functionSecrets`, the engine injects the operator's key in its place
 # for the functions that file names, and for those calls it injects nothing
 # else: the person's `baseUrl` never reaches a call the operator pays for.
+# With a repository worker, only the server holds the operator's key and
+# the body requests the reserved call through the invocation's host.
 #
 # WHERE THE KEY GOES. Only through `firecrawl_api.post`: to
 # https://api.firecrawl.dev on 443 at a fixed path, through an opener that
@@ -41,7 +43,8 @@ data:
   #    longer has, which nothing can fetch again. The header states no
   #    retention (decision record 0333).
   # 6: disable non-HTTP(S) urllib handlers in firecrawl_api opener.
-  version: 6
+  # 7: an isolated worker can request the reserved call without the key.
+  version: 7
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members (every kind but the
@@ -321,8 +324,11 @@ data:
         if not query:
             raise ValueError("query is required")
         limit = max(1, min(int(args.get("limit") or 5), 20))
-        payload = post(settings(input), "/v2/search",
-                       {"query": query, "limit": limit, "sources": ["web"]})
+        if (input.get("config") or {}).get("operatorRequest"):
+            payload = host.operator_request()
+        else:
+            payload = post(settings(input), "/v2/search",
+                           {"query": query, "limit": limit, "sources": ["web"]})
         if not payload.get("success"):
             raise RuntimeError("Firecrawl could not run the search: "
                                + str(payload.get("error") or "unknown error"))
@@ -411,8 +417,11 @@ data:
         if not url:
             raise ValueError("url is required")
         _check_url(url)
-        payload = post(settings(input), "/v2/scrape",
-                       {"url": url, "formats": ["markdown"]})
+        if (input.get("config") or {}).get("operatorRequest"):
+            payload = host.operator_request()
+        else:
+            payload = post(settings(input), "/v2/scrape",
+                           {"url": url, "formats": ["markdown"]})
         if not payload.get("success"):
             raise RuntimeError("Firecrawl could not read the page: "
                                + str(payload.get("error") or "unknown error"))

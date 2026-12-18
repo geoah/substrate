@@ -120,10 +120,8 @@ func isMissingKeyErr(err error) bool {
 }
 
 // runnerSpec flattens one function's body and capabilities for the runner,
-// pinned to this repository: live runner state (one python process per
-// installation, its module namespace inside it) is keyed by repository ID +
-// function identity, never by bare source and never by the repository's NAME,
-// which two different repositories can share.
+// pinned to this repository. Both runners key installations on repository
+// id and function identity. A rename leaves the installation in place.
 func (ds *dataset) runnerSpec(fn *vocabulary.Function) runner.Spec {
 	return ds.runnerSpecIn(fn, ds.registry())
 }
@@ -156,6 +154,18 @@ func (ds *dataset) runnerSpecIn(fn *vocabulary.Function, reg *vocabulary.Registr
 	if b, ok := reg.BundleOf(fn.Package); ok && len(b.Modules) > 0 {
 		spec.Modules = b.Modules
 	}
+	if ds.usesFunctionWorker() {
+		// Every worker uses the declared-host filter. Its installation
+		// key must track a host change even for a shipped package.
+		spec.Outside = true
+		if pkg, ok := reg.PackageByName(fn.Package); ok && pkg.Source == vocabulary.SourcePublished {
+			switch spec.Function {
+			case "providers.substrate.reamde.dev/beeper/messagessync", "providers.substrate.reamde.dev/beeper/sendmessage":
+				spec.Beeper = true
+			}
+		}
+		spec.Grant, spec.Refusal = workerGrant(fn, reg, spec)
+	}
 	return spec
 }
 
@@ -186,8 +196,9 @@ func (ds *dataset) runCallableRaw(ctx context.Context, fn *vocabulary.Function, 
 		return nil, nil, nil, nil, fmt.Errorf("substrate/engine: host function %s reached the runner — the engine is its body, and every caller branches before this",
 			fn.Identity())
 	}
-	if err := ds.admitOutsidePackage(ctx, fn.Package); err != nil {
-		return nil, nil, nil, nil, err
+	spec := ds.outsideSpec(ctx, ds.runnerSpec(fn), fn.Package)
+	if spec.Refusal != nil {
+		return nil, nil, nil, nil, spec.Refusal
 	}
 	origin := callOriginOf(ctx)
 	if slices.Contains(origin.stack, fn.Identity()) {
@@ -229,6 +240,7 @@ func (ds *dataset) runCallableRaw(ctx context.Context, fn *vocabulary.Function, 
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
+	backend.bindWorkerRequest(charge, in.Args)
 	// Counted while the body runs, so the background digest of a changelog
 	// yields to it (segmentdigest.go); deferred, so a panic a recoverer
 	// upstream contains does not leave the count raised and every digest
@@ -240,7 +252,7 @@ func (ds *dataset) runCallableRaw(ctx context.Context, fn *vocabulary.Function, 
 		// Started until the runner says otherwise: a panic in between settles
 		// at the price, never at nothing.
 		ran = true
-		res, err := runner.Shared.Invoke(ctx, ds.outsideSpec(ctx, ds.runnerSpec(fn), fn.Package), in, backend)
+		res, err := ds.functionRunner().Invoke(ctx, spec, in, backend)
 		ran = !errors.Is(err, runner.ErrNotStarted)
 		return res, err
 	}()
@@ -349,10 +361,11 @@ type invocation struct {
 // projection the wire shows, secrets redacted, canonical ids resolved,
 // never a wider view — and Call, the function-to-function invocation.
 type callBackend struct {
-	inv         *invocation
-	fn          *vocabulary.Function
-	key         string
-	causalDepth int
+	operatorRequest func(context.Context) (any, error)
+	inv             *invocation
+	fn              *vocabulary.Function
+	key             string
+	causalDepth     int
 	// id names this one invocation in the server log: a delivery's key is
 	// shared by every page of a paged chain and every retry, and the lines
 	// of two of them must not read as one.
@@ -715,6 +728,10 @@ func (b *callBackend) call(ctx context.Context, ident string, args any, refused 
 	// into another bundle's function. Its secrets join the SHARED invocation
 	// scrubber: whatever bubbles back up through the root's boundary is
 	// held to the whole tree's injected values.
+	spec := ds.outsideSpec(ctx, ds.runnerSpec(target), target.Package)
+	if spec.Refusal != nil {
+		return nil, fmt.Errorf("call %s: %w", target.Identity(), spec.Refusal)
+	}
 	cfg, secrets, charge, err := ds.resolveFunctionConfig(ctx, target)
 	if err != nil {
 		return nil, fmt.Errorf("call %s: config: %w", target.Identity(), err)
@@ -727,8 +744,9 @@ func (b *callBackend) call(ctx context.Context, ident string, args any, refused 
 		b.inv.effects = b.inv.effects[:mark]
 		return nil, err
 	}
+	callee.bindWorkerRequest(charge, args)
 	ran = true
-	res, err := runner.Shared.Invoke(ctx, ds.outsideSpec(ctx, ds.runnerSpec(target), target.Package), runner.Input{
+	res, err := ds.functionRunner().Invoke(ctx, spec, runner.Input{
 		Mode:           runner.ModeCall,
 		Args:           args,
 		Config:         cfg,
@@ -1281,7 +1299,7 @@ func (ds *dataset) prepareFunctions(ctx context.Context, reg *vocabulary.Registr
 			return fmt.Errorf("%w: function preparation exceeded the %s admission budget before %s",
 				substrate.ErrValidation, prepareBatchBudget, fn.Identity())
 		}
-		if err := runner.Shared.Warm(ctx, ds.outsideSpec(ctx, ds.runnerSpecIn(fn, reg), fn.Package)); err != nil {
+		if err := ds.functionRunner().Warm(ctx, ds.outsideSpec(ctx, ds.runnerSpecIn(fn, reg), fn.Package)); err != nil {
 			return fmt.Errorf("%w: function %s: body failed to prepare: %w",
 				substrate.ErrValidation, fn.Identity(), err)
 		}
@@ -1301,12 +1319,24 @@ func (ds *dataset) warmFunctions() {
 		return
 	}
 	fns := hostFunctionsRemoved(ds.registry().Functions())
-	if len(fns) == 0 {
+	if len(fns) == 0 && !ds.usesFunctionWorker() {
 		return
 	}
 	ds.spawn("warm functions", func(ctx context.Context) {
+		if ds.usesFunctionWorker() {
+			// A failed probe is one repository's outage. It cannot hold up
+			// the server's boot or change where any body executes.
+			if err := ds.svc.workers.client.Check(ctx, ds.info.ID); err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				ds.svc.log.Error("substrate: function worker failed its readiness check", "repository", ds.info.ID, "error", err)
+			} else {
+				ds.svc.log.Info("substrate: function worker ready", "repository", ds.info.ID)
+			}
+		}
 		for _, fn := range fns {
-			if err := runner.Shared.Warm(ctx, ds.outsideSpec(ctx, ds.runnerSpec(fn), fn.Package)); err != nil {
+			if err := ds.functionRunner().Warm(ctx, ds.outsideSpec(ctx, ds.runnerSpec(fn), fn.Package)); err != nil {
 				// A canceled context is the shutdown taking the warm down, not
 				// a body that no longer prepares: the next open runs it again.
 				if ctx.Err() != nil {
@@ -1331,12 +1361,19 @@ func (ds *dataset) warmFunctions() {
 // its own to retire — and including it would name a spec with no body, which
 // Reconcile would then have to keep alive.
 func (ds *dataset) reconcileRunner(ctx context.Context) {
+	if ds.usesFunctionWorker() {
+		// The publish committed. Losing the request now must not turn
+		// every provenance lookup into a refusal and cancel unrelated work.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), commitBudget)
+		defer cancel()
+	}
 	fns := hostFunctionsRemoved(ds.registry().Functions())
 	live := make([]runner.Spec, 0, len(fns))
 	for _, fn := range fns {
 		live = append(live, ds.outsideSpec(ctx, ds.runnerSpec(fn), fn.Package))
 	}
-	runner.Shared.Reconcile(ctx, ds.info.ID, live)
+	ds.functionRunner().Reconcile(ctx, ds.info.ID, live)
 }
 
 // hostFunctionsRemoved keeps the functions that HAVE a body: the three runner

@@ -48,6 +48,8 @@ func TestWorkerBeeperRelay(t *testing.T) {
 	}
 	beeper := Policy{Worker: true, Beeper: true, Network: true, NotifyConnect: true, Hosts: []string{"localhost", "127.0.0.1"}}
 	ordinary, provisioning, local, nameOnly := beeper, beeper, beeper, beeper
+	send := beeper
+	send.BeeperSend = true
 	ordinary.Beeper = false
 	provisioning.Provision = true
 	local.Worker = false
@@ -58,7 +60,9 @@ func TestWorkerBeeperRelay(t *testing.T) {
 		allowed              bool
 	}{
 		{beeper, "GET", "localhost:23373", "/v1/accounts/a/contacts/list?limit=100", true},
-		{beeper, "POST", "127.0.0.1:23373", "/v1/chats/%21room%3Aexample.com/messages", true},
+		{send, "POST", "127.0.0.1:23373", "/v1/chats/%21room%3Aexample.com/messages", true},
+		{beeper, "POST", "127.0.0.1:23373", "/v1/chats/id/messages", false},
+		{send, "GET", "localhost:23373", "/v1/chats/id/messages", false},
 		{ordinary, "GET", "localhost:23373", "/v1/info", false},
 		{provisioning, "GET", "localhost:23373", "/v1/info", false},
 		{local, "GET", "localhost:23373", "/v1/info", false},
@@ -103,12 +107,12 @@ func TestWorkerBeeperRelay(t *testing.T) {
 
 func TestBeeperRelayRejectsTunnelsAndUpgrades(t *testing.T) {
 	req := httptest.NewRequest(http.MethodConnect, "localhost:23373", nil)
-	if beeperRequest(req) {
+	if (Policy{Beeper: true}).beeperRequest(req) {
 		t.Fatal("accepted tunnel")
 	}
 	req = httptest.NewRequest(http.MethodGet, "http://localhost:23373/v1/info", nil)
 	req.Header.Set("Upgrade", "websocket")
-	if beeperRequest(req) {
+	if (Policy{Beeper: true}).beeperRequest(req) {
 		t.Fatal("accepted upgrade")
 	}
 }

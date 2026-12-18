@@ -31,6 +31,12 @@ const vNoteType = vPackage + "/vaultnote"
 func installVaultBundle(t *testing.T) substrate.Dataset {
 	t.Helper()
 	_, ds := newDataset(t)
+	installVaultBundleIn(t, ds)
+	return ds
+}
+
+func installVaultBundleIn(t *testing.T, ds substrate.Dataset) {
+	t.Helper()
 	fn := func(name, source string) map[string]any {
 		return vocabulary.FunctionManifest(vPackage, name, map[string]any{
 			"description": "test function " + name,
@@ -115,7 +121,6 @@ def main(input, host):
 	mustPut(t, ds, owner, substrate.PutInput{
 		Kind: vConfigType, Properties: map[string]any{"apiToken": vSecret, "note": "plain"},
 	})
-	return ds
 }
 
 func TestScrubberHoldsFunctionOutput(t *testing.T) {

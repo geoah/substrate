@@ -22,10 +22,12 @@ import (
 
 // Config is the full service configuration.
 type Config struct {
-	WorkspaceGitHub               string `envconfig:"SUBSTRATE_WORKSPACE_GITHUB"`
-	OutsideCode                   string `envconfig:"SUBSTRATE_OUTSIDE_CODE" default:"allow"`
-	InsecureUnconfinedOutsideCode bool   `envconfig:"SUBSTRATE_INSECURE_UNCONFINED_OUTSIDE_CODE" default:"false"`
-	Port                          string `envconfig:"PORT" default:"8080"`
+	WorkspaceGitHub               string   `envconfig:"SUBSTRATE_WORKSPACE_GITHUB"`
+	WorkerDirectory               string   `envconfig:"SUBSTRATE_FUNCTION_WORKER_DIR"`
+	WorkerRepositories            []string `envconfig:"SUBSTRATE_FUNCTION_WORKER_REPOSITORIES"`
+	OutsideCode                   string   `envconfig:"SUBSTRATE_OUTSIDE_CODE" default:"allow"`
+	InsecureUnconfinedOutsideCode bool     `envconfig:"SUBSTRATE_INSECURE_UNCONFINED_OUTSIDE_CODE" default:"false"`
+	Port                          string   `envconfig:"PORT" default:"8080"`
 	// BindAddress is the interface the server listens on. Loopback by
 	// default, because the server speaks plain HTTP: a password, a TOTP code
 	// and every bearer token cross this socket readable, so the port is for
