@@ -179,6 +179,10 @@ import type {
   Referencing,
   SessionCredential,
   IdentityInfo,
+  ReleaseNotes,
+  ServerRelease,
+  ReleaseChange,
+  ReleaseAcknowledgement,
   RepositoryChoice,
   RepositoryNames,
   FormerName,
@@ -1096,6 +1100,26 @@ const identityInfo: Shape<IdentityInfo> = {
   repositories: true,
 }
 
+const releaseNotes: Shape<ReleaseNotes> = {
+  since: true,
+  through: true,
+  releases: true,
+}
+
+const releaseChange: Shape<ReleaseChange> = {
+  scope: false,
+  text: true,
+}
+
+const serverRelease: Shape<ServerRelease> = {
+  version: true,
+  date: true,
+  added: false,
+  fixed: false,
+}
+
+const releaseAcknowledgement: Shape<ReleaseAcknowledgement> = { version: true }
+
 const repositoryChoice: Shape<RepositoryChoice> = {
   id: true,
   name: true,
@@ -1729,6 +1753,10 @@ const mirrors: Record<string, Record<string, boolean>> = {
   LoginRequest: loginRequest,
   SessionCredential: sessionCredential,
   IdentityInfo: identityInfo,
+  ReleaseNotes: releaseNotes,
+  ServerRelease: serverRelease,
+  ReleaseChange: releaseChange,
+  ReleaseAcknowledgement: releaseAcknowledgement,
   RepositoryChoice: repositoryChoice,
   RepositoryNames: repositoryNames,
   FormerName: formerName,

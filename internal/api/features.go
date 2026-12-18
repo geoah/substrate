@@ -221,9 +221,9 @@ var featureTable = []feature{
 	// `GET /identity` names the roles the person holds in each repository
 	// they may open (decision 0275). Revision 5: `POST /repository/rename`
 	// gives the repository a new name, its former one resolving for 90 days
-	// (decision 0287).
+	// (decision 0287). Revision 6: read and acknowledge server release notes.
 	{
-		name: "auth", stability: substrate.StabilityBeta, revision: 5, surfaces: []string{surfaceREST},
+		name: "auth", stability: substrate.StabilityBeta, revision: 6, surfaces: []string{surfaceREST},
 		routes: []string{
 			"POST /register/enroll",
 			"POST /register",
@@ -237,6 +237,8 @@ var featureTable = []feature{
 			"POST /tokens",
 			"GET /tokens",
 			"GET /identity",
+			"GET /identity/release-notes",
+			"POST /identity/release-notes",
 			"DELETE /tokens/{id}",
 		},
 	},

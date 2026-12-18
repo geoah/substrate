@@ -1775,6 +1775,28 @@ export interface IdentityInfo {
   repositories: RepositoryChoice[]
 }
 
+export interface ReleaseNotes {
+  since: string
+  through: string
+  releases: ServerRelease[]
+}
+
+export interface ServerRelease {
+  version: string
+  date: string
+  added?: ReleaseChange[]
+  fixed?: ReleaseChange[]
+}
+
+export interface ReleaseChange {
+  scope?: string
+  text: string
+}
+
+export interface ReleaseAcknowledgement {
+  version: string
+}
+
 /** One repository a person may open: the id that keys its storage and the
  * name that is its authority. */
 export interface RepositoryChoice {

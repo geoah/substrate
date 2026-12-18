@@ -322,3 +322,30 @@ func TestAChangeOfAPersonsFactorsIsArchived(t *testing.T) {
 		t.Fatalf("ada's token after the reset: %v", err)
 	}
 }
+
+func TestReleaseAcknowledgementSurvivesRestore(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc, _ := newService(t, engine.WithArchiveInterval(time.Hour))
+	_, token, _ := registerUser(t, svc, "ada.example.com")
+	ds := mustDataset(t, svc, "ada.example.com")
+	id := repositoryIDOf(t, ds)
+	mustArchivePass(t, ds)
+	before := archivedManifest(t, engine.DataRootOf(svc), id)
+	for _, version := range []string{"0.145.9", "0.145.10", "0.145.9"} {
+		if err := svc.AcknowledgeRelease(ctx, token.Identity, version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustArchivePass(t, ds)
+	root := t.TempDir()
+	copyArchive(t, engine.DataRootOf(svc), root, id)
+	after := archivedManifest(t, root, id)
+	if before.Head != after.Head || !before.Identities[0].UpdatedAt.Equal(after.Identities[0].UpdatedAt) {
+		t.Fatal("acknowledging notes changed repository history or the sign-in factors")
+	}
+	restored := mustReopen(t, engine.MigratedDSN(t), root)
+	if got, err := restored.SeenRelease(ctx, token.Identity); err != nil || got != "0.145.10" {
+		t.Fatalf("restored release = %q, %v", got, err)
+	}
+}

@@ -6,8 +6,8 @@ for them ([the plan](../../../docs/plans/substrate-apps.md)). Each app is one
 `~/apps/app` in the owner's repository and drawn here with one of two
 component libraries: OpenUI's page library with Substrate Apps' own
 components added, for an app, and OpenUI's dashboard library, for a
-dashboard. The substrate holds the data and the apps; this app holds
-no server of its own. React 19, Vite and Tailwind CSS 4, on
+dashboard. The substrate stores the data and the apps. The browser talks
+directly to its API. React 19, Vite and Tailwind CSS 4, on
 [the web kit](../../kit/web/README.md).
 
 It asks for `full` alone ([Full access](../../../docs/apps.md#full-access)):
@@ -26,6 +26,14 @@ the repository's differ from.
 | Build    | `#/build/<id>` | the chat beside Preview and Code; `?prompt=` carries the first message from the prompt box                                                                                                                                                                                                                        |
 | An app   | `#/app/<id>`   | the app in one column on its own surface, with its name, Edit App, a Sources inspector toggle for dashboards, and back; the library's sample while it has no program. The bar leaves its copy of the name out while the app's own heading of that name is on the screen, and shows it once that has scrolled away |
 | Settings | `#/settings`   | the kit's sections                                                                                                                                                                                                                                                                                                |
+
+## Deploy it
+
+Use the standalone `ghcr.io/geoah/substrate-apps` image on its own HTTPS
+origin. Set `SUBSTRATE_WEB_URL` at startup to that origin with a trailing
+slash. The console ships with the substrate server and handles approval.
+See [deploy the console and Substrate Apps](../../../docs/operations.md#deploy-the-console-and-substrate-apps)
+for Docker, the reverse proxy and a sign-in check.
 
 ## Run it
 
