@@ -376,6 +376,10 @@ func (d *dispatchDataset) ProcessWorkspaceWatches(context.Context) (int, error) 
 	return 0, nil
 }
 
+func (d *dispatchDataset) CheckWorkspaceWatch(context.Context, string) error {
+	return nil
+}
+
 func (d *dispatchDataset) TriggerWorkspaceWatch(context.Context, string, string, string, []byte) error {
 	return nil
 }

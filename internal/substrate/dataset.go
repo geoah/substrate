@@ -286,6 +286,9 @@ type Dataset interface {
 	ProcessScheduledActions(ctx context.Context) (int, error)
 	// ProcessWorkspaceWatches runs one pass polling due or canceled workspace watches.
 	ProcessWorkspaceWatches(ctx context.Context) (int, error)
+	// CheckWorkspaceWatch reports whether watchID names an active workspace
+	// watch accepting completion callbacks, without opening its secret.
+	CheckWorkspaceWatch(ctx context.Context, watchID string) error
 	// TriggerWorkspaceWatch validates a signed sandbox completion webhook and wakes its watch.
 	TriggerWorkspaceWatch(ctx context.Context, watchID, timestamp, signature string, body []byte) error
 

@@ -1585,6 +1585,10 @@ func (s *scopedDataset) ProcessWorkspaceWatches(context.Context) (int, error) {
 	return 0, errScope("workspace watches")
 }
 
+func (s *scopedDataset) CheckWorkspaceWatch(context.Context, string) error {
+	return errScope("workspace watches")
+}
+
 func (s *scopedDataset) TriggerWorkspaceWatch(context.Context, string, string, string, []byte) error {
 	return errScope("workspace watches")
 }
