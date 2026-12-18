@@ -5,6 +5,9 @@ substrate itself at `/`, talking to the same public surface as every other
 client. It reads the whole repository and writes through the same public verbs,
 so nothing it does needs an endpoint no other client has.
 
+The server image includes the console. The optional Substrate Apps builder
+runs separately. See [deploy the console and Substrate Apps](operations.md#deploy-the-console-and-substrate-apps).
+
 Signing in is the same exchange [substratectl](substratectl.md) makes: the
 repository and the password, then the current 6-digit code where the account
 has a second factor ([users and tokens](auth.md)). The console then holds a token

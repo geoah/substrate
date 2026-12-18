@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,9 +12,37 @@ import (
 
 	"github.com/geoah/substrate/internal/changelogfile"
 	"github.com/geoah/substrate/internal/engine"
+	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/testdb"
 	"github.com/geoah/substrate/internal/testenv"
 )
+
+func TestUserQuarantineRequiresTheWriter(t *testing.T) {
+	h := newHarness(t)
+	root, key := t.TempDir(), testenv.MintCredentialKey()
+	t.Setenv(dataRootEnv, root)
+	t.Setenv(credentialKeyEnv, key)
+	t.Setenv("SUBSTRATE_ARCHIVE", "off")
+	t.Setenv("SUBSTRATE_IMPORT_WITHOUT_SECRETS", "")
+	e := testenv.Start(t, testenv.WithDataRoot(root), testenv.WithCredentialKey(key), testenv.WithEngineOptions(engine.WithArchive(nil)))
+	args := []string{"user", "quarantine", "--all", "--dsn", e.DSN}
+	if _, _, err := h.run(args...); !errors.Is(err, engine.ErrRepositoryHasAnotherWriter) {
+		t.Fatalf("beside a running server: %v", err)
+	}
+	if _, _, err := e.Service.Authenticate(t.Context(), e.Token); err != nil {
+		t.Fatalf("refused quarantine affected the server: %v", err)
+	}
+	e.Stop()
+	out, _ := h.mustRun(args...)
+	if !strings.Contains(out, "repositories checked 1, identities quarantined 1, tokens revoked 1") {
+		t.Fatalf("missing quarantine counts: %s", out)
+	}
+	reopened := testenv.Start(t, testenv.WithDSN(e.DSN), testenv.WithDataRoot(root), testenv.WithCredentialKey(key),
+		testenv.WithEngineOptions(engine.WithArchive(nil)), testenv.WithoutRegistration())
+	if _, _, err := reopened.Service.Authenticate(t.Context(), e.Token); !errors.Is(err, substrate.ErrAuth) {
+		t.Fatalf("old token after restart: %v", err)
+	}
+}
 
 // An operator command that opens as the writer restores the archive of a
 // repository the database has no row of, as the server's start does, and

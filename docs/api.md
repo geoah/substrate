@@ -1233,7 +1233,7 @@ them:
 | `triggers` | `stable` | A trigger's status, `run`, `wake` and `replay`, its parked deliveries, and the [webhook](#webhooks) door. |
 | `functions` | `stable` | The function call ([functions](functions.md)). |
 | `bundles` | `stable` | Bundle status and `bind`, and the catalog with its one `add` ([bundles](bundles.md)). |
-| `auth` | `beta` | `/register`, `/login`, `/password`, `/totp`, `/tokens`, `/identity`, `/repository/delete`, `/repository/rename` and `/signout/everywhere` ([users and tokens](auth.md)). Since revision 3 a sign-in names a person, `identity`, and may name the repository it opens ([decision 0274](decisions/0274-a-person-signs-in-as-an-identity-beside-the-repositories-and-picks-the-repository.md)). Since revision 4 every token is held to its person's roles, a person who is not an admin reaches `/tokens` and `/identity` for their own, and `GET /identity` lists the roles held in each repository ([roles](auth.md#roles)). Since revision 5 an admin renames the repository at `/repository/rename`, its former name resolving for 90 days ([renaming a repository](auth.md#renaming-a-repository)). |
+| `auth` | `beta` | `/register`, `/login`, `/password`, `/totp`, `/tokens`, `/identity`, `/repository/delete`, `/repository/rename` and `/signout/everywhere` ([users and tokens](auth.md)). Since revision 3 a sign-in names a person, `identity`, and may name the repository it opens ([decision 0274](decisions/0274-a-person-signs-in-as-an-identity-beside-the-repositories-and-picks-the-repository.md)). Since revision 4 every token is held to its person's roles, a person who is not an admin reaches `/tokens` and `/identity` for their own, and `GET /identity` lists the roles held in each repository ([roles](auth.md#roles)). Since revision 5 an admin renames the repository at `/repository/rename`, its former name resolving for 90 days ([renaming a repository](auth.md#renaming-a-repository)). Revision 6 adds reading and acknowledging [server release notes](auth.md#server-release-notes) at `/identity/release-notes`. |
 | `apps` | `beta` | App authorization: `/oauth/authorize`, `/oauth/token`, `/oauth/revoke` and their two metadata documents, the owner's `/api/v1/authorizations`, and `POST /api/v1/vocabulary/takeover` ([authorizing apps](apps.md)). |
 | `vocabulary` | `beta` | `/api/v1/vocabulary/apply`, `/plan` and `/upgrade`, and a trait's implementors ([vocabulary](vocabulary.md)). Since revision 3 a kind's description says its `control` class ([roles](auth.md#roles)). |
 | `retention` | `experimental` | `GET /api/v1/retention`: how long each kind's history is kept, as declared, overridden and in effect ([retention](#retention)). |
@@ -2889,17 +2889,20 @@ from the image host.
 
 ## Webhooks
 
-`POST /webhooks/{repository}/{trigger}` is the one route that takes a body and
-no bearer. `repository` names the repository by its id (`rnd-…`, the address
+`POST /webhooks/{repository}/{trigger}` uses the trigger's own authentication.
+`repository` names the repository by its id (`rnd-…`, the address
 a trigger's `webhookPath` gives out, which a rename will not change) or by its
 name, its authority; `trigger` is the id of a
 `substrate.reamde.dev/core/trigger` record whose source is the `webhook` arm;
 the request becomes the delivery's envelope and the trigger's callable runs in
 the background ([functions](functions.md#the-delivery-envelope)). When the
-trigger declares `source.webhook.key`, the request carries it as a trailing
-path segment (`/webhooks/{repository}/{trigger}/{key}`), as `?key=` or as
-`Authorization: Bearer <key>`; without one the endpoint is open to whoever can
-reach the server. An app's token that holds `webhook:<trigger>` stands in for
+trigger declares `source.webhook.key`, send `Authorization: Bearer <key>`.
+By default a trailing path segment (`/webhooks/{repository}/{trigger}/{key}`)
+or `?key=` also works, and a trigger with neither key nor signature is open.
+With [required webhook authentication](operations.md#webhook-authentication),
+keys in URLs are refused and every enabled endpoint requires a key or a
+signature with a signed timestamp.
+An app's token that holds `webhook:<trigger>` stands in for
 the key as `Authorization: Bearer`, and is read again once the body has
 arrived; any other token there is read as a key
 ([apps](apps.md#deliver-to-a-webhook)). Its delivery acts for the token's
@@ -2912,11 +2915,11 @@ before it stores anything ([functions](functions.md#webhook-signatures)).
 | --- | --- |
 | `202 {"fire": "hook-…"}` | the request is on disk in the repository's spool, sealed; a drain records it in the changelog and starts the fire, and a restart drains and resumes it under the same id, which names its `triggerrun` row. A repeat of a signed request the door admitted, inside its timestamp's `maxSkew`, gets the first request's fire id and stores nothing |
 | `401 auth` | the trigger declares a key and a signature, the request carries the key, and its signature is missing or wrong, its timestamp is missing or stale, its body is multipart, or the signing secret does not resolve; the body says `webhook signature refused` and nothing is stored, the spool included |
-| `404 not_found` | no such repository, trigger or key, a disabled trigger, or a trigger of another source, all given before the body is read; or a request the signature of a trigger with no key refuses. A trigger with no key and a signature also answers `404` in place of the `400`, `413` and `431` below, and refuses a multipart request unread, because nothing has authenticated the sender yet: one answer for all of them |
+| `404 not_found` | no such repository, trigger or key, a disabled trigger, a trigger or URL key blocked by the host policy, or a trigger of another source, all given before the body is read; or a request the signature of a trigger with no key refuses. A trigger with no key and a signature also answers `404` in place of the `400`, `413` and `431` below, and refuses a multipart request unread, because nothing has authenticated the sender yet: one answer for all of them |
 | `400` | a multipart body the server cannot parse, a part whose name or filename decodes to a NUL (`name*=utf-8''a%00b`), which no row stores, or a body not received in time from the headers: 30 seconds per started MiB of the trigger's `maxBody` for a non-multipart body (30 seconds at the 1 MiB default, 4 minutes at 8 MiB), 2 minutes for multipart |
 | `413` | a non-multipart body past the trigger's `maxBody` (1 MiB when it declares none, at most 8 MiB), a multipart request over 32 MiB, or more than 1 MiB of body or inline part values for a trigger whose callable is an agent |
 | `431` | headers over 16 KiB |
-| `503` + `Retry-After` | more than eight deliveries in flight (while they are, a request the door would answer `404` before reading its body gets this `503` instead), a repeat of a signed request the door is still recording, the store failing while the door reads a signing secret, or the repository's spool holds 10,000 requests or 256 MiB that the drain has not recorded; the reason `set_aside` and a five-minute wait for a repository addressed by its id that the server [set aside](operations.md#a-repository-set-aside-at-start-up) at its start or its first open (by its name, the `404`) |
+| `503` + `Retry-After` | more than eight deliveries in flight (while they are, a request the door would answer `404` before reading its body gets this `503` instead), a repeat of a signed request the door is still recording, the store failing while the door reads a signing secret or checks a receipt, or the repository's spool holds 10,000 requests or 256 MiB that the drain has not recorded; the reason `set_aside` and a five-minute wait for a repository addressed by its id that the server [set aside](operations.md#a-repository-set-aside-at-start-up) at its start or its first open (by its name, the `404`) |
 
 A multipart/form-data request's file parts are stored in the repository's
 blob store (`PUT /api/v1/blobs`) before the fire; the callable reads their
@@ -2958,7 +2961,10 @@ past its header cap receives ([webhooks](#webhooks)). A JSON request body is
 capped at 1 MiB, and the vocabulary batch (`POST /api/v1/vocabulary/apply` and
 `POST /api/v1/vocabulary/plan`) at 32 MiB. A body that has not arrived 30
 seconds after its headers (2 minutes for the vocabulary batch) answers `400`
-with code `bad_request`.
+with code `bad_request`. The form bodies at `POST /oauth/token` and
+`POST /oauth/revoke` have an 8 KiB limit and the same 30-second deadline.
+An incomplete or oversized form answers `400` with OAuth error
+`invalid_request`.
 
 The server-error family is split so a client can tell "try again" from "never
 going to work": `internal` (500, an unexpected fault), `function_failed` (500, a

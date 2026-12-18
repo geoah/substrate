@@ -16,6 +16,9 @@ type Operator interface {
 	// ResetUser replaces an identity's password and TOTP seed, or gives a
 	// repository no identity may open one, named createAs (auth.go).
 	ResetUser(ctx context.Context, name, newPassword, createAs string) (substrate.TOTPEnrollment, error)
+	// QuarantineAccess invalidates all sign-ins and tokens on an offline
+	// recovery copy, before the operator resets any one person.
+	QuarantineAccess(ctx context.Context) (QuarantineReport, error)
 	// AddPerson lets an identity open a repository, holding roles: a person
 	// actor of theirs there, then the server's index of it (people.go).
 	// Nothing on the network adds a person.

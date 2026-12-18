@@ -105,13 +105,16 @@ does not rotate this one. A target Slack refuses (`channel_not_found`,
    Never write this record without the key: the webhook door checks a key
    only when the trigger declares one, so a keyless enabled trigger takes a
    POST from anyone who can reach the server, and every POST writes Slack
-   rows. The server refuses to enable a keyless webhook trigger only when a
-   package shipped it
+   rows. By default the server refuses to enable an open webhook trigger
+   only when a package shipped it
    ([decision 0248](../../../docs/decisions/0248-a-webhook-trigger-a-publisher-ships-is-enabled-only-with-a-key-or-a-signature.md)),
-   and this one is yours, so nothing but this step keeps it keyed. The
-   bundle ships no trigger, so installing it opens nothing.
+   and this one is yours. A server with
+   [required webhook authentication](../../../docs/operations.md#webhook-authentication)
+   checks your trigger too. The bundle ships no trigger, so installing it
+   opens nothing.
 4. Start the bridge with
-   `SUBSTRATE_WEBHOOK_URL=https://<server>/webhooks/<authority>/slack-live-events/<key>`.
+   `SUBSTRATE_WEBHOOK_URL=https://<server>/webhooks/<authority>/slack-live-events`
+   and `SUBSTRATE_WEBHOOK_KEY` set to the key on the trigger.
 
 The trigger is the operator's record, so installing or upgrading this bundle
 leaves it and its key alone. Uninstalling the bundle removes it.
@@ -132,7 +135,8 @@ ran 21 moves over in this order:
 4. Install this bundle, fill in `userToken`, and write the keyed
    `slack-live-events` trigger (above).
 5. Point the bridge's `SUBSTRATE_WEBHOOK_URL` at
-   `/webhooks/<authority>/slack-live-events/<key>` and start it again.
+   `/webhooks/<authority>/slack-live-events`, set `SUBSTRATE_WEBHOOK_KEY`
+   and start it again.
 
 ## Known gap
 

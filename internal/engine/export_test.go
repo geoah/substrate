@@ -828,7 +828,7 @@ func SpoolWebhookUnchecked(ctx context.Context, ds substrate.Dataset, triggerID 
 	if err != nil {
 		return "", err
 	}
-	_, fid, err := d.writeSpooledWebhook(ctx, tr, req, time.Now().UTC().Truncate(time.Microsecond), false)
+	_, fid, err := d.writeSpooledWebhook(ctx, tr, req, time.Now().UTC().Truncate(time.Microsecond), webhookAdmission{})
 	return fid, err
 }
 

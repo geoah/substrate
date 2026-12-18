@@ -166,9 +166,11 @@ func checkRepositoryMigrations(rows []RepositoryMigration) error {
 // identity's id, so a copy names who signs in and opens nothing without
 // the key.
 type ManifestIdentity struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	DEK  []byte `json:"dek"`
+	// SeenRelease advances independently of the sign-in factors.
+	SeenRelease string `json:"seenRelease,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	DEK         []byte `json:"dek"`
 	// DEKKeyID names the host key DEK is wrapped under; empty under none.
 	DEKKeyID string `json:"dekKeyId,omitempty"`
 	// Hash is the sealed password hash. Not a password-named field, for the

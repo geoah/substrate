@@ -68,6 +68,15 @@ var errSpoolUnreadable = errors.New("substrate/engine: spooled webhook request i
 // left in place for a binary that reads it.
 const spoolFormat = 1
 
+// The door records what it checked so a retry under a different policy or
+// trigger cannot promote an unauthenticated request. Older files have no
+// proof of a key or timestamp, even when the signature itself was checked.
+type webhookAdmission struct {
+	FireID            string `json:"fireId"`
+	SignatureVerified bool   `json:"signatureVerified,omitempty"`
+	Authenticated     bool   `json:"authenticated,omitempty"`
+}
+
 // spooledWebhook is a spooled request as its sealed file carries it: the
 // trigger it was addressed to, the fire id and receipt time the door
 // answered with, the changelog head when it was spooled (every entry the
@@ -75,15 +84,12 @@ const spoolFormat = 1
 // trigger declared then, and the request in the form the ledger would record
 // it: the headers already narrowed and the query dropped.
 type spooledWebhook struct {
-	Format     int       `json:"format"`
-	Trigger    string    `json:"trigger"`
-	FireID     string    `json:"fireId"`
+	Format  int    `json:"format"`
+	Trigger string `json:"trigger"`
+	webhookAdmission
 	ReceivedAt time.Time `json:"receivedAt"`
 	After      int64     `json:"after"`
 	Declared   []string  `json:"declared,omitempty"`
-	// Verified is set when the door checked the trigger's declared
-	// signature before it spooled the request (decision 0164).
-	Verified bool `json:"signatureVerified,omitempty"`
 	// OnBehalfOf is the actor record id of the person an app's token
 	// delivered the request for (`webhook:`), whose roles hold its run; a
 	// keyed or signed request acts for nobody. A binary that does not read
@@ -146,7 +152,10 @@ type webhookSpool struct {
 	mu      sync.Mutex
 	loaded  bool
 	entries map[string]*spoolEntry
-	bytes   int64
+	// signed maps a timestamped fire id to whether its spool write is
+	// complete. Membership lasts until the drain commits and removes it.
+	signed map[string]bool
+	bytes  int64
 	// last is the highest ordinal handed out or found, so names keep
 	// arrival order when the clock does not move between two requests.
 	last int64
@@ -186,10 +195,14 @@ func (ds *dataset) loadSpoolLocked() error {
 		return err
 	}
 	sp.entries = make(map[string]*spoolEntry, len(files))
+	sp.signed = make(map[string]bool)
 	for _, f := range files {
-		ordinal, _, err := changelogfile.ParseSpoolFileName(f.Name)
+		ordinal, fid, err := changelogfile.ParseSpoolFileName(f.Name)
 		if err != nil {
 			continue
+		}
+		if strings.HasPrefix(fid, signedWebhookPrefix) {
+			sp.signed[fid] = true
 		}
 		sp.entries[f.Name] = &spoolEntry{size: f.Size, at: changelogfile.SpoolOrdinalTime(ordinal)}
 		sp.bytes += f.Size
@@ -224,9 +237,8 @@ func (ds *dataset) spoolStats() metrics.SpoolStats {
 // sender is answered with. It refuses what inTx would refuse before it
 // writes anything, so the door does not answer for a request no drain in
 // this process could record, and it refuses with ErrWebhookSpoolFull at a
-// bound. at is the door's receipt time and verified says the door checked
-// the trigger's declared signature.
-func (ds *dataset) spoolWebhook(ctx context.Context, tr *trigger, req substrate.WebhookRequest, at time.Time, verified bool) (string, string, error) {
+// bound. A repeat returns only the first fire id, with no file to drain.
+func (ds *dataset) spoolWebhook(ctx context.Context, tr *trigger, req substrate.WebhookRequest, at time.Time, presented presentedSignature) (string, string, error) {
 	// The envelope carries a part's name, filename and media type as jsonb
 	// strings, which cannot hold a NUL; the value and the bytes go to the
 	// blob store and may.
@@ -235,12 +247,32 @@ func (ds *dataset) spoolWebhook(ctx context.Context, tr *trigger, req substrate.
 			return "", "", fmt.Errorf("%w: webhook part %d: its name, filename or media type carries a NUL (U+0000), which no row stores", substrate.ErrValidation, i)
 		}
 	}
-	return ds.writeSpooledWebhook(ctx, tr, req, at, verified)
+	admission := webhookAdmission{
+		SignatureVerified: presented.mac != nil,
+		Authenticated:     tr.WebhookKey != "" || !presented.signedAt.IsZero(),
+	}
+	if presented.signedAt.IsZero() {
+		return ds.writeSpooledWebhook(ctx, tr, req, at, admission)
+	}
+	fid := signedWebhookPrefix + derivedMintedID(ds.info.ID, tr.ID, string(presented.mac))
+	repeat, err := ds.claimSignedWebhook(ctx, fid, at)
+	if err != nil {
+		return "", "", err
+	}
+	if repeat {
+		return "", fid, nil
+	}
+	admission.FireID = fid
+	name, fire, err := ds.writeSpooledWebhook(ctx, tr, req, at, admission)
+	if err != nil {
+		ds.releaseSignedWebhook(fid)
+	}
+	return name, fire, err
 }
 
 // writeSpooledWebhook is spoolWebhook past its refusal of the request's
 // content: the file the drain reads, whatever the request carries.
-func (ds *dataset) writeSpooledWebhook(ctx context.Context, tr *trigger, req substrate.WebhookRequest, at time.Time, verified bool) (string, string, error) {
+func (ds *dataset) writeSpooledWebhook(ctx context.Context, tr *trigger, req substrate.WebhookRequest, at time.Time, admission webhookAdmission) (string, string, error) {
 	if ds.svc.readOnly {
 		return "", "", ErrDirectoryReadOnly
 	}
@@ -250,17 +282,20 @@ func (ds *dataset) writeSpooledWebhook(ctx context.Context, tr *trigger, req sub
 	if err := ds.unsettledErr(); err != nil {
 		return "", "", err
 	}
-	wid, err := newID()
-	if err != nil {
-		return "", "", err
+	if admission.FireID == "" {
+		wid, err := newID()
+		if err != nil {
+			return "", "", err
+		}
+		admission.FireID = webhookFirePrefix + wid
 	}
-	fid := webhookFirePrefix + wid
+	fid := admission.FireID
 	var after int64
 	if err := ds.db.QueryRowContext(ctx, `SELECT `+changelogHeadSQL).Scan(&after); err != nil {
 		return "", "", err
 	}
 	entry := spooledWebhook{
-		Format: spoolFormat, Trigger: tr.ID, FireID: fid, ReceivedAt: at, After: after, Verified: verified,
+		Format: spoolFormat, Trigger: tr.ID, webhookAdmission: admission, ReceivedAt: at, After: after,
 		OnBehalfOf: webhookBehalf(ctx, ds),
 		Request: spooledRequest{
 			Method: req.Method, ContentType: req.ContentType,
@@ -319,6 +354,9 @@ func (ds *dataset) writeSpooledWebhook(ctx context.Context, tr *trigger, req sub
 	}
 	sp.mu.Lock()
 	e.writing = false
+	if strings.HasPrefix(fid, signedWebhookPrefix) {
+		sp.signed[fid] = true
+	}
 	sp.mu.Unlock()
 	return name, fid, nil
 }
@@ -359,6 +397,8 @@ func (ds *dataset) forgetSpooled(name string) {
 	if e, ok := sp.entries[name]; ok {
 		sp.bytes -= e.size
 		delete(sp.entries, name)
+		_, fid, _ := changelogfile.ParseSpoolFileName(name)
+		delete(sp.signed, fid)
 	}
 }
 
@@ -425,7 +465,7 @@ func (ds *dataset) drainSpooled(ctx context.Context, name string) (drainedWebhoo
 		return drainedWebhook{}, err
 	}
 	if !recorded {
-		row, err := ds.admitWebhook(ctx, entry.Trigger, entry.declaredSet(), entry.Request.webhookRequest(), fid, entry.ReceivedAt, entry.After, entry.Verified)
+		row, err := ds.admitWebhook(ctx, entry)
 		switch {
 		case errors.Is(err, errWebhookRecorded):
 		case err != nil:

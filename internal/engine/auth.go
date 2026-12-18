@@ -255,6 +255,7 @@ func (s *service) Register(ctx context.Context, in substrate.RegisterInput) (sub
 	if err != nil {
 		return zero, err
 	}
+	person.SeenRelease = in.SeenRelease
 	label := in.Label
 	if label == "" {
 		label = "login"
