@@ -22,6 +22,8 @@ export default defineConfig(() => {
     ...Object.keys(pkg.peerDependencies ?? {}),
   ]
   return {
+    // Resolve assets such as the voice processor beside the installed module.
+    base: "./",
     build: {
       lib: {
         entry: resolve(root, "src/index.ts"),
