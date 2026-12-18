@@ -22,19 +22,19 @@ const notes: ReleaseNotes = {
       version: "0.144.0",
       date: "2026-12-20",
       added: [
-        { scope: "console", text: "Search in chats" },
-        { scope: "api", text: "Read updates" },
+        { scope: "Console", text: "Search in chats" },
+        { scope: "Apps", text: "Read updates" },
       ],
       fixed: [
-        { scope: "voice", text: "Keep your place" },
+        { scope: "Voice", text: "Keep your place" },
         { text: "History: Show older changes" },
       ],
     },
     {
       version: "0.141.0",
       date: "2026-12-18",
-      added: [{ scope: "console", text: "Pin favorites" }],
-      fixed: [{ scope: "console", text: "Keep the sidebar open" }],
+      added: [{ scope: "Console", text: "Pin favorites" }],
+      fixed: [{ scope: "Console", text: "Keep the sidebar open" }],
     },
   ],
 }
@@ -68,7 +68,7 @@ describe("server updates", () => {
     expect(screen.getByText(/from v0.140.1 to v0.145.0/)).toBeTruthy()
     const region = within(screen.getByRole("region", { name: "Release notes" }))
     expect(region.getAllByRole("heading").map((h) => h.textContent)).toEqual([
-      "API",
+      "Apps",
       "Console",
       "General",
       "Voice",

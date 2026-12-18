@@ -109,16 +109,6 @@ export function ReleaseNotesDialog() {
   )
 }
 
-function scopeTitle(scope: string) {
-  return scope
-    .split(",")
-    .map((name) => {
-      if (/^(api|cli|llm|mcp|ui)$/.test(name)) return name.toUpperCase()
-      return name.charAt(0).toUpperCase() + name.slice(1)
-    })
-    .join(", ")
-}
-
 function groupChanges(releases: ServerRelease[]) {
   const groups = new Map<string, { label: string; text: string }[]>()
   // Keep the server's newest-first order within each category.
@@ -126,7 +116,7 @@ function groupChanges(releases: ServerRelease[]) {
     const label = category === "added" ? "Added" : "Fixed"
     for (const release of releases) {
       for (const change of release[category] ?? []) {
-        const scope = change.scope ? scopeTitle(change.scope) : "General"
+        const scope = change.scope ?? "General"
         const items = groups.get(scope) ?? []
         items.push({ label, text: change.text })
         groups.set(scope, items)

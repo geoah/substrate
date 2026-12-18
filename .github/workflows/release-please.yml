@@ -93,6 +93,8 @@ jobs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
       sha: ${{ steps.release.outputs.sha }}
+      previous: ${{ steps.previous.outputs.head }}
+      pending: ${{ steps.pending.outputs.head }}
     steps:
       - name: require the release app
         env:
@@ -127,6 +129,15 @@ jobs:
           private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
+      # Keep the last draft across release-please's branch rewrite.
+      - id: previous
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          head=$(gh pr list --state open --base main --head release-please--branches--main \
+            --label 'autorelease: pending' --json headRefOid,isCrossRepository \
+            --jq '.[] | select(.isCrossRepository == false) | .headRefOid')
+          echo "head=$head" >>"$GITHUB_OUTPUT"
       - id: release
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
@@ -135,6 +146,67 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           target-branch: main
+      - id: pending
+        if: steps.release.outputs.release_created != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          head=$(gh pr list --state open --base main --head release-please--branches--main \
+            --label 'autorelease: pending' --json headRefOid,isCrossRepository \
+            --jq '.[] | select(.isCrossRepository == false) | .headRefOid')
+          echo "head=$head" >>"$GITHUB_OUTPUT"
+
+  # Only trusted main runs with the model key. Read the release branch as
+  # data by SHA. This job can neither push nor run release-branch code.
+  draft:
+    needs: release-please
+    if: >-
+      github.repository == 'geoah/substrate' && github.ref == 'refs/heads/main'
+      && needs.release-please.outputs.pending != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: llm-live
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      section: ${{ steps.generate.outputs.section }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: generate
+        run: python3 .mise/release_notes.py generate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          PREVIOUS_HEAD: ${{ needs.release-please.outputs.previous }}
+          RELEASE_HEAD: ${{ needs.release-please.outputs.pending }}
+
+  # Use the app so this commit starts the required checks. A changed head
+  # fails the write instead of attaching a draft to a different release.
+  notes:
+    needs: [release-please, draft]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_PLEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - run: python3 .mise/release_notes.py write
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          RELEASE_HEAD: ${{ needs.release-please.outputs.pending }}
+          SECTION: ${{ needs.draft.outputs.section }}
 
   # Called rather than left to the tag, and this call is release.yml's only
   # door. A tag pushed by a token starts no workflow of its own here, and an

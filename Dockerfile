@@ -52,7 +52,7 @@ COPY web/console/package.json web/console/pnpm-lock.yaml* web/console/pnpm-works
 RUN corepack prepare --activate && pnpm install --frozen-lockfile
 COPY apps/kit/web/client/src/ /apps/kit/web/client/src/
 COPY web/console/ ./
-COPY CHANGELOG.md /CHANGELOG.md
+COPY release-notes.json /release-notes.json
 RUN pnpm build
 
 # ---- go build -----------------------------------------------------------

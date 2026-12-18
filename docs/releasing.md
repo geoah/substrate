@@ -10,10 +10,11 @@ checklist a person runs before merging.
 
 [release-please](https://github.com/googleapis/release-please) keeps one
 pull request open against `main`, titled `chore(release): vX.Y.Z`, and
-labeled `autorelease: pending`. Its branch changes two files:
-`CHANGELOG.md` gains the next release's section, and
-`.release-please-manifest.json` records the version. Both are computed from
-the conventional commits merged since the last tag:
+labeled `autorelease: pending`. The workflow writes the technical section in
+`CHANGELOG.md`, drafts [notes for people using the console](#console-release-notes)
+in `release-notes.json`, and updates `.release-please-manifest.json` and the
+client package versions. The conventional commits merged since the last tag
+determine the section and version.
 
 | Title                        | Section            | Bump while below 1.0.0 |
 | ---------------------------- | ------------------ | ---------------------- |
@@ -56,6 +57,9 @@ is automated on purpose: it is the QA step.
    is a line. Every break has its steps, exact enough to follow. A wrong or
    missing line is fixed on the merged pull request it came from (below),
    never in the release branch, which the next run regenerates.
+   Read the new section of `release-notes.json` too. Check that every sentence
+   describes a real change, the heading fits and the omitted changes really
+   are internal. Use a [source override](#console-release-notes) for corrections.
 2. **Check the version.** A break bumps the minor while below 1.0.0. To ship
    a different version, merge a commit whose body carries
    `Release-As: X.Y.Z`; release-please reopens the pull request at that
@@ -198,12 +202,47 @@ with its steps as sub-bullets. Releases before v0.70.0 are not listed, since
 no database from before it can be upgraded in place. One line per change is
 the rule; the file stays short because a release is a section, not a page.
 
-The console build copies this file into `WEB_DIR`. At startup the server
-reads its own release and earlier sections down to v0.140.1. Only entries
-under `### Added` and `### Fixed` appear in the [update dialog](auth.md#server-release-notes).
-The commit scope becomes a heading across releases. Write the subject so
-it makes sense under that heading. The console omits commit and issue
-links. Upgrade instructions stay in the file for operators.
+## Console release notes
+
+The [update dialog](auth.md#server-release-notes) draws from a separate
+`release-notes.json`. The technical changelog and the GitHub release keep
+their original wording and upgrade instructions. The build ships the user
+notes with the console. Signing in needs no model or provider key.
+
+After release-please refreshes its branch, the draft job reads only **Added**
+and **Fixed** entries from the proposed release. It sends the title, excerpts
+of the commit message and, when linked, the source pull request description
+to GPT-4.1 mini through OpenRouter. The main-only `llm-live` environment
+supplies `OPENROUTER_API_KEY`. The job has read access. A separate job uses
+the release app to commit the validated notes to the exact release branch
+revision that was read.
+
+Commit scopes stay unrestricted within the conventional commit syntax. The
+generator chooses a heading from Account, Agents, Apps, Chat, Collections,
+Console, General, Health, Providers, Tasks, Today, Voice and Workouts.
+Use General when no specific heading fits. Closely related changes in one
+category can share a sentence. The source references identify which changes
+it covers. An internal change belongs in `omitted`. Even an empty release
+keeps its version and date.
+
+To set the exact wording, put one line in the description of the original
+pull request, outside a `BEGIN_COMMIT_OVERRIDE` block. For example,
+
+```text
+Release-note: Apps | Search your dashboards and keep your filters when you switch views.
+```
+
+Use `Release-note: omit` to leave an operator-only change out. Keep the
+sentence to 220 characters of plain text. The next refresh reads the override
+and reuses unchanged drafts. A combined sentence is redrafted if one of its
+sources changes. Published sections stay intact. To refresh immediately,
+dispatch `release-please` from `main`.
+
+`mise run lint:ci` checks the release history offline. Each Added or Fixed
+source must appear once, in its original category or among the omissions.
+If generation fails, the release pull request cannot pass with missing notes.
+Retry the workflow or supply source overrides. No technical text is substituted
+in the dialog.
 
 ## Verifying a release
 

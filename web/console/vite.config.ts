@@ -28,18 +28,28 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    // Ship the release-please file alongside the console. The server reads
-    // it at boot so even an older bundled console sees the server's changes.
+    // Ship the reviewed user notes alongside the console. The server reads
+    // them at boot so even an older bundled console sees the server's changes.
     {
       name: "server-release-notes",
       apply: "build",
       generateBundle() {
+        const file = path.resolve(
+          import.meta.dirname,
+          "../../release-notes.json"
+        )
+        // Source references, input hashes and omissions are for review only.
         this.emitFile({
           type: "asset",
-          fileName: "CHANGELOG.md",
-          source: readFileSync(
-            path.resolve(import.meta.dirname, "../../CHANGELOG.md")
-          ),
+          fileName: "release-notes.json",
+          source: JSON.stringify(JSON.parse(readFileSync(file, "utf8")), [
+            "version",
+            "date",
+            "added",
+            "fixed",
+            "scope",
+            "text",
+          ]),
         })
       },
     },

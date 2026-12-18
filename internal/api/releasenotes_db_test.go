@@ -11,7 +11,7 @@ func TestReleaseNotesFollowThePerson(t *testing.T) {
 	t.Parallel()
 	const path = "/identity/release-notes"
 	env := newDBEnv(t, withoutRepository(), withConfig(func(c *Config) {
-		c.Releases = parseReleaseNotes(releaseFile, "0.145.0")
+		c.Releases = parseReleaseNotes([]byte(releaseFile), "0.145.0")
 	}))
 	ada := authRegister(t, env, "ada.example.com", false)
 	bo := authRegister(t, env, "bo.example.com", false)
@@ -53,7 +53,7 @@ func TestReleaseNotesFollowThePerson(t *testing.T) {
 	if got := read(fresh); got.Since != "0.145.0" || len(got.Releases) != 0 {
 		t.Fatalf("new registration: %+v", got)
 	}
-	env.h = New(Config{Service: env.svc, Releases: parseReleaseNotes(releaseFile, "0.146.0")})
+	env.h = New(Config{Service: env.svc, Releases: parseReleaseNotes([]byte(releaseFile), "0.146.0")})
 	ack("0.145.0", http.StatusNoContent)
 	if got := read(ada.token); got.Since != "0.145.0" || len(got.Releases) != 1 || got.Releases[0].Version != "0.146.0" {
 		t.Fatalf("after upgrade: %+v", got)

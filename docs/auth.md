@@ -345,7 +345,7 @@ The credential changes below answer a missing code the same way.
 
 When you open the signed-in console after an upgrade, **What’s new in
 Substrate** groups updates since your last acknowledgement alphabetically
-by scope. Changes without a scope appear under **General**. Each entry is
+by product area. Changes that span areas can appear under **General**. Each entry is
 marked **Added** or **Fixed**. **OK** saves the displayed version across devices
 and repositories. Closing the dialog leaves the notes unread. Existing
 accounts start at v0.140.1. A new account starts at the release it joined.

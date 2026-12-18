@@ -1,13 +1,13 @@
 package api
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strings"
 
 	"github.com/geoah/substrate/internal/build"
 	"github.com/geoah/substrate/internal/substrate"
@@ -17,76 +17,40 @@ import (
 // starts here even if the first upgrade skips several releases.
 const firstSeenRelease = "0.140.1"
 
-var (
-	// A release tag, or the last tag in the latest image's git describe.
-	serverTag      = regexp.MustCompile(`^v?([0-9]+\.[0-9]+\.[0-9]+)(-[0-9]+-g[0-9a-f]+)?$`)
-	releaseHeading = regexp.MustCompile(`^## \[([0-9]+\.[0-9]+\.[0-9]+)\]\([^)]*\) \(([0-9-]+)\)$`)
-	changeLinks    = regexp.MustCompile(`( \(\[(#[0-9]+|[a-f0-9]+)\]\(https://github\.com/[^)]+\)\))+$`)
-)
+// A release tag, or the last tag in the latest image's git describe.
+var serverTag = regexp.MustCompile(`^v?([0-9]+\.[0-9]+\.[0-9]+)(-[0-9]+-g[0-9a-f]+)?$`)
 
-// ReadReleaseNotes reads the release-please file shipped with the console
+// ReadReleaseNotes reads the reviewed user notes shipped with the console
 // once at boot. A bundled app gets the server's notes regardless of its own age.
 func ReadReleaseNotes(webDir string) []substrate.ServerRelease {
 	tag := serverTag.FindStringSubmatch(build.Version())
 	if webDir == "" || tag == nil {
 		return nil
 	}
-	data, err := os.ReadFile(filepath.Join(webDir, "CHANGELOG.md"))
+	data, err := os.ReadFile(filepath.Join(webDir, "release-notes.json"))
 	if err != nil {
 		slog.Warn("release notes unavailable", "error", err)
 		return nil
 	}
-	releases := parseReleaseNotes(string(data), tag[1])
+	releases := parseReleaseNotes(data, tag[1])
 	if len(releases) == 0 {
 		slog.Warn("release notes do not cover the running server", "version", tag[1])
 	}
 	return releases
 }
 
-// The file is newest first. Keep the headings of releases without user-facing
-// changes too: they can be either end of the interval. Never show a release
-// ahead of the running server or guess a range if a boundary is missing.
-func parseReleaseNotes(data, current string) []substrate.ServerRelease {
+// Empty releases still mark range boundaries. Source references and omitted
+// changes stay in the reviewed file and never enter the identity response.
+func parseReleaseNotes(data []byte, current string) []substrate.ServerRelease {
 	var releases []substrate.ServerRelease
-	var entries *[]substrate.ReleaseChange
-	for line := range strings.Lines(data) {
-		line = strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(line, "## "):
-			entries = nil
-			m := releaseHeading.FindStringSubmatch(line)
-			if m == nil || (len(releases) == 0 && m[1] != current) {
-				continue
-			}
-			releases = append(releases, substrate.ServerRelease{Version: m[1], Date: m[2]})
-			if m[1] == firstSeenRelease {
-				return releases
-			}
-		case len(releases) == 0:
-			continue
-		case strings.HasPrefix(line, "### "):
-			entries = nil
-			last := &releases[len(releases)-1]
-			switch line {
-			case "### Added":
-				entries = &last.Added
-			case "### Fixed":
-				entries = &last.Fixed
-			}
-		case entries != nil && strings.HasPrefix(line, "* "):
-			change := changeLinks.ReplaceAllString(line[2:], "")
-			// Only release-please's bold prefix denotes a scope. An
-			// unscoped subject can itself contain a colon.
-			var scope string
-			if rest, ok := strings.CutPrefix(change, "**"); ok {
-				if name, text, found := strings.Cut(rest, ":** "); found {
-					scope, change = name, text
-				}
-			}
-			*entries = append(*entries, substrate.ReleaseChange{Scope: scope, Text: strings.ReplaceAll(change, "**", "")})
-		}
+	if err := json.Unmarshal(data, &releases); err != nil {
+		return nil
 	}
-	return nil
+	start := slices.IndexFunc(releases, func(rel substrate.ServerRelease) bool { return rel.Version == current })
+	if start < 0 {
+		return nil
+	}
+	return releases[start:]
 }
 
 func (h *handler) currentRelease() string {
