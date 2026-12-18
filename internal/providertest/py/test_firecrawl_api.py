@@ -13,6 +13,7 @@ real redirect through the runner.
 import importlib.util
 import os
 import unittest
+import urllib.error
 import urllib.request
 
 ORIGIN = "https://api.firecrawl.dev"
@@ -65,6 +66,7 @@ class OriginTest(unittest.TestCase):
         self.assertEqual(api.origin({"baseUrl": "http://localhost:9"}), "http://localhost:9")
 
     def test_every_other_origin_refuses(self):
+        local_file = os.path.abspath(__file__)
         for base in (
             "https://evil.example.com",
             "https://api.firecrawl.dev:8443",
@@ -72,8 +74,10 @@ class OriginTest(unittest.TestCase):
             "https://api.firecrawl.dev.evil.example.com",
             "https://localhost.evil.example.com",
             "ftp://127.0.0.1",
+            "file://localhost",
+            "file://localhost" + local_file,
         ):
-            with self.subTest(base=base), self.assertRaisesRegex(ValueError, "pinned provider origin"):
+            with self.subTest(base=base), self.assertRaisesRegex(ValueError, "pinned provider origin|carries a path"):
                 api.origin({"baseUrl": base})
 
     def test_a_path_credentials_or_query_refuse(self):
@@ -126,6 +130,12 @@ class OpenerTest(unittest.TestCase):
 
     def real_handlers(self):
         return api._OPENER.handlers
+
+    def test_non_http_schemes_refuse_in_opener(self):
+        local_file = os.path.abspath(__file__)
+        for bad in ("file://localhost" + local_file, "ftp://localhost/x", "data:text/plain,hi"):
+            with self.subTest(bad=bad), self.assertRaises(urllib.error.URLError):
+                api._OPENER.open(bad)
 
 
 if __name__ == "__main__":

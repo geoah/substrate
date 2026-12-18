@@ -203,7 +203,8 @@ data:
   #    multi-month backlogs, and periodically re-list conversations during
   #    resumed backlog drains so newly created channels/DMs are discovered and
   #    walked without waiting for thousands of queued replies/files.
-  version: 30
+  # 31: require http/https schemes on loopback origin checks and disable non-HTTP(S) urllib handlers.
+  version: 31
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -3129,7 +3130,9 @@ data:
     def _pinned(base):
         u = urllib.parse.urlsplit(base)
         host = (u.hostname or "").lower()
-        if host in ("127.0.0.1", "localhost", "::1"):
+        if u.password or u.username:
+            return False
+        if u.scheme in ("http", "https") and host in ("127.0.0.1", "localhost", "::1"):
             return True
         return u.scheme == "https" and (
             host == "slack.com" or host.endswith(".slack.com"))
@@ -6513,7 +6516,7 @@ data:
         host = (u.hostname or "").lower()
         if u.password or u.username:
             return False
-        if host in ("127.0.0.1", "localhost", "::1"):
+        if u.scheme in ("http", "https") and host in ("127.0.0.1", "localhost", "::1"):
             return True
         return u.scheme == "https" and (
             host == "slack.com" or host.endswith(".slack.com"))
@@ -6592,6 +6595,26 @@ data:
         # Authorization header along; refuse it so the token stays pinned.
         def redirect_request(self, *a, **k):
             return None
+
+
+    class _NoFile(urllib.request.FileHandler):
+        def file_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoFTP(urllib.request.FTPHandler):
+        def ftp_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoData(urllib.request.DataHandler):
+        def data_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    def _build_opener():
+        return urllib.request.build_opener(
+            _NoRedirect, urllib.request.ProxyHandler({}), _NoFile, _NoFTP, _NoData)
 
 
     def _domain(host, cfg):
@@ -6686,7 +6709,7 @@ data:
             headers={"Authorization": "Bearer " + token,
                      "Content-Type": "application/x-www-form-urlencoded",
                      "Accept": "application/json"})
-        opener = urllib.request.build_opener(_NoRedirect)
+        opener = _build_opener()
         try:
             with opener.open(req, timeout=HTTP_TIMEOUT) as resp:
                 body = json.loads(resp.read().decode("utf-8") or "{}")
@@ -6919,7 +6942,7 @@ data:
         host = (u.hostname or "").lower()
         if u.password or u.username:
             return False
-        if host in ("127.0.0.1", "localhost", "::1"):
+        if u.scheme in ("http", "https") and host in ("127.0.0.1", "localhost", "::1"):
             return True
         return u.scheme == "https" and (
             host == "slack.com" or host.endswith(".slack.com"))
@@ -7002,6 +7025,26 @@ data:
             return None
 
 
+    class _NoFile(urllib.request.FileHandler):
+        def file_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoFTP(urllib.request.FTPHandler):
+        def ftp_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoData(urllib.request.DataHandler):
+        def data_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    def _build_opener():
+        return urllib.request.build_opener(
+            _NoRedirect, urllib.request.ProxyHandler({}), _NoFile, _NoFTP, _NoData)
+
+
     def _call(base, token, method, params, started):
         """One read of the Slack Web API: the answer's body, and the `Date`
         Slack stamped the answer with."""
@@ -7015,7 +7058,7 @@ data:
             url += "?" + urllib.parse.urlencode(params)
         req = urllib.request.Request(url, method="GET", headers={
             "Authorization": "Bearer " + token, "Accept": "application/json"})
-        opener = urllib.request.build_opener(_NoRedirect)
+        opener = _build_opener()
         try:
             with opener.open(req, timeout=HTTP_TIMEOUT) as resp:
                 raw = resp.read().decode("utf-8")

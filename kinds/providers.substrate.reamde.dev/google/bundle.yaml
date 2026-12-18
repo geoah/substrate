@@ -364,7 +364,9 @@ data:
   #    sync functions, and run Gmail/Calendar/Drive scheduled triggers every 15m.
   # 61: an owner can omit Gmail's MIME tree and Calendar's event version
   #    fields independently. Both mirrors keep their previous defaults.
-  version: 61
+  # 62: require http/https schemes on apiBase and disable non-HTTP(S) urllib
+  #    handlers across Google tools and sync bodies.
+  version: 62
 ---
 kind: substrate.reamde.dev/core/bundle
 metadata:
@@ -596,10 +598,25 @@ data:
               return None
 
 
+      class _NoFile(urllib.request.FileHandler):
+          def file_open(self, req):
+              raise urllib.error.URLError("non-http scheme refused")
+
+
+      class _NoFTP(urllib.request.FTPHandler):
+          def ftp_open(self, req):
+              raise urllib.error.URLError("non-http scheme refused")
+
+
+      class _NoData(urllib.request.DataHandler):
+          def data_open(self, req):
+              raise urllib.error.URLError("non-http scheme refused")
+
+
       # An EMPTY ProxyHandler: the default opener honours http_proxy from the
       # runner's environment, which would route the bearer through it.
       _OPENER = urllib.request.build_opener(
-          _NoRedirect, urllib.request.ProxyHandler({}))
+          _NoRedirect, urllib.request.ProxyHandler({}), _NoFile, _NoFTP, _NoData)
 
 
       def args(input):
@@ -728,20 +745,25 @@ data:
           base = str(props.get("apiBase") or "").strip().rstrip("/")
           if not base:
               return origin
-          host = (urllib.parse.urlsplit(base).hostname or "").lower()
-          if host not in LOOPBACK_HOSTS:
+          u = urllib.parse.urlsplit(base)
+          host = (u.hostname or "").lower()
+          if (u.scheme not in ("http", "https") or u.username or u.password
+                  or host not in LOOPBACK_HOSTS):
               raise RuntimeError(
-                  "google: config.apiBase names %s; only a loopback host may stand "
-                  "in for Google" % (host or "?"))
+                  "google: config.apiBase names %s://%s; only a loopback host "
+                  "over http or https may stand in for Google"
+                  % (u.scheme or "?", host or "?"))
           return base
 
 
       def _pinned(url, base):
           u = urllib.parse.urlsplit(url)
           b = urllib.parse.urlsplit(base)
+          if u.scheme not in ("http", "https") or u.username or u.password:
+              return False
           host = (u.hostname or "").lower()
           if (host and host == (b.hostname or "").lower() and u.scheme == b.scheme
-                  and u.port == b.port):
+                  and u.port == b.port and b.scheme in ("http", "https")):
               return True
           return u.scheme == "https" and host in HOSTS and u.port in (None, 443)
 
@@ -5379,7 +5401,7 @@ data:
 
     PEOPLE_API = "https://people.googleapis.com"
     PEOPLE_HOST = "people.googleapis.com"
-    LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1", "0.0.0.0")
+    LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
     CONNECTIONS_PATH = "/v1/people/me/connections"
     # The contact GROUPS this address book files people under (T-023). Its own
     # endpoint and a second kind's payload, so a kind and a reference.
@@ -5623,11 +5645,26 @@ data:
             return None
 
 
+    class _NoFile(urllib.request.FileHandler):
+        def file_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoFTP(urllib.request.FTPHandler):
+        def ftp_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoData(urllib.request.DataHandler):
+        def data_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
     # An EMPTY ProxyHandler, explicitly: the default opener honours
     # http_proxy/https_proxy from the runner's environment, which would route
     # the bearer through whatever that variable names.
     _OPENER = urllib.request.build_opener(
-        _NoRedirect, urllib.request.ProxyHandler({}))
+        _NoRedirect, urllib.request.ProxyHandler({}), _NoFile, _NoFTP, _NoData)
 
 
     def _api_base(cfg):
@@ -5643,14 +5680,17 @@ data:
         base = str(props.get("apiBase") or "").strip().rstrip("/")
         if not base:
             return PEOPLE_API
-        host = (urllib.parse.urlsplit(base).hostname or "").lower()
-        if host not in LOOPBACK_HOSTS:
+        u = urllib.parse.urlsplit(base)
+        host = (u.hostname or "").lower()
+        if (u.scheme not in ("http", "https") or u.username or u.password
+                or host not in LOOPBACK_HOSTS):
             raise RuntimeError(_says(
                 "The Google sign-in details name an API base this provider "
                 "won't send the account's token to. Clear the API base on "
                 "the Google provider's sign-in details.",
-                "config.apiBase names %s; only a loopback host may stand in "
-                "for %s" % (host or "?", PEOPLE_HOST)))
+                "config.apiBase names %s://%s; only a loopback host over http "
+                "or https may stand in for %s"
+                % (u.scheme or "?", host or "?", PEOPLE_HOST)))
         return base
 
 
@@ -5666,10 +5706,13 @@ data:
         """
         u = urllib.parse.urlsplit(url)
         b = urllib.parse.urlsplit(base or "")
+        if u.scheme not in ("http", "https") or u.username or u.password:
+            return False
         host = (u.hostname or "").lower()
-        if host and host == (b.hostname or "").lower() and u.scheme == b.scheme:
+        if (host and host == (b.hostname or "").lower() and u.scheme == b.scheme
+                and u.port == b.port and b.scheme in ("http", "https")):
             return True
-        return u.scheme == "https" and host == PEOPLE_HOST
+        return u.scheme == "https" and host == PEOPLE_HOST and u.port in (None, 443)
 
 
     def _get(base, token, path, params=None):
@@ -8810,7 +8853,7 @@ data:
 
     GMAIL_API = "https://gmail.googleapis.com"
     GMAIL_HOST = "gmail.googleapis.com"
-    LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1", "0.0.0.0")
+    LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 
     LIST_PAGE = 100      # ids per messages.list page (5 quota units)
     # messages.get per invocation, 5 quota units each. Fifteen, not
@@ -9082,12 +9125,27 @@ data:
             return None
 
 
+    class _NoFile(urllib.request.FileHandler):
+        def file_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoFTP(urllib.request.FTPHandler):
+        def ftp_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoData(urllib.request.DataHandler):
+        def data_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
     # An EMPTY ProxyHandler, explicitly: the default opener honours
     # http_proxy/https_proxy from the runner's environment, which would route
     # the bearer through whatever that variable names and defeat the origin
     # pin below.
     _OPENER = urllib.request.build_opener(
-        _NoRedirect, urllib.request.ProxyHandler({}))
+        _NoRedirect, urllib.request.ProxyHandler({}), _NoFile, _NoFTP, _NoData)
 
 
     class _Batch:
@@ -9136,14 +9194,17 @@ data:
         base = str(props.get("apiBase") or "").strip().rstrip("/")
         if not base:
             return GMAIL_API
-        host = (urllib.parse.urlsplit(base).hostname or "").lower()
-        if host not in LOOPBACK_HOSTS:
+        u = urllib.parse.urlsplit(base)
+        host = (u.hostname or "").lower()
+        if (u.scheme not in ("http", "https") or u.username or u.password
+                or host not in LOOPBACK_HOSTS):
             raise RuntimeError(_says(
                 "The Google sign-in details name an API base this provider "
                 "won't send the account's token to. Clear the API base on "
                 "the Google provider's sign-in details.",
-                "config.apiBase names %s; only a loopback host may stand in "
-                "for %s" % (host or "?", GMAIL_HOST)))
+                "config.apiBase names %s://%s; only a loopback host over http "
+                "or https may stand in for %s"
+                % (u.scheme or "?", host or "?", GMAIL_HOST)))
         return base
 
 
@@ -9159,10 +9220,13 @@ data:
         """
         u = urllib.parse.urlsplit(url)
         b = urllib.parse.urlsplit(base or "")
+        if u.scheme not in ("http", "https") or u.username or u.password:
+            return False
         host = (u.hostname or "").lower()
-        if host and host == (b.hostname or "").lower() and u.scheme == b.scheme:
+        if (host and host == (b.hostname or "").lower() and u.scheme == b.scheme
+                and u.port == b.port and b.scheme in ("http", "https")):
             return True
-        return u.scheme == "https" and host == GMAIL_HOST
+        return u.scheme == "https" and host == GMAIL_HOST and u.port in (None, 443)
 
 
     def _get(base, token, path, params=None):
@@ -14803,7 +14867,7 @@ data:
 
     CAL_API = "https://www.googleapis.com"
     CAL_HOST = "www.googleapis.com"
-    LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1", "0.0.0.0")
+    LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
     LIST_PATH = "/calendar/v3/users/me/calendarList"
 
     # The initial query parameters, PINNED in one place: an incremental call
@@ -14953,11 +15017,26 @@ data:
             return None
 
 
+    class _NoFile(urllib.request.FileHandler):
+        def file_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoFTP(urllib.request.FTPHandler):
+        def ftp_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoData(urllib.request.DataHandler):
+        def data_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
     # An EMPTY ProxyHandler, explicitly: the default opener honours
     # http_proxy/https_proxy from the runner's environment, which would route
     # the bearer through whatever that variable names.
     _OPENER = urllib.request.build_opener(
-        _NoRedirect, urllib.request.ProxyHandler({}))
+        _NoRedirect, urllib.request.ProxyHandler({}), _NoFile, _NoFTP, _NoData)
 
 
     def _api_base(cfg):
@@ -14969,14 +15048,17 @@ data:
         base = str(props.get("apiBase") or "").strip().rstrip("/")
         if not base:
             return CAL_API
-        host = (urllib.parse.urlsplit(base).hostname or "").lower()
-        if host not in LOOPBACK_HOSTS:
+        u = urllib.parse.urlsplit(base)
+        host = (u.hostname or "").lower()
+        if (u.scheme not in ("http", "https") or u.username or u.password
+                or host not in LOOPBACK_HOSTS):
             raise RuntimeError(_says(
                 "The Google sign-in details name an API base this provider "
                 "won't send the account's token to. Clear the API base on "
                 "the Google provider's sign-in details.",
-                "config.apiBase names %s; only a loopback host may stand in "
-                "for %s" % (host or "?", CAL_HOST)))
+                "config.apiBase names %s://%s; only a loopback host over http "
+                "or https may stand in for %s"
+                % (u.scheme or "?", host or "?", CAL_HOST)))
         return base
 
 
@@ -14992,10 +15074,13 @@ data:
         """
         u = urllib.parse.urlsplit(url)
         b = urllib.parse.urlsplit(base or "")
+        if u.scheme not in ("http", "https") or u.username or u.password:
+            return False
         host = (u.hostname or "").lower()
-        if host and host == (b.hostname or "").lower() and u.scheme == b.scheme:
+        if (host and host == (b.hostname or "").lower() and u.scheme == b.scheme
+                and u.port == b.port and b.scheme in ("http", "https")):
             return True
-        return u.scheme == "https" and host == CAL_HOST
+        return u.scheme == "https" and host == CAL_HOST and u.port in (None, 443)
 
 
     def _get(base, token, path, params=None):
@@ -18452,7 +18537,7 @@ data:
 
     DRIVE_API = "https://www.googleapis.com"
     DRIVE_HOST = "www.googleapis.com"
-    LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1", "0.0.0.0")
+    LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 
     # THE FIELDS MASK, pinned in one place and BYTE-IDENTICAL to
     # `tools/rawpull/google.py`'s DRIVE_FILE_FIELDS: the mask is part of the
@@ -18568,12 +18653,27 @@ data:
             return None
 
 
+    class _NoFile(urllib.request.FileHandler):
+        def file_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoFTP(urllib.request.FTPHandler):
+        def ftp_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
+    class _NoData(urllib.request.DataHandler):
+        def data_open(self, req):
+            raise urllib.error.URLError("non-http scheme refused")
+
+
     # An EMPTY ProxyHandler, explicitly: the default opener honours
     # http_proxy/https_proxy from the runner's environment, which would route
     # the bearer through whatever that variable names and defeat the origin
     # pin below.
     _OPENER = urllib.request.build_opener(
-        _NoRedirect, urllib.request.ProxyHandler({}))
+        _NoRedirect, urllib.request.ProxyHandler({}), _NoFile, _NoFTP, _NoData)
 
 
     class _Batch:
@@ -18626,14 +18726,17 @@ data:
         base = str(props.get("apiBase") or "").strip().rstrip("/")
         if not base:
             return DRIVE_API
-        host = (urllib.parse.urlsplit(base).hostname or "").lower()
-        if host not in LOOPBACK_HOSTS:
+        u = urllib.parse.urlsplit(base)
+        host = (u.hostname or "").lower()
+        if (u.scheme not in ("http", "https") or u.username or u.password
+                or host not in LOOPBACK_HOSTS):
             raise RuntimeError(_says(
                 "The Google sign-in details name an API base this provider "
                 "won't send the account's token to. Clear the API base on "
                 "the Google provider's sign-in details.",
-                "config.apiBase names %s; only a loopback host may stand in "
-                "for %s" % (host or "?", DRIVE_HOST)))
+                "config.apiBase names %s://%s; only a loopback host over http "
+                "or https may stand in for %s"
+                % (u.scheme or "?", host or "?", DRIVE_HOST)))
         return base
 
 
@@ -18648,10 +18751,13 @@ data:
         """
         u = urllib.parse.urlsplit(url)
         b = urllib.parse.urlsplit(base or "")
+        if u.scheme not in ("http", "https") or u.username or u.password:
+            return False
         host = (u.hostname or "").lower()
-        if host and host == (b.hostname or "").lower() and u.scheme == b.scheme:
+        if (host and host == (b.hostname or "").lower() and u.scheme == b.scheme
+                and u.port == b.port and b.scheme in ("http", "https")):
             return True
-        return u.scheme == "https" and host == DRIVE_HOST
+        return u.scheme == "https" and host == DRIVE_HOST and u.port in (None, 443)
 
 
     def _url(base, path, params):

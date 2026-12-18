@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"reflect"
 	"slices"
 
 	"github.com/geoah/substrate/internal/reach"
@@ -124,4 +125,232 @@ func asScope(r Reach) scope.Scope {
 		s.Verb = scope.Write
 	}
 	return s
+}
+
+// ExecutionSurfaceGrows reports whether candidate widens execution or
+// secret-delivery privileges beyond held: adding/widening function
+// permissions.network hosts, bundle inputs (or inject: functions), bundle
+// Python modules, or OAuth2 endpoints / featureScopes.
+func ExecutionSurfaceGrows(old, candidate *Bundle) bool {
+	if candidate == nil {
+		return false
+	}
+	return functionNetworkGrows(old, candidate) || bundleSurfaceGrows(old, candidate)
+}
+
+func functionNetworkGrows(old, candidate *Bundle) bool {
+	fnKind := vocabulary.CoreKind(vocabulary.DocFunction)
+	oldNet := map[string]map[string]bool{}
+	if old != nil {
+		for _, d := range old.vocabularyDocs {
+			if mstr(d, "kind") != fnKind {
+				continue
+			}
+			hosts := map[string]bool{}
+			for _, v := range mslice(mmap(mmap(d, "data"), "permissions"), "network") {
+				if h, ok := v.(string); ok {
+					hosts[h] = true
+				}
+			}
+			oldNet[docID(d)] = hosts
+		}
+	}
+	for _, d := range candidate.vocabularyDocs {
+		if mstr(d, "kind") != fnKind {
+			continue
+		}
+		perms := mmap(mmap(d, "data"), "permissions")
+		rawNet, has := perms["network"]
+		if !has {
+			continue
+		}
+		nets, ok := rawNet.([]any)
+		if !ok {
+			return true
+		}
+		held := oldNet[docID(d)]
+		for _, v := range nets {
+			h, ok := v.(string)
+			if !ok || !held[h] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func bundleSurfaceGrows(old, candidate *Bundle) bool {
+	oldData := bundleData(old)
+	nextData := bundleData(candidate)
+	if len(nextData) == 0 {
+		return false
+	}
+	if inputsGrow(oldData, nextData) || modulesGrow(oldData, nextData) {
+		return true
+	}
+	return oauth2Grows(oldData, nextData)
+}
+
+func bundleData(b *Bundle) map[string]any {
+	if b == nil {
+		return nil
+	}
+	bundleKind := vocabulary.CoreKind(vocabulary.DocBundle)
+	for _, d := range b.vocabularyDocs {
+		if mstr(d, "kind") == bundleKind {
+			return mmap(d, "data")
+		}
+	}
+	return nil
+}
+
+func inputsGrow(oldData, nextData map[string]any) bool {
+	rawNext, has := nextData["inputs"]
+	if !has {
+		return false
+	}
+	nextInputs, ok := rawNext.(map[string]any)
+	if !ok {
+		return true
+	}
+	oldInputs := mmap(oldData, "inputs")
+	for name, rawNextIn := range nextInputs {
+		rawOldIn, exists := oldInputs[name]
+		if !exists {
+			return true
+		}
+		oldIn, okOld := rawOldIn.(map[string]any)
+		nextIn, okNext := rawNextIn.(map[string]any)
+		if !okOld || !okNext {
+			return true
+		}
+		if !reflect.DeepEqual(oldIn["kind"], nextIn["kind"]) || !reflect.DeepEqual(oldIn["inject"], nextIn["inject"]) {
+			return true
+		}
+	}
+	return false
+}
+
+func modulesGrow(oldData, nextData map[string]any) bool {
+	rawNext, has := nextData["modules"]
+	if !has {
+		return false
+	}
+	nextMods, ok := rawNext.(map[string]any)
+	if !ok {
+		return true
+	}
+	oldMods := mmap(oldData, "modules")
+	for name, nextSrc := range nextMods {
+		oldSrc, exists := oldMods[name]
+		if !exists || !reflect.DeepEqual(oldSrc, nextSrc) {
+			return true
+		}
+	}
+	return false
+}
+
+var oauthScalarKeys = []string{
+	"clientInput",
+	"authorizationEndpoint",
+	"tokenEndpoint",
+	"revocationEndpoint",
+	"emailEndpoint",
+	"emailProperty",
+}
+
+func oauth2Grows(oldData, nextData map[string]any) bool {
+	rawNext, has := nextData["oauth2"]
+	if !has {
+		return false
+	}
+	nextOAuth, ok := rawNext.(map[string]any)
+	if !ok {
+		return true
+	}
+	if len(nextOAuth) == 0 {
+		return false
+	}
+	oldOAuth := mmap(oldData, "oauth2")
+	if len(oldOAuth) == 0 {
+		return true
+	}
+	for _, k := range oauthScalarKeys {
+		nextVal, exists := nextOAuth[k]
+		if !exists || nextVal == nil {
+			continue
+		}
+		if s, ok := nextVal.(string); ok && s == "" {
+			continue
+		}
+		if !reflect.DeepEqual(oldOAuth[k], nextVal) {
+			return true
+		}
+	}
+	rawNextFS, hasFS := nextOAuth["featureScopes"]
+	if !hasFS {
+		return false
+	}
+	nextFS, ok := rawNextFS.(map[string]any)
+	if !ok {
+		return true
+	}
+	oldFS := mmap(oldOAuth, "featureScopes")
+	for toggle, rawNextEntry := range nextFS {
+		rawOldEntry, exists := oldFS[toggle]
+		if !exists {
+			return true
+		}
+		oldEntry, okOld := rawOldEntry.(map[string]any)
+		nextEntry, okNext := rawNextEntry.(map[string]any)
+		if !okOld || !okNext {
+			return true
+		}
+		if featureScopeGrows(oldEntry, nextEntry) {
+			return true
+		}
+	}
+	return false
+}
+
+func featureScopeGrows(oldEntry, nextEntry map[string]any) bool {
+	oldScopes := map[string]bool{}
+	for _, v := range mslice(oldEntry, "scopes") {
+		if s, ok := v.(string); ok {
+			oldScopes[s] = true
+		}
+	}
+	if rawNextScopes, has := nextEntry["scopes"]; has {
+		nextScopes, ok := rawNextScopes.([]any)
+		if !ok {
+			return true
+		}
+		for _, v := range nextScopes {
+			s, ok := v.(string)
+			if !ok || !oldScopes[s] {
+				return true
+			}
+		}
+	}
+	oldAccess := "read"
+	if v, has := oldEntry["access"]; has && v != nil {
+		s, ok := v.(string)
+		if !ok {
+			return true
+		}
+		if s != "" {
+			oldAccess = s
+		}
+	}
+	nextAccess := "read"
+	if v, has := nextEntry["access"]; has && v != nil {
+		s, ok := v.(string)
+		if !ok {
+			return true
+		}
+		if s != "" {
+			nextAccess = s
+		}
+	}
+	return oldAccess != nextAccess
 }

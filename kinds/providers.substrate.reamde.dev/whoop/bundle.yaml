@@ -195,7 +195,10 @@ data:
   #    absence reads as (decision record 0333).
   #    The adapter's stamp follows the package to `whoop@31`; what it
   #    writes is unchanged.
-  version: 31
+  # 32: require http/https schemes on loopback origin checks.
+  #    The adapter's stamp follows the package to `whoop@32`; what it
+  #    writes is unchanged.
+  version: 32
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members. No mapping: this
@@ -422,7 +425,8 @@ data:
           """
           u = _urlsplit(url)
           host = (u.hostname or "").lower()
-          if host in LOOPBACK_HOSTS:
+          if (not u.username and not u.password
+                  and u.scheme in ("http", "https") and host in LOOPBACK_HOSTS):
               return
           if u.scheme == "https" and host == API_HOST and u.port in (None, 443):
               return
@@ -3904,7 +3908,7 @@ data:
     # what a mirror row becomes: the new package version is what offers
     # a repository the upgrade. Then replay `whoop-to-health` from 0:
     # every output is rewritten at the revision it already holds.
-    ADAPTER = "whoop@31"
+    ADAPTER = "whoop@32"
 
     OBSERVATION = "substrate.reamde.dev/observations/observation"
     SOURCE = "substrate.reamde.dev/observations/source"

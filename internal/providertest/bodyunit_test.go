@@ -139,6 +139,41 @@ func TestBodyHelpersGitHub(t *testing.T) {
 	runBodyCases(t, bodyPython(t, dir), "py/test_github_pulls_open.py", dir)
 }
 
+// TestBodyHelpersProviderOrigins runs internal/providertest/py/test_provider_origins.py
+// across every shipped provider bundle that enforces origin pinning or builds
+// urllib openers, ensuring non-HTTP(S) schemes and private/Funnel bypasses are refused.
+func TestBodyHelpersProviderOrigins(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if written := writeModules(t, providersDir+"/google/bundle.yaml", dir); written != 1 {
+		t.Fatalf("wrote %d google modules, want 1", written)
+	}
+	if written := writeModules(t, providersDir+"/whoop/bundle.yaml", dir); written != 1 {
+		t.Fatalf("wrote %d whoop modules, want 1", written)
+	}
+	if written := writeModules(t, firecrawlDir+"/bundle.yaml", dir); written != 1 {
+		t.Fatalf("wrote %d firecrawl modules, want 1", written)
+	}
+	targets := map[string][]string{
+		"beeper":    {"messagessync", "sendmessage"},
+		"google":    {"synccontacts", "syncgmail", "synccalendar", "syncdrive"},
+		"github":    {"githubsync", "submitreview", "githubfetchurl"},
+		"linear":    {"linearsync", "linearfetchurl"},
+		"notion":    {"notionsync"},
+		"slack":     {"slacksync", "postmessage", "readmessages"},
+		"slacklive": {"slackevents"},
+	}
+	for pkg, want := range targets {
+		written := writeBodies(t, providersDir+"/"+pkg+"/bundle.yaml", dir, func(name string) bool {
+			return slices.Contains(want, name)
+		})
+		if written != len(want) {
+			t.Fatalf("wrote %d %s bodies, want %d (%v)", written, pkg, len(want), want)
+		}
+	}
+	runBodyCases(t, bodyPython(t, dir), "py/test_provider_origins.py", dir)
+}
+
 // writeModules writes every shared module the bundle document ships into dir
 // under its own file name, and returns how many.
 func writeModules(t *testing.T, bundle, dir string) int {

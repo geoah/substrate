@@ -40,7 +40,7 @@ const (
 const (
 	appleHealthAdapter        = "applehealth@9"
 	appleHealthAdapterTrigger = "applehealth-to-health"
-	whoopAdapter              = "whoop@31"
+	whoopAdapter              = "whoop@32"
 	whoopAdapterTrigger       = "whoop-to-health"
 )
 
