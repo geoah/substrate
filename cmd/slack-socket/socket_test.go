@@ -97,7 +97,7 @@ func TestSocketModeEndToEnd(t *testing.T) {
 	api := slack.New("", slack.OptionAppLevelToken("xapp-test"), slack.OptionAPIURL(slackSrv.srv.URL+"/"))
 	smc := socketmode.New(api)
 	b := NewBatcher(BatcherOptions{
-		Post: NewForwarder(wh.srv.URL, time.Second).Post,
+		Post: NewForwarder(wh.srv.URL, "", time.Second).Post,
 		Ack: func(ctx context.Context, ids []string) error {
 			for _, id := range ids {
 				if err := smc.AckCtx(ctx, id, nil); err != nil {
@@ -155,7 +155,7 @@ func TestSocketModeNoAckWhenWebhookRefuses(t *testing.T) {
 	api := slack.New("", slack.OptionAppLevelToken("xapp-test"), slack.OptionAPIURL(slackSrv.srv.URL+"/"))
 	smc := socketmode.New(api)
 	b := NewBatcher(BatcherOptions{
-		Post:      NewForwarder(wh.srv.URL, time.Second).Post,
+		Post:      NewForwarder(wh.srv.URL, "", time.Second).Post,
 		Ack:       func(ctx context.Context, ids []string) error { return smc.AckCtx(ctx, ids[0], nil) },
 		MaxEvents: 1, MaxBytes: 512 << 10, MaxWait: time.Hour,
 		Metrics: m,

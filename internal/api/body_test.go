@@ -124,12 +124,17 @@ func TestStalledBodyIsAnsweredAtTheDeadline(t *testing.T) {
 	srv := httptest.NewServer(env.h)
 	defer srv.Close()
 	bearer := map[string]string{"Authorization": "Bearer " + tok, "Content-Type": "application/json"}
+	form := map[string]string{"Content-Type": "application/x-www-form-urlencoded"}
 	for _, c := range []struct {
 		name, method, path string
 		headers            map[string]string
 		want               int
 	}{
 		{"login", http.MethodPost, "/login", map[string]string{"Content-Type": "application/json"}, http.StatusBadRequest},
+		{"oauth token", http.MethodPost, "/oauth/token", form, http.StatusBadRequest},
+		{"oauth revoke", http.MethodPost, "/oauth/revoke", form, http.StatusBadRequest},
+		{"oauth wrong content type", http.MethodPost, "/oauth/token", nil, http.StatusBadRequest},
+		{"oauth query", http.MethodPost, "/oauth/revoke?unexpected=1", form, http.StatusBadRequest},
 		{"merge", http.MethodPost, "/api/" + APIVersion + "/merge", bearer, http.StatusBadRequest},
 		{"vocabulary apply", http.MethodPost, "/api/" + APIVersion + "/vocabulary/apply", bearer, http.StatusBadRequest},
 		{"blob put", http.MethodPut, "/api/" + APIVersion + "/blobs", bearer, http.StatusBadRequest},
@@ -171,4 +176,25 @@ func TestEmptyBodyOutlivesItsDeadline(t *testing.T) {
 	if <-canceled {
 		t.Fatalf("the request's context ended within %s of an empty body: the body deadline outlived the read", 4*d)
 	}
+}
+
+func TestOAuthFormClearsReadDeadline(t *testing.T) {
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	r := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader("code=example"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	form, ok := readOAuthForm(w, r)
+	if !ok || form.Get("code") != "example" || len(w.deadlines) != 2 ||
+		w.deadlines[0].IsZero() || !w.deadlines[1].IsZero() {
+		t.Fatalf("form %v, ok %v, read deadlines %v", form, ok, w.deadlines)
+	}
+}
+
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadlines []time.Time
+}
+
+func (w *deadlineRecorder) SetReadDeadline(d time.Time) error {
+	w.deadlines = append(w.deadlines, d)
+	return nil
 }

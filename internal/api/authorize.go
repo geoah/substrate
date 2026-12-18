@@ -1122,6 +1122,9 @@ type tokenResponse struct {
 // readOAuthForm reads a bounded form body with each parameter once. It
 // answers false after writing the error.
 func readOAuthForm(w http.ResponseWriter, r *http.Request) (url.Values, bool) {
+	// Include the drain of an unread body on an early refusal. Once the
+	// form is read, the exchange itself may outlive the read deadline.
+	clear := bodyDeadline(w, jsonBody.deadline)
 	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mt != "application/x-www-form-urlencoded" {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "the body must be application/x-www-form-urlencoded")
@@ -1136,6 +1139,7 @@ func readOAuthForm(w http.ResponseWriter, r *http.Request) (url.Values, bool) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "the body is not a form this server reads")
 		return nil, false
 	}
+	clear()
 	for k, v := range r.PostForm {
 		if len(v) > 1 {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "the parameter "+k+" appears more than once")

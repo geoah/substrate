@@ -955,8 +955,8 @@ cg commit --quiet --allow-empty -m 'ci: say it softly' -m 'breaking change: lowe
 (cd "$crepo" && env -u GITHUB_BASE_REF -u CI PR_TITLE='ci: say it softly' COMMITS_CHECK_BASE=main "$commitscheck" >/dev/null 2>&1) ||
   flag "commits lowercase: a lowercase 'breaking change:' was read as a break"
 cg checkout --quiet main
-# The release pull request touches the changelog and the manifest only.
-commits release-pr-ok 0 'chore(release): v0.112.0' 'file:CHANGELOG.md' 'file:.release-please-manifest.json'
+# The release pull request can carry both sets of notes and the manifest.
+commits release-pr-ok 0 'chore(release): v0.112.0' 'file:CHANGELOG.md' 'file:release-notes.json' 'file:.release-please-manifest.json'
 commits release-pr-touches-code 1 'chore(release): v0.112.0' 'file:CHANGELOG.md' 'file:internal/x.go'
 
 

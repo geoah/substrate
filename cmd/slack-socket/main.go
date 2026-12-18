@@ -33,8 +33,10 @@ type Config struct {
 	// AppToken is the Slack app-level token (xapp-...) with
 	// connections:write. Socket Mode needs no bot token.
 	AppToken string `envconfig:"SLACK_APP_TOKEN" required:"true"`
-	// WebhookURL is the full substrate webhook URL, trigger key included.
+	// Older deployments include the key in WebhookURL. With WebhookKey
+	// the URL ends at the trigger and the key travels as a bearer.
 	WebhookURL string `envconfig:"SUBSTRATE_WEBHOOK_URL" required:"true"`
+	WebhookKey string `envconfig:"SUBSTRATE_WEBHOOK_KEY"`
 
 	ListenAddr     string        `envconfig:"LISTEN_ADDR" default:":8080"`
 	BatchMaxEvents int           `envconfig:"BATCH_MAX_EVENTS" default:"200"`
@@ -96,7 +98,7 @@ func run() error {
 		socketmode.OptionLog(slog.NewLogLogger(handler, slog.LevelDebug)),
 	)
 
-	forwarder := NewForwarder(cfg.WebhookURL, cfg.PostTimeout)
+	forwarder := NewForwarder(cfg.WebhookURL, cfg.WebhookKey, cfg.PostTimeout)
 	batcher := NewBatcher(BatcherOptions{
 		Post: forwarder.Post,
 		Ack: func(ctx context.Context, ids []string) error {
@@ -179,7 +181,7 @@ func run() error {
 }
 
 // checkWebhookURL validates the webhook URL without echoing it: the path
-// holds the trigger key. It returns the host, which is safe to log.
+// may hold the trigger key. It returns the host, which is safe to log.
 func checkWebhookURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
