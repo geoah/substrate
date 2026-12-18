@@ -120,6 +120,8 @@ type Policy struct {
 	// confinement layers and cannot outlive its process group.
 	IsolatedScript    bool     `json:"isolatedScript,omitempty"`
 	Outside           bool     `json:"outside,omitempty"`
+	ProxyOnly         bool     `json:"proxyOnly,omitempty"`
+	Provision         bool     `json:"provision,omitempty"`
 	Hosts             []string `json:"hosts,omitempty"`
 	ProxyAddress      string   `json:"proxyAddress,omitempty"`
 	UnconfinedOutside bool     `json:"unconfinedOutside,omitempty"`
@@ -178,6 +180,10 @@ type Policy struct {
 	// unconfined under SUBSTRATE_SANDBOX=enforce, which is the one mode that
 	// exists to make that impossible.
 	Require bool `json:"require,omitempty"`
+}
+
+func (p Policy) useHostProxy() bool {
+	return p.Outside || p.ProxyOnly
 }
 
 // Report is what the platform actually offered, resolved once at boot.
@@ -489,7 +495,7 @@ func (c *Confiner) Wrap(cmd *exec.Cmd, p Policy) error {
 		if c.mode == ModeOff || !c.report.FS() || !c.report.Seccomp {
 			return fmt.Errorf("sandbox: isolated scripts require Landlock and seccomp")
 		}
-		if p.Network || p.NotifyConnect || p.Outside {
+		if p.Network || p.NotifyConnect || p.Outside || p.ProxyOnly {
 			return fmt.Errorf("sandbox: isolated scripts must be offline")
 		}
 	}
@@ -497,7 +503,7 @@ func (c *Confiner) Wrap(cmd *exec.Cmd, p Policy) error {
 		return fmt.Errorf("sandbox: outside code requires confinement")
 	}
 	if len(p.EgressOnly) > 0 {
-		if err := c.EgressConfinable(p.Network || p.NotifyConnect || p.Outside); err != nil {
+		if err := c.EgressConfinable(p.Network || p.NotifyConnect || p.Outside || p.ProxyOnly); err != nil {
 			return err
 		}
 	}
@@ -520,7 +526,7 @@ func (c *Confiner) Wrap(cmd *exec.Cmd, p Policy) error {
 	// open FROM: macOS applies no layer at all and the boot line says so, and
 	// refusing there would mean no function that declares network runs on a
 	// developer laptop.
-	if c.report.Supported() && (p.Network || p.NotifyConnect) && !c.report.ConnectGate {
+	if c.report.Supported() && (p.Network || p.NotifyConnect || p.ProxyOnly) && !c.report.ConnectGate {
 		return c.connectGateRefusal()
 	}
 	return c.wrap(cmd, p)

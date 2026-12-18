@@ -44,6 +44,9 @@ func TestBlocked(t *testing.T) {
 		{"64:ff9b:1::a00:1%eth0", true},
 		{"::127.0.0.1%eth0", true},
 		{"fe80::1%eth0", true},
+		{"2606:4700:4700::1111%eth0", true},
+		{"2606:4700:4700::1111%.example.com", true},
+		{"2001:db8::1%.example.com", true},
 		// The public internet.
 		{"1.1.1.1", false},
 		{"8.8.8.8", false},

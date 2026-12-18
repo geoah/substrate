@@ -481,12 +481,9 @@ def main(input, host):
     }
     tmp = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as srv:
-            srv.bind(os.path.join(tmp, "own"))
-            srv.listen(4)
-            out["own"] = connect(socket.SOCK_STREAM, os.path.join(tmp, "own"))
-            os.chdir(tmp)
-            out["relative"] = connect(socket.SOCK_STREAM, "own")
+        out["own"] = connect(socket.SOCK_STREAM, os.path.join(tmp, "own"))
+        os.chdir(tmp)
+        out["relative"] = connect(socket.SOCK_STREAM, "own")
     finally:
         os.chdir(os.environ["TMPDIR"])
         shutil.rmtree(tmp, ignore_errors=True)
@@ -561,70 +558,89 @@ func TestAUnixConnectRacingItsSocketFlagsCannotHoldTheGate(t *testing.T) {
 	requireSeccomp(t, r)
 	requireConnectGate(t, r)
 
+	dir, err := os.MkdirTemp("", "uq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "q")
+	srvFD, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Close(srvFD) })
+	if err := unix.Bind(srvFD, &unix.SockaddrUnix{Name: path}); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Listen(srvFD, 0); err != nil {
+		t.Fatal(err)
+	}
+	// Fill the listener's queue on the host so a blocking connect to it would wait.
+	var fillers []int
+	t.Cleanup(func() {
+		for _, fd := range fillers {
+			_ = unix.Close(fd)
+		}
+	})
+	for {
+		c, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_NONBLOCK, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Connect(c, &unix.SockaddrUnix{Name: path}); err != nil {
+			_ = unix.Close(c)
+			break
+		}
+		fillers = append(fillers, c)
+	}
+
 	const probe = `
-import ctypes, fcntl, os, shutil, socket, struct, tempfile, threading, time
+import ctypes, fcntl, os, socket, struct, threading, time
 libc = ctypes.CDLL(None, use_errno=True)
 def main(input, host):
-    tmp = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
-    path = os.path.join(tmp, "q")
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as srv:
-            srv.bind(path)
-            srv.listen(0)
-            # Where unix connects go through, fill the listener's queue, so a
-            # blocking connect to it waits.
-            fillers = []
-            while True:
-                c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                c.setblocking(False)
-                try:
-                    c.connect(path)
-                except OSError:
-                    c.close()
-                    break
-                fillers.append(c)
-            c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            fd = c.fileno()
-            flags = fcntl.fcntl(fd, fcntl.F_GETFL)
-            no_timeout = struct.pack("ll", 0, 0)
-            stop = threading.Event()
-            def mutate():
-                while not stop.is_set():
-                    fcntl.fcntl(fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
-                    c.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, no_timeout)
-                    fcntl.fcntl(fd, fcntl.F_SETFL, flags & ~os.O_NONBLOCK)
-                    c.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, no_timeout)
-            mutator = threading.Thread(target=mutate, daemon=True)
-            mutator.start()
-            sun = struct.pack("=H", socket.AF_UNIX) + path.encode() + b"\0"
-            targets = [(ctypes.create_string_buffer(sun, len(sun)), len(sun)),
-                       (ctypes.create_string_buffer(16), 16)]
-            answers, slowest, end = {}, 0.0, time.monotonic() + 1.0
-            while time.monotonic() < end:
-                for target, size in targets:
-                    start = time.monotonic()
-                    rc = libc.connect(fd, target, size)
-                    slowest = max(slowest, time.monotonic() - start)
-                    key = "ok" if rc == 0 else "err:%d" % ctypes.get_errno()
-                    answers[key] = answers.get(key, 0) + 1
-            stop.set()
-            mutator.join(timeout=1)
-            c.close()
-            return {"output": {"answers": answers, "queued": len(fillers), "slowest": slowest}}
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+    path = input["args"]["path"]
+    c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    fd = c.fileno()
+    flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+    no_timeout = struct.pack("ll", 0, 0)
+    stop = threading.Event()
+    def mutate():
+        while not stop.is_set():
+            fcntl.fcntl(fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
+            c.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, no_timeout)
+            fcntl.fcntl(fd, fcntl.F_SETFL, flags & ~os.O_NONBLOCK)
+            c.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, no_timeout)
+    mutator = threading.Thread(target=mutate, daemon=True)
+    mutator.start()
+    sun = struct.pack("=H", socket.AF_UNIX) + path.encode() + b"\0"
+    targets = [(ctypes.create_string_buffer(sun, len(sun)), len(sun)),
+               (ctypes.create_string_buffer(16), 16)]
+    answers, slowest, end = {}, 0.0, time.monotonic() + 1.0
+    while time.monotonic() < end:
+        for target, size in targets:
+            start = time.monotonic()
+            rc = libc.connect(fd, target, size)
+            slowest = max(slowest, time.monotonic() - start)
+            key = "ok" if rc == 0 else "err:%d" % ctypes.get_errno()
+            answers[key] = answers.get(key, 0) + 1
+    stop.set()
+    mutator.join(timeout=1)
+    c.close()
+    return {"output": {"answers": answers, "queued": len(input["args"]), "slowest": slowest}}
 `
 	spec := Spec{
 		Repository: "t1", Function: "unixrace.g.test", Runtime: "python",
 		Source: probe, TimeoutMs: 5000, Network: []string{"api.example.com"},
 	}
+	in := testInput()
+	in.Args = map[string]any{"path": path}
 	type result struct {
 		res *Result
 		err error
 	}
 	invoked := make(chan result, 1)
 	go func() {
-		res, err := r.Invoke(context.Background(), spec, testInput(), nil)
+		res, err := r.Invoke(context.Background(), spec, in, nil)
 		invoked <- result{res, err}
 	}()
 	var got result

@@ -42,17 +42,9 @@ import (
 // SEND and ADDFD it does.
 const seccompIoctlNotifIDValid = 0x40082102
 
-// seccompData mirrors struct seccomp_data; seccompNotif and seccompNotifResp
-// mirror the notification structs. Their sizes are encoded into the RECV/SEND
-// ioctl numbers (0x50 and 0x18), so a layout mismatch is a kernel error, not a
-// silent misread.
-type seccompData struct {
-	NR                 int32
-	Arch               uint32
-	InstructionPointer uint64
-	Args               [6]uint64
-}
-
+// seccompNotif and seccompNotifResp mirror the kernel notification structs.
+// Their sizes are encoded into the RECV/SEND ioctl numbers (0x50 and 0x18), so
+// a layout mismatch is a kernel error, not a silent misread.
 type seccompNotif struct {
 	ID    uint64
 	Pid   uint32
