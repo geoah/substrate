@@ -152,7 +152,7 @@ func TestRecoveryQuarantineLeavesProviderAccountsForReview(t *testing.T) {
 	// Only the account and its client are needed. The drill must also run
 	// on a recovery host with no function sandbox.
 	provider := newFakeProvider(t)
-	svc, ds := newCoreDataset(t, engine.WithOAuth("test-state-key", "https://example.com/callback", provider.ts.Client()))
+	svc, ds := newOAuthDataset(t, engine.WithOAuth("test-state-key", "https://example.com/callback", provider.ts.Client()))
 	docs := mbDocs(nil, mbConfigTypeDoc(), mbAccountTypeDoc())
 	mbPointOAuthAt(docs, provider.ts.URL)
 	if _, err := ds.ApplyVocabularyDocuments(ctx, owner, docs); err != nil {
