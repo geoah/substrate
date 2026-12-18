@@ -1453,6 +1453,13 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 	// identical data leaves it naming the version that last wrote the columns.
 	row.KindVersion = sp.ty.Version
 
+	if sp.ty.Identity == typeProvider {
+		accepted, err = t.clearProviderBindingOnEndpointChange(sp.ty, sp.ref(), before, row, sp.props, accepted, deleted)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	// Secret-typed property values move into the sealed store here, at the
 	// storage boundary: the JSONB that lands in the row, and the changelog
 	// delta derived from it, carry an opaque ref and never the material.
