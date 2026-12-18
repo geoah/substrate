@@ -333,6 +333,15 @@ it does wrong is done wrong in every app.
 | `toolActivity(provider)`, `ToolActivity`, `ToolEvent`       | a provider's client, the kinds its tools have read, and a subscription to what they read (`{type: "read", kinds, cursor?}`) and write (`{type: "wrote", kind}`); undefined for a provider `createToolProvider` did not make                                                                                                                                                                                                                      |
 | `isOpenableUrl(url)`                                        | whether `@OpenUrl` opens it: an absolute `http:` or `https:` address                                                                                                                                                                                                                                                                                                                                                                             |
 
+When you reopen a saved app, it restores search, sort, layout, date range,
+status and named filters from this browser's repository cache. Saving a
+new revision resets those choices. Signing out clears the cache.
+
+Dashboard 1.2 reads a table's search from a variable such as `$search`.
+If an older dashboard passes literal text, the table ignores it and the
+app shows a version warning. Use Edit App to bind the table to a search
+filter. Opening a dashboard leaves its saved program unchanged.
+
 The renderer draws a program with the library its `library` prop names
 (the app record's), loaded lazily on demand and wrapped in Substrate Apps'
 purple accent theme (`src/runtime/theme.ts`), in the system's light or

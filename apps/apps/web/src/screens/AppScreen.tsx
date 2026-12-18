@@ -16,9 +16,62 @@ import {
   isLibraryId,
   libraryMetaOf,
   SAMPLE_PROGRAM,
+  useLibrary,
+  type AppRendererProps,
   type ProgramError,
 } from "../runtime"
+import { compatible } from "../runtime/compatibility"
+import { viewState } from "../runtime/view"
 import { AppIcon } from "./AppIcon"
+
+// A new revision can reuse a variable for a different purpose. Mount once
+// per revision, after reading preferences, so queries start with the right filters.
+function SavedRenderer({
+  id,
+  version,
+  ...props
+}: AppRendererProps & { id: string; version: number }) {
+  const { storage } = useSubstrate()
+  const [initial, setInitial] = useState<Record<string, unknown>>()
+  useEffect(() => {
+    let active = true
+    async function restore() {
+      let values: Record<string, unknown> = {}
+      try {
+        const saved = await storage.readView?.(id)
+        if (
+          saved &&
+          typeof saved === "object" &&
+          "version" in saved &&
+          saved.version === version &&
+          "values" in saved
+        )
+          values = viewState(saved.values)
+      } catch {
+        // The repository may have closed in another tab.
+      }
+      if (active) setInitial(values)
+    }
+    void restore()
+    return () => {
+      active = false
+    }
+  }, [storage, id, version])
+  if (!initial) return <Spinner />
+  return (
+    <AppRenderer
+      {...props}
+      initialState={initial}
+      onStateUpdate={(state) => {
+        void storage
+          .writeView?.(id, { version, values: viewState(state) })
+          .catch(() => {
+            /* A full cache must not block interaction. */
+          })
+      }}
+    />
+  )
+}
 
 function Notice(props: {
   tone: "informative" | "caution"
@@ -95,7 +148,7 @@ function useNameOnScreen(
 
 /** One app, full width under a slim bar: its icon and name, Edit App (its
  * build, named so it never reads as a row's own Edit) and back. An app with no program yet draws the library's sample,
- * said as such; one saved under another library version says so. */
+ * with a notice. Warn when a library change may affect the program. */
 export function AppScreen(props: {
   id: string
   onBack: () => void
@@ -110,6 +163,16 @@ export function AppScreen(props: {
   const named = useNameOnScreen(screen, read.value ? appTitle(read.value) : "")
 
   const app = read.value
+  const loaded = useLibrary(app?.library)
+  const otherLibrary = useMemo(
+    () =>
+      !!app &&
+      hasProgram(app.program) &&
+      isLibraryId(app.library) &&
+      !!loaded &&
+      !compatible(loaded, app.libraryVersion, app.program),
+    [app, loaded]
+  )
   const showSources =
     !!app &&
     hasProgram(app.program) &&
@@ -158,11 +221,6 @@ export function AppScreen(props: {
 
   const built = hasProgram(app.program)
   const drawnWith = libraryMetaOf(app.library)
-  // A library this build does not draw at all is said by the renderer, in
-  // place of the program; Edit App builds the app again.
-  const gone = built && !isLibraryId(app.library)
-  const otherLibrary =
-    built && !gone && app.libraryVersion !== drawnWith.version
   // Data problems the renderer says itself, beside the program; a fatal
   // one it says in place of the program. These are what is wrong with the
   // program's text.
@@ -219,7 +277,7 @@ export function AppScreen(props: {
                 <Notice
                   tone="caution"
                   title="Saved for another library version"
-                  message={`This app was written for ${app.library || "(no library)"} ${app.libraryVersion || "(no version)"}, and this is ${drawnWith.id} ${drawnWith.version}. A component whose arguments moved may draw differently; Edit App rebuilds it.`}
+                  message={`This app uses ${drawnWith.id} ${app.libraryVersion || "(unknown version)"}. Some controls may work differently in ${drawnWith.version}. Use Edit App to rebuild it.`}
                 />
               )}
             </>
@@ -244,14 +302,21 @@ export function AppScreen(props: {
           )
         }
       >
-        <AppRenderer
-          program={built ? app.program : SAMPLE_PROGRAM}
-          library={built ? app.library || "none" : undefined}
-          toolProvider={tools}
-          inspectSources={showSources && inspectSources}
-          onInspectSourcesChange={setInspectSources}
-          onErrors={setErrors}
-        />
+        {built ? (
+          <SavedRenderer
+            key={JSON.stringify([app.id, app.version])}
+            id={app.id}
+            version={app.version}
+            program={app.program}
+            library={app.library || "none"}
+            toolProvider={tools}
+            inspectSources={showSources && inspectSources}
+            onInspectSourcesChange={setInspectSources}
+            onErrors={setErrors}
+          />
+        ) : (
+          <AppRenderer program={SAMPLE_PROGRAM} onErrors={setErrors} />
+        )}
       </AppFrame>
     </div>
   )
