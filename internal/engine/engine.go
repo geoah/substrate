@@ -673,6 +673,9 @@ type service struct {
 	// nil, and a test sets it before the dataset's first operator-paid call.
 	// The refused-key table's backoff runs on it too.
 	operatorNow func() time.Time
+	// The database's one writer (decision 0325) holds every running call.
+	// Midnight and expiry of a cost reservation release no running call.
+	operatorActive atomic.Int64
 	// keyRefusals is the keys a vendor refused lately, the operator's for
 	// every repository and a person's own for theirs (keyrefusals.go).
 	keyRefusals keyRefusals

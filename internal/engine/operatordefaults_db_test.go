@@ -395,11 +395,11 @@ func TestOperatorLedgerReservesSettlesAndExpires(t *testing.T) {
 	// failed after it left; one the endpoint refused costs nothing, and the
 	// mark is read through whatever wraps it.
 	missing := reserve(0.125)
-	ds.settleCall(ctx, missing, nil, 0, false)
+	ds.settleCall(ctx, missing, nil, operatorUsage{}, false)
 	dropped := reserve(0.125)
-	ds.settleCall(ctx, dropped, errors.New("connection reset by peer"), 0, false)
+	ds.settleCall(ctx, dropped, errors.New("connection reset by peer"), operatorUsage{}, false)
 	refused := reserve(0.125)
-	ds.settleCall(ctx, refused, fmt.Errorf("agent: %w", egress.Unprocessed(errors.New("401 refused"))), 0, false)
+	ds.settleCall(ctx, refused, fmt.Errorf("agent: %w", egress.Unprocessed(errors.New("401 refused"))), operatorUsage{}, false)
 	if u := used(); u != 9.75 {
 		t.Fatalf("used = %v, want 9.75", u)
 	}

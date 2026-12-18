@@ -140,7 +140,7 @@ func (ds *dataset) Transcribe(ctx context.Context, provider, language string, wa
 	if err == nil {
 		settled = cost
 	}
-	ds.settleCall(ctx, r, err, settled, err == nil)
+	ds.settleCall(ctx, r, err, operatorUsage{cents: settled}, err == nil)
 	if err != nil {
 		return nil, speechError(err)
 	}

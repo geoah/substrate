@@ -382,8 +382,14 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 		return nil, fmt.Errorf("%w: %s", substrate.ErrValidation, vcfg.problem)
 	}
 
-	if _, err := ds.refuseAtSpendCap(ctx, ag, req.ThreadID); err != nil {
+	// The voice provider can use a different key from the agent's text
+	// provider. Check the person's caps here and reserve the resolved
+	// voice session below. A later text call has its own allowance check.
+	ds.spend.expireCap()
+	if held, err := ds.personSpendHold(ctx, ag); err != nil {
 		return nil, err
+	} else if held != "" {
+		return nil, spendRefusal(held)
 	}
 	if err := ds.checkAgentVoiceMinutesLimit(ctx, ag); err != nil {
 		return nil, err
@@ -393,7 +399,9 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 	var maxCeilingCents float64
 	if vcfg.provider.operator != nil {
 		maxCeilingCents = estimateVoiceCeilingCents(vcfg.wire, vcfg.provider.pricing[vcfg.model], vcfg.maxSession)
-		opRes, err = ds.reserveOperator(ctx, substrate.SlotVoice, maxCeilingCents)
+		opRes, err = ds.reserveUsage(ctx, substrate.SlotVoice, operatorUsage{
+			cents: maxCeilingCents, tokens: int64(math.Ceil(2 * voiceTokensPerMinute * voiceMinutes(vcfg.maxSession))),
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -616,6 +624,7 @@ type voiceSession struct {
 	lastTurnEpoch    uint32
 	pendingCostUSD   float64
 	totalCostUSD     float64
+	totalTokens      int64
 	startedAt        time.Time
 	lastActivityAt   time.Time
 
@@ -802,6 +811,7 @@ func (vs *voiceSession) settleOperatorUsage() {
 	}
 	vs.turnStateMu.Lock()
 	costUSD := vs.totalCostUSD
+	tokens := vs.totalTokens
 	started := vs.startedAt
 	vs.turnStateMu.Unlock()
 
@@ -813,7 +823,11 @@ func (vs *voiceSession) settleOperatorUsage() {
 			cents = math.Max(0.01, vs.maxCeilingCents*ratio)
 		}
 	}
-	vs.ds.settleOperator(context.Background(), vs.opRes, cents)
+	// Live usage events need not cover the whole session. Keep the
+	// reservation where the reports fall short, even on a free model.
+	vs.ds.settleUsage(context.Background(), vs.opRes, operatorUsage{
+		cents: cents, tokens: max(tokens, vs.opRes.ceiling.tokens),
+	})
 	vs.opRes = nil
 }
 
@@ -989,13 +1003,16 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 
 	case live.EventUsage:
 		if ev.Usage != nil {
-			cost := liveCostUSD(vs.vcfg.provider.pricing[vs.vcfg.model], ev.Usage)
+			u := ev.Usage
+			cost := liveCostUSD(vs.vcfg.provider.pricing[vs.vcfg.model], u)
+			tokens := max(u.TotalTokens, u.InputTokens+u.OutputTokens, u.InputAudioTokens+u.OutputAudioTokens, 0)
+			vs.turnStateMu.Lock()
+			vs.totalTokens += int64(tokens)
 			if cost > 0 {
-				vs.turnStateMu.Lock()
 				vs.pendingCostUSD += cost
 				vs.totalCostUSD += cost
-				vs.turnStateMu.Unlock()
 			}
+			vs.turnStateMu.Unlock()
 		}
 
 	case live.EventError:
@@ -1703,14 +1720,19 @@ func liveCostUSD(p modelPrice, u *live.Usage) float64 {
 		float64(outAudio)*p.outAudioPer1M) / 1e6
 }
 
-func estimateVoiceCeilingCents(wire string, p modelPrice, maxSession time.Duration) float64 {
-	mins := maxSession.Minutes()
-	if mins <= 0 {
-		mins = 30
+// Continuous audio in each direction, including wires priced by duration.
+const voiceTokensPerMinute = 1500
+
+func voiceMinutes(maxSession time.Duration) float64 {
+	if maxSession <= 0 {
+		return 30
 	}
-	// Audio rates: ~1,500 tokens/min in + ~1,500 tokens/min out is a conservative
-	// ceiling per minute of continuous voice audio.
-	usd := mins * ((1500*p.inAudioPer1M + 1500*p.outAudioPer1M) / 1e6)
+	return maxSession.Minutes()
+}
+
+func estimateVoiceCeilingCents(wire string, p modelPrice, maxSession time.Duration) float64 {
+	mins := voiceMinutes(maxSession)
+	usd := mins * voiceTokensPerMinute * (p.inAudioPer1M + p.outAudioPer1M) / 1e6
 	cents := usd * 100.0
 	fallback := mins * voiceFallbackCentsPerMinute
 	if wire == substrate.VoiceWireSonioxOmnio {

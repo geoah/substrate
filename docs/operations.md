@@ -1320,6 +1320,11 @@ speech:                            # keyed by vendor: openai, elevenlabs, soniox
     maxLiveSeconds: 600            # optional; at most 3600
 budget:
   centsPerDay: 200                 # the allowance in US cents: per repository, everything operator-paid
+  global:                          # optional, shared by every repository
+    centsPerDay: 5000
+    requestsPerDay: 2000
+    tokensPerDay: 5000000
+    maxConcurrent: 8
   repositories:                    # optional; a repository's own allowance, by its id or full name
     rnd-0abcdefghjkmnpqrstvwxyz012:
       centsPerDay: 1000
@@ -1350,15 +1355,58 @@ one `embeddings` entry, a missing `budget.centsPerDay`, and any key the format
 does not know. Rotating a key is a file change and a restart; removing an
 entry withdraws it from every repository at the next start.
 
+### Shared operator limits
+
+Add `budget.global` to the defaults file and restart to bound what **all
+repositories together** can use on the operator's keys. Leave the block out
+to keep the per-repository allowances alone. Each call must fit both its
+repository's allowance and the shared limits. A repository override cannot
+raise the shared limits. Calls on a person's own key use none of them.
+
+Within the block all four limits are required, each a whole number at or
+above zero. To pause all operator-paid calls, set `requestsPerDay` to zero.
+
+- `centsPerDay` covers the same US cents as the repository allowance. A
+  zero price consumes no cents and still counts towards the other limits.
+- `requestsPerDay` counts each admitted completion, embeddings batch,
+  function invocation, transcription, speech credential mint and live voice
+  session once, including failures. A title or summary is its own completion.
+  Retries within one call and individual HTTP requests a function makes
+  share that call's reservation.
+- `tokensPerDay` covers completion input (including cached tokens) and
+  output, embeddings input and live voice. A completion reserves the prompt
+  estimate plus its output ceiling. A complete report replaces that estimate.
+  Missing or partial usage keeps at least the estimate unless the call could
+  not have been billed. Voice reserves 3,000 audio tokens per minute of the
+  maximum session and keeps at least that many for an opened session, as
+  usage events can be incomplete. Speech and functions consume no tokens.
+- `maxConcurrent` limits operator-paid calls running in the server at once,
+  across UTC midnight too. A voice session holds its place until it closes.
+  A speech credential mint releases its place when the mint ends, since the
+  app then streams directly to the vendor. A busy server refuses the next
+  call with the allowance's `quota` reason. Retry when a call finishes.
+
+A call counts on the UTC day it starts. Reservations commit before the
+call leaves, so concurrent calls see the amounts already reserved. Postgres
+keeps anonymous daily totals in `operator_usage_days`, even with the block
+omitted. Deleting or recreating a repository, restarting the server or
+changing prices leaves past charges in place. The first upgrade counts the
+requests and cents still in the ledger for the day. Token counts start at
+the upgrade. The operator defaults API shows only the repository's own
+allowance and usage.
+
+Use provider-side spending and rate limits too. The server enforces
+admission against estimates and the prices in the defaults file. A vendor
+can report more tokens or charge more than the reservation. Compare the
+daily totals with the vendor's usage and invoices and keep prices current.
+
 The ledger, `operator_spend_reservations`, is the operator's: no changelog
 entry writes it, so a rebuild, an import and a restore leave the day's
 allowance as it was, and no export carries it. A reservation still open an
 hour after it opened (a crash, a lost settle) is settled at its ceiling. The
 reserved ceiling prices the prompt at a token per three bytes plus a
-quarter, at the higher of the input and cache-write rates, and
-`maxOutputTokens` at the output rate, so the ledger overcounts rather than
-under; a vendor whose bill exceeds that estimate is the overshoot to watch
-on the vendor's own dashboard. The person's own spend cap
+quarter, at the highest of the input, cache-read and cache-write rates,
+and the completion ceiling at the output rate. The person's own spend cap
 ([0149](decisions/0149-a-spend-cap-holds-an-agent-trigger-a-third-state-beside-running-and-parked.md))
 is separate and unchanged.
 
