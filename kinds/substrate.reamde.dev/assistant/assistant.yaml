@@ -409,7 +409,8 @@ data:
   # Low is the chat default across the model list. Anthropic's endpoint
   # takes the summary that chat streams while the model thinks. The
   # wire's 8192-token default is tight once a turn thinks, and 16000 stays
-  # under the one-shot ceiling a call without a stream is held to.
+  # under the one-shot ceiling. On the owner's key, Moss chat omits the
+  # limit wherever the wire allows it (agentLoop.turnRequest).
   runsOn:
     - reflection:beam-1-0-501b-a23b
     - litellm:reflection-beam-1-0-501b-a23b

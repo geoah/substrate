@@ -4020,7 +4020,18 @@ func (l *agentLoop) turnRequest(messages []llm.Message, deadlineTurn bool) llm.R
 		Model: l.model, System: l.system(), Messages: messages,
 		Tools: l.defs, Params: l.params, Cache: l.cache(),
 	}
-	if deadlineTurn || l.in.mode != agentModeChat || l.ag.Budgets.MaxTurns < 2 {
+	if l.in.mode != agentModeChat {
+		return req
+	}
+	// Moss's declared ceiling also covers one-shot calls and wires that
+	// require it. Clear it only on this chat request, after provider defaults
+	// have merged. Operator-paid requests keep the ceiling admission priced.
+	if l.provider.operator == nil && l.ag.Identity() == vocabulary.PackageAssistant+"/moss" {
+		if policy, _ := l.provider.wire.Policy(); policy.CanOmitMaxTokens {
+			req.Params.MaxTokens = 0
+		}
+	}
+	if deadlineTurn || l.ag.Budgets.MaxTurns < 2 {
 		return req
 	}
 	switch l.ag.Budgets.MaxTurns - l.turns {

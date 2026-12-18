@@ -69,6 +69,51 @@ func setupSessionBase(t *testing.T, fake *fakeLLM) *dataset {
 	return ds
 }
 
+func TestMossChatLeavesTheOutputLimitToTheModel(t *testing.T) {
+	t.Parallel()
+	ds, fake, _ := openMossDataset(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	mustPutInternal(t, ds, substrate.PutInput{
+		Kind: typeProvider, ID: "reflection",
+		Properties: map[string]any{
+			"wire": "openai", "baseURL": fake.srv.URL, "apiKey": "row-key-reflection",
+			"defaults": map[string]any{"maxTokens": 16000, "temperature": 0.25},
+		},
+	})
+	const beam = "Beam-1.0-501B-A23B"
+	putModelRecord(t, ds, "reflection:beam-1-0-501b-a23b", map[string]any{"provider": "reflection", "model": beam})
+	putModelRecord(t, ds, "reflection:deepseek", map[string]any{"provider": "reflection", "model": "DeepSeek"})
+
+	// Beam is first on Moss's runsOn. DeepSeek is a session pin outside it.
+	for _, tc := range []struct{ model, pin string }{{beam, ""}, {"DeepSeek", "reflection:deepseek"}} {
+		fake.script(tc.model, fakeTurn{content: "part", finish: "length"}, fakeTurn{content: "rest"}, fakeTurn{content: "done"})
+		res, err := ds.ChatAgent(ctx, substrate.ActorPerson, mossID, substrate.ChatInput{Message: "start", Model: tc.pin}, nil)
+		if err != nil || res.Status != threadOK {
+			t.Fatalf("%s open: %+v, %v", tc.model, res, err)
+		}
+		if cont, err := ds.ContinueAgentTurn(ctx, substrate.ActorPerson, res.Thread, nil); err != nil || cont.Reply != "rest" {
+			t.Fatalf("%s continue: %+v, %v", tc.model, cont, err)
+		}
+		if next, err := ds.ChatAgent(ctx, substrate.ActorPerson, mossID, substrate.ChatInput{Thread: res.Thread, Message: "again"}, nil); err != nil || next.Reply != "done" {
+			t.Fatalf("%s follow-up: %+v, %v", tc.model, next, err)
+		}
+		reqs := fake.requestsOf(tc.model)
+		if len(reqs) != 3 {
+			t.Fatalf("%s got %d requests, want 3", tc.model, len(reqs))
+		}
+		for i, req := range reqs {
+			for _, key := range []string{"max_completion_tokens", "max_tokens"} {
+				if v, set := req[key]; set {
+					t.Errorf("%s request %d sent %s = %v", tc.model, i, key, v)
+				}
+			}
+			if req["temperature"] != 0.25 || req["reasoning_effort"] != "low" {
+				t.Errorf("%s request %d: temperature %v, effort %v", tc.model, i, req["temperature"], req["reasoning_effort"])
+			}
+		}
+	}
+}
+
 func TestSessionModelAndReasoningEffortOverride(t *testing.T) {
 	fake := newFakeLLM(t)
 	ds := setupSessionBase(t, fake)
