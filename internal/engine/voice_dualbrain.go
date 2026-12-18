@@ -127,9 +127,9 @@ func (vs *voiceSession) runAskMoss(ctx context.Context, call live.ToolCall) map[
 		}
 	}
 
-	res, err := vs.ds.ContinueAgentTurn(ctx, vs.personActor, vs.threadID, emit)
+	res, err := vs.ds.ContinueAgentTurn(ctx, vs.callerActor, vs.threadID, emit)
 	if errors.Is(err, substrate.ErrNothingToContinue) {
-		res, err = vs.ds.ChatAgent(ctx, vs.personActor, vs.ag.Identity(), substrate.ChatInput{
+		res, err = vs.ds.ChatAgent(ctx, vs.callerActor, vs.ag.Identity(), substrate.ChatInput{
 			Thread:    vs.threadID,
 			Message:   task,
 			MessageID: "voice-" + msgID,
@@ -178,8 +178,8 @@ func (vs *voiceSession) voiceToolTx(fn func(ctx context.Context, t *txn, threadP
 	bgCtx, cancel := context.WithTimeout(context.WithoutCancel(vs.sessionCtx), 5*time.Second)
 	defer cancel()
 	txCtx := substrate.WithoutScopes(bgCtx)
-	if vs.personActor != "" {
-		txCtx = substrate.WithOnBehalfOf(txCtx, vs.personActor)
+	if vs.onBehalfOf != "" {
+		txCtx = substrate.WithOnBehalfOf(txCtx, vs.onBehalfOf)
 	}
 	threadPath := vocabulary.RecordPath(typeThread, vs.threadID)
 	return vs.ds.runRecordTx(txCtx, vs.agentActor, exemptConversation, func(t *txn) error {
@@ -420,7 +420,13 @@ func (vs *voiceSession) watchThreadAndHub() {
 	var hubCh <-chan substrate.VoiceControlEvent
 	var hubCancel func()
 	if vs.ds.svc.voiceHub != nil {
-		hubCh, hubCancel = vs.ds.svc.voiceHub.subscribe(vs.ds.scope.Repository, actorID(vs.personActor))
+		sub := voiceControlSubscriber{
+			callerActorID: actorID(vs.callerActor),
+			personActorID: actorID(vs.onBehalfOf),
+			isApp:         substrate.IsAppActor(vs.callerActor),
+			isAdmin:       vs.isAdmin,
+		}
+		hubCh, hubCancel = vs.ds.svc.voiceHub.subscribe(vs.ds.scope.Repository, sub)
 		defer hubCancel()
 	}
 
@@ -453,6 +459,9 @@ func (vs *voiceSession) handleControlHubEvent(ev substrate.VoiceControlEvent) {
 		return
 	}
 	if !vs.vcfg.proactive {
+		return
+	}
+	if !vs.ds.canObserveVoiceControlEvent(vs.sessionCtx, vs.callerActor, substrate.IsAppActor(vs.callerActor), vs.isAdmin, ev) {
 		return
 	}
 	// A different thread can invite the owner to switch. Its private

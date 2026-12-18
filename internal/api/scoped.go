@@ -1725,5 +1725,84 @@ func (s *scopedDataset) SubscribeVoiceControl(ctx context.Context, actor substra
 	if !s.grant.Talks() {
 		return nil, nil, errScope("voice")
 	}
-	return s.inner.SubscribeVoiceControl(ctx, s.writer(actor), deviceID)
+	subCtx, subCancel := context.WithCancel(ctx)
+	innerCh, innerCancel, err := s.inner.SubscribeVoiceControl(subCtx, s.writer(actor), deviceID)
+	if err != nil {
+		subCancel()
+		return nil, nil, err
+	}
+	out := make(chan substrate.VoiceControlEvent, 64)
+	var once sync.Once
+	cancel := func() {
+		once.Do(func() {
+			subCancel()
+			if innerCancel != nil {
+				innerCancel()
+			}
+		})
+	}
+	go func() {
+		defer close(out)
+		defer cancel()
+		for {
+			select {
+			case <-subCtx.Done():
+				return
+			case ev, ok := <-innerCh:
+				if !ok {
+					return
+				}
+				if !s.voiceControlEventAllowed(subCtx, ev) {
+					continue
+				}
+				select {
+				case out <- ev:
+				default:
+					select {
+					case <-out:
+					default:
+					}
+					select {
+					case out <- ev:
+					default:
+					}
+				}
+			}
+		}
+	}()
+	return out, cancel, nil
+}
+
+func (s *scopedDataset) voiceControlEventAllowed(ctx context.Context, ev substrate.VoiceControlEvent) bool {
+	if ev.Agent == "" && ev.ThreadID == "" {
+		return false
+	}
+	if ev.Agent != "" {
+		ok, err := s.talksTo(ctx, ev.Agent)
+		if err != nil || !ok {
+			return false
+		}
+	}
+	if ev.ThreadID != "" {
+		if err := s.requireThread(ctx, ev.ThreadID); err != nil {
+			return false
+		}
+	}
+	if ev.Kind == kindRequest {
+		whole, err := s.reads(ctx, kindRequest)
+		if err != nil {
+			return false
+		}
+		if !whole {
+			if ev.ThreadID != "" {
+				ok, err := s.threadReached(ctx, kindRequest, ev.ThreadID)
+				if err != nil || !ok {
+					return false
+				}
+			} else if !s.grant.Decides(s.local(ev.Agent)) {
+				return false
+			}
+		}
+	}
+	return true
 }
