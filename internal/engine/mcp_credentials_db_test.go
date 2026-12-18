@@ -231,9 +231,117 @@ func TestMCPConsentBindsIssuerAndClient(t *testing.T) {
 	if _, err := ds.openSecretValue(ctx, propString(before, "oauthRegisteredClientSecret")); !errors.Is(err, errSecretUnreadable) {
 		t.Fatal("previous registered client secret survived")
 	}
+	connected, err := ds.loadRowDB(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = start()
+	afterStart, err := ds.loadRowDB(ctx, ref)
+	if err != nil || afterStart.Version != connected.Version || !jsonEqual(afterStart.Props, connected.Props) {
+		t.Fatal("an unfinished reconnect changed the active grant")
+	}
+	// A different issuer can propose a new grant, but cannot use the
+	// current client's credentials or replace the grant before approval.
+	issuer = "https://three.example.com"
+	proposal := start()
+	afterProposal, err := ds.loadRowDB(ctx, ref)
+	if err != nil || registrations != 3 || exchanges != 2 || !jsonEqual(afterProposal.Props, connected.Props) {
+		t.Fatal("unconfirmed issuer change reused or modified the active grant")
+	}
 	mustPatchInternal(t, ds, ref.Kind, ref.ID, map[string]any{"auth": map[string]any{"type": "oauth2", "oauth": map[string]any{"clientId": "replacement"}}})
 	after, err := ds.loadRowDB(ctx, ref)
 	if err != nil || after.Props["oauthSession"] != nil || after.Props["oauthRefreshToken"] != nil || after.Props["oauthAccessToken"] != nil {
 		t.Fatal("client change retained a grant")
+	}
+	if err := confirm(proposal); !errors.Is(err, substrate.ErrConflict) || exchanges != 2 {
+		t.Fatalf("issuer proposal survived a client change: %v", err)
+	}
+}
+
+// A previous release allowed a static client to discover its token URL.
+// An owner who verifies that exact URL can pin it without supplying any
+// credential again. No other grant or client may take this path.
+func TestMCPLegacyTokenEndpointConfirmation(t *testing.T) {
+	ds := openOAuthServer(t)
+	ctx, err := enginetest.OAuthSession(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const tokenURL = "https://auth.example.com/token"
+	const clientID = "existing-client"
+	ds.svc.oauth = &oauthflow.Client{
+		StateKey: []byte("mcp-state-test"), CallbackURL: "https://example.com/callback",
+		HTTP: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("manual endpoints require no discovery")
+		})},
+	}
+	for _, tc := range []struct {
+		name, endpoint, client, server string
+		keep                           bool
+	}{
+		{"same", tokenURL, clientID, "https://mcp.example.com/mcp", true},
+		{"manual", tokenURL, clientID, "https://mcp.example.com/mcp", true},
+		{"newissuer", "https://new.example.com/token", clientID, "https://mcp.example.com/mcp", false},
+		{"newclient", tokenURL, "replacement", "https://mcp.example.com/mcp", false},
+		{"newserver", tokenURL, clientID, "https://other.example.com/mcp", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ref := eref{Kind: vocabulary.KindLLMMCPServer, ID: tc.name}
+			original := map[string]any{"clientId": clientID}
+			updated := map[string]any{"clientId": tc.client, "tokenURL": tc.endpoint}
+			if tc.name == "manual" {
+				original["authorizeURL"] = "https://auth.example.com/authorize"
+				updated["authorizeURL"] = original["authorizeURL"]
+			}
+			mustPutInternal(t, ds, substrate.PutInput{Kind: ref.Kind, ID: ref.ID, Properties: map[string]any{
+				"url": "https://mcp.example.com/mcp", "transport": "streamablehttp", "requireGrant": true,
+				"auth":              map[string]any{"type": "oauth2", "oauth": original},
+				"oauthClientSecret": "existing-secret",
+			}})
+			if err := ds.patchTestMCPServer(ctx, ref, map[string]any{
+				"status": mcpStatusConnected, "oauthAccessToken": "existing-access", "oauthRefreshToken": "existing-refresh",
+				"oauthSession": map[string]any{"grantId": "granted", "tokenURL": tokenURL, "authorizeURL": "https://auth.example.com/authorize", "issuer": "https://auth.example.com", "resource": "https://mcp.example.com/mcp"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			before, err := ds.loadRowDB(ctx, ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := ds.mcpOAuthEndpoints(ctx, before); !errors.Is(err, errMCPNeedsOAuth) {
+				t.Fatal("used a static secret before the owner confirmed the endpoint")
+			}
+			mustPatchInternal(t, ds, ref.Kind, ref.ID, map[string]any{
+				"url":  tc.server,
+				"auth": map[string]any{"type": "oauth2", "oauth": updated},
+			})
+			row, err := ds.loadRowDB(ctx, ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, k := range []string{"oauthAccessToken", "oauthRefreshToken", "oauthClientSecret", "oauthSession"} {
+				if tc.keep {
+					if before.Props[k] == nil || !jsonEqual(before.Props[k], row.Props[k]) {
+						t.Fatalf("lost %s on confirmation", k)
+					}
+				} else if row.Props[k] != nil {
+					t.Fatalf("transferred %s to a new connection", k)
+				}
+			}
+			if (propString(before, "grantBinding") == propString(row, "grantBinding")) != tc.keep {
+				t.Fatal("unexpected grant binding")
+			}
+			if tc.keep {
+				ep, _, err := ds.mcpOAuthEndpoints(ctx, row)
+				if err != nil || ep.ClientSecret != "existing-secret" || ep.TokenURL != tokenURL || ep.ClientID != clientID {
+					t.Fatal("could not use confirmed endpoint")
+				}
+				if tc.name == "manual" {
+					if _, err := ds.StartMCPOAuth(ctx, substrate.ActorPerson, ref.ID); err != nil {
+						t.Fatalf("could not reconnect with pinned endpoints: %v", err)
+					}
+				}
+			}
+		})
 	}
 }

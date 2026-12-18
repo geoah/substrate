@@ -589,6 +589,42 @@ func mcpConnectionDigest(row *erow) [sha256.Size]byte {
 	return sha256.Sum256(raw)
 }
 
+// A static client created before token URLs were required can keep its
+// grant when the owner explicitly pins the exact endpoint that issued it.
+// Never infer a pin from discovery, copy it across clients, or accept a
+// second change to any credential, destination or authentication setting.
+func mcpPinsExistingTokenURL(before, row *erow) bool {
+	if before == nil || before.DeletedAt != nil || mcpAuthType(before) != "oauth2" ||
+		propString(before, "oauthClientSecret") == "" ||
+		(propString(before, "oauthAccessToken") == "" && propString(before, "oauthRefreshToken") == "") {
+		return false
+	}
+	cfg := mcpOAuthConfig(before)
+	id, _ := cfg["clientId"].(string)
+	manual := mcpAuthMetadata(cfg)
+	if id == "" || manual.TokenURL != "" {
+		return false
+	}
+	session, _ := before.Props["oauthSession"].(map[string]any)
+	granted := mcpAuthMetadata(session)
+	if granted.AuthorizeURL == "" || granted.TokenURL == "" || session["registeredClientId"] != nil ||
+		(manual.AuthorizeURL != "" && manual.AuthorizeURL != granted.AuthorizeURL) ||
+		mcpOAuthConfig(row)["tokenURL"] != granted.TokenURL ||
+		oauthflow.ValidateMCPAuth(propString(before, "url"), granted) != nil {
+		return false
+	}
+	// Compare the whole binding with the one allowed edit applied.
+	pinned := *before
+	pinned.Props = maps.Clone(before.Props)
+	auth, _ := before.Props["auth"].(map[string]any)
+	auth = maps.Clone(auth)
+	oauth := maps.Clone(cfg)
+	oauth["tokenURL"] = granted.TokenURL
+	auth["oauth"] = oauth
+	pinned.Props["auth"] = auth
+	return jsonEqual(mcpConnectionSettings(&pinned), mcpConnectionSettings(row))
+}
+
 // A connection edit cannot carry sealed credentials to a new destination,
 // even when this connection does not require per-agent grants. A replacement
 // supplied with the edit belongs to the new settings. Erase the old material
@@ -602,7 +638,8 @@ func (t *txn) withdrawMCPGrant(sp *applySpec, before, row *erow, accepted []stri
 			return nil, fmt.Errorf("%w: %w", substrate.ErrValidation, err)
 		}
 	}
-	if before == nil || (!changed && before.Props["oauthClientSecret"] == row.Props["oauthClientSecret"]) {
+	if before == nil || (!changed && before.Props["oauthClientSecret"] == row.Props["oauthClientSecret"]) ||
+		(!sp.resurrect && mcpPinsExistingTokenURL(before, row)) {
 		return accepted, nil
 	}
 	// Completion can refine the URL to the validated resource path as
@@ -649,7 +686,8 @@ func stampMCPGrantBinding(before, row *erow, resurrect bool, accepted []string) 
 		return accepted, nil
 	}
 	if before != nil && !resurrect && before.Props["requireGrant"] == true &&
-		propString(before, "grantBinding") != "" && jsonEqual(mcpConnectionSettings(before), mcpConnectionSettings(row)) {
+		propString(before, "grantBinding") != "" &&
+		(jsonEqual(mcpConnectionSettings(before), mcpConnectionSettings(row)) || mcpPinsExistingTokenURL(before, row)) {
 		return accepted, nil
 	}
 	id, err := newID()
