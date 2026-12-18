@@ -1487,7 +1487,8 @@ spending, request or token limit, busy service or pause. Zero concurrent
 slots or zero requests pauses all covered calls. Zero spending or token
 limits pause calls that would consume that resource.
 
-Migration 0036 records daily usage even with shared limits disabled.
+Migration 0036 follows the release acknowledgement in 0035. It records
+daily usage even with shared limits disabled.
 Before upgrading, take a matching backup of PostgreSQL, the data root
 and archive, and retain the credential key separately. Earlier servers
 refuse the newer database. Rollback requires the pre-upgrade copies.

@@ -2550,8 +2550,8 @@ reservations settle for less, so a later call can fit sooner.
 The last two have no scheduled reset. A reset makes the daily allowance
 available again. A request larger than the entire allowance may still
 need a smaller input or a lower output ceiling. Shared totals and limits
-stay private. For an absent or unfamiliar kind, show the server message
-without deriving a deadline from its wording.
+stay private. For an absent or unfamiliar kind, show a general allowance
+message without inferring a reset time.
 
 The same fields appear on a failed chat turn with `cause = "allowance_spent"`
 (`agents` revision 14), on a held trigger beside `held` (`triggers`
