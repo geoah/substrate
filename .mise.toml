@@ -1477,7 +1477,7 @@ run = [
 ]
 
 [tasks."ci:image"]
-description = "CI job `image builds and boots` — the image builds from a clean tree and serves under compose.yaml, and the push relay's image builds and serves"
+description = "CI job `image builds and boots` — the image builds from a clean tree and serves under compose.yaml, and the push relay and Substrate Apps images serve"
 # Build, then boot. The build alone passed for a release image that could not
 # start: its runtime created no /var/lib/substrate, so a fresh volume came up
 # root-owned and the server died at boot. .mise/imagesmoke.sh runs the image
@@ -1494,6 +1494,8 @@ run = [
   ".mise/imagesmoke.sh $IMAGE:ci",
   "docker build --target push-relay -t $IMAGE-push-relay:ci .",
   ".mise/relaysmoke.sh $IMAGE-push-relay:ci",
+  "docker build --target apps -t $IMAGE-apps:ci .",
+  ".mise/appssmoke.sh $IMAGE-apps:ci",
 ]
 
 
