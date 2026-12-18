@@ -376,6 +376,18 @@ describe("MCPServerNewPage", () => {
     })
   })
 
+  it("requires a client ID and token URL before saving a client secret", async () => {
+    renderPage(<MCPServerNewPage />)
+    fireEvent.change(await screen.findByLabelText("Client secret"), {
+      target: { value: "fixture-secret" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Save and sign in" }))
+    expect(
+      await screen.findByText(/Enter a client ID and token URL/)
+    ).toBeTruthy()
+    expect(writes).toHaveLength(0)
+  })
+
   it("prefills preset defaults, creates the server record, and starts OAuth", async () => {
     renderPage(<MCPServerNewPage />)
 

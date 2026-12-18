@@ -9,17 +9,19 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/geoah/substrate/internal/egress"
 )
@@ -39,6 +41,8 @@ const (
 	MaxDiscoveredTools    = 500
 	MaxListPages          = 20
 	MaxToolDescriptionLen = 4096
+	maxMetadataLen        = 256
+	maxCursorLen          = 4096
 	MaxResultTextLen      = 1 << 20
 )
 
@@ -143,62 +147,49 @@ func NormalizeTransport(t string) string {
 	}
 }
 
-// ValidateRemoteURL checks that rawURL uses https (or http only for allowlisted
-// addresses via SUBSTRATE_EGRESS_ALLOW) and contains no embedded userinfo.
+// ValidateRemoteURL is shared by MCP and its OAuth endpoints. Reject
+// forbidden literals before making a request. The dial gate checks every
+// resolved address again. Never quote a URL that may contain credentials.
 func ValidateRemoteURL(rawURL string) (*url.URL, error) {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return nil, fmt.Errorf("mcp client: invalid URL: %w", err)
+	if len(rawURL) > 8192 || strings.ContainsAny(rawURL, " \\#") {
+		return nil, errors.New("mcp client: invalid URL")
 	}
-	if u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return nil, fmt.Errorf("mcp client: URL %q must use https and specify a host", rawURL)
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" ||
+		(u.Scheme != "https" && u.Scheme != "http") || strings.HasSuffix(u.Host, ":") {
+		return nil, errors.New("mcp client: expected an HTTPS URL without credentials or fragment")
 	}
-	if u.User != nil {
-		return nil, fmt.Errorf("mcp client: URL %q must not embed credentials", rawURL)
+	if port := u.Port(); port != "" {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return nil, errors.New("mcp client: invalid port")
+		}
 	}
-	if u.Scheme == "http" && !hostInEgressAllow(u.Hostname()) {
-		return nil, fmt.Errorf("mcp client: URL %q must use https unless destination is allowlisted via %s", rawURL, egress.AllowVar)
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	addr, _ := netip.ParseAddr(host)
+	if host == "" || addr.Zone() != "" {
+		return nil, errors.New("mcp client: invalid address")
 	}
-	return u, nil
-}
-
-func hostInEgressAllow(host string) bool {
-	prefixes, _ := egress.ParseAllow(os.Getenv(egress.AllowVar))
-	if len(prefixes) == 0 || host == "" {
-		return false
-	}
-	contains := func(addr netip.Addr) bool {
-		addr = addr.Unmap()
-		for _, p := range prefixes {
-			if p.Contains(addr) {
-				return true
+	local := host == "localhost" || strings.HasSuffix(host, ".localhost")
+	if u.Scheme == "http" || local || (addr.IsValid() && egress.Blocked(addr)) {
+		// Plain HTTP is an exception for explicit addresses. A DNS answer
+		// checked here could change to a public IP at the dial.
+		allow, _ := egress.ParseAllow(os.Getenv(egress.AllowVar))
+		for _, p := range allow {
+			if p.Contains(addr.Unmap()) || (host == "localhost" &&
+				(p.Contains(netip.MustParseAddr("127.0.0.1")) || p.Contains(netip.IPv6Loopback()))) {
+				return u, nil
 			}
 		}
-		return false
+		return nil, fmt.Errorf("mcp client: use HTTPS and a public destination or an address allowed by %s", egress.AllowVar)
 	}
-	if addr, err := netip.ParseAddr(host); err == nil {
-		return contains(addr)
-	}
-	if strings.EqualFold(host, "localhost") {
-		return contains(netip.MustParseAddr("127.0.0.1")) || contains(netip.MustParseAddr("::1"))
-	}
-	ips, err := net.DefaultResolver.LookupNetIP(context.Background(), "ip", host)
-	if err != nil || len(ips) == 0 {
-		return false
-	}
-	for _, ip := range ips {
-		if !contains(ip) {
-			return false
-		}
-	}
-	return true
+	return u, nil
 }
 
 func newSecretReplacer(cfg ClientConfig) *strings.Replacer {
 	seen := map[string]bool{}
 	var items []string
 	add := func(s string) {
-		if len(s) < 4 {
+		if s == "" {
 			return
 		}
 		if !seen[s] {
@@ -248,14 +239,19 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	if cfg.MaxBytes <= 0 {
 		cfg.MaxBytes = DefaultClientMaxBytes
 	}
-	hc := cfg.HTTPClient
-	if hc == nil {
-		hc = egress.CredentialClient(egress.Transport(), cfg.Timeout)
+	var rt http.RoundTripper
+	if cfg.HTTPClient != nil {
+		rt = cfg.HTTPClient.Transport
+	}
+	if rt == nil {
+		tr := egress.Transport()
+		tr.Proxy = nil // The dial gate must see the destination itself.
+		rt = tr
 	}
 	return &Client{
 		cfg:             cfg,
 		baseURL:         u,
-		http:            hc,
+		http:            egress.CredentialClient(rt, cfg.Timeout),
 		scrubber:        newSecretReplacer(cfg),
 		protocolVersion: Versions[0],
 	}, nil
@@ -274,9 +270,9 @@ func (c *Client) scrubErr(err error) error {
 	}
 	var authErr *AuthChallengeError
 	if errors.As(err, &authErr) {
-		return err
+		return &AuthChallengeError{Status: authErr.Status, WWWAuthenticate: bounded(c.scrub(authErr.WWWAuthenticate), maxCursorLen)}
 	}
-	return errors.New(c.scrub(err.Error()))
+	return errors.New(bounded(c.scrub(err.Error()), MaxToolDescriptionLen))
 }
 
 func (c *Client) applyHeaders(req *http.Request, accept string) {
@@ -396,13 +392,17 @@ func (c *Client) parseInitResult(raw json.RawMessage) (RemoteServerInfo, error) 
 		return RemoteServerInfo{}, fmt.Errorf("mcp client: decode initialize result: %w", err)
 	}
 	if parsed.ProtocolVersion != "" {
+		if (!slices.Contains(Versions, parsed.ProtocolVersion) && parsed.ProtocolVersion != "2024-11-05") ||
+			c.scrub(parsed.ProtocolVersion) != parsed.ProtocolVersion {
+			return RemoteServerInfo{}, errors.New("mcp client: invalid protocol version")
+		}
 		c.mu.Lock()
 		c.protocolVersion = parsed.ProtocolVersion
 		c.mu.Unlock()
 	}
 	return RemoteServerInfo{
-		Name:            c.scrub(parsed.ServerInfo.Name),
-		Version:         c.scrub(parsed.ServerInfo.Version),
+		Name:            bounded(c.scrub(parsed.ServerInfo.Name), maxMetadataLen),
+		Version:         bounded(c.scrub(parsed.ServerInfo.Version), maxMetadataLen),
 		ProtocolVersion: parsed.ProtocolVersion,
 	}, nil
 }
@@ -436,6 +436,45 @@ func (c *Client) listToolsStreamable(ctx context.Context) ([]RemoteTool, error) 
 	return out, nil
 }
 
+// An identifier has to survive discovery verbatim. Redacting part of
+// one can alias a different operation or change the arguments it accepts.
+var validToolName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+
+func bounded(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	for !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	return s[:limit]
+}
+
+// Check decoded keys and values before schema normalization can truncate
+// text. Defaults and enum members may themselves contain arbitrary JSON.
+func (c *Client) safeSchema(v any, depth int) bool {
+	if depth > 2*MaxSchemaDepth+2 {
+		return false
+	}
+	switch x := v.(type) {
+	case string:
+		return !strings.ContainsRune(x, 0) && c.scrub(x) == x
+	case map[string]any:
+		for k, child := range x {
+			if !c.safeSchema(k, depth) || !c.safeSchema(child, depth+1) {
+				return false
+			}
+		}
+	case []any:
+		for _, child := range x {
+			if !c.safeSchema(child, depth+1) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (c *Client) parseToolsPage(raw json.RawMessage) ([]RemoteTool, string, error) {
 	var parsed struct {
 		Tools []struct {
@@ -454,15 +493,18 @@ func (c *Client) parseToolsPage(raw json.RawMessage) ([]RemoteTool, string, erro
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return nil, "", fmt.Errorf("mcp client: decode tools/list result: %w", err)
 	}
-	out := make([]RemoteTool, 0, len(parsed.Tools))
+	if len(parsed.NextCursor) > maxCursorLen || c.scrub(parsed.NextCursor) != parsed.NextCursor {
+		return nil, "", errors.New("mcp client: invalid tools/list cursor")
+	}
+	out := make([]RemoteTool, 0, min(len(parsed.Tools), MaxDiscoveredTools))
 	for _, t := range parsed.Tools {
-		if strings.TrimSpace(t.Name) == "" {
-			continue
+		if len(out) == MaxDiscoveredTools {
+			break
 		}
-		desc := c.scrub(strings.TrimSpace(t.Description))
-		if len(desc) > MaxToolDescriptionLen {
-			desc = desc[:MaxToolDescriptionLen]
+		if !validToolName.MatchString(t.Name) || c.scrub(t.Name) != t.Name || !c.safeSchema(t.InputSchema, 0) {
+			return nil, "", errors.New("mcp client: invalid tool descriptor")
 		}
+		desc := bounded(c.scrub(strings.TrimSpace(t.Description)), MaxToolDescriptionLen)
 		var ann ToolAnnotations
 		if t.Annotations != nil {
 			ann = ToolAnnotations{
@@ -618,13 +660,6 @@ func (c *Client) postRPC(ctx context.Context, endpoint, method string, params an
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		snippet := strings.TrimSpace(string(body))
-		if len(snippet) > 300 {
-			snippet = snippet[:300]
-		}
-		if snippet != "" {
-			return nil, fmt.Errorf("mcp client: %s: HTTP %d: %s", method, resp.StatusCode, snippet)
-		}
 		return nil, fmt.Errorf("mcp client: %s: HTTP %d", method, resp.StatusCode)
 	}
 
@@ -834,13 +869,17 @@ func (c *Client) openSSE(ctx context.Context) (*sseSession, error) {
 	rel, err := url.Parse(rawEndpoint)
 	if err != nil {
 		cancel()
-		return nil, fmt.Errorf("mcp client: invalid sse endpoint %q: %w", rawEndpoint, err)
+		return nil, errors.New("mcp client: invalid sse endpoint")
 	}
 	resolved := c.baseURL.ResolveReference(rel)
 	// Legacy SSE MUST stay on the same origin as the configured server URL.
 	if resolved.Scheme != c.baseURL.Scheme || !strings.EqualFold(resolved.Host, c.baseURL.Host) {
 		cancel()
-		return nil, fmt.Errorf("mcp client: refusing cross-origin sse endpoint %q", resolved.String())
+		return nil, errors.New("mcp client: refusing cross-origin sse endpoint")
+	}
+	if _, err := ValidateRemoteURL(resolved.String()); err != nil {
+		cancel()
+		return nil, err
 	}
 	sess.postURL = resolved.String()
 	return sess, nil
@@ -1077,10 +1116,7 @@ func sanitizeNode(v any, depth int, keepDesc bool) any {
 				}
 			case "description":
 				if s, ok := val.(string); ok {
-					if len(s) > 512 {
-						s = s[:512]
-					}
-					out[k] = s
+					out[k] = bounded(s, 512)
 				}
 			case "required":
 				if arr, ok := val.([]any); ok {

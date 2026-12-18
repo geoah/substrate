@@ -208,6 +208,11 @@ function buildMCPPayload({
       auth.oauth = oauth
     }
     if (oauthClientSecret.trim()) {
+      if (!oauthClientId.trim() || !oauthTokenURL.trim()) {
+        throw new Error(
+          "Enter a client ID and token URL with the client secret."
+        )
+      }
       properties.oauthClientSecret = oauthClientSecret.trim()
     }
   } else if (authType === "bearer") {
@@ -1460,7 +1465,7 @@ function ConfiguredMCPServerView({
         <SectionHead
           id="mcp-connection-edit"
           title="Connection & authentication"
-          hint="leave blank secret fields untouched to preserve saved credentials"
+          hint="Changing the URL, transport or authentication settings clears saved credentials. Enter replacement secrets here and reconnect OAuth if needed."
         />
         <form
           onSubmit={(e) => {
@@ -1556,7 +1561,7 @@ function ConfiguredMCPServerView({
                   autoComplete="new-password"
                   value={oauthClientSecret}
                   onChange={(e) => setOauthClientSecret(e.target.value)}
-                  placeholder="Leave blank to keep stored"
+                  placeholder="Enter a replacement secret"
                 />
               </div>
               <div className="space-y-1.5">
@@ -1589,7 +1594,7 @@ function ConfiguredMCPServerView({
                 autoComplete="new-password"
                 value={bearerToken}
                 onChange={(e) => setBearerToken(e.target.value)}
-                placeholder="Leave blank to keep stored token"
+                placeholder="Enter a replacement token"
               />
             </div>
           )}
@@ -1610,7 +1615,7 @@ function ConfiguredMCPServerView({
                         [sh.name]: e.target.value,
                       }))
                     }
-                    placeholder="Leave all secret headers blank to keep stored credentials"
+                    placeholder="Enter a replacement value"
                   />
                 </div>
               ))}

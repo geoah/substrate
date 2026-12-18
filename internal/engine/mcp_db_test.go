@@ -29,9 +29,17 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 
 const mcpTestPackage = "mcptest.example.dev/mcp"
 
-func provisionMCPAgent(t *testing.T) (*dataset, *fakeLLM, *atomic.Int32) {
+func (ds *dataset) patchTestMCPServer(ctx context.Context, ref eref, props map[string]any) error {
+	row, err := ds.loadRowDB(ctx, ref)
+	if err != nil {
+		return err
+	}
+	return ds.patchMCPServerSystem(ctx, row, props)
+}
+
+func provisionMCPAgent(t *testing.T, opts ...Option) (*dataset, *fakeLLM, *atomic.Int32) {
 	t.Helper()
-	ds := openInternalDataset(t)
+	ds := openInternalDataset(t, opts...)
 	fake := newFakeLLM(t)
 	ds.mu.Lock()
 	ds.skipThreadTitles = true
@@ -240,7 +248,7 @@ func TestMCPSearchAndApproveBeyondFirstPageDB(t *testing.T) {
 		tools = append(tools, map[string]any{"name": fmt.Sprintf("a%02d", i), "readOnlyHint": true})
 	}
 	tools = append(tools, map[string]any{"name": "forbidden_issue", "readOnlyHint": true})
-	if err := ds.patchMCPServerSystem(ctx, ref, map[string]any{"discoveredTools": tools}); err != nil {
+	if err := ds.patchTestMCPServer(ctx, ref, map[string]any{"discoveredTools": tools}); err != nil {
 		t.Fatal(err)
 	}
 	mustPatchInternal(t, ds, ref.Kind, ref.ID, map[string]any{"policy": map[string]any{
@@ -351,7 +359,7 @@ func TestMCPGitHubSearchAcrossServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := eref{Kind: vocabulary.KindLLMMCPServer, ID: "source"}
-	if err := ds.patchMCPServerSystem(t.Context(), ref, map[string]any{
+	if err := ds.patchTestMCPServer(t.Context(), ref, map[string]any{
 		"status": mcpStatusConnected,
 		"discoveredTools": []any{
 			map[string]any{"name": "search_code"},
@@ -583,7 +591,7 @@ func TestMCPOAuthResourceURLAlignmentDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("put notion mcpserver: %v", err)
 	}
-	if err := ds.patchMCPOAuthSystem(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: notionSrv.ID}, map[string]any{
+	if _, err := ds.patchMCPOAuthSystem(ctx, &erow{Kind: vocabulary.KindLLMMCPServer, ID: notionSrv.ID, Version: notionSrv.Version}, map[string]any{
 		"oauthSession": map[string]any{
 			"resource":  "https://mcp.notion.com",
 			"expiresAt": "2099-01-01T00:00:00Z",
@@ -749,7 +757,7 @@ func TestMossReceivesConnectedMCPToolsDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("put mcpserver: %v", err)
 	}
-	if err := ds.patchMCPServerSystem(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: srv.ID}, map[string]any{
+	if err := ds.patchTestMCPServer(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: srv.ID}, map[string]any{
 		"status": mcpStatusConnected,
 		"discoveredTools": []any{
 			map[string]any{
