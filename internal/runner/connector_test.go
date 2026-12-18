@@ -267,7 +267,7 @@ version = "1"
 `)); err != nil {
 		t.Fatal(err)
 	}
-	_, err := r.provisionUV(t.Context(), host, work, cache, 0)
+	_, err := r.provisionUV(t.Context(), work, cache, 0)
 	if err == nil || !strings.Contains(err.Error(), "Building source distributions is disabled") {
 		t.Fatalf("want a wheel-only refusal, got %v", err)
 	}

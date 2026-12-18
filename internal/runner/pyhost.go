@@ -173,7 +173,7 @@ func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 		// A sibling of work, never beneath it. Only provisioning may write
 		// the environment, even for two installations of identical source.
 		uvCache := work + "-uv"
-		interpreter, err = r.provisionUV(ctx, hostFile, work, uvCache, spec.timeout())
+		interpreter, err = r.provisionUV(ctx, work, uvCache, spec.timeout())
 		if err != nil {
 			return nil, err
 		}
@@ -218,7 +218,7 @@ func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 // --script`: `uv run` would be uv, in the invocation path, needing network and
 // write access to its cache on every start. Running the resolved interpreter
 // directly leaves uv entirely on the registration side of the boundary.
-func (r *Runner) provisionUV(ctx context.Context, hostFile, work, uvCache string, timeout time.Duration) (string, error) {
+func (r *Runner) provisionUV(ctx context.Context, work, uvCache string, timeout time.Duration) (string, error) {
 	if timeout < uvProvisionTimeout {
 		timeout = uvProvisionTimeout
 	}
@@ -274,8 +274,10 @@ func (r *Runner) provisionUV(ctx context.Context, hostFile, work, uvCache string
 
 	// Provisioning has network and cache write access. Never run package
 	// build hooks there, regardless of who declared the function.
+	// Both commands run in work. Their script argument is always the
+	// same literal name, independent of the installation's path.
 	sync := exec.CommandContext(pctx, uvBin, "sync", "--quiet", "--no-build",
-		"--no-config", "--no-python-downloads", "--python", interpreter, "--script", hostFile)
+		"--no-config", "--no-python-downloads", "--python", interpreter, "--script", "host.py")
 	sync.Dir, sync.Env = work, env
 	if err := r.sandbox.Wrap(sync, policy); err != nil {
 		return "", err
@@ -287,7 +289,7 @@ func (r *Runner) provisionUV(ctx context.Context, hostFile, work, uvCache string
 	}
 	// What comes back is the interpreter OF THE SCRIPT'S ENVIRONMENT, which is
 	// the venv uv just built, not the one pinned above.
-	find := exec.CommandContext(pctx, uvBin, "python", "find", "--no-config", "--no-python-downloads", "--script", hostFile)
+	find := exec.CommandContext(pctx, uvBin, "python", "find", "--no-config", "--no-python-downloads", "--script", "host.py")
 	find.Dir, find.Env = work, env
 	if err := r.sandbox.Wrap(find, policy); err != nil {
 		return "", err
