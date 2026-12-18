@@ -3,19 +3,25 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/vocabulary"
 )
 
 // webhookSvc is the stub service with a webhook door that admits every
@@ -604,5 +610,418 @@ func TestRequiredWebhookAuthRefusesURLKeys(t *testing.T) {
 	rec := postHook(h, path, nil, map[string]string{"Authorization": "Bearer " + key})
 	if rec.Code != http.StatusAccepted || svc.last(t).key != key {
 		t.Fatalf("bearer key: status %d, body %s", rec.Code, rec.Body)
+	}
+}
+
+type sandboxWatchSvc struct {
+	*webhookSvc
+	repos map[string]*sandboxWatchDataset
+}
+
+func (s *sandboxWatchSvc) RepositoryIDOf(_ context.Context, nameOrID string) (string, error) {
+	if _, ok := s.repos[nameOrID]; ok {
+		return nameOrID, nil
+	}
+	return "", substrate.ErrNotFound
+}
+
+func (s *sandboxWatchSvc) Dataset(_ context.Context, repository string) (substrate.Dataset, error) {
+	if ds, ok := s.repos[repository]; ok {
+		return ds, nil
+	}
+	return nil, substrate.ErrNotFound
+}
+
+type sandboxWatchDataset struct {
+	stubDataset
+	repoID  string
+	now     func() time.Time
+	watches map[string]string
+}
+
+func (d *sandboxWatchDataset) Repository() substrate.RepositoryInfo {
+	return substrate.RepositoryInfo{ID: d.repoID, Authority: d.repoID, State: "active"}
+}
+
+func (d *sandboxWatchDataset) CheckWorkspaceWatch(_ context.Context, watchID string) error {
+	if !vocabulary.ValidID(watchID) {
+		return substrate.ErrNotFound
+	}
+	if _, ok := d.watches[watchID]; !ok {
+		return substrate.ErrNotFound
+	}
+	return nil
+}
+
+func (d *sandboxWatchDataset) TriggerWorkspaceWatch(_ context.Context, watchID, tsRaw, sigRaw string, body []byte) error {
+	if !vocabulary.ValidID(watchID) {
+		return substrate.ErrNotFound
+	}
+	secret, ok := d.watches[watchID]
+	if !ok {
+		return substrate.ErrNotFound
+	}
+	ts, err := strconv.ParseInt(strings.TrimSpace(tsRaw), 10, 64)
+	if err != nil {
+		return fmt.Errorf("%w: bad ts", substrate.ErrAuth)
+	}
+	nowUnix := d.now().Unix()
+	maxSkew := int64(sandboxWatchCallbackSkew.Seconds())
+	if ts < nowUnix-maxSkew || ts > nowUnix+maxSkew {
+		return fmt.Errorf("%w: stale ts", substrate.ErrAuth)
+	}
+	hexSig, ok := strings.CutPrefix(strings.TrimSpace(sigRaw), "sha256=")
+	if !ok {
+		return fmt.Errorf("%w: bad prefix", substrate.ErrAuth)
+	}
+	gotSig, err := hex.DecodeString(hexSig)
+	if err != nil || len(gotSig) != sha256.Size {
+		return fmt.Errorf("%w: bad hex", substrate.ErrAuth)
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(strings.TrimSpace(tsRaw) + "\n"))
+	_, _ = mac.Write(body)
+	if !hmac.Equal(mac.Sum(nil), gotSig) {
+		return fmt.Errorf("%w: bad hmac", substrate.ErrAuth)
+	}
+	return nil
+}
+
+func signSandboxWatch(secret string, ts int64, body []byte) (string, string) {
+	tsStr := strconv.FormatInt(ts, 10)
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(tsStr + "\n"))
+	_, _ = mac.Write(body)
+	return tsStr, "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+func newSandboxWatchHandler(now func() time.Time) (*sandboxWatchSvc, http.Handler) {
+	svc := &sandboxWatchSvc{
+		webhookSvc: &webhookSvc{stubService: &stubService{}, fid: "hook-ok"},
+		repos: map[string]*sandboxWatchDataset{
+			"repo-a.example.com": {
+				repoID:  "repo-a.example.com",
+				now:     now,
+				watches: map[string]string{"watch000000000000000000000a": "secret-a-0123456789abcdef01234567"},
+			},
+			"repo-b.example.com": {
+				repoID:  "repo-b.example.com",
+				now:     now,
+				watches: map[string]string{"watch000000000000000000000b": "secret-b-0123456789abcdef01234567"},
+			},
+		},
+	}
+	return svc, New(Config{Service: svc, Now: now})
+}
+
+func TestSandboxWatchWebhookUniformErrorResponses(t *testing.T) {
+	clock := &testClock{t: time.Unix(1_700_000_000, 0).UTC()}
+	_, h := newSandboxWatchHandler(clock.now)
+
+	const (
+		activeWatch  = "watch000000000000000000000a"
+		missingWatch = "missingwatch000000000000001"
+		activeSecret = "secret-a-0123456789abcdef01234567"
+	)
+	smallBody := []byte(`{"phase":"checked"}`)
+	oversizedBody := bytes.Repeat([]byte("x"), maxSandboxWatchWebhookBody+1)
+
+	send := func(ip, path string, body []byte, chunked bool, ts, sig string) *httptest.ResponseRecorder {
+		var rdr io.Reader = bytes.NewReader(body)
+		if chunked {
+			rdr = io.NopCloser(bytes.NewReader(body))
+		}
+		req := httptest.NewRequest(http.MethodPost, path, rdr)
+		req.RemoteAddr = ip
+		if chunked {
+			req.ContentLength = -1
+		}
+		if ts != "" {
+			req.Header.Set("X-Substrate-Watch-Timestamp", ts)
+		}
+		if sig != "" {
+			req.Header.Set("X-Substrate-Watch-Signature", sig)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	tsValid, sigValid := signSandboxWatch(activeSecret, clock.now().Unix(), smallBody)
+	tsWrong, sigWrong := signSandboxWatch("wrong-secret-0123456789abcdef01234", clock.now().Unix(), smallBody)
+	tsStale, sigStale := signSandboxWatch(activeSecret, clock.now().Add(-10*time.Minute).Unix(), smallBody)
+	tsOver, sigOver := signSandboxWatch(activeSecret, clock.now().Unix(), oversizedBody)
+
+	baseline := send("10.0.1.1:1000", "/webhooks/sandbox/missing.example.com/"+activeWatch, smallBody, false, tsValid, sigValid)
+	if baseline.Code != http.StatusNotFound || baseline.Header().Get("Connection") != "close" {
+		t.Fatalf("baseline missing repo = %d (Connection %q): %s", baseline.Code, baseline.Header().Get("Connection"), baseline.Body.String())
+	}
+
+	cases := []struct {
+		name    string
+		path    string
+		body    []byte
+		chunked bool
+		ts, sig string
+	}{
+		{"missing repo bad headers", "/webhooks/sandbox/missing.example.com/" + activeWatch, smallBody, false, "", ""},
+		{"missing repo oversized content-length", "/webhooks/sandbox/missing.example.com/" + activeWatch, oversizedBody, false, tsOver, sigOver},
+		{"missing repo oversized chunked", "/webhooks/sandbox/missing.example.com/" + activeWatch, oversizedBody, true, tsOver, sigOver},
+		{"missing watch valid headers", "/webhooks/sandbox/repo-a.example.com/" + missingWatch, smallBody, false, tsValid, sigValid},
+		{"missing watch invalid id", "/webhooks/sandbox/repo-a.example.com/bad%20id", smallBody, false, tsValid, sigValid},
+		{"missing watch oversized content-length", "/webhooks/sandbox/repo-a.example.com/" + missingWatch, oversizedBody, false, tsOver, sigOver},
+		{"missing watch oversized chunked", "/webhooks/sandbox/repo-a.example.com/" + missingWatch, oversizedBody, true, tsOver, sigOver},
+		{"active watch missing headers", "/webhooks/sandbox/repo-a.example.com/" + activeWatch, smallBody, false, "", ""},
+		{"active watch stale timestamp", "/webhooks/sandbox/repo-a.example.com/" + activeWatch, smallBody, false, tsStale, sigStale},
+		{"active watch malformed signature", "/webhooks/sandbox/repo-a.example.com/" + activeWatch, smallBody, false, tsValid, "sha256=not-hex"},
+		{"active watch wrong hmac", "/webhooks/sandbox/repo-a.example.com/" + activeWatch, smallBody, false, tsWrong, sigWrong},
+		{"active watch oversized content-length", "/webhooks/sandbox/repo-a.example.com/" + activeWatch, oversizedBody, false, tsOver, sigOver},
+		{"active watch oversized chunked", "/webhooks/sandbox/repo-a.example.com/" + activeWatch, oversizedBody, true, tsOver, sigOver},
+	}
+
+	for i, tc := range cases {
+		rec := send(fmt.Sprintf("10.0.2.%d:1000", i+1), tc.path, tc.body, tc.chunked, tc.ts, tc.sig)
+		if diff := webhookAnswerDiff(baseline, rec); diff != "" {
+			t.Errorf("%s differs from missing-repo baseline: %s", tc.name, diff)
+		}
+	}
+
+	okRec := send("10.0.3.1:1000", "/webhooks/sandbox/repo-a.example.com/"+activeWatch, smallBody, false, tsValid, sigValid)
+	if okRec.Code != http.StatusAccepted {
+		t.Fatalf("valid signed callback = %d: %s", okRec.Code, okRec.Body.String())
+	}
+}
+
+type blockingBodyReader struct {
+	startedOnce sync.Once
+	started     chan<- struct{}
+	release     <-chan struct{}
+	data        *bytes.Reader
+}
+
+func (b *blockingBodyReader) Read(p []byte) (int, error) {
+	b.startedOnce.Do(func() {
+		b.started <- struct{}{}
+		<-b.release
+	})
+	return b.data.Read(p)
+}
+
+func TestSandboxWatchWebhookSemaphoreIsolation(t *testing.T) {
+	const (
+		watchA = "watch000000000000000000000a"
+		watchB = "watch000000000000000000000b"
+	)
+
+	// Part 1: unknown watches hold neither sandbox nor global webhook slots.
+	t.Run("unknown watches hold no slot", func(t *testing.T) {
+		shortBodyDeadlines(t)
+		_, h := newSandboxWatchHandler(time.Now)
+		srv := httptest.NewServer(h)
+		defer srv.Close()
+
+		ts, sig := signSandboxWatch("secret-a-0123456789abcdef01234567", time.Now().Unix(), []byte(`{}`))
+		headers := map[string]string{
+			"X-Substrate-Watch-Timestamp": ts,
+			"X-Substrate-Watch-Signature": sig,
+		}
+		statuses := make(chan int, maxConcurrentWebhooks)
+		for range maxConcurrentWebhooks {
+			go func() {
+				statuses <- stallBody(t, srv, http.MethodPost, "/webhooks/sandbox/repo-a.example.com/missingwatch000000000000001", headers, 3*time.Second)
+			}()
+		}
+		for range maxConcurrentWebhooks {
+			if got := <-statuses; got != http.StatusNotFound {
+				t.Fatalf("unknown watch stalled request got %d, want 404 before body read", got)
+			}
+		}
+		if len(webhookSem) != 0 {
+			t.Fatalf("webhookSem len = %d, want 0", len(webhookSem))
+		}
+		if rec := postHook(h, "/webhooks/repo-a.example.com/t", []byte("{}"), nil); rec.Code != http.StatusAccepted {
+			t.Fatalf("regular webhook after missing watch flood = %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	// Part 2: stalled callback on repo A leaves repo B and regular webhooks unaffected.
+	t.Run("per-repo and regular webhook isolation", func(t *testing.T) {
+		clock := &testClock{t: time.Now().UTC()}
+		_, h := newSandboxWatchHandler(clock.now)
+
+		bodyA := []byte(`{"phase":"checked","repo":"a"}`)
+		tsA, sigA := signSandboxWatch("secret-a-0123456789abcdef01234567", clock.now().Unix(), bodyA)
+		bodyB := []byte(`{"phase":"checked","repo":"b"}`)
+		tsB, sigB := signSandboxWatch("secret-b-0123456789abcdef01234567", clock.now().Unix(), bodyB)
+
+		started := make(chan struct{}, maxSandboxWatchPerRepo)
+		release := make(chan struct{})
+		results := make(chan int, maxSandboxWatchPerRepo)
+
+		for i := range maxSandboxWatchPerRepo {
+			go func(idx int) {
+				br := &blockingBodyReader{
+					started: started,
+					release: release,
+					data:    bytes.NewReader(bodyA),
+				}
+				req := httptest.NewRequest(http.MethodPost, "/webhooks/sandbox/repo-a.example.com/"+watchA, br)
+				req.RemoteAddr = fmt.Sprintf("10.1.0.%d:1234", idx+1)
+				req.ContentLength = int64(len(bodyA))
+				req.Header.Set("X-Substrate-Watch-Timestamp", tsA)
+				req.Header.Set("X-Substrate-Watch-Signature", sigA)
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				results <- rec.Code
+			}(i)
+		}
+
+		for range maxSandboxWatchPerRepo {
+			select {
+			case <-started:
+			case <-time.After(3 * time.Second):
+				t.Fatal("in-flight repo-a request never reached body read")
+			}
+		}
+
+		// 3rd request to repo-a (active or missing watch) is answered 503.
+		for _, targetWatch := range []string{watchA, "missingwatch000000000000001"} {
+			req := httptest.NewRequest(http.MethodPost, "/webhooks/sandbox/repo-a.example.com/"+targetWatch, bytes.NewReader(bodyA))
+			req.RemoteAddr = "10.1.0.99:1234"
+			req.Header.Set("X-Substrate-Watch-Timestamp", tsA)
+			req.Header.Set("X-Substrate-Watch-Signature", sigA)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+				t.Fatalf("saturated repo-a (%s) = %d Retry-After=%q, want 503", targetWatch, rec.Code, rec.Header().Get("Retry-After"))
+			}
+		}
+
+		// repo-b callback still succeeds.
+		reqB := httptest.NewRequest(http.MethodPost, "/webhooks/sandbox/repo-b.example.com/"+watchB, bytes.NewReader(bodyB))
+		reqB.RemoteAddr = "10.1.0.100:1234"
+		reqB.Header.Set("X-Substrate-Watch-Timestamp", tsB)
+		reqB.Header.Set("X-Substrate-Watch-Signature", sigB)
+		recB := httptest.NewRecorder()
+		h.ServeHTTP(recB, reqB)
+		if recB.Code != http.StatusAccepted {
+			t.Fatalf("repo-b callback while repo-a saturated = %d: %s", recB.Code, recB.Body.String())
+		}
+
+		// Regular webhooks for both repo-a and repo-b are unaffected and webhookSem stays unused.
+		if len(webhookSem) != 0 {
+			t.Fatalf("webhookSem len = %d while sandbox watch slots held", len(webhookSem))
+		}
+		for _, repo := range []string{"repo-a.example.com", "repo-b.example.com"} {
+			if rec := postHook(h, "/webhooks/"+repo+"/t", []byte("{}"), nil); rec.Code != http.StatusAccepted {
+				t.Fatalf("regular webhook for %s while sandbox watch saturated = %d: %s", repo, rec.Code, rec.Body.String())
+			}
+		}
+
+		close(release)
+		for range maxSandboxWatchPerRepo {
+			if got := <-results; got != http.StatusAccepted {
+				t.Fatalf("held repo-a callback = %d, want 202", got)
+			}
+		}
+
+		// Slots are freed after completion.
+		reqAgain := httptest.NewRequest(http.MethodPost, "/webhooks/sandbox/repo-a.example.com/"+watchA, bytes.NewReader(bodyA))
+		reqAgain.RemoteAddr = "10.1.0.101:1234"
+		reqAgain.Header.Set("X-Substrate-Watch-Timestamp", tsA)
+		reqAgain.Header.Set("X-Substrate-Watch-Signature", sigA)
+		recAgain := httptest.NewRecorder()
+		h.ServeHTTP(recAgain, reqAgain)
+		if recAgain.Code != http.StatusAccepted {
+			t.Fatalf("repo-a callback after release = %d: %s", recAgain.Code, recAgain.Body.String())
+		}
+	})
+
+	// Part 3: real HTTP stalled body hits sandboxWatchDeadline and releases its slot.
+	t.Run("stalled TCP body releases slot at deadline", func(t *testing.T) {
+		shortBodyDeadlines(t)
+		_, h := newSandboxWatchHandler(time.Now)
+		srv := httptest.NewServer(h)
+		defer srv.Close()
+
+		body := []byte(`{"phase":"checked"}`)
+		ts, sig := signSandboxWatch("secret-a-0123456789abcdef01234567", time.Now().Unix(), body)
+		headers := map[string]string{
+			"X-Substrate-Watch-Timestamp": ts,
+			"X-Substrate-Watch-Signature": sig,
+		}
+		for range maxSandboxWatchPerRepo {
+			got := stallAfter(t, srv, http.MethodPost, "/webhooks/sandbox/repo-a.example.com/"+watchA, headers, "{", 3*time.Second)
+			if got != http.StatusNotFound {
+				t.Fatalf("stalled sandbox watch callback = %d, want 404 at deadline", got)
+			}
+		}
+		// Give the server goroutine a brief window to execute defer release() after flushing 404.
+		var rec *httptest.ResponseRecorder
+		for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+			rec = postHook(h, "/webhooks/sandbox/repo-a.example.com/"+watchA, body, headers)
+			if rec.Code != http.StatusServiceUnavailable {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("repo-a callback after stalled timeout = %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+}
+
+func TestSandboxWatchWebhookRateLimit(t *testing.T) {
+	clock := &testClock{t: time.Unix(1_700_000_000, 0).UTC()}
+	_, h := newSandboxWatchHandler(clock.now)
+
+	send := func(ip, repo string) *httptest.ResponseRecorder {
+		body := []byte(`{"phase":"checked"}`)
+		ts, sig := signSandboxWatch("secret-a-0123456789abcdef01234567", clock.now().Unix(), body)
+		req := httptest.NewRequest(http.MethodPost, "/webhooks/sandbox/"+repo+"/watch000000000000000000000a", bytes.NewReader(body))
+		req.RemoteAddr = ip
+		req.Header.Set("X-Substrate-Watch-Timestamp", ts)
+		req.Header.Set("X-Substrate-Watch-Signature", sig)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Per-IP burst across distinct repositories.
+	for i := range sandboxWatchRateBurst {
+		rec := send("10.0.0.1:1234", fmt.Sprintf("r%02d.example.com", i))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("per-IP attempt %d = %d, want 404", i, rec.Code)
+		}
+	}
+	limitedIP := send("10.0.0.1:1234", "r99.example.com")
+	wantErrorCode(t, limitedIP, http.StatusTooManyRequests, codeRateLimited)
+	if limitedIP.Header().Get("Retry-After") == "" || limitedIP.Header().Get("Connection") != "close" {
+		t.Fatalf("429 headers = %v, want Retry-After and Connection: close", limitedIP.Header())
+	}
+	if otherIP := send("10.0.0.2:1234", "r99.example.com"); otherIP.Code != http.StatusNotFound {
+		t.Fatalf("distinct IP affected by first IP limit: %d", otherIP.Code)
+	}
+
+	// Per-repository burst across distinct IPs.
+	for i := range sandboxWatchRateBurst {
+		rec := send(fmt.Sprintf("10.1.0.%d:1234", i+1), "repo-a.example.com")
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("per-repo attempt %d = %d, want 202", i, rec.Code)
+		}
+	}
+	limitedRepo := send("10.1.0.99:1234", "repo-a.example.com")
+	wantErrorCode(t, limitedRepo, http.StatusTooManyRequests, codeRateLimited)
+	if otherRepo := send("10.1.0.99:1234", "repo-b.example.com"); otherRepo.Code != http.StatusNotFound {
+		t.Fatalf("distinct repo affected by repo-a limit: %d", otherRepo.Code)
+	}
+
+	// Advance past the rate interval: both buckets refill.
+	clock.advance(sandboxWatchRateInterval + time.Millisecond)
+	if rec := send("10.0.0.1:1234", "r99.example.com"); rec.Code != http.StatusNotFound {
+		t.Fatalf("per-IP after refill = %d, want 404", rec.Code)
+	}
+	if rec := send("10.1.0.99:1234", "repo-a.example.com"); rec.Code != http.StatusAccepted {
+		t.Fatalf("per-repo after refill = %d, want 202", rec.Code)
 	}
 }

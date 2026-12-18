@@ -227,9 +227,11 @@ type handler struct {
 	checkTurns *checkTurns
 	// mcp is the MCP door's protocol and tools (mcp.go), and router this
 	// server's own routes, which the door's tools request in process.
-	mcp          *mcp.Server
-	router       http.Handler
-	voiceTickets *voiceTicketStore
+	mcp               *mcp.Server
+	router            http.Handler
+	voiceTickets      *voiceTicketStore
+	sandboxWatchRate  *watchRateLimiter
+	sandboxWatchSlots *repoSlots
 }
 
 // New builds the router. Every route it registers is in exactly one feature
@@ -245,27 +247,29 @@ func New(cfg Config) http.Handler {
 		interval = defaultAuthInterval
 	}
 	h := &handler{
-		svc:          cfg.Service,
-		releases:     cfg.Releases,
-		now:          now,
-		authRate:     newRateLimiter(interval, now),
-		personRate:   newPersonRate(cfg.RequestsPerPerson, cfg.RequestBurstPerPerson, now),
-		ownTokenRate: newPersonRate(cfg.RequestsPerPerson, cfg.RequestBurstPerPerson, now),
-		catalog:      cfg.Catalog,
-		consoleURL:   strings.TrimRight(cfg.ConsoleURL, "/"),
-		draining:     cfg.Draining,
-		site:         cfg.Site,
-		authz:        authorize.NewStore(now),
-		fetcher:      cfg.ClientDocuments,
-		verifier:     cfg.Publishers,
-		parkRate:     newRateLimiter(interval, now),
-		publicURL:    strings.TrimRight(cfg.PublicURL, "/"),
-		names:        vocabulary.NameRuleFor(cfg.PublicURL),
-		packages:     cfg.Packages,
-		refresher:    cfg.PackageRefresher,
-		setUpEnded:   cfg.setUpEnded,
-		checkTurns:   newCheckTurns(maxCheckPlans),
-		voiceTickets: newVoiceTicketStore(now),
+		svc:               cfg.Service,
+		releases:          cfg.Releases,
+		now:               now,
+		authRate:          newRateLimiter(interval, now),
+		personRate:        newPersonRate(cfg.RequestsPerPerson, cfg.RequestBurstPerPerson, now),
+		ownTokenRate:      newPersonRate(cfg.RequestsPerPerson, cfg.RequestBurstPerPerson, now),
+		catalog:           cfg.Catalog,
+		consoleURL:        strings.TrimRight(cfg.ConsoleURL, "/"),
+		draining:          cfg.Draining,
+		site:              cfg.Site,
+		authz:             authorize.NewStore(now),
+		fetcher:           cfg.ClientDocuments,
+		verifier:          cfg.Publishers,
+		parkRate:          newRateLimiter(interval, now),
+		publicURL:         strings.TrimRight(cfg.PublicURL, "/"),
+		names:             vocabulary.NameRuleFor(cfg.PublicURL),
+		packages:          cfg.Packages,
+		refresher:         cfg.PackageRefresher,
+		setUpEnded:        cfg.setUpEnded,
+		checkTurns:        newCheckTurns(maxCheckPlans),
+		voiceTickets:      newVoiceTicketStore(now),
+		sandboxWatchRate:  newWatchRateLimiter(sandboxWatchRateInterval, sandboxWatchRateBurst, now),
+		sandboxWatchSlots: newRepoSlots(maxSandboxWatchPerRepo, maxSandboxWatchGlobal),
 
 		authPeerLimits:     cfg.AuthPeerLimits,
 		bearerRate:         newRateLimiter(interval, now),

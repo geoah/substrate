@@ -426,6 +426,10 @@ func (a *assistantDataset) ProcessWorkspaceWatches(context.Context) (int, error)
 	return 0, errAssistant("workspace watches")
 }
 
+func (a *assistantDataset) CheckWorkspaceWatch(context.Context, string) error {
+	return errAssistant("workspace watches")
+}
+
 func (a *assistantDataset) TriggerWorkspaceWatch(context.Context, string, string, string, []byte) error {
 	return errAssistant("workspace watches")
 }

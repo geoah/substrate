@@ -209,6 +209,15 @@ func TestWorkspaceWatchSandboxBackgroundAndCallback(t *testing.T) {
 	}
 
 	body := []byte(`{"scope":"s","task":"draft","revision":2,"phase":"checked"}`)
+	if err := ds.CheckWorkspaceWatch(ctx, "not a valid id"); !errors.Is(err, substrate.ErrNotFound) {
+		t.Fatalf("CheckWorkspaceWatch(invalid id) = %v, want ErrNotFound", err)
+	}
+	if err := ds.CheckWorkspaceWatch(ctx, "missingwatchid000000000001"); !errors.Is(err, substrate.ErrNotFound) {
+		t.Fatalf("CheckWorkspaceWatch(missing) = %v, want ErrNotFound", err)
+	}
+	if err := ds.CheckWorkspaceWatch(ctx, w.ID); err != nil {
+		t.Fatalf("CheckWorkspaceWatch(active) = %v, want nil", err)
+	}
 	badTS, badSig := signWatchBody("wrong-secret-value-000000000000", time.Now().Unix(), body)
 	if err := ds.TriggerWorkspaceWatch(ctx, w.ID, badTS, badSig, body); !errors.Is(err, substrate.ErrAuth) {
 		t.Fatalf("expected ErrAuth on bad signature, got %v", err)
@@ -230,6 +239,9 @@ func TestWorkspaceWatchSandboxBackgroundAndCallback(t *testing.T) {
 	waitFor(t, "watch completed via callback", func() bool {
 		return propString(watchRow(t, ds, w.ID), "state") == watchStateCompleted
 	})
+	if err := ds.CheckWorkspaceWatch(ctx, w.ID); !errors.Is(err, substrate.ErrNotFound) {
+		t.Fatalf("CheckWorkspaceWatch(completed) = %v, want ErrNotFound", err)
+	}
 	waitFor(t, "thread notified and resumed after callback", func() bool {
 		sys := systemMessagesOf(t, ds, res.Thread)
 		for _, m := range sys {

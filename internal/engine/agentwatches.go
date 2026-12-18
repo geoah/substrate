@@ -111,6 +111,28 @@ func (ds *dataset) ProcessWorkspaceWatches(ctx context.Context) (int, error) {
 	return processed, nil
 }
 
+// CheckWorkspaceWatch reports whether watchID names an active workspace watch
+// that accepts completion callbacks, without opening its secret or reading a
+// request body. Unknown, inactive or callback-less watches return ErrNotFound.
+func (ds *dataset) CheckWorkspaceWatch(ctx context.Context, watchID string) error {
+	if !vocabulary.ValidID(watchID) {
+		return substrate.ErrNotFound
+	}
+	if v, ok := ds.pendingWatchCallbacks.Load(watchID); ok {
+		if cb, _ := v.(*pendingWatchCallback); cb != nil {
+			return nil
+		}
+	}
+	row, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMWatch, ID: watchID})
+	if err != nil {
+		return err
+	}
+	if row == nil || row.DeletedAt != nil || propString(row, "state") != watchStateActive || propString(row, "callbackSecretRef") == "" {
+		return substrate.ErrNotFound
+	}
+	return nil
+}
+
 // TriggerWorkspaceWatch verifies an HMAC-signed sandbox completion callback and
 // triggers an authoritative watch poll outside the HTTP request lifecycle.
 func (ds *dataset) TriggerWorkspaceWatch(ctx context.Context, watchID, timestamp, signature string, body []byte) error {

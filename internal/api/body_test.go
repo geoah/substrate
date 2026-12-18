@@ -19,12 +19,12 @@ func shortBodyDeadlines(t *testing.T) time.Duration {
 	t.Helper()
 	const d = 150 * time.Millisecond
 	plain, vocab := jsonBody.deadline, vocabularyBody.deadline
-	inline, multi, blob := webhookInlineDeadline, webhookMultipartDeadline, blobTransferDeadline
+	inline, multi, blob, watch := webhookInlineDeadline, webhookMultipartDeadline, blobTransferDeadline, sandboxWatchDeadline
 	jsonBody.deadline, vocabularyBody.deadline = d, d
-	webhookInlineDeadline, webhookMultipartDeadline, blobTransferDeadline = d, d, d
+	webhookInlineDeadline, webhookMultipartDeadline, blobTransferDeadline, sandboxWatchDeadline = d, d, d, d
 	t.Cleanup(func() {
 		jsonBody.deadline, vocabularyBody.deadline = plain, vocab
-		webhookInlineDeadline, webhookMultipartDeadline, blobTransferDeadline = inline, multi, blob
+		webhookInlineDeadline, webhookMultipartDeadline, blobTransferDeadline, sandboxWatchDeadline = inline, multi, blob, watch
 	})
 	return d
 }
