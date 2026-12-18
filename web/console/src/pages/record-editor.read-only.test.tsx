@@ -66,7 +66,7 @@ const RUN: SubstrateRecord = {
   updatedAt: "2026-10-11T07:00:00Z",
 }
 
-function mount(record: SubstrateRecord) {
+function mount(record: SubstrateRecord, kind = SESSION) {
   // Every read is answered from the cache; nothing reaches the network.
   vi.stubGlobal(
     "fetch",
@@ -75,7 +75,7 @@ function mount(record: SubstrateRecord) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  client.setQueryData(kindsQueryOptions.queryKey, [SESSION])
+  client.setQueryData(kindsQueryOptions.queryKey, [kind])
   client.setQueryData(
     recordQueryOptions(PARAMS.authority, PARAMS.pkg, PARAMS.name, PARAMS.id)
       .queryKey,
@@ -91,6 +91,7 @@ function mount(record: SubstrateRecord) {
 it.each([
   ["a single", { origin: { ref: "vendor.example.com/mirror/session/abc" } }],
   ["a packed", { origins: [{ ref: "vendor.example.com/mirror/session/abc" }] }],
+  ["a legacy", { origin: "vendor.example.com/mirror/session/abc" }],
 ])(
   "offers no edit of %s adapter output, only how to correct it",
   async (_, provenance) => {
@@ -102,6 +103,25 @@ it.each([
     expect(screen.queryByRole("button", { name: /Save/ })).toBe(null)
   }
 )
+
+it.each([
+  ["origin", "vendor.example.com/mirror/session/abc"],
+  ["origins", ["meeting", "manual"]],
+])("edits a record with a string property named %s", async (name, value) => {
+  mount(
+    { ...RUN, properties: { [name]: value } },
+    {
+      ...SESSION,
+      definition: {
+        ...SESSION.definition,
+        properties: {
+          [name]: { type: "string", repeated: Array.isArray(value) },
+        },
+      },
+    }
+  )
+  expect(await screen.findByRole("button", { name: /Save/ })).toBeTruthy()
+})
 
 it("edits a record its owner wrote", async () => {
   mount(RUN)

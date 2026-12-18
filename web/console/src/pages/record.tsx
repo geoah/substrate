@@ -142,7 +142,7 @@ export function RecordDocument({
   // A provider's copy and an adapter's output are read only: the owner
   // changes the first upstream and corrects the second with a record of
   // their own.
-  const readOnly = Boolean(readOnlyReason(record))
+  const readOnly = Boolean(readOnlyReason(record, kind))
   const { rows } = useRecordChanges(record)
   const moved = useLiveRecord(record)
   const mappingIds = useMemo(

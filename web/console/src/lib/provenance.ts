@@ -22,11 +22,13 @@ import { actorRefID } from "@/lib/api/actors"
 import { CORE_PACKAGE, splitKind } from "@/lib/api/http"
 import {
   readReference,
+  type KindInfo,
   type LinkedRecord,
   type PropertyAlternative,
   type PropertyMark,
   type SubstrateRecord,
 } from "@/lib/api/types"
+import { declaredReferences } from "@/lib/definition"
 import { recordTitle } from "@/lib/format"
 import { displayName } from "@/lib/kind-names"
 import { splitRecordPath } from "@/lib/record-path"
@@ -318,28 +320,40 @@ export interface AdapterOutput {
   origin: string
 }
 
+// readReference accepts any nonempty string as authored shorthand. An
+// adapter origin must point at a stored record, even on older rows that
+// carry a bare path. A string or enum can share the name and even the path.
+function firstOrigin(values: unknown[]) {
+  for (const value of values) {
+    const path = readReference(value)?.path
+    const kind = path && splitRecordPath(path)?.kind
+    if (kind) return { path, kind }
+  }
+  return undefined
+}
+
 export function adapterOutput(
-  record: SubstrateRecord
+  record: SubstrateRecord,
+  kind: KindInfo | undefined
 ): AdapterOutput | undefined {
-  const origins = record.properties?.origins
-  const origin =
-    readReference(record.properties?.origin)?.path ??
-    (Array.isArray(origins)
-      ? origins
-          .map((o) => readReference(o)?.path)
-          .find((p): p is string => Boolean(p))
-      : undefined)
-  if (!origin) return undefined
+  const { origin, origins } = record.properties ?? {}
+  if (!origin && !Array.isArray(origins)) return undefined
+  const refs = kind && declaredReferences(kind)
+  const single =
+    !refs || refs.some((p) => p.name === "origin" && !p.repeated && !p.keyed)
+  const packed =
+    !refs || refs.some((p) => p.name === "origins" && p.repeated && !p.keyed)
+  const source =
+    (single ? firstOrigin([origin]) : undefined) ??
+    (packed && Array.isArray(origins) ? firstOrigin(origins) : undefined)
+  if (!source) return undefined
   const actor = Object.values(record.marks ?? {})
     .map(setByOf)
     .find((m) => m !== undefined && actorIdentity(m).cls === "function")
-  const originKind = splitRecordPath(origin)?.kind
   const writer = actor
     ? (actorIdentity(actor).provider?.name ?? actorIdentity(actor).name)
-    : originKind
-      ? (providerOfKind(originKind)?.name ?? displayName(originKind))
-      : origin
-  return { writer, ...(actor ? { actor } : {}), origin }
+    : (providerOfKind(source.kind)?.name ?? displayName(source.kind))
+  return { writer, ...(actor ? { actor } : {}), origin: source.path }
 }
 
 /** Why the console offers no edit of a record. */
@@ -351,10 +365,11 @@ export type ReadOnlyReason = "provider" | "adapter"
  * this, the record page's sheet and header, its YAML source and the edit
  * route alike. */
 export function readOnlyReason(
-  record: SubstrateRecord
+  record: SubstrateRecord,
+  kind: KindInfo | undefined
 ): ReadOnlyReason | undefined {
   if (providerOfKind(record.kind)) return "provider"
-  if (adapterOutput(record)) return "adapter"
+  if (adapterOutput(record, kind)) return "adapter"
   return undefined
 }
 

@@ -175,7 +175,9 @@ function RecordEditor({
   // this route included: a save here would be a correction the next sync or
   // the next delivery overwrites.
   const locked =
-    mode === "edit" && record.data ? readOnlyReason(record.data) : undefined
+    mode === "edit" && record.data
+      ? readOnlyReason(record.data, kindInfo)
+      : undefined
   if (locked && record.data) {
     return (
       <ReadOnlyRecord
@@ -781,7 +783,7 @@ function ReadOnlyRecord({
   reason: ReadOnlyReason
   params: { authority: string; pkg: string; name: string; id: string }
 }) {
-  const adapter = reason === "adapter" ? adapterOutput(record) : undefined
+  const adapter = reason === "adapter" ? adapterOutput(record, kind) : undefined
   return (
     <div className="flex flex-1 p-6">
       <Empty>
