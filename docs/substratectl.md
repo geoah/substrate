@@ -33,7 +33,7 @@ substratectl export                       # the recovery export, the repository'
 at all: `user reset`, [`user quarantine --all`](operations.md#quarantine-after-a-restore),
 `repository list`, `repository inspect`, `repository
 verify`, `repository rebuild`, `repository compact`, `repository history`,
-`repository apply-retention`, `database reclaim`,
+`repository apply-retention`, `database reclaim`, `database check-python`,
 `repository rotate-generation`, `repository reembed`, `repository reindex`, and `archive verify`, `archive report`, `archive resolve`,
 `archive remove` and `archive import`, which verify and settle an archive that is not
 as the database left it
@@ -63,6 +63,13 @@ directory under the data root or an archive with no row is listed as `set
 aside` or `not imported`. An archive that does not answer leaves the
 database's rows and the data root's directories listed, and the command
 says on stderr that the archive was not read.
+
+Before upgrading, run `substratectl database check-python` in the target
+server image. It reads the database without migrations and checks the
+[wheel requirements of existing functions](operations.md#upgrading-the-binary)
+under Linux confinement. It needs package index access and no data root.
+A failed check prints the repository id and function and exits nonzero.
+
 To [reclaim disk space](operations.md#reclaiming-disk-space), start with
 `substratectl database reclaim` for table and index sizes across all
 repositories and `substratectl repository history <repository>` for stored

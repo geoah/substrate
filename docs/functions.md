@@ -548,7 +548,7 @@ warm per batch, sequentially, under a five-minute aggregate deadline.
 
 A dependency-free body takes the fast path. A body that needs libraries
 declares them with a [PEP 723](https://peps.python.org/pep-0723/) inline
-metadata block, and the runner provisions a cached virtual environment with
+metadata block, and the runner provisions a private virtual environment with
 `uv` at registration:
 
 ```python
@@ -564,10 +564,13 @@ dependencies of every function. A dependency available only as source
 prevents registration. Choose a version that publishes a compatible wheel.
 The runner uses the provisioned interpreter directly at invocation.
 
-Each installation has its own cache and environment, keyed by repository,
-function and content. A restart can reuse that installation's cache. The
-first registration after upgrading resolves afresh, so allow for downloads
-and disk space per installation.
+Each installation has its own wheel cache, keyed by repository, function
+and content. Every process starts with a fresh environment so that package
+startup hooks run only under the body's permissions. The runner removes
+that environment when the process exits. A restart can reuse the private
+wheel cache. Before upgrading, [check existing functions](operations.md#upgrading-the-binary)
+with `substratectl database check-python` and allow for downloads and disk
+space per installation.
 
 ## The sandbox
 

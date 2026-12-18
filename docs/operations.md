@@ -2535,6 +2535,42 @@ in an env var, a default or the boot is listed there; the
 section as its body. [Releasing](releasing.md) says how a section is written
 and how a release is cut.
 
+**Check Python wheels before switching binaries.** In the target server
+image, with the operator's database connection and the server's sandbox
+and index access, run the new CLI against the current database.
+
+```sh
+substratectl database check-python
+```
+
+The check reads each repository's live Python function records through
+a connection scoped to that repository. It applies no migrations. For
+each PEP 723 block, it installs direct and transitive dependencies into
+a fresh temporary environment and removes it. It requires Linux
+confinement and the connect gate, contacts package indexes and any
+declared dependency URLs, and starts no function. Check the reported
+counts and keep the report private. The check covers stored declarations
+at the time of the read. Repeat it after changes or a restore, and test
+any new package versions separately.
+
+**Hold the upgrade if the check fails.** Use the repository id and function
+reference in the report to review the affected declaration. Check index
+access and the target Python version and platform. Replace any source-only
+dependency with a compatible wheel release and reapply the function, or
+upgrade its published package. If no such release exists, arrange for a
+wheel built separately in a trusted build environment before proceeding.
+Rerun the check. A missed dependency can cause that function's deliveries
+to park at restart. Other functions and stored records remain available.
+
+Allow space and index access for a cold wheel cache per installation.
+The old shared cache is ignored. A server killed before it can reap a
+process may leave an unused environment. With the server stopped, the
+runner cache under `substrate-runner/py` can be removed and rebuilt on the
+next start. This runner change alone requires no database conversion.
+For a rollback, stop the server and use a clean runtime cache for the
+older binary. Follow the backup and migration rules below for
+other changes in the same release.
+
 **Take a backup before you deploy** ([backups](#backups)). Stop the server,
 whose last pass leaves each repository's archive at the head it stopped at,
 then copy the database (a dump), the data root and the archive, if it is
