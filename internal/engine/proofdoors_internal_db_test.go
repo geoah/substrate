@@ -195,7 +195,8 @@ func TestAPasswordChangeHeldAfterItsProofChangesNothing(t *testing.T) {
 	t.Parallel()
 	h := openHeldDoor(t, "password")
 	err := h.run(t, func() error {
-		return h.s.ChangePassword(context.Background(), h.in(), "a-password-from-the-old-proof")
+		_, err := h.s.ChangePassword(context.Background(), h.in(), "a-password-from-the-old-proof")
+		return err
 	}, h.signOutWithANewPassword(t))
 	wantFactorsChanged(t, "a password change", err)
 	if _, err := h.s.Login(context.Background(), substrate.LoginInput{Identity: h.name, Password: changedPassword}); err != nil {
@@ -233,7 +234,7 @@ func TestASignOutHeldAfterItsProofEndsNothing(t *testing.T) {
 		return err
 	}, func() {
 		// The factors change meanwhile, and a sign-in under the new ones stands.
-		if err := h.s.ChangePassword(context.Background(), h.in(), changedPassword); err != nil {
+		if _, err := h.s.ChangePassword(context.Background(), h.in(), changedPassword); err != nil {
 			t.Fatalf("the password change meanwhile: %v", err)
 		}
 		if _, err := h.s.Login(context.Background(), substrate.LoginInput{Identity: h.name, Password: changedPassword, Label: "new"}); err != nil {

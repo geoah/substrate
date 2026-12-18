@@ -322,11 +322,11 @@ repositories they may open.
 
 **There is no session concept beside the token.** A session _is_ a token
 record: the console holds one exactly like a script does, logging out revokes
-it, and there is no sessions table to reap. One consequence worth stating: a
-password change signs nothing out unless it asks to. Live tokens survive it,
-because a token is data access and the credential is the account; a change
-that sends `"signOutEverywhere": true` also
-[signs out everywhere](#signing-out-everywhere).
+it, and there is no sessions table to reap. By default a password change
+leaves tokens in place unless it sends `"signOutEverywhere": true`. A server
+with a [token lifetime limit](operations.md#limiting-token-lifetime) always
+[signs out everywhere](#signing-out-everywhere) on password change, even
+when the client omits that field or sends `false`.
 
 Every failure (an unknown name, a wrong password, a wrong code) answers
 one identical `401 auth`, and the engine does the same password-hashing and
@@ -408,15 +408,29 @@ Five things follow from a token being a record:
   revokes. The loader refuses a function or agent whose `permissions.writes`
   names `substrate.reamde.dev/core/token` or `/credential`, and a stored one
   quarantines its package at the next open.
-- **Expiry is optional and server-enforced.** A token past its `expiresAt`
-  fails authentication with an `auth` error, no revoke step needed. A token
-  without one lives until it is deleted. Login and registration mint theirs
-  without one, so a session lasts until it is signed out
+- **Expiry is server-enforced.** At `expiresAt` authentication fails with
+  an `auth` error, no revoke step needed. By default a token without an
+  expiry lives until deleted, and login and registration mint theirs
+  without one
   ([0143](decisions/0143-a-token-has-full-access-to-its-repository-and-a-login-token-does-not-expire.md)).
 - **They list and read like anything else.**
   `GET /api/v1/records?filter={"kinds":["substrate.reamde.dev/core/token"]}`
   is an ordinary list, and every mint and revocation is a row in the
   [changelog](changelog.md).
+
+With a positive [`SUBSTRATE_TOKEN_MAX_AGE`](operations.md#limiting-token-lifetime),
+every token expires at the earlier of its stored expiry and its creation
+time plus that age. This includes existing tokens. `GET /tokens` shows the
+effective deadline. The generic record API shows the stored property.
+New tokens also inherit the deadline of the token used to mint them or
+approve the app, including a full-access app or an assistant. Only a fresh
+sign-in starts a new interval. Revoking one token still ends just that token.
+
+Under this policy, an agent's reads, writes, tool calls and model requests
+also check the tokens the work carries, including after the request ends.
+An expired or revoked token stops further work at those checks. Calls
+already sent can finish. Signing out leaves separately authorized provider
+connections in place.
 
 Present one on every request under `/api`:
 
@@ -523,8 +537,7 @@ repository they may open, with each repository's tokens that name no person:
 | An app's, from the authorization flow | yes | A full token can approve an app, `full` access included, so the same reason holds. The app asks to be approved again. |
 
 This browser or script is one of them: after a sign out everywhere every
-client signs in again. Sign-in tokens still have no expiry; this is how they
-end at once.
+client signs in again. This works whether or not the tokens have an expiry.
 
 ```http
 POST /signout/everywhere
@@ -535,8 +548,9 @@ POST /signout/everywhere
 It takes both current factors in the body and refuses a bearer token, like
 the credential changes below: it is how a person takes the account back from
 a leaked token, so a token is no evidence for it. A password change does the
-same in the same request with `"signOutEverywhere": true`, because the code
-it carries is spent once; its answer carries `signedOut` too. Every open
+same in the same request with `"signOutEverywhere": true` or whenever the
+server limits token lifetime. The code is spent once and the response
+includes `signedOut` in either case. Every open
 stream of every ended token ends with an `auth` error as soon as the sign-out
 commits, and an export or a blob's bytes going out stop between two writes.
 Nothing a token set going before it mints afterwards: a token is minted

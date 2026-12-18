@@ -175,15 +175,21 @@ func (ds *dataset) sweepDevices(ctx context.Context, now time.Time, batch int) (
 	// only devices to delete, and the next sweep takes the rest. An
 	// `expiresAt` the engine did not write is left for the Go check below
 	// rather than failing the cast.
+	var cutoff *time.Time
+	if ds.svc.tokenMaxAge > 0 {
+		at := now.Add(-ds.svc.tokenMaxAge)
+		cutoff = &at
+	}
 	rows, err := ds.db.QueryContext(ctx, `
-		SELECT d.id, tk.id IS NULL OR tk.deleted_at IS NOT NULL, COALESCE(tk.props->>'expiresAt', '')
+		SELECT d.id, tk.id IS NULL OR tk.deleted_at IS NOT NULL OR COALESCE(tk.created_at <= $5, false),
+		       COALESCE(tk.props->>'expiresAt', '')
 		FROM records d
 		LEFT JOIN records tk ON tk.kind = $2 AND tk.id = d.id
 		WHERE d.kind = $1 AND d.deleted_at IS NULL
-		  AND (tk.id IS NULL OR tk.deleted_at IS NOT NULL
+		  AND (tk.id IS NULL OR tk.deleted_at IS NOT NULL OR tk.created_at <= $5
 		       OR (tk.props->>'expiresAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
 		           AND (tk.props->>'expiresAt')::timestamptz <= $4))
-		ORDER BY d.id LIMIT $3`, typeDevice, kindToken, batch, now)
+		ORDER BY d.id LIMIT $3`, typeDevice, kindToken, batch, now, cutoff)
 	if err != nil {
 		return 0, err
 	}

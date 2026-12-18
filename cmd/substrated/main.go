@@ -248,6 +248,7 @@ func run() error {
 		engine.WithArchiveBytesPerSecond(cfg.ArchiveBytesPerSecond),
 		engine.WithRepositoryConnections(cfg.RepositoryConnections),
 		engine.WithOrphanCollection(cfg.OrphanGrace),
+		engine.WithTokenMaxAge(cfg.TokenMaxAge),
 		engine.WithTriggerLaneWorkers(cfg.TriggerLaneWorkers),
 		engine.WithChatTurnsPerPerson(cfg.ChatTurnsPerPerson),
 		engine.WithHealthFailingAfter(cfg.HealthFailingAfter),

@@ -935,6 +935,9 @@ func (ds *dataset) runAgent(ctx context.Context, ag *vocabulary.Agent, in agentI
 // On success the loop is in runningThreads and the caller must call run on
 // the returned context, which carries the spend admission.
 func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in agentInvocation) (_ context.Context, _ *agentLoop, err error) {
+	if err := ds.checkRunTokens(ctx); err != nil {
+		return nil, nil, err
+	}
 	if in.threadID != "" {
 		threadRow, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: in.threadID})
 		if err != nil {
@@ -1017,9 +1020,11 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 	// the thread title) tells the refused-key table what the vendor said.
 	client = &keyWatchClient{ds: ds, key: provider.key, inner: client}
 	if provider.operator != nil {
-		// Outermost, so every call the loop makes on this client (its turns,
-		// their retries, compaction and the thread title) reserves first.
+		// Every admitted call reserves before reaching the provider.
 		client = newOperatorLLMClient(ds, provider, client)
+	}
+	if ds.svc.tokenMaxAge > 0 {
+		client = tokenCheckedClient{ds: ds, inner: client}
 	}
 	if root {
 		in.tally = &agentTally{effects: map[string]int{}}
@@ -2780,6 +2785,9 @@ func formatBytes(n int) string {
 // a RESULT the model sees and steers around, never a delivery failure — only
 // the LLM transport itself fails the loop.
 func (l *agentLoop) dispatch(ctx context.Context, c *toolRun) (string, bool) {
+	if err := l.ds.checkRunTokens(ctx); err != nil {
+		return toolError(err.Error()), false
+	}
 	tool, args := c.tool, c.args
 	if l.reviewLocalCall(c) {
 		out, ok := l.dispatchApproval(ctx, c, tool.fn, args)

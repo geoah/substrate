@@ -95,7 +95,7 @@ func (ds *dataset) RecordAppBuild(ctx context.Context, packages map[string]int64
 // The repository write transaction serializes token check-ins and upgrades.
 // A catalog preview alone cannot enforce a hold across a concurrent check-in.
 func (t *txn) checkPublishedHolders(pkg string, version int64) error {
-	rows, err := t.tx.QueryContext(t.ctx, "SELECT id, props FROM records WHERE kind=$1 AND deleted_at IS NULL", kindToken)
+	rows, err := t.tx.QueryContext(t.ctx, "SELECT id, props, created_at FROM records WHERE kind=$1 AND deleted_at IS NULL", kindToken)
 	if err != nil {
 		return err
 	}
@@ -103,7 +103,7 @@ func (t *txn) checkPublishedHolders(pkg string, version int64) error {
 	for rows.Next() {
 		var info substrate.TokenInfo
 		var raw []byte
-		if err := rows.Scan(&info.ID, &raw); err != nil {
+		if err := rows.Scan(&info.ID, &raw, &info.Created); err != nil {
 			return err
 		}
 		var props struct {
@@ -113,7 +113,7 @@ func (t *txn) checkPublishedHolders(pkg string, version int64) error {
 		if err := json.Unmarshal(raw, &props); err != nil {
 			return err
 		}
-		if props.ExpiresAt != nil && !props.ExpiresAt.After(t.now) {
+		if exp := t.ds.svc.tokenExpiry(info.Created, props.ExpiresAt); exp != nil && !exp.After(t.now) {
 			continue
 		}
 		if err := readAppBuild(raw, &info); err != nil {

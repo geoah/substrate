@@ -115,6 +115,9 @@ type Config struct {
 	// `filter.orphaned` lists it, so the destructive half is something a
 	// deployment asks for by naming a window. A negative value is refused.
 	OrphanGrace time.Duration `envconfig:"SUBSTRATE_ORPHAN_GRACE" default:"0"`
+	// TokenMaxAge limits sign-ins and everything they mint or approve.
+	// A positive age also signs the person out everywhere on password change.
+	TokenMaxAge time.Duration `envconfig:"SUBSTRATE_TOKEN_MAX_AGE" default:"0"`
 
 	// TriggerInterval is the trigger dispatcher's tick: how often every
 	// repository is checked for a trigger due to run, so it bounds the delay
@@ -312,6 +315,9 @@ func (c Config) Validate() error {
 	}
 	if c.OrphanGrace < 0 {
 		return errors.New("SUBSTRATE_ORPHAN_GRACE must not be negative: unset or 0 collects no orphans, and a positive duration (168h) is the window a marked record waits out before the sweep takes it")
+	}
+	if c.TokenMaxAge < 0 {
+		return errors.New("SUBSTRATE_TOKEN_MAX_AGE must be a positive duration such as 12h, or 0 for no server limit")
 	}
 	if c.TriggerInterval <= 0 {
 		return fmt.Errorf("SUBSTRATE_TRIGGER_INTERVAL is %s: it is how often the trigger dispatcher checks every repository for a delivery due, and it must be a positive duration (5s is the default)", c.TriggerInterval)

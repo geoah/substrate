@@ -114,6 +114,7 @@ type options struct {
 	// mark before the sweep may collect it (WithOrphanCollection). Zero or
 	// less is the default: the mark is made, nothing is collected.
 	orphanGrace time.Duration
+	tokenMaxAge time.Duration
 	// laneWorkers is how many schedule fires one pass runs at once
 	// (WithTriggerLaneWorkers); scheduleLaneWorkers when zero.
 	laneWorkers int
@@ -456,6 +457,14 @@ func WithOrphanCollection(grace time.Duration) Option {
 	return func(o *options) { o.orphanGrace = grace }
 }
 
+// WithTokenMaxAge sets the maximum age of every bearer, including existing
+// ones. A positive age also bounds delegation by the approving token's
+// deadline and ends all of a person's tokens when they change their password.
+// Zero keeps the defaults of decisions 0143 and 0272.
+func WithTokenMaxAge(age time.Duration) Option {
+	return func(o *options) { o.tokenMaxAge = age }
+}
+
 // WithTriggerLaneWorkers sets how many due schedule fires one repository's
 // dispatcher pass runs at once, each of a different trigger
 // (SUBSTRATE_TRIGGER_LANE_WORKERS, decision 0150). Zero, or not given, is
@@ -724,6 +733,7 @@ type service struct {
 	// orphanGrace is the sweep's orphan-collection window; zero or less
 	// collects nothing (orphans.go collectOrphans).
 	orphanGrace time.Duration
+	tokenMaxAge time.Duration
 	// laneWorkers is how many schedule fires one pass's schedule lane runs
 	// at once (functions.go scheduleLane).
 	laneWorkers int
@@ -1096,6 +1106,9 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 	for _, fn := range opts {
 		fn(&o)
 	}
+	if o.tokenMaxAge < 0 {
+		return nil, errors.New("substrate/engine: token maximum age must not be negative")
+	}
 	reg := o.registry
 	var shippedRecords []vocabulary.ShippedRecord
 	switch {
@@ -1288,6 +1301,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 
 		conversionCeiling:  o.conversionCeiling,
 		orphanGrace:        o.orphanGrace,
+		tokenMaxAge:        o.tokenMaxAge,
 		healthFailingAfter: o.healthFailingAfter,
 		healthNow:          o.healthNow,
 		testNamesNow:       o.namesNow,

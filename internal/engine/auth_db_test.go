@@ -513,7 +513,7 @@ func TestChangePasswordKeepsTheSecondFactor(t *testing.T) {
 	user, _, secret := registerUser(t, svc, testdb.Repository(t))
 
 	const newPassword = "a-longer-passphrase-entirely"
-	if err := svc.ChangePassword(ctx, substrate.LoginInput{
+	if _, err := svc.ChangePassword(ctx, substrate.LoginInput{
 		Identity: testdb.Repository(t), Repository: testdb.Repository(t), Password: testPassword, TOTPCode: user.code(t),
 	}, newPassword); err != nil {
 		t.Fatalf("change password: %v", err)
@@ -523,7 +523,7 @@ func TestChangePasswordKeepsTheSecondFactor(t *testing.T) {
 	// A wrong current password cannot change it, whatever else is right. A
 	// refused attempt spends no code — nothing is consumed until both factors
 	// have already passed.
-	if err := svc.ChangePassword(ctx, substrate.LoginInput{
+	if _, err := svc.ChangePassword(ctx, substrate.LoginInput{
 		Identity: testdb.Repository(t), Repository: testdb.Repository(t), Password: testPassword, TOTPCode: "000000",
 	}, "yet-another-passphrase"); err == nil {
 		t.Fatal("the old password changed the credential")
@@ -766,7 +766,7 @@ func TestInsecureDisableTOTPTakesThePasswordAlone(t *testing.T) {
 	}); err == nil {
 		t.Fatal("a wrong password logged in: the password is the whole credential now")
 	}
-	if err := svc.ChangePassword(ctx, substrate.LoginInput{
+	if _, err := svc.ChangePassword(ctx, substrate.LoginInput{
 		Identity: testdb.Repository(t), Repository: testdb.Repository(t), Password: testPassword,
 	}, "a-second-correct-horse"); err != nil {
 		t.Fatalf("change the password without a code: %v", err)

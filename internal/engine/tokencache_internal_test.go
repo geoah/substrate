@@ -5,9 +5,24 @@ package engine
 // store.
 
 import (
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/geoah/substrate/internal/substrate"
 )
+
+func TestTokenMaxAgeStopsACachedTokenBeforeTheCacheTTL(t *testing.T) {
+	t.Parallel()
+	s := &service{tokenMaxAge: time.Hour}
+	now := nowUTC()
+	info := substrate.TokenInfo{Created: now.Add(-time.Hour)}
+	info.ExpiresAt = s.tokenExpiry(info.Created, nil)
+	s.tokens.put("cached", 0, tokenEntry{at: now.Add(-time.Second), info: info})
+	if _, _, err := s.cachedTokenByHash(t.Context(), "cached"); !errors.Is(err, substrate.ErrAuth) {
+		t.Fatalf("cached at the deadline: %v", err)
+	}
+}
 
 func TestALookupThatCrossesAFenceOrAnUnfenceIsNotKept(t *testing.T) {
 	now := time.Now()

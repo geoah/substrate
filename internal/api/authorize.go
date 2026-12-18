@@ -1237,7 +1237,7 @@ func (h *handler) postOAuthToken(w http.ResponseWriter, r *http.Request) {
 	})
 	if errors.Is(err, substrate.ErrAuth) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant",
-			"the sign-in that approved this app was revoked, or its owner signed out everywhere, since the approval; start again")
+			"the sign-in that approved this app expired or was revoked since the approval; start again")
 		return
 	}
 	if err != nil {
@@ -1258,8 +1258,14 @@ func (h *handler) postOAuthToken(w http.ResponseWriter, r *http.Request) {
 		Repository: ds.Repository().Authority, TokenID: info.ID,
 		AuthorizationDetails: grantedDetails(ctx, ds, c.Request.Issuer, ds.Repository().Authority, c.Approval.Details),
 	}
-	if c.Approval.Lifetime > 0 {
-		secs := int64(c.Approval.Lifetime / time.Second)
+	// The approving token or server may end the grant sooner, even when
+	// the owner chose "until revoked".
+	if info.ExpiresAt != nil {
+		remaining := c.Approval.Lifetime
+		if expiresAt == nil || info.ExpiresAt.Before(*expiresAt) {
+			remaining = info.ExpiresAt.Sub(h.now())
+		}
+		secs := max(0, int64(remaining/time.Second))
 		res.ExpiresIn = &secs
 	}
 	writeJSON(w, http.StatusOK, res)

@@ -130,9 +130,12 @@ prints the moment it lapses ([renaming a repository](auth.md#renaming-a-reposito
 
 `substratectl token create --label backup` mints a token for a script or a device and
 prints the secret exactly once; `--expires` takes a duration (`720h`) or an
-RFC 3339 instant. `token list` and `token revoke <id>` are metadata and one
-delete. A password or second-factor change goes through the console, which
-sends **no bearer token at all**: the
+RFC 3339 instant. On a server that
+[limits token lifetime](operations.md#limiting-token-lifetime), the new
+token ends no later than the one in your context. Use `token list` to check
+the effective expiry and `token revoke <id>` to revoke one token. A password
+or second-factor change goes through the console, which sends **no bearer
+token at all**: the
 [password-factor rule](auth.md#the-credential-and-the-password-factor-rule)
 refuses one as evidence.
 

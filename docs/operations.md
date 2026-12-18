@@ -188,6 +188,7 @@ boot.
 | `SUBSTRATE_REPOSITORY_CONNECTIONS` | `16`                            | The Postgres connections every repository of the process shares, however many repositories it has opened. One repository takes at most half of them, and never more than eight, so two busy repositories cannot take the whole pool. A process holds at most this cap plus 12 more: 4 for the admin pool, 5 for the maintenance pool, 2 for repository migrations running at once (each dials a connection of its own) and 1 for a commit-time catch-up after a foreign writer. The default therefore holds a process to 16 + 12 = 28. Keep the cap plus 12, for every process on the database, under the cluster's `max_connections`. At least 4; a lower value refuses the boot, naming the variable. |
 | `SUBSTRATE_ARCHIVE_BYTES_PER_SECOND` | `8388608`                       | The most bytes per second the process's archive passes copy, over every repository together ([the archive](#the-archive)). A pass encodes and checksums every line it copies, one core busy for as long as the bytes last, so the default, 8 MiB, keeps it under half a core on a four-core arm64 box, where the first pass over a 27 GB history takes about an hour; the passes also pause while any function or agent runs, whatever the cap, for at most 30 s at a time. `0` removes the cap; a negative value, or one above `0` and below `65536`, refuses the boot, naming the variable. |
 | `SUBSTRATE_CONVERSION_CEILING` | `10000`                                | The most live records one declaration change (a vocabulary apply, a provider upgrade, the boot upgrade) may rewrite in its transaction ([vocabulary evolution](vocabulary.md#backfilling-and-remapping)). A plan above it is refused and the previews list the refusal; `0` removes the ceiling. |
+| `SUBSTRATE_TOKEN_MAX_AGE` | `0` (no server limit) | A positive duration such as `12h` limits existing and new bearer tokens, bounds delegation by the approving token's deadline and signs the person out everywhere on password change. A negative or malformed duration refuses startup. See [limiting token lifetime](#limiting-token-lifetime). |
 | `SUBSTRATE_ORPHAN_GRACE`       | — (unset: nothing is collected)        | Turns the GC sweep's **orphan collection** on, and sets the window a marked record waits out first (`168h`, `720h`). A mapping target with no live source, nothing above the machine tier holding a property, and nothing live pointing at it is tombstoned once its mark is older than this. Unset or `0` collects nothing, which is the default: the mark is derived either way and `filter.orphaned` lists it. See [collecting orphaned mapping targets](#collecting-orphaned-mapping-targets). |
 | `SUBSTRATE_TRIGGER_INTERVAL`   | `5s`                                   | How often the trigger dispatcher checks every repository for a delivery due, so the longest a record write waits for the trigger it fires. Each tick lists the repositories and runs one pass per idle repository, at most eight passes at once; a host with many repositories may want a slower tick, a test suite that waits on deliveries a faster one. Zero or negative refuses the boot, naming the variable. |
 | `SUBSTRATE_TRIGGER_LANE_WORKERS` | `4`                                  | How many due schedule fires one repository's dispatcher pass runs at once, each of a different trigger, so syncs due at the same minute start together instead of one after another. Every delivery the dispatcher runs also holds one of 16 process-wide slots, so raising this does not raise what the process runs at once ([what happens at boot](#what-happens-at-boot)). `1` fires one schedule at a time; below `1` or above `16` refuses the boot, naming the variable. |
@@ -219,6 +220,36 @@ boot.
 `SUBSTRATE_CREDENTIAL_KEY` is the one that must be backed up apart from the
 archive: without it, sealed material is unreadable
 ([backups](#backups)).
+
+### Limiting token lifetime
+
+For a server that requires periodic sign-in, set `SUBSTRATE_TOKEN_MAX_AGE`
+in the server process environment. Choose the longest interval you allow
+between sign-ins. For example, `12h` gives a sign-in at 09:00 until 21:00.
+A script token or app approved at 20:00 has at most one hour left. An
+earlier expiry still wins. Use does not extend the deadline.
+
+1. Tell users when the change takes effect. Check that they can sign in
+   again and plan to replace script and assistant tokens and reapprove
+   apps. This applies to CLI contexts, browsers and native apps alike.
+2. Set `SUBSTRATE_TOKEN_MAX_AGE=12h` (or your chosen duration) and restart
+   the server. Existing tokens count from **their original creation time**.
+   Older ones can stop working immediately. Each token issued before rollout
+   is assessed independently. For a clean cutover, have each person run
+   `substratectl logout --everywhere` with their current factors.
+3. Sign in again. Check `expiresAt` in the sign-in response or `GET /tokens`
+   and reissue the credentials you need. After a password change, expect
+   every session of that person to end. If the server reports an incomplete
+   sign-out, follow the response and [sign out everywhere](auth.md#signing-out-everywhere)
+   again. After an operator's `user reset`, do this separately with the new
+   factors. Revoke outside provider access with the provider if needed.
+
+**Before raising or removing the limit**, revoke any older tokens you want
+to keep inactive. The server applies the age limit on read, so relaxing it
+can make an unrevoked token usable again up to its stored expiry, or
+indefinitely if it had none. New tokens store their deadline at mint.
+Setting the variable to `0` or unsetting it and restarting restores the
+default policy. It leaves stored deadlines and revocations intact.
 
 ## The repository directory
 

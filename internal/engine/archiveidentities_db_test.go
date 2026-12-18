@@ -42,7 +42,7 @@ func mustArchivePass(t *testing.T, ds substrate.Dataset) {
 // changePassword moves u's password on, proving the factors it has.
 func changePassword(t *testing.T, svc substrate.Service, u *authUser, to string) {
 	t.Helper()
-	if err := svc.ChangePassword(context.Background(), substrate.LoginInput{
+	if _, err := svc.ChangePassword(context.Background(), substrate.LoginInput{
 		Identity: u.repository, Password: u.password, TOTPCode: u.code(t),
 	}, to); err != nil {
 		t.Fatalf("change the password of %s: %v", u.repository, err)

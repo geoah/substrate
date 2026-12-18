@@ -344,28 +344,28 @@ func (h *handler) postPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := substrate.LoginInput{Identity: identity, Password: req.Password, TOTPCode: req.TOTPCode}
+	var signedOut *int
+	var err error
 	if req.SignOutEverywhere {
 		if req.NewPassword == "" {
 			writeError(w, http.StatusUnprocessableEntity, codeValidation, "newPassword is required")
 			return
 		}
-		ended, err := h.svc.SignOutEverywhere(r.Context(), in, req.NewPassword)
-		if errors.Is(err, substrate.ErrSignOutIncomplete) {
-			writeSignOutIncomplete(w, r, err)
-			return
-		}
-		if err != nil {
-			writeAuthFailure(w, r, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, substrate.SessionCredential{Identity: identity, SignedOut: &ended})
+		var ended int
+		ended, err = h.svc.SignOutEverywhere(r.Context(), in, req.NewPassword)
+		signedOut = &ended
+	} else {
+		signedOut, err = h.svc.ChangePassword(r.Context(), in, req.NewPassword)
+	}
+	if errors.Is(err, substrate.ErrSignOutIncomplete) {
+		writeSignOutIncomplete(w, r, err)
 		return
 	}
-	if err := h.svc.ChangePassword(r.Context(), in, req.NewPassword); err != nil {
+	if err != nil {
 		writeAuthFailure(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, substrate.SessionCredential{Identity: identity})
+	writeJSON(w, http.StatusOK, substrate.SessionCredential{Identity: identity, SignedOut: signedOut})
 }
 
 // writeSignOutIncomplete answers a password change whose sign out everywhere

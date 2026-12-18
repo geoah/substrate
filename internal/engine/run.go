@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
+	"github.com/geoah/substrate/internal/llm"
 	"github.com/geoah/substrate/internal/reach"
 	"github.com/geoah/substrate/internal/scope"
 	"github.com/geoah/substrate/internal/substrate"
@@ -191,12 +193,37 @@ func runTokens(ctx context.Context) []string {
 	return out
 }
 
+// A detached turn can outlive its request. Its tools, approved calls and
+// background jobs may act without reading or writing a repository record.
+func (ds *dataset) checkRunTokens(ctx context.Context) error {
+	if ds.svc.tokenMaxAge == 0 {
+		return nil
+	}
+	_, err := ds.appGrants(ctx, ds.db, runTokens(ctx))
+	return err
+}
+
+// Check each model call, including a summary or title requested after the
+// original turn, before reserving spend or sending the conversation.
+type tokenCheckedClient struct {
+	ds    *dataset
+	inner llm.Client
+}
+
+func (c tokenCheckedClient) Complete(ctx context.Context, req llm.Request, onDelta func(llm.Delta)) (*llm.Result, error) {
+	if err := c.ds.checkRunTokens(ctx); err != nil {
+		return nil, err
+	}
+	return c.inner.Complete(ctx, req, onDelta)
+}
+
 // appGrants are the grants the tokens hold the work to, each read now. An
 // app's token (one naming a client or carrying scopes) caps the work at its
 // grant; one with full access, or an assistant's, caps nothing beyond the
 // code; a person's sign-in caps nothing, the person being held by their
-// roles. An app's token revoked, or a token gone, refuses the work, and a
-// read that fails is an error.
+// roles. A missing token or a revoked app token refuses the work. When
+// the operator limits token lifetime, every token must still be live,
+// including a person's sign-in.
 func (ds *dataset) appGrants(ctx context.Context, q dbx, tokens []string) ([]scope.Grant, error) {
 	if err := ds.svc.ruleFault("grant"); err != nil && len(tokens) > 0 {
 		return nil, fmt.Errorf("read the grants that hold the work: %w", err)
@@ -205,8 +232,10 @@ func (ds *dataset) appGrants(ctx context.Context, q dbx, tokens []string) ([]sco
 	for _, id := range tokens {
 		var raw []byte
 		var deleted bool
-		err := q.QueryRowContext(ctx, `SELECT props, deleted_at IS NOT NULL FROM records WHERE kind = $1 AND id = $2`,
-			kindToken, id).Scan(&raw, &deleted)
+		var created time.Time
+		var expires sql.NullString
+		err := q.QueryRowContext(ctx, `SELECT props, deleted_at IS NOT NULL, created_at, props->>'expiresAt'
+			FROM records WHERE kind = $1 AND id = $2`, kindToken, id).Scan(&raw, &deleted, &created, &expires)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("%w: %w: the token this work runs for is gone", substrate.ErrForbidden, substrate.ErrNotPermitted)
 		}
@@ -220,11 +249,16 @@ func (ds *dataset) appGrants(ctx context.Context, q dbx, tokens []string) ([]sco
 		if err := json.Unmarshal(raw, &props); err != nil {
 			return nil, fmt.Errorf("read the token this work runs for: %w", err)
 		}
-		if props.ClientID == "" && len(props.Scopes) == 0 {
+		if ds.svc.tokenMaxAge == 0 && props.ClientID == "" && len(props.Scopes) == 0 {
 			continue
 		}
 		if deleted {
-			return nil, fmt.Errorf("%w: %w: the app's token this work runs for was revoked", substrate.ErrForbidden, substrate.ErrNotPermitted)
+			return nil, fmt.Errorf("%w: %w: the token this work runs for was revoked", substrate.ErrForbidden, substrate.ErrNotPermitted)
+		}
+		if ds.svc.tokenMaxAge > 0 {
+			if _, err := ds.svc.checkedTokenExpiry(created, expires); err != nil {
+				return nil, fmt.Errorf("%w: %w: the token this work runs for has expired", substrate.ErrForbidden, substrate.ErrNotPermitted)
+			}
 		}
 		if len(props.Scopes) == 0 || scope.IsMCP(props.Scopes) {
 			continue
