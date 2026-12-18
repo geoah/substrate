@@ -87,6 +87,18 @@ func TestTheDetachedSitesGoThroughSpawn(t *testing.T) {
 	}
 }
 
+func TestOfflineOperatorDoesNotWarmRestoredFunctions(t *testing.T) {
+	var logs syncBuffer
+	s := backgroundService(&logs)
+	s.operator = true
+	s.stopBackground(time.Second)
+	ds := &dataset{svc: s, reg: registryWithOneFunction(t)}
+	ds.warmFunctions()
+	if strings.Contains(logs.String(), "warm functions") {
+		t.Fatal("an offline operator tried to prepare a restored function")
+	}
+}
+
 // unconnectedPool is a *sql.DB that never opens a connection: sql.Open only
 // parses the DSN, so Close is real and no database is needed.
 func unconnectedPool(t *testing.T) *sql.DB {

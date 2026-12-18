@@ -1222,9 +1222,9 @@ func (ds *dataset) prepareFunctions(ctx context.Context, reg *vocabulary.Registr
 // toolchain change, a corrupted cache) is a real outage in the making, so a
 // failure surfaces as an ERROR naming what will park, not a shrug.
 func (ds *dataset) warmFunctions() {
-	// A read-only process runs no function, so it starts no runner process
-	// and writes nothing to its cache (issue #828).
-	if ds.svc.readOnly {
+	// An offline operator can open every restored repository before its
+	// functions have been reviewed. Never prepare their bodies on that path.
+	if ds.svc.readOnly || ds.svc.operator {
 		return
 	}
 	fns := hostFunctionsRemoved(ds.registry().Functions())
