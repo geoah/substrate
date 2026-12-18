@@ -128,6 +128,30 @@ func wantWorkRefused(t *testing.T, ds *dataset, id string) {
 	}
 }
 
+func TestTokenMaxAgeIsOptInForAnExistingSchedule(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	ds := newRaceDataset(t)
+	past := nowUTC().Add(-time.Hour)
+	tok, secret, err := ds.MintToken(ctx, substrate.MintTokenInput{Label: "scheduled", ExpiresAt: &past})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ds.svc.Authenticate(ctx, secret); !errors.Is(err, substrate.ErrAuth) {
+		t.Fatalf("expired bearer: %v", err)
+	}
+	held := (holders{tokens: []string{tok.ID}}).value()
+	if err := ds.verifyScheduledHolders(ctx, held); err != nil {
+		t.Fatalf("pre-existing schedule without server policy: %v", err)
+	}
+	if _, err := ds.Delete(ctx, substrate.ActorPerson, kindToken, tok.ID, substrate.DeleteInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.verifyScheduledHolders(ctx, held); !errors.Is(err, substrate.ErrForbidden) {
+		t.Fatalf("revoked schedule without server policy: %v", err)
+	}
+}
+
 func TestTokenMaxAgeStopsCachedAndDeferredAccess(t *testing.T) {
 	t.Parallel()
 	ds := newRaceDataset(t, WithTokenMaxAge(time.Hour))

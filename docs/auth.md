@@ -446,11 +446,15 @@ New tokens also inherit the deadline of the token used to mint them or
 approve the app, including a full-access app or an assistant. Only a fresh
 sign-in starts a new interval. Revoking one token still ends just that token.
 
-Under this policy, an agent's reads, writes, tool calls and model requests
-also check the tokens the work carries, including after the request ends.
+Under this policy, scheduled actions and an agent's reads, writes, tool
+calls and model requests also check the tokens the work carries,
+including after the request ends.
 An expired or revoked token stops further work at those checks. Calls
 already sent can finish. Signing out leaves separately authorized provider
-connections in place.
+connections in place. With the policy off, an existing schedule keeps its
+authorization across sign-in expiry. Revoking its token still stops it.
+An expired bearer cannot start a new authenticated request under either
+setting.
 
 Present one on every request under `/api`:
 
