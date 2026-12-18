@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -700,4 +703,94 @@ func (t *txn) admitProviderRow(id string, props map[string]any) error {
 			substrate.ErrValidation, other, propEmbedModel)
 	}
 	return nil
+}
+
+// urlOrigin normalizes raw to scheme://[user@]host[:port], stripping default
+// ports (80 for http/ws, 443 for https/wss) and lowercasing scheme and host.
+// Empty inputs return "", and unparseable/hostless inputs return trimmed raw so
+// two non-empty invalid strings only match when identical.
+func urlOrigin(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return raw
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return raw
+	}
+	port := u.Port()
+	if (port == "80" && (scheme == "http" || scheme == "ws")) ||
+		(port == "443" && (scheme == "https" || scheme == "wss")) {
+		port = ""
+	}
+	authority := host
+	if port != "" {
+		authority = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		authority = "[" + host + "]"
+	}
+	if u.User != nil {
+		authority = u.User.String() + "@" + authority
+	}
+	return scheme + "://" + authority
+}
+
+// isFreshPropWrite reports whether this write's authored properties supplied a
+// fresh non-empty value for prop (as opposed to omitting it, clearing it,
+// sending <redacted>, or carrying back an existing sealed ref owned by this
+// record).
+func (t *txn) isFreshPropWrite(owner eref, written map[string]any, prop string) (bool, error) {
+	raw, ok := written[prop]
+	if !ok || raw == nil {
+		return false, nil
+	}
+	s, ok := raw.(string)
+	if !ok || s == "" {
+		return false, nil
+	}
+	carried, err := t.sealedRefOf(s, owner)
+	if err != nil {
+		return false, err
+	}
+	return !carried, nil
+}
+
+// clearProviderBindingOnEndpointChange clears carried sealed properties on
+// llm/provider when baseURL or liveBaseURL changes origin without a fresh
+// plaintext value in the same write, preventing redirection of a stored key
+// to a new endpoint.
+func (t *txn) clearProviderBindingOnEndpointChange(ty *vocabulary.Kind, owner eref, before, row *erow, written map[string]any, accepted []string, deleted map[string]bool) ([]string, error) {
+	if before == nil {
+		return accepted, nil
+	}
+	baseChanged := urlOrigin(propString(before, "baseURL")) != urlOrigin(propString(row, "baseURL"))
+	liveChanged := urlOrigin(propString(before, "liveBaseURL")) != urlOrigin(propString(row, "liveBaseURL"))
+	if !baseChanged && !liveChanged {
+		return accepted, nil
+	}
+	for _, name := range ty.PropOrder {
+		if !ty.Props[name].Secret() {
+			continue
+		}
+		fresh, err := t.isFreshPropWrite(owner, written, name)
+		if err != nil {
+			return nil, err
+		}
+		if fresh {
+			continue
+		}
+		if _, exists := row.Props[name]; exists {
+			delete(row.Props, name)
+			deleted[name] = true
+			if !slices.Contains(accepted, name) {
+				accepted = append(accepted, name)
+			}
+		}
+	}
+	return accepted, nil
 }
