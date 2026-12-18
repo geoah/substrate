@@ -26,8 +26,13 @@ import { returnAfterExpiry } from "@/lib/return-path"
 import { applySiteBranding, loadSite } from "@/lib/site"
 import { preventPinchZoom } from "@/lib/no-zoom"
 import { reloadOnStaleChunk } from "@/lib/stale-chunks"
+import { bootstrapNativeShell } from "@/lib/shell"
 import { SignedOut } from "@/pages/signed-out"
 import { router } from "@/router"
+
+// Fetch native shell info and any native-held session from the origin-gated
+// bridge before any session check or app mount runs.
+await bootstrapNativeShell()
 
 // A tab left open across a deploy asks for chunks the server no longer has;
 // one reload picks up the new build.

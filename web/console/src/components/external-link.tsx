@@ -7,6 +7,7 @@
 import type { AnchorHTMLAttributes, ReactNode } from "react"
 import { ExternalLinkIcon } from "lucide-react"
 
+import { safeExternalHref } from "@/lib/safe-url"
 import { cn } from "@/lib/utils"
 
 export function ExternalLink({
@@ -15,6 +16,7 @@ export function ExternalLink({
   className,
   iconClassName,
   nofollow = false,
+  allowRelative = false,
   ...rest
 }: {
   href: string
@@ -24,10 +26,24 @@ export function ExternalLink({
   /** A link a model or a web page chose, which the console vouches for
    * nothing about. */
   nofollow?: boolean
+  /** Allow a safe root-relative console path (`/providers/...`). */
+  allowRelative?: boolean
 } & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href" | "target" | "rel">) {
+  const safeHref = safeExternalHref(href, { allowRelative })
+  if (safeHref === null) {
+    return (
+      <span
+        title={rest.title}
+        data-unsafe-href=""
+        className={cn(className, "no-underline hover:no-underline")}
+      >
+        {children}
+      </span>
+    )
+  }
   return (
     <a
-      href={href}
+      href={safeHref}
       target="_blank"
       rel={nofollow ? "noopener noreferrer nofollow" : "noopener noreferrer"}
       className={className}

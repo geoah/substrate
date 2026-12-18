@@ -32,19 +32,23 @@ final class ConsoleController: NSObject, ObservableObject {
     var renamed: ((String?, String) -> Void)?
 
     private let schemeHandler: ConsoleSchemeHandler
+    private var session: Session?
     private var observations: [NSKeyValueObservation] = []
     /// Windows the page opened (`window.open`), held until they navigate
     /// somewhere the system browser should show instead.
     private var popups: [WKWebView] = []
     private var downloads: [WKDownload: URL] = [:]
+    var externalOpener: ((URL) -> Void)?
     #if DEBUG
     private var driver: DebugDriver?
     #endif
 
-    /// `session` is the app's sign-in to `server`, which the page reads and
-    /// keeps none of; nil where the console's own page signs in.
+    /// `session` is the app's sign-in to `server`, which the page reads from
+    /// the origin-gated `substrateShell` bridge and keeps none of; nil where
+    /// the console's own page signs in.
     init(server: URL, session: Session?) {
         self.server = server
+        self.session = session
         schemeHandler = ConsoleSchemeHandler(server: server)
 
         let config = WKWebViewConfiguration()
@@ -55,14 +59,12 @@ final class ConsoleController: NSObject, ObservableObject {
         config.dataDetectorTypes = []
         #endif
         let content = WKUserContentController()
-        content.addUserScript(
-            WKUserScript(
-                source: Self.shellScript(server: server, session: session), injectionTime: .atDocumentStart,
-                forMainFrameOnly: true))
         config.userContentController = content
 
         webView = WKWebView(frame: .zero, configuration: config)
+        #if DEBUG
         webView.isInspectable = true
+        #endif
         #if os(macOS)
         webView.allowsMagnification = true
         webView.setValue(false, forKey: "drawsBackground")
@@ -74,7 +76,7 @@ final class ConsoleController: NSObject, ObservableObject {
         #endif
         super.init()
 
-        content.add(WeakMessageHandler(self), name: "substrateShell")
+        content.addScriptMessageHandler(WeakReplyMessageHandler(self), contentWorld: .page, name: "substrateShell")
         webView.navigationDelegate = self
         webView.uiDelegate = self
         observations = [
@@ -99,13 +101,13 @@ final class ConsoleController: NSObject, ObservableObject {
         driver?.stop()
         #endif
         observations.removeAll()
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "substrateShell")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "substrateShell", contentWorld: .page)
         webView.stopLoading()
         schemeHandler.invalidate()
     }
 
-    /// What the page reads before any of its own script runs.
-    private static func shellScript(server: URL, session: Session?) -> String {
+    /// What the bundled console reads from the origin-gated native shell bridge.
+    static func shellInfo(server: URL, session: Session?) -> [String: Any] {
         #if os(macOS)
         let platform = "macos"
         #else
@@ -125,8 +127,7 @@ final class ConsoleController: NSObject, ObservableObject {
         if let session, let tokenID = session.tokenID {
             info["session"] = ["secret": session.secret, "repository": session.repository, "tokenId": tokenID]
         }
-        let json = String(data: try! JSONSerialization.data(withJSONObject: info, options: [.sortedKeys]), encoding: .utf8)!
-        return "window.substrateShell = Object.freeze(\(json));"
+        return info
     }
 
     // MARK: commands
@@ -142,7 +143,12 @@ final class ConsoleController: NSObject, ObservableObject {
     }
     #endif
 
-    fileprivate func openExternally(_ url: URL) {
+    func openExternally(_ url: URL) {
+        guard ConsoleNavigationPolicy.isAllowedExternalURL(url) else { return }
+        if let externalOpener {
+            externalOpener(url)
+            return
+        }
         #if os(macOS)
         NSWorkspace.shared.open(url)
         #else
@@ -150,32 +156,46 @@ final class ConsoleController: NSObject, ObservableObject {
         #endif
     }
 
-    fileprivate func received(_ message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+    private static func isBundledFrame(_ frame: WKFrameInfo) -> Bool {
+        guard frame.isMainFrame,
+            ConsoleNavigationPolicy.isBundledOrigin(
+                protocol: frame.securityOrigin.protocol,
+                host: frame.securityOrigin.host,
+                port: frame.securityOrigin.port),
+            let url = frame.request.url
+        else { return false }
+        return ConsoleNavigationPolicy.isBundledAppURL(url)
+    }
+
+    fileprivate func received(_ message: WKScriptMessage) -> (Any?, String?) {
+        guard message.webView === webView, Self.isBundledFrame(message.frameInfo) else {
+            return (nil, "forbidden")
+        }
+        guard let body = message.body as? [String: Any], let type = body["type"] as? String else {
+            return (nil, nil)
+        }
         switch type {
-        case "changeServer": picking = true
-        case "checkForUpdates": checkForUpdates?()
-        case "signedOut": signedOut?(body["tokenId"] as? String)
+        case "bootstrap":
+            return (Self.shellInfo(server: server, session: session), nil)
+        case "changeServer":
+            picking = true
+        case "checkForUpdates":
+            checkForUpdates?()
+        case "signedOut":
+            signedOut?(body["tokenId"] as? String)
         case "renamed":
             if let repository = body["repository"] as? String { renamed?(body["tokenId"] as? String, repository) }
-        default: break
+        default:
+            break
         }
+        return (nil, nil)
     }
 
     /// The sign-in the page reads at its next load, after the app changed it
-    /// in place, as a rename does: the script that runs before the page's
-    /// own carries it. The page in front keeps what it already read.
+    /// in place, as a rename does: the origin-gated bridge answers with it.
+    /// The page in front keeps what it already read.
     func updateSession(_ session: Session) {
-        let content = webView.configuration.userContentController
-        content.removeAllUserScripts()
-        content.addUserScript(
-            WKUserScript(
-                source: Self.shellScript(server: server, session: session), injectionTime: .atDocumentStart,
-                forMainFrameOnly: true))
-    }
-
-    fileprivate static func belongsInside(_ url: URL) -> Bool {
-        ["substrate", "about", "blob", "data"].contains(url.scheme?.lowercased() ?? "")
+        self.session = session
     }
 }
 
@@ -186,25 +206,57 @@ extension ConsoleController: WKNavigationDelegate {
         _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
         preferences: WKWebpagePreferences
     ) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
-        if action.shouldPerformDownload { return (.download, preferences) }
         guard let url = action.request.url else { return (.cancel, preferences) }
         if webView !== self.webView {
             // A window the page opened: whatever it is sent to is the system
             // browser's to show (the OAuth consent page, above all).
-            if Self.belongsInside(url) { return (.allow, preferences) }
+            switch ConsoleNavigationPolicy.decidePopupNavigation(url: url) {
+            case .allow:
+                return (.allow, preferences)
+            case .openExternally:
+                openExternally(url)
+                popups.removeAll { $0 === webView }
+                return (.cancel, preferences)
+            case .download, .cancel:
+                popups.removeAll { $0 === webView }
+                return (.cancel, preferences)
+            }
+        }
+        let isMainFrame = action.targetFrame?.isMainFrame ?? false
+        let sourceIsBundled = Self.isBundledFrame(action.sourceFrame)
+        switch ConsoleNavigationPolicy.decideMainNavigation(
+            url: url,
+            isMainFrame: isMainFrame,
+            shouldPerformDownload: action.shouldPerformDownload,
+            sourceIsBundled: sourceIsBundled)
+        {
+        case .allow:
+            return (.allow, preferences)
+        case .download:
+            return (.download, preferences)
+        case .openExternally:
             openExternally(url)
-            popups.removeAll { $0 === webView }
+            return (.cancel, preferences)
+        case .cancel:
             return (.cancel, preferences)
         }
-        if Self.belongsInside(url) { return (.allow, preferences) }
-        openExternally(url)
-        return (.cancel, preferences)
     }
 
     func webView(
         _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse
     ) async -> WKNavigationResponsePolicy {
-        response.canShowMIMEType ? .allow : .download
+        switch ConsoleNavigationPolicy.decideResponse(
+            url: response.response.url,
+            isMainWebView: webView === self.webView,
+            canShowMIMEType: response.canShowMIMEType)
+        {
+        case .allow:
+            return .allow
+        case .download:
+            return .download
+        case .openExternally, .cancel:
+            return .cancel
+        }
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -227,18 +279,24 @@ extension ConsoleController: WKUIDelegate {
         _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
         for action: WKNavigationAction, windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if let url = action.request.url, !Self.belongsInside(url) {
-            openExternally(url)
+        guard webView === self.webView else { return nil }
+        let sourceIsBundled = Self.isBundledFrame(action.sourceFrame)
+        switch ConsoleNavigationPolicy.decideNewWindow(url: action.request.url, sourceIsBundled: sourceIsBundled) {
+        case .openExternally:
+            if let url = action.request.url { openExternally(url) }
+            return nil
+        case .allow:
+            // `window.open("about:blank")` from a click, navigated once its
+            // address is known: the page gets a real window to hold, and the
+            // address goes to the browser when it arrives.
+            let popup = WKWebView(frame: .zero, configuration: configuration)
+            popup.navigationDelegate = self
+            popup.uiDelegate = self
+            popups.append(popup)
+            return popup
+        case .download, .cancel:
             return nil
         }
-        // `window.open("about:blank")` from a click, navigated once its
-        // address is known: the page gets a real window to hold, and the
-        // address goes to the browser when it arrives.
-        let popup = WKWebView(frame: .zero, configuration: configuration)
-        popup.navigationDelegate = self
-        popup.uiDelegate = self
-        popups.append(popup)
-        return popup
     }
 
     func webViewDidClose(_ webView: WKWebView) {
@@ -298,11 +356,22 @@ extension ConsoleController: WKDownloadDelegate {
 
 /// The content controller holds its handlers strongly; this keeps it from
 /// holding the controller that owns the web view that owns it.
-private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
+private final class WeakReplyMessageHandler: NSObject, WKScriptMessageHandlerWithReply {
     weak var target: ConsoleController?
     init(_ target: ConsoleController) { self.target = target }
 
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        MainActor.assumeIsolated { target?.received(message) }
+    func userContentController(
+        _ controller: WKUserContentController,
+        didReceive message: WKScriptMessage,
+        replyHandler: @MainActor @escaping (Any?, String?) -> Void
+    ) {
+        MainActor.assumeIsolated {
+            guard let target else {
+                replyHandler(nil, "closed")
+                return
+            }
+            let (value, error) = target.received(message)
+            replyHandler(value, error)
+        }
     }
 }

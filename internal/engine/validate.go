@@ -27,6 +27,18 @@ var rePhone = regexp.MustCompile(`^\+[1-9]\d{1,14}$`)
 
 var reDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// disallowedURLSchemes are URI schemes a `url` property refuses: they carry
+// executable script, inline documents, or local filesystem/object-URL handles
+// rather than a safe address. Legitimate non-HTTP URI schemes (mailto, tel,
+// s3, slack, etc.) remain accepted.
+var disallowedURLSchemes = map[string]bool{
+	"javascript": true,
+	"vbscript":   true,
+	"data":       true,
+	"file":       true,
+	"blob":       true,
+}
+
 // coerceProps validates a write's properties against the type and returns
 // them in their stored (JSON-safe, normalised) form. A nil value is a
 // delete marker and passes through.
@@ -554,6 +566,9 @@ func (c coercer) scalar(p *vocabulary.Property, v any) (any, error) {
 		u, err := url.Parse(s)
 		if err != nil || !u.IsAbs() {
 			return nil, fmt.Errorf("expected an absolute URL")
+		}
+		if scheme := strings.ToLower(u.Scheme); disallowedURLSchemes[scheme] {
+			return nil, fmt.Errorf("disallowed URL scheme %q", scheme)
 		}
 	case vocabulary.DatatypePhone:
 		if !rePhone.MatchString(s) {

@@ -555,6 +555,7 @@ export function SetupRow({
             {kept}{" "}
             <ExternalLink
               href={packagePage(row.package.id)}
+              allowRelative
               className="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
             >
               Open its page
@@ -569,6 +570,7 @@ export function SetupRow({
             {fix && (
               <ExternalLink
                 href={fix}
+                allowRelative
                 className="inline-flex w-fit items-center gap-1 text-primary underline-offset-4 hover:underline"
               >
                 Fix this in the console

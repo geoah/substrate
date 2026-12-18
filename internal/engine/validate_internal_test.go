@@ -457,3 +457,42 @@ func TestCoercePropsRefusesTextNoRowStores(t *testing.T) {
 		t.Fatalf("ordinary multibyte text is refused: %v", err)
 	}
 }
+
+func TestCoerceURLRefusesDangerousSchemes(t *testing.T) {
+	p := &vocabulary.Property{Name: "url", Datatype: vocabulary.DatatypeURL}
+	for _, valid := range []string{
+		"https://example.com/a",
+		"http://localhost:8080/x",
+		"mailto:ada@example.com",
+		"tel:+12025550123",
+		"s3://bucket/key",
+		"slack://channel?id=123",
+	} {
+		got, err := coerceScalar(p, valid)
+		if err != nil {
+			t.Fatalf("coerceScalar(%q) unexpected error: %v", valid, err)
+		}
+		if got != valid {
+			t.Fatalf("coerceScalar(%q) = %v, want %q", valid, got, valid)
+		}
+	}
+
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"javascript:alert(1)", "disallowed URL scheme"},
+		{"JavaScript:alert(1)", "disallowed URL scheme"},
+		{"vbscript:msgbox(1)", "disallowed URL scheme"},
+		{"data:text/html,<script>alert(1)</script>", "disallowed URL scheme"},
+		{"DATA:text/plain,hi", "disallowed URL scheme"},
+		{"file:///etc/passwd", "disallowed URL scheme"},
+		{"blob:https://example.com/123", "disallowed URL scheme"},
+		{"/relative/path", "expected an absolute URL"},
+		{"not a url", "expected an absolute URL"},
+	} {
+		if _, err := coerceScalar(p, tc.in); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("coerceScalar(%q) = %v, want error containing %q", tc.in, err, tc.want)
+		}
+	}
+}
