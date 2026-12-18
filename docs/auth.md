@@ -344,8 +344,8 @@ The credential changes below answer a missing code the same way.
 ## Server release notes
 
 When you open the signed-in console after an upgrade, **What’s new in
-Substrate** lists the additions and fixes since the last version you
-acknowledged. **OK** saves that version for your identity across devices
+Substrate** combines all updates since your last acknowledgement under
+**Added** and **Fixed**. **OK** saves the displayed version across devices
 and repositories. Closing the dialog leaves the notes unread. Existing
 accounts start at v0.140.1. A new account starts at the release it joined.
 

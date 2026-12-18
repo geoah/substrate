@@ -21,7 +21,7 @@ var (
 	// A release tag, or the last tag in the latest image's git describe.
 	serverTag      = regexp.MustCompile(`^v?([0-9]+\.[0-9]+\.[0-9]+)(-[0-9]+-g[0-9a-f]+)?$`)
 	releaseHeading = regexp.MustCompile(`^## \[([0-9]+\.[0-9]+\.[0-9]+)\]\([^)]*\) \(([0-9-]+)\)$`)
-	changeLinks    = regexp.MustCompile(`( \(\[(#[0-9]+|[a-f0-9]+)\]\(https://github.com/[^)]+\)\))+$`)
+	changeLinks    = regexp.MustCompile(`( \(\[(#[0-9]+|[a-f0-9]+)\]\(https://github\.com/[^)]+\)\))+$`)
 )
 
 // ReadReleaseNotes reads the release-please file shipped with the console

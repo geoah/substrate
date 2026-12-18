@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -17,10 +18,16 @@ const notes: ReleaseNotes = {
   since: "0.140.1",
   through: "0.145.0",
   releases: [
-    { version: "0.144.0", date: "2026-12-20", added: ["Search in chats"] },
+    {
+      version: "0.144.0",
+      date: "2026-12-20",
+      added: ["Search in chats"],
+      fixed: ["Keep your place"],
+    },
     {
       version: "0.141.0",
       date: "2026-12-18",
+      added: ["Pin favorites"],
       fixed: ["Keep the sidebar open"],
     },
   ],
@@ -49,17 +56,26 @@ afterEach(() => {
 })
 
 describe("server updates", () => {
-  it("groups skipped releases and only acknowledges the displayed range on OK", async () => {
+  it("combines releases by category and only acknowledges the displayed range on OK", async () => {
     const { fetch } = mount()
     await screen.findByRole("dialog", { name: "What’s new in Substrate" })
     expect(screen.getByText(/from v0.140.1 to v0.145.0/)).toBeTruthy()
+    const region = within(screen.getByRole("region", { name: "Release notes" }))
+    expect(region.getAllByRole("heading").map((h) => h.textContent)).toEqual([
+      "Added",
+      "Fixed",
+    ])
+    expect(region.queryByText(/0\.14/)).toBeNull()
     expect(
-      screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)
-    ).toEqual(["v0.144.0", "v0.141.0"])
-    expect(screen.getByText("Added")).toBeTruthy()
-    expect(screen.getByText("Fixed")).toBeTruthy()
-    expect(screen.getByText("Search in chats")).toBeTruthy()
-    expect(screen.getByText("Keep the sidebar open")).toBeTruthy()
+      region.getAllByRole("list").map((list) =>
+        within(list)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent)
+      )
+    ).toEqual([
+      ["Search in chats", "Pin favorites"],
+      ["Keep your place", "Keep the sidebar open"],
+    ])
     expect(fetch).toHaveBeenCalledTimes(1)
     fetch.mockResolvedValueOnce(new Response(null, { status: 204 }))
     fireEvent.click(screen.getByRole("button", { name: "OK" }))

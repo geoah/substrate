@@ -55,24 +55,14 @@ export function ReleaseNotesDialog() {
           tabIndex={0}
           className="min-h-0 divide-y overflow-y-auto overscroll-contain px-5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         >
-          {data.releases.map((release) => (
-            <section key={release.version} className="space-y-3 py-5">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 className="text-base font-semibold">v{release.version}</h3>
-                <time
-                  className="text-xs text-muted-foreground"
-                  dateTime={release.date}
-                >
-                  {new Date(release.date).toLocaleDateString(undefined, {
-                    dateStyle: "medium",
-                    timeZone: "UTC",
-                  })}
-                </time>
-              </div>
-              <ChangeList title="Added" items={release.added} />
-              <ChangeList title="Fixed" items={release.fixed} />
-            </section>
-          ))}
+          <ChangeList
+            title="Added"
+            items={data.releases.flatMap((release) => release.added ?? [])}
+          />
+          <ChangeList
+            title="Fixed"
+            items={data.releases.flatMap((release) => release.fixed ?? [])}
+          />
         </div>
         <DialogFooter className="m-0 shrink-0 sm:items-center">
           {save.isError && (
@@ -100,16 +90,16 @@ export function ReleaseNotesDialog() {
   )
 }
 
-function ChangeList({ title, items }: { title: string; items?: string[] }) {
-  if (!items?.length) return null
+function ChangeList({ title, items }: { title: string; items: string[] }) {
+  if (!items.length) return null
   return (
-    <div>
-      <h4 className="mb-1 font-medium text-muted-foreground">{title}</h4>
+    <section className="py-4">
+      <h3 className="mb-2 text-base font-semibold">{title}</h3>
       <ul className="list-disc space-y-1.5 pl-5 leading-relaxed wrap-anywhere marker:text-muted-foreground">
         {items.map((item, index) => (
           <li key={index}>{item}</li>
         ))}
       </ul>
-    </div>
+    </section>
   )
 }
