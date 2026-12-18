@@ -100,6 +100,9 @@ type Config struct {
 	// checks. It changes no verification: refusing is the service's job either
 	// way.
 	TOTPDisabled bool
+	// RequireWebhookAuth keeps webhook credentials out of URLs. The
+	// service also checks the trigger and each request before delivery.
+	RequireWebhookAuth bool
 	// OperatorDefaults says the server booted with an operator defaults file
 	// (SUBSTRATE_OPERATOR_DEFAULTS, decision 0235), so discovery lists the
 	// `operatorDefaults` feature and a client knows to ask for the read.
@@ -176,10 +179,11 @@ type handler struct {
 	// personRate paces each person's requests once their token is read
 	// (personrate.go), and ownTokenRate the requests a person sends with a
 	// token of their own to manage their tokens, which no app's reaches.
-	personRate   *personRate
-	ownTokenRate *personRate
-	inviteCode   string
-	totpDisabled bool
+	personRate         *personRate
+	ownTokenRate       *personRate
+	inviteCode         string
+	totpDisabled       bool
+	requireWebhookAuth bool
 	// operatorDefaults lists the operator defaults read in discovery.
 	operatorDefaults bool
 	// pushOff and pushDocs are push's switch and its authority reader
@@ -266,6 +270,7 @@ func New(cfg Config) http.Handler {
 		checkTurns:   newCheckTurns(maxCheckPlans),
 		voiceTickets: newVoiceTicketStore(now),
 	}
+	h.requireWebhookAuth = cfg.RequireWebhookAuth
 	h.operatorDefaults = cfg.OperatorDefaults
 	h.pushOff, h.pushDocs = cfg.PushOff, cfg.PushDocuments
 	if h.packages == nil && cfg.Catalog != nil {

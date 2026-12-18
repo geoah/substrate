@@ -510,6 +510,42 @@ func putHookTrigger(t *testing.T, ds substrate.Dataset, id, fn string, source ma
 	})
 }
 
+func TestRequiredWebhookAuthBlocksAnOldFunctionDelivery(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, _, dsn, root, _ := newHeldHookDataset(t, true)
+	repo := testdb.Repository(t)
+	req := jsonHook(`{"n":"held"}`, "held")
+	fid, err := engine.ReceiveWebhookHeld(ctx, svc, repo, "hook-held", "", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	svc = reopenWith(t, dsn, root, engine.WithRequiredWebhookAuth(true), engine.WithTestInvokeHook(func(fn string) {
+		if strings.HasSuffix(fn, "/hookhold") {
+			calls.Add(1)
+		}
+	}))
+	ds, err := svc.Dataset(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putHookTrigger(t, ds, "hook-held", "hookhold", webhookSource(hookKey, "x-github-event"))
+	row := failuresByFire(t, ds, "hook-held")[fid]
+	if _, err := ds.RetryTriggerFailure(ctx, "hook-held", row.ID); !errors.Is(err, substrate.ErrParked) || !strings.Contains(err.Error(), "proof of authentication") {
+		t.Fatalf("retry under a protected trigger: %v", err)
+	}
+	if calls.Load() != 0 {
+		t.Fatal("the old request reached the function")
+	}
+	if _, err := engine.ReceiveWebhookSync(ctx, svc, repo, "hook-held", hookKey, req); err != nil || calls.Load() != 1 {
+		t.Fatalf("fresh keyed request: %v, calls = %d", err, calls.Load())
+	}
+}
+
 // keptSignatureSource is a webhook arm that keeps the signature headers, so a
 // request stored under it holds what a later declaration checks. signed adds
 // that declaration under the hookSecretID record, with maxSkew skew.

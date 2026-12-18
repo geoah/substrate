@@ -249,6 +249,7 @@ func run() error {
 		engine.WithRepositoryConnections(cfg.RepositoryConnections),
 		engine.WithOrphanCollection(cfg.OrphanGrace),
 		engine.WithTriggerLaneWorkers(cfg.TriggerLaneWorkers),
+		engine.WithRequiredWebhookAuth(cfg.RequireWebhookAuth),
 		engine.WithChatTurnsPerPerson(cfg.ChatTurnsPerPerson),
 		engine.WithHealthFailingAfter(cfg.HealthFailingAfter),
 	}
@@ -448,6 +449,7 @@ func run() error {
 		Metrics:          cfg.Metrics,
 		Draining:         draining,
 
+		RequireWebhookAuth:    cfg.RequireWebhookAuth,
 		RequestsPerPerson:     cfg.RequestsPerPerson,
 		RequestBurstPerPerson: cfg.RequestBurstPerPerson,
 	})

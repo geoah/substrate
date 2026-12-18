@@ -1372,7 +1372,7 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 				return nil, err
 			}
 		}
-		if err := t.refuseOpenShippedWebhook(tr); err != nil {
+		if err := t.refuseOpenWebhook(tr); err != nil {
 			return nil, err
 		}
 	}
