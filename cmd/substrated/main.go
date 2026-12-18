@@ -249,6 +249,7 @@ func run() error {
 		engine.WithRepositoryConnections(cfg.RepositoryConnections),
 		engine.WithOrphanCollection(cfg.OrphanGrace),
 		engine.WithTriggerLaneWorkers(cfg.TriggerLaneWorkers),
+		engine.WithRequiredWebhookAuth(cfg.RequireWebhookAuth),
 		engine.WithChatTurnsPerPerson(cfg.ChatTurnsPerPerson),
 		engine.WithHealthFailingAfter(cfg.HealthFailingAfter),
 	}
@@ -434,6 +435,7 @@ func run() error {
 	handler := api.New(api.Config{
 		Service:          svc,
 		WebDir:           cfg.WebDir,
+		Releases:         api.ReadReleaseNotes(cfg.WebDir),
 		Site:             siteDir,
 		Catalog:          cat,
 		ConsoleURL:       cfg.ConsoleURL,
@@ -450,6 +452,7 @@ func run() error {
 		TrustedProxies:   trustedProxies,
 		AuthPeerLimits:   cfg.AuthPeerLimits,
 
+		RequireWebhookAuth:    cfg.RequireWebhookAuth,
 		RequestsPerPerson:     cfg.RequestsPerPerson,
 		RequestBurstPerPerson: cfg.RequestBurstPerPerson,
 	})

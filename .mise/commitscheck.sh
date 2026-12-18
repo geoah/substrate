@@ -19,7 +19,7 @@
 # steps, written for the person or agent who follows them literally.
 #
 # A release pull request (`chore(release): vX.Y.Z`, opened by release-please)
-# may touch CHANGELOG.md, the release-please manifest and the `extra-files`
+# may touch CHANGELOG.md, release-notes.json, the release-please manifest and the `extra-files`
 # release-please-config.json names, read from the base so a release pull
 # request cannot widen its own list, and nothing else: it is the one pull
 # request whose diff nobody reviews line by line.
@@ -92,13 +92,13 @@ if [ "$is_break" -eq 1 ] && [ "$has_steps" -eq 0 ]; then
 fi
 
 if [ -n "${PR_TITLE:-}" ] && [[ "$PR_TITLE" =~ $release_title ]]; then
-  allowed="$(printf '%s\n' CHANGELOG.md .release-please-manifest.json)"
+  allowed="$(printf '%s\n' CHANGELOG.md release-notes.json .release-please-manifest.json)"
   if config="$(git show "${base_commit}:release-please-config.json" 2>/dev/null)"; then
     allowed+=$'\n'"$(jq -r '.packages[]."extra-files"[]? | if type == "string" then . else .path end' <<<"$config")"
   fi
   extra="$(git diff --name-only "${base_commit}" HEAD | grep -vxF -f <(printf '%s\n' "$allowed") || true)"
   [ -z "$extra" ] ||
-    flag "a release pull request may change CHANGELOG.md, .release-please-manifest.json and the extra-files release-please-config.json names only; this one also changes: $(tr '\n' ' ' <<<"$extra")"
+    flag "a release pull request may change CHANGELOG.md, release-notes.json, .release-please-manifest.json and the extra-files release-please-config.json names only; this one also changes: $(tr '\n' ' ' <<<"$extra")"
 fi
 
 exit "$fail"

@@ -36,10 +36,11 @@ import (
 
 // identityRow is one `identities` row as stored: the factors still sealed.
 type identityRow struct {
-	ID       string
-	Name     string
-	DEK      []byte
-	DEKKeyID string
+	SeenRelease string
+	ID          string
+	Name        string
+	DEK         []byte
+	DEKKeyID    string
 	// Hash is the sealed password hash, the `password` column. Not a
 	// password-named field: CodeQL reads one as a password wherever its bytes
 	// go, an error naming a payload's framing byte included.
@@ -52,12 +53,12 @@ type identityRow struct {
 	CreatedAt time.Time
 }
 
-const identityColumns = `id, name, dek, dek_key_id, password, totp, updated_at, created_at`
+const identityColumns = `id, name, dek, dek_key_id, password, totp, updated_at, created_at, seen_release`
 
 func scanIdentity(scan func(dest ...any) error) (identityRow, error) {
 	var r identityRow
 	var keyID sql.NullString
-	if err := scan(&r.ID, &r.Name, &r.DEK, &keyID, &r.Hash, &r.TOTP, &r.UpdatedAt, &r.CreatedAt); err != nil {
+	if err := scan(&r.ID, &r.Name, &r.DEK, &keyID, &r.Hash, &r.TOTP, &r.UpdatedAt, &r.CreatedAt, &r.SeenRelease); err != nil {
 		return identityRow{}, err
 	}
 	r.DEKKeyID = keyID.String
@@ -174,10 +175,10 @@ func (s *service) identityMaterial(row identityRow) (authMaterial, error) {
 // refused as taken, whichever of two racing creations loses.
 func insertIdentity(ctx context.Context, q dbx, row *identityRow) error {
 	err := q.QueryRowContext(ctx, `
-		INSERT INTO identities (id, name, dek, dek_key_id, password, totp)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO identities (id, name, dek, dek_key_id, password, totp, seen_release)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING updated_at, created_at`,
-		row.ID, row.Name, row.DEK, nullString(row.DEKKeyID), row.Hash, row.TOTP).Scan(&row.UpdatedAt, &row.CreatedAt)
+		row.ID, row.Name, row.DEK, nullString(row.DEKKeyID), row.Hash, row.TOTP, row.SeenRelease).Scan(&row.UpdatedAt, &row.CreatedAt)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == sqlstateUniqueViolation && pgErr.ConstraintName == "identities_name_key" {
 		return errIdentityTaken(row.Name)
@@ -438,4 +439,28 @@ func (ds *dataset) loadPeople(ctx context.Context) error {
 		return fmt.Errorf("substrate/engine: open repository %s: read whether it is from before identities: %w", ds.info.ID, err)
 	}
 	return nil
+}
+
+// SeenRelease reads only the acknowledgement, without opening any repository.
+func (s *service) SeenRelease(ctx context.Context, id string) (string, error) {
+	var seen string
+	err := s.maint.QueryRowContext(ctx, `SELECT seen_release FROM identities WHERE id = $1`, id).Scan(&seen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", substrate.ErrNotFound
+	}
+	return seen, err
+}
+
+func (s *service) AcknowledgeRelease(ctx context.Context, id, version string) error {
+	return advanceSeenRelease(ctx, s.maint, id, version)
+}
+
+// Compare the three numbers atomically. An older tab can acknowledge the
+// release it displayed after another has already read a newer one. Never
+// move updated_at here: it versions the person's factors alone.
+func advanceSeenRelease(ctx context.Context, q dbx, id, version string) error {
+	_, err := q.ExecContext(ctx, `
+		UPDATE identities SET seen_release = $2
+		WHERE id = $1 AND string_to_array(seen_release, '.')::int[] < string_to_array($2, '.')::int[]`, id, version)
+	return err
 }

@@ -64,6 +64,8 @@ type Config struct {
 	Service substrate.Service
 	// WebDir is the built SPA served at /; empty disables static serving.
 	WebDir string
+	// Releases is the server's copy of the release notes, newest first.
+	Releases []substrate.ServerRelease
 	// Site is the deployer's site directory (SUBSTRATE_SITE_DIR): its files
 	// are served at /site/ and discovery announces its brand. Nil is no
 	// site, and /site/ is the console's like any other path.
@@ -100,6 +102,9 @@ type Config struct {
 	// checks. It changes no verification: refusing is the service's job either
 	// way.
 	TOTPDisabled bool
+	// RequireWebhookAuth keeps webhook credentials out of URLs. The
+	// service also checks the trigger and each request before delivery.
+	RequireWebhookAuth bool
 	// OperatorDefaults says the server booted with an operator defaults file
 	// (SUBSTRATE_OPERATOR_DEFAULTS, decision 0235), so discovery lists the
 	// `operatorDefaults` feature and a client knows to ask for the read.
@@ -173,6 +178,7 @@ type Config struct {
 }
 
 type handler struct {
+	releases []substrate.ServerRelease
 	svc      substrate.Service
 	now      func() time.Time
 	authRate *rateLimiter
@@ -182,10 +188,11 @@ type handler struct {
 	// personRate paces each person's requests once their token is read
 	// (personrate.go), and ownTokenRate the requests a person sends with a
 	// token of their own to manage their tokens, which no app's reaches.
-	personRate   *personRate
-	ownTokenRate *personRate
-	inviteCode   string
-	totpDisabled bool
+	personRate         *personRate
+	ownTokenRate       *personRate
+	inviteCode         string
+	totpDisabled       bool
+	requireWebhookAuth bool
 	// operatorDefaults lists the operator defaults read in discovery.
 	operatorDefaults bool
 	// pushOff and pushDocs are push's switch and its authority reader
@@ -250,6 +257,7 @@ func New(cfg Config) http.Handler {
 	}
 	h := &handler{
 		svc:          cfg.Service,
+		releases:     cfg.Releases,
 		now:          now,
 		authRate:     newRateLimiter(interval, now),
 		personRate:   newPersonRate(cfg.RequestsPerPerson, cfg.RequestBurstPerPerson, now),
@@ -275,6 +283,7 @@ func New(cfg Config) http.Handler {
 		authPeerLimits: cfg.AuthPeerLimits,
 		bearerRate:     newRateLimiter(interval, now),
 	}
+	h.requireWebhookAuth = cfg.RequireWebhookAuth
 	h.operatorDefaults = cfg.OperatorDefaults
 	h.pushOff, h.pushDocs = cfg.PushOff, cfg.PushDocuments
 	if h.packages == nil && cfg.Catalog != nil {
@@ -391,6 +400,8 @@ func New(cfg Config) http.Handler {
 			r.Post("/tokens", h.postMintToken)
 			r.Get("/tokens", h.getTokens)
 			r.Get("/identity", h.getIdentity)
+			r.Get("/identity/release-notes", h.getReleaseNotes)
+			r.Post("/identity/release-notes", h.postReleaseNotes)
 			r.Delete("/tokens/{id}", h.deleteToken)
 		})
 	})

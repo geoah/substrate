@@ -7,8 +7,8 @@ bundle. Without it, the Slack bundle's poll misses reactions and edits on
 messages older than a day; with it, those events reach the substrate within
 about a second.
 
-It is configured by environment variables alone: a Slack app-level token and
-the webhook URL. Any Slack app with Socket Mode on works.
+Supply the Slack app-level token, webhook URL and trigger key through the
+environment. Any Slack app with Socket Mode on works.
 
 ## What it does
 
@@ -54,7 +54,8 @@ accepted.
 | Variable                | Default  | Meaning                                         |
 | ----------------------- | -------- | ----------------------------------------------- |
 | `SLACK_APP_TOKEN`       | required | App-level token, `xapp-` prefix                 |
-| `SUBSTRATE_WEBHOOK_URL` | required | Full webhook URL, trigger key included          |
+| `SUBSTRATE_WEBHOOK_URL` | required | Webhook URL ending at the trigger id            |
+| `SUBSTRATE_WEBHOOK_KEY` | unset    | Trigger key sent as a bearer token              |
 | `LISTEN_ADDR`           | `:8080`  | Address for `/healthz` and `/metrics`           |
 | `BATCH_MAX_EVENTS`      | `200`    | Flush at this many events                       |
 | `BATCH_MAX_BYTES`       | `524288` | Flush before the body would pass this size      |
@@ -64,10 +65,13 @@ accepted.
 | `SHUTDOWN_WAIT`         | `5s`     | Wait for the socket and HTTP server on shutdown |
 | `DEBUG`                 | `false`  | Debug logs, including slack-go's own            |
 
-The webhook URL is
-`https://<server>/webhooks/<authority>/slack-live-events/<key>`, where the key
-is the one set on the trigger record (the slacklive README says how). The URL
-holds the key in its path, so the service never logs it: the startup line
+Set `SUBSTRATE_WEBHOOK_URL` to
+`https://<server>/webhooks/<authority>/slack-live-events` and
+`SUBSTRATE_WEBHOOK_KEY` to the key on the trigger record. The bridge sends
+`Authorization: Bearer <key>` and refuses redirects. Older configurations
+with the key in the URL still work under the server's default policy.
+[Required webhook authentication](../../docs/operations.md#webhook-authentication)
+refuses keys in URLs. The bridge never logs the URL. The startup line
 shows only the host, and POST errors have the URL stripped. `DEBUG=true`
 makes slack-go log every incoming frame, which includes message text.
 
@@ -108,7 +112,8 @@ and event subscriptions for what `slackevents` applies: `message.channels`,
 
 ```sh
 SLACK_APP_TOKEN=xapp-... \
-SUBSTRATE_WEBHOOK_URL=http://localhost:8080/webhooks/example.com/slack-live-events/<key> \
+SUBSTRATE_WEBHOOK_URL=http://localhost:8080/webhooks/example.com/slack-live-events \
+SUBSTRATE_WEBHOOK_KEY="$trigger_key" \
 LISTEN_ADDR=:8090 \
 go run ./cmd/slack-socket
 ```

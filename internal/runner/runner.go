@@ -54,6 +54,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/geoah/substrate/internal/sandbox"
 	"github.com/geoah/substrate/internal/strictjson"
@@ -1132,7 +1133,10 @@ func (p *proc) exchange(ctx context.Context, f frame, state *readState) (*respon
 					p.kill()
 					return nil, fmt.Errorf("runner: undecodable log frame from child: %w", err)
 				}
-				state.log(entry.Line)
+				if err := state.log(entry.Line); err != nil {
+					p.kill()
+					return nil, err
+				}
 				continue
 			}
 			if head.Kind == frameKindCall {
@@ -1229,16 +1233,29 @@ type readState struct {
 	refused []RefusedCursor
 }
 
-// log takes one line of the body's log off the wire and hands it on at once.
-// A nil state is a register roundtrip, which has no body running to log.
-func (s *readState) log(line string) {
+// Match host.py's Logs.add and Logs.close. The host clips ordinary lines
+// and sends one final count if it discarded any. Enforce the bounds here
+// too, before retaining a line or passing it to the backend.
+func (s *readState) log(line string) error {
+	const (
+		maxLines = 200
+		maxChars = 4096
+		suffix   = "...[truncated]"
+	)
 	if s == nil {
-		return
+		return errors.New("runner: unexpected log frame during registration")
+	}
+	if len(s.logs) >= maxLines+1 {
+		return errors.New("runner: too many log frames from child")
+	}
+	if len(line) > maxChars*utf8.UTFMax+len(suffix) || utf8.RuneCountInString(strings.TrimSuffix(line, suffix)) > maxChars {
+		return errors.New("runner: log line from child too long")
 	}
 	s.logs = append(s.logs, line)
 	if s.backend != nil {
 		s.backend.Log(line)
 	}
+	return nil
 }
 
 // serve answers one host call. Every failure becomes an error frame the body

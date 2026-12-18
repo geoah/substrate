@@ -46,6 +46,11 @@ type Service interface {
 	// open.
 	Identity(ctx context.Context, id string) (IdentityInfo, error)
 
+	// SeenRelease is the last server release whose notes this person
+	// acknowledged. AcknowledgeRelease only moves it forward.
+	SeenRelease(ctx context.Context, id string) (string, error)
+	AcknowledgeRelease(ctx context.Context, id, version string) error
+
 	// ChangePassword and the TOTP re-enrollment pair carry the
 	// password-factor rule: each takes BOTH current factors in
 	// its input, so a leaked bearer token can never rotate the account it
