@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -165,24 +164,19 @@ func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 		}
 	}
 
-	uvCache := filepath.Join(base, "uv-cache")
 	interpreter, err := pythonInterpreter(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var extraExec []string
 	if uv {
-		// Provision UNSANDBOXED and here, at registration: the resolve needs
-		// the network and writes uv's shared cache, and neither is something a
-		// body may do. What comes back is the interpreter of the script's
-		// environment, which is what actually runs the body.
-		interpreter, err = r.provisionUV(ctx, hostFile, work, uvCache, spec.timeout(), spec.Outside)
+		// A sibling of work, never beneath it. Only provisioning may write
+		// the environment, even for two installations of identical source.
+		uvCache := work + "-uv"
+		interpreter, err = r.provisionUV(ctx, work, uvCache, spec.timeout())
 		if err != nil {
 			return nil, err
 		}
-		// Read and execute, never write: the environment is shared with every
-		// other body that declared the same dependencies, so a writable grant
-		// would let one installation rewrite a module another imports.
 		extraExec = append(extraExec, uvCache)
 	}
 	// The interpreter's own tree, which is not under /usr on a dev box or a
@@ -224,7 +218,7 @@ func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 // --script`: `uv run` would be uv, in the invocation path, needing network and
 // write access to its cache on every start. Running the resolved interpreter
 // directly leaves uv entirely on the registration side of the boundary.
-func (r *Runner) provisionUV(ctx context.Context, hostFile, work, uvCache string, timeout time.Duration, outside bool) (string, error) {
+func (r *Runner) provisionUV(ctx context.Context, work, uvCache string, timeout time.Duration) (string, error) {
 	if timeout < uvProvisionTimeout {
 		timeout = uvProvisionTimeout
 	}
@@ -245,10 +239,36 @@ func (r *Runner) provisionUV(ctx context.Context, hostFile, work, uvCache string
 	// would otherwise fail the resolve too, and a uv that falls back to its own
 	// roots would trust a different set than the bodies it provisions.
 	env := childEnv(append([]string{"UV_CACHE_DIR=" + uvCache, "TMPDIR=" + tmpDir}, trustEnv(pctx)...)...)
-	uvBin, err2 := exec.LookPath("uv")
-	if err = err2; err != nil {
-		return "", fmt.Errorf("runner: uv is not on PATH: %w", err)
+	// The cache dir is created HERE, by the parent, because the confined
+	// resolve cannot make it: a Landlock rule names an existing path, and
+	// creating a directory needs the right on its PARENT, which uv is not
+	// granted. Granting the parent instead would hand the resolve every other
+	// installation's work dir.
+	if err := os.MkdirAll(uvCache, 0o700); err != nil {
+		return "", err
 	}
+	// Pin the interpreter rather than letting uv search PATH. PATH may hold a
+	// version manager's SHIM, which the resolve is not granted and which uv
+	// reports as a hard failure rather than skipping. This is the same reason
+	// the body execs a resolved interpreter instead of `python3`.
+	interpreter, err2 := pythonInterpreter(pctx)
+	if err = err2; err != nil {
+		return "", err
+	}
+	// Provisioning has network and cache write access. Never run package
+	// build hooks there, regardless of who declared the function.
+	// Both commands run in work. Their script argument is always the
+	// same literal name, independent of the installation's path.
+	sync := exec.CommandContext(pctx, "uv", "sync", "--quiet", "--no-build",
+		"--no-config", "--no-python-downloads", "--python", interpreter, "--script", "host.py")
+	find := exec.CommandContext(pctx, "uv", "python", "find", "--no-config", "--no-python-downloads", "--script", "host.py")
+	if sync.Err != nil {
+		return "", fmt.Errorf("runner: uv is not on PATH: %w", sync.Err)
+	}
+	if find.Err != nil || find.Path != sync.Path || !filepath.IsAbs(sync.Path) {
+		return "", fmt.Errorf("runner: uv needs a stable absolute path")
+	}
+	uvBin := sync.Path
 	// PATH may hold a SYMLINK into a different tree (mise's `.mise-bins/uv`
 	// is one), and Landlock checks the RESOLVED file: a grant derived from
 	// the symlink's directory denies the exec of what it points at. The grant
@@ -260,55 +280,39 @@ func (r *Runner) provisionUV(ctx context.Context, hostFile, work, uvCache string
 	if resolved, errLink := filepath.EvalSymlinks(uvBin); errLink == nil && filepath.Base(resolved) == "uv" {
 		uvBin = resolved
 	}
-	// The cache dir is created HERE, by the parent, because the confined
-	// resolve cannot make it: a Landlock rule names an existing path, and
-	// creating a directory needs the right on its PARENT, which uv is not
-	// granted. Granting the parent instead would hand the resolve every other
-	// installation's work dir.
-	if err := os.MkdirAll(uvCache, 0o755); err != nil {
-		return "", err
-	}
-	// Pin the interpreter rather than letting uv search PATH. PATH may hold a
-	// version manager's SHIM, which the resolve is not granted and which uv
-	// reports as a hard failure rather than skipping. This is the same reason
-	// the body execs a resolved interpreter instead of `python3`.
-	interpreter, err2 := pythonInterpreter(pctx)
-	if err = err2; err != nil {
-		return "", err
-	}
+	// The sandbox stub execs argv[0] directly. Pin both commands and
+	// their filesystem grant to the same absolute executable before
+	// either command runs.
+	sync.Path, sync.Args[0] = uvBin, uvBin
+	find.Path, find.Args[0] = uvBin, uvBin
 	policy := provisionPolicy(work, uvCache, uvBin, interpreter)
-
-	// The resolve runs third-party build backends, so it is confined like
-	// anything else that runs code we did not write.
-	args := []string{"sync", "--quiet", "--python", interpreter, "--script", hostFile}
-	if outside {
-		args = append(args, "--no-build")
-	}
-	sync := exec.CommandContext(pctx, uvBin, args...)
 	sync.Dir, sync.Env = work, env
 	if err := r.sandbox.Wrap(sync, policy); err != nil {
 		return "", err
 	}
-	var syncOut bytes.Buffer
+	syncOut := capBuf{cap: stderrCap}
 	sync.Stdout, sync.Stderr = &syncOut, &syncOut
 	if err := r.runGatedCmd(sync); err != nil {
-		return "", fmt.Errorf("runner: uv sync: %w\n%s", err, syncOut.Bytes())
+		return "", fmt.Errorf("runner: uv sync: %w\n%s", err, syncOut.tail())
 	}
 	// What comes back is the interpreter OF THE SCRIPT'S ENVIRONMENT, which is
 	// the venv uv just built, not the one pinned above.
-	find := exec.CommandContext(pctx, uvBin, "python", "find", "--script", hostFile)
 	find.Dir, find.Env = work, env
 	if err := r.sandbox.Wrap(find, policy); err != nil {
 		return "", err
 	}
-	var findOut, findErr bytes.Buffer
+	var findOut scriptOutput
+	findErr := capBuf{cap: stderrCap}
 	find.Stdout, find.Stderr = &findOut, &findErr
 	if err := r.runGatedCmd(find); err != nil {
-		return "", fmt.Errorf("runner: uv python find: %w\n%s", err, findErr.Bytes())
+		return "", fmt.Errorf("runner: uv python find: %w\n%s", err, findErr.tail())
 	}
-	venv := strings.TrimSpace(findOut.String())
-	if venv == "" {
-		return "", fmt.Errorf("runner: uv python find returned no interpreter")
+	venv := strings.TrimSpace(string(findOut.data))
+	// Check the path uv names, before resolving the venv's interpreter
+	// symlink. runtimeRoot grants its parent to the body.
+	rel, err := filepath.Rel(uvCache, venv)
+	if findOut.truncated || err != nil || !filepath.IsLocal(rel) || rel == "." {
+		return "", fmt.Errorf("runner: uv python find returned no interpreter in the installation cache")
 	}
 	return venv, nil
 }
@@ -340,7 +344,7 @@ func writeFileRO(path string, data []byte) error {
 	return os.Rename(tmpName, path)
 }
 
-// pyDir is the python scratch root: per-installation work dirs and uv's cache,
+// pyDir is the python scratch root: per-installation work dirs and uv caches,
 // stable across processes so a substrate restart reuses them.
 func (r *Runner) pyDir() (string, error) {
 	base, err := os.UserCacheDir()

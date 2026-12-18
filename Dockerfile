@@ -286,18 +286,10 @@ ENTRYPOINT ["/usr/local/bin/guest"]
 # the image must carry the language it runs: python3, the host every function
 # body is exec'd into.
 #
-# uv (the Astral installer/runner, a single static binary, from the uv stage
-# above) is the connector runtime: a Python function body that carries a
-# PEP 723 `# /// script` block declaring `dependencies` is executed via
-# `uv run`, which provisions a cached
-# venv with those deps and runs the body — so a connector can `import
-# googleapiclient` by declaring it inline, with NO pip in the base image and no
-# change to the fast dependency-free python host. uv resolves at provision time
-# (network); the cache lives under HOME. A dependency-free body never touches
-# uv. To warm first-run of common connectors, a build may optionally
-# pre-populate uv's cache with the common provider SDKs
-# (google-api-python-client, requests, …) via `uv cache` — a documented cache
-# warm, NOT a hard dependency: nothing in the base image imports them.
+# uv provisions prebuilt wheels for PEP 723 scripts at registration. Each
+# installation has its own environment and cache under HOME. The runner
+# invokes the environment's interpreter directly. A dependency-free body
+# needs only python3.
 #
 # `python3~3.14` holds the minor every function body runs on: an Alpine
 # refresh that moves python3 to another minor fails this build instead of
