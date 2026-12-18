@@ -233,23 +233,37 @@ describe("AccountRows", () => {
     })
   })
 
-  it("ends the local session after a mandatory TOTP credential change", async () => {
-    policy.totpRequired = true
-    fetchMock.mockResolvedValue(jsonResponse(200, { identity: "geoah" }))
-    renderRows()
-    const card = within(open("Change…", "Change your password"))
-    for (const [label, value] of [
-      ["Current password", "old-passphrase"],
-      ["Current code", "123456"],
-      ["New password", "hunter2hunter2"],
-      ["Confirm new password", "hunter2hunter2"],
-    ]) {
-      fireEvent.change(card.getByLabelText(label), { target: { value } })
+  it.each([
+    { reason: "mandatory TOTP", required: true, signedOut: undefined },
+    { reason: "server-enforced revocation", required: false, signedOut: 2 },
+  ])(
+    "ends the local session after a password change with $reason",
+    async ({ required, signedOut }) => {
+      navigate.mockReset()
+      policy.totpRequired = required
+      fetchMock.mockResolvedValue(
+        jsonResponse(200, { identity: "geoah", signedOut })
+      )
+      renderRows()
+      const card = within(open("Change…", "Change your password"))
+      for (const [label, value] of [
+        ["Current password", "old-passphrase"],
+        ["Current code", "123456"],
+        ["New password", "hunter2hunter2"],
+        ["Confirm new password", "hunter2hunter2"],
+      ]) {
+        fireEvent.change(card.getByLabelText(label), { target: { value } })
+      }
+      fireEvent.click(card.getByRole("button", { name: "Change password" }))
+      await waitFor(() => expect(getToken()).toBeNull())
+      expect(navigate).toHaveBeenCalledWith({
+        to: "/login",
+        replace: true,
+        reloadDocument: true,
+        ignoreBlocker: true,
+      })
     }
-    fireEvent.click(card.getByRole("button", { name: "Change password" }))
-    await waitFor(() => expect(getToken()).toBeNull())
-    expect(navigate).toHaveBeenCalledWith({ to: "/login", replace: true })
-  })
+  )
 
   it("asks no code to change the password of an account without a factor", () => {
     renderRows(false)

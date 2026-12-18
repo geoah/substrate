@@ -266,7 +266,7 @@ export function AccountRows({ afterName }: { afterName?: ReactNode } = {}) {
         description={
           totpRequired
             ? "Changing your password or replacing your authenticator signs you out on every device. Apps and scripts will need new tokens."
-            : `Changing it needs your current password${codeOwed ? " and a code" : ""}. Browsers, scripts and apps stay signed in unless you also sign out everywhere.`
+            : `Changing it needs your current password${codeOwed ? " and a code" : ""}. Your server may sign you out on all devices and revoke script and app access.`
         }
         control={
           <Button
@@ -809,7 +809,11 @@ function PasswordForm({
         next,
         offered && everywhere
       )
-      if (mandatory || (offered && everywhere)) {
+      if (
+        answer.signedOut !== undefined ||
+        mandatory ||
+        (offered && everywhere)
+      ) {
         signedOut(answer.signedOut)
         return
       }
