@@ -177,19 +177,7 @@ func (ds *dataset) functionAllowanceHold(ctx context.Context, fn *vocabulary.Fun
 	if err != nil || !paid {
 		return "", err
 	}
-	used, _, resets, err := ds.operatorSpendToday(ctx)
-	if err != nil {
-		return "", err
-	}
-	cents, err := ds.allowanceCents(ctx)
-	if err != nil {
-		return "", err
-	}
-	limit := float64(cents)
-	if used+price <= limit+allowanceEpsilon {
-		return "", nil
-	}
-	return ds.allowanceDetail(used, limit, resets), nil
+	return ds.callAllowanceHold(ctx, operatorUsage{cents: price})
 }
 
 // errUnstartedAtAllowance marks a root call the allowance refused while its

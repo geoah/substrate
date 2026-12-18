@@ -2055,9 +2055,11 @@ fields are ignored for it. An agent that names a model outside the entry's
 sent where the agent names no `maxTokens` and caps one that names more. Each
 such call is charged to the repository's allowance for the UTC day: the
 file's `budget.centsPerDay`, or the repository's own line under
-`budget.repositories` ([operations](operations.md#operator-defaults)). At the
-limit a trigger is held and a chat or a call is refused, naming the site and
-when the allowance resets. The agent's and the repository's own
+`budget.repositories` ([operations](operations.md#operator-defaults)). The
+operator can also [limit usage across repositories](operations.md#shared-operator-limits)
+with `budget.global`, including calls priced at zero. At a limit a trigger
+is held and a chat or a call is refused, naming the site and when to retry.
+The agent's and the repository's own
 [spend caps](#the-daily-spend-cap) hold beside it. Writing a key on
 the row moves it to your key, and clearing the key moves it back. A deleted
 row stays deleted: recreate it under the same id, without a key, to use the

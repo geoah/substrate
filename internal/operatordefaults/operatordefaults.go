@@ -4,8 +4,9 @@
 // only where a repository holds none of its own, and the file's budget is the
 // allowance that bounds what the operator pays for one repository in one UTC
 // day (docs/plans/host-defaults.md, decision 0235), set per repository where
-// the file names one (decision 0314). A deployment without the file has no
-// operator defaults, and nothing in this package runs.
+// the file names one (decision 0314). The optional global limits apply to
+// all repositories together. A deployment without the file has no operator
+// defaults, and nothing in this package runs.
 //
 // The file holds no key material itself. Every credential is a reference, `{file:
 // /path}` or `{env: NAME}`, resolved once at Load and held in this process
@@ -210,7 +211,7 @@ type FunctionSecret struct {
 	PricePerCall map[string]string
 }
 
-// Budget is the allowance, per repository and UTC day, in US cents.
+// Budget sets the repository allowances and optional limits across them.
 type Budget struct {
 	// CentsPerDay is the allowance of every repository Repositories does not
 	// name.
@@ -219,6 +220,17 @@ type Budget struct {
 	// by the repository's name or id as the file wrote it (decision 0314).
 	// The engine resolves the keys; this package only checks their shape.
 	Repositories map[string]int64
+	// Global is nil for a file that sets only repository allowances.
+	Global *GlobalBudget
+}
+
+// GlobalBudget bounds all operator-paid calls together. The first three
+// limits reset at midnight UTC. An in-flight call keeps its place across it.
+type GlobalBudget struct {
+	CentsPerDay    int64
+	RequestsPerDay int64
+	TokensPerDay   int64
+	MaxConcurrent  int64
 }
 
 // Secret is key material read from a file or an environment variable. Its
@@ -429,6 +441,40 @@ type functionSecretDoc struct {
 type budgetDoc struct {
 	CentsPerDay  *int64                          `yaml:"centsPerDay"`
 	Repositories map[string]*repositoryBudgetDoc `yaml:"repositories"`
+	Global       yaml.Node                       `yaml:"global"`
+}
+
+// Read the node itself so an empty block cannot disable the gate and YAML
+// cannot silently truncate fractional limits. Require a request bound even
+// where every price in the file is zero.
+func globalBudget(n yaml.Node) (*GlobalBudget, error) {
+	if n.Kind == 0 {
+		return nil, nil
+	}
+	var fields map[string]yaml.Node
+	if n.Kind != yaml.MappingNode || n.Decode(&fields) != nil {
+		return nil, errors.New("budget.global requires centsPerDay, requestsPerDay, tokensPerDay and maxConcurrent")
+	}
+	var g GlobalBudget
+	for _, field := range []struct {
+		name string
+		dest *int64
+	}{
+		{"centsPerDay", &g.CentsPerDay},
+		{"requestsPerDay", &g.RequestsPerDay},
+		{"tokensPerDay", &g.TokensPerDay},
+		{"maxConcurrent", &g.MaxConcurrent},
+	} {
+		v := fields[field.name]
+		if v.ShortTag() != "!!int" || v.Decode(field.dest) != nil || *field.dest < 0 {
+			return nil, fmt.Errorf("budget.global.%s is required and must be a whole number at or above 0", field.name)
+		}
+		delete(fields, field.name)
+	}
+	if len(fields) != 0 {
+		return nil, fmt.Errorf("budget.global: unknown key %q", slices.Sorted(maps.Keys(fields))[0])
+	}
+	return &g, nil
 }
 
 type repositoryBudgetDoc struct {
@@ -505,6 +551,11 @@ func (d *document) validate(dir string) (*Config, error) {
 		return nil, errors.New("budget.centsPerDay is a whole number of cents at or above 0")
 	}
 	c.Budget.CentsPerDay = *d.Budget.CentsPerDay
+	global, err := globalBudget(d.Budget.Global)
+	if err != nil {
+		return nil, err
+	}
+	c.Budget.Global = global
 	for _, key := range slices.Sorted(maps.Keys(d.Budget.Repositories)) {
 		doc := d.Budget.Repositories[key]
 		if !vocabulary.ValidRepositoryID(key) && !vocabulary.ValidRepositoryAuthority(key) {

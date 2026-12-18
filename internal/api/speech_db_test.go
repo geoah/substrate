@@ -246,3 +246,32 @@ func TestSpeechRefusesAScopedAppToken(t *testing.T) {
 	}
 	wantErrorCode(t, env.transcribe(t, full, "?provider=openai", speechWAV(1)), http.StatusNotFound, codeNotFound)
 }
+
+func TestSpeechGlobalRequestLimitIncludesFreeCalls(t *testing.T) {
+	t.Setenv(egress.AllowVar, "127.0.0.0/8,::1/128")
+	var calls atomic.Int32
+	srv := speechVendor(t, &atomic.Bool{}, &calls)
+	cfg := &operatordefaults.Config{
+		Speech: map[string]*operatordefaults.Speech{
+			"openai": {
+				ID: "openai", APIKey: operatordefaults.NewSecret("operator-speech-fixture"),
+				BatchModel: "gpt-4o-mini-transcribe", CentsPerMinute: "0", BaseURL: srv.URL,
+			},
+		},
+		Budget: operatordefaults.Budget{CentsPerDay: 40, Global: &operatordefaults.GlobalBudget{
+			CentsPerDay: 98765, RequestsPerDay: 1, TokensPerDay: 0, MaxConcurrent: 1,
+		}},
+	}
+	env := newDBEnv(t, withEngine(engine.WithOperatorDefaults(cfg, "Example")),
+		withConfig(func(c *Config) { c.OperatorDefaults = true }))
+	wav := speechWAV(1)
+	wantStatus(t, env.transcribe(t, env.token, "?provider=openai", wav), http.StatusOK)
+	rec := env.transcribe(t, env.token, "?provider=openai", wav)
+	wantStatus(t, rec, http.StatusForbidden)
+	if p := decodeJSON[substrate.ErrorEnvelope](t, rec).Error; p.Code != codeGuard || p.Reason != substrate.ReasonQuota || strings.Contains(p.Message, "98765") {
+		t.Fatalf("global refusal = %+v, want quota without shared amounts", p)
+	}
+	if calls.Load() != 1 || env.speechSpend(t) != 0 {
+		t.Fatal("the refused transcription reached the vendor or cost the repository money")
+	}
+}
