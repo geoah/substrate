@@ -498,38 +498,33 @@ type tokenResult struct {
 	Identity   string `json:"identity,omitempty"`
 }
 
-// Older servers use totpRequired for verification, including when a
-// registration may explicitly skip. Only a server with totpEnabled can
-// distinguish optional enrollment from mandatory enrollment.
+// totpRequired always reports verification. Servers before discovery
+// revision 5 permit an explicit skip and omit totpEnrollmentRequired.
 type discoveryDoc struct {
 	Registration struct {
-		Closed         bool  `json:"closed"`
-		InviteRequired *bool `json:"inviteRequired"`
-		TOTPEnabled    *bool `json:"totpEnabled"`
-		TOTPRequired   *bool `json:"totpRequired"`
+		Closed                 bool  `json:"closed"`
+		InviteRequired         *bool `json:"inviteRequired"`
+		TOTPEnrollmentRequired bool  `json:"totpEnrollmentRequired"`
+		TOTPRequired           *bool `json:"totpRequired"`
 	} `json:"registration"`
 }
 
 type doorPolicy struct {
-	closed, inviteRequired    bool
-	totpEnabled, totpRequired bool
+	closed, inviteRequired               bool
+	totpRequired, totpEnrollmentRequired bool
 }
 
 func (c *client) door(ctx context.Context) doorPolicy {
 	var doc discoveryDoc
 	if err := c.do(ctx, http.MethodGet, pathDiscovery, nil, nil, &doc); err != nil {
-		return doorPolicy{inviteRequired: true, totpEnabled: true}
+		return doorPolicy{inviteRequired: true, totpRequired: true}
 	}
 	reg := doc.Registration
-	enabled := reg.TOTPEnabled
-	if enabled == nil {
-		enabled = reg.TOTPRequired
-	}
 	return doorPolicy{
-		closed:         reg.Closed,
-		inviteRequired: reg.InviteRequired == nil || *reg.InviteRequired,
-		totpEnabled:    enabled == nil || *enabled,
-		totpRequired:   reg.TOTPEnabled != nil && reg.TOTPRequired != nil && *reg.TOTPRequired,
+		closed:                 reg.Closed,
+		inviteRequired:         reg.InviteRequired == nil || *reg.InviteRequired,
+		totpRequired:           reg.TOTPRequired == nil || *reg.TOTPRequired,
+		totpEnrollmentRequired: reg.TOTPEnrollmentRequired,
 	}
 }
 

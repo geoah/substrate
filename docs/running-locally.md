@@ -89,8 +89,8 @@ over the first and tells you to set `SUBSTRATE_DEV_PORT`.
   locally, run `SUBSTRATE_REGISTRATION=open SUBSTRATE_REQUIRE_TOTP=true mise run dev:totp`.
   See [rollout and recovery](operations.md#requiring-a-second-factor) before
   switching an existing database. Discovery reports verification as
-  `registration.totpEnabled` and mandatory enrollment as
-  `registration.totpRequired`. Keep the
+  `registration.totpRequired` and mandatory enrollment as
+  `registration.totpEnrollmentRequired`. Keep the
   [local switch](auth.md#the-second-factor-can-be-switched-off-locally)
   off on hosted servers.
 

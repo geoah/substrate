@@ -374,7 +374,7 @@ func TestTOTPDisabledDoorTakesThePasswordAlone(t *testing.T) {
 	wantStatus(t, rec, http.StatusOK)
 	doc := decodeJSON[map[string]any](t, rec)
 	registration, _ := doc["registration"].(map[string]any)
-	if registration["totpEnabled"] != false || registration["totpRequired"] != false {
+	if registration["totpRequired"] != false || registration["totpEnrollmentRequired"] != false {
 		t.Fatalf("discovery must report the door's shape: %+v", doc["registration"])
 	}
 
@@ -394,6 +394,24 @@ func TestTOTPDisabledDoorTakesThePasswordAlone(t *testing.T) {
 	wantStatus(t, rec, http.StatusForbidden)
 }
 
+func TestClosedRegistrationKeepsExistingSessionsAndSignIn(t *testing.T) {
+	t.Parallel()
+	env := newDBEnv(t, withoutRepository(), withConfig(func(c *Config) {
+		c.RegistrationClosed = true
+	}))
+	acct := authRegister(t, env, testdb.Repository(t), true)
+	for _, path := range []string{registerEnrolPath, registerPath} {
+		rec := env.do(t, http.MethodPost, path, "", map[string]any{
+			"inviteCode": testInviteCode, "identity": "new.example.com",
+		})
+		wantErrorCode(t, rec, http.StatusForbidden, codeForbidden)
+		env.clock.advance(authStep)
+	}
+	wantStatus(t, env.do(t, http.MethodGet, "/identity", acct.token, nil), http.StatusOK)
+	rec := env.do(t, http.MethodPost, loginPath, "", acct.login(t, env, authPassword))
+	wantStatus(t, rec, http.StatusCreated)
+}
+
 // Optional enrollment does not make an enrolled person's code optional.
 func TestDiscoveryReportsOptionalTOTPByDefault(t *testing.T) {
 	t.Parallel()
@@ -402,7 +420,7 @@ func TestDiscoveryReportsOptionalTOTPByDefault(t *testing.T) {
 	rec := env.do(t, http.MethodGet, "/.well-known/substrate/server.json", "", nil)
 	doc := decodeJSON[map[string]any](t, rec)
 	registration, _ := doc["registration"].(map[string]any)
-	if registration["totpEnabled"] != true || registration["totpRequired"] != false {
+	if registration["totpRequired"] != true || registration["totpEnrollmentRequired"] != false {
 		t.Fatalf("discovery must report optional enrollment by default: %+v", doc["registration"])
 	}
 	rec = env.do(t, http.MethodPost, "/password", "", map[string]any{
@@ -417,7 +435,7 @@ func TestRequiredTOTPAtTheDoor(t *testing.T) {
 	env := newDBEnv(t, withoutRepository(), withNameHost("example.com"), withEngine(engine.WithRequiredTOTP()))
 	label := testdb.RepositoryLabel(t)
 	doc := decodeJSON[discoveryDoc](t, env.do(t, http.MethodGet, "/.well-known/substrate/server.json", "", nil))
-	if !doc.Registration.TOTPRequired || !doc.Registration.TOTPEnabled || doc.Registration.Closed {
+	if !doc.Registration.TOTPRequired || !doc.Registration.TOTPEnrollmentRequired || doc.Registration.Closed {
 		t.Fatalf("registration policy = %+v", doc.Registration)
 	}
 	for _, skip := range []bool{true, false} {

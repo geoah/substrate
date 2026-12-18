@@ -221,8 +221,13 @@ function OwnDomainGuide({ domain }: { domain: string }) {
  * where the owner goes. */
 export function RegisterPage() {
   useDocumentTitle("Create your Substrate")
-  const { closed, inviteRequired, totpEnabled, totpRequired, nameHost } =
-    useAuthPolicy()
+  const {
+    closed,
+    inviteRequired,
+    totpRequired,
+    totpEnrollmentRequired,
+    nameHost,
+  } = useAuthPolicy()
   const site = useSite()
   // Until discovery answers, the page's own host stands in for the preview,
   // and the bare label is what is sent: the server completes it under its
@@ -318,7 +323,7 @@ export function RegisterPage() {
   // nothing). If the answer then says this substrate verifies no code, that
   // enrollment is a seed with no door behind it, and the second step it would
   // open is a ceremony over a secret nothing will check.
-  const enrollment = totpEnabled ? enrolled : null
+  const enrollment = totpRequired ? enrolled : null
 
   /** Back to step one. The enrollment wrote nothing, so dropping it loses
    * nothing but the seed, and the next Continue buys a fresh one. */
@@ -332,7 +337,7 @@ export function RegisterPage() {
    * buying a seed nobody will ever be shown would be theater. */
   async function beginEnrollment() {
     if (!canEnroll) return
-    if (!totpEnabled) {
+    if (!totpRequired) {
       await finish()
       return
     }
@@ -347,17 +352,19 @@ export function RegisterPage() {
     }
   }
 
-  const canFinish = totpEnabled
+  const canFinish = totpRequired
     ? enrollment !== null && normalizeCode(code) !== null
     : canEnroll
 
   /** Commits the registration, with the enrolled factor or, skipping it,
    * without one. The skip is said to the substrate outright rather than
    * implied by an empty seed, which it refuses. */
-  async function finish(skip = !totpEnabled) {
+  async function finish(skip = !totpRequired) {
     if (
       closed ||
-      (skip && (totpRequired || (totpEnabled && length < MIN_PASSWORD_ONLY)))
+      (skip &&
+        (totpEnrollmentRequired ||
+          (totpRequired && length < MIN_PASSWORD_ONLY)))
     )
       return
     const normalized = skip ? "" : normalizeCode(code)
@@ -390,7 +397,7 @@ export function RegisterPage() {
       if (err instanceof ApiError && err.code === "auth") {
         // Which factor was wrong is whichever this door read: a skipped
         // factor and a door that reads no invite have nothing to get wrong.
-        const codeSent = totpEnabled && !skip
+        const codeSent = totpRequired && !skip
         setError(
           codeSent && inviteRequired
             ? "The invite code or the 6-digit code is wrong. Check the code your authenticator shows right now and try again."
@@ -502,7 +509,7 @@ export function RegisterPage() {
   return (
     <DoorLayout
       eyebrow={
-        totpEnabled ? (enrollment ? "Step 2 of 2" : "Step 1 of 2") : undefined
+        totpRequired ? (enrollment ? "Step 2 of 2" : "Step 1 of 2") : undefined
       }
       title={enrollment ? "Connect an authenticator" : "Create your Substrate"}
       description={
@@ -651,7 +658,7 @@ export function RegisterPage() {
             />
             <FieldDescription>
               At least {MIN_PASSWORD} characters.{" "}
-              {totpEnabled
+              {totpRequired
                 ? `If you lose it and your authenticator, only ${operator} can reset them.`
                 : `If you lose it, only ${operator} can reset it.`}
             </FieldDescription>
@@ -683,7 +690,7 @@ export function RegisterPage() {
                 disabled={!canEnroll || isBusy}
               >
                 {isBusy && <Spinner />}
-                {totpEnabled ? "Continue" : "Create your Substrate"}
+                {totpRequired ? "Continue" : "Create your Substrate"}
               </Button>
             </Field>
           )}
@@ -765,7 +772,7 @@ export function RegisterPage() {
                   Create your Substrate
                 </Button>
               </Field>
-              {!totpRequired && (
+              {!totpEnrollmentRequired && (
                 <Field>
                   <Button
                     type="button"

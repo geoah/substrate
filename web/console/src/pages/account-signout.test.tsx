@@ -28,8 +28,8 @@ const offered = vi.hoisted(() => ({ value: true }))
 vi.mock("@/lib/api/discovery", () => ({
   useAuthPolicy: () => ({
     inviteRequired: true,
-    totpEnabled: true,
-    totpRequired: false,
+    totpRequired: true,
+    totpEnrollmentRequired: false,
   }),
   discoveryQueryOptions: { queryKey: ["discovery"], queryFn: () => null },
   hasFeature: (_doc: unknown, name: string, atLeast = 0) =>

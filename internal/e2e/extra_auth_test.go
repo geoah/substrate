@@ -160,18 +160,18 @@ func xaChangesForward(c *C, token string) []changeRow {
 }
 
 type xaRegistration struct {
-	Closed         bool  `json:"closed"`
-	InviteRequired bool  `json:"inviteRequired"`
-	TOTPEnabled    *bool `json:"totpEnabled"`
-	TOTPRequired   bool  `json:"totpRequired"`
+	Closed                 bool `json:"closed"`
+	InviteRequired         bool `json:"inviteRequired"`
+	TOTPEnrollmentRequired bool `json:"totpEnrollmentRequired"`
+	TOTPRequired           bool `json:"totpRequired"`
 }
 
 func (p xaRegistration) verifiesCodes() bool {
-	return p.TOTPRequired || (p.TOTPEnabled != nil && *p.TOTPEnabled)
+	return p.TOTPRequired
 }
 
 func (p xaRegistration) mandatory() bool {
-	return p.TOTPEnabled != nil && p.TOTPRequired
+	return p.TOTPEnrollmentRequired
 }
 
 func xaDoor(c *C) xaRegistration {
@@ -407,7 +407,7 @@ func xaRequireRefusal(c *C, what string, status int, raw []byte, wantStatus int,
 func xaCaseTOTPRegistration(c *C) {
 	r := c.r
 	if !xaDoor(c).verifiesCodes() {
-		c.skipf("discovery reports `registration.totpEnabled: false`: this door verifies no code, so there is no live code to prove (the enforced door is `mise run dev:totp`)")
+		c.skipf("discovery reports `registration.totpRequired: false`: this door verifies no code, so there is no live code to prove (the enforced door is `mise run dev:totp`)")
 		return
 	}
 	name := xaName("xatotp")

@@ -366,7 +366,7 @@ func TestRegisterRefusesClosedOrMandatorySkipBeforePrompting(t *testing.T) {
 	for _, closed := range []bool{true, false} {
 		h := newHarness(t)
 		h.fake.closed = closed
-		h.fake.totpRequired = true
+		h.fake.totpEnrollmentRequired = true
 		want := "requires a second factor"
 		if closed {
 			want = "registration is closed"

@@ -183,20 +183,19 @@ public struct Discovery: Codable, Hashable, Sendable {
         }
     }
 
-    /// Before discovery revision 5, totpRequired meant that enrolled
-    /// people owed a code. Only a newer server distinguishes mandatory
-    /// from optional enrollment and reports closed registration.
+    /// totpRequired reports verification for enrolled people. Discovery
+    /// revision 5 adds a separate flag for mandatory enrollment.
     public struct Registration: Codable, Hashable, Sendable {
         public var closed: Bool?
         public var inviteRequired: Bool
         public var totpRequired: Bool
-        public var totpEnabled: Bool?
+        public var totpEnrollmentRequired: Bool?
 
-        public init(inviteRequired: Bool = true, totpRequired: Bool = true, closed: Bool? = nil, totpEnabled: Bool? = nil) {
+        public init(inviteRequired: Bool = true, totpRequired: Bool = true, closed: Bool? = nil, totpEnrollmentRequired: Bool? = nil) {
             self.closed = closed
             self.inviteRequired = inviteRequired
             self.totpRequired = totpRequired
-            self.totpEnabled = totpEnabled
+            self.totpEnrollmentRequired = totpEnrollmentRequired
         }
 
         public init(from decoder: Decoder) throws {
@@ -204,7 +203,7 @@ public struct Discovery: Codable, Hashable, Sendable {
             closed = c.value(.closed, or: nil)
             inviteRequired = c.value(.inviteRequired, or: true)
             totpRequired = c.value(.totpRequired, or: true)
-            totpEnabled = c.value(.totpEnabled, or: nil)
+            totpEnrollmentRequired = c.value(.totpEnrollmentRequired, or: nil)
         }
     }
 

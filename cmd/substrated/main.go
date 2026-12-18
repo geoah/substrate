@@ -451,7 +451,6 @@ func run() error {
 		InviteCode:         cfg.InviteCode,
 		RegistrationClosed: cfg.Registration == "closed",
 
-		RequireWebhookAuth:    cfg.RequireWebhookAuth,
 		RequestsPerPerson:     cfg.RequestsPerPerson,
 		RequestBurstPerPerson: cfg.RequestBurstPerPerson,
 	}

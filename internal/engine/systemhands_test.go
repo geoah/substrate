@@ -44,7 +44,7 @@ var systemHands = map[string]string{
 	"alerts.go:alertActorOfTrigger":              "names: the same, for a trigger's alerts",
 	"alerts.go:alertActorOfAbout":                "names: the same, for what an alert is about",
 	"appbuild.go:RecordAppBuild":                 "carries: an app's reported build and package floors onto its own token record; held to the app's own live token, into a core kind that declares no writer:",
-	"auth.go:MintToken":                          "carries: the minter's label, scopes and app facts onto a new token; held to the mint's own input checks, into a core kind that declares no writer:",
+	"auth.go:mintWithFactors":                    "carries: the identity, factor version, label, scopes and app facts onto a new token, held to the principal and mint checks, into a core kind that declares no writer:",
 	"auth.go:ResetUser":                          "carries: the person an operator's reset gives a repository, as an actor naming the identity the reset made and the name the operator chose (or the actor's, or the repository's); held to the operator's own door on the box, which nothing on the network reaches, validIdentityName and the identity's insert in the reset's control-plane transaction, into a core kind that declares no writer:",
 	"blobs.go:blobGCPass":                        "decides: unreferenced blobs collected",
 	"compact.go:withCompactionTx":                "decides: a compaction's, the pass's or a forgetting's rewrite of history it replaces with state entries, appending nothing",

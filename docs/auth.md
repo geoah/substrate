@@ -98,7 +98,7 @@ is explicit: a registration that sends neither an enrollment nor `skipTotp` is
 refused `422`, so a client that lost its enrollment on the way does not create
 an account without one by accident.
 
-Where `registration.totpRequired` is true, a skip or missing enrollment
+Where `registration.totpEnrollmentRequired` is true, a skip or missing enrollment
 gets `422 validation`. The server must verify a code from the candidate
 seed. The operator can [require a second factor](operations.md#requiring-a-second-factor)
 for existing accounts as well.
@@ -800,7 +800,7 @@ A deployment states, unauthenticated at
 factor:
 
 ```json
-{ "registration": { "closed": false, "inviteRequired": false, "totpEnabled": false, "totpRequired": false } }
+{ "registration": { "closed": false, "inviteRequired": false, "totpRequired": false, "totpEnrollmentRequired": false } }
 ```
 
 The console and `substratectl` read it before they ask a person for anything,

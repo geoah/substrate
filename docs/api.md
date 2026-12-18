@@ -1174,8 +1174,8 @@ stability, its revision and the `surfaces` that serve it:
  "endpoints": {"register": "/register", "login": "/login", "tokens": "/tokens",
                "password": "/password", "totp": "/totp",
                "authorize": "/oauth/authorize", "token": "/oauth/token"},
- "registration": {"closed": false, "inviteRequired": true, "totpEnabled": true,
-                  "totpRequired": false, "nameHost": "substrate.example.com"}}
+ "registration": {"closed": false, "inviteRequired": true, "totpRequired": true,
+                  "totpEnrollmentRequired": false, "nameHost": "substrate.example.com"}}
 ```
 
 The example's feature list is abridged; [the features](#the-features) below
@@ -1200,14 +1200,15 @@ true, neither registration call is available. Otherwise
 `registration.inviteRequired` says whether both calls require an
 [invite code](auth.md#the-invite-code).
 
-| `registration.totpEnabled` | `registration.totpRequired` | Registration and sign-in |
+| `registration.totpRequired` | `registration.totpEnrollmentRequired` | Registration and sign-in |
 | --- | --- | --- |
 | true | false | Offer enrollment and allow explicit `skipTotp`. Always verify codes for enrolled people. |
 | true | true | Require enrollment and verify codes for every person. |
 | false | false | Local development only. Skip enrollment and code prompts. |
 
-On an older server `totpEnabled` is absent. Its `totpRequired` meant
-verification was enabled, even where registration could skip enrollment.
+The existing `totpRequired` field continues to report verification for
+enrolled accounts. Servers before revision 5 omit
+`totpEnrollmentRequired` and allow explicit skips.
 Sign-in clients can send the password first and prompt on `401 totp_required`.
 
 `registration.nameHost` is the host a short name is

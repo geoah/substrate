@@ -22,8 +22,8 @@ export interface AuthPolicy {
   closed: boolean
   inviteRequired: boolean
   /** An optional authenticator is still verified once enrolled. */
-  totpEnabled: boolean
   totpRequired: boolean
+  totpEnrollmentRequired: boolean
   /** The host a short repository name is completed under: the host of the
    * server's public URL, never the address this page was reached at
    * (decision 0288). Empty where the server has none, and then a name is
@@ -105,8 +105,8 @@ export const discoveryQueryOptions = queryOptions({
 export const STRICT_AUTH_POLICY: AuthPolicy = {
   closed: false,
   inviteRequired: true,
-  totpEnabled: true,
   totpRequired: true,
+  totpEnrollmentRequired: true,
 }
 
 /** Whether the document lists a feature by name and, with `atLeast`, at that
@@ -157,16 +157,14 @@ export function fetchAuthPolicy(): Promise<AuthPolicy> {
   return fetchDoorDoc().then((doc) => {
     const reg = doc?.registration
     if (!reg) return STRICT_AUTH_POLICY
-    // Before discovery revision 5, totpRequired meant that enrolled
-    // accounts owed a code. Registration could still explicitly skip.
+    // Enrolled accounts still owe a code on a server that permits
+    // password-only registration. Older servers omit the enrollment flag.
     return {
       closed: reg.closed === true,
       inviteRequired: reg.inviteRequired !== false,
-      totpEnabled: (reg.totpEnabled ?? reg.totpRequired) !== false,
-      totpRequired:
-        reg.totpEnabled === undefined
-          ? reg.totpRequired === undefined
-          : reg.totpRequired !== false,
+      totpRequired: reg.totpRequired !== false,
+      totpEnrollmentRequired:
+        reg.totpEnrollmentRequired ?? reg.totpRequired === undefined,
       nameHost: typeof reg.nameHost === "string" ? reg.nameHost : undefined,
     }
   })

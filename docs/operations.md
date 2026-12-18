@@ -1718,7 +1718,8 @@ For the first registration use `invite` and supply a code. A server that
 both requires TOTP and disables verification refuses to start. Verification
 is enabled by default in the binary and **disabled by default in Compose**.
 
-1. Upgrade the server and clients together. Keep registration closed and
+1. Upgrade clients before requiring enrollment. Older clients can still sign
+   in, but may offer a skip the server will refuse. Keep registration closed and
    TOTP verification enabled. Leave `SUBSTRATE_REQUIRE_TOTP=false` during
    enrollment. Confirm that the operator can run
    [user reset](#operator-recovery) with the correct database and credential
@@ -1734,7 +1735,7 @@ is enabled by default in the binary and **disabled by default in Compose**.
    already use an authenticator. Scripts need new tokens and apps need new
    approvals.
 3. Set `SUBSTRATE_REQUIRE_TOTP=true` and restart. Verify
-   `registration.totpEnabled` and `registration.totpRequired` are both true
+   `registration.totpRequired` and `registration.totpEnrollmentRequired` are both true
    in `GET /.well-known/substrate/server.json`, and check `registration.closed`.
    Existing identities and data stay in place. A person without an
    authenticator can no longer sign in, enroll with a password alone or

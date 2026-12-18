@@ -67,8 +67,8 @@ vi.mock("@/router", () => ({
 const policy = vi.hoisted(() => ({
   inviteRequired: true,
   closed: false,
-  totpEnabled: true,
-  totpRequired: false,
+  totpRequired: true,
+  totpEnrollmentRequired: false,
   /** The host the server completes a short name under: jsdom's own. */
   nameHost: "localhost",
   live: false,
@@ -172,9 +172,9 @@ describe("RegisterPage", () => {
     clearSession()
     navigate.mockClear()
     policy.inviteRequired = true
-    policy.totpEnabled = true
+    policy.totpRequired = true
     policy.closed = false
-    policy.totpRequired = false
+    policy.totpEnrollmentRequired = false
     policy.nameHost = "localhost"
     policy.live = false
     policy.features = []
@@ -290,7 +290,7 @@ describe("RegisterPage", () => {
   })
 
   it("registers the reader's own domain and lands on Settings' Verify domain", async () => {
-    policy.totpEnabled = false
+    policy.totpRequired = false
     fetchMock.mockResolvedValue(
       jsonResponse(201, { ...MINT, repository: "ada.example.org" })
     )
@@ -331,7 +331,7 @@ describe("RegisterPage", () => {
 
   it("returns to an app's approval page before Verify domain", async () => {
     registerSearch.redirect = "/authorize/AbC123"
-    policy.totpEnabled = false
+    policy.totpRequired = false
     fetchMock.mockResolvedValue(
       jsonResponse(201, { ...MINT, repository: "ada.example.org" })
     )
@@ -450,7 +450,7 @@ describe("RegisterPage", () => {
   })
 
   it("requires a code when the server mandates enrollment", async () => {
-    policy.totpRequired = true
+    policy.totpEnrollmentRequired = true
     fetchMock.mockResolvedValueOnce(jsonResponse(200, ENROLLMENT))
     render(<RegisterPage />)
     await enroll()
@@ -619,7 +619,7 @@ describe("RegisterPage", () => {
   })
 
   it("asks the owner's name once registered, and lands only after it", async () => {
-    policy.totpEnabled = false
+    policy.totpRequired = false
     fetchMock.mockResolvedValue(jsonResponse(201, MINT))
     render(<RegisterPage />)
     registerInOneStep()
@@ -645,7 +645,7 @@ describe("RegisterPage", () => {
   })
 
   it("registers in ONE step where no second factor is verified", async () => {
-    policy.totpEnabled = false
+    policy.totpRequired = false
     fetchMock.mockResolvedValue(jsonResponse(201, MINT))
     render(<RegisterPage />)
     // No enrollment step at all: no QR, no seed, no code field, ever.
@@ -688,7 +688,7 @@ describe("RegisterPage", () => {
     // The field is not rendered, the form is complete without it, and the
     // commit carries an empty code the door ignores.
     policy.inviteRequired = false
-    policy.totpEnabled = false
+    policy.totpRequired = false
     fetchMock.mockResolvedValue(jsonResponse(201, MINT))
     render(<RegisterPage />)
     expect(screen.queryByLabelText("Invite code")).toBeNull()
@@ -730,7 +730,7 @@ describe("RegisterPage", () => {
 
     // With no second factor there is only the password to lose, so the hint
     // that counts two of them is wrong.
-    policy.totpEnabled = false
+    policy.totpRequired = false
     render(<RegisterPage />)
     expect(
       screen.getByText(
@@ -743,7 +743,7 @@ describe("RegisterPage", () => {
   it("still asks for the invite code where one is read, with the factor off", async () => {
     // The two answers are independent: a gated door with no second factor
     // keeps the invite field and drops the code step.
-    policy.totpEnabled = false
+    policy.totpRequired = false
     render(<RegisterPage />)
     expect(screen.getByLabelText("Invite code")).toBeTruthy()
     expect(
@@ -792,7 +792,7 @@ describe("RegisterPage where the operator supplies keys", () => {
     clearSession()
     navigate.mockClear()
     policy.inviteRequired = true
-    policy.totpEnabled = false
+    policy.totpRequired = false
     policy.live = false
     policy.features = ["operatorDefaults"]
     door.site = null

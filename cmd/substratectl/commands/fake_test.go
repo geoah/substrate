@@ -72,8 +72,8 @@ type fakeSubstrate struct {
 	// revision 2 answers a registration with.
 	olderServerKey string
 	// revokeStatus, when non-zero, makes DELETE /tokens/{id} fail with it.
-	revokeStatus                       int
-	totpDisabled, totpRequired, closed bool
+	revokeStatus                                 int
+	totpDisabled, totpEnrollmentRequired, closed bool
 	// noInvite makes it answer `registration.inviteRequired: false` — the
 	// local substrate with no SUBSTRATE_INVITE_CODE, which reads none.
 	noInvite bool
@@ -720,10 +720,10 @@ func (f *fakeSubstrate) handleDiscovery(w http.ResponseWriter, r *http.Request) 
 	f.noteRequest(r)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"registration": map[string]any{
-			"inviteRequired": !f.noInvite,
-			"totpEnabled":    !f.totpDisabled,
-			"totpRequired":   f.totpRequired,
-			"closed":         f.closed,
+			"inviteRequired":         !f.noInvite,
+			"totpRequired":           !f.totpDisabled,
+			"totpEnrollmentRequired": f.totpEnrollmentRequired,
+			"closed":                 f.closed,
 		},
 	})
 }
