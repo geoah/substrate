@@ -286,8 +286,9 @@ var featureTable = []feature{
 	// The host OAuth facility that connects an account record to its
 	// provider: the start an owner calls and the callback the provider
 	// redirects to.
-	{name: "connect", stability: substrate.StabilityBeta, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
+	{name: "connect", stability: substrate.StabilityBeta, revision: 2, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/oauth/start",
+		"POST /api/v1/oauth/consent",
 		"GET /api/v1/oauth/callback",
 	}},
 	{name: "sync", stability: substrate.StabilityBeta, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
@@ -434,7 +435,7 @@ var featureTable = []feature{
 	}},
 	// Curated remote MCP server presets, tool discovery refresh, and OAuth 2.1
 	// start beside llm/mcpserver records.
-	{name: "mcpClients", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
+	{name: "mcpClients", stability: substrate.StabilityExperimental, revision: 2, surfaces: []string{surfaceREST}, routes: []string{
 		"GET /api/v1/mcp/presets",
 		"POST /api/v1/mcp/servers/{id}/refresh",
 		"POST /api/v1/mcp/servers/{id}/oauth/start",

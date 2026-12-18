@@ -157,9 +157,10 @@
   {
     "name": "connect",
     "stability": "beta",
-    "revision": 1,
+    "revision": 2,
     "routes": [
       "GET /api/v1/oauth/callback",
+      "POST /api/v1/oauth/consent",
       "POST /api/v1/oauth/start"
     ]
   },
@@ -313,7 +314,7 @@
   {
     "name": "mcpClients",
     "stability": "experimental",
-    "revision": 1,
+    "revision": 2,
     "routes": [
       "GET /api/v1/mcp/presets",
       "POST /api/v1/mcp/servers/{id}/oauth/start",

@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/geoah/substrate/internal/catalog"
+	"github.com/geoah/substrate/internal/engine/enginetest"
 	"github.com/geoah/substrate/internal/oauthflow"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/testdb"
@@ -423,8 +424,11 @@ func TestMCPGitHubSearchAcrossServers(t *testing.T) {
 }
 
 func TestMCPOAuthResourceURLAlignmentDB(t *testing.T) {
-	ds := openInternalDataset(t)
-	ctx := context.Background()
+	ds := openOAuthServer(t)
+	ctx, err := enginetest.OAuthSession(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	oauthTransport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		jsonResp := func(status int, body string, headers ...string) *http.Response {
@@ -536,13 +540,8 @@ func TestMCPOAuthResourceURLAlignmentDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse authorizeURL: %v", err)
 	}
-	st, err := ds.svc.oauth.VerifyState(parsedAuth.Query().Get("state"))
-	if err != nil {
-		t.Fatalf("VerifyState: %v", err)
-	}
-
-	if err := ds.completeMCPOAuth(ctx, st, "auth-code-xyz"); err != nil {
-		t.Fatalf("completeMCPOAuth: %v", err)
+	if _, err := enginetest.ConfirmOAuth(ctx, ds.svc, ds, parsedAuth.Query().Get("state"), "auth-code-xyz"); err != nil {
+		t.Fatalf("confirm MCP OAuth: %v", err)
 	}
 
 	updated, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: srv.ID})
@@ -871,4 +870,18 @@ func TestMCPApprovalKeepsTruncatedOutput(t *testing.T) {
 	if output["truncated"] != true || !strings.Contains(toolJSON(requests[len(requests)-1]["messages"]), "tool-result cap") {
 		t.Fatalf("approval lost its bounded result: %+v", output)
 	}
+}
+
+func openOAuthServer(t *testing.T) *dataset {
+	t.Helper()
+	svc, err := OpenForTest(t, context.Background(), MigratedDSN(t), WithDataRoot(t.TempDir()), WithKindsFS(SeedKinds), WithCredentialKey(TestCredentialKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	ds, err := enginetest.OAuthRepository(svc, testdb.Repository(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ds.(*dataset)
 }

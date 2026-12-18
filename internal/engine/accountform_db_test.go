@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/geoah/substrate/internal/engine"
+	"github.com/geoah/substrate/internal/engine/enginetest"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
@@ -76,7 +77,7 @@ func TestOAuthPopulatesAccountEmailFromGrant(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	p := newFakeProvider(t)
-	svc, ds := newDataset(t,
+	svc, ds := newOAuthDataset(t,
 		engine.WithOAuth("test-state-key", "https://substrate.example/api/v1/substrate.reamde.dev/core/oauth/callback", p.ts.Client()),
 		engine.WithCredentialKey(engine.TestCredentialKey),
 	)
@@ -109,11 +110,11 @@ func TestOAuthPopulatesAccountEmailFromGrant(t *testing.T) {
 		t.Fatalf("account minted with an email before any grant: %v", account.Properties["email"])
 	}
 
-	consent, err := ds.StartOAuth(ctx, owner, vocabulary.RecordPath(account.Kind, account.ID))
+	consent, err := ds.StartOAuth(oauthSession(t, ds), owner, vocabulary.RecordPath(account.Kind, account.ID))
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	if _, err := svc.CompleteOAuth(ctx, stateFrom(t, consent), "code-123"); err != nil {
+	if _, err := enginetest.ConfirmOAuth(oauthSession(t, ds), svc, ds, stateFrom(t, consent), "code-123"); err != nil {
 		t.Fatalf("callback: %v", err)
 	}
 

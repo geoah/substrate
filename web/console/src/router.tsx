@@ -20,6 +20,7 @@ import { ActorPage } from "@/pages/actor"
 import { AgentPage } from "@/pages/agent"
 import { AgentsPage } from "@/pages/agents"
 import { AuthorityPage, PackagePage } from "@/pages/authority"
+import { ConnectPage } from "@/pages/connect"
 import { AuthorizePage } from "@/pages/authorize"
 import { ChangeRequestDetailPage } from "@/pages/change-request-detail"
 import { HomePage } from "@/pages/home"
@@ -162,6 +163,20 @@ export const authorizeRoute = createRoute({
     }
   },
   component: AuthorizePage,
+})
+
+export const connectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/connect/$id",
+  beforeLoad: ({ params }) => {
+    if (!hasSession()) {
+      throw redirect({
+        to: "/login",
+        search: { redirect: `/connect/${encodeURIComponent(params.id)}` },
+      })
+    }
+  },
+  component: ConnectPage,
 })
 
 /** The shell's gate. A signed-out reader goes to the sign-in, except at `/`
@@ -560,6 +575,7 @@ const routeTree = rootRoute.addChildren([
   loginRoute,
   registerRoute,
   authorizeRoute,
+  connectRoute,
   shellRoute.addChildren([
     homeRoute,
     changelogRoute,

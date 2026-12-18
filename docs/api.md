@@ -24,11 +24,10 @@ the one exception is `GET /oauth/authorize`, a page the browser navigates to,
 which answers no CORS headers. A preflight is answered with `204` before routing, allowing
 every method the server serves and echoing the headers it asks for.
 
-The wildcard is safe because nothing authenticates by ambient credential: a
-caller attaches its own bearer token, and the server sets no cookie.
-`Access-Control-Allow-Credentials` is never sent, so a browser attaches no
-cookie or client certificate to a cross-origin call either. An application
-keeps its token itself, which makes guarding that token its own job.
+Each authenticated caller supplies its own bearer token. The short-lived
+cookie for [account consent](bundles.md#the-oauth-facility) binds a callback
+to a browser and cannot authenticate an API call. The server never sends
+`Access-Control-Allow-Credentials`. Applications keep their tokens themselves.
 
 ## REST resources
 
@@ -1239,7 +1238,7 @@ them:
 | `vocabulary` | `beta` | `/api/v1/vocabulary/apply`, `/plan` and `/upgrade`, and a trait's implementors ([vocabulary](vocabulary.md)). Since revision 3 a kind's description says its `control` class ([roles](auth.md#roles)). |
 | `retention` | `experimental` | `GET /api/v1/retention`: how long each kind's history is kept, as declared, overridden and in effect ([retention](#retention)). |
 | `merge` | `beta` | `POST /api/v1/merge` and `POST /api/v1/split`. |
-| `connect` | `beta` | Connecting an account to its provider: `POST /api/v1/oauth/start` and the callback the provider redirects to. |
+| `connect` | `beta` | Revision 2 requires [browser confirmation](bundles.md#the-oauth-facility) with `POST /api/v1/oauth/start`, `GET /api/v1/oauth/callback` and `POST /api/v1/oauth/consent`. Use `?pair=1` on start for another device. |
 | `sync` | `beta` | `GET /api/v1/sync/status`. |
 | `domain` | `beta` | [Verify domain](auth.md#verify-domain): `POST /api/v1/repository/domain` and its `/verify`. |
 | `export` | `beta` | `GET /api/v1/export`, the repository's recovery export: its archive as one tar, the manifest last ([backups](operations.md#backups), [the stored format](stored-format.md#the-archive)). Revision 2 is the archive's layout. |
@@ -1257,7 +1256,7 @@ them:
 | `push` | `experimental` | `GET /api/v1/push/key`, `GET /api/v1/push/badge` and `GET /api/v1/push/events/{eventId}`, the `core/device` kind, and pushes for `reply`, `failed`, `request` and `read` ([push](#push)). Listed only while the operator leaves push on. |
 | `publishing` | `experimental` | Publishing one of the repository's own packages under an authority it proved: `POST /api/v1/packages/publish`, `POST /api/v1/packages/release` (a package's next release, not a record's `…/release`, which is the marks'), `GET /api/v1/packages/releases`, and the document and closures another server installs from under `/published/` ([publishing](publishing.md)). |
 | `neighborhood` | `experimental` | `POST /api/v1/neighborhood`: 1- or 2-hop temporally filtered subgraph traversal over record references. |
-| `mcpClients` | `experimental` | Remote MCP client presets, tool discovery refresh, and OAuth start: `GET /api/v1/mcp/presets`, `POST /api/v1/mcp/servers/{id}/refresh`, and `POST /api/v1/mcp/servers/{id}/oauth/start`. |
+| `mcpClients` | `experimental` | Remote MCP client presets, tool discovery refresh, and OAuth start: `GET /api/v1/mcp/presets`, `POST /api/v1/mcp/servers/{id}/refresh`, and `POST /api/v1/mcp/servers/{id}/oauth/start`. Revision 2 uses the same [pairing and confirmation](bundles.md#the-oauth-facility) as provider accounts. |
 | `voice` | `experimental` | `GET /api/v1/voice`, `POST /api/v1/voice/tickets`, `GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice` and `GET /api/v1/voice/control`: live bidirectional audio sessions and proactive control events. Revision 2 adds [session speech preferences and per-call progress](#live-conversation-events). |
 
 Every entry lists the `rest` surface except `mcp`, which lists `mcp` alone.

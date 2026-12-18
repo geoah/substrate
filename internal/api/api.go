@@ -479,24 +479,20 @@ func isAPIPath(path string) bool {
 // actions and sub-resources, and the generic record surface last.
 func (h *handler) mountResources(r chi.Router) {
 	{
-		// The OAuth callback carries no bearer: the provider redirects the
-		// browser here, and the HMAC-signed state IS the authentication. It
-		// sits at the version root, not under an authority, so no kind can
-		// shadow it. The state and the code are one-time, and the page names
-		// the connected record, so no copy of it may be stored.
+		// State and a separate browser proof let the callback stage a
+		// pending grant. Activation requires a fresh bearer check below.
 		r.With(noStore).Get("/oauth/callback", h.getOAuthCallback)
 
-		// The two bearer routes whose answer is itself a secret. noStore
+		// The bearer routes whose answer is itself a secret. noStore
 		// wraps the bearer check, so its 401 is not stored either.
 		r.Group(func(r chi.Router) {
 			r.Use(noStore, h.requireAuth)
 			// The owner's recovery export: the repository directory as of
 			// one committed point, as a tar (decision 0069).
 			r.Get(exportRoute, h.getExport)
-			// The host OAuth facility's authenticated half: start a connect
-			// flow for an account record. The consent URL it answers carries
-			// the signed state, which is that flow's credential.
+			// The browser reviews and confirms under its own bearer.
 			r.Post("/oauth/start", h.postOAuthStart)
+			r.Post("/oauth/consent", h.postOAuthConsent)
 			r.Post("/mcp/servers/{id}/oauth/start", h.postMCPOAuthStart)
 			// A live speech session: its answer is the vendor's credential
 			// (speech.go).

@@ -68,8 +68,8 @@ const corsExposed = "ETag, Location, Retry-After, Content-Disposition, WWW-Authe
 
 // cors lets a script on any origin call this server. The wildcard is safe
 // only because nothing here authenticates by ambient credential: every
-// authenticated route reads a bearer token the caller attaches itself, and no
-// response sets a cookie. Access-Control-Allow-Credentials must therefore
+// authenticated write reads a bearer token the caller attaches itself. The
+// OAuth browser cookie can never authorize one. Access-Control-Allow-Credentials must
 // never be sent; a cookie-based session would turn this wildcard into a
 // cross-site request forgery door.
 //

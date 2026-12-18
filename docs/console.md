@@ -1324,7 +1324,10 @@ back to it:
   it), and the sync's schedule and depth. On an OAuth
   provider its one button is **Create and connect**: it creates the account
   and opens the provider's [consent](bundles.md#the-oauth-facility) in a new
-  tab, and the account reads connected when the approval returns.
+  tab. After approval, review the repository, account and permissions in
+  that tab. **Confirm connection** activates the grant. In a native app,
+  first pair the system browser by signing in as the same person to the
+  same repository and choosing **Pair and continue**.
 - **Accounts**: one row per account, with how its sync is doing in plain
   words, when it last synced and how often it does, and the verbs an account
   takes: **Connect** or **Reconnect**, **Sync now**, **Pause**, change what it

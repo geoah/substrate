@@ -862,6 +862,16 @@
     "secret": true,
     "token": true
   },
+  "OAuthConsent": {
+    "destination": false,
+    "email": false,
+    "pair": true,
+    "provider": true,
+    "record": true,
+    "repository": true,
+    "scopes": false,
+    "url": false
+  },
   "OAuthStarted": {
     "url": true
   },

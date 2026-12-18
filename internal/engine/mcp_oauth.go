@@ -121,7 +121,6 @@ func (ds *dataset) StartMCPOAuth(ctx context.Context, actor substrate.Actor, id 
 	}
 
 	var registeredNewSecret string
-	registeredNewClient := false
 	if clientID == "" {
 		if discovered == nil || discovered.RegistrationEndpoint == "" {
 			return substrate.MCPOAuthStart{}, fmt.Errorf("%w: mcpserver %s has no auth.oauth.clientId and server does not advertise RFC 7591 registration_endpoint",
@@ -138,13 +137,9 @@ func (ds *dataset) StartMCPOAuth(ctx context.Context, actor substrate.Actor, id 
 		clientID = dcr.ClientID
 		clientSecret = dcr.ClientSecret
 		registeredNewSecret = dcr.ClientSecret
-		registeredNewClient = true
 	}
 
-	nextSession := maps.Clone(sess)
-	if nextSession == nil {
-		nextSession = map[string]any{}
-	}
+	nextSession := map[string]any{}
 	nextSession["authorizeURL"] = authorizeURL
 	nextSession["tokenURL"] = tokenURL
 	if discovered != nil {
@@ -155,50 +150,21 @@ func (ds *dataset) StartMCPOAuth(ctx context.Context, actor substrate.Actor, id 
 			nextSession["resource"] = discovered.Resource
 		}
 	}
-	if registeredNewClient || (oauthCfg["clientId"] == nil && nextSession["registeredClientId"] == nil) {
+	if configured, _ := oauthCfg["clientId"].(string); configured == "" {
 		nextSession["registeredClientId"] = clientID
 	}
 
-	patchProps := map[string]any{
-		"status":       mcpStatusAuthorizing,
-		"lastError":    nil,
-		"oauthSession": nextSession,
-	}
-	if registeredNewClient && registeredNewSecret != "" {
-		patchProps["oauthRegisteredClientSecret"] = registeredNewSecret
-	}
-
-	if err := ds.patchMCPOAuthSystem(ctx, canonical, patchProps); err != nil {
-		return substrate.MCPOAuthStart{}, err
-	}
-
-	nonce, err := newID()
+	link, err := ds.beginOAuth(ctx, canonical, &pendingMCP{
+		Session: nextSession, RegisteredSecret: registeredNewSecret,
+		Endpoints: oauthflow.Endpoints{
+			AuthURL: authorizeURL, TokenURL: tokenURL, ClientID: clientID,
+			ClientSecret: clientSecret, Scopes: scopes,
+		},
+	}, row)
 	if err != nil {
 		return substrate.MCPOAuthStart{}, err
 	}
-	verifier := oauthflow.NewVerifier()
-	if err := ds.putOAuthFlow(ctx, nonce, canonical, verifier, nowUTC().Add(oauthflow.StateTTL)); err != nil {
-		return substrate.MCPOAuthStart{}, err
-	}
-	ep := oauthflow.Endpoints{
-		AuthURL:      authorizeURL,
-		TokenURL:     tokenURL,
-		ClientID:     clientID,
-		ClientSecret: clientSecret,
-		Scopes:       scopes,
-	}
-	authURL, err := fl.AuthCodeURL(ep, oauthflow.State{
-		Kind:       "mcp",
-		Repository: ds.info.ID,
-		Record:     vocabulary.RecordPath(row.Kind, row.ID),
-		Nonce:      nonce,
-	}, verifier)
-	if err != nil {
-		return substrate.MCPOAuthStart{}, err
-	}
-	return substrate.MCPOAuthStart{
-		AuthorizeURL: authURL,
-	}, nil
+	return substrate.MCPOAuthStart{AuthorizeURL: link}, nil
 }
 
 func (ds *dataset) mcpProbeClient(fl *oauthflow.Client) *http.Client {
@@ -249,46 +215,18 @@ func (ds *dataset) patchMCPOAuthSystem(ctx context.Context, ref eref, props map[
 	})
 }
 
-func (ds *dataset) completeMCPOAuth(ctx context.Context, st oauthflow.State, code string) error {
-	fl := ds.svc.oauth
-	if fl == nil {
-		return fmt.Errorf("%w: oauth is not configured on this substrate", substrate.ErrValidation)
+func (m *pendingMCP) destination(row *erow) string {
+	stored := propString(row, "url")
+	resource, _ := m.Session["resource"].(string)
+	if aligned := alignMCPEndpointURL(stored, resource); aligned != "" {
+		return aligned
 	}
-	account := eref{Kind: vocabulary.KindLLMMCPServer, ID: ""}
-	if kind, id, ok := vocabulary.SplitRecordPath(st.Record); ok {
-		account = eref{Kind: kind, ID: id}
-	}
-	verifier, err := ds.consumeOAuthFlow(ctx, st.Nonce, account)
-	if err != nil {
-		return err
-	}
-	row, err := ds.loadRowDB(ctx, account)
-	if err != nil {
-		return err
-	}
-	if row == nil || row.DeletedAt != nil {
-		return fmt.Errorf("%w: mcpserver %s was deleted while authorization was in flight", substrate.ErrConflict, account.ID)
-	}
-	ep, secrets, err := ds.mcpOAuthEndpoints(ctx, row)
-	if err != nil {
-		return err
-	}
-	tok, err := fl.Exchange(ctx, ep, code, verifier)
-	if err != nil {
-		clean := scrubSecretStrings(err.Error(), secrets)
-		ds.svc.log.Warn("substrate: mcp oauth code exchange failed", "server", row.ID, "error", clean)
-		_ = ds.patchMCPOAuthSystem(ctx, account, map[string]any{
-			"status":    mcpStatusError,
-			"lastError": "OAuth code exchange failed: " + clean,
-		})
-		return fmt.Errorf("%w: the provider code exchange failed", substrate.ErrValidation)
-	}
+	return stored
+}
 
-	sess, _ := row.Props["oauthSession"].(map[string]any)
-	nextSession := maps.Clone(sess)
-	if nextSession == nil {
-		nextSession = map[string]any{}
-	}
+func (t *txn) activateMCPOAuth(f *pendingOAuth, row *erow) (*erow, error) {
+	tok := f.Token
+	nextSession := f.MCP.Session
 	nextSession["grantId"] = rand.Text()
 	if !tok.Expiry.IsZero() {
 		nextSession["expiresAt"] = tok.Expiry.UTC().Format(time.RFC3339Nano)
@@ -303,35 +241,29 @@ func (ds *dataset) completeMCPOAuth(ctx context.Context, st oauthflow.State, cod
 		"lastError":         nil,
 		"status":            mcpStatusConnected,
 	}
-	resStr, _ := nextSession["resource"].(string)
-	if aligned := alignMCPEndpointURL(propString(row, "url"), resStr); aligned != "" && aligned != propString(row, "url") {
-		props["url"] = aligned
+	if secret := f.MCP.RegisteredSecret; secret != "" {
+		props["oauthRegisteredClientSecret"] = secret
+	}
+	if dest := f.MCP.destination(row); dest != propString(row, "url") {
+		props["url"] = dest
 	}
 	if tok.RefreshToken != "" {
 		props["oauthRefreshToken"] = tok.RefreshToken
 	}
-
-	// Serialize the grant change with refreshes of the previous grant.
-	// The discovery below needs this same lock to read the new token.
-	mu := ds.mcpOAuthLock(account.ID)
-	mu.Lock()
-	err = ds.patchMCPOAuthSystem(ctx, account, props)
-	mu.Unlock()
-	if err != nil {
-		return err
+	if _, err := t.patch(f.Account, substrate.PatchInput{Properties: props}); err != nil {
+		return nil, err
 	}
+	// Capture exactly the connection we approved. After commit the token
+	// reader compares this snapshot to the live destination before use.
+	return t.loadRow(f.Account, false)
+}
 
-	// Best-effort discovery right after OAuth consent succeeds so cached
-	// discoveredTools populate immediately when the server is reachable.
-	freshRow, rerr := ds.loadRowDB(ctx, account)
-	if rerr == nil && freshRow != nil && freshRow.DeletedAt == nil {
-		dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		defer cancel()
-		if _, derr := ds.refreshOneMCPServer(dctx, freshRow); derr != nil {
-			ds.svc.log.Warn("substrate: post-oauth mcp discovery failed", "server", freshRow.ID, "error", derr)
-		}
+func (ds *dataset) discoverAfterOAuth(ctx context.Context, approved *erow) {
+	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if _, err := ds.refreshOneMCPServer(dctx, approved); err != nil {
+		ds.svc.log.Warn("substrate: post-oauth mcp discovery failed", "server", approved.ID, "error", err)
 	}
-	return nil
 }
 
 func (ds *dataset) ensureMCPTokenFresh(ctx context.Context, row *erow) (string, error) {

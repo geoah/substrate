@@ -31,10 +31,9 @@ import (
 // wears: its GCM additional data binds it to the address it was written at,
 // so a row moved, copied or swapped without the key stops decrypting
 // ([0023](../../docs/decisions/0023-a-sealed-payload-is-bound-to-its-address.md)).
-// `credSealed` is the unbound form, and the PKCE verifier in `oauth_flows` is
-// its one writer: that row is ephemeral, lives outside the sealed store, and
-// 0023 binds the store. `credPlain` is what a keyless host's DEK wrap is
-// written as, and a repository's sealed payload so framed is refused
+// `credSealed` is the legacy unbound form. Pending OAuth flows now bind
+// their sealed payloads to the flow and account too. A repository refuses
+// a sealed payload framed as `credPlain`
 // ([0059](../../docs/decisions/0059-a-marked-repository-refuses-plain-and-host-key-sealed-payloads.md)).
 // Any other marker byte is refused where it is met.
 const (
@@ -69,7 +68,7 @@ func (ds *dataset) sealToken(tok *oauth2.Token, aad []byte) (payload []byte, exp
 }
 
 // putCredential upserts one record's token under a ref, INSIDE the caller's
-// transaction — the callback stores the credential and patches the account
+// transaction — confirmation stores the credential and patches the account
 // in one commit, so a half-connected account can never hold an unreferenced
 // credential. Refresh never comes here: refreshed tokens
 // persist through updateCredential's update-only compare-and-swap.
@@ -222,8 +221,8 @@ type credentialGrant struct {
 }
 
 // getGrant reads the credential under ref and its account's recorded client
-// in one statement. The callback writes both in one transaction
-// (completeOAuth), so the client is the one the token's grant was issued
+// in one statement. Confirmation writes both in one transaction
+// (activateOAuth), so the client is the one the token's grant was issued
 // to: two reads would let a reconnect through another client land between
 // them and pair one grant's token with the other grant's client.
 func (ds *dataset) getGrant(ctx context.Context, ref string) (credentialGrant, error) {

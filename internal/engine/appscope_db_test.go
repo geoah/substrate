@@ -230,7 +230,7 @@ func TestAnAppsTokenStartsNoProviderConnect(t *testing.T) {
 	if _, err := ds.StartOAuth(substrate.WithScopes(ctx, []string{"write:*"}), substrate.ActorPerson, path); !errors.Is(err, substrate.ErrForbidden) {
 		t.Fatalf("an app's provider connect = %v, want forbidden", err)
 	}
-	if _, err := ds.StartOAuth(ctx, substrate.ActorPerson, path); err != nil {
+	if _, err := ds.StartOAuth(oauthSession(t, ds), substrate.ActorPerson, path); err != nil {
 		t.Fatalf("the owner's provider connect: %v", err)
 	}
 }

@@ -82,9 +82,9 @@ import (
 //     and expensive: the vectors of a reproduced row are still that row's, so
 //     they are kept rather than re-bought from the provider. Those of a
 //     record the replay left no row of go (dropOrphanVectors).
-//   - oauth_flows, RUNTIME STATE: a consent flow in flight is a nonce and a
-//     PKCE verifier with an expiry, which has no meaning in the changelog; an
-//     interrupted flow is started again.
+//   - oauth_flows, RUNTIME STATE: pending pairings, PKCE verifiers and
+//     unconfirmed grants expire outside the changelog. Restart an interrupted
+//     connection.
 //   - vocabulary_dialect, the STORE SHAPE's stamp, about the tables rather
 //     than about their contents.
 //   - search_index, which rule set indexed the rows (searchindex.go). It is

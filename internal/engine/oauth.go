@@ -2,7 +2,7 @@ package engine
 
 // OAuth as a host facility: bundles DECLARE auth (the oauth2 trait's
 // standard fields live on the client input's resolved record) and the host
-// runs it: the start/callback pair connects an account record, tokens
+// runs it: confirmed consent connects an account record, tokens
 // land in the credential store as secret-typed refs, a refresh loop keeps
 // them fresh, and account deletion revokes the grant through the ordinary
 // finalizer flow before GC collects.
@@ -84,9 +84,9 @@ func oauthWrites(ty *vocabulary.Kind, name string) bool {
 // only while the account's credential is still that generation: a reconnect
 // that stored a new grant while the old one's refusal was in flight keeps
 // its `connected` (0180). The check runs under the account's record lock,
-// which the callback holds while it stores the new grant, so either the
-// callback committed first and the stamp sees the new generation, or the
-// stamp committed first and the callback's patch overwrites it. A zero gen
+// which confirmation holds while it stores the new grant, so either the
+// confirmation committed first and the stamp sees the new generation, or the
+// stamp committed first and the confirmation patch overwrites it. A zero gen
 // skips the check.
 // Callers pass a context detached from their caller's: the outcome is the
 // provider's answer, and it is recorded however the caller ended.
@@ -109,7 +109,7 @@ func (ds *dataset) noteTokenRefresh(ctx context.Context, account eref, cause err
 		return
 	}
 	err = ds.inTx(ctx, actorOAuth, true, func(t *txn) error {
-		// completeOAuth's order: the shared registry-dependency lock, then
+		// oauthTarget's order: the shared registry-dependency lock, then
 		// the record, then the credential row it stores under that lock.
 		if err := t.lockRegistryDepShared(); err != nil {
 			return err
@@ -197,7 +197,7 @@ func (ds *dataset) findAccountRef(ctx context.Context, record string) (eref, err
 }
 
 // accountRefAt confirms the path names a live row. The trait and the bundle's
-// own gates are oauthAccountOf's, so a kind that is not an account config
+// own gates are oauthTarget's, so a kind that is not an account config
 // fails there, with that function's message.
 func (ds *dataset) accountRefAt(ctx context.Context, ref eref) (eref, error) {
 	row, err := ds.loadRowDB(ctx, ref)
@@ -247,43 +247,6 @@ func (ds *dataset) accountPathsHolding(ctx context.Context, id string) ([]string
 	return paths, rows.Err()
 }
 
-// oauthAccountOf loads and gates the account record a flow addresses: it
-// must be a live accountconfig-trait record of an installed, enabled bundle.
-func (ds *dataset) oauthAccountOf(ctx context.Context, account eref) (*erow, *vocabulary.Bundle, error) {
-	record := vocabulary.RecordPath(account.Kind, account.ID)
-	row, err := ds.loadRowDB(ctx, account)
-	if err != nil {
-		return nil, nil, err
-	}
-	if row == nil || row.DeletedAt != nil {
-		return nil, nil, fmt.Errorf("%w: record %s", substrate.ErrNotFound, record)
-	}
-	ty, err := ds.resolveType(row.Kind)
-	if err != nil {
-		return nil, nil, err
-	}
-	if !ty.Implements(vocabulary.TraitAccountConfigCore) {
-		return nil, nil, fmt.Errorf("%w: %s is not an %s-trait account record",
-			substrate.ErrValidation, record, vocabulary.TraitAccountConfigCore)
-	}
-	b, ok := ds.registry().BundleOf(ty.Package)
-	if !ok {
-		return nil, nil, fmt.Errorf("%w: %s belongs to no bundle", substrate.ErrValidation, record)
-	}
-	if err := ds.admitOutsidePackage(ctx, b.Package); err != nil {
-		return nil, nil, err
-	}
-	st, err := ds.bundleStateOf(ctx, b.Package)
-	if err != nil {
-		return nil, nil, err
-	}
-	if st.blocked() {
-		return nil, nil, fmt.Errorf("%w: bundle %s is not live — enable it before connecting accounts",
-			substrate.ErrGuard, b.Package)
-	}
-	return row, b, nil
-}
-
 // bundleOAuthMeta returns the bundle's TRUSTED provider metadata, or a refusal
 // when the bundle declares no oauth2 flow. Endpoints ONLY ever come from here.
 func bundleOAuthMeta(b *vocabulary.Bundle) (*vocabulary.BundleOAuth2, error) {
@@ -320,17 +283,8 @@ func oauthScopesForAccount(meta *vocabulary.BundleOAuth2, row *erow) []string {
 	return out
 }
 
-// StartOAuth begins the connect flow for one account record, named by its
-// record path `<authority>/<package>/<kind>/<id>`: it returns the provider
-// consent URL, state signed over (repository, record path, nonce). The
-// requested scope union is DERIVED from the account's enabled feature
-// toggles. Starting one writes the account, a control kind, so it is held to
-// the one check: a person's request, or an app's acting for its person, whose
-// roles write the account's kind; installed code never starts a consent, and
-// an app's scoped token never does.
-// The nonce's hash lands in oauth_flows beside the flow's PKCE verifier, with
-// the state's own expiry: the callback consumes it exactly once, so a captured
-// state cannot replay.
+// StartOAuth takes the full account path. The transaction repeats the
+// permission check against the live token and the current declarations.
 func (ds *dataset) StartOAuth(ctx context.Context, actor substrate.Actor, record string) (string, error) {
 	fl := ds.svc.oauth
 	if fl == nil {
@@ -350,271 +304,44 @@ func (ds *dataset) StartOAuth(ctx context.Context, actor substrate.Actor, record
 	if err := ds.requestMayWrite(ctx, actor, accountKind); err != nil {
 		return "", err
 	}
-	row, b, err := ds.oauthAccountOf(ctx, account)
-	if err != nil {
-		return "", err
-	}
-	meta, err := bundleOAuthMeta(b)
-	if err != nil {
-		return "", err
-	}
-	client, err := ds.oauthClientOf(ctx, b)
-	if err != nil {
-		return "", err
-	}
-	ep := oauthEndpointsFor(meta, client.ID, client.Secret, oauthScopesForAccount(meta, row))
-	nonce, err := newID()
-	if err != nil {
-		return "", err
-	}
-	verifier := oauthflow.NewVerifier()
-	if err := ds.putOAuthFlow(ctx, nonce, row.ref(), verifier, nowUTC().Add(oauthflow.StateTTL)); err != nil {
-		return "", err
-	}
-	return fl.AuthCodeURL(ep, oauthflow.State{Repository: ds.info.ID, Record: vocabulary.RecordPath(row.Kind, row.ID), Nonce: nonce}, verifier)
+	return ds.beginOAuth(ctx, account, nil, nil)
 }
 
-// putOAuthFlow persists one started flow: the nonce hashed (a database read
-// must not hand out redeemable states), the PKCE verifier sealed like any
-// credential. Expired leftovers prune opportunistically.
-func (ds *dataset) putOAuthFlow(ctx context.Context, nonce string, account eref, verifier string, exp time.Time) error {
-	// The PKCE verifier is an ephemeral row in oauth_flows, not the sealed
-	// store, and 0023 binds the sealed store: it keeps the unbound framing.
-	sealed, err := ds.sealPayload([]byte(verifier), nil)
+// The credential and account patch commit together under the locks held by
+// oauthTarget. A reconnect keeps the same credential reference.
+func (t *txn) activateOAuth(f *pendingOAuth, target oauthTarget) error {
+	row, account := target.row, f.Account
+	ty, err := t.resolveType(row.Kind)
 	if err != nil {
 		return err
 	}
-	if _, err := ds.db.ExecContext(ctx,
-		`DELETE FROM oauth_flows WHERE expires_at < now()`); err != nil {
-		return err
-	}
-	_, err = ds.db.ExecContext(ctx, `
-		INSERT INTO oauth_flows (nonce_hash, record_kind, record_id, verifier, expires_at)
-		VALUES ($1, $2, $3, $4, $5)`,
-		hashToken(nonce), account.Kind, account.ID, sealed, exp)
-	if err != nil {
-		return fmt.Errorf("substrate/engine: put oauth flow: %w", err)
-	}
-	return nil
-}
-
-// consumeOAuthFlow atomically consumes a pending flow — one DELETE …
-// RETURNING, so exactly one callback per started flow wins — and returns its
-// PKCE verifier.
-// accountOfFlow is the account a pending flow was started for: the identity
-// `start` stored beside the verifier. It READS, and consumeOAuthFlow still
-// deletes, so a consent that fails before the exchange (a disabled bundle, a
-// bundle whose client input went away) leaves the state usable once the
-// obstacle is gone, exactly as it did when the id was searched instead.
-func (ds *dataset) accountOfFlow(ctx context.Context, nonce string) (eref, error) {
-	var ref eref
-	err := ds.db.QueryRowContext(ctx, `
-		SELECT record_kind, record_id FROM oauth_flows
-		WHERE nonce_hash = $1 AND expires_at > now()`, hashToken(nonce)).Scan(&ref.Kind, &ref.ID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return eref{}, fmt.Errorf("%w: unknown or already-used oauth state", substrate.ErrAuth)
-	}
-	if err != nil {
-		return eref{}, err
-	}
-	return ref, nil
-}
-
-func (ds *dataset) consumeOAuthFlow(ctx context.Context, nonce string, account eref) (string, error) {
-	var sealed []byte
-	err := ds.db.QueryRowContext(ctx, `
-		DELETE FROM oauth_flows
-		WHERE nonce_hash = $1 AND record_kind = $2 AND record_id = $3 AND expires_at > now()
-		RETURNING verifier`, hashToken(nonce), account.Kind, account.ID).Scan(&sealed)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("%w: unknown or already-used oauth state", substrate.ErrAuth)
-	}
-	if err != nil {
-		return "", err
-	}
-	verifier, err := ds.openPayload(sealed, nil)
-	if err != nil {
-		return "", fmt.Errorf("substrate/engine: open oauth flow verifier: %w", err)
-	}
-	return string(verifier), nil
-}
-
-// CompleteOAuth finishes a consent: the provider redirected the browser back
-// with the signed state and a code. Unauthenticated by nature — the state IS
-// the authentication — so it lives on the service and resolves the repository
-// itself. Returns the connected record's path.
-func (s *service) CompleteOAuth(ctx context.Context, state, code string) (string, error) {
-	if s.oauth == nil {
-		return "", fmt.Errorf("%w: oauth is not configured on this substrate", substrate.ErrValidation)
-	}
-	st, err := s.oauth.VerifyState(state)
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", substrate.ErrAuth, err)
-	}
-	dsAny, err := s.Dataset(ctx, st.Repository)
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", substrate.ErrAuth, err)
-	}
-	ds := dsAny.(*dataset)
-	if err := ds.completeOAuth(ctx, st, code); err != nil {
-		return "", err
-	}
-	return st.Record, nil
-}
-
-func (ds *dataset) completeOAuth(ctx context.Context, st oauthflow.State, code string) error {
-	record := st.Record
-	// THE FLOW ROW IS THE BINDING: `start` wrote the account's (kind, id) into
-	// oauth_flows beside the verifier, and the state carries the same identity
-	// as a record path, so the two must agree before anything is exchanged
-	// (issue #574). A state signed under the binary that carried a bare id
-	// disagrees here and its consent is restarted; a state lives
-	// oauthflow.StateTTL, so no stored state is migrated.
-	account, err := ds.accountOfFlow(ctx, st.Nonce)
-	if err != nil {
-		return err
-	}
-	if vocabulary.RecordPath(account.Kind, account.ID) != record {
-		return fmt.Errorf("%w: unknown or already-used oauth state", substrate.ErrAuth)
-	}
-	if st.Kind == "mcp" || account.Kind == vocabulary.KindLLMMCPServer {
-		return ds.completeMCPOAuth(ctx, st, code)
-	}
-	row0, b, err := ds.oauthAccountOf(ctx, account)
-	if err != nil {
-		return err
-	}
-	meta, err := bundleOAuthMeta(b)
-	if err != nil {
-		return err
-	}
-	client, err := ds.oauthClientOf(ctx, b)
-	if err != nil {
-		return err
-	}
-	// The scope set this consent is granted for, derived from the account's
-	// enabled toggles — persisted with the credential so a later feature that
-	// needs an absent grant can require a reconnect.
-	grantedScopes := oauthScopesForAccount(meta, row0)
-	ep := oauthEndpointsFor(meta, client.ID, client.Secret, grantedScopes)
-	// The pending flow is consumed BEFORE the exchange: the state is
-	// one-time even when the exchange then fails — a captured state must not
-	// be retryable ammunition. A pre-nonce or replayed state has no row and
-	// dies here.
-	verifier, err := ds.consumeOAuthFlow(ctx, st.Nonce, account)
-	if err != nil {
-		return err
-	}
-	tok, err := ds.svc.oauth.Exchange(ctx, ep, code, verifier)
-	if err != nil {
-		// Logged here, bounded and sanitized by the flow package (status +
-		// RFC 6749 code, never the provider's description or body); the
-		// unauthenticated callback answers with a fixed message and a
-		// correlation id, never this text.
-		ds.svc.log.Warn("substrate: oauth code exchange failed", "record", record, "error", err)
-		return fmt.Errorf("%w: the provider code exchange failed", substrate.ErrValidation)
-	}
-	// Derive the connected account's email from the grant:
-	// the user never types it — the facility reads it off the provider's
-	// account-info endpoint (People `people/me` / OIDC userinfo, from TRUSTED
-	// manifest metadata) with the fresh access token and writes it to the
-	// `writer: system` property the bundle names. Best-effort: a userinfo failure
-	// logs and leaves email unset rather than failing the whole connect. The
-	// network call stays OUTSIDE the write transaction below.
-	var derivedEmail string
-	if meta.EmailEndpoint != "" && meta.EmailProperty != "" {
-		if email, err := ds.svc.oauth.AccountEmail(ctx, meta.EmailEndpoint, tok.AccessToken); err != nil {
-			ds.svc.log.Warn("substrate: oauth could not derive account email", "record", record, "error", err)
-		} else {
-			derivedEmail = email
-		}
-	}
-	// Credential row and account patch land in ONE transaction, with the
-	// account row locked and re-checked live under it: a concurrent delete
-	// either commits first (this refuses — no orphan credential) or waits and
-	// finds the connected account whole, finalizer included (wave-3 review
-	// #5). A reconnect overwrites in place: the record keeps its ref, the
-	// store keeps one row per account.
-	// The patch is attributed to the OAuth facility's own actor: tokenRef,
-	// tokenStatus and grantedScopes are `writer: system`, so ONLY this actor may
-	// set them. Still an internal write — it bypasses the
-	// system-type guard and the owner-gate the facility itself enforced above.
-	return ds.inTx(ctx, actorOAuth, true, func(t *txn) error {
-		// The shared registry-dependency lock before the row lock below, the
-		// order every put takes (changelog < registry-dep < subject-type <
-		// record, stated at rows.go changelogLockKey; inTx has taken the first):
-		// the patch this transaction ends in takes it too, but only after the
-		// row is held, and a vocabulary apply holding the exclusive side while
-		// waiting on this row would deadlock against a transaction queueing for
-		// the shared side with the row in hand.
-		if err := t.lockRegistryDepShared(); err != nil {
+	ref := propString(row, propTokenRef)
+	if ref == "" {
+		if ref, err = newID(); err != nil {
 			return err
 		}
-		if err := t.lockRecord(account); err != nil {
-			return err
-		}
-		row, err := t.loadRow(account, true)
-		if err != nil {
-			return err
-		}
-		if row == nil || row.DeletedAt != nil {
-			return fmt.Errorf("%w: account %s was deleted while its consent was in flight", substrate.ErrConflict, record)
-		}
-		// The stored ref names the credential row; reusing it keeps the same
-		// credential-store key across a reconnect.
-		ref := propString(row, propTokenRef)
-		if ref == "" {
-			if ref, err = newID(); err != nil {
-				return err
-			}
-		}
-		if err := t.putCredential(ref, account, tok); err != nil {
-			return err
-		}
-		ty, err := t.resolveType(row.Kind)
-		if err != nil {
-			return err
-		}
-		// The secret-typed ref, the status, and the granted scope set land on
-		// the record; the facility's finalizer holds it against GC so deletion
-		// runs teardown first.
-		props := map[string]any{propTokenRef: ref, propTokenStatus: tokenStatusConnected}
-		props[propGrantedScopes] = stringsToAny(grantedScopes)
-		// A fresh consent answers the last refresh failure: its reason goes.
-		if ty, err := ds.resolveType(row.Kind); err == nil {
-			for _, name := range []string{propTokenError, propTokenErrorAt} {
-				if oauthWrites(ty, name) && row.Props[name] != nil {
-					props[name] = nil
-				}
-			}
-			// The client the grant was issued to, so a refresh through
-			// another client is caught before it is sent (operatoroauth.go).
-			// The id and whose client it was; never the secret.
-			if oauthWrites(ty, propOAuthClient) {
-				props[propOAuthClient] = client.provenance()
-			}
-		}
-		// The derived email lands only when the bundle names a real `writer:
-		// system` property (Finalize enforces the pairing; this re-checks against
-		// the live type so a misconfigured bundle skips instead of failing the
-		// connect with an undeclared-property write).
-		if derivedEmail != "" && meta.EmailProperty != "" {
-			if ty, err := ds.resolveType(row.Kind); err == nil {
-				if p, ok := ty.Prop(meta.EmailProperty); ok && p.WrittenOnlyBy(substrate.ActorTypeSystem) {
-					props[meta.EmailProperty] = derivedEmail
-				}
-			}
-		}
-		// A `sync`-trait account's half of the reconnect rides the same patch:
-		// one changelog entry, so a record trigger sees the new status, the
-		// cleared error and the sync request together and fires once.
-		syncOnReconnect(ty, row, t.now, props)
-		_, err = t.patch(account, substrate.PatchInput{
-			Properties:    props,
-			AddFinalizers: []string{finalizerOAuth},
-		})
+	}
+	if err := t.putCredential(ref, account, f.Token); err != nil {
 		return err
+	}
+	props := map[string]any{propTokenRef: ref, propTokenStatus: tokenStatusConnected, propGrantedScopes: stringsToAny(f.Scopes)}
+	for _, name := range []string{propTokenError, propTokenErrorAt} {
+		if oauthWrites(ty, name) && row.Props[name] != nil {
+			props[name] = nil
+		}
+	}
+	if oauthWrites(ty, propOAuthClient) {
+		props[propOAuthClient] = target.client.provenance()
+	}
+	if name := target.meta.EmailProperty; f.Email != "" && name != "" && oauthWrites(ty, name) {
+		props[name] = f.Email
+	}
+	syncOnReconnect(ty, row, t.now, props)
+	_, err = t.patch(account, substrate.PatchInput{
+		Properties:    props,
+		AddFinalizers: []string{finalizerOAuth},
 	})
+	return err
 }
 
 // stringsToAny renders a scope slice as the []any a repeated-string property
@@ -1291,6 +1018,11 @@ func (ds *dataset) RefreshOAuthTokens(ctx context.Context) (int, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, oauthPassBudget)
 	defer cancel()
+	// Discard abandoned pairings, verifiers and sealed grants even when no
+	// one starts another connection. Expired handles already fail on read.
+	if _, err := ds.db.ExecContext(ctx, `DELETE FROM oauth_flows WHERE expires_at <= now()`); err != nil {
+		return 0, err
+	}
 	horizon := nowUTC().Add(oauthRefreshWindow)
 	refs, err := ds.expiringCredentials(ctx, horizon)
 	if err != nil {

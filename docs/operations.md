@@ -1252,6 +1252,19 @@ absolute path read once at boot, or `{env: NAME}`. Each package `install`,
 `oauthClients` and `functionSecrets` name must be one this binary ships as a
 provider.
 
+**Upgrading account connections to revision 2.** Serve the console, API and
+`SUBSTRATE_OAUTH_CALLBACK_URL` on one HTTPS origin, preserve the Host,
+Cookie and Set-Cookie headers and serve the console at `/connect/*`.
+HTTP is for loopback development only. Upgrade the server and bundled
+console together, update `substratectl` and native apps, then restart
+pending connections. Existing connected accounts need no migration.
+For headless clients, request `?pair=1` on the start and open the returned
+link in a signed-in browser. Follow the
+[confirmation steps](bundles.md#the-oauth-facility) before testing sync.
+A rollback restores the old consent behavior. Stop new starts and callbacks
+for at least fifteen minutes before rolling back server and clients together
+so no old pending flow can resume. There is no database downgrade step.
+
 An OAuth client the operator registers lists the server's one callback,
 `SUBSTRATE_OAUTH_CALLBACK_URL` (`https://<your-substrate-host>/api/v1/oauth/callback`),
 as its redirect URI. A Google client in Testing mode lets only the test users listed
@@ -1653,15 +1666,14 @@ it trusts:
   proxy's Service to `Local`.
 - **HTTPS in the settings that name the deployment.** `SUBSTRATE_CONSOLE_URL`
   is `https://substrate.example.com` and `SUBSTRATE_OAUTH_CALLBACK_URL` is
-  `https://substrate.example.com/api/v1/oauth/callback`. The OAuth return page
-  posts its result only to the console URL's origin, and an `http://` origin
-  never matches a console served over HTTPS.
+  `https://substrate.example.com/api/v1/oauth/callback`. The browser needs the same
+  host for its consent cookie and the same origin for its console session.
 - **The browser headers pass through untouched.** Every response carries
   `Strict-Transport-Security: max-age=31536000; includeSubDomains`, a
   `Content-Security-Policy` with `frame-ancestors 'none'`,
   `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and
   `Referrer-Policy: no-referrer`; every response of the authentication
-  routes, the token routes, the OAuth start and callback and `GET
+  routes, the token routes, OAuth start, callback and consent routes and `GET
   /api/v1/export` carries `Cache-Control: no-store`. The server sets them
   itself, so the proxy adds nothing and must replace none. A browser honors
   HSTS only when it arrives over HTTPS, which is why the header is harmless on

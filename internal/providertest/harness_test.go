@@ -276,15 +276,6 @@ func newOAuthDataset(t *testing.T, hc *http.Client) (substrate.Service, substrat
 	return newDataset(t, engine.WithOAuth("test-state-key", oauthCallback, hc))
 }
 
-// completeOAuth is the callback half of the connect flow: the signed state IS
-// the authentication, so it resolves the repository itself.
-func completeOAuth(t *testing.T, svc substrate.Service, state, code string) {
-	t.Helper()
-	if _, err := svc.CompleteOAuth(context.Background(), state, code); err != nil {
-		t.Fatalf("oauth callback: %v", err)
-	}
-}
-
 // oauthState lifts the signed state out of a consent URL StartOAuth answered.
 func oauthState(t *testing.T, consent string) string {
 	t.Helper()

@@ -94,7 +94,7 @@ func TestCredentialResponsesAreNeverStored(t *testing.T) {
 	wantNoStore("oauth start", env.do(t, http.MethodPost, "/api/v1/oauth/start", tok,
 		map[string]any{"record": "providers.substrate.reamde.dev/google/account/owner"}), http.StatusUnprocessableEntity)
 	wantNoStore("oauth start without a bearer", env.do(t, http.MethodPost, "/api/v1/oauth/start", "", nil), http.StatusUnauthorized)
-	wantNoStore("oauth callback", getCallback(callbackHandler(callbackRecord, nil, "https://console.example.com")), http.StatusOK)
+	wantNoStore("oauth callback", getCallback(callbackHandler("", http.ErrAbortHandler, "https://console.example.com")), http.StatusOK)
 
 	wantNoStore("export", env.do(t, http.MethodGet, "/api/v1/export", tok, nil), http.StatusOK)
 	wantNoStore("export without a bearer", env.do(t, http.MethodGet, "/api/v1/export", "", nil), http.StatusUnauthorized)

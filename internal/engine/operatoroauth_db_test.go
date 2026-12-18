@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/geoah/substrate/internal/engine/enginetest"
 	"github.com/geoah/substrate/internal/operatordefaults"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/testdb"
@@ -210,9 +211,7 @@ func opClientsConfig() *operatordefaults.Config {
 func openOpMail(t *testing.T) (*dataset, *opTokenFake, eref) {
 	t.Helper()
 	f := newOpTokenFake(t)
-	ds := openCoreDataset(t,
-		WithOAuth("test-state-key", "https://substrate.example/api/v1/substrate.reamde.dev/core/oauth/callback", f.srv.Client()),
-		WithOperatorDefaults(opClientsConfig(), "Example"))
+	_, ds := openOpMailAt(t, MigratedDSN(t), t.TempDir(), f, opClientsConfig(), true)
 	installOpMail(t, ds, f.srv.URL+"/token", true, true)
 	return ds, f, opPutAccount(t, ds, "a1")
 }
@@ -254,7 +253,10 @@ func opConnect(t *testing.T, ds *dataset, account eref) string {
 
 // opConnectErr is opConnect for a hook off the test's goroutine.
 func opConnectErr(ds *dataset, account eref) (string, error) {
-	ctx := context.Background()
+	ctx, err := enginetest.OAuthSession(ds)
+	if err != nil {
+		return "", err
+	}
 	consent, err := ds.StartOAuth(ctx, substrate.ActorPerson, vocabulary.RecordPath(account.Kind, account.ID))
 	if err != nil {
 		return "", fmt.Errorf("start: %w", err)
@@ -263,7 +265,7 @@ func opConnectErr(ds *dataset, account eref) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := ds.svc.CompleteOAuth(ctx, u.Query().Get("state"), "code-1"); err != nil {
+	if _, err := enginetest.ConfirmOAuth(ctx, ds.svc, ds, u.Query().Get("state"), "code-1"); err != nil {
 		return "", fmt.Errorf("callback: %w", err)
 	}
 	return u.Query().Get("client_id"), nil
@@ -1059,7 +1061,7 @@ func openOpMailAt(t *testing.T, dsn, root string, f *opTokenFake, cfg *operatord
 	}
 	t.Cleanup(func() { _ = svc.Close() })
 	if create {
-		if _, err := svc.CreateRepository(ctx, testdb.Repository(t)); err != nil {
+		if _, err := enginetest.OAuthRepository(svc, testdb.Repository(t)); err != nil {
 			t.Fatalf("create repository: %v", err)
 		}
 	}

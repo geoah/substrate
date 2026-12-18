@@ -94,7 +94,7 @@ var systemHands = map[string]string{
 	"people.go:setPersonRoles":                   "carries: the roles its caller gives a person's actor; held to each being a role the repository holds and to never leaving the repository without an admin, its callers' checks (each listed) beside them, into a core kind that declares no writer:",
 	"people.go:settlePeople":                     "decides: the identity the boot gave a repository from before identities, written onto its first person's actor",
 	"oauth.go:noteTokenRefresh":                  "decides: the OAuth facility's token state after a refresh",
-	"oauth.go:completeOAuth":                     "decides: the OAuth facility's slots of an account it connected",
+	"oauthconsent.go:checkedOAuthTarget":         "decides: provider and MCP credentials after authenticated consent",
 	"operatoroauth.go:settleOAuthClientStamp":    "decides: the OAuth client an account's grant names",
 	"webhooks.go:(package)":                      "names: the webhook door's hand",
 	"webhooks.go:admitWebhook":                   "carries: a sender's request bytes into blob records; held to the trigger's declared webhook and its verification, into a core kind that declares no writer:",
