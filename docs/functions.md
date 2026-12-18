@@ -1256,7 +1256,10 @@ an `invocation` id and the `delivery` key, so a body the runner kills at its
 `timeout` has still said where it was; the kill itself follows as `substrate:
 function invocation failed` under the same `invocation`. A line is truncated at
 4096 characters, and an invocation keeps 200 of them, with the rest counted in
-one last line rather than kept. One message between a body and the
+one last line rather than kept. The parent also enforces the line and
+frame limits before keeping or forwarding logs. A child that exceeds
+the protocol limits is stopped and its invocation fails.
+One message between a body and the
 runner is a single JSON line capped at **8 MiB**, and a response that would
 exceed it is replaced by a clear error rather than a truncated frame, which is
 the real reason a body that walks a provider pages instead of returning
