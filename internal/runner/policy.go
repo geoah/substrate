@@ -18,12 +18,8 @@ import (
 // serves and the capability envelope the manifest declared. Two rules shape
 // every policy here:
 //
-//   - Nothing SHARED is writable. uv's cache and the interpreter prefixes are
-//     read-and-execute; only the installation's own work dir and its private
-//     scratch are writable. A writable shared cache is a cross-installation
-//     code-execution vector: plant a module under a name a neighbor imports, and
-//     it survives one-process-per-installation untouched, so the filesystem
-//     layer is the only thing that closes it.
+//   - A body can write its work directory and scratch. Its installation's
+//     uv cache is read-and-execute only and private to that installation.
 //   - Nothing is granted under /proc. That is what makes the runner's env
 //     allowlist a boundary rather than a gesture: with no rule naming it,
 //     `open("/proc/1/environ")` cannot reach the substrate's own environment,
@@ -259,20 +255,9 @@ func runtimeRoot(bin string) []string {
 	return append(out, parent)
 }
 
-// provisionPolicy confines a `uv sync`: the dependency resolve, which runs
-// arbitrary third-party code.
-//
-// A PEP 517 build backend is a python program that ships with the package and
-// runs during the install, so `uv sync` is not merely a download: it is
-// third-party execution, and leaving it unconfined would hand a malicious
-// dependency the whole container as root while the BODY it was resolved for
-// runs confined. Confining it is not optional just because it happens at
-// registration.
-//
-// It is LOOSER than a body's policy in exactly two ways, both of which the
-// resolve genuinely needs and a body does not: the network (that is what a
-// resolve is), and write access to uv's shared cache (that is where the
-// environment it is building lives). Everything else is the same shape.
+// provisionPolicy grants uv the installation's own cache for writing
+// and the network to fetch wheels. The body itself gets neither grant
+// from declaring dependencies.
 func provisionPolicy(work, uvCache string, bins ...string) sandbox.Policy {
 	readExec := append([]string{}, systemReadExec...)
 	for _, bin := range bins {
@@ -281,13 +266,9 @@ func provisionPolicy(work, uvCache string, bins ...string) sandbox.Policy {
 		}
 	}
 	return sandbox.Policy{
-		ReadExec:  readExec,
-		ReadOnly:  systemReadOnly,
-		ReadWrite: append([]string{work, uvCache}, deviceReadWrite...),
-		// A resolve genuinely needs the network (that is what a resolve is), but
-		// a PEP 517 build backend runs here too, so the destination filter
-		// applies: the resolve reaches package indexes, not the deployment's own
-		// Postgres.
+		ReadExec:      readExec,
+		ReadOnly:      systemReadOnly,
+		ReadWrite:     append([]string{work, uvCache}, deviceReadWrite...),
 		Network:       true,
 		NotifyConnect: true,
 		NoFile:        childNoFile,

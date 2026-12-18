@@ -22,8 +22,7 @@ import (
 // The ruleset is a DENY-BY-DEFAULT list: every access right the kernel is asked
 // to handle is refused everywhere except the paths granted below. That is the
 // property that closes /proc (no rule names it, so /proc/1/environ cannot be
-// opened) and the shared build and uv caches (readable and executable, never
-// writable, so one installation cannot plant an artifact another will exec).
+// opened) and keeps each installation's private files out of reach of others.
 
 // The ABI 1 filesystem access rights, plus the two later ones worth handling.
 const (
