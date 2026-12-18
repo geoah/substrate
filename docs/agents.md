@@ -564,6 +564,16 @@ prefix or preset and narrow its reach to particular tools and effects.
       effect: [read]
 ```
 
+Use an HTTPS endpoint without embedded credentials or a fragment.
+Discovery and credential requests do not follow redirects. If you supply an
+OAuth client secret, enter the client ID and token URL too. A partial
+endpoint override must agree with the server's discovery document.
+
+Changing the URL, transport or authentication settings clears the saved
+credentials and cached tools, even when the connection allows all agents.
+Enter any replacement secrets with the edit, reconnect OAuth if applicable,
+and refresh the tools. Changing a label or policy keeps the credentials.
+
 The engine filters the cached discoveries before building the model's tool
 list. At most 32 eligible remote tools go straight to the model. Above 32,
 the model starts with a local `search_mcp_tools` tool. For example,

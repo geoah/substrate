@@ -4,31 +4,33 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
-	"os"
+	"path"
 	"regexp"
 	"strings"
 
-	"github.com/geoah/substrate/internal/egress"
+	"github.com/geoah/substrate/internal/mcp"
 )
 
 const maxMCPDiscoveryBytes = 1 << 20
 
 var reWWWAuthenticateResourceMeta = regexp.MustCompile(`(?i)resource_metadata="([^"]+)"`)
 
+// Scope tokens exclude spaces, quotes and backslashes (RFC 6749 section 3.3).
+var validMCPScope = regexp.MustCompile(`^[\x21\x23-\x5B\x5D-\x7E]+$`)
+
 // MCPAuthMetadata holds endpoints discovered via RFC 9728 + RFC 8414.
 type MCPAuthMetadata struct {
-	Resource             string
-	Issuer               string
-	AuthorizeURL         string
-	TokenURL             string
-	RegistrationEndpoint string
-	ScopesSupported      []string
+	Resource             string   `json:"-"`
+	Issuer               string   `json:"issuer"`
+	AuthorizeURL         string   `json:"authorization_endpoint"`
+	TokenURL             string   `json:"token_endpoint"`
+	RegistrationEndpoint string   `json:"registration_endpoint"`
+	ScopesSupported      []string `json:"scopes_supported"`
 }
 
 // DCRResponse holds the result of RFC 7591 dynamic client registration.
@@ -37,118 +39,145 @@ type DCRResponse struct {
 	ClientSecret string `json:"client_secret,omitempty"`
 }
 
-// DiscoverMCPAuth runs RFC 9728 Protected Resource Metadata + RFC 8414
-// Authorization Server Metadata discovery using Client.httpClient() (egress-guarded).
-func (c *Client) DiscoverMCPAuth(ctx context.Context, serverURL, wwwAuthenticate string) (*MCPAuthMetadata, error) {
-	srvURL, err := validateMCPAuthURL(serverURL)
+// A resource may refine the MCP path or cover it from the origin root.
+// It must never change the origin, switch tenants or escape the path.
+func ValidateMCPResource(serverURL, resource string) error {
+	server, err := mcp.ValidateRemoteURL(serverURL)
+	if err != nil {
+		return err
+	}
+	res, err := mcp.ValidateRemoteURL(resource)
+	if err != nil {
+		return err
+	}
+	base, target := strings.TrimRight(server.Path, "/"), strings.TrimRight(res.Path, "/")
+	if server.Scheme != res.Scheme || !strings.EqualFold(server.Host, res.Host) ||
+		(res.RawQuery != "" && res.RawQuery != server.RawQuery) ||
+		(target != "" && (path.Clean(target) != target || strings.ContainsAny(target, "\\%") ||
+			(target != base && !strings.HasPrefix(target, base+"/")))) {
+		return errors.New("oauthflow: protected resource does not match the MCP server")
+	}
+	return nil
+}
+
+// ValidateMCPAuth checks the same URLs for a discovered, configured or
+// previously stored grant. The authorization server can be a separate origin.
+func ValidateMCPAuth(serverURL string, meta MCPAuthMetadata) error {
+	if _, err := mcp.ValidateRemoteURL(serverURL); err != nil {
+		return err
+	}
+	for _, raw := range []string{meta.AuthorizeURL, meta.TokenURL, meta.RegistrationEndpoint, meta.Issuer} {
+		if raw != "" {
+			if _, err := mcp.ValidateRemoteURL(raw); err != nil {
+				return err
+			}
+		}
+	}
+	if len(meta.ScopesSupported) > 128 {
+		return errors.New("oauthflow: too many MCP scopes")
+	}
+	for _, scope := range meta.ScopesSupported {
+		if len(scope) > 256 || !validMCPScope.MatchString(scope) {
+			return errors.New("oauthflow: invalid MCP scope")
+		}
+	}
+	if strings.Contains(meta.Issuer, "?") {
+		return errors.New("oauthflow: invalid issuer")
+	}
+	if meta.Resource != "" {
+		return ValidateMCPResource(serverURL, meta.Resource)
+	}
+	return nil
+}
+
+// DiscoverMCPAuth runs the optional challenge and both metadata requests
+// through the same guarded client. A server need not support GET on its MCP
+// endpoint, so the well-known locations also work without a challenge.
+func (c *Client) DiscoverMCPAuth(ctx context.Context, serverURL string) (*MCPAuthMetadata, error) {
+	srvURL, err := mcp.ValidateRemoteURL(serverURL)
 	if err != nil {
 		return nil, err
 	}
 	hc := c.httpClient()
-
-	var prm struct {
-		Resource             string   `json:"resource"`
-		AuthorizationServers []string `json:"authorization_servers"`
-		ScopesSupported      []string `json:"scopes_supported"`
-	}
-	var prmCandidates []string
-	if m := reWWWAuthenticateResourceMeta.FindStringSubmatch(wwwAuthenticate); len(m) == 2 {
-		prmCandidates = append(prmCandidates, m[1])
-	}
 	origin := srvURL.Scheme + "://" + srvURL.Host
-	if srvURL.Path != "" && srvURL.Path != "/" {
-		prmCandidates = append(prmCandidates, origin+"/.well-known/oauth-protected-resource"+strings.TrimRight(srvURL.Path, "/"))
+	var candidates []string
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, serverURL, nil)
+	if err != nil {
+		return nil, errors.New("oauthflow: invalid MCP server URL")
 	}
-	prmCandidates = append(prmCandidates, origin+"/.well-known/oauth-protected-resource")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if resp, err := hc.Do(req); err == nil {
+		_ = resp.Body.Close()
+		challenge := resp.Header.Get("WWW-Authenticate")
+		if m := reWWWAuthenticateResourceMeta.FindStringSubmatch(challenge); len(m) == 2 {
+			candidates = append(candidates, m[1])
+		}
+	}
+	if p := strings.TrimRight(srvURL.EscapedPath(), "/"); p != "" {
+		candidates = append(candidates, origin+"/.well-known/oauth-protected-resource"+p)
+	}
+	candidates = append(candidates, origin+"/.well-known/oauth-protected-resource")
 
-	var foundPRM bool
-	for _, candidate := range prmCandidates {
-		if _, err := validateMCPAuthURL(candidate); err != nil {
+	resource := serverURL
+	issuers := []string{origin}
+	var scopes []string
+	for _, candidate := range candidates {
+		var prm struct {
+			Resource             string   `json:"resource"`
+			AuthorizationServers []string `json:"authorization_servers"`
+			ScopesSupported      []string `json:"scopes_supported"`
+		}
+		if fetchJSON(ctx, hc, candidate, &prm) != nil || len(prm.AuthorizationServers) == 0 {
 			continue
 		}
-		if err := fetchJSON(ctx, hc, candidate, &prm); err == nil && len(prm.AuthorizationServers) > 0 {
-			foundPRM = true
-			break
+		if err := ValidateMCPResource(serverURL, prm.Resource); err != nil {
+			return nil, err
 		}
+		if len(prm.AuthorizationServers) > 8 {
+			return nil, errors.New("oauthflow: too many MCP authorization servers")
+		}
+		resource, issuers, scopes = prm.Resource, prm.AuthorizationServers, prm.ScopesSupported
+		break
 	}
 
-	var asCandidates []string
-	if foundPRM {
-		for _, authSrv := range prm.AuthorizationServers {
-			au, err := validateMCPAuthURL(authSrv)
-			if err != nil {
+	for _, issuer := range issuers {
+		au, err := mcp.ValidateRemoteURL(issuer)
+		if err != nil || strings.Contains(issuer, "?") {
+			continue
+		}
+		for _, candidate := range mcpIssuerCandidates(au) {
+			// Never combine fields from different issuers or partial documents.
+			var meta MCPAuthMetadata
+			if fetchJSON(ctx, hc, candidate, &meta) != nil || meta.AuthorizeURL == "" || meta.TokenURL == "" {
 				continue
 			}
-			aOrigin := au.Scheme + "://" + au.Host
-			p := strings.TrimRight(au.Path, "/")
-			if p != "" && p != "/" {
-				asCandidates = append(asCandidates,
-					aOrigin+"/.well-known/oauth-authorization-server"+p,
-					aOrigin+"/.well-known/openid-configuration"+p,
-					strings.TrimRight(authSrv, "/")+"/.well-known/openid-configuration",
-				)
-			} else {
-				asCandidates = append(asCandidates,
-					aOrigin+"/.well-known/oauth-authorization-server",
-					aOrigin+"/.well-known/openid-configuration",
-				)
+			if meta.Issuer != issuer {
+				return nil, errors.New("oauthflow: authorization server issuer mismatch")
 			}
+			meta.Resource = resource
+			if len(scopes) != 0 {
+				meta.ScopesSupported = scopes
+			}
+			if err := ValidateMCPAuth(serverURL, meta); err != nil {
+				return nil, err
+			}
+			return &meta, nil
 		}
 	}
-	if len(asCandidates) == 0 {
-		asCandidates = append(asCandidates, origin+"/.well-known/oauth-authorization-server")
-	}
+	return nil, errors.New("oauthflow: MCP authorization server discovery failed")
+}
 
-	var asMeta struct {
-		Issuer               string   `json:"issuer"`
-		AuthorizationURL     string   `json:"authorization_endpoint"`
-		TokenURL             string   `json:"token_endpoint"`
-		RegistrationEndpoint string   `json:"registration_endpoint"`
-		ScopesSupported      []string `json:"scopes_supported"`
+func mcpIssuerCandidates(issuer *url.URL) []string {
+	origin := issuer.Scheme + "://" + issuer.Host
+	p := strings.TrimRight(issuer.EscapedPath(), "/")
+	candidates := []string{
+		origin + "/.well-known/oauth-authorization-server" + p,
+		origin + "/.well-known/openid-configuration" + p,
 	}
-	var lastErr error
-	for _, candidate := range asCandidates {
-		if _, err := validateMCPAuthURL(candidate); err != nil {
-			lastErr = err
-			continue
-		}
-		if err := fetchJSON(ctx, hc, candidate, &asMeta); err != nil {
-			lastErr = err
-			continue
-		}
-		if asMeta.AuthorizationURL != "" && asMeta.TokenURL != "" {
-			break
-		}
+	if p != "" {
+		candidates = append(candidates, origin+p+"/.well-known/openid-configuration")
 	}
-	if asMeta.AuthorizationURL == "" || asMeta.TokenURL == "" {
-		if lastErr != nil {
-			return nil, fmt.Errorf("oauthflow: mcp auth discovery failed: %w", lastErr)
-		}
-		return nil, fmt.Errorf("oauthflow: mcp auth discovery: authorization or token endpoint missing")
-	}
-	if _, err := validateMCPAuthURL(asMeta.AuthorizationURL); err != nil {
-		return nil, fmt.Errorf("oauthflow: invalid discovered authorize URL: %w", err)
-	}
-	if _, err := validateMCPAuthURL(asMeta.TokenURL); err != nil {
-		return nil, fmt.Errorf("oauthflow: invalid discovered token URL: %w", err)
-	}
-	if asMeta.RegistrationEndpoint != "" {
-		if _, err := validateMCPAuthURL(asMeta.RegistrationEndpoint); err != nil {
-			return nil, fmt.Errorf("oauthflow: invalid discovered registration URL: %w", err)
-		}
-	}
-	scopes := asMeta.ScopesSupported
-	if len(prm.ScopesSupported) > 0 {
-		scopes = prm.ScopesSupported
-	}
-	return &MCPAuthMetadata{
-		Resource:             prm.Resource,
-		Issuer:               asMeta.Issuer,
-		AuthorizeURL:         asMeta.AuthorizationURL,
-		TokenURL:             asMeta.TokenURL,
-		RegistrationEndpoint: asMeta.RegistrationEndpoint,
-		ScopesSupported:      scopes,
-	}, nil
+	return candidates
 }
 
 // RegisterMCPClient performs RFC 7591 Dynamic Client Registration for our OAuth callback URL.
@@ -156,7 +185,7 @@ func (c *Client) RegisterMCPClient(ctx context.Context, regEndpoint, clientName 
 	if c.CallbackURL == "" {
 		return nil, fmt.Errorf("oauthflow: no callback URL configured for dynamic client registration")
 	}
-	if _, err := validateMCPAuthURL(regEndpoint); err != nil {
+	if _, err := mcp.ValidateRemoteURL(regEndpoint); err != nil {
 		return nil, err
 	}
 	bodyMap := map[string]any{
@@ -181,23 +210,27 @@ func (c *Client) RegisterMCPClient(ctx context.Context, regEndpoint, clientName 
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("oauthflow: dynamic client registration: %w", err)
+		return nil, errors.New("oauthflow: dynamic client registration failed")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, fmt.Errorf("oauthflow: dynamic client registration answered %d", resp.StatusCode)
 	}
 	var out DCRResponse
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxMCPDiscoveryBytes)).Decode(&out); err != nil {
-		return nil, fmt.Errorf("oauthflow: decode registration response: %w", err)
+	if err := decodeMCPMetadata(resp.Body, &out); err != nil {
+		return nil, err
 	}
-	if out.ClientID == "" {
-		return nil, fmt.Errorf("oauthflow: registration response omitted client_id")
+	if out.ClientID == "" || len(out.ClientID) > 1024 || strings.ContainsAny(out.ClientID, "\r\n\x00") ||
+		(out.ClientSecret != "" && strings.Contains(out.ClientID, out.ClientSecret)) {
+		return nil, errors.New("oauthflow: invalid registered client id")
 	}
 	return &out, nil
 }
 
 func fetchJSON(ctx context.Context, hc *http.Client, targetURL string, dst any) error {
+	if _, err := mcp.ValidateRemoteURL(targetURL); err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return err
@@ -209,53 +242,15 @@ func fetchJSON(ctx context.Context, hc *http.Client, targetURL string, dst any) 
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("GET %s answered %d", targetURL, resp.StatusCode)
+		return fmt.Errorf("metadata endpoint answered %d", resp.StatusCode)
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, maxMCPDiscoveryBytes)).Decode(dst)
+	return decodeMCPMetadata(resp.Body, dst)
 }
 
-func validateMCPAuthURL(rawURL string) (*url.URL, error) {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return nil, err
+func decodeMCPMetadata(body io.Reader, dst any) error {
+	b, err := io.ReadAll(io.LimitReader(body, maxMCPDiscoveryBytes+1))
+	if err != nil || len(b) > maxMCPDiscoveryBytes || json.Unmarshal(b, dst) != nil {
+		return errors.New("oauthflow: invalid MCP metadata response")
 	}
-	if u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return nil, fmt.Errorf("URL %q must use https and specify a host", rawURL)
-	}
-	if u.Scheme == "http" && !mcpHostAllowed(u.Hostname()) {
-		return nil, fmt.Errorf("URL %q must use https unless destination is allowlisted via %s", rawURL, egress.AllowVar)
-	}
-	return u, nil
-}
-
-func mcpHostAllowed(host string) bool {
-	prefixes, _ := egress.ParseAllow(os.Getenv(egress.AllowVar))
-	if len(prefixes) == 0 || host == "" {
-		return false
-	}
-	contains := func(addr netip.Addr) bool {
-		addr = addr.Unmap()
-		for _, p := range prefixes {
-			if p.Contains(addr) {
-				return true
-			}
-		}
-		return false
-	}
-	if addr, err := netip.ParseAddr(host); err == nil {
-		return contains(addr)
-	}
-	if strings.EqualFold(host, "localhost") {
-		return contains(netip.MustParseAddr("127.0.0.1")) || contains(netip.MustParseAddr("::1"))
-	}
-	ips, err := net.DefaultResolver.LookupNetIP(context.Background(), "ip", host)
-	if err != nil || len(ips) == 0 {
-		return false
-	}
-	for _, ip := range ips {
-		if !contains(ip) {
-			return false
-		}
-	}
-	return true
+	return nil
 }

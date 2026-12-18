@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/geoah/substrate/internal/mcp"
+	"github.com/geoah/substrate/internal/oauthflow"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
@@ -136,9 +137,8 @@ func (ds *dataset) RefreshMCPServers(ctx context.Context) (int, error) {
 }
 
 func (ds *dataset) refreshOneMCPServer(ctx context.Context, row *erow) (*substrate.MCPServerRefresh, error) {
-	ref := eref{Kind: vocabulary.KindLLMMCPServer, ID: row.ID}
 	if !mcpServerEnabled(row) {
-		if err := ds.patchMCPServerSystem(ctx, ref, map[string]any{
+		if err := ds.patchMCPServerSystem(ctx, row, map[string]any{
 			"status":    mcpStatusDisabled,
 			"lastError": nil,
 		}); err != nil {
@@ -158,7 +158,7 @@ func (ds *dataset) refreshOneMCPServer(ctx context.Context, row *erow) (*substra
 		if isMCPNeedsOAuthErr(err) {
 			status = mcpStatusAuthorizing
 		}
-		_ = ds.patchMCPServerSystem(ctx, ref, map[string]any{
+		_ = ds.patchMCPServerSystem(ctx, row, map[string]any{
 			"status":    status,
 			"lastError": clean,
 		})
@@ -173,7 +173,7 @@ func (ds *dataset) refreshOneMCPServer(ctx context.Context, row *erow) (*substra
 	client, err := mcp.NewClient(cfg)
 	if err != nil {
 		clean := scrubSecretStrings(err.Error(), secrets)
-		_ = ds.patchMCPServerSystem(ctx, ref, map[string]any{
+		_ = ds.patchMCPServerSystem(ctx, row, map[string]any{
 			"status":    mcpStatusError,
 			"lastError": clean,
 		})
@@ -193,7 +193,7 @@ func (ds *dataset) refreshOneMCPServer(ctx context.Context, row *erow) (*substra
 		if errors.As(err, &challenge) && mcpAuthType(row) == "oauth2" {
 			status = mcpStatusAuthorizing
 		}
-		_ = ds.patchMCPServerSystem(ctx, ref, map[string]any{
+		_ = ds.patchMCPServerSystem(ctx, row, map[string]any{
 			"status":    status,
 			"lastError": clean,
 		})
@@ -253,10 +253,7 @@ func (ds *dataset) refreshOneMCPServer(ctx context.Context, row *erow) (*substra
 		"lastError":       nil,
 		"discoveredTools": storedTools,
 	}
-	if cfg.URL != "" && cfg.URL != propString(row, "url") {
-		patch["url"] = cfg.URL
-	}
-	if err := ds.patchMCPServerSystem(ctx, ref, patch); err != nil {
+	if err := ds.patchMCPServerSystem(ctx, row, patch); err != nil {
 		return nil, err
 	}
 
@@ -274,7 +271,8 @@ func (ds *dataset) refreshOneMCPServer(ctx context.Context, row *erow) (*substra
 	}, nil
 }
 
-func (ds *dataset) patchMCPServerSystem(ctx context.Context, ref eref, props map[string]any) error {
+func (ds *dataset) patchMCPServerSystem(ctx context.Context, expected *erow, props map[string]any) error {
+	ref := expected.ref()
 	return ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {
 		if err := t.lockRegistryDepShared(); err != nil {
 			return err
@@ -286,8 +284,10 @@ func (ds *dataset) patchMCPServerSystem(ctx context.Context, ref eref, props map
 		if err != nil {
 			return err
 		}
-		if row == nil || row.DeletedAt != nil {
-			return nil
+		// A token refresh can move the version during discovery. Only
+		// publish tools if the destination and grant still match.
+		if row == nil || row.DeletedAt != nil || mcpConnectionDigest(row) != mcpConnectionDigest(expected) {
+			return fmt.Errorf("%w: MCP connection changed during discovery", substrate.ErrConflict)
 		}
 		_, err = t.patch(ref, substrate.PatchInput{Properties: props})
 		return err
@@ -299,8 +299,8 @@ func (ds *dataset) patchMCPServerSystem(ctx context.Context, ref eref, props map
 // scrub errors as well as tool outputs.
 func (ds *dataset) buildMCPClientConfig(ctx context.Context, row *erow, httpClient *http.Client) (mcp.ClientConfig, []string, error) {
 	rawURL := propString(row, "url")
-	if rawURL == "" {
-		return mcp.ClientConfig{}, nil, fmt.Errorf("%w: mcpserver %s has no url", substrate.ErrValidation, row.ID)
+	if _, err := mcp.ValidateRemoteURL(rawURL); err != nil {
+		return mcp.ClientConfig{}, nil, fmt.Errorf("%w: %w", substrate.ErrValidation, err)
 	}
 	transport := mcp.NormalizeTransport(propString(row, "transport"))
 	pol := mcpPolicyMap(row)
@@ -340,37 +340,42 @@ func (ds *dataset) buildMCPClientConfig(ctx context.Context, row *erow, httpClie
 			k, _ := m["name"].(string)
 			v, _ := m["value"].(string)
 			if strings.TrimSpace(k) != "" {
-				headers[k] = v
+				headers[http.CanonicalHeaderKey(k)] = v
 			}
 		}
 		rawSecretsJSON, err := ds.openSecretValue(ctx, propString(row, "authSecretHeaders"))
 		if err != nil {
 			return mcp.ClientConfig{}, nil, fmt.Errorf("%w: open secret headers: %w", substrate.ErrValidation, err)
 		}
+		declared := anyStrings(authObj["secretHeaderNames"])
+		missing := make(map[string]bool, len(declared))
+		for _, name := range declared {
+			missing[http.CanonicalHeaderKey(name)] = true
+		}
 		if rawSecretsJSON != "" {
 			var parsed map[string]string
 			if err := json.Unmarshal([]byte(rawSecretsJSON), &parsed); err != nil {
-				return mcp.ClientConfig{}, nil, fmt.Errorf("%w: invalid authSecretHeaders JSON: %w", substrate.ErrValidation, err)
+				return mcp.ClientConfig{}, nil, fmt.Errorf("%w: invalid authSecretHeaders JSON", substrate.ErrValidation)
 			}
-			declaredNames := anyStrings(authObj["secretHeaderNames"])
 			for k, v := range parsed {
-				if v != "" {
-					secrets = append(secrets, v)
+				if v == "" {
+					continue
 				}
-				if len(declaredNames) == 0 || slices.ContainsFunc(declaredNames, func(s string) bool {
-					return strings.EqualFold(s, k)
-				}) {
-					headers[k] = v
+				secrets = append(secrets, v)
+				name := http.CanonicalHeaderKey(k)
+				if len(declared) == 0 || missing[name] {
+					headers[name] = v
+					delete(missing, name)
 				}
 			}
 		}
+		if len(missing) != 0 {
+			return mcp.ClientConfig{}, secrets, fmt.Errorf("%w: mcpserver %s needs its secret headers", substrate.ErrValidation, row.ID)
+		}
 	case "oauth2":
-		if sess, _ := row.Props["oauthSession"].(map[string]any); sess != nil {
-			if resURL, _ := sess["resource"].(string); resURL != "" {
-				if aligned := alignMCPEndpointURL(rawURL, resURL); aligned != "" {
-					rawURL = aligned
-				}
-			}
+		sess, _ := row.Props["oauthSession"].(map[string]any)
+		if err := oauthflow.ValidateMCPAuth(rawURL, mcpAuthMetadata(sess)); err != nil {
+			return mcp.ClientConfig{}, nil, fmt.Errorf("%w: %w", errMCPNeedsOAuth, err)
 		}
 		if csec, err := ds.openSecretValue(ctx, propString(row, "oauthClientSecret")); err == nil && csec != "" {
 			secrets = append(secrets, csec)
@@ -584,6 +589,58 @@ func mcpConnectionDigest(row *erow) [sha256.Size]byte {
 	return sha256.Sum256(raw)
 }
 
+// A connection edit cannot carry sealed credentials to a new destination,
+// even when this connection does not require per-agent grants. A replacement
+// supplied with the edit belongs to the new settings. Erase the old material
+// through the same path as an explicit secret deletion.
+func (t *txn) withdrawMCPGrant(sp *applySpec, before, row *erow, accepted []string, deleted map[string]bool) ([]string, error) {
+	changed := before == nil || sp.resurrect || propString(before, "url") != propString(row, "url") ||
+		mcp.NormalizeTransport(propString(before, "transport")) != mcp.NormalizeTransport(propString(row, "transport")) ||
+		!jsonEqual(before.Props["auth"], row.Props["auth"])
+	if changed {
+		if err := oauthflow.ValidateMCPAuth(propString(row, "url"), mcpAuthMetadata(mcpOAuthConfig(row))); err != nil {
+			return nil, fmt.Errorf("%w: %w", substrate.ErrValidation, err)
+		}
+	}
+	if before == nil || (!changed && before.Props["oauthClientSecret"] == row.Props["oauthClientSecret"]) {
+		return accepted, nil
+	}
+	// Completion can refine the URL to the validated resource path as
+	// part of installing the new grant on the same origin.
+	if t.systemDecides() && sp.props["oauthAccessToken"] != nil && sp.props["url"] != nil {
+		session, _ := before.Props["oauthSession"].(map[string]any)
+		if propString(row, "url") == alignMCPEndpointURL(propString(before, "url"), mcpAuthMetadata(session).Resource) {
+			return accepted, nil
+		}
+	}
+	var removed []string
+	clear := func(key string) {
+		if _, ok := row.Props[key]; ok {
+			delete(row.Props, key)
+			deleted[key] = true
+			removed = append(removed, key)
+		}
+	}
+	if changed {
+		for _, key := range []string{"authToken", "authSecretHeaders", "oauthClientSecret"} {
+			if sp.props[key] == nil || sp.props[key] == before.Props[key] {
+				clear(key)
+			}
+		}
+	}
+	for _, key := range []string{
+		"oauthAccessToken", "oauthRefreshToken", "oauthRegisteredClientSecret", "oauthSession",
+		"serverInfo", "discoveredAt", "discoveredTools", "lastError",
+	} {
+		clear(key)
+	}
+	if _, err := t.storeSecretProps(sp.ty, sp.ref(), before, row, removed); err != nil {
+		return nil, err
+	}
+	row.Props["status"] = mcpStatusPending
+	return append(append(accepted, removed...), "status"), nil
+}
+
 // Rotate once per change of destination or consent, even if the new
 // settings were used in the past. Compare only after secret values have
 // become sealed references so a re-paste of the same value is a no-op.
@@ -716,7 +773,9 @@ func (l *agentLoop) liveMCPTool(ctx context.Context, serverID, name string) (*er
 	if l.in.environment != "" && propString(row, "preset") == "sandbox" && row.ID != l.in.environment {
 		return nil, nil, fmt.Errorf("mcp server %s is outside this session's selected environment", serverID)
 	}
-	if status := propString(row, "status"); status != mcpStatusConnected {
+	if status := propString(row, "status"); status == mcpStatusPending {
+		return nil, nil, errors.New("MCP target or policy changed. Reconnect and refresh tools")
+	} else if status != mcpStatusConnected {
 		return nil, nil, fmt.Errorf("mcp server %s is %s", serverID, status)
 	}
 	rt, ok := findDiscoveredMCPTool(row, name)

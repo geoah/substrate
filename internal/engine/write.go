@@ -1464,6 +1464,10 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 	}
 
 	if sp.ty.Identity == vocabulary.KindLLMMCPServer {
+		accepted, err = t.withdrawMCPGrant(sp, before, row, accepted, deleted)
+		if err != nil {
+			return nil, err
+		}
 		accepted, err = stampMCPGrantBinding(before, row, sp.resurrect, accepted)
 		if err != nil {
 			return nil, err

@@ -116,9 +116,11 @@ func (c *Client) now() time.Time {
 // provider. Built per call so the allowlist is read fresh, not frozen at
 // package init before a test's t.Setenv.
 func defaultClient() *http.Client {
+	tr := egress.Transport()
+	tr.Proxy = nil // The dial gate must see the destination itself.
 	return &http.Client{
 		Timeout:   callTimeout,
-		Transport: egress.Transport(),
+		Transport: tr,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return fmt.Errorf("oauthflow: refusing to follow a redirect to %s on a credential-bearing request", req.URL.Host)
 		},
@@ -126,10 +128,16 @@ func defaultClient() *http.Client {
 }
 
 func (c *Client) httpClient() *http.Client {
+	hc := defaultClient()
 	if c.HTTP != nil {
-		return c.HTTP
+		if c.HTTP.Transport != nil {
+			hc.Transport = c.HTTP.Transport
+		}
+		if c.HTTP.Timeout > 0 {
+			hc.Timeout = c.HTTP.Timeout
+		}
 	}
-	return defaultClient()
+	return hc
 }
 
 // config renders the oauth2 library's shape. The auth style is declared, not

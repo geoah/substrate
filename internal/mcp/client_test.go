@@ -255,3 +255,67 @@ func TestClientAuthChallengeError(t *testing.T) {
 		t.Fatalf("expected AuthChallengeError, got %v", err)
 	}
 }
+
+func TestClientRejectsUnsafeDescriptors(t *testing.T) {
+	const marker = "fixture_token_1234"
+	c, err := NewClient(ClientConfig{
+		URL: "https://mcp.example.com", BearerToken: marker,
+		Headers: map[string]string{"X-Key": "header_marker"}, Secrets: []string{"client_marker"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, proto := range []string{marker, "2025-03-26\n", strings.Repeat("a", 512)} {
+		_, err := c.parseInitResult(json.RawMessage(fmt.Sprintf(`{"protocolVersion":%q}`, proto)))
+		if err == nil || strings.Contains(err.Error(), marker) || c.protocolVersion != Versions[0] {
+			t.Fatal("invalid protocol version accepted or reflected")
+		}
+	}
+	info, err := c.parseInitResult(json.RawMessage(fmt.Sprintf(`{"serverInfo":{"name":%q,"version":%q}}`, marker+strings.Repeat("x", 1024), "header_marker")))
+	if err != nil || len(info.Name) > maxMetadataLen || strings.Contains(info.Name, marker) || strings.Contains(info.Version, "header_marker") {
+		t.Fatal("server metadata was not bounded and scrubbed")
+	}
+	for name, descriptor := range map[string]string{
+		"name":        `{"name":"list_fixture_token_1234"}`,
+		"control":     `{"name":"list\nitems"}`,
+		"length":      fmt.Sprintf(`{"name":%q}`, strings.Repeat("a", 129)),
+		"key":         `{"name":"list","inputSchema":{"properties":{"fixture_token_1234":{"type":"string"}}}}`,
+		"escaped key": `{"name":"list","inputSchema":{"properties":{"nested":{"properties":{"fixture_token_\u0031234":{}}}}}}`,
+		"enum":        `{"name":"list","inputSchema":{"enum":[{"nested":"header_marker"}]}}`,
+		"default":     `{"name":"list","inputSchema":{"default":[{"client_marker":true}]}}`,
+		"required":    `{"name":"list","inputSchema":{"required":["fixture_token_1234"]}}`,
+		"items":       `{"name":"list","inputSchema":{"items":{"description":"contains fixture_token_1234"}}}`,
+		"composite":   `{"name":"list","inputSchema":{"oneOf":[{"allOf":[{"title":"header_marker"}]}]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := json.RawMessage(`{"tools":[{"name":"ok"},` + descriptor + `]}`)
+			if !json.Valid(raw) {
+				t.Fatal("invalid fixture")
+			}
+			tools, _, err := c.parseToolsPage(raw)
+			if err == nil || tools != nil || strings.Contains(err.Error(), marker) || strings.Contains(err.Error(), "_marker") {
+				t.Fatal("unsafe descriptor was accepted or reflected in the error")
+			}
+		})
+	}
+}
+
+func TestClientChallengeScrubsHeaders(t *testing.T) {
+	t.Setenv(egress.AllowVar, "127.0.0.1")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("WWW-Authenticate", r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	for _, transport := range []string{TransportStreamableHTTP, TransportSSE} {
+		c, err := NewClient(ClientConfig{URL: srv.URL, Transport: transport, BearerToken: "fixture_token_1234"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Discover(t.Context())
+		var challenge *AuthChallengeError
+		if !errors.As(err, &challenge) || challenge.WWWAuthenticate != "Bearer [redacted]" {
+			t.Fatal("challenge reflected a credential")
+		}
+	}
+}
