@@ -341,6 +341,24 @@ verified, so a caller without the password learns nothing from it; a caller
 with the password learns that it is right and that the account has a factor.
 The credential changes below answer a missing code the same way.
 
+## Server release notes
+
+When you open the signed-in console after an upgrade, **What’s new in
+Substrate** lists the additions and fixes since the last version you
+acknowledged. **OK** saves that version for your identity across devices
+and repositories. Closing the dialog leaves the notes unread. Existing
+accounts start at v0.140.1. A new account starts at the release it joined.
+
+With a personal token, `GET /identity/release-notes` returns `since`
+(exclusive), `through` (inclusive) and `releases`, newest first. Each
+release has a `version`, a `date` and whichever of `added` and `fixed`
+have entries. An empty list means there is nothing to show.
+
+Send the displayed `through` value to `POST /identity/release-notes`
+as `{"version":"0.145.0"}`. It answers 204. An unknown or future version
+is refused with 400. A second acknowledgement or one from an older tab
+cannot move the version backwards.
+
 ## Tokens
 
 A token is a record of kind `substrate.reamde.dev/core/token` carrying a `label`, an

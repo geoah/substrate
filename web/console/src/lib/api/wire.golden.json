@@ -1059,9 +1059,17 @@
     "sha256": true,
     "version": true
   },
+  "ReleaseAcknowledgement": {
+    "version": true
+  },
   "ReleaseInput": {
     "confirm": false,
     "package": true
+  },
+  "ReleaseNotes": {
+    "releases": true,
+    "since": true,
+    "through": true
   },
   "ReleasePlan": {
     "blockers": true,
@@ -1114,6 +1122,12 @@
   "Scores": {
     "lexical": false,
     "semantic": false
+  },
+  "ServerRelease": {
+    "added": false,
+    "date": true,
+    "fixed": false,
+    "version": true
   },
   "SessionCredential": {
     "identity": true,

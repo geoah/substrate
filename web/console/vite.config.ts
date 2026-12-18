@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { readFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import tailwindcss from "@tailwindcss/vite"
@@ -24,7 +25,25 @@ const authTarget = {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    // Ship the release-please file alongside the console. The server reads
+    // it at boot so even an older bundled console sees the server's changes.
+    {
+      name: "server-release-notes",
+      apply: "build",
+      generateBundle() {
+        this.emitFile({
+          type: "asset",
+          fileName: "CHANGELOG.md",
+          source: readFileSync(
+            path.resolve(import.meta.dirname, "../../CHANGELOG.md")
+          ),
+        })
+      },
+    },
+  ],
   build: {
     rolldownOptions: {
       output: {
@@ -65,6 +84,7 @@ export default defineConfig({
       "/password": authTarget,
       "/totp": authTarget,
       "/tokens": authTarget,
+      "/identity": authTarget,
     },
   },
   test: {

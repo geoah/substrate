@@ -350,6 +350,9 @@ type TOTPEnrollment struct {
 // from it. The invite code is checked by the HTTP layer, which is where the
 // configuration lives; the engine never sees it.
 type RegisterInput struct {
+	// SeenRelease starts a new person at the server's current release.
+	// The server supplies it, never the registration request.
+	SeenRelease string
 	// Identity is the name the person will sign in with, and Repository the
 	// authority of the repository registration creates for them
 	// (`ada.example.com`); the ids that key both are minted at creation. The
@@ -422,4 +425,25 @@ func WithOnBehalfOf(ctx context.Context, actor Actor) context.Context {
 func OnBehalfOfFrom(ctx context.Context) Actor {
 	a, _ := ctx.Value(onBehalfOfKey{}).(Actor)
 	return a
+}
+
+// ReleaseNotes holds the changes since this person last pressed OK.
+// Through is the server release covered, even if it has no entries of its own.
+type ReleaseNotes struct {
+	Since    string          `json:"since"`
+	Through  string          `json:"through"`
+	Releases []ServerRelease `json:"releases"`
+}
+
+type ServerRelease struct {
+	Version string   `json:"version"`
+	Date    string   `json:"date"`
+	Added   []string `json:"added,omitempty"`
+	Fixed   []string `json:"fixed,omitempty"`
+}
+
+// ReleaseAcknowledgement names the version displayed, which may already
+// have been superseded by the time the person clicks OK.
+type ReleaseAcknowledgement struct {
+	Version string `json:"version"`
 }

@@ -64,6 +64,8 @@ type Config struct {
 	Service substrate.Service
 	// WebDir is the built SPA served at /; empty disables static serving.
 	WebDir string
+	// Releases is the server's copy of the release notes, newest first.
+	Releases []substrate.ServerRelease
 	// Site is the deployer's site directory (SUBSTRATE_SITE_DIR): its files
 	// are served at /site/ and discovery announces its brand. Nil is no
 	// site, and /site/ is the console's like any other path.
@@ -170,6 +172,7 @@ type Config struct {
 }
 
 type handler struct {
+	releases []substrate.ServerRelease
 	svc      substrate.Service
 	now      func() time.Time
 	authRate *rateLimiter
@@ -244,6 +247,7 @@ func New(cfg Config) http.Handler {
 	}
 	h := &handler{
 		svc:          cfg.Service,
+		releases:     cfg.Releases,
 		now:          now,
 		authRate:     newRateLimiter(interval, now),
 		personRate:   newPersonRate(cfg.RequestsPerPerson, cfg.RequestBurstPerPerson, now),
@@ -382,6 +386,8 @@ func New(cfg Config) http.Handler {
 			r.Post("/tokens", h.postMintToken)
 			r.Get("/tokens", h.getTokens)
 			r.Get("/identity", h.getIdentity)
+			r.Get("/identity/release-notes", h.getReleaseNotes)
+			r.Post("/identity/release-notes", h.postReleaseNotes)
 			r.Delete("/tokens/{id}", h.deleteToken)
 		})
 	})
