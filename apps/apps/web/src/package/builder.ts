@@ -47,7 +47,7 @@ export const APP_TOOLS: ToolSpec[] = [
   {
     name: "list_records",
     description:
-      'Rows of a kind. where: property to bare value or {eq}, {in: [...]}, {prefix}, {match}, {contains}, {gt}, {gte}, {lt}, {lte}, {exists: true}; null, "" or [] entries are dropped. search: full-text query. orderBy: "title", "rating:desc" or list. first: rows cap (100 default, 5000 max). date & range: filter a date/datetime property by "7d", "30d", "12m", "ytd", "today", "2026-01-01..2026-01-31" or "all"; period "previous" reads the prior span. Answers {rows, count, from?, to?}. Default {rows: [], count: 0}.',
+      'Rows of a kind. where: property to bare value or {eq}, {in: [...]}, {prefix}, {match}, {contains}, {gt}, {gte}, {lt}, {lte}, {exists: true}; null, "" or [] entries are dropped. search: full-text query. orderBy: "title", "rating:desc" or list. first: rows cap (100 default, 5000 max). date & range: filter a date/datetime property by "7d", "30d", "12m", "ytd", "qtd", "today", "yesterday", "2026-01-01..2026-01-31" or "all"; period "previous" reads the prior span. Answers {rows, count, from?, to?}. Default {rows: [], count: 0}.',
     inputSchema: {
       type: "object",
       properties: {
@@ -339,7 +339,7 @@ A message that lists problems the renderer found (lines like "- [parser/unknown-
 const APP_RULES = `
 ## What an app is made of
 
-Substrate Apps draws the program in one column on a plain surface, the same program on a phone about 360 pixels wide and on a desk. It should feel like an app on a phone, not a form or a report: what the owner came for fills the screen, and little stands above it. The components under "Other" above are Substrate Apps' own; where OpenUI's notes show another way, follow these.
+Use one column on phones (360 pixels) and desktops. Give records most of the screen. Follow these rules for Substrate Apps components under "Other".
 
 - root is Col([head, ...], 4). head is a Row: a Col of Title(the app's name, "3xl") over a Caption (a count, with @Plural), a Spacer, then an Island of the lesser controls, shown on the screen they change and no other: sorting as a Popover behind an Icon holding a RadioGroup "list", a switch of layout as an IconButton "ghost". The one main action floats, last in root: Island([IconButton("plus", ..., "Add a book", "solid")], "bottom-end").
 - An app with more than one view of its records has them as screens: Tabs([Tab(...), ...], $screen, "bar"), two to five, each with an icon, the most used first. A single view has no Tabs. Two to four views inside one screen are Tabs "pill".
@@ -362,15 +362,11 @@ Substrate Apps draws the program in one column on a plain surface, the same prog
 const DASHBOARD_DATA = `
 ## Where the numbers come from
 
-Every number is read from the owner's records when the dashboard opens. There is no SQL: read rows with list_records and reduce them with the @functions, or ask aggregate_records for server-side rollups when aggregating a numeric, money, quantity or duration property across many records or reading an observation metric (such as "health/heart_rate"). Each aggregate row holds {start, end, date, count, ...groupKeys, ...reducers} (numeric values, no row cap). Use list_records for small collections and detail tables.
-
-- Read each kind once per period and let every card use those rows: read = Query("list_records", {kind: "~/library/book", date: "finishedDate", range: $range, first: 5000}, {rows: [], count: 0}). Always first 5000: a dashboard counts what it reads, and the default is 100. count is the size of the whole set even when first cut the rows.
-- The date filter. DateRangeFilter($range, ...) and PeriodPicker($range, ...) hold "30d", "12m", "ytd" or "2026-01-01..2026-01-31". Pass the $variable as range, and name in date the kind's own date or datetime property that says when a record happened (finishedDate, paidAt, startedAt). The tool turns the range into days on the owner's calendar, ending today, and answers them as from and to. Use these option values: "7d", "30d", "90d", "12m", "ytd". A kind with no such property has no date filter: leave the FilterBar out, or keep only segment filters.
-- The period before. The same Query with period "previous" reads the equal span of days just before the range: before = Query("list_records", {..., range: $range, period: "previous", first: 5000}, {rows: [], count: 0}). Give Kpi and Stat their previous from it, and add a CompareToggle. With range "all" there is no period before: leave previous out.
-- A segment filter (ChipFilter, SelectFilter) goes into where: where: {status: $status == "all" ? null : $status}. An entry that is null, "" or [] is dropped. Its options are the enum's values from the declaration, each with its label.
-- Headline numbers. @Count(read.rows) counts records; @Sum(read.rows.pages) adds a number property; @Avg over the rows that hold one: rated = @Filter(read.rows, "rating", ">", 0), then @Count(rated) == 0 ? null : @Round(@Avg(rated.rating), 1). A number that does not exist is null, never 0.
-- Over time. @Bucket(read.rows, "finishedDate", "month") gives {key, value} rows in date order, a count per month with empty months 0; a field and "sum" add a property instead: @Bucket(read.rows, "paidAt", "month", "amountNumber", "sum"). key is "YYYY-MM" for a month and "YYYY-MM-DD" for a day or a week: label it with @FormatDate(m.key + "-01", "month") or @FormatDate(d.key, "short"). Bucket by "day" for ranges up to about 45 days, "week" up to six months, "month" beyond. The buckets span the records that exist, so two periods rarely have the same number of points: give a Series a previous only where both lists are the same length. A TimeSeries of type "bar" keeps its bars slim and close together, and with fewer than about twenty periods leaves most of a wide card empty: draw months and weeks as "area", which fills the card, and keep "bar" for a run of days.
-- By category. @GroupBy(rows, "status") gives {key, value} rows, one per stored value; a field and "sum" add a property. key is the stored enum value, so map it to its label with an object written from the declaration: labels = {want: "Want to read", read: "Read"}, then @Each(g, "s", labels[s.key]). @Top(g, "value", 5) keeps the largest, for a Leaderboard.
+Read live records, never SQL. Share one list_records query per period across cards. Use first: 5000 (default 100). If count exceeds the rows returned, say so. For larger sets and observation metrics use aggregate_records for server rollups on numeric, money, quantity or duration fields. Rows contain {start, end, date, count, ...groupKeys, ...reducers}.
+- Bind DateRangeFilter or PeriodPicker to $range. Pass range: $range and date: "finishedDate" (the kind's event date or datetime) directly to list_records. Omit date controls without an event date. Use "yesterday", "today", "7d", "30d", "90d", "12m", "mtd", "qtd", "ytd" or "2026-01-01..2026-01-31". @DateRange($range) gives start and end for labels. CompareToggle needs a second Query with period: "previous" for the preceding equal span. Skip comparison for "all".
+- For local search bind SearchFilter and Table's fourth argument to $search. For full-text search pass search: $search to list_records instead. Feed segment filters to where (null, "" and [] mean no restriction). Use declared enum labels or combine All with distinct SelectFilter options from an independent unfiltered query.
+- Show null for missing averages. @Bucket(read.rows, "paidAt", "month", "amountNumber", "sum") totals each month. Omit the last two arguments for counts. Use daily buckets up to 45 days, weekly to six months, monthly beyond. Label month keys with @FormatDate(m.key + "-01", "month"). Prefer area charts for sparse series. Only compare Series of equal length.
+- @GroupBy(rows, "status") counts each stored value. Map keys to declared labels. @Top(g, "value", 5) selects leaders.
 - By another record. A reference property groups by the record it points at: add expand: ["author"] to the Query, derive the column once, flat = @Each(read.rows, "r", {author: r.author.title, pages: r.pages}), then @GroupBy(flat, "author", "pages", "sum").
 - Records in a card. Records, RecordItem, Image and Notice (under "Other" above) are Substrate Apps' own. Records lists a few records with a picture as a card's content: what is out on loan, the latest additions. Its RecordItem leads with [Image(r.cover, r.title, 0.66)], trails with a short text, and has no action: a dashboard changes nothing.
 - Detail. A Table lists the rows themselves: Column("Title", read.rows.title, "primary"), a "date" Column for a date property, a "badge" Column with tones for an enum's labels.
@@ -402,6 +398,9 @@ function rules(library: LibraryId): string {
   if (library !== "openui-dashboard") parts.push(DECLARING)
   parts.push(recordTools(library), answer(library), changing(library))
   parts.push(library === "openui-dashboard" ? DASHBOARD_DATA : APP_RULES)
+  parts.push(
+    "\nThis browser remembers $search, $sort, $layout, $range, $status and $filterName variables across visits. Reserve these names for view preferences, never form fields or record edits.\n"
+  )
   parts.push(PROBLEMS, EXAMPLE_INTRO[library])
   return parts.join("")
 }

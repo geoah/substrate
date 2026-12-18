@@ -433,7 +433,7 @@ func TestACompactionNeverCommitsBetweenTheArchivesSpoolCopyAndItsSnapshot(t *tes
 		return n
 	}
 	// A is answered and spooled, and not drained before the copy.
-	name, fidA, err := d.spoolWebhook(ctx, tr, hook("a"), nowUTC(), false)
+	name, fidA, err := d.spoolWebhook(ctx, tr, hook("a"), nowUTC(), presentedSignature{})
 	if err != nil {
 		t.Fatalf("spool A: %v", err)
 	}
@@ -961,7 +961,10 @@ func TestACompactionKeepsTheLineAParkedWebhookFireActsFrom(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		row, err := r.ds.admitWebhook(c, "hook", nil, substrate.WebhookRequest{Method: "POST", ContentType: "application/json", Body: []byte(`{}`)}, fid, nowUTC(), head, false)
+		row, err := r.ds.admitWebhook(c, spooledWebhook{
+			Trigger: "hook", webhookAdmission: webhookAdmission{FireID: fid}, ReceivedAt: nowUTC(), After: head,
+			Request: spooledRequest{Method: "POST", ContentType: "application/json", Body: []byte(`{}`)},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

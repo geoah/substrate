@@ -116,7 +116,8 @@ type options struct {
 	orphanGrace time.Duration
 	// laneWorkers is how many schedule fires one pass runs at once
 	// (WithTriggerLaneWorkers); scheduleLaneWorkers when zero.
-	laneWorkers int
+	laneWorkers        int
+	requireWebhookAuth bool
 	// pushSink receives the push signals (WithPushSink); nil hands out none.
 	pushSink substrate.PushSink
 	// chatTurnsPerPerson is how many detached chat turns one person runs at
@@ -463,6 +464,12 @@ func WithOrphanCollection(grace time.Duration) Option {
 // configuration does, and so does one above TriggerDeliverySlots, because
 // no pass could ever run more than the process does.
 func WithTriggerLaneWorkers(n int) Option { return func(o *options) { o.laneWorkers = n } }
+
+// WithRequiredWebhookAuth requires a key or a timestamped signature for
+// every public webhook, including stored triggers and queued deliveries.
+func WithRequiredWebhookAuth(required bool) Option {
+	return func(o *options) { o.requireWebhookAuth = required }
+}
 
 // WithPushSink hands the engine the sink its push signals go to
 // (pushsignals.go): what happened, once each transaction that made it
@@ -863,7 +870,8 @@ type service struct {
 	blobs blobbytes.Backend
 	// totpDisabled stops verifying the second factor (WithInsecureDisableTOTP):
 	// the password is then the whole credential. Dev only.
-	totpDisabled bool
+	totpDisabled       bool
+	requireWebhookAuth bool
 	// now is the clock the TOTP verifier reads; nowUTC outside a test.
 	now func() time.Time
 	// webhookNow is the webhook door's receipt clock (webhooks.go
@@ -1302,6 +1310,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		testLiveDialer:     o.liveDialer,
 		deliverySlots:      make(chan struct{}, TriggerDeliverySlots),
 		totpDisabled:       o.insecureDisableTOTP,
+		requireWebhookAuth: o.requireWebhookAuth,
 		operatorDefaults:   o.operatorDefaults,
 		operatorName:       o.operatorName,
 		operatorInstaller:  o.operatorInstaller,
@@ -2084,7 +2093,7 @@ func (s *service) openNew(ctx context.Context, repo Repository) (*dataset, error
 		// name is final (localtitles.go).
 		ds.renderLocalTitles,
 		ds.ensureTriggerCursors,
-		ds.reportOpenShippedWebhooks,
+		ds.reportOpenWebhooks,
 		ds.settleInterruptedSyncs,
 		ds.settleInterruptedAgentRuns,
 		ds.clearDeadReservations,

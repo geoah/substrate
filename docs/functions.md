@@ -1242,7 +1242,10 @@ an `invocation` id and the `delivery` key, so a body the runner kills at its
 `timeout` has still said where it was; the kill itself follows as `substrate:
 function invocation failed` under the same `invocation`. A line is truncated at
 4096 characters, and an invocation keeps 200 of them, with the rest counted in
-one last line rather than kept. One message between a body and the
+one last line rather than kept. The parent also enforces the line and
+frame limits before keeping or forwarding logs. A child that exceeds
+the protocol limits is stopped and its invocation fails.
+One message between a body and the
 runner is a single JSON line capped at **8 MiB**, and a response that would
 exceed it is replaced by a clear error rather than a truncated frame, which is
 the real reason a body that walks a provider pages instead of returning
@@ -1460,10 +1463,10 @@ data:
   the record's id,
   delivers one fire carrying the request
   ([the delivery envelope](#the-delivery-envelope)), and an authenticated wake
-  delivers one bare fire. All four of its fields are optional. `key`: absent, the
-  endpoint accepts every POST that reaches the server (a substrate on a private
-  network wants exactly that); present, a request must carry it as a trailing
-  path segment, as `?key=`, or as `Authorization: Bearer`. `substratectl
+  delivers one bare fire. By default, an endpoint without a key or
+  signature accepts every POST that reaches it. Send a declared `key`
+  as `Authorization: Bearer <key>`. The default policy also accepts it as a
+  trailing path segment or as `?key=`. `substratectl
   trigger status` prints the path; the key stays on the record
   ([decision 0045](decisions/0045-a-webhook-trigger-is-a-public-endpoint-with-an-optional-key.md)).
   A webhook trigger a publisher shipped, one a builtin or published
@@ -1474,11 +1477,15 @@ data:
   keyless; the owner sets the key in the write that enables it, or approves
   the app that sets it up, which writes both at once
   ([apps](apps.md#ask-for-set-up)). An install of a package that ships one
-  enabled with neither is refused. The owner's own trigger, and one an
-  added sample shipped, keep the open endpoint. A trigger an older server
+  enabled with neither is refused. By default the owner's own trigger
+  and one an added sample shipped keep the open endpoint. A trigger an older server
   let its owner enable keyless stays as it was: the server logs it whenever
   the repository opens, and the next write must key it or turn it off
   ([decision 0248](decisions/0248-a-webhook-trigger-a-publisher-ships-is-enabled-only-with-a-key-or-a-signature.md)).
+  A server running with [required webhook authentication](operations.md#webhook-authentication)
+  checks every enabled trigger, including existing ones and those a sample
+  adds. It requires a key or a signature covering a timestamp and refuses
+  keys in URLs.
   `headers` is the list of header names the callable reads, each matched
   case-insensitively by exact name (`^[A-Za-z0-9-]{1,64}$`, at most 32, no
   duplicates): a fire carries those and the ones that describe the body
@@ -1642,21 +1649,25 @@ bundle's prefix is also injected into that bundle's functions
 so a secret meant for the door alone takes an id outside every bundle's
 (`webhooks/github`).
 
-The door remembers the signatures it admitted under a declaration that signs
-a timestamp. A request that repeats one while its timestamp is still inside
-`maxSkew` is the same delivery: the door answers `202` with the first
-request's fire id and stores nothing, so a captured request posted again, or
-a provider's resend of a request whose answer it lost, runs once. While the
-first is still being stored, a repeat is answered `503` with `Retry-After`.
-The record
-lives in the server's memory, so a restart forgets it, and it holds 4096
-signatures per repository, forgetting first the one whose window closes
-soonest. A declaration with no `timestampHeader` has no window, and the door
-admits every repeat of a correctly signed body as a new delivery: its
-callable deduplicates by the provider's event id. The signature covers the
-signed timestamp and the body alone. A header the trigger keeps through
-`headers` reaches the callable unsigned, and `signatureVerified` says nothing
-about it.
+A repeat of the same verified MAC under the same repository and trigger
+inside the signed timestamp's `maxSkew` gets `202` with the first fire id.
+The door writes no second request. While the first is still being stored,
+a repeat gets `503` with `Retry-After`. The id derives from the repository
+id, trigger id and decoded MAC. A restart recovers it from the spool file
+name or, after the drain, the receipt written to Postgres in the same
+transaction as the pending delivery. Receipts expire just past two hours
+from admission, covering the full range of a timestamp up to an hour ahead
+and a `maxSkew` of up to an hour. A stale signature is always refused.
+Receipts share the idempotency table's cleanup and are absent from the
+archive.
+
+A provider that signs the same event again with a new timestamp produces a
+new MAC. A signature without a `timestampHeader` has no freshness window,
+and each valid request is a new delivery. Deduplicate these cases by the
+provider's event id inside the signed body. The signature covers the
+timestamp, if present, and the body alone. The headers a trigger keeps
+through `headers` reach the callable unsigned, and `signatureVerified`
+says nothing about them.
 
 The door reuses a signing key it resolved for up to five seconds, so a
 stream of requests does not open the sealed secret once each. A secret
@@ -1664,7 +1675,15 @@ rotated inside that window is checked against the old one until the window
 passes; an edit of the trigger takes effect at once, and a secret that did
 not resolve is looked up again on the next request.
 
-A request the door verified is stored with `request.signatureVerified: true`,
+With required authentication, a resume or retry first checks that the
+trigger still meets the policy and the stored request carries proof of a
+key, an app grant in its place or a verified timestamped signature at
+admission. A request without proof, including one from before the server
+recorded it, parks before any function or agent runs. Adding a key later
+cannot authorize an earlier delivery.
+
+Once the policy allows delivery, the signature check works as follows.
+A request whose signature the door verified carries `request.signatureVerified: true`,
 and a resumed pending delivery or a retry by hand runs it without checking
 its timestamp again, however long after `maxSkew` it runs. A request stored
 while the trigger declared no signature carries no such mark. Once the
@@ -1750,10 +1769,11 @@ repository.
   case it answers `{"ran": 0}` and the walk in progress or a later pass
   delivers, a schedule checks its
   due occurrence.
-- `POST /webhooks/{repository}/{trigger}` is the public door: no bearer, the
-  request in the envelope, `202` with `{"fire": id}` once the request is on
-  disk in the repository's spool, and one `404` for every refusal (no such
-  trigger, disabled, wrong key). The callable's output is never the
+- `POST /webhooks/{repository}/{trigger}` delivers the request in the
+  envelope and answers `202` with `{"fire": id}` once the request is on
+  disk in the repository's spool. A missing, disabled or policy-blocked
+  trigger and a wrong key all receive the same `404`
+  ([other responses](api.md#webhooks)). The callable's output is never the
   response. The spooled file is the request narrowed as the changelog
   records it (below), sealed under the repository's data-encryption key and
   fsynced before the answer, so the answer never waits for the changelog

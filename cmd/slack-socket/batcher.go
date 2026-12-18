@@ -206,16 +206,22 @@ func encodeBatch(batch []envelope) []byte {
 	return buf.Bytes()
 }
 
-// Forwarder POSTs batch bodies to the substrate webhook. The URL carries the
+// Forwarder POSTs batch bodies to the substrate webhook. The URL may carry the
 // trigger key, so no error or log line it produces may include it.
 type Forwarder struct {
 	url    string
+	key    string
 	client *http.Client
 }
 
 // NewForwarder returns a Forwarder that gives up on a POST after timeout.
-func NewForwarder(webhookURL string, timeout time.Duration) *Forwarder {
-	return &Forwarder{url: webhookURL, client: &http.Client{Timeout: timeout}}
+func NewForwarder(webhookURL, key string, timeout time.Duration) *Forwarder {
+	client := &http.Client{Timeout: timeout}
+	if key != "" {
+		// A bearer belongs only to the configured endpoint.
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	return &Forwarder{url: webhookURL, key: key, client: client}
 }
 
 // Post implements postFunc.
@@ -226,6 +232,9 @@ func (f *Forwarder) Post(ctx context.Context, body []byte) (int, string, error) 
 		return 0, "", errors.New("building the webhook request failed")
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if f.key != "" {
+		req.Header.Set("Authorization", "Bearer "+f.key)
+	}
 	resp, err := f.client.Do(req)
 	if err != nil {
 		return 0, "", redactURLError(err)

@@ -16,6 +16,21 @@ const kind = {
 } as unknown as KindDeclaration
 
 describe("a dashboard filter's range", () => {
+  it("uses local calendar boundaries for yesterday and this quarter", () => {
+    expect(resolveRange("yesterday", new Date(2026, 0, 1))).toEqual({
+      from: "2025-12-31",
+      to: "2025-12-31",
+    })
+    expect(resolveRange("qtd", today)).toEqual({
+      from: "2026-10-01",
+      to: "2026-11-22",
+    })
+    expect(rangeFor("qtd", "previous", new Date(2026, 3, 1))).toEqual({
+      from: "2026-03-31",
+      to: "2026-03-31",
+    })
+  })
+
   it("counts a preset back from today, today included", () => {
     expect(resolveRange("7d", today)).toEqual({
       from: "2026-11-16",

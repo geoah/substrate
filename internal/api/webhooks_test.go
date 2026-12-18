@@ -589,3 +589,20 @@ func TestWebhookEmptyDeliveryOutlivesTheBodyDeadline(t *testing.T) {
 		t.Fatalf("status = %d, want 202", resp.StatusCode)
 	}
 }
+
+func TestRequiredWebhookAuthRefusesURLKeys(t *testing.T) {
+	svc := &webhookSvc{stubService: &stubService{}, fid: "hook-abc"}
+	h := New(Config{Service: svc, RequireWebhookAuth: true})
+	const path = "/webhooks/user.example.com/hook"
+	const key = "0123456789abcdef"
+	for _, suffix := range []string{"/" + key, "?key=" + key} {
+		rec := postHook(h, path+suffix, nil, nil)
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "no such webhook") || len(svc.calls) != 0 {
+			t.Fatalf("URL key: status %d, body %s, %d deliveries", rec.Code, rec.Body, len(svc.calls))
+		}
+	}
+	rec := postHook(h, path, nil, map[string]string{"Authorization": "Bearer " + key})
+	if rec.Code != http.StatusAccepted || svc.last(t).key != key {
+		t.Fatalf("bearer key: status %d, body %s", rec.Code, rec.Body)
+	}
+}

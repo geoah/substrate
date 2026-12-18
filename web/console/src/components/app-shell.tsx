@@ -16,6 +16,7 @@ import { CommandMenu } from "@/components/command-menu"
 import { KindGlyph } from "@/components/identity/kind-glyph"
 import { SectionBoundary } from "@/components/page-error"
 import { ProviderBadge } from "@/components/identity/provider-badge"
+import { ReleaseNotesDialog } from "@/components/release-notes-dialog"
 import { StageTag } from "@/components/nav/stage-tag"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
@@ -637,6 +638,7 @@ function ShellBody() {
           <Outlet />
         </div>
       </SidebarInset>
+      <ReleaseNotesDialog />
       <SectionBoundary name="Search" resetKey={pathname}>
         <CommandMenu open={commandOpen} onOpenChange={setCommandOpen} />
       </SectionBoundary>

@@ -6,8 +6,8 @@ for them ([the plan](../../../docs/plans/substrate-apps.md)). Each app is one
 `~/apps/app` in the owner's repository and drawn here with one of two
 component libraries: OpenUI's page library with Substrate Apps' own
 components added, for an app, and OpenUI's dashboard library, for a
-dashboard. The substrate holds the data and the apps; this app holds
-no server of its own. React 19, Vite and Tailwind CSS 4, on
+dashboard. The substrate stores the data and the apps. The browser talks
+directly to its API. React 19, Vite and Tailwind CSS 4, on
 [the web kit](../../kit/web/README.md).
 
 It asks for `full` alone ([Full access](../../../docs/apps.md#full-access)):
@@ -26,6 +26,14 @@ the repository's differ from.
 | Build    | `#/build/<id>` | the chat beside Preview and Code; `?prompt=` carries the first message from the prompt box                                                                                                                                                                                                                        |
 | An app   | `#/app/<id>`   | the app in one column on its own surface, with its name, Edit App, a Sources inspector toggle for dashboards, and back; the library's sample while it has no program. The bar leaves its copy of the name out while the app's own heading of that name is on the screen, and shows it once that has scrolled away |
 | Settings | `#/settings`   | the kit's sections                                                                                                                                                                                                                                                                                                |
+
+## Deploy it
+
+Use the standalone `ghcr.io/geoah/substrate-apps` image on its own HTTPS
+origin. Set `SUBSTRATE_WEB_URL` at startup to that origin with a trailing
+slash. The console ships with the substrate server and handles approval.
+See [deploy the console and Substrate Apps](../../../docs/operations.md#deploy-the-console-and-substrate-apps)
+for Docker, the reverse proxy and a sign-in check.
 
 ## Run it
 
@@ -332,6 +340,15 @@ it does wrong is done wrong in every app.
 | `Row`, `RecordList`, `AggregateRows`                        | a record as a tool answers it, `{id, kind, ref, title, version, createdAt?, updatedAt?, ...properties}`, `list_records`'s `{rows, count}`, and `aggregate_records`'s `{rows, unit?, from?, to?}`                                                                                                                                                                                                                                                 |
 | `toolActivity(provider)`, `ToolActivity`, `ToolEvent`       | a provider's client, the kinds its tools have read, and a subscription to what they read (`{type: "read", kinds, cursor?}`) and write (`{type: "wrote", kind}`); undefined for a provider `createToolProvider` did not make                                                                                                                                                                                                                      |
 | `isOpenableUrl(url)`                                        | whether `@OpenUrl` opens it: an absolute `http:` or `https:` address                                                                                                                                                                                                                                                                                                                                                                             |
+
+When you reopen a saved app, it restores search, sort, layout, date range,
+status and named filters from this browser's repository cache. Saving a
+new revision resets those choices. Signing out clears the cache.
+
+Dashboard 1.2 reads a table's search from a variable such as `$search`.
+If an older dashboard passes literal text, the table ignores it and the
+app shows a version warning. Use Edit App to bind the table to a search
+filter. Opening a dashboard leaves its saved program unchanged.
 
 The renderer draws a program with the library its `library` prop names
 (the app record's), loaded lazily on demand and wrapped in Substrate Apps'

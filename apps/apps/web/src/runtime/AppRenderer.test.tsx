@@ -13,6 +13,8 @@ import {
 } from "vitest"
 // eslint-disable-next-line no-restricted-imports -- apps-web does not depend on @substrate/testing, and adding it would change the lockfile
 import { FakeSubstrate, until } from "../../../../kit/web/testing/src/index"
+import { READING_DASHBOARD } from "../package/examples/reading"
+import { viewState } from "./view"
 import { handleAction, isOpenableUrl } from "./actions"
 import { AppRenderer } from "./AppRenderer"
 import { KIND_KIND } from "./declarations"
@@ -229,6 +231,62 @@ describe("AppRenderer", () => {
   it("says a program that draws nothing", async () => {
     await draw("books = 1\n", createToolProvider(client))
     expect(text()).toContain("This app draws nothing")
+  })
+
+  it("restores dashboard search and filters the worked example without a new query", async () => {
+    const rows = ["Dune", "Piranesi"].map((title, i) => ({
+      title,
+      author: ["Herbert", "Clarke"][i],
+      finishedDate: "2026-01-01",
+      rating: 4,
+      status: "read",
+    }))
+    const list_records = vi.fn(async () => ({ rows, count: 2 }))
+    const errors = vi.fn()
+    let saved = {}
+    await act(async () =>
+      root.render(
+        <AppRenderer
+          library="openui-dashboard"
+          program={READING_DASHBOARD}
+          initialState={{ $search: "Dune" }}
+          onStateUpdate={(state) => {
+            saved = viewState(state)
+          }}
+          onErrors={errors}
+          toolProvider={{ list_records }}
+        />
+      )
+    )
+    await waitFor(() => text().includes("Dune"), "matching title")
+    expect(text()).not.toContain("Piranesi")
+    expect(text()).toContain("Finished from")
+    const reads = list_records.mock.calls.length
+    const input = host.querySelector<HTMLInputElement>('input[type="search"]')!
+    await act(async () => type(input, "Piranesi"))
+    expect(saved).toMatchObject({ $search: "Piranesi" })
+    expect(text()).toContain("Piranesi")
+    expect(text()).not.toContain("Dune")
+    expect(list_records).toHaveBeenCalledTimes(reads)
+    const author = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("All authors")
+    )
+    expect(author).toBeDefined()
+    await act(async () => author!.click())
+    const options = [
+      ...document.querySelectorAll<HTMLElement>(
+        '[aria-label="Author"] [role="option"]'
+      ),
+    ]
+    expect(options.map((option) => option.textContent)).toEqual([
+      "All authors",
+      "Herbert",
+      "Clarke",
+    ])
+    await act(async () => options[2].click())
+    expect(saved).toMatchObject({ $filterAuthor: "Clarke" })
+    expect(list_records).toHaveBeenCalledTimes(reads + 2)
+    expect(errors.mock.calls.flat(2)).toEqual([])
   })
 
   it("traces queries, formulas, and filter state in dashboard Sources mode", async () => {

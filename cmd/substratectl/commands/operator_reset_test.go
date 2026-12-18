@@ -5,6 +5,26 @@ import (
 	"testing"
 )
 
+func TestUserQuarantineRequiresExplicitScopeAndKey(t *testing.T) {
+	h := newHarness(t)
+	h.writeConfig()
+	t.Setenv(credentialKeyEnv, "")
+	for _, flag := range [][]string{nil, {"--all=false"}} {
+		if _, _, err := h.run(append([]string{"user", "quarantine"}, flag...)...); err == nil || !strings.Contains(err.Error(), "--all") {
+			t.Fatalf("without explicit scope: %v", err)
+		}
+	}
+	if _, _, err := h.run("user", "quarantine", "--all"); err == nil || !strings.Contains(err.Error(), "--dsn") {
+		t.Fatalf("without database: %v", err)
+	}
+	if _, _, err := h.run("user", "quarantine", "--all", "--dsn", "postgres://127.0.0.1:1/none"); err == nil || !strings.Contains(err.Error(), credentialKeyEnv) {
+		t.Fatalf("without key: %v", err)
+	}
+	if len(h.fake.requests) != 0 {
+		t.Fatal("quarantine used the HTTP context")
+	}
+}
+
 // `substratectl user reset` SEALS a person's new factors (a password hash and a TOTP seed).
 // Without a credential key the engine would store that material as a
 // plain-marked payload it later accepts — persistent silent plaintext of the
