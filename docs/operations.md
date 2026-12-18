@@ -2255,6 +2255,7 @@ that serves no repository stops.
 | Command | What tells it | What it does |
 | --- | --- | --- |
 | `database reclaim --apply` | it takes the database writer lock and every repository lease without opening any repository | refuses beside a running writer and rewrites only the selected tables |
+| [`user quarantine --all`](#quarantine-after-a-restore) | it opens as the database's writer | refuses beside a running writer or with any repository set aside |
 | `repository rebuild`, `repository compact`, `repository apply-retention`, `repository reindex`, `repository rotate-generation`, the `archive` commands, and a `user reset` that writes a person's actor | it opens as the writer, and its start takes the database's writer lock before it keys, checks or imports any repository: the server holds it, so it refuses there; a server of a release before the lock holds only the leases, and the first one the command meets refuses it | beside a running server it refuses having written to no repository, whatever repository it names, a set-aside one included, and the refusal names the holder; with the server stopped, its own start decides again and refuses a repository it finds damaged, as the server does |
 | an import or a restore | it happens at a start, the server's or a writer command's | the same as above |
 | `repository reembed` | it opens read-only beside the server and runs no start, so it reads the leases before it writes its queue rows | refuses a repository the running server holds no lease of while it holds others' (`set aside`), and writes no queue row for it |
@@ -2873,6 +2874,12 @@ than restoring a dump. With `SUBSTRATE_ARCHIVE=off` there is no archive, and
 the backup is Postgres's own, a dump or a continuous copy of its WAL, taken with
 the data root's `repositories/`, where the blob bytes are and nowhere else.
 
+**Before starting the server**, check the recovery point against a separately
+protected record of revocations, factor changes, access changes, disconnections
+and deletions. If access may have changed, follow
+[quarantine after a restore](#quarantine-after-a-restore) first. The server
+can run scheduled work even with its listener closed to clients.
+
 **Restore.** Stop the server. Put each repository's archive,
 `repositories/<id>/` whole, into the archive the server reads (an export
 extracts straight into a directory archive), set the same
@@ -2946,6 +2953,76 @@ host's `SUBSTRATE_CREDENTIAL_KEY` does not open (below). Move
 `repositories/<id>/` out of the archive, or restore it from an older copy,
 and restart
 ([a repository set aside at start-up](#a-repository-set-aside-at-start-up)).
+
+### Quarantine after a restore
+
+Use `substratectl user quarantine --all` on an isolated recovery copy when
+you cannot establish that the saved sign-ins and tokens are still current.
+A normal restore keeps both. **This command invalidates access across the
+entire database**, including accounts already there. Never point it at a
+shared database holding accounts you intend to keep active.
+
+1. Keep the server stopped. Block ingress and outbound connections to
+   providers, relays and webhook destinations. Set `SUBSTRATE_PUSH=false`.
+   Work on copies of the database, data root and archive. Check backup
+   encryption, access and retention separately and keep the credential key
+   apart from the backup.
+2. Compare repository ids with the independent record. Exclude deleted
+   repositories from **every** restore source, including the archive a
+   later start will read. If a dump contains one, keep the copy isolated
+   until you can reconcile it or restore only approved repositories into
+   a fresh database. Check each identity's memberships and roles across
+   all its repositories before giving that person access.
+3. Set `DATABASE_URL`, `SUBSTRATE_DATA_ROOT`, `SUBSTRATE_ARCHIVE` and
+   `SUBSTRATE_CREDENTIAL_KEY` for the recovery copy. Run the following with
+   the server still stopped. The first command runs the writer's boot check
+   and can restore the staged archives directly. It starts no dispatcher.
+
+   ```sh
+   substratectl user quarantine --all
+   substratectl repository list
+   substratectl repository verify ada.example.com
+   ```
+
+   Check the counts and inventory and verify every repository. For a dump
+   also run `repository rotate-generation` per repository. The quarantine
+   commits once per repository and once per identity. **On error, stay
+   offline**, fix the cause and repeat it before issuing any new factors.
+   An unreadable archive listing, a deferred restore or a repository set
+   aside needs attention. Repeat after importing another copy. A new run
+   also invalidates any intervening resets and tokens.
+4. Verify each person independently of the backup. Run
+   `substratectl user reset ada.example.com` for each approved sign-in
+   and deliver the new password and TOTP enrollment out of band. Other
+   identities stay reserved and inaccessible. Reissue personal tokens
+   and approve apps again as needed.
+5. **Connected services need separate review.** Quarantine leaves provider
+   accounts, OAuth grants, API keys, MCP connections, scheduled work and
+   queued webhooks in the copy. A restored account can say `connected`
+   after it was disconnected elsewhere. Let pending OAuth flows in a dump
+   expire before reopening callbacks. Revoke old grants and rotate keys
+   at the services, check pending work and webhook secrets, and authorize
+   approved connections afresh. If that cannot be established, keep the
+   copy isolated or [restore without the credential key](#restore-without-the-credential-key)
+   and quarantine that restore too. Starting the server can dispatch work.
+   Allow traffic only after reconciling access and destinations.
+
+The command replaces both factors with random values it discards. It ends
+all live Substrate tokens, including app grants and tokens of people absent
+from an export, through the changelog. A rebuild or a later `user reset`
+keeps those tokens revoked. Older backups and exports remain unchanged.
+Keep the independent record outside the restore and take a new backup after
+recovery.
+
+**Recovery drill.** Use disposable repositories, test identities and a mock
+provider. Take a backup, then revoke a token, change a password, disconnect
+the provider and delete a second repository. Record those changes separately.
+Restore from the backup using the steps above. Confirm the deleted repository
+is absent by id and the mock receives no work. After an isolated restart,
+check that the old token and old password with a fresh code from the old
+enrollment both fail. Verify that only the reset person can sign in with
+new factors and their new token works. Repeat the old-token check after a
+rebuild. A failed check keeps the copy offline.
 
 ### Restore without the credential key
 
@@ -3237,7 +3314,8 @@ and `user reset` writes a person's sign-in, which no repository holds.
 **With the server stopped.** `database reclaim --apply` takes the writer
 locks without opening a repository. `repository apply-retention`,
 `repository rebuild`, `repository compact`, `repository reindex` and
-`repository rotate-generation` open the
+`repository rotate-generation`, as well as
+[`user quarantine --all`](#quarantine-after-a-restore), open the
 repository as its writer, and a running server holds its
 [writer lease](#one-writer-per-repository-and-a-second-is-refused): the
 command refuses, naming the lease, until the server is stopped. Opening as
