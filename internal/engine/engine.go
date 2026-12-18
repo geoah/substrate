@@ -48,6 +48,7 @@ import (
 type options struct {
 	workspaceGitHub       *workspaceGrant
 	publicURL             string
+	noLocalFunctions      bool
 	outsideCode           string
 	unconfinedOutsideCode bool
 	kindsFS               fs.FS
@@ -630,6 +631,7 @@ func WithTestLiveDialer(fn live.DialFactory) Option {
 type service struct {
 	workspaceGitHub       *workspaceGrant
 	publicURL             string
+	noLocalFunctions      bool
 	outsideCode           string
 	unconfinedOutsideCode bool
 	dsn                   string
@@ -1306,6 +1308,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		operatorName:       o.operatorName,
 		operatorInstaller:  o.operatorInstaller,
 		operatorNow:        time.Now,
+		noLocalFunctions:   o.noLocalFunctions,
 		outsideCode:        o.outsideCode, unconfinedOutsideCode: o.unconfinedOutsideCode,
 		now:              o.now,
 		webhookNow:       o.webhookNow,
