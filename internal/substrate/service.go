@@ -95,11 +95,9 @@ type Service interface {
 
 	// --- the doors that carry no bearer ---
 	//
-	// CompleteOAuth is the Service half of the connect flow: the callback
-	// carries no bearer, the signed state IS the authentication, so it
-	// resolves the repository itself and answers the connected record's path.
-	// Its Dataset half is StartOAuth.
-	CompleteOAuth(ctx context.Context, state, code string) (string, error)
+	// ReviewOAuth exchanges a browser-bound code for a pending grant and
+	// returns its one-use review id. Only Dataset.OAuthConsent can activate it.
+	ReviewOAuth(ctx context.Context, state, code string) (string, error)
 	// RepositoryIDOf is the id of the repository a name or an id names now,
 	// a former name in its hold included (decision record 0287), and
 	// ErrNotFound for none. It is how a door that takes a name turns it into

@@ -303,7 +303,7 @@ func TestMCPManualOAuthEndpointsCheckedBeforeRequests(t *testing.T) {
 	} {
 		cfg := map[string]any{"authorizeURL": tc.authorize, "tokenURL": tc.token, "clientId": "client"}
 		row := &erow{Props: map[string]any{"url": tc.server, "auth": map[string]any{"type": "oauth2", "oauth": cfg}, "oauthSession": cfg}}
-		if _, _, err := ds.startMCPGrant(t.Context(), row); err == nil || calls != 0 || strings.Contains(err.Error(), "password") {
+		if _, err := ds.startMCPGrant(t.Context(), row); err == nil || calls != 0 || strings.Contains(err.Error(), "password") {
 			t.Fatal("invalid endpoint reached discovery or appeared in an error")
 		}
 		if _, _, err := ds.mcpOAuthEndpoints(t.Context(), row); err == nil || calls != 0 {
@@ -312,11 +312,11 @@ func TestMCPManualOAuthEndpointsCheckedBeforeRequests(t *testing.T) {
 	}
 	cfg := map[string]any{"authorizeURL": authorize, "tokenURL": token, "clientId": "client"}
 	row := &erow{Props: map[string]any{"url": server, "auth": map[string]any{"type": "oauth2", "oauth": cfg}, "oauthClientSecret": "fixture-secret"}}
-	if ep, _, err := ds.startMCPGrant(t.Context(), row); err != nil || calls != 0 || ep.TokenURL != token || ep.ClientSecret != "" {
+	if grant, err := ds.startMCPGrant(t.Context(), row); err != nil || calls != 0 || grant.Endpoints.TokenURL != token || grant.Endpoints.ClientSecret != "fixture-secret" || grant.RegisteredSecret != "" {
 		t.Fatalf("valid manual setup: %v", err)
 	}
 	delete(cfg, "tokenURL")
-	if _, _, err := ds.startMCPGrant(t.Context(), row); err == nil || calls != 0 {
+	if _, err := ds.startMCPGrant(t.Context(), row); err == nil || calls != 0 {
 		t.Fatal("a configured client secret needs a pinned token endpoint")
 	}
 }

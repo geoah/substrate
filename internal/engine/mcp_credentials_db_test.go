@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/geoah/substrate/internal/engine/enginetest"
 	"github.com/geoah/substrate/internal/oauthflow"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
@@ -145,8 +146,11 @@ func TestMCPDestinationChangeWithdrawsCredentials(t *testing.T) {
 }
 
 func TestMCPConsentBindsIssuerAndClient(t *testing.T) {
-	ds := openInternalDataset(t)
-	ctx := t.Context()
+	ds := openOAuthServer(t)
+	ctx, err := enginetest.OAuthSession(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
 	const server = "https://mcp.example.com"
 	issuer := "https://one.example.com"
 	var registrations, exchanges int
@@ -168,6 +172,9 @@ func TestMCPConsentBindsIssuerAndClient(t *testing.T) {
 				return mcpJSONReply(`{"client_id":"second"}`), nil
 			case issuer + "/token":
 				exchanges++
+				if issuer == "https://one.example.com" {
+					return mcpJSONReply(`{"access_token":"fixture-first-access","token_type":"Bearer"}`), nil
+				}
 				if r.FormValue("client_id") != "second" || r.FormValue("client_secret") != "" {
 					t.Error("carried registered credentials across issuers")
 				}
@@ -183,7 +190,7 @@ func TestMCPConsentBindsIssuerAndClient(t *testing.T) {
 	mustPutInternal(t, ds, substrate.PutInput{Kind: ref.Kind, ID: ref.ID, Properties: map[string]any{
 		"url": server + "/mcp", "auth": map[string]any{"type": "oauth2"},
 	}})
-	start := func() oauthflow.State {
+	start := func() string {
 		t.Helper()
 		out, err := ds.StartMCPOAuth(ctx, substrate.ActorPerson, ref.ID)
 		if err != nil {
@@ -193,11 +200,17 @@ func TestMCPConsentBindsIssuerAndClient(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		state, err := ds.svc.oauth.VerifyState(u.Query().Get("state"))
-		if err != nil {
-			t.Fatal(err)
+		if strings.Contains(out.AuthorizeURL, "fixture-registered-secret") {
+			t.Fatal("registration secret reached the authorization URL")
 		}
-		return state
+		return u.Query().Get("state")
+	}
+	confirm := func(state string) error {
+		_, err := enginetest.ConfirmOAuth(ctx, ds.svc, ds, state, "fixture-code")
+		return err
+	}
+	if err := confirm(start()); err != nil {
+		t.Fatal(err)
 	}
 	first := start()
 	before, err := ds.loadRowDB(ctx, ref)
@@ -206,11 +219,14 @@ func TestMCPConsentBindsIssuerAndClient(t *testing.T) {
 	}
 	issuer = "https://two.example.com"
 	second := start()
-	if err := ds.completeMCPOAuth(ctx, first, "old-code"); !errors.Is(err, substrate.ErrConflict) || exchanges != 0 {
-		t.Fatalf("old consent used a different issuer: %v", err)
+	if propString(before, "oauthRegisteredClientSecret") == "" {
+		t.Fatal("expected a registered secret on the first approved grant")
 	}
-	if err := ds.completeMCPOAuth(ctx, second, "new-code"); err != nil || registrations != 2 || exchanges != 1 {
+	if err := confirm(second); err != nil || registrations != 2 || exchanges != 2 {
 		t.Fatalf("second consent: %v, %d registrations and %d exchanges", err, registrations, exchanges)
+	}
+	if err := confirm(first); !errors.Is(err, substrate.ErrConflict) || exchanges != 2 {
+		t.Fatalf("old consent used a different issuer: %v", err)
 	}
 	if _, err := ds.openSecretValue(ctx, propString(before, "oauthRegisteredClientSecret")); !errors.Is(err, errSecretUnreadable) {
 		t.Fatal("previous registered client secret survived")

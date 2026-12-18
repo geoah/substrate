@@ -9,6 +9,7 @@ import { queryOptions, type QueryClient } from "@tanstack/react-query"
 
 import { catalogQueryOptions, heldCopyOf, type CatalogItem } from "./catalog"
 import { CORE_PACKAGE, corePath, request, rootPath, seg } from "./http"
+import { oauthStart } from "./oauth"
 import { listPath } from "./records"
 import type {
   BundlePurged,
@@ -210,18 +211,19 @@ export function traitRecordsQueryOptions(trait: string) {
 
 /** Begin the host connect flow for one account record, named by its record
  * path `<authority>/<package>/<kind>/<id>` (a bare id is refused, decision
- * record 0102): the response carries the provider consent URL the browser
- * should visit. */
+ * record 0102). A browser gets a provider URL. A native app gets a link
+ * to pair the system browser first. */
 export function startOAuth(record: string): Promise<OAuthStarted> {
-  return request<OAuthStarted>("POST", rootPath("oauth", "start"), {
-    record,
-  })
+  return oauthStart<OAuthStarted>(
+    rootPath("oauth", "start"),
+    { record },
+    (result) => result.url
+  )
 }
 
-// ── OAuth return-to-origin (postMessage from the substrate callback) ─────────
+// ── OAuth return-to-origin (postMessage from the consent tab) ─────────
 
-/** The `source` discriminator every OAuth-callback message carries. MUST match
- * the backend callback's `postMessage` payload exactly. */
+/** The confirmation page and the callback failure page share this source. */
 export const SUBSTRATE_OAUTH_SOURCE = "substrate-oauth"
 
 /** The parsed OAuth-return message: a success names the connected account by

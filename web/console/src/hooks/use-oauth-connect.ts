@@ -2,11 +2,11 @@
  * its detail and the Add account dialog share: open the consent tab
  * synchronously from the click (a tab opened after the round-trip is what
  * popup blockers kill), mint the URL through `oauth/start`, navigate the tab,
- * then listen for the callback page's postMessage and re-read the account
+ * then listen for the consent tab's postMessage and re-read the account
  * when it lands.
  *
  * The account is named by its RECORD PATH, `<authority>/<package>/<kind>/<id>`:
- * `oauth/start` refuses a bare id (decision record 0102), and the callback's
+ * `oauth/start` refuses a bare id (decision record 0102), and the confirmation's
  * message names the connected account the same way. It is named at hook time
  * (a row that already exists) OR at mutate time (a record the dialog has just
  * created), and a caller whose connect follows an async step hands in the tab
@@ -93,8 +93,9 @@ export function useOAuthConnect(
         setAwaiting({ record, label, sync })
         toast.add({
           type: "success",
-          title: "The provider opened in a new tab",
-          description: "Approve there. This page updates when you come back.",
+          title: "Finish connecting in your browser",
+          description:
+            "Approve at the provider, then check the repository and confirm the connection.",
         })
       } else {
         toast.add({
@@ -117,7 +118,7 @@ export function useOAuthConnect(
     if (!awaiting) return
     const { record, label, sync } = awaiting
     function onMessage(event: MessageEvent) {
-      // Origin first: the callback page is served by the substrate that
+      // Origin first: the consent tab is served by the substrate that
       // serves this console, so anything else is a stranger's window.
       if (event.origin !== window.location.origin) return
       const msg = parseSubstrateOAuthMessage(event.data)

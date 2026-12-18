@@ -157,7 +157,7 @@ var (
 // page is not exempt from the policy, it is keyed into it. Each response
 // draws a fresh nonce, and the page keeps every protection the console has.
 func TestOAuthReturnPageScriptRunsByItsNonceAlone(t *testing.T) {
-	h := callbackHandler(callbackRecord, nil, "https://console.example.com")
+	h := callbackHandler("", http.ErrAbortHandler, "https://console.example.com")
 	seen := map[string]bool{}
 	for range 2 {
 		rec := getCallback(h)

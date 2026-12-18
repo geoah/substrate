@@ -1789,6 +1789,18 @@ export interface OAuthStarted {
   url: string
 }
 
+/** A pending device pairing or grant, read only by its signed-in browser. */
+export interface OAuthConsent {
+  repository: string
+  record: string
+  provider: string
+  destination?: string
+  email?: string
+  scopes?: string[]
+  pair: boolean
+  url?: string
+}
+
 /** What a public webhook door answers with `202`: the fire id the delivery
  * runs under. The callable's output is never a response. */
 export interface WebhookAccepted {

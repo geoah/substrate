@@ -58,10 +58,11 @@ type Endpoints struct {
 }
 
 // State identifies the account record a flow is connecting: the repository
-// and the record path ride the signed state through the provider redirect. Nonce is the flow's one-time handle: the engine persists its hash
-// when the flow starts and consumes it atomically at the callback, so a signed
-// state — the callback's sole authentication — authorizes exactly one
-// completion inside its TTL, never a replay.
+// and the record path ride the signed state through the provider redirect.
+// The engine binds the nonce to a separate browser proof and consumes
+// that pair atomically.
+// A callback can stage a grant once. Only an authenticated confirmation
+// can activate it.
 type State struct {
 	// Kind is empty for provider accountconfig OAuth flows, or "mcp" for
 	// remote MCP server OAuth flows.

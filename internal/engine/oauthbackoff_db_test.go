@@ -41,7 +41,7 @@ func installBackoffBundle(t *testing.T, docs []map[string]any, providerURL strin
 	if logs != nil {
 		opts = append(opts, engine.WithLogger(slog.New(slog.NewTextHandler(logs, nil))))
 	}
-	svc, ds := newDataset(t, opts...)
+	svc, ds := newOAuthDataset(t, opts...)
 	clock := &engine.TestClock{}
 	engine.SetOAuthClock(svc, clock.Now)
 	if docs == nil {

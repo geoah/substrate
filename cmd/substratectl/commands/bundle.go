@@ -3,6 +3,8 @@ package commands
 import (
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -228,9 +230,10 @@ collects.`,
 func (a *app) bundleConnectCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "connect <authority>/<package>/<kind>/<id>",
-		Short: "Start the host OAuth flow for an account record; prints the consent URL",
-		Long: `Connect starts the OAuth consent for one account record and prints the URL to
-visit. The account is named in full, <authority>/<package>/<kind>/<id>, the
+		Short: "Print a browser pairing link for one account",
+		Long: `Open the printed link in a browser and sign in as the same person to the same
+repository. Pair the browser, approve at the provider and confirm the connection
+within 15 minutes. The account is named in full, <authority>/<package>/<kind>/<id>, the
 record path ` + "`substratectl get`" + ` prints. A bare id is refused, and the
 refusal lists every account the repository holds under it.`,
 		Args: cobra.ExactArgs(1),
@@ -243,8 +246,12 @@ refusal lists every account the repository holds under it.`,
 				URL string `json:"url"`
 			}
 			body := map[string]any{"record": args[0]}
-			if err := cl.do(cmd.Context(), http.MethodPost, pathOAuthStart, nil, body, &res); err != nil {
+			if err := cl.do(cmd.Context(), http.MethodPost, pathOAuthStart, url.Values{"pair": {"1"}}, body, &res); err != nil {
 				return err
+			}
+			u, err := url.Parse(res.URL)
+			if err != nil || !strings.HasPrefix(u.Path, "/connect/pair-") || !strings.HasPrefix(res.URL, cl.server+"/connect/pair-") {
+				return fmt.Errorf("expected a pairing link on this server, check the callback host and upgrade the server")
 			}
 			fmt.Fprintln(a.out, res.URL)
 			return nil

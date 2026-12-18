@@ -436,6 +436,10 @@ func (a *assistantDataset) StartOAuth(context.Context, substrate.Actor, string) 
 	return "", errAssistant("a provider account's connect flow: the owner connects it in the console")
 }
 
+func (a *assistantDataset) OAuthConsent(context.Context, string, string) (substrate.OAuthConsent, error) {
+	return substrate.OAuthConsent{}, errAssistant("connecting a provider")
+}
+
 // PlanPublish is refused as Publish is: the preview is the publish's own
 // transaction, rolled back.
 func (a *assistantDataset) PlanPublish(context.Context, substrate.Actor, substrate.PublishInput) (substrate.PublishPlan, error) {

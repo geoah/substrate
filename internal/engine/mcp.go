@@ -608,7 +608,7 @@ func (t *txn) withdrawMCPGrant(sp *applySpec, before, row *erow, accepted []stri
 	// Completion can refine the URL to the validated resource path as
 	// part of installing the new grant on the same origin.
 	if t.systemDecides() && sp.props["oauthAccessToken"] != nil && sp.props["url"] != nil {
-		session, _ := before.Props["oauthSession"].(map[string]any)
+		session, _ := row.Props["oauthSession"].(map[string]any)
 		if propString(row, "url") == alignMCPEndpointURL(propString(before, "url"), mcpAuthMetadata(session).Resource) {
 			return accepted, nil
 		}

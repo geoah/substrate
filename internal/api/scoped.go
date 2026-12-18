@@ -1510,6 +1510,10 @@ func (s *scopedDataset) StartOAuth(context.Context, substrate.Actor, string) (st
 	return "", errScope("connecting a provider")
 }
 
+func (s *scopedDataset) OAuthConsent(context.Context, string, string) (substrate.OAuthConsent, error) {
+	return substrate.OAuthConsent{}, errScope("connecting a provider")
+}
+
 func (s *scopedDataset) InstallBundleClosure(context.Context, substrate.Actor, []map[string]any, []substrate.PutInput, substrate.BundleInstall) ([]*substrate.Record, error) {
 	return nil, errScope("the catalog")
 }

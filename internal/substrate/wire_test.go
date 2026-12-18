@@ -278,6 +278,7 @@ var wireTypes = map[string]any{
 	"BundleUninstalled": BundleUninstalled{},
 	"BundlePurged":      BundlePurged{},
 	"OAuthStarted":      OAuthStarted{},
+	"OAuthConsent":      OAuthConsent{},
 
 	// The automation replies and the webhook door's 202, and the two shapes
 	// `…/trigger/status` and `…/trigger/{id}/parked` list: the console's
