@@ -71,6 +71,7 @@ export interface MCPServerDetails {
   oauthClientId: string
   oauthScopes: string[]
   oauthHasSession: boolean
+  oauthTokenURLToConfirm: string
   oauthExpiresAt: string
   secretHeaderNames: string[]
   headers: MCPHeaderItem[]
@@ -162,6 +163,18 @@ export function mcpServerDetails(record: SubstrateRecord): MCPServerDetails {
     oauthClientId: asString(oauth.clientId),
     oauthScopes: asStringList(oauth.scopes),
     oauthHasSession: Object.keys(session).length > 0,
+    // Never prefill the endpoint from a discovery response. The owner
+    // supplies the value independently before the console can save it.
+    oauthTokenURLToConfirm:
+      auth.type === "oauth2" &&
+      oauth.clientId &&
+      !oauth.tokenURL &&
+      p.oauthClientSecret &&
+      !session.registeredClientId &&
+      session.authorizeURL &&
+      (p.oauthAccessToken || p.oauthRefreshToken)
+        ? asString(session.tokenURL)
+        : "",
     oauthExpiresAt: asString(session.expiresAt),
     secretHeaderNames: asStringList(auth.secretHeaderNames),
     headers,

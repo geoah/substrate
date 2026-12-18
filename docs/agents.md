@@ -569,7 +569,20 @@ Discovery and credential requests do not follow redirects. If you supply an
 OAuth client secret, enter the client ID and token URL too. A partial
 endpoint override must agree with the server's discovery document.
 
-Changing the URL, transport or authentication settings clears the saved
+For an existing static client that discovered its token URL, confirm the
+endpoint before the next refresh. In **Providers → MCP servers**, open the
+connection, enter the exact token URL from the provider's documentation
+and save without changing other settings. Leave the replacement secret
+blank. The server keeps the existing grant only when that URL matches the
+one already used by the same client. Verify the URL independently. A
+discovery response alone cannot authorize sending the secret.
+
+Starting a reconnect leaves an existing grant in place. If discovery
+returns a different client, issuer or endpoint, verify the new settings
+with the provider before changing the connection. An edit or refresh
+during sign-in can require another attempt.
+
+Other changes to the URL, transport or authentication settings clear saved
 credentials and cached tools, even when the connection allows all agents.
 Enter any replacement secrets with the edit, reconnect OAuth if applicable,
 and refresh the tools. Changing a label or policy keeps the credentials.

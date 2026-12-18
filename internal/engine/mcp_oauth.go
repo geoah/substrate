@@ -76,18 +76,39 @@ func (ds *dataset) StartMCPOAuth(ctx context.Context, actor substrate.Actor, id 
 	if err != nil {
 		return substrate.MCPOAuthStart{}, fmt.Errorf("%w: %w", substrate.ErrValidation, err)
 	}
-	pending, err := ds.patchMCPOAuthSystem(ctx, row, props)
-	if err != nil {
-		return substrate.MCPOAuthStart{}, err
+	version := row.Version
+	if mcpHasGrant(row) {
+		// An abandoned or refused reconnect must leave the live grant
+		// usable. Only its own endpoints and client can renew in place.
+		// An actual destination change requires editing the connection.
+		previous, _ := row.Props["oauthSession"].(map[string]any)
+		candidate, _ := props["oauthSession"].(map[string]any)
+		current, _, err := ds.mcpOAuthEndpoints(ctx, row)
+		if err != nil {
+			return substrate.MCPOAuthStart{}, err
+		}
+		// Pinning the final missing endpoint can make discovery unnecessary.
+		// In that case retain the validated issuer and resource on the grant.
+		discovered := candidate["issuer"] != nil
+		if current.AuthURL != ep.AuthURL || current.TokenURL != ep.TokenURL || current.ClientID != ep.ClientID ||
+			(discovered && (previous["issuer"] != candidate["issuer"] || previous["resource"] != candidate["resource"])) ||
+			previous["registeredClientId"] != candidate["registeredClientId"] || props["oauthRegisteredClientSecret"] != nil {
+			return substrate.MCPOAuthStart{}, fmt.Errorf("%w: MCP authorization settings changed, verify and update the connection first", substrate.ErrConflict)
+		}
+	} else {
+		pending, err := ds.patchMCPOAuthSystem(ctx, row, props)
+		if err != nil {
+			return substrate.MCPOAuthStart{}, err
+		}
+		version = pending.Version
 	}
 
 	nonce, err := newID()
 	if err != nil {
 		return substrate.MCPOAuthStart{}, err
 	}
-	// The signed, one-use nonce names the exact pending record. A second
-	// start or a destination edit must not redirect an outstanding code.
-	nonce += "." + strconv.FormatInt(pending.Version, 10)
+	// An edit, refresh or completed grant invalidates every older start.
+	nonce += "." + strconv.FormatInt(version, 10)
 	verifier := oauthflow.NewVerifier()
 	if err := ds.putOAuthFlow(ctx, nonce, canonical, verifier, nowUTC().Add(oauthflow.StateTTL)); err != nil {
 		return substrate.MCPOAuthStart{}, err
@@ -104,6 +125,10 @@ func (ds *dataset) StartMCPOAuth(ctx context.Context, actor substrate.Actor, id 
 	return substrate.MCPOAuthStart{
 		AuthorizeURL: authURL,
 	}, nil
+}
+
+func mcpHasGrant(row *erow) bool {
+	return propString(row, "oauthAccessToken") != "" || propString(row, "oauthRefreshToken") != ""
 }
 
 func mcpAuthMetadata(obj map[string]any) oauthflow.MCPAuthMetadata {
@@ -259,7 +284,8 @@ func (ds *dataset) completeMCPOAuth(ctx context.Context, st oauthflow.State, cod
 	if row == nil || row.DeletedAt != nil {
 		return fmt.Errorf("%w: mcpserver %s was deleted while authorization was in flight", substrate.ErrConflict, account.ID)
 	}
-	if !strings.HasSuffix(st.Nonce, "."+strconv.FormatInt(row.Version, 10)) || propString(row, "status") != mcpStatusAuthorizing {
+	if !strings.HasSuffix(st.Nonce, "."+strconv.FormatInt(row.Version, 10)) ||
+		(!mcpHasGrant(row) && propString(row, "status") != mcpStatusAuthorizing) {
 		return fmt.Errorf("%w: MCP connection changed, restart authorization", substrate.ErrConflict)
 	}
 	ep, secrets, err := ds.mcpOAuthEndpoints(ctx, row)
@@ -270,10 +296,12 @@ func (ds *dataset) completeMCPOAuth(ctx context.Context, st oauthflow.State, cod
 	if err != nil {
 		clean := scrubSecretStrings(err.Error(), append(secrets, code, verifier))
 		ds.svc.log.Warn("substrate: mcp oauth code exchange failed", "server", row.ID, "error", clean)
-		_, _ = ds.patchMCPOAuthSystem(ctx, row, map[string]any{
-			"status":    mcpStatusError,
-			"lastError": "OAuth code exchange failed: " + clean,
-		})
+		if !mcpHasGrant(row) {
+			_, _ = ds.patchMCPOAuthSystem(ctx, row, map[string]any{
+				"status":    mcpStatusError,
+				"lastError": "OAuth code exchange failed: " + clean,
+			})
+		}
 		return fmt.Errorf("%w: the provider code exchange failed", substrate.ErrValidation)
 	}
 
@@ -295,6 +323,9 @@ func (ds *dataset) completeMCPOAuth(ctx context.Context, st oauthflow.State, cod
 		"oauthSession":      nextSession,
 		"lastError":         nil,
 		"status":            mcpStatusConnected,
+		"serverInfo":        nil,
+		"discoveredAt":      nil,
+		"discoveredTools":   nil,
 	}
 	resStr, _ := nextSession["resource"].(string)
 	if aligned := alignMCPEndpointURL(propString(row, "url"), resStr); aligned != "" && aligned != propString(row, "url") {
