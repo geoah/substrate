@@ -67,6 +67,10 @@ func Callable(ctx context.Context, ds Reader, rec *substrate.Record) ([]Entry, e
 			out = mergeReach(out, Entry{Pattern: k, Write: true, By: []By{by}})
 		}
 		if rec.Kind == vocabulary.CoreKind(vocabulary.DocFunction) {
+			switch rec.ID {
+			case vocabulary.HostFunctionQuery, vocabulary.HostFunctionNeighborhood:
+				out = mergeReach(out, Entry{Pattern: "*", By: []By{by}})
+			}
 			for _, edge := range []struct{ key, kind string }{{"call", vocabulary.CoreKind(vocabulary.DocFunction)}, {"agents", vocabulary.CoreKind(vocabulary.DocAgent)}} {
 				for _, id := range vocabulary.ReferentIDs(list(perms, edge.key), edge.kind) {
 					if err := follow(edge.kind, id); err != nil {

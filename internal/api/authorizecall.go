@@ -6,6 +6,7 @@ import (
 
 	"github.com/geoah/substrate/internal/scope"
 	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/vocabulary"
 )
 
 // What the approval page shows for a `call:` scope (decision 0219): the
@@ -67,6 +68,9 @@ func matchedFunctions(s scope.Scope, fns []functionRow, requested []scope.Scope,
 	}
 	covering, coverErr := scope.NewGrant(held)
 	for _, f := range fns {
+		if rt, _ := f.rec.Properties["runtime"].(string); rt == vocabulary.RuntimeHost {
+			continue
+		}
 		if !g.Calls(f.rec.ID) {
 			continue
 		}

@@ -474,11 +474,55 @@ func (ds *dataset) readList(ctx context.Context, q substrate.Query) (*substrate.
 // their kinds are held here, where the declarations are, and a kind outside
 // the allowlist trips.
 func (b *callBackend) Aggregate(ctx context.Context, q substrate.AggregateQuery) (*substrate.AggregateResult, error) {
-	kinds := slices.Concat(q.Filter.Kinds, b.inv.ds.rankingSourceKinds(q), b.inv.ds.sourceLinkKinds(q))
+	if len(q.Filter.Kinds) == 0 {
+		return nil, fmt.Errorf("%w: aggregate names no kinds", runner.ErrReadForbidden)
+	}
+	for _, k := range q.Filter.Kinds {
+		if !b.grants(k) {
+			return nil, fmt.Errorf("%w: aggregate reads %s", runner.ErrReadForbidden, k)
+		}
+	}
+	var bucketKinds, recordSourceKinds []string
+	if a := q.Aggregate; a != nil && a.Bucket != nil && a.Bucket.Records != nil {
+		bucketKinds = a.Bucket.Records.Filter.Kinds
+		if len(bucketKinds) == 0 {
+			return nil, fmt.Errorf("%w: aggregate's records bucket names no kinds", runner.ErrReadForbidden)
+		}
+		for _, k := range bucketKinds {
+			if !b.grants(k) {
+				return nil, fmt.Errorf("%w: aggregate's records bucket reads %s", runner.ErrReadForbidden, k)
+			}
+		}
+		ks, err := b.checkRecordSources(bucketKinds, a.Bucket.Records.Sources, "aggregate.bucket.records.sources")
+		if err != nil {
+			return nil, err
+		}
+		recordSourceKinds = append(recordSourceKinds, ks...)
+	}
+	if a := q.Aggregate; a != nil && a.Property != nil {
+		ks, err := b.checkRecordSources(q.Filter.Kinds, a.Property.Sources, "aggregate.property.sources")
+		if err != nil {
+			return nil, err
+		}
+		recordSourceKinds = append(recordSourceKinds, ks...)
+	}
+	named, err := q.RecordsNamed()
+	if err != nil {
+		return nil, err
+	}
+	var namedKinds []string
+	for _, n := range named {
+		if kind, _, ok := vocabulary.SplitRecordPath(n.Path); ok {
+			namedKinds = append(namedKinds, kind)
+		}
+	}
+	ranking := b.inv.ds.rankingSourceKinds(q)
+	links := b.inv.ds.sourceLinkKinds(q)
+	kinds := slices.Concat(q.Filter.Kinds, bucketKinds, namedKinds, recordSourceKinds, ranking, links)
 	if err := b.hostReadsHeld(ctx, slices.DeleteFunc(kinds, func(k string) bool { return k == "" })...); err != nil {
 		return nil, err
 	}
-	for _, pin := range b.inv.ds.rankingSourceKinds(q) {
+	for _, pin := range ranking {
 		if pin == "" {
 			return nil, fmt.Errorf("%w: aggregate ranks its sources by their records' priorities, and the selected kinds' source reference pins no kind; name aggregate.sources.order",
 				runner.ErrReadForbidden)
@@ -488,13 +532,52 @@ func (b *callBackend) Aggregate(ctx context.Context, q substrate.AggregateQuery)
 				runner.ErrReadForbidden, pin, pin)
 		}
 	}
-	for _, kind := range b.inv.ds.sourceLinkKinds(q) {
+	for _, kind := range links {
 		if !b.grants(kind) {
 			return nil, fmt.Errorf("%w: under the priority policy aggregate reads the %s records that say which sources are one device; grant %s, or read under the separate policy",
 				runner.ErrReadForbidden, kind, kind)
 		}
 	}
 	return b.inv.ds.Aggregate(ctx, q)
+}
+
+// checkRecordSources holds a records source policy's order to reference targets
+// of kinds in the function's reads allowlist.
+func (b *callBackend) checkRecordSources(kinds []string, src *substrate.AggregateRecordSources, path string) ([]string, error) {
+	if src == nil || len(src.Order) == 0 || src.Property == "" {
+		return nil, nil
+	}
+	var out []string
+	for _, k := range kinds {
+		ty, err := b.inv.ds.resolveType(k)
+		if err != nil || ty == nil {
+			continue
+		}
+		prop, ok := ty.Prop(src.Property)
+		if !ok || prop.Datatype != vocabulary.DatatypeReference {
+			continue
+		}
+		pin := prop.To
+		if pin == vocabulary.ToAny {
+			pin = ""
+		}
+		for _, o := range src.Order {
+			target := pin
+			if rk, _, ok := vocabulary.SplitRecordPath(o); ok {
+				target = rk
+			}
+			if target == "" {
+				return nil, fmt.Errorf("%w: %s ranks %s by an unpinned reference without a record path; grant or specify the kind",
+					runner.ErrReadForbidden, path, src.Property)
+			}
+			if !b.grants(target) {
+				return nil, fmt.Errorf("%w: %s ranks %s by %s records; grant %s",
+					runner.ErrReadForbidden, path, src.Property, target, target)
+			}
+			out = append(out, target)
+		}
+	}
+	return out, nil
 }
 
 // grants reports whether the function's reads allowlist covers a kind.
@@ -1116,6 +1199,10 @@ func (ds *dataset) callFunctionOnce(ctx context.Context, caller substrate.Actor,
 // rather than a string holding one. No effect ever applies: the callable arm
 // is a read.
 func (ds *dataset) callHostFunction(ctx context.Context, fn *vocabulary.Function, args any) (any, int, error) {
+	if _, scoped := substrate.ScopesFrom(ctx); scoped {
+		return nil, 0, fmt.Errorf("%w: %s is a built-in host function and cannot be called directly under a scoped token; use the records or neighborhood endpoints",
+			substrate.ErrForbidden, fn.Identity())
+	}
 	m, _ := args.(map[string]any)
 	var out string
 	var ok bool

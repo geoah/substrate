@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -98,6 +99,26 @@ func (ds *dataset) Neighborhood(ctx context.Context, in substrate.NeighborhoodIn
 		return empty, nil
 	}
 
+	var expandKinds []string
+	if len(norm.resolvedKinds) > 0 {
+		expandKinds = norm.resolvedKinds
+	} else if held != nil {
+		for _, k := range ds.registry().Kinds() {
+			if held(k.Identity) {
+				expandKinds = append(expandKinds, k.Identity)
+			}
+		}
+	}
+	edgeKinds := expandKinds
+	if len(expandKinds) > 0 && len(norm.explicitSeeds) > 0 {
+		edgeKinds = slices.Clone(expandKinds)
+		for _, seed := range norm.explicitSeeds {
+			if !slices.Contains(edgeKinds, seed.Kind) {
+				edgeKinds = append(edgeKinds, seed.Kind)
+			}
+		}
+	}
+
 	edgeSeen := map[substrate.NeighborhoodEdge]bool{}
 	var edges []substrate.NeighborhoodEdge
 	truncated := false
@@ -107,17 +128,36 @@ func (ds *dataset) Neighborhood(ctx context.Context, in substrate.NeighborhoodIn
 			// Closer hops always sort ahead of deeper hops; once the limit is full
 			// on explicit/closer nodes we stop expanding, though note Truncated if
 			// edges remain unexplored.
-			hopEdges, _, err := ds.queryNeighborhoodEdges(ctx, frontier, norm.relations, 1)
+			hopEdges, capped, err := ds.queryNeighborhoodEdges(ctx, frontier, norm.relations, expandKinds, neighborhoodMaxEdgeRows)
 			if err != nil {
 				return empty, err
 			}
-			if len(hopEdges) > 0 {
+			if capped {
 				truncated = true
+			} else {
+				for _, e := range hopEdges {
+					for _, ref := range []eref{{Kind: e.SrcKind, ID: e.SrcID}, {Kind: e.DstKind, ID: e.DstID}} {
+						if _, already := nodesByRef[ref]; already {
+							continue
+						}
+						if held != nil && !held(ref.Kind) {
+							continue
+						}
+						if len(norm.kindSet) > 0 && !norm.kindSet[ref.Kind] {
+							continue
+						}
+						truncated = true
+						break
+					}
+					if truncated {
+						break
+					}
+				}
 			}
 			break
 		}
 
-		hopEdges, capped, err := ds.queryNeighborhoodEdges(ctx, frontier, norm.relations, neighborhoodMaxEdgeRows)
+		hopEdges, capped, err := ds.queryNeighborhoodEdges(ctx, frontier, norm.relations, edgeKinds, neighborhoodMaxEdgeRows)
 		if err != nil {
 			return empty, err
 		}
@@ -386,7 +426,7 @@ func (ds *dataset) collectNeighborhoodSeeds(ctx context.Context, norm normalized
 	return out, isExplicit, nil
 }
 
-func (ds *dataset) queryNeighborhoodEdges(ctx context.Context, frontier []eref, relations []string, maxRows int) ([]substrate.NeighborhoodEdge, bool, error) {
+func (ds *dataset) queryNeighborhoodEdges(ctx context.Context, frontier []eref, relations, allowedKinds []string, maxRows int) ([]substrate.NeighborhoodEdge, bool, error) {
 	if len(frontier) == 0 {
 		return nil, false, nil
 	}
@@ -396,7 +436,21 @@ func (ds *dataset) queryNeighborhoodEdges(ctx context.Context, frontier []eref, 
 		sqlText string
 		args    []any
 	)
-	if len(relations) > 0 {
+	switch {
+	case len(relations) > 0 && len(allowedKinds) > 0:
+		sqlText = `
+			SELECT src_kind, src, property, dst_kind, dst
+			FROM refs
+			JOIN unnest($1::text[], $2::text[]) AS f(k, i) ON src_kind = f.k AND src = f.i
+			WHERE property = ANY($3::text[]) AND dst_kind = ANY($4::text[])
+			UNION ALL
+			SELECT src_kind, src, property, dst_kind, dst
+			FROM refs
+			JOIN unnest($1::text[], $2::text[]) AS f(k, i) ON dst_kind = f.k AND dst = f.i
+			WHERE property = ANY($3::text[]) AND src_kind = ANY($4::text[])
+			LIMIT $5`
+		args = []any{kinds, ids, relations, allowedKinds, limitPlus}
+	case len(relations) > 0:
 		sqlText = `
 			SELECT src_kind, src, property, dst_kind, dst
 			FROM refs
@@ -409,7 +463,20 @@ func (ds *dataset) queryNeighborhoodEdges(ctx context.Context, frontier []eref, 
 			WHERE property = ANY($3::text[])
 			LIMIT $4`
 		args = []any{kinds, ids, relations, limitPlus}
-	} else {
+	case len(allowedKinds) > 0:
+		sqlText = `
+			SELECT src_kind, src, property, dst_kind, dst
+			FROM refs
+			JOIN unnest($1::text[], $2::text[]) AS f(k, i) ON src_kind = f.k AND src = f.i
+			WHERE dst_kind = ANY($3::text[])
+			UNION ALL
+			SELECT src_kind, src, property, dst_kind, dst
+			FROM refs
+			JOIN unnest($1::text[], $2::text[]) AS f(k, i) ON dst_kind = f.k AND dst = f.i
+			WHERE src_kind = ANY($3::text[])
+			LIMIT $4`
+		args = []any{kinds, ids, allowedKinds, limitPlus}
+	default:
 		sqlText = `
 			SELECT src_kind, src, property, dst_kind, dst
 			FROM refs

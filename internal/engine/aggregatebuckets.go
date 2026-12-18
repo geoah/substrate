@@ -731,6 +731,30 @@ func (ds *dataset) recordBuckets(ctx context.Context, tx *sql.Tx, p *aggPlan) ([
 	if err != nil {
 		return nil, prefixValidation("aggregate.bucket.records.filter", err)
 	}
+	var checkKinds []string
+	if len(types) > 0 {
+		checkKinds = make([]string, len(types))
+		for i, t := range types {
+			checkKinds[i] = t.Identity
+		}
+	} else if len(s.records.Filter.Purposes) == 0 {
+		// An unfiltered records bucket scans every kind in the repository.
+		all := ds.registry().Kinds()
+		checkKinds = make([]string, len(all))
+		for i, t := range all {
+			checkKinds[i] = t.Identity
+		}
+	}
+	if s.records.Filter.Referencing != nil {
+		for _, target := range append([]string{s.records.Filter.Referencing.Ref}, s.records.Filter.Referencing.Refs...) {
+			if kind, _, ok := vocabulary.SplitRecordPath(target); ok {
+				checkKinds = append(checkKinds, kind)
+			}
+		}
+	}
+	if err := ds.heldReads(ctx, checkKinds...); err != nil {
+		return nil, err
+	}
 	if err := planWithValues(ctx, tx, b); err != nil {
 		return nil, err
 	}

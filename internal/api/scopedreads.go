@@ -198,6 +198,11 @@ func (s *scopedDataset) Aggregate(ctx context.Context, q substrate.AggregateQuer
 		return nil, err
 	}
 	a := q.Aggregate
+	if a != nil && a.Bucket != nil && a.Bucket.Records != nil {
+		if err := s.refuseRowGated(ctx, a.Bucket.Records.Filter.Kinds); err != nil {
+			return nil, err
+		}
+	}
 	if a != nil {
 		var refs []string
 		if a.Metric != nil {
@@ -222,7 +227,26 @@ func (s *scopedDataset) Aggregate(ctx context.Context, q substrate.AggregateQuer
 		return nil, err
 	}
 	empty := &substrate.AggregateResult{Rows: []substrate.AggregateRow{}, Exact: true}
-	if !any {
+	if a != nil && a.Bucket != nil && a.Bucket.Records != nil {
+		heldRec, anyRec, err := s.holdQuery(ctx, substrate.Query{Filter: a.Bucket.Records.Filter})
+		if err != nil {
+			return nil, err
+		}
+		if !any || !anyRec {
+			return empty, nil
+		}
+		if err := s.checkRecordSources(ctx, heldRec.Filter.Kinds, a.Bucket.Records.Sources); err != nil {
+			return nil, err
+		}
+		aCopy := *a
+		bCopy := *a.Bucket
+		rCopy := *a.Bucket.Records
+		rCopy.Filter = heldRec.Filter
+		bCopy.Records = &rCopy
+		aCopy.Bucket = &bCopy
+		q.Aggregate = &aCopy
+		a = q.Aggregate
+	} else if !any {
 		return empty, nil
 	}
 	q.Filter = held.Filter
@@ -239,6 +263,16 @@ func (s *scopedDataset) Aggregate(ctx context.Context, q substrate.AggregateQuer
 			return empty, nil
 		}
 	}
+	if a != nil && a.Property != nil {
+		if err := s.checkRecordSources(ctx, q.Filter.Kinds, a.Property.Sources); err != nil {
+			return nil, err
+		}
+	}
+	if a != nil && a.Property == nil {
+		if err := s.checkAggregateSources(ctx, q.Filter.Kinds, a.Sources); err != nil {
+			return nil, err
+		}
+	}
 	res, err := s.inner.Aggregate(ctx, q)
 	if err != nil {
 		return nil, err
@@ -248,22 +282,119 @@ func (s *scopedDataset) Aggregate(ctx context.Context, q substrate.AggregateQuer
 	if out.Sources, err = s.readablePaths(ctx, res.Sources); err != nil {
 		return nil, err
 	}
-	out.Rows = slices.Clone(res.Rows)
-	for i := range out.Rows {
-		if out.Rows[i].Sources, err = s.readablePaths(ctx, res.Rows[i].Sources); err != nil {
+	rows := make([]substrate.AggregateRow, 0, len(res.Rows))
+	for _, row := range res.Rows {
+		if row.Record != nil {
+			ok, err := s.reads(ctx, kindOfPath(row.Record.Ref))
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
+		}
+		if row.Sources, err = s.readablePaths(ctx, row.Sources); err != nil {
 			return nil, err
 		}
-		if g := res.Rows[i].Group; g != nil && g.Source != "" {
+		if g := row.Group; g != nil && g.Source != "" {
 			if ok, err := s.reads(ctx, kindOfPath(g.Source)); err != nil {
 				return nil, err
 			} else if !ok {
 				cut := *g
 				cut.Source = ""
-				out.Rows[i].Group = &cut
+				row.Group = &cut
+			}
+		}
+		rows = append(rows, row)
+	}
+	out.Rows = rows
+	return &out, nil
+}
+
+// checkRecordSources refuses a priority record source order naming a reference
+// target of a kind the grant does not read.
+func (s *scopedDataset) checkRecordSources(ctx context.Context, kinds []string, src *substrate.AggregateRecordSources) error {
+	if src == nil || len(src.Order) == 0 {
+		return nil
+	}
+	reg, err := s.kinds(ctx)
+	if err != nil {
+		return err
+	}
+	for _, k := range kinds {
+		declared, isRef := referenceProperty(reg[k], src.Property)
+		if !isRef {
+			continue
+		}
+		if declared == "any" {
+			declared = ""
+		}
+		for _, o := range src.Order {
+			target := targetKind(o, declared)
+			if target == "" {
+				return fmt.Errorf("%w: an app's token ranks %s only by records of a kind it reads", substrate.ErrForbidden, src.Property)
+			}
+			if read, err := s.reads(ctx, target); err != nil {
+				return err
+			} else if !read {
+				return fmt.Errorf("%w: an app's token ranks %s only by records of a kind it reads", substrate.ErrForbidden, src.Property)
 			}
 		}
 	}
-	return &out, nil
+	return nil
+}
+
+// checkAggregateSources holds a priority metric read's source ranking and
+// source-link resolution to the kinds the grant reads.
+func (s *scopedDataset) checkAggregateSources(ctx context.Context, kinds []string, src *substrate.AggregateSources) error {
+	if src == nil || src.Policy != substrate.SourcesPriority {
+		return nil
+	}
+	reg, err := s.kinds(ctx)
+	if err != nil {
+		return err
+	}
+	if len(src.Order) == 0 {
+		for _, k := range kinds {
+			declared, isRef := referenceProperty(reg[k], "source")
+			if !isRef {
+				continue
+			}
+			if declared == "" || declared == "any" {
+				return fmt.Errorf("%w: aggregate ranks its sources by their records' priorities, and %s.source pins no kind; name aggregate.sources.order",
+					substrate.ErrForbidden, k)
+			}
+			if read, err := s.reads(ctx, declared); err != nil {
+				return err
+			} else if !read {
+				return fmt.Errorf("%w: aggregate ranks its sources by the priorities of %s records; name aggregate.sources.order, or read with %s granted",
+					substrate.ErrForbidden, declared, declared)
+			}
+		}
+	} else {
+		for _, o := range src.Order {
+			if target := kindOfPath(o); target != "" {
+				if read, err := s.reads(ctx, target); err != nil {
+					return err
+				} else if !read {
+					return fmt.Errorf("%w: an app's token ranks aggregate.sources.order only by records of a kind it reads", substrate.ErrForbidden)
+				}
+			}
+		}
+	}
+	links, err := s.implementers(ctx, vocabulary.TraitSourceLinkCore)
+	if err != nil {
+		return err
+	}
+	for _, lk := range links {
+		if read, err := s.reads(ctx, lk); err != nil {
+			return err
+		} else if !read {
+			return fmt.Errorf("%w: under the priority policy aggregate reads %s records that say which sources are one device; read under the separate policy, or read with %s granted",
+				substrate.ErrForbidden, lk, lk)
+		}
+	}
+	return nil
 }
 
 // readablePaths keeps the record paths of kinds the grant reads; nil stays

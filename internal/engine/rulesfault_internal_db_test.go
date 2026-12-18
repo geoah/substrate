@@ -243,6 +243,29 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 	"runner.go:List":      hostReadRefused("list"),
 	"runner.go:Search":    hostReadRefused("search"),
 	"runner.go:Aggregate": hostReadRefused("aggregate"),
+	"aggregatebuckets.go:recordBuckets": func(t *testing.T, r *runsRepository) (bool, string) {
+		const metricID = "rules/m"
+		metricKind := vocabulary.PackageObservations + "/metric"
+		if _, err := r.ds.Put(r.adaCtx(), substrate.ActorPerson, substrate.PutInput{
+			Kind: metricKind, ID: metricID,
+			Properties: map[string]any{"name": "Rules metric", "form": "gauge"},
+		}); err != nil {
+			return false, err.Error()
+		}
+		r.fail("roles")
+		defer r.heal()
+		_, err := r.ds.Aggregate(r.adaCtx(), substrate.AggregateQuery{
+			Aggregate: &substrate.Aggregate{
+				Metric: &substrate.AggregateMetric{Ref: vocabulary.RecordPath(metricKind, metricID)},
+				Range:  &substrate.AggregateRange{Gte: "2026-01-01T00:00:00Z", Lt: "2026-01-02T00:00:00Z"},
+				Bucket: &substrate.AggregateBucket{Records: &substrate.AggregateRecords{
+					Filter: substrate.Filter{Kinds: []string{r.note}},
+				}},
+				Reducers: []substrate.AggregateReducer{{Name: substrate.ReducerCount}},
+			},
+		})
+		return errRefused(err)
+	},
 
 	// Write doors.
 	"write.go:putSpec": func(t *testing.T, r *runsRepository) (bool, string) {
