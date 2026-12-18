@@ -184,6 +184,7 @@ var wireTypes = map[string]any{
 	"IdentityInfo":           IdentityInfo{},
 	"ReleaseNotes":           ReleaseNotes{},
 	"ServerRelease":          ServerRelease{},
+	"ReleaseChange":          ReleaseChange{},
 	"ReleaseAcknowledgement": ReleaseAcknowledgement{},
 	"RepositoryChoice":       RepositoryChoice{},
 	"RepositoryNames":        RepositoryNames{},

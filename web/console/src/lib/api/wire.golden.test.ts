@@ -180,6 +180,7 @@ import type {
   IdentityInfo,
   ReleaseNotes,
   ServerRelease,
+  ReleaseChange,
   ReleaseAcknowledgement,
   RepositoryChoice,
   RepositoryNames,
@@ -1104,6 +1105,11 @@ const releaseNotes: Shape<ReleaseNotes> = {
   releases: true,
 }
 
+const releaseChange: Shape<ReleaseChange> = {
+  scope: false,
+  text: true,
+}
+
 const serverRelease: Shape<ServerRelease> = {
   version: true,
   date: true,
@@ -1748,6 +1754,7 @@ const mirrors: Record<string, Record<string, boolean>> = {
   IdentityInfo: identityInfo,
   ReleaseNotes: releaseNotes,
   ServerRelease: serverRelease,
+  ReleaseChange: releaseChange,
   ReleaseAcknowledgement: releaseAcknowledgement,
   RepositoryChoice: repositoryChoice,
   RepositoryNames: repositoryNames,

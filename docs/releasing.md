@@ -201,7 +201,8 @@ the rule; the file stays short because a release is a section, not a page.
 The console build copies this file into `WEB_DIR`. At startup the server
 reads its own release and earlier sections down to v0.140.1. Only entries
 under `### Added` and `### Fixed` appear in the [update dialog](auth.md#server-release-notes).
-Keep each subject readable on its own. The console omits commit and issue
+The commit scope becomes a heading across releases. Write the subject so
+it makes sense under that heading. The console omits commit and issue
 links. Upgrade instructions stay in the file for operators.
 
 ## Verifying a release

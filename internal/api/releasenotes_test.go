@@ -19,7 +19,7 @@ const releaseFile = `# Changelog
 ### Added
 * **console:** List changes ([#123](https://github.com/geoah/substrate/issues/123)) ([abcd123](https://github.com/geoah/substrate/commit/abcd123))
 ### Fixed
-* Show older changes
+* History: Show older changes
 ### Documentation
 * Another unrelated change
 ## [0.144.0](compare) (2026-12-23)
@@ -37,9 +37,9 @@ func TestReleaseNotes(t *testing.T) {
 	t.Parallel()
 	got := parseReleaseNotes(releaseFile, "0.145.0")
 	want := []substrate.ServerRelease{
-		{Version: "0.145.0", Date: "2026-12-24", Added: []string{"console: List changes"}, Fixed: []string{"Show older changes"}},
+		{Version: "0.145.0", Date: "2026-12-24", Added: []substrate.ReleaseChange{{Scope: "console", Text: "List changes"}}, Fixed: []substrate.ReleaseChange{{Text: "History: Show older changes"}}},
 		{Version: "0.144.0", Date: "2026-12-23"},
-		{Version: "0.141.0", Date: "2026-12-20", Fixed: []string{"Keep the sidebar open"}},
+		{Version: "0.141.0", Date: "2026-12-20", Fixed: []substrate.ReleaseChange{{Text: "Keep the sidebar open"}}},
 		{Version: firstSeenRelease, Date: "2026-12-17"},
 	}
 	if !reflect.DeepEqual(got, want) {

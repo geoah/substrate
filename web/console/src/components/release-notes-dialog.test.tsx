@@ -21,14 +21,20 @@ const notes: ReleaseNotes = {
     {
       version: "0.144.0",
       date: "2026-12-20",
-      added: ["Search in chats"],
-      fixed: ["Keep your place"],
+      added: [
+        { scope: "console", text: "Search in chats" },
+        { scope: "api", text: "Read updates" },
+      ],
+      fixed: [
+        { scope: "voice", text: "Keep your place" },
+        { text: "History: Show older changes" },
+      ],
     },
     {
       version: "0.141.0",
       date: "2026-12-18",
-      added: ["Pin favorites"],
-      fixed: ["Keep the sidebar open"],
+      added: [{ scope: "console", text: "Pin favorites" }],
+      fixed: [{ scope: "console", text: "Keep the sidebar open" }],
     },
   ],
 }
@@ -56,14 +62,16 @@ afterEach(() => {
 })
 
 describe("server updates", () => {
-  it("combines releases by category and only acknowledges the displayed range on OK", async () => {
+  it("combines releases by scope in alphabetical order and only acknowledges the displayed range on OK", async () => {
     const { fetch } = mount()
     await screen.findByRole("dialog", { name: "What’s new in Substrate" })
     expect(screen.getByText(/from v0.140.1 to v0.145.0/)).toBeTruthy()
     const region = within(screen.getByRole("region", { name: "Release notes" }))
     expect(region.getAllByRole("heading").map((h) => h.textContent)).toEqual([
-      "Added",
-      "Fixed",
+      "API",
+      "Console",
+      "General",
+      "Voice",
     ])
     expect(region.queryByText(/0\.14/)).toBeNull()
     expect(
@@ -73,8 +81,14 @@ describe("server updates", () => {
           .map((item) => item.textContent)
       )
     ).toEqual([
-      ["Search in chats", "Pin favorites"],
-      ["Keep your place", "Keep the sidebar open"],
+      ["Added Read updates"],
+      [
+        "Added Search in chats",
+        "Added Pin favorites",
+        "Fixed Keep the sidebar open",
+      ],
+      ["Fixed History: Show older changes"],
+      ["Fixed Keep your place"],
     ])
     expect(fetch).toHaveBeenCalledTimes(1)
     fetch.mockResolvedValueOnce(new Response(null, { status: 204 }))

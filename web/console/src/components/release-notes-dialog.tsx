@@ -13,6 +13,7 @@ import {
 import { acknowledgeRelease, getReleaseNotes } from "@/lib/api/auth"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
 import { getTokenId } from "@/lib/api/session"
+import type { ServerRelease } from "@/lib/api/types"
 
 // Check once on entry to the signed-in shell, including a restored session.
 // Neither a page change nor refocusing the window should interrupt a task.
@@ -55,14 +56,32 @@ export function ReleaseNotesDialog() {
           tabIndex={0}
           className="min-h-0 divide-y overflow-y-auto overscroll-contain px-5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         >
-          <ChangeList
-            title="Added"
-            items={data.releases.flatMap((release) => release.added ?? [])}
-          />
-          <ChangeList
-            title="Fixed"
-            items={data.releases.flatMap((release) => release.fixed ?? [])}
-          />
+          {groupChanges(data.releases).map(([scope, changes]) => (
+            <section key={scope} className="py-4">
+              <h3 className="mb-2 text-base font-semibold wrap-anywhere">
+                {scope}
+              </h3>
+              <ul className="space-y-2">
+                {changes.map(({ label, text }, index) => (
+                  <li
+                    key={index}
+                    className="grid grid-cols-[3rem_1fr] gap-2 leading-relaxed"
+                  >
+                    <span
+                      className={
+                        label === "Added"
+                          ? "font-medium text-ok"
+                          : "font-medium text-muted-foreground"
+                      }
+                    >
+                      {label}
+                    </span>{" "}
+                    <span className="wrap-anywhere">{text}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
         </div>
         <DialogFooter className="m-0 shrink-0 sm:items-center">
           {save.isError && (
@@ -90,16 +109,29 @@ export function ReleaseNotesDialog() {
   )
 }
 
-function ChangeList({ title, items }: { title: string; items: string[] }) {
-  if (!items.length) return null
-  return (
-    <section className="py-4">
-      <h3 className="mb-2 text-base font-semibold">{title}</h3>
-      <ul className="list-disc space-y-1.5 pl-5 leading-relaxed wrap-anywhere marker:text-muted-foreground">
-        {items.map((item, index) => (
-          <li key={index}>{item}</li>
-        ))}
-      </ul>
-    </section>
-  )
+function scopeTitle(scope: string) {
+  return scope
+    .split(",")
+    .map((name) => {
+      if (/^(api|cli|llm|mcp|ui)$/.test(name)) return name.toUpperCase()
+      return name.charAt(0).toUpperCase() + name.slice(1)
+    })
+    .join(", ")
+}
+
+function groupChanges(releases: ServerRelease[]) {
+  const groups = new Map<string, { label: string; text: string }[]>()
+  // Keep the server's newest-first order within each category.
+  for (const category of ["added", "fixed"] as const) {
+    const label = category === "added" ? "Added" : "Fixed"
+    for (const release of releases) {
+      for (const change of release[category] ?? []) {
+        const scope = change.scope ? scopeTitle(change.scope) : "General"
+        const items = groups.get(scope) ?? []
+        items.push({ label, text: change.text })
+        groups.set(scope, items)
+      }
+    }
+  }
+  return [...groups].sort(([a], [b]) => a.localeCompare(b, "en"))
 }

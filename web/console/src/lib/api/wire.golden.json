@@ -1062,6 +1062,10 @@
   "ReleaseAcknowledgement": {
     "version": true
   },
+  "ReleaseChange": {
+    "scope": false,
+    "text": true
+  },
   "ReleaseInput": {
     "confirm": false,
     "package": true

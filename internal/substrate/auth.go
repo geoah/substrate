@@ -436,10 +436,15 @@ type ReleaseNotes struct {
 }
 
 type ServerRelease struct {
-	Version string   `json:"version"`
-	Date    string   `json:"date"`
-	Added   []string `json:"added,omitempty"`
-	Fixed   []string `json:"fixed,omitempty"`
+	Version string          `json:"version"`
+	Date    string          `json:"date"`
+	Added   []ReleaseChange `json:"added,omitempty"`
+	Fixed   []ReleaseChange `json:"fixed,omitempty"`
+}
+
+type ReleaseChange struct {
+	Scope string `json:"scope,omitempty"`
+	Text  string `json:"text"`
 }
 
 // ReleaseAcknowledgement names the version displayed, which may already

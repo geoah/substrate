@@ -1784,8 +1784,13 @@ export interface ReleaseNotes {
 export interface ServerRelease {
   version: string
   date: string
-  added?: string[]
-  fixed?: string[]
+  added?: ReleaseChange[]
+  fixed?: ReleaseChange[]
+}
+
+export interface ReleaseChange {
+  scope?: string
+  text: string
 }
 
 export interface ReleaseAcknowledgement {

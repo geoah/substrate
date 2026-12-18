@@ -344,15 +344,17 @@ The credential changes below answer a missing code the same way.
 ## Server release notes
 
 When you open the signed-in console after an upgrade, **What’s new in
-Substrate** combines all updates since your last acknowledgement under
-**Added** and **Fixed**. **OK** saves the displayed version across devices
+Substrate** groups updates since your last acknowledgement alphabetically
+by scope. Changes without a scope appear under **General**. Each entry is
+marked **Added** or **Fixed**. **OK** saves the displayed version across devices
 and repositories. Closing the dialog leaves the notes unread. Existing
 accounts start at v0.140.1. A new account starts at the release it joined.
 
 With a personal token, `GET /identity/release-notes` returns `since`
 (exclusive), `through` (inclusive) and `releases`, newest first. Each
 release has a `version`, a `date` and whichever of `added` and `fixed`
-have entries. An empty list means there is nothing to show.
+have entries. Each entry has `text` and an optional `scope`. An empty
+list of releases means there is nothing to show.
 
 Send the displayed `through` value to `POST /identity/release-notes`
 as `{"version":"0.145.0"}`. It answers 204. An unknown or future version

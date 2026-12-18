@@ -48,7 +48,7 @@ func ReadReleaseNotes(webDir string) []substrate.ServerRelease {
 // ahead of the running server or guess a range if a boundary is missing.
 func parseReleaseNotes(data, current string) []substrate.ServerRelease {
 	var releases []substrate.ServerRelease
-	var entries *[]string
+	var entries *[]substrate.ReleaseChange
 	for line := range strings.Lines(data) {
 		line = strings.TrimSpace(line)
 		switch {
@@ -75,7 +75,15 @@ func parseReleaseNotes(data, current string) []substrate.ServerRelease {
 			}
 		case entries != nil && strings.HasPrefix(line, "* "):
 			change := changeLinks.ReplaceAllString(line[2:], "")
-			*entries = append(*entries, strings.ReplaceAll(change, "**", ""))
+			// Only release-please's bold prefix denotes a scope. An
+			// unscoped subject can itself contain a colon.
+			var scope string
+			if rest, ok := strings.CutPrefix(change, "**"); ok {
+				if name, text, found := strings.Cut(rest, ":** "); found {
+					scope, change = name, text
+				}
+			}
+			*entries = append(*entries, substrate.ReleaseChange{Scope: scope, Text: strings.ReplaceAll(change, "**", "")})
 		}
 	}
 	return nil
