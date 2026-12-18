@@ -140,8 +140,9 @@ width (default full), table rows (default comfortable) and appearance
 `substrate.reamde.dev/core/consolepreference/navigation` record, beside the
 favorites, the folded groups and each collection's saved views. Whether the
 sidebar is open is a fact about one window and is kept in this browser's
-`localStorage` alone, as are a collection's last filters, sort, nesting,
-grouping and columns and the Search page's ranking
+`localStorage` alone, as is the Search page's ranking. A collection's last
+filters, sort, nesting, grouping and columns last for one sign-in in that
+browser
 ([0132](../decisions/0132-console-preferences-follow-the-person-and-a-window-fact-stays-in-the-browser.md)).
 `lib/console-preferences.ts` holds the split.
 

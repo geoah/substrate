@@ -31,6 +31,49 @@ describe("a stream whose token ended", () => {
     setUnauthorizedHandler(null)
   })
 
+  it("stops both streams and discards buffered rows and auth errors after a switch", async () => {
+    setToken("first")
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        ndjson([
+          '{"seq":1,"ts":"now"}',
+          '{"seq":2,"ts":"later"}',
+          '{"error":{"code":"auth"}}',
+        ])
+      )
+      .mockResolvedValueOnce(
+        ndjson([
+          '{"kind":"delta","text":"hello"}',
+          '{"kind":"error","code":"auth"}',
+        ])
+      )
+    vi.stubGlobal("fetch", fetcher)
+    const row = vi.fn(() => setToken("second"))
+    const event = vi.fn()
+    const watch = watchChanges({
+      reader: { key: "tail", drop: nothingSaved, fail: vi.fn() },
+      onRow: row,
+      onCompacted: vi.fn(),
+    })
+    const chat = streamChat({
+      agent: "a",
+      message: "hi",
+      messageId: "m-1",
+      onEvent: event,
+      onError: event,
+      onDone: event,
+    })
+    await vi.waitFor(() => expect(row).toHaveBeenCalledOnce())
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    for (const [, init] of fetcher.mock.calls)
+      expect(init?.signal?.aborted).toBe(true)
+    expect(event).not.toHaveBeenCalled()
+    expect(getToken()).toBe("second")
+    watch.stop()
+    chat.stop()
+  })
+
   it("ends the session on a watch's auth frame, and opens no stream again", async () => {
     setToken("substrate_tok_revoked")
     const unauthorized = vi.fn()

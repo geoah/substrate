@@ -19,7 +19,7 @@
 
 import { Fragment, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Link, useNavigate } from "@tanstack/react-router"
+import { Link } from "@tanstack/react-router"
 import { ChevronDownIcon, CopyIcon, XIcon } from "lucide-react"
 
 import { Pill } from "@/components/identity/pill"
@@ -51,8 +51,13 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
-import { mintToken, revokeToken, tokensQueryOptions } from "@/lib/api/auth"
-import { clearSession, getTokenId } from "@/lib/api/session"
+import {
+  logout,
+  mintToken,
+  revokeToken,
+  tokensQueryOptions,
+} from "@/lib/api/auth"
+import { getTokenId } from "@/lib/api/session"
 import { ApiError, type MintedToken, type TokenInfo } from "@/lib/api/types"
 import { FULL_ACCESS_SENTENCE, scopeWords } from "@/lib/app-scopes"
 import { isAssistantToken } from "@/lib/assistants"
@@ -173,20 +178,12 @@ function signedInAs(t: TokenInfo): string {
  * out THIS browser ends the session the console is running on. */
 function useSignOut() {
   const queryClient = useQueryClient()
-  const navigate = useNavigate()
   const currentId = getTokenId()
   const [pending, setPending] = useState<TokenInfo | null>(null)
   const revoke = useMutation({
     mutationFn: (t: TokenInfo) => revokeToken(t.id),
     onSuccess: (_res, t) => {
       setPending(null)
-      if (t.id === currentId) {
-        // Revoking THIS session ends it: drop the local copy and return to the
-        // door rather than let the next call 401 into a broken console.
-        clearSession()
-        void navigate({ to: "/login", replace: true })
-        return
-      }
       toast.add({
         type: "success",
         title: isAppToken(t)
@@ -209,8 +206,7 @@ function useSignOut() {
     pending &&
     (pending.id === currentId ? (
       <SignOutDialog
-        pending={revoke.isPending}
-        onConfirm={() => revoke.mutate(pending)}
+        onConfirm={() => void logout()}
         onClose={() => setPending(null)}
       />
     ) : isAppToken(pending) ? (

@@ -14,6 +14,7 @@ import {
 import type { OnChangeFn, SortingState } from "@tanstack/react-table"
 import { afterEach, describe, expect, it } from "vitest"
 
+import { loadTablePrefs } from "@/lib/table-prefs"
 import { DataTable, useDataTable, type DataTableColumn } from "./data-table"
 import { DataTableColumnHeader } from "./data-table-column-header"
 
@@ -57,7 +58,7 @@ describe("useDataTable column prefs", () => {
       "a",
       "c",
     ])
-    expect(JSON.parse(localStorage.getItem("substrate.table.t")!)).toEqual({
+    expect(loadTablePrefs("t")).toEqual({
       hidden: ["b"],
     })
 
@@ -80,7 +81,7 @@ describe("useDataTable column prefs", () => {
       "a",
       "b",
     ])
-    expect(JSON.parse(localStorage.getItem("substrate.table.t")!)).toEqual({
+    expect(loadTablePrefs("t")).toEqual({
       order: ["c", "a", "b"],
     })
 
@@ -98,7 +99,7 @@ describe("useDataTable column prefs", () => {
     )
     act(() => result.current.setColumnOrder(["c", "a", "b"]))
     act(() => result.current.setColumnOrder(["a", "b", "c"]))
-    expect(localStorage.getItem("substrate.table.t")).toBeNull()
+    expect(loadTablePrefs("t")).toBeNull()
   })
 
   it("applies defaultHidden until the user overrides, then remembers", () => {
@@ -121,7 +122,7 @@ describe("useDataTable column prefs", () => {
       "b",
       "c",
     ])
-    expect(JSON.parse(localStorage.getItem("substrate.table.t")!)).toEqual({
+    expect(loadTablePrefs("t")).toEqual({
       hidden: [],
     })
     const fresh = renderHook(() =>
@@ -143,7 +144,7 @@ describe("useDataTable column prefs", () => {
     )
     act(() => result.current.setColumnSizing((old) => ({ ...old, b: 260 })))
     expect(result.current.state.columnSizing).toEqual({ b: 260 })
-    expect(JSON.parse(localStorage.getItem("substrate.table.t")!)).toEqual({
+    expect(loadTablePrefs("t")).toEqual({
       sizing: { b: 260 },
     })
 
@@ -166,7 +167,7 @@ describe("useDataTable column prefs", () => {
       })
     )
     expect(result.current.state.columnSizing).toEqual({})
-    expect(localStorage.getItem("substrate.table.t")).toBeNull()
+    expect(loadTablePrefs("t")).toBeNull()
   })
 
   it("resets order, visibility AND sizing atomically, clearing the store", () => {
@@ -176,7 +177,7 @@ describe("useDataTable column prefs", () => {
     act(() => result.current.setColumnOrder(["c", "a", "b"]))
     act(() => result.current.getColumn("b")!.toggleVisibility(false))
     act(() => result.current.setColumnSizing({ a: 300 }))
-    expect(localStorage.getItem("substrate.table.t")).not.toBeNull()
+    expect(loadTablePrefs("t")).not.toBeNull()
     act(() => result.current.options.meta!.resetColumnPrefs!())
     expect(result.current.getVisibleLeafColumns().map((c) => c.id)).toEqual([
       "a",
@@ -184,7 +185,7 @@ describe("useDataTable column prefs", () => {
       "c",
     ])
     expect(result.current.state.columnSizing).toEqual({})
-    expect(localStorage.getItem("substrate.table.t")).toBeNull()
+    expect(loadTablePrefs("t")).toBeNull()
   })
 
   it("keeps prefs per surface", () => {

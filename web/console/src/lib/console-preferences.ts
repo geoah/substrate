@@ -18,7 +18,7 @@
 
 import { queryOptions } from "@tanstack/react-query"
 import { CORE_AUTHORITY, CORE_PACKAGE_NAME } from "@/lib/api/http"
-import { getRepository } from "@/lib/api/session"
+import { getRepository, sessionViewKey } from "@/lib/api/session"
 import { fetchRecord, putRecord } from "@/lib/api/records"
 import { ApiError, type KindInfo, type SubstrateRecord } from "@/lib/api/types"
 import { viewsFrom, type SavedView } from "@/lib/saved-views"
@@ -155,7 +155,6 @@ export type LocalPreferences = Partial<DisplaySettings> &
   }
 
 const SIDEBAR_KEY = "substrate.console.sidebarOpen"
-const VIEWS_KEY = "substrate.console.views"
 const WELCOME_KEY = "substrate.console.welcomeDismissed"
 
 export function readLocalSettings(): LocalPreferences {
@@ -179,7 +178,7 @@ export function readLocalSettings(): LocalPreferences {
   }
   const local = out as LocalPreferences
   try {
-    const views = decode(store.getItem(VIEWS_KEY))
+    const views = decode(store.getItem(sessionViewKey("views")))
     if (Array.isArray(views)) local.views = viewsFrom(views)
   } catch {
     // An unreadable store has no views.
@@ -203,7 +202,7 @@ function writeLocalWelcome(dismissed: boolean): void {
 
 function writeLocalViews(views: SavedView[]): void {
   try {
-    storage()?.setItem(VIEWS_KEY, JSON.stringify(views))
+    storage()?.setItem(sessionViewKey("views"), JSON.stringify(views))
   } catch {
     // A full or refused storage loses a convenience, never the page.
   }

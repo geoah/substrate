@@ -8,6 +8,7 @@
  * views a package shipped through their records (decision record 0229), and
  * a grouped page through its heads, counts, folds and page notes. */
 
+import { loadBrowsePrefs, saveBrowsePrefs } from "@/lib/filters"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import {
   act,
@@ -731,7 +732,7 @@ describe("through the preference record", () => {
     [...tabs().querySelectorAll("button[aria-pressed]")].map(
       (b) => b.textContent
     )
-  const PREFS_KEY = "substrate.browse.acme.example.com/people/team"
+  const teamPrefs = () => loadBrowsePrefs("acme.example.com/people", "team")
 
   it("lists the shipped views after All and before the owner's, and lights the one shown", async () => {
     shippedViewRecords = [
@@ -769,17 +770,17 @@ describe("through the preference record", () => {
     // The toolbar shows the condition it filters on.
     expect(screen.getByText("has no value")).toBeTruthy()
     // Opened for the reader, so not remembered as their choice.
-    expect(localStorage.getItem(PREFS_KEY)).toBeNull()
+    expect(teamPrefs()).toBeNull()
 
     await press("All")
     await waitFor(() => expect(pressedTabs()).toEqual(["All"]))
-    expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? "null")).toEqual({
+    expect(teamPrefs()).toEqual({
       view: "all",
     })
   })
 
   it("opens on All when the reader left the collection on All", async () => {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ view: "all" }))
+    saveBrowsePrefs("acme.example.com/people", "team", { view: "all" })
     shippedViewRecords = [
       shipped("team-unsized", {
         name: "Unsized",

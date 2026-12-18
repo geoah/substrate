@@ -191,7 +191,7 @@ import {
   INITIAL_VOICE_SNAPSHOT,
   type VoiceClientSnapshot,
 } from "@substrate/client"
-import { getToken } from "@/lib/api/session"
+import { sessionRequest } from "@/lib/api/session"
 import { CopyButton } from "@/components/identity/copy-button"
 import {
   addUnsent,
@@ -1243,12 +1243,14 @@ export function Conversation({
       return
     }
     if (!agentId) return
+    const session = sessionRequest()
     await voiceClientRef.current?.stop()
+    if (!session.active()) return
     voiceThreadRef.current = current
     const vc = new VoiceClient({
       client: new SubstrateClient(
         window.location.origin,
-        getToken() ?? undefined
+        session.token ?? undefined
       ),
       agent: agentId,
       threadId: current || undefined,

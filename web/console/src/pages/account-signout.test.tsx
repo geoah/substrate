@@ -104,7 +104,12 @@ describe("signing out everywhere", () => {
     fireEvent.click(form.getByRole("button", { name: "Sign out everywhere" }))
 
     await waitFor(() =>
-      expect(navigate).toHaveBeenCalledWith({ to: "/login", replace: true })
+      expect(navigate).toHaveBeenCalledWith({
+        to: "/login",
+        replace: true,
+        reloadDocument: true,
+        ignoreBlocker: true,
+      })
     )
     const sent = sentTo(fetchMock, "/signout/everywhere")
     expect(sent?.body).toEqual({
@@ -147,7 +152,12 @@ describe("signing out everywhere", () => {
     fireEvent.click(form.getByRole("button", { name: "Change password" }))
 
     await waitFor(() =>
-      expect(navigate).toHaveBeenCalledWith({ to: "/login", replace: true })
+      expect(navigate).toHaveBeenCalledWith({
+        to: "/login",
+        replace: true,
+        reloadDocument: true,
+        ignoreBlocker: true,
+      })
     )
     expect(sentTo(fetchMock, "/password")?.body).toMatchObject({
       newPassword: "hunter2hunter2",

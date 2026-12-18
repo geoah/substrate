@@ -361,7 +361,12 @@ describe("a person whose name is not the repository's", () => {
     })
     fireEvent.click(card.getByRole("button", { name: "Delete forever" }))
     await waitFor(() =>
-      expect(navigate).toHaveBeenCalledWith({ to: "/register", replace: true })
+      expect(navigate).toHaveBeenCalledWith({
+        to: "/register",
+        replace: true,
+        reloadDocument: true,
+        ignoreBlocker: true,
+      })
     )
     const call = fetchMock.mock.calls.find(
       ([url]) => String(url) === "/repository/delete"
@@ -421,7 +426,12 @@ describe("DeleteRepositoryRow", () => {
     fireEvent.click(submit)
 
     await waitFor(() =>
-      expect(navigate).toHaveBeenCalledWith({ to: "/register", replace: true })
+      expect(navigate).toHaveBeenCalledWith({
+        to: "/register",
+        replace: true,
+        reloadDocument: true,
+        ignoreBlocker: true,
+      })
     )
     const call = fetchMock.mock.calls.find(
       ([url]) => String(url) === "/repository/delete"

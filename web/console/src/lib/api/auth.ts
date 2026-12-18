@@ -309,20 +309,29 @@ export async function revokeToken(id: string): Promise<void> {
   await request<void>("DELETE", `/tokens/${encodeURIComponent(id)}`)
 }
 
-/** Sign out: revoke the token record this browser holds, then drop the local
- * session. A revoke that fails (the token was already dead, or the network is
- * gone) still clears locally — the browser must never be left holding a secret
- * it believes is live. */
-export async function logout(): Promise<void> {
+/** Drop the local sign-in synchronously. Only this DELETE may outlive it,
+ * with precisely the bearer and record id it was asked to retire. */
+export function logout(loginHint?: string): Promise<boolean> {
   const id = getTokenId()
-  // In the Apple app the app holds the token, and revokes it when the page
-  // says it ended, trying again while the server does not answer.
-  if (id && getToken() && !appHoldsSession()) {
+  const token = getToken()
+  // The native shell owns revocation and retries it on reconnect.
+  const native = appHoldsSession()
+  const revocation = Promise.resolve().then(async () => {
+    if (native) return true
+    if (!id || !token) return false
     try {
-      await revokeToken(id)
+      const res = await fetch(`/tokens/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+        redirect: "error",
+        keepalive: true,
+        signal: AbortSignal.timeout(10_000),
+      })
+      return res.ok || res.status === 401
     } catch {
-      /* already gone / offline — clear locally regardless */
+      return false
     }
-  }
-  clearSession()
+  })
+  clearSession({ revocation, loginHint })
+  return revocation
 }

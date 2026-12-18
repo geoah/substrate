@@ -35,6 +35,7 @@ import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 
 import { chromium } from "playwright-core"
+import { checkSessions } from "./session-smoke.mjs"
 
 const TIMEOUT_MS = 20_000
 // A floor after a route's content shows, for the requests that content starts.
@@ -243,8 +244,9 @@ async function openDoor(origin) {
  * the token the register form stored, as the console's own requests do. */
 async function seedObservations(page) {
   const problem = await page.evaluate(async () => {
-    const token = localStorage.getItem("substrate.token")
-    const home = localStorage.getItem("substrate.repository")
+    const { secret: token, repository: home } = JSON.parse(
+      localStorage.getItem("substrate.session") ?? "{}"
+    )
     if (!token || !home) return "no signed-in repository to seed"
     const headers = {
       Accept: "application/json",
@@ -313,7 +315,7 @@ async function ownerContactName(page) {
   return page.evaluate(async () => {
     const headers = {
       Accept: "application/json",
-      Authorization: `Bearer ${localStorage.getItem("substrate.token")}`,
+      Authorization: `Bearer ${JSON.parse(localStorage.getItem("substrate.session")).secret}`,
     }
     const read = async (path) => {
       const res = await fetch(path, { headers })
@@ -662,12 +664,20 @@ async function render(base) {
 
 const arg = process.argv[2]
 try {
-  if (arg === "--prepare") {
+  if (arg === "--sessions") {
+    const { browser } = await launch()
+    try {
+      await checkSessions(browser)
+      console.log("console:render: ok   sessions across tabs")
+    } finally {
+      await browser.close()
+    }
+  } else if (arg === "--prepare") {
     await prepare()
   } else if (arg && !arg.startsWith("-")) {
     await render(arg)
   } else {
-    die("usage: render-smoke.mjs <base URL> | --prepare")
+    die("usage: render-smoke.mjs <base URL> | --prepare | --sessions")
   }
 } catch (err) {
   die(firstLine(err.message))

@@ -140,7 +140,7 @@ export function moveUnsent(from: string, to: string) {
   write(to, [...(lists.get(to) ?? []), ...list])
 }
 
-/** Forgets every entry; for tests. */
+/** Forget unsent messages when the sign-in ends. */
 export function resetUnsent() {
   lists.clear()
   for (const listener of listeners) listener()
