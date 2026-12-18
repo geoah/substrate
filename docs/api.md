@@ -1248,7 +1248,7 @@ them:
 | `vocabulary` | `beta` | `/api/v1/vocabulary/apply`, `/plan` and `/upgrade`, and a trait's implementors ([vocabulary](vocabulary.md)). Since revision 3 a kind's description says its `control` class ([roles](auth.md#roles)). |
 | `retention` | `experimental` | `GET /api/v1/retention`: how long each kind's history is kept, as declared, overridden and in effect ([retention](#retention)). |
 | `merge` | `beta` | `POST /api/v1/merge` and `POST /api/v1/split`. |
-| `connect` | `beta` | Revision 2 requires [browser confirmation](bundles.md#the-oauth-facility) with `POST /api/v1/oauth/start`, `GET /api/v1/oauth/callback` and `POST /api/v1/oauth/consent`. Use `?pair=1` on start for another device. |
+| `connect` | `beta` | Revision 2 requires [browser confirmation](bundles.md#the-oauth-facility) with `POST /api/v1/oauth/start`, `GET /api/v1/oauth/callback` and `POST /api/v1/oauth/consent`. Use `?pair=0` in the same browser and `?pair=1` for another device. Without that parameter a request lacking `Origin` starts pairing. |
 | `sync` | `beta` | `GET /api/v1/sync/status`. |
 | `domain` | `beta` | [Verify domain](auth.md#verify-domain): `POST /api/v1/repository/domain` and its `/verify`. |
 | `export` | `beta` | `GET /api/v1/export`, the repository's recovery export: its archive as one tar, the manifest last ([backups](operations.md#backups), [the stored format](stored-format.md#the-archive)). Revision 2 is the archive's layout. |

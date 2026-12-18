@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/geoah/substrate/internal/substrate"
 )
 
 // oauthSvc is the stub service with a canned ReviewOAuth outcome, so the
@@ -40,14 +42,14 @@ func getCallback(h http.Handler) *httptest.ResponseRecorder {
 // console cannot report a successful connection until the person confirms.
 func TestOAuthCallbackRedirectsToReview(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, callbackPath, nil)
-	req.AddCookie(oauthCookie(req, "abc", "proof"))
+	req.AddCookie(oauthCookie("abc", "proof"))
 	rec := httptest.NewRecorder()
 	callbackHandler("review-id", nil, "https://console.example.com").ServeHTTP(rec, req)
 	wantStatus(t, rec, http.StatusSeeOther)
 	if got := rec.Header().Get("Location"); got != "https://console.example.com/connect/review-id" {
 		t.Fatalf("unexpected review redirect %q", got)
 	}
-	if cookies := rec.Result().Cookies(); len(cookies) != 2 || cookies[0].MaxAge >= 0 || cookies[1].Value != "proof" {
+	if cookies := rec.Result().Cookies(); len(cookies) != 2 || cookies[0].MaxAge >= 0 || cookies[1].Value != "proof" || !cookies[0].Secure || !cookies[1].Secure {
 		t.Fatal("expected the proof to move from callback to review")
 	}
 }
@@ -127,12 +129,11 @@ func TestOAuthCallbackCorrelationIsTheRequestID(t *testing.T) {
 	}
 }
 
-func TestOAuthBrowserProofRequiresHTTPSExceptLoopback(t *testing.T) {
+func TestOAuthBrowserProofIsAlwaysSecure(t *testing.T) {
 	for _, origin := range []string{"http://localhost:8080", "http://127.0.0.1", "http://[::1]", "https://localhost", "http://proxy.example", "http://localhost.example"} {
 		req := httptest.NewRequest(http.MethodGet, origin, nil)
-		c := oauthCookie(req, "state", "proof")
-		localHTTP := origin == "http://localhost:8080" || origin == "http://127.0.0.1" || origin == "http://[::1]"
-		if c.Secure == localHTTP || strings.HasPrefix(c.Name, "__Host-") == localHTTP || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode {
+		c := oauthCookie("state", "proof")
+		if !c.Secure || !strings.HasPrefix(c.Name, "__Host-") || c.Domain != "" || c.Path != "/" || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode {
 			t.Errorf("unexpected proof cookie for %s", origin)
 		}
 		req.AddCookie(c)
@@ -142,6 +143,30 @@ func TestOAuthBrowserProofRequiresHTTPSExceptLoopback(t *testing.T) {
 		req.AddCookie(c)
 		if oauthProof(req, "state") != "" {
 			t.Errorf("accepted ambiguous cookies on %s", origin)
+		}
+	}
+}
+
+// A missing Origin should never strand a CLI user with a browser proof
+// attached to the terminal. An explicit request wins in either direction.
+func TestOAuthHandoffForBrowserAndDevice(t *testing.T) {
+	const origin = "https://console.example.com"
+	for _, tc := range []struct {
+		query, origin string
+		paired        bool
+	}{
+		{"", "", true},
+		{"", origin, false},
+		{"?pair=0", "", false},
+		{"?pair=1", origin, true},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/oauth/start"+tc.query, nil)
+		if tc.origin != "" {
+			req.Header.Set("Origin", tc.origin)
+		}
+		browser := substrate.OAuthBrowserFrom(oauthStartContext(req))
+		if browser.Pair != tc.paired || browser.Proof == "" {
+			t.Errorf("wrong handoff for query %q and origin %q", tc.query, tc.origin)
 		}
 	}
 }

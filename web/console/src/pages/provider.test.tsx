@@ -528,7 +528,7 @@ describe("ProviderPage", () => {
         }
         return jsonResponse(201, account("new-acct", body.properties))
       }
-      if (method === "POST" && path.endsWith("/oauth/start"))
+      if (method === "POST" && path.endsWith("/oauth/start?pair=0"))
         return jsonResponse(200, { url: CONSENT_URL })
       if (method === "POST" && path.endsWith("/add"))
         return jsonResponse(200, status())
@@ -682,9 +682,9 @@ describe("ProviderPage", () => {
         within(dialog).getByRole("button", { name: "Create and connect" })
       )
       await waitFor(() =>
-        expect(calls("POST").some((c) => c.url.endsWith("/oauth/start"))).toBe(
-          true
-        )
+        expect(
+          calls("POST").some((c) => c.url.endsWith("/oauth/start?pair=0"))
+        ).toBe(true)
       )
       const posts = calls("POST")
       expect(posts[0].body).toMatchObject({

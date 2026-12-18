@@ -41,6 +41,6 @@ func (h *handler) postMCPOAuthStart(w http.ResponseWriter, r *http.Request) {
 		writeSubstrateError(w, r, err)
 		return
 	}
-	setOAuthProof(w, r, ctx, out.AuthorizeURL)
+	setOAuthProof(w, ctx, out.AuthorizeURL)
 	writeJSON(w, http.StatusOK, out)
 }

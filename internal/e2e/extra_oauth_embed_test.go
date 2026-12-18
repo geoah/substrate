@@ -219,7 +219,7 @@ func xhStart(c *C) string {
 		Transport: c.r.hc.Transport, Timeout: c.r.hc.Timeout, Jar: jar,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	status, raw, err := httpJSON(xhOAuth.browser, c.r.base, c.r.token, http.MethodPost, "/api/v1/oauth/start", map[string]any{"record": xhOAuth.account})
+	status, raw, err := httpJSON(xhOAuth.browser, c.r.base, c.r.token, http.MethodPost, "/api/v1/oauth/start?pair=0", map[string]any{"record": xhOAuth.account})
 	c.requiref(err == nil, "oauth/start: %v", err)
 	if status == http.StatusUnprocessableEntity && strings.Contains(string(raw), "oauth is not configured") {
 		return ""

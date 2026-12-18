@@ -259,7 +259,7 @@ describe("lifecycle verbs", () => {
     const record = "providers.substrate.reamde.dev/google/account/owner"
     const res = await startOAuth(record)
     const [url, init] = fetchMock.mock.calls[0]
-    expect(String(url)).toBe("/api/v1/oauth/start")
+    expect(String(url)).toBe("/api/v1/oauth/start?pair=0")
     expect(JSON.parse(String(init?.body))).toEqual({ record })
     expect(res.url).toBe("https://consent")
   })

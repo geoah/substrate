@@ -255,7 +255,7 @@ beforeEach(() => {
           { status: 201 }
         )
       }
-      if (url.endsWith("/api/v1/mcp/servers/srv-new/oauth/start")) {
+      if (url.endsWith("/api/v1/mcp/servers/srv-new/oauth/start?pair=0")) {
         writes.push({ method, url })
         return new Response(
           JSON.stringify({
@@ -413,7 +413,7 @@ describe("MCPServerNewPage", () => {
     })
     expect(writes[1]).toEqual({
       method: "POST",
-      url: "/api/v1/mcp/servers/srv-new/oauth/start",
+      url: "/api/v1/mcp/servers/srv-new/oauth/start?pair=0",
     })
     expect(route.navigate).toHaveBeenCalledWith({
       to: "/providers/mcp/$id",

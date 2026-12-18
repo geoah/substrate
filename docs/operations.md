@@ -1417,9 +1417,13 @@ provider.
 **Upgrading account connections to revision 2.** Serve the console, API and
 `SUBSTRATE_OAUTH_CALLBACK_URL` on one HTTPS origin, preserve the Host,
 Cookie and Set-Cookie headers and serve the console at `/connect/*`.
-HTTP is for loopback development only. Upgrade the server and bundled
-console together, update `substratectl` and native apps, then restart
-pending connections. Existing connected accounts need no migration.
+Browser proof cookies always carry `Secure`, including behind a proxy.
+Use HTTPS for development if your browser rejects these on loopback.
+Pause new connection starts for fifteen minutes before upgrading to let
+pending authorizations finish. Upgrade the server and bundled console
+together. Unfinished authorizations need a fresh start. Existing connected
+accounts need no migration. Older CLI and native clients that send no
+`Origin` get a pairing link automatically. Update them for explicit pairing.
 For headless clients, request `?pair=1` on the start and open the returned
 link in a signed-in browser. Follow the
 [confirmation steps](bundles.md#the-oauth-facility) before testing sync.
