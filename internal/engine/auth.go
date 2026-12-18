@@ -573,18 +573,24 @@ func (s *service) countFailedSignIn(ctx context.Context, name string) {
 // ChangePassword rewrites the password hash. It takes the CURRENT password
 // and code in its input and nothing else: a bearer token is not evidence
 // here, which is what keeps a leaked token's blast radius the data rather
-// than the account. It writes the identity's row and nothing else.
-func (s *service) ChangePassword(ctx context.Context, in substrate.LoginInput, newPassword string) error {
+// than the account. A bounded sign-in also ends every token on a change,
+// using the same proof and the same partial-failure handling as an explicit
+// sign out everywhere.
+func (s *service) ChangePassword(ctx context.Context, in substrate.LoginInput, newPassword string) (*int, error) {
 	if err := validPassword(newPassword); err != nil {
-		return err
+		return nil, err
+	}
+	if s.tokenMaxAge > 0 {
+		ended, err := s.SignOutEverywhere(ctx, in, newPassword)
+		return &ended, err
 	}
 	m, err := s.verifyFactors(ctx, in)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	s.afterProof("password")
 	_, err = s.rewritePassword(ctx, m, newPassword)
-	return err
+	return nil, err
 }
 
 // rewritePassword writes a new password hash for factors already verified.
@@ -1045,14 +1051,10 @@ func (ds *dataset) MintToken(ctx context.Context, in substrate.MintTokenInput) (
 	var info substrate.TokenInfo
 	var secret string
 	err := ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {
-		person, err := t.principalStands()
-		if err != nil {
+		if err := t.inheritPrincipal(&in); err != nil {
 			return err
 		}
-		// A token minted on another's word acts for that token's person.
-		if in.Identity == "" {
-			in.Identity = person
-		}
+		var err error
 		info, secret, err = t.mintToken(in)
 		return err
 	})
@@ -1062,7 +1064,7 @@ func (ds *dataset) MintToken(ctx context.Context, in substrate.MintTokenInput) (
 	return info, secret, nil
 }
 
-// principalStands refuses a mint whose token no longer authenticates: the
+// inheritPrincipal refuses a mint whose token no longer authenticates: the
 // token that asked for it (`POST /tokens`) or approved it (an app's code
 // exchange, which mints standing on the approving token) was revoked, its
 // person signed out everywhere, its time ran out, or its person may no longer
@@ -1070,39 +1072,41 @@ func (ds *dataset) MintToken(ctx context.Context, in substrate.MintTokenInput) (
 // inside the mint's transaction, which holds the changelog lock a sign-out
 // holds, so no token is minted on one the sign-out ended (decision 0272). A
 // mint with no principal stands on its factors (a login, held by
-// holdFactors) or on nothing that can end (the seed). It answers the
-// identity the standing token acts for, which the mint inherits.
-func (t *txn) principalStands() (string, error) {
+// holdFactors) or on nothing that can end (the seed).
+func (t *txn) inheritPrincipal(in *substrate.MintTokenInput) error {
 	if t.principal == "" {
-		return "", nil
+		return nil
 	}
 	row, err := t.loadRow(eref{Kind: kindToken, ID: t.principal}, false)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if row == nil || row.DeletedAt != nil {
-		return "", fmt.Errorf("%w: the token this request stands on was revoked, or its person signed out everywhere", substrate.ErrAuth)
+		return fmt.Errorf("%w: the token this request stands on was revoked, or its person signed out everywhere", substrate.ErrAuth)
 	}
-	// Expired is as gone, by the rule authentication reads it by
-	// (resolveToken): a request authenticated just before the token's time
-	// ran out does not mint after it.
-	if stamp, _ := row.Props["expiresAt"].(string); stamp != "" {
-		exp, err := time.Parse(time.RFC3339, stamp)
-		if err != nil || nowUTC().After(exp) {
-			return "", fmt.Errorf("%w: the token this request stands on expired", substrate.ErrAuth)
-		}
+	expires, err := t.ds.svc.liveTokenExpiry(row)
+	if err != nil {
+		return err
 	}
 	person, _ := row.Props["identity"].(string)
 	if person != "" {
 		ok, err := mayOpen(t.ctx, t.ds.svc.maint, person, t.ds.info.ID)
 		if err != nil {
-			return "", err
+			return err
 		}
 		if !ok {
-			return "", errPersonMayNotOpen
+			return errPersonMayNotOpen
 		}
 	}
-	return person, nil
+	if in.Identity == "" {
+		in.Identity = person
+	}
+	// A new maximum age at each exchange would give a chain of mints
+	// unlimited time. Every generation carries the earlier deadline.
+	if t.ds.svc.tokenMaxAge > 0 {
+		in.ExpiresAt = earlierExpiry(in.ExpiresAt, expires)
+	}
+	return nil
 }
 
 // errPersonMayNotOpen refuses a token whose person may no longer open its
@@ -1143,8 +1147,9 @@ func (t *txn) mintToken(in substrate.MintTokenInput) (substrate.TokenInfo, strin
 	}
 	secret := tokenPrefix + hex.EncodeToString(raw)
 	props := map[string]any{"label": in.Label, "hash": hashToken(secret)}
+	in.ExpiresAt = t.ds.svc.tokenExpiry(t.now, in.ExpiresAt)
 	if in.ExpiresAt != nil {
-		props["expiresAt"] = in.ExpiresAt.UTC().Format(time.RFC3339)
+		props["expiresAt"] = in.ExpiresAt.UTC().Format(time.RFC3339Nano)
 	}
 	if in.Scopes != nil {
 		scopes := make([]any, len(in.Scopes))
@@ -1239,7 +1244,7 @@ func (ds *dataset) Tokens(ctx context.Context) ([]substrate.TokenInfo, error) {
 			return nil, err
 		}
 		info.Label = label.String
-		info.ExpiresAt = parseStamp(expires)
+		info.ExpiresAt = ds.svc.tokenExpiry(info.Created, parseStamp(expires))
 		// A damaged grant is refused here as at Authenticate: listing it
 		// without scopes would show an app's token as a full-access one. The
 		// refusal names the token, which the owner can still revoke by id.
@@ -1438,18 +1443,9 @@ func (s *service) tokenByHash(ctx context.Context, hash string) (Repository, sub
 	if err := readAppBuild(build, &info); err != nil {
 		return Repository{}, zero, err
 	}
-	// Expiry is SERVER-ENFORCED here: a token past its stamp authenticates as
-	// a spent credential, so no dataset is ever handed out for it. An
-	// unreadable stamp fails closed for the same reason.
-	if expires.Valid && expires.String != "" {
-		exp, perr := time.Parse(time.RFC3339, expires.String)
-		if perr != nil {
-			return Repository{}, zero, fmt.Errorf("%w: token expiry unreadable", substrate.ErrAuth)
-		}
-		if nowUTC().After(exp) {
-			return Repository{}, zero, fmt.Errorf("%w: token expired", substrate.ErrAuth)
-		}
-		info.ExpiresAt = &exp
+	info.ExpiresAt, err = s.checkedTokenExpiry(info.Created, expires)
+	if err != nil {
+		return Repository{}, zero, err
 	}
 	return repo, info, nil
 }

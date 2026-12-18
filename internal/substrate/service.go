@@ -52,7 +52,9 @@ type Service interface {
 	// stole. BeginTOTPReenrollment verifies the current factors and issues a
 	// candidate seed without writing; ReenrollTOTP verifies the current
 	// factors AND one code from the candidate before the swap.
-	ChangePassword(ctx context.Context, in LoginInput, newPassword string) error
+	// ChangePassword returns the number of tokens ended when the server
+	// requires a sign out everywhere on password change, nil otherwise.
+	ChangePassword(ctx context.Context, in LoginInput, newPassword string) (*int, error)
 	BeginTOTPReenrollment(ctx context.Context, in LoginInput) (TOTPEnrollment, error)
 	ReenrollTOTP(ctx context.Context, in LoginInput, newSecret, newCode string) error
 

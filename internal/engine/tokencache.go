@@ -150,7 +150,7 @@ func (s *service) cachedTokenByHash(ctx context.Context, hash string) (Repositor
 	now := nowUTC()
 	e, ok, gen := s.tokens.get(hash, now)
 	if ok {
-		if e.info.ExpiresAt != nil && now.After(*e.info.ExpiresAt) {
+		if e.info.ExpiresAt != nil && !now.Before(*e.info.ExpiresAt) {
 			return Repository{}, substrate.TokenInfo{}, fmt.Errorf("%w: token expired", substrate.ErrAuth)
 		}
 		return e.repo, e.info, nil

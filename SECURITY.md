@@ -78,9 +78,11 @@ unless you ask it not to.
   approved, [apps](docs/apps.md)): there are no roles, every authenticated request
   presents the token and neither factor, `POST /tokens` mints another token from
   an existing one with no password and no code (the authenticated twin of
-  login), a sign-in token does not expire, and function bodies a user installs
-  run with the user's data in reach. Revoking a leaked token does not end what
-  it minted or approved meanwhile; signing out everywhere ends every token the
+  login), and function bodies a user installs run with the user's data in
+  reach. Sign-ins have no expiry by default. Operators can
+  [limit token lifetime](docs/operations.md#limiting-token-lifetime).
+  Revoking a leaked token leaves any tokens it minted or approved in place
+  until their own deadlines. Signing out everywhere ends every token the
   person holds ([users and tokens](docs/auth.md#signing-out-everywhere)).
 - **Documented absences.** What the server does not do is listed in
   [running a substrate](docs/operations.md#what-it-does-not-do): no evidence

@@ -174,7 +174,7 @@ func (h *handler) authenticateSecret(r *http.Request, secret string) (ctx contex
 	// but the check is repeated here so the guarantee does not rest on one
 	// implementation: a token past its expiry is an auth failure, not a
 	// forbidden, since the credential itself is spent.
-	if exp := tok.ExpiresAt; exp != nil && h.now().After(*exp) {
+	if exp := tok.ExpiresAt; exp != nil && !h.now().Before(*exp) {
 		return nil, http.StatusUnauthorized, codeAuth, "token expired", nil
 	}
 	ctx = r.Context()

@@ -533,7 +533,7 @@ func TestConcurrentCredentialChangesNeitherSilentlyLost(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		errA = s.ChangePassword(ctx, substrate.LoginInput{
+		_, errA = s.ChangePassword(ctx, substrate.LoginInput{
 			Identity: testdb.Repository(t), Password: "correct-horse-battery-staple", TOTPCode: codeA,
 		}, newPassword)
 	}()
