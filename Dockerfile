@@ -43,23 +43,57 @@ ARG ARTIFACTS=source
 # The version here is held to .mise.toml's node pin by `lint:toolchain`,
 # exactly, because this stage must build the console on the node the console
 # is TESTED on.
-FROM --platform=$BUILDPLATFORM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS web
-WORKDIR /web/console
+FROM --platform=$BUILDPLATFORM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS web-tools
 RUN npm install --global corepack@0.34.0
 RUN corepack enable
+
+FROM web-tools AS web
+WORKDIR /web/console
 COPY apps/kit/web/client/package.json /apps/kit/web/client/
 COPY web/console/package.json web/console/pnpm-lock.yaml* web/console/pnpm-workspace.yaml* ./
 RUN corepack prepare --activate && pnpm install --frozen-lockfile
 COPY apps/kit/web/client/src/ /apps/kit/web/client/src/
 COPY web/console/ ./
+COPY release-notes.json /release-notes.json
 RUN pnpm build
+
+# Substrate Apps runs on its own origin. Vite writes the client document
+# once for a placeholder URL, which the image replaces at startup.
+FROM web-tools AS apps-web
+WORKDIR /apps
+ENV OPENUI_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1
+COPY apps/package.json apps/pnpm-lock.yaml apps/pnpm-workspace.yaml apps/tsconfig.base.json ./
+COPY apps/kit/web/ kit/web/
+COPY apps/apps/ apps/
+RUN corepack prepare --activate && pnpm install --frozen-lockfile
+ARG VERSION=dev
+RUN SUBSTRATE_WEB_VERSION="${VERSION}" SUBSTRATE_WEB_URL=https://apps.invalid/ \
+    pnpm --filter @substrate/apps-web build && \
+    mv apps/web/dist/client.json /client.json && rm -f apps/web/dist/assets/*.map
 
 # ---- go build -----------------------------------------------------------
 # Runs on the native build arch and cross-compiles, so the multi-arch build
 # never emulates the Go toolchain. The version is held to .mise.toml's go pin
 # and to go.mod's `go` line by `lint:toolchain`: this image sets
 # GOTOOLCHAIN=local, so a go.mod that asks for a newer Go fails here.
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS go-tools
+
+FROM go-tools AS apps-server
+ARG TARGETOS TARGETARCH
+COPY cmd/substrate-apps/main.go /src/main.go
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w" -o /substrate-apps /src/main.go
+
+FROM scratch AS apps
+LABEL org.opencontainers.image.source="https://github.com/geoah/substrate"
+COPY --from=apps-server /substrate-apps /
+COPY --from=apps-web /client.json /
+COPY --from=apps-web /apps/apps/web/dist/ /web/
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/substrate-apps"]
+
+FROM go-tools AS build
 ARG TARGETOS TARGETARCH
 # What this image will call itself when asked (discovery's `server.version`).
 # It has to be handed in: .dockerignore drops .git, so the toolchain records

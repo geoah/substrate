@@ -1210,7 +1210,9 @@ alone, since the builder declares kinds and a built app reaches whatever
 kinds it is about; a full request installs no package, so the app applies
 its own, `~/apps`, in the repository's local namespace the first time it
 opens, after asking. Each app the owner builds is a record of `~/apps/app`.
-It names one platform, `web`, so no feed releases it. The plan is
+It names one platform, `web`, so no feed releases it.
+[Deploy its container](../docs/operations.md#deploy-the-console-and-substrate-apps)
+on a separate origin from the console. The plan is
 [docs/plans/substrate-apps.md](../docs/plans/substrate-apps.md).
 
 ```bash

@@ -8,6 +8,9 @@ export interface RepositoryStorage {
   readonly persistent: boolean
   /** Why it does not, in words for a screen. */
   readonly problem?: string
+  /** View preferences share the repository cache's lifetime. */
+  readView?(id: string): Promise<unknown>
+  writeView?(id: string, value: Record<string, unknown>): Promise<void>
   readOutbox(): Promise<OutboxFile>
   /** Reads, edits and writes the outbox in one transaction, so two tabs
    * editing it never lose each other's writes. Answers what was written. */
@@ -151,6 +154,17 @@ class IndexedDBStorage implements RepositoryStorage {
     // A newer copy of the app in another tab upgrades the database: this
     // one steps aside rather than hold it back.
     db.onversionchange = () => db.close()
+  }
+
+  async readView(id: string): Promise<unknown> {
+    const tx = this.db.transaction("meta", "readonly")
+    return request(tx.objectStore("meta").get(["view", id]))
+  }
+
+  async writeView(id: string, value: Record<string, unknown>): Promise<void> {
+    const tx = this.db.transaction("meta", "readwrite")
+    tx.objectStore("meta").put(value, ["view", id])
+    await done(tx)
   }
 
   async readOutbox(): Promise<OutboxFile> {

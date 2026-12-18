@@ -123,7 +123,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 func TestBatcherFlushesAtMaxEvents(t *testing.T) {
 	wh := newWebhook(t, http.StatusAccepted)
 	a := &acker{}
-	b := newTestBatcher(NewForwarder(wh.srv.URL, time.Second).Post, a, BatcherOptions{MaxEvents: 3})
+	b := newTestBatcher(NewForwarder(wh.srv.URL, "", time.Second).Post, a, BatcherOptions{MaxEvents: 3})
 	defer b.Close()
 
 	for i := range 3 {
@@ -148,7 +148,7 @@ func TestBatcherFlushesAtMaxBytes(t *testing.T) {
 	a := &acker{}
 	one := len(event(0).payload)
 	maxBytes := len(batchPrefix) + len(batchSuffix) + 2*one + 1 // room for exactly two events
-	b := newTestBatcher(NewForwarder(wh.srv.URL, time.Second).Post, a, BatcherOptions{MaxBytes: maxBytes})
+	b := newTestBatcher(NewForwarder(wh.srv.URL, "", time.Second).Post, a, BatcherOptions{MaxBytes: maxBytes})
 
 	for i := range 5 {
 		b.Add(context.Background(), event(i))
@@ -174,7 +174,7 @@ func TestBatcherFlushesAtMaxBytes(t *testing.T) {
 func TestBatcherFlushesAfterMaxWait(t *testing.T) {
 	wh := newWebhook(t, http.StatusAccepted)
 	a := &acker{}
-	b := newTestBatcher(NewForwarder(wh.srv.URL, time.Second).Post, a, BatcherOptions{MaxWait: 50 * time.Millisecond})
+	b := newTestBatcher(NewForwarder(wh.srv.URL, "", time.Second).Post, a, BatcherOptions{MaxWait: 50 * time.Millisecond})
 	defer b.Close()
 
 	start := time.Now()
@@ -191,7 +191,7 @@ func TestBatcherFlushesAfterMaxWait(t *testing.T) {
 func TestBatcherKeepsPayloadBytes(t *testing.T) {
 	wh := newWebhook(t, http.StatusAccepted)
 	a := &acker{}
-	b := newTestBatcher(NewForwarder(wh.srv.URL, time.Second).Post, a, BatcherOptions{})
+	b := newTestBatcher(NewForwarder(wh.srv.URL, "", time.Second).Post, a, BatcherOptions{})
 
 	// Spacing and a field slack-go has no struct for must survive.
 	raw := `{ "type": "event_callback", "event_id": "Ev1", "event": {"type":"pin_added","x_new_field":[1, 2]} }`
@@ -211,7 +211,7 @@ func TestBatcherDoesNotAckOn503(t *testing.T) {
 	wh := newWebhook(t, http.StatusServiceUnavailable)
 	a := &acker{}
 	m := &Metrics{}
-	b := newTestBatcher(NewForwarder(wh.srv.URL, time.Second).Post, a, BatcherOptions{Metrics: m})
+	b := newTestBatcher(NewForwarder(wh.srv.URL, "", time.Second).Post, a, BatcherOptions{Metrics: m})
 
 	b.Add(context.Background(), event(0))
 	b.Add(context.Background(), event(1))
@@ -231,11 +231,29 @@ func TestBatcherDoesNotAckOn503(t *testing.T) {
 func TestBatcherDoesNotAckOnOtherSuccessStatus(t *testing.T) {
 	wh := newWebhook(t, http.StatusOK)
 	a := &acker{}
-	b := newTestBatcher(NewForwarder(wh.srv.URL, time.Second).Post, a, BatcherOptions{})
+	b := newTestBatcher(NewForwarder(wh.srv.URL, "", time.Second).Post, a, BatcherOptions{})
 	b.Add(context.Background(), event(0))
 	b.Close()
 	if len(a.acked()) != 0 {
 		t.Fatalf("acked %v after a 200; only 202 counts", a.acked())
+	}
+}
+
+func TestForwarderSendsTheKeyOnlyToTheConfiguredEndpoint(t *testing.T) {
+	const key = "a-test-key-for-slack"
+	const path = "/webhooks/example.com/slack-live-events"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.RequestURI != path || r.Header.Get("Authorization") != "Bearer "+key {
+			t.Error("expected one authenticated request at the configured path")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	fwd := NewForwarder(srv.URL+path, key, time.Second)
+	if status, _, err := fwd.Post(t.Context(), []byte("{}")); err != nil || status != http.StatusTemporaryRedirect {
+		t.Fatalf("redirect: status %d, error %v", status, err)
 	}
 }
 
@@ -246,7 +264,7 @@ func TestBatcherDoesNotAckOnNetworkError(t *testing.T) {
 
 	a := &acker{}
 	var postErr error
-	fwd := NewForwarder(target, 200*time.Millisecond)
+	fwd := NewForwarder(target, "", 200*time.Millisecond)
 	post := func(ctx context.Context, body []byte) (int, string, error) {
 		status, ra, err := fwd.Post(ctx, body)
 		postErr = err
@@ -277,7 +295,7 @@ func TestBatcherDoesNotAckOnTimeout(t *testing.T) {
 	defer close(release)
 
 	a := &acker{}
-	b := newTestBatcher(NewForwarder(srv.URL, 50*time.Millisecond).Post, a, BatcherOptions{})
+	b := newTestBatcher(NewForwarder(srv.URL, "", 50*time.Millisecond).Post, a, BatcherOptions{})
 	b.Add(context.Background(), event(0))
 	b.Close()
 	if len(a.acked()) != 0 {
@@ -288,7 +306,7 @@ func TestBatcherDoesNotAckOnTimeout(t *testing.T) {
 func TestBatcherCloseFlushesPending(t *testing.T) {
 	wh := newWebhook(t, http.StatusAccepted)
 	a := &acker{}
-	b := newTestBatcher(NewForwarder(wh.srv.URL, time.Second).Post, a, BatcherOptions{})
+	b := newTestBatcher(NewForwarder(wh.srv.URL, "", time.Second).Post, a, BatcherOptions{})
 	b.Add(context.Background(), event(0))
 	b.Close()
 	if len(a.acked()) != 1 {
@@ -300,7 +318,7 @@ func TestBatcherCountsAckFailure(t *testing.T) {
 	wh := newWebhook(t, http.StatusAccepted)
 	m := &Metrics{}
 	b := NewBatcher(BatcherOptions{
-		Post:      NewForwarder(wh.srv.URL, time.Second).Post,
+		Post:      NewForwarder(wh.srv.URL, "", time.Second).Post,
 		Ack:       func(context.Context, []string) error { return errors.New("socket closed") },
 		MaxEvents: 1, MaxBytes: 1 << 20, MaxWait: time.Hour,
 		Metrics: m,
@@ -328,7 +346,7 @@ func (f *fakeSocket) AckCtx(_ context.Context, id string, _ any) error {
 func TestEventLoopForwardsUndecodableEventsRaw(t *testing.T) {
 	wh := newWebhook(t, http.StatusAccepted)
 	a := &acker{}
-	b := newTestBatcher(NewForwarder(wh.srv.URL, time.Second).Post, a, BatcherOptions{})
+	b := newTestBatcher(NewForwarder(wh.srv.URL, "", time.Second).Post, a, BatcherOptions{})
 	sock := &fakeSocket{}
 	m := &Metrics{}
 	loop := &eventLoop{client: sock, batcher: b, metrics: m, now: time.Now}

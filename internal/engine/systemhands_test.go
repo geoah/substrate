@@ -133,7 +133,7 @@ var systemHands = map[string]string{
 	"seedproviders.go:seedDefaultProviders":                                                               "names: whether a hand other than the system's wrote a default provider",
 	"seedproviders.go:ensureDefaultProviders":                                                             "decides: the default provider rows",
 	"settings.go:purgeSettings":                                                                           "decides: a purged package's settings",
-	"signout.go:endTokens":                                                                                "decides: every token ended, at a person's request",
+	"signout.go:endTokens":                                                                                "decides: tokens ended by a person's sign-out or the operator's offline quarantine",
 	"sync.go:settleInterruptedSyncs":                                                                      "decides: a sync's run cut short by a stop",
 	"temporaryretry.go:setAsideWaiting":                                                                   "decides: a waiting retry set aside",
 	"vocabularywrite.go:another":                                                                          "names: a purge the engine wrote acting for a hand other than the shipping ones, which is that hand's deletion to the rule that keeps a shipped record its owner's (decision 0311)",
