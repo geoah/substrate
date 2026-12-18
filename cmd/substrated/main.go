@@ -447,6 +447,8 @@ func run() error {
 		DomainResolver:   resolver,
 		Metrics:          cfg.Metrics,
 		Draining:         draining,
+		TrustedProxies:   trustedProxies,
+		AuthPeerLimits:   cfg.AuthPeerLimits,
 
 		RequestsPerPerson:     cfg.RequestsPerPerson,
 		RequestBurstPerPerson: cfg.RequestBurstPerPerson,

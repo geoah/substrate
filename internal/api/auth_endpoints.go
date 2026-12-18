@@ -166,7 +166,11 @@ func namesAPerson(w http.ResponseWriter, identity, door string) bool {
 // honest user losing their own allowance.
 func (h *handler) authGate(w http.ResponseWriter, r *http.Request, repository string, cost int) bool {
 	name := limiterRepository(repository)
-	keys := []string{peerIP(r) + "|" + name, "user|" + name, globalKey}
+	ip := peerIP(r)
+	keys := []string{ip + "|" + name, "user|" + name, globalKey}
+	if h.authPeerLimits {
+		keys = append(keys, authPeerKey+ip)
+	}
 	if ok, wait := h.authRate.allow(cost, keys...); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(wait)))
 		writeError(w, http.StatusTooManyRequests, codeRateLimited, "too many requests")

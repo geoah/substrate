@@ -118,6 +118,9 @@ type Config struct {
 	// requests per (client IP, repository), per repository and globally; zero
 	// selects the default.
 	AuthInterval time.Duration
+	// AuthPeerLimits adds address-wide limits across sign-in names and
+	// on bearer lookups. Enable only where the API can identify clients.
+	AuthPeerLimits bool
 	// RequestsPerPerson is how many requests a second one person may send
 	// once their token is read, and RequestBurstPerPerson how many they may
 	// send at once (SUBSTRATE_REQUESTS_PER_PERSON,
@@ -173,6 +176,9 @@ type handler struct {
 	svc      substrate.Service
 	now      func() time.Time
 	authRate *rateLimiter
+
+	authPeerLimits bool
+	bearerRate     *rateLimiter
 	// personRate paces each person's requests once their token is read
 	// (personrate.go), and ownTokenRate the requests a person sends with a
 	// token of their own to manage their tokens, which no app's reaches.
@@ -265,6 +271,9 @@ func New(cfg Config) http.Handler {
 		setUpEnded:   cfg.setUpEnded,
 		checkTurns:   newCheckTurns(maxCheckPlans),
 		voiceTickets: newVoiceTicketStore(now),
+
+		authPeerLimits: cfg.AuthPeerLimits,
+		bearerRate:     newRateLimiter(interval, now),
 	}
 	h.operatorDefaults = cfg.OperatorDefaults
 	h.pushOff, h.pushDocs = cfg.PushOff, cfg.PushDocuments

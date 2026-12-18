@@ -259,6 +259,8 @@ type Config struct {
 	// a header a client can send cannot name the client. List only proxies
 	// that overwrite or append to X-Forwarded-For.
 	TrustedProxies string `envconfig:"SUBSTRATE_TRUSTED_PROXIES" default:""`
+	// AuthPeerLimits requires distinct client addresses at the HTTP boundary.
+	AuthPeerLimits bool `envconfig:"SUBSTRATE_AUTH_PEER_LIMITS" default:"false"`
 
 	// There is NO LLM configuration here. Completions and embeddings alike are
 	// bought through a repository's own llm/provider records, which carry the

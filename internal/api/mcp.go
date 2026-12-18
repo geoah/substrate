@@ -130,6 +130,8 @@ func (h *handler) serveMCP(w http.ResponseWriter, r *http.Request) {
 	ctx, status, code, msg, cause := h.authenticate(r.WithContext(withMCPDoor(r.Context())))
 	if ctx == nil {
 		switch status {
+		case http.StatusTooManyRequests:
+			h.writeAuthFailure(w, r, status, code, msg, cause, true)
 		case http.StatusServiceUnavailable:
 			writeUnavailableCause(w, r, cause, unavailablePayload(cause, msg))
 		case http.StatusUnauthorized:
