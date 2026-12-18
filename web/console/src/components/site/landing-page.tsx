@@ -4,6 +4,7 @@ import { Link, useNavigate } from "@tanstack/react-router"
 import { ColorSchemeMenu } from "@/components/color-scheme-menu"
 import { DoorBrand } from "@/components/door/door-layout"
 import { buttonVariants } from "@/components/ui/button"
+import { useAuthPolicy } from "@/lib/api/discovery"
 import { doorPath, landingFragment } from "@/lib/landing"
 import { useDocumentTitle } from "@/hooks/use-document-title"
 import type { SiteInfo } from "@/lib/site"
@@ -80,6 +81,16 @@ function LandingFragment({ html, source }: { html: string; source: string }) {
   return <div ref={host} data-slot="landing-fragment" />
 }
 
+function RegistrationLink() {
+  const { closed } = useAuthPolicy()
+  if (closed) return null
+  return (
+    <Link to="/register" search={{}} className={buttonVariants({ size: "lg" })}>
+      Create your Substrate
+    </Link>
+  )
+}
+
 /** What a signed-out visitor sees at `/` when the deployment sets a landing
  * page: a thin frame the console owns (the brand, and the sign-in door)
  * around the operator's fragment. The register door is the fragment's own
@@ -124,13 +135,7 @@ export function LandingPage({ site }: { site: SiteInfo }) {
               <p className="text-lg text-muted-foreground">{site.tagline}</p>
             )}
             <div className="mt-2 flex gap-2">
-              <Link
-                to="/register"
-                search={{}}
-                className={buttonVariants({ size: "lg" })}
-              >
-                Create your Substrate
-              </Link>
+              <RegistrationLink />
               <Link
                 to="/login"
                 search={{}}

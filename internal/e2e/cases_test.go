@@ -134,23 +134,21 @@ func caseAuth(c *C) {
 	c.requiref(health.Status == "ok", "healthz status is %q, want ok", health.Status)
 
 	var disc struct {
-		Registration struct {
-			InviteRequired bool `json:"inviteRequired"`
-			TOTPRequired   bool `json:"totpRequired"`
-		} `json:"registration"`
-		Changelog *struct {
+		Registration xaRegistration `json:"registration"`
+		Changelog    *struct {
 			Horizon int64 `json:"horizon"`
 		} `json:"changelog"`
 	}
 	status, raw = c.doAs("", http.MethodGet, "/.well-known/substrate/server.json", nil, &disc)
 	c.requiref(status == http.StatusOK, "discovery answered %d: %s", status, raw)
 	c.requiref(disc.Changelog != nil, "discovery publishes no changelog horizon")
-	c.stepf("discovery: inviteRequired=%t, totpRequired=%t, changelog horizon %d", disc.Registration.InviteRequired, disc.Registration.TOTPRequired, disc.Changelog.Horizon)
+	c.requiref(!disc.Registration.Closed, "this suite needs a server accepting registrations")
+	c.stepf("discovery: inviteRequired=%t, totpEnabled=%t, totpRequired=%t, changelog horizon %d", disc.Registration.InviteRequired, disc.Registration.verifiesCodes(), disc.Registration.TOTPRequired, disc.Changelog.Horizon)
 
 	// Register. With the factor enforced the suite enrolls a seed and proves
 	// it with a live code, exactly as an authenticator would.
 	reg := map[string]any{"inviteCode": r.invite, "identity": r.repository, "password": r.password}
-	if disc.Registration.TOTPRequired {
+	if disc.Registration.verifiesCodes() {
 		var enr struct {
 			TOTPSecret string `json:"totpSecret"`
 		}
@@ -223,7 +221,7 @@ func caseAuth(c *C) {
 
 	// Login mints a second token that works.
 	login := map[string]any{"identity": r.repository, "password": r.password, "label": "e2e-login"}
-	if disc.Registration.TOTPRequired {
+	if disc.Registration.verifiesCodes() {
 		login["totpCode"] = r.nextTOTPCode(c)
 	}
 	var loginOut struct {

@@ -322,6 +322,9 @@ func run() error {
 	if cfg.PublicURL != "" {
 		opts = append(opts, engine.WithPublicURL(cfg.PublicURL))
 	}
+	if cfg.RequireTOTP {
+		opts = append(opts, engine.WithRequiredTOTP())
+	}
 	if cfg.InsecureDisableTOTP {
 		// Loud, and at boot: from here on a password is the whole credential.
 		slog.Warn("SUBSTRATE_INSECURE_DISABLE_TOTP is set: the second factor is NOT verified — local development only")
@@ -422,7 +425,9 @@ func run() error {
 		}
 	}()
 
-	if cfg.InviteCode == "" {
+	if cfg.Registration == "closed" {
+		slog.Info("registration is closed")
+	} else if cfg.InviteCode == "" {
 		// Loud, and at boot: anyone who can reach this port may create a user.
 		slog.Warn("no SUBSTRATE_INVITE_CODE: registration asks for no invite code — set one before anyone else can reach this substrate")
 	}
@@ -443,8 +448,6 @@ func run() error {
 		Catalog:          cat,
 		ConsoleURL:       cfg.ConsoleURL,
 		PublicURL:        cfg.PublicURL,
-		InviteCode:       cfg.InviteCode,
-		TOTPDisabled:     cfg.InsecureDisableTOTP,
 		OperatorDefaults: operatorDefaults != nil,
 		PushOff:          !cfg.Push,
 		PushDocuments:    reader,
@@ -455,7 +458,10 @@ func run() error {
 		TrustedProxies:   trustedProxies,
 		AuthPeerLimits:   cfg.AuthPeerLimits,
 
-		RequireWebhookAuth:    cfg.RequireWebhookAuth,
+		RequireWebhookAuth: cfg.RequireWebhookAuth,
+		InviteCode:         cfg.InviteCode,
+		RegistrationClosed: cfg.Registration == "closed",
+
 		RequestsPerPerson:     cfg.RequestsPerPerson,
 		RequestBurstPerPerson: cfg.RequestBurstPerPerson,
 	})

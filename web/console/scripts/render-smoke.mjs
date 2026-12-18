@@ -224,14 +224,15 @@ async function openDoor(origin) {
   const res = await fetch(`${origin}/.well-known/substrate/server.json`)
   if (!res.ok) throw new Error(`server.json answered ${res.status}`)
   const { registration = {} } = await res.json()
+  if (registration.closed) throw new Error("registration is closed")
   if (registration.inviteRequired !== false) {
     throw new Error(
       "this substrate reads an invite code at the register door; the check registers without one"
     )
   }
-  if (registration.totpRequired !== false) {
+  if ((registration.totpEnabled ?? registration.totpRequired) !== false) {
     throw new Error(
-      "this substrate requires a second factor at the register door; the check registers without one"
+      "this substrate offers a second factor at the register door; the check expects a local server with verification off"
     )
   }
 }

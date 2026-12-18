@@ -59,6 +59,9 @@ export const identityQueryOptions = queryOptions({
 
 // ── registration ────────────────────────────────────────────────────────────
 
+export const MIN_PASSWORD = 8
+export const MIN_PASSWORD_ONLY = 15
+
 /** Step one of registration: the invite code and the name the person will
  * sign in with buy a TOTP seed. It writes NOTHING — the caller holds the seed
  * and hands it back with one code, so an abandoned registration leaves no

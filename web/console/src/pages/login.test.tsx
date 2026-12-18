@@ -55,6 +55,7 @@ vi.mock("@/router", () => ({
  * the login call itself; discovery.test.ts covers the fetching. Whether a code
  * is asked for is the login's own answer, not the policy's. */
 const policy = vi.hoisted(() => ({
+  closed: false,
   inviteRequired: true,
   totpRequired: true,
 }))
@@ -121,6 +122,7 @@ describe("LoginPage", () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
     navigate.mockClear()
+    policy.closed = false
     policy.totpRequired = true
     door.site = null
     loginSearch.redirect = undefined
@@ -131,6 +133,15 @@ describe("LoginPage", () => {
     cleanup()
     vi.unstubAllGlobals()
     fetchMock.mockReset()
+  })
+
+  it("keeps sign-in available without offering closed registration", () => {
+    policy.closed = true
+    render(<LoginPage />)
+    expect(
+      screen.queryByRole("link", { name: "Create your Substrate" })
+    ).toBeNull()
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy()
   })
 
   it("asks for the name and password, and no code until the substrate does", () => {

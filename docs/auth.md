@@ -54,15 +54,12 @@ service as `SUBSTRATE_INVITE_CODE`, gates that door: with one set,
 `/register` and `/register/enroll` admit only a request that presents it, and
 a wrong one is `401 auth`. The code is compared in constant time.
 
-With no code configured the door reads none: anyone who can reach the
-substrate may register, a code sent anyway is ignored, and the boot log says
-so. That is the shape of the local substrate — `docker compose up` and every
-`mise run dev*` task run it — and the wrong one for anything else. There is
-no separate closed state: a substrate that has its user keeps strangers out
-with a code nobody is given. A deployment states which door it runs,
-unauthenticated, at `GET /.well-known/substrate/server.json`
-(`registration.inviteRequired`), and the console and `substratectl` read it
-before they ask anybody for a code.
+By default, with no code configured anyone who can reach the substrate
+may register. The operator can explicitly require a configured code or
+close registration entirely. When closed, both registration calls answer
+`403 forbidden` even with a valid code. Check `registration.closed` first,
+then `registration.inviteRequired` at `GET /.well-known/substrate/server.json`.
+See [operator settings](operations.md#the-invite-code).
 
 Users cannot see each other, and there is no admin user. The operator acts on
 the box, through
@@ -93,13 +90,24 @@ POST /register
        "repository": "ada.example.com", "identity": "ada.example.com"}
 ```
 
-A registration may skip the second factor instead: `"skipTotp": true` in
+By default a registration may skip the second factor with `"skipTotp": true` in
 place of `totpSecret` and `totpCode`, and no `/register/enroll` call before
 it. The account then signs in with its password alone until its owner turns a
 factor on ([below](#the-credential-and-the-password-factor-rule)). The skip
 is explicit: a registration that sends neither an enrollment nor `skipTotp` is
 refused `422`, so a client that lost its enrollment on the way does not create
 an account without one by accident.
+
+Where `registration.totpRequired` is true, a skip or missing enrollment
+gets `422 validation`. The server must verify a code from the candidate
+seed. The operator can [require a second factor](operations.md#requiring-a-second-factor)
+for existing accounts as well.
+
+New passwords take 8 to 1,024 Unicode code points. A password-only account
+needs **at least 15** when setting or changing a password, except on the
+local server with verification disabled. The server rejects repeated
+single characters and a small built-in list of common passwords. It checks
+the entire password locally. Existing passwords continue to verify.
 
 `identity` is the name the person signs in with, and the repository
 registration creates takes the same name unless the request names another in
@@ -328,6 +336,13 @@ with a [token lifetime limit](operations.md#limiting-token-lifetime) always
 [signs out everywhere](#signing-out-everywhere) on password change, even
 when the client omits that field or sends `false`.
 
+When TOTP is mandatory, the server checks the
+`totpVersion` of each token against the current version of the identity's
+factors. Only a registration or sign-in with both factors under that policy
+can establish this proof. A script or app token inherits the proof from the
+token that minted or approved it. Changing either factor invalidates the
+proof.
+
 Every failure (an unknown name, a wrong password, a wrong code) answers
 one identical `401 auth`, and the engine does the same password-hashing and
 HMAC work on all three so timing is not an oracle either.
@@ -335,9 +350,10 @@ HMAC work on all three so timing is not an oracle either.
 Sign-in is two steps for an account with a second factor. A login with the
 right password and no code answers `401` with the code `totp_required`
 instead, and the client asks for the code and sends the login again with it.
-An account without a factor signs in at the first step, and a code it is sent
-is ignored. The `totp_required` answer comes only after the password
-verified, so a caller without the password learns nothing from it; a caller
+With optional enrollment, an account without a factor signs in at the
+first step. When TOTP is mandatory that account gets `401 auth` until
+[operator recovery](#losing-both-factors). The `totp_required` answer
+comes only after the password verified, so a caller without the password learns nothing from it; a caller
 with the password learns that it is right and that the account has a factor.
 The credential changes below answer a missing code the same way.
 
@@ -366,10 +382,9 @@ Five things follow from a token being a record:
   lookup that finds the token record, and the repository holding that record
   _is_ the request's repository
   ([0143](decisions/0143-a-token-has-full-access-to-its-repository-and-a-login-token-does-not-expire.md)).
-  It authenticates while the person it names may open that repository: one
-  a restore brought back naming a person this server does not hold is
-  refused until `user reset` gives the repository its person back
-  ([below](#losing-both-factors)). A change the server makes to who may open
+  The person it names must still be able to open that repository.
+  [Recovery after restore](#losing-both-factors) can restore that access.
+  Mandatory TOTP also requires the proof described above. A change the server makes to who may open
   a repository (a repository deleted, a person no actor names any more)
   holds every token of that repository to the table from before it commits
   until it is proved to have ended, so it takes effect at once; a change
@@ -671,7 +686,7 @@ presented directly in the request body. A bearer token alone is refused —
 request with the right password and no code, on an account that has a factor,
 answers `401 totp_required`, as a login does.
 
-Turning a factor on, for an account registered without one, is the same two
+When enrollment is optional, turning a factor on uses the same two
 calls that replace one: `/totp/enroll` with the password and no code, then
 `/totp` with the password, the candidate seed and one code from it. The
 console's Settings offers it as **Turn on**. There is no call that turns a
@@ -759,7 +774,7 @@ A deployment states, unauthenticated at
 factor:
 
 ```json
-{ "registration": { "inviteRequired": false, "totpRequired": false } }
+{ "registration": { "closed": false, "inviteRequired": false, "totpEnabled": false, "totpRequired": false } }
 ```
 
 The console and `substratectl` read it before they ask a person for anything,
@@ -780,9 +795,9 @@ seals a fresh password hash and seed on their identity and prints a fresh
 enrollment. It writes no repository, so the server keeps running. The data
 is untouched; the person gets new keys. Named by a repository nobody can sign
 in to (one restored without its sign-in), it gives that repository a person:
-the one its person's actor names, under the same id, so the tokens the
-directory carried authenticate again. A repository whose actor names a
-person this server already holds has that person, whom the boot let in:
+the one its person's actor names, under the same id. Tokens from before
+the reset can authenticate again unless TOTP is mandatory. A repository
+whose actor names a person this server already holds has that person, whom the boot let in:
 the reset is refused, names them, and makes no other.
 [Running a substrate](operations.md#operator-recovery) covers it.
 

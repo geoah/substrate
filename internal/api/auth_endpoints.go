@@ -179,10 +179,13 @@ func (h *handler) authGate(w http.ResponseWriter, r *http.Request, repository st
 	return true
 }
 
-// inviteOK compares the presented invite code with the configured one in
-// constant time. No configured code means the door reads none: whatever was
-// presented, including nothing, admits, and discovery has said so.
+// The same gate applies to both calls. Enrollment is stateless, so a
+// caller may reach the commit without ever asking for a seed.
 func (h *handler) inviteOK(w http.ResponseWriter, presented string) bool {
+	if h.registrationClosed {
+		writeError(w, http.StatusForbidden, codeForbidden, "registration is closed")
+		return false
+	}
 	if h.inviteCode == "" {
 		return true
 	}

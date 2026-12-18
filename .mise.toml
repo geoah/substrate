@@ -749,7 +749,7 @@ depends = ["build"]
 run = ".mise/dev.sh run"
 
 [tasks."dev:totp"]
-description = "The dev substrate in the foreground WITH the second factor enforced"
+description = "The dev substrate in the foreground with authenticator verification enabled"
 # `mise run dev` turns TOTP off (SUBSTRATE_INSECURE_DISABLE_TOTP): the database
 # is thrown away daily and enrolling an authenticator for it is friction with
 # nothing behind it. This is the same substrate with the factor put back, which

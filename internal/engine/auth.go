@@ -19,9 +19,9 @@ package engine
 // cannot start from a repository scope — a login knows a person's name and a
 // bearer knows a hash — so these reads run on the BYPASSRLS pool:
 // `identityByName` and `identityRepositories` (login), `identityMaterial`
-// (the factors), and `tokenByHash` (every authenticated request, joined to
-// its repositories row so one round trip answers both, with an explicit
-// `repository` predicate). Everything they lead to runs scoped.
+// (the factors), `tokenByHash` (bearer lookup and its repository) and
+// `tokenFactors` (mandatory TOTP, scoped to that repository, its token
+// and the identity). Everything they lead to runs scoped.
 
 import (
 	"context"
@@ -38,6 +38,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 
@@ -54,11 +55,9 @@ const (
 	// reads them as the secret refs they are.
 	sealedAuthPrefix = "auth:"
 
-	// minPasswordLength is the only password policy v1 has. Length is the
-	// property that matters and the one a user can act on; a composition rule
-	// would be theater in front of an argon2id hash.
-	minPasswordLength = 8
-	maxPasswordLength = 1024
+	minPasswordLength     = 8
+	minPasswordOnlyLength = 15
+	maxPasswordLength     = 1024
 )
 
 // --- password hashing (argon2id) -------------------------------------------
@@ -196,6 +195,12 @@ func mustJSON(v any) []byte {
 
 // --- registration ----------------------------------------------------------
 
+// TOTPPolicy is what discovery reports, including on a server that
+// verifies codes for enrolled people but permits a registration to skip.
+func (s *service) TOTPPolicy() (enabled, required bool) {
+	return !s.totpDisabled, s.requireTOTP
+}
+
 // BeginRegistration issues a TOTP enrollment for an identity and writes
 // NOTHING: the caller holds the seed and proves possession by returning it
 // with one code (Register). An abandoned registration therefore leaves no
@@ -237,6 +242,9 @@ func (s *service) Register(ctx context.Context, in substrate.RegisterInput) (sub
 	if err != nil {
 		return zero, err
 	}
+	if err := s.passwordForEnrollment(in.Password, seed); err != nil {
+		return zero, err
+	}
 	// A cheap early no before the argon2id work and the creation: the unique
 	// index is the truth, and the insert beside the repository's row is
 	// what a race loses on.
@@ -259,10 +267,15 @@ func (s *service) Register(ctx context.Context, in substrate.RegisterInput) (sub
 	if label == "" {
 		label = "login"
 	}
+	// Registration mints before the identity insert, so allocate the
+	// version of the proved factors here, at Postgres timestamp precision.
+	if s.requireTOTP {
+		person.UpdatedAt = nowUTC().Truncate(time.Microsecond)
+	}
 	out.Repository, out.Identity = in.Repository, in.Identity
 	repo, err := s.createSeededRepositoryFor(ctx, in.Repository, &person, func(t *txn) error {
 		var terr error
-		out.Token, out.Secret, terr = t.mintToken(substrate.MintTokenInput{Label: label, Identity: person.ID})
+		out.Token, out.Secret, terr = t.mintToken(substrate.MintTokenInput{Label: label, Identity: person.ID}, person.UpdatedAt)
 		return terr
 	})
 	if err != nil {
@@ -288,6 +301,9 @@ func (s *service) Register(ctx context.Context, in substrate.RegisterInput) (sub
 // a registration that sends no seed has none either: a seed nobody holds would
 // lock the account out the day the flag comes off.
 func (s *service) registrationSeed(in substrate.RegisterInput) (string, int64, error) {
+	if s.requireTOTP && (in.SkipTOTP || in.TOTPSecret == "" || in.TOTPCode == "") {
+		return "", 0, fmt.Errorf("%w: this server requires an authenticator enrollment and a code", substrate.ErrValidation)
+	}
 	if in.SkipTOTP {
 		if in.TOTPSecret != "" || in.TOTPCode != "" {
 			return "", 0, fmt.Errorf("%w: skipTotp registers without a second factor, so it takes no totpSecret or totpCode",
@@ -321,12 +337,39 @@ func (s *service) registrationSeed(in substrate.RegisterInput) (string, int64, e
 	return seed, step, nil
 }
 
+// Only new passwords pass through the policy. An existing hash must
+// still verify with the exact bytes the person originally supplied.
 func validPassword(p string) error {
+	n := utf8.RuneCountInString(p)
 	switch {
-	case len(p) < minPasswordLength:
+	case !utf8.ValidString(p) || n < minPasswordLength:
 		return fmt.Errorf("%w: the password must be at least %d characters", substrate.ErrValidation, minPasswordLength)
-	case len(p) > maxPasswordLength:
+	case n > maxPasswordLength:
 		return fmt.Errorf("%w: the password must be at most %d characters", substrate.ErrValidation, maxPasswordLength)
+	}
+	first, _ := utf8.DecodeRuneInString(p)
+	if strings.Trim(p, string(first)) == "" || commonPassword(p) {
+		return fmt.Errorf("%w: this password is too common; choose a different password", substrate.ErrValidation)
+	}
+	return nil
+}
+
+// Compare the whole password locally. A match inside a longer passphrase
+// does not make that passphrase a common password.
+func commonPassword(p string) bool {
+	switch strings.ToLower(strings.TrimSpace(p)) {
+	case "", "password", "password1", "password!", "password123", "password123!", "p@ssw0rd", "passw0rd",
+		"12345678", "123456789", "1234567890", "123456789012345", "1234567890123456",
+		"qwertyuiop", "qwerty123", "qwertyuiopasdfgh", "qwertyuiopasdfghjkl", "qwertyuiopasdfghjklzxcvbnm",
+		"iloveyou", "letmein1", "welcome1", "changeme", "admin123", "administrator", "passwordpassword":
+		return true
+	}
+	return false
+}
+
+func (s *service) passwordForEnrollment(p, seed string) error {
+	if seed == "" && !s.totpDisabled && utf8.RuneCountInString(p) < minPasswordOnlyLength {
+		return fmt.Errorf("%w: a password without a second factor must be at least %d characters", substrate.ErrValidation, minPasswordOnlyLength)
 	}
 	return nil
 }
@@ -387,6 +430,9 @@ func (s *service) checkFactors(ctx context.Context, in substrate.LoginInput) (au
 			hasFactor = got.totp.Secret != ""
 			if k, err := decodeTOTPSecret(got.totp.Secret); err == nil && len(k) >= totpMinSeedBytes {
 				key = k
+			} else if hasFactor && !s.totpDisabled {
+				// The dummy key must never verify a corrupt enrollment.
+				rerr = errBadFactors
 			}
 		} else {
 			rerr = err
@@ -400,14 +446,13 @@ func (s *service) checkFactors(ctx context.Context, in substrate.LoginInput) (au
 	// is spent either — a step spent here would invalidate codes the enrolled
 	// authenticator is still showing, which is what would make turning the
 	// factor back on a lockout.
-	if s.totpDisabled || !hasFactor {
-		if rerr != nil || !passwordOK {
-			return authMaterial{}, -1, errBadFactors
-		}
-		return material, -1, nil
-	}
-	if rerr != nil || !passwordOK {
+	// Requiring the factor also closes password-only changes and first
+	// enrollment. A person who missed enrollment needs an operator reset.
+	if rerr != nil || !passwordOK || (s.requireTOTP && !hasFactor) {
 		return authMaterial{}, -1, errBadFactors
+	}
+	if s.totpDisabled || !hasFactor {
+		return material, -1, nil
 	}
 	if normalizeTOTPCode(in.TOTPCode) == "" {
 		return authMaterial{}, -1, substrate.ErrTOTPRequired
@@ -537,7 +582,7 @@ func (s *service) Login(ctx context.Context, in substrate.LoginInput) (substrate
 	if label == "" {
 		label = "login"
 	}
-	info, secret, err := ds.MintToken(ctx, substrate.MintTokenInput{Label: label, Identity: m.identity})
+	info, secret, err := ds.mintWithFactors(ctx, substrate.MintTokenInput{Label: label, Identity: m.identity}, m.version)
 	if err != nil {
 		return zero, err
 	}
@@ -600,6 +645,9 @@ func (s *service) ChangePassword(ctx context.Context, in substrate.LoginInput, n
 // spent, or the code that proved this change could be replayed at the next.
 // It answers the factors' new version.
 func (s *service) rewritePassword(ctx context.Context, m authMaterial, newPassword string) (time.Time, error) {
+	if err := s.passwordForEnrollment(newPassword, m.totp.Secret); err != nil {
+		return time.Time{}, err
+	}
 	hash, err := hashPassword(ctx, newPassword)
 	if err != nil {
 		return time.Time{}, err
@@ -744,9 +792,10 @@ var ErrResetNeedsTheWriter = fmt.Errorf("%w: the reset writes the repository a p
 // identity's name, or a repository's name or id that no identity may open
 // yet (one restored without its people), which gets an identity named
 // `createAs`, or its own name when that is empty: the person its first
-// person's actor names, under the same id, so the tokens the directory
-// carried authenticate again; a repository whose actor names a person this
-// server holds has its person, and the reset makes no other (restoredPerson).
+// person's actor names, under the same id. A server requiring TOTP still
+// refuses tokens from before the reset. A repository whose actor names a
+// person this server holds has its person, and the reset makes no other
+// (restoredPerson).
 // A repository whose history took its person out gets a new person with an
 // actor of their own, which only the repository's writer writes: beside a
 // running server the reset refuses with ErrResetNeedsTheWriter, and the
@@ -1048,6 +1097,12 @@ const tokenPrefix = substrate.TokenSecretPrefix
 // once. The record holds the SHA-256 and never the secret; the secret is 20
 // random bytes, so no KDF is needed to make guessing hopeless.
 func (ds *dataset) MintToken(ctx context.Context, in substrate.MintTokenInput) (substrate.TokenInfo, string, error) {
+	return ds.mintWithFactors(ctx, in, time.Time{})
+}
+
+// Only Login has a proof of its own. Script and app tokens inherit the
+// approving token's proof even if an operator reset races the mint.
+func (ds *dataset) mintWithFactors(ctx context.Context, in substrate.MintTokenInput, version time.Time) (substrate.TokenInfo, string, error) {
 	var info substrate.TokenInfo
 	var secret string
 	err := ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {
@@ -1055,7 +1110,13 @@ func (ds *dataset) MintToken(ctx context.Context, in substrate.MintTokenInput) (
 			return err
 		}
 		var err error
-		info, secret, err = t.mintToken(in)
+		if ds.svc.requireTOTP && t.principal != "" {
+			version, err = ds.svc.tokenFactors(ctx, ds.info.ID, t.principal, in.Identity)
+			if err != nil {
+				return err
+			}
+		}
+		info, secret, err = t.mintToken(in, version)
 		return err
 	})
 	if err != nil {
@@ -1101,6 +1162,9 @@ func (t *txn) inheritPrincipal(in *substrate.MintTokenInput) error {
 	if in.Identity == "" {
 		in.Identity = person
 	}
+	if t.ds.svc.requireTOTP && in.Identity != person {
+		return errBadFactors
+	}
 	// A new maximum age at each exchange would give a chain of mints
 	// unlimited time. Every generation carries the earlier deadline.
 	if t.ds.svc.tokenMaxAge > 0 {
@@ -1116,7 +1180,7 @@ var errPersonMayNotOpen = fmt.Errorf("%w: the person this token acts for may not
 
 // mintToken is the transaction half, so a registration can mint its first
 // token in the same commit that creates the repository.
-func (t *txn) mintToken(in substrate.MintTokenInput) (substrate.TokenInfo, string, error) {
+func (t *txn) mintToken(in substrate.MintTokenInput, version time.Time) (substrate.TokenInfo, string, error) {
 	var zero substrate.TokenInfo
 	if in.Label == "" {
 		return zero, "", fmt.Errorf("%w: a token needs a label", substrate.ErrValidation)
@@ -1148,6 +1212,12 @@ func (t *txn) mintToken(in substrate.MintTokenInput) (substrate.TokenInfo, strin
 	secret := tokenPrefix + hex.EncodeToString(raw)
 	props := map[string]any{"label": in.Label, "hash": hashToken(secret)}
 	in.ExpiresAt = t.ds.svc.tokenExpiry(t.now, in.ExpiresAt)
+	if t.ds.svc.requireTOTP {
+		if version.IsZero() || in.Identity == "" {
+			return zero, "", errBadFactors
+		}
+		props["totpVersion"] = version.UTC().Format(time.RFC3339Nano)
+	}
 	if in.ExpiresAt != nil {
 		props["expiresAt"] = in.ExpiresAt.UTC().Format(time.RFC3339Nano)
 	}
@@ -1362,6 +1432,11 @@ func (s *service) resolveToken(ctx context.Context, tokenSecret string, revoking
 	if err != nil {
 		return nil, zero, err
 	}
+	if s.requireTOTP && !revoking {
+		if _, err := s.tokenFactors(ctx, repo.ID, info.ID, info.Identity); err != nil {
+			return nil, zero, err
+		}
+	}
 	if info.Retired && !revoking {
 		return nil, zero, fmt.Errorf("%w: retired token grant", substrate.ErrAuth)
 	}
@@ -1387,15 +1462,33 @@ func (s *service) resolveToken(ctx context.Context, tokenSecret string, revoking
 	return ds, info, nil
 }
 
+// tokenFactors runs even on a cache hit: a reset can commit through a
+// different process without changing a single token record. An enrollment
+// today cannot vouch for a token minted before it, including one restored
+// from an archive. Spending a code leaves updated_at alone.
+func (s *service) tokenFactors(ctx context.Context, repository, token, person string) (time.Time, error) {
+	var version time.Time
+	var proved string
+	err := s.maint.QueryRowContext(ctx, `
+		SELECT i.updated_at, COALESCE(r.props->>'totpVersion', '')
+		FROM identities i JOIN records r ON r.props->>'identity' = i.id
+		WHERE i.id = $1 AND octet_length(i.totp) > 0
+		  AND r.repository = $2 AND r.kind = $3 AND r.id = $4 AND r.deleted_at IS NULL`,
+		person, repository, kindToken, token).Scan(&version, &proved)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && proved != version.UTC().Format(time.RFC3339Nano)) {
+		return time.Time{}, errBadFactors
+	}
+	return version, err
+}
+
 // tokenRepositoryColumns is repositoryColumns qualified for tokenByHash's
 // join, derived so the two lists cannot drift apart.
 var tokenRepositoryColumns = "p." + strings.ReplaceAll(repositoryColumns, ", ", ", p.")
 
-// tokenByHash is the cross-repository lookup — the fourth and last
-// maint-pool path. It matches on the jsonb containment operator so the
-// records props index serves it rather than a scan of every repository, and
-// joins the repositories row the token lives in, so a request costs one round
-// trip on the maintenance pool. A token whose repository row is gone matches
+// tokenByHash is the cross-repository lookup. It matches on the jsonb
+// containment operator so the records props index serves it rather than a
+// scan of every repository, and reads the repository in the same round
+// trip. A token whose repository row is gone matches
 // nothing. A token naming a person authenticates only while that person may
 // open its repository; one naming none is from before identities, and the
 // open names it after the repository's person (nameTokensPeople).

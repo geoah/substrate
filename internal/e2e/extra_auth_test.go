@@ -108,8 +108,7 @@ func init() {
 		xaCaseTOTPSwap)
 	registerCase(120, "AUTH-06", "A password change takes both factors and retires the old password",
 		"`/password` refuses a bearer token 403, changes the password when the body carries the current "+
-			"factors, and afterwards the old password is a 401 while the new one logs in; the run's token "+
-			"survives the change.",
+			"factors, and afterwards the old password is a 401 while the new one logs in.",
 		xaCasePasswordChange)
 	registerCase(150, "TOK-03", "Tokens are records, and deleting the record revokes",
 		"`DELETE /api/v1/substrate.reamde.dev/core/token/{id}` tombstones the token record and the secret "+
@@ -160,25 +159,29 @@ func xaChangesForward(c *C, token string) []changeRow {
 	return c.readChangesForwardAs(token, 0)
 }
 
-// xaDoor is what the deployment says about its own door. Every case that
-// registers or logs in reads it rather than assuming the dev door.
-func xaDoor(c *C) (inviteRequired, totpRequired bool) {
+type xaRegistration struct {
+	Closed         bool  `json:"closed"`
+	InviteRequired bool  `json:"inviteRequired"`
+	TOTPEnabled    *bool `json:"totpEnabled"`
+	TOTPRequired   bool  `json:"totpRequired"`
+}
+
+func (p xaRegistration) verifiesCodes() bool {
+	return p.TOTPRequired || (p.TOTPEnabled != nil && *p.TOTPEnabled)
+}
+
+func (p xaRegistration) mandatory() bool {
+	return p.TOTPEnabled != nil && p.TOTPRequired
+}
+
+func xaDoor(c *C) xaRegistration {
 	c.t.Helper()
 	var disc struct {
-		Registration struct {
-			InviteRequired bool `json:"inviteRequired"`
-			TOTPRequired   bool `json:"totpRequired"`
-		} `json:"registration"`
+		Registration xaRegistration `json:"registration"`
 	}
 	status, raw := c.doAs("", http.MethodGet, "/.well-known/substrate/server.json", nil, &disc)
 	c.requiref(status == http.StatusOK, "discovery answered %d: %s", status, raw)
-	return disc.Registration.InviteRequired, disc.Registration.TOTPRequired
-}
-
-func xaTOTPRequired(c *C) bool {
-	c.t.Helper()
-	_, totp := xaDoor(c)
-	return totp
+	return disc.Registration
 }
 
 // xaBundleInstalled reads one bundle's installed flag from the catalog a
@@ -217,7 +220,7 @@ func xaCaseInviteCode(c *C) {
 	// as a registration. `mise run test:e2e` starts the dev server with one
 	// so this case runs; against a bare `mise run dev` it has nothing to
 	// prove.
-	if inviteRequired, _ := xaDoor(c); !inviteRequired {
+	if !xaDoor(c).InviteRequired {
 		c.stepf("SKIPPED: discovery reports `registration.inviteRequired: false`, so this server reads no invite code and there is no gate to refuse a wrong one")
 		return
 	}
@@ -290,9 +293,15 @@ func xaCaseTokenRecordRevoke(c *C) {
 func xaCaseIsolation(c *C) {
 	r := c.r
 
-	// The second user skips the second factor (decision 0237): its own seed
-	// and code on every attempt are AUTH-05's subject, not this one's.
 	second := xaName("iso")
+	body := map[string]any{"inviteCode": r.invite, "identity": second, "password": r.password}
+	if xaDoor(c).mandatory() {
+		seed, err := engine.NewTOTPSecret()
+		c.requiref(err == nil, "creating a seed: %v", err)
+		body["totpSecret"], body["totpCode"] = seed, c.totpCode(seed, c.totpStepAfter(0))
+	} else {
+		body["skipTotp"] = true
+	}
 	c.paceAuth()
 	var reg struct {
 		Token struct {
@@ -300,12 +309,11 @@ func xaCaseIsolation(c *C) {
 		} `json:"token"`
 		Secret string `json:"secret"`
 	}
-	status, raw := c.doAs("", http.MethodPost, "/register",
-		map[string]any{"inviteCode": r.invite, "identity": second, "password": r.password, "skipTotp": true}, &reg)
+	status, raw := c.doAs("", http.MethodPost, "/register", body, &reg)
 	c.requiref(status == http.StatusCreated, "registering a second user answered %d, want 201%s", status, redacted(status, raw))
 	c.requiref(reg.Secret != "", "the second registration returned no token secret")
 	xaSecond.username, xaSecond.token = second, reg.Secret
-	c.stepf("registered a second user `%s`, skipping the second factor, with its own repository and first token `%s`", second, reg.Token.ID)
+	c.stepf("registered a second user `%s` with its own repository and first token `%s`", second, reg.Token.ID)
 
 	// The first user's vocabulary is not the second user's: the kinds do not
 	// exist there at all, so a list narrowed to one is a 404 naming the kind.
@@ -398,8 +406,8 @@ func xaRequireRefusal(c *C, what string, status int, raw []byte, wantStatus int,
 // committed the registration is spent by it.
 func xaCaseTOTPRegistration(c *C) {
 	r := c.r
-	if !xaTOTPRequired(c) {
-		c.skipf("discovery reports `registration.totpRequired: false`: this door verifies no code, so there is no live code to prove (the enforced door is `mise run dev:totp`)")
+	if !xaDoor(c).verifiesCodes() {
+		c.skipf("discovery reports `registration.totpEnabled: false`: this door verifies no code, so there is no live code to prove (the enforced door is `mise run dev:totp`)")
 		return
 	}
 	name := xaName("xatotp")
@@ -541,7 +549,8 @@ func xaCaseTOTPSwap(c *C) {
 // the new one and every later login uses it.
 func xaCasePasswordChange(c *C) {
 	r := c.r
-	_, totp := xaDoor(c)
+	policy := xaDoor(c)
+	totp := policy.verifiesCodes()
 	newPassword := "e2e-changed-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 
 	// The password-factor rule: a bearer with no factors in the body is
@@ -600,6 +609,11 @@ func xaCasePasswordChange(c *C) {
 	status, _ = c.doAs(minted.Secret, http.MethodGet, "/tokens", nil, nil)
 	c.requiref(status == http.StatusOK, "the new password's token answered %d on GET /tokens, want 200", status)
 	status, _ = c.do(http.MethodGet, "/tokens", nil, nil)
+	if policy.mandatory() {
+		c.requiref(status == http.StatusUnauthorized, "the old token answered %d after the password change, want 401", status)
+		r.token = minted.Secret
+		return
+	}
 	c.requiref(status == http.StatusOK, "the run's token answered %d after the password change, want 200", status)
 	c.stepf("`/login` with the new password minted a token that authenticates, and the run's own token still answers")
 }

@@ -21,7 +21,11 @@ vi.mock("@tanstack/react-router", () => ({
 }))
 
 /** What GET /.well-known/substrate/server.json said about the door; discovery.test.ts covers the fetching. */
-const policy = vi.hoisted(() => ({ inviteRequired: true, totpRequired: true }))
+const policy = vi.hoisted(() => ({
+  inviteRequired: true,
+  totpEnabled: true,
+  totpRequired: false,
+}))
 vi.mock("@/lib/api/discovery", () => ({
   useAuthPolicy: () => policy,
   // Signing out everywhere is offered by the discovery read; these cases
@@ -82,7 +86,8 @@ describe("AccountRows", () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
     saveSession("substrate_tok_current", "geoah", "tok-1")
-    policy.totpRequired = true
+    policy.totpEnabled = true
+    policy.totpRequired = false
   })
 
   afterEach(() => {
@@ -228,14 +233,33 @@ describe("AccountRows", () => {
     })
   })
 
+  it("ends the local session after a mandatory TOTP credential change", async () => {
+    policy.totpRequired = true
+    fetchMock.mockResolvedValue(jsonResponse(200, { identity: "geoah" }))
+    renderRows()
+    const card = within(open("Change…", "Change your password"))
+    for (const [label, value] of [
+      ["Current password", "old-passphrase"],
+      ["Current code", "123456"],
+      ["New password", "hunter2hunter2"],
+      ["Confirm new password", "hunter2hunter2"],
+    ]) {
+      fireEvent.change(card.getByLabelText(label), { target: { value } })
+    }
+    fireEvent.click(card.getByRole("button", { name: "Change password" }))
+    await waitFor(() => expect(getToken()).toBeNull())
+    expect(navigate).toHaveBeenCalledWith({ to: "/login", replace: true })
+  })
+
   it("asks no code to change the password of an account without a factor", () => {
     renderRows(false)
     const card = within(open("Change…", "Change your password"))
     expect(card.queryByLabelText("Current code")).toBeNull()
+    expect(card.getByText("At least 15 characters.")).toBeTruthy()
   })
 
   it("drops the code field and the re-enrollment where no factor is verified", async () => {
-    policy.totpRequired = false
+    policy.totpEnabled = false
     fetchMock.mockResolvedValue(jsonResponse(200, { identity: "geoah" }))
     renderRows()
     // Nothing to replace, so the re-enrollment is not offered at all.
@@ -288,7 +312,8 @@ describe("a person whose name is not the repository's", () => {
     clearSession()
     // An app's sign-in keeps no name: the person's read says it.
     saveSession("substrate_tok_current", "geoah", "tok-1")
-    policy.totpRequired = true
+    policy.totpEnabled = true
+    policy.totpRequired = false
   })
 
   afterEach(() => {
@@ -382,7 +407,8 @@ describe("DeleteRepositoryRow", () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
     saveSession("substrate_tok_current", "geoah", "tok-1")
-    policy.totpRequired = true
+    policy.totpEnabled = true
+    policy.totpRequired = false
   })
 
   afterEach(() => {

@@ -66,7 +66,9 @@ vi.mock("@/router", () => ({
  * after the reader has already submitted the first step. */
 const policy = vi.hoisted(() => ({
   inviteRequired: true,
-  totpRequired: true,
+  closed: false,
+  totpEnabled: true,
+  totpRequired: false,
   /** The host the server completes a short name under: jsdom's own. */
   nameHost: "localhost",
   live: false,
@@ -121,7 +123,7 @@ const PASSWORD = "correct horse battery"
 
 /** Step one now collects the password too, BEFORE the QR is revealed — a
  * password manager saves the new login first, then attaches the OTP. */
-async function enroll() {
+async function enroll(password = PASSWORD) {
   fireEvent.change(screen.getByLabelText("Invite code"), {
     target: { value: "INV-1" },
   })
@@ -129,10 +131,10 @@ async function enroll() {
     target: { value: "geoah" },
   })
   fireEvent.change(screen.getByLabelText("Password"), {
-    target: { value: PASSWORD },
+    target: { value: password },
   })
   fireEvent.change(screen.getByLabelText("Confirm password"), {
-    target: { value: PASSWORD },
+    target: { value: password },
   })
   fireEvent.click(screen.getByRole("button", { name: "Continue" }))
   await screen.findByText("SEED")
@@ -170,7 +172,9 @@ describe("RegisterPage", () => {
     clearSession()
     navigate.mockClear()
     policy.inviteRequired = true
-    policy.totpRequired = true
+    policy.totpEnabled = true
+    policy.closed = false
+    policy.totpRequired = false
     policy.nameHost = "localhost"
     policy.live = false
     policy.features = []
@@ -286,7 +290,7 @@ describe("RegisterPage", () => {
   })
 
   it("registers the reader's own domain and lands on Settings' Verify domain", async () => {
-    policy.totpRequired = false
+    policy.totpEnabled = false
     fetchMock.mockResolvedValue(
       jsonResponse(201, { ...MINT, repository: "ada.example.org" })
     )
@@ -327,7 +331,7 @@ describe("RegisterPage", () => {
 
   it("returns to an app's approval page before Verify domain", async () => {
     registerSearch.redirect = "/authorize/AbC123"
-    policy.totpRequired = false
+    policy.totpEnabled = false
     fetchMock.mockResolvedValue(
       jsonResponse(201, { ...MINT, repository: "ada.example.org" })
     )
@@ -436,6 +440,36 @@ describe("RegisterPage", () => {
       totpCode: "123456",
       label: "console",
     })
+  })
+
+  it("shows only a sign-in link when registration is closed", () => {
+    policy.closed = true
+    render(<RegisterPage />)
+    expect(screen.getByRole("link", { name: "Sign in" })).toBeTruthy()
+    expect(screen.queryByLabelText("Password")).toBeNull()
+  })
+
+  it("requires a code when the server mandates enrollment", async () => {
+    policy.totpRequired = true
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, ENROLLMENT))
+    render(<RegisterPage />)
+    await enroll()
+    expect(
+      screen.queryByRole("button", { name: "Skip two-factor for now" })
+    ).toBeNull()
+    expect(screen.getByLabelText("One-time code")).toBeTruthy()
+  })
+
+  it("counts code points when deciding if an optional enrollment can be skipped", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, ENROLLMENT))
+    render(<RegisterPage />)
+    await enroll("🦊🐻🐱🐶🐢🐬🐟🐨")
+    expect(
+      screen
+        .getByRole("button", { name: "Skip two-factor for now" })
+        .hasAttribute("disabled")
+    ).toBe(true)
+    expect(screen.getByText(/at least 15 characters/)).toBeTruthy()
   })
 
   it("skips the second factor from the authenticator step, sending no seed", async () => {
@@ -585,7 +619,7 @@ describe("RegisterPage", () => {
   })
 
   it("asks the owner's name once registered, and lands only after it", async () => {
-    policy.totpRequired = false
+    policy.totpEnabled = false
     fetchMock.mockResolvedValue(jsonResponse(201, MINT))
     render(<RegisterPage />)
     registerInOneStep()
@@ -611,7 +645,7 @@ describe("RegisterPage", () => {
   })
 
   it("registers in ONE step where no second factor is verified", async () => {
-    policy.totpRequired = false
+    policy.totpEnabled = false
     fetchMock.mockResolvedValue(jsonResponse(201, MINT))
     render(<RegisterPage />)
     // No enrollment step at all: no QR, no seed, no code field, ever.
@@ -654,7 +688,7 @@ describe("RegisterPage", () => {
     // The field is not rendered, the form is complete without it, and the
     // commit carries an empty code the door ignores.
     policy.inviteRequired = false
-    policy.totpRequired = false
+    policy.totpEnabled = false
     fetchMock.mockResolvedValue(jsonResponse(201, MINT))
     render(<RegisterPage />)
     expect(screen.queryByLabelText("Invite code")).toBeNull()
@@ -696,7 +730,7 @@ describe("RegisterPage", () => {
 
     // With no second factor there is only the password to lose, so the hint
     // that counts two of them is wrong.
-    policy.totpRequired = false
+    policy.totpEnabled = false
     render(<RegisterPage />)
     expect(
       screen.getByText(
@@ -709,7 +743,7 @@ describe("RegisterPage", () => {
   it("still asks for the invite code where one is read, with the factor off", async () => {
     // The two answers are independent: a gated door with no second factor
     // keeps the invite field and drops the code step.
-    policy.totpRequired = false
+    policy.totpEnabled = false
     render(<RegisterPage />)
     expect(screen.getByLabelText("Invite code")).toBeTruthy()
     expect(
@@ -758,7 +792,7 @@ describe("RegisterPage where the operator supplies keys", () => {
     clearSession()
     navigate.mockClear()
     policy.inviteRequired = true
-    policy.totpRequired = false
+    policy.totpEnabled = false
     policy.live = false
     policy.features = ["operatorDefaults"]
     door.site = null

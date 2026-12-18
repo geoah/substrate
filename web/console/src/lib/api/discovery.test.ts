@@ -35,7 +35,9 @@ describe("fetchAuthPolicy", () => {
       })
     )
     expect(await fetchAuthPolicy()).toEqual({
+      closed: false,
       inviteRequired: false,
+      totpEnabled: false,
       totpRequired: false,
     })
     const [url, init] = fetchMock.mock.calls[0]
@@ -43,6 +45,19 @@ describe("fetchAuthPolicy", () => {
     expect(
       ((init as RequestInit).headers as Record<string, string>).Authorization
     ).toBeUndefined()
+  })
+
+  it("distinguishes optional enrollment, mandatory codes and closed registration", async () => {
+    for (const totpRequired of [true, false]) {
+      const registration = {
+        closed: true,
+        inviteRequired: false,
+        totpEnabled: true,
+        totpRequired,
+      }
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { registration }))
+      expect(await fetchAuthPolicy()).toEqual(registration)
+    }
   })
 
   it("shares one in-flight request, and asks again once it has settled", async () => {
@@ -59,8 +74,10 @@ describe("fetchAuthPolicy", () => {
       jsonResponse(200, { registration: { totpRequired: true } })
     )
     expect(await fetchAuthPolicy()).toEqual({
+      closed: false,
       inviteRequired: true,
-      totpRequired: true,
+      totpEnabled: true,
+      totpRequired: false,
     })
     expect(fetchMock.mock.calls.length).toBe(2)
   })
@@ -70,7 +87,9 @@ describe("fetchAuthPolicy", () => {
     // the only safe reading of silence.
     fetchMock.mockResolvedValue(jsonResponse(200, { versions: [] }))
     expect(await fetchAuthPolicy()).toEqual({
+      closed: false,
       inviteRequired: true,
+      totpEnabled: true,
       totpRequired: true,
     })
   })
@@ -84,7 +103,9 @@ describe("fetchAuthPolicy", () => {
       })
     )
     expect(await fetchAuthPolicy()).toEqual({
+      closed: false,
       inviteRequired: true,
+      totpEnabled: false,
       totpRequired: false,
     })
   })
@@ -110,7 +131,9 @@ describe("fetchAuthPolicy", () => {
   it("falls back to strict on an unreachable substrate, and asks again", async () => {
     fetchMock.mockRejectedValueOnce(new TypeError("offline"))
     expect(await fetchAuthPolicy()).toEqual({
+      closed: false,
       inviteRequired: true,
+      totpEnabled: true,
       totpRequired: true,
     })
     fetchMock.mockResolvedValue(
@@ -119,7 +142,9 @@ describe("fetchAuthPolicy", () => {
       })
     )
     expect(await fetchAuthPolicy()).toEqual({
+      closed: false,
       inviteRequired: false,
+      totpEnabled: false,
       totpRequired: false,
     })
   })

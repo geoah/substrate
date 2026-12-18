@@ -26,7 +26,11 @@ vi.mock("@tanstack/react-router", () => ({
 
 const offered = vi.hoisted(() => ({ value: true }))
 vi.mock("@/lib/api/discovery", () => ({
-  useAuthPolicy: () => ({ inviteRequired: true, totpRequired: true }),
+  useAuthPolicy: () => ({
+    inviteRequired: true,
+    totpEnabled: true,
+    totpRequired: false,
+  }),
   discoveryQueryOptions: { queryKey: ["discovery"], queryFn: () => null },
   hasFeature: (_doc: unknown, name: string, atLeast = 0) =>
     offered.value && name === "auth" && atLeast <= 2,

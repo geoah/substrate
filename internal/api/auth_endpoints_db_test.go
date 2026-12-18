@@ -367,15 +367,14 @@ func TestLoginGivesNoExistenceOracle(t *testing.T) {
 func TestTOTPDisabledDoorTakesThePasswordAlone(t *testing.T) {
 	t.Parallel()
 	env := newDBEnv(t, withoutRepository(),
-		withEngine(engine.WithInsecureDisableTOTP()),
-		withConfig(func(c *Config) { c.TOTPDisabled = true }))
+		withEngine(engine.WithInsecureDisableTOTP()))
 	acct := authRegister(t, env, testdb.Repository(t), true)
 
 	rec := env.do(t, http.MethodGet, "/.well-known/substrate/server.json", "", nil)
 	wantStatus(t, rec, http.StatusOK)
 	doc := decodeJSON[map[string]any](t, rec)
 	registration, _ := doc["registration"].(map[string]any)
-	if registration == nil || registration["totpRequired"] != false {
+	if registration["totpEnabled"] != false || registration["totpRequired"] != false {
 		t.Fatalf("discovery must report the door's shape: %+v", doc["registration"])
 	}
 
@@ -395,22 +394,57 @@ func TestTOTPDisabledDoorTakesThePasswordAlone(t *testing.T) {
 	wantStatus(t, rec, http.StatusForbidden)
 }
 
-// The default deployment is unchanged: discovery says a code is required, and
-// a credential change without one, on an account that has a factor, is
-// answered totp_required.
-func TestDiscoveryRequiresTOTPByDefault(t *testing.T) {
+// Optional enrollment does not make an enrolled person's code optional.
+func TestDiscoveryReportsOptionalTOTPByDefault(t *testing.T) {
 	t.Parallel()
 	env := newDBEnv(t, withoutRepository())
 	acct := authRegister(t, env, testdb.Repository(t), true)
 	rec := env.do(t, http.MethodGet, "/.well-known/substrate/server.json", "", nil)
 	doc := decodeJSON[map[string]any](t, rec)
 	registration, _ := doc["registration"].(map[string]any)
-	if registration == nil || registration["totpRequired"] != true {
-		t.Fatalf("discovery must require the second factor by default: %+v", doc["registration"])
+	if registration["totpEnabled"] != true || registration["totpRequired"] != false {
+		t.Fatalf("discovery must report optional enrollment by default: %+v", doc["registration"])
 	}
 	rec = env.do(t, http.MethodPost, "/password", "", map[string]any{
 		"identity": acct.repository, "password": authPassword,
 		"newPassword": "a-new-correct-horse",
 	})
 	wantErrorCode(t, rec, http.StatusUnauthorized, codeTOTPRequired)
+}
+
+func TestRequiredTOTPAtTheDoor(t *testing.T) {
+	t.Parallel()
+	env := newDBEnv(t, withoutRepository(), withNameHost("example.com"), withEngine(engine.WithRequiredTOTP()))
+	label := testdb.RepositoryLabel(t)
+	doc := decodeJSON[discoveryDoc](t, env.do(t, http.MethodGet, "/.well-known/substrate/server.json", "", nil))
+	if !doc.Registration.TOTPRequired || !doc.Registration.TOTPEnabled || doc.Registration.Closed {
+		t.Fatalf("registration policy = %+v", doc.Registration)
+	}
+	for _, skip := range []bool{true, false} {
+		rec := env.do(t, http.MethodPost, registerPath, "", map[string]any{
+			"inviteCode": testInviteCode, "identity": label, "password": authPassword, "skipTotp": skip,
+		})
+		wantErrorCode(t, rec, http.StatusUnprocessableEntity, codeValidation)
+		env.clock.advance(authStep)
+	}
+	seed, err := engine.NewTOTPSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := env.do(t, http.MethodPost, registerPath, "", map[string]any{
+		"inviteCode": testInviteCode, "identity": label, "password": authPassword,
+		"totpSecret": seed, "totpCode": "invalid",
+	})
+	wantErrorCode(t, rec, http.StatusUnauthorized, codeAuth)
+	env.clock.advance(authStep)
+	rec = authRegisterAtTheDoor(t, env, label)
+	wantStatus(t, rec, http.StatusCreated)
+	registered := decodeJSON[substrate.Registered](t, rec)
+	wantStatus(t, env.do(t, http.MethodGet, "/identity", registered.Secret, nil), http.StatusOK)
+	rec = env.do(t, http.MethodPost, "/tokens", registered.Secret, map[string]any{"label": "script"})
+	wantStatus(t, rec, http.StatusCreated)
+	child := decodeJSON[substrate.MintedToken](t, rec)
+	wantStatus(t, env.do(t, http.MethodGet, "/identity", child.Secret, nil), http.StatusOK)
+	env.clock.advance(authStep)
+	wantErrorCode(t, env.do(t, http.MethodPost, loginPath, "", loginBody(label, authPassword, "")), http.StatusUnauthorized, codeTOTPRequired)
 }

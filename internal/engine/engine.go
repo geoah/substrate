@@ -174,6 +174,7 @@ type options struct {
 	// insecureDisableTOTP stops verifying the second factor
 	// (WithInsecureDisableTOTP). Dev/test only; never the production default.
 	insecureDisableTOTP bool
+	requireTOTP         bool
 	// dirReadOnly opens the service beside a running server
 	// (WithDirectoryReadOnly): no migration, no boot check, no writer, no
 	// write.
@@ -575,6 +576,12 @@ func WithInsecureAllowSuperuser() Option {
 	return func(o *options) { o.insecureAllowSuperuser = true }
 }
 
+// WithRequiredTOTP requires a verified authenticator on every sign-in
+// and registration, including the sign-in behind a bearer token.
+func WithRequiredTOTP() Option {
+	return func(o *options) { o.requireTOTP = true }
+}
+
 // WithInsecureDisableTOTP STOPS VERIFYING THE SECOND FACTOR. Every door that
 // takes a code — login, registration, the password change, the re-enrollment —
 // accepts any code and an absent one, so the password is the only thing
@@ -582,9 +589,8 @@ func WithInsecureAllowSuperuser() Option {
 // wiped daily (SUBSTRATE_INSECURE_DISABLE_TOTP, which `mise run dev` sets);
 // never set it where the substrate is reachable.
 //
-// A seed is still minted, still sealed and still carried through every
-// credential rewrite, so turning this back off restores the factor rather than
-// locking the user out of an account that has none.
+// Existing enrollments survive the switch. A registration carrying no
+// seed has no factor when verification resumes.
 func WithInsecureDisableTOTP() Option {
 	return func(o *options) { o.insecureDisableTOTP = true }
 }
@@ -883,6 +889,7 @@ type service struct {
 	// totpDisabled stops verifying the second factor (WithInsecureDisableTOTP):
 	// the password is then the whole credential. Dev only.
 	totpDisabled       bool
+	requireTOTP        bool
 	requireWebhookAuth bool
 	// now is the clock the TOTP verifier reads; nowUTC outside a test.
 	now func() time.Time
@@ -1119,6 +1126,9 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 	if o.tokenMaxAge < 0 {
 		return nil, errors.New("substrate/engine: token maximum age must not be negative")
 	}
+	if o.requireTOTP && o.insecureDisableTOTP {
+		return nil, errors.New("substrate/engine: TOTP cannot be both required and disabled")
+	}
 	reg := o.registry
 	var shippedRecords []vocabulary.ShippedRecord
 	switch {
@@ -1327,6 +1337,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		deliverySlots:      make(chan struct{}, TriggerDeliverySlots),
 		totpDisabled:       o.insecureDisableTOTP,
 		requireWebhookAuth: o.requireWebhookAuth,
+		requireTOTP:        o.requireTOTP,
 		operatorDefaults:   o.operatorDefaults,
 		operatorName:       o.operatorName,
 		operatorInstaller:  o.operatorInstaller,
