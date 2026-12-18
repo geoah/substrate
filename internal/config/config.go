@@ -23,6 +23,7 @@ import (
 // Config is the full service configuration.
 type Config struct {
 	WorkspaceGitHub               string `envconfig:"SUBSTRATE_WORKSPACE_GITHUB"`
+	LocalFunctions                string `envconfig:"SUBSTRATE_LOCAL_FUNCTIONS" default:"allow"`
 	OutsideCode                   string `envconfig:"SUBSTRATE_OUTSIDE_CODE" default:"allow"`
 	InsecureUnconfinedOutsideCode bool   `envconfig:"SUBSTRATE_INSECURE_UNCONFINED_OUTSIDE_CODE" default:"false"`
 	Port                          string `envconfig:"PORT" default:"8080"`
@@ -292,6 +293,9 @@ const MinArchiveBytesPerSecond int64 = 64 << 10
 // console URL without a scheme) or fail only after the boot (a port the
 // listener cannot take) is refused here too, naming the variable.
 func (c Config) Validate() error {
+	if c.LocalFunctions != "" && c.LocalFunctions != "allow" && c.LocalFunctions != "refuse" {
+		return fmt.Errorf("SUBSTRATE_LOCAL_FUNCTIONS must be allow or refuse")
+	}
 	if c.OutsideCode != "" && c.OutsideCode != "allow" && c.OutsideCode != "refuse" {
 		return fmt.Errorf("SUBSTRATE_OUTSIDE_CODE must be allow or refuse")
 	}
