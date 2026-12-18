@@ -231,7 +231,7 @@ func (c *Confiner) wrap(cmd *exec.Cmd, p Policy) error {
 		p.NotifyFD = 3 + len(cmd.ExtraFiles)
 		cmd.ExtraFiles = append(cmd.ExtraFiles, child)
 		var proxy *hostProxy
-		if p.Outside {
+		if p.useHostProxy() {
 			proxy, err = newHostProxy(p.Hosts, p.EgressOnly...)
 			if err != nil {
 				_ = parent.Close()

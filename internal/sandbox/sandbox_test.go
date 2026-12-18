@@ -63,6 +63,7 @@ func TestAConfinedEgressIsRefusedWhereItCannotBeHeld(t *testing.T) {
 		{"no syscall filter", &Confiner{mode: ModeBestEffort, report: noFilter}, only, "no syscall filter"},
 		{"another platform", &Confiner{mode: ModeBestEffort, report: Report{OS: "darwin"}}, only, "no syscall filter"},
 		{"network with no gate", &Confiner{mode: ModeBestEffort, report: noGate}, networked, "connect gate"},
+		{"proxy-only with no gate", &Confiner{mode: ModeBestEffort, report: noGate}, Policy{ProxyOnly: true, EgressOnly: only.EgressOnly}, "connect gate"},
 	} {
 		err := tc.c.Wrap(exec.Command("/bin/true"), tc.p)
 		if err == nil || !strings.Contains(err.Error(), "egress is confined") || !strings.Contains(err.Error(), tc.reason) {
@@ -97,6 +98,7 @@ func TestIsolatedScriptsRequireOfflineConfinement(t *testing.T) {
 		{ModeEnforce, full, Policy{Network: true}},
 		{ModeEnforce, full, Policy{NotifyConnect: true}},
 		{ModeEnforce, full, Policy{Outside: true}},
+		{ModeEnforce, full, Policy{ProxyOnly: true}},
 	} {
 		c := &Confiner{mode: tc.mode, report: tc.report}
 		tc.policy.IsolatedScript = true
@@ -114,6 +116,17 @@ func TestOffNeverRefuses(t *testing.T) {
 	}
 	if c.Degraded() {
 		t.Fatal("off mode is not a degradation: it is the setting asked for")
+	}
+}
+
+func TestProxyOnlyRefusedWhenConnectGateUnavailable(t *testing.T) {
+	noGate := Report{OS: "linux", LandlockABI: MinLandlockABI, Seccomp: true, ConnectGateErr: "pidfd_getfd: operation not permitted"}
+	for _, mode := range []Mode{ModeBestEffort, ModeEnforce} {
+		c := &Confiner{mode: mode, report: noGate}
+		err := c.Wrap(exec.Command("/bin/true"), Policy{ProxyOnly: true, Network: true, NotifyConnect: true})
+		if err == nil || !strings.Contains(err.Error(), "connect gate") {
+			t.Fatalf("%s: Wrap(ProxyOnly) = %v, want connect gate refusal", mode, err)
+		}
 	}
 }
 

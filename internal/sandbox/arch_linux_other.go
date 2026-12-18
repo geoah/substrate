@@ -13,13 +13,16 @@ const auditArch = 0
 
 const (
 	sysSocket     = 0
+	sysBind       = 0
+	sysListen     = 0
+	sysAccept     = 0
+	sysAccept4    = 0
 	sysSendto     = 0
 	sysSendmsg    = 0
 	sysSendmmsg   = 0
 	sysSetsockopt = 0
-	sysClone3     = 435
 )
 
-func archDenied() []denial { return nil }
+var hostSeccompArch seccompArch
 
 func archScriptDenied() []int { return nil }

@@ -672,12 +672,13 @@ func TestFilterVerdicts(t *testing.T) {
 // (Policy.EgressOnly) with no network, with network and running outside code.
 var (
 	networkPolicies  = []Policy{{Network: true}}
-	outsidePolicies  = []Policy{{Network: true, Outside: true}, {Outside: true}}
+	outsidePolicies  = []Policy{{Network: true, Outside: true}, {Outside: true}, {Network: true, ProxyOnly: true}}
 	loopbackOnly     = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
 	confinedPolicies = []Policy{
 		{EgressOnly: loopbackOnly},
 		{Network: true, EgressOnly: loopbackOnly},
 		{Network: true, Outside: true, EgressOnly: loopbackOnly},
+		{Network: true, ProxyOnly: true, EgressOnly: loopbackOnly},
 	}
 )
 
@@ -832,60 +833,6 @@ func TestInternetFilterAssembles(t *testing.T) {
 	}
 }
 
-// runFilter executes a classic-BPF program over one seccomp_data, for the
-// instructions buildFilter emits, and returns the action it reaches. The
-// argument's halves are laid out little-endian, as on both image targets.
-func runFilter(t *testing.T, prog []sockFilter, d seccompData) uint32 {
-	t.Helper()
-	load := func(off uint32) uint32 {
-		switch {
-		case off == sdNR:
-			return uint32(d.NR)
-		case off == sdArch:
-			return d.Arch
-		case off >= sdArg0 && off < sdArg0+8*uint32(len(d.Args)) && off%4 == 0:
-			arg := d.Args[(off-sdArg0)/8]
-			if (off-sdArg0)%8 == 4 {
-				return uint32(arg >> 32)
-			}
-			return uint32(arg)
-		}
-		t.Fatalf("load from offset %d, which this interpreter does not model", off)
-		return 0
-	}
-	var a uint32
-	for pc := 0; pc < len(prog); {
-		insn := prog[pc]
-		switch insn.Code {
-		case bpfLdAbsW:
-			a = load(insn.K)
-			pc++
-		case bpfAndK:
-			a &= insn.K
-			pc++
-		case bpfJeqK, bpfJgeK, bpfJsetK:
-			taken := a == insn.K
-			switch insn.Code {
-			case bpfJgeK:
-				taken = a >= insn.K
-			case bpfJsetK:
-				taken = a&insn.K != 0
-			}
-			if taken {
-				pc += 1 + int(insn.JT)
-			} else {
-				pc += 1 + int(insn.JF)
-			}
-		case bpfRetK:
-			return insn.K
-		default:
-			t.Fatalf("instruction %d has opcode %#x, which this interpreter does not model", pc, insn.Code)
-		}
-	}
-	t.Fatal("the program ran off its end without a return")
-	return 0
-}
-
 func TestIsolatedScriptFilterVerdicts(t *testing.T) {
 	prog := buildScriptFilter()
 	check := func(nr int, arg uint64, want uint32) {
@@ -906,6 +853,109 @@ func TestIsolatedScriptFilterVerdicts(t *testing.T) {
 	check(unix.SYS_WRITE, 1, seccompRetAllow)
 }
 
+func TestHostSeccompArchMatchesUnix(t *testing.T) {
+	if auditArch == 0 {
+		t.Skip("no seccomp table for this architecture")
+	}
+	if hostSeccompArch.auditArch != auditArch {
+		t.Fatalf("auditArch = %#x, want %#x", hostSeccompArch.auditArch, auditArch)
+	}
+	for name, got := range map[string][2]int{
+		"socket":          {hostSeccompArch.sysSocket, sysSocket},
+		"bind":            {hostSeccompArch.sysBind, sysBind},
+		"listen":          {hostSeccompArch.sysListen, sysListen},
+		"accept":          {hostSeccompArch.sysAccept, sysAccept},
+		"accept4":         {hostSeccompArch.sysAccept4, sysAccept4},
+		"sendto":          {hostSeccompArch.sysSendto, sysSendto},
+		"sendmsg":         {hostSeccompArch.sysSendmsg, sysSendmsg},
+		"sendmmsg":        {hostSeccompArch.sysSendmmsg, sysSendmmsg},
+		"setsockopt":      {hostSeccompArch.sysSetsockopt, sysSetsockopt},
+		"clone":           {hostSeccompArch.sysClone, unix.SYS_CLONE},
+		"prlimit64":       {hostSeccompArch.sysPrlimit64, unix.SYS_PRLIMIT64},
+		"kill":            {hostSeccompArch.sysKill, unix.SYS_KILL},
+		"tkill":           {hostSeccompArch.sysTkill, unix.SYS_TKILL},
+		"tgkill":          {hostSeccompArch.sysTgkill, unix.SYS_TGKILL},
+		"rt_sigqueueinfo": {hostSeccompArch.sysRtSigqueueinfo, unix.SYS_RT_SIGQUEUEINFO},
+		"rt_tgsigqueue":   {hostSeccompArch.sysRtTgsigqueue, unix.SYS_RT_TGSIGQUEUEINFO},
+		"fcntl":           {hostSeccompArch.sysFcntl, unix.SYS_FCNTL},
+		"setpgid":         {hostSeccompArch.sysSetpgid, unix.SYS_SETPGID},
+	} {
+		if got[0] != got[1] {
+			t.Errorf("%s: hostSeccompArch has %d, unix has %d", name, got[0], got[1])
+		}
+	}
+	wantBase := []denial{
+		{nr: unix.SYS_PTRACE},
+		{nr: unix.SYS_PROCESS_VM_READV},
+		{nr: unix.SYS_PROCESS_VM_WRITEV},
+		{nr: unix.SYS_KCMP},
+		{nr: unix.SYS_PIDFD_OPEN},
+		{nr: unix.SYS_PIDFD_GETFD},
+		{nr: unix.SYS_PROCESS_MADVISE},
+		{nr: unix.SYS_PIDFD_SEND_SIGNAL},
+		{nr: unix.SYS_MOUNT},
+		{nr: unix.SYS_UMOUNT2},
+		{nr: unix.SYS_PIVOT_ROOT},
+		{nr: unix.SYS_MOUNT_SETATTR},
+		{nr: unix.SYS_FSOPEN},
+		{nr: unix.SYS_FSCONFIG},
+		{nr: unix.SYS_FSMOUNT},
+		{nr: unix.SYS_MOVE_MOUNT},
+		{nr: unix.SYS_OPEN_TREE},
+		{nr: unix.SYS_OPEN_BY_HANDLE_AT},
+		{nr: unix.SYS_NAME_TO_HANDLE_AT},
+		{nr: unix.SYS_IO_URING_SETUP},
+		{nr: unix.SYS_IO_URING_ENTER},
+		{nr: unix.SYS_IO_URING_REGISTER},
+		{nr: unix.SYS_BPF},
+		{nr: unix.SYS_PERF_EVENT_OPEN},
+		{nr: unix.SYS_INIT_MODULE},
+		{nr: unix.SYS_FINIT_MODULE},
+		{nr: unix.SYS_DELETE_MODULE},
+		{nr: unix.SYS_KEXEC_LOAD},
+		{nr: unix.SYS_KEXEC_FILE_LOAD},
+		{nr: unix.SYS_SETNS},
+		{nr: unix.SYS_UNSHARE},
+		{nr: sysClone3, enosys: true},
+		{nr: unix.SYS_ADD_KEY},
+		{nr: unix.SYS_KEYCTL},
+		{nr: unix.SYS_REQUEST_KEY},
+		{nr: unix.SYS_SWAPON},
+		{nr: unix.SYS_SWAPOFF},
+		{nr: unix.SYS_REBOOT},
+		{nr: unix.SYS_SETTIMEOFDAY},
+		{nr: unix.SYS_CLOCK_SETTIME},
+		{nr: unix.SYS_ACCT},
+		{nr: unix.SYS_QUOTACTL},
+		{nr: unix.SYS_SYSLOG},
+		{nr: unix.SYS_USERFAULTFD},
+		{nr: unix.SYS_PERSONALITY},
+	}
+	if len(hostSeccompArch.baseDenied) < len(wantBase) {
+		t.Fatalf("baseDenied has %d entries, want at least %d", len(hostSeccompArch.baseDenied), len(wantBase))
+	}
+	for i, w := range wantBase {
+		if hostSeccompArch.baseDenied[i] != w {
+			t.Errorf("baseDenied[%d] = %+v, want %+v", i, hostSeccompArch.baseDenied[i], w)
+		}
+	}
+	wantMeta := []int{
+		unix.SYS_FCHMOD, unix.SYS_FCHMODAT, unix.SYS_FCHMODAT2,
+		unix.SYS_FCHOWN, unix.SYS_FCHOWNAT, unix.SYS_UTIMENSAT,
+		unix.SYS_SETXATTR, unix.SYS_LSETXATTR, unix.SYS_FSETXATTR, unix.SYS_SETXATTRAT,
+		unix.SYS_REMOVEXATTR, unix.SYS_LREMOVEXATTR, unix.SYS_FREMOVEXATTR, unix.SYS_REMOVEXATTRAT,
+	}
+	wantMeta = append(wantMeta, archScriptDenied()...)
+	if len(hostSeccompArch.metadataDenied) != len(wantMeta) {
+		t.Fatalf("metadataDenied has %d entries, want %d", len(hostSeccompArch.metadataDenied), len(wantMeta))
+	}
+	for i, w := range wantMeta {
+		if hostSeccompArch.metadataDenied[i] != w {
+			t.Errorf("metadataDenied[%d] = %d, want %d", i, hostSeccompArch.metadataDenied[i], w)
+		}
+	}
+}
+
 // A main filter that cannot be installed is a best-effort degradation only for
 // a body whose promises do not rest on the socket filter stacked over it.
 func TestFilterRequiredWhereTheSocketFilterIsPromised(t *testing.T) {
@@ -921,6 +971,7 @@ func TestFilterRequiredWhereTheSocketFilterIsPromised(t *testing.T) {
 		{"confined egress", Policy{EgressOnly: confined}, true},
 		{"network body", Policy{Network: true}, true},
 		{"outside code", Policy{Outside: true}, true},
+		{"proxy-only", Policy{ProxyOnly: true}, true},
 	} {
 		if got := filterRequired(tc.p); got != tc.want {
 			t.Errorf("%s: filterRequired = %v, want %v", tc.name, got, tc.want)
