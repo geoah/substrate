@@ -9,6 +9,31 @@ import (
 	"github.com/geoah/substrate/internal/testdb"
 )
 
+// The stronger minimum applies only when setting a password. Seed a
+// shorter password under the old minimum and keep its session across boot.
+func TestPasswordOnlyMinimumPreservesExistingSignIns(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, dsn := newService(t, engine.WithInsecureDisableTOTP())
+	name := testdb.Repository(t)
+	const password = "an-eight"
+	old, err := svc.Register(ctx, substrate.RegisterInput{Identity: name, Password: password, SkipTOTP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := engine.DataRootOf(svc)
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	svc = mustReopen(t, dsn, root)
+	if _, token, err := svc.Authenticate(ctx, old.Secret); err != nil || token.Identity != old.Token.Identity {
+		t.Fatalf("existing session: %v", err)
+	}
+	if _, err := svc.Login(ctx, substrate.LoginInput{Identity: name, Password: password}); err != nil {
+		t.Fatalf("existing password: %v", err)
+	}
+}
+
 func TestRequiredTOTPMigrationAndRecovery(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -128,7 +153,10 @@ func TestRequiredTOTPRegistrationSurvivesRestartUntilPasswordChange(t *testing.T
 	ctx := t.Context()
 	svc, dsn := newService(t, engine.WithRequiredTOTP())
 	name := testdb.Repository(t)
-	user, _, token := registerUser(t, svc, name)
+	user, info, token := registerUser(t, svc, name)
+	if err := svc.AcknowledgeRelease(ctx, info.Identity, "0.145.0"); err != nil {
+		t.Fatal(err)
+	}
 	root := engine.DataRootOf(svc)
 	if err := svc.Close(); err != nil {
 		t.Fatal(err)

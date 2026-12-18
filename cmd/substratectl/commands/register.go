@@ -86,7 +86,7 @@ own host (geoah -> geoah.substrate.example.com).`,
 			if door.closed {
 				return errors.New("registration is closed on this server")
 			}
-			if skipTOTP && door.totpRequired {
+			if skipTOTP && door.totpEnrollmentRequired {
 				return errors.New("this server requires a second factor: omit --skip-totp to enroll an authenticator")
 			}
 			if invite == "" && door.inviteRequired {
@@ -116,7 +116,7 @@ own host (geoah -> geoah.substrate.example.com).`,
 			if err != nil {
 				return err
 			}
-			enroll := !skipTOTP && (door.totpEnabled || door.totpRequired)
+			enroll := !skipTOTP && (door.totpRequired || door.totpEnrollmentRequired)
 			if secret == "" && enroll {
 				enrollment, err := cl.registerEnroll(cmd.Context(), registerBeginRequest{
 					InviteCode: invite, Identity: identity,

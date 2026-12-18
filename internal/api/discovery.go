@@ -59,8 +59,10 @@ type discoveryDoc struct {
 type registrationInfo struct {
 	Closed         bool `json:"closed"`
 	InviteRequired bool `json:"inviteRequired"`
-	TOTPEnabled    bool `json:"totpEnabled"`
-	TOTPRequired   bool `json:"totpRequired"`
+	// Older clients use totpRequired to decide whether to ask for a
+	// code on an enrolled account. Keep that independent of enrollment.
+	TOTPRequired           bool `json:"totpRequired"`
+	TOTPEnrollmentRequired bool `json:"totpEnrollmentRequired"`
 	// NameHost is the host a short name is completed under, at a
 	// registration and a rename: the host of SUBSTRATE_PUBLIC_URL, never the
 	// address a request arrived at (decision record 0288). Always present,
@@ -184,11 +186,11 @@ func (h *handler) getDiscovery(w http.ResponseWriter, _ *http.Request) {
 			Authorize: "/oauth/authorize", Token: "/oauth/token",
 		},
 		Registration: registrationInfo{
-			Closed:         h.registrationClosed,
-			InviteRequired: !h.registrationClosed && h.inviteCode != "",
-			TOTPEnabled:    enabled,
-			TOTPRequired:   required,
-			NameHost:       h.names.Host,
+			Closed:                 h.registrationClosed,
+			InviteRequired:         !h.registrationClosed && h.inviteCode != "",
+			TOTPRequired:           enabled,
+			TOTPEnrollmentRequired: required,
+			NameHost:               h.names.Host,
 		},
 	}
 	if h.site != nil {

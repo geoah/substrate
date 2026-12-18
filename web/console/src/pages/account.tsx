@@ -133,14 +133,14 @@ function useIdentityName(): string {
 function useCodeOwed(): boolean {
   // The policy's read is also what doorNamesAPerson follows, and its answer
   // renders this again.
-  const { totpEnabled, totpRequired } = useAuthPolicy()
+  const { totpRequired, totpEnrollmentRequired } = useAuthPolicy()
   const personDoor = doorNamesAPerson()
   const person = useQuery({ ...identityQueryOptions, enabled: personDoor })
   const credential = useQuery({ ...credentialQuery, enabled: !personDoor })
   const secondFactor = personDoor
     ? person.data?.secondFactor
     : credential.data && credential.data.properties.totpRef !== undefined
-  return totpRequired || (totpEnabled && (secondFactor ?? true))
+  return totpEnrollmentRequired || (totpRequired && (secondFactor ?? true))
 }
 
 function describe(err: unknown): string {
@@ -180,7 +180,7 @@ async function copy(value: string) {
 export function AccountRows({ afterName }: { afterName?: ReactNode } = {}) {
   const [repository, setName] = useState(getRepository() ?? "")
   const identity = useIdentityName()
-  const { totpEnabled, totpRequired } = useAuthPolicy()
+  const { totpRequired, totpEnrollmentRequired } = useAuthPolicy()
   const codeOwed = useCodeOwed()
   const signedOut = useSignedOutEverywhere()
   const renameOffered = useRenameOffered()
@@ -258,7 +258,7 @@ export function AccountRows({ afterName }: { afterName?: ReactNode } = {}) {
       <SettingRow
         title="Password"
         description={
-          totpRequired
+          totpEnrollmentRequired
             ? "Changing your password or replacing your authenticator signs you out on every device. Apps and scripts will need new tokens."
             : `Changing it needs your current password${codeOwed ? " and a code" : ""}. Browsers, scripts and apps stay signed in unless you also sign out everywhere.`
         }
@@ -278,14 +278,14 @@ export function AccountRows({ afterName }: { afterName?: ReactNode } = {}) {
             identity={identity}
             codeOwed={codeOwed}
             minimum={
-              totpEnabled && !codeOwed ? MIN_PASSWORD_ONLY : MIN_PASSWORD
+              totpRequired && !codeOwed ? MIN_PASSWORD_ONLY : MIN_PASSWORD
             }
-            mandatory={totpRequired}
+            mandatory={totpEnrollmentRequired}
             onDone={() => setOpen(null)}
           />
         )}
       </SettingRow>
-      {totpEnabled ? (
+      {totpRequired ? (
         <SettingRow
           title="Second factor"
           description={
@@ -313,7 +313,7 @@ export function AccountRows({ afterName }: { afterName?: ReactNode } = {}) {
               identity={identity}
               enabling={!codeOwed}
               onDone={() =>
-                totpRequired ? signedOut(undefined) : setOpen(null)
+                totpEnrollmentRequired ? signedOut(undefined) : setOpen(null)
               }
             />
           )}

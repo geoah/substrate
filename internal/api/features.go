@@ -115,7 +115,7 @@ var featureTable = []feature{
 	// actor record a write links, in place of the actor spellings (decision
 	// 0270). Revision 4: `registration.nameHost`, the host a short name is
 	// completed under (decision 0288). Revision 5: registration.closed and
-	// totpEnabled distinguish optional enrollment from mandatory and disabled.
+	// totpEnrollmentRequired distinguish mandatory enrollment from verification.
 	{name: "discovery", stability: substrate.StabilityStable, revision: 5, surfaces: []string{surfaceREST}, routes: []string{
 		"GET /.well-known/substrate/server.json",
 		"GET /healthz",

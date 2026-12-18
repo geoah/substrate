@@ -143,7 +143,7 @@ func caseAuth(c *C) {
 	c.requiref(status == http.StatusOK, "discovery answered %d: %s", status, raw)
 	c.requiref(disc.Changelog != nil, "discovery publishes no changelog horizon")
 	c.requiref(!disc.Registration.Closed, "this suite needs a server accepting registrations")
-	c.stepf("discovery: inviteRequired=%t, totpEnabled=%t, totpRequired=%t, changelog horizon %d", disc.Registration.InviteRequired, disc.Registration.verifiesCodes(), disc.Registration.TOTPRequired, disc.Changelog.Horizon)
+	c.stepf("discovery: inviteRequired=%t, totpRequired=%t, totpEnrollmentRequired=%t, changelog horizon %d", disc.Registration.InviteRequired, disc.Registration.verifiesCodes(), disc.Registration.mandatory(), disc.Changelog.Horizon)
 
 	// Register. With the factor enforced the suite enrolls a seed and proves
 	// it with a live code, exactly as an authenticator would.

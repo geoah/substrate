@@ -624,8 +624,8 @@ cmd_status() {
 		*'"inviteRequired":true'*) echo "  invite code:   required" ;;
 		esac
 		case "$disc" in
-		*'"totpRequired":true'*) echo "  second factor: required" ;;
-		*'"totpEnabled":true'*) echo "  second factor: optional" ;;
+		*'"totpEnrollmentRequired":true'*) echo "  second factor: required" ;;
+		*'"totpRequired":true'*) echo "  second factor: optional" ;;
 		*'"totpRequired":false'*) echo "  second factor: OFF (repository name + password)" ;;
 		esac
 		urls

@@ -23,8 +23,8 @@ vi.mock("@tanstack/react-router", () => ({
 /** What GET /.well-known/substrate/server.json said about the door; discovery.test.ts covers the fetching. */
 const policy = vi.hoisted(() => ({
   inviteRequired: true,
-  totpEnabled: true,
-  totpRequired: false,
+  totpRequired: true,
+  totpEnrollmentRequired: false,
 }))
 vi.mock("@/lib/api/discovery", () => ({
   useAuthPolicy: () => policy,
@@ -86,8 +86,8 @@ describe("AccountRows", () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
     saveSession("substrate_tok_current", "geoah", "tok-1")
-    policy.totpEnabled = true
-    policy.totpRequired = false
+    policy.totpRequired = true
+    policy.totpEnrollmentRequired = false
   })
 
   afterEach(() => {
@@ -234,7 +234,7 @@ describe("AccountRows", () => {
   })
 
   it("ends the local session after a mandatory TOTP credential change", async () => {
-    policy.totpRequired = true
+    policy.totpEnrollmentRequired = true
     fetchMock.mockResolvedValue(jsonResponse(200, { identity: "geoah" }))
     renderRows()
     const card = within(open("Change…", "Change your password"))
@@ -259,7 +259,7 @@ describe("AccountRows", () => {
   })
 
   it("drops the code field and the re-enrollment where no factor is verified", async () => {
-    policy.totpEnabled = false
+    policy.totpRequired = false
     fetchMock.mockResolvedValue(jsonResponse(200, { identity: "geoah" }))
     renderRows()
     // Nothing to replace, so the re-enrollment is not offered at all.
@@ -312,8 +312,8 @@ describe("a person whose name is not the repository's", () => {
     clearSession()
     // An app's sign-in keeps no name: the person's read says it.
     saveSession("substrate_tok_current", "geoah", "tok-1")
-    policy.totpEnabled = true
-    policy.totpRequired = false
+    policy.totpRequired = true
+    policy.totpEnrollmentRequired = false
   })
 
   afterEach(() => {
@@ -407,8 +407,8 @@ describe("DeleteRepositoryRow", () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
     saveSession("substrate_tok_current", "geoah", "tok-1")
-    policy.totpEnabled = true
-    policy.totpRequired = false
+    policy.totpRequired = true
+    policy.totpEnrollmentRequired = false
   })
 
   afterEach(() => {

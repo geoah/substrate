@@ -33,8 +33,8 @@ const offered = vi.hoisted(() => ({ revision: 5 }))
 vi.mock("@/lib/api/discovery", () => ({
   useAuthPolicy: () => ({
     inviteRequired: true,
-    totpEnabled: true,
-    totpRequired: false,
+    totpRequired: true,
+    totpEnrollmentRequired: false,
     nameHost: "substrate.example.com",
   }),
   discoveryQueryOptions: { queryKey: ["discovery"], queryFn: () => null },

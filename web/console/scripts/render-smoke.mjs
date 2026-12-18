@@ -230,7 +230,7 @@ async function openDoor(origin) {
       "this substrate reads an invite code at the register door; the check registers without one"
     )
   }
-  if ((registration.totpEnabled ?? registration.totpRequired) !== false) {
+  if (registration.totpRequired !== false) {
     throw new Error(
       "this substrate offers a second factor at the register door; the check expects a local server with verification off"
     )

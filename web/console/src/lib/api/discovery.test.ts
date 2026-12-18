@@ -37,8 +37,8 @@ describe("fetchAuthPolicy", () => {
     expect(await fetchAuthPolicy()).toEqual({
       closed: false,
       inviteRequired: false,
-      totpEnabled: false,
       totpRequired: false,
+      totpEnrollmentRequired: false,
     })
     const [url, init] = fetchMock.mock.calls[0]
     expect(url).toBe("/.well-known/substrate/server.json")
@@ -48,12 +48,12 @@ describe("fetchAuthPolicy", () => {
   })
 
   it("distinguishes optional enrollment, mandatory codes and closed registration", async () => {
-    for (const totpRequired of [true, false]) {
+    for (const totpEnrollmentRequired of [true, false]) {
       const registration = {
         closed: true,
         inviteRequired: false,
-        totpEnabled: true,
-        totpRequired,
+        totpRequired: true,
+        totpEnrollmentRequired,
       }
       fetchMock.mockResolvedValueOnce(jsonResponse(200, { registration }))
       expect(await fetchAuthPolicy()).toEqual(registration)
@@ -76,8 +76,8 @@ describe("fetchAuthPolicy", () => {
     expect(await fetchAuthPolicy()).toEqual({
       closed: false,
       inviteRequired: true,
-      totpEnabled: true,
-      totpRequired: false,
+      totpRequired: true,
+      totpEnrollmentRequired: false,
     })
     expect(fetchMock.mock.calls.length).toBe(2)
   })
@@ -89,8 +89,8 @@ describe("fetchAuthPolicy", () => {
     expect(await fetchAuthPolicy()).toEqual({
       closed: false,
       inviteRequired: true,
-      totpEnabled: true,
       totpRequired: true,
+      totpEnrollmentRequired: true,
     })
   })
 
@@ -105,8 +105,8 @@ describe("fetchAuthPolicy", () => {
     expect(await fetchAuthPolicy()).toEqual({
       closed: false,
       inviteRequired: true,
-      totpEnabled: false,
       totpRequired: false,
+      totpEnrollmentRequired: false,
     })
   })
 
@@ -133,8 +133,8 @@ describe("fetchAuthPolicy", () => {
     expect(await fetchAuthPolicy()).toEqual({
       closed: false,
       inviteRequired: true,
-      totpEnabled: true,
       totpRequired: true,
+      totpEnrollmentRequired: true,
     })
     fetchMock.mockResolvedValue(
       jsonResponse(200, {
@@ -144,8 +144,8 @@ describe("fetchAuthPolicy", () => {
     expect(await fetchAuthPolicy()).toEqual({
       closed: false,
       inviteRequired: false,
-      totpEnabled: false,
       totpRequired: false,
+      totpEnrollmentRequired: false,
     })
   })
 })
@@ -177,7 +177,7 @@ describe("fetchDoorFeature", () => {
       fetchDoorFeature("operatorDefaults"),
       fetchDoorFeature("somethingElse"),
     ])
-    expect(policy.totpRequired).toBe(false)
+    expect(policy.totpEnrollmentRequired).toBe(false)
     expect(listed).toBe(true)
     expect(other).toBe(false)
     expect(fetchMock.mock.calls.length).toBe(1)
