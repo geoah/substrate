@@ -679,6 +679,27 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		_, _, err = r.ds.resolveOrCreateVoiceThread(r.person(r.boID, bo), bo, ag, resolvedVoiceConfig{}, substrate.VoiceSessionRequest{ThreadID: thread}, time.UTC)
 		return errRefused(err)
 	},
+	"voice_control.go:SubscribeVoiceControl": func(t *testing.T, r *runsRepository) (bool, string) {
+		r.fail("roles")
+		defer r.heal()
+		_, cancel, err := r.ds.SubscribeVoiceControl(r.adaCtx(), substrate.ActorPerson, "")
+		if cancel != nil {
+			cancel()
+		}
+		return errRefused(err)
+	},
+	"voice_control.go:canObserveVoiceControlEvent": func(t *testing.T, r *runsRepository) (bool, string) {
+		thread := r.staged(t, "scribe", fakeTurn{content: "first."})
+		ev := substrate.VoiceControlEvent{Type: "proactive.prompt", ThreadID: thread, Agent: r.pkg + "/scribe"}
+		bo := substrate.PersonActor(r.boID)
+		boCtx := r.person(r.boID, bo)
+		if !r.ds.canObserveVoiceControlEvent(boCtx, bo, false, false, ev) {
+			return false, "baseline event unexpectedly refused with healthy rules"
+		}
+		r.fail("roles")
+		defer r.heal()
+		return !r.ds.canObserveVoiceControlEvent(boCtx, bo, false, false, ev), "observed voice control event with roles unread"
+	},
 }
 
 func pinnedRefused(t *testing.T, r *runsRepository) (bool, string) {

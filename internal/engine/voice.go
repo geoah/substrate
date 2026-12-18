@@ -357,16 +357,14 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 		return nil, fmt.Errorf("%w: agent %s does not declare voice configuration", substrate.ErrValidation, ag.Identity())
 	}
 
-	if actor == "" {
-		actor = substrate.ActorPerson
-	}
-	personActor := substrate.OnBehalfOfFrom(ctx)
-	if personActor == "" {
-		if substrate.IsPerson(actor) || actor == substrate.ActorPerson {
-			personActor = ds.personActorFor(ctx, actor)
-		} else {
-			personActor = actor
+	callerActor, onBehalfOf := ds.resolveVoiceActors(ctx, actor)
+	isAdmin := false
+	if substrate.IsPerson(callerActor) {
+		roles, rerr := ds.rolesIn(ctx, ds.db, callerActor)
+		if rerr != nil {
+			return nil, rerr
 		}
+		isAdmin = roles.Admin()
 	}
 
 	loc, tzName, err := ds.resolveVoiceLocation(ctx, req.Timezone)
@@ -414,11 +412,11 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 	}
 
 	writeCtx := substrate.WithoutScopes(ctx)
-	if personActor != "" && (substrate.IsPerson(personActor) || personActor == substrate.ActorPerson) {
-		writeCtx = substrate.WithOnBehalfOf(writeCtx, personActor)
+	if onBehalfOf != "" {
+		writeCtx = substrate.WithOnBehalfOf(writeCtx, onBehalfOf)
 	}
 
-	threadID, resumed, err := ds.resolveOrCreateVoiceThread(writeCtx, actor, ag, vcfg, req, loc)
+	threadID, resumed, err := ds.resolveOrCreateVoiceThread(writeCtx, callerActor, ag, vcfg, req, loc)
 	if err != nil {
 		settleReservation(0)
 		return nil, err
@@ -524,7 +522,9 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 		ds:              ds,
 		ag:              ag,
 		vcfg:            vcfg,
-		personActor:     personActor,
+		callerActor:     callerActor,
+		onBehalfOf:      onBehalfOf,
+		isAdmin:         isAdmin,
 		agentActor:      substrate.Actor(ag.Actor()),
 		threadID:        threadID,
 		sessionID:       sessionID,
@@ -577,7 +577,9 @@ type voiceSession struct {
 	ds          *dataset
 	ag          *vocabulary.Agent
 	vcfg        resolvedVoiceConfig
-	personActor substrate.Actor
+	callerActor substrate.Actor
+	onBehalfOf  substrate.Actor
+	isAdmin     bool
 	agentActor  substrate.Actor
 	threadID    string
 	sessionID   string
@@ -752,7 +754,7 @@ func (vs *voiceSession) SendControl(msg map[string]any) error {
 		}
 		var state string
 		if kind == vocabulary.KindLLMApproval {
-			if err := vs.ds.decideApprovalFromVoice(vs.sessionCtx, vs.personActor, id, approve); err != nil {
+			if err := vs.ds.decideApprovalFromVoice(vs.sessionCtx, vs.callerActor, id, approve); err != nil {
 				return err
 			}
 			state = approvalDenied
@@ -766,7 +768,7 @@ func (vs *voiceSession) SendControl(msg map[string]any) error {
 			}
 			var resolved bool
 			var err error
-			state, resolved, err = vs.ds.resolveInteractionFromVoice(vs.sessionCtx, vs.personActor, id, utter)
+			state, resolved, err = vs.ds.resolveInteractionFromVoice(vs.sessionCtx, vs.callerActor, id, utter)
 			if err != nil {
 				return err
 			}
@@ -1125,7 +1127,7 @@ func (vs *voiceSession) flushUserTurnLocked() {
 }
 
 func (vs *voiceSession) saveUserTurn(text, modality string, target pendingVoiceItem) {
-	msgID, err := vs.persistVoiceMessage(vs.personActor, roleUserName, text, modality, 0, false, nil)
+	msgID, err := vs.persistVoiceMessage(vs.callerActor, roleUserName, text, modality, 0, false, nil)
 	if err != nil {
 		// A handoff must never run against an older unanswered question.
 		vs.emitClientJSON(map[string]any{"type": "error", "fatal": true, "message": "Could not save voice transcript: " + err.Error()})
@@ -1146,7 +1148,7 @@ func (vs *voiceSession) saveUserTurn(text, modality string, target pendingVoiceI
 		return
 	}
 	// Deterministic server-side spoken confirmation check.
-	if item, state, ok, err := vs.ds.resolveFromUtterance(vs.sessionCtx, vs.personActor, vs.gate, target, text); err == nil && ok {
+	if item, state, ok, err := vs.ds.resolveFromUtterance(vs.sessionCtx, vs.callerActor, vs.gate, target, text); err == nil && ok {
 		_ = vs.alreadyNotified("resolved:" + item.id)
 		vs.emitClientJSON(map[string]any{
 			"type": "approval.resolved",
@@ -1240,8 +1242,8 @@ func (vs *voiceSession) persistVoiceMessage(writer substrate.Actor, role, conten
 	}
 	threadPath := vocabulary.RecordPath(typeThread, vs.threadID)
 	txCtx := substrate.WithoutScopes(ctx)
-	if vs.personActor != "" {
-		txCtx = substrate.WithOnBehalfOf(txCtx, vs.personActor)
+	if vs.onBehalfOf != "" {
+		txCtx = substrate.WithOnBehalfOf(txCtx, vs.onBehalfOf)
 	}
 	err = vs.ds.runRecordTx(txCtx, writer, exemptConversation, func(t *txn) error {
 		turn, err := t.nextThreadTurn(vs.threadID)
@@ -1333,21 +1335,53 @@ func (ds *dataset) resolveOrCreateVoiceThread(ctx context.Context, actor substra
 		resumed = true
 
 	case !req.NewThread:
-		var foundID string
-		err := ds.db.QueryRowContext(ctx, `
-			SELECT id FROM records
-			 WHERE kind = $1 AND deleted_at IS NULL
-			   AND props->'agent'->>'ref' = $2
-			   AND props->>'mode' = $3
-			   AND props->>'voiceDate' = $4
-			 ORDER BY created_at DESC, id DESC LIMIT 1`,
-			typeThread, agentPath, agentModeChat, voiceDate).Scan(&foundID)
-		if err == nil && foundID != "" {
-			if merr := ds.mayContinue(ctx, actor, foundID, false); merr == nil {
-				threadID = foundID
-				resumed = true
-			} else if !errors.Is(merr, substrate.ErrForbidden) {
-				return "", false, merr
+		var matchHeld func(held storedHolders) (bool, error)
+		var personPath string
+		switch {
+		case substrate.IsPerson(actor):
+			personPath = vocabulary.RecordPath(kindActor, actorID(actor))
+			matchHeld = func(held storedHolders) (bool, error) {
+				hasApp, herr := ds.threadHasAppToken(ctx, held)
+				return !hasApp, herr
+			}
+		case substrate.IsAppActor(actor):
+			tokID := substrate.PrincipalFrom(ctx)
+			behalf := substrate.OnBehalfOfFrom(ctx)
+			if tokID != "" && substrate.IsPerson(behalf) {
+				personPath = vocabulary.RecordPath(kindActor, actorID(ds.personActorFor(ctx, behalf)))
+				matchHeld = func(held storedHolders) (bool, error) {
+					return slices.Contains(held.tokens, tokID), nil
+				}
+			}
+		}
+		if matchHeld != nil {
+			cands, qerr := ds.loadDailyVoiceThreadCandidates(ctx, agentPath, voiceDate, personPath)
+			if qerr != nil {
+				return "", false, qerr
+			}
+			for _, c := range cands {
+				var heldVal any
+				if len(c.held) == 0 || json.Unmarshal(c.held, &heldVal) != nil {
+					continue
+				}
+				held, ok := storedHoldersOf(heldVal)
+				if !ok {
+					continue
+				}
+				matched, merr := matchHeld(held)
+				if merr != nil {
+					return "", false, merr
+				}
+				if !matched {
+					continue
+				}
+				if cerr := ds.mayContinue(ctx, actor, c.id, false); cerr == nil {
+					threadID = c.id
+					resumed = true
+					break
+				} else if !errors.Is(cerr, substrate.ErrForbidden) {
+					return "", false, cerr
+				}
 			}
 		}
 	}
@@ -1374,24 +1408,27 @@ func (ds *dataset) resolveOrCreateVoiceThread(ctx context.Context, actor substra
 	if err != nil {
 		return "", false, err
 	}
+	newProps := map[string]any{
+		"agent":        ag.Identity(),
+		"provider":     primaryProv,
+		"model":        primaryModel,
+		"liveProvider": vcfg.providerID,
+		"liveModel":    vcfg.model,
+		"liveVoice":    vcfg.voice,
+		"mode":         agentModeChat,
+		"status":       threadOK,
+		"subject":      "Voice · " + voiceDate,
+		"agentDepth":   0,
+		"startedAt":    now.UTC().Format(time.RFC3339Nano),
+	}
+	if substrate.IsPerson(actor) || (substrate.IsAppActor(actor) && substrate.PrincipalFrom(ctx) != "") {
+		newProps["voiceDate"] = voiceDate
+	}
 	err = ds.runRecordTx(ctx, substrate.Actor(ag.Actor()), exemptConversation, func(t *txn) error {
 		_, err := t.put(substrate.PutInput{
-			Kind: typeThread,
-			ID:   id,
-			Properties: map[string]any{
-				"agent":        ag.Identity(),
-				"provider":     primaryProv,
-				"model":        primaryModel,
-				"liveProvider": vcfg.providerID,
-				"liveModel":    vcfg.model,
-				"liveVoice":    vcfg.voice,
-				"voiceDate":    voiceDate,
-				"mode":         agentModeChat,
-				"status":       threadOK,
-				"subject":      "Voice · " + voiceDate,
-				"agentDepth":   0,
-				"startedAt":    now.UTC().Format(time.RFC3339Nano),
-			},
+			Kind:       typeThread,
+			ID:         id,
+			Properties: newProps,
 		})
 		return err
 	})
@@ -1399,6 +1436,101 @@ func (ds *dataset) resolveOrCreateVoiceThread(ctx context.Context, actor substra
 		return "", false, err
 	}
 	return id, false, nil
+}
+
+// resolveVoiceActors preserves the authenticated caller actor (keeping
+// app:<host> for app tokens and resolving ActorPerson via IdentityFrom(ctx)
+// for members) and separately resolves the authorizing person actor (if any)
+// for onBehalfOf.
+func (ds *dataset) resolveVoiceActors(ctx context.Context, actor substrate.Actor) (caller, onBehalfOf substrate.Actor) {
+	if actor == "" {
+		actor = substrate.ActorPerson
+	}
+	caller = actor
+	if substrate.IsPerson(caller) {
+		caller = ds.personActorFor(ctx, caller)
+		return caller, caller
+	}
+	if behalf := substrate.OnBehalfOfFrom(ctx); substrate.IsPerson(behalf) {
+		onBehalfOf = ds.personActorFor(ctx, behalf)
+	} else if substrate.IdentityFrom(ctx) != "" {
+		onBehalfOf = ds.personActorFor(ctx, substrate.ActorPerson)
+	}
+	return caller, onBehalfOf
+}
+
+type voiceThreadCand struct {
+	id   string
+	held []byte
+}
+
+func (ds *dataset) loadDailyVoiceThreadCandidates(ctx context.Context, agentPath, voiceDate, personPath string) ([]voiceThreadCand, error) {
+	rows, err := ds.db.QueryContext(ctx, `
+		SELECT id, props->'heldTo' FROM records
+		 WHERE kind = $1 AND deleted_at IS NULL
+		   AND props->'agent'->>'ref' = $2
+		   AND props->>'mode' = $3
+		   AND props->>'voiceDate' = $4
+		   AND props->'heldTo'->'onBehalfOf'->>'ref' = $5
+		 ORDER BY created_at DESC, id DESC`,
+		typeThread, agentPath, agentModeChat, voiceDate, personPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var cands []voiceThreadCand
+	for rows.Next() {
+		var c voiceThreadCand
+		if err := rows.Scan(&c.id, &c.held); err != nil {
+			return nil, err
+		}
+		cands = append(cands, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return cands, nil
+}
+
+func (ds *dataset) threadHasAppToken(ctx context.Context, held storedHolders) (bool, error) {
+	if len(held.tokens) == 0 {
+		return false, nil
+	}
+	rows, err := ds.db.QueryContext(ctx,
+		`SELECT id, props FROM records WHERE kind = $1 AND id = ANY($2::text[])`,
+		kindToken, held.tokens)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	found := make(map[string]bool, len(held.tokens))
+	for rows.Next() {
+		var id string
+		var raw []byte
+		if err := rows.Scan(&id, &raw); err != nil {
+			return false, err
+		}
+		found[id] = true
+		var props struct {
+			ClientID string   `json:"clientId"`
+			Scopes   []string `json:"scopes"`
+		}
+		if err := json.Unmarshal(raw, &props); err != nil {
+			return false, err
+		}
+		if props.ClientID != "" || len(props.Scopes) > 0 {
+			return true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	for _, id := range held.tokens {
+		if !found[id] {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (ds *dataset) resolvePrimaryProviderModel(ctx context.Context, ag *vocabulary.Agent, vcfg resolvedVoiceConfig) (string, string) {

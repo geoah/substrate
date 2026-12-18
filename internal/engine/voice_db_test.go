@@ -1378,3 +1378,513 @@ func TestVoiceOperatorLimitUsesTheVoiceKey(t *testing.T) {
 		t.Fatalf("own voice key left %d operator reservations", n)
 	}
 }
+
+type voiceRolesFixture struct {
+	*rolesRepository
+	fake      *fakeLLM
+	pkg, note string
+}
+
+func newVoiceRolesFixture(t *testing.T) *voiceRolesFixture {
+	t.Helper()
+	ctx := context.Background()
+	rr := newRolesRepository(t)
+	ds := rr.ds
+	fake := newFakeLLM(t)
+	ds.mu.Lock()
+	ds.skipThreadTitles = true
+	ds.mu.Unlock()
+	if _, err := ds.Put(rr.as(rr.adaID), substrate.ActorPerson, substrate.PutInput{
+		Kind:       typeProvider,
+		ID:         "runsllm",
+		Properties: map[string]any{"wire": "openai", "baseURL": fake.srv.URL, "apiKey": "row-key-runsllm"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pkg := ds.Repository().Authority + "/voiceroles"
+	note := pkg + "/note"
+	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
+		vocabulary.PackageManifest(pkg, 0),
+		vocabulary.KindManifest(pkg, map[string]any{"singular": "note"}, map[string]any{
+			"properties": map[string]any{"name": map[string]any{"type": "string"}},
+		}),
+		vocabulary.AgentManifest(pkg, "scribe", map[string]any{
+			"description": "scribe under test",
+			"prompt":      "You are scribe.",
+			"provider":    "runsllm",
+			"model":       "scribe",
+			"tools": []any{
+				map[string]any{"function": vocabulary.HostFunctionQuery},
+				map[string]any{"function": vocabulary.HostFunctionWrite},
+				map[string]any{"function": vocabulary.HostFunctionAsk},
+			},
+			"permissions": map[string]any{
+				"reads":  map[string]any{"kinds": []any{note}},
+				"writes": []any{note, vocabulary.KindLLMInteraction},
+			},
+		}),
+		vocabulary.AgentManifest(pkg, "keeper", map[string]any{
+			"description": "keeper under test",
+			"prompt":      "You are keeper.",
+			"provider":    "runsllm",
+			"model":       "keeper",
+			"tools":       []any{map[string]any{"function": vocabulary.HostFunctionAsk}},
+			"permissions": map[string]any{
+				"reads":  map[string]any{"kinds": []any{typeProvider}},
+				"writes": []any{vocabulary.KindLLMInteraction},
+			},
+		}),
+	}); err != nil {
+		t.Fatalf("install voice roles package: %v", err)
+	}
+	return &voiceRolesFixture{rolesRepository: rr, fake: fake, pkg: pkg, note: note}
+}
+
+func (f *voiceRolesFixture) app(t *testing.T, client string, scopes ...string) (substrate.Actor, context.Context, string) {
+	t.Helper()
+	info, _, err := f.ds.MintToken(f.as(f.adaID), substrate.MintTokenInput{
+		Label: client, Scopes: scopes, ClientID: "https://" + client + "/client.json", ClientName: client,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := substrate.WithPrincipal(substrate.WithOnBehalfOf(f.as(f.adaID), substrate.ActorPerson), info.ID)
+	return substrate.Actor("app:" + client), ctx, info.ID
+}
+
+func (f *voiceRolesFixture) person(identity string, key substrate.Actor) context.Context {
+	return substrate.WithOnBehalfOf(f.as(identity), key)
+}
+
+func (f *voiceRolesFixture) chat(t *testing.T, ctx context.Context, actor substrate.Actor, agent, thread string, script ...fakeTurn) (string, []map[string]any) {
+	t.Helper()
+	f.fake.script(agent, script...)
+	res, err := f.ds.ChatAgent(ctx, actor, f.pkg+"/"+agent, substrate.ChatInput{Message: "go", Thread: thread}, nil)
+	if err != nil {
+		t.Fatalf("chat with %s: %v", agent, err)
+	}
+	return res.Thread, toolRows(t, f.ds, res.Thread)
+}
+
+func TestVoiceControlIdentityAndAuthorization(t *testing.T) {
+	r := newVoiceRolesFixture(t)
+	ctx := context.Background()
+
+	voicePkg := r.ds.Repository().Authority + "/voicectrl"
+	if _, err := r.ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
+		vocabulary.PackageManifest(voicePkg, 0),
+		vocabulary.AgentManifest(voicePkg, "voiceag", map[string]any{
+			"description": "Voice control test agent",
+			"prompt":      "You are voiceag.",
+			"provider":    "runsllm",
+			"model":       "voiceag",
+			"permissions": map[string]any{
+				"reads":  map[string]any{"kinds": []any{r.note}},
+				"writes": []any{r.note, vocabulary.KindLLMInteraction},
+			},
+			"voice": map[string]any{
+				"provider": "gemini",
+				"mode":     "dualbrain",
+			},
+		}),
+	}); err != nil {
+		t.Fatalf("install voice control package: %v", err)
+	}
+
+	adaHTTP := substrate.WithOnBehalfOf(r.as(r.adaID), substrate.ActorPerson)
+	boHTTP := substrate.WithOnBehalfOf(r.as(r.boID), substrate.ActorPerson)
+	appActor, appHTTP, _ := r.app(t, "voiceapp.example.org", "agents:"+voicePkg+"/voiceag", "read:"+r.note)
+
+	thrVoiceAda, _ := r.chat(t, r.person(r.adaID, substrate.ActorPerson), substrate.ActorPerson, "scribe", "", fakeTurn{content: "ada scribe"})
+	thrScribeBo, _ := r.chat(t, r.person(r.boID, substrate.PersonActor(r.boID)), substrate.PersonActor(r.boID), "scribe", "", fakeTurn{content: "bo scribe"})
+	r.fake.script("voiceag", fakeTurn{content: "ada voiceag"})
+	voiceRes, err := r.ds.ChatAgent(r.person(r.adaID, substrate.ActorPerson), substrate.ActorPerson, voicePkg+"/voiceag", substrate.ChatInput{Message: "hi"}, nil)
+	if err != nil {
+		t.Fatalf("chat voiceag: %v", err)
+	}
+	thrVoiceAgAda := voiceRes.Thread
+
+	// Also build a keeper thread held to Bo so we verify non-admin role filtering on agent reads.
+	boKeeperThr := fid("bo-keeper-thr")
+	if err := r.ds.inTx(r.person(r.boID, substrate.PersonActor(r.boID)), substrate.ActorSystem, true, func(tx *txn) error {
+		_, err := tx.put(substrate.PutInput{
+			Kind: typeThread,
+			ID:   boKeeperThr,
+			Properties: map[string]any{
+				"agent":      r.pkg + "/keeper",
+				"provider":   "runsllm",
+				"model":      "keeper",
+				"mode":       agentModeChat,
+				"status":     threadOK,
+				"agentDepth": 0,
+				"startedAt":  nowUTC().Format(time.RFC3339Nano),
+				"heldTo":     map[string]any{"onBehalfOf": vocabulary.ActorRef(actorID(substrate.PersonActor(r.boID)))},
+			},
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("put bo keeper thread: %v", err)
+	}
+
+	adaCh, adaCancel, err := r.ds.SubscribeVoiceControl(adaHTTP, substrate.ActorPerson, "dev-ada")
+	if err != nil {
+		t.Fatalf("ada SubscribeVoiceControl: %v", err)
+	}
+	defer adaCancel()
+
+	boCh, boCancel, err := r.ds.SubscribeVoiceControl(boHTTP, substrate.ActorPerson, "dev-bo")
+	if err != nil {
+		t.Fatalf("bo SubscribeVoiceControl: %v", err)
+	}
+	defer boCancel()
+
+	appCh, appCancel, err := r.ds.SubscribeVoiceControl(appHTTP, appActor, "dev-app")
+	if err != nil {
+		t.Fatalf("app SubscribeVoiceControl: %v", err)
+	}
+	defer appCancel()
+
+	adaActorID := actorID(substrate.ActorPerson)
+	boActorID := actorID(substrate.PersonActor(r.boID))
+
+	// 1. Event for Ada on scribe: Ada receives it; Bo (different person) and App (scribe not in scope) must NOT.
+	r.ds.svc.voiceHub.publishPushSignal(substrate.PushSignal{
+		Repository: r.repo,
+		Kind:       substrate.PushRaised,
+		Thread:     thrVoiceAda,
+		Agent:      r.pkg + "/scribe",
+		Person:     adaActorID,
+		Item:       substrate.PushItem{Kind: vocabulary.KindLLMApproval, ID: "appr-ada-scribe", Version: 1},
+		At:         nowUTC(),
+	})
+
+	// 2. Unowned automation event (Person == ""): only admin Ada receives it; non-admin Bo and App must NOT.
+	r.ds.svc.voiceHub.publishPushSignal(substrate.PushSignal{
+		Repository: r.repo,
+		Kind:       substrate.PushRaised,
+		Thread:     thrVoiceAgAda,
+		Agent:      voicePkg + "/voiceag",
+		Person:     "",
+		Item:       substrate.PushItem{Kind: vocabulary.KindLLMApproval, ID: "appr-unowned", Version: 1},
+		At:         nowUTC(),
+	})
+
+	// 3. Event for Ada on voiceag (in app's agents: scope): both Ada and App receive it; Bo must NOT.
+	r.ds.svc.voiceHub.publishPushSignal(substrate.PushSignal{
+		Repository: r.repo,
+		Kind:       substrate.PushRaised,
+		Thread:     thrVoiceAgAda,
+		Agent:      voicePkg + "/voiceag",
+		Person:     adaActorID,
+		Item:       substrate.PushItem{Kind: vocabulary.KindLLMApproval, ID: "appr-ada-voiceag", Version: 1},
+		At:         nowUTC(),
+	})
+
+	// 4. Event for Bo on keeper (keeper reads control kind typeProvider, outside editor's role): Bo must NOT receive it.
+	r.ds.svc.voiceHub.publishPushSignal(substrate.PushSignal{
+		Repository: r.repo,
+		Kind:       substrate.PushRaised,
+		Thread:     boKeeperThr,
+		Agent:      r.pkg + "/keeper",
+		Person:     boActorID,
+		Item:       substrate.PushItem{Kind: vocabulary.KindLLMApproval, ID: "appr-bo-keeper", Version: 1},
+		At:         nowUTC(),
+	})
+
+	// 5. Event for Bo on scribe (covered by Bo's editor role): Bo receives it; Ada and App must NOT.
+	r.ds.svc.voiceHub.publishPushSignal(substrate.PushSignal{
+		Repository: r.repo,
+		Kind:       substrate.PushRaised,
+		Thread:     thrScribeBo,
+		Agent:      r.pkg + "/scribe",
+		Person:     boActorID,
+		Item:       substrate.PushItem{Kind: vocabulary.KindLLMApproval, ID: "appr-bo-scribe", Version: 1},
+		At:         nowUTC(),
+	})
+
+	collectIDs := func(ch <-chan substrate.VoiceControlEvent, wantCount int) []string {
+		t.Helper()
+		var got []string
+		deadline := time.After(2 * time.Second)
+		for len(got) < wantCount {
+			select {
+			case ev := <-ch:
+				got = append(got, ev.ID)
+			case <-deadline:
+				t.Fatalf("timed out waiting for %d events, got %v", wantCount, got)
+			}
+		}
+		select {
+		case extra := <-ch:
+			t.Fatalf("unexpected extra event %+v (already got %v)", extra, got)
+		case <-time.After(100 * time.Millisecond):
+		}
+		return got
+	}
+
+	adaIDs := collectIDs(adaCh, 3)
+	if !strings.Contains(strings.Join(adaIDs, ","), "appr-ada-scribe") ||
+		!strings.Contains(strings.Join(adaIDs, ","), "appr-unowned") ||
+		!strings.Contains(strings.Join(adaIDs, ","), "appr-ada-voiceag") {
+		t.Fatalf("ada got unexpected events: %v", adaIDs)
+	}
+	boIDs := collectIDs(boCh, 1)
+	if len(boIDs) != 1 || boIDs[0] != "appr-bo-scribe" {
+		t.Fatalf("bo got %v, want [appr-bo-scribe]", boIDs)
+	}
+	appIDs := collectIDs(appCh, 1)
+	if len(appIDs) != 1 || appIDs[0] != "appr-ada-voiceag" {
+		t.Fatalf("app got %v, want [appr-ada-voiceag]", appIDs)
+	}
+}
+
+func TestVoiceSessionPreservesAppActorAndIsolatesDailyThreads(t *testing.T) {
+	var sessionsMu sync.Mutex
+	var lastSession *fakeLiveSession
+	dialer := func(_ context.Context, cfg live.Config) (live.Session, error) {
+		fs := newFakeLiveSession(cfg)
+		sessionsMu.Lock()
+		lastSession = fs
+		sessionsMu.Unlock()
+		return fs, nil
+	}
+	latestSession := func() *fakeLiveSession {
+		sessionsMu.Lock()
+		defer sessionsMu.Unlock()
+		return lastSession
+	}
+
+	r := newVoiceRolesFixture(t)
+	r.ds.svc.testLiveDialer = dialer
+	ctx := context.Background()
+
+	if _, err := r.ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+		Kind:       typeProvider,
+		ID:         "gemini",
+		Properties: map[string]any{"wire": "openai", "baseURL": "https://generativelanguage.googleapis.com/v1beta/openai", "apiKey": "owner-gemini-key"},
+	}); err != nil {
+		t.Fatalf("put gemini provider: %v", err)
+	}
+
+	voicePkg := r.ds.Repository().Authority + "/voicesess"
+	voiceAgent := voicePkg + "/voiceag"
+	if _, err := r.ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
+		vocabulary.PackageManifest(voicePkg, 0),
+		vocabulary.AgentManifest(voicePkg, "voiceag", map[string]any{
+			"description": "Voice session test agent",
+			"prompt":      "You are voiceag.",
+			"provider":    "runsllm",
+			"model":       "voiceag",
+			"permissions": map[string]any{
+				"reads":  map[string]any{"kinds": []any{r.note}},
+				"writes": []any{r.note, vocabulary.KindLLMInteraction},
+			},
+			"voice": map[string]any{
+				"provider": "gemini",
+				"mode":     "dualbrain",
+			},
+		}),
+	}); err != nil {
+		t.Fatalf("install voice session package: %v", err)
+	}
+
+	adaHTTP := substrate.WithOnBehalfOf(r.as(r.adaID), substrate.ActorPerson)
+	boHTTP := substrate.WithOnBehalfOf(r.as(r.boID), substrate.ActorPerson)
+	appActor, appHTTP, appTokID := r.app(t, "voiceclient.example.org", "agents:"+voiceAgent, "read:"+r.note)
+
+	changelogEntryActor := func(kind, id string) (actor, onBehalf string) {
+		t.Helper()
+		if err := r.ds.db.QueryRowContext(ctx,
+			`SELECT actor, on_behalf_of FROM changelog WHERE kind = $1 AND record_id = $2 ORDER BY seq LIMIT 1`,
+			kind, id).Scan(&actor, &onBehalf); err != nil {
+			t.Fatalf("query changelog for %s/%s: %v", kind, id, err)
+		}
+		return actor, onBehalf
+	}
+
+	// 1. Owner Ada opens daily voice session.
+	sAda, err := r.ds.OpenVoiceSession(adaHTTP, substrate.ActorPerson, voiceAgent, substrate.VoiceSessionRequest{})
+	if err != nil {
+		t.Fatalf("ada OpenVoiceSession: %v", err)
+	}
+	tAda := sAda.Ready().ThreadID
+	if sAda.Ready().Resumed {
+		t.Fatal("ada initial session should not be resumed")
+	}
+	_ = sAda.Close()
+
+	// 2. Non-admin member Bo (with HTTP-shaped OnBehalfOf=ActorPerson, Identity=boID) opens daily voice session.
+	// Must get a distinct thread and attribute Bo's messages to PersonActor(boID).
+	sBo, err := r.ds.OpenVoiceSession(boHTTP, substrate.ActorPerson, voiceAgent, substrate.VoiceSessionRequest{})
+	if err != nil {
+		t.Fatalf("bo OpenVoiceSession: %v", err)
+	}
+	tBo := sBo.Ready().ThreadID
+	if sBo.Ready().Resumed || tBo == tAda {
+		t.Fatalf("bo hijacked or resumed ada daily thread: tBo=%s tAda=%s resumed=%v", tBo, tAda, sBo.Ready().Resumed)
+	}
+	upBo := latestSession()
+	upBo.push(live.Event{Kind: live.EventInputTranscript, Text: "Hello from Bo", Final: true})
+	upBo.push(live.Event{Kind: live.EventTurnComplete})
+	boEvs := readClientEventsUntil(t, sBo.Events(), 3*time.Second, func(ev map[string]any) bool {
+		return ev["type"] == "transcript.user" && ev["final"] == true
+	})
+	var boMsgID string
+	for _, ev := range boEvs {
+		if ev["type"] == "transcript.user" && ev["final"] == true {
+			boMsgID, _ = ev["messageId"].(string)
+		}
+	}
+	if boMsgID == "" {
+		t.Fatal("missing bo user messageId")
+	}
+	if gotActor, _ := changelogEntryActor(typeMessage, boMsgID); gotActor != actorID(substrate.PersonActor(r.boID)) {
+		t.Fatalf("bo message actor = %q, want %q", gotActor, actorID(substrate.PersonActor(r.boID)))
+	}
+	_ = sBo.Close()
+
+	// 3. Scoped app opens daily voice session without ThreadID.
+	// Must NOT hijack Ada's daily thread and must attribute user turns to app:<host>.
+	sApp, err := r.ds.OpenVoiceSession(appHTTP, appActor, voiceAgent, substrate.VoiceSessionRequest{})
+	if err != nil {
+		t.Fatalf("app OpenVoiceSession: %v", err)
+	}
+	defer func() { _ = sApp.Close() }()
+	tApp := sApp.Ready().ThreadID
+	if sApp.Ready().Resumed || tApp == tAda || tApp == tBo {
+		t.Fatalf("app hijacked personal daily thread: tApp=%s tAda=%s tBo=%s resumed=%v", tApp, tAda, tBo, sApp.Ready().Resumed)
+	}
+	upApp := latestSession()
+	upApp.push(live.Event{Kind: live.EventInputTranscript, Text: "Hello from app", Final: true})
+	upApp.push(live.Event{Kind: live.EventTurnComplete})
+	appEvs := readClientEventsUntil(t, sApp.Events(), 3*time.Second, func(ev map[string]any) bool {
+		return ev["type"] == "transcript.user" && ev["final"] == true
+	})
+	var appMsgID string
+	for _, ev := range appEvs {
+		if ev["type"] == "transcript.user" && ev["final"] == true {
+			appMsgID, _ = ev["messageId"].(string)
+		}
+	}
+	if appMsgID == "" {
+		t.Fatal("missing app user messageId")
+	}
+	gotAppActor, gotOnBehalf := changelogEntryActor(typeMessage, appMsgID)
+	if gotAppActor != actorID(appActor) {
+		t.Fatalf("app message actor = %q, want %q (not person %q)", gotAppActor, actorID(appActor), actorID(substrate.ActorPerson))
+	}
+	if gotOnBehalf != actorID(substrate.ActorPerson) {
+		t.Fatalf("app message onBehalfOf = %q, want %q", gotOnBehalf, actorID(substrate.ActorPerson))
+	}
+
+	// 4. Scoped app cannot resolve approvals or interactions via voice control (must not impersonate person).
+	voiceAg, err := r.ds.registry().ResolveAgent(voiceAgent)
+	if err != nil {
+		t.Fatalf("resolve voiceag: %v", err)
+	}
+	threadPath := vocabulary.RecordPath(typeThread, tApp)
+	holdCtx := substrate.WithPrincipal(substrate.WithOnBehalfOf(ctx, substrate.ActorPerson), appTokID)
+	if err := r.ds.runRecordTx(holdCtx, substrate.Actor(voiceAg.Actor()), exemptConversation, func(tx *txn) error {
+		tx.approvalLoop = true
+		_, err := tx.put(substrate.PutInput{
+			Kind: vocabulary.KindLLMApproval,
+			ID:   "app-appr-1",
+			Properties: map[string]any{
+				msgRelThread: threadPath,
+				"agent":      vocabulary.RecordPath(kindAgent, voiceAgent),
+				"function":   vocabulary.RecordPath(kindFunction, vocabulary.HostFunctionWrite),
+				"tool":       "write",
+				"toolCallId": "tc-app-1",
+				"arguments":  map[string]any{"action": "put", "kind": r.note, "properties": map[string]any{"name": "x"}},
+			},
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("land app approval: %v", err)
+	}
+	if err := r.ds.runRecordTx(holdCtx, substrate.Actor(voiceAg.Actor()), exemptAsk, func(tx *txn) error {
+		tx.interactionThread = true
+		_, err := tx.put(substrate.PutInput{
+			Kind: vocabulary.KindLLMInteraction,
+			ID:   "app-inter-1",
+			Properties: map[string]any{
+				msgRelThread: threadPath,
+				"questions": []any{
+					map[string]any{
+						"id":     "q1",
+						"prompt": "Continue?",
+						"options": []any{
+							map[string]any{"value": "yes", "label": "Yes"},
+							map[string]any{"value": "no", "label": "No"},
+						},
+					},
+				},
+			},
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("land app interaction: %v", err)
+	}
+
+	readClientEventsUntil(t, sApp.Events(), 5*time.Second, func(ev map[string]any) bool {
+		return ev["type"] == "approval.pending" && ev["id"] == "app-appr-1"
+	})
+	readClientEventsUntil(t, sApp.Events(), 5*time.Second, func(ev map[string]any) bool {
+		return ev["type"] == "interaction.pending" && ev["id"] == "app-inter-1"
+	})
+
+	if err := sApp.SendControl(map[string]any{
+		"type":     "approval.decide",
+		"kind":     vocabulary.KindLLMApproval,
+		"id":       "app-appr-1",
+		"decision": "approve",
+	}); !errors.Is(err, substrate.ErrForbidden) {
+		t.Fatalf("scoped app approval.decide (approval) = %v, want ErrForbidden", err)
+	}
+	if err := sApp.SendControl(map[string]any{
+		"type":     "approval.decide",
+		"kind":     vocabulary.KindLLMInteraction,
+		"id":       "app-inter-1",
+		"decision": "approve",
+	}); !errors.Is(err, substrate.ErrForbidden) {
+		t.Fatalf("scoped app approval.decide (interaction) = %v, want ErrForbidden", err)
+	}
+	if row := approvalRow(t, r.ds, "app-appr-1"); row.States[propApprovalState] != approvalPending {
+		t.Fatalf("approval state mutated to %q", row.States[propApprovalState])
+	}
+	interRow, err := r.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMInteraction, ID: "app-inter-1"})
+	if err != nil || interRow.States[propInteractionState] != interactionPending {
+		t.Fatalf("interaction state mutated to %v (err=%v)", interRow, err)
+	}
+	_ = sApp.Close()
+
+	// 5. Ada reopens daily voice session -> resumes tAda (not tBo or tApp).
+	sAda2, err := r.ds.OpenVoiceSession(adaHTTP, substrate.ActorPerson, voiceAgent, substrate.VoiceSessionRequest{})
+	if err != nil {
+		t.Fatalf("ada reopen OpenVoiceSession: %v", err)
+	}
+	if !sAda2.Ready().Resumed || sAda2.Ready().ThreadID != tAda {
+		t.Fatalf("ada reopen = (resumed=%v, thread=%s), want (true, %s)", sAda2.Ready().Resumed, sAda2.Ready().ThreadID, tAda)
+	}
+	_ = sAda2.Close()
+
+	// 6. App reopens daily voice session -> resumes tApp.
+	sApp2, err := r.ds.OpenVoiceSession(appHTTP, appActor, voiceAgent, substrate.VoiceSessionRequest{})
+	if err != nil {
+		t.Fatalf("app reopen OpenVoiceSession: %v", err)
+	}
+	if !sApp2.Ready().Resumed || sApp2.Ready().ThreadID != tApp {
+		t.Fatalf("app reopen = (resumed=%v, thread=%s), want (true, %s)", sApp2.Ready().Resumed, sApp2.Ready().ThreadID, tApp)
+	}
+	_ = sApp2.Close()
+
+	// 7. App explicitly passing ThreadID=tAda is permitted when mayContinue passes.
+	sAppExplicit, err := r.ds.OpenVoiceSession(appHTTP, appActor, voiceAgent, substrate.VoiceSessionRequest{ThreadID: tAda})
+	if err != nil {
+		t.Fatalf("app explicit ThreadID OpenVoiceSession: %v", err)
+	}
+	if !sAppExplicit.Ready().Resumed || sAppExplicit.Ready().ThreadID != tAda {
+		t.Fatalf("app explicit = (resumed=%v, thread=%s), want (true, %s)", sAppExplicit.Ready().Resumed, sAppExplicit.Ready().ThreadID, tAda)
+	}
+	_ = sAppExplicit.Close()
+}

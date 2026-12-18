@@ -87,6 +87,8 @@ type PushSignal struct {
 	// Repository is the id of the repository it happened in.
 	Repository string
 	Thread     string
+	// Agent is the identity of the thread's agent, where the thread names one.
+	Agent string
 	// Mode is the thread's mode, and Person the id of the actor record of
 	// the person it acts for (`heldTo.onBehalfOf`), "" for a thread that
 	// acts for nobody. On a mark, Person is the mark's own person.

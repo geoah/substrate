@@ -101,11 +101,12 @@ func (t *txn) signalSettle(thread, status string, wasLast eref, started time.Tim
 		return err
 	}
 	mode, person := threadPushInfo(row)
+	agent := referenceID(row.Props["agent"])
 	now := referenceTargetOf(row, propThreadLastMessage)
 	if len(raised) > 0 {
 		if conversationModes[mode] {
 			t.pushSignal(substrate.PushSignal{
-				Kind: substrate.PushSettled, Thread: thread, Mode: mode, Person: person, Status: status,
+				Kind: substrate.PushSettled, Thread: thread, Agent: agent, Mode: mode, Person: person, Status: status,
 				ThreadVersion: row.Version, TurnStarted: started, Raised: raised, Wrote: now.ID,
 			})
 		}
@@ -125,7 +126,7 @@ func (t *txn) signalSettle(thread, status string, wasLast eref, started time.Tim
 		}
 	}
 	t.pushSignal(substrate.PushSignal{
-		Kind: substrate.PushSettled, Thread: thread, Mode: mode, Person: person,
+		Kind: substrate.PushSettled, Thread: thread, Agent: agent, Mode: mode, Person: person,
 		Status: status, ThreadVersion: row.Version, TurnStarted: started, Message: message, Wrote: now.ID,
 	})
 	return nil
@@ -142,6 +143,7 @@ func (t *txn) signalWaiting(thread *erow, held, n int, rows []*erow) {
 	if !conversationModes[mode] {
 		return
 	}
+	agent := referenceID(thread.Props["agent"])
 	kind := substrate.PushRaised
 	if n < held {
 		kind = substrate.PushDecided
@@ -159,7 +161,7 @@ func (t *txn) signalWaiting(thread *erow, held, n int, rows []*erow) {
 			continue
 		}
 		item := substrate.PushItem{Kind: r.Kind, ID: r.ID, Version: r.Version}
-		t.pushSignal(substrate.PushSignal{Kind: kind, Thread: thread.ID, Mode: mode, Person: person, Item: item, Token: t.principal})
+		t.pushSignal(substrate.PushSignal{Kind: kind, Thread: thread.ID, Agent: agent, Mode: mode, Person: person, Item: item, Token: t.principal})
 		// The turn running on the thread raised it: its settle says so, and
 		// names the message the request is read in.
 		if kind == substrate.PushRaised {

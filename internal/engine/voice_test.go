@@ -63,17 +63,44 @@ func TestVoiceFrameCodecRoundTrip(t *testing.T) {
 func TestVoiceControlHubFanOut(t *testing.T) {
 	t.Parallel()
 	hub := newVoiceControlHub()
-	ch1, cancel1 := hub.subscribe("repo-a", "person-a")
+	ch1, cancel1 := hub.subscribe("repo-a", voiceControlSubscriber{
+		callerActorID: "person-a",
+		personActorID: "person-a",
+		isAdmin:       true,
+	})
 	defer cancel1()
-	ch1OtherPerson, cancel1Other := hub.subscribe("repo-a", "person-b")
+	chNonAdmin, cancelNonAdmin := hub.subscribe("repo-a", voiceControlSubscriber{
+		callerActorID: "person-a",
+		personActorID: "person-a",
+		isAdmin:       false,
+	})
+	defer cancelNonAdmin()
+	chApp, cancelApp := hub.subscribe("repo-a", voiceControlSubscriber{
+		callerActorID: "app-notes",
+		personActorID: "person-a",
+		isApp:         true,
+	})
+	defer cancelApp()
+	ch1OtherPerson, cancel1Other := hub.subscribe("repo-a", voiceControlSubscriber{
+		callerActorID: "person-b",
+		personActorID: "person-b",
+		isAdmin:       true,
+	})
 	defer cancel1Other()
-	ch2, cancel2 := hub.subscribe("repo-b", "")
+	chEmpty, cancelEmpty := hub.subscribe("repo-a", voiceControlSubscriber{})
+	defer cancelEmpty()
+	ch2, cancel2 := hub.subscribe("repo-b", voiceControlSubscriber{
+		callerActorID: "person-a",
+		personActorID: "person-a",
+		isAdmin:       true,
+	})
 	defer cancel2()
 
 	hub.publishPushSignal(substrate.PushSignal{
 		Repository: "repo-a",
 		Kind:       substrate.PushRaised,
 		Thread:     "thr-1",
+		Agent:      "acme/app/assistant",
 		Person:     "person-a",
 		Item: substrate.PushItem{
 			Kind:    vocabulary.KindLLMApproval,
@@ -83,24 +110,66 @@ func TestVoiceControlHubFanOut(t *testing.T) {
 		At: time.Unix(1_700_000_000, 0).UTC(),
 	})
 
+	for name, ch := range map[string]<-chan substrate.VoiceControlEvent{
+		"admin":     ch1,
+		"non-admin": chNonAdmin,
+		"app":       chApp,
+	} {
+		select {
+		case ev := <-ch:
+			if ev.Type != "approval.pending" || ev.ID != "appr-1" || ev.ThreadID != "thr-1" || ev.Agent != "acme/app/assistant" {
+				t.Fatalf("%s unexpected event: %+v", name, ev)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("%s timed out waiting for repo-a person-a control event", name)
+		}
+	}
+
+	for name, ch := range map[string]<-chan substrate.VoiceControlEvent{
+		"person-b": ch1OtherPerson,
+		"empty":    chEmpty,
+		"repo-b":   ch2,
+	} {
+		select {
+		case ev := <-ch:
+			t.Fatalf("%s should not receive person-a signal: %+v", name, ev)
+		default:
+		}
+	}
+
+	// Unowned automation/trigger signals go only to admin persons, never apps, non-admins, or empty subscribers.
+	hub.publishPushSignal(substrate.PushSignal{
+		Repository: "repo-a",
+		Kind:       substrate.PushRaised,
+		Thread:     "thr-auto",
+		Agent:      "acme/app/automation",
+		Person:     "",
+		Item: substrate.PushItem{
+			Kind:    vocabulary.KindLLMApproval,
+			ID:      "appr-auto",
+			Version: 1,
+		},
+		At: time.Unix(1_700_000_001, 0).UTC(),
+	})
+
 	select {
 	case ev := <-ch1:
-		if ev.Type != "approval.pending" || ev.ID != "appr-1" || ev.ThreadID != "thr-1" {
-			t.Fatalf("unexpected event: %+v", ev)
+		if ev.ID != "appr-auto" || ev.ThreadID != "thr-auto" || ev.Agent != "acme/app/automation" {
+			t.Fatalf("admin unexpected automation event: %+v", ev)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for repo-a person-a control event")
+		t.Fatal("admin timed out waiting for unowned automation signal")
 	}
 
-	select {
-	case ev := <-ch1OtherPerson:
-		t.Fatalf("person-b should not receive person-a signal: %+v", ev)
-	default:
-	}
-
-	select {
-	case ev := <-ch2:
-		t.Fatalf("repo-b should not receive repo-a signal: %+v", ev)
-	default:
+	for name, ch := range map[string]<-chan substrate.VoiceControlEvent{
+		"non-admin": chNonAdmin,
+		"app":       chApp,
+		"empty":     chEmpty,
+	} {
+		select {
+		case ev := <-ch:
+			t.Fatalf("%s should not receive unowned automation signal: %+v", name, ev)
+		default:
+		}
 	}
 }
