@@ -834,7 +834,7 @@ func TestInternetFilterAssembles(t *testing.T) {
 }
 
 func TestIsolatedScriptFilterVerdicts(t *testing.T) {
-	prog := buildScriptFilter()
+	prog := buildWorkerFilter(Policy{IsolatedScript: true})
 	check := func(nr int, arg uint64, want uint32) {
 		t.Helper()
 		data := seccompData{NR: int32(nr), Arch: auditArch, Args: [6]uint64{arg}}
@@ -953,6 +953,49 @@ func TestHostSeccompArchMatchesUnix(t *testing.T) {
 		if hostSeccompArch.metadataDenied[i] != w {
 			t.Errorf("metadataDenied[%d] = %d, want %d", i, hostSeccompArch.metadataDenied[i], w)
 		}
+	}
+}
+
+func TestWorkerIPCFilterVerdicts(t *testing.T) {
+	for _, p := range []Policy{
+		{Worker: true},
+		{Worker: true, Network: true},
+		{Worker: true, Network: true, Provision: true},
+	} {
+		main, err := buildFilter(p, substrateProc{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		extra := buildWorkerFilter(p)
+		check := func(prog []sockFilter, nr int, args [6]uint64, want uint32) {
+			t.Helper()
+			got := runFilter(t, prog, seccompData{NR: int32(nr), Arch: auditArch, Args: args})
+			if got != want {
+				t.Errorf("network=%v provision=%v syscall %d %v = %#x, want %#x", p.Network, p.Provision, nr, args, got, want)
+			}
+		}
+		for _, nr := range []int{
+			unix.SYS_BIND, unix.SYS_LISTEN, unix.SYS_SETSID, unix.SYS_SETPGID,
+			unix.SYS_SHMGET, unix.SYS_SHMAT, unix.SYS_SHMDT, unix.SYS_SHMCTL,
+			unix.SYS_MSGGET, unix.SYS_MSGSND, unix.SYS_MSGRCV, unix.SYS_MSGCTL,
+			unix.SYS_SEMGET, sysSemop, sysSemtimedop, unix.SYS_SEMCTL,
+			unix.SYS_MQ_OPEN, unix.SYS_MQ_UNLINK, unix.SYS_MQ_TIMEDSEND, unix.SYS_MQ_TIMEDRECEIVE,
+			unix.SYS_MQ_NOTIFY, unix.SYS_MQ_GETSETATTR,
+		} {
+			check(extra, nr, [6]uint64{}, retErrno(unix.EPERM))
+		}
+		check(main, sysSocket, [6]uint64{unix.AF_NETLINK, unix.SOCK_RAW}, retErrno(unix.EAFNOSUPPORT))
+		for _, args := range [][6]uint64{
+			{unix.AF_UNIX, unix.SOCK_DGRAM | unix.SOCK_CLOEXEC},
+			{unix.AF_UNIX, unix.SOCK_SEQPACKET},
+			{unix.AF_INET, unix.SOCK_STREAM},
+			{unix.AF_UNIX, unix.SOCK_STREAM, 1},
+		} {
+			check(extra, unix.SYS_SOCKETPAIR, args, retErrno(unix.EPERM))
+		}
+		check(extra, unix.SYS_SOCKETPAIR, [6]uint64{unix.AF_UNIX, unix.SOCK_STREAM | unix.SOCK_NONBLOCK | unix.SOCK_CLOEXEC}, seccompRetAllow)
+		check(extra, unix.SYS_PRLIMIT64, [6]uint64{1}, retErrno(unix.EPERM))
+		check(extra, unix.SYS_WRITE, [6]uint64{1}, seccompRetAllow)
 	}
 }
 

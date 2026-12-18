@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/geoah/substrate/internal/sandbox"
@@ -101,7 +102,16 @@ func (r *Runner) syncWheels(ctx context.Context, dir, cache, block, python strin
 		"PATH=" + filepath.Dir(python), "HOME=" + dir, "TMPDIR=" + dir,
 		"UV_CACHE_DIR=" + cache, "VIRTUAL_ENV=" + venv,
 	}, trustEnv(ctx)...)...)
-	if err := r.sandbox.Wrap(cmd, provisionPolicy(dir, cache, cmd.Path, python)); err != nil {
+	policy := provisionPolicy(dir, cache, cmd.Path, python)
+	if r.worker {
+		// A body's own host grants never widen wheel preparation.
+		policy.Worker = true
+		policy.Hosts = []string{"pypi.org:443", "files.pythonhosted.org:443"}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+		cmd.WaitDelay = time.Second
+	}
+	if err := r.sandbox.Wrap(cmd, policy); err != nil {
 		return err
 	}
 	out := capBuf{cap: stderrCap}

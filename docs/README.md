@@ -95,6 +95,7 @@ API call that completes a task.
   rules, and how to add an app
 - [Running one locally](running-locally.md)
 - [Running a substrate](operations.md)
+- [Function workers](function-workers.md) — one isolated Linux worker per repository
 - [Voice Preview Edition bridge](voice-pe.md) — standalone ESPHome Voice PE bridge (`cmd/substrate-voice-pe`)
 - [Releasing](releasing.md): how a version is cut from the release pull
   request, and how a change reaches `CHANGELOG.md`

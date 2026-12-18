@@ -118,15 +118,40 @@ func newHostProxy(hosts []string, only ...netip.Prefix) (*hostProxy, error) {
 // stands its own in through it rather than swap net.DefaultResolver, which a
 // dial another test left running may still be reading.
 func newHostProxyAsking(system *net.Resolver, hosts []string, only ...netip.Prefix) (*hostProxy, error) {
+	return newPolicyProxy(system, Policy{Hosts: hosts, EgressOnly: only})
+}
+
+func newPolicyProxy(system *net.Resolver, policy Policy) (*hostProxy, error) {
+	return newProxyWithRelay(system, policy, (&net.Dialer{Timeout: 30 * time.Second}).DialContext)
+}
+
+func newProxyWithRelay(system *net.Resolver, policy Policy, relay func(context.Context, string, string) (net.Conn, error)) (*hostProxy, error) {
+	hosts, only := policy.Hosts, policy.EgressOnly
+	var allow, deny []netip.Prefix
+	if policy.Worker {
+		var err error
+		if deny, err = WorkerEgressDeny(); err != nil {
+			return nil, err
+		}
+		if system == nil {
+			// Use the DNS resolver directly. A libc resolver can accept
+			// legacy numeric forms that look like DNS names to net.ParseIP.
+			system = &net.Resolver{PreferGo: true}
+		}
+	} else {
+		allow, _ = egress.ParseAllow(os.Getenv(EgressAllowVar))
+	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
-	allow, _ := egress.ParseAllow(os.Getenv(EgressAllowVar))
 	dialer := &net.Dialer{Resolver: system, Timeout: 30 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
 		ap, err := netip.ParseAddrPort(address)
 		if err != nil {
 			return err
+		}
+		if policy.Worker && workerBlocked(ap.Addr(), deny) {
+			return errors.New("worker cannot reach a protected address")
 		}
 		if len(only) > 0 {
 			if !egressConfinedTo(only, ap.Addr().Unmap()) {
@@ -151,10 +176,37 @@ func newHostProxyAsking(system *net.Resolver, hosts []string, only ...netip.Pref
 			return nil, errConfinedLookup
 		}}
 	}
+	declared := func(host, port string) bool {
+		if policy.Beeper {
+			return policy.beeperDestination(host, port)
+		}
+		if policy.Worker {
+			return workerDestination(host, port, hosts)
+		}
+		return declaredHost(host, hosts)
+	}
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, _, err := net.SplitHostPort(address)
-		if err != nil || !declaredHost(host, hosts) {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil || !declared(host, port) {
 			return nil, fmt.Errorf("outside code has not declared host %q", host)
+		}
+		if policy.Beeper {
+			// The deployment mounts this repository's Desktop relay. A
+			// missing relay must never cause a TCP or DNS fallback.
+			conn, err := relay(ctx, "unix", "/run/beeper/desktop.sock")
+			if err != nil {
+				return nil, errors.New("worker cannot reach its Beeper Desktop relay")
+			}
+			return conn, nil
+		}
+		if policy.Worker {
+			// A search suffix could send a public-looking name to an
+			// internal alias before the resolver tries its absolute form.
+			host = strings.ToLower(strings.TrimSuffix(host, "."))
+			if !strings.Contains(host, ".") || strings.HasSuffix(host, ".localhost") {
+				return nil, errors.New("worker cannot reach a protected address")
+			}
+			address = net.JoinHostPort(host+".", port)
 		}
 		return dialer.DialContext(ctx, network, address)
 	}
@@ -164,6 +216,10 @@ func newHostProxyAsking(system *net.Resolver, hosts []string, only ...netip.Pref
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &hostProxy{listener: ln, transport: transport, tunnels: map[net.Conn]bool{}, cancel: cancel}
 	p.server = &http.Server{ReadHeaderTimeout: 10 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if policy.Beeper && !beeperRequest(r) {
+			http.Error(w, "Beeper relay requires a Desktop API request", http.StatusForbidden)
+			return
+		}
 		if r.Method == http.MethodConnect {
 			target, err := dial(r.Context(), "tcp", r.Host)
 			if err != nil {
@@ -201,7 +257,11 @@ func newHostProxyAsking(system *net.Resolver, hosts []string, only ...netip.Pref
 			<-done
 			return
 		}
-		if r.URL.Scheme != "http" || !declaredHost(r.URL.Hostname(), hosts) || r.Host != r.URL.Host {
+		port := r.URL.Port()
+		if port == "" {
+			port = "80"
+		}
+		if r.URL.Scheme != "http" || !declared(r.URL.Hostname(), port) || r.Host != r.URL.Host {
 			http.Error(w, "outside code requested an undeclared host", http.StatusForbidden)
 			return
 		}

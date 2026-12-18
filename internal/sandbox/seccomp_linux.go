@@ -149,10 +149,10 @@ func applySeccomp(p Policy, parent substrateProc) error {
 	// Stacked over the main filter, which permits seccomp(2), so a kernel
 	// that took the one takes this one too: a failure here is not the
 	// degradation above, and the body does not start without it.
-	if p.IsolatedScript {
-		script := buildScriptFilter()
-		if err := installFilter(&sockFprog{Len: uint16(len(script)), Fil: &script[0]}, 0); err != nil {
-			return fmt.Errorf("isolated script filter: %w", err)
+	if p.IsolatedScript || p.Worker {
+		extra := buildWorkerFilter(p)
+		if err := installFilter(&sockFprog{Len: uint16(len(extra)), Fil: &extra[0]}, 0); err != nil {
+			return fmt.Errorf("worker syscall filter: %w", err)
 		}
 	}
 	if p.Network || p.Outside || p.ProxyOnly || len(p.EgressOnly) > 0 {
@@ -195,30 +195,68 @@ func filterRequiredWhy(p Policy) string {
 	}
 }
 
-// buildScriptFilter stacks over the normal filter, which already refuses
-// foreign syscall tables. Only one-shot scripts need these extra limits.
-func buildScriptFilter() []sockFilter {
+// buildWorkerFilter stacks over the normal filter, which already refuses
+// foreign syscall tables. A worker can have several active installations.
+func buildWorkerFilter(p Policy) []sockFilter {
 	deny := []int{
-		// No network, including local daemons and Unix socket pairs.
-		sysSocket, unix.SYS_CONNECT, unix.SYS_SOCKETPAIR,
 		// Descendants stay in the process group the worker kills on return.
 		unix.SYS_SETSID, unix.SYS_SETPGID,
-		// No signaling or changing the scheduling of sibling processes.
-		unix.SYS_KILL, unix.SYS_TKILL, unix.SYS_TGKILL, unix.SYS_RT_SIGQUEUEINFO, unix.SYS_RT_TGSIGQUEUEINFO,
+		// No accepting inbound connections or changing sibling scheduling.
+		unix.SYS_LISTEN,
 		unix.SYS_SCHED_SETAFFINITY, unix.SYS_SCHED_SETPARAM, unix.SYS_SCHED_SETSCHEDULER,
 		unix.SYS_SCHED_SETATTR, unix.SYS_SETPRIORITY, unix.SYS_IOPRIO_SET,
-		// Landlock does not mediate metadata changes. Scripts share a uid
-		// with the worker, including its other scratch directories.
-		unix.SYS_FCHMOD, unix.SYS_FCHMODAT, unix.SYS_FCHMODAT2,
-		unix.SYS_FCHOWN, unix.SYS_FCHOWNAT, unix.SYS_UTIMENSAT,
-		unix.SYS_SETXATTR, unix.SYS_LSETXATTR, unix.SYS_FSETXATTR, unix.SYS_SETXATTRAT,
-		unix.SYS_REMOVEXATTR, unix.SYS_LREMOVEXATTR, unix.SYS_FREMOVEXATTR, unix.SYS_REMOVEXATTRAT,
 	}
-	deny = append(deny, archScriptDenied()...)
+	if p.IsolatedScript {
+		deny = append(deny, sysSocket, unix.SYS_CONNECT, unix.SYS_SOCKETPAIR,
+			unix.SYS_KILL, unix.SYS_TKILL, unix.SYS_TGKILL, unix.SYS_RT_SIGQUEUEINFO, unix.SYS_RT_TGSIGQUEUEINFO)
+	} else if !p.Network {
+		// No connect gate runs for an offline body.
+		deny = append(deny, unix.SYS_CONNECT)
+	}
+	if p.Worker {
+		// The worker's IPC namespace outlives an invocation. An offline
+		// body and a later networked one must not exchange data through
+		// shared memory, queues, semaphores or named sockets.
+		deny = append(deny,
+			unix.SYS_BIND,
+			unix.SYS_SHMGET, unix.SYS_SHMAT, unix.SYS_SHMDT, unix.SYS_SHMCTL,
+			unix.SYS_MSGGET, unix.SYS_MSGSND, unix.SYS_MSGRCV, unix.SYS_MSGCTL,
+			unix.SYS_SEMGET, sysSemop, sysSemtimedop, unix.SYS_SEMCTL,
+			unix.SYS_MQ_OPEN, unix.SYS_MQ_UNLINK, unix.SYS_MQ_TIMEDSEND, unix.SYS_MQ_TIMEDRECEIVE,
+			unix.SYS_MQ_NOTIFY, unix.SYS_MQ_GETSETATTR,
+		)
+	}
+	if p.IsolatedScript || !p.Provision {
+		// Landlock does not mediate metadata changes. Bodies share a uid
+		// with the worker, including its other scratch directories.
+		deny = append(deny,
+			unix.SYS_FCHMOD, unix.SYS_FCHMODAT, unix.SYS_FCHMODAT2,
+			unix.SYS_FCHOWN, unix.SYS_FCHOWNAT, unix.SYS_UTIMENSAT,
+			unix.SYS_SETXATTR, unix.SYS_LSETXATTR, unix.SYS_FSETXATTR, unix.SYS_SETXATTRAT,
+			unix.SYS_REMOVEXATTR, unix.SYS_LREMOVEXATTR, unix.SYS_FREMOVEXATTR, unix.SYS_REMOVEXATTRAT,
+		)
+		deny = append(deny, archScriptDenied()...)
+	}
 	refuse := sockFilter{Code: bpfRetK, K: retErrno(unix.EPERM)}
 	prog := []sockFilter{{Code: bpfLdAbsW, K: sdNR}}
 	for _, nr := range deny {
 		prog = append(prog, sockFilter{Code: bpfJeqK, JF: 1, K: uint32(nr)}, refuse)
+	}
+	if p.Worker {
+		// Keep asyncio's private stream pair. A datagram pair could
+		// address another socket via sendto without calling connect.
+		prog = append(prog,
+			sockFilter{Code: bpfJeqK, JF: 9, K: unix.SYS_SOCKETPAIR},
+			sockFilter{Code: bpfLdAbsW, K: sdArg0},
+			sockFilter{Code: bpfJeqK, JF: 5, K: unix.AF_UNIX},
+			sockFilter{Code: bpfLdAbsW, K: sdArg1},
+			sockFilter{Code: bpfAndK, K: sockTypeMask},
+			sockFilter{Code: bpfJeqK, JF: 2, K: unix.SOCK_STREAM},
+			sockFilter{Code: bpfLdAbsW, K: sdArg2},
+			sockFilter{Code: bpfJeqK, JT: 1, K: 0},
+			refuse,
+			sockFilter{Code: bpfRetK, K: seccompRetAllow},
+		)
 	}
 	// prlimit64 works for the calling process (pid 0) only. Otherwise a
 	// script could lower the worker's limits.

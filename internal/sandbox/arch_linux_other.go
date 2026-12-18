@@ -21,6 +21,8 @@ const (
 	sysSendmsg    = 0
 	sysSendmmsg   = 0
 	sysSetsockopt = 0
+	sysSemop      = 0
+	sysSemtimedop = 0
 )
 
 var hostSeccompArch seccompArch

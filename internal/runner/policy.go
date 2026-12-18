@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +14,9 @@ import (
 
 	"github.com/geoah/substrate/internal/sandbox"
 )
+
+//go:embed workerproxy.py
+var workerProxy string
 
 // The confinement policy for one child, derived from the installation it
 // serves and the capability envelope the manifest declared. Two rules shape

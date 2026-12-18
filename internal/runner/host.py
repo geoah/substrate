@@ -1,7 +1,6 @@
-# The shared runner's Python host: one long-lived child process hosting
-# every installed `runtime: python` function body. Speaks the runner's
-# JSON-lines protocol, version 6 (one frame per line; functions/runner's
-# protocol.go is the contract):
+# Each interpreter hosts one installation. Workers start a fresh interpreter
+# per invocation. The local runner keeps its interpreter until retirement.
+# JSON-lines protocol, version 10 (one frame per line, see protocol.go):
 #
 #   parent -> host   {"op": "register", "reqId": N, "id": <key>, "source": <inline body>}
 #                    {"op": "deregister", "reqId": N, "id": <key>}
@@ -10,7 +9,7 @@
 #   host -> parent   {"kind": "response", "reqId": N, "ok": true, ...}
 #                    {"kind": "response", "reqId": N, "ok": false, "error": "..."}
 #   host -> parent   {"kind": "call", "reqId": N, "host": "get"|"list"|"search"|"aggregate"|"call"|
-#                     "units.convert"|"units.canonical"|"units.converts", "params": {...}}
+#                     "units.convert"|"units.canonical"|"units.converts"|"operator.request", "params": {...}}
 #                    ... answered by the parent's next line:
 #                    {"kind": "reply", "reqId": N, "ok": true, "result": {...}}
 #   host -> parent   {"kind": "log", "reqId": N, "line": "..."}   (no answer)
@@ -22,9 +21,8 @@
 # exec'd at registration into its own module namespace, keyed by the
 # installation (repository + function + hash), so no state is shared across
 # repositories or functions; `main(input, host)` is the entrypoint. A body error
-# is an error frame the engine parks — never a host crash. Isolation is the
-# process boundary (user code never loads into the substrate); tightening
-# placement is a later dial on the same protocol.
+# is an error frame the engine parks — never a host crash. Isolation is provided by the
+# process boundary and the sandbox applied before Python starts.
 import builtins
 import datetime
 import decimal
@@ -1547,6 +1545,10 @@ class Host:
         raw = self._call("search", params)
         return SearchResult(raw.get("hits") or [], raw.get("pending") or 0)
 
+    def operator_request(self):
+        """Issue the one provider request the server reserved for this invocation."""
+        return self._call("operator.request", {})
+
     def call(self, function, input=None):
         """Invoke another function (permissions.call gated) -> its output.
         Its effects apply in THIS delivery's transaction. An agent granted
@@ -1655,7 +1657,7 @@ def main():
             elif op == "deregister":
                 resp = deregister(req)
             elif op == "describe":
-                resp = {"ok": True, "functions": sorted(FUNCS), "protocol": 9}
+                resp = {"ok": True, "functions": sorted(FUNCS), "protocol": 10}
             elif op == "invoke":
                 resp = invoke(req, req_id)
             else:

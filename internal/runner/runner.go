@@ -1,7 +1,6 @@
-// Package runner is the function runner: a child process of the substrate
-// (same host, same container, NEVER in-process) for every installed function
-// body. ONE PROCESS PER INSTALLATION, always: a python body gets its own
-// interpreter with the source exec'd into it. Live runner state is keyed by
+// Package runner executes Python bodies in separate interpreters. The local
+// runner keeps one child per installation. A repository worker keeps the
+// prepared files and starts a fresh child for each invocation. State is keyed by
 // repository + function identity + content hash, so nothing is ever shared
 // across repositories or functions. The child speaks a JSON-lines protocol
 // (protocol.go documents the frames), pinned so moving to Connect
@@ -39,6 +38,7 @@ import (
 	"context"
 	"crypto/sha256"
 	_ "embed"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -65,6 +65,11 @@ import (
 // Spec is one function body as the runner needs it, flattened off the
 // manifest so this package needs no registry.
 type Spec struct {
+	// Grant identifies engine-side permissions for in-flight revocation.
+	// It never crosses the worker connection.
+	Grant string
+	// Beeper permits only the published Desktop provider’s dedicated socket.
+	Beeper            bool
 	Outside           bool
 	UnconfinedOutside bool
 	Refusal           error
@@ -130,20 +135,33 @@ func (s Spec) Key() string {
 // capability that is only withdrawn on the next unrelated edit is not withdrawn.
 func (s Spec) contentHash() string {
 	h := sha256.New()
-	h.Write([]byte(s.Runtime + "\x00" + s.Source))
+	// A field separator alone lets a source suffix double as the start
+	// of a host grant. Bind both the role and byte length of each field.
+	field := func(tag, value string) {
+		h.Write([]byte(tag))
+		h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(value))))
+		h.Write([]byte(value))
+	}
+	field("runtime", s.Runtime)
+	field("source", s.Source)
+	if s.Beeper {
+		field("beeper", "")
+	}
 	if s.Outside {
-		h.Write([]byte("outside:" + strings.Join(s.Network, "\x00")))
+		field("outside", "")
+		for _, host := range s.Network {
+			field("host", host)
+		}
 		if s.UnconfinedOutside {
-			h.Write([]byte("unconfined"))
+			field("unconfined", "")
 		}
 	}
 	for _, name := range sortedKeys(s.Modules) {
-		h.Write([]byte{0})
-		h.Write([]byte(name + "\x00" + s.Modules[name]))
+		field("module", name)
+		field("body", s.Modules[name])
 	}
-	h.Write([]byte{0})
 	if len(s.Network) > 0 {
-		h.Write([]byte("network"))
+		field("network", "")
 	}
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
@@ -208,7 +226,8 @@ func (s Spec) timeout() time.Duration {
 // Runner manages the child processes. Safe for concurrent use; invocations
 // against one process serialize.
 type Runner struct {
-	mu sync.Mutex
+	worker bool
+	mu     sync.Mutex
 	// pys holds the live processes, one per INSTALLATION (Spec.Key). There is
 	// no per-call-level pool any more and none is needed:
 	// a body N host-Calls deep is by definition a DIFFERENT function: the
@@ -466,6 +485,12 @@ func (r *Runner) invokeOnce(ctx context.Context, spec Spec, in Input, backend Ba
 	state.deliveredKind, state.deliveredID = deliveredRecord(in)
 	resp, err := p.roundtrip(ictx, allowance{timeout: spec.timeout(), until: time.Now().Add(spec.timeout())},
 		frame{Op: "invoke", ID: spec.Key(), Input: &in}, state)
+	return state.result(resp, err)
+}
+
+// result stays on the server even when the interpreter runs in a worker.
+// A caught capability trip must overrule a successful response on both paths.
+func (state *readState) result(resp *response, err error) (*Result, error) {
 	// Every line the body wrote has reached the backend already, through
 	// state.log, whichever way the exchange ended. The lists the substrate
 	// refused travel with every way the run fails (RefusedCursorError): the
@@ -984,12 +1009,13 @@ func (p *proc) kill() {
 	p.killed.Store(true)
 	p.goneOnce.Do(func() { close(p.gone) })
 	p.closeGate()
-	_ = p.stdin.Close()
 	if p.cmd.Process != nil {
 		// Setpgid above makes the child its own process-group leader.
 		_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
 		_ = p.cmd.Process.Kill()
 	}
+	// A hostile child may have stopped reading a full pipe.
+	_ = p.stdin.Close()
 }
 
 // stderrTail formats the retained child stderr for an error message.
@@ -1098,109 +1124,118 @@ func (p *proc) exchange(ctx context.Context, f frame, state *readState) (*respon
 		p.kill()
 		return nil, fmt.Errorf("%w: %w", errChildGone, err)
 	}
-	for {
+	next := func() ([]byte, error) {
 		select {
 		case <-ctx.Done():
-			// The invocation's own allowance running out is the temporary
-			// timeout (allowance.ended); a caller's deadline or cancellation
-			// is the caller's own error.
-			p.kill()
 			return nil, ctx.Err()
 		case <-p.dead:
 			return nil, fmt.Errorf("runner: child exited mid-request%s", p.stderrTail())
 		case line := <-p.lines:
-			var head struct {
-				Kind  string `json:"kind"`
-				ReqID uint64 `json:"reqId"`
-			}
-			if err := json.Unmarshal(line, &head); err != nil {
-				p.kill()
-				return nil, fmt.Errorf("runner: undecodable frame from child: %w", err)
-			}
-			if head.ReqID != f.ReqID || (head.Kind != frameKindResponse && head.Kind != frameKindCall && head.Kind != frameKindLog) {
-				// A response for a request nobody is waiting on, or a frame
-				// with no kind: the stream is desynchronized and anything
-				// read from here on could pair with the wrong delivery.
-				p.kill()
-				return nil, fmt.Errorf("runner: protocol desync: kind %q reqId %d during request %d",
-					head.Kind, head.ReqID, f.ReqID)
-			}
-			if head.Kind == frameKindLog {
-				var entry struct {
-					Line string `json:"line"`
-				}
-				if err := json.Unmarshal(line, &entry); err != nil {
-					p.kill()
-					return nil, fmt.Errorf("runner: undecodable log frame from child: %w", err)
-				}
-				if err := state.log(entry.Line); err != nil {
-					p.kill()
-					return nil, err
-				}
-				continue
-			}
-			if head.Kind == frameKindCall {
-				var call hostCall
-				if err := json.Unmarshal(line, &call); err != nil {
-					p.kill()
-					return nil, err
-				}
-				reply := state.serve(ctx, call)
-				// A call that returns past the deadline ends the invocation
-				// here, not at the next select: under load the deadline's
-				// timer can fire after the child has already answered, and
-				// a body would then finish late as a success. An agent the
-				// body runs settles at this same deadline, so its reply
-				// always comes back at or after it.
-				if pastDeadline(ctx) {
-					p.kill()
-					if err := ctx.Err(); err != nil {
-						return nil, err
-					}
-					return nil, context.DeadlineExceeded
-				}
-				reply["kind"] = frameKindReply
-				reply["reqId"] = f.ReqID
-				rawReply, err := json.Marshal(reply)
-				if err != nil {
-					p.kill()
-					return nil, err
-				}
-				if _, err := p.stdin.Write(append(rawReply, '\n')); err != nil {
-					p.kill()
-					return nil, fmt.Errorf("runner: reply to child: %w", err)
-				}
-				continue
-			}
-			var resp response
-			if err := json.Unmarshal(line, &resp); err != nil {
-				p.kill()
-				return nil, fmt.Errorf("runner: undecodable response from child: %w", err)
-			}
-			// Re-decode ONLY the effects with UseNumber so an ifVersion
-			// concurrency token survives as json.Number rather than float64: a
-			// version past 2^53 would otherwise round to a neighboring integer
-			// in transit and be accepted as a different precondition. The engine's
-			// asInt64 reads json.Number through Int64; property coercion reads it
-			// through asFloat. Output/More stay ordinary float64 — only a
-			// precondition token needs the exact-integer guarantee.
-			if len(resp.Effects) > 0 {
-				var raw struct {
-					Effects json.RawMessage `json:"effects"`
-				}
-				if err := json.Unmarshal(line, &raw); err == nil && len(raw.Effects) > 0 {
-					dec := json.NewDecoder(bytes.NewReader(raw.Effects))
-					dec.UseNumber()
-					var effs []any
-					if err := dec.Decode(&effs); err != nil {
-						p.kill()
-						return nil, fmt.Errorf("runner: undecodable effects from child: %w", err)
-					}
-					resp.Effects = effs
-				}
-			}
-			return &resp, nil
+			return line, nil
 		}
+	}
+	resp, err := state.receive(ctx, f.ReqID, next, p.stdin)
+	if err != nil {
+		p.kill()
+	}
+	return resp, err
+}
+
+// receive is the server end of the child protocol. Each stream has exactly
+// one backend, deadline and grant, regardless of anything in the frames.
+func (state *readState) receive(ctx context.Context, reqID uint64, next func() ([]byte, error), out io.Writer) (*response, error) {
+	for {
+		line, err := next()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if pastDeadline(ctx) {
+			return nil, context.DeadlineExceeded
+		}
+		if err != nil {
+			return nil, err
+		}
+		var head struct {
+			Kind  string `json:"kind"`
+			ReqID uint64 `json:"reqId"`
+		}
+		if err := json.Unmarshal(line, &head); err != nil {
+			return nil, fmt.Errorf("runner: undecodable frame from child: %w", err)
+		}
+		if head.ReqID != reqID || (head.Kind != frameKindResponse && head.Kind != frameKindCall && head.Kind != frameKindLog) {
+			// A response for a request nobody is waiting on, or a frame
+			// with no kind: the stream is desynchronized and anything
+			// read from here on could pair with the wrong delivery.
+			return nil, fmt.Errorf("runner: protocol desync: kind %q reqId %d during request %d",
+				head.Kind, head.ReqID, reqID)
+		}
+		if head.Kind == frameKindLog {
+			var entry struct {
+				Line string `json:"line"`
+			}
+			if err := json.Unmarshal(line, &entry); err != nil {
+				return nil, fmt.Errorf("runner: undecodable log frame from child: %w", err)
+			}
+			if err := state.log(entry.Line); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if head.Kind == frameKindCall {
+			var call hostCall
+			if err := json.Unmarshal(line, &call); err != nil {
+				return nil, err
+			}
+			reply := state.serve(ctx, call)
+			// A call that returns past the deadline ends the invocation
+			// here, not at the next select: under load the deadline's
+			// timer can fire after the child has already answered, and
+			// a body would then finish late as a success. An agent the
+			// body runs settles at this same deadline, so its reply
+			// always comes back at or after it.
+			if pastDeadline(ctx) {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				return nil, context.DeadlineExceeded
+			}
+			reply["kind"] = frameKindReply
+			reply["reqId"] = reqID
+			rawReply, err := json.Marshal(reply)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := out.Write(append(rawReply, '\n')); err != nil {
+				return nil, fmt.Errorf("runner: reply to child: %w", err)
+			}
+			continue
+		}
+		var resp response
+		if err := json.Unmarshal(line, &resp); err != nil {
+			return nil, fmt.Errorf("runner: undecodable response from child: %w", err)
+		}
+		// Re-decode ONLY the effects with UseNumber so an ifVersion
+		// concurrency token survives as json.Number rather than float64: a
+		// version past 2^53 would otherwise round to a neighboring integer
+		// in transit and be accepted as a different precondition. The engine's
+		// asInt64 reads json.Number through Int64; property coercion reads it
+		// through asFloat. Output/More stay ordinary float64 — only a
+		// precondition token needs the exact-integer guarantee.
+		if len(resp.Effects) > 0 {
+			var raw struct {
+				Effects json.RawMessage `json:"effects"`
+			}
+			if err := json.Unmarshal(line, &raw); err == nil && len(raw.Effects) > 0 {
+				dec := json.NewDecoder(bytes.NewReader(raw.Effects))
+				dec.UseNumber()
+				var effs []any
+				if err := dec.Decode(&effs); err != nil {
+					return nil, fmt.Errorf("runner: undecodable effects from child: %w", err)
+				}
+				resp.Effects = effs
+			}
+		}
+		return &resp, nil
 	}
 }
 
@@ -1282,6 +1317,21 @@ func (s *readState) handle(ctx context.Context, call hostCall) (any, error) {
 		return out, err
 	}
 	switch call.Host {
+	case "operator.request":
+		b, ok := s.backend.(interface {
+			OperatorRequest(context.Context) (any, error)
+		})
+		if !ok {
+			return nil, s.trip(ErrCallForbidden)
+		}
+		if err := s.chargeCall(); err != nil {
+			return nil, s.trip(err)
+		}
+		result, err := b.OperatorRequest(ctx)
+		if errors.Is(err, ErrCallForbidden) {
+			return nil, s.trip(err)
+		}
+		return result, err
 	case "get":
 		var in struct {
 			Kind string `json:"kind"`
@@ -1298,6 +1348,10 @@ func (s *readState) handle(ctx context.Context, call hostCall) (any, error) {
 		}
 		if err := s.chargeCall(); err != nil {
 			return nil, s.trip(err)
+		}
+		// Return the same absence without even probing an undeclared kind.
+		if !s.allowed(s.resolved(in.Kind)) {
+			return map[string]any{"record": nil}, nil
 		}
 		readCtx := ctx
 		if in.TimeoutMs > 0 {

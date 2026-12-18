@@ -232,7 +232,7 @@ func (c *Confiner) wrap(cmd *exec.Cmd, p Policy) error {
 		cmd.ExtraFiles = append(cmd.ExtraFiles, child)
 		var proxy *hostProxy
 		if p.useHostProxy() {
-			proxy, err = newHostProxy(p.Hosts, p.EgressOnly...)
+			proxy, err = newPolicyProxy(nil, p)
 			if err != nil {
 				_ = parent.Close()
 				_ = child.Close()

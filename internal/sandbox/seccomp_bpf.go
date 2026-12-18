@@ -395,7 +395,12 @@ func buildFilterForArch(a seccompArch, p Policy, parent substrateProc) ([]sockFi
 
 	allowedDomains := []uint32{linuxAFUnix}
 	if p.Network {
-		allowedDomains = append(allowedDomains, linuxAFInet, linuxAFInet6, linuxAFNetlink)
+		allowedDomains = append(allowedDomains, linuxAFInet, linuxAFInet6)
+		// Workers connect only to a numeric proxy. Only local resolvers
+		// need netlink to enumerate interfaces.
+		if !p.Worker {
+			allowedDomains = append(allowedDomains, linuxAFNetlink)
+		}
 	}
 	// jeq socket, ld arg0, one compare per allowed domain, then the refusal.
 	socketBlock := 3 + len(allowedDomains)
@@ -570,7 +575,7 @@ func buildInternetFilterForArch(a seccompArch, p Policy) []sockFilter {
 		allowAt  = 23
 		refuseAt = 24
 	)
-	confined := len(p.EgressOnly) > 0
+	confined := p.Worker || len(p.EgressOnly) > 0
 	datagram, unixSocket := refuseAt, allowAt
 	if p.Network && !p.useHostProxy() && !confined {
 		datagram = allowAt
