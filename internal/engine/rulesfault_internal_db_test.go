@@ -99,6 +99,20 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		_, err := r.ds.Delete(r.tokenCtx(r.adaID, ada.ID), substrate.ActorPerson, typeDevice, cy.ID, substrate.DeleteInput{})
 		return errRefused(err)
 	},
+	"run.go:checkRunTokens": func(t *testing.T, r *runsRepository) (bool, string) {
+		ds := newRaceDataset(t, WithTokenMaxAge(time.Hour), WithTestRulesFault(r.r.rulesFault))
+		token, _, err := ds.MintToken(t.Context(), substrate.MintTokenInput{Label: "turn"})
+		if err != nil {
+			return false, err.Error()
+		}
+		ctx := withRunHolders(t.Context(), nil, token.ID)
+		if err := ds.checkRunTokens(ctx); err != nil {
+			return false, err.Error()
+		}
+		r.fail("grant")
+		defer r.heal()
+		return errRefused(ds.checkRunTokens(ctx))
+	},
 	// Reads.
 	"agentloop.go:dispatchReadBuiltin": func(t *testing.T, r *runsRepository) (bool, string) {
 		return r.toolRefused(t, "scribe", fakeCall{"query", toolArgs(t, map[string]any{"kind": r.note})})

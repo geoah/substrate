@@ -298,8 +298,12 @@ func (ds *dataset) verifyScheduledHolders(ctx context.Context, v any) error {
 		if row == nil || row.DeletedAt != nil {
 			return fmt.Errorf("%w: token %s has been revoked or deleted", substrate.ErrForbidden, tokID)
 		}
-		if _, err := ds.svc.liveTokenExpiry(row); err != nil {
-			return fmt.Errorf("%w: token %s has expired", substrate.ErrForbidden, tokID)
+		// The default keeps a schedule's existing authorization until
+		// revocation. A server age policy also bounds the work it started.
+		if ds.svc.tokenMaxAge > 0 {
+			if _, err := ds.svc.liveTokenExpiry(row); err != nil {
+				return fmt.Errorf("%w: token %s has expired", substrate.ErrForbidden, tokID)
+			}
 		}
 	}
 	for _, aid := range append([]string{held.onBehalfOf}, held.continuedBy...) {
