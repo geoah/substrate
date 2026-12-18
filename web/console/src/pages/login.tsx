@@ -146,7 +146,7 @@ export function LoginPage() {
     }
     // The door answers with the repository and the person it RESOLVED, so a
     // bare label is stored as the name it completed.
-    saveSession(
+    await saveSession(
       minted.secret,
       minted.repository ?? identity,
       minted.token.id,

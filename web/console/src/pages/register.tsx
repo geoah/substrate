@@ -379,7 +379,7 @@ export function RegisterPage() {
       // cannot take the only showing with it.
       const kept = olderServersRecoveryKey(minted)
       if (kept) setRecoveryKey(kept)
-      saveSession(
+      await saveSession(
         minted.secret,
         minted.repository ?? authority,
         minted.token.id,

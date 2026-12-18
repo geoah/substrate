@@ -15,6 +15,13 @@ profile share one [token record](auth.md#tokens). Signing out, signing in or
 renaming the repository in one tab resets the other tabs. Save edits first.
 Use separate browser profiles to keep two sign-ins open at once.
 
+The console saves the sign-in encrypted in this browser. On upgrade it
+keeps an older sign-in until it can save the encrypted copy. Where secure
+browser storage is unavailable, including over plain HTTP away from
+localhost, a new sign-in lasts only until you reload or leave the page and
+cannot open another tab. Use HTTPS and allow site storage to stay signed in
+across reloads.
+
 **Sign out** clears this browser’s sign-in immediately and asks the server to
 revoke that token. If the server can’t confirm, the console warns you that a
 copy of the token may still work. Once online, sign in again and use

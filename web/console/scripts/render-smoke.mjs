@@ -238,17 +238,18 @@ async function openDoor(origin) {
   }
 }
 
+// Keep the synthetic registration's reply in this check. The browser's
+// persisted session is encrypted and has no test-only access path.
+let registrationToken
+
 /** Installs the health catalogue into the signed-in repository (the
  * observation kinds are seeded) and writes, over the last few hours, heart rate and heart rate
  * variability values (two units, so they share a chart on two axes) and
  * step counts (a third unit, a chart of its own). It runs in the page with
- * the token the register form stored, as the console's own requests do. */
+ * the token returned by the register call. */
 async function seedObservations(page) {
-  const problem = await page.evaluate(async () => {
-    const { secret: token, repository: home } = JSON.parse(
-      localStorage.getItem("substrate.session") ?? "{}"
-    )
-    if (!token || !home) return "no signed-in repository to seed"
+  const problem = await page.evaluate(async (token) => {
+    if (!token) return "no signed-in repository to seed"
     const headers = {
       Accept: "application/json",
       Authorization: `Bearer ${token}`,
@@ -305,7 +306,7 @@ async function seedObservations(page) {
       }
     }
     return ""
-  })
+  }, registrationToken)
   if (problem) throw new Error(`seeding measurements: ${problem}`)
 }
 
@@ -313,10 +314,10 @@ async function seedObservations(page) {
  * core setting `ownerContact`, then the contact its value names. Null where
  * either is missing. */
 async function ownerContactName(page) {
-  return page.evaluate(async () => {
+  return page.evaluate(async (token) => {
     const headers = {
       Accept: "application/json",
-      Authorization: `Bearer ${JSON.parse(localStorage.getItem("substrate.session")).secret}`,
+      Authorization: `Bearer ${token}`,
     }
     const read = async (path) => {
       const res = await fetch(path, { headers })
@@ -331,7 +332,7 @@ async function ownerContactName(page) {
       `/api/v1/substrate.reamde.dev/core/contact/${encodeURIComponent(id)}`
     )
     return contact?.properties?.name ?? null
-  })
+  }, registrationToken)
 }
 
 function plural(count, one, many) {
@@ -383,7 +384,14 @@ const routes = [
       // there is no second factor; before that it reads "Continue" and the
       // form would buy a seed.
       const create = page.getByRole("button", { name: "Create your Substrate" })
-      await expect(page, '"Create your Substrate" button', () => create.click())
+      const [response] = await Promise.all([
+        page.waitForResponse(
+          (r) =>
+            r.url() === origin + "/register" && r.request().method() === "POST"
+        ),
+        expect(page, '"Create your Substrate" button', () => create.click()),
+      ])
+      if (response.ok()) registrationToken = (await response.json()).secret
       await shows(
         page,
         '"What should we call you?" heading',

@@ -5,6 +5,7 @@ import { readLocalSettings, saveConsoleAction } from "@/lib/console-preferences"
 import { loadBrowsePrefs, saveBrowsePrefs } from "@/lib/filters"
 import { loadTablePrefs, saveTablePrefs } from "@/lib/table-prefs"
 
+import * as sessionStorage from "./session-storage"
 import { logout } from "./auth"
 import { fetchBlob, putBlob } from "./blobs"
 import { downloadExport } from "./export"
@@ -22,9 +23,9 @@ import {
 const fetcher = vi.fn<typeof fetch>()
 const expired = vi.fn()
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubGlobal("fetch", fetcher)
-  saveSession("first", "notes.example.com", "t1", "ada.example.com")
+  await saveSession("first", "notes.example.com", "t1", "ada.example.com")
   setUnauthorizedHandler(expired)
 })
 
@@ -33,20 +34,40 @@ afterEach(() => {
   setUnauthorizedHandler(null)
   localStorage.clear()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   vi.resetAllMocks()
 })
 
 function anotherTabSignsIn() {
-  localStorage.setItem(
-    "substrate.session",
-    JSON.stringify({
-      secret: "second",
-      repository: "notes.example.com",
-      tokenId: "t2",
-      identity: "grace.example.com",
-    })
-  )
+  localStorage.setItem("substrate.session", "tab.second")
 }
+
+it("never overwrites another tab when encryption finishes late", async () => {
+  const changed = vi.fn()
+  setSessionChangedHandler(changed)
+  let resolve!: (value: string) => void
+  const sealed = new Promise<string>((done) => {
+    resolve = done
+  })
+  vi.spyOn(sessionStorage, "sealSession").mockReturnValueOnce(sealed)
+  const pending = setRepository("renamed.example.com")
+  anotherTabSignsIn()
+  resolve("v1.stale")
+  await pending
+  expect(changed).toHaveBeenCalledExactlyOnceWith("external")
+  expect(localStorage.getItem("substrate.session")).toBe("tab.second")
+  expect(getToken()).toBeNull()
+})
+
+it("leaves a signed-out page when another tab creates a sealed sign-in", () => {
+  clearSession()
+  const changed = vi.fn()
+  setSessionChangedHandler(changed)
+  localStorage.setItem("substrate.session", "v1.other")
+  window.dispatchEvent(new Event("storage"))
+  expect(changed).toHaveBeenCalledExactlyOnceWith("external")
+  expect(getToken()).toBeNull()
+})
 
 it("keeps local views across a rename and removes them on sign-out", async () => {
   const filter = ["state~eq~open"]
@@ -54,14 +75,14 @@ it("keeps local views across a rename and removes them on sign-out", async () =>
   saveTablePrefs("tasks", { hidden: ["status"] })
   const view = { id: "v", name: "Open", collection: "~/tasks/task", filter }
   await saveConsoleAction({ type: "view", view })
-  setRepository("renamed.example.com")
+  await setRepository("renamed.example.com")
   expect(loadBrowsePrefs("~/tasks", "task")).toEqual({ filter })
   expect(readLocalSettings().views).toEqual([view])
   expect(loadTablePrefs("tasks")).toEqual({ hidden: ["status"] })
   fetcher.mockResolvedValue(new Response(null, { status: 204 }))
   await logout()
   expect(localStorage.length).toBe(0)
-  saveSession("second", "notes.example.com", "t2")
+  await saveSession("second", "notes.example.com", "t2")
   expect(loadBrowsePrefs("~/tasks", "task")).toBeNull()
   expect(loadTablePrefs("tasks")).toBeNull()
   expect(readLocalSettings().views).toBeUndefined()
@@ -116,7 +137,7 @@ describe.each([
       const pending = send()
       const signal = fetcher.mock.calls[0][1]?.signal
       clearSession()
-      saveSession("second", "notes.example.com", "t2")
+      await saveSession("second", "notes.example.com", "t2")
       expect(signal?.aborted).toBe(true)
       await expect(pending).rejects.toMatchObject({ code: "auth" })
       expect(getToken()).toBe("second")

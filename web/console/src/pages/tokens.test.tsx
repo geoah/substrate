@@ -80,11 +80,11 @@ function renderWithClient(ui: ReactElement) {
 describe("Signed in and API tokens", () => {
   const fetchMock = vi.fn<typeof fetch>()
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal("fetch", fetchMock)
     clearSession()
     // This browser holds tok-1.
-    saveSession("substrate_tok_current", "geoah", "tok-1")
+    await saveSession("substrate_tok_current", "geoah", "tok-1")
     navigate.mockClear()
     fetchMock.mockImplementation(async (url, init) => {
       const method = init?.method ?? "GET"

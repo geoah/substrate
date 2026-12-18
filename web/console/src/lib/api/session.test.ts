@@ -8,6 +8,7 @@ import {
   getToken,
   getTokenId,
   hasSession,
+  restoreSession,
   retireStoredSession,
   saveSession,
   sessionExpired,
@@ -33,8 +34,8 @@ describe("session", () => {
     expect(getToken()).toBeNull()
   })
 
-  it("keeps the person's name beside the repository, and reads the repository's for a session that kept none", () => {
-    saveSession(
+  it("keeps the person's name beside the repository, and reads the repository's for a session that kept none", async () => {
+    await saveSession(
       "substrate_tok_x",
       "notes.example.com",
       "tok-1",
@@ -42,11 +43,42 @@ describe("session", () => {
     )
     expect(getRepository()).toBe("notes.example.com")
     expect(getIdentityName()).toBe("ada.example.com")
-    saveSession("substrate_tok_y", "notes.example.com", "tok-2")
+    await saveSession("substrate_tok_y", "notes.example.com", "tok-2")
     expect(getIdentityName()).toBe("notes.example.com")
     clearSession()
     expect(getIdentityName()).toBeNull()
     expect(localStorage.getItem("substrate.identity")).toBeNull()
+  })
+
+  it("keeps an existing password sign-in when encrypted storage is unavailable", async () => {
+    localStorage.setItem("substrate.token", "legacy")
+    localStorage.setItem("substrate.tokenid", "tok-legacy")
+    localStorage.setItem("substrate.repository", "ada.example.com")
+    await restoreSession()
+    expect(getToken()).toBe("legacy")
+    expect(getTokenId()).toBe("tok-legacy")
+    expect(getRepository()).toBe("ada.example.com")
+    expect(localStorage.getItem("substrate.token")).toBe("legacy")
+  })
+
+  it("never writes a new bearer into storage when IndexedDB fails", async () => {
+    vi.stubGlobal("indexedDB", {
+      open() {
+        throw new Error("blocked")
+      },
+    })
+    try {
+      await saveSession("sensitive-value", "ada.example.com", "tok-1")
+      await setRepository("renamed.example.com")
+      expect(getToken()).toBe("sensitive-value")
+      expect(getRepository()).toBe("renamed.example.com")
+      expect(JSON.stringify(localStorage)).not.toContain("sensitive-value")
+      expect(localStorage.getItem("substrate.session")).toMatch(/^tab\./)
+      clearSession()
+      expect(localStorage.length).toBe(0)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it("sessionExpired drops the token and fires the handler", () => {
@@ -67,22 +99,22 @@ describe("session", () => {
   // which, so signing in as somebody else must drop the cache. These pin the
   // signal that does it: a sidebar built from the previous repository's kinds
   // links collections this one never imported.
-  it("fires the session-changed handler on every identity write", () => {
+  it("fires the session-changed handler on every identity write", async () => {
     const changed = vi.fn()
     setSessionChangedHandler(changed)
 
     setToken("substrate_tok_probe")
     expect(changed).toHaveBeenCalledTimes(1)
 
-    saveSession("substrate_tok_second", "ada", "tok-1")
+    await saveSession("substrate_tok_second", "ada", "tok-1")
     expect(changed).toHaveBeenCalledTimes(2)
 
     clearSession()
     expect(changed).toHaveBeenCalledTimes(3)
   })
 
-  it("fires the session-changed handler when a 401 drops the session", () => {
-    saveSession("substrate_tok_first", "ada", "tok-1")
+  it("fires the session-changed handler when a 401 drops the session", async () => {
+    await saveSession("substrate_tok_first", "ada", "tok-1")
     const changed = vi.fn()
     setSessionChangedHandler(changed)
 
@@ -136,7 +168,7 @@ describe("session in the Apple app", () => {
       "substrateShell",
       shell({ ...SESSION, secret: "substrate_tok_renamed" })
     )
-    setRepository("lovelace.example.com")
+    await setRepository("lovelace.example.com")
     // The page reads the new name at once, for every request after, while
     // the app's frozen session still says the old one.
     expect(getRepository()).toBe("lovelace.example.com")

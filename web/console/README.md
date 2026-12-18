@@ -23,8 +23,13 @@ the current TOTP code only when the door answers `totp_required`, which it
 does for an account with a second factor (`mise run dev` runs with the factor
 off, `mise run dev:totp` with it on).
 
-The browser stores one sign-in in `localStorage` under `substrate.session`.
-This includes a bearer secret readable by scripts on this origin. The token
+The browser encrypts a sign-in as one AES-GCM value under
+`substrate.session` in `localStorage`. IndexedDB holds a non-exportable Web
+Crypto key. Copying Web Storage alone no longer reveals a bearer. A script
+running on the same origin can still use the key and act as the user.
+The old browser sign-in migrates on load. A failed migration leaves the old
+keys in place until a later attempt or sign-out. A new sign-in without Web
+Crypto or working storage lasts only in the current document. The token
 record id scopes local views and marks history entries across reloads and
 renames. The app’s native shell supplies its own sign-in. Each browser
 document has one signed-in query client. A change from another tab stops

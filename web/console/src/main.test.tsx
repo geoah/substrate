@@ -27,7 +27,7 @@ it("forgets both cached answers and paused writes on sign-out", async () => {
   await import("./main")
   const clear = vi.spyOn(QueryClient.prototype, "clear")
   try {
-    saveSession("first", "notes.example.com", "t1")
+    await saveSession("first", "notes.example.com", "t1")
     const client = clear.mock.contexts[0] as QueryClient
     client.setQueryData(["identity"], { name: "Ada" })
     const mutations = client.getMutationCache()

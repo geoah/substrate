@@ -548,7 +548,7 @@ function RenameRepositoryForm({
       setBusy(false)
       return
     }
-    setRepository(renamed.name)
+    await setRepository(renamed.name)
     await queryClient.invalidateQueries()
     const held = renamed.formerNames.find((f) => f.name === repository)
     toast.add({

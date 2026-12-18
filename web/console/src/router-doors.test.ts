@@ -27,8 +27,8 @@ function target(
   return undefined
 }
 
-function signIn() {
-  saveSession("substrate_tok_owner", "ada.example.com", "tok-owner")
+async function signIn() {
+  await saveSession("substrate_tok_owner", "ada.example.com", "tok-owner")
 }
 
 afterEach(() => clearSession())
@@ -42,8 +42,8 @@ describe("the approval page's gate", () => {
     })
   })
 
-  it("lets a signed-in owner through", () => {
-    signIn()
+  it("lets a signed-in owner through", async () => {
+    await signIn()
     expect(target(authorizeRoute, { request: "AbC123" })).toBeUndefined()
   })
 })
@@ -52,15 +52,15 @@ describe.each([
   ["/login", loginRoute],
   ["/register", registerRoute],
 ])("%s with a live session", (_path, route) => {
-  it("goes to the return path", () => {
-    signIn()
+  it("goes to the return path", async () => {
+    await signIn()
     expect(target(route, {}, { redirect: "/authorize/AbC123" })).toMatchObject({
       to: "/authorize/AbC123",
     })
   })
 
-  it("goes Home without one, or when it leaves the console", () => {
-    signIn()
+  it("goes Home without one, or when it leaves the console", async () => {
+    await signIn()
     expect(target(route)).toMatchObject({ to: "/" })
     expect(target(route, {}, { redirect: "//evil.example" })).toMatchObject({
       to: "/",

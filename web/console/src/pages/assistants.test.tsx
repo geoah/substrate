@@ -135,7 +135,7 @@ describe("AssistantsPage", () => {
   let tokens: unknown[]
   let minted: unknown
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal("fetch", fetchMock)
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText },
@@ -143,7 +143,7 @@ describe("AssistantsPage", () => {
     })
     writeText.mockResolvedValue(undefined)
     clearSession()
-    saveSession("substrate_tok_current", "ada.example.com", "tok-browser")
+    await saveSession("substrate_tok_current", "ada.example.com", "tok-browser")
     tokens = TOKENS
     minted = MINTED
     fetchMock.mockImplementation(async (url, init) => {
