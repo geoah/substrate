@@ -177,7 +177,7 @@ func TestPasswordOnlyMinimumAppliesToChanges(t *testing.T) {
 func TestAuthPoliciesPropagateToSuccessors(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	svc, _ := newService(t, engine.WithRequiredTOTP(), engine.WithTokenMaxAge(time.Hour), engine.WithRequiredWebhookAuth(true), engine.WithoutLocalFunctions())
+	svc, _ := newService(t, engine.WithRequiredTOTP(), engine.WithTokenMaxAge(time.Hour), engine.WithRequiredWebhookAuth(true))
 	name := testdb.Repository(t)
 	user, parent, secret := registerUser(t, svc, name)
 	ds, _, err := svc.Authenticate(ctx, secret)

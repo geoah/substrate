@@ -13,13 +13,6 @@ import (
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
-// WithoutLocalFunctions refuses to prepare or run function bodies in
-// repository-managed packages, including copies of samples. The package
-// source is assigned by the engine, independent of the authority's name.
-func WithoutLocalFunctions() Option {
-	return func(o *options) { o.noLocalFunctions = true }
-}
-
 // WithOutsideCode controls code obtained from authority documents. The insecure
 // exception lifts only the confinement requirement, never an explicit refusal.
 func WithOutsideCode(policy string, unconfined bool) Option {
@@ -170,9 +163,6 @@ func validateOutsideCode(docs []vocabulary.Document, data []substrate.PutInput) 
 type outsideInstallKey struct{}
 
 func (ds *dataset) outsideSpec(ctx context.Context, spec runner.Spec, pkg string) runner.Spec {
-	if spec.Refusal != nil {
-		return spec
-	}
 	outside, err := ds.outsidePackage(ctx, pkg)
 	if installing, _ := ctx.Value(outsideInstallKey{}).(bool); installing {
 		outside = true

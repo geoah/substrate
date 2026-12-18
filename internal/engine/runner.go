@@ -144,15 +144,6 @@ func (ds *dataset) runnerSpecIn(fn *vocabulary.Function, reg *vocabulary.Registr
 		// sockets. Before this it stopped at the manifest.
 		Network: fn.Caps.Network,
 	}
-	// Admission must use the candidate registry. Its package might not
-	// exist in storage yet. At open and dispatch this is the live registry.
-	if ds.svc.noLocalFunctions {
-		pkg, ok := reg.PackageByName(fn.Package)
-		if !ok || (pkg.Source != vocabulary.SourceBuiltin && pkg.Source != vocabulary.SourcePublished) {
-			spec.Refusal = fmt.Errorf("%w: this server refuses repository-managed functions (SUBSTRATE_LOCAL_FUNCTIONS=refuse)", substrate.ErrGuard)
-			return spec
-		}
-	}
 	if fn.Caps.Reads != nil {
 		spec.ReadTypes = fn.Caps.Reads.Kinds
 		spec.ReadCalls = fn.Caps.Reads.Calls
@@ -195,9 +186,8 @@ func (ds *dataset) runCallableRaw(ctx context.Context, fn *vocabulary.Function, 
 		return nil, nil, nil, nil, fmt.Errorf("substrate/engine: host function %s reached the runner — the engine is its body, and every caller branches before this",
 			fn.Identity())
 	}
-	spec := ds.outsideSpec(ctx, ds.runnerSpec(fn), fn.Package)
-	if spec.Refusal != nil {
-		return nil, nil, nil, nil, spec.Refusal
+	if err := ds.admitOutsidePackage(ctx, fn.Package); err != nil {
+		return nil, nil, nil, nil, err
 	}
 	origin := callOriginOf(ctx)
 	if slices.Contains(origin.stack, fn.Identity()) {
@@ -250,7 +240,7 @@ func (ds *dataset) runCallableRaw(ctx context.Context, fn *vocabulary.Function, 
 		// Started until the runner says otherwise: a panic in between settles
 		// at the price, never at nothing.
 		ran = true
-		res, err := runner.Shared.Invoke(ctx, spec, in, backend)
+		res, err := runner.Shared.Invoke(ctx, ds.outsideSpec(ctx, ds.runnerSpec(fn), fn.Package), in, backend)
 		ran = !errors.Is(err, runner.ErrNotStarted)
 		return res, err
 	}()
@@ -642,10 +632,6 @@ func (b *callBackend) call(ctx context.Context, ident string, args any, refused 
 	// into another bundle's function. Its secrets join the SHARED invocation
 	// scrubber: whatever bubbles back up through the root's boundary is
 	// held to the whole tree's injected values.
-	spec := ds.outsideSpec(ctx, ds.runnerSpec(target), target.Package)
-	if spec.Refusal != nil {
-		return nil, fmt.Errorf("call %s: %w", target.Identity(), spec.Refusal)
-	}
 	cfg, secrets, charge, err := ds.resolveFunctionConfig(ctx, target)
 	if err != nil {
 		return nil, fmt.Errorf("call %s: config: %w", target.Identity(), err)
@@ -659,7 +645,7 @@ func (b *callBackend) call(ctx context.Context, ident string, args any, refused 
 		return nil, err
 	}
 	ran = true
-	res, err := runner.Shared.Invoke(ctx, spec, runner.Input{
+	res, err := runner.Shared.Invoke(ctx, ds.outsideSpec(ctx, ds.runnerSpec(target), target.Package), runner.Input{
 		Mode:           runner.ModeCall,
 		Args:           args,
 		Config:         cfg,
@@ -1261,10 +1247,7 @@ func (ds *dataset) reconcileRunner(ctx context.Context) {
 	fns := hostFunctionsRemoved(ds.registry().Functions())
 	live := make([]runner.Spec, 0, len(fns))
 	for _, fn := range fns {
-		spec := ds.outsideSpec(ctx, ds.runnerSpec(fn), fn.Package)
-		if spec.Refusal == nil {
-			live = append(live, spec)
-		}
+		live = append(live, ds.outsideSpec(ctx, ds.runnerSpec(fn), fn.Package))
 	}
 	runner.Shared.Reconcile(ctx, ds.info.ID, live)
 }

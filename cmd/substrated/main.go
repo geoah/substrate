@@ -330,9 +330,6 @@ func run() error {
 		slog.Warn("SUBSTRATE_INSECURE_DISABLE_TOTP is set: the second factor is NOT verified — local development only")
 		opts = append(opts, engine.WithInsecureDisableTOTP())
 	}
-	if cfg.LocalFunctions == "refuse" {
-		opts = append(opts, engine.WithoutLocalFunctions())
-	}
 	opts = append(opts, engine.WithOutsideCode(cfg.OutsideCode, cfg.InsecureUnconfinedOutsideCode))
 	if cfg.InsecureUnconfinedOutsideCode {
 		slog.Warn("SUBSTRATE_INSECURE_UNCONFINED_OUTSIDE_CODE is set: outside code may run without sandbox confinement")
