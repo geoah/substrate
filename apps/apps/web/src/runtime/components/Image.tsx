@@ -111,18 +111,23 @@ export function useImageSource(
   /** Whether to ask for it yet: a picture far below the screen waits. */
   wanted = true
 ): string | null {
-  const { client } = useAppRuntime()
+  const { client, allowRemoteImages = true, isRecordImageUrl } = useAppRuntime()
   const address = typeof src === "string" ? src.trim() : ""
   const inline = /^(data:image\/|blob:)/i.test(address)
   const remote = /^https:\/\//i.test(address)
+  const canProxyRemote =
+    remote &&
+    Boolean(client) &&
+    allowRemoteImages &&
+    Boolean(isRecordImageUrl?.(address))
   // With no substrate (the gallery) there is no one to fetch it but the
   // browser; with one, the browser never asks another site.
-  const direct = inline || (remote && !client)
+  const direct = inline || (remote && !client && allowRemoteImages)
   const [loaded, setLoaded] = useState<{ for: string; url: string } | null>(
     null
   )
   useEffect(() => {
-    if (!client || !remote || direct || !wanted) return
+    if (!client || !canProxyRemote || direct || !wanted) return
     let live = true
     proxied(client, address).then(
       (url) => live && setLoaded({ for: address, url }),
@@ -131,8 +136,9 @@ export function useImageSource(
     return () => {
       live = false
     }
-  }, [client, address, remote, direct, wanted])
+  }, [client, address, canProxyRemote, direct, wanted])
   if (direct) return address
+  if (!canProxyRemote) return null
   return loaded?.for === address ? loaded.url : null
 }
 

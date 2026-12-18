@@ -7,7 +7,9 @@ targets:
     supportedDestinations: [iOS, macOS]
     # A shared scheme: once one target declares its own, xcodebuild stops
     # inventing the rest.
-    scheme: {}
+    scheme:
+      testTargets:
+        - SubstrateTests
     sources:
       - Sources
       - Assets.xcassets
@@ -77,3 +79,17 @@ targets:
           dst="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/console"
           mkdir -p "${dst}"
           rsync -a --delete "${src}/" "${dst}/"
+  SubstrateTests:
+    type: bundle.unit-test
+    platform: auto
+    supportedDestinations: [macOS, iOS]
+    sources:
+      - Tests
+    dependencies:
+      - target: Substrate
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.reamde.substrate.console.tests
+        GENERATE_INFOPLIST_FILE: "YES"
+        "TEST_HOST[sdk=macosx*]": "$(BUILT_PRODUCTS_DIR)/Substrate.app/Contents/MacOS/Substrate"
+        TARGETED_DEVICE_FAMILY: "1,2"

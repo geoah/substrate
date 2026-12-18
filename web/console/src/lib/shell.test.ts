@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
+  bootstrapNativeShell,
   changeServer,
   checkForUpdates,
   nativeShell,
@@ -50,5 +51,85 @@ describe("shell", () => {
     })
     expect(postMessage).toHaveBeenCalledWith({ type: "checkForUpdates" })
     expect(() => checkForUpdates({})).not.toThrow()
+  })
+})
+
+describe("bootstrapNativeShell", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  })
+
+  it("loads and freezes shell info and session on substrate://console", async () => {
+    const postMessage = vi.fn().mockResolvedValue({
+      platform: "macos",
+      server: "https://ada.example.net:8443",
+      version: "1.0.0",
+      updates: true,
+      appStore: false,
+      session: {
+        secret: "substrate_tok_bridge",
+        repository: "ada.example.net",
+        tokenId: "tok-bridge",
+      },
+    })
+    const win = {
+      location: { protocol: "substrate:", host: "console" },
+      webkit: { messageHandlers: { substrateShell: { postMessage } } },
+    }
+    const info = await bootstrapNativeShell(win)
+    expect(postMessage).toHaveBeenCalledWith({ type: "bootstrap" })
+    expect(info?.server).toBe("https://ada.example.net:8443")
+    expect(info?.session?.secret).toBe("substrate_tok_bridge")
+    expect(Object.isFrozen(info)).toBe(true)
+    expect(Object.isFrozen(info?.session)).toBe(true)
+  })
+
+  it("populates nativeShell and shellSession when bootstrapped on globalThis", async () => {
+    vi.resetModules()
+    const fresh = await import("./shell")
+    const postMessage = vi.fn().mockResolvedValue({
+      platform: "ios",
+      server: "https://substrate.example.com",
+      session: {
+        secret: "substrate_tok_global",
+        repository: "ada.example.com",
+        tokenId: "tok-global",
+      },
+    })
+    vi.stubGlobal("location", { protocol: "substrate:", host: "console" })
+    vi.stubGlobal("webkit", {
+      messageHandlers: { substrateShell: { postMessage } },
+    })
+    await fresh.bootstrapNativeShell()
+    expect(fresh.nativeShell(globalThis)?.server).toBe(
+      "https://substrate.example.com"
+    )
+    expect(fresh.shellSession(globalThis)?.secret).toBe("substrate_tok_global")
+  })
+
+  it("refuses to call the bridge outside substrate://console", async () => {
+    for (const loc of [
+      { protocol: "https:", host: "substrate.example.com" },
+      { protocol: "data:", host: "" },
+      { protocol: "substrate:", host: "evil" },
+    ]) {
+      const postMessage = vi.fn()
+      const info = await bootstrapNativeShell({
+        location: loc,
+        webkit: { messageHandlers: { substrateShell: { postMessage } } },
+      })
+      expect(info).toBeUndefined()
+      expect(postMessage).not.toHaveBeenCalled()
+    }
+  })
+
+  it("returns undefined when the bridge rejects", async () => {
+    const postMessage = vi.fn().mockRejectedValue(new Error("forbidden"))
+    const info = await bootstrapNativeShell({
+      location: { protocol: "substrate:", host: "console" },
+      webkit: { messageHandlers: { substrateShell: { postMessage } } },
+    })
+    expect(info).toBeUndefined()
   })
 })

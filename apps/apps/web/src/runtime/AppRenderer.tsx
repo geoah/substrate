@@ -65,6 +65,8 @@ export interface AppRendererProps {
   onInspectSourcesChange?: (open: boolean) => void
   /** Fires once the target OpenUI component library finishes loading. */
   onReady?: () => void
+  /** Disables remote image fetching (used during streaming/offscreen checks). */
+  allowRemoteImages?: boolean
   className?: string
 }
 
@@ -190,10 +192,23 @@ export function AppRenderer(props: AppRendererProps) {
   // What Substrate Apps' own components reach beyond the program: the
   // owner's substrate, where the tools were made over one, the dock, and
   // what the server refused.
-  const client = toolActivity(toolProvider)?.client
+  const activity = toolActivity(toolProvider)
+  const client = activity?.client
+  const allowRemoteImages = !isStreaming && props.allowRemoteImages !== false
+  const isRecordImageUrl = useMemo(
+    () => (activity ? (url: string) => activity.hasImageUrl(url) : undefined),
+    [activity]
+  )
   const runtime = useMemo<AppRuntime>(
-    () => ({ client, dock, wide, refusals }),
-    [client, dock, wide, refusals]
+    () => ({
+      client,
+      dock,
+      wide,
+      refusals,
+      allowRemoteImages,
+      isRecordImageUrl,
+    }),
+    [client, dock, wide, refusals, allowRemoteImages, isRecordImageUrl]
   )
 
   if (props.library && !isLibraryId(props.library))

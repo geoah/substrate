@@ -9,8 +9,9 @@ import WebKit
 /// unchanged and the server needs no CORS.
 @MainActor
 final class ConsoleSchemeHandler: NSObject, WKURLSchemeHandler {
-    static let scheme = "substrate"
-    static let start = URL(string: "\(scheme)://console/")!
+    nonisolated static let scheme = "substrate"
+    nonisolated static let host = "console"
+    nonisolated static let start = URL(string: "\(scheme)://\(host)/")!
 
     private let server: URL
     private let root: URL
@@ -45,7 +46,10 @@ final class ConsoleSchemeHandler: NSObject, WKURLSchemeHandler {
     // MARK: WKURLSchemeHandler
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
-        guard let url = task.request.url else { return }
+        guard let url = task.request.url, ConsoleNavigationPolicy.isBundledAppURL(url) else {
+            task.didFailWithError(URLError(.unsupportedURL))
+            return
+        }
         if Self.isSubstratePath(url.path, accept: task.request.value(forHTTPHeaderField: "Accept")) {
             forward(task, url: url)
         } else {

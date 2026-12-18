@@ -23,6 +23,7 @@ import { scalarText } from "@/lib/format"
 import { coverageWords } from "@/lib/observations-time"
 import { splitRecordPath } from "@/lib/record-path"
 import { REDACTED, elementSpec, type PropSpec } from "@/lib/record-schema"
+import { safeExternalHref } from "@/lib/safe-url"
 import { ExternalLink } from "@/components/external-link"
 
 export function Empty({ children }: { children?: ReactNode }) {
@@ -65,9 +66,13 @@ function ScalarValue({ spec, value }: { spec: PropSpec; value: unknown }) {
     return <span title={value}>{coverageWords(value)}</span>
   }
   if (spec.kind === "url" && typeof value === "string") {
+    const safe = safeExternalHref(value)
+    if (!safe) {
+      return <span className="font-mono text-[12.5px] break-all">{value}</span>
+    }
     return (
       <ExternalLink
-        href={value}
+        href={safe}
         className="font-mono text-[12.5px] break-all text-primary-text underline-offset-2 hover:underline"
       >
         {value}
