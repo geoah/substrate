@@ -104,6 +104,7 @@ export function useProgramCheck(
         program={job.program}
         library={library}
         toolProvider={toolProvider}
+        allowRemoteImages={false}
         onReady={onReady}
         onErrors={onErrors}
       />
@@ -146,6 +147,7 @@ export function useLiveProblems(
         program={settled}
         library={library}
         toolProvider={toolProvider}
+        allowRemoteImages={false}
         onReady={onReady}
         onErrors={onErrors}
       />

@@ -28,7 +28,6 @@ import {
   type App,
   type AppDraft,
 } from "../package"
-import { useRoute } from "../route"
 import {
   createToolProvider,
   DEFAULT_LIBRARY,
@@ -50,6 +49,8 @@ export interface BuildScreenProps {
   appId: string
   /** The owner's first message, from the Apps screen's prompt box. */
   prompt?: string
+  /** Called once the initial in-memory prompt is consumed by the session. */
+  onPromptConsumed?: () => void
   /** The library the owner picked for a new app; absent, the chooser
    * picks at the first message. */
   library?: string
@@ -123,7 +124,6 @@ export function BuildScreen(props: BuildScreenProps) {
   const { client } = useSubstrate()
   const writes = useWrites()
   const writeState = useWriteState(AppKind, props.appId)
-  const [, go] = useRoute()
   const wide = useMediaQuery("(min-width: 900px)")
   const tools = useMemo(() => createToolProvider(client), [client])
   // The library the app is drawn with and built in. A built app's record
@@ -264,7 +264,7 @@ export function BuildScreen(props: BuildScreenProps) {
         if (thread) await s.resume(thread)
         if (props.prompt && !promptSent.current) {
           promptSent.current = true
-          go({ screen: "build", id: props.appId }, { replace: true })
+          props.onPromptConsumed?.()
           await sendWith(s, props.prompt)
         }
       })()

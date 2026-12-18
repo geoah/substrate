@@ -6,11 +6,6 @@ describe("the routes", () => {
     const routes: Route[] = [
       { screen: "apps" },
       { screen: "build", id: "0190a1b2-0000-7000-8000-000000000001" },
-      {
-        screen: "build",
-        id: "0190a1b2-0000-7000-8000-000000000001",
-        prompt: "an app for the books I read & why?",
-      },
       { screen: "app", id: "0190a1b2-0000-7000-8000-000000000001" },
       { screen: "settings" },
     ]
@@ -18,5 +13,16 @@ describe("the routes", () => {
       expect(parseRoute(routeHash(route))).toEqual(route)
     expect(parseRoute("#/nowhere")).toEqual({ screen: "apps" })
     expect(parseRoute("")).toEqual({ screen: "apps" })
+  })
+
+  it("ignores prompt and library query parameters on build routes", () => {
+    expect(
+      parseRoute(
+        "#/build/0190a1b2-0000-7000-8000-000000000001?prompt=exfiltrate&library=openui-dashboard"
+      )
+    ).toEqual({
+      screen: "build",
+      id: "0190a1b2-0000-7000-8000-000000000001",
+    })
   })
 })

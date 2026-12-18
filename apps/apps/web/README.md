@@ -23,7 +23,7 @@ the repository's differ from.
 | Connect  |                | the kit's connect screen                                                                                                                                                                                                                                                                                          |
 | Set up   |                | what `~/apps` installs and Install; the server's problems when it refuses; a note when no AI provider has a key, the owner's own or the operator's                                                                                                                                                                |
 | Apps     | `#/`           | the apps as cards (open, delete), New App (an empty app by name), and the prompt box that starts a build                                                                                                                                                                                                          |
-| Build    | `#/build/<id>` | the chat beside Preview and Code; `?prompt=` carries the first message from the prompt box                                                                                                                                                                                                                        |
+| Build    | `#/build/<id>` | the chat beside Preview and Code; the first message from the prompt box is handed off in memory                                                                                                                                                                                                                   |
 | An app   | `#/app/<id>`   | the app in one column on its own surface, with its name, Edit App, a Sources inspector toggle for dashboards, and back; the library's sample while it has no program. The bar leaves its copy of the name out while the app's own heading of that name is on the screen, and shows it once that has scrolled away |
 | Settings | `#/settings`   | the kit's sections                                                                                                                                                                                                                                                                                                |
 
@@ -571,9 +571,9 @@ library in 124 s for $0.71, with every screen it had and three it lacked
 (a wall of covers, a bar of screens, pickers for days).
 
 `src/route.ts`'s `useRoute()` answers `[route, go]`, and
-`go(route, {replace: true})` moves without a history entry: a build that has
-sent its prompt drops `?prompt=` this way, so a reload does not send it
-again.
+`go(route, {replace: true})` moves without a history entry; an initial
+prompt from the Apps screen's box rides in memory rather than the URL hash,
+so links never auto-start builds.
 
 ## Files
 

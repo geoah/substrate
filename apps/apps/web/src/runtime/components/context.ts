@@ -22,6 +22,10 @@ export interface AppRuntime {
    * is drawn over the dock. A program writes no notice of its own for
    * one. */
   refusals?: Refusals
+  /** Whether remote `https://` image loading is permitted in this render. */
+  allowRemoteImages?: boolean
+  /** Verifies a remote `https://` image URL originated verbatim in record data. */
+  isRecordImageUrl?: (url: string) => boolean
 }
 
 export interface Refusals {

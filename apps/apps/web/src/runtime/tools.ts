@@ -82,6 +82,10 @@ export interface ToolActivity {
   readonly client: SubstrateClient
   kinds(): string[]
   subscribe(listener: (event: ToolEvent) => void): () => void
+  /** Whether `url` appeared verbatim in any record loaded or written through
+   * this tool provider, preventing model-invented remote image URLs from
+   * exfiltrating repository data through the image proxy. */
+  hasImageUrl(url: string): boolean
 }
 
 const ACTIVITY = Symbol("substrate-apps.tool-activity")
@@ -124,6 +128,10 @@ function idOf(value: unknown, tool: string): string {
  * words. */
 export function createToolProvider(client: SubstrateClient): ToolProvider {
   const read = new Set<string>()
+  const imageUrls = new Set<string>()
+  const recordImageUrls = (r: SubstrateRecord) => {
+    collectImageUrls(r.properties, imageUrls)
+  }
   const listeners = new Set<(event: ToolEvent) => void>()
   const emit = (event: ToolEvent) => {
     if (event.type === "read") for (const k of event.kinds) read.add(k)
@@ -262,6 +270,8 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
       if (!after || records.length >= wanted || !page.records?.length) break
     }
     const allowed = await readable(included, "list_records")
+    for (const r of records) recordImageUrls(r)
+    for (const r of Object.values(allowed.records)) recordImageUrls(r)
     emit({
       type: "read",
       kinds: [kind, ...kindsOf(allowed.records)],
@@ -291,6 +301,7 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
     const expand = expandNames(input.expand)
     if (!expand.length) {
       const record = await client.record(kind, id)
+      if (record) recordImageUrls(record)
       emit({ type: "read", kinds: [kind] })
       return record ? withNumbers(toRow(record), declaration.properties) : null
     }
@@ -306,8 +317,10 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
       },
     })
     const included = await readable(page.included ?? {}, "get_record")
-    emit({ type: "read", kinds: [kind, ...kindsOf(included.records)] })
     const record = page.records?.[0]
+    if (record) recordImageUrls(record)
+    for (const r of Object.values(included.records)) recordImageUrls(r)
+    emit({ type: "read", kinds: [kind, ...kindsOf(included.records)] })
     const propertiesOf = (k: string) => included.declarations.get(k)?.properties
     return record
       ? withNumbers(
@@ -350,6 +363,7 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
         body: { kind: declaration.kind, properties },
       }
     )
+    recordImageUrls(record)
     emit({ type: "wrote", kind: declaration.kind })
     return withNumbers(toRow(record), declaration.properties)
   }
@@ -363,6 +377,7 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
     const id = idOf(input.id, "update_record")
     const properties = writeProperties(input.properties, declaration, "update")
     const record = await client.patch(declaration.kind, id, properties)
+    recordImageUrls(record)
     emit({ type: "wrote", kind: declaration.kind })
     return withNumbers(toRow(record), declaration.properties)
   }
@@ -660,6 +675,7 @@ export function createToolProvider(client: SubstrateClient): ToolProvider {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
+    hasImageUrl: (url) => imageUrls.has(url.trim()),
   }
   // A symbol key: the renderer lists a function map's tools by its string
   // keys, and this is no tool.
@@ -702,6 +718,24 @@ function isUnknown(value: unknown): value is { unknown: string } {
 
 function kindsOf(included: Record<string, SubstrateRecord>): string[] {
   return [...new Set(Object.values(included).map((r) => r.kind))]
+}
+
+function collectImageUrls(value: unknown, into: Set<string>, depth = 0): void {
+  if (depth > 8 || value == null) return
+  if (typeof value === "string") {
+    const trimmed = value.trim()
+    if (/^https:\/\//i.test(trimmed)) into.add(trimmed)
+    return
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectImageUrls(item, into, depth + 1)
+    return
+  }
+  if (typeof value === "object") {
+    for (const v of Object.values(value as Record<string, unknown>)) {
+      collectImageUrls(v, into, depth + 1)
+    }
+  }
 }
 
 const CALENDAR_BUCKETS = new Set(["hour", "day", "week", "month"])
