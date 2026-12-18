@@ -103,11 +103,15 @@ func (t *trigger) webhookMaxBody() int64 {
 // runnable reports whether the trigger's callable resolved.
 func (t *trigger) runnable() bool { return t.Callable != nil || t.Agent != nil }
 
-// open reports whether the webhook door admits a delivery to the trigger from
-// anyone who reaches the server: it takes webhooks, it is enabled, and it
-// declares neither a key nor a signature for the door to check.
+// open describes the stored declaration, independent of the host's policy.
 func (t *trigger) open() bool {
 	return t.Webhook && t.Enabled && t.WebhookKey == "" && t.WebhookSignature == nil
+}
+
+// A body-only signature has no freshness bound, so it needs a separate
+// credential on a host that requires authentication.
+func (t *trigger) hasWebhookAuth() bool {
+	return t.WebhookKey != "" || (t.WebhookSignature != nil && t.WebhookSignature.TimestampHeader != "")
 }
 
 // callablePath is the callable's RECORD path — the value a reference at the
@@ -704,17 +708,15 @@ func (ds *dataset) warnDiscardedOutput(t *trigger, fn *vocabulary.Function) {
 		"repository", logSafeID(ds.info.ID), "trigger", logSafeID(t.ID), "function", logSafeID(fn.Identity()))
 }
 
-// refuseOpenShippedWebhook refuses a write that leaves a webhook trigger a
-// publisher shipped open (decision 0248). The door checks a key only when one
-// is set, so such a trigger would run its publisher's code for anyone who
-// reaches the server, and the console's Resume is one click. The owner's own
-// trigger, and one an imported sample shipped, which the import made the
-// owner's, keep decision 0045's open endpoint. Of the engine's internal
-// writes only a publisher's own hand is held (an install, an upgrade, the
-// seed), so a repository migration never wedges on a trigger stored open
-// before the rule, which stays as it is until a write keys it, turns it off
-// or deletes it.
-func (t *txn) refuseOpenShippedWebhook(tr *trigger) error {
+// Check the merged row, after an install or upgrade carries over the owner's
+// key. A repository migration must still be able to open old history. The
+// door and the delivery path independently enforce the host policy on it.
+func (t *txn) refuseOpenWebhook(tr *trigger) error {
+	if t.ds.svc.requireWebhookAuth && !t.migrating && tr.Webhook && tr.Enabled && !tr.hasWebhookAuth() {
+		return fmt.Errorf("%w: trigger %s: this server requires source.webhook.key or a source.webhook.signature with a signed timestamp. Set one or disable the trigger", substrate.ErrValidation, tr.ID)
+	}
+	// Even on a private host, a publisher may never enable an open
+	// endpoint (decision 0248).
 	if !tr.open() {
 		return nil
 	}
@@ -776,28 +778,29 @@ func publisherOf(reg *vocabulary.Registry, hand substrate.Actor) string {
 	return pkg
 }
 
-// reportOpenShippedWebhooks logs, at each open, every webhook trigger a
-// publisher shipped that is stored open: a binary from before decision 0248
-// let its owner enable it with no key. Nothing turns one off, and the door
-// keeps admitting what it admitted; the next write to it must key it or
-// disable it. A failure to look is logged and never fails the open.
-func (ds *dataset) reportOpenShippedWebhooks(ctx context.Context) error {
-	open, err := ds.openShippedWebhooks(ctx)
+// Inventory by id only. A failure to report never prevents opening the
+// repository or changes the checks at the door.
+func (ds *dataset) reportOpenWebhooks(ctx context.Context) error {
+	open, err := ds.openWebhooks(ctx)
 	if err != nil {
-		ds.svc.log.Warn("substrate: could not look for open webhook triggers a package shipped",
-			"repository", logSafeID(ds.info.ID), "error", err)
+		ds.svc.log.Warn("substrate: could not look for open webhook triggers", "repository", logSafeID(ds.info.ID))
 		return nil
 	}
 	for _, id := range slices.Sorted(maps.Keys(open)) {
+		if ds.svc.requireWebhookAuth {
+			ds.svc.log.Warn("substrate: webhook blocked by SUBSTRATE_REQUIRE_WEBHOOK_AUTH, set a key or a timestamped signature or turn it off",
+				"repository", logSafeID(ds.info.ID), "trigger", logSafeID(id))
+			continue
+		}
 		ds.svc.log.Warn("substrate: a webhook trigger a package shipped is enabled with no key and no signature, so it runs for anyone who reaches the server; set its source.webhook.key or turn it off (decision 0248)",
 			"repository", logSafeID(ds.info.ID), "trigger", logSafeID(id), "package", logSafeID(open[id]))
 	}
 	return nil
 }
 
-// openShippedWebhooks is every live trigger shippedBy names whose stored
-// record is open, keyed by id, with the package that shipped it.
-func (ds *dataset) openShippedWebhooks(ctx context.Context) (map[string]string, error) {
+// A host requiring authentication reports every blocked endpoint. Other
+// hosts warn only about a publisher's legacy open endpoints (decision 0248).
+func (ds *dataset) openWebhooks(ctx context.Context) (map[string]string, error) {
 	rows, err := ds.db.QueryContext(ctx, `SELECT id, props FROM records WHERE kind = $1 AND deleted_at IS NULL ORDER BY id`, typeTrigger)
 	if err != nil {
 		return nil, err
@@ -814,7 +817,8 @@ func (ds *dataset) openShippedWebhooks(ctx context.Context) (map[string]string, 
 		if err := json.Unmarshal(raw, &props); err != nil {
 			continue
 		}
-		if tr, err := parseTrigger(id, props); err == nil && tr.open() {
+		if tr, err := parseTrigger(id, props); err == nil && tr.Webhook && tr.Enabled &&
+			(tr.open() || ds.svc.requireWebhookAuth && !tr.hasWebhookAuth()) {
 			ids = append(ids, id)
 		}
 	}
@@ -825,6 +829,10 @@ func (ds *dataset) openShippedWebhooks(ctx context.Context) (map[string]string, 
 	_ = rows.Close()
 	out := map[string]string{}
 	for _, id := range ids {
+		if ds.svc.requireWebhookAuth {
+			out[id] = ""
+			continue
+		}
 		pkg, err := shippedBy(ctx, ds.db, ds.registry(), id)
 		if err != nil {
 			return nil, err
