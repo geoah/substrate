@@ -196,8 +196,10 @@ func (c *Catalog) publishedUpgrade(ctx context.Context, b *Bundle, ds substrate.
 	// Code whose reach grows past the held closure's waits for the owner
 	// (decision 0215), whatever else the comparison concludes, and so does
 	// history kept for less time, which the plan compares by each kind's
-	// effective retention (decision 0282).
-	plan.ReviewRequired = !additive || len(ReachGrows(old.Reach(), b.Reach())) > 0 || len(plan.RetentionShortens) > 0
+	// effective retention (decision 0282). Execution-surface expansion
+	// (network hosts, bundle inputs/inject, Python modules, OAuth2) also
+	// always requires owner review.
+	plan.ReviewRequired = !additive || len(ReachGrows(old.Reach(), b.Reach())) > 0 || ExecutionSurfaceGrows(old, b) || len(plan.RetentionShortens) > 0
 	// A kind the held version published is not the publisher's to remove:
 	// no review takes such a release (installed refuses it).
 	for _, kind := range RemovedKinds(old, b) {
@@ -246,6 +248,26 @@ func CompareClosures(old, next *Bundle) (narrows, additive bool) {
 	additive = true
 	before := closureMembers(old)
 	after := closureMembers(next)
+	addedKinds := map[string]bool{}
+	for key, doc := range after {
+		if _, ok := before[key]; ok {
+			continue
+		}
+		if mstr(doc, "kind") != vocabulary.PackageCore+"/kind" {
+			additive = false
+			continue
+		}
+		// A new kind that names another in movedFrom is a rename, which a
+		// published package may not make (decision 0269): never additive,
+		// whether or not a repository holds the kind it names.
+		if mstr(mmap(doc, "data"), "movedFrom") != "" {
+			additive = false
+			continue
+		}
+		if id := docID(doc); id != "" {
+			addedKinds[id] = true
+		}
+	}
 	for key, doc := range before {
 		candidate, ok := after[key]
 		if !ok {
@@ -259,23 +281,26 @@ func CompareClosures(old, next *Bundle) (narrows, additive bool) {
 		if reflect.DeepEqual(doc, candidate) {
 			continue
 		}
-		kind := mstr(doc, "kind")
-		if kind != vocabulary.PackageCore+"/kind" && kind != vocabulary.PackageCore+"/package" && kind != vocabulary.PackageCore+"/bundle" {
+		if !sameEnvelopeExceptData(doc, candidate) {
 			additive = false
 			continue
 		}
-		if !safeAddition(doc, candidate) {
-			additive = false
-		}
-	}
-	for key, doc := range after {
-		if _, ok := before[key]; !ok && mstr(doc, "kind") != vocabulary.PackageCore+"/kind" {
-			additive = false
-		}
-		// A new kind that names another in movedFrom is a rename, which a
-		// published package may not make (decision 0269): never additive,
-		// whether or not a repository holds the kind it names.
-		if _, ok := before[key]; !ok && mstr(mmap(doc, "data"), "movedFrom") != "" {
+		oldData := mmap(doc, "data")
+		nextData := mmap(candidate, "data")
+		switch mstr(doc, "kind") {
+		case vocabulary.PackageCore + "/bundle":
+			if !safeBundleAddition(oldData, nextData, addedKinds) {
+				additive = false
+			}
+		case vocabulary.PackageCore + "/package":
+			if !safePackageAddition(oldData, nextData) {
+				additive = false
+			}
+		case vocabulary.PackageCore + "/kind":
+			if !safeKindAddition(oldData, nextData) {
+				additive = false
+			}
+		default:
 			additive = false
 		}
 	}
@@ -345,71 +370,551 @@ func removes(old, next any) bool {
 	return false
 }
 
-func safeAddition(old, next any) bool {
-	switch a := old.(type) {
-	case map[string]any:
-		b, ok := next.(map[string]any)
+func sameEnvelopeExceptData(old, next map[string]any) bool {
+	for k, ov := range old {
+		if k == "data" {
+			continue
+		}
+		nv, ok := next[k]
+		if !ok || !reflect.DeepEqual(ov, nv) {
+			return false
+		}
+	}
+	for k := range next {
+		if k == "data" {
+			continue
+		}
+		if _, ok := old[k]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// safeBundleAddition requires exact structural equality across every field of
+// core/bundle except `installs`, where only entries matching newly added
+// non-renamed core/kind documents are permitted. Any edit/addition to modules,
+// inputs, oauth2, requires, requiresAtLeast, description, or unknown keys
+// requires owner review.
+func safeBundleAddition(oldData, nextData map[string]any, addedKinds map[string]bool) bool {
+	if oldData == nil || nextData == nil {
+		return false
+	}
+	for k, ov := range oldData {
+		if k == "installs" {
+			continue
+		}
+		nv, ok := nextData[k]
+		if !ok || !reflect.DeepEqual(ov, nv) {
+			return false
+		}
+	}
+	for k, nv := range nextData {
+		if k == "installs" {
+			ov := oldData["installs"]
+			if !safeBundleInstallsAddition(ov, nv, addedKinds) {
+				return false
+			}
+			continue
+		}
+		if _, ok := oldData[k]; !ok {
+			return false
+		}
+	}
+	if _, hasOld := oldData["installs"]; hasOld {
+		if _, hasNext := nextData["installs"]; !hasNext {
+			return false
+		}
+	}
+	return true
+}
+
+func safeBundleInstallsAddition(oldVal, nextVal any, addedKinds map[string]bool) bool {
+	var oldList []any
+	if oldVal != nil {
+		var ok bool
+		oldList, ok = oldVal.([]any)
 		if !ok {
 			return false
 		}
-		for k, v := range a {
-			if !safeAddition(v, b[k]) {
-				return false
-			}
+	}
+	nextList, ok := nextVal.([]any)
+	if !ok {
+		return false
+	}
+	oldSet := map[string]bool{}
+	for _, v := range oldList {
+		s, ok := v.(string)
+		if !ok {
+			return false
 		}
-		for k, v := range b {
-			if _, ok := a[k]; ok {
-				continue
-			}
-			// New execution blocks, constraints, renames and migrations need consent.
-			switch k {
-			case "oauth2", "inputs", "modules", "module", "required", "renamedFrom", "movedFrom", "validation", "validations", "min", "max", "pattern", "default":
-				return false
-			}
-			if hasRequired(v) {
-				return false
-			}
+		oldSet[s] = true
+	}
+	nextSet := map[string]bool{}
+	for _, v := range nextList {
+		s, ok := v.(string)
+		if !ok {
+			return false
 		}
+		nextSet[s] = true
+		if !oldSet[s] && !addedKinds[s] {
+			return false
+		}
+	}
+	for s := range oldSet {
+		if !nextSet[s] {
+			return false
+		}
+	}
+	return true
+}
+
+// safePackageAddition permits only adding an optional description where none
+// was previously declared on core/package (`version` and `retention` are
+// stripped before comparison in closureMembers).
+func safePackageAddition(oldData, nextData map[string]any) bool {
+	if oldData == nil || nextData == nil {
+		return false
+	}
+	for k, ov := range oldData {
+		nv, ok := nextData[k]
+		if !ok || !reflect.DeepEqual(ov, nv) {
+			return false
+		}
+	}
+	for k, nv := range nextData {
+		if _, ok := oldData[k]; ok {
+			continue
+		}
+		if k != "description" {
+			return false
+		}
+		if _, ok := nv.(string); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// safeKindAddition permits only adding description/label where absent, or
+// additive property changes on core/kind.
+func safeKindAddition(oldData, nextData map[string]any) bool {
+	if oldData == nil || nextData == nil {
+		return false
+	}
+	for k, ov := range oldData {
+		nv, ok := nextData[k]
+		if !ok {
+			return false
+		}
+		if reflect.DeepEqual(ov, nv) {
+			continue
+		}
+		if k != "properties" || !safePropertiesAddition(ov, nv) {
+			return false
+		}
+	}
+	for k, nv := range nextData {
+		if _, ok := oldData[k]; ok {
+			continue
+		}
+		switch k {
+		case "description":
+			if _, ok := nv.(string); !ok {
+				return false
+			}
+		case "label":
+			if !safeLabel(nv) {
+				return false
+			}
+		case "properties":
+			if !safePropertiesAddition(nil, nv) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func safeLabel(v any) bool {
+	m, ok := v.(map[string]any)
+	if !ok || len(m) == 0 {
+		return false
+	}
+	for k, val := range m {
+		if k != "singular" && k != "plural" {
+			return false
+		}
+		if _, ok := val.(string); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func safePropertiesAddition(oldVal, nextVal any) bool {
+	oldMap := map[string]any{}
+	if oldVal != nil {
+		var ok bool
+		oldMap, ok = oldVal.(map[string]any)
+		if !ok {
+			return false
+		}
+	}
+	nextMap, ok := nextVal.(map[string]any)
+	if !ok {
+		return false
+	}
+	for k, ov := range oldMap {
+		nv, ok := nextMap[k]
+		if !ok {
+			return false
+		}
+		if reflect.DeepEqual(ov, nv) {
+			continue
+		}
+		if !safePropertyAddition(ov, nv) {
+			return false
+		}
+	}
+	for k, nv := range nextMap {
+		if _, ok := oldMap[k]; ok {
+			continue
+		}
+		if !safeNewProperty(nv) {
+			return false
+		}
+	}
+	return true
+}
+
+func safePropertyAddition(oldVal, nextVal any) bool {
+	oldProp, okOld := oldVal.(map[string]any)
+	nextProp, okNext := nextVal.(map[string]any)
+	if !okOld || !okNext {
+		return false
+	}
+	for k, ov := range oldProp {
+		nv, ok := nextProp[k]
+		if !ok {
+			return false
+		}
+		if reflect.DeepEqual(ov, nv) {
+			continue
+		}
+		switch k {
+		case "values":
+			if !safeEnumValuesAddition(ov, nv) {
+				return false
+			}
+		case "fields":
+			if !safePropertiesAddition(ov, nv) {
+				return false
+			}
+		case "properties":
+			if !safeLinkPropertiesAddition(ov, nv) {
+				return false
+			}
+		case "states":
+			if !safeStringSliceAddition(ov, nv) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	for k, nv := range nextProp {
+		if _, ok := oldProp[k]; ok {
+			continue
+		}
+		switch k {
+		case "description", "displayName", "inverseDescription":
+			if _, ok := nv.(string); !ok {
+				return false
+			}
+		case "deprecated":
+			if nv != true {
+				return false
+			}
+		case "fields":
+			if mstr(oldProp, "type") != "object" || !safePropertiesAddition(nil, nv) {
+				return false
+			}
+		case "properties":
+			if mstr(oldProp, "type") != "reference" || !safeLinkPropertiesAddition(nil, nv) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+var allowedNewPropertyKeys = map[string]bool{
+	"type":               true,
+	"base":               true,
+	"description":        true,
+	"displayName":        true,
+	"deprecated":         true,
+	"repeated":           true,
+	"keyed":              true,
+	"keyPattern":         true,
+	"fts":                true,
+	"embed":              true,
+	"unit":               true,
+	"units":              true,
+	"comparator":         true,
+	"delta":              true,
+	"mediaTypes":         true,
+	"min":                true,
+	"max":                true,
+	"pattern":            true,
+	"kind":               true,
+	"trait":              true,
+	"inverse":            true,
+	"inverseDescription": true,
+	"subject":            true,
+}
+
+func safeNewProperty(v any) bool {
+	prop, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	for k, val := range prop {
+		switch {
+		case allowedNewPropertyKeys[k]:
+		case k == "required":
+			if val != false {
+				return false
+			}
+		case k == "values":
+			if !safeEnumValues(val) {
+				return false
+			}
+		case k == "fields":
+			if !safePropertiesAddition(nil, val) {
+				return false
+			}
+		case k == "properties":
+			if !safeLinkPropertiesAddition(nil, val) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func safeLinkPropertiesAddition(oldVal, nextVal any) bool {
+	oldMap := map[string]any{}
+	if oldVal != nil {
+		var ok bool
+		oldMap, ok = oldVal.(map[string]any)
+		if !ok {
+			return false
+		}
+	}
+	nextMap, ok := nextVal.(map[string]any)
+	if !ok {
+		return false
+	}
+	for k, ov := range oldMap {
+		nv, ok := nextMap[k]
+		if !ok {
+			return false
+		}
+		if reflect.DeepEqual(ov, nv) {
+			continue
+		}
+		if !safeLinkPropertyAddition(ov, nv) {
+			return false
+		}
+	}
+	for k, nv := range nextMap {
+		if _, ok := oldMap[k]; ok {
+			continue
+		}
+		if !safeNewLinkProperty(nv) {
+			return false
+		}
+	}
+	return true
+}
+
+func safeLinkPropertyAddition(oldVal, nextVal any) bool {
+	oldProp, okOld := oldVal.(map[string]any)
+	nextProp, okNext := nextVal.(map[string]any)
+	if !okOld || !okNext {
+		return false
+	}
+	for k, ov := range oldProp {
+		nv, ok := nextProp[k]
+		if !ok {
+			return false
+		}
+		if reflect.DeepEqual(ov, nv) {
+			continue
+		}
+		if k != "values" || !safeEnumValuesAddition(ov, nv) {
+			return false
+		}
+	}
+	for k, nv := range nextProp {
+		if _, ok := oldProp[k]; ok {
+			continue
+		}
+		switch k {
+		case "description", "displayName":
+			if _, ok := nv.(string); !ok {
+				return false
+			}
+		case "deprecated":
+			if nv != true {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+var allowedNewLinkPropertyKeys = map[string]bool{
+	"type":        true,
+	"description": true,
+	"displayName": true,
+	"deprecated":  true,
+	"unit":        true,
+	"units":       true,
+	"comparator":  true,
+	"delta":       true,
+	"min":         true,
+	"max":         true,
+	"pattern":     true,
+}
+
+func safeNewLinkProperty(v any) bool {
+	prop, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	for k, val := range prop {
+		switch {
+		case allowedNewLinkPropertyKeys[k]:
+		case k == "required":
+			if val != false {
+				return false
+			}
+		case k == "values":
+			if !safeEnumValues(val) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func safeEnumValuesAddition(oldVal, nextVal any) bool {
+	oldList, okOld := oldVal.([]any)
+	nextList, okNext := nextVal.([]any)
+	if !okOld || !okNext {
+		return false
+	}
+	for _, ov := range oldList {
+		if !sliceContainsDeep(nextList, ov) {
+			return false
+		}
+	}
+	for _, nv := range nextList {
+		if sliceContainsDeep(oldList, nv) {
+			continue
+		}
+		if !safeEnumValueEntry(nv) {
+			return false
+		}
+	}
+	return true
+}
+
+func safeEnumValues(v any) bool {
+	list, ok := v.([]any)
+	if !ok {
+		return false
+	}
+	for _, item := range list {
+		if !safeEnumValueEntry(item) {
+			return false
+		}
+	}
+	return true
+}
+
+func safeEnumValueEntry(v any) bool {
+	switch x := v.(type) {
+	case string:
 		return true
-	case []any:
-		b, ok := next.([]any)
-		if !ok {
+	case map[string]any:
+		val, hasVal := x["value"]
+		if !hasVal {
 			return false
 		}
-		for _, v := range a {
-			found := false
-			for _, n := range b {
-				if reflect.DeepEqual(v, n) {
-					found = true
-					break
+		if _, ok := val.(string); !ok {
+			return false
+		}
+		for k, fv := range x {
+			switch k {
+			case "value":
+			case "label":
+				if _, ok := fv.(string); !ok {
+					return false
 				}
-			}
-			if !found {
+			case "deprecated":
+				if _, ok := fv.(bool); !ok {
+					return false
+				}
+			default:
 				return false
 			}
 		}
 		return true
 	default:
-		return reflect.DeepEqual(old, next)
+		return false
 	}
 }
 
-func hasRequired(v any) bool {
-	switch x := v.(type) {
-	case map[string]any:
-		if x["required"] == true || x["renamedFrom"] != nil || x["movedFrom"] != nil {
+func safeStringSliceAddition(oldVal, nextVal any) bool {
+	oldList, okOld := oldVal.([]any)
+	nextList, okNext := nextVal.([]any)
+	if !okOld || !okNext {
+		return false
+	}
+	for _, v := range nextList {
+		if _, ok := v.(string); !ok {
+			return false
+		}
+	}
+	for _, ov := range oldList {
+		if _, ok := ov.(string); !ok {
+			return false
+		}
+		if !sliceContainsDeep(nextList, ov) {
+			return false
+		}
+	}
+	return true
+}
+
+func sliceContainsDeep(list []any, target any) bool {
+	for _, item := range list {
+		if reflect.DeepEqual(item, target) {
 			return true
-		}
-		for _, child := range x {
-			if hasRequired(child) {
-				return true
-			}
-		}
-	case []any:
-		for _, child := range x {
-			if hasRequired(child) {
-				return true
-			}
 		}
 	}
 	return false
