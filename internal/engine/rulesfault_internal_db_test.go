@@ -668,13 +668,14 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 	"voice_control.go:canObserveVoiceControlEvent": func(t *testing.T, r *runsRepository) (bool, string) {
 		thread := r.staged(t, "scribe", fakeTurn{content: "first."})
 		ev := substrate.VoiceControlEvent{Type: "proactive.prompt", ThreadID: thread, Agent: r.pkg + "/scribe"}
-		ada := substrate.PersonActor(r.adaID)
-		if !r.ds.canObserveVoiceControlEvent(r.adaCtx(), ada, false, false, ev) {
+		bo := substrate.PersonActor(r.boID)
+		boCtx := r.person(r.boID, bo)
+		if !r.ds.canObserveVoiceControlEvent(boCtx, bo, false, false, ev) {
 			return false, "baseline event unexpectedly refused with healthy rules"
 		}
 		r.fail("roles")
 		defer r.heal()
-		return !r.ds.canObserveVoiceControlEvent(r.adaCtx(), ada, false, false, ev), "observed voice control event with roles unread"
+		return !r.ds.canObserveVoiceControlEvent(boCtx, bo, false, false, ev), "observed voice control event with roles unread"
 	},
 }
 
