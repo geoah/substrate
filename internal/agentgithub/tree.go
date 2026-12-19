@@ -149,7 +149,7 @@ func treeHashLeaves(leaves map[string]treeLeaf) []byte {
 
 type rawTreeEntry struct {
 	name string
-	mode string // "40000", "100644", or "100755"
+	mode string // "40000", "100644", "100755", "120000", or "160000"
 	sha  []byte
 }
 

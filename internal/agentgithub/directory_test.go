@@ -774,3 +774,200 @@ func TestChecksDetailedDecodesWatchMetadata(t *testing.T) {
 		t.Fatalf("unexpected issue comment metadata: %+v", issue)
 	}
 }
+
+func TestRootDeltaPreservesSymlinksAndSubmodules(t *testing.T) {
+	c, a := setup(t)
+	baseSHA := strings.Repeat("1", 40)
+	head1 := strings.Repeat("4", 40)
+	head2 := strings.Repeat("5", 40)
+	taskID := "fedcba9876543210fedcba9876543210"
+	branch := "substrate/" + taskID
+
+	linkSHA := objectID("blob", []byte("docs/real.md"))
+	subSHA, _ := hex.DecodeString(strings.Repeat("a", 40))
+	subLinkSHA := objectID("blob", []byte("../README.md"))
+	appV0 := File{Data: []byte("package app\nconst v = 0\n")}
+	appV1 := File{Data: []byte("package app\nconst v = 1\n")}
+	appV2 := File{Data: []byte("package app\nconst v = 2\n")}
+	readme := File{Data: []byte("# Repo\n")}
+
+	makeTrees := func(app File) (string, map[string][]entry) {
+		srcMap := map[string]rawTreeEntry{
+			"app.go":   {name: "app.go", mode: "100644", sha: objectID("blob", app.Data)},
+			"link.txt": {name: "link.txt", mode: "120000", sha: subLinkSHA},
+		}
+		srcHash := treeHashEntries(srcMap)
+		srcSHA := hex.EncodeToString(srcHash)
+		rootMap := map[string]rawTreeEntry{
+			"README.md": {name: "README.md", mode: "100644", sha: objectID("blob", readme.Data)},
+			"LINK":      {name: "LINK", mode: "120000", sha: linkSHA},
+			"submod":    {name: "submod", mode: "160000", sha: subSHA},
+			"src":       {name: "src", mode: "40000", sha: srcHash},
+		}
+		rootSHA := hex.EncodeToString(treeHashEntries(rootMap))
+		srcEntries := []entry{
+			{Path: "app.go", Mode: "100644", Type: "blob", SHA: hex.EncodeToString(objectID("blob", app.Data))},
+			{Path: "link.txt", Mode: "120000", Type: "blob", SHA: hex.EncodeToString(subLinkSHA)},
+		}
+		rootEntries := []entry{
+			{Path: "LINK", Mode: "120000", Type: "blob", SHA: hex.EncodeToString(linkSHA)},
+			{Path: "README.md", Mode: "100644", Type: "blob", SHA: hex.EncodeToString(objectID("blob", readme.Data))},
+			{Path: "src", Mode: "040000", Type: "tree", SHA: srcSHA},
+			{Path: "submod", Mode: "160000", Type: "commit", SHA: hex.EncodeToString(subSHA)},
+		}
+		return rootSHA, map[string][]entry{rootSHA: rootEntries, srcSHA: srcEntries}
+	}
+
+	root0, trees0 := makeTrees(appV0)
+	root1, trees1 := makeTrees(appV1)
+	root2, _ := makeTrees(appV2)
+	trees := map[string][]entry{}
+	maps.Copy(trees, trees0)
+	maps.Copy(trees, trees1)
+
+	currentHead := head1
+	currentRoot := root1
+	var openPR *pull
+	a.fault = func(r *http.Request, key string) (int, any) {
+		switch {
+		case key == "GET /git/commits/"+baseSHA:
+			return 200, commit{SHA: baseSHA, Tree: object{SHA: root0}}
+		case key == "GET /git/commits/"+head1:
+			return 200, commit{SHA: head1, Tree: object{SHA: root1}, Parents: []object{{SHA: baseSHA}}}
+		case key == "GET /git/commits/"+head2:
+			return 200, commit{SHA: head2, Tree: object{SHA: root2}, Parents: []object{{SHA: head1}}}
+		case key == "GET /git/ref/heads/main":
+			return 200, reference{Ref: "refs/heads/main", Object: object{SHA: baseSHA, Type: "commit"}}
+		case key == "GET /git/ref/heads/"+branch:
+			if openPR == nil {
+				return 404, map[string]string{"message": "Not Found"}
+			}
+			return 200, reference{Ref: "refs/heads/" + branch, Object: object{SHA: openPR.Head.SHA, Type: "commit"}}
+		case key == "GET /compare/"+baseSHA+"..."+head1:
+			return 200, map[string]any{"status": "ahead", "behind_by": 0}
+		case key == "GET /pulls":
+			if openPR == nil {
+				return 200, []pull{}
+			}
+			return 200, []pull{*openPR}
+		case strings.HasPrefix(key, "GET /git/trees/"):
+			sha := strings.TrimPrefix(key, "GET /git/trees/")
+			if entries, ok := trees[sha]; ok {
+				return 200, map[string]any{"sha": sha, "tree": entries}
+			}
+		case key == "POST /git/trees":
+			return 201, object{SHA: currentRoot}
+		case key == "POST /git/commits":
+			parent := baseSHA
+			if currentHead == head2 {
+				parent = head1
+			}
+			return 201, commit{SHA: currentHead, Tree: object{SHA: currentRoot}, Parents: []object{{SHA: parent}}}
+		case key == "POST /git/refs":
+			p := a.pull("open")
+			p.Head.Ref = branch
+			p.Head.SHA = head1
+			openPR = &p
+			return 201, reference{Ref: "refs/heads/" + branch, Object: object{SHA: head1, Type: "commit"}}
+		case key == "PATCH /git/refs/heads/"+branch:
+			openPR.Head.SHA = head2
+			return 200, reference{Ref: "refs/heads/" + branch, Object: object{SHA: head2, Type: "commit"}}
+		case key == "POST /pulls":
+			return 201, *openPR
+		}
+		return -1, nil
+	}
+
+	delta1 := Delta{
+		Repository:      repository,
+		Base:            "main",
+		SHA:             baseSHA,
+		Task:            taskID,
+		Revision:        2,
+		Verified:        true,
+		OutputDigest:    strings.Repeat("d", 64),
+		OriginalTreeSHA: root0,
+		OriginalChanged: Files{"src/app.go": appV0},
+		Changed:         Files{"src/app.go": appV1},
+	}
+	review1, err := delta1.Review()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr1, err := c.PublishDirectoryDelta(t.Context(), ".", delta1, review1, "Update app", "Preserves symlink and submodule")
+	if err != nil || pr1.Commit != head1 {
+		t.Fatalf("PublishDirectoryDelta = %+v, %v", pr1, err)
+	}
+
+	currentHead, currentRoot = head2, root2
+	delta2 := Delta{
+		Repository:      repository,
+		Base:            "main",
+		SHA:             baseSHA,
+		Task:            taskID,
+		Revision:        4,
+		Verified:        true,
+		OutputDigest:    strings.Repeat("e", 64),
+		OriginalTreeSHA: root0,
+		OriginalChanged: Files{"src/app.go": appV0},
+		Changed:         Files{"src/app.go": appV2},
+	}
+	review2, err := delta2.Review()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr2, err := c.UpdateDirectoryDelta(t.Context(), ".", delta2, head1, review2, "Follow-up")
+	if err != nil || pr2.Commit != head2 {
+		t.Fatalf("UpdateDirectoryDelta = %+v, %v", pr2, err)
+	}
+
+	// Refuse modifying, overwriting, or deleting a symlink or submodule.
+	refused := []struct {
+		name  string
+		delta Delta
+	}{
+		{
+			name: "modify symlink",
+			delta: Delta{
+				Repository: repository, Base: "main", SHA: baseSHA, Task: taskID, Revision: 2,
+				Verified: true, OutputDigest: strings.Repeat("d", 64), OriginalTreeSHA: root0,
+				OriginalChanged: Files{"LINK": {Data: []byte("docs/real.md")}},
+				Changed:         Files{"LINK": {Data: []byte("other.md")}},
+			},
+		},
+		{
+			name: "overwrite symlink without preimage",
+			delta: Delta{
+				Repository: repository, Base: "main", SHA: baseSHA, Task: taskID, Revision: 2,
+				Verified: true, OutputDigest: strings.Repeat("d", 64), OriginalTreeSHA: root0,
+				Changed: Files{"src/link.txt": {Data: []byte("replaced\n")}},
+			},
+		},
+		{
+			name: "delete submodule",
+			delta: Delta{
+				Repository: repository, Base: "main", SHA: baseSHA, Task: taskID, Revision: 2,
+				Verified: true, OutputDigest: strings.Repeat("d", 64), OriginalTreeSHA: root0,
+				OriginalChanged: Files{"submod": {Data: []byte("")}},
+				Deleted:         []string{"submod"},
+			},
+		},
+		{
+			name: "traverse through symlink",
+			delta: Delta{
+				Repository: repository, Base: "main", SHA: baseSHA, Task: taskID, Revision: 2,
+				Verified: true, OutputDigest: strings.Repeat("d", 64), OriginalTreeSHA: root0,
+				Changed: Files{"LINK/child.txt": {Data: []byte("escape\n")}},
+			},
+		},
+	}
+	for _, tc := range refused {
+		rev, err := tc.delta.Review()
+		if err != nil {
+			t.Fatalf("%s: review error: %v", tc.name, err)
+		}
+		if _, err := c.PublishDirectoryDelta(t.Context(), ".", tc.delta, rev, "Bad", "Should fail"); err == nil {
+			t.Fatalf("%s: expected refusal", tc.name)
+		}
+	}
+}
