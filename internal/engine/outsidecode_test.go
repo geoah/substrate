@@ -11,7 +11,8 @@ import (
 
 func TestOutsideRefuseOverridesInsecureException(t *testing.T) {
 	s := &service{outsideCode: "refuse", unconfinedOutsideCode: true}
-	for name, admit := range map[string]func() error{"bodies": s.admitOutsideBodies, "policy": s.admitOutsidePolicy} {
+	ds := &dataset{svc: s}
+	for name, admit := range map[string]func() error{"bodies": ds.admitOutsideBodies, "policy": s.admitOutsidePolicy} {
 		if err := admit(); err == nil || !strings.Contains(err.Error(), "SUBSTRATE_OUTSIDE_CODE=refuse") {
 			t.Fatalf("%s: got %v", name, err)
 		}
@@ -85,11 +86,12 @@ func TestOutsideConfinementRefusalAndExplicitException(t *testing.T) {
 	if report.Supported() && report.FS() && report.Seccomp && report.ConnectGate && runner.Shared.Sandbox().Mode() != sandbox.ModeOff {
 		t.Skip("this host provides confinement")
 	}
-	if err := s.admitOutsideBodies(); err == nil {
+	ds := &dataset{svc: s}
+	if err := ds.admitOutsideBodies(); err == nil {
 		t.Fatal("unconfined outside code admitted")
 	}
 	s.unconfinedOutsideCode = true
-	if err := s.admitOutsideBodies(); err != nil {
+	if err := ds.admitOutsideBodies(); err != nil {
 		t.Fatal(err)
 	}
 }

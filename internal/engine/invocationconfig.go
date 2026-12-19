@@ -189,7 +189,11 @@ func (ds *dataset) resolveFunctionConfig(ctx context.Context, fn *vocabulary.Fun
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if charge != nil {
+	if charge != nil && ds.usesFunctionWorker() {
+		delete(cfg, "settings")
+		cfg["operatorRequest"] = true
+		secrets = append(secrets, charge.workerKey)
+	} else if charge != nil {
 		cfg["settings"] = opSettings
 		secrets = append(secrets, opSettings[operatorFunctionSecretName].(string))
 	}

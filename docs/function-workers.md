@@ -81,3 +81,83 @@ install or provider. Monitor worker health, restart counts, socket errors,
 delivery retries and parked work for each id. Track `cpu.stat`,
 `memory.events`, `pids.events` and free bytes and inodes on `/tmp`.
 A restart takes down in-flight work, so drain it first where possible.
+
+## Stage a repository
+
+Start with an explicit list of repository ids. The default leaves every
+repository on its existing runner. Keep the API image capable of running
+those bodies with `SUBSTRATE_SANDBOX=enforce` throughout a staged rollout.
+Both routes honor the deployment's existing admission policies.
+
+1. Inventory scheduled work, user functions, copied samples, agent tools
+   and installed providers. Verify dependencies have compatible wheels and
+   network clients can use the proxy. Try a representative installation,
+   nested call and provider sync on an isolated copy with synthetic accounts.
+   A health probe alone cannot establish compatibility.
+2. Start a worker for each selected id. Mount each private volume **read-only**
+   into the server at `/workers/$id`. The API uid needs permission to traverse
+   the directory and connect to the socket. Check each planned mount from
+   the server side before changing the running server, using the same worker
+   image and id as above.
+
+   ```sh
+   docker run --rm --network none --read-only --cap-drop ALL \
+     --security-opt no-new-privileges -e "SUBSTRATE_WORKER_REPOSITORY=$id" \
+     -v "worker-$id:/workers/$id:ro" substrate-worker -check -directory /workers
+   ```
+
+3. Set `SUBSTRATE_FUNCTION_WORKER_DIR=/workers` and
+   `SUBSTRATE_FUNCTION_WORKER_REPOSITORIES` to the comma-separated ids in
+   the server configuration. Drain in-flight calls and restart the server
+   with its existing database, key and data root. A repository rename
+   preserves its assignment. Newly registered repositories use the local
+   runner until selected. Use `*` alone only where the deployment can
+   provision every worker and its mount before the first admission or call.
+   This release includes no automatic provisioner.
+4. Check the server's readiness message for **each** selected id, the
+   container health probes and actual delivery outcomes. An unavailable
+   worker leaves the API running. Calls to that worker report a failure and
+   background work follows the ordinary retry and parking rules. The server
+   never tries the body again locally on a worker error. A repository has
+   up to 32 simultaneous invocation streams, including nested calls. Extra
+   requests fail with a retryable busy error.
+5. For rollback, keep the selected worker alive while draining, remove its id
+   from the server selection and restart with the verified, confined local
+   runner. Remove both settings when the list becomes empty. Confirm a
+   delivery before retiring the worker. Check the history of interrupted
+   deliveries before replaying any external side effect. There is no data
+   migration or automatic switch between runners.
+
+## Provider credentials
+
+The server resolves the inputs a call may use. A provider body still receives
+its authorized repository settings, account tokens and input secrets. The
+server redacts injected values in output and rejects secret-bearing effects.
+This protects verbatim values. A body with network access and a token must
+still be trusted with that token at its permitted destinations.
+
+Upgrade the published Firecrawl package to version 7 or later before selecting a
+repository using the operator's key. Version 6 still expects the key in the
+body and cannot make a server-side request. The worker gets a single request for the
+original search or scrape arguments. The server holds the key, chooses the
+HTTPS endpoint, refuses redirects, limits request and response bodies to
+8 MiB and retains the existing allowance accounting. A repository's own key
+continues to use the package's client. Other operator-paid functions need
+a server-side request implementation before their repositories move.
+
+For Beeper Desktop, provision a separate relay per repository to the intended
+Desktop instance. Mount only its HTTP Unix socket at
+`/run/beeper/desktop.sock` in that worker. The shipped sync and send functions
+use `http://localhost:23373` or `http://127.0.0.1:23373` as the relay
+address. The worker proxy restricts methods and paths and refuses tunnels.
+The relay itself is deployment infrastructure. Verify both operations before
+selecting the repository. Arbitrary private endpoints remain unreachable.
+
+The Docker test also runs a Python-free API client against disposable
+Postgres. It exercises the copied Notes sample, grant changes, secret handling,
+scheduled and record-triggered delivery, an agent tool and the shipped
+Firecrawl bodies using an offline transport. The Google Contacts test feeds
+synthetic HTTP replies to the shipped sync code and checks the effects and
+continuation across two pages. It does not connect an OAuth account. A
+separate test reopens a repository with a missing worker and checks that
+only an explicit rollback restores local execution.

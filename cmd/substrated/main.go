@@ -123,8 +123,20 @@ func run() error {
 		return err
 	}
 	setupLogger(cfg.LogLevel, cfg.LogFormat)
-	reportSandbox()
-	reportTrust()
+	var workers engine.Option
+	if cfg.WorkerDirectory != "" || len(cfg.WorkerRepositories) > 0 {
+		workers, err = engine.WithFunctionWorkers(cfg.WorkerDirectory, cfg.WorkerRepositories)
+		if err != nil {
+			return err
+		}
+		slog.Info("routing function bodies to repository workers", "repositories", cfg.WorkerRepositories)
+	}
+	// A worker probes its own kernel and interpreter. With every repository
+	// assigned, the API server may have no interpreter at all.
+	if len(cfg.WorkerRepositories) != 1 || strings.TrimSpace(cfg.WorkerRepositories[0]) != "*" {
+		reportSandbox()
+		reportTrust()
+	}
 	reportEgressAllow()
 
 	// Before anything opens: the credential key unwraps every repository's
@@ -329,6 +341,9 @@ func run() error {
 		// Loud, and at boot: from here on a password is the whole credential.
 		slog.Warn("SUBSTRATE_INSECURE_DISABLE_TOTP is set: the second factor is NOT verified — local development only")
 		opts = append(opts, engine.WithInsecureDisableTOTP())
+	}
+	if workers != nil {
+		opts = append(opts, workers)
 	}
 	opts = append(opts, engine.WithOutsideCode(cfg.OutsideCode, cfg.InsecureUnconfinedOutsideCode))
 	if cfg.InsecureUnconfinedOutsideCode {

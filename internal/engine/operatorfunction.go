@@ -62,8 +62,9 @@ const operatorFunctionSecretName = "apiKey"
 // operatorCharge is one operator-paid function call: its open reservation and
 // the price it settles at.
 type operatorCharge struct {
-	r     *operatorReservation
-	cents float64
+	workerKey string
+	r         *operatorReservation
+	cents     float64
 }
 
 // settle closes the call's reservation: at its price when the body may have
@@ -145,17 +146,32 @@ func (ds *dataset) operatorPaidCall(ctx context.Context, b *vocabulary.Bundle, f
 
 // operatorFunctionConfig decides whether this call of fn runs on the
 // operator's key. When it does, it reserves the call's price and answers the
-// settings the body gets (the key alone) with the charge to settle; otherwise
-// it answers nil and nothing is reserved. A call the allowance cannot admit
+// charge to settle. Local bodies get only the key in settings. A worker
+// gets a single host request and the key stays with the charge on the server.
+// Otherwise nothing is reserved. A call the allowance cannot admit
 // is refused with ErrAllowance, never run on an empty key.
 func (ds *dataset) operatorFunctionConfig(ctx context.Context, b *vocabulary.Bundle, fn *vocabulary.Function) (map[string]any, *operatorCharge, error) {
 	entry, price, paid, err := ds.operatorPaidCall(ctx, b, fn)
 	if err != nil || !paid {
 		return nil, nil, err
 	}
+	if ds.usesFunctionWorker() {
+		if !workerOperatorSupported(fn) {
+			return nil, nil, fmt.Errorf("no server-side operator request for %s", fn.Identity())
+		}
+		// An older installation cannot make the host request. Refuse
+		// before reserving money for a call it cannot issue.
+		if pkg, ok := ds.registry().PackageByName(fn.Package); !ok || pkg.Version < 7 {
+			return nil, nil, fmt.Errorf("%s requires Firecrawl version 7 or later for worker requests", fn.Identity())
+		}
+	}
 	r, err := ds.reserveOperator(ctx, substrate.SlotFunction, price)
 	if err != nil {
 		return nil, nil, err
+	}
+	if ds.usesFunctionWorker() {
+		// Keep even the intermediate config free of server credentials.
+		return nil, &operatorCharge{r: r, cents: price, workerKey: entry.APIKey.Value()}, nil
 	}
 	settings := map[string]any{operatorFunctionSecretName: entry.APIKey.Value()}
 	return settings, &operatorCharge{r: r, cents: price}, nil

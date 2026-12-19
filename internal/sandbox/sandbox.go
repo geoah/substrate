@@ -122,6 +122,8 @@ type Policy struct {
 	// Beeper is set by the supervisor for the shipped Desktop functions.
 	// It only selects a relay in the proxy. No child gets a socket path.
 	Beeper bool `json:"-"`
+	// Only the send function gets POST. Sync has read-only access.
+	BeeperSend bool `json:"-"`
 	// IsolatedScript is a one-shot offline shell. It always requires both
 	// confinement layers and cannot outlive its process group.
 	IsolatedScript    bool     `json:"isolatedScript,omitempty"`

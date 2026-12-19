@@ -34,9 +34,15 @@ func (s *service) admitOutsidePolicy() error {
 // the server's own process under the engine's rules (an agent's reach and
 // cap, decisions 0215 and 0217), so a host the sandbox cannot fully confine,
 // such as a kernel without Landlock, still takes them.
-func (s *service) admitOutsideBodies() error {
+func (ds *dataset) admitOutsideBodies() error {
+	s := ds.svc
 	if err := s.admitOutsidePolicy(); err != nil {
 		return err
+	}
+	if ds.usesFunctionWorker() {
+		// The worker enforces all three layers before preparing or
+		// invoking a body, independently of the API server's kernel.
+		return nil
 	}
 	c := runner.Shared.Sandbox()
 	r := c.Report()
@@ -101,7 +107,7 @@ func (ds *dataset) admitOutsideClosure(ctx context.Context, docs []vocabulary.Do
 	case err != nil:
 		return err
 	case bodies:
-		return ds.svc.admitOutsideBodies()
+		return ds.admitOutsideBodies()
 	case code:
 		return ds.svc.admitOutsidePolicy()
 	}
@@ -163,15 +169,21 @@ func validateOutsideCode(docs []vocabulary.Document, data []substrate.PutInput) 
 type outsideInstallKey struct{}
 
 func (ds *dataset) outsideSpec(ctx context.Context, spec runner.Spec, pkg string) runner.Spec {
+	if spec.Refusal != nil {
+		return spec
+	}
 	outside, err := ds.outsidePackage(ctx, pkg)
 	if installing, _ := ctx.Value(outsideInstallKey{}).(bool); installing {
 		outside = true
 	}
-	spec.Outside = outside
-	spec.UnconfinedOutside = ds.svc.unconfinedOutsideCode
+	// A package from an authority document never gets the dedicated
+	// Desktop relay, even if its name matches the shipped provider.
+	spec.Beeper = spec.Beeper && !outside
+	spec.Outside = outside || ds.usesFunctionWorker()
+	spec.UnconfinedOutside = ds.svc.unconfinedOutsideCode && !ds.usesFunctionWorker()
 	spec.Refusal = err
 	if err == nil && outside {
-		spec.Refusal = ds.svc.admitOutsideBodies()
+		spec.Refusal = ds.admitOutsideBodies()
 	}
 	return spec
 }

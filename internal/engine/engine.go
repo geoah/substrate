@@ -39,7 +39,6 @@ import (
 	"github.com/geoah/substrate/internal/metrics"
 	"github.com/geoah/substrate/internal/oauthflow"
 	"github.com/geoah/substrate/internal/operatordefaults"
-	"github.com/geoah/substrate/internal/runner"
 	"github.com/geoah/substrate/internal/scope"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
@@ -48,6 +47,7 @@ import (
 type options struct {
 	workspaceGitHub       *workspaceGrant
 	publicURL             string
+	workers               functionWorkers
 	outsideCode           string
 	unconfinedOutsideCode bool
 	kindsFS               fs.FS
@@ -652,6 +652,7 @@ func WithTestLiveDialer(fn live.DialFactory) Option {
 type service struct {
 	workspaceGitHub       *workspaceGrant
 	publicURL             string
+	workers               functionWorkers
 	outsideCode           string
 	unconfinedOutsideCode bool
 	dsn                   string
@@ -1343,6 +1344,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		operatorName:       o.operatorName,
 		operatorInstaller:  o.operatorInstaller,
 		operatorNow:        time.Now,
+		workers:            o.workers,
 		outsideCode:        o.outsideCode, unconfinedOutsideCode: o.unconfinedOutsideCode,
 		now:              o.now,
 		webhookNow:       o.webhookNow,
@@ -1832,12 +1834,9 @@ func (s *service) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, ds := range s.datasets {
-		// Retire this repository's function processes with it. They are
-		// children of THIS process in their own process groups, so nothing else
-		// reclaims them: the pool's idle TTL is ten minutes, and a server that
-		// exits first leaves them orphaned. Reconcile against an empty live set
-		// is "this repository runs nothing now", which is true once it closes.
-		runner.Shared.Reconcile(context.Background(), ds.info.ID, nil)
+		// A repository worker may outlive the API process. Retire every
+		// installation before giving up this repository's writer lease.
+		ds.functionRunner().Reconcile(context.Background(), ds.info.ID, nil)
 		ds.close()
 	}
 	// Emptied, so a second Close does not close one dataset twice: a test
@@ -1991,6 +1990,9 @@ func (s *service) claimErase(ctx context.Context, id string) (func(), error) {
 			delete(s.datasets, id)
 		}
 		s.mu.Unlock()
+		if cached.usesFunctionWorker() {
+			cached.functionRunner().Reconcile(ctx, id, nil)
+		}
 		cached.close()
 	}
 }

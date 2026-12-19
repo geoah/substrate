@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"path/filepath"
 	"slices"
@@ -365,13 +366,17 @@ func (w *Worker) Reconcile(ctx context.Context, repository string, live []Spec) 
 			q.Keep = append(q.Keep, workerBody("", spec).spec().workID())
 		}
 	}
+	// A grant comparison can hash megabytes of modules. Keep it and
+	// cancellation outside the lock shared by unrelated repositories.
+	// Calls registered later check the published grant before dialing.
 	w.mu.Lock()
-	for l := range w.active[repository] {
+	leases := slices.Collect(maps.Keys(w.active[repository]))
+	w.mu.Unlock()
+	for _, l := range leases {
 		if !l.current(byName[l.spec.Function]) {
 			l.cancel(ErrRetired)
 		}
 	}
-	w.mu.Unlock()
 	if err := w.control(ctx, q); err != nil {
 		slog.Warn("function worker cache reconciliation failed", "repository", repository, "error", err)
 	}

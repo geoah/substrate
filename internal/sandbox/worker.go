@@ -89,7 +89,7 @@ func (p Policy) beeperDestination(host, port string) bool {
 
 // Only the HTTP routes used by the shipped Desktop sync and send functions
 // reach the relay. CONNECT or a protocol upgrade would bypass these checks.
-func beeperRequest(r *http.Request) bool {
+func (p Policy) beeperRequest(r *http.Request) bool {
 	if r.Header.Get("Upgrade") != "" || r.URL.User != nil ||
 		path.Clean(r.URL.Path) != r.URL.Path || strings.Contains(r.URL.Path, "\\") {
 		return false
@@ -99,9 +99,9 @@ func beeperRequest(r *http.Request) bool {
 		return false
 	}
 	if r.Method == http.MethodPost {
-		return len(parts) == 5 && parts[2] == "chats" && parts[4] == "messages"
+		return p.BeeperSend && len(parts) == 5 && parts[2] == "chats" && parts[4] == "messages"
 	}
-	if r.Method != http.MethodGet {
+	if p.BeeperSend || r.Method != http.MethodGet {
 		return false
 	}
 	switch parts[2] {
