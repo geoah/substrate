@@ -78,6 +78,9 @@ const KindLLMInstruction = PackageLLM + "/instruction"
 // limit it sets replacing the declared one (record 0314).
 const KindLLMAgentBudget = PackageLLM + "/agentbudget"
 
+// KindLLMAgentModel names a repository preference for new agent threads.
+const KindLLMAgentModel = PackageLLM + "/agentmodel"
+
 // KindLLMAgentVoice is the owner's override of one agent's live voice settings.
 const KindLLMAgentVoice = PackageLLM + "/agentvoice"
 

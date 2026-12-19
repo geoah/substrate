@@ -2215,6 +2215,25 @@ over. A vendor's answer, a key the vendor refused, an allowance or spend
 cap, and a failed read stop the run instead, and when no entry is available
 the refusal names each one and why.
 
+To prefer a model for one agent on `runsOn` in your repository, apply an
+`llm/agentmodel` record with `substratectl apply -f`. An explicit session
+choice takes priority. If the preferred model is unavailable at selection
+time, the agent tries its declared list. Delete the record to restore the
+shipped order. Threads opened on the preference keep that model even after
+you change or remove the preference.
+
+```yaml
+kind: substrate.reamde.dev/llm/agentmodel
+metadata:
+  id: moss
+data:
+  properties:
+    agent:
+      ref: substrate.reamde.dev/core/agent/substrate.reamde.dev/assistant/moss
+    model:
+      ref: substrate.reamde.dev/llm/model/anthropic:claude-sonnet-5-5
+```
+
 **A thread that already ran stays on its model.** It is stamped with the row
 and the model it began on, and its history holds that model's reasoning,
 which the `anthropic` wire sends back unchanged, so it runs on that entry if

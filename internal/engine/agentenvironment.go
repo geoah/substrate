@@ -40,7 +40,7 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 			if parent, ok := sp.props[threadRelPare]; ok && (sp.existing == nil || !jsonEqual(parent, sp.existing.Props[threadRelPare])) {
 				return fmt.Errorf("%w: only the agent loop sets a conversation's parent", substrate.ErrForbidden)
 			}
-			for _, field := range []string{"modelRecord", "reasoningEffort", "environment", "accounts", "handedOffFrom"} {
+			for _, field := range []string{"modelRecord", "defaultModelRecord", "reasoningEffort", "environment", "accounts", "handedOffFrom"} {
 				if val, ok := sp.props[field]; ok && (sp.existing == nil || !jsonEqual(val, sp.existing.Props[field])) {
 					return fmt.Errorf("%w: only the agent loop sets a conversation's %s", substrate.ErrForbidden, field)
 				}
