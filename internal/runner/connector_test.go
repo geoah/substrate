@@ -99,7 +99,7 @@ func TestWorkDirIsolatedPerInstallation(t *testing.T) {
 	if a.workID() == c.workID() {
 		t.Fatal("two functions in one repository shared a work dir")
 	}
-	// The same installation is stable across calls (a restart reuses its dir).
+	// The same installation is stable across calls (a restart can reuse its wheel cache).
 	if a.workID() != (Spec{
 		Runtime: "python", Source: base.Source, Modules: base.Modules,
 		Repository: "repoA", Function: "fn.g.test",
