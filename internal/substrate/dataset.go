@@ -282,6 +282,11 @@ type Dataset interface {
 	RefreshMCPServer(ctx context.Context, actor Actor, id string) (*MCPServerRefresh, error)
 	RefreshMCPServers(ctx context.Context) (int, error)
 	StartMCPOAuth(ctx context.Context, actor Actor, id string) (MCPOAuthStart, error)
+	// LLM subscription OAuth, disconnect, model discovery, and preflight verification.
+	StartLLMProviderOAuth(ctx context.Context, actor Actor, id string) (LLMProviderOAuthStart, error)
+	DisconnectLLMProvider(ctx context.Context, actor Actor, id string) (LLMProviderDisconnect, error)
+	DiscoverLLMProviderModels(ctx context.Context, actor Actor, id string) (LLMProviderDiscoverModels, error)
+	VerifyLLMProvider(ctx context.Context, actor Actor, id string, in LLMProviderVerifyInput) (LLMProviderVerify, error)
 	// ProcessScheduledActions runs one pass executing due scheduledaction records.
 	ProcessScheduledActions(ctx context.Context) (int, error)
 	// ProcessWorkspaceWatches runs one pass polling due or canceled workspace watches.

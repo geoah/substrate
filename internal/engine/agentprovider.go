@@ -10,10 +10,50 @@ import (
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
+type billingPin struct {
+	provider string
+	model    string
+	mode     string
+}
+
+type billingPinKey struct{}
+
+func withBillingPin(ctx context.Context, pin billingPin) context.Context {
+	if pin.provider == "" && pin.mode == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, billingPinKey{}, pin)
+}
+
+func billingPinFrom(ctx context.Context) billingPin {
+	pin, _ := ctx.Value(billingPinKey{}).(billingPin)
+	return pin
+}
+
 // resolveAgentProvider opens the row a run of ag completes against and names
 // the model it sends. threadID is the thread the run continues, "" for a new
 // one: an agent on runsOn keeps a continued thread on its own model.
 func (ds *dataset) resolveAgentProvider(ctx context.Context, ag *vocabulary.Agent, threadID string) (*providerConfig, string, error) {
+	if pin := billingPinFrom(ctx); pin.provider != "" {
+		reason, err := ds.modelAvailable(ctx, pin.provider, pin.model)
+		if err != nil {
+			return nil, "", err
+		}
+		if reason != "" {
+			return nil, "", fmt.Errorf("%w: pinned billing provider %q cannot run %q (%s); refusing fallback", substrate.ErrValidation, pin.provider, pin.model, reason)
+		}
+		provider, err := ds.resolveProvider(ctx, pin.provider)
+		if err != nil {
+			return nil, "", err
+		}
+		if pin.mode != "" && provider.effectiveBillingMode() != pin.mode {
+			return nil, "", fmt.Errorf("%w: pinned billing provider %q changed billing mode from %q to %q; refusing fallback", substrate.ErrValidation, pin.provider, pin.mode, provider.effectiveBillingMode())
+		}
+		if err := ds.checkOperatorModel(provider, "agent "+ag.Identity(), pin.model); err != nil {
+			return nil, "", err
+		}
+		return provider, pin.model, nil
+	}
 	if recID, err := ds.effectiveModelRecord(ctx, threadID); err != nil {
 		return nil, "", err
 	} else if recID != "" {

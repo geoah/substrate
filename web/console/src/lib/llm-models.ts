@@ -27,6 +27,9 @@ import { readReference, type SubstrateRecord } from "@/lib/api/types"
 import { LLM_MODEL_KIND, LLM_PACKAGE } from "@/lib/core-kinds"
 import {
   modelName,
+  providerAuthType,
+  providerBillingMode,
+  providerOAuthSession,
   type ModelKey,
   type OperatorWords,
 } from "@/lib/operator-defaults"
@@ -211,6 +214,8 @@ export interface ModelOffer {
   /** The row's own entry prices the model differently from the record it
    * wins over. */
   shadowsRecord?: boolean
+  /** True when the model is served under a subscription billing mode. */
+  includedInSubscription?: boolean
 }
 
 /** The live records of one row, first by id per model: the write keeps one
@@ -257,13 +262,16 @@ export function rowOffers(
       window: windowOf(entry.contextWindow),
     })
   }
+  const isSub = providerBillingMode(row) === "subscription"
   const ids = [...new Set([...entries.keys(), ...records.keys()])].sort()
   return ids.map((model) => {
     const entry = entries.get(model)
     const record = records.get(model)
     const offer: ModelOffer = { model }
     if (record) offer.record = record
-    if (entry) {
+    if (isSub) {
+      offer.includedInSubscription = true
+    } else if (entry) {
       offer.source = "row"
       offer.price = entry.price
       if (record?.price && !samePrice(entry.price, record.price))
@@ -341,6 +349,8 @@ export type Refusal =
   | { code: "no-record" }
   | { code: "no-row"; row: string }
   | { code: "no-key"; row: string }
+  | { code: "not-connected"; row: string }
+  | { code: "revoked"; row: string }
   | { code: "not-served"; row: string; served: readonly string[] }
 
 /** What rule B reads: each undefined until read. */
@@ -366,6 +376,14 @@ export function modelAvailable(
   if (!ctx.rows) return {}
   const row = ctx.rows.find((r) => r.id === rowId && !r.deletedAt)
   if (!row) return { available: false, refusal: { code: "no-row", row: rowId } }
+  if (providerAuthType(row) === "oauth2") {
+    const sess = providerOAuthSession(row)
+    if (sess?.status === "revoked") {
+      return { available: false, refusal: { code: "revoked", row: rowId } }
+    }
+    if (providerHasKey(row)) return { available: true }
+    return { available: false, refusal: { code: "not-connected", row: rowId } }
+  }
   if (providerHasKey(row)) return { available: true }
   const key = ctx.keyOf(row)
   if (key.source === undefined) return {}
@@ -425,7 +443,11 @@ export function chooseRunsOn(
   else if (entries.every((e) => e.available === false)) {
     choice.canStart = false
     const keyable = entries.find(
-      (e) => e.refusal?.code === "no-key" || e.refusal?.code === "not-served"
+      (e) =>
+        e.refusal?.code === "no-key" ||
+        e.refusal?.code === "not-served" ||
+        e.refusal?.code === "not-connected" ||
+        e.refusal?.code === "revoked"
     )
     if (keyable?.facts) choice.keyRow = keyable.facts.row
   }
@@ -540,7 +562,12 @@ export function threadRuns(
   const runs: Pick<AgentRuns, "row" | "canRun" | "keyRow"> = { row }
   if (next.available !== undefined) runs.canRun = next.available
   const refusal = next.entry?.refusal
-  if (refusal?.code === "no-key" || refusal?.code === "not-served")
+  if (
+    refusal?.code === "no-key" ||
+    refusal?.code === "not-served" ||
+    refusal?.code === "not-connected" ||
+    refusal?.code === "revoked"
+  )
     runs.keyRow = row
   return runs
 }
@@ -569,6 +596,10 @@ export function refusalWords(
       return `Its provider, ${rowName(rows, refusal.row)}, doesn’t exist.`
     case "no-key":
       return `${rowName(rows, refusal.row)} has no API key.`
+    case "not-connected":
+      return `${rowName(rows, refusal.row)} is not connected.`
+    case "revoked":
+      return `${rowName(rows, refusal.row)} needs reconnecting.`
     case "not-served":
       return refusal.served.length
         ? `${words.Name} serves only ${andList([...refusal.served])} on ${rowName(rows, refusal.row)}.`

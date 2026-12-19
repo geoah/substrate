@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/oauth2"
 
+	"github.com/geoah/substrate/internal/llm"
 	"github.com/geoah/substrate/internal/oauthflow"
 	"github.com/geoah/substrate/internal/scope"
 	"github.com/geoah/substrate/internal/substrate"
@@ -29,6 +30,7 @@ type pendingOAuth struct {
 	Expires                           time.Time
 	Verifier                          string
 	MCP                               *pendingMCP
+	LLM                               *pendingLLMOAuth
 	Token                             *oauth2.Token
 	Email                             string
 	Scopes                            []string
@@ -108,6 +110,17 @@ func (t *txn) oauthTarget(f *pendingOAuth) (oauthTarget, error) {
 			return target, errOAuthChanged
 		}
 		target.ep = f.MCP.Endpoints
+	} else if f.LLM != nil {
+		if row.Kind != typeProvider || providerAuthType(row) != authTypeOAuth2 || propString(row, "wire") != string(llm.WireOpenAIResponses) {
+			return target, errOAuthChanged
+		}
+		target.ep = oauthEndpoints{
+			AuthURL:       f.LLM.Meta.AuthorizeURL,
+			TokenURL:      f.LLM.Meta.TokenURL,
+			RevocationURL: f.LLM.Meta.RevocationURL,
+			ClientID:      f.LLM.InitialClientID,
+			Scopes:        oauthflow.SIWCScopes,
+		}
 	} else {
 		if !ty.Implements(vocabulary.TraitAccountConfigCore) {
 			return target, fmt.Errorf("%w: %s is not an account record", substrate.ErrValidation, row.Kind)
@@ -159,7 +172,12 @@ func (t *txn) oauthTarget(f *pendingOAuth) (oauthTarget, error) {
 		return target, substrate.ErrValidation
 	}
 	target.provider = provider.Host
-	raw, err := json.Marshal([]any{row.CreatedAt, row.Version, row.Props, input, target.meta, target.ep, target.client.Operator, t.ds.svc.oauth.CallbackURL})
+	var llmDigest any
+	if f.LLM != nil {
+		// Only hash fields fixed at start; ReviewOAuth populates IssuedClientID and Identity.
+		llmDigest = []any{f.LLM.Meta, f.LLM.InitialClientID, f.LLM.AgentHostID, f.LLM.Nonce, f.LLM.ExpectedSubject, f.LLM.ExpectedWorkspace}
+	}
+	raw, err := json.Marshal([]any{row.CreatedAt, row.Version, row.Props, input, target.meta, target.ep, target.client.Operator, llmDigest, t.ds.svc.oauth.CallbackURL})
 	if err != nil {
 		return target, err
 	}
@@ -182,6 +200,11 @@ func (ds *dataset) checkedOAuthTarget(ctx context.Context, f *pendingOAuth, acti
 		mu.Lock()
 		defer mu.Unlock()
 	}
+	if activate && f.LLM != nil {
+		mu := ds.llmOAuthLock(f.Account.ID)
+		mu.Lock()
+		defer mu.Unlock()
+	}
 	var target oauthTarget
 	err := ds.inTx(ctx, actorOAuth, true, func(t *txn) error {
 		var err error
@@ -191,6 +214,13 @@ func (ds *dataset) checkedOAuthTarget(ctx context.Context, f *pendingOAuth, acti
 		}
 		if f.MCP != nil {
 			target.row, err = t.activateMCPOAuth(f, target.row)
+			if err == nil && (target.row == nil || target.row.DeletedAt != nil) {
+				return errOAuthChanged
+			}
+			return err
+		}
+		if f.LLM != nil {
+			target.row, err = t.activateLLMOAuth(f, target.row)
 			if err == nil && (target.row == nil || target.row.DeletedAt != nil) {
 				return errOAuthChanged
 			}
@@ -234,10 +264,23 @@ func (ds *dataset) authorizeOAuth(ctx context.Context, f *pendingOAuth, target o
 	f.BrowserToken = substrate.PrincipalFrom(ctx)
 	f.Verifier = oauthflow.NewVerifier()
 	st := oauthflow.State{Repository: ds.info.ID, Record: vocabulary.RecordPath(f.Account.Kind, f.Account.ID), Nonce: rand.Text()}
-	if f.MCP != nil {
-		st.Kind = "mcp"
+	var link string
+	var err error
+	if f.LLM != nil {
+		st.Kind = "llm"
+		link, err = ds.svc.oauth.SIWCAuthCodeURL(f.LLM.Meta, st, oauthflow.SIWCAuthOptions{
+			ClientID:    f.LLM.InitialClientID,
+			Verifier:    f.Verifier,
+			Nonce:       f.LLM.Nonce,
+			AgentHostID: f.LLM.AgentHostID,
+			Scopes:      oauthflow.SIWCScopes,
+		})
+	} else {
+		if f.MCP != nil {
+			st.Kind = "mcp"
+		}
+		link, err = ds.svc.oauth.AuthCodeURL(target.ep, st, f.Verifier)
 	}
-	link, err := ds.svc.oauth.AuthCodeURL(target.ep, st, f.Verifier)
 	if err != nil {
 		return "", err
 	}
@@ -310,25 +353,55 @@ func (s *service) ReviewOAuth(ctx context.Context, state, code string) (string, 
 		return "", err
 	}
 	if f.Verifier == "" || f.BrowserToken == "" || f.Token != nil ||
-		vocabulary.RecordPath(f.Account.Kind, f.Account.ID) != st.Record || (st.Kind == "mcp") != (f.MCP != nil) {
+		vocabulary.RecordPath(f.Account.Kind, f.Account.ID) != st.Record ||
+		(st.Kind == "mcp") != (f.MCP != nil) ||
+		(st.Kind == "llm") != (f.LLM != nil) {
 		return "", errOAuthFlow
 	}
 	target, err := ds.checkedOAuthTarget(ctx, f, false)
 	if err != nil {
 		return "", err
 	}
-	tok, err := s.oauth.Exchange(ctx, target.ep, code, f.Verifier)
-	if err != nil {
-		return "", fmt.Errorf("%w: the provider code exchange failed", substrate.ErrValidation)
-	}
-	f.Token, f.Verifier, f.Scopes = tok, "", target.ep.Scopes
-	if granted, ok := tok.Extra("scope").(string); ok {
-		f.Scopes = strings.Fields(granted)
-	}
-	if meta := target.meta; meta != nil && meta.EmailEndpoint != "" && meta.EmailProperty != "" {
-		f.Email, err = s.oauth.AccountEmail(ctx, meta.EmailEndpoint, tok.AccessToken)
+	if f.LLM != nil {
+		tokResp, err := s.oauth.ExchangeSIWC(ctx, f.LLM.Meta, f.LLM.InitialClientID, code, f.Verifier, f.LLM.AgentHostID)
 		if err != nil {
-			s.log.Warn("substrate: oauth could not derive account email", "record", st.Record, "error", err)
+			s.log.Warn("substrate: SIWC code exchange failed", "record", st.Record, "error", err)
+			return "", fmt.Errorf("%w: the ChatGPT code exchange failed", substrate.ErrValidation)
+		}
+		id, err := s.oauth.VerifySIWCIDToken(ctx, f.LLM.Meta.JWKSURL, f.LLM.Meta.Issuer, tokResp.IssuedClientID, f.LLM.Nonce, tokResp.IDToken)
+		if err != nil {
+			s.log.Warn("substrate: SIWC id_token verification failed", "record", st.Record, "error", err)
+			return "", fmt.Errorf("%w: the ChatGPT identity token could not be verified", substrate.ErrValidation)
+		}
+		if f.LLM.ExpectedSubject != "" && id.Subject != f.LLM.ExpectedSubject {
+			return "", fmt.Errorf("%w: reconnected ChatGPT account does not match the bound user", substrate.ErrConflict)
+		}
+		if f.LLM.ExpectedWorkspace != "" && id.WorkspaceID != f.LLM.ExpectedWorkspace {
+			return "", fmt.Errorf("%w: reconnected ChatGPT workspace does not match the bound workspace", substrate.ErrConflict)
+		}
+		if tokResp.IssuedClientID != "" {
+			f.LLM.IssuedClientID = tokResp.IssuedClientID
+		} else if id.ClientID != "" {
+			f.LLM.IssuedClientID = id.ClientID
+		} else {
+			f.LLM.IssuedClientID = f.LLM.InitialClientID
+		}
+		f.LLM.Identity = id
+		f.Token, f.Verifier, f.Scopes, f.Email = tokResp.Token, "", tokResp.Scopes, id.Email
+	} else {
+		tok, err := s.oauth.Exchange(ctx, target.ep, code, f.Verifier)
+		if err != nil {
+			return "", fmt.Errorf("%w: the provider code exchange failed", substrate.ErrValidation)
+		}
+		f.Token, f.Verifier, f.Scopes = tok, "", target.ep.Scopes
+		if granted, ok := tok.Extra("scope").(string); ok {
+			f.Scopes = strings.Fields(granted)
+		}
+		if meta := target.meta; meta != nil && meta.EmailEndpoint != "" && meta.EmailProperty != "" {
+			f.Email, err = s.oauth.AccountEmail(ctx, meta.EmailEndpoint, tok.AccessToken)
+			if err != nil {
+				s.log.Warn("substrate: oauth could not derive account email", "record", st.Record, "error", err)
+			}
 		}
 	}
 	id := "review-" + rand.Text()
@@ -383,6 +456,17 @@ func (ds *dataset) OAuthConsent(ctx context.Context, id, action string) (substra
 		out.Destination = f.MCP.destination(target.row)
 		if activate {
 			ds.discoverAfterOAuth(ctx, target.row)
+		}
+	}
+	if f.LLM != nil {
+		out.Workspace = f.LLM.Identity.WorkspaceName
+		if out.Workspace == "" {
+			out.Workspace = f.LLM.Identity.WorkspaceID
+		}
+		out.PlanType = f.LLM.Identity.PlanType
+		out.Destination = f.LLM.Meta.Resource
+		if activate {
+			ds.discoverAfterLLMOAuth(ctx, target.row)
 		}
 	}
 	if pair {

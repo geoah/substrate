@@ -1029,7 +1029,12 @@ func (ds *dataset) RefreshOAuthTokens(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	if len(refs) == 0 {
-		return ds.refreshMCPOAuthTokens(ctx)
+		m, merr := ds.refreshMCPOAuthTokens(ctx)
+		if merr != nil {
+			return m, merr
+		}
+		l, lerr := ds.refreshLLMOAuthTokens(ctx)
+		return m + l, lerr
 	}
 	states, err := ds.bundleStates(ctx)
 	if err != nil {
@@ -1150,6 +1155,11 @@ func (ds *dataset) RefreshOAuthTokens(ctx context.Context) (int, error) {
 		return n, merr
 	}
 	n += m
+	l, lerr := ds.refreshLLMOAuthTokens(ctx)
+	if lerr != nil {
+		return n, lerr
+	}
+	n += l
 	return n, nil
 }
 
@@ -1209,6 +1219,10 @@ func (ds *dataset) ProcessOAuthFinalizers(ctx context.Context) (int, error) {
 // instead of silently counting as revoked.
 func (ds *dataset) revokeAccountGrants(ctx context.Context, recordID, typeIdent string) {
 	if ds.svc.oauth == nil {
+		return
+	}
+	if typeIdent == typeProvider {
+		ds.revokeLLMOAuthGrants(ctx, recordID)
 		return
 	}
 	refs, err := ds.credentialRefsFor(ctx, eref{Kind: typeIdent, ID: recordID})

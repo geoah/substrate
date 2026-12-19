@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest"
 import type { OperatorDefault, SubstrateRecord } from "@/lib/api/types"
 
 import {
+  billingModeLabel,
   cardState,
   modelKey,
   modelName,
@@ -15,6 +16,7 @@ import {
   operatorWords,
   packageWhoseKey,
   percentOf,
+  providerBillingMode,
   resetWords,
   searchFailure,
   spendSplit,
@@ -350,5 +352,42 @@ describe("welcomeFacts", () => {
       "web search",
       "tools for your agents",
     ])
+  })
+})
+
+describe("subscription and plan-credit billing modes", () => {
+  it("reports billing modes, labels, and OAuth states accurately", () => {
+    const sub = row("chatgpt-personal", {
+      authType: "oauth2",
+      billingMode: "subscription",
+      oauthSession: { status: "disconnected" },
+    })
+    expect(providerBillingMode(sub)).toBe("subscription")
+    expect(billingModeLabel("subscription")).toBe("Subscription")
+    expect(billingModeLabel("plancredits")).toBe("Plan credits")
+    expect(modelKey(sub, undefined)).toMatchObject({
+      state: "setup",
+      status: "Not connected",
+    })
+
+    const revoked = row("chatgpt-work", {
+      authType: "oauth2",
+      oauthSession: { status: "revoked", lastError: "Token revoked" },
+    })
+    expect(modelKey(revoked, undefined)).toMatchObject({
+      state: "attention",
+      message: "Token revoked",
+    })
+
+    expect(modelWhoseKey({ state: "on", source: "own" }, CRANE, sub)).toBe(
+      "Included in ChatGPT subscription"
+    )
+    expect(
+      modelWhoseKey(
+        { state: "on", source: "own" },
+        CRANE,
+        row("claude-team", { billingMode: "plancredits" })
+      )
+    ).toBe("Using plan credits")
   })
 })

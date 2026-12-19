@@ -303,7 +303,7 @@ func TestAzureUsesTheAzureClientConfig(t *testing.T) {
 
 func TestUnknownWireRefuses(t *testing.T) {
 	_, err := New(Wire("openrouter"), Config{})
-	if err == nil || !strings.Contains(err.Error(), "openai, anthropic, azure") {
+	if err == nil || !strings.Contains(err.Error(), "openai, openairesponses, anthropic, azure") {
 		t.Fatalf("err = %v", err)
 	}
 }

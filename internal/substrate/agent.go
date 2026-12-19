@@ -54,6 +54,13 @@ type AgentResult struct {
 	// CostUSD is the run's estimated cost in US dollars: the row's prices
 	// applied to the tallies, sub-agents included (decision 0316).
 	CostUSD float64 `json:"costUSD"`
+	// BillingMode records the billing source resolved for this run
+	// (subscription, plancredits, apikey, or operator).
+	BillingMode string `json:"billingMode,omitempty"`
+	// PlanTokens counts total tokens consumed under a subscription plan.
+	PlanTokens int `json:"planTokens,omitempty"`
+	// PlanCreditCostUSD is estimated USD consumed from claimed plan API credits.
+	PlanCreditCostUSD float64 `json:"planCreditCostUSD,omitempty"`
 	// Mentions are the records the final reply links, as the assistant row
 	// stores them; absent when it links none.
 	Mentions []AgentMention `json:"mentions,omitempty"`

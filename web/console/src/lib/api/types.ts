@@ -1828,6 +1828,8 @@ export interface OAuthConsent {
   provider: string
   destination?: string
   email?: string
+  workspace?: string
+  planType?: string
   scopes?: string[]
   pair: boolean
   url?: string
@@ -2644,4 +2646,46 @@ export interface MCPServerRefresh {
   toolCount: number
   lastError?: string
   tools?: MCPDiscoveredTool[]
+}
+
+export interface LLMProviderOAuthStart {
+  authorizeURL: string
+}
+
+export interface LLMProviderDisconnect {
+  id: string
+  status: string
+  remoteRevoked: boolean
+  warning?: string
+}
+
+export interface LLMProviderDiscoveredModel {
+  id: string
+  displayName?: string
+  contextWindow?: number
+  recordId?: string
+}
+
+export interface LLMProviderDiscoverModels {
+  id: string
+  discoveredAt: string
+  models: LLMProviderDiscoveredModel[]
+}
+
+export interface LLMProviderVerifyInput {
+  syncModels?: boolean
+}
+
+export interface LLMProviderVerify {
+  id: string
+  ok: boolean
+  billingMode: string
+  status: string
+  verifiedAt?: string
+  usedCreditCents?: number
+  creditCeilingCents?: number
+  creditWindowDays?: number
+  warnings?: string[]
+  models?: LLMProviderDiscoveredModel[]
+  error?: string
 }

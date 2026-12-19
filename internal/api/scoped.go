@@ -1577,6 +1577,22 @@ func (s *scopedDataset) StartMCPOAuth(context.Context, substrate.Actor, string) 
 	return substrate.MCPOAuthStart{}, errScope("MCP servers")
 }
 
+func (s *scopedDataset) StartLLMProviderOAuth(context.Context, substrate.Actor, string) (substrate.LLMProviderOAuthStart, error) {
+	return substrate.LLMProviderOAuthStart{}, errScope("LLM providers")
+}
+
+func (s *scopedDataset) DisconnectLLMProvider(context.Context, substrate.Actor, string) (substrate.LLMProviderDisconnect, error) {
+	return substrate.LLMProviderDisconnect{}, errScope("LLM providers")
+}
+
+func (s *scopedDataset) DiscoverLLMProviderModels(context.Context, substrate.Actor, string) (substrate.LLMProviderDiscoverModels, error) {
+	return substrate.LLMProviderDiscoverModels{}, errScope("LLM providers")
+}
+
+func (s *scopedDataset) VerifyLLMProvider(context.Context, substrate.Actor, string, substrate.LLMProviderVerifyInput) (substrate.LLMProviderVerify, error) {
+	return substrate.LLMProviderVerify{}, errScope("LLM providers")
+}
+
 func (s *scopedDataset) ProcessScheduledActions(context.Context) (int, error) {
 	return 0, errScope("scheduled actions")
 }

@@ -47,6 +47,7 @@
     "unread": false
   },
   "AgentResult": {
+    "billingMode": false,
     "cause": false,
     "completionTokens": true,
     "costUSD": true,
@@ -55,6 +56,8 @@
     "effectsByAction": false,
     "limitKind": false,
     "mentions": false,
+    "planCreditCostUSD": false,
+    "planTokens": false,
     "promptTokens": true,
     "reason": false,
     "reply": true,
@@ -794,6 +797,42 @@
     "override": false,
     "overrideId": false
   },
+  "LLMProviderDisconnect": {
+    "id": true,
+    "remoteRevoked": true,
+    "status": true,
+    "warning": false
+  },
+  "LLMProviderDiscoverModels": {
+    "discoveredAt": true,
+    "id": true,
+    "models": true
+  },
+  "LLMProviderDiscoveredModel": {
+    "contextWindow": false,
+    "displayName": false,
+    "id": true,
+    "recordId": false
+  },
+  "LLMProviderOAuthStart": {
+    "authorizeURL": true
+  },
+  "LLMProviderVerify": {
+    "billingMode": true,
+    "creditCeilingCents": false,
+    "creditWindowDays": false,
+    "error": false,
+    "id": true,
+    "models": false,
+    "ok": true,
+    "status": true,
+    "usedCreditCents": false,
+    "verifiedAt": false,
+    "warnings": false
+  },
+  "LLMProviderVerifyInput": {
+    "syncModels": false
+  },
   "LinkedRecord": {
     "kind": true,
     "mapping": true,
@@ -873,11 +912,13 @@
     "destination": false,
     "email": false,
     "pair": true,
+    "planType": false,
     "provider": true,
     "record": true,
     "repository": true,
     "scopes": false,
-    "url": false
+    "url": false,
+    "workspace": false
   },
   "OAuthStarted": {
     "url": true

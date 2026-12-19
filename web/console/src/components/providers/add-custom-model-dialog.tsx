@@ -25,13 +25,20 @@ import { putRecord, recordWriteReaches } from "@/lib/api/records"
 import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/api/http"
 import { LLM_PROVIDER_KIND } from "@/lib/operator-defaults"
 
-type WireProtocol = "openai" | "anthropic" | "azure"
+type WireProtocol = "openai" | "openairesponses" | "anthropic" | "azure"
+type BillingMode = "apikey" | "plancredits"
 type LiveWireProtocol = "" | "geminilive" | "sonioxomnio" | "openairealtime"
 
 const WIRE_OPTIONS: readonly { value: WireProtocol; label: string }[] = [
   { value: "openai", label: "OpenAI" },
+  { value: "openairesponses", label: "Responses" },
   { value: "anthropic", label: "Anthropic" },
   { value: "azure", label: "Azure OpenAI" },
+]
+
+const BILLING_OPTIONS: readonly { value: BillingMode; label: string }[] = [
+  { value: "apikey", label: "API key" },
+  { value: "plancredits", label: "Plan credits" },
 ]
 
 const LIVE_WIRE_OPTIONS: readonly {
@@ -86,6 +93,9 @@ export function AddCustomModelDialog({
   const [id, setId] = useState("")
   const [idEdited, setIdEdited] = useState(false)
   const [wire, setWire] = useState<WireProtocol>("openai")
+  const [billingMode, setBillingMode] = useState<BillingMode>("apikey")
+  const [organization, setOrganization] = useState("")
+  const [creditCeiling, setCreditCeiling] = useState("")
   const [baseURL, setBaseURL] = useState("")
   const [liveWire, setLiveWire] = useState<LiveWireProtocol>("")
   const [liveBaseURL, setLiveBaseURL] = useState("")
@@ -97,6 +107,9 @@ export function AddCustomModelDialog({
     setId("")
     setIdEdited(false)
     setWire("openai")
+    setBillingMode("apikey")
+    setOrganization("")
+    setCreditCeiling("")
     setBaseURL("")
     setLiveWire("")
     setLiveBaseURL("")
@@ -170,6 +183,16 @@ export function AddCustomModelDialog({
     setApiKey("")
 
     const properties: Record<string, unknown> = { wire }
+    if (billingMode !== "apikey") properties.billingMode = billingMode
+    if (organization.trim()) properties.organization = organization.trim()
+    if (creditCeiling.trim() !== "") {
+      const parsed = Number(creditCeiling.trim())
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        setValidationError("Credit ceiling must be a non-negative amount.")
+        return
+      }
+      properties.creditCeilingCents = Math.round(parsed * 100)
+    }
     if (cleanLabel) properties.label = cleanLabel
     if (cleanURL) properties.baseURL = cleanURL
     if (liveWire) properties.liveWire = liveWire
@@ -241,6 +264,48 @@ export function AddCustomModelDialog({
           </Field>
 
           <Field>
+            <FieldLabel>Billing mode</FieldLabel>
+            <Segmented
+              label="Billing mode"
+              value={billingMode}
+              options={BILLING_OPTIONS}
+              onChange={setBillingMode}
+            />
+          </Field>
+
+          {billingMode === "plancredits" && (
+            <div className="grid grid-cols-2 gap-3">
+              <Field>
+                <FieldLabel htmlFor="custom-provider-org">
+                  Organization{" "}
+                  <span className="font-normal text-faint">(optional)</span>
+                </FieldLabel>
+                <Input
+                  id="custom-provider-org"
+                  value={organization}
+                  placeholder="Acme Team"
+                  onChange={(e) => setOrganization(e.target.value)}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="custom-provider-ceiling">
+                  Credit ceiling (USD){" "}
+                  <span className="font-normal text-faint">(optional)</span>
+                </FieldLabel>
+                <Input
+                  id="custom-provider-ceiling"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={creditCeiling}
+                  placeholder="25.00"
+                  onChange={(e) => setCreditCeiling(e.target.value)}
+                />
+              </Field>
+            </div>
+          )}
+
+          <Field>
             <FieldLabel htmlFor="custom-provider-url">Base URL</FieldLabel>
             <Input
               id="custom-provider-url"
@@ -249,7 +314,9 @@ export function AddCustomModelDialog({
               placeholder={
                 wire === "anthropic"
                   ? "Optional for Anthropic’s default endpoint"
-                  : "https://litellm.example.com/v1"
+                  : wire === "openairesponses"
+                    ? "Optional for OpenAI’s Responses endpoint"
+                    : "https://litellm.example.com/v1"
               }
               spellCheck={false}
               autoCapitalize="none"

@@ -666,12 +666,51 @@ func checkEmbedModel(id, model string) error {
 // that names no embedModel is an ordinary completions row and passes
 // untouched.
 func (t *txn) admitProviderRow(id string, props map[string]any) error {
+	wire, _ := props["wire"].(string)
+	authType, _ := props["authType"].(string)
+	if authType == "" {
+		authType = authTypeAPIKey
+	}
+	billingMode, _ := props["billingMode"].(string)
+	if billingMode == "" {
+		if authType == authTypeOAuth2 {
+			billingMode = billingModeSubscription
+		} else {
+			billingMode = billingModeAPIKey
+		}
+	}
+	if authType == authTypeOAuth2 {
+		if wire != string(llm.WireOpenAIResponses) {
+			return fmt.Errorf("%w: llm/provider row %q with authType oauth2 must use wire %s",
+				substrate.ErrValidation, id, llm.WireOpenAIResponses)
+		}
+		if billingMode != billingModeSubscription {
+			return fmt.Errorf("%w: llm/provider row %q with authType oauth2 must use billingMode %s",
+				substrate.ErrValidation, id, billingModeSubscription)
+		}
+		if key, _ := props["apiKey"].(string); strings.TrimSpace(key) != "" {
+			return fmt.Errorf("%w: llm/provider row %q with authType oauth2 must not store an apiKey",
+				substrate.ErrValidation, id)
+		}
+		if baseURL, _ := props["baseURL"].(string); strings.TrimSpace(baseURL) != "" {
+			if err := validateProviderSIWCBaseURL(baseURL, t.ds.siwcAPIHost(), t.ds.siwcAllowHTTP()); err != nil {
+				return fmt.Errorf("%w: llm/provider row %q: %w", substrate.ErrValidation, id, err)
+			}
+		}
+	}
+	if billingMode == billingModeSubscription && (authType != authTypeOAuth2 || wire != string(llm.WireOpenAIResponses)) {
+		return fmt.Errorf("%w: llm/provider row %q with billingMode subscription must use authType oauth2 and wire %s",
+			substrate.ErrValidation, id, llm.WireOpenAIResponses)
+	}
+	if billingMode == billingModePlanCredits && authType == authTypeOAuth2 {
+		return fmt.Errorf("%w: llm/provider row %q with billingMode plancredits cannot use authType oauth2; use a Console organization API key",
+			substrate.ErrValidation, id)
+	}
 	model, _ := props[propEmbedModel].(string)
 	model = strings.TrimSpace(model)
 	if model == "" {
 		return nil
 	}
-	wire, _ := props["wire"].(string)
 	if err := checkEmbedWire(id, llm.Wire(wire), model); err != nil {
 		return err
 	}

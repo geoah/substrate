@@ -482,6 +482,47 @@ describe("provider rows", () => {
     expect(providerHasKey(provider({ apiKey: "" }))).toBe(false)
     expect(providerHasKey(provider({}))).toBe(false)
   })
+
+  it("handles openairesponses endpoint and oauth2 session states", () => {
+    expect(providerEndpoint(provider({ wire: "openairesponses" }))).toBe(
+      "https://api.openai.com/v1/responses"
+    )
+    expect(
+      providerHasKey(
+        provider({
+          authType: "oauth2",
+          oauthAccessToken: "<redacted>",
+          oauthSession: { status: "connected" },
+        })
+      )
+    ).toBe(true)
+    expect(
+      providerHasKey(
+        provider({
+          authType: "oauth2",
+          oauthAccessToken: "<redacted>",
+          oauthSession: { status: "revoked" },
+        })
+      )
+    ).toBe(false)
+    expect(
+      providerHasKey(
+        provider({
+          authType: "oauth2",
+          oauthSession: { status: "disconnected" },
+        })
+      )
+    ).toBe(false)
+    expect(
+      providerHasKey(
+        provider({
+          authType: "oauth2",
+          oauthRefreshToken: "<redacted>",
+          oauthSession: { status: "error" },
+        })
+      )
+    ).toBe(true)
+  })
 })
 
 describe("policiesForAgent", () => {

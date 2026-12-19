@@ -23,9 +23,10 @@ import (
 type Wire string
 
 const (
-	WireOpenAI    Wire = "openai"
-	WireAnthropic Wire = "anthropic"
-	WireAzure     Wire = "azure"
+	WireOpenAI          Wire = "openai"
+	WireOpenAIResponses Wire = "openairesponses"
+	WireAnthropic       Wire = "anthropic"
+	WireAzure           Wire = "azure"
 )
 
 // WirePolicy states what a wire requires and supports.
@@ -61,6 +62,7 @@ var wirePolicies = []struct {
 	policy WirePolicy
 }{
 	{WireOpenAI, WirePolicy{RequiresBaseURL: true, RequiresAPIKey: true, CanOmitMaxTokens: true, Embeddings: true}},
+	{WireOpenAIResponses, WirePolicy{RequiresBaseURL: false, RequiresAPIKey: true, CanOmitMaxTokens: true, Embeddings: false}},
 	{WireAnthropic, WirePolicy{RequiresAPIKey: true}},
 	{WireAzure, WirePolicy{RequiresBaseURL: true, RequiresAPIKey: true, CanOmitMaxTokens: true}},
 }
@@ -117,6 +119,15 @@ type Config struct {
 	// spends past what the call reserved. The openai and azure wires do not
 	// retry.
 	RetryOnlyUnbilled bool
+	// SubscriptionDirect enables Sign in with ChatGPT preview-limitation
+	// payload shaping on the openairesponses wire: omits temperature,
+	// max_output_tokens, top_p, metadata, and user, while always sending
+	// store: false and stream: true.
+	SubscriptionDirect bool
+	// AllowedHosts optionally restricts outbound dials on the Responses and
+	// model discovery clients (and VerifyAnthropicKey) to these hostnames
+	// (case-insensitive) before any connection is attempted.
+	AllowedHosts []string
 }
 
 // Message is one turn. An assistant turn may carry ToolCalls; a tool turn
@@ -397,6 +408,8 @@ func New(w Wire, cfg Config) (Client, error) {
 	switch w {
 	case WireOpenAI:
 		return newOpenAI(cfg, false), nil
+	case WireOpenAIResponses:
+		return newOpenAIResponses(cfg), nil
 	case WireAzure:
 		return newOpenAI(cfg, true), nil
 	case WireAnthropic:
