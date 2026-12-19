@@ -186,6 +186,7 @@ func appAgentsApply(t *testing.T, env *dbEnv, docs ...map[string]any) {
 type appAgentsTurn struct {
 	calls   [][2]string
 	content string
+	finish  string
 }
 
 // appAgentsProvider is an in-process server speaking the OpenAI wire: each
@@ -221,7 +222,9 @@ func (p *appAgentsProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	usage := map[string]any{"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
 	finish := "stop"
-	if len(calls) > 0 {
+	if turn.finish != "" {
+		finish = turn.finish
+	} else if len(calls) > 0 {
 		finish = "tool_calls"
 	}
 	if stream, _ := req["stream"].(bool); !stream {
@@ -606,6 +609,63 @@ func TestAnAppChatsWithTheAgentsItsScopesNameAsItself(t *testing.T) {
 	reader := appScopedToken(t, e.dbEnv, "read:"+personKind)
 	wantStatus(t, appScopedDo(t, e.dbEnv, http.MethodPost, "/api/v1/"+corePackage+"/agent/"+url.PathEscape(e.talked)+"/chat", reader, []byte(`{"message":"hi"}`), "application/json"), http.StatusForbidden)
 	wantStatus(t, e.read(t, "/api/v1/"+llmPackage+"/thread/tA/events", reader), http.StatusForbidden)
+}
+
+func TestAnAppSeesACutReplyOnTheStreamAndOnReload(t *testing.T) {
+	e := newAppAgentsEnv(t, false)
+	appAgentsLLM(t, e.dbEnv).script("assistant",
+		appAgentsTurn{finish: "length"},
+		appAgentsTurn{content: "The first", finish: "length"},
+		appAgentsTurn{content: " part."},
+	)
+	app := appScopedToken(t, e.dbEnv, "agents:"+e.talked)
+	var thread string
+	for i, want := range []struct {
+		status, reply string
+		cause, cut    any
+	}{
+		{"overbudget", "", "output_limit", "length"},
+		{"ok", "The first", nil, "length"},
+		{"ok", " part.", nil, nil},
+	} {
+		var stream *httptest.ResponseRecorder
+		if i == 0 {
+			stream = appScopedDo(t, e.dbEnv, http.MethodPost, recordPath(kindAgent, e.talked)+"/chat", app, []byte(`{"message":"tell me"}`), "application/json")
+		} else {
+			stream = appScopedDo(t, e.dbEnv, http.MethodPost, recordPath(kindThread, thread)+"/continue", app, nil, "")
+		}
+		wantStatus(t, stream, http.StatusOK)
+		lines := strings.Split(strings.TrimSpace(stream.Body.String()), "\n")
+		var done struct {
+			Kind   string         `json:"kind"`
+			Result map[string]any `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &done); err != nil || done.Kind != "done" {
+			t.Fatalf("turn %d did not end with done: %s", i, stream.Body.String())
+		}
+		r := done.Result
+		if i == 0 {
+			thread, _ = r["thread"].(string)
+		}
+		if thread == "" || r["thread"] != thread || r["status"] != want.status || r["reply"] != want.reply || r["cause"] != want.cause || r["cutBy"] != want.cut {
+			t.Fatalf("turn %d result = %v, want %+v on thread %q", i, r, want, thread)
+		}
+
+		row := e.read(t, recordPath(kindThread, thread), app)
+		wantStatus(t, row, http.StatusOK)
+		if p := decodeJSON[substrate.Record](t, row).Properties; p["status"] != want.status || p["cause"] != want.cause {
+			t.Fatalf("turn %d reloaded thread = %v, want %+v", i, p, want)
+		}
+		messages := e.read(t, listOf(kindMessage, `{"thread":{"eq":"`+thread+`"}}`)+"&orderBy=turn:desc", app)
+		wantStatus(t, messages, http.StatusOK)
+		rows := decodeJSON[substrate.Page](t, messages).Records
+		if len(rows) != i+2 || rows[i+1].Properties["role"] != "user" {
+			t.Fatalf("turn %d messages = %v, want one user and %d assistant replies", i, rows, i+1)
+		}
+		if p := rows[0].Properties; p["role"] != "assistant" || p["content"] != want.reply || p["cutBy"] != want.cut {
+			t.Fatalf("turn %d reloaded reply = %v, want %+v", i, p, want)
+		}
+	}
 }
 
 // A chat's context is read under the agent's grant, so an app's token names

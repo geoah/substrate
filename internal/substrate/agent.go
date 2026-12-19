@@ -20,22 +20,22 @@ import "time"
 // that recorded it, and the rolled-up tally (sub-agents included).
 type AgentResult struct {
 	AllowanceLimit
-	// Reply is the assistant's final tool-free turn; empty when a budget
-	// ended the loop first.
+	// Reply is the assistant's final tool-free turn, possibly partial or empty.
 	Reply string `json:"reply"`
+	// CutBy matches the final reply's assistant row (length, filter or
+	// stop). A visible partial reply can have status ok. An earlier tool
+	// call's stop reason never describes the final reply.
+	CutBy string `json:"cutBy,omitempty"`
 	// Thread is the root thread record's id.
 	Thread string `json:"thread"`
 	// Status is ok, overbudget, error or stopped: the thread row's settled
 	// status. A chat turn a client stopped, or one a server shutdown ended,
 	// settles stopped.
 	Status string `json:"status"`
-	// Reason names the budget that ended an overbudget run, or who or what
-	// stopped a stopped one.
+	// Reason describes why a run did not finish.
 	Reason string `json:"reason,omitempty"`
-	// Cause is which budget ended an overbudget run and what stopped a
-	// stopped one, from the closed set (AgentCauses, decision 0315): the
-	// thread row's settled `cause`. A client acts on it and shows Reason
-	// under details. Absent on an ok run.
+	// Cause is the thread row's settled cause (AgentCauses, decision 0315).
+	// A client acts on it and shows Reason under details. Absent on an ok run.
 	Cause string `json:"cause,omitempty"`
 	// RetryAfter is the whole seconds a provider asked to wait, where the
 	// cause is one that names a wait.
@@ -76,6 +76,8 @@ const (
 	CauseProviderRejected    = "provider_rejected"
 	CauseModelUnavailable    = "model_unavailable"
 	CauseContextTooLong      = "context_too_long"
+	// CauseOutputFiltered means the provider withheld the entire reply.
+	CauseOutputFiltered = "output_filtered"
 	// CauseAllowanceSpent is the operator's daily allowance used up
 	// (ErrAllowance).
 	CauseAllowanceSpent = "allowance_spent"
@@ -91,6 +93,8 @@ const (
 	CauseTurnLimit     = "turn_limit"
 	CauseToolCallLimit = "tool_call_limit"
 	CauseDeadline      = "deadline"
+	// CauseOutputLimit means the model reached its limit before any reply text.
+	CauseOutputLimit = "output_limit"
 
 	// A `stopped` run: a hand asked (a person, an app, an agent or a
 	// function; Reason says which type), or the server shut down.
@@ -99,8 +103,7 @@ const (
 )
 
 // AgentCauses is the closed set of causes: every Cause constant above and
-// nothing else. The thread kind's `cause` enum, the console's union and
-// docs/agents.md are held to it.
+// nothing else. The console's union and docs/agents.md are held to it.
 var AgentCauses = []string{
 	CauseAllowanceSpent,
 	CauseContextTooLong,
@@ -108,6 +111,8 @@ var AgentCauses = []string{
 	CauseInternal,
 	CauseInterrupted,
 	CauseModelUnavailable,
+	CauseOutputFiltered,
+	CauseOutputLimit,
 	CauseProviderBilling,
 	CauseProviderKeyRefused,
 	CauseProviderOverloaded,

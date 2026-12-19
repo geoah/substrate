@@ -395,7 +395,7 @@ func TestAChatAnswersTheReplyAndTheThreadAsFarAsTheTurnGot(t *testing.T) {
 		`{"kind":"toolFinished","tool":"query","ok":true}` + "\n" +
 		`{"kind":"done","result":{"reply":"Hello","thread":"th1"}}` + "\n"
 	got, err := readTurn([]byte(done))
-	if err != nil || got["reply"] != "Hello" || got["thread"] != "th1" || got["status"] != "done" || len(got["tools"].([]map[string]any)) != 1 {
+	if err != nil || got["reply"] != "Hello" || got["thread"] != "th1" || got["status"] != "done" || got["cutBy"] != nil || len(got["tools"].([]map[string]any)) != 1 {
 		t.Fatalf("a finished turn = %v, %v", got, err)
 	}
 	got, _ = readTurn([]byte(`{"kind":"delta","thread":"th2","text":"Work"}` + "\n"))
@@ -405,6 +405,27 @@ func TestAChatAnswersTheReplyAndTheThreadAsFarAsTheTurnGot(t *testing.T) {
 	got, _ = readTurn([]byte(`{"kind":"delta","thread":"th3"}` + "\n" + `{"kind":"error","error":"no provider key"}` + "\n"))
 	if got["status"] != "failed" || got["error"] != "no provider key" {
 		t.Fatalf("a failed turn = %v", got)
+	}
+}
+
+func TestAChatKeepsOnlyTheFinalReplyWhenCutShort(t *testing.T) {
+	const before = `{"kind":"delta","thread":"th1","text":"I'll check."}
+{"kind":"toolFinished","tool":"query","ok":true}
+`
+	for _, tc := range []struct {
+		result, cut, reply, status string
+		failure                    any
+	}{
+		{`{"status":"overbudget","reply":"","cutBy":"length","reason":"Output limit reached."}`, "length", "", "failed", "Output limit reached."},
+		{`{"status":"overbudget","reply":" ","cutBy":"length"}`, "length", " ", "failed", "The reply was cut short before the agent answered."},
+		{`{"status":"error","reply":"","cutBy":"filter","reason":"The provider withheld the reply."}`, "filter", "", "failed", "The provider withheld the reply."},
+		{`{"status":"ok","reply":"Part one","cutBy":"length"}`, "length", "Part one", "done", nil},
+		{`{"status":"stopped","reply":"Some text","cutBy":"stop","reason":"Stopped."}`, "stop", "Some text", "done", nil},
+	} {
+		got, err := readTurn([]byte(before + `{"kind":"done","result":` + tc.result + `}`))
+		if err != nil || got["cutBy"] != tc.cut || got["reply"] != tc.reply || got["status"] != tc.status || got["error"] != tc.failure {
+			t.Errorf("chat ending in %s = %v, %v", tc.result, got, err)
+		}
 	}
 }
 

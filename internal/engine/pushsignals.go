@@ -20,6 +20,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/geoah/substrate/internal/scope"
@@ -121,7 +122,10 @@ func (t *txn) signalSettle(thread, status string, wasLast eref, started time.Tim
 		if err != nil {
 			return err
 		}
-		if msg != nil && msg.DeletedAt == nil && msg.Props["role"] == msgRoleAssistant {
+		// A marker for a cut with no text is still the last message, but
+		// announcing a reply would suppress the failed-turn notification.
+		if msg != nil && msg.DeletedAt == nil && msg.Props["role"] == msgRoleAssistant &&
+			(msg.Props[propCutBy] == nil || strings.TrimSpace(propString(msg, "content")) != "") {
 			message = now.ID
 		}
 	}

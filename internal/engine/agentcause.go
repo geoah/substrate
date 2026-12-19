@@ -112,6 +112,8 @@ func settledCause(status, reason string, fail turnFailure) turnFailure {
 		return fail
 	case threadOverBudget:
 		switch {
+		case reason == reasonOutputLimit:
+			return turnFailure{cause: substrate.CauseOutputLimit}
 		case strings.HasPrefix(reason, reasonDeadline):
 			return turnFailure{cause: substrate.CauseDeadline}
 		case strings.HasPrefix(reason, reasonMaxToolCalls):

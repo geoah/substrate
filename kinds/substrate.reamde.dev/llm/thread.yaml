@@ -192,14 +192,9 @@ data:
     # Written by the engine beside `status` and `reason` at every settle
     # (decision record 0315): the one fact about how the run ended that a
     # client acts on, so nothing reads a provider's words to choose a
-    # sentence or a button. The set is closed and the engine's
-    # (substrate.AgentCauses): allowance_spent, context_too_long, deadline,
-    # internal, interrupted, model_unavailable, provider_billing,
-    # provider_key_refused, provider_overloaded, provider_rate_limited,
-    # provider_rejected, provider_unavailable, requested, shutdown,
-    # tool_call_limit, turn_limit, write_failed. It is a string and not an
-    # enum because an enum value is one lowercase word, and these are the
-    # API's reason spelling, which a client reads on the wire beside them.
+    # sentence or a button. The engine lists the closed set in
+    # substrate.AgentCauses. A cause is a string because enum values are
+    # single lowercase words and causes use the API's reason spelling.
     cause:
       type: string
       fts: false

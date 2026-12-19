@@ -1174,6 +1174,7 @@ const registerResult: Shape<RegisterResult> = mintedToken
 /** The agent chat stream (agents.ts). */
 const agentResult: Shape<AgentResult> = {
   reply: true,
+  cutBy: false,
   thread: true,
   status: true,
   reason: false,

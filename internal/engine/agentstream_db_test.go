@@ -460,8 +460,136 @@ func TestWhatACallStreamedIsKeptWhenItFails(t *testing.T) {
 	}
 }
 
-// A reply the model's output limit cut says so on its row, settles ok as it
-// did, and is the one finished thread a continue takes up.
+// The model can spend its whole output allowance thinking after the tools
+// have committed. Only an explicit continue should ask it for the answer.
+func TestContinueAfterAnEmptyCutKeepsCompletedTools(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, fake := openAgentDataset(t)
+	const agent = crewPackage + "/recaller"
+	in := substrate.ChatInput{Message: "annotate both", MessageID: "two-annotations"}
+	fake.script("recall",
+		fakeTurn{calls: []fakeCall{
+			{"annotate", `{"id":"` + fid("first") + `"}`},
+			{"annotate", `{"id":"` + fid("second") + `"}`},
+		}},
+		fakeTurn{finish: "length", reasoning: "thinking"},
+		fakeTurn{content: "Annotated both."},
+	)
+	log := newEventLog()
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, in, log.emit)
+	if err != nil || res.Status != threadOverBudget || res.Cause != substrate.CauseOutputLimit || res.Reason == "" || res.Reply != "" || res.CutBy != cutByLength {
+		t.Fatalf("empty cut = %+v, %v, want overbudget with an output limit", res, err)
+	}
+	if done := log.waitFor(t, substrate.AgentEventDone); done.Result.CutBy != cutByLength || done.Result.Status != threadOverBudget {
+		t.Fatalf("stream ended with %+v", done.Result)
+	}
+	if res.ToolCalls != 2 || res.Effects != 2 || res.Turns != 2 || res.CompletionTokens != 10 {
+		t.Fatalf("cut turn lost its work or usage: %+v", res)
+	}
+	props := threadProps(t, ds, res.Thread)
+	if props["status"] != res.Status || props[propThreadCause] != res.Cause || props["reason"] != res.Reason {
+		t.Fatalf("stored outcome = %+v, result = %+v", props, res)
+	}
+	rows := threadMessages(t, ds, res.Thread)
+	if len(rows) != 5 || rows[2]["ok"] != true || rows[3]["ok"] != true ||
+		rows[4]["role"] != "assistant" || rows[4][propCutBy] != cutByLength || rows[4]["content"] != "" || rows[4]["reasoning"] != "thinking" {
+		t.Fatalf("want both successful tools and a cut assistant row, got %+v", rows)
+	}
+
+	repeat := newEventLog()
+	again, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, in, repeat.emit)
+	wantIdleRepeat(t, again, repeat.snapshot(), err, res.Thread, threadOverBudget)
+	if n := len(fake.requestsOf("recall")); n != 2 {
+		t.Fatalf("got %d model calls before continue, want 2", n)
+	}
+	cont, err := ds.ContinueAgentTurn(ctx, substrate.ActorPerson, res.Thread, nil)
+	if err != nil || cont.Status != threadOK || cont.CutBy != "" || cont.Reply != "Annotated both." || cont.ToolCalls != 0 || cont.Effects != 0 {
+		t.Fatalf("continue = %+v, %v", cont, err)
+	}
+	reqs := fake.requestsOf("recall")
+	if len(reqs) != 3 {
+		t.Fatalf("got %d model calls, want one more to finish the reply", len(reqs))
+	}
+	wantConversation(t, "continue", reqs[2], "user:"+in.Message, "assistant", "tool", "tool")
+	if reqs[2]["tool_choice"] != "none" || reqs[2]["tools"] == nil {
+		t.Fatal("continue must keep the declarations for replay but disable new calls")
+	}
+	if got := rolesByTurn(t, ds, res.Thread); !slices.Equal(got, []string{"user:" + in.Message, "assistant", "tool", "tool", "assistant", "assistant"}) {
+		t.Fatalf("rows after continue = %v", got)
+	}
+	if got := threadProps(t, ds, res.Thread); got[propThreadCause] != nil || got["reason"] != nil || got["status"] != threadOK {
+		t.Fatalf("finished thread still shows the cut: %+v", got)
+	}
+}
+
+// Even when the agent omits tools from replay and the provider ignores
+// tool_choice, a continue after a cut answer cannot repeat a write.
+func TestContinueOfACutReplyCannotRepeatAWrite(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	ds, fake := openAgentDataset(t)
+	const agent = crewPackage + "/recallerprose"
+	call := fakeTurn{calls: []fakeCall{{"annotate", `{"id":"` + fid("only-once") + `"}`}}}
+	fake.script("recallprose", call, fakeTurn{finish: "length", content: "I wrote"}, call, fakeTurn{content: " one."})
+	first, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, substrate.ChatInput{Message: "write once"}, nil)
+	if err != nil || first.Effects != 1 || first.CutBy != cutByLength {
+		t.Fatalf("first turn = %+v, %v", first, err)
+	}
+	refused, err := ds.ContinueAgentTurn(ctx, substrate.ActorPerson, first.Thread, nil)
+	if err != nil || refused.Status != threadOverBudget || refused.Cause != substrate.CauseToolCallLimit || refused.Effects != 0 || refused.ToolCalls != 0 {
+		t.Fatalf("provider repeated the call: %+v, %v", refused, err)
+	}
+	if rows := toolRowsOf(t, ds, first.Thread); len(rows) != 2 || rows[0]["ok"] != true || rows[1]["ok"] != false {
+		t.Fatalf("want a write followed by a refusal, got %+v", rows)
+	}
+	result, err := ds.ContinueAgentTurn(ctx, substrate.ActorPerson, first.Thread, nil)
+	if err != nil || result.Reply != " one." || result.Status != threadOK {
+		t.Fatalf("continue after refusal = %+v, %v", result, err)
+	}
+	// A new request can use tools. A cut on the tool call itself must
+	// not mark the final reply as cut.
+	fake.script("recallprose",
+		fakeTurn{finish: "length", calls: []fakeCall{{"annotate", `{"id":"` + fid("another") + `"}`}}},
+		fakeTurn{content: "Another."},
+	)
+	next, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, substrate.ChatInput{Message: "write another", Thread: first.Thread}, nil)
+	if err != nil || next.Status != threadOK || next.CutBy != "" || next.Effects != 1 || next.Reply != "Another." {
+		t.Fatalf("new message after continuing = %+v, %v", next, err)
+	}
+	reqs := fake.requestsOf("recallprose")
+	if len(reqs) != 6 || reqs[2]["tool_choice"] != "none" || reqs[3]["tool_choice"] != "none" || reqs[4]["tool_choice"] != nil {
+		t.Fatal("only the two continuations should have tools disabled")
+	}
+}
+
+func TestABlankCutIsNeverReplayedAsAssistantText(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, fake := openAgentDataset(t)
+	for _, tc := range []struct{ finish, cut, status, cause string }{
+		{"length", cutByLength, threadOverBudget, substrate.CauseOutputLimit},
+		{"content_filter", cutByFilter, threadError, substrate.CauseOutputFiltered},
+	} {
+		fake.script("chat", fakeTurn{content: " \n", finish: tc.finish}, fakeTurn{content: "Answer."})
+		res, _, err := sendChat(ds, substrate.ChatInput{Message: "question"})
+		if err != nil || res.Status != tc.status || res.Cause != tc.cause || res.CutBy != tc.cut || res.Reason == "" {
+			t.Fatalf("%s cut = %+v, %v", tc.finish, res, err)
+		}
+		if p := threadProps(t, ds, res.Thread); p["status"] != tc.status || p[propThreadCause] != tc.cause {
+			t.Fatalf("%s stored thread = %+v", tc.finish, p)
+		}
+		cont, err := ds.ContinueAgentTurn(ctx, substrate.ActorPerson, res.Thread, nil)
+		if err != nil || cont.Status != threadOK || cont.CutBy != "" || cont.Reply != "Answer." {
+			t.Fatalf("continue after %s = %+v, %v", tc.finish, cont, err)
+		}
+		if sent := lastRequestMessages(t, fake, "chat"); len(sent) != 1 || sent[0]["role"] != "user" || msgText(sent[0]) != "question" {
+			t.Fatalf("continue after %s sent %+v", tc.finish, sent)
+		}
+	}
+}
+
+// A visible partial reply still settles ok and can be continued.
 func TestAReplyCutAtTheModelsLimitSaysSoAndIsContinued(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -473,7 +601,7 @@ func TestAReplyCutAtTheModelsLimitSaysSoAndIsContinued(t *testing.T) {
 			ds, fake := openAgentDataset(t)
 			fake.script("chat", fakeTurn{content: "It stops mid-sen", finish: tc.finish})
 			res, err := ds.ChatAgent(ctx, substrate.ActorPerson, chatter, substrate.ChatInput{Message: "tell me"}, nil)
-			if err != nil || res.Status != threadOK {
+			if err != nil || res.Status != threadOK || res.CutBy != tc.cut || res.Reply != "It stops mid-sen" || res.Cause != "" {
 				t.Fatalf("a cut reply = %+v, %v, want ok", res, err)
 			}
 			msgs := threadMessages(t, ds, res.Thread)
@@ -482,8 +610,11 @@ func TestAReplyCutAtTheModelsLimitSaysSoAndIsContinued(t *testing.T) {
 			}
 			fake.script("chat", fakeTurn{content: "tence, and ends here."})
 			cont, err := ds.ContinueAgentTurn(ctx, substrate.ActorPerson, res.Thread, nil)
-			if err != nil || cont.Status != threadOK || cont.Reply != "tence, and ends here." {
+			if err != nil || cont.Status != threadOK || cont.CutBy != "" || cont.Reply != "tence, and ends here." {
 				t.Fatalf("continue a cut reply = %+v, %v", cont, err)
+			}
+			if sent := lastRequestMessages(t, fake, "chat"); len(sent) != 3 || sent[1]["content"] != res.Reply || sent[2]["content"] != continueNudge {
+				t.Fatalf("continue after partial reply sent %+v", sent)
 			}
 			// The continuation finished, so there is nothing more to take up.
 			if _, err := ds.ContinueAgentTurn(ctx, substrate.ActorPerson, res.Thread, nil); !errors.Is(err, substrate.ErrNothingToContinue) {
@@ -518,7 +649,7 @@ func TestADeadlineInsideACallKeepsWhatItStreamed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("chat: %v", err)
 	}
-	if res.Status != threadOverBudget || res.Cause != substrate.CauseDeadline || res.Reply != "As far as it got" {
+	if res.Status != threadOverBudget || res.Cause != substrate.CauseDeadline || res.CutBy != cutByStop || res.Reply != "As far as it got" {
 		t.Fatalf("a run its deadline cut = %+v, want overbudget, deadline, the streamed text", res)
 	}
 	msgs := threadMessages(t, ds, res.Thread)

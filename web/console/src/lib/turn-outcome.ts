@@ -159,6 +159,16 @@ const BY_CAUSE: Record<TurnCause, Entry> = {
     title: "This chat is too long for the model.",
     action: { kind: "new-chat", label: "New chat" },
   }),
+  output_filtered: ({ vendor }) => ({
+    tone: "warn",
+    title: `${vendor} withheld the reply.`,
+    action: CONTINUE,
+  }),
+  output_limit: () => ({
+    tone: "warn",
+    title: "The model reached its limit before it could reply.",
+    action: CONTINUE,
+  }),
   allowance_spent: ({ run, now }) => {
     const { title, detail, retry } = allowanceWords(run, now)
     return {

@@ -279,7 +279,10 @@ func replayView(rows []threadRow, tools bool, log *slog.Logger) (msgs []llm.Mess
 			origin = append(origin, i)
 		case "assistant":
 			if r.props["toolCalls"] == nil {
-				if content != "" {
+				// A cut with no visible reply marks the turn in the transcript.
+				// Replaying a blank assistant block can make a provider refuse
+				// the request and would add a needless continuation nudge.
+				if strings.TrimSpace(content) != "" {
 					msgs = append(msgs, llm.Message{Role: llm.RoleAssistant, Content: content})
 					origin = append(origin, i)
 				}

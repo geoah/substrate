@@ -126,6 +126,8 @@ const (
 // which settledCause reads the cause from.
 const reasonMaxToolCalls = "max tool calls reached"
 
+const reasonOutputLimit = "the model reached its limit before writing a reply"
+
 // continueNudge is the user message a continued turn's request ends with
 // when the stored rows end on the assistant's own text (a reply a stop or a
 // limit cut short). It is never stored, as finalTurnNudge is not: a provider
@@ -912,8 +914,7 @@ type agentLoop struct {
 	// settledCause the cause it wrote beside them.
 	settledStatus, settledReason string
 	settledCause                 turnFailure
-	// failure is why the run is settling `error`, set by settleAfterFailure
-	// before its settle.
+	// failure is why the run is settling `error`.
 	failure turnFailure
 }
 
@@ -1120,6 +1121,7 @@ func (l *agentLoop) run(ctx context.Context) (res *substrate.AgentResult, err er
 	// before anything derives a context from this one.
 	ctx, joiners := withRunJoiners(ctx)
 	messages := l.compactAtOpen(ctx, l.opening)
+	answerOnly := l.in.continued && cutReplyAfterTools(l.rows)
 	if n := len(messages); (l.in.continued || l.in.resume) && n > 0 && messages[n-1].Role == llm.RoleAssistant && len(messages[n-1].ToolCalls) == 0 {
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: continueNudge})
 	}
@@ -1142,6 +1144,7 @@ func (l *agentLoop) run(ctx context.Context) (res *substrate.AgentResult, err er
 	reserve := deadlineReserve(deadline.Sub(started))
 
 	status, reason, reply := threadOverBudget, "", ""
+	var cutBy string
 	// overflowRetried spends the one compact-and-retry a run gets when the
 	// provider refuses the context: a second refusal settles the thread.
 	overflowRetried := false
@@ -1199,20 +1202,22 @@ loop:
 			return nil, failed(fail, said)
 		}
 		for _, m := range sent {
+			// A new request can use tools in its own right.
+			answerOnly = false
 			messages = append(messages, m.message)
 			// The sender continued the run: the rest of it is held to
 			// them too (run.go).
 			joiners.add(m.persons, m.tokens...)
 			l.event(substrate.AgentEvent{Kind: substrate.AgentEventMessageTaken, ID: m.id, Turn: m.turn})
 		}
-		if entersFinal {
+		if entersFinal && !answerOnly {
 			// After what the person sent, so the turn's last word is that
 			// it is the last.
 			messages = append(messages, llm.Message{Role: llm.RoleUser, Content: finalTurnNudge})
 		}
 		l.turns++
 		request := l.fitToolResults(messages)
-		req := l.turnRequest(request, final)
+		req := l.turnRequest(request, final, answerOnly)
 		res, err := l.complete(lctx, req)
 		if res != nil {
 			// A failed call may carry the usage the endpoint reported beside
@@ -1225,7 +1230,8 @@ loop:
 			if stopped, why := l.stopReason(ctx); stopped {
 				// A stop or a shutdown ended the call: what streamed so far
 				// is the turn's reply, written before the settle.
-				status, reason, reply = threadStopped, why, l.keepPartial(ctx, cutByStop)
+				status, reason = threadStopped, why
+				reply, cutBy = l.keepPartial(ctx, cutByStop)
 				break
 			}
 			if ctx.Err() == nil && errors.Is(lctx.Err(), context.DeadlineExceeded) {
@@ -1235,7 +1241,8 @@ loop:
 				// error here would retry the delivery on a fresh thread with a
 				// fresh deadline, buying the same overrun again. What the call
 				// had streamed is the turn's reply, as a stop's is.
-				reason, reply = deadlineReason(final), l.keepPartial(ctx, cutByStop)
+				reason = deadlineReason(final)
+				reply, cutBy = l.keepPartial(ctx, cutByStop)
 				break
 			}
 			if errors.Is(err, llm.ErrContextTooLong) && !overflowRetried {
@@ -1273,7 +1280,7 @@ loop:
 			// written before the settle: a provider that drops the
 			// connection after three paragraphs costs the fourth, not all.
 			fail, words := l.modelFailure(err)
-			reply = l.keepPartial(ctx, cutByFailure)
+			reply, _ = l.keepPartial(ctx, cutByFailure)
 			serr := l.settleAfterFailure(ctx, fail, words, reply)
 			if isAllowance(err) {
 				// The allowance's own refusal, whose sentinel the entries
@@ -1290,14 +1297,28 @@ loop:
 		l.measureContext(request, usage)
 		l.reasoning.settle(res.Reasoning)
 		if len(calls) == 0 {
-			// The final tool-free reply is the loop's natural end.
+			// Keep even an empty cut row. Its ordinal says which messages
+			// the call read, and a continue can reuse the completed tools.
+			cutBy = cutOf(res.Stop)
 			props := map[string]any{"role": "assistant", "content": content}
-			l.stampCut(props, cutOf(res.Stop))
+			l.stampCut(props, cutBy)
 			l.mentions = l.stampMentions(ctx, props, content, messages)
 			if err := l.putReply(ctx, l.reasoning.stamp(props)); err != nil {
 				return nil, l.failWrite(ctx, err)
 			}
 			status, reply = threadOK, content
+			// A completed call may have spent its whole allowance before
+			// producing any visible text. Settle with its tally and effects:
+			// returning a transport error could retry work already done.
+			if strings.TrimSpace(content) == "" {
+				switch cutBy {
+				case cutByLength:
+					status, reason = threadOverBudget, reasonOutputLimit
+				case cutByFilter:
+					status, reason = threadError, "the provider withheld the entire reply"
+					l.failure = turnFailure{cause: substrate.CauseOutputFiltered}
+				}
+			}
 			break
 		}
 		callsJSON := make([]any, 0, len(calls))
@@ -1338,7 +1359,12 @@ loop:
 				if req.DisableTools {
 					// A provider may ignore tool_choice. Pair the call
 					// with a refusal without dispatching it.
-					c.out, c.ok = toolError("the chat reached its turn limit before this call could run"), false
+					if answerOnly {
+						reason = reasonMaxToolCalls + " (only the reply can continue after the tools ran)"
+						c.out = toolError("continuing a cut reply cannot run tools again")
+					} else {
+						c.out = toolError("the chat reached its turn limit before this call could run")
+					}
 					c.refused = true
 					continue
 				}
@@ -1431,11 +1457,11 @@ loop:
 	// writes the terminal status: a stop that came while the turn finished
 	// on its own (its last write, the settle-time compaction) still decides
 	// it, so the thread settles `stopped`, keeping the reply it got.
-	if why := l.stopRequested(); why != "" && (status == threadOK || status == threadOverBudget) {
+	if why := l.stopRequested(); why != "" && status != threadStopped {
 		status, reason = threadStopped, why
 	}
 	res = &substrate.AgentResult{
-		Reply: reply, Thread: l.threadID, Status: status, Reason: reason,
+		Reply: reply, CutBy: cutBy, Thread: l.threadID, Status: status, Reason: reason,
 		Turns: l.turns, ToolCalls: l.toolCalls,
 		Effects: l.in.tally.effectsTotal(), Mentions: l.mentions,
 	}
@@ -1482,10 +1508,10 @@ loop:
 	// The settle-time re-check: a resolution that landed MID-turn lost the
 	// lease to this very run, so its resume was dropped. The rows are right
 	// there — pick them up with a fresh continuation instead of waiting for
-	// the sweep (agentdecision.go). A stopped thread holds until its owner
-	// writes again: their next message replays the resolution rows. A settle
-	// that lost its lease leaves the thread to the run that claimed it.
-	if held && status != threadStopped && l.stopRequested() == "" {
+	// the sweep (agentdecision.go). A stopped or failed thread leaves any
+	// unread messages for the person's next word. A settle that lost its
+	// lease leaves the thread to the run that claimed it.
+	if held && (status == threadOK || status == threadOverBudget) && l.stopRequested() == "" {
 		if len(l.unread) > 0 {
 			// Messages the run never read start the next turn, which replays
 			// every row, a resolution that landed meanwhile among them. It
@@ -1634,6 +1660,39 @@ func cutOf(stop string) string {
 	return ""
 }
 
+// A continue of a cut answer after tools may finish the prose, but must
+// not repeat the work. Inspect the rows even when replayTools omits the
+// exchanges from the model's history. A later user or resolution row
+// starts new work, and a summary never does.
+func cutReplyAfterTools(rows []threadRow) bool {
+	cut := false
+	for _, row := range slices.Backward(rows) {
+		switch row.role() {
+		case msgRoleSummary:
+			continue
+		case "assistant":
+			// A tool request refused during a previous continue must
+			// not restore tool access on the next one.
+			if row.props["toolCalls"] != nil {
+				continue
+			}
+			switch row.props[propCutBy] {
+			case cutByLength, cutByFilter:
+				cut = true
+			case nil:
+				return false
+			}
+		case "tool":
+			if cut {
+				return true
+			}
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 // stampCut writes how a reply was cut short into its row's properties. A
 // repository whose stored message kind predates the property (a shipped
 // upgrade that has not landed) writes the row without it: the reply must
@@ -1653,15 +1712,14 @@ func (l *agentLoop) stampCut(props map[string]any, cut string) {
 
 // keepPartial writes what the current completion streamed before it was cut
 // short as the turn's assistant row, at the ordinal its deltas carried, and
-// answers that text: "" when nothing streamed. The caller's settle comes
-// after it whatever happens here: a partial reply that cannot be written is
-// logged, and the thread still settles.
-func (l *agentLoop) keepPartial(ctx context.Context, cut string) string {
+// answers that text and its cut, both empty when nothing streamed. A
+// failed write is logged and the caller still settles the thread.
+func (l *agentLoop) keepPartial(ctx context.Context, cut string) (string, string) {
 	text := l.partial.String()
 	// Nothing but whitespace is no reply: a provider refuses an assistant
 	// message of it when the thread is next replayed.
 	if strings.TrimSpace(text) == "" {
-		return ""
+		return "", ""
 	}
 	props := l.reasoning.stamp(map[string]any{"role": "assistant", "content": text})
 	l.stampCut(props, cut)
@@ -1671,7 +1729,7 @@ func (l *agentLoop) keepPartial(ctx context.Context, cut string) string {
 	}
 	// Written once: a later path of the same run must not write it again.
 	l.partial.Reset()
-	return text
+	return text, cut
 }
 
 // putReply writes the current completion's assistant row at the ordinal its
@@ -2108,8 +2166,7 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 		}
 		// Under the row lock too: a continue takes up unfinished work, and a
 		// thread whose last turn finished has none, unless its reply was cut
-		// short (the model's limit, a filter), which settles `ok` all the
-		// same.
+		// short with some text, which still settles `ok`.
 		// Or one that holds a message nothing answered: one sent while the
 		// last turn ran, whose own turn never started (decision 0318).
 		if l.in.continued && status == threadOK || l.in.unanswered {
@@ -2367,7 +2424,7 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 		// The last word on a stop: one that came after the run's own check
 		// still turns a natural end into `stopped`, here, in the transaction
 		// that writes the terminal status.
-		if status == threadOK || status == threadOverBudget {
+		if status == threadOK || status == threadOverBudget || l.failure.cause == substrate.CauseOutputFiltered {
 			if why := l.stopRequested(); why != "" {
 				status, reason = threadStopped, why
 			}
@@ -4015,10 +4072,10 @@ const (
 
 // turnRequest keeps budget notices out of replay, overflow retries' history
 // and the cursor measuring new messages. A deadline turn can still save work.
-func (l *agentLoop) turnRequest(messages []llm.Message, deadlineTurn bool) llm.Request {
+func (l *agentLoop) turnRequest(messages []llm.Message, deadlineTurn, answerOnly bool) llm.Request {
 	req := llm.Request{
 		Model: l.model, System: l.system(), Messages: messages,
-		Tools: l.defs, Params: l.params, Cache: l.cache(),
+		Tools: l.defs, Params: l.params, Cache: l.cache(), DisableTools: answerOnly,
 	}
 	if l.in.mode != agentModeChat {
 		return req
@@ -4031,7 +4088,7 @@ func (l *agentLoop) turnRequest(messages []llm.Message, deadlineTurn bool) llm.R
 			req.Params.MaxTokens = 0
 		}
 	}
-	if deadlineTurn || l.ag.Budgets.MaxTurns < 2 {
+	if answerOnly || deadlineTurn || l.ag.Budgets.MaxTurns < 2 {
 		return req
 	}
 	switch l.ag.Budgets.MaxTurns - l.turns {
