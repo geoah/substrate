@@ -227,6 +227,7 @@ func (s Spec) timeout() time.Duration {
 // against one process serialize.
 type Runner struct {
 	worker bool
+	routes workerRoutes
 	mu     sync.Mutex
 	// pys holds the live processes, one per INSTALLATION (Spec.Key). There is
 	// no per-call-level pool any more and none is needed:

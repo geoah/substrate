@@ -66,7 +66,11 @@ func ServeWorker(repository string) error {
 	if err := checkWorkerNetwork(); err != nil {
 		return err
 	}
-	r := &Runner{worker: true, sandbox: sandbox.New(sandbox.ModeEnforce)}
+	routes, err := parseWorkerRoutes(os.Getenv("SUBSTRATE_WORKER_ROUTES"))
+	if err != nil {
+		return err
+	}
+	r := &Runner{worker: true, routes: routes, sandbox: sandbox.New(sandbox.ModeEnforce)}
 	if report := r.sandbox.Report(); report.Degraded(sandbox.ModeEnforce) || !report.SignalScope() {
 		return fmt.Errorf("worker needs enforced confinement with signal scoping: %s", report)
 	}

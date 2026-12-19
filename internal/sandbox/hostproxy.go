@@ -126,6 +126,18 @@ func newPolicyProxy(system *net.Resolver, policy Policy) (*hostProxy, error) {
 }
 
 func newProxyWithRelay(system *net.Resolver, policy Policy, relay func(context.Context, string, string) (net.Conn, error)) (*hostProxy, error) {
+	if policy.Route != (WorkerRoute{}) {
+		if !policy.Worker || !policy.Network || !policy.NotifyConnect || policy.Provision || len(policy.EgressOnly) != 0 {
+			return nil, errors.New("worker routes require a confined network body")
+		}
+		if host := policy.Route.TLSHost; host != "" && (policy.Route.Alias != "" || policy.Route.Socket == "" || policy.Route.PublicWeb || policy.Beeper ||
+			!workerDestination(host, "443", policy.Hosts)) {
+			return nil, errors.New("invalid worker TLS relay")
+		}
+		if policy.Route.Alias != "" {
+			return newWorkerRelay(policy, relay)
+		}
+	}
 	hosts, only := policy.Hosts, policy.EgressOnly
 	var allow, deny []netip.Prefix
 	if policy.Worker {
@@ -177,10 +189,17 @@ func newProxyWithRelay(system *net.Resolver, policy Policy, relay func(context.C
 		}}
 	}
 	declared := func(host, port string) bool {
+		if policy.Route.TLSHost != "" {
+			return host == policy.Route.TLSHost && port == "443"
+		}
 		if policy.Beeper {
 			return policy.beeperDestination(host, port)
 		}
 		if policy.Worker {
+			if policy.Route.PublicWeb {
+				name := strings.TrimSuffix(host, ".")
+				return (port == "80" || port == "443") && strings.Contains(name, ".") && isValidDNSHost(name)
+			}
 			return workerDestination(host, port, hosts)
 		}
 		return declaredHost(host, hosts)
@@ -189,6 +208,15 @@ func newProxyWithRelay(system *net.Resolver, policy Policy, relay func(context.C
 		host, port, err := net.SplitHostPort(address)
 		if err != nil || !declared(host, port) {
 			return nil, fmt.Errorf("outside code has not declared host %q", host)
+		}
+		if policy.Route.TLSHost != "" {
+			// A dedicated gateway terminates TLS for just this service.
+			// The client verifies its certificate through the tunnel.
+			conn, err := relay(ctx, "unix", policy.Route.Socket)
+			if err != nil {
+				return nil, errors.New("worker TLS relay unavailable")
+			}
+			return conn, nil
 		}
 		if policy.Beeper {
 			// The deployment mounts this repository's Desktop relay. A
@@ -261,7 +289,7 @@ func newProxyWithRelay(system *net.Resolver, policy Policy, relay func(context.C
 		if port == "" {
 			port = "80"
 		}
-		if r.URL.Scheme != "http" || !declared(r.URL.Hostname(), port) || r.Host != r.URL.Host {
+		if policy.Route.TLSHost != "" || r.URL.Scheme != "http" || !declared(r.URL.Hostname(), port) || r.Host != r.URL.Host {
 			http.Error(w, "outside code requested an undeclared host", http.StatusForbidden)
 			return
 		}

@@ -347,7 +347,7 @@ COPY --from=uv --chown=0:0 --chmod=0755 /out/uv /out/uvx /usr/local/bin/
 # Each worker mounts a different volume on /run/substrate. Its peer on the
 # server mounts that volume read-only under the repository id.
 FROM python-runtime AS function-worker
-RUN install -d -m 0700 -o 65532 -g 65532 /run/substrate
+RUN install -d -m 0700 -o 65532 -g 65532 /run/substrate /run/relays
 COPY --from=worker-build /out/substrate-worker /usr/local/bin/substrate-worker
 ENV HOME=/tmp
 USER 65532:65532

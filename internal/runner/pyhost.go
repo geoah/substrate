@@ -236,7 +236,15 @@ func (r *Runner) launchPython(ctx context.Context, spec Spec, files *pythonFiles
 	}, trustEnv(ctx)...)...)
 	policy := policyFor(spec, cwd, files.readExec...)
 	if r.worker {
+		route, err := r.routes.route(spec)
+		if err != nil {
+			return nil, err
+		}
 		policy.Worker = true
+		policy.Route = route
+		if route.Alias != "" {
+			cmd.Env = append(cmd.Env, "SUBSTRATE_RELAY_ALIAS="+route.Alias)
+		}
 		policy.Beeper = spec.Beeper
 		policy.BeeperSend = spec.Beeper && spec.Function == "providers.substrate.reamde.dev/beeper/sendmessage"
 		policy.ReadOnly = append(append([]string{}, policy.ReadOnly...), files.work)
