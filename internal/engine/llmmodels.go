@@ -224,6 +224,7 @@ func (t *txn) admitModelRow(id string, props map[string]any) error {
 // it chose.
 type agentChoice struct {
 	provider, model, entry string
+	repositoryDefault      bool
 }
 
 // chooseRunsOn answers what a run of an agent on runsOn runs on, opening no
@@ -244,6 +245,21 @@ func (ds *dataset) chooseRunsOn(ctx context.Context, ag *vocabulary.Agent, threa
 		// own words; until then it is chosen for as a new one.
 		if thread != nil && thread.DeletedAt == nil {
 			return ds.continuedRunsOn(ctx, ag, thread)
+		}
+	}
+	pref, err := ds.agentOverride(ctx, vocabulary.KindLLMAgentModel, ag.Identity())
+	if err != nil {
+		return agentChoice{}, err
+	}
+	if pref != nil {
+		id := vocabulary.ReferentID(pref.Props["model"], typeModel)
+		choice, reason, err := ds.runsOnEntry(ctx, id)
+		if err != nil {
+			return agentChoice{}, err
+		}
+		if reason == "" {
+			choice.repositoryDefault = true
+			return choice, nil
 		}
 	}
 	reasons := make([]string, 0, len(ag.RunsOn))
@@ -274,6 +290,9 @@ func (ds *dataset) runsOnEntry(ctx context.Context, id string) (agentChoice, str
 		return agentChoice{}, fmt.Sprintf("llm/model %q does not resolve", id), nil
 	}
 	rec := readModelRecord(row)
+	if rec.live {
+		return agentChoice{}, fmt.Sprintf("llm/model %q is a live audio model", id), nil
+	}
 	choice := agentChoice{provider: rec.provider, model: rec.model, entry: id}
 	reason, err := ds.modelAvailable(ctx, rec.provider, rec.model)
 	if reason != "" {
@@ -306,7 +325,11 @@ func (ds *dataset) runsOnSetupTarget(ctx context.Context, ag *vocabulary.Agent) 
 func (ds *dataset) continuedRunsOn(ctx context.Context, ag *vocabulary.Agent, thread *erow) (agentChoice, error) {
 	provider := vocabulary.ReferentID(thread.Props["provider"], typeProvider)
 	model, _ := thread.Props["model"].(string)
-	for _, id := range ag.RunsOn {
+	entries := ag.RunsOn
+	if pin := propString(thread, "defaultModelRecord"); pin != "" {
+		entries = []string{pin}
+	}
+	for _, id := range entries {
 		row, err := ds.loadRowDB(ctx, eref{Kind: typeModel, ID: id})
 		if err != nil {
 			return agentChoice{}, err

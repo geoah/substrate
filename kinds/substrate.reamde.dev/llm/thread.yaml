@@ -30,7 +30,8 @@ data:
   # Version 24 adds per-session model, reasoning effort, environment, account
   # allowlist, and source-thread handoff metadata.
   # Version 25 records why an operator-paid turn was refused.
-  version: 25
+  # Version 26 remembers a repository model separately from an explicit choice.
+  version: 26
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -295,6 +296,11 @@ data:
       inverse: subagentThreads
       inverseDescription: the sub-agent runs this thread called
       description: the calling agent's thread, on sub-agent threads
+    defaultModelRecord:
+      type: string
+      fts: false
+      description: the repository default model id chosen when this thread
+        opened
     modelRecord:
       type: string
       fts: false

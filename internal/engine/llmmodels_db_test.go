@@ -374,31 +374,7 @@ func TestAnAgentMovesToRunsOnInOnePatch(t *testing.T) {
 func TestARunsOnThreadStaysOnItsModelAcrossTurns(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	ds := openCoreDataset(t)
-	fake := newFakeLLM(t)
-	ds.mu.Lock()
-	ds.skipThreadTitles = true
-	ds.mu.Unlock()
-	for _, row := range []string{"first", "second"} {
-		if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
-			Kind: typeProvider, ID: row,
-			Properties: map[string]any{"wire": "openai", "baseURL": fake.srv.URL, "apiKey": "row-key-" + row},
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	putModelRecord(t, ds, "first:m1", map[string]any{"provider": "first", "model": "m1"})
-	putModelRecord(t, ds, "second:m2", map[string]any{"provider": "second", "model": "m2"})
-	pkg := testdb.Repository(t) + "/crew"
-	id := pkg + "/talker"
-	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
-		vocabulary.PackageManifest(pkg, 0),
-		vocabulary.AgentManifest(pkg, "talker", map[string]any{
-			"description": "Talks.", "prompt": "Talk.", "runsOn": []any{"first:m1", "second:m2"},
-		}),
-	}); err != nil {
-		t.Fatalf("declare the agent: %v", err)
-	}
+	ds, fake, id := runsOnChatFixture(t)
 	chat := func(thread, message string) (*substrate.AgentResult, error) {
 		return ds.ChatAgent(ctx, substrate.ActorPerson, id, substrate.ChatInput{Thread: thread, Message: message}, nil)
 	}
@@ -526,4 +502,85 @@ func TestTwoWritesOfOnePairLandOnce(t *testing.T) {
 	if landed != 1 {
 		t.Fatalf("%d of the two writes landed (%v), want one", landed, errs)
 	}
+}
+
+func runsOnChatFixture(t *testing.T) (*dataset, *fakeLLM, string) {
+	t.Helper()
+	ctx := context.Background()
+	ds := openCoreDataset(t)
+	fake := newFakeLLM(t)
+	ds.mu.Lock()
+	ds.skipThreadTitles = true
+	ds.mu.Unlock()
+	for _, row := range []string{"first", "second"} {
+		if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+			Kind: typeProvider, ID: row,
+			Properties: map[string]any{"wire": "openai", "baseURL": fake.srv.URL, "apiKey": "row-key-" + row},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	putModelRecord(t, ds, "first:m1", map[string]any{"provider": "first", "model": "m1"})
+	putModelRecord(t, ds, "second:m2", map[string]any{"provider": "second", "model": "m2"})
+	pkg := testdb.Repository(t) + "/crew"
+	id := pkg + "/talker"
+	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
+		vocabulary.PackageManifest(pkg, 0),
+		vocabulary.AgentManifest(pkg, "talker", map[string]any{
+			"description": "Talks.", "prompt": "Talk.", "runsOn": []any{"first:m1", "second:m2"},
+		}),
+	}); err != nil {
+		t.Fatalf("declare the agent: %v", err)
+	}
+
+	return ds, fake, id
+}
+
+func TestRepositoryAgentModel(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, fake, id := runsOnChatFixture(t)
+	putModelRecord(t, ds, "second:other", map[string]any{"provider": "second", "model": "other"})
+	pref := substrate.PutInput{Kind: vocabulary.KindLLMAgentModel, ID: "preferred", Properties: map[string]any{
+		"agent": map[string]any{"ref": vocabulary.RecordPath(kindAgent, id)},
+		"model": map[string]any{"ref": vocabulary.RecordPath(typeModel, "second:other")},
+	}}
+	if _, err := ds.Put(ctx, substrate.ActorPerson, pref); err != nil {
+		t.Fatal(err)
+	}
+	dup := pref
+	dup.ID = "duplicate"
+	if _, err := ds.Put(ctx, substrate.ActorPerson, dup); !errors.Is(err, substrate.ErrConflict) {
+		t.Fatalf("duplicate: %v", err)
+	}
+	ag, err := ds.registry().ResolveAgent(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row, model, err := ds.agentRowAndModel(ctx, ag, ""); err != nil || row != "second" || model != "other" {
+		t.Fatalf("allowance sees %q %q: %v", row, model, err)
+	}
+	chat := func(thread, explicit, want string) string {
+		t.Helper()
+		fake.script(want, fakeTurn{content: "ok"})
+		res, err := ds.ChatAgent(ctx, substrate.ActorPerson, id, substrate.ChatInput{Thread: thread, Message: "hello", Model: explicit}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: res.Thread})
+		if err != nil || row == nil || propString(row, "model") != want {
+			t.Fatalf("want %s, thread %v, err %v", want, row, err)
+		}
+		return res.Thread
+	}
+	thread := chat("", "", "other")
+	chat("", "first:m1", "m1")
+	mustPatchInternal(t, ds, typeProvider, "second", map[string]any{"apiKey": nil})
+	chat("", "", "m1")
+	keyProviderRow(t, ds, "second")
+	if _, err := ds.Delete(ctx, substrate.ActorPerson, pref.Kind, pref.ID, substrate.DeleteInput{}); err != nil {
+		t.Fatal(err)
+	}
+	chat(thread, "", "other")
+	chat("", "", "m1")
 }

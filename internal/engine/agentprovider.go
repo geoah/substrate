@@ -39,6 +39,9 @@ func (ds *dataset) resolveAgentProvider(ctx context.Context, ag *vocabulary.Agen
 		if err != nil {
 			return nil, "", err
 		}
+		if choice.repositoryDefault {
+			provider.defaultModelRecord = choice.entry
+		}
 		// Chosen against the operator's list already; held again against
 		// the transport just opened, which a key written since may have moved.
 		if err := ds.checkOperatorModel(provider, "agent "+ag.Identity(), choice.model); err != nil {

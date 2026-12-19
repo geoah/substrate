@@ -1,0 +1,29 @@
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/llm/agentmodel
+data:
+  authority: substrate.reamde.dev
+  package: llm
+  description: >-
+    The preferred chat model for new threads of one agent on runsOn. The declared
+    list remains available when this model is unavailable.
+  purpose: internal
+  names:
+    singular: agentmodel
+  label:
+    singular: Agent model
+    plural: Agent models
+  displayTemplate: "{agent}"
+  properties:
+    agent:
+      type: reference
+      kind: substrate.reamde.dev/core/agent
+      required: true
+      mustExist: true
+      description: the agent whose new threads prefer this model
+    model:
+      type: reference
+      kind: substrate.reamde.dev/llm/model
+      required: true
+      mustExist: true
+      description: the preferred chat model in this repository

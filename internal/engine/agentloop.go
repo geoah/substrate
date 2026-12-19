@@ -423,10 +423,11 @@ func subagentWrites(thread string, entries []changeEntry) map[string]any {
 // secret-typed, so this reads the RAW row — the redacting read surface never
 // sees the key.
 type providerConfig struct {
-	id       string
-	wire     llm.Wire
-	cfg      llm.Config
-	defaults map[string]any
+	defaultModelRecord string
+	id                 string
+	wire               llm.Wire
+	cfg                llm.Config
+	defaults           map[string]any
 	// pricing is USD per 1M tokens keyed by model id; a model absent from the
 	// table costs 0 and only the token tally is authoritative.
 	pricing map[string]modelPrice
@@ -1948,6 +1949,9 @@ func (l *agentLoop) openThread(ctx context.Context) ([]llm.Message, error) {
 		}
 		if l.in.parent != "" {
 			props[threadRelPare] = l.in.parent
+		}
+		if l.provider.defaultModelRecord != "" {
+			props["defaultModelRecord"] = l.provider.defaultModelRecord
 		}
 		if l.in.modelRecord != "" {
 			props["modelRecord"] = l.in.modelRecord
