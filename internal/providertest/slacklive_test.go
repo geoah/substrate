@@ -367,6 +367,9 @@ func TestSlackLiveEventsConversationsUsersPinsFiles(t *testing.T) {
 	if len(files) != 1 || files[0].Properties["name"] != "file F1" {
 		t.Fatalf("after file_shared the files are %v, want F1 read from files.info", files)
 	}
+	if files[0].Properties["hls"] != "https://files.example.com/video.m3u8" || files[0].Properties["hlsEmbed"] != nil {
+		t.Fatalf("file_shared should keep only the hosted playlist, got %v", files)
+	}
 
 	out = slackEvents(t, ds, f,
 		ev("Ev8", map[string]any{"type": "channel_unarchive", "channel": "C1", "user": slackOwner}),
