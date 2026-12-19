@@ -18,8 +18,11 @@ import {
   policySentence,
   reachedCap,
   repositorySpendCap,
+  runBillingMode,
   runOutlastsInvocation,
   runDurationMs,
+  runPlanCreditCost,
+  runPlanTokens,
   runStartWords,
   runStats,
   runUnpriced,
@@ -62,6 +65,24 @@ describe("agent runs", () => {
     expect(runUnpriced(rec({ totalTokens: 50, costUSD: 0 }))).toBe(true)
     expect(runUnpriced(rec({ totalTokens: 0, costUSD: 0 }))).toBe(false)
     expect(runUnpriced(rec({ totalTokens: 50, costUSD: 0.001 }))).toBe(false)
+    // Subscription and plan-credit runs are tracked separately from API costUSD.
+    const subRun = rec({
+      billingMode: "subscription",
+      totalTokens: 500,
+      planTokens: 500,
+      costUSD: 0,
+    })
+    expect(runBillingMode(subRun)).toBe("subscription")
+    expect(runPlanTokens(subRun)).toBe(500)
+    expect(runUnpriced(subRun)).toBe(false)
+    const creditRun = rec({
+      billingMode: "plancredits",
+      totalTokens: 300,
+      planCreditCostUSD: 0.12,
+      costUSD: 0,
+    })
+    expect(runPlanCreditCost(creditRun)).toBe(0.12)
+    expect(runUnpriced(creditRun)).toBe(false)
   })
 
   it("says what started a run, and which ones are conversations", () => {

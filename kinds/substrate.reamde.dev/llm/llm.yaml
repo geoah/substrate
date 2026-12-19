@@ -62,7 +62,10 @@ data:
   # Version 16 adds repository and GitHub metadata on environments plus
   # session configuration overrides on threads.
   # Version 17 adds durable async workspace watches (`llm/watch`).
-  version: 17
+  # Version 18 adds OpenAI Responses wire, SIWC OAuth and billing fields on
+  # `llm/provider` (v19), and separate billing accounting on `llm/thread`
+  # (v26).
+  version: 18
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

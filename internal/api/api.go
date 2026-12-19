@@ -505,6 +505,9 @@ func (h *handler) mountResources(r chi.Router) {
 			r.Post("/oauth/start", h.postOAuthStart)
 			r.Post("/oauth/consent", h.postOAuthConsent)
 			r.Post("/mcp/servers/{id}/oauth/start", h.postMCPOAuthStart)
+			r.Post("/llm/providers/{id}/oauth/start", h.postLLMProviderOAuthStart)
+			r.Post("/llm/providers/{id}/disconnect", h.postLLMProviderDisconnect)
+			r.Post("/llm/providers/{id}/verify", h.postLLMProviderVerify)
 			// A live speech session: its answer is the vendor's credential
 			// (speech.go).
 			r.Post(speechSessionsRoute, h.postSpeechSession)
@@ -525,6 +528,7 @@ func (h *handler) mountResources(r chi.Router) {
 			// Curated MCP server presets and live discovery refresh.
 			r.Get("/mcp/presets", h.getMCPPresets)
 			r.Post("/mcp/servers/{id}/refresh", h.postMCPServerRefresh)
+			r.Post("/llm/providers/{id}/models/discover", h.postLLMProviderDiscoverModels)
 		})
 
 		r.Group(func(r chi.Router) {

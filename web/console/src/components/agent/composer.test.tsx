@@ -139,3 +139,40 @@ it("offers model, reasoning, environment, accounts, and agent creation only when
   ).toBeNull()
   expect(screen.getByRole("button", { name: /Reasoning effort/i })).toBeTruthy()
 })
+
+it("shows account label, billing badge, and unavailable reasons in ModelMenu", () => {
+  render(
+    <Composer
+      value="Hi"
+      onChange={vi.fn()}
+      busy={false}
+      onSend={vi.fn()}
+      agentId="substrate.reamde.dev/assistant/coder"
+      models={[
+        {
+          id: "sub-astra",
+          label: "GPT-6.3 Astra",
+          providerLabel: "ChatGPT Work",
+          accountLabel: "w@example.com · Work Org",
+          billingLabel: "Subscription",
+          available: true,
+        },
+        {
+          id: "sub-revoked",
+          label: "GPT-5",
+          providerLabel: "ChatGPT Personal",
+          unavailableReason: "revoked",
+          available: false,
+        },
+      ]}
+      onPickModel={vi.fn()}
+    />
+  )
+  fireEvent.click(
+    screen.getByRole("button", { name: /Model for this session/i })
+  )
+  expect(
+    screen.getByText(/ChatGPT Work · w@example\.com · Work Org · Subscription/)
+  ).toBeTruthy()
+  expect(screen.getByText(/ChatGPT Personal · revoked/)).toBeTruthy()
+})

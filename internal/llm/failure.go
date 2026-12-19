@@ -216,18 +216,25 @@ func anthropicFailure(status int, errType, detail, message string) FailureClass 
 //	404 model_not_found            400 context_length_exceeded
 func openaiFailure(status int, errType, errCode string) FailureClass {
 	switch errCode {
-	case "invalid_api_key":
+	case "invalid_api_key", "invalid_token", "token_revoked", "token_expired":
 		// As for Anthropic's type: by the status, or inside a stream.
-		if status == 0 || status == http.StatusOK || providersecret.RefusesKey(status, errType, errCode) {
+		if status == 0 || status == http.StatusOK || status == http.StatusUnauthorized || status == http.StatusForbidden || providersecret.RefusesKey(status, errType, errCode) {
 			return FailureKeyRefused
 		}
 		return statusFailure(status)
 	case "insufficient_quota", "billing_hard_limit_reached", "billing_not_active",
 		"credit_balance_exhausted", "organization_spend_limit_exceeded",
-		"project_spend_limit_exceeded", "organization_usage_limit_exceeded":
+		"project_spend_limit_exceeded", "organization_usage_limit_exceeded",
+		"subscription_sharing_usage_limit_exceeded",
+		"subscription_sharing_user_not_eligible",
+		"usage_limit_reached":
 		// An account out of credit or at a limit it pays for: a 429 like a
 		// rate limit, and one that waiting does not lift.
 		return FailureBilling
+	case "subscription_sharing_usage_unavailable":
+		return FailureUnavailable
+	case "subscription_sharing_unsupported_capability":
+		return FailureRejected
 	case "rate_limit_exceeded":
 		return FailureRateLimited
 	case "model_not_found":
@@ -255,6 +262,33 @@ func openaiFailure(status int, errType, errCode string) FailureClass {
 			return FailureUnavailable
 		}
 		return ""
+	}
+	return statusFailure(status)
+}
+
+// openaiDetailFailure classifies pre-stream SIWC/Responses diagnostic bodies
+// shaped as {"detail": "..."} where no OpenAI error type/code envelope exists.
+func openaiDetailFailure(status int, detail string) FailureClass {
+	lower := strings.ToLower(detail)
+	switch status {
+	case http.StatusUnauthorized:
+		return FailureKeyRefused
+	case http.StatusTooManyRequests:
+		if strings.Contains(lower, "usage") || strings.Contains(lower, "limit") || strings.Contains(lower, "quota") {
+			return FailureBilling
+		}
+		return FailureRateLimited
+	case http.StatusForbidden:
+		if strings.Contains(lower, "not_eligible") || strings.Contains(lower, "not eligible") {
+			return FailureBilling
+		}
+		if strings.Contains(lower, "revoked") || strings.Contains(lower, "scope") || strings.Contains(lower, "chatgpt.tokens.use.direct") {
+			return FailureKeyRefused
+		}
+		return FailureRejected
+	}
+	if status >= http.StatusBadRequest && status < http.StatusInternalServerError {
+		return FailureRejected
 	}
 	return statusFailure(status)
 }

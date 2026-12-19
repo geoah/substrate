@@ -418,6 +418,22 @@ func (a *assistantDataset) StartMCPOAuth(context.Context, substrate.Actor, strin
 	return substrate.MCPOAuthStart{}, errAssistant("connecting an MCP server: the owner connects it in the console")
 }
 
+func (a *assistantDataset) StartLLMProviderOAuth(context.Context, substrate.Actor, string) (substrate.LLMProviderOAuthStart, error) {
+	return substrate.LLMProviderOAuthStart{}, errAssistant("connecting an LLM subscription: the owner connects it in the console")
+}
+
+func (a *assistantDataset) DisconnectLLMProvider(context.Context, substrate.Actor, string) (substrate.LLMProviderDisconnect, error) {
+	return substrate.LLMProviderDisconnect{}, errAssistant("disconnecting an LLM provider: the owner manages providers in the console")
+}
+
+func (a *assistantDataset) DiscoverLLMProviderModels(context.Context, substrate.Actor, string) (substrate.LLMProviderDiscoverModels, error) {
+	return substrate.LLMProviderDiscoverModels{}, errAssistant("discovering LLM provider models: the owner manages providers in the console")
+}
+
+func (a *assistantDataset) VerifyLLMProvider(context.Context, substrate.Actor, string, substrate.LLMProviderVerifyInput) (substrate.LLMProviderVerify, error) {
+	return substrate.LLMProviderVerify{}, errAssistant("verifying an LLM provider: the owner manages providers in the console")
+}
+
 func (a *assistantDataset) ProcessScheduledActions(context.Context) (int, error) {
 	return 0, errAssistant("the scheduled action dispatcher")
 }

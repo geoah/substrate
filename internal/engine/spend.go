@@ -515,7 +515,34 @@ func (ds *dataset) spendOf(ctx context.Context, ag *vocabulary.Agent) (agentUSD,
 }
 
 // The owner's rolling caps take precedence over an operator allowance.
+// Subscription rows are excluded from API spend caps and operator allowances;
+// plan-credit rows are gated solely by their local credit ceiling.
 func (ds *dataset) spendHold(ctx context.Context, ag *vocabulary.Agent, threadID string) (spendHold, error) {
+	id, _, err := ds.agentRowAndModel(ctx, ag, threadID)
+	if err == nil && id != "" {
+		row, rerr := ds.loadRowDB(ctx, eref{Kind: typeProvider, ID: id})
+		if rerr != nil {
+			return spendHold{}, rerr
+		}
+		if row != nil && row.DeletedAt == nil {
+			bm := providerBillingMode(row)
+			if bm == billingModeSubscription {
+				return spendHold{}, nil
+			}
+			if bm == billingModePlanCredits {
+				text, cerr := ds.creditCeilingHold(ctx, row)
+				if cerr != nil {
+					return spendHold{}, cerr
+				}
+				return spendHold{text: text, billing: text != ""}, nil
+			}
+			if text, cerr := ds.creditCeilingHold(ctx, row); cerr != nil {
+				return spendHold{}, cerr
+			} else if text != "" {
+				return spendHold{text: text, billing: true}, nil
+			}
+		}
+	}
 	text, err := ds.personSpendHold(ctx, ag)
 	if err != nil || text != "" {
 		return spendHold{text: text}, err

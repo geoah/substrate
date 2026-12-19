@@ -30,7 +30,9 @@ data:
   # Version 24 adds per-session model, reasoning effort, environment, account
   # allowlist, and source-thread handoff metadata.
   # Version 25 records why an operator-paid turn was refused.
-  version: 25
+  # Version 26 adds billingMode, planTokens, and planCreditCostUSD so
+  # subscription and plan-credit usage stay separate from API spend.
+  version: 26
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -255,6 +257,28 @@ data:
       description: the estimated cost in US dollars, the provider row's rates
         applied to the uncached, cached, written and completion tallies; 0
         when unpriced
+    billingMode:
+      type: enum
+      values:
+        - value: subscription
+          label: Subscription
+        - value: plancredits
+          label: Plan credits
+        - value: apikey
+          label: API key
+        - value: operator
+          label: Operator
+      description: billing source resolved for this thread
+    planTokens:
+      type: int
+      min: 0
+      description: total tokens consumed under a subscription plan; on the
+        root thread, sub-agents included
+    planCreditCostUSD:
+      type: float
+      min: 0
+      description: estimated USD consumed from claimed plan API credits; on
+        the root thread, sub-agents included
     startedAt:
       type: datetime
       required: true

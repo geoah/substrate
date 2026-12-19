@@ -13,6 +13,7 @@ import {
   agentRunsOn,
   chooseRunsOn,
   continuedRunsOn,
+  modelAvailable,
   modelFacts,
   priceWords,
   pricingWithout,
@@ -672,5 +673,64 @@ describe("the words", () => {
       "US$0.10 input · US$0.50 output · US$0.125 cache writes"
     )
     expect(windowWords(1048576)).toBe("1M tokens")
+  })
+
+  it("handles subscription offers and oauth2 availability refusals", () => {
+    const subRow = row("chatgpt-personal", {
+      label: "ChatGPT Personal",
+      authType: "oauth2",
+      billingMode: "subscription",
+      oauthSession: { status: "disconnected" },
+    })
+    const revokedRow = row("chatgpt-work", {
+      label: "ChatGPT Work",
+      authType: "oauth2",
+      billingMode: "subscription",
+      oauthSession: { status: "revoked" },
+    })
+    const offers = rowOffers(
+      subRow,
+      [
+        model(
+          "chatgpt-personal:gpt-6.3-astra",
+          "chatgpt-personal",
+          "gpt-6.3-astra"
+        ),
+      ],
+      undefined
+    )
+    expect(offers[0]?.includedInSubscription).toBe(true)
+    expect(
+      modelAvailable("chatgpt-personal", "gpt-6.3-astra", {
+        rows: [subRow, revokedRow],
+        keyOf: () => ({ source: "none" }),
+      })
+    ).toEqual({
+      available: false,
+      refusal: { code: "not-connected", row: "chatgpt-personal" },
+    })
+    expect(
+      modelAvailable("chatgpt-work", "gpt-6.3-astra", {
+        rows: [subRow, revokedRow],
+        keyOf: () => ({ source: "none" }),
+      })
+    ).toEqual({
+      available: false,
+      refusal: { code: "revoked", row: "chatgpt-work" },
+    })
+    expect(
+      refusalWords(
+        { code: "not-connected", row: "chatgpt-personal" },
+        [subRow],
+        crane
+      )
+    ).toBe("ChatGPT Personal is not connected.")
+    expect(
+      refusalWords(
+        { code: "revoked", row: "chatgpt-work" },
+        [revokedRow],
+        crane
+      )
+    ).toBe("ChatGPT Work needs reconnecting.")
   })
 })

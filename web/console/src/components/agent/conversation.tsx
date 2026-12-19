@@ -188,6 +188,11 @@ import {
   rowName,
   threadRuns,
 } from "@/lib/llm-models"
+import {
+  billingModeLabel,
+  providerAccountLabel,
+  providerBillingMode,
+} from "@/lib/operator-defaults"
 import { splitRecordPath } from "@/lib/record-path"
 import { accountViewsOf } from "@/lib/sync"
 import { refId } from "@/lib/tools"
@@ -853,10 +858,24 @@ export function Conversation({
       .map((r) => {
         const facts = modelFacts(r)
         const avail = modelAvailable(facts.row, facts.model, sessionRunCtx)
+        const provRow = keys.rows?.find((p) => p.id === facts.row)
+        const bm = provRow ? providerBillingMode(provRow) : undefined
+        const unavailableReason =
+          avail.refusal?.code === "revoked"
+            ? "revoked"
+            : avail.refusal?.code === "not-connected"
+              ? "not connected"
+              : avail.refusal?.code === "no-key"
+                ? "no key"
+                : undefined
         return {
           id: r.id,
           label: facts.label || facts.model,
           providerLabel: rowName(keys.rows, facts.row),
+          billingLabel:
+            bm && bm !== "apikey" ? billingModeLabel(bm) : undefined,
+          accountLabel: provRow ? providerAccountLabel(provRow) : undefined,
+          unavailableReason,
           available: avail.available,
         }
       })
@@ -2509,8 +2528,28 @@ export function Conversation({
                 : []
               const pinnedHandoffFrom =
                 refId(threadRecord?.properties.handedOffFrom) ?? ""
+              const threadBilling =
+                typeof threadRecord?.properties.billingMode === "string"
+                  ? threadRecord.properties.billingMode
+                  : ""
+              const threadProviderId =
+                typeof threadRecord?.properties.provider === "string"
+                  ? threadRecord.properties.provider
+                  : ""
+              const threadProvRow = threadProviderId
+                ? keys.rows?.find((p) => p.id === threadProviderId)
+                : undefined
+              const threadBillingLabel =
+                threadBilling === "subscription" ||
+                threadBilling === "plancredits"
+                  ? billingModeLabel(threadBilling)
+                  : ""
+              const threadAccountLabel = threadProvRow
+                ? providerAccountLabel(threadProvRow)
+                : ""
               if (
                 !pinnedModelLabel &&
+                !threadBillingLabel &&
                 !pinnedEnvLabel &&
                 pinnedAccounts.length === 0 &&
                 !pinnedHandoffFrom
@@ -2521,6 +2560,13 @@ export function Conversation({
                 <div className="hidden min-w-0 items-center gap-1 md:flex">
                   {pinnedModelLabel && (
                     <Pill tone="neutral">{pinnedModelLabel}</Pill>
+                  )}
+                  {threadBillingLabel && (
+                    <Pill tone="neutral">
+                      {threadAccountLabel
+                        ? `${threadAccountLabel} · ${threadBillingLabel}`
+                        : threadBillingLabel}
+                    </Pill>
                   )}
                   {pinnedEnvLabel && (
                     <Pill tone="neutral">{pinnedEnvLabel}</Pill>

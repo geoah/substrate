@@ -51,6 +51,7 @@ import { Pill, type PillTone } from "@/components/identity/pill"
 import { SectionHead } from "@/components/identity/section-head"
 import { AllowanceBar } from "@/components/providers/allowance"
 import { AddCustomModelDialog } from "@/components/providers/add-custom-model-dialog"
+import { ConnectSubscriptionDialog } from "@/components/providers/connect-subscription-dialog"
 import { AddModelCard, ModelCard } from "@/components/providers/model-card"
 import { MCPServersSection } from "@/components/providers/mcp-servers"
 import { SectionFilter } from "@/components/providers/section-filter"
@@ -370,6 +371,7 @@ function ModelsGroup({
 }) {
   const [filter, setFilter] = useState("")
   const [addingCustom, setAddingCustom] = useState(false)
+  const [connectingSubscription, setConnectingSubscription] = useState(false)
   const navigate = useNavigate()
   const allowance = keys.read?.operator?.allowance
   const models = useQuery(llmModelsQueryOptions())
@@ -483,15 +485,37 @@ function ModelsGroup({
         title="AI models"
         hint="what your agents think with"
         actions={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setAddingCustom(true)}
-          >
-            <PlusIcon className="size-3.5" />
-            Add custom provider
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              onClick={() => setConnectingSubscription(true)}
+            >
+              <PlusIcon className="size-3.5" />
+              Connect subscription
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setAddingCustom(true)}
+            >
+              <PlusIcon className="size-3.5" />
+              Add custom provider
+            </Button>
+          </div>
+        }
+      />
+      <ConnectSubscriptionDialog
+        open={connectingSubscription}
+        onOpenChange={setConnectingSubscription}
+        onConnected={(id) =>
+          void navigate({
+            to: "/providers",
+            search: { model: id },
+            replace: true,
+          })
         }
       />
       <AddCustomModelDialog

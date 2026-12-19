@@ -26,6 +26,89 @@ import { andList } from "@/lib/providers"
 /** The kind every AI model card's row is a record of. */
 export const LLM_PROVIDER_KIND = `${LLM_PACKAGE}/provider`
 
+export type ProviderAuthType = "apikey" | "oauth2"
+export type ProviderBillingMode = "subscription" | "plancredits" | "apikey"
+
+export interface ProviderOAuthSession {
+  status?: string
+  clientId?: string
+  agentHostId?: string
+  issuer?: string
+  authorizeURL?: string
+  tokenURL?: string
+  revocationURL?: string
+  resource?: string
+  scopes?: string[]
+  subject?: string
+  email?: string
+  workspaceId?: string
+  workspaceName?: string
+  planType?: string
+  expiresAt?: string
+  lastRefreshedAt?: string
+  lastError?: string
+  discoveredAt?: string
+  discoveredModels?: string[]
+}
+
+export function providerAuthType(
+  row: Pick<SubstrateRecord, "properties">
+): ProviderAuthType {
+  return row.properties.authType === "oauth2" ? "oauth2" : "apikey"
+}
+
+export function providerBillingMode(
+  row: Pick<SubstrateRecord, "properties">
+): ProviderBillingMode {
+  const mode = row.properties.billingMode
+  if (mode === "subscription" || mode === "plancredits" || mode === "apikey") {
+    return mode
+  }
+  return providerAuthType(row) === "oauth2" ? "subscription" : "apikey"
+}
+
+export function billingModeLabel(mode: string | undefined): string {
+  switch (mode) {
+    case "subscription":
+      return "Subscription"
+    case "plancredits":
+      return "Plan credits"
+    case "operator":
+      return "Server key"
+    default:
+      return "API key"
+  }
+}
+
+export function providerOAuthSession(
+  row: Pick<SubstrateRecord, "properties">
+): ProviderOAuthSession | undefined {
+  const raw = row.properties.oauthSession
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return undefined
+  }
+  return raw
+}
+
+export function providerAccountLabel(
+  row: Pick<SubstrateRecord, "id" | "properties">
+): string {
+  const sess = providerOAuthSession(row)
+  const parts: string[] = []
+  if (typeof sess?.email === "string" && sess.email.trim()) {
+    parts.push(sess.email.trim())
+  }
+  if (typeof sess?.workspaceName === "string" && sess.workspaceName.trim()) {
+    parts.push(sess.workspaceName.trim())
+  } else if (
+    typeof row.properties.organization === "string" &&
+    row.properties.organization.trim()
+  ) {
+    parts.push(row.properties.organization.trim())
+  }
+  return parts.join(" · ")
+}
+
 /** How the page names the operator: by its `site.yaml` name, or as "this
  * server" where the deployment has none. */
 export interface OperatorWords {
@@ -128,13 +211,25 @@ export function modelKey(
   row: SubstrateRecord,
   item: OperatorDefault | undefined
 ): ModelKey {
+  const isOAuth = providerAuthType(row) === "oauth2"
+  const sess = isOAuth ? providerOAuthSession(row) : undefined
   if (!item) {
     const own = providerHasKey(row)
+    if (isOAuth && sess?.status === "revoked") {
+      return {
+        state: "attention",
+        source: "own",
+        operatorOffers: false,
+        message:
+          sess.lastError ||
+          "ChatGPT access was revoked; reconnect to keep using this subscription.",
+      }
+    }
     return {
       state: own ? "on" : "setup",
       source: own ? "own" : "none",
       operatorOffers: false,
-      status: own ? undefined : NEEDS_A_KEY,
+      status: own ? undefined : isOAuth ? "Not connected" : NEEDS_A_KEY,
     }
   }
   const state: ModelState =
@@ -150,8 +245,8 @@ export function modelKey(
   return {
     state,
     source: item.source,
-    operatorOffers: item.operatorOffers,
-    status: keyless ? NEEDS_A_KEY : undefined,
+    operatorOffers: isOAuth ? false : item.operatorOffers,
+    status: keyless ? (isOAuth ? "Not connected" : NEEDS_A_KEY) : undefined,
     message: item.readiness === "ready" || keyless ? undefined : item.message,
     models: item.source === "operator" ? item.models : undefined,
   }
@@ -183,9 +278,15 @@ export function stateResolves(state: ModelState): boolean | undefined {
  * nothing where no key resolves or nobody can say whose it is. */
 export function modelWhoseKey(
   key: Pick<ModelKey, "source" | "state" | "models">,
-  words: OperatorWords
+  words: OperatorWords,
+  row?: Pick<SubstrateRecord, "properties">
 ): string | undefined {
   if (key.state === "setup") return undefined
+  if (row) {
+    const bm = providerBillingMode(row)
+    if (bm === "subscription") return "Included in ChatGPT subscription"
+    if (bm === "plancredits") return "Using plan credits"
+  }
   if (key.source === "operator")
     return key.models?.length
       ? `Using ${words.possessive} key, for ${andList(key.models)}.`

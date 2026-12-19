@@ -42,6 +42,17 @@ func (ds *dataset) operatorEntryFor(id, storedKey string) *operatordefaults.LLM 
 	return op.LLM[id]
 }
 
+// operatorEntryForRow returns nil for any row using oauth2, subscription, or
+// plancredits billing so isolated subscription/plan-credit rows never silently
+// fall back to an operator key even when apiKey is empty.
+func (ds *dataset) operatorEntryForRow(row *erow) *operatordefaults.LLM {
+	if row == nil || providerIsIsolatedBilling(row) {
+		return nil
+	}
+	key, _ := row.Props["apiKey"].(string)
+	return ds.operatorEntryFor(row.ID, key)
+}
+
 // operatorOffersLLM reports whether the operator's file lists the provider
 // row id, whatever the row holds: removing the person's own key would fall
 // back to the operator's.
@@ -154,8 +165,7 @@ func (ds *dataset) operatorProviderRow(ctx context.Context, id string) (*operato
 	if row == nil || row.DeletedAt != nil || row.Kind != typeProvider {
 		return nil, nil
 	}
-	key, _ := row.Props["apiKey"].(string)
-	return ds.operatorEntryFor(id, key), nil
+	return ds.operatorEntryForRow(row), nil
 }
 
 // agentProviderID is the provider row an agent's run resolves: its own
@@ -173,6 +183,9 @@ func (ds *dataset) agentProviderID(ctx context.Context, ag *vocabulary.Agent) (s
 // model, since it chooses one against the row's prices. It opens no secret,
 // so a dispatcher pass can ask it of every trigger.
 func (ds *dataset) agentRowAndModel(ctx context.Context, ag *vocabulary.Agent, threadID string) (string, string, error) {
+	if pin := billingPinFrom(ctx); pin.provider != "" {
+		return pin.provider, pin.model, nil
+	}
 	if recID, err := ds.effectiveModelRecord(ctx, threadID); err != nil {
 		return "", "", err
 	} else if recID != "" {

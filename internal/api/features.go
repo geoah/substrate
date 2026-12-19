@@ -289,8 +289,9 @@ var featureTable = []feature{
 	}},
 	// The host OAuth facility that connects an account record to its
 	// provider: the start an owner calls and the callback the provider
-	// redirects to.
-	{name: "connect", stability: substrate.StabilityBeta, revision: 2, surfaces: []string{surfaceREST}, routes: []string{
+	// redirects to. Revision 3 adds workspace and planType on OAuthConsent
+	// for Sign in with ChatGPT provider connections.
+	{name: "connect", stability: substrate.StabilityBeta, revision: 3, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/oauth/start",
 		"POST /api/v1/oauth/consent",
 		"GET /api/v1/oauth/callback",
@@ -368,7 +369,8 @@ var featureTable = []feature{
 	// completion webhook.
 	// Revision 14 adds operator limit details. Revision 15 adds cutBy on
 	// the result and the output_limit and output_filtered causes.
-	{name: "agents", stability: substrate.StabilityExperimental, revision: 15, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 16 adds billingMode, planTokens, and planCreditCostUSD on AgentResult.
+	{name: "agents", stability: substrate.StabilityExperimental, revision: 16, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
 		"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
@@ -453,6 +455,14 @@ var featureTable = []feature{
 		"POST /api/v1/voice/tickets",
 		"GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice",
 		"GET /api/v1/voice/control",
+	}},
+	// Personal and work LLM subscription OAuth start, disconnect, account
+	// model discovery, and preflight key/credit verification.
+	{name: "llmSubscriptions", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
+		"POST /api/v1/llm/providers/{id}/oauth/start",
+		"POST /api/v1/llm/providers/{id}/disconnect",
+		"POST /api/v1/llm/providers/{id}/models/discover",
+		"POST /api/v1/llm/providers/{id}/verify",
 	}},
 }
 

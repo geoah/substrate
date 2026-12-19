@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/geoah/substrate/internal/oauthflow"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
@@ -142,6 +143,10 @@ func (pc *providerConfig) priceFromRecords(records []modelRecord, entries map[st
 			continue
 		}
 		seen[r.model] = true
+		if pc.models == nil {
+			pc.models = map[string]bool{}
+		}
+		pc.models[r.model] = true
 		if entries[r.model] {
 			if p := pc.pricing[r.model]; p.contextWindow <= 0 && r.window > 0 {
 				p.contextWindow = r.window
@@ -344,19 +349,40 @@ func (ds *dataset) modelAvailable(ctx context.Context, id, model string) (string
 	if row == nil || row.DeletedAt != nil || row.Kind != typeProvider {
 		return fmt.Sprintf("llm/provider row %q does not resolve", id), nil
 	}
+	if entry := ds.operatorEntryForRow(row); entry != nil {
+		if _, ok := entry.Model(model); !ok {
+			return fmt.Sprintf("llm/provider row %q runs on %s's key, which serves only %s",
+				id, ds.siteName(), strings.Join(entry.ModelIDs(), ", ")), nil
+		}
+		return "", nil
+	}
+	if providerAuthType(row) == authTypeOAuth2 {
+		sess, _ := row.Props["oauthSession"].(map[string]any)
+		status, _ := sess["status"].(string)
+		if status == oauthSessionStatusRevoked {
+			return fmt.Sprintf("llm/provider row %q ChatGPT session was revoked; reconnect on Providers", id), nil
+		}
+		if status == oauthSessionStatusDisconnected {
+			return fmt.Sprintf("llm/provider row %q is disconnected; sign in with ChatGPT on Providers", id), nil
+		}
+		scopes := anyStrings(sess["scopes"])
+		clientID, _ := sess["clientId"].(string)
+		hostID, _ := sess["agentHostId"].(string)
+		subject, _ := sess["subject"].(string)
+		hasToken := propString(row, "oauthAccessToken") != "" || propString(row, "oauthRefreshToken") != ""
+		if !slices.Contains(scopes, oauthflow.SIWCScopeDirect) || clientID == "" || hostID == "" || subject == "" || !hasToken {
+			return fmt.Sprintf("llm/provider row %q is not connected; sign in with ChatGPT on Providers", id), nil
+		}
+		if status == oauthSessionStatusConnected || (status == oauthSessionStatusError && propString(row, "oauthRefreshToken") != "") {
+			return "", nil
+		}
+		return fmt.Sprintf("llm/provider row %q is not connected; sign in with ChatGPT on Providers", id), nil
+	}
 	key, _ := row.Props["apiKey"].(string)
 	if key != "" {
 		return "", nil
 	}
-	entry := ds.operatorEntryFor(id, key)
-	if entry == nil {
-		return fmt.Sprintf("llm/provider row %q has no key", id), nil
-	}
-	if _, ok := entry.Model(model); !ok {
-		return fmt.Sprintf("llm/provider row %q runs on %s's key, which serves only %s",
-			id, ds.siteName(), strings.Join(entry.ModelIDs(), ", ")), nil
-	}
-	return "", nil
+	return fmt.Sprintf("llm/provider row %q has no key", id), nil
 }
 
 // --- what each row offers -----------------------------------------------------------
@@ -399,8 +425,7 @@ func (ds *dataset) ModelOffers(ctx context.Context) (map[string][]string, error)
 	}
 	out := map[string][]string{}
 	for _, row := range providers {
-		key, _ := row.Props["apiKey"].(string)
-		if entry := ds.operatorEntryFor(row.ID, key); entry != nil {
+		if entry := ds.operatorEntryForRow(row); entry != nil {
 			out[row.ID] = slices.Sorted(slices.Values(entry.ModelIDs()))
 			continue
 		}
@@ -413,9 +438,19 @@ func (ds *dataset) ModelOffers(ctx context.Context) (map[string][]string, error)
 			}
 		}
 		pc.priceFromRecords(byRow[row.ID], entries)
-		models := make([]string, 0, len(pc.pricing))
+		seen := map[string]bool{}
+		models := make([]string, 0, len(pc.pricing)+len(pc.models))
 		for model := range pc.pricing {
+			seen[model] = true
 			models = append(models, model)
+		}
+		if providerBillingMode(row) == billingModeSubscription {
+			for model := range pc.models {
+				if !seen[model] {
+					seen[model] = true
+					models = append(models, model)
+				}
+			}
 		}
 		slices.Sort(models)
 		out[row.ID] = models

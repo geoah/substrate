@@ -95,8 +95,24 @@ function Consent({ id }: { id: string }) {
                 <bdi>{data.provider}</bdi>
               </Fact>
               {data.destination && (
-                <Fact label="MCP server">
+                <Fact
+                  label={
+                    data.record.includes("/llm/provider/")
+                      ? "API destination"
+                      : "MCP server"
+                  }
+                >
                   <bdi>{data.destination}</bdi>
+                </Fact>
+              )}
+              {data.workspace && (
+                <Fact label="Workspace">
+                  <bdi>{data.workspace}</bdi>
+                </Fact>
+              )}
+              {data.planType && (
+                <Fact label="Plan">
+                  <bdi>{data.planType}</bdi>
                 </Fact>
               )}
               {!data.pair && (

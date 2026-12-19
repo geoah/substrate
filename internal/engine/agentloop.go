@@ -308,6 +308,10 @@ type agentInvocation struct {
 	accounts           []string
 	accountsRestricted bool
 	handoffFrom        string
+	// Pinned billing source inherited by subagents of subscription/plancredits runs.
+	pinnedBillingProvider string
+	pinnedBillingModel    string
+	pinnedBillingMode     string
 }
 
 // agentTally is the root roll-up: one number answers "what did this chain
@@ -315,13 +319,15 @@ type agentInvocation struct {
 // field but spend: sub-agents that run concurrently charge it from their own
 // goroutines.
 type agentTally struct {
-	mu         sync.Mutex
-	prompt     int
-	completion int
-	cacheRead  int
-	cacheWrite int
-	cost       float64
-	effects    map[string]int
+	mu                sync.Mutex
+	prompt            int
+	completion        int
+	cacheRead         int
+	cacheWrite        int
+	cost              float64
+	planTokens        int
+	planCreditCostUSD float64
+	effects           map[string]int
 	// spend is the root run's spend, keyed by the root thread (spend.go):
 	// every charge on the chain counts against the root agent's cap while
 	// the chain runs. nil until the root's thread opens.
@@ -380,6 +386,12 @@ func (t *agentTally) usage() (prompt, completion, cacheRead, cacheWrite int, cos
 	return t.prompt, t.completion, t.cacheRead, t.cacheWrite, t.cost
 }
 
+func (t *agentTally) planUsage() (planTokens int, planCreditCostUSD float64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.planTokens, t.planCreditCostUSD
+}
+
 // subagentWritesKinds caps the kinds a `subagentWrites` summary lists: the
 // row is one message, and a chain may write any number of kinds. The rest
 // are counted in `moreKinds`.
@@ -433,6 +445,8 @@ type providerConfig struct {
 	// windows are the context windows of models an llm/model record
 	// describes without pricing them (llmmodels.go contextWindow).
 	windows map[string]int
+	// models lists every live llm/model id attached to this provider row.
+	models map[string]bool
 	// titleModel is the model chat threads are titled by; empty means each
 	// thread's own (agenttitle.go).
 	titleModel string
@@ -448,10 +462,34 @@ type providerConfig struct {
 	key keyID
 	// name is the row's vendor as a refusal names it (vendorName).
 	name string
+	// Subscription and plan-credit isolation fields.
+	authType           string
+	billingMode        string
+	organization       string
+	creditCeilingCents *int64
+	creditWindowDays   int
+	allowExtraUsage    bool
+	oauthStatus        string
 	// Live audio wire/endpoint fields (inferable when absent on gemini/openai).
 	liveWire       string
 	liveBaseURL    string
 	maxLiveSeconds int
+}
+
+func (p *providerConfig) effectiveBillingMode() string {
+	if p == nil {
+		return billingModeAPIKey
+	}
+	if p.operator != nil {
+		return billingModeOperator
+	}
+	if p.billingMode != "" {
+		return p.billingMode
+	}
+	if p.authType == authTypeOAuth2 {
+		return billingModeSubscription
+	}
+	return billingModeAPIKey
 }
 
 // providerCacheTTLs maps the declared cache.ttl words onto the wire's TTLs:
@@ -568,7 +606,7 @@ func (ds *dataset) resolveProvider(ctx context.Context, id string) (*providerCon
 	// nothing else on the row is read (decision 0235).
 	storedKey, _ := row.Props["apiKey"].(string)
 	name := vendorName(propString(row, "label"), id)
-	if entry := ds.operatorEntryFor(id, storedKey); entry != nil {
+	if entry := ds.operatorEntryForRow(row); entry != nil {
 		pc := operatorProviderConfig(entry)
 		pc.name = name
 		return pc, nil
@@ -576,16 +614,42 @@ func (ds *dataset) resolveProvider(ctx context.Context, id string) (*providerCon
 	// The key is named by the very value this read returned, so what the
 	// vendor answers is recorded against the key the calls carry, whatever
 	// the row stores by then (keyrefusals.go).
+	ceiling, windowDays := providerCreditCeiling(row)
+	allowExtra, _ := row.Props["allowExtraUsage"].(bool)
+	sess, _ := row.Props["oauthSession"].(map[string]any)
+	oauthStatus, _ := sess["status"].(string)
 	pc := &providerConfig{
 		id: id, pricing: map[string]modelPrice{},
 		key: ownKeyID(ds.info.ID, id, storedKey), name: name,
+		authType:           providerAuthType(row),
+		billingMode:        providerBillingMode(row),
+		organization:       propString(row, "organization"),
+		creditCeilingCents: ceiling,
+		creditWindowDays:   windowDays,
+		allowExtraUsage:    allowExtra,
+		oauthStatus:        oauthStatus,
 	}
 	wire, _ := row.Props["wire"].(string)
 	pc.wire = llm.Wire(wire)
 	pc.cfg.BaseURL, _ = row.Props["baseURL"].(string)
-	pc.cfg.APIKey, err = ds.openSecretValue(ctx, storedKey)
-	if err != nil {
-		return nil, fmt.Errorf("substrate/engine: open llm/provider %q apiKey: %w", id, err)
+	if pc.authType == authTypeOAuth2 {
+		if pc.wire != llm.WireOpenAIResponses {
+			return nil, fmt.Errorf("%w: llm/provider row %q with authType oauth2 must use wire %s",
+				substrate.ErrValidation, id, llm.WireOpenAIResponses)
+		}
+		if pc.cfg.BaseURL == "" {
+			pc.cfg.BaseURL = ds.siwcResource()
+		}
+		if err := validateProviderSIWCBaseURL(pc.cfg.BaseURL, ds.siwcAPIHost(), ds.siwcAllowHTTP()); err != nil {
+			return nil, fmt.Errorf("%w: %w", substrate.ErrValidation, err)
+		}
+		pc.cfg.SubscriptionDirect = true
+		pc.cfg.AllowedHosts = []string{ds.siwcAPIHost()}
+	} else {
+		pc.cfg.APIKey, err = ds.openSecretValue(ctx, storedKey)
+		if err != nil {
+			return nil, fmt.Errorf("substrate/engine: open llm/provider %q apiKey: %w", id, err)
+		}
 	}
 	// headers and pricing are REPEATED OBJECTS: the substrate has no map
 	// datatype, so a keyed table is a list whose key is a declared field
@@ -647,7 +711,7 @@ func (ds *dataset) resolveProvider(ctx context.Context, id string) (*providerCon
 		return nil, fmt.Errorf("%w: llm/provider row %q declares no baseURL — the %s wire has no endpoint of its own, so the row names one",
 			substrate.ErrValidation, id, pc.wire)
 	}
-	if policy.RequiresAPIKey && pc.cfg.APIKey == "" {
+	if pc.authType != authTypeOAuth2 && policy.RequiresAPIKey && pc.cfg.APIKey == "" {
 		return nil, substrate.WithReason(fmt.Errorf("%w: llm/provider row %q declares no apiKey: a row carries the key for the endpoint it names, and %s supplies no key for a row of this id",
 			substrate.ErrValidation, id, ds.siteName()), substrate.ReasonProviderKeyMissing)
 	}
@@ -874,13 +938,15 @@ type agentLoop struct {
 	reasoning turnReasoning
 
 	// own counters (the thread row's); the tally aggregates across the chain
-	turns      int
-	toolCalls  int
-	prompt     int
-	completion int
-	cacheRead  int
-	cacheWrite int
-	cost       float64
+	turns             int
+	toolCalls         int
+	prompt            int
+	completion        int
+	cacheRead         int
+	cacheWrite        int
+	cost              float64
+	planTokens        int
+	planCreditCostUSD float64
 	// readCalls is spent in call order, before a `query` call launches.
 	// readRows is what finished `query` calls read, and readReserved what the
 	// ones still running may read: readMu guards both, because concurrent
@@ -967,11 +1033,24 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 		if in.reasoningEffort == "" {
 			in.reasoningEffort = storedReasoning
 		}
+		storedBilling := propString(threadRow, "billingMode")
+		storedProvider := propString(threadRow, "provider")
+		storedThreadModel := propString(threadRow, "model")
+		if (storedBilling == billingModeSubscription || storedBilling == billingModePlanCredits) && in.modelRecord == "" && storedProvider != "" {
+			in.pinnedBillingProvider = storedProvider
+			in.pinnedBillingModel = storedThreadModel
+			in.pinnedBillingMode = storedBilling
+		}
 		in.environment = storedEnv
 		in.accounts = storedAccounts
 		in.accountsRestricted = len(storedAccounts) > 0
 	}
 	ctx = withModelOverride(ctx, in.modelRecord)
+	ctx = withBillingPin(ctx, billingPin{
+		provider: in.pinnedBillingProvider,
+		model:    in.pinnedBillingModel,
+		mode:     in.pinnedBillingMode,
+	})
 	if in.parent != "" && in.environment != "" {
 		in.turnContext = in.turnContext.appendXML(ds.sessionEnvironmentBlock(ctx, in.environment))
 	}
@@ -1007,9 +1086,14 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 		}
 		params.ReasoningEffort = in.reasoningEffort
 	}
-	client, err := llm.New(provider.wire, provider.cfg)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: agent %s: %w", substrate.ErrValidation, ag.Identity(), err)
+	var client llm.Client
+	if provider.authType == authTypeOAuth2 {
+		client = &oauthLLMClient{ds: ds, providerID: provider.id, baseCfg: provider.cfg}
+	} else {
+		client, err = llm.New(provider.wire, provider.cfg)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: agent %s: %w", substrate.ErrValidation, ag.Identity(), err)
+		}
 	}
 	ds.mu.RLock()
 	wrap := ds.wrapLLMClient
@@ -1019,10 +1103,19 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 	}
 	// Every call the loop makes on this client (its turns, compaction and
 	// the thread title) tells the refused-key table what the vendor said.
-	client = &keyWatchClient{ds: ds, key: provider.key, inner: client}
+	if provider.authType != authTypeOAuth2 {
+		client = &keyWatchClient{ds: ds, key: provider.key, inner: client}
+	}
 	if provider.operator != nil {
 		// Every admitted call reserves before reaching the provider.
 		client = newOperatorLLMClient(ds, provider, client)
+	}
+	if provider.creditCeilingCents != nil {
+		client = &creditCeilingClient{
+			ds: ds, providerID: provider.id,
+			ceiling: *provider.creditCeilingCents, windowDays: provider.creditWindowDays,
+			pricing: provider.pricing, inner: client,
+		}
 	}
 	if ds.svc.tokenMaxAge > 0 {
 		client = tokenCheckedClient{ds: ds, inner: client}
@@ -1464,15 +1557,18 @@ loop:
 		Reply: reply, CutBy: cutBy, Thread: l.threadID, Status: status, Reason: reason,
 		Turns: l.turns, ToolCalls: l.toolCalls,
 		Effects: l.in.tally.effectsTotal(), Mentions: l.mentions,
+		BillingMode: l.provider.effectiveBillingMode(),
 	}
 	// The result's tally is the ROOT roll-up when this loop is the root, its
 	// own spend when it is a sub-agent (the parent keeps rolling).
 	if l.in.parent == "" && l.in.mode != agentModeSubagent {
 		res.PromptTokens, res.CompletionTokens, _, _, res.CostUSD = l.in.tally.usage()
+		res.PlanTokens, res.PlanCreditCostUSD = l.in.tally.planUsage()
 		res.EffectsByAction = l.in.tally.effects
 	} else {
 		res.PromptTokens, res.CompletionTokens = l.prompt, l.completion
 		res.CostUSD = l.cost
+		res.PlanTokens, res.PlanCreditCostUSD = l.planTokens, l.planCreditCostUSD
 	}
 	res.TotalTokens = res.PromptTokens + res.CompletionTokens
 	// The delivery's completion rides the thread's settling transaction.
@@ -1822,22 +1918,50 @@ func (l *agentLoop) charge(usage *llm.Usage) {
 	if usage == nil {
 		return
 	}
-	turnCost := l.provider.pricing[l.model].forTTL(l.cache().TTL).cost(usage)
+	bm := l.provider.effectiveBillingMode()
+	tokens := usage.PromptTokens + usage.CompletionTokens
+	turnCost := 0.0
+	if bm != billingModeSubscription {
+		turnCost = l.provider.pricing[l.model].forTTL(l.cache().TTL).cost(usage)
+	}
 	l.prompt += usage.PromptTokens
 	l.completion += usage.CompletionTokens
 	l.cacheRead += usage.CacheReadTokens
 	l.cacheWrite += usage.CacheWriteTokens
-	l.cost += turnCost
-	l.countUsage(usage, turnCost)
 	t := l.in.tally
-	t.mu.Lock()
-	t.prompt += usage.PromptTokens
-	t.completion += usage.CompletionTokens
-	t.cacheRead += usage.CacheReadTokens
-	t.cacheWrite += usage.CacheWriteTokens
-	t.cost += turnCost
-	t.mu.Unlock()
-	l.ds.spend.charge(l.in.tally.spend, turnCost)
+	switch bm {
+	case billingModeSubscription:
+		l.planTokens += tokens
+		l.countUsage(usage, 0)
+		t.mu.Lock()
+		t.prompt += usage.PromptTokens
+		t.completion += usage.CompletionTokens
+		t.cacheRead += usage.CacheReadTokens
+		t.cacheWrite += usage.CacheWriteTokens
+		t.planTokens += tokens
+		t.mu.Unlock()
+	case billingModePlanCredits:
+		l.planCreditCostUSD += turnCost
+		l.countUsage(usage, 0)
+		t.mu.Lock()
+		t.prompt += usage.PromptTokens
+		t.completion += usage.CompletionTokens
+		t.cacheRead += usage.CacheReadTokens
+		t.cacheWrite += usage.CacheWriteTokens
+		t.planCreditCostUSD += turnCost
+		t.mu.Unlock()
+	default:
+		l.cost += turnCost
+		l.countUsage(usage, turnCost)
+		t.mu.Lock()
+		t.prompt += usage.PromptTokens
+		t.completion += usage.CompletionTokens
+		t.cacheRead += usage.CacheReadTokens
+		t.cacheWrite += usage.CacheWriteTokens
+		t.cost += turnCost
+		t.mu.Unlock()
+		l.ds.spend.charge(l.in.tally.spend, turnCost)
+	}
 }
 
 func (l *agentLoop) event(ev substrate.AgentEvent) {
@@ -1936,7 +2060,8 @@ func (l *agentLoop) openThread(ctx context.Context) ([]llm.Message, error) {
 			// `agent` and `parent` are REFERENCES: a bare id, which each `kind:`
 			// pin completes to the kind it pins.
 			"agent": l.ag.Identity(), "provider": l.provider.id, "model": l.model, "mode": l.in.mode,
-			"status": threadRunning, "agentDepth": l.in.depth,
+			"billingMode": l.provider.effectiveBillingMode(),
+			"status":      threadRunning, "agentDepth": l.in.depth,
 			"startedAt":  nowUTC().Format(time.RFC3339Nano),
 			"leaseUntil": l.leaseAt.Format(time.RFC3339Nano),
 		}
@@ -2410,8 +2535,11 @@ func lastReplyOf(reply string) string {
 func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, then func(t *txn, status, reason string, cause turnFailure) error) (held bool, err error) {
 	prompt, completion, cost := l.prompt, l.completion, l.cost
 	cacheRead, cacheWrite := l.cacheRead, l.cacheWrite
-	if l.in.parent == "" && l.in.mode != agentModeSubagent {
+	planTokens, planCreditCost := l.planTokens, l.planCreditCostUSD
+	isRoot := l.in.parent == "" && l.in.mode != agentModeSubagent
+	if isRoot {
 		prompt, completion, cacheRead, cacheWrite, cost = l.in.tally.usage()
+		planTokens, planCreditCost = l.in.tally.planUsage()
 	}
 	// What the row carries once this commits, for the root's spend: only a
 	// patch that committed puts the chain's cost on a row (spend.go).
@@ -2460,10 +2588,14 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 			v, _ := anyFloat(row.Props[key])
 			return int(v)
 		}
-		baseCost := 0.0
-		if row != nil {
-			baseCost, _ = anyFloat(row.Props["costUSD"])
+		baseFloat := func(key string) float64 {
+			if row == nil {
+				return 0
+			}
+			v, _ := anyFloat(row.Props[key])
+			return v
 		}
+		baseCost := baseFloat("costUSD")
 		cause = settledCause(status, reason, l.failure)
 		props := map[string]any{
 			"turns":        base("turns") + l.turns,
@@ -2472,6 +2604,12 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 			"totalTokens":     base("totalTokens") + prompt + completion,
 			"cacheReadTokens": base("cacheReadTokens") + cacheRead, "cacheWriteTokens": base("cacheWriteTokens") + cacheWrite,
 			"costUSD": baseCost + cost,
+		}
+		if planTokens > 0 || base("planTokens") > 0 {
+			props["planTokens"] = base("planTokens") + planTokens
+		}
+		if planCreditCost > 0 || baseFloat("planCreditCostUSD") > 0 {
+			props["planCreditCostUSD"] = baseFloat("planCreditCostUSD") + planCreditCost
 		}
 		switch {
 		case row == nil || row.DeletedAt != nil:
@@ -2525,6 +2663,9 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 		// A settle that lost its lease wrote no `finishedAt`, so no snapshot
 		// holds its cost until the run that claimed the thread settles.
 		l.ds.spend.commit(l.spend, lifetime, held)
+		if isRoot && planCreditCost > 0 {
+			l.ds.creditSpend.sub(l.provider.id, planCreditCost)
+		}
 	}
 	if err == nil {
 		l.settledStatus, l.settledReason, l.settledCause = status, reason, cause
@@ -3979,10 +4120,21 @@ func (l *agentLoop) dispatchSubAgent(ctx context.Context, c *toolRun, sub *vocab
 	defer context.AfterFunc(l.runCtx, cancel)()
 	child := continued
 	outcome := &subagentOutcome{}
+	var pinnedProvider, pinnedModel, pinnedMode, pinnedModelRec string
+	if bm := l.provider.effectiveBillingMode(); bm == billingModeSubscription || bm == billingModePlanCredits {
+		pinnedProvider = l.provider.id
+		pinnedModel = l.model
+		pinnedMode = bm
+		pinnedModelRec = l.in.modelRecord
+	}
 	res, err := l.ds.runAgent(cctx, sub, agentInvocation{
 		mode: agentModeSubagent, autonomy: l.in.autonomy, user: input, notAfter: notAfter, outcome: outcome,
 		parent: l.threadID, root: l.rootThread(), depth: depth, threadID: continued,
-		environment: l.in.environment, accounts: l.in.accounts, accountsRestricted: l.in.accountsRestricted,
+		modelRecord:           pinnedModelRec,
+		pinnedBillingProvider: pinnedProvider,
+		pinnedBillingModel:    pinnedModel,
+		pinnedBillingMode:     pinnedMode,
+		environment:           l.in.environment, accounts: l.in.accounts, accountsRestricted: l.in.accountsRestricted,
 		// A stop of the detached turn stops the child with it, and the
 		// child settles `stopped` on its own bounded writes.
 		stopHub:  l.in.stopHub,

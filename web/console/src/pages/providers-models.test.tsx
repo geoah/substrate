@@ -1679,3 +1679,74 @@ describe("adding a custom provider", () => {
     })
   })
 })
+
+describe("subscription and plan-credit providers", () => {
+  it("opens Connect subscription dialog and renders subscription and plan-credit badges", async () => {
+    rows = [
+      row("chatgpt-personal", {
+        label: "ChatGPT Personal",
+        wire: "openairesponses",
+        authType: "oauth2",
+        billingMode: "subscription",
+        oauthAccessToken: "<redacted>",
+        oauthSession: {
+          status: "connected",
+          email: "me@example.com",
+          workspaceName: "Personal",
+          planType: "plus",
+        },
+      }),
+      row("claude-work", {
+        label: "Claude Work",
+        wire: "anthropic",
+        authType: "apikey",
+        billingMode: "plancredits",
+        organization: "Acme",
+        apiKey: "<redacted>",
+        creditCeilingCents: 2500,
+        creditWindowDays: 30,
+      }),
+    ]
+    answer = { items: [] }
+    renderPage()
+
+    const chatgpt = await modelCard("ChatGPT Personal")
+    expect(within(chatgpt).getByText("Subscription")).toBeTruthy()
+    expect(
+      within(chatgpt).getByText("Included in ChatGPT subscription")
+    ).toBeTruthy()
+    expect(within(chatgpt).getByText("me@example.com · Personal")).toBeTruthy()
+    expect(within(chatgpt).getByText("plus")).toBeTruthy()
+
+    const claude = await modelCard("Claude Work")
+    expect(within(claude).getByText("Plan credits")).toBeTruthy()
+    expect(within(claude).getByText("Using plan credits")).toBeTruthy()
+    expect(within(claude).getByText("Acme")).toBeTruthy()
+
+    // Expand Claude Work to verify plan-credit controls appear.
+    fireEvent.click(within(claude).getByRole("button", { name: "Claude Work" }))
+    expect(
+      await within(claude).findByRole("button", {
+        name: /Verify key & credits/i,
+      })
+    ).toBeTruthy()
+    expect(within(claude).getByText("US$25.00 per 30 days")).toBeTruthy()
+
+    // Open Connect subscription dialog and switch to Claude plan credits.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Connect subscription" })
+    )
+    const dialog = await screen.findByRole("dialog")
+    expect(
+      within(dialog).getByText(/chatgpt\.tokens\.use\.direct/)
+    ).toBeTruthy()
+    fireEvent.click(
+      within(dialog).getByRole("radio", { name: "Claude plan credits" })
+    )
+    expect(
+      within(dialog).getByText(
+        /restricts third-party use of Claude subscription/i
+      )
+    ).toBeTruthy()
+  })
+})

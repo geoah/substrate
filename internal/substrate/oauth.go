@@ -28,6 +28,8 @@ type OAuthConsent struct {
 	Provider    string   `json:"provider"`
 	Destination string   `json:"destination,omitempty"`
 	Email       string   `json:"email,omitempty"`
+	Workspace   string   `json:"workspace,omitempty"`
+	PlanType    string   `json:"planType,omitempty"`
 	Scopes      []string `json:"scopes,omitempty"`
 	Pair        bool     `json:"pair"`
 	URL         string   `json:"url,omitempty"`

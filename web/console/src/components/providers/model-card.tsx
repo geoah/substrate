@@ -25,7 +25,13 @@
 import { useEffect, useRef, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { ChevronRightIcon, KeyRoundIcon } from "lucide-react"
+import {
+  ChevronRightIcon,
+  KeyRoundIcon,
+  RefreshCwIcon,
+  ShieldCheckIcon,
+  UnplugIcon,
+} from "lucide-react"
 
 import { IdText } from "@/components/identity/id-text"
 import { Pill, type PillTone } from "@/components/identity/pill"
@@ -43,12 +49,20 @@ import {
 } from "@/components/ui/collapsible"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Spinner } from "@/components/ui/spinner"
+import { toast } from "@/components/ui/toast"
 import { providerInfo } from "@/lib/actor-identity"
 import { scrollIntoPage } from "@/hooks/use-page-scroll"
+import { parseSubstrateOAuthMessage } from "@/lib/api/bundles"
 import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/api/http"
+import {
+  disconnectLLMProvider,
+  discoverLLMProviderModels,
+  startLLMProviderOAuth,
+  verifyLLMProvider,
+} from "@/lib/api/llm-providers"
 import { operatorDefaultsQueryOptions } from "@/lib/api/operator"
 import { patchRecord, putRecord, recordWriteReaches } from "@/lib/api/records"
-import type { SubstrateRecord } from "@/lib/api/types"
+import type { LLMProviderVerify, SubstrateRecord } from "@/lib/api/types"
 import {
   PRICE_SOURCE_WORDS,
   modelTitle,
@@ -60,13 +74,19 @@ import {
 import { LLM_PROVIDER_SEED } from "@/lib/llm-provider-seed"
 import {
   LLM_PROVIDER_KIND,
+  billingModeLabel,
   cardState,
   modelName,
   modelWhoseKey,
+  providerAccountLabel,
+  providerAuthType,
+  providerBillingMode,
+  providerOAuthSession,
   type ModelKey,
   type ModelState,
   type OperatorWords,
 } from "@/lib/operator-defaults"
+import { USD } from "@/lib/money"
 import { cn } from "@/lib/utils"
 
 const STATE: Record<ModelState, { word: string; tone: PillTone }> = {
@@ -275,9 +295,11 @@ function Offer({
         <dl className={OFFER_FACTS}>
           <dt className="text-muted-foreground">Price per 1M tokens</dt>
           <dd className="min-w-0">
-            {offer.price
-              ? priceWords(offer.price)
-              : "Not priced: a spend cap doesn’t count its runs, and an app’s approval doesn’t offer it"}
+            {offer.includedInSubscription
+              ? "Included in subscription"
+              : offer.price
+                ? priceWords(offer.price)
+                : "Not priced: a spend cap doesn’t count its runs, and an app’s approval doesn’t offer it"}
           </dd>
           <dt className="text-muted-foreground">Context window</dt>
           <dd className="min-w-0">
@@ -395,29 +417,182 @@ export function ModelCard({
    * has no key. */
   focused?: boolean
 }) {
+  const client = useQueryClient()
   const name = modelName(row)
+  const authType = providerAuthType(row)
+  const billingMode = providerBillingMode(row)
+  const isOAuth = authType === "oauth2"
+  const isPlanCredits = billingMode === "plancredits"
+  const isIsolated = billingMode === "subscription" || isPlanCredits
+  const session = isOAuth ? providerOAuthSession(row) : undefined
+  const accountLabel = providerAccountLabel(row)
+  const creditCeilingCents =
+    typeof row.properties.creditCeilingCents === "number"
+      ? row.properties.creditCeilingCents
+      : undefined
+  const creditWindowDays =
+    typeof row.properties.creditWindowDays === "number"
+      ? row.properties.creditWindowDays
+      : 30
+  const allowExtraUsage = row.properties.allowExtraUsage === true
+  const verifiedAt =
+    typeof row.properties.verifiedAt === "string"
+      ? row.properties.verifiedAt
+      : undefined
+  const verificationNote =
+    typeof row.properties.verificationNote === "string"
+      ? row.properties.verificationNote
+      : undefined
+
   const [expanded, setExpanded] = useState(Boolean(focused))
   const [editing, setEditing] = useState(
-    Boolean(focused) && key.state === "setup"
+    Boolean(focused) && key.state === "setup" && !isOAuth
   )
+  const [disconnectOpen, setDisconnectOpen] = useState(false)
+  const [awaitingOAuth, setAwaitingOAuth] = useState(false)
+  const [verifyFeedback, setVerifyFeedback] =
+    useState<LLMProviderVerify | null>(null)
+
   // A card an agent's link names opens its form once it is known to have no
   // key; a card still checking learns that after it mounts.
   const [checked, setChecked] = useState(key.state !== "checking")
   if (!checked && key.state !== "checking") {
     setChecked(true)
-    if (focused && key.state === "setup") {
+    if (focused && key.state === "setup" && !isOAuth) {
       setExpanded(true)
       setEditing(true)
     }
   }
+
+  useEffect(() => {
+    if (!awaitingOAuth) return
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return
+      const msg = parseSubstrateOAuthMessage(event.data)
+      if (!msg?.ok) return
+      if (msg.record && msg.record !== `${LLM_PROVIDER_KIND}/${row.id}`) return
+      setAwaitingOAuth(false)
+      void invalidates(client, row.id)
+      void client.invalidateQueries({ queryKey: ["records"] })
+      toast.add({
+        type: "success",
+        title: `${name} connected`,
+        description: "Available models are being refreshed.",
+      })
+    }
+    window.addEventListener("message", onMessage)
+    return () => window.removeEventListener("message", onMessage)
+  }, [awaitingOAuth, client, name, row.id])
+
+  const startOAuth = useMutation({
+    mutationFn: async (tab: Window | null) => {
+      try {
+        const { authorizeURL } = await startLLMProviderOAuth(row.id)
+        const parsed = new URL(authorizeURL)
+        if (parsed.protocol !== "https:") {
+          throw new Error(
+            "The provider returned an address that is not HTTPS, so the console will not open it."
+          )
+        }
+        if (tab) tab.location.href = authorizeURL
+        return Boolean(tab)
+      } catch (err) {
+        tab?.close()
+        throw err
+      }
+    },
+    onSuccess: (opened) => {
+      if (opened) {
+        setAwaitingOAuth(true)
+        toast.add({
+          type: "success",
+          title: "Finish signing in with ChatGPT",
+          description:
+            "Approve in the opened tab, then confirm the connection.",
+        })
+      } else {
+        toast.add({
+          type: "error",
+          title: "Pop-up blocked",
+          description: "Allow pop-ups for this site and try signing in again.",
+        })
+      }
+    },
+    onError: (err) => {
+      toast.add({
+        type: "error",
+        title: "Couldn’t start ChatGPT sign-in",
+        description: writeError(err),
+      })
+    },
+  })
+
+  const refreshModels = useMutation({
+    mutationFn: () => discoverLLMProviderModels(row.id),
+    onSuccess: async (res) => {
+      await invalidates(client, row.id)
+      await client.invalidateQueries({ queryKey: ["records"] })
+      toast.add({
+        type: "success",
+        title: "Models refreshed",
+        description:
+          res.models.length === 1
+            ? "1 model available."
+            : `${res.models.length} models available.`,
+      })
+    },
+    onError: (err) => {
+      toast.add({
+        type: "error",
+        title: "Couldn’t refresh models",
+        description: writeError(err),
+      })
+    },
+  })
+
+  const verify = useMutation({
+    mutationFn: () => verifyLLMProvider(row.id, { syncModels: true }),
+    onSuccess: async (res) => {
+      setVerifyFeedback(res)
+      await invalidates(client, row.id)
+      await client.invalidateQueries({ queryKey: ["records"] })
+    },
+    onError: (err) => {
+      toast.add({
+        type: "error",
+        title: "Verification failed",
+        description: writeError(err),
+      })
+    },
+  })
+
+  const disconnect = useMutation({
+    mutationFn: () => disconnectLLMProvider(row.id),
+    onSuccess: async (res) => {
+      setDisconnectOpen(false)
+      await invalidates(client, row.id)
+      toast.add({
+        type: "success",
+        title: `${name} disconnected`,
+        description: res.warning || "Local tokens were cleared.",
+      })
+    },
+  })
+
   const state = STATE[cardState(key, searchFailed)]
-  const whose = modelWhoseKey(key, words)
+  const whose = modelWhoseKey(key, words, isIsolated ? row : undefined)
   const action = keyAction(key)
   const modelsSummary = offers
     ? offers.length === 1
       ? "1 model"
       : `${offers.length} models`
     : undefined
+  const oauthActionLabel =
+    session?.status === "connected" ||
+    session?.status === "revoked" ||
+    session?.status === "error"
+      ? "Reconnect"
+      : "Sign in with ChatGPT"
 
   return (
     <CardShell rowId={row.id} focused={focused}>
@@ -435,6 +610,9 @@ export function ModelCard({
                 {name}
               </button>
             </h3>
+            {isIsolated && (
+              <Pill tone="neutral">{billingModeLabel(billingMode)}</Pill>
+            )}
             {modelsSummary && (
               <span className="text-[12px] text-faint">{modelsSummary}</span>
             )}
@@ -444,6 +622,12 @@ export function ModelCard({
           </p>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
             {whose && <span>{whose}</span>}
+            {isIsolated && accountLabel && (
+              <span className="text-muted-foreground">{accountLabel}</span>
+            )}
+            {isOAuth && session?.planType && (
+              <span className="text-muted-foreground">{session.planType}</span>
+            )}
             {key.status && (
               <span className="text-muted-foreground">{key.status}</span>
             )}
@@ -478,7 +662,105 @@ export function ModelCard({
 
       {expanded && (
         <div className="flex flex-col gap-3 border-t bg-muted/15 px-4 py-3 sm:pl-[3.75rem]">
-          {editing ? (
+          {isOAuth ? (
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant={
+                    session?.status === "connected" ? "outline" : "default"
+                  }
+                  size="sm"
+                  disabled={startOAuth.isPending}
+                  onClick={() => {
+                    const tab = window.open("about:blank", "_blank")
+                    startOAuth.mutate(tab)
+                  }}
+                >
+                  {startOAuth.isPending && <Spinner className="size-3" />}
+                  {awaitingOAuth ? "Waiting for sign-in…" : oauthActionLabel}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={
+                    refreshModels.isPending || session?.status !== "connected"
+                  }
+                  onClick={() => refreshModels.mutate()}
+                >
+                  <RefreshCwIcon className="size-3.5" />
+                  Refresh models
+                </Button>
+                {(session?.status === "connected" ||
+                  session?.status === "revoked" ||
+                  session?.status === "error") && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setDisconnectOpen(true)}
+                  >
+                    <UnplugIcon className="size-3.5" />
+                    Disconnect
+                  </Button>
+                )}
+              </div>
+              {session && (
+                <dl className={OFFER_FACTS}>
+                  {session.email && (
+                    <>
+                      <dt className="text-muted-foreground">Account</dt>
+                      <dd className="min-w-0">{session.email}</dd>
+                    </>
+                  )}
+                  {session.workspaceName && (
+                    <>
+                      <dt className="text-muted-foreground">Workspace</dt>
+                      <dd className="min-w-0">{session.workspaceName}</dd>
+                    </>
+                  )}
+                  {session.planType && (
+                    <>
+                      <dt className="text-muted-foreground">Plan</dt>
+                      <dd className="min-w-0">{session.planType}</dd>
+                    </>
+                  )}
+                  {session.lastRefreshedAt && (
+                    <>
+                      <dt className="text-muted-foreground">Last refreshed</dt>
+                      <dd className="min-w-0">
+                        {new Date(session.lastRefreshedAt).toLocaleString()}
+                      </dd>
+                    </>
+                  )}
+                  {session.discoveredModels?.length ? (
+                    <>
+                      <dt className="text-muted-foreground">
+                        Discovered models
+                      </dt>
+                      <dd className="min-w-0">
+                        {session.discoveredModels.length}
+                      </dd>
+                    </>
+                  ) : null}
+                </dl>
+              )}
+              <ConfirmDialog
+                open={disconnectOpen}
+                title={`Disconnect ${name}?`}
+                consequence="This revokes the ChatGPT session (best effort) and removes the stored tokens. Existing threads on this account will stop instead of falling back to a paid API key."
+                confirm="Disconnect"
+                destructive
+                pending={disconnect.isPending}
+                error={
+                  disconnect.error ? writeError(disconnect.error) : undefined
+                }
+                onConfirm={() => disconnect.mutate()}
+                onClose={() => {
+                  disconnect.reset()
+                  setDisconnectOpen(false)
+                }}
+              />
+            </div>
+          ) : editing ? (
             <ModelKeyForm
               row={row}
               name={name}
@@ -495,8 +777,93 @@ export function ModelCard({
               >
                 <KeyRoundIcon /> {action.label}
               </Button>
-              {key.source === "own" && key.operatorOffers && (
+              {isPlanCredits && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={verify.isPending}
+                  onClick={() => verify.mutate()}
+                >
+                  {verify.isPending ? (
+                    <Spinner className="size-3" />
+                  ) : (
+                    <ShieldCheckIcon className="size-3.5" />
+                  )}
+                  Verify key &amp; credits
+                </Button>
+              )}
+              {isPlanCredits && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={refreshModels.isPending}
+                  onClick={() => refreshModels.mutate()}
+                >
+                  <RefreshCwIcon className="size-3.5" />
+                  Refresh models
+                </Button>
+              )}
+              {key.source === "own" && key.operatorOffers && !isIsolated && (
                 <UseOperatorAgain row={row} name={name} words={words} />
+              )}
+            </div>
+          )}
+          {isPlanCredits && (
+            <div className="flex flex-col gap-1.5 text-[12.5px]">
+              <dl className={OFFER_FACTS}>
+                {typeof row.properties.organization === "string" &&
+                  row.properties.organization && (
+                    <>
+                      <dt className="text-muted-foreground">Organization</dt>
+                      <dd className="min-w-0">{row.properties.organization}</dd>
+                    </>
+                  )}
+                <dt className="text-muted-foreground">Local credit ceiling</dt>
+                <dd className="min-w-0">
+                  {creditCeilingCents !== undefined
+                    ? `${USD}${(creditCeilingCents / 100).toFixed(2)} per ${creditWindowDays} days`
+                    : "Not set"}
+                </dd>
+                {verifiedAt && (
+                  <>
+                    <dt className="text-muted-foreground">Last verified</dt>
+                    <dd className="min-w-0">
+                      {new Date(verifiedAt).toLocaleString()}
+                      {verificationNote ? ` · ${verificationNote}` : ""}
+                    </dd>
+                  </>
+                )}
+              </dl>
+              {(creditCeilingCents === undefined || allowExtraUsage) && (
+                <p className="rounded-md bg-warn-soft px-2.5 py-1.5 text-[12px]">
+                  Purchased balances or auto-reload in the provider console may
+                  take over when plan credits run out. Set a local credit
+                  ceiling and disable auto-reload for credits-only usage.
+                </p>
+              )}
+              {verifyFeedback && (
+                <div
+                  className={
+                    verifyFeedback.ok
+                      ? "rounded-md border bg-background px-2.5 py-1.5 text-[12px]"
+                      : "rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[12px] text-destructive"
+                  }
+                >
+                  <p className="font-medium">
+                    {verifyFeedback.ok
+                      ? `Verified${verifyFeedback.models?.length ? ` (${verifyFeedback.models.length} models)` : ""}`
+                      : `Verification failed: ${verifyFeedback.error ?? "unknown error"}`}
+                    {verifyFeedback.usedCreditCents !== undefined &&
+                    verifyFeedback.creditCeilingCents !== undefined
+                      ? ` · ${USD}${(verifyFeedback.usedCreditCents / 100).toFixed(2)} / ${USD}${(verifyFeedback.creditCeilingCents / 100).toFixed(2)} used`
+                      : ""}
+                  </p>
+                  {verifyFeedback.warnings?.map((w, i) => (
+                    <p key={i} className="mt-0.5 text-muted-foreground">
+                      {w}
+                    </p>
+                  ))}
+                </div>
               )}
             </div>
           )}
