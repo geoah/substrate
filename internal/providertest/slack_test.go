@@ -147,6 +147,7 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 		case "files.info":
 			writeJSON(w, map[string]any{"ok": true, "file": map[string]any{
 				"id": q.Get("file"), "name": "file " + q.Get("file"), "comments_count": 0,
+				"hls": "https://files.example.com/video.m3u8", "hls_embed": "data:application/x-mpegURL;base64,I0VYVE0zVQ==",
 			}})
 		case "reactions.get":
 			if f.limited {
@@ -530,6 +531,25 @@ func TestSlackUnreadableFilesAreNotFetched(t *testing.T) {
 		if n := f.callsTo("files.info " + id); n != want {
 			t.Fatalf("files.info %s was called %d times, want %d", id, n, want)
 		}
+	}
+}
+
+func TestSlackInlinePlaylistDoesNotParkFileSync(t *testing.T) {
+	requireUV(t)
+	t.Parallel()
+	ds, _ := slackDataset(t)
+	f := newFakeSlack(t)
+	f.channels = []map[string]any{slackChannel("C1")}
+	msg := slackMessage("1700000000.000100", slackOwner)
+	msg["files"] = []any{map[string]any{
+		"id": "F1", "mode": "hosted", "hls": "DATA:text/plain,inline", "hls_embed": "https://files.example.com/old.m3u8",
+	}}
+	f.history["C1"] = []map[string]any{msg}
+	slackSetup(t, ds, f)
+	slackRun(t, ds, f, nil)
+	files := listLive(t, ds, slackPackage+"/file")
+	if len(files) != 1 || files[0].Properties["hls"] != "https://files.example.com/video.m3u8" || files[0].Properties["hlsEmbed"] != nil {
+		t.Fatalf("want the hosted playlist and no stale embed URL, got %v", files)
 	}
 }
 
