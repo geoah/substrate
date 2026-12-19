@@ -38,7 +38,8 @@ data:
   #
   # 2: a revoked or expired token is a permanent refusal, as in `slacksync`.
   # 3: require http/https schemes on loopback origin checks.
-  version: 3
+  # 4: keep inline HLS playlists out of file URL properties.
+  version: 4
 ---
 # ---- the bundle document: the install unit --------------------------------
 kind: substrate.reamde.dev/core/bundle
@@ -874,8 +875,7 @@ data:
         # resource, no access. Every field below is one the owner's own pull
         # carries and the mirror was DROPPING.
         #
-        # The MEDIA family: a transcoded rendition is a URL Slack guarantees
-        # absolute, so each is a `url`; the waveform is a list of levels.
+        # A rendition is a URL. Slack can also inline an HLS playlist.
         ("aac", "aac", None),
         ("mp4", "mp4", None),
         ("mp4Low", "mp4_low", None),
@@ -930,6 +930,12 @@ data:
     def _file_props(host, aid, team, f):
         props = {"account": aid, "fileId": f.get("id") or ""}
         props.update(_shape(f, _FILE_SCALARS, clear=True))
+        # An inline playlist replaces any old link but cannot be written as
+        # a URL. Leave missing fields alone when Slack sends a partial file.
+        for key in ("hls", "hlsEmbed"):
+            value = props.get(key)
+            if isinstance(value, str) and value[:5].lower() == "data:":
+                props[key] = None
         at = _epoch_iso(f.get("created"))
         if at:
             # The file's own instant IS the trait's `at`, so it is not redeclared.
