@@ -11,9 +11,8 @@ import (
 
 // The Python path: ONE process per installation, no exceptions. The process
 // runs host.py's protocol loop (register / describe / invoke, host-call frames,
-// more/resume, scrubbing) against exactly one body, materialized in a work dir
-// keyed by Spec.workID(): the full installation key, so two byte-identical
-// bodies in different repositories or bundles never share a file.
+// more/resume, scrubbing) against exactly one body in a fresh directory,
+// so even byte-identical bodies never share writable files.
 //
 // Two things are provisioned around it:
 //
@@ -205,8 +204,9 @@ func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 	if err != nil {
 		return nil, err
 	}
-	id := spec.workID()
-	root, err := os.MkdirTemp(base, id+"-")
+	// Leave room for Unix socket names under TMPDIR (108 bytes on Linux).
+	// Only the persistent wheel cache needs the installation key.
+	root, err := os.MkdirTemp(base, "run-")
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +260,8 @@ func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 	if block, ok := spec.pep723(); ok {
 		// Only the wheel cache survives a restart. The body's writable
 		// files are never inputs to uv.
-		environment, err = r.provisionUV(ctx, filepath.Join(base, id+"-uv"), block, interpreter, spec.timeout())
+		cache := filepath.Join(base, spec.wheelCacheID()+"-uv")
+		environment, err = r.provisionUV(ctx, cache, block, interpreter, spec.timeout())
 		if err != nil {
 			return nil, err
 		}
@@ -325,8 +326,7 @@ func writeFileRO(path string, data []byte) error {
 	return os.Rename(tmpName, path)
 }
 
-// pyDir is the python scratch root: per-installation work dirs and uv caches,
-// stable across processes so a substrate restart reuses them.
+// pyDir holds per-process work directories and per-installation uv caches.
 func (r *Runner) pyDir() (string, error) {
 	base, err := os.UserCacheDir()
 	if err != nil {

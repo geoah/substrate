@@ -159,9 +159,8 @@ func (s Spec) contentHash() string {
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
-// workID identifies the installation's private wheel cache. Each interpreter
-// gets a new directory with this prefix, including when the same body restarts.
-func (s Spec) workID() string {
+// wheelCacheID stays stable across restarts of the same installation.
+func (s Spec) wheelCacheID() string {
 	h := sha256.Sum256([]byte(s.Key()))
 	return hex.EncodeToString(h[:16])
 }

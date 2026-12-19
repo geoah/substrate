@@ -442,6 +442,9 @@ func TestNetworkBodyCannotConnectAUnixSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	// Exercise the body's absolute socket path with a realistic cache prefix
+	// even in containers where HOME is just /tmp.
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache-home"))
 	streamPath := filepath.Join(dir, "stream")
 	stream, err := net.ListenUnix("unix", &net.UnixAddr{Name: streamPath, Net: "unix"})
 	if err != nil {
@@ -470,6 +473,8 @@ def connect(typ, address, blocking=True):
             c.connect(address)
         return "connected"
     except OSError as e:
+        if e.errno is None:
+            raise
         return "err:%d" % e.errno
 def main(input, host):
     a = input["args"]
@@ -501,6 +506,7 @@ def main(input, host):
 		Repository: "t1", Function: "unixsockets.g.test", Runtime: "python",
 		Source: probe, TimeoutMs: 20000, Network: []string{"api.example.com"},
 	}
+	defer r.Reconcile(context.Background(), spec.Repository, nil)
 	in := testInput()
 	in.Args = map[string]any{"stream": streamPath, "datagram": datagramPath, "abstract": abstractName}
 	res, err := r.Invoke(context.Background(), spec, in, nil)
