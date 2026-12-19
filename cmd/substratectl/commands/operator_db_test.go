@@ -17,6 +17,48 @@ import (
 	"github.com/geoah/substrate/internal/testenv"
 )
 
+func TestRepositoryInspectShowsArchiveAndPendingTake(t *testing.T) {
+	const name = "inspect.example.com"
+	e := testenv.Start(t, testenv.WithUser(name, "correct-horse-battery-staple"), testenv.WithDataRoot(t.TempDir()))
+	ds, err := e.Service.Dataset(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := ds.Repository().ID
+	e.Stop() // Publish the archive before inspecting it.
+
+	h := newHarness(t)
+	args := []string{"repository", "inspect", name, "--dsn", e.DSN}
+	out, _ := h.mustRun(args...)
+	if !strings.Contains(out, "archive id:") || !strings.Contains(out, "vocabulary:") || strings.Contains(out, "next boot replaces") {
+		t.Fatalf("published archive: %s", out)
+	}
+
+	db, err := sql.Open("pgx", e.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(t.Context(), `
+		INSERT INTO archive_takes (repository_id, stage, archive, manifest)
+		VALUES ($1, 'stage', 'replacement', 'manifest'), ('another', 'stage', 'unrelated', 'manifest')`, id); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = h.mustRun(args...)
+	if !strings.Contains(out, "next boot replaces the repository by replacement") || strings.Contains(out, "unrelated") {
+		t.Fatalf("pending archive: %s", out)
+	}
+
+	// Replacement removes the old archive mark before clearing the take.
+	if _, err := db.ExecContext(t.Context(), "DELETE FROM archive_records WHERE repository = $1", id); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = h.mustRun(args...)
+	if strings.Contains(out, "archive id:") || !strings.Contains(out, "next boot replaces the repository by replacement") {
+		t.Fatalf("replacement in progress: %s", out)
+	}
+}
+
 func TestUserQuarantineRequiresTheWriter(t *testing.T) {
 	h := newHarness(t)
 	root, key := t.TempDir(), testenv.MintCredentialKey()

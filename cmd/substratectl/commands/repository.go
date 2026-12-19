@@ -791,17 +791,23 @@ func groupByPackage(kinds []declaredKind) []packageGroup {
 // repository's archive (decision 0279): the archive it writes, a publication
 // about to be made, and why the passes stopped, if they did.
 func describeArchiveRecord(ctx context.Context, w io.Writer, scoped *sql.DB) error {
-	var archive string
+	var archive, stopped, take sql.NullString
 	var pending []byte
-	var stopped, take sql.NullString
-	err := scoped.QueryRowContext(ctx, `SELECT archive, pending, stopped, take FROM archive_records`).Scan(&archive, &pending, &stopped, &take)
+	// A recorded take survives removal of the repository's archive mark
+	// while the replacement is in progress. Both tables are repository-scoped.
+	err := scoped.QueryRowContext(ctx, `
+		SELECT r.archive, r.pending, r.stopped, t.archive
+		FROM archive_records r FULL JOIN archive_takes t ON t.repository_id = r.repository`).
+		Scan(&archive, &pending, &stopped, &take)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(w, "  archive id: %s\n", archive)
+	if archive.Valid {
+		fmt.Fprintf(w, "  archive id: %s\n", archive.String)
+	}
 	if pending != nil {
 		fmt.Fprintln(w, "  archive:   one manifest about to be published; the next pass puts it again")
 	}
