@@ -39,11 +39,10 @@ it("keeps a draft while connecting and separates stopping sound, muting, and opt
   expect(onSend).toHaveBeenCalledOnce()
 })
 
-it("offers model, reasoning, environment, accounts, and agent creation only when unlocked", () => {
+it("keeps the model visible and puts reasoning and sandbox choices under Advanced", () => {
   const onPickModel = vi.fn()
   const onPickReasoningEffort = vi.fn()
   const onPickEnvironment = vi.fn()
-  const onPickAccounts = vi.fn()
   const onCreateAgent = vi.fn()
 
   const { rerender } = render(
@@ -76,14 +75,7 @@ it("offers model, reasoning, environment, accounts, and agent creation only when
         { id: "env-a", label: "Worker A", detail: "team/app@main" },
       ]}
       onPickEnvironment={onPickEnvironment}
-      availableAccounts={[
-        {
-          path: "providers.substrate.reamde.dev/github/account/gh1",
-          label: "work-gh",
-          provider: "github",
-        },
-      ]}
-      onPickAccounts={onPickAccounts}
+      canDisableSandbox
     />
   )
 
@@ -99,6 +91,10 @@ it("offers model, reasoning, environment, accounts, and agent creation only when
   fireEvent.click(screen.getByRole("menuitemradio", { name: /Claude Sonnet/i }))
   expect(onPickModel).toHaveBeenCalledWith("m-sonnet")
 
+  expect(
+    screen.queryByRole("button", { name: /Environment for this session/i })
+  ).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
   fireEvent.click(screen.getByRole("button", { name: /Reasoning effort/i }))
   fireEvent.click(screen.getByRole("menuitemradio", { name: "High" }))
   expect(onPickReasoningEffort).toHaveBeenCalledWith("high")
@@ -110,13 +106,11 @@ it("offers model, reasoning, environment, accounts, and agent creation only when
   expect(onPickEnvironment).toHaveBeenCalledWith("env-a")
 
   fireEvent.click(
-    screen.getByRole("button", { name: /Accounts for this session/i })
+    screen.getByRole("button", { name: /Environment for this session/i })
   )
-  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /work-gh/i }))
-  expect(onPickAccounts).toHaveBeenCalledWith([
-    "providers.substrate.reamde.dev/github/account/gh1",
-  ])
-
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /No sandbox/i }))
+  expect(onPickEnvironment).toHaveBeenLastCalledWith("@none")
+  expect(screen.queryByText("Accounts")).toBeNull()
   // Existing threads omit model/environment/accounts pickers while retaining reasoning between turns.
   rerender(
     <Composer
@@ -137,5 +131,37 @@ it("offers model, reasoning, environment, accounts, and agent creation only when
   expect(
     screen.queryByRole("button", { name: /Accounts for this session/i })
   ).toBeNull()
+  if (!screen.queryByRole("button", { name: /Reasoning effort/i }))
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
   expect(screen.getByRole("button", { name: /Reasoning effort/i })).toBeTruthy()
+})
+
+it("switches between chat and live voice without sending the draft", () => {
+  const onVoiceToggle = vi.fn(),
+    onSend = vi.fn(),
+    onChange = vi.fn()
+  const props = {
+    value: "unfinished",
+    agentId: "moss",
+    busy: false,
+    onChange,
+    onSend,
+    voiceAvailable: true,
+    onVoiceToggle,
+  }
+  const view = render(<Composer {...props} />)
+  expect(
+    screen.getByRole("button", { name: "Chat" }).getAttribute("aria-pressed")
+  ).toBe("true")
+  fireEvent.click(screen.getByText("Voice"))
+  expect(onVoiceToggle).toHaveBeenCalledTimes(1)
+  view.rerender(<Composer {...props} voiceActive />)
+  expect(
+    screen.getByRole("button", { name: "Voice" }).getAttribute("aria-pressed")
+  ).toBe("true")
+  fireEvent.click(screen.getByText("Chat"))
+  expect(onVoiceToggle).toHaveBeenCalledTimes(2)
+  expect(onSend).not.toHaveBeenCalled()
+  expect(onChange).not.toHaveBeenCalled()
+  expect(document.activeElement).toBe(screen.getByRole("textbox"))
 })

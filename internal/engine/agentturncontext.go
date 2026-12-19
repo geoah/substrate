@@ -95,7 +95,7 @@ func (tc turnContext) appendXML(block string) turnContext {
 }
 
 func (ds *dataset) sessionEnvironmentBlock(ctx context.Context, envID string) string {
-	if envID == "" {
+	if envID == "" || envID == noSandbox {
 		return ""
 	}
 	row, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: envID})

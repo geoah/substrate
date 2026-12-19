@@ -137,7 +137,8 @@ func TestVoiceSonioxOmnioConfigOverrideAndSession(t *testing.T) {
 		}
 	}
 
-	// Create llm/agentoverride override for moss.
+	keyProviderRow(t, ds, "anthropic")
+	// The chat preference is separate from the voice provider and model.
 	mossRef := vocabulary.RecordPath(agentKind, mossID)
 	sonioxRef := vocabulary.RecordPath(providerKind, "soniox")
 	created, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
@@ -145,6 +146,7 @@ func TestVoiceSonioxOmnioConfigOverrideAndSession(t *testing.T) {
 		Properties: map[string]any{
 			"agent":         map[string]any{vocabulary.ReferenceValueKey: mossRef},
 			"voiceProvider": map[string]any{vocabulary.ReferenceValueKey: sonioxRef},
+			"model":         "anthropic:claude-sonnet-5-5",
 			"voiceModel":    "omnio-v1",
 			"voice":         "Emma",
 			"voiceMode":     "dualbrain",
@@ -185,12 +187,18 @@ func TestVoiceSonioxOmnioConfigOverrideAndSession(t *testing.T) {
 
 	// Open session without request overrides -> uses Soniox Omnio override.
 	sess, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossID, substrate.VoiceSessionRequest{
-		Timezone: "Europe/Amsterdam",
+		Timezone:    "Europe/Amsterdam",
+		Environment: noSandbox,
 	})
 	if err != nil {
 		t.Fatalf("OpenVoiceSession(soniox): %v", err)
 	}
 	ready := sess.Ready()
+	row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: ready.ThreadID})
+	if err != nil || row == nil || threadEnvironment(row) != noSandbox || propString(row, "defaultModelRecord") != "anthropic:claude-sonnet-5-5" {
+		_ = sess.Close()
+		t.Fatalf("voice chat did not retain the chat model and sandbox selection: %v, %v", row, err)
+	}
 	if ready.Provider != "soniox" || ready.Wire != substrate.VoiceWireSonioxOmnio ||
 		ready.Model != "omnio-v1" || ready.Voice != "Emma" {
 		_ = sess.Close()

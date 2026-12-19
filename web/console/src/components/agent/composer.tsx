@@ -22,15 +22,15 @@ import {
   SparklesIcon,
   SquareIcon,
   TerminalIcon,
-  UsersIcon,
-  XIcon,
+  SlidersHorizontalIcon,
+  MessageSquareIcon,
+  GaugeIcon,
 } from "lucide-react"
 
 import { AgentMark } from "@/components/agent/agent-mark"
 import { Button, buttonVariants } from "@/components/ui/button"
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
@@ -40,6 +40,17 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import {
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+  PopoverTitle,
+} from "@/components/ui/popover"
+import {
+  Tooltip,
+  TooltipTrigger,
+  TooltipContent,
+} from "@/components/ui/tooltip"
 import { Spinner } from "@/components/ui/spinner"
 import { agentName } from "@/lib/agent-chat"
 import type { ChatRequest } from "@/lib/api/agents"
@@ -88,18 +99,18 @@ function ReviewMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        className={cn(
-          buttonVariants({ variant: "ghost", size: "xs" }),
-          selected.value === "default" && "text-muted-foreground"
-        )}
         aria-label={`Tool review for this chat, ${selected.label}`}
-        title={selected.label}
+        className={cn(
+          buttonVariants({ variant: "ghost", size: "sm" }),
+          "h-9 w-full justify-start gap-2 text-[13px]"
+        )}
       >
-        <ShieldCheckIcon />
-        <span className={selected.value === "auto" ? "" : "hidden sm:inline"}>
-          {selected.value === "default" ? "Review" : selected.label}
+        <ShieldCheckIcon className="text-muted-foreground" />
+        Tool review
+        <span className="ml-auto max-w-32 truncate font-normal text-muted-foreground">
+          {selected.label}
         </span>
-        <ChevronDownIcon className="hidden sm:block" />
+        <ChevronDownIcon className="text-muted-foreground" />
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end" className="w-64">
         <DropdownMenuRadioGroup
@@ -142,12 +153,16 @@ function EffortMenu({
       <DropdownMenuTrigger
         aria-label={`${choice.label} effort for this message`}
         className={cn(
-          buttonVariants({ variant: "ghost", size: "xs" }),
-          !effort && "text-muted-foreground"
+          buttonVariants({ variant: "ghost", size: "sm" }),
+          "h-9 w-full justify-start gap-2 text-[13px]"
         )}
       >
-        {effort ? `${choice.label} effort` : "Effort"}
-        <ChevronDownIcon />
+        <GaugeIcon className="text-muted-foreground" />
+        Task effort
+        <span className="ml-auto max-w-32 truncate font-normal text-muted-foreground">
+          {choice.label}
+        </span>
+        <ChevronDownIcon className="text-muted-foreground" />
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end" className="w-64">
         <DropdownMenuRadioGroup
@@ -265,17 +280,17 @@ function ReasoningMenu({
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={`Reasoning effort for this session, ${chosen.label}`}
-        title={`Reasoning: ${chosen.label}`}
         className={cn(
-          buttonVariants({ variant: "ghost", size: "xs" }),
-          !value && "text-muted-foreground"
+          buttonVariants({ variant: "ghost", size: "sm" }),
+          "h-9 w-full justify-start gap-2 text-[13px]"
         )}
       >
-        <SparklesIcon />
-        <span className={value ? "" : "hidden sm:inline"}>
-          {value ? chosen.label : "Reasoning"}
+        <SparklesIcon className="text-muted-foreground" />
+        Reasoning
+        <span className="ml-auto max-w-32 truncate font-normal text-muted-foreground">
+          {chosen.label}
         </span>
-        <ChevronDownIcon className="hidden sm:block" />
+        <ChevronDownIcon className="text-muted-foreground" />
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end" className="w-52">
         <DropdownMenuRadioGroup
@@ -304,38 +319,56 @@ function ReasoningMenu({
 function EnvironmentMenu({
   environment,
   environments,
+  canDisableSandbox,
   onPick,
 }: {
   environment?: string
   environments: Array<{ id: string; label: string; detail?: string }>
+  canDisableSandbox: boolean
   onPick: (id: string | undefined) => void
 }) {
   const chosen = environments.find((e) => e.id === environment)
+  const label =
+    environment === "@none" ? "No sandbox" : (chosen?.label ?? "Any granted")
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label={`Environment for this session, ${chosen?.label ?? "Any granted"}`}
-        title={chosen?.label ?? "Sandbox environment"}
+        aria-label={`Environment for this session, ${label}`}
         className={cn(
-          buttonVariants({ variant: "ghost", size: "xs" }),
-          !chosen && "text-muted-foreground"
+          buttonVariants({ variant: "ghost", size: "sm" }),
+          "h-9 w-full justify-start gap-2 text-[13px]"
         )}
       >
-        <TerminalIcon />
-        <span className="max-w-28 truncate">
-          {chosen?.label ?? "Environment"}
+        <TerminalIcon className="text-muted-foreground" />
+        Environment
+        <span className="ml-auto max-w-32 truncate font-normal text-muted-foreground">
+          {label}
         </span>
-        <ChevronDownIcon className="hidden sm:block" />
+        <ChevronDownIcon className="text-muted-foreground" />
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end" className="max-h-72 w-64">
         <DropdownMenuRadioGroup
-          value={chosen ? chosen.id : "any"}
+          value={environment ?? "@any"}
           onValueChange={(value) =>
-            onPick(environments.find((e) => e.id === value)?.id)
+            onPick(
+              value === "@none" && canDisableSandbox
+                ? "@none"
+                : environments.find((env) => env.id === value)?.id
+            )
           }
         >
           <DropdownMenuLabel>Sandbox environment</DropdownMenuLabel>
-          <DropdownMenuRadioItem value="any" className="py-1.5">
+          {canDisableSandbox && (
+            <DropdownMenuRadioItem value="@none" className="py-1.5">
+              <span>
+                No sandbox
+                <span className="block text-xs text-muted-foreground">
+                  Keep workspace tools out of this chat
+                </span>
+              </span>
+            </DropdownMenuRadioItem>
+          )}
+          <DropdownMenuRadioItem value="@any" className="py-1.5">
             <span>
               Any granted
               <span className="block text-xs text-muted-foreground">
@@ -365,68 +398,75 @@ function EnvironmentMenu({
   )
 }
 
-function AccountsMenu({
-  selected,
-  accounts,
-  onPick,
+function ChatMode({
+  active,
+  disabled,
+  toggle,
+  focus,
 }: {
-  selected?: string[]
-  accounts: Array<{ path: string; label: string; provider: string }>
-  onPick: (paths: string[] | undefined) => void
+  active: boolean
+  disabled: boolean
+  toggle: () => void
+  focus: () => void
 }) {
-  const set = new Set(selected ?? [])
-  const count = set.size
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        aria-label={`Accounts for this session, ${count ? `${count} selected` : "All"}`}
-        title={count ? `${count} accounts selected` : "All connected accounts"}
-        className={cn(
-          buttonVariants({ variant: "ghost", size: "xs" }),
-          count === 0 && "text-muted-foreground"
-        )}
-      >
-        <UsersIcon />
-        <span className={count ? "" : "hidden sm:inline"}>
-          {count
-            ? `${count} ${count === 1 ? "account" : "accounts"}`
-            : "Accounts"}
-        </span>
-        <ChevronDownIcon className="hidden sm:block" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="end" className="max-h-72 w-64">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Allowed provider accounts</DropdownMenuLabel>
-          <DropdownMenuItem onClick={() => onPick(undefined)}>
-            All connected accounts
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          {accounts.map((acc) => {
-            const checked = set.has(acc.path)
-            return (
-              <DropdownMenuCheckboxItem
-                key={acc.path}
-                checked={checked}
-                onCheckedChange={() => {
-                  const nextSet = new Set(set)
-                  if (checked) nextSet.delete(acc.path)
-                  else nextSet.add(acc.path)
-                  const list = [...nextSet]
-                  onPick(list.length > 0 ? list : undefined)
-                }}
-              >
-                <span className="min-w-0">
-                  <span className="block truncate">{acc.label}</span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {acc.provider}
-                  </span>
-                </span>
-              </DropdownMenuCheckboxItem>
-            )
-          })}
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <div
+      role="group"
+      aria-label="Conversation mode"
+      className="inline-flex shrink-0 items-center gap-0.5 rounded-full border bg-muted/50 p-0.5"
+    >
+      {(["chat", "voice"] as const).map((mode) => {
+        const voice = mode === "voice"
+        const selected = voice === active
+        const label = voice ? "Voice" : "Chat"
+        const hint = voice
+          ? active
+            ? "Live voice is on"
+            : "Start live voice"
+          : active
+            ? "End live voice and return to chat"
+            : "Type a message"
+        return (
+          <Tooltip key={mode}>
+            <TooltipTrigger
+              delay={250}
+              render={
+                <button
+                  type="button"
+                  aria-pressed={selected}
+                  aria-label={
+                    voice && !active
+                      ? "Start live voice"
+                      : !voice && active
+                        ? "Chat, end live voice"
+                        : label
+                  }
+                  disabled={!active && voice && disabled}
+                  onClick={() => {
+                    if (!selected) toggle()
+                    if (!voice) focus()
+                  }}
+                  className={cn(
+                    "inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50 [@media(pointer:coarse)]:min-h-9",
+                    selected
+                      ? "bg-background text-foreground shadow-sm ring-1 ring-border"
+                      : "text-muted-foreground hover:bg-primary/10 hover:text-primary-text"
+                  )}
+                />
+              }
+            >
+              {voice ? (
+                <AudioLinesIcon className="size-3.5" />
+              ) : (
+                <MessageSquareIcon className="size-3.5" />
+              )}
+              {label}
+            </TooltipTrigger>
+            <TooltipContent>{hint}</TooltipContent>
+          </Tooltip>
+        )
+      })}
+    </div>
   )
 }
 
@@ -446,9 +486,7 @@ export function Composer({
   environment,
   environments,
   onPickEnvironment,
-  accounts,
-  availableAccounts,
-  onPickAccounts,
+  canDisableSandbox = false,
   agentId,
   agents,
   secondaryAgents,
@@ -495,9 +533,7 @@ export function Composer({
   environment?: string
   environments?: Array<{ id: string; label: string; detail?: string }>
   onPickEnvironment?: (value: string | undefined) => void
-  accounts?: string[]
-  availableAccounts?: Array<{ path: string; label: string; provider: string }>
-  onPickAccounts?: (paths: string[] | undefined) => void
+  canDisableSandbox?: boolean
   agentId?: string
   /** Primary agents a new chat may go to; absent on an existing thread. */
   agents?: string[]
@@ -568,6 +604,20 @@ export function Composer({
                 ? "Muted"
                 : "Listening"
 
+  const advanced =
+    !voiceActive &&
+    !busy &&
+    !queues &&
+    (onPickReasoningEffort ||
+      onPickAutonomy ||
+      onPickEffort ||
+      onPickEnvironment)
+  const customized = Boolean(
+    environment ||
+    reasoningEffort ||
+    effort ||
+    (autonomy && autonomy !== "default")
+  )
   const canPickAgent = Boolean(
     agents &&
     onPickAgent &&
@@ -584,7 +634,7 @@ export function Composer({
     >
       <div
         className={cn(
-          "flex flex-col gap-2 rounded-2xl border border-border-strong bg-background transition-shadow focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/15",
+          "@container flex flex-col gap-2 rounded-2xl border border-border-strong bg-background transition-shadow focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/15",
           variant === "landing"
             ? "px-4 py-3 shadow-card"
             : "px-3.5 py-2.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)]"
@@ -635,19 +685,21 @@ export function Composer({
             variant === "landing" ? "min-h-[44px]" : "min-h-[22px]"
           )}
         />
-        <div className="flex flex-wrap items-center gap-2 text-xs text-faint">
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-2 text-xs text-muted-foreground">
           {!voiceActive && canPickAgent && agents && onPickAgent ? (
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
                   <button
                     type="button"
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border-strong px-2 py-0.5 text-[12.5px] text-foreground hover:bg-hover"
+                    className="inline-flex h-8 max-w-36 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-foreground hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
                   />
                 }
               >
                 {agentId && <AgentMark id={agentId} size="xs" />}
-                {agentId ? agentName(agentId) : "Choose an agent"}
+                <span className="truncate">
+                  {agentId ? agentName(agentId) : "Choose an agent"}
+                </span>
                 <ChevronDownIcon className="size-3.5 text-faint" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" side="top">
@@ -692,7 +744,6 @@ export function Composer({
               {agentName(agentId)}
             </span>
           ) : null}
-          <span className="flex-1" />
           {onPickModel &&
             models &&
             models.length > 0 &&
@@ -701,126 +752,145 @@ export function Composer({
             !queues && (
               <ModelMenu model={model} models={models} onPick={onPickModel} />
             )}
-          {onPickReasoningEffort && !voiceActive && !busy && !queues && (
-            <ReasoningMenu
-              value={reasoningEffort}
-              onPick={onPickReasoningEffort}
-            />
+          {advanced && (
+            <Popover>
+              <PopoverTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label="Advanced settings"
+                    title="Advanced settings"
+                    className="gap-1.5 px-2 text-muted-foreground"
+                  />
+                }
+              >
+                <SlidersHorizontalIcon />
+                <span className="hidden @[17rem]:inline">Advanced</span>
+                {customized && (
+                  <span
+                    className="size-1.5 rounded-full bg-primary"
+                    aria-label="Custom settings"
+                  />
+                )}
+              </PopoverTrigger>
+              <PopoverContent
+                side="top"
+                align="start"
+                sideOffset={8}
+                className="w-80 gap-0.5 rounded-xl p-2"
+              >
+                <PopoverTitle className="px-2.5 py-1.5 text-xs text-muted-foreground">
+                  Advanced settings
+                </PopoverTitle>
+                {onPickReasoningEffort && (
+                  <ReasoningMenu
+                    value={reasoningEffort}
+                    onPick={onPickReasoningEffort}
+                  />
+                )}
+                {onPickEffort && (
+                  <EffortMenu effort={effort} onPick={onPickEffort} />
+                )}
+                {(onPickAutonomy || onPickEnvironment) &&
+                  (onPickEffort || onPickReasoningEffort) && (
+                    <div className="mx-2 my-1 border-t" />
+                  )}
+                {onPickAutonomy && (
+                  <ReviewMenu choice={autonomy} onPick={onPickAutonomy} />
+                )}
+                {onPickEnvironment && (
+                  <EnvironmentMenu
+                    environment={environment}
+                    environments={environments ?? []}
+                    canDisableSandbox={canDisableSandbox}
+                    onPick={onPickEnvironment}
+                  />
+                )}
+              </PopoverContent>
+            </Popover>
           )}
-          {onPickEnvironment &&
-            environments &&
-            environments.length > 0 &&
-            !voiceActive &&
-            !busy &&
-            !queues && (
-              <EnvironmentMenu
-                environment={environment}
-                environments={environments}
-                onPick={onPickEnvironment}
-              />
+          <div
+            className={cn(
+              "ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5",
+              !voiceActive &&
+                canPickAgent &&
+                voiceAvailable &&
+                "@max-[28rem]:w-full @max-[28rem]:justify-between"
             )}
-          {onPickAccounts &&
-            availableAccounts &&
-            availableAccounts.length > 0 &&
-            !voiceActive &&
-            !busy &&
-            !queues && (
-              <AccountsMenu
-                selected={accounts}
-                accounts={availableAccounts}
-                onPick={onPickAccounts}
-              />
-            )}
-          {onPickAutonomy && !voiceActive && !busy && !queues && (
-            <ReviewMenu choice={autonomy} onPick={onPickAutonomy} />
-          )}
-          {onPickEffort && !voiceActive && !busy && !queues && (
-            <EffortMenu effort={effort} onPick={onPickEffort} />
-          )}
-          {voiceActive ? (
-            onVoiceSpeechToggle && (
+          >
+            {voiceActive ? (
+              onVoiceSpeechToggle && (
+                <Button
+                  size="icon-sm"
+                  variant={voiceSpeech ? "outline" : "ghost"}
+                  aria-pressed={Boolean(voiceSpeech)}
+                  aria-label="Speak background updates during this session"
+                  title={
+                    voiceSpeech
+                      ? "Silence background updates"
+                      : "Speak background updates during this session"
+                  }
+                  onClick={onVoiceSpeechToggle}
+                >
+                  {voiceSpeech ? <BellIcon /> : <BellOffIcon />}
+                </Button>
+              )
+            ) : blockedReason ? (
+              <span role="status" className="text-muted-foreground">
+                {blockedReason}
+              </span>
+            ) : queues ? (
+              <span className="hidden sm:inline">
+                {name} reads a message you send now at its next step
+              </span>
+            ) : null}
+            {voiceActive && onVoiceMuteToggle && (
               <Button
                 size="icon-sm"
-                variant={voiceSpeech ? "outline" : "ghost"}
-                aria-pressed={Boolean(voiceSpeech)}
-                aria-label="Speak background updates during this session"
-                title={
-                  voiceSpeech
-                    ? "Silence background updates"
-                    : "Speak background updates during this session"
-                }
-                onClick={onVoiceSpeechToggle}
+                variant={voiceMuted ? "destructive" : "outline"}
+                aria-label={voiceMuted ? "Unmute" : "Mute"}
+                onClick={onVoiceMuteToggle}
               >
-                {voiceSpeech ? <BellIcon /> : <BellOffIcon />}
+                {voiceMuted ? <MicOffIcon /> : <MicIcon />}
               </Button>
-            )
-          ) : blockedReason ? (
-            <span role="status" className="text-muted-foreground">
-              {blockedReason}
-            </span>
-          ) : queues ? (
-            <span className="hidden sm:inline">
-              {name} reads a message you send now at its next step
-            </span>
-          ) : null}
-          {voiceActive && onVoiceMuteToggle && (
-            <Button
-              size="icon-sm"
-              variant={voiceMuted ? "destructive" : "outline"}
-              aria-label={voiceMuted ? "Unmute" : "Mute"}
-              onClick={onVoiceMuteToggle}
-            >
-              {voiceMuted ? <MicOffIcon /> : <MicIcon />}
-            </Button>
-          )}
-          {voiceActive && onVoiceToggle && (
-            <Button
-              size="icon-sm"
-              variant="destructive"
-              aria-label="End live voice"
-              onClick={onVoiceToggle}
-            >
-              <XIcon />
-            </Button>
-          )}
-          {!voiceActive && voiceAvailable && onVoiceToggle && (
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Start live voice"
-              disabled={!agentId || Boolean(blockedReason)}
-              onClick={onVoiceToggle}
-            >
-              <AudioLinesIcon />
-            </Button>
-          )}
-          {onStop && (
-            <Button
-              size="icon-sm"
-              variant={queues ? "outline" : "default"}
-              aria-label={stopping ? "Stopping" : "Stop"}
-              disabled={stopping}
-              onClick={onStop}
-              className="rounded-xl"
-            >
-              {stopping ? <Spinner className="size-3.5" /> : <SquareIcon />}
-            </Button>
-          )}
-          {(!onStop || queues || voiceActive) && (
-            <Button
-              size="icon-sm"
-              aria-label="Send"
-              disabled={!canSend}
-              onClick={onSend}
-              className="rounded-xl"
-            >
-              {(!voiceActive && busy) || blockedReason ? (
-                <Spinner className="size-3.5" />
-              ) : (
-                <ArrowUpIcon />
-              )}
-            </Button>
-          )}
+            )}
+            {(voiceActive || voiceAvailable) && onVoiceToggle && (
+              <ChatMode
+                active={voiceActive}
+                disabled={!agentId || Boolean(blockedReason) || busy || queues}
+                toggle={onVoiceToggle}
+                focus={() => ref.current?.focus()}
+              />
+            )}
+            {onStop && (
+              <Button
+                size="icon-sm"
+                variant={queues ? "outline" : "default"}
+                aria-label={stopping ? "Stopping" : "Stop"}
+                disabled={stopping}
+                onClick={onStop}
+                className="rounded-xl"
+              >
+                {stopping ? <Spinner className="size-3.5" /> : <SquareIcon />}
+              </Button>
+            )}
+            {(!onStop || queues || voiceActive) && (
+              <Button
+                size="icon-sm"
+                aria-label="Send"
+                disabled={!canSend}
+                onClick={onSend}
+                className="rounded-xl"
+              >
+                {(!voiceActive && busy) || blockedReason ? (
+                  <Spinner className="size-3.5" />
+                ) : (
+                  <ArrowUpIcon />
+                )}
+              </Button>
+            )}
+          </div>
         </div>
       </div>
     </div>

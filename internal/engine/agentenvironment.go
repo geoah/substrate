@@ -40,7 +40,7 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 			if parent, ok := sp.props[threadRelPare]; ok && (sp.existing == nil || !jsonEqual(parent, sp.existing.Props[threadRelPare])) {
 				return fmt.Errorf("%w: only the agent loop sets a conversation's parent", substrate.ErrForbidden)
 			}
-			for _, field := range []string{"modelRecord", "defaultModelRecord", "reasoningEffort", "environment", "accounts", "handedOffFrom"} {
+			for _, field := range []string{"modelRecord", "defaultModelRecord", "reasoningEffort", "environment", "sandboxDisabled", "accounts", "handedOffFrom"} {
 				if val, ok := sp.props[field]; ok && (sp.existing == nil || !jsonEqual(val, sp.existing.Props[field])) {
 					return fmt.Errorf("%w: only the agent loop sets a conversation's %s", substrate.ErrForbidden, field)
 				}
@@ -500,4 +500,24 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 		_, err = t.put(substrate.PutInput{Kind: vocabulary.KindLLMTask, ID: tid, Properties: props})
 		return err
 	})
+}
+
+// @ cannot start a record ID. Both MCP discovery and dispatch already
+// restrict a nonempty selection to the matching sandbox, so no sandbox
+// can match this selection. Never write the sentinel into a reference.
+const noSandbox = "@none"
+
+func threadEnvironment(row *erow) string {
+	if row.Props["sandboxDisabled"] == true {
+		return noSandbox
+	}
+	return propRefID(row.Props["environment"])
+}
+
+func pinEnvironment(props map[string]any, env string) {
+	if env == noSandbox {
+		props["sandboxDisabled"] = true
+	} else if env != "" {
+		props["environment"] = env
+	}
 }

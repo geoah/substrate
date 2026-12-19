@@ -332,7 +332,8 @@ type ChatInput struct {
 	// ReasoningEffort overrides params.reasoningEffort for this turn and is
 	// carried forward on the thread.
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
-	// Environment names an optional llm/environment id to bind to a new chat thread.
+	// Environment pins one llm/environment id, "@none" excludes sandboxes,
+	// and omission keeps the agent's grants.
 	Environment string `json:"environment,omitempty"`
 	// Accounts optionally restricts a new chat thread to specific first-party
 	// provider account record paths (<kind>/<id>).

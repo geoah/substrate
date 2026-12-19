@@ -932,7 +932,7 @@ export interface ChatRequest {
   model?: string
   /** Pin the reasoning effort for the session (`CHAT_SESSION_CONFIG_REVISION`). */
   reasoningEffort?: string
-  /** Pin one llm/environment record (plus its paired sandbox mcpserver) for the session. */
+  /** Pin one granted sandbox or use @none to exclude all sandbox tools. */
   environment?: string
   /** Allowlist of connected provider account paths (`<kind>/<id>`) for the session. */
   accounts?: string[]

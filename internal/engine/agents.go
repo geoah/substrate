@@ -611,7 +611,7 @@ func (ds *dataset) sentMessage(ctx context.Context, actor substrate.Actor, ag *v
 		if in.Model != propString(trow, "modelRecord") {
 			return taken("was sent with another model")
 		}
-		if in.Environment != propRefID(trow.Props["environment"]) {
+		if in.Environment != threadEnvironment(trow) {
 			return taken("was sent with another environment")
 		}
 		if !slices.Equal(normalizeAccounts(in.Accounts), normalizeAccounts(anyStrings(trow.Props["accounts"]))) {
@@ -627,7 +627,7 @@ func (ds *dataset) sentMessage(ctx context.Context, actor substrate.Actor, ag *v
 		if in.Model != "" && in.Model != propString(trow, "modelRecord") {
 			return taken("was sent with another model")
 		}
-		if in.Environment != "" && in.Environment != propRefID(trow.Props["environment"]) {
+		if in.Environment != "" && in.Environment != threadEnvironment(trow) {
 			return taken("was sent with another environment")
 		}
 		if len(in.Accounts) > 0 && !slices.Equal(normalizeAccounts(in.Accounts), normalizeAccounts(anyStrings(trow.Props["accounts"]))) {
@@ -675,7 +675,7 @@ func (ds *dataset) validateSessionChat(ctx context.Context, actor substrate.Acto
 			return nil, err
 		}
 	}
-	if in.Environment != "" {
+	if in.Environment != "" && in.Environment != noSandbox {
 		if !vocabulary.ValidID(in.Environment) {
 			return nil, fmt.Errorf("%w: environment %q is not a valid id", substrate.ErrValidation, in.Environment)
 		}

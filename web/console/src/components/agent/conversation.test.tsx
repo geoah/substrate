@@ -356,6 +356,7 @@ describe("Conversation", () => {
     agentsRevision = 11
     stubRows([])
     mount()
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
     fireEvent.click(
       screen.getByRole("button", { name: /Tool review for this chat, Default/ })
     )
@@ -390,11 +391,13 @@ describe("Conversation", () => {
     agentsRevision = 9
     stubRows([])
     mount()
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
     fireEvent.click(screen.getByRole("button", { name: /Default effort/ }))
     fireEvent.click(await screen.findByRole("menuitemradio", { name: /^Low/ }))
     type("Find my notes")
     fireEvent.click(screen.getByRole("button", { name: "Send" }))
     act(() => calls[0].onError?.(new ApiError("conflict", "busy", 409)))
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
     expect(screen.getByRole("button", { name: /Low effort/ })).toBeTruthy()
     fireEvent.click(screen.getByRole("button", { name: "Send" }))
     expect(calls[1].effort).toBe("low")
@@ -1523,6 +1526,7 @@ describe("a send the server did not answer", () => {
     agentsRevision = 9
     stubRows([])
     mount()
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
     fireEvent.click(screen.getByRole("button", { name: /Default effort/ }))
     fireEvent.click(await screen.findByRole("menuitemradio", { name: /^High/ }))
     expect(screen.getByRole("button", { name: /High effort/ })).toBeTruthy()
@@ -1535,7 +1539,9 @@ describe("a send the server did not answer", () => {
       expect(calls[n - 1].effort).toBe("high")
       act(() => lost())
     }
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
     expect(screen.getByRole("button", { name: /Default effort/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
     fireEvent.click(await screen.findByRole("button", { name: "Send again" }))
     expect(calls.at(-1)).toMatchObject({
       messageId: calls[0].messageId,
@@ -2748,7 +2754,7 @@ describe("session configuration (revision 12)", () => {
     })
   }
 
-  it("forwards session model, reasoning, environment, accounts, and handoff, unblocking keyless agents and keeping retries identical", async () => {
+  it("forwards session model, reasoning, environment and handoff without an account filter, unblocking keyless agents and keeping retries identical", async () => {
     agentsRevision = 12
     stubSessionApis()
     const client = new QueryClient({
@@ -2795,6 +2801,7 @@ describe("session configuration (revision 12)", () => {
       screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled
     ).toBe(false)
 
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
     fireEvent.click(
       screen.getByRole("button", { name: /Reasoning effort for this session/i })
     )
@@ -2810,14 +2817,10 @@ describe("session configuration (revision 12)", () => {
       await screen.findByRole("menuitemradio", { name: /Worker A/i })
     )
 
-    await screen.findByRole("button", { name: /Accounts for this session/i })
-    fireEvent.click(
-      screen.getByRole("button", { name: /Accounts for this session/i })
-    )
-    fireEvent.click(
-      await screen.findByRole("menuitemcheckbox", { name: /work-gh/i })
-    )
-
+    expect(
+      screen.queryByRole("button", { name: /Accounts for this session/i })
+    ).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
     fireEvent.click(screen.getByRole("button", { name: "Send" }))
     await waitFor(() => expect(calls).toHaveLength(1))
     expect(calls[0]).toMatchObject({
@@ -2826,11 +2829,11 @@ describe("session configuration (revision 12)", () => {
       model: "m-sonnet",
       reasoningEffort: "high",
       environment: "env-a",
-      accounts: ["providers.substrate.reamde.dev/github/account/gh-1"],
       handoffFrom: "t-prev",
     })
 
-    // Stream fails before thread arrives -> retry keeps all five session fields.
+    expect(calls[0].accounts).toBeUndefined()
+    // Stream fails before thread arrives. Retry keeps the selected settings.
     act(() => {
       calls[0].onError?.(new TransportError("connection dropped"))
     })
@@ -2840,7 +2843,6 @@ describe("session configuration (revision 12)", () => {
       model: "m-sonnet",
       reasoningEffort: "high",
       environment: "env-a",
-      accounts: ["providers.substrate.reamde.dev/github/account/gh-1"],
       handoffFrom: "t-prev",
     })
 

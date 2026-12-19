@@ -1313,6 +1313,15 @@ func (ds *dataset) resolveOrCreateVoiceThread(ctx context.Context, actor substra
 	var threadID string
 	var resumed bool
 
+	if req.Environment != "" {
+		if req.ThreadID != "" {
+			return "", false, fmt.Errorf("%w: a voice session keeps the thread environment", substrate.ErrValidation)
+		}
+		if _, err := ds.validateSessionChat(ctx, actor, ag, substrate.ChatInput{Environment: req.Environment}); err != nil {
+			return "", false, err
+		}
+		req.NewThread = true
+	}
 	switch {
 	case req.ThreadID != "":
 		if err := ds.mayContinue(ctx, actor, req.ThreadID, false); err != nil {
@@ -1403,7 +1412,7 @@ func (ds *dataset) resolveOrCreateVoiceThread(ctx context.Context, actor substra
 	// New thread: preserve the agent's own primary text provider/model so
 	// subsequent typed turns on the same thread run on the text model (e.g.
 	// claude-opus-5-5), not the realtime audio model.
-	primaryProv, primaryModel := ds.resolvePrimaryProviderModel(ctx, ag, vcfg)
+	primaryProv, primaryModel, pin := ds.resolvePrimaryProviderModel(ctx, ag, vcfg)
 	id, err := newID()
 	if err != nil {
 		return "", false, err
@@ -1423,6 +1432,10 @@ func (ds *dataset) resolveOrCreateVoiceThread(ctx context.Context, actor substra
 	}
 	if substrate.IsPerson(actor) || (substrate.IsAppActor(actor) && substrate.PrincipalFrom(ctx) != "") {
 		newProps["voiceDate"] = voiceDate
+	}
+	pinEnvironment(newProps, req.Environment)
+	if pin != "" {
+		newProps["defaultModelRecord"] = pin
 	}
 	err = ds.runRecordTx(ctx, substrate.Actor(ag.Actor()), exemptConversation, func(t *txn) error {
 		_, err := t.put(substrate.PutInput{
@@ -1533,17 +1546,17 @@ func (ds *dataset) threadHasAppToken(ctx context.Context, held storedHolders) (b
 	return false, nil
 }
 
-func (ds *dataset) resolvePrimaryProviderModel(ctx context.Context, ag *vocabulary.Agent, vcfg resolvedVoiceConfig) (string, string) {
+func (ds *dataset) resolvePrimaryProviderModel(ctx context.Context, ag *vocabulary.Agent, vcfg resolvedVoiceConfig) (string, string, string) {
 	if pc, model, err := ds.resolveAgentProvider(ctx, ag, ""); err == nil && pc != nil && model != "" {
-		return pc.id, model
+		return pc.id, model, pc.defaultModelRecord
 	}
 	if ag.Provider != "" && ag.Model != "" {
-		return ag.Provider, ag.Model
+		return ag.Provider, ag.Model, ""
 	}
 	if len(ag.Models) > 0 && ag.ProviderInput != "" {
-		return vcfg.providerID, ag.Models[0]
+		return vcfg.providerID, ag.Models[0], ""
 	}
-	return vcfg.providerID, vcfg.model
+	return vcfg.providerID, vcfg.model, ""
 }
 
 func (ds *dataset) loadVoiceHistory(ctx context.Context, threadID string) ([]live.HistoryTurn, error) {

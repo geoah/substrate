@@ -2547,6 +2547,14 @@ sub-agents, host calls, and approvals), while `reasoningEffort` may be changed
 between idle turns. In the console, open threads can also trigger **Continue
 with agent** to hand context off into a new session.
 
+Starting at `agents` revision 16, `environment: "@none"` excludes sandbox
+tools for the entire chat. Omission keeps all granted sandboxes available.
+The console offers these choices in **Advanced → Environment**. The same
+selection applies when starting in Voice. Returning to Chat keeps the thread.
+The account allowlist remains available through the API. It limits the
+connected accounts available to provider functions and workspace GitHub
+actions within the agent’s existing grants.
+
 ### Durable workspace watches
 
 Starting at `agents` revision 13, background sandbox checks
