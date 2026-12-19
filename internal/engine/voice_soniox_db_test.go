@@ -137,33 +137,33 @@ func TestVoiceSonioxOmnioConfigOverrideAndSession(t *testing.T) {
 		}
 	}
 
-	// Create llm/agentvoice override for moss.
+	// Create llm/agentoverride override for moss.
 	mossRef := vocabulary.RecordPath(agentKind, mossID)
 	sonioxRef := vocabulary.RecordPath(providerKind, "soniox")
 	created, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
-		Kind: vocabulary.KindLLMAgentVoice,
+		Kind: vocabulary.KindLLMAgentOverride,
 		Properties: map[string]any{
-			"agent":    map[string]any{vocabulary.ReferenceValueKey: mossRef},
-			"provider": map[string]any{vocabulary.ReferenceValueKey: sonioxRef},
-			"model":    "omnio-v1",
-			"voice":    "Emma",
-			"mode":     "dualbrain",
+			"agent":         map[string]any{vocabulary.ReferenceValueKey: mossRef},
+			"voiceProvider": map[string]any{vocabulary.ReferenceValueKey: sonioxRef},
+			"voiceModel":    "omnio-v1",
+			"voice":         "Emma",
+			"voiceMode":     "dualbrain",
 		},
 	})
 	if err != nil {
-		t.Fatalf("put llm/agentvoice: %v", err)
+		t.Fatalf("put llm/agentoverride: %v", err)
 	}
 
 	// Second override for the same agent must fail with ErrConflict.
 	_, dupErr := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
-		Kind: vocabulary.KindLLMAgentVoice,
+		Kind: vocabulary.KindLLMAgentOverride,
 		Properties: map[string]any{
 			"agent": map[string]any{vocabulary.ReferenceValueKey: mossRef},
 			"voice": "Aoede",
 		},
 	})
 	if !errors.Is(dupErr, substrate.ErrConflict) {
-		t.Fatalf("duplicate agentvoice err = %v, want ErrConflict", dupErr)
+		t.Fatalf("duplicate agentoverride err = %v, want ErrConflict", dupErr)
 	}
 
 	// Capabilities now reflect override on moss.
@@ -266,8 +266,8 @@ func TestVoiceSonioxOmnioConfigOverrideAndSession(t *testing.T) {
 	}
 
 	// Removing override restores default Gemini capability.
-	if _, err := ds.Delete(ctx, substrate.ActorPerson, vocabulary.KindLLMAgentVoice, created.ID, substrate.DeleteInput{}); err != nil {
-		t.Fatalf("delete agentvoice: %v", err)
+	if _, err := ds.Delete(ctx, substrate.ActorPerson, vocabulary.KindLLMAgentOverride, created.ID, substrate.DeleteInput{}); err != nil {
+		t.Fatalf("delete agentoverride: %v", err)
 	}
 	caps, err = ds.VoiceCapabilities(ctx)
 	if err != nil {

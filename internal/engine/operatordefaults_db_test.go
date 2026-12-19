@@ -494,7 +494,7 @@ func TestOnTheOperatorsKeyTheOwnersBudgetReplacesTheDeclaredCap(t *testing.T) {
 	}
 
 	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
-		Kind: vocabulary.KindLLMAgentBudget,
+		Kind: vocabulary.KindLLMAgentOverride,
 		Properties: map[string]any{
 			"agent":            map[string]any{vocabulary.ReferenceValueKey: vocabulary.RecordPath(kindAgent, frugal+"/penny")},
 			"spendCentsPerDay": 500,

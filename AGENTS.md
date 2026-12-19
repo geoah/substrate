@@ -274,8 +274,8 @@ one thread
 ([0313](docs/decisions/0313-how-far-a-person-has-read-a-thread-is-a-record-of-their-own-and-its-position-only-moves-forward.md)),
 `memory`, the owner's
 standing facts an agent pins, `instruction`, the owner's standing
-direction to one agent, and `agentbudget`, the owner's override of one
-agent's budgets), out of core so core is not
+direction to one agent, and `agentoverride`, the owner’s settings for one
+agent’s chat model, voice and budgets), out of core so core is not
 everything ([0077](docs/decisions/0077-the-llm-kinds-live-in-their-own-seeded-package.md));
 the `agent` kind stays core's, because a manifest document is a record of a
 core kind whatever package it describes. Creation also writes three keyless

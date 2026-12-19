@@ -1,18 +1,4 @@
-# The owner's override of one agent's budgets (decision record 0314). An
-# agent declares its budgets in `budgets`, and a shipped or published
-# agent's declaration is one no token may write, so this record is how the
-# owner changes them. Each property it sets replaces the declared one of the
-# same name, on whichever key the agent's runs go; one it leaves out keeps
-# the declared value. One live record per agent: the write of a second is
-# refused, so the record the owner reads is the one that holds.
-#
-# Only the numeric limits of `budgets` belong here. What an agent may read,
-# write or call, its prompt and its provider each have their own door, and
-# none is reachable through this record.
-#
-# INTERNAL: a glob in an agent's writes never reaches it, so an agent that
-# writes `*` cannot raise its own budgets; only a grant that names this kind
-# does.
+# Kept for replay. The engine migrates live records to agentoverride.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/llm/agentbudget

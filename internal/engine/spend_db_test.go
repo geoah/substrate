@@ -178,18 +178,18 @@ func putAgentBudget(t *testing.T, ds *dataset, agent string, cents int) string {
 	return rec.ID
 }
 
-// agentBudgetInput is a create of an llm/agentbudget naming one agent of
+// agentBudgetInput is a create of an llm/agentoverride naming one agent of
 // spendPackage, with props beside the reference.
 func agentBudgetInput(agent string, props map[string]any) substrate.PutInput {
 	props["agent"] = map[string]any{vocabulary.ReferenceValueKey: vocabulary.RecordPath(kindAgent, spendPackage+"/"+agent)}
-	return substrate.PutInput{Kind: vocabulary.KindLLMAgentBudget, Properties: props}
+	return substrate.PutInput{Kind: vocabulary.KindLLMAgentOverride, Properties: props}
 }
 
 // heldAtOwnersCap is the hold an agent of spendPackage reads at the cap the
-// owner's llm/agentbudget id sets.
+// owner's llm/agentoverride id sets.
 func heldAtOwnersCap(agent, id string, spent, capCents int) string {
 	return fmt.Sprintf("spend cap reached: agent %s/%s spent %d of its %d cents in the last 24 hours (%s %s)",
-		spendPackage, agent, spent, capCents, vocabulary.KindLLMAgentBudget, id)
+		spendPackage, agent, spent, capCents, vocabulary.KindLLMAgentOverride, id)
 }
 
 // The owner's override of an agent's budgets replaces the cap the agent
@@ -221,7 +221,7 @@ func TestAnOwnersAgentBudgetReplacesTheDeclaredCap(t *testing.T) {
 	}
 	held("capped", heldAtOwnersCap("capped", lowered, 100, 50))
 
-	if _, err := ds.Delete(ctx, substrate.ActorPerson, vocabulary.KindLLMAgentBudget, raised, substrate.DeleteInput{}); err != nil {
+	if _, err := ds.Delete(ctx, substrate.ActorPerson, vocabulary.KindLLMAgentOverride, raised, substrate.DeleteInput{}); err != nil {
 		t.Fatal(err)
 	}
 	held("zero", heldAt("zero", 100, 0))
@@ -244,10 +244,10 @@ func TestAnAgentHasOneBudgetOverride(t *testing.T) {
 	}
 
 	_, err = ds.Put(ctx, substrate.ActorPerson, agentBudgetInput("zero", map[string]any{"spendCentsPerDay": 500}))
-	if !errors.Is(err, substrate.ErrConflict) || !strings.Contains(err.Error(), vocabulary.RecordPath(vocabulary.KindLLMAgentBudget, bare.ID)) {
+	if !errors.Is(err, substrate.ErrConflict) || !strings.Contains(err.Error(), vocabulary.RecordPath(vocabulary.KindLLMAgentOverride, bare.ID)) {
 		t.Fatalf("a second override of one agent = %v, want a conflict naming the first", err)
 	}
-	mustPatchInternal(t, ds, vocabulary.KindLLMAgentBudget, bare.ID, map[string]any{"spendCentsPerDay": 0})
+	mustPatchInternal(t, ds, vocabulary.KindLLMAgentOverride, bare.ID, map[string]any{"spendCentsPerDay": 0})
 	_, err = ds.CallAgent(ctx, spendPackage+"/zero", "go")
 	if want := heldAtOwnersCap("zero", bare.ID, 0, 0); !errors.Is(err, errSpendHeld) || !strings.HasSuffix(err.Error(), want) {
 		t.Fatalf("after the override changed in place: %v, want %q", err, want)
@@ -261,14 +261,14 @@ func TestAnAgentHasOneBudgetOverride(t *testing.T) {
 	// A patch that moves another agent's override onto this one is held as
 	// a second create is.
 	other := putAgentBudget(t, ds, "capped", 400)
-	_, err = ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindLLMAgentBudget, other, substrate.PatchInput{Properties: map[string]any{
+	_, err = ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindLLMAgentOverride, other, substrate.PatchInput{Properties: map[string]any{
 		"agent": map[string]any{vocabulary.ReferenceValueKey: vocabulary.RecordPath(kindAgent, spendPackage+"/zero")},
 	}})
 	if !errors.Is(err, substrate.ErrConflict) {
 		t.Fatalf("moving an override onto an agent that has one = %v, want a conflict", err)
 	}
 
-	if _, err := ds.Delete(ctx, substrate.ActorPerson, vocabulary.KindLLMAgentBudget, bare.ID, substrate.DeleteInput{}); err != nil {
+	if _, err := ds.Delete(ctx, substrate.ActorPerson, vocabulary.KindLLMAgentOverride, bare.ID, substrate.DeleteInput{}); err != nil {
 		t.Fatal(err)
 	}
 	putAgentBudget(t, ds, "zero", 300)
@@ -321,7 +321,7 @@ func TestAnOwnersBudgetNamesALocalAgentByEitherSpelling(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
-		Kind: vocabulary.KindLLMAgentBudget,
+		Kind: vocabulary.KindLLMAgentOverride,
 		Properties: map[string]any{
 			"agent":            map[string]any{vocabulary.ReferenceValueKey: vocabulary.RecordPath(kindAgent, pkg+"/penny")},
 			"spendCentsPerDay": 0,
@@ -331,13 +331,13 @@ func TestAnOwnersBudgetNamesALocalAgentByEitherSpelling(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := fmt.Sprintf("spend cap reached: agent ~/budgeted/penny spent 0 of its 0 cents in the last 24 hours (%s %s)",
-		vocabulary.KindLLMAgentBudget, rec.ID)
+		vocabulary.KindLLMAgentOverride, rec.ID)
 	_, err = ds.CallAgent(ctx, "~/budgeted/penny", "go")
 	if !errors.Is(err, errSpendHeld) || !strings.HasSuffix(err.Error(), want) {
 		t.Fatalf("a local agent under an override written with the full name: %v, want %q", err, want)
 	}
 	_, err = ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
-		Kind: vocabulary.KindLLMAgentBudget,
+		Kind: vocabulary.KindLLMAgentOverride,
 		Properties: map[string]any{
 			"agent":            map[string]any{vocabulary.ReferenceValueKey: vocabulary.RecordPath(kindAgent, "~/budgeted/penny")},
 			"spendCentsPerDay": 500,

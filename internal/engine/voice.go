@@ -1630,20 +1630,11 @@ func (ds *dataset) resolveVoiceLocation(ctx context.Context, tz string) (*time.L
 
 func (ds *dataset) checkAgentVoiceMinutesLimit(ctx context.Context, ag *vocabulary.Agent) error {
 	agentPath := vocabulary.RecordPath(kindAgent, ag.Identity())
-	var raw []byte
-	err := ds.db.QueryRowContext(ctx, `
-		SELECT props FROM records
-		 WHERE kind = $1 AND deleted_at IS NULL AND props->$2->>$3 = $4
-		 ORDER BY id LIMIT 1`,
-		vocabulary.KindLLMAgentBudget, propAgentBudgetAgent, vocabulary.ReferenceValueKey, agentPath).Scan(&raw)
-	if err != nil {
-		return nil
+	row, err := ds.agentOverride(ctx, ag.Identity())
+	if err != nil || row == nil {
+		return err
 	}
-	var props map[string]any
-	if err := json.Unmarshal(raw, &props); err != nil {
-		return nil
-	}
-	limitMin := voiceAnyInt(props["voiceMinutesPerDay"])
+	limitMin := voiceAnyInt(row.Props["voiceMinutesPerDay"])
 	if limitMin <= 0 {
 		return nil
 	}

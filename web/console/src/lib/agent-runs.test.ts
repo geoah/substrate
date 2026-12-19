@@ -564,7 +564,7 @@ describe("agent runs", () => {
         spendCentsPerDay: cents,
       }),
       id,
-      kind: "substrate.reamde.dev/llm/agentbudget",
+      kind: "substrate.reamde.dev/llm/agentoverride",
       deletedAt,
     })
     // The owner's cap replaces the declared one, raising or lowering it.
@@ -602,7 +602,7 @@ describe("agent runs", () => {
     const budget = (id: string, cents?: number): SubstrateRecord => ({
       ...rec(cents === undefined ? {} : { spendCentsPerDay: cents }),
       id,
-      kind: "substrate.reamde.dev/llm/agentbudget",
+      kind: "substrate.reamde.dev/llm/agentoverride",
     })
     // The lowest cap, the lower id on a tie, whatever order the page has.
     expect(

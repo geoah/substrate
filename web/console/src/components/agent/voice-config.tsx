@@ -1,6 +1,6 @@
 /** One agent's live voice configuration on its page: shows which live
  * provider, model, voice, and dual-brain/direct mode it uses for real-time
- * speech, and lets the owner switch them via an `llm/agentvoice` override
+ * speech, and lets the owner switch them via an `llm/agentoverride` override
  * without modifying the shipped agent declaration. */
 
 import { useState } from "react"
@@ -19,9 +19,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { providerName } from "@/lib/agent-chat"
 import {
-  agentVoiceQueryOptions,
-  removeAgentVoice,
-  saveAgentVoice,
+  agentOverrideQueryOptions,
+  saveAgentOverride,
   voiceCapabilitiesQueryOptions,
 } from "@/lib/api/agents"
 import { readReference, type SubstrateRecord } from "@/lib/api/types"
@@ -48,7 +47,7 @@ function wireLabel(wire: string | undefined): string {
 }
 
 function providerIdFromRecord(record: SubstrateRecord | undefined): string {
-  const path = readReference(record?.properties.provider)?.path
+  const path = readReference(record?.properties.voiceProvider)?.path
   if (!path) return ""
   const prefix = `${LLM_PACKAGE}/provider/`
   return path.startsWith(prefix) ? path.slice(prefix.length) : path
@@ -60,6 +59,12 @@ function stringProp(
 ): string {
   const val = obj?.[key]
   return typeof val === "string" ? val.trim() : ""
+}
+
+function hasVoiceOverride(record: SubstrateRecord | undefined) {
+  return ["voiceProvider", "voiceModel", "voice", "voiceMode"].some(
+    (key) => record?.properties[key] != null
+  )
 }
 
 function heldVoiceOverride(
@@ -78,7 +83,7 @@ export function AgentVoiceConfig({
   name: string
   declared: Record<string, unknown>
 }) {
-  const overrideQuery = useQuery(agentVoiceQueryOptions(agentId))
+  const overrideQuery = useQuery(agentOverrideQueryOptions(agentId))
   const capsQuery = useQuery(voiceCapabilitiesQueryOptions())
   const [editing, setEditing] = useState(false)
 
@@ -94,9 +99,9 @@ export function AgentVoiceConfig({
     stringProp(declared, "mode") === "direct" ? "direct" : "dualbrain"
 
   const heldProvider = providerIdFromRecord(held)
-  const heldModel = stringProp(held?.properties, "model")
+  const heldModel = stringProp(held?.properties, "voiceModel")
   const heldVoice = stringProp(held?.properties, "voice")
-  const heldModeRaw = stringProp(held?.properties, "mode")
+  const heldModeRaw = stringProp(held?.properties, "voiceMode")
 
   const activeProvider = cap?.provider || heldProvider || declaredProvider
   const activeModel = cap?.model || heldModel || declaredModel
@@ -120,7 +125,11 @@ export function AgentVoiceConfig({
             <Button
               variant="outline"
               size="sm"
-              disabled={!overrideQuery.isSuccess || capsQuery.isPending}
+              disabled={
+                !overrideQuery.isSuccess ||
+                capsQuery.isPending ||
+                records.length > 1
+              }
               onClick={() => setEditing(true)}
             >
               Change
@@ -132,7 +141,6 @@ export function AgentVoiceConfig({
         <VoiceEditor
           agentId={agentId}
           name={name}
-          records={records}
           held={held}
           providers={providers}
           initialProvider={activeProvider}
@@ -189,7 +197,7 @@ export function AgentVoiceConfig({
       )}
       {!editing && (
         <div className="mt-2 flex flex-col gap-0.5 text-[12.5px] text-faint">
-          {held ? (
+          {hasVoiceOverride(held) ? (
             <p>
               Overridden by you for live voice chats, replacing what the agent
               declares.
@@ -199,8 +207,8 @@ export function AgentVoiceConfig({
           )}
           {records.length > 1 && (
             <p>
-              {records.length} voice overrides name this agent; saving or
-              resetting cleans up duplicates.
+              {records.length} overrides name this agent. Resolve duplicate
+              records before editing.
             </p>
           )}
         </div>
@@ -212,7 +220,6 @@ export function AgentVoiceConfig({
 function VoiceEditor({
   agentId,
   name,
-  records,
   held,
   providers,
   initialProvider,
@@ -223,7 +230,6 @@ function VoiceEditor({
 }: {
   agentId: string
   name: string
-  records: readonly SubstrateRecord[]
   held: SubstrateRecord | undefined
   providers: readonly VoiceProviderCapability[]
   initialProvider: string
@@ -249,7 +255,7 @@ function VoiceEditor({
   const reread = async () => {
     await Promise.all([
       queryClient.invalidateQueries({
-        queryKey: agentVoiceQueryOptions(agentId).queryKey,
+        queryKey: agentOverrideQueryOptions(agentId).queryKey,
       }),
       queryClient.invalidateQueries({
         queryKey: voiceCapabilitiesQueryOptions().queryKey,
@@ -259,17 +265,12 @@ function VoiceEditor({
 
   const save = useMutation({
     mutationFn: () =>
-      saveAgentVoice(
-        agentId,
-        {
-          provider: provider.trim(),
-          model: model.trim() || null,
-          voice: voice.trim() || null,
-          mode,
-        },
-        held,
-        records.filter((r) => r !== held)
-      ),
+      saveAgentOverride(agentId, held, {
+        voiceProvider: { ref: `${LLM_PACKAGE}/provider/${provider.trim()}` },
+        voiceModel: model.trim() || null,
+        voice: voice.trim() || null,
+        voiceMode: mode,
+      }),
     onSuccess: () => {
       toast.add({
         type: "success",
@@ -289,7 +290,13 @@ function VoiceEditor({
   })
 
   const reset = useMutation({
-    mutationFn: () => removeAgentVoice(records),
+    mutationFn: () =>
+      saveAgentOverride(agentId, held, {
+        voiceProvider: null,
+        voiceModel: null,
+        voice: null,
+        voiceMode: null,
+      }),
     onSuccess: () => {
       toast.add({
         type: "success",
@@ -412,7 +419,7 @@ function VoiceEditor({
         >
           Cancel
         </Button>
-        {records.length > 0 && (
+        {hasVoiceOverride(held) && (
           <Button
             type="button"
             variant="ghost"

@@ -70,11 +70,12 @@ var controlKinds = map[string]ControlClass{
 	// An owner's override of an agent's budgets (decision 0314) stands in
 	// for a key of the agent's declaration, and raising it spends more:
 	// an admin's, as the declaration is.
-	KindLLMAgentBudget: ControlDeclarations,
-	KindLLMAgentModel:  ControlDeclarations,
-	KindLLMAgentVoice:  ControlDeclarations,
-	CoreKind("actor"):  ControlActors,
-	CoreKind("role"):   ControlRoles,
+	KindLLMAgentOverride: ControlDeclarations,
+	KindLLMAgentBudget:   ControlDeclarations,
+	KindLLMAgentModel:    ControlDeclarations,
+	KindLLMAgentVoice:    ControlDeclarations,
+	CoreKind("actor"):    ControlActors,
+	CoreKind("role"):     ControlRoles,
 }
 
 // ControlClassOf is the control class of a kind, "" for a kind that is no

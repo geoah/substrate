@@ -126,6 +126,7 @@ import {
   environmentsQueryOptions,
   fetchEarlierThreadMessages,
   grantsQueryOptions,
+  agentOverrideQueryOptions,
   llmModelsQueryOptions,
   MESSAGE_DURING_RUN_REVISION,
   newMessageId,
@@ -837,14 +838,25 @@ export function Conversation({
   const [minted, setMinted] = useState("")
   const current = thread || minted
 
+  const agentOverrides = useQuery({
+    ...agentOverrideQueryOptions(),
+    enabled: canConfigureSession,
+  })
   const sessionRunCtx = useMemo(
     () => ({
       models: modelsQuery.data?.records,
+      overrides: agentOverrides.data,
       rows: keys.rows,
       keyOf: keys.keyOf,
       resolves: keys.resolves,
     }),
-    [modelsQuery.data?.records, keys.rows, keys.keyOf, keys.resolves]
+    [
+      modelsQuery.data?.records,
+      agentOverrides.data,
+      keys.rows,
+      keys.keyOf,
+      keys.resolves,
+    ]
   )
   const modelOptions = useMemo(() => {
     if (!canConfigureSession) return []
@@ -2477,7 +2489,10 @@ export function Conversation({
               const pinnedModelId =
                 typeof threadRecord?.properties.modelRecord === "string"
                   ? threadRecord.properties.modelRecord
-                  : ""
+                  : typeof threadRecord?.properties.defaultModelRecord ===
+                      "string"
+                    ? threadRecord.properties.defaultModelRecord
+                    : ""
               const foundModel = pinnedModelId
                 ? modelsQuery.data?.records.find((r) => r.id === pinnedModelId)
                 : undefined

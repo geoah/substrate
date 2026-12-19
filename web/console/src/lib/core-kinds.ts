@@ -72,13 +72,8 @@ export const INSTRUCTION_KIND = `${LLM_PACKAGE}/instruction`
  * agent's `runsOn` names these (decision record 0242). */
 export const LLM_MODEL_KIND = `${LLM_PACKAGE}/model`
 
-/** The owner's override of one agent's budgets: each limit it sets replaces
- * the one the agent declares, one record per agent (decision record 0314). */
-export const AGENT_BUDGET_KIND = `${LLM_PACKAGE}/agentbudget`
-
-/** The owner's override of one agent's live voice settings: provider, model,
- * voice, mode, and proactivity, one record per agent. */
-export const AGENT_VOICE_KIND = `${LLM_PACKAGE}/agentvoice`
+/** Per-agent chat, voice and budget preferences for this repository. */
+export const AGENT_OVERRIDE_KIND = `${LLM_PACKAGE}/agentoverride`
 
 /** One sandbox execution environment record paired with its mcpserver row. */
 export const ENVIRONMENT_KIND = `${LLM_PACKAGE}/environment`

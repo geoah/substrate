@@ -20,10 +20,18 @@ type agentVoiceOverride struct {
 	mode     string
 }
 
-// Each repository may hold one voice and one model preference per agent.
+// A repository has one writer. Check the canonical agent after applying a
+// possible change of target, in the same transaction as the write.
 func (t *txn) guardAgentOverrideWrite(sp *applySpec) error {
 	kind := sp.ty.Identity
-	if kind != vocabulary.KindLLMAgentVoice && kind != vocabulary.KindLLMAgentModel {
+	switch kind {
+	case vocabulary.KindLLMAgentOverride:
+	case vocabulary.KindLLMAgentBudget, vocabulary.KindLLMAgentVoice, vocabulary.KindLLMAgentModel:
+		if !t.internal {
+			return fmt.Errorf("%w: %s has retired, use %s", substrate.ErrValidation, kind, vocabulary.KindLLMAgentOverride)
+		}
+		return nil
+	default:
 		return nil
 	}
 	path := referencePathOf(sp.props[propOverrideAgent])
@@ -50,15 +58,15 @@ func (t *txn) guardAgentOverrideWrite(sp *applySpec) error {
 }
 
 func (ds *dataset) loadAgentVoiceOverride(ctx context.Context, agentIdentity string) (agentVoiceOverride, error) {
-	row, err := ds.agentOverride(ctx, vocabulary.KindLLMAgentVoice, agentIdentity)
+	row, err := ds.agentOverride(ctx, agentIdentity)
 	if err != nil || row == nil {
 		return agentVoiceOverride{}, err
 	}
 	var ov agentVoiceOverride
-	ov.provider = vocabulary.ReferentID(row.Props["provider"], typeProvider)
-	ov.model, _ = row.Props["model"].(string)
+	ov.provider = vocabulary.ReferentID(row.Props["voiceProvider"], typeProvider)
+	ov.model, _ = row.Props["voiceModel"].(string)
 	ov.voice, _ = row.Props["voice"].(string)
-	ov.mode, _ = row.Props["mode"].(string)
+	ov.mode, _ = row.Props["voiceMode"].(string)
 	return ov, nil
 }
 
@@ -78,7 +86,8 @@ func (ds *dataset) queryOne(ctx context.Context, query string, args ...any) (*er
 	return row, rows.Err()
 }
 
-func (ds *dataset) agentOverride(ctx context.Context, kind, agentIdentity string) (*erow, error) {
+func (ds *dataset) agentOverride(ctx context.Context, agentIdentity string) (*erow, error) {
+	const kind = vocabulary.KindLLMAgentOverride
 	if _, err := ds.resolveType(kind); err != nil {
 		return nil, nil
 	}

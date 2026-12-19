@@ -541,7 +541,7 @@ func TestRepositoryAgentModel(t *testing.T) {
 	ctx := context.Background()
 	ds, fake, id := runsOnChatFixture(t)
 	putModelRecord(t, ds, "second:other", map[string]any{"provider": "second", "model": "other"})
-	pref := substrate.PutInput{Kind: vocabulary.KindLLMAgentModel, ID: "preferred", Properties: map[string]any{
+	pref := substrate.PutInput{Kind: vocabulary.KindLLMAgentOverride, ID: "preferred", Properties: map[string]any{
 		"agent": map[string]any{"ref": vocabulary.RecordPath(kindAgent, id)},
 		"model": map[string]any{"ref": vocabulary.RecordPath(typeModel, "second:other")},
 	}}

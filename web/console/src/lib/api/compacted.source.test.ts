@@ -110,7 +110,7 @@ const READERS: Record<string, Partial<Record<Used, Use[]>>> = {
       { by: "walkPages", why: "the llm/model records, read whole" },
       {
         by: "walkPages",
-        why: "an agent's llm/agentbudget or llm/agentvoice, read whole",
+        why: "an agent's llm/agentoverride, read whole",
       },
       {
         by: "startOverWhenRefused",

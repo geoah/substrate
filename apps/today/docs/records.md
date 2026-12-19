@@ -694,7 +694,7 @@ when it is spent its trigger is held and what was asked waits. So at this price 
 limits, is what a day spends at most: about forty checks. Of those the suggestions come first, and
 while the cap is spent the open tasks are asked about a handful of times, each task once
 ([above](#how-an-open-task-is-checked)). The first read of every open task takes two days under it,
-and a steady day fits. The owner raises or lowers the cap with an `llm/agentbudget`
+and a steady day fits. The owner raises or lowers the cap with an `llm/agentoverride`
 record for the checker ([the daily spend cap](../../../docs/agents.md#the-daily-spend-cap)). What the
 two sorts of check and the three sorts of batch each cost is counted off the preparation records.
 

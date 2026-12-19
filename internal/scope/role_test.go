@@ -123,7 +123,7 @@ func TestARetentionOverrideIsAControlKind(t *testing.T) {
 // declarations class (decision 0314): raising it spends more, so an editor's
 // glob does not reach it and an admin does.
 func TestAnAgentBudgetIsAControlKind(t *testing.T) {
-	ref := vocabulary.KindLLMAgentBudget
+	ref := vocabulary.KindLLMAgentOverride
 	if got := vocabulary.ControlClassOf(&vocabulary.Kind{Identity: ref}, false); got != vocabulary.ControlDeclarations {
 		t.Fatalf("the class of %s = %q, want %q", ref, got, vocabulary.ControlDeclarations)
 	}
