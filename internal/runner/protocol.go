@@ -9,11 +9,11 @@ import (
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
-// The invoke protocol (version 6), pinned so a later transport swap (Connect
+// The invoke protocol (version 10), pinned so a later transport swap (Connect
 // Describe/Invoke on a local socket) is mechanical — the frames below map
 // 1:1 onto RPCs and the host-call frames onto a bidirectional stream.
 //
-// Every parent→child request carries a monotonically increasing `reqId`;
+// Every parent→child request carries a distinct `reqId`;
 // every child→parent frame carries an explicit `kind` and echoes the request
 // id it belongs to. Anything else on the protocol stream — a missing kind, a
 // stale or mismatched reqId, an undecodable line — is a desync: the parent
@@ -64,6 +64,10 @@ import (
 //	child → parent   {"kind": "call", "reqId": N, "host": "units.convert"|"units.canonical"|"units.converts", "params": {...}}
 //	parent → child   {"kind": "reply", "reqId": N, "ok": true, "result": {...}} / {"kind": "reply", "reqId": N, "ok": false, "error": "...", "compacted": true?}
 //
+// Version 10 adds operator.request with no arguments. Only the server
+// knows whether this invocation holds a reservation. It chooses the exact
+// provider request from the original input and consumes the grant once.
+//
 // The three `units.*` calls answer from the repository's unit graph
 // (units.go): no grant gates them, and each charges one call.
 //
@@ -96,7 +100,7 @@ import (
 // built it, and one SDK shipping inside this binary cannot. hostpy_test.go is
 // what refuses them drifting, so the frames a reader trusts stay the frames
 // the child serves.
-const ProtocolVersion = 9
+const ProtocolVersion = 10
 
 // The invocation modes.
 const (

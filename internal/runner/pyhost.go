@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// The Python path: ONE process per installation, no exceptions. The process
+// Each Python process belongs to one installation. The process
 // runs host.py's protocol loop (register / describe / invoke, host-call frames,
 // more/resume, scrubbing) against exactly one body, materialized in a work dir
 // keyed by Spec.workID(): the full installation key, so two byte-identical
@@ -82,26 +82,8 @@ func (r *Runner) pythonProc(ctx context.Context, spec Spec) (*proc, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The register frame is also the verification: a syntax error or a failed
-	// module-level import surfaces to the caller, which is what lets schema
-	// admission refuse a body that cannot load.
-	bound := registerBound(spec)
-	rctx, cancel := context.WithTimeout(ctx, bound)
-	defer cancel()
-	resp, err := p.roundtrip(rctx, allowance{timeout: bound, until: time.Now().Add(bound)}, frame{Op: "register", ID: key, Source: spec.Source}, nil)
-	if err != nil {
-		p.kill()
-		if ctx.Err() != nil {
-			// The caller's context ended the roundtrip, not bound, so bound is
-			// not what was exceeded: the cause names what was (a cold Invoke's
-			// process start, or the invocation of the body that Called this one).
-			err = context.Cause(ctx)
-		}
-		return nil, fmt.Errorf("runner: python register: %w%s", err, p.stderrTail())
-	}
-	if !resp.OK {
-		p.kill()
-		return nil, fmt.Errorf("runner: python register: %s", resp.Error)
+	if err := p.registerPython(ctx, spec); err != nil {
+		return nil, err
 	}
 	r.mu.Lock()
 	if cur, ok := r.pys[key]; ok && cur.alive() {
@@ -118,6 +100,38 @@ func (r *Runner) pythonProc(ctx context.Context, spec Spec) (*proc, error) {
 	return p, nil
 }
 
+func (p *proc) registerPython(ctx context.Context, spec Spec) error {
+	// The register frame is also the verification: a syntax error or a failed
+	// module-level import surfaces to the caller, which is what lets schema
+	// admission refuse a body that cannot load.
+	bound := registerBound(spec)
+	rctx, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
+	resp, err := p.roundtrip(rctx, allowance{timeout: bound, until: time.Now().Add(bound)}, frame{Op: "register", ID: spec.Key(), Source: spec.Source}, nil)
+	if err != nil {
+		p.kill()
+		if ctx.Err() != nil {
+			// The caller's context ended the roundtrip, not bound, so bound is
+			// not what was exceeded: the cause names what was (a cold Invoke's
+			// process start, or the invocation of the body that Called this one).
+			err = context.Cause(ctx)
+		}
+		return fmt.Errorf("runner: python register: %w%s", err, p.stderrTail())
+	}
+	if !resp.OK {
+		p.kill()
+		return fmt.Errorf("runner: python register: %s", resp.Error)
+	}
+	return nil
+}
+
+// pythonFiles are immutable in a worker. Only the supervisor and uv write
+// them, and only before the first invocation starts.
+type pythonFiles struct {
+	work, interpreter, environment string
+	readExec                       []string
+}
+
 // startPython materializes the host script and shared modules for one
 // installation and launches its interpreter.
 //
@@ -128,6 +142,31 @@ func (r *Runner) pythonProc(ctx context.Context, spec Spec) (*proc, error) {
 // rename, mode 0o444), which stops an accident; what stops a hostile body is
 // the sandbox, which grants that body its own work dir and nothing else.
 func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
+	files, err := r.preparePython(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	tmpDir, err := scratch(files.work)
+	var p *proc
+	if err == nil {
+		p, err = r.launchPython(ctx, spec, files, files.work, tmpDir)
+	}
+	// A local process owns its fresh environment. In the worker the
+	// installation owns it until the last caller releases it on retirement.
+	if files.environment != "" {
+		if err != nil {
+			_ = os.RemoveAll(files.environment)
+		} else {
+			go func() {
+				<-p.waited
+				_ = os.RemoveAll(files.environment)
+			}()
+		}
+	}
+	return p, err
+}
+
+func (r *Runner) preparePython(ctx context.Context, spec Spec) (*pythonFiles, error) {
 	base, err := r.pyDir()
 	if err != nil {
 		return nil, err
@@ -137,13 +176,12 @@ func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 	if err := os.MkdirAll(modsDir, 0o755); err != nil {
 		return nil, err
 	}
-	tmpDir, err := scratch(work)
-	if err != nil {
-		return nil, err
+	hostSrc := hostPy
+	if r.worker && len(spec.Network) > 0 {
+		hostSrc = workerProxy + "\n" + hostSrc
 	}
-
 	hostFile := filepath.Join(work, "host.py")
-	if err := writeFileRO(hostFile, []byte(hostPy)); err != nil {
+	if err := writeFileRO(hostFile, []byte(hostSrc)); err != nil {
 		return nil, err
 	}
 	for name, src := range spec.pythonModules() {
@@ -170,8 +208,15 @@ func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 		interpreter = filepath.Join(venv, "bin", "python")
 	}
 
-	cmd := exec.Command(interpreter, "-u", hostFile)
-	cmd.Dir = work
+	return &pythonFiles{work: work, interpreter: interpreter, environment: environment, readExec: extraExec}, nil
+}
+
+func (r *Runner) launchPython(ctx context.Context, spec Spec, files *pythonFiles, cwd, tmpDir string) (*proc, error) {
+	// The interpreter is pinned by pythonInterpreter or checked against
+	// the pinned executable by provisionUV. The body supplies neither path.
+	cmd := exec.Command(files.interpreter, "-u", filepath.Join(files.work, "host.py")) //nolint:gosec // pinned interpreter and runner-owned script above
+	cmd.Dir = cwd
+	modsDir := filepath.Join(files.work, "mods")
 	// SUBSTRATE_PY_MODULES carries the shared-module dir; host.py appends it to
 	// the END of sys.path AFTER detaching its protocol FDs.
 	// PYTHONUNBUFFERED keeps the line protocol from stalling in a pipe buffer;
@@ -189,20 +234,16 @@ func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 		"PYTHONDONTWRITEBYTECODE=1",
 		"TMPDIR=" + tmpDir,
 	}, trustEnv(ctx)...)...)
-	policy := policyFor(spec, work, extraExec...)
+	policy := policyFor(spec, cwd, files.readExec...)
+	if r.worker {
+		policy.Worker = true
+		policy.Beeper = spec.Beeper
+		policy.ReadOnly = append(append([]string{}, policy.ReadOnly...), files.work)
+	}
 	policy.EgressOnly = r.bodyEgressOnly()
 	p, err := r.startCmd(cmd, policy)
 	if err != nil {
-		if environment != "" {
-			_ = os.RemoveAll(environment)
-		}
 		return nil, fmt.Errorf("runner: start python: %w", err)
-	}
-	if environment != "" {
-		go func() {
-			<-p.waited
-			_ = os.RemoveAll(environment)
-		}()
 	}
 	return p, nil
 }

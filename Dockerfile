@@ -316,6 +316,12 @@ FROM scratch AS guest
 COPY --from=guest-build /out/guest /usr/local/bin/guest
 ENTRYPOINT ["/usr/local/bin/guest"]
 
+# ---- function worker ----------------------------------------------------
+FROM socket-build AS worker-build
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w" \
+      -o /out/substrate-worker ./cmd/substrate-worker
+
 # ---- runtime ------------------------------------------------------------
 # The shared function runner executes inline bundle code as child processes, so
 # the image must carry the language it runs: python3, the host every function
@@ -329,7 +335,7 @@ ENTRYPOINT ["/usr/local/bin/guest"]
 # `python3~3.14` holds the minor every function body runs on: an Alpine
 # refresh that moves python3 to another minor fails this build instead of
 # shipping a different Python with no reviewed edit.
-FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 AS python-runtime
 # Alpine publishes fixed packages before a new base digest carries them.
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata python3~3.14
 # The tarball's entries carry the release builder's uid, so the copy sets
@@ -337,6 +343,19 @@ RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata python3~
 # replace.
 COPY --from=uv --chown=0:0 --chmod=0755 /out/uv /out/uvx /usr/local/bin/
 
+# The worker image contains neither the server nor its data directories.
+# Each worker mounts a different volume on /run/substrate. Its peer on the
+# server mounts that volume read-only under the repository id.
+FROM python-runtime AS function-worker
+RUN install -d -m 0700 -o 65532 -g 65532 /run/substrate
+COPY --from=worker-build /out/substrate-worker /usr/local/bin/substrate-worker
+ENV HOME=/tmp
+USER 65532:65532
+HEALTHCHECK --interval=15s --timeout=5s --retries=3 \
+    CMD ["/usr/local/bin/substrate-worker", "-check"]
+ENTRYPOINT ["/usr/local/bin/substrate-worker"]
+
+FROM python-runtime
 # The runner spawns bundle code as child processes, and NONE of it needs root.
 # uv's cache and the python host both write under HOME, so the unprivileged
 # user owns one. /keys is where a deployment that mints its own credential key

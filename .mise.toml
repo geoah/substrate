@@ -142,6 +142,10 @@ run = """
     GOOS=darwin golangci-lint run ./... || exit 1
     """
 
+[tasks."test:workers"]
+description = "Exercise two isolated Linux function workers and their limits in Docker"
+run = ".mise/workercheck.sh"
+
 [tasks."test:short"]
 description = "go test -short ./... — skips every suite that needs a database"
 # -count=1, here and on every test task below: the test cache is for a

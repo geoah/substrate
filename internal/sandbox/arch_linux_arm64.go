@@ -17,6 +17,8 @@ const (
 	sysSendmsg    = unix.SYS_SENDMSG
 	sysSendmmsg   = unix.SYS_SENDMMSG
 	sysSetsockopt = unix.SYS_SETSOCKOPT
+	sysSemop      = unix.SYS_SEMOP
+	sysSemtimedop = unix.SYS_SEMTIMEDOP
 )
 
 var hostSeccompArch = arm64SeccompArch

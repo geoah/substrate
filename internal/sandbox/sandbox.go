@@ -116,6 +116,12 @@ func ParseMode(s string) (Mode, error) {
 // is skipped rather than failing the launch, because the interpreter and
 // toolchain prefixes differ across images.
 type Policy struct {
+	// Worker confines both the Python host and dependency preparation to
+	// a per-process proxy. Neither inherits deployment egress exceptions.
+	Worker bool `json:"worker,omitempty"`
+	// Beeper is set by the supervisor for the shipped Desktop functions.
+	// It only selects a relay in the proxy. No child gets a socket path.
+	Beeper bool `json:"-"`
 	// IsolatedScript is a one-shot offline shell. It always requires both
 	// confinement layers and cannot outlive its process group.
 	IsolatedScript    bool     `json:"isolatedScript,omitempty"`
@@ -491,6 +497,12 @@ func (c *Confiner) Degraded() bool { return c.report.Degraded(c.mode) }
 // than a broken one, which is why ModeEnforce returns the error instead of
 // relying on the caller to notice.
 func (c *Confiner) Wrap(cmd *exec.Cmd, p Policy) error {
+	if p.Worker {
+		if c.mode != ModeEnforce || p.NotifyConnect != p.Network || (p.Network && len(p.Hosts) == 0) {
+			return fmt.Errorf("sandbox: function workers require enforcement and a proxy for every network grant")
+		}
+		p.Outside, p.UnconfinedOutside = true, false
+	}
 	if p.IsolatedScript {
 		if c.mode == ModeOff || !c.report.FS() || !c.report.Seccomp {
 			return fmt.Errorf("sandbox: isolated scripts require Landlock and seccomp")
