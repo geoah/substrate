@@ -67,6 +67,45 @@ limited to `pypi.org:443` and `files.pythonhosted.org:443`, with wheel builds
 disabled. The worker grants the body read-only access to its installation
 and a fresh writable directory for one invocation. Restarts discard caches.
 
+## Services that need a dedicated route
+
+Keep the default network rules unless an installation needs a specific
+exception. Review the code, its modules and its network declaration. Pipe a
+JSON object to `substrate-worker -route-id` offline. Include `Repository`
+(the immutable id), `Function` (full reference), `Source`, `Modules` (map of
+filenames to source), `Network` (ordered list) and `Beeper` (true only for
+the two published Desktop functions). The command prints the installation
+id without starting a worker or running the code. Supply no account data.
+
+Set `SUBSTRATE_WORKER_ROUTES` on the worker to comma-separated
+`id=target` entries, one per approved installation. Each replaces the
+ordinary host list for this installation alone. A different repository,
+function, source, module or network declaration gets no such grant.
+Preflight new ids before a package or body update. Remove obsolete grants
+and restart the drained worker to revoke them.
+
+- `10.0.0.1:8080` is an example private IPv4 label. The function must
+  declare that address and port or just the two local connector labels
+  `localhost` and `127.0.0.1`. The proxy accepts HTTP GET, POST and
+  WebSocket upgrades for the label. Beeper keeps its port, method and path
+  checks and refuses upgrades.
+- `tls:service.example.com` accepts only a CONNECT for that declared
+  name on port 443. The client must verify the service certificate.
+- `web` accepts DNS names on ports 80 and 443 only for a function that
+  declares both `0.0.0.0/0` and `::/0`. Address exclusions still apply.
+  This broad grant includes CONNECT. Use it only for a reviewed public
+  web client and keep the deployment firewall in place.
+
+For either service route, mount a dedicated gateway socket at
+`/run/relays/<id>.sock` read-only. Only the supervisor can dial it. A
+missing socket fails the request. There is no network fallback. The
+operator must provide a gateway outside the worker that serves one
+fixed backend, restricts methods and paths, and permits upgrades only
+where needed. A TLS gateway must terminate TLS itself for that one name.
+Never forward a tunnel to shared ingress, a general proxy or a backend
+selected by the client. Keep TLS keys outside the worker. Verify the
+actual service route separately from the worker health probe.
+
 ## Verify and monitor
 
 `mise run test:workers` needs a Linux Docker engine with these features.

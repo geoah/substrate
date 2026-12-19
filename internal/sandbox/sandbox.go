@@ -119,6 +119,8 @@ type Policy struct {
 	// Worker confines both the Python host and dependency preparation to
 	// a per-process proxy. Neither inherits deployment egress exceptions.
 	Worker bool `json:"worker,omitempty"`
+	// The parent proxy alone knows which relay it may open.
+	Route WorkerRoute `json:"-"`
 	// Beeper is set by the supervisor for the shipped Desktop functions.
 	// It only selects a relay in the proxy. No child gets a socket path.
 	Beeper bool `json:"-"`

@@ -11,10 +11,26 @@ def _worker_proxy():
     proxy = urllib.parse.urlsplit(os.environ["HTTPS_PROXY"])
     endpoint = (proxy.hostname, proxy.port)
     direct = socket.create_connection
+    alias = os.environ.pop("SUBSTRATE_RELAY_ALIAS", "")
+    if alias:
+        ip, port = alias.split(":")
+        relay = (ip, int(port))
+        original = socket.socket.connect
+
+        # Some WebSocket clients open their own socket and ignore HTTP
+        # proxy settings. The listener checks the request independently.
+        def relay_connect(sock, address):
+            return original(sock, endpoint if address == relay else address)
+
+        socket.socket.connect = relay_connect
+    else:
+        relay = None
 
     def connect(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT,
                 source_address=None, **kwargs):
         host, port = address
+        if (host, int(port)) == relay:
+            return direct(endpoint, timeout, source_address, **kwargs)
         if (host, int(port)) == endpoint:
             return direct(address, timeout, source_address, **kwargs)
         tunnel = http.client.HTTPConnection(*endpoint, timeout=timeout,

@@ -13,11 +13,13 @@ network=
 db=
 workers=()
 volumes=()
+relays=
 cleanup() {
   for worker in "${workers[@]}"; do
     docker logs "$worker" >&2 || true
     docker rm -f "$worker" >/dev/null || true
   done
+  if [[ -n "$relays" ]]; then docker volume rm "$relays" >/dev/null || true; fi
   for volume in "${volumes[@]}"; do
     docker volume rm "$volume" >/dev/null || true
   done
@@ -36,13 +38,23 @@ for pkg in workerlimits sandbox runner; do
     -v "$dir/$pkg.test:/unit.test:ro" --entrypoint /unit.test "$image" \
     -test.run '^TestWorker|^TestBeeperRelay|^TestUV(EnvironmentIsReadOnly|NeverProbesAnInstalledEnvironment|HonorsPythonRequirementAndCancellation)$|^TestCheckPythonWheels$' -test.timeout 60s
 done
+routes=$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -v "$dir/runner.test:/runner.test:ro" -e SUBSTRATE_TEST_WORKER_PINS=1 --entrypoint /runner.test "$image" \
+  -test.run '^TestWorkerRouteFixture$' | sed -n 's/^routes=//p')
+test -n "$routes"
+relays=$(docker volume create)
 for repo in "$a" "$b" "$id"; do
+  extra=(-e SUBSTRATE_WORKER_ROUTES=)
+  if [[ "$repo" == "$b" ]]; then
+    extra=(-e "SUBSTRATE_WORKER_ROUTES=$routes" -v "$relays:/run/relays:ro")
+  fi
   volume=$(docker volume create)
   volumes+=("$volume")
   worker=$(docker run -d --init --network none --read-only --cap-drop ALL \
     --cap-add SYS_PTRACE --security-opt no-new-privileges \
     --cpus 0.5 --memory 256m --memory-swap 256m --pids-limit 64 \
     --tmpfs /tmp:rw,exec,nosuid,nodev,size=96m,nr_inodes=32768,mode=0700,uid=65532,gid=65532 \
+    "${extra[@]}" --add-host private.example.com:127.0.0.1 \
     --add-host provider.example.com:192.31.196.251 --add-host other.example.com:192.31.196.251 \
     --add-host files.pythonhosted.org:192.31.196.251 --add-host control.example.com:192.31.196.252 \
     -e SUBSTRATE_WORKER_EGRESS_DENY=192.31.196.252 \
@@ -73,7 +85,7 @@ for address in 192.31.196.251 192.31.196.252; do
 done
 docker run --rm --network "container:${workers[1]}" --read-only --cap-drop ALL --security-opt no-new-privileges \
   -v "$dir/runner.test:/runner.test:ro" \
-  -v "${volumes[0]}:/workers/$a:ro" -v "${volumes[1]}:/workers/$b:ro" \
+  -v "$relays:/run/relays" -v "${volumes[0]}:/workers/$a:ro" -v "${volumes[1]}:/workers/$b:ro" \
   -e SUBSTRATE_TEST_WORKER_DIR=/workers --entrypoint /runner.test "$image" \
   -test.run '^TestWorkerContainers$' -test.timeout 90s -test.v
 # Confirm the kernel enforced the limits and the worker recovered. A

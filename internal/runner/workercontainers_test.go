@@ -53,6 +53,7 @@ func TestWorkerContainers(t *testing.T) {
 			t.Fatalf("neighbor: %+v, %v", res, err)
 		}
 	}
+	t.Run("installation routes", func(t *testing.T) { testWorkerRoutes(t, w) })
 	t.Run("wheel and provider", func(t *testing.T) { testWorkerProvider(t, w, neighbor) })
 	t.Run("preparation, delivery modes, nested calls and effects", func(t *testing.T) {
 		child := spec
