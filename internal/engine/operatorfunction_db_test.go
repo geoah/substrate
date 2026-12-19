@@ -18,10 +18,13 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -535,7 +538,7 @@ func TestDefaultAgentTakesFirecrawlsTools(t *testing.T) {
 	}
 }
 
-// --- the allowance and the runner, on a metered bundle that dials nothing ---
+// --- the allowance and the runner, on a synthetic metered bundle ---
 
 const (
 	meterPackage = "meter.example.com/meter"
@@ -552,11 +555,17 @@ const (
 // openMeterDataset opens a repository whose operator pays for the published
 // meter bundle's two functions, `stamp` at 0.6 cents a call and `fussy` at
 // 0.5, under an allowance of allowance cents a day, on a clock the test
-// moves, beside a `sync`-trait account kind. Neither body opens a socket. `stamp` writes one reading per call,
-// named for the record or the occurrence it was delivered. `fussy` refuses
-// every registration of its body after the first, so a call after its process
-// is retired fails before the body starts.
+// moves, beside a `sync`-trait account kind. `stamp` writes one reading per
+// call, named for the record or the occurrence it was delivered.
 func openMeterDataset(t *testing.T, allowance int64) (*dataset, *testClock) {
+	t.Helper()
+	return openMeterDatasetWithFussy(t, allowance, map[string]any{
+		"description": "returns a receipt", "runtime": vocabulary.RuntimePython,
+		"source": "def main(input, host): return {'output': {'ran': True}}",
+	})
+}
+
+func openMeterDatasetWithFussy(t *testing.T, allowance int64, fussy map[string]any) (*dataset, *testClock) {
 	t.Helper()
 	requireConfinedBodies(t)
 	ctx := context.Background()
@@ -596,20 +605,7 @@ def main(input, host):
                          "properties": {"name": rid}}]}
 `,
 		}),
-		vocabulary.FunctionManifest(meterPackage, "fussy", map[string]any{
-			"description": "registers once", "runtime": vocabulary.RuntimePython,
-			"source": `
-import os
-# The work dir outlives this test binary, so the mark names the binary.
-_MARK = os.path.join(os.environ["TMPDIR"], "registered-under-%d" % os.getppid())
-if os.path.exists(_MARK):
-    raise RuntimeError("fussy registers once")
-open(_MARK, "w").close()
-
-def main(input, host):
-    return {"output": {"ran": True}}
-`,
-		}),
+		vocabulary.FunctionManifest(meterPackage, "fussy", fussy),
 	}
 	if _, err := ds.InstallBundleClosure(ctx, substrate.BundleActor(vocabulary.SplitPackageRef(meterPackage)), docs, nil,
 		substrate.BundleInstall{Published: true}); err != nil {
@@ -1125,7 +1121,30 @@ func TestAHandsWakeOfAnOperatorPaidTriggerIsRefusedAtTheAllowance(t *testing.T) 
 func TestAnOperatorPaidCallTheRunnerNeverStartedSettlesAtNothing(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	ds, _ := openMeterDataset(t, 100)
+	// Each interpreter starts with fresh scratch. Keep the failure switch
+	// in the test, outside the body, so both restarts fail at registration.
+	var refuse atomic.Bool
+	probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if refuse.Load() {
+			_, _ = io.WriteString(w, "refuse")
+			return
+		}
+		_, _ = io.WriteString(w, "allow")
+	}))
+	defer probe.Close()
+	ds, _ := openMeterDatasetWithFussy(t, 100, map[string]any{
+		"description": "registers once", "runtime": vocabulary.RuntimePython,
+		"permissions": map[string]any{"network": []any{"127.0.0.1"}},
+		"source": `
+import urllib.request
+with urllib.request.urlopen("` + probe.URL + `", timeout=3) as response:
+    if response.read() == b"refuse":
+        raise RuntimeError("fussy registers once")
+
+def main(input, host):
+    return {"output": {"ran": True}}
+`,
+	})
 	const relay = "relay.example.com/relay"
 	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
 		vocabulary.PackageManifest(relay, 0),
@@ -1159,6 +1178,7 @@ def main(input, host):
 		t.Fatalf("the first call: %v", err)
 	}
 	// Every process of the repository is retired; fussy cannot register again.
+	refuse.Store(true)
 	runner.Shared.Reconcile(ctx, ds.Repository().ID, nil)
 	_, _, err := ds.CallFunction(ctx, substrate.ActorPerson, meterPackage+"/fussy", nil)
 	if err == nil || !strings.Contains(err.Error(), "fussy registers once") {

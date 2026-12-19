@@ -73,11 +73,8 @@ func TestPathClassification(t *testing.T) {
 	}
 }
 
-func TestWorkDirIsolatedPerInstallation(t *testing.T) {
-	// Finding #12: two byte-identical modules in DIFFERENT installations must
-	// materialize to separate on-disk work dirs, so one can never mutate a file
-	// the other reloads. The content hash is deliberately equal; the work dir
-	// (keyed on the full installation Key) must differ.
+func TestWheelCacheIDIsolatedPerInstallation(t *testing.T) {
+	// Byte-identical bodies in different installations must use separate caches.
 	base := Spec{
 		Runtime: "python", Source: "def main(input, host):\n    return {}\n",
 		Modules: map[string]string{"helper.py": "x = 1\n"},
@@ -90,21 +87,21 @@ func TestWorkDirIsolatedPerInstallation(t *testing.T) {
 	if a.contentHash() != b.contentHash() {
 		t.Fatalf("byte-identical bodies should share a content hash: %s vs %s", a.contentHash(), b.contentHash())
 	}
-	if a.workID() == b.workID() {
-		t.Fatalf("two installations shared a work dir %q — a module one mutates the other reloads", a.workID())
+	if a.wheelCacheID() == b.wheelCacheID() {
+		t.Fatalf("two installations shared a wheel cache %q", a.wheelCacheID())
 	}
 	// A different function in the same repository is also its own installation.
 	c := base
 	c.Repository, c.Function = "repoA", "other.g.test"
-	if a.workID() == c.workID() {
-		t.Fatal("two functions in one repository shared a work dir")
+	if a.wheelCacheID() == c.wheelCacheID() {
+		t.Fatal("two functions in one repository shared a wheel cache")
 	}
-	// The same installation is stable across calls (a restart reuses its dir).
-	if a.workID() != (Spec{
+	// The same installation is stable across calls (a restart can reuse its wheel cache).
+	if a.wheelCacheID() != (Spec{
 		Runtime: "python", Source: base.Source, Modules: base.Modules,
 		Repository: "repoA", Function: "fn.g.test",
-	}).workID() {
-		t.Fatal("the work dir is not stable for one installation")
+	}).wheelCacheID() {
+		t.Fatal("the wheel cache is not stable for one installation")
 	}
 }
 
@@ -234,7 +231,7 @@ def main(input, host):
 			t.Fatal(err)
 		}
 		prefix, _ := res.Output.(string)
-		cache := filepath.Join(base, spec.workID()+"-uv")
+		cache := filepath.Join(base, spec.wheelCacheID()+"-uv")
 		if rel, err := filepath.Rel(cache, prefix); err != nil || !filepath.IsLocal(rel) {
 			t.Fatalf("%s interpreter prefix %q outside %q", repo, prefix, cache)
 		}

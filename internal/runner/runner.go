@@ -39,6 +39,7 @@ import (
 	"context"
 	"crypto/sha256"
 	_ "embed"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -130,32 +131,36 @@ func (s Spec) Key() string {
 // capability that is only withdrawn on the next unrelated edit is not withdrawn.
 func (s Spec) contentHash() string {
 	h := sha256.New()
-	h.Write([]byte(s.Runtime + "\x00" + s.Source))
+	// A field separator alone lets a source suffix double as the start
+	// of a host grant. Bind both the role and byte length of each field.
+	field := func(tag, value string) {
+		h.Write([]byte(tag))
+		h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(value))))
+		h.Write([]byte(value))
+	}
+	field("runtime", s.Runtime)
+	field("source", s.Source)
 	if s.Outside {
-		h.Write([]byte("outside:" + strings.Join(s.Network, "\x00")))
+		field("outside", "")
+		for _, host := range s.Network {
+			field("host", host)
+		}
 		if s.UnconfinedOutside {
-			h.Write([]byte("unconfined"))
+			field("unconfined", "")
 		}
 	}
 	for _, name := range sortedKeys(s.Modules) {
-		h.Write([]byte{0})
-		h.Write([]byte(name + "\x00" + s.Modules[name]))
+		field("module", name)
+		field("body", s.Modules[name])
 	}
-	h.Write([]byte{0})
 	if len(s.Network) > 0 {
-		h.Write([]byte("network"))
+		field("network", "")
 	}
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
-// workID is the installation's work-dir name: a hash of the full installation
-// Key (repository + function + content hash), so two byte-identical
-// bodies/modules in different repositories or bundles materialize to SEPARATE
-// on-disk files. Keying the dir on contentHash alone would share writable files
-// across installations: one could mutate a module another reloads. The
-// separation is also what the sandbox grants against: a body may write ITS work
-// dir and no other.
-func (s Spec) workID() string {
+// wheelCacheID stays stable across restarts of the same installation.
+func (s Spec) wheelCacheID() string {
 	h := sha256.Sum256([]byte(s.Key()))
 	return hex.EncodeToString(h[:16])
 }
@@ -216,6 +221,9 @@ type Runner struct {
 	// (engine/runner.go, the identity stack), so a nested invocation never
 	// queues on the process its caller is blocking.
 	pys map[string]*proc
+	// starts holds repositories with cold starts in progress or queued.
+	// The same lock covers checking pys and reserving a start.
+	starts map[string]*pythonStarts
 	// retired holds the installation keys Reconcile retired and nothing has
 	// re-admitted since: a start under the key (the engine asking for the
 	// body again) or a later Reconcile listing it live clears the mark. It is
@@ -251,7 +259,7 @@ func New() *Runner {
 		mode = sandbox.ModeEnforce
 	}
 	return &Runner{
-		pys: map[string]*proc{}, retired: map[string]struct{}{},
+		pys: map[string]*proc{}, starts: map[string]*pythonStarts{}, retired: map[string]struct{}{},
 		sandbox: sandbox.New(mode),
 	}
 }
@@ -341,6 +349,14 @@ func (r *Runner) Reconcile(_ context.Context, repository string, live []Spec) {
 
 	r.mu.Lock()
 	var stop []*proc
+	if starts := r.starts[repository]; starts != nil {
+		for key, start := range starts.pending {
+			if !keep[key] {
+				start.retired = true
+				start.cancel(ErrRetired)
+			}
+		}
+	}
 	for key, p := range r.pys {
 		if strings.HasPrefix(key, prefix) && !keep[key] {
 			delete(r.pys, key)

@@ -11,9 +11,8 @@ import (
 
 // The Python path: ONE process per installation, no exceptions. The process
 // runs host.py's protocol loop (register / describe / invoke, host-call frames,
-// more/resume, scrubbing) against exactly one body, materialized in a work dir
-// keyed by Spec.workID(): the full installation key, so two byte-identical
-// bodies in different repositories or bundles never share a file.
+// more/resume, scrubbing) against exactly one body in a fresh directory,
+// so even byte-identical bodies never share writable files.
 //
 // Two things are provisioned around it:
 //
@@ -24,7 +23,7 @@ import (
 //     resolve needs the network and broad filesystem access and the invocation
 //     is entitled to neither: splitting them is what lets a connector declare
 //     `import googleapiclient` inline and still run confined.
-//   - PYTHONPATH: the bundle's shared `.py` modules are written into the work
+//   - PYTHONPATH: the bundle's shared `.py` modules are written into the program
 //     dir and appended to sys.path after the interpreter boots (never the
 //     startup PYTHONPATH, which would let a sitecustomize.py auto-run before
 //     the host is established and a json.py shadow the serializer).
@@ -70,14 +69,104 @@ func registerBound(spec Spec) time.Duration {
 // through it.
 func (r *Runner) pythonProc(ctx context.Context, spec Spec) (*proc, error) {
 	key := spec.Key()
-	r.mu.Lock()
-	if p, ok := r.pys[key]; ok && p.alive() {
-		p.touch()
+	for {
+		r.mu.Lock()
+		if p := r.pys[key]; p != nil && p.alive() {
+			p.touch()
+			r.mu.Unlock()
+			return p, nil
+		}
+		starts := r.starts[spec.Repository]
+		if starts == nil {
+			starts = newPythonStarts()
+			r.starts[spec.Repository] = starts
+		}
+		if pending := starts.pending[key]; pending != nil {
+			r.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, context.Cause(ctx)
+			case <-pending.done:
+				// A canceled starter cannot cancel another caller's work.
+				if pending.retry && ctx.Err() == nil {
+					continue
+				}
+				return pending.proc, pending.err
+			}
+		}
+		startCtx, cancel := context.WithCancelCause(ctx)
+		start := &pythonStart{done: make(chan struct{}), cancel: cancel}
+		starts.pending[key] = start
 		r.mu.Unlock()
-		return p, nil
-	}
-	r.mu.Unlock()
 
+		p, err := starts.run(startCtx, r, spec, key)
+		cancel(nil)
+		r.mu.Lock()
+		// Reconcile can withdraw a registration during provisioning or
+		// while it waits for a slot. Publish under the same lock.
+		if start.retired {
+			err = fmt.Errorf("%w: %s", ErrRetired, spec.Function)
+		} else if err == nil {
+			r.pys[key] = p
+			delete(r.retired, key)
+			r.reap()
+			start.proc = p
+		} else {
+			start.retry = ctx.Err() != nil
+		}
+		start.err = err
+		delete(starts.pending, key)
+		if len(starts.pending) == 0 {
+			delete(r.starts, spec.Repository)
+		}
+		close(start.done)
+		r.mu.Unlock()
+		if p != nil && start.retired {
+			p.kill()
+		}
+		return start.proc, start.err
+	}
+}
+
+// Keep slow wheel installs from occupying every start slot. Each repository
+// has its own queues. A warm invocation never takes a slot, and a cold one
+// releases its slot before serving host calls, including nested calls.
+type pythonStarts struct {
+	pending       map[string]*pythonStart
+	plain, wheels chan struct{}
+}
+
+type pythonStart struct {
+	done    chan struct{}
+	proc    *proc
+	err     error
+	cancel  context.CancelCauseFunc
+	retired bool // guarded by Runner.mu until removed from pending
+	retry   bool
+}
+
+func newPythonStarts() *pythonStarts {
+	return &pythonStarts{
+		pending: make(map[string]*pythonStart),
+		plain:   make(chan struct{}, 4),
+		wheels:  make(chan struct{}, 2),
+	}
+}
+
+func (starts *pythonStarts) run(ctx context.Context, r *Runner, spec Spec, key string) (*proc, error) {
+	slots := starts.plain
+	if _, ok := spec.pep723(); ok {
+		slots = starts.wheels
+	}
+	select {
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	}
+	if ctx.Err() != nil {
+		return nil, context.Cause(ctx)
+	}
 	p, err := r.startPython(ctx, spec)
 	if err != nil {
 		return nil, err
@@ -103,37 +192,45 @@ func (r *Runner) pythonProc(ctx context.Context, spec Spec) (*proc, error) {
 		p.kill()
 		return nil, fmt.Errorf("runner: python register: %s", resp.Error)
 	}
-	r.mu.Lock()
-	if cur, ok := r.pys[key]; ok && cur.alive() {
-		r.mu.Unlock()
-		p.kill()
-		return cur, nil
-	}
 	p.registered[key] = true
-	r.pys[key] = p
-	// A start is the engine admitting the installation again.
-	delete(r.retired, key)
-	r.reap()
-	r.mu.Unlock()
 	return p, nil
 }
 
-// startPython materializes the host script and shared modules for one
-// installation and launches its interpreter.
-//
-// The work dir is keyed by Spec.workID(): a hash of the full installation KEY
-// (repository + function + content hash), NOT the bare content hash, so two
-// byte-identical modules in different repositories or bundles get SEPARATE
-// physical files. Files are materialized ATOMICALLY as READ-ONLY (temp +
-// rename, mode 0o444), which stops an accident; what stops a hostile body is
-// the sandbox, which grants that body its own work dir and nothing else.
+// startPython keeps the program and the writable working directory in
+// separate trees. A replacement interpreter never reads the previous
+// process's files, even if the old process is still being reaped.
 func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 	base, err := r.pyDir()
 	if err != nil {
 		return nil, err
 	}
-	work := filepath.Join(base, spec.workID())
-	modsDir := filepath.Join(work, "mods")
+	// Leave room for Unix socket names under TMPDIR (108 bytes on Linux).
+	// Only the persistent wheel cache needs the installation key.
+	root, err := os.MkdirTemp(base, "run-")
+	if err != nil {
+		return nil, err
+	}
+	var environment string
+	cleanup := func() {
+		_ = os.RemoveAll(root)
+		if environment != "" {
+			_ = os.RemoveAll(environment)
+		}
+	}
+	var child *proc
+	defer func() {
+		if child == nil {
+			cleanup()
+			return
+		}
+		go func() {
+			<-child.waited
+			cleanup()
+		}()
+	}()
+	program := filepath.Join(root, "program")
+	work := filepath.Join(root, "work")
+	modsDir := filepath.Join(program, "mods")
 	if err := os.MkdirAll(modsDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -142,11 +239,14 @@ func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 		return nil, err
 	}
 
-	hostFile := filepath.Join(work, "host.py")
+	hostFile := filepath.Join(program, "host.py")
 	if err := writeFileRO(hostFile, []byte(hostPy)); err != nil {
 		return nil, err
 	}
 	for name, src := range spec.pythonModules() {
+		if filepath.Base(name) != name {
+			return nil, fmt.Errorf("runner: invalid Python module name %q", name)
+		}
 		if err := writeFileRO(filepath.Join(modsDir, name), []byte(src)); err != nil {
 			return nil, err
 		}
@@ -157,11 +257,11 @@ func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 		return nil, err
 	}
 	extraExec := runtimeRoot(interpreter)
-	var environment string
 	if block, ok := spec.pep723(); ok {
-		// A sibling of work. No body-writable file (including its scratch,
-		// a script lockfile or a Python startup hook) is an input to uv.
-		environment, err = r.provisionUV(ctx, work+"-uv", block, interpreter, spec.timeout())
+		// Only the wheel cache survives a restart. The body's writable
+		// files are never inputs to uv.
+		cache := filepath.Join(base, spec.wheelCacheID()+"-uv")
+		environment, err = r.provisionUV(ctx, cache, block, interpreter, spec.timeout())
 		if err != nil {
 			return nil, err
 		}
@@ -190,21 +290,13 @@ func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 		"TMPDIR=" + tmpDir,
 	}, trustEnv(ctx)...)...)
 	policy := policyFor(spec, work, extraExec...)
+	policy.ReadOnly = append(append([]string{}, policy.ReadOnly...), program)
 	policy.EgressOnly = r.bodyEgressOnly()
-	p, err := r.startCmd(cmd, policy)
+	child, err = r.startCmd(cmd, policy)
 	if err != nil {
-		if environment != "" {
-			_ = os.RemoveAll(environment)
-		}
 		return nil, fmt.Errorf("runner: start python: %w", err)
 	}
-	if environment != "" {
-		go func() {
-			<-p.waited
-			_ = os.RemoveAll(environment)
-		}()
-	}
-	return p, nil
+	return child, nil
 }
 
 // writeFileRO materializes one file atomically as READ-ONLY: write a temp file
@@ -234,8 +326,7 @@ func writeFileRO(path string, data []byte) error {
 	return os.Rename(tmpName, path)
 }
 
-// pyDir is the python scratch root: per-installation work dirs and uv caches,
-// stable across processes so a substrate restart reuses them.
+// pyDir holds per-process work directories and per-installation uv caches.
 func (r *Runner) pyDir() (string, error) {
 	base, err := os.UserCacheDir()
 	if err != nil {

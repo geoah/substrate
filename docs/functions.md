@@ -546,6 +546,16 @@ to the substrate: a child process, never in-process user code. Preparation is
 bounded so one apply cannot hold the vocabulary write path: at most 64 bodies
 warm per batch, sequentially, under a five-minute aggregate deadline.
 
+Python runs in a child process inside the standard server container.
+Concurrent requests for the same installation share one startup. Each
+repository has four startup slots for plain Python and two for bodies
+with a dependency block. A slot covers preparation through registration,
+including wheel installation. Further starts wait within the caller's
+deadline. A warm process needs no slot, and the runner releases a slot
+before the body can call another function.
+These limits bound startup concurrency. CPU, memory, process count and
+disk capacity remain shared within the container.
+
 A dependency-free body takes the fast path. A body that needs libraries
 declares them with a [PEP 723](https://peps.python.org/pep-0723/) inline
 metadata block, and the runner provisions a private virtual environment with
@@ -584,12 +594,13 @@ Three layers, all applied by the substrate to its own children, all
 unprivileged, none requiring a container runtime:
 
 - **Landlock** confines the filesystem. A body may read and execute its
-  interpreter and the system libraries; it may read and write its **own** work
-  directory and its own `TMPDIR`; and it may touch nothing else. Notably it
-  gets no `/proc` at all, so it cannot read the substrate's own environment,
-  which is what makes the environment allowlist below a boundary rather than a
-  gesture. Only provisioning can write the installation's `uv` cache. Its
-  body can read and execute the environment.
+  interpreter and the system libraries. The host script and shared modules
+  are read-only. Each interpreter gets a fresh writable working directory
+  and `TMPDIR`. Calls to a warm interpreter share that scratch space until
+  the process exits. A restart gets a new directory even while the old one
+  is being removed. The body gets no `/proc`, so it cannot read the
+  substrate's own environment. Only provisioning can write the
+  installation's `uv` cache. Its body can read and execute the environment.
 - **seccomp** removes the syscall classes a body has no use for: `ptrace` and
   the other reach-into-another-process calls, the mount APIs, `io_uring`,
   `bpf`, the kernel keyring, module loading. It refuses a signal addressed to
