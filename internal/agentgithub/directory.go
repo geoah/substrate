@@ -364,11 +364,11 @@ func (c *Client) readDirEntries(ctx context.Context, treeSHA string) (map[string
 			return nil, bad
 		}
 		mode := strings.TrimPrefix(e.Mode, "0")
-		if e.Type == "tree" {
-			if mode != "40000" {
-				return nil, errors.New("workspaces accept regular files only")
-			}
-		} else if e.Type != "blob" || (mode != "100644" && mode != "100755") {
+		switch {
+		case e.Type == "tree" && mode == "40000":
+		case e.Type == "blob" && (mode == "100644" || mode == "100755" || mode == "120000"):
+		case e.Type == "commit" && mode == "160000":
+		default:
 			return nil, errors.New("workspaces accept regular files only")
 		}
 		if _, dup := entries[e.Path]; dup {
@@ -440,8 +440,13 @@ func updateSparseTreeNode(baseSHA string, ops map[string]sparseChange, readDir f
 	for name, op := range ops {
 		seg, tail, nested := strings.Cut(name, "/")
 		if !nested {
-			if existing, ok := entries[seg]; ok && existing.mode == "40000" {
-				return nil, errors.New("file and directory paths overlap")
+			if existing, ok := entries[seg]; ok {
+				if existing.mode == "40000" {
+					return nil, errors.New("file and directory paths overlap")
+				}
+				if existing.mode == "120000" || existing.mode == "160000" {
+					return nil, errors.New("workspaces accept regular files only")
+				}
 			}
 			if op.deleted {
 				delete(entries, seg)

@@ -418,6 +418,59 @@ reopens a closed PR. Check GitHub for subsequent reviews, or read
   page and join remote reads in the current run. Save conclusions and
   source references in checkpoints. Temporary handles expire at run end.
 
+### Large repositories with Git worktrees
+
+For repositories that exceed the 16 MiB snapshot ceiling or contain large
+binary assets, symlinks or submodules, configure `worktree` in the project
+JSON instead of fetching snapshots over the GitHub REST API. The worker
+maintains a bare Git mirror and checks out one detached worktree per
+conversation.
+
+```json
+{
+  "directory": "/var/lib/substrate-worker/tasks",
+  "sourceDirectory": ".",
+  "repository": "example/monorepo",
+  "base": "main",
+  "tokenFile": "/run/secrets/fetch-token",
+  "check": "go test ./...",
+  "allowPullRequests": true,
+  "allowExec": true,
+  "worktree": {
+    "mirror": "/var/lib/substrate-worker/mirrors/monorepo.git",
+    "remoteUrl": "https://github.com/example/monorepo.git",
+    "fetchBeforeOpen": true,
+    "brokerPublish": true,
+    "cpus": "2",
+    "memory": "2g",
+    "pidsLimit": 256,
+    "timeoutSeconds": 90,
+    "backgroundSeconds": 900,
+    "cacheDir": "/var/lib/substrate-worker/cache"
+  }
+}
+```
+
+- `mirror` must be an existing bare Git repository outside `directory`. When
+  `fetchBeforeOpen` is true, `workspace_preflight` refreshes `refs/remotes/origin/<base>`
+  before returning the live SHA. For HTTPS remotes, an optional `tokenFile` is
+  supplied to `git fetch` via ephemeral environment configuration and never
+  written to disk or argv.
+- `brokerPublish: true` uses Substrate's record-backed `llm/environment` GitHub
+  account for `workspace_publish` and `workspace_ci`, so the worker holds no
+  PR-writing credential. Leaving it false uses `tokenFile` directly.
+- Each `workspace_check` and `workspace_exec` (including `background: true`
+  with durable watch callbacks and `workspace_cancel`) runs in a fresh offline
+  Docker container (`--network=none`, `--read-only`, `--cap-drop=ALL`,
+  `--user=65532:65532`) with the worktree bind-mounted read-only at
+  `/workspace` and `/workspace/.git` shadowed by `/dev/null`. The optional
+  `cacheDir` mounts writable at `/var/cache/substrate` to speed up builds.
+- Reads, searches and edits run on the broker host, reject symlinks, binary
+  files, path traversal and `.github/` edits, and work regardless of total
+  repository size. Publication emits a compact `githubDelta` carrying only
+  modified, added and deleted regular files; unchanged symlinks (`120000`) and
+  submodules (`160000`) are preserved intact by root delta publishing.
+
 ## Run a project on Agent Substrate
 
 This optional backend uses [Google's Agent Substrate](https://github.com/agent-substrate/substrate/tree/v1.0.1)

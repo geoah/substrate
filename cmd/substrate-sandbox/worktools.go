@@ -108,14 +108,14 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	add("workspace_checkpoint", "Save the complete progress summary, next action and evidence references for a later run. Use the returned revision.", current+" completed next evidence", "", false)
 	options := ""
 	description := "Run the configured check offline. Copy command and image from status. Read status after interruption. Each attempt invalidates earlier verification."
-	if cfg := s.config.Actor; cfg != nil && cfg.Stateful {
+	if s.supportsBackground() {
 		options = "background"
 		description += " For long builds pass background=true and read workspace_status for checkRunning and lastCheck. Close cancels the check."
 	}
 	add("workspace_check", description, current+" command image", options, false)
 	if s.config.AllowExec {
 		execOpts := ""
-		if cfg := s.config.Actor; cfg != nil && cfg.Stateful {
+		if s.supportsBackground() {
 			execOpts = "background"
 		}
 		add("workspace_exec", "Run a command against the current edits inside the sandbox without changing check verification.", current+" command", execOpts, false)
@@ -138,15 +138,20 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if name == "workspace_preflight" && s.github != nil {
-		info, err := s.github.Preflight(ctx, s.config.editableDirectory())
-		if err != nil {
-			return nil, err
+	if name == "workspace_preflight" {
+		if s.config.Worktree != nil {
+			return s.worktreePreflight(ctx)
 		}
-		return map[string]any{
-			"repository": s.config.Repository, "base": s.config.Base, "sourceDirectory": s.config.SourceDirectory,
-			"sha": info.SHA, "files": info.Files, "bytes": info.Bytes,
-		}, nil
+		if s.github != nil {
+			info, err := s.github.Preflight(ctx, s.config.editableDirectory())
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{
+				"repository": s.config.Repository, "base": s.config.Base, "sourceDirectory": s.config.SourceDirectory,
+				"sha": info.SHA, "files": info.Files, "bytes": info.Bytes,
+			}, nil
+		}
 	}
 	readOnly := name == "workspace_status" || name == "workspace_read" || name == "workspace_search" || name == "workspace_diff"
 	s.mu.Lock()
@@ -192,7 +197,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			}()
 		}
 		unlock()
-		s.reconcileActor(a.Scope, "")
+		s.reconcileScope(a.Scope)
 		s.mu.Lock()
 		locked = true
 	}
@@ -229,6 +234,11 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			status["stateful"] = cfg.Stateful
 		} else {
 			status["runtime"] = "docker"
+			if s.config.Worktree != nil {
+				status["mode"] = "worktree"
+				status["backgroundCheckSeconds"] = s.config.Worktree.backgroundTimeout()
+				status["checkRunning"] = s.running(a.Scope)
+			}
 			if dir := s.config.SourceDirectory; dir != "" {
 				status["sourceDirectory"] = dir
 			}
@@ -267,6 +277,9 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	}
 	switch name {
 	case "workspace_read":
+		if s.config.Worktree != nil {
+			return s.worktreeRead(ctx, a.Scope, a)
+		}
 		if a.Path == "" {
 			if a.StartLine != 0 || a.EndLine != 0 {
 				return nil, errors.New("startLine and endLine require a file path")
@@ -302,6 +315,9 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		}
 		return page(string(file.Data), a.Offset)
 	case "workspace_search":
+		if s.config.Worktree != nil {
+			return s.worktreeSearch(ctx, a.Scope, a)
+		}
 		if !bounded(a.Query, 512) || strings.ContainsAny(a.Query, "\r\n") || (a.Path != "" && !agentgithub.ValidPath(a.Path)) {
 			return nil, errors.New("supply a single-line literal query up to 512 bytes")
 		}
@@ -335,7 +351,17 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		}
 		return page(strings.Join(matches, "\n"), a.Offset)
 	case "workspace_diff":
-		review, err := s.review(w)
+		var review string
+		var err error
+		if s.config.Worktree != nil {
+			var delta agentgithub.Delta
+			delta, err = s.worktreeDelta(ctx, a.Scope, w)
+			if err == nil {
+				review, err = delta.Review()
+			}
+		} else {
+			review, err = s.review(w)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -347,9 +373,9 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		if err != nil {
 			return nil, err
 		}
-		if needReconcile {
+		if needReconcile || s.config.Worktree != nil {
 			unlock()
-			s.reconcileActor(a.Scope, "")
+			s.reconcileScope(a.Scope)
 			s.mu.Lock()
 			locked = true
 		}
@@ -359,10 +385,10 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		}
 		return out, nil
 	case "workspace_ci":
-		if (w.PublishIntent == "" && w.PR == nil) || (s.config.Actor == nil && s.github == nil) {
+		if (w.PublishIntent == "" && w.PR == nil) || (!s.brokerPublish() && s.github == nil) {
 			return nil, errors.New("no publication to check")
 		}
-		if s.config.Actor != nil {
+		if s.brokerPublish() {
 			res := map[string]any{"task": w.Task, "sha": w.SHA}
 			if a.IncludeReviews {
 				res["includeReviews"] = true
@@ -416,11 +442,17 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	}
 	switch name {
 	case "workspace_edit":
-		if dir := s.config.editableDirectory(); dir != "" && !strings.HasPrefix(a.Path, dir+"/") {
-			return nil, errors.New("edit outside configured directory")
-		}
-		if err := w.edit(a); err != nil {
-			return nil, err
+		if s.config.Worktree != nil {
+			if err := s.worktreeEdit(a.Scope, w, a); err != nil {
+				return nil, err
+			}
+		} else {
+			if dir := s.config.editableDirectory(); dir != "" && !strings.HasPrefix(a.Path, dir+"/") {
+				return nil, errors.New("edit outside configured directory")
+			}
+			if err := w.edit(a); err != nil {
+				return nil, err
+			}
 		}
 	case "workspace_checkpoint":
 		if !bounded(a.Completed, 1536) || !bounded(a.Next, 1024) || !bounded(a.Evidence, 1024) {
