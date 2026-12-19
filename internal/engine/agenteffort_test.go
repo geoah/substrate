@@ -5,9 +5,39 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/geoah/substrate/internal/llm"
+	"github.com/geoah/substrate/internal/operatordefaults"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
+
+func TestMossChatOutputLimitScope(t *testing.T) {
+	t.Parallel()
+	const limit = 16000
+	for _, tc := range []struct {
+		name, mode, agent string
+		wire              llm.Wire
+		operator          *operatordefaults.LLM
+		want              int
+	}{
+		{"azure", agentModeChat, "moss", llm.WireAzure, nil, 0},
+		{"required", agentModeChat, "moss", llm.WireAnthropic, nil, limit},
+		{"operator", agentModeChat, "moss", llm.WireOpenAI, &operatordefaults.LLM{MaxOutputTokens: 64}, limit},
+		{"direct call", "call", "moss", llm.WireOpenAI, nil, limit},
+		{"background", agentModeSubagent, "librarian", llm.WireOpenAI, nil, limit},
+		{"other chat", agentModeChat, "coder", llm.WireOpenAI, nil, limit},
+	} {
+		l := agentLoop{
+			ag:       &vocabulary.Agent{Package: vocabulary.PackageAssistant, Name: tc.agent},
+			in:       agentInvocation{mode: tc.mode},
+			provider: &providerConfig{wire: tc.wire, operator: tc.operator},
+			params:   llm.Params{MaxTokens: limit},
+		}
+		if got := l.turnRequest(nil, true).Params.MaxTokens; got != tc.want || l.params.MaxTokens != limit {
+			t.Errorf("%s: request limit %d, want %d, run limit %d", tc.name, got, tc.want, l.params.MaxTokens)
+		}
+	}
+}
 
 func TestChatEffortOnlyChangesWorkLimits(t *testing.T) {
 	t.Parallel()

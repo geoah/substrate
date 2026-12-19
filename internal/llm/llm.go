@@ -28,8 +28,8 @@ const (
 	WireAzure     Wire = "azure"
 )
 
-// WirePolicy states what a wire needs from a provider row before an adapter
-// can be built. The facts live here, beside the adapters that make them true,
+// WirePolicy states what a wire requires and supports.
+// The facts live here, beside the adapters that make them true,
 // so adding a wire declares its own rules instead of widening a caller's
 // switch. The caller owns the error wording.
 //
@@ -43,6 +43,9 @@ type WirePolicy struct {
 	RequiresBaseURL bool
 	// RequiresAPIKey: the row must hold a key of its own.
 	RequiresAPIKey bool
+	// CanOmitMaxTokens: a zero MaxTokens leaves the output limit to the
+	// endpoint. Anthropic requires max_tokens even on a streamed request.
+	CanOmitMaxTokens bool
 	// Embeddings: the wire has an embeddings endpoint, so a row on it may name
 	// an embedModel. Only openai's wire does; anthropic sells no embeddings at
 	// all, and the azure one is a per-deployment path this adapter does not
@@ -57,9 +60,9 @@ var wirePolicies = []struct {
 	wire   Wire
 	policy WirePolicy
 }{
-	{WireOpenAI, WirePolicy{RequiresBaseURL: true, RequiresAPIKey: true, Embeddings: true}},
+	{WireOpenAI, WirePolicy{RequiresBaseURL: true, RequiresAPIKey: true, CanOmitMaxTokens: true, Embeddings: true}},
 	{WireAnthropic, WirePolicy{RequiresAPIKey: true}},
-	{WireAzure, WirePolicy{RequiresBaseURL: true, RequiresAPIKey: true}},
+	{WireAzure, WirePolicy{RequiresBaseURL: true, RequiresAPIKey: true, CanOmitMaxTokens: true}},
 }
 
 // Policy reports what a wire needs from a provider row. The second result is

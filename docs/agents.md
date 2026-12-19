@@ -2444,6 +2444,19 @@ lease is taken over by the next continuation. A message that names its id is
 no second turn: sent to a thread a chat turn runs on, it joins that turn
 ([a message while a turn runs](#a-message-while-a-turn-runs)).
 
+### Moss reply length
+
+On a repository's own key, Moss lets the model choose the output limit for
+chat replies on the `openai` and `azure` wires, including Reflection on the
+`openai` wire. The request omits `max_completion_tokens` even when the
+provider sets `defaults.maxTokens`. This applies to pinned models, follow-up
+messages and Continue. Other request defaults still apply.
+
+The `anthropic` wire requires `max_tokens`, so Moss keeps its declared
+16,000 there and on non-chat calls. Operator-paid calls keep their output
+ceilings. Helpers, thread titles and compaction keep their own limits.
+The chat's turn, tool, time and spend limits still apply.
+
 ### Chat effort
 
 Choose **Effort** beside the send button, or pass `effort` to the chat
