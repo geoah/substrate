@@ -25,9 +25,12 @@ const failed = (cause: string, more: Partial<SettledRun> = {}): SettledRun => ({
 describe("turnOutcome", () => {
   it("has a sentence and a button for every cause the server can send", () => {
     for (const cause of golden) {
-      const status = ["turn_limit", "tool_call_limit", "deadline"].includes(
-        cause
-      )
+      const status = [
+        "turn_limit",
+        "tool_call_limit",
+        "output_limit",
+        "deadline",
+      ].includes(cause)
         ? "overbudget"
         : ["requested", "shutdown"].includes(cause)
           ? "stopped"

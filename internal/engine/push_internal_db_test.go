@@ -500,6 +500,12 @@ func TestTheEngineHandsOutWhatAPushIsAbout(t *testing.T) {
 		t.Fatalf("an archived reply rechecks %q", got)
 	}
 
+	cut, _ := r.chat(t, ada, substrate.ActorPerson, "lead", "", fakeTurn{finish: "length"})
+	settles = sink.of(substrate.PushSettled)
+	if len(settles) != 1 || settles[0].Status != threadOverBudget || settles[0].Message != "" || settles[0].Wrote != lastMessageOf(t, r.ds, cut) {
+		t.Fatalf("an empty cut announced a reply or lost its marker: %+v", settles)
+	}
+
 	// A failure: the first call of a new chat fails, so the thread names
 	// the person's own message, and the settle names no assistant message.
 	r.fake.script("lead", fakeTurn{status: 400})

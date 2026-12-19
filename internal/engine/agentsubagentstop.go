@@ -61,6 +61,9 @@ func toolErrorText(out string) string {
 // should raise when nothing about the budget ended it.
 func subagentResult(sub *vocabulary.Agent, res *substrate.AgentResult, o *subagentOutcome) map[string]any {
 	out := map[string]any{"reply": res.Reply, "thread": res.Thread, "status": res.Status}
+	if res.CutBy != "" {
+		out["cutBy"] = res.CutBy
+	}
 	if res.Status == threadOK {
 		return out
 	}

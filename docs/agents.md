@@ -470,7 +470,8 @@ is on the child's rows and not in the count. A reader that wants the entries
 opens the child thread.
 
 **A sub-agent that did not finish says why.** The call's result is
-`{reply, thread, status}` for a child that settled `ok`. Any other status adds
+`{reply, thread, status}` for a child that settled `ok`, with `cutBy` for a
+[partial reply](#a-reply-that-was-cut-short). Any other status adds
 the child thread's `cause` and `reason`, `failedCall` (`{tool, error}`, the
 child's newest tool call where it failed) and `stopped`: one sentence the
 calling model can repeat to the owner, naming the budget that ended the run
@@ -1357,10 +1358,27 @@ and no `cutBy` when it did:
 
 | `cutBy` | The reply stops because | The thread settles |
 | --- | --- | --- |
-| `length` | the model reached its output limit, or its context window | `ok`, as it did before the property |
-| `filter` | the provider withheld the rest: a content filter, or the model's own refusal to go on | `ok` |
+| `length` | the model reached its output limit or its context window | `ok` with partial text, otherwise `overbudget` with cause `output_limit` |
+| `filter` | the provider withheld the rest through a content filter or a refusal | `ok` with partial text, otherwise `error` with cause `output_filtered` |
 | `stop` | the run ended the call: a hand's stop, a shutdown, or the run's deadline | `stopped`, or `overbudget` for the deadline |
 | `failure` | the call failed after it had streamed text | `error` |
+
+Since revision 15 of the `agents` feature, the `/call` result and the
+`done.result` of a chat, attach or continue carry the final reply's
+`cutBy` when present. Check it even on `status: "ok"`. A completed model
+call that ended on `length` or `filter` returns its result and usage even
+when the reply is empty. Whitespace alone, reasoning and text from earlier
+tool calls do not count as a visible answer. A call that fails after
+streaming text ends with an `error` event and stores `cutBy: "failure"`
+on the partial row. The stream's `truncated` event only describes lost
+replay events.
+
+On reload or after an `idle` event, read the thread's status and the last
+conversation row in `turn` order, skipping `summary` and `system`. Check
+`cutBy` on an assistant row even when its `content` is empty. Servers
+before revision 15 also settled empty cuts `ok`, and an older thread keeps
+that status until another run. The thread's `lastReply` can still preview
+an earlier turn.
 
 Each wire maps its own stop reason: `max_tokens` and
 `model_context_window_exceeded` (Anthropic) and `length` (OpenAI) are
@@ -1393,15 +1411,18 @@ that finishes clears both.
 | `error` | `provider_rejected` | the vendor refused the request as it stands: a parameter the model does not take, a tool it cannot read, content it will not process |
 | `error` | `model_unavailable` | the vendor does not offer the model to this key |
 | `error` | `context_too_long` | the conversation is too long for the model, after the one compaction retry |
+| `error` | `output_filtered` | the provider withheld the entire reply |
 | `error` | `allowance_spent` | an [operator limit](api.md#operator-limit-errors) refused the call |
 | `error` | `interrupted` | the server stopped serving the run before it settled |
 | `error` | `write_failed` | a write of the run's own rows failed |
 | `error` | `internal` | anything else |
 | `overbudget` | `turn_limit`, `tool_call_limit`, `deadline` | the budget that ended the run |
+| `overbudget` | `output_limit` | the model reached its limit before writing any visible reply text |
 | `stopped` | `requested`, `shutdown` | a hand asked for the stop (`reason` says which type of actor), or the server shut down |
 
 The closed set of causes: `allowance_spent`, `context_too_long`, `deadline`,
-`internal`, `interrupted`, `model_unavailable`, `provider_billing`,
+`internal`, `interrupted`, `model_unavailable`, `output_filtered`,
+`output_limit`, `provider_billing`,
 `provider_key_refused`, `provider_overloaded`, `provider_rate_limited`,
 `provider_rejected`, `provider_unavailable`, `requested`, `shutdown`,
 `tool_call_limit`, `turn_limit`, `write_failed`.
@@ -2383,8 +2404,10 @@ naming every agent declared under the word
 and the chat route reads it the same way. The input becomes
 the first user message, and the answer carries
 `reply`, `thread`, `status`, `effects` with its `effectsByAction` breakdown,
-`turns`, `toolCalls`, and the token and `costUSD` tallies, and for a run a
-budget ended its `reason` and `cause`. Unlike a function
+`turns`, `toolCalls`, and the token and `costUSD` tallies. A
+[cut reply](#a-reply-that-was-cut-short) carries `cutBy`. A completed
+call with no visible text because of a limit or filter still answers
+`200` with its status, `reason` and `cause`. Unlike a function
 call, something durable is minted — the thread is the trace.
 
 A call whose run failed answers by the [cause](#what-ended-a-run) its thread
@@ -2414,8 +2437,8 @@ model's thinking, ahead of that turn's `delta` events and only from a model
 that exposes it, `toolStarted` and `toolFinished` around each dispatch, in
 call order ([calls that run together](#calls-that-run-together)),
 `compacted` when the loop summarizes older turns, one `done` carrying the
-settled result under `result`, which carries the `cause` of a run a budget
-or a stop ended). A loop that fails after the
+settled result under `result`, including `cause` for an unfinished run
+and [`cutBy`](#a-reply-that-was-cut-short) for a cut reply). A loop that fails after the
 `200` status line has already gone out terminates the stream with an `error`
 event instead, the same choice the
 [changelog](changelog.md#frames-and-the-horizon) makes, so a failure is never a
@@ -2733,6 +2756,16 @@ write. What it means depends on how the last turn ended:
 | `ok`, and a message has no reply after it | Answers it: a message [sent while the turn ran](#a-message-while-a-turn-runs), whose own turn did not start (a restart, a refusal). Since revision 6. |
 | `ok` otherwise | Refused, `409 conflict` with the reason `nothing_to_continue`: the turn finished, and the next message is what goes on. |
 | `running` | Refused, `409 conflict` with the reason `thread_busy`: attach to the turn, or stop it. A `running` thread whose lease has expired is taken over, as a message takes it over. |
+
+For a [cut reply](#a-reply-that-was-cut-short), send a bodyless continue
+on the same thread. An empty assistant row marks where the turn ended.
+The model sees the conversation up to that row, including the stored tool
+results under the agent's usual replay rules. The engine skips the blank
+row. When a `length` or `filter` cut followed tool results, Continue
+asks for the rest of the answer with tools disabled, even if the agent
+omits tools from replay. If the model requests a tool anyway, the engine
+records a refusal and settles `overbudget` with `tool_call_limit`.
+A new user message or a resolution allows tools again.
 
 Where the stored rows end on the assistant's own text (a reply a stop, a
 failure or the model's limit cut short), the request to the model ends with one sentence from the engine

@@ -5,6 +5,8 @@
   "internal",
   "interrupted",
   "model_unavailable",
+  "output_filtered",
+  "output_limit",
   "provider_billing",
   "provider_key_refused",
   "provider_overloaded",

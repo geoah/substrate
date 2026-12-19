@@ -3,6 +3,7 @@ package mcp
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -1038,10 +1039,10 @@ func chatTool() Tool {
 // readTurn reads a chat's event stream, as far as it got, into one answer.
 func readTurn(stream []byte) (map[string]any, error) {
 	var (
-		thread, reply, failure string
-		text                   strings.Builder
-		tools                  []map[string]any
-		done                   bool
+		thread, reply, cutBy, failure string
+		text                          strings.Builder
+		tools                         []map[string]any
+		done                          bool
 	)
 	sc := bufio.NewScanner(bytes.NewReader(stream))
 	sc.Buffer(make([]byte, 0, 64<<10), 8<<20)
@@ -1056,6 +1057,8 @@ func readTurn(stream []byte) (map[string]any, error) {
 			Result *struct {
 				Reply  string `json:"reply"`
 				Thread string `json:"thread"`
+				CutBy  string `json:"cutBy"`
+				Reason string `json:"reason"`
 			} `json:"result"`
 		}
 		if json.Unmarshal(sc.Bytes(), &ev) != nil {
@@ -1078,7 +1081,10 @@ func readTurn(stream []byte) (map[string]any, error) {
 		case "done":
 			done = true
 			if ev.Result != nil {
-				reply = ev.Result.Reply
+				reply, cutBy = ev.Result.Reply, ev.Result.CutBy
+				if cutBy != "" && strings.TrimSpace(reply) == "" {
+					failure = cmp.Or(ev.Result.Reason, "The reply was cut short before the agent answered.")
+				}
 				if thread == "" {
 					thread = ev.Result.Thread
 				}
@@ -1088,10 +1094,14 @@ func readTurn(stream []byte) (map[string]any, error) {
 	if err := sc.Err(); err != nil && !errors.Is(err, bufio.ErrTooLong) {
 		return nil, err
 	}
-	if reply == "" {
+	// Deltas from earlier tool calls cannot stand in for an empty cut reply.
+	if reply == "" && cutBy == "" {
 		reply = text.String()
 	}
 	out := map[string]any{"thread": thread, "reply": reply, "status": "done"}
+	if cutBy != "" {
+		out["cutBy"] = cutBy
+	}
 	if !done {
 		out["status"] = "running"
 	}

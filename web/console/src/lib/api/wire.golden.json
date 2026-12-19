@@ -50,6 +50,7 @@
     "cause": false,
     "completionTokens": true,
     "costUSD": true,
+    "cutBy": false,
     "effects": true,
     "effectsByAction": false,
     "limitKind": false,

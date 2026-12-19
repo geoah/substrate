@@ -554,6 +554,8 @@ export type TurnCause =
   | "internal"
   | "interrupted"
   | "model_unavailable"
+  | "output_filtered"
+  | "output_limit"
   | "provider_billing"
   | "provider_key_refused"
   | "provider_overloaded"
@@ -569,10 +571,12 @@ export type TurnCause =
 /** One settled agent invocation (substrate.AgentResult). */
 export interface AgentResult extends AllowanceLimit {
   reply: string
+  /** The final reply's cutBy, even when a partial reply settled ok. */
+  cutBy?: string
   thread: string
   status: string
   reason?: string
-  /** What ended a run a budget or a stop ended; absent on an `ok` run. A
+  /** What ended the run, absent on an `ok` run. A
    * string and not `TurnCause`: a newer server may send one this build does
    * not know, which reads as its `status` alone. */
   cause?: string

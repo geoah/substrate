@@ -366,7 +366,9 @@ var featureTable = []feature{
 	// accounts allowlist, and thread handoff.
 	// Revision 13 adds durable workspace watches and the signed sandbox watch
 	// completion webhook.
-	{name: "agents", stability: substrate.StabilityExperimental, revision: 14, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 14 adds operator limit details. Revision 15 adds cutBy on
+	// the result and the output_limit and output_filtered causes.
+	{name: "agents", stability: substrate.StabilityExperimental, revision: 15, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
 		"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
@@ -380,8 +382,8 @@ var featureTable = []feature{
 	// writers as a type of actor or a list of them (decision 0290). Revision
 	// 4: the overview names the repository's own namespace, `ownNamespace`,
 	// and every own kind it lists is under it (decision 0259).
-	// Revision 5 lets the chat tool select effort.
-	{name: "mcp", stability: substrate.StabilityExperimental, revision: 5, surfaces: []string{surfaceMCP}, routes: []string{
+	// Revision 5 lets the chat tool select effort. Revision 6 reports cutBy.
+	{name: "mcp", stability: substrate.StabilityExperimental, revision: 6, surfaces: []string{surfaceMCP}, routes: []string{
 		"* /mcp",
 		"GET /.well-known/oauth-protected-resource/mcp",
 	}},

@@ -26,6 +26,8 @@ const causes: Record<TurnCause, true> = {
   internal: true,
   interrupted: true,
   model_unavailable: true,
+  output_filtered: true,
+  output_limit: true,
   provider_billing: true,
   provider_key_refused: true,
   provider_overloaded: true,
