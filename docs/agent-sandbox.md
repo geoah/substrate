@@ -483,6 +483,81 @@ an offline build. Use `worktree` or `agentSubstrate` in one project, never both.
   only modified, added and deleted regular files. Unchanged symlinks (`120000`)
   and submodules (`160000`) are preserved intact by root delta publishing.
 
+### Share an offline image across repository profiles
+
+Set `SUBSTRATE_SANDBOX_CATALOG` to a private JSON file and
+`SUBSTRATE_SANDBOX_REALM` to the worker's trust domain, here `personal`.
+This selects the worktree tools only. Leave the catalog unset to keep the
+single-project worker. The normal TLS and listening rules still apply.
+
+An environment supplies a pinned local image and resource limits. Bake the
+toolchain and offline dependencies into the image before use. A repository
+profile names the branch, editable scope, check and guidance. The worker
+returns the guidance in `workspace_status`. It never executes the setup,
+instructions or review text. A binding selects one permitted pair and gives
+it a private directory, mirror and endpoint.
+
+```json
+{
+  "environments": {
+    "go": {
+      "realm": "personal",
+      "image": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "repositories": ["example/widgets"],
+      "cpus": "2",
+      "memory": "2g",
+      "pids": 256
+    }
+  },
+  "repositories": {
+    "example/widgets": {
+      "realm": "personal",
+      "environments": ["go"],
+      "base": "main",
+      "scope": ".",
+      "instructions": "Read AGENTS.md before editing.",
+      "setup": "The image includes Go. Dependencies are vendored.",
+      "check": "go test -mod=vendor ./...",
+      "review": "Check the tests and inspect the entire patch.",
+      "maxExecutions": 20
+    }
+  },
+  "bindings": {
+    "widgets": {
+      "environment": "go",
+      "repository": "example/widgets",
+      "directory": "/var/lib/substrate-worker/drafts/widgets",
+      "mirror": "/var/lib/substrate-worker/mirrors/widgets.git",
+      "tokenFile": "/run/secrets/widgets-worker",
+      "exec": true,
+      "publish": false
+    }
+  }
+}
+```
+
+Replace the example image ID. Create a private directory (mode 0700) and
+a separate bare Git repository for each binding. Keep secrets outside both.
+Use a distinct random bearer token of at least 32 characters per endpoint.
+For private repositories, set `fetchTokenFile` to a separate read token file.
+The worker fetches the configured branch from GitHub before opening a draft.
+For up to 16 bindings, list each pair on both sides and keep all three
+realm values equal. Run different trust domains on separate hosts with
+independent storage, credentials and model access.
+
+Register the endpoint (here `/widgets/mcp`) with its own credential and
+grant the agent only the tools it needs. The worker cannot select or
+authorize the agent's model. Keep publishing disabled until the server
+has a matching GitHub binding and approval policy. With `publish` enabled
+the server publishes the verified delta. The guest has no GitHub token.
+
+A positive `maxExecutions` caps command attempts per draft, including
+interrupted commands. Checks have a separate limit. After a restart, read
+`workspace_status` before retrying. An interrupted command requires a new
+check. If the base moved, preserve the patch and test it on a fresh base
+before seeking approval again. If publication was already dispatched, use
+`workspace_ci` to reconcile the original pull request first.
+
 ## Run a project on Agent Substrate
 
 This optional backend uses [Google's Agent Substrate](https://github.com/agent-substrate/substrate/tree/v1.0.1)

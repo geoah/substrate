@@ -29,9 +29,11 @@ import (
 	"github.com/geoah/substrate/internal/strictjson"
 )
 
-// A worker serves one configured repository. Only the broker has
+// Each workspace store serves one configured repository. Only the broker has
 // network access, Git metadata and credentials.
 type project struct {
+	Profile             *repositoryProfile `json:"-"`
+	binding             string
 	Actor               *actorConfig    `json:"agentSubstrate,omitempty"`
 	Worktree            *worktreeConfig `json:"worktree,omitempty"`
 	Directory           string          `json:"directory"`
@@ -116,6 +118,10 @@ func openWorkspaces(path, image string) (*workspaceStore, error) {
 	if err := strictjson.DecodeBytes(data, &cfg, false); err != nil {
 		return nil, err
 	}
+	return configuredStore(cfg, image)
+}
+
+func configuredStore(cfg project, image string) (*workspaceStore, error) {
 	if cfg.SourceDirectory != "" && (cfg.Actor != nil || !agentgithub.ValidEditableScope(cfg.SourceDirectory)) {
 		return nil, errors.New("sourceDirectory must be a valid GitHub directory and cannot be combined with agentSubstrate")
 	}
@@ -129,6 +135,7 @@ func openWorkspaces(path, image string) (*workspaceStore, error) {
 		return nil, errors.New("configure an absolute workspace directory, check command, pinned image and valid optional artifact path")
 	}
 	var github source
+	var err error
 	switch {
 	case cfg.Worktree != nil:
 		if err := cfg.Worktree.validate(cfg, image); err != nil {
@@ -191,6 +198,7 @@ type checkpoint struct {
 	Completed       string                   `json:"completed,omitempty"`
 	Next            string                   `json:"next,omitempty"`
 	Evidence        string                   `json:"evidence,omitempty"`
+	Executions      int                      `json:"executions,omitempty"`
 	Checks          int                      `json:"checks"`
 	Edits           int                      `json:"edits"`
 	Phase           string                   `json:"phase"`
@@ -229,6 +237,10 @@ func projectDigest(p project, image string) string {
 		cfg := *p.Actor
 		cfg.Retired = nil
 		p.Actor = &cfg
+	}
+	// Preserve the existing digest for standalone projects.
+	if p.binding != "" {
+		image += ":" + p.binding
 	}
 	b, _ := json.Marshal([]any{p, image})
 	return digest(b)
@@ -727,10 +739,14 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 	if err != nil {
 		return nil, err
 	}
+	if p := s.config.Profile; p != nil && p.MaxExecutions > 0 && w.Executions >= p.MaxExecutions {
+		return nil, errors.New("workspace execution limit reached")
+	}
 	w.Revision++
 	w.LastExec = nil
 	prevPhase := w.Phase
-	if a.Background {
+	w.Executions++
+	if a.Background || s.config.Worktree != nil {
 		w.Phase = "checking"
 	}
 	if err := s.save(a.Scope, w); err != nil {
@@ -1044,6 +1060,33 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 	}
 	if w.PR != nil && w.PR.State != "" && w.PR.State != "open" {
 		return nil, errors.New("pull request is no longer open. Open a new task to start another pull request")
+	}
+	// A pending intent may already have reached GitHub. Keep it frozen
+	// for reconciliation even when the base has since advanced.
+	if cfg := s.config.Worktree; cfg != nil && cfg.FetchBeforeOpen {
+		*locked = false
+		s.mu.Unlock()
+		head, headErr := s.liveBase(ctx)
+		s.mu.Lock()
+		*locked = true
+		if headErr != nil {
+			return nil, headErr
+		}
+		if !s.now().Before(w.ExpiresAt) {
+			return nil, errStale
+		}
+		if head != w.SHA {
+			if w.PublishIntent != "" {
+				return nil, errors.New("base changed during publication. Reconcile the pending pull request with workspace_ci")
+			}
+			w.invalidate()
+			w.Phase = "base changed"
+			w.Revision++
+			if err := s.save(a.Scope, w); err != nil {
+				return nil, err
+			}
+			return nil, errors.New("base changed since testing. Preserve the patch, refresh the checkout, retest and request a new review")
+		}
 	}
 	if w.PublishAttempts >= maxPublishAttempts {
 		return nil, errors.New("publication attempts exhausted. Inspect the remote branch")

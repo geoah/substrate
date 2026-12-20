@@ -785,7 +785,8 @@ test ! -s .git
 test ! -e /sys/class/net/eth0
 test ! -S /var/run/docker.sock
 test -z "${SUBSTRATE_SANDBOX_WORKER_TOKEN:-}"
-test ! -w src/app.go
+# Virtualized bind mounts can report writable modes on read-only files.
+if ( : >> src/app.go ) 2>/dev/null; then exit 1; fi
 test ! -e "$HOME/previous"
 touch "$HOME/previous"
 go test ./src`

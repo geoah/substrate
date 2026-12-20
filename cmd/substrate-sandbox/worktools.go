@@ -214,6 +214,14 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	if s.actorBusy && s.config.Actor != nil && (name == "workspace_open" || name == "workspace_check" || name == "workspace_exec") {
 		return nil, errors.New("another workspace check is running on this worker. Try again shortly")
 	}
+	// The dispatch receipt is saved before the subprocess starts. Missing
+	// in-memory ownership after a restart cannot imply success. Preserve
+	// the revision, charged attempt and edits for explicit recovery.
+	if w != nil && s.config.Worktree != nil && !s.running(a.Scope) && (!readOnly || !s.inFlight[a.Scope]) &&
+		(w.Phase == "checking" || w.Phase == "check interrupted or in progress") {
+		w.Phase = "interrupted"
+		w.invalidate()
+	}
 	if w != nil && w.retired != nil {
 		switch name {
 		case "workspace_status", "workspace_read", "workspace_search", "workspace_diff", "workspace_ci", "workspace_cancel", "workspace_close":
@@ -224,6 +232,14 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	switch name {
 	case "workspace_status":
 		status := map[string]any{"repository": s.config.Repository, "base": s.config.Base, "command": s.config.Check, "image": s.image, "artifactPath": s.config.ArtifactPath, "publishing": s.config.AllowPullRequests, "allowExec": s.config.AllowExec}
+		if profile := s.config.Profile; profile != nil {
+			status["instructions"] = profile.Instructions
+			status["setup"] = profile.Setup
+			if profile.MaxExecutions > 0 {
+				status["maxExecutions"] = profile.MaxExecutions
+			}
+			status["review"] = profile.Review
+		}
 		if len(s.config.AllowedExecPrefixes) > 0 {
 			status["allowedExecPrefixes"] = s.config.AllowedExecPrefixes
 		}
@@ -404,6 +420,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		if !s.config.AllowPullRequests || a.PullRequest == nil || a.PullRequest.Number <= 0 ||
 			a.PullRequest.Branch != "substrate/"+w.Task || !commitPattern.MatchString(a.PullRequest.Commit) ||
 			(a.PullRequest.State != "open" && a.PullRequest.State != "closed") ||
+			(w.PR != nil && a.PullRequest.Number != w.PR.Number) ||
 			(w.PublishIntent == "" && w.PR == nil) {
 			return nil, errors.New("invalid pull request confirmation")
 		}

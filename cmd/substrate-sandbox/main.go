@@ -31,7 +31,7 @@ const (
 
 var imageID = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-func main() {
+func legacyWorker() http.Handler {
 	token := os.Getenv("SUBSTRATE_SANDBOX_WORKER_TOKEN")
 	image := os.Getenv("SUBSTRATE_SANDBOX_WORKER_IMAGE")
 	runtime := os.Getenv("SUBSTRATE_SANDBOX_SCRIPT_RUNTIME")
@@ -88,6 +88,21 @@ func main() {
 		}
 		extra = append(extra, tools...)
 	}
+	return workerHandler(token, scriptImage, run, extra...)
+}
+
+func main() {
+	var handler http.Handler
+	if path := os.Getenv("SUBSTRATE_SANDBOX_CATALOG"); path != "" {
+		var err error
+		handler, err = catalogWorker(context.Background(), path, os.Getenv("SUBSTRATE_SANDBOX_REALM"))
+		if err != nil {
+			slog.Error("invalid workspace catalog", "error", err)
+			os.Exit(1)
+		}
+	} else {
+		handler = legacyWorker()
+	}
 	// Cleartext stays on loopback. Listening on the network requires both TLS files.
 	addr, err := loopbackAddress(os.Getenv("SUBSTRATE_SANDBOX_LOOPBACK_PORT"))
 	if err != nil {
@@ -95,7 +110,7 @@ func main() {
 		os.Exit(1)
 	}
 	srv := &http.Server{
-		Addr: addr, Handler: workerHandler(token, scriptImage, run, extra...),
+		Addr: addr, Handler: handler,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 150 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
 	}
@@ -146,8 +161,11 @@ func scriptRuntime(name, image string) (string, runner, error) {
 }
 
 func workerHandler(token, image string, run runner, extra ...mcp.Tool) http.Handler {
+	return toolHandler(token, append(workerTools(image, run), extra...))
+}
+
+func toolHandler(token string, tools []mcp.Tool) http.Handler {
 	expected := sha256.Sum256([]byte("Bearer " + token))
-	tools := append(workerTools(image, run), extra...)
 	busy := make(chan struct{}, 1)
 	for i, t := range tools {
 		if t.Name != "run_script" && t.Name != "workspace_check" && t.Name != "workspace_exec" && t.Name != "workspace_source" && t.Name != "workspace_run" && t.Name != "workspace_cloud" {
