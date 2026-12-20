@@ -1,327 +1,181 @@
 package esphome
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"log/slog"
+	"io"
 	"net"
-	"sync"
 	"time"
 )
 
-// ClientConfig configures a connection to an ESPHome Voice PE device (:6053).
-type ClientConfig struct {
-	Address        string
-	Password       string
-	PSKBase64      string
-	ClientInfo     string
-	PingInterval   time.Duration
-	Logger         *slog.Logger
-	OnVoiceRequest func(VoiceAssistantRequest)
-	OnVoiceAudio   func(VoiceAssistantAudio)
-	OnAnnounceDone func()
-}
-
-// Client manages one authenticated session against an ESPHome device.
 type Client struct {
-	cfg            ClientConfig
-	fc             *FrameConn
-	deviceInfo     DeviceInfoResponse
-	mediaPlayerKey uint32
-	hasMediaPlayer bool
-
-	mu     sync.Mutex
-	closed bool
-	doneCh chan struct{}
+	streaming bool
+	wire      *FrameConn
+	key       uint32
+	MAC       string
 }
 
-// Connect dials the ESPHome device, completes Noise/password authentication,
-// discovers any media player entity for barge-in stop, and subscribes to Voice
-// Assistant audio streams.
-func Connect(ctx context.Context, cfg ClientConfig) (*Client, error) {
-	if cfg.Address == "" {
-		return nil, errors.New("esphome: device address is required")
-	}
-	if cfg.ClientInfo == "" {
-		cfg.ClientInfo = "substrate-voice-pe"
-	}
-	if cfg.PingInterval <= 0 {
-		cfg.PingInterval = 20 * time.Second
-	}
-	if cfg.Logger == nil {
-		cfg.Logger = slog.Default()
-	}
+type Audio struct {
+	Data []byte
+	End  bool
+}
 
-	addr := NormalizeAddress(cfg.Address)
-	dialer := net.Dialer{Timeout: 10 * time.Second}
-	rawConn, err := dialer.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return nil, fmt.Errorf("esphome: dial %s: %w", addr, err)
-	}
+type Handler interface {
+	VoiceRequest(start, wakeWord bool) error
+	Microphone(Audio)
+	Speaker(PlayerState)
+}
 
-	var fc *FrameConn
-	if cfg.PSKBase64 != "" {
-		psk, derr := DecodePSK(cfg.PSKBase64)
-		if derr != nil {
-			_ = rawConn.Close()
-			return nil, derr
+func (c *Client) send(kind uint32, payload []byte) error {
+	return c.wire.WritePacket(Packet{Type: kind, Payload: payload})
+}
+
+// Devices can ping or disconnect even during entity discovery.
+func (c *Client) next() (Packet, error) {
+	for {
+		if c.streaming {
+			if err := c.wire.conn.SetReadDeadline(time.Now().Add(time.Minute)); err != nil {
+				return Packet{}, err
+			}
 		}
-		fc, err = DialNoiseClient(rawConn, psk)
+		p, err := c.wire.ReadPacket()
 		if err != nil {
-			_ = rawConn.Close()
+			return Packet{}, err
+		}
+		switch p.Type {
+		case pingRequest:
+			if err := c.send(pingResponse, nil); err != nil {
+				return Packet{}, err
+			}
+		case pingResponse:
+		case disconnectRequest:
+			_ = c.send(disconnectResponse, nil)
+			return Packet{}, io.EOF
+		default:
+			return p, nil
+		}
+	}
+}
+
+func (c *Client) exchange(request uint32, b []byte, response uint32) (Packet, error) {
+	if err := c.send(request, b); err != nil {
+		return Packet{}, err
+	}
+	p, err := c.next()
+	if err == nil && p.Type != response {
+		return Packet{}, fmt.Errorf("esphome: expected message %d, got %d", response, p.Type)
+	}
+	return p, err
+}
+
+// Open subscribes to a modern native API connection. ESPHome 2026.1
+// retired the password exchange. Encryption, when enabled, precedes Hello.
+func Open(conn net.Conn, psk []byte) (*Client, error) {
+	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return nil, err
+	}
+	var wire *FrameConn
+	if len(psk) == 0 {
+		wire = NewPlaintextFrameConn(conn)
+	} else {
+		var err error
+		wire, err = DialNoiseClient(conn, psk)
+		if err != nil {
 			return nil, err
 		}
-	} else {
-		fc = NewPlaintextFrameConn(rawConn)
 	}
-
-	c := &Client{
-		cfg:    cfg,
-		fc:     fc,
-		doneCh: make(chan struct{}),
+	c := &Client{wire: wire}
+	hello := number(number(str(nil, 1, "substrate-voice-pe"), 2, 1), 3, 10)
+	if _, err := c.exchange(helloRequest, hello, helloResponse); err != nil {
+		return nil, err
 	}
-	doneWatch := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = c.Close()
-		case <-doneWatch:
+	info, err := c.exchange(deviceInfoRequest, nil, deviceInfoResponse)
+	if err != nil {
+		return nil, err
+	}
+	meta, err := fields(info.Payload)
+	if err != nil {
+		return nil, err
+	}
+	c.MAC = string(meta[3].data)
+	if err := c.send(listEntitiesRequest, nil); err != nil {
+		return nil, err
+	}
+	for {
+		p, err := c.next()
+		if err != nil {
+			return nil, err
 		}
-	}()
-	herr := c.handshake()
-	close(doneWatch)
-	if herr != nil {
-		_ = c.Close()
-		return nil, herr
+		if p.Type == listEntitiesDone {
+			break
+		}
+		if p.Type == listMediaPlayer && c.key == 0 {
+			f, err := fields(p.Payload)
+			if err != nil {
+				return nil, err
+			}
+			c.key = uint32(f[2].value)
+		}
+	}
+	if c.key == 0 {
+		return nil, errors.New("esphome: device advertised no media player")
+	}
+	if err := c.send(subscribeStates, nil); err != nil {
+		return nil, err
+	}
+	// Subscribe with the API_AUDIO flag.
+	if err := c.send(subscribeVoiceAssistant, number(number(nil, 1, 1), 2, 1)); err != nil {
+		return nil, err
 	}
 	return c, nil
 }
 
-// DeviceInfo returns the DeviceInfoResponse returned by the device.
-func (c *Client) DeviceInfo() DeviceInfoResponse {
-	return c.deviceInfo
-}
-
-// MediaPlayerKey returns the discovered media player entity key, if present.
-func (c *Client) MediaPlayerKey() (uint32, bool) {
-	return c.mediaPlayerKey, c.hasMediaPlayer
-}
-
-// Done is closed when the ESPHome TCP session ends.
-func (c *Client) Done() <-chan struct{} {
-	return c.doneCh
-}
-
-// Close closes the underlying connection.
-func (c *Client) Close() error {
-	c.mu.Lock()
-	already := c.closed
-	c.closed = true
-	c.mu.Unlock()
-	if already {
-		return nil
-	}
-	return c.fc.Close()
-}
-
-// SendPacket sends one encoded Native API packet to the ESPHome device.
-func (c *Client) SendPacket(msgType uint32, payload []byte) error {
-	return c.fc.WritePacket(Packet{Type: msgType, Payload: payload})
-}
-
-// SendVoiceResponse acknowledges or rejects a VoiceAssistantRequest.
-func (c *Client) SendVoiceResponse(resp VoiceAssistantResponse) error {
-	return c.SendPacket(MsgVoiceAssistantResponse, resp.Encode())
-}
-
-// SendVoiceEvent updates the Voice PE LED ring / pipeline state and data.
-func (c *Client) SendVoiceEvent(ev VoiceAssistantEventResponse) error {
-	return c.SendPacket(MsgVoiceAssistantEventResponse, ev.Encode())
-}
-
-// StopMediaPlayer stops the Voice PE speaker immediately on barge-in if a
-// media player entity was discovered.
-func (c *Client) StopMediaPlayer() error {
-	if !c.hasMediaPlayer {
-		return nil
-	}
-	req := MediaPlayerCommandRequest{
-		Key:        c.mediaPlayerKey,
-		HasCommand: true,
-		Command:    MediaPlayerCommandStop,
-	}
-	return c.SendPacket(MsgMediaPlayerCommandRequest, req.Encode())
-}
-
-// Announce triggers a proactive Voice PE chime / announcement.
-func (c *Client) Announce(req VoiceAssistantAnnounceRequest) error {
-	return c.SendPacket(MsgVoiceAssistantAnnounceRequest, req.Encode())
-}
-
-// Run serves keepalive pings and dispatches inbound packets until ctx cancels
-// or the device disconnects.
-func (c *Client) Run(ctx context.Context) error {
-	defer close(c.doneCh)
-	defer func() { _ = c.Close() }()
-
-	pingDone := make(chan struct{})
-	defer close(pingDone)
+func (c *Client) Serve(h Handler) error {
+	c.streaming = true
+	conn := c.wire.conn
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
-		ticker := time.NewTicker(c.cfg.PingInterval)
+		ticker := time.NewTicker(20 * time.Second)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-ctx.Done():
-				_ = c.Close()
-				return
-			case <-pingDone:
+			case <-done:
 				return
 			case <-ticker.C:
-				if err := c.SendPacket(MsgPingRequest, nil); err != nil {
-					_ = c.Close()
+				if err := c.send(pingRequest, nil); err != nil {
+					_ = conn.Close()
 					return
 				}
 			}
 		}
 	}()
-
 	for {
-		pkt, err := c.fc.ReadPacket()
+		p, err := c.next()
 		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
 			return err
 		}
-		switch pkt.Type {
-		case MsgPingRequest:
-			if err := c.SendPacket(MsgPingResponse, nil); err != nil {
+		switch p.Type {
+		case voiceRequest, voiceAudio, mediaPlayerState:
+		default:
+			continue
+		}
+		f, err := fields(p.Payload)
+		if err != nil {
+			return err
+		}
+		switch p.Type {
+		case voiceRequest:
+			// Some firmware only sets the USE_WAKE_WORD flag, some sends a phrase.
+			if err := h.VoiceRequest(f[1].value != 0, f[3].value&2 != 0 || len(f[5].data) > 0); err != nil {
 				return err
 			}
-		case MsgDisconnectRequest:
-			_ = c.SendPacket(MsgDisconnectResponse, nil)
-			return nil
-		case MsgVoiceAssistantRequest:
-			req, derr := DecodeVoiceAssistantRequest(pkt.Payload)
-			if derr != nil {
-				c.cfg.Logger.Warn("esphome invalid voice request", "err", derr)
-				continue
+		case voiceAudio:
+			h.Microphone(Audio{Data: f[1].data, End: f[2].value != 0})
+		case mediaPlayerState:
+			if f[1].value == uint64(c.key) {
+				h.Speaker(PlayerState(f[2].value))
 			}
-			if c.cfg.OnVoiceRequest != nil {
-				c.cfg.OnVoiceRequest(req)
-			}
-		case MsgVoiceAssistantAudio:
-			aud, derr := DecodeVoiceAssistantAudio(pkt.Payload)
-			if derr != nil {
-				c.cfg.Logger.Warn("esphome invalid voice audio", "err", derr)
-				continue
-			}
-			if c.cfg.OnVoiceAudio != nil {
-				c.cfg.OnVoiceAudio(aud)
-			}
-		case MsgVoiceAssistantAnnounceFinished:
-			if c.cfg.OnAnnounceDone != nil {
-				c.cfg.OnAnnounceDone()
-			}
-		}
-	}
-}
-
-func (c *Client) handshake() error {
-	// 1. HelloRequest -> HelloResponse.
-	hello := HelloRequest{
-		ClientInfo:      c.cfg.ClientInfo,
-		APIVersionMajor: 1,
-		APIVersionMinor: 10,
-	}
-	if err := c.SendPacket(MsgHelloRequest, hello.Encode()); err != nil {
-		return fmt.Errorf("esphome: send hello: %w", err)
-	}
-	respPkt, err := c.readExpected(MsgHelloResponse)
-	if err != nil {
-		return fmt.Errorf("esphome: wait hello response: %w", err)
-	}
-	if _, derr := DecodeHelloResponse(respPkt.Payload); derr != nil {
-		return derr
-	}
-
-	// 2. ConnectRequest -> ConnectResponse.
-	if err := c.SendPacket(MsgConnectRequest, (ConnectRequest{Password: c.cfg.Password}).Encode()); err != nil {
-		return fmt.Errorf("esphome: send connect: %w", err)
-	}
-	connPkt, err := c.readExpected(MsgConnectResponse)
-	if err != nil {
-		return fmt.Errorf("esphome: wait connect response: %w", err)
-	}
-	connResp, err := DecodeConnectResponse(connPkt.Payload)
-	if err != nil {
-		return err
-	}
-	if connResp.InvalidPassword {
-		return errors.New("esphome: invalid password")
-	}
-
-	// 3. DeviceInfoRequest -> DeviceInfoResponse.
-	if err := c.SendPacket(MsgDeviceInfoRequest, nil); err != nil {
-		return fmt.Errorf("esphome: send device info: %w", err)
-	}
-	infoPkt, err := c.readExpected(MsgDeviceInfoResponse)
-	if err != nil {
-		return fmt.Errorf("esphome: wait device info: %w", err)
-	}
-	info, err := DecodeDeviceInfoResponse(infoPkt.Payload)
-	if err != nil {
-		return err
-	}
-	c.deviceInfo = info
-
-	// 4. ListEntitiesRequest -> discover media player entity key.
-	if err := c.SendPacket(MsgListEntitiesRequest, nil); err != nil {
-		return fmt.Errorf("esphome: send list entities: %w", err)
-	}
-	for {
-		pkt, rerr := c.fc.ReadPacket()
-		if rerr != nil {
-			return fmt.Errorf("esphome: read list entities: %w", rerr)
-		}
-		if pkt.Type == MsgListEntitiesDoneResponse {
-			break
-		}
-		if pkt.Type == MsgListEntitiesMediaPlayerResponse && !c.hasMediaPlayer {
-			mp, merr := DecodeListEntitiesMediaPlayerResponse(pkt.Payload)
-			if merr == nil && mp.Key != 0 {
-				c.mediaPlayerKey = mp.Key
-				c.hasMediaPlayer = true
-			}
-		}
-	}
-
-	// 5. SubscribeVoiceAssistantRequest with API audio streaming flag.
-	sub := SubscribeVoiceAssistantRequest{
-		Subscribe: true,
-		Flags:     SubscribeVoiceAssistantAPIAudio,
-	}
-	if err := c.SendPacket(MsgSubscribeVoiceAssistantRequest, sub.Encode()); err != nil {
-		return fmt.Errorf("esphome: subscribe voice assistant: %w", err)
-	}
-	return nil
-}
-
-func (c *Client) readExpected(want uint32) (Packet, error) {
-	for {
-		pkt, err := c.fc.ReadPacket()
-		if err != nil {
-			return Packet{}, err
-		}
-		switch pkt.Type {
-		case want:
-			return pkt, nil
-		case MsgPingRequest:
-			_ = c.SendPacket(MsgPingResponse, nil)
-		case MsgDisconnectRequest:
-			_ = c.SendPacket(MsgDisconnectResponse, nil)
-			return Packet{}, errors.New("esphome: peer disconnected during handshake")
 		}
 	}
 }

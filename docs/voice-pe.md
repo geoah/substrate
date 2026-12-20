@@ -1,74 +1,102 @@
-# Home Assistant Voice Preview Edition Bridge
+# Home Assistant Voice Preview Edition bridge (experimental)
 
-`substrate-voice-pe` connects a Home Assistant Voice Preview Edition (Voice PE)
-device directly to a Substrate server over ESPHome's Native API (`:6053`)
-without a Home Assistant server.
+Run one `substrate-voice-pe` per Voice PE on an always-on host on the same
+trusted LAN. The bridge connects to the device over Wi-Fi and to live Moss
+over a secure WebSocket. USB supplies power after setup. Home Assistant and
+a laptop are optional. Give the bridge exclusive use of the voice pipeline.
 
-## How it works
+Click the center button once and speak when the ring lights up. Ask follow-up
+questions without pressing it again. Click again to stop the microphone and
+any reply. The conversation also closes when Moss ends it or after one minute
+without activity. The bridge ignores wake words and never subscribes to idle
+announcements.
 
-1. The bridge connects to the Voice PE over TCP `:6053` (plaintext or
-   `Noise_NNpsk0_25519_ChaChaPoly_SHA256` with the device's 32-byte base64 PSK),
-   discovers its media player, and subscribes to Voice Assistant API audio.
-2. When the on-device microWakeWord hears the wake word (`Okay Nabu` /
-   `Hey Jarvis`), `substrate-voice-pe` opens
-   `wss://<server>/api/v1/substrate.reamde.dev/core/agent/<agent>/voice` with
-   `Authorization: Bearer <token>` and streams 16 kHz PCM16 microphone audio in
-   symmetric `[1B codec][4B uint32 BE epoch][payload]` frames.
-3. Spoken output from Moss arrives at 24 kHz PCM16 and is served immediately
-   over local LAN HTTP as a streaming `audio/wav` URL, which the Voice PE
-   plays through its hardware DAC and speaker while updating its LED ring to
-   match `listening`, `thinking`, `speaking`, and `idle` states.
-4. Speaking over Moss (`Start: false` or server `turn.interrupted`) immediately
-   aborts the active HTTP WAV stream, issues `MediaPlayerCommandStop`, and
-   advances the epoch so tail audio cannot bleed after interruption.
-5. While idle, the bridge subscribes to `GET /api/v1/voice/control` and plays
-   a chime plus `VoiceAssistantAnnounceRequest` when an approval, interaction,
-   or background job requests attention.
+## Set up live Moss
 
-## Configuration
+1. In the target Substrate repository, configure a Gemini provider with live
+   audio access. A repository key or an operator offering the model works.
+   Use the [Moss voice settings](../kinds/substrate.reamde.dev/assistant/assistant.yaml)
+   or set `voiceProvider` and `voiceModel` on the repository's
+   [agent override](../kinds/substrate.reamde.dev/llm/agentoverride.yaml)
+   for `substrate.reamde.dev/assistant/moss`. Choose a live model the provider
+   offers. Changing the chat model alone leaves the voice model unchanged.
+2. With the bridge's repository bearer token, check `GET /api/v1/voice`.
+   The Moss entry in `agents` should report `ready: true`, `wire: geminilive`
+   and the intended model. Resolve any `problem` there first. Keep the Gemini
+   key on Substrate. The bridge needs only the repository token.
 
-Every setting may be passed as a CLI flag or environment variable:
+Anyone within earshot can hear the replies and anyone who presses the button
+can ask Moss to use the repository's tools. Choose an appropriate room and
+repository. The bridge stores no audio or transcripts. Substrate's normal
+conversation history and audio retention settings apply.
 
-| Flag | Environment variable | Default | Purpose |
-| --- | --- | --- | --- |
-| `--substrate-url` | `SUBSTRATE_URL` | required | Substrate base URL |
-| `--token` | `SUBSTRATE_TOKEN` | required | Bearer token for the repository |
-| `--agent` | `SUBSTRATE_VOICE_AGENT` | `substrate.reamde.dev/assistant/moss` | Target voice agent |
-| `--voice-pe` | `ESPHOME_HOST` | required | Voice PE host or `host:port` (`:6053`) |
-| `--esphome-psk` | `ESPHOME_PSK` | unset | Base64 32-byte Noise encryption key |
-| `--esphome-password` | `ESPHOME_PASSWORD` | unset | Legacy Native API password |
-| `--device-id` | `SUBSTRATE_DEVICE_ID` | Voice PE MAC | Logical device identifier |
-| `--voice` | `SUBSTRATE_VOICE` | agent default | Voice name override |
-| `--timezone` | `SUBSTRATE_TIMEZONE` | server default | IANA timezone for daily threads |
-| `--http-listen` | `VOICE_PE_HTTP_LISTEN` | `:8095` | Local bind address for streaming WAV |
-| `--http-advertise` | `VOICE_PE_HTTP_ADVERTISE` | auto LAN IP | Address the Voice PE fetches WAV from |
+## Prepare the speaker
 
-## Running locally
+Skip flashing if your firmware already streams 16 kHz mono microphone audio
+continuously between clicks, accepts ESPHome API audio and exposes a media
+player for WAV announcements. The factory wake-word configuration differs.
+The bridge uses the modern native API without a legacy password exchange.
 
-Build or run directly with Go (`CGO_ENABLED=0`, no `ffmpeg` or `protoc`):
+For a fresh unit, save the original configuration and keys before replacing
+the firmware. From the root of this checkout, prepare a separate build
+directory with the [button patch](../cmd/substrate-voice-pe/firmware.patch)
+and the upstream Voice PE configuration it targets.
 
-```bash
-SUBSTRATE_URL="https://home.example.com" \
-SUBSTRATE_TOKEN="sub_..." \
-ESPHOME_HOST="192.168.1.42" \
-ESPHOME_PSK="base64-32-byte-key=" \
-go run ./cmd/substrate-voice-pe
+```sh
+patch_file="$PWD/cmd/substrate-voice-pe/firmware.patch"
+mkdir -m 700 ../voice-pe-build
+cd ../voice-pe-build
+ref=35cf95aed4c30887f5300245033d809077cb1005
+curl -fLO "https://raw.githubusercontent.com/esphome/home-assistant-voice-pe/$ref/home-assistant-voice.yaml"
+git apply "$patch_file"
 ```
 
-## Container image
+Create a private `secrets.yaml` beside that file. Supply `wifi_ssid`,
+`wifi_password`, a strong `ota_password` and `api_key` (a fresh
+`openssl rand -base64 32` value). Keep the file out of Git. With ESPHome
+2026.3.2 and the Voice PE connected over USB, run
+`esphome run home-assistant-voice.yaml` and select its serial port. Note
+the assigned LAN address. The same `api_key` goes in `ESPHOME_PSK` below.
 
-Build the minimal standalone Alpine image from the repository root:
+## Start the bridge
 
-```bash
-docker build --target voice-pe -t substrate-voice-pe .
-docker run --rm --network host \
-  -e SUBSTRATE_URL="https://home.example.com" \
-  -e SUBSTRATE_TOKEN="sub_..." \
-  -e ESPHOME_HOST="192.168.1.42" \
-  -e ESPHOME_PSK="base64-32-byte-key=" \
-  substrate-voice-pe
+Put the following settings in a private, mode 0600 file outside the checkout.
+Use a separate revocable repository token. Omit `ESPHOME_PSK` only on a
+trusted network with existing plaintext firmware. A failed encrypted
+handshake never falls back to plaintext.
+
+```dotenv
+SUBSTRATE_URL=https://example.com
+SUBSTRATE_TOKEN=<repository bearer token>
+ESPHOME_HOST=192.0.2.42
+ESPHOME_PSK=<base64 ESPHome API key>
 ```
 
-`--network host` lets the Voice PE fetch the bridge's LAN HTTP `audio/wav`
-URL without manual NAT port forwarding; in bridged containers, publish `8095`
-and set `VOICE_PE_HTTP_ADVERTISE` to the host's LAN IP.
+On Linux, run the image built from a green Substrate main commit. Set
+`SHA12` to its first twelve characters to pin the image. The `latest` tag
+tracks the newest published tip.
+
+```sh
+docker run -d --name voice-pe --restart unless-stopped --read-only \
+  --network host --env-file /path/to/voice-pe.env \
+  "ghcr.io/geoah/substrate/voice-pe:main-${SHA12:?set SHA12 to the published commit prefix}"
+```
+
+Set `ESPHOME_HOST` to the device IP, especially inside Docker where local
+name resolution can differ from the host. The bridge dials TCP 6053. The
+speaker fetches each 24 kHz reply over LAN HTTP on TCP 8095. Restrict
+that port to the device. Each reply URL works once, from the connected
+speaker's address. With container port mapping, publish `8095:8095` and set
+`VOICE_PE_HTTP_ADVERTISE` to the host's LAN address and published port. The network must preserve the
+speaker's source address. On a laptop with virtualized networking, running
+`go run ./cmd/substrate-voice-pe` with the same environment is often simpler.
+The Dockerfile target for local builds is `voice-pe`.
+
+Wait for `Voice PE ready`, then click, ask a question, ask a follow-up and
+click again. `GET /healthz` on the playback port confirms a device
+connection. The [live session](api.md#live-conversation-events) opens only
+on a click. If the ring cycles without a reply, use `--debug` to check
+microphone peaks and speaker states. The adaptive microphone gain tops out
+at 64× by default. Use `--mic-gain 1` for an already amplified microphone.
+If a reply was sent but never plays, check the advertised address and
+firewall. Use `--help` for the remaining overrides.

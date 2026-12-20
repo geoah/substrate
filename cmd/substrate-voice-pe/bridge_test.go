@@ -3,9 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/binary"
 	"io"
-	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,276 +14,422 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/geoah/substrate/internal/esphome"
-	"github.com/geoah/substrate/internal/substrate"
 )
 
-func TestBridgeVoicePEEndToEnd(t *testing.T) {
-	// 1. Mock Substrate server implementing /voice and /voice/control WS endpoints.
-	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
-	ctrlReady := make(chan *websocket.Conn, 1)
-	micReceived := make(chan []byte, 4)
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
-	subSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Header.Get("Authorization"); got != "Bearer tok-test" {
+func TestConfig(t *testing.T) {
+	base := config{agent: defaultAgent, host: "speaker.local", token: "test", gain: 64, idle: time.Minute, retry: time.Second}
+	cfg := base
+	check(t, cfg.configure("https://example.com/home/", ""))
+	if cfg.endpoint != "wss://example.com/home/api/v1/substrate.reamde.dev/core/agent/substrate.reamde.dev%2Fassistant%2Fmoss/voice" || cfg.host != "speaker.local:6053" {
+		t.Fatalf("endpoint %q, device %q", cfg.endpoint, cfg.host)
+	}
+	for _, url := range []string{"", "http://example.com", "https://user:pass@example.com", "https://example.com/?token=test"} {
+		if err := base.configure(url, ""); err == nil {
+			t.Errorf("accepted %q", url)
+		}
+	}
+	for _, change := range []func(*config){
+		func(c *config) { c.gain = math.NaN() }, func(c *config) { c.gain = 129 }, func(c *config) { c.gain = 0 }, func(c *config) { c.idle = 0 }, func(c *config) { c.host = "" }, func(c *config) { c.token = "" }, func(c *config) { c.advertise = "http://user:pass@example.com" },
+	} {
+		c := base
+		change(&c)
+		if err := c.configure("https://example.com", ""); err == nil {
+			t.Error("accepted invalid configuration")
+		}
+	}
+	if err := base.configure("https://example.com", "bad-key"); err == nil {
+		t.Error("invalid key allowed plaintext fallback")
+	}
+}
+
+// Drive the bridge with literal ESPHome packet numbers and fields so a
+// mistaken mapping can't pass by using the same encoder at both ends.
+type voicePE struct {
+	t     *testing.T
+	conn  net.Conn
+	wire  *esphome.FrameConn
+	calls chan *websocket.Conn
+}
+
+func startBridge(t *testing.T, idle time.Duration) *voicePE {
+	t.Helper()
+	calls := make(chan *websocket.Conn, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.RequestURI != "/api/v1/substrate.reamde.dev/core/agent/substrate.reamde.dev%2Fassistant%2Fmoss/voice" || r.Header.Get("Authorization") != "Bearer test" {
+			t.Error("wrong live endpoint or bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		conn, err := upgrader.Upgrade(w, r, nil)
+		up := websocket.Upgrader{}
+		ws, err := up.Upgrade(w, r, nil)
 		if err != nil {
+			t.Error(err)
 			return
 		}
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/voice/control"):
-			ctrlReady <- conn
-			return
-		case strings.Contains(r.URL.RawPath, "substrate.reamde.dev%2Fassistant%2Fmoss") || strings.Contains(r.URL.Path, "/voice"):
-			defer func() { _ = conn.Close() }()
-			_, raw, err := conn.ReadMessage()
+		calls <- ws
+	}))
+	t.Cleanup(server.Close)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	check(t, err)
+	defer func() { _ = listener.Close() }()
+	cfg := config{token: "test", agent: defaultAgent, host: listener.Addr().String(), listen: "127.0.0.1:0", idle: idle, gain: 1, retry: time.Second}
+	check(t, cfg.configure(server.URL, ""))
+	ctx, cancel := context.WithCancel(t.Context())
+	exited := make(chan error, 1)
+	go func() { exited <- cfg.run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-exited:
 			if err != nil {
-				return
+				t.Error(err)
 			}
-			var start struct {
-				Type     string `json:"type"`
-				Codec    string `json:"codec"`
-				DeviceID string `json:"deviceId"`
-			}
-			_ = json.Unmarshal(raw, &start)
-			if start.Type != "session.start" || start.Codec != "pcm16" {
-				return
-			}
-			ready, _ := json.Marshal(map[string]any{
-				"type":      "session.ready",
-				"sessionId": "vs-1",
-				"threadId":  "thr-1",
-				"agent":     "substrate.reamde.dev/assistant/moss",
-				"voice":     "Aoede",
-				"codec":     "pcm16",
-			})
-			_ = conn.WriteMessage(websocket.TextMessage, ready)
+		case <-time.After(3 * time.Second):
+			t.Error("device shutdown stalled")
+		}
+	})
+	check(t, listener.(*net.TCPListener).SetDeadline(time.Now().Add(3*time.Second)))
+	conn, err := listener.Accept()
+	check(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	d := &voicePE{t: t, conn: conn, wire: esphome.NewPlaintextFrameConn(conn), calls: calls}
+	d.receive(1)
+	d.send(2, 8, 1, 16, 14)
+	d.expect(9)
+	d.send(10, 26, 7, 't', 'e', 's', 't', '-', 'p', 'e')
+	d.expect(11)
+	d.send(7)
+	d.expect(8)
+	d.send(63, 21, 42, 0, 0, 0)
+	d.send(19)
+	d.expect(20)
+	d.expect(89, 8, 1, 16, 1)
+	return d
+}
 
-			for {
-				mt, data, rerr := conn.ReadMessage()
-				if rerr != nil {
+func (d *voicePE) send(kind uint32, data ...byte) {
+	d.t.Helper()
+	check(d.t, d.wire.WritePacket(esphome.Packet{Type: kind, Payload: data}))
+}
+
+func (d *voicePE) receive(kind uint32) []byte {
+	d.t.Helper()
+	check(d.t, d.conn.SetReadDeadline(time.Now().Add(3*time.Second)))
+	p, err := d.wire.ReadPacket()
+	check(d.t, err)
+	if p.Type != kind {
+		d.t.Fatalf("got packet %d, want %d", p.Type, kind)
+	}
+	return p.Payload
+}
+
+func (d *voicePE) expect(kind uint32, want ...byte) {
+	d.t.Helper()
+	if got := d.receive(kind); !bytes.Equal(got, want) {
+		d.t.Fatalf("packet %d: got %x, want %x", kind, got, want)
+	}
+}
+
+func (d *voicePE) click() *websocket.Conn {
+	d.t.Helper()
+	d.send(90, 8, 1)
+	d.expect(91)
+	d.expect(92, 8, 1)
+	d.expect(92, 8, 3)
+	select {
+	case ws := <-d.calls:
+		d.t.Cleanup(func() { _ = ws.Close() })
+		check(d.t, ws.SetReadDeadline(time.Now().Add(4*time.Second)))
+		var start struct {
+			Type, Codec, DeviceID, Model, Provider string
+			ProactiveSpeech                        bool
+		}
+		check(d.t, ws.ReadJSON(&start))
+		if start.Type != "session.start" || start.Codec != "pcm16" || start.DeviceID != "test-pe" || start.ProactiveSpeech || start.Provider != "" || start.Model != "" {
+			d.t.Fatalf("unexpected start: %+v", start)
+		}
+		return ws
+	case <-time.After(3 * time.Second):
+		d.t.Fatal("missing voice connection")
+	}
+	return nil
+}
+
+func (d *voicePE) media() string {
+	d.t.Helper()
+	b := d.receive(65)
+	prefix := []byte{13, 42, 0, 0, 0, 48, 1, 58}
+	if !bytes.HasPrefix(b, prefix) {
+		d.t.Fatalf("expected announcement URL, got %x", b)
+	}
+	url, n := protowire.ConsumeString(b[len(prefix):])
+	if n < 0 || !bytes.Equal(b[len(prefix)+n:], []byte{64, 1, 72, 1}) || !strings.HasSuffix(url, ".wav") {
+		d.t.Fatalf("bad announcement: %x", b)
+	}
+	return url
+}
+
+func (d *voicePE) state(state byte) { d.send(64, 13, 42, 0, 0, 0, 16, state) }
+func (d *voicePE) stopped()         { d.t.Helper(); d.expect(65, 13, 42, 0, 0, 0, 16, 1, 24, 2, 64, 1, 72, 1) }
+func (d *voicePE) ended()           { d.t.Helper(); d.expect(92, 8, 2) }
+
+const ready = `{"type":"session.ready","sampleRateIn":16000,"sampleRateOut":24000,"codec":"pcm16"}`
+
+func control(t *testing.T, ws *websocket.Conn, msg string) {
+	t.Helper()
+	check(t, ws.WriteMessage(websocket.TextMessage, []byte(msg)))
+}
+
+func fetch(t *testing.T, url string, status int) io.ReadCloser {
+	t.Helper()
+	client := http.Client{Timeout: 3 * time.Second}
+	response, err := client.Get(url)
+	check(t, err)
+	t.Cleanup(func() { _ = response.Body.Close() })
+	if response.StatusCode != status || (status == 200 && strings.HasSuffix(url, ".wav") && response.Header.Get("Content-Type") != "audio/wav") {
+		t.Fatalf("download: %s, %s", response.Status, response.Header.Get("Content-Type"))
+	}
+	return response.Body
+}
+
+func TestButtonConversation(t *testing.T) {
+	d := startBridge(t, time.Minute)
+	d.send(106, 10, 2, 4, 5) // stray microphone data before a click
+	d.send(90, 8, 1, 42, 3, 'h', 'e', 'y')
+	d.ended()
+	d.send(90, 8, 1, 24, 2)
+	d.ended()
+	if len(d.calls) > 0 {
+		t.Fatal("wake word started a session")
+	}
+
+	ws := d.click()
+	d.send(106, 10, 4, 1, 2, 3, 4, 16, 1)
+	d.send(7)
+	d.expect(8)
+	control(t, ws, ready)
+	kind, data, err := ws.ReadMessage()
+	check(t, err)
+	if kind != websocket.BinaryMessage || !bytes.Equal(data, []byte{1, 0, 0, 0, 1, 1, 2, 3, 4}) {
+		t.Fatalf("early mic: %x", data)
+	}
+	var end map[string]string
+	check(t, ws.ReadJSON(&end))
+	if end["type"] != "audio.end" {
+		t.Fatal(end)
+	}
+
+	check(t, ws.WriteMessage(websocket.BinaryMessage, []byte{1, 0, 0, 0, 1, 8, 9}))
+	url := d.media()
+	fetch(t, url[:strings.LastIndex(url, "/")]+"/healthz", 200)
+	body := fetch(t, url, 200)
+	header := make([]byte, 46)
+	_, err = io.ReadFull(body, header)
+	check(t, err)
+	if string(header[:4]) != "RIFF" || binary.LittleEndian.Uint32(header[24:]) != 24000 || !bytes.Equal(header[44:], []byte{8, 9}) {
+		t.Fatalf("wav: %x", header)
+	}
+	fetch(t, url, 404)
+	d.state(2)
+	control(t, ws, `{"type":"turn.interrupted","epoch":2}`)
+	d.stopped()
+	rest, err := io.ReadAll(body)
+	check(t, err)
+	if len(rest) != 0 {
+		t.Fatal("stale audio after interrupt")
+	}
+
+	check(t, ws.WriteMessage(websocket.BinaryMessage, []byte{1, 0, 0, 0, 1, 99, 99}))
+	check(t, ws.WriteMessage(websocket.BinaryMessage, []byte{1, 0, 0, 0, 2, 10, 11}))
+	control(t, ws, `{"type":"turn.complete","epoch":1}`)
+	check(t, ws.WriteMessage(websocket.BinaryMessage, []byte{1, 0, 0, 0, 2, 12, 13}))
+	control(t, ws, `{"type":"turn.complete","epoch":2}`)
+	next := d.media()
+	fetch(t, url, 404)
+	d.state(2)
+	audio, err := io.ReadAll(fetch(t, next, 200))
+	check(t, err)
+	if len(audio) != 48 || !bytes.Equal(audio[44:], []byte{10, 11, 12, 13}) {
+		t.Fatalf("second reply: %x", audio)
+	}
+	d.state(1)
+	var position struct {
+		Type    string
+		Playing bool
+		Epoch   uint32
+	}
+	for {
+		check(t, ws.ReadJSON(&position))
+		if !position.Playing {
+			break
+		}
+	}
+	if position.Type != "playback.position" || position.Epoch != 2 {
+		t.Fatalf("playback: %+v", position)
+	}
+	d.send(106, 10, 2, 5, 6)
+	_, data, err = ws.ReadMessage()
+	check(t, err)
+	if !bytes.Equal(data, []byte{1, 0, 0, 0, 2, 5, 6}) {
+		t.Fatalf("follow-up mic: %x", data)
+	}
+	d.send(90)
+	d.ended()
+	if _, _, err = ws.ReadMessage(); err == nil {
+		t.Fatal("voice socket still open")
+	}
+}
+
+func TestStartupCancellationAndRetry(t *testing.T) {
+	d := startBridge(t, time.Minute)
+	first := d.click()
+	d.send(90)
+	d.ended()
+	if _, _, err := first.ReadMessage(); err == nil {
+		t.Fatal("still connected after hangup")
+	}
+	second := d.click()
+	control(t, second, `{"type":"session.ready","codec":"pcm16","sampleRateIn":8000,"sampleRateOut":24000}`)
+	d.receive(92) // ERROR
+	d.ended()
+	third := d.click()
+	control(t, third, ready)
+	control(t, third, `{"type":"error","fatal":true}`)
+	d.receive(92)
+	d.ended()
+}
+
+func TestGoodbyeDrainsBothReplies(t *testing.T) {
+	d := startBridge(t, time.Minute)
+	ws := d.click()
+	control(t, ws, ready)
+	for _, v := range []byte{1, 2} {
+		check(t, ws.WriteMessage(websocket.BinaryMessage, []byte{1, 0, 0, 0, 1, v, 0}))
+		control(t, ws, `{"type":"turn.complete","epoch":1}`)
+	}
+	control(t, ws, `{"type":"session.ended"}`)
+	for _, v := range []byte{1, 2} {
+		url := d.media()
+		d.state(4)
+		body, err := io.ReadAll(fetch(t, url, 200))
+		check(t, err)
+		if len(body) != 46 || !bytes.Equal(body[44:], []byte{v, 0}) {
+			t.Fatalf("queued reply %d: %x", v, body)
+		}
+		d.state(1)
+	}
+	d.ended()
+}
+
+func TestIdleWithContinuingMic(t *testing.T) {
+	d := startBridge(t, 100*time.Millisecond)
+	ws := d.click()
+	control(t, ws, ready)
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				if d.wire.WritePacket(esphome.Packet{Type: 106, Payload: []byte{10, 2, 0, 0}}) != nil {
 					return
 				}
-				if mt == websocket.BinaryMessage {
-					_, _, pcm, derr := substrate.DecodeVoiceFrame(data)
-					if derr == nil {
-						micReceived <- pcm
-						// Send synthesized 24kHz audio back under epoch 1.
-						_ = conn.WriteMessage(websocket.BinaryMessage, substrate.EncodeVoiceFrame(substrate.FrameKindPCM16, 1, []byte{10, 20, 30, 40}))
-					}
-				} else if mt == websocket.TextMessage {
-					var ctrl map[string]any
-					_ = json.Unmarshal(data, &ctrl)
-					if ctrl["type"] == "audio.end" {
-						// Also test barge-in interruption frame.
-						interrupted, _ := json.Marshal(map[string]any{"type": "turn.interrupted", "epoch": 1, "playedMs": 120})
-						_ = conn.WriteMessage(websocket.TextMessage, interrupted)
-					}
-				}
-			}
-		}
-	}))
-	defer subSrv.Close()
-
-	// 2. Fake ESPHome Voice PE hardware TCP server.
-	peLn, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = peLn.Close() }()
-
-	ttsURLCh := make(chan string, 1)
-	stopMediaCh := make(chan esphome.MediaPlayerCommandRequest, 1)
-	announceCh := make(chan esphome.VoiceAssistantAnnounceRequest, 1)
-
-	go func() {
-		conn, aerr := peLn.Accept()
-		if aerr != nil {
-			return
-		}
-		defer func() { _ = conn.Close() }()
-		fc := esphome.NewPlaintextFrameConn(conn)
-
-		if pkt, perr := fc.ReadPacket(); perr != nil || pkt.Type != esphome.MsgHelloRequest {
-			return
-		}
-		_ = fc.WritePacket(esphome.Packet{Type: esphome.MsgHelloResponse, Payload: (esphome.HelloResponse{Name: "study-pe"}).Encode()})
-
-		if pkt, perr := fc.ReadPacket(); perr != nil || pkt.Type != esphome.MsgConnectRequest {
-			return
-		}
-		_ = fc.WritePacket(esphome.Packet{Type: esphome.MsgConnectResponse, Payload: (esphome.ConnectResponse{}).Encode()})
-
-		if pkt, perr := fc.ReadPacket(); perr != nil || pkt.Type != esphome.MsgDeviceInfoRequest {
-			return
-		}
-		_ = fc.WritePacket(esphome.Packet{Type: esphome.MsgDeviceInfoResponse, Payload: (esphome.DeviceInfoResponse{
-			Name:       "study-pe",
-			MACAddress: "11:22:33:44:55:66",
-			Model:      "Voice PE",
-		}).Encode()})
-
-		if pkt, perr := fc.ReadPacket(); perr != nil || pkt.Type != esphome.MsgListEntitiesRequest {
-			return
-		}
-		_ = fc.WritePacket(esphome.Packet{
-			Type:    esphome.MsgListEntitiesMediaPlayerResponse,
-			Payload: (esphome.ListEntitiesMediaPlayerResponse{ObjectID: "speaker", Key: 99, Name: "Speaker"}).Encode(),
-		})
-		_ = fc.WritePacket(esphome.Packet{Type: esphome.MsgListEntitiesDoneResponse})
-
-		if pkt, perr := fc.ReadPacket(); perr != nil || pkt.Type != esphome.MsgSubscribeVoiceAssistantRequest {
-			return
-		}
-
-		// Simulate wake word + audio burst + end-of-utterance.
-		_ = fc.WritePacket(esphome.Packet{Type: esphome.MsgVoiceAssistantRequest, Payload: (esphome.VoiceAssistantRequest{Start: true}).Encode()})
-		_ = fc.WritePacket(esphome.Packet{Type: esphome.MsgVoiceAssistantAudio, Payload: (esphome.VoiceAssistantAudio{Data: []byte{1, 2, 3, 4}, End: false}).Encode()})
-
-		for {
-			pkt, rerr := fc.ReadPacket()
-			if rerr != nil {
-				return
-			}
-			switch pkt.Type {
-			case esphome.MsgVoiceAssistantAudio:
-			case esphome.MsgVoiceAssistantEventResponse:
-				if ev, derr := esphome.DecodeVoiceAssistantEventResponse(pkt.Payload); derr == nil {
-					if ev.EventType == esphome.VoiceEventTTSEnd {
-						for _, d := range ev.Data {
-							if d.Name == "url" {
-								select {
-								case ttsURLCh <- d.Value:
-								default:
-								}
-							}
-						}
-					}
-				}
-			case esphome.MsgMediaPlayerCommandRequest:
-				if cmd, derr := esphome.DecodeMediaPlayerCommandRequest(pkt.Payload); derr == nil {
-					select {
-					case stopMediaCh <- cmd:
-					default:
-					}
-				}
-			case esphome.MsgVoiceAssistantAnnounceRequest:
-				if ann, derr := esphome.DecodeVoiceAssistantAnnounceRequest(pkt.Payload); derr == nil {
-					select {
-					case announceCh <- ann:
-					default:
-					}
-				}
 			}
 		}
 	}()
+	d.ended()
+}
 
-	// 3. Start Bridge.
-	bridge, err := NewBridge(Config{
-		SubstrateURL:  subSrv.URL,
-		Token:         "tok-test",
-		VoicePEAddr:   peLn.Addr().String(),
-		HTTPListen:    "127.0.0.1:0",
-		HTTPAdvertise: "127.0.0.1",
-	}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
+func TestMicrophoneGain(t *testing.T) {
+	g := micGain{limit: 64}
+	sample := []byte{123, 0, 133, 255}
+	g.apply(sample)
+	if !bytes.Equal(sample, []byte{192, 30, 64, 225}) {
+		t.Fatalf("quiet speech: %x", sample)
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	go func() { _ = bridge.Run(ctx) }()
-
-	// Wait for mic audio to reach Substrate.
-	select {
-	case pcm := <-micReceived:
-		if !bytes.Equal(pcm, []byte{1, 2, 3, 4}) {
-			t.Fatalf("unexpected mic PCM at substrate: %v", pcm)
-		}
-	case <-ctx.Done():
-		t.Fatal("timed out waiting for mic PCM")
+	loud := []byte{0, 128, 255, 127}
+	g.apply(loud)
+	if !bytes.Equal(loud, []byte{0, 128, 255, 127}) || g.current != 1 {
+		t.Fatalf("loud speech: %x at %f", loud, g.current)
 	}
-
-	// Wait for Voice PE to receive the streaming WAV URL and verify WAV headers + PCM.
-	var wavURL string
-	select {
-	case wavURL = <-ttsURLCh:
-	case <-ctx.Done():
-		t.Fatal("timed out waiting for TTS WAV URL")
+	silence := make([]byte, 32000)
+	g.apply(silence)
+	if math.Abs(g.current-4) > 0.01 {
+		t.Fatalf("gain after 1s: %f", g.current)
 	}
+}
 
-	// Open streaming WAV HTTP response and read the initial 44-byte RIFF header + first chunk
-	// before triggering barge-in so we verify real streaming + abort cutoff.
-	httpCli := &http.Client{Timeout: 3 * time.Second}
-	resp, err := httpCli.Get(wavURL)
-	if err != nil {
-		t.Fatalf("GET %s failed: %v", wavURL, err)
+func TestButtonRevokesUnfetchedAudio(t *testing.T) {
+	d := startBridge(t, time.Minute)
+	ws := d.click()
+	control(t, ws, ready)
+	control(t, ws, `{"type":"error","fatal":false}`)
+	check(t, ws.WriteMessage(websocket.BinaryMessage, []byte{1, 0, 0, 0, 1, 1, 2}))
+	url := d.media()
+	control(t, ws, `{"type":"turn.complete","epoch":1}`)
+	d.send(90)
+	d.stopped()
+	d.ended()
+	fetch(t, url, 404)
+}
+
+func TestDeviceDisconnectClosesSession(t *testing.T) {
+	d := startBridge(t, time.Minute)
+	ws := d.click()
+	control(t, ws, ready)
+	d.send(5)
+	d.expect(6)
+	if _, _, err := ws.ReadMessage(); err == nil {
+		t.Fatal("still connected after device disconnect")
 	}
-	defer func() { _ = resp.Body.Close() }()
-	initial := make([]byte, 48)
-	if _, rerr := io.ReadFull(resp.Body, initial); rerr != nil {
-		_ = resp.Body.Close()
-		t.Fatalf("ReadFull WAV header+PCM failed: %v", rerr)
+}
+
+func TestPlaybackOnlyForConnectedDevice(t *testing.T) {
+	p := &player{peer: net.ParseIP("192.0.2.42")}
+	r := &reply{path: "/reply.wav"}
+	p.pending.Store(r)
+	req := httptest.NewRequest(http.MethodGet, r.path, nil)
+	req.RemoteAddr = "192.0.2.43:4141"
+	w := httptest.NewRecorder()
+	p.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound || p.pending.Load() != r {
+		t.Fatal("another peer consumed a reply")
 	}
-	if string(initial[:4]) != "RIFF" || !bytes.Equal(initial[44:48], []byte{10, 20, 30, 40}) {
-		_ = resp.Body.Close()
-		t.Fatalf("unexpected initial WAV bytes: %x", initial)
+}
+
+func TestNoSpeakerOrInvalidFrame(t *testing.T) {
+	d := startBridge(t, time.Minute)
+	ws := d.click()
+	control(t, ws, ready)
+	check(t, ws.WriteMessage(websocket.BinaryMessage, []byte{1, 0, 0, 0, 1, 1}))
+	d.receive(92)
+	d.ended()
+	s := session{output: output{replies: []*reply{{sent: time.Now().Add(-11 * time.Second)}}}}
+	if err := s.reportPlayback(); err == nil {
+		t.Fatal("missing speaker never timed out")
 	}
+}
 
-	wavTailDone := make(chan error, 1)
-	go func() {
-		_, rerr := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		wavTailDone <- rerr
-	}()
-
-	// Trigger barge-in via audio.end -> mock server returns turn.interrupted -> stream.Abort + MediaPlayerStop!
-	bridge.handleVoiceAudio(esphome.VoiceAssistantAudio{End: true})
-
-	select {
-	case cmd := <-stopMediaCh:
-		if cmd.Key != 99 || cmd.Command != esphome.MediaPlayerCommandStop {
-			t.Fatalf("unexpected stop command: %+v", cmd)
-		}
-	case <-ctx.Done():
-		t.Fatal("timed out waiting for MediaPlayerStop on barge-in")
-	}
-
-	select {
-	case tailErr := <-wavTailDone:
-		if tailErr != nil {
-			t.Fatalf("expected clean stream close on abort, got %v", tailErr)
-		}
-	case <-ctx.Done():
-		t.Fatal("timed out waiting for WAV stream to complete/abort")
-	}
-
-	// End active turn so control channel announcement fires while idle.
-	bridge.closeActiveTurn("done")
-
-	ctrlConn := <-ctrlReady
-	defer func() { _ = ctrlConn.Close() }()
-	ctrlBytes, _ := json.Marshal(substrate.VoiceControlEvent{
-		Type:    "approval.requested",
-		Kind:    "approval",
-		ID:      "apr-1",
-		Summary: "Send email to Alice?",
-		At:      time.Now().UTC(),
-	})
-	if err := ctrlConn.WriteMessage(websocket.TextMessage, ctrlBytes); err != nil {
-		t.Fatal(err)
-	}
-
-	select {
-	case ann := <-announceCh:
-		if ann.Text != "Send email to Alice?" || !ann.StartConversation || ann.MediaID == "" {
-			t.Fatalf("unexpected announcement: %+v", ann)
-		}
-	case <-ctx.Done():
-		t.Fatal("timed out waiting for proactive VoiceAssistantAnnounceRequest")
+func TestMicrophoneGainDisabled(t *testing.T) {
+	pcm := []byte{0, 128, 123, 0, 255, 127}
+	want := bytes.Clone(pcm)
+	g := micGain{limit: 1}
+	g.apply(pcm)
+	if !bytes.Equal(pcm, want) {
+		t.Fatal("unity gain changed samples")
 	}
 }
