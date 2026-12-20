@@ -48,6 +48,20 @@ func (l *agentLoop) addMCPSearch(catalog []*resolvedMCPTool, prefixes []string, 
 			"required": []any{"query"},
 		},
 	})
+	// Selecting an environment is already a choice of tools. Start with
+	// its authorized operations visible even in a large catalog. Use the
+	// normal selection so subsequent searches share the same bound.
+	if id := l.in.environment; id != "" && id != noSandbox {
+		for _, tool := range catalog {
+			if tool.sandbox && tool.registered && tool.serverID == id {
+				l.mcpSearch.selected = append(l.mcpSearch.selected, tool)
+				if len(l.mcpSearch.selected) == vocabulary.MaxAgentMCPTools {
+					break
+				}
+			}
+		}
+		l.mountMCPTools(l.mcpSearch.selected)
+	}
 }
 
 func (s *mcpToolSearch) search(args map[string]any) (string, bool) {

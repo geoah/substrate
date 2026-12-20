@@ -126,3 +126,42 @@ func TestSandboxCardsIdentifyConnection(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPSearchStartsWithSelectedSandbox(t *testing.T) {
+	t.Parallel()
+	var catalog []*resolvedMCPTool
+	for i := range vocabulary.MaxAgentMCPTools + 1 {
+		catalog = append(catalog, &resolvedMCPTool{wireName: fmt.Sprintf("list_%02d", i), serverID: "mail"})
+	}
+	for _, name := range []string{"workspace_status", "workspace_preflight", "workspace_open"} {
+		catalog = append(catalog, &resolvedMCPTool{
+			wireName: mcpToolName("code", name), remoteName: name, serverID: "dev",
+			sandbox: true, registered: true,
+		})
+	}
+	catalog = append(catalog,
+		&resolvedMCPTool{wireName: "other", serverID: "other", sandbox: true, registered: true},
+		&resolvedMCPTool{wireName: "unmanaged", serverID: "dev", sandbox: true},
+		&resolvedMCPTool{wireName: "ordinary", serverID: "dev", registered: true})
+	for _, env := range []string{"", noSandbox, "unknown", "dev"} {
+		l := agentLoop{in: agentInvocation{environment: env}, byName: map[string]agentTool{}}
+		l.addMCPSearch(catalog, []string{"mail", "code"}, map[string]bool{})
+		if env != "dev" {
+			if len(l.defs) != 1 || len(l.mcpSearch.selected) != 0 {
+				t.Fatalf("%q inherited a selection", env)
+			}
+			continue
+		}
+		if len(l.defs) != 4 || len(l.mcpSearch.selected) != 3 || l.byName["mcp_code_workspace_status"].mcp == nil ||
+			l.byName["mcp_code_workspace_preflight"].mcp == nil || l.byName["mcp_code_workspace_open"].mcp == nil {
+			t.Fatalf("first turn did not expose exactly the selected worker: %v", l.defs)
+		}
+		if _, ok := l.mcpSearch.search(map[string]any{"query": "workspace_open"}); !ok {
+			t.Fatal("could not rediscover an existing tool")
+		}
+		l.publishMCPSelection()
+		if len(l.defs) != 4 || len(l.byName) != 4 {
+			t.Fatal("search duplicated a preloaded tool")
+		}
+	}
+}

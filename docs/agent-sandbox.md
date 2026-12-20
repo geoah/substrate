@@ -44,6 +44,10 @@ An agent selects from the environments its grants allow.
    chat or delegated helper gets its own workspace. Each Docker command gets
    a fresh guest. Use workspace edits to persist changes between commands.
 
+When the catalog is large, the selected environment's permitted tools
+start loaded alongside tool search. Searching for other tools can evict
+older selections. Search again to reload an operation.
+
 The server checks the current provider, checkout, model restrictions and
 tool grants at use. Pausing a provider blocks new work on its environments.
 Changing a checkout or runtime requires reviewing the affected environment.
