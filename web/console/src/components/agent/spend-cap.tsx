@@ -1,7 +1,7 @@
 /** One agent's daily spend cap on its page (decision record 0314): the cap
  * its runs are held to, who set it, and what counts against it, with the
  * owner's own cap set, changed and removed here. The owner's cap lives on
- * the agent's `llm/agentbudget`, one per agent, and replaces the cap the
+ * the agent's `llm/agentoverride`, one per agent, and replaces the cap the
  * agent declares whoever's key pays. */
 
 import { useState } from "react"
@@ -30,11 +30,7 @@ import {
   type AgentCapInForce,
   type CapSpend,
 } from "@/lib/agent-runs"
-import {
-  agentBudgetsQueryOptions,
-  removeAgentBudgets,
-  saveAgentSpendCap,
-} from "@/lib/api/agents"
+import { agentOverrideQueryOptions, saveAgentOverride } from "@/lib/api/agents"
 import type { SubstrateRecord } from "@/lib/api/types"
 
 const CAP_LABEL = "Cap"
@@ -55,7 +51,7 @@ export function AgentSpendCap({
   /** What counts against the cap, once the agent's runs are read. */
   spend: CapSpend | undefined
 }) {
-  const budget = useQuery(agentBudgetsQueryOptions(agentId))
+  const budget = useQuery(agentOverrideQueryOptions(agentId))
   const [editing, setEditing] = useState(false)
   const budgets = budget.data ?? []
   const cap = agentCapInForce(declared, budgets)
@@ -74,7 +70,7 @@ export function AgentSpendCap({
             <Button
               variant="outline"
               size="sm"
-              disabled={!budget.isSuccess}
+              disabled={!budget.isSuccess || budgets.length > 1}
               onClick={() => setEditing(true)}
             >
               {cap.source === "own" ? "Change" : "Set a cap"}
@@ -131,8 +127,8 @@ export function AgentSpendCap({
         {budget.isSuccess && <p>{capSource(cap, declared)}</p>}
         {budgets.length > 1 && (
           <p>
-            {budgets.length} overrides name this agent, left by an import; the
-            lowest holds. Changing or removing your cap leaves one.
+            {budgets.length} overrides name this agent. The lowest cap applies.
+            Resolve duplicate records before editing.
           </p>
         )}
         {reached && (
@@ -205,20 +201,13 @@ function CapEditor({
   // override is read again either way.
   const reread = () =>
     queryClient.invalidateQueries({
-      queryKey: agentBudgetsQueryOptions(agentId).queryKey,
+      queryKey: agentOverrideQueryOptions(agentId).queryKey,
     })
   const held = heldBudget(budgets)
 
   const save = useMutation({
     mutationFn: (cents: number | null) =>
-      cents !== null
-        ? saveAgentSpendCap(
-            agentId,
-            cents,
-            held,
-            budgets.filter((b) => b !== held)
-          )
-        : removeAgentBudgets(budgets),
+      saveAgentOverride(agentId, held, { spendCentsPerDay: cents }),
     onSuccess: (_, cents) => {
       toast.add({
         type: "success",
@@ -271,7 +260,7 @@ function CapEditor({
           {save.isPending && <Spinner />}
           Save
         </Button>
-        {budgets.length > 0 && (
+        {cap.source === "own" && (
           <Button
             type="button"
             variant="outline"
@@ -295,7 +284,7 @@ function CapEditor({
       {error === undefined ? (
         <p id="agent-spend-cap-hint" className="text-[12.5px] text-faint">
           {CAP_HINT}
-          {budgets.length > 0 && ` Removing yours: ${fallback}.`}
+          {cap.source === "own" && ` Removing yours: ${fallback}.`}
         </p>
       ) : (
         <p

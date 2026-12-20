@@ -44,7 +44,7 @@ export const BUILDER_AGENT_ID = BUILDER_AGENTS[DEFAULT_LIBRARY]
  * window, and an app has one chat for as long as it is changed: at 5
  * dollars, the eleventh request of one app's chat was the last the owner
  * could make that day. The owner lowers or raises it with an
- * `llm/agentbudget` record, or in the console. */
+ * `llm/agentoverride` record, or in the console. */
 export const BUILDER_SPEND_CENTS_PER_DAY = 2000
 
 /** The agent that picks the library a new app is drawn with. */

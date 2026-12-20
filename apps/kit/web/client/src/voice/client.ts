@@ -99,6 +99,7 @@ export interface VoiceClientOptions {
   agent: string
   threadId?: string
   newThread?: boolean
+  environment?: string
   timezone?: string
   provider?: string
   model?: string
@@ -284,6 +285,7 @@ export class VoiceClient {
         voice: this.opts.voice,
         threadId: this.opts.threadId || undefined,
         newThread: this.opts.newThread || undefined,
+        environment: this.opts.environment || undefined,
         timezone:
           this.opts.timezone ||
           Intl.DateTimeFormat().resolvedOptions().timeZone,

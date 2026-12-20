@@ -74,6 +74,9 @@ const KindLLMMemory = PackageLLM + "/memory"
 // read into its system prompt (record 0241).
 const KindLLMInstruction = PackageLLM + "/instruction"
 
+// KindLLMAgentOverride holds a repository's settings for one agent.
+const KindLLMAgentOverride = PackageLLM + "/agentoverride"
+
 // KindLLMAgentBudget is the owner's override of one agent's budgets, each
 // limit it sets replacing the declared one (record 0314).
 const KindLLMAgentBudget = PackageLLM + "/agentbudget"

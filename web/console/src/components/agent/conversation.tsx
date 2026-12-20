@@ -126,6 +126,7 @@ import {
   environmentsQueryOptions,
   fetchEarlierThreadMessages,
   grantsQueryOptions,
+  agentOverrideQueryOptions,
   llmModelsQueryOptions,
   MESSAGE_DURING_RUN_REVISION,
   newMessageId,
@@ -146,13 +147,8 @@ import {
   voiceCapabilitiesQueryOptions,
 } from "@/lib/api/agents"
 import { pendingApprovalsQueryOptions } from "@/lib/api/approvals"
-import {
-  ACCOUNT_CONFIG_TRAIT,
-  traitRecordsQueryOptions,
-} from "@/lib/api/bundles"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
 import { CORE_AUTHORITY, LLM_PACKAGE, LLM_PACKAGE_NAME } from "@/lib/api/http"
-import { kindsQueryOptions } from "@/lib/api/kinds"
 import { recordsQueryOptions } from "@/lib/api/records"
 import {
   dropQueued,
@@ -189,7 +185,6 @@ import {
   threadRuns,
 } from "@/lib/llm-models"
 import { splitRecordPath } from "@/lib/record-path"
-import { accountViewsOf } from "@/lib/sync"
 import { refId } from "@/lib/tools"
 import { cn } from "@/lib/utils"
 import {
@@ -776,15 +771,7 @@ export function Conversation({
     }),
     enabled: canConfigureSession,
   })
-  const accountsQuery = useQuery({
-    ...traitRecordsQueryOptions(ACCOUNT_CONFIG_TRAIT),
-    enabled: canConfigureSession,
-  })
-  const kindsQuery = useQuery({
-    ...kindsQueryOptions,
-    enabled: canConfigureSession,
-  })
-
+  const canDisableSandbox = hasFeature(discovery.data, "agents", 16)
   const [reviewChange, setReviewChange] = useState<ChatRequest["autonomy"]>()
   const savedReview = threadRecord?.properties.autonomy
   const review =
@@ -801,7 +788,6 @@ export function Conversation({
       : undefined
   const sessionReasoning = sessionReasoningChange ?? savedReasoning
   const [sessionEnvironment, setSessionEnvironment] = useState<string>()
-  const [sessionAccounts, setSessionAccounts] = useState<string[]>()
   const [handoffOpen, setHandoffOpen] = useState(false)
   // The question the next message answers in the person's own words, and
   // what it asked; `composerFocus` moves the cursor to the composer.
@@ -837,14 +823,25 @@ export function Conversation({
   const [minted, setMinted] = useState("")
   const current = thread || minted
 
+  const agentOverrides = useQuery({
+    ...agentOverrideQueryOptions(),
+    enabled: canConfigureSession,
+  })
   const sessionRunCtx = useMemo(
     () => ({
       models: modelsQuery.data?.records,
+      overrides: agentOverrides.data,
       rows: keys.rows,
       keyOf: keys.keyOf,
       resolves: keys.resolves,
     }),
-    [modelsQuery.data?.records, keys.rows, keys.keyOf, keys.resolves]
+    [
+      modelsQuery.data?.records,
+      agentOverrides.data,
+      keys.rows,
+      keys.keyOf,
+      keys.resolves,
+    ]
   )
   const modelOptions = useMemo(() => {
     if (!canConfigureSession) return []
@@ -924,18 +921,6 @@ export function Conversation({
     grantsQuery.data?.records,
     environmentsQuery.data?.records,
   ])
-
-  const accountOptions = useMemo(() => {
-    if (!canConfigureSession) return []
-    return accountViewsOf(
-      accountsQuery.data?.records ?? [],
-      kindsQuery.data ?? []
-    ).map((v) => ({
-      path: `${v.record.kind}/${v.record.id}`,
-      label: v.label,
-      provider: v.provider.split("/").pop() ?? v.provider,
-    }))
-  }, [canConfigureSession, accountsQuery.data?.records, kindsQuery.data])
 
   const effectiveKeylessProvider = useMemo(() => {
     if (!current && sessionModel && canConfigureSession) {
@@ -1299,6 +1284,8 @@ export function Conversation({
       ),
       agent: agentId,
       threadId: current || undefined,
+      environment:
+        !current && canDisableSandbox ? sessionEnvironment : undefined,
       onThreadChanged: (id) => {
         if (voiceClientRef.current !== vc) return
         void client.invalidateQueries({
@@ -1784,11 +1771,7 @@ export function Conversation({
       : !current && canConfigureSession
         ? sessionEnvironment
         : undefined
-    const sentAccounts = again
-      ? again.accounts
-      : !current && canConfigureSession && sessionAccounts?.length
-        ? sessionAccounts
-        : undefined
+    const sentAccounts = again?.accounts
     const sentHandoffFrom = again
       ? again.handoffFrom
       : !current && canConfigureSession
@@ -2360,11 +2343,7 @@ export function Conversation({
       onPickEnvironment={
         !current && canConfigureSession ? setSessionEnvironment : undefined
       }
-      accounts={sessionAccounts}
-      availableAccounts={accountOptions}
-      onPickAccounts={
-        !current && canConfigureSession ? setSessionAccounts : undefined
-      }
+      canDisableSandbox={canDisableSandbox}
       onStop={streaming ? stop : undefined}
       stopping={stopping}
       agentId={agentId}
@@ -2477,7 +2456,10 @@ export function Conversation({
               const pinnedModelId =
                 typeof threadRecord?.properties.modelRecord === "string"
                   ? threadRecord.properties.modelRecord
-                  : ""
+                  : typeof threadRecord?.properties.defaultModelRecord ===
+                      "string"
+                    ? threadRecord.properties.defaultModelRecord
+                    : ""
               const foundModel = pinnedModelId
                 ? modelsQuery.data?.records.find((r) => r.id === pinnedModelId)
                 : undefined
@@ -2493,13 +2475,16 @@ export function Conversation({
                     (r) => r.id === pinnedEnvId
                   )
                 : undefined
-              const pinnedEnvLabel = pinnedEnvId
-                ? foundEnv &&
-                  typeof foundEnv.properties.label === "string" &&
-                  foundEnv.properties.label
-                  ? foundEnv.properties.label
+              const pinnedEnvLabel =
+                threadRecord?.properties.sandboxDisabled === true
+                  ? "No sandbox"
                   : pinnedEnvId
-                : ""
+                    ? foundEnv &&
+                      typeof foundEnv.properties.label === "string" &&
+                      foundEnv.properties.label
+                      ? foundEnv.properties.label
+                      : pinnedEnvId
+                    : ""
               const pinnedAccounts = Array.isArray(
                 threadRecord?.properties.accounts
               )

@@ -659,7 +659,7 @@ func (ds *dataset) pollWorkspaceWatch(ctx context.Context, watchID string) bool 
 	envID := propRefID(row.Props["environment"])
 	var accounts []string
 	if rootRow, rerr := ds.loadRowDB(wctx, eref{Kind: typeThread, ID: rootThread}); rerr == nil && rootRow != nil && rootRow.DeletedAt == nil {
-		if pinnedEnv := propRefID(rootRow.Props["environment"]); pinnedEnv != "" {
+		if pinnedEnv := threadEnvironment(rootRow); pinnedEnv != "" {
 			envID = pinnedEnv
 		}
 		accounts = normalizeAccounts(anyStrings(rootRow.Props["accounts"]))

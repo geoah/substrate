@@ -15,7 +15,7 @@ import { AgentVoiceConfig } from "./voice-config"
 
 const MOSS = "substrate.reamde.dev/assistant/moss"
 const MOSS_REF = `substrate.reamde.dev/core/agent/${MOSS}`
-const AGENT_VOICE_PATH = "/api/v1/substrate.reamde.dev/llm/agentvoice/"
+const AGENT_VOICE_PATH = "/api/v1/substrate.reamde.dev/llm/agentoverride/"
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status })
@@ -49,7 +49,7 @@ describe("AgentVoiceConfig", () => {
       if (path === "/api/v1/voice" && method === "GET") {
         const held = overrides[0]
         const provRef = (
-          held?.properties.provider as { ref?: string } | undefined
+          held?.properties.voiceProvider as { ref?: string } | undefined
         )?.ref
         const provId = provRef?.endsWith("/soniox") ? "soniox" : "gemini"
         return json(200, {
@@ -60,13 +60,14 @@ describe("AgentVoiceConfig", () => {
               provider: provId,
               wire: provId === "soniox" ? "sonioxomnio" : "geminilive",
               model:
-                (held?.properties.model as string | undefined) ??
+                (held?.properties.voiceModel as string | undefined) ??
                 (provId === "soniox" ? "omnio-v1" : "gemini-4-live"),
               voice:
                 (held?.properties.voice as string | undefined) ??
                 (provId === "soniox" ? "Emma" : "Aoede"),
               mode:
-                (held?.properties.mode as string | undefined) ?? "dualbrain",
+                (held?.properties.voiceMode as string | undefined) ??
+                "dualbrain",
               source: "owner",
               ready: true,
             },
@@ -103,7 +104,7 @@ describe("AgentVoiceConfig", () => {
       if (path === "/api/v1/records" && method === "POST") {
         writes.push({ method, path, body })
         const rec = {
-          kind: "substrate.reamde.dev/llm/agentvoice",
+          kind: "substrate.reamde.dev/llm/agentoverride",
           id: "av-1",
           version: 1,
           labels: {},
@@ -197,10 +198,10 @@ describe("AgentVoiceConfig", () => {
         body: {
           properties: {
             agent: { ref: MOSS_REF },
-            provider: { ref: "substrate.reamde.dev/llm/provider/soniox" },
-            model: "omnio-v1",
+            voiceProvider: { ref: "substrate.reamde.dev/llm/provider/soniox" },
+            voiceModel: "omnio-v1",
             voice: "Emma",
-            mode: "dualbrain",
+            voiceMode: "dualbrain",
           },
         },
       })
@@ -211,7 +212,11 @@ describe("AgentVoiceConfig", () => {
       expect(screen.getByText("Emma")).toBeTruthy()
     })
 
-    // Edit existing override (PATCH) then reset to default (DELETE).
+    // Reset only voice fields, leaving the chat model and caps intact.
+    overrides[0].properties.spendCentsPerDay = 500
+    overrides[0].properties.model = {
+      ref: "substrate.reamde.dev/llm/model/anthropic:claude-sonnet-5-5",
+    }
     fireEvent.click(screen.getByRole("button", { name: "Change" }))
     fireEvent.change(screen.getByLabelText("Synthetic voice"), {
       target: { value: "Marcus" },
@@ -231,9 +236,19 @@ describe("AgentVoiceConfig", () => {
 
     await waitFor(() => {
       expect(writes).toHaveLength(3)
+      expect(overrides[0].properties.spendCentsPerDay).toBe(500)
+      expect(overrides[0].properties.model).toBeTruthy()
       expect(writes[2]).toMatchObject({
-        method: "DELETE",
+        method: "PATCH",
         path: "av-1",
+        body: {
+          properties: {
+            voiceProvider: null,
+            voiceModel: null,
+            voice: null,
+            voiceMode: null,
+          },
+        },
       })
     })
   })

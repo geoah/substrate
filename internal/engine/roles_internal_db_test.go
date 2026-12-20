@@ -770,19 +770,19 @@ func TestAnAgentBudgetIsWrittenByAnAdminAndNoGlob(t *testing.T) {
 			"spendCentsPerDay": 1_000_000,
 		}
 	}
-	_, err := ds.Put(rr.as(rr.boID), substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMAgentBudget, Properties: props()})
+	_, err := ds.Put(rr.as(rr.boID), substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMAgentOverride, Properties: props()})
 	if !errors.Is(err, substrate.ErrForbidden) {
 		t.Fatalf("an editor's write of an agent budget = %v, want it refused", err)
 	}
 	glob := []string{"*"}
 	err = ds.inTx(context.Background(), substrate.FunctionActor("x.example.com", "p", "f"), false, func(tx *txn) error {
 		tx.setEffectEmit(glob)
-		return tx.applyEffects(glob, []effect{{Action: effectPut, Type: vocabulary.KindLLMAgentBudget, ID: "by-glob", Properties: props()}})
+		return tx.applyEffects(glob, []effect{{Action: effectPut, Type: vocabulary.KindLLMAgentOverride, ID: "by-glob", Properties: props()}})
 	})
 	if !errors.Is(err, substrate.ErrForbidden) {
 		t.Fatalf("a function's write of an agent budget by a glob = %v, want it refused", err)
 	}
-	if _, err := ds.Put(rr.as(rr.adaID), substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMAgentBudget, Properties: props()}); err != nil {
+	if _, err := ds.Put(rr.as(rr.adaID), substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMAgentOverride, Properties: props()}); err != nil {
 		t.Fatalf("the admin's write of an agent budget: %v", err)
 	}
 }

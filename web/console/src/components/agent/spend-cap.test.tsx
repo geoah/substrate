@@ -15,7 +15,7 @@ import { AgentSpendCap } from "./spend-cap"
 
 const MOSS = "substrate.reamde.dev/assistant/moss"
 const MOSS_REF = `substrate.reamde.dev/core/agent/${MOSS}`
-const BUDGET_PATH = "/api/v1/substrate.reamde.dev/llm/agentbudget/"
+const BUDGET_PATH = "/api/v1/substrate.reamde.dev/llm/agentoverride/"
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status })
@@ -23,7 +23,7 @@ function json(status: number, body: unknown): Response {
 
 function budget(id: string, cents: number) {
   return {
-    kind: "substrate.reamde.dev/llm/agentbudget",
+    kind: "substrate.reamde.dev/llm/agentoverride",
     id,
     version: 1,
     labels: {},
@@ -63,7 +63,7 @@ describe("AgentSpendCap", () => {
             error: {
               code: "validation",
               message:
-                'validation failed: unknown type "substrate.reamde.dev/llm/agentbudget"',
+                'validation failed: unknown type "substrate.reamde.dev/llm/agentoverride"',
             },
           })
         const after = Number(
@@ -133,7 +133,7 @@ describe("AgentSpendCap", () => {
     const filter = JSON.parse(
       new URL(reads[0], "http://x").searchParams.get("filter")!
     )
-    expect(filter.kinds).toEqual(["substrate.reamde.dev/llm/agentbudget"])
+    expect(filter.kinds).toEqual(["substrate.reamde.dev/llm/agentoverride"])
     expect(filter.properties).toEqual({ agent: { eq: MOSS_REF } })
   })
 
@@ -154,7 +154,7 @@ describe("AgentSpendCap", () => {
       method: "POST",
       path: "/api/v1/records",
       body: {
-        kind: "substrate.reamde.dev/llm/agentbudget",
+        kind: "substrate.reamde.dev/llm/agentoverride",
         properties: { agent: { ref: MOSS_REF }, spendCentsPerDay: 1000 },
       },
     })
@@ -188,9 +188,9 @@ describe("AgentSpendCap", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove your cap" }))
     await waitFor(() => expect(writes).toHaveLength(2))
     expect(writes[1]).toEqual({
-      method: "DELETE",
+      method: "PATCH",
       path: "moss",
-      body: undefined,
+      body: { properties: { spendCentsPerDay: null } },
     })
     expect(await screen.findByText("US$3.00 in any 24 hours")).toBeTruthy()
   })
@@ -213,56 +213,17 @@ describe("AgentSpendCap", () => {
     ).toBe("5")
   })
 
-  it("shows the override the engine holds where an import left several, and keeps one", async () => {
-    stored = [budget("high", 1000), budget("low", 100)]
-    renderCap()
-    expect(await screen.findByText("US$1.00 in any 24 hours")).toBeTruthy()
-    expect(
-      screen.getByText(
-        "2 overrides name this agent, left by an import; the lowest holds. Changing or removing your cap leaves one."
-      )
-    ).toBeTruthy()
-
-    fireEvent.click(screen.getByRole("button", { name: "Change" }))
-    fireEvent.change(screen.getByRole("textbox", { name: "Cap" }), {
-      target: { value: "4" },
-    })
-    fireEvent.click(screen.getByRole("button", { name: "Save" }))
-    await waitFor(() => expect(writes).toHaveLength(2))
-    // The other goes first: the server refuses a write to one override
-    // while another names the same agent.
-    expect(writes).toEqual([
-      { method: "DELETE", path: "high", body: undefined },
-      {
-        method: "PATCH",
-        path: "low",
-        body: { properties: { spendCentsPerDay: 400 } },
-      },
-    ])
-    expect(await screen.findByText("US$4.00 in any 24 hours")).toBeTruthy()
-  })
-
-  it("reads every page of overrides, so the one the engine holds is never left unread", async () => {
+  it("reads all imported overrides and avoids deleting another setting to repair duplicates", async () => {
     stored = [budget("a", 1000), budget("b", 900), budget("c", 100)]
     pageSize = 2
     renderCap()
     expect(await screen.findByText("US$1.00 in any 24 hours")).toBeTruthy()
     expect(reads).toHaveLength(2)
+    expect(screen.getByText(/3 overrides name this agent/)).toBeTruthy()
     expect(
-      screen.getByText(
-        "3 overrides name this agent, left by an import; the lowest holds. Changing or removing your cap leaves one."
-      )
-    ).toBeTruthy()
-
-    fireEvent.click(screen.getByRole("button", { name: "Change" }))
-    fireEvent.click(screen.getByRole("button", { name: "Remove your cap" }))
-    await waitFor(() => expect(writes).toHaveLength(3))
-    expect(writes.map((w) => `${w.method} ${w.path}`)).toEqual([
-      "DELETE a",
-      "DELETE b",
-      "DELETE c",
-    ])
-    expect(await screen.findByText("US$3.00 in any 24 hours")).toBeTruthy()
+      screen.getByRole("button", { name: "Change" }).hasAttribute("disabled")
+    ).toBe(true)
+    expect(writes).toEqual([])
   })
 
   it("reads a server older than the kind as no override", async () => {

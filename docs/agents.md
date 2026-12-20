@@ -1922,7 +1922,7 @@ Two optional caps stop agent runs once they have spent a set amount in a
 rolling 24 hours, both in US cents
 ([decision 0149](decisions/0149-a-spend-cap-holds-an-agent-trigger-a-third-state-beside-running-and-parked.md)):
 
-- an agent's cap, over the runs it starts: the cap your `llm/agentbudget`
+- an agent's cap, over the runs it starts: the cap your `llm/agentoverride`
   for the agent sets, where it sets one, and otherwise what the agent
   declares in `budgets.spendCentsPerDay`
   ([decision 0314](decisions/0314-an-owner-overrides-an-agents-budgets-and-the-operator-sets-each-repositorys-allowance.md));
@@ -1950,10 +1950,10 @@ rolling 24 hours, both in US cents
 which is how you raise or lower the cap of an agent you cannot edit, such as
 Moss or an app's agent. The console's agent page sets, changes and removes
 its daily cap under Daily spend cap. It is a record of
-`substrate.reamde.dev/llm/agentbudget`:
+`substrate.reamde.dev/llm/agentoverride`:
 
 ```yaml
-kind: substrate.reamde.dev/llm/agentbudget
+kind: substrate.reamde.dev/llm/agentoverride
 metadata:
   id: moss
 data:
@@ -1965,10 +1965,10 @@ data:
 
 An agent has one: writing a second is refused with `conflict`, naming the
 first, so change that one instead. A limit it leaves out keeps the declared
-value, and deleting it brings the declared cap back. Both caps hold on any
+value, and clearing that field brings the declared cap back. Both caps hold on any
 key, your own or the operator's, where the operator's
-[allowance](#providers) holds beside them. Only the numeric limits of
-`budgets` belong here; `spendCentsPerDay` is the one it carries today. The
+[allowance](#providers) holds beside them. The same record can set `voiceMinutesPerDay`,
+`voiceProvider`, `voiceModel`, `voice`, `voiceMode` and the chat [model](#runs-on). The
 kind is internal and a [control kind](auth.md#roles): a glob in an agent's
 or a function's `writes` never reaches it, so an agent that writes `*`
 cannot raise its own cap, and of the shipped roles only `admin` writes it.
@@ -2215,15 +2215,21 @@ over. A vendor's answer, a key the vendor refused, an allowance or spend
 cap, and a failed read stop the run instead, and when no entry is available
 the refusal names each one and why.
 
+The first open after upgrading to llm 19 combines the old `agentbudget`,
+`agentvoice` and `agentmodel` records into one `agentoverride` per agent.
+Clients must write the new kind. Grants for a retired kind do not grant
+access to the combined record. Check for an existing record and use its
+ID when applying changes. A patch with a null value resets just that field.
+
 To prefer a model for one agent on `runsOn` in your repository, apply an
-`llm/agentmodel` record with `substratectl apply -f`. An explicit session
+`llm/agentoverride` record with `substratectl apply -f`. An explicit session
 choice takes priority. If the preferred model is unavailable at selection
-time, the agent tries its declared list. Delete the record to restore the
+time, the agent tries its declared list. Clear only `model` to restore the
 shipped order. Threads opened on the preference keep that model even after
 you change or remove the preference.
 
 ```yaml
-kind: substrate.reamde.dev/llm/agentmodel
+kind: substrate.reamde.dev/llm/agentoverride
 metadata:
   id: moss
 data:
@@ -2540,6 +2546,14 @@ summaries seed `<handoff_context>`). The chosen `model`, `environment`,
 sub-agents, host calls, and approvals), while `reasoningEffort` may be changed
 between idle turns. In the console, open threads can also trigger **Continue
 with agent** to hand context off into a new session.
+
+Starting at `agents` revision 16, `environment: "@none"` excludes sandbox
+tools for the entire chat. Omission keeps all granted sandboxes available.
+The console offers these choices in **Advanced → Environment**. The same
+selection applies when starting in Voice. Returning to Chat keeps the thread.
+The account allowlist remains available through the API. It limits the
+connected accounts available to provider functions and workspace GitHub
+actions within the agent’s existing grants.
 
 ### Durable workspace watches
 

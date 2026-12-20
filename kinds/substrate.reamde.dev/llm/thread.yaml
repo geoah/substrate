@@ -31,7 +31,8 @@ data:
   # allowlist, and source-thread handoff metadata.
   # Version 25 records why an operator-paid turn was refused.
   # Version 26 remembers a repository model separately from an explicit choice.
-  version: 26
+  # Version 27 distinguishes no sandbox from the default grant set.
+  version: 27
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -310,6 +311,9 @@ data:
       fts: false
       description: the reasoning effort override carried by turns on this
         thread
+    sandboxDisabled:
+      type: bool
+      description: whether this chat excludes every sandbox connection
     environment:
       type: reference
       kind: substrate.reamde.dev/llm/environment

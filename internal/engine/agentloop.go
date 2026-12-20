@@ -950,7 +950,7 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 		}
 		storedModel := propString(threadRow, "modelRecord")
 		storedReasoning := propString(threadRow, "reasoningEffort")
-		storedEnv := propRefID(threadRow.Props["environment"])
+		storedEnv := threadEnvironment(threadRow)
 		storedAccounts := normalizeAccounts(anyStrings(threadRow.Props["accounts"]))
 		if in.handoffFrom != "" {
 			return nil, nil, fmt.Errorf("%w: handoffFrom only opens a new thread", substrate.ErrValidation)
@@ -1959,9 +1959,7 @@ func (l *agentLoop) openThread(ctx context.Context) ([]llm.Message, error) {
 		if l.in.reasoningEffort != "" {
 			props["reasoningEffort"] = l.in.reasoningEffort
 		}
-		if l.in.environment != "" {
-			props["environment"] = l.in.environment
-		}
+		pinEnvironment(props, l.in.environment)
 		if l.in.accountsRestricted && len(l.in.accounts) > 0 {
 			accounts := make([]any, len(l.in.accounts))
 			for i, a := range l.in.accounts {
@@ -2150,7 +2148,7 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 			return fmt.Errorf("%w: thread %s belongs to agent %q — open a new thread", substrate.ErrValidation, l.in.threadID, agent)
 		}
 		if propString(row, "modelRecord") != l.in.modelRecord ||
-			propRefID(row.Props["environment"]) != l.in.environment ||
+			threadEnvironment(row) != l.in.environment ||
 			!slices.Equal(normalizeAccounts(anyStrings(row.Props["accounts"])), l.in.accounts) {
 			return fmt.Errorf("%w: thread %s session configuration changed", substrate.ErrValidation, l.in.threadID)
 		}

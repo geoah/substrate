@@ -1,0 +1,60 @@
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/llm/agentoverride
+data:
+  authority: substrate.reamde.dev
+  package: llm
+  description: >-
+    Repository defaults for one agent. Each field replaces only its corresponding
+    chat, live voice or budget setting.
+  purpose: internal
+  names:
+    singular: agentoverride
+  label:
+    singular: Agent override
+    plural: Agent overrides
+  displayTemplate: "{agent}"
+  properties:
+    agent:
+      type: reference
+      kind: substrate.reamde.dev/core/agent
+      required: true
+      mustExist: true
+      description: the agent whose defaults these fields replace
+    model:
+      type: reference
+      kind: substrate.reamde.dev/llm/model
+      mustExist: true
+      description: the preferred chat model in this repository
+    voiceProvider:
+      type: reference
+      kind: substrate.reamde.dev/llm/provider
+      description: the llm/provider row used for live voice sessions
+    voiceModel:
+      type: string
+      description: the live audio model id sent to the provider
+    voice:
+      type: string
+      description: the synthetic voice id spoken by the model
+    voiceMode:
+      type: enum
+      values:
+        - value: dualbrain
+          label: Dual-brain
+        - value: direct
+          label: Direct
+      description: whether the live model hands deeper work to the main agent
+        loop
+    spendCentsPerDay:
+      type: int
+      min: 0
+      max: 9007199254740991
+      displayName: Daily spend cap
+      description: what the runs the agent starts may spend in any 24 hours,
+        in US cents; 0 holds every run
+    voiceMinutesPerDay:
+      type: int
+      min: 1
+      displayName: Daily voice minutes cap
+      description: the most live voice session minutes this agent may consume
+        in a rolling 24 hours

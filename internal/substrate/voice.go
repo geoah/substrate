@@ -138,6 +138,7 @@ type VoiceSessionRequest struct {
 	ProactiveSpeech bool              `json:"proactiveSpeech,omitempty"`
 	ThreadID        string            `json:"threadId,omitempty"`
 	NewThread       bool              `json:"newThread,omitempty"`
+	Environment     string            `json:"environment,omitempty"`
 	Timezone        string            `json:"timezone,omitempty"`
 	Provider        string            `json:"provider,omitempty"`
 	Model           string            `json:"model,omitempty"`

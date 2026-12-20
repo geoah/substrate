@@ -503,7 +503,7 @@ triggers; policies; AI providers and the
 models they offer; a package's settings, the kinds its bundle takes as
 inputs, and the accounts that connect it; declarations, with
 the overrides that stand in for a key of one (a kind's `core/retention`, an
-agent's `llm/agentbudget`); actors; and roles. A kind's description says its class (`control`, with `sign-in`
+agent's `llm/agentoverride`); actors; and roles. A kind's description says its class (`control`, with `sign-in`
 for sign-in material). A rule reaches one only by naming that kind; `*`
 never does. `admin` reaches every one by being `admin`. A change request is
 not one: deciding it writes its target as the person who decides, so an

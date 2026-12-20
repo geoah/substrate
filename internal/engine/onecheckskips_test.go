@@ -25,6 +25,8 @@ import (
 )
 
 var oneCheckSkips = map[string]string{
+	"agentoverride_upgrade.go:consolidateAgentOverrides": "internal: the shipped upgrade copies per-agent model, voice and budget settings into overrides and tombstones the old rows together",
+
 	"agenttask.go:dispatchThreadTask":               "exempt (conversation): only the caller's own task checkpoints and artifacts in this thread",
 	"agentenvironment.go:recordWorkspace":           "exempt (conversation): the workspace, task checkpoint and bounded tool output of a registered environment",
 	"actors.go:disableActor":                        "internal: an app's actor record disabled when its last token goes",

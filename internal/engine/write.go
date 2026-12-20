@@ -1007,11 +1007,6 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 	if err := t.guardEnvironmentWrite(sp); err != nil {
 		return nil, err
 	}
-	// An `agentbudget` override is one live record per agent
-	// (agentbudget.go).
-	if err := t.guardAgentBudgetWrite(sp); err != nil {
-		return nil, err
-	}
 	if err := t.guardAgentOverrideWrite(sp); err != nil {
 		return nil, err
 	}

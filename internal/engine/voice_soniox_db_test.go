@@ -137,33 +137,35 @@ func TestVoiceSonioxOmnioConfigOverrideAndSession(t *testing.T) {
 		}
 	}
 
-	// Create llm/agentvoice override for moss.
+	keyProviderRow(t, ds, "anthropic")
+	// The chat preference is separate from the voice provider and model.
 	mossRef := vocabulary.RecordPath(agentKind, mossID)
 	sonioxRef := vocabulary.RecordPath(providerKind, "soniox")
 	created, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
-		Kind: vocabulary.KindLLMAgentVoice,
+		Kind: vocabulary.KindLLMAgentOverride,
 		Properties: map[string]any{
-			"agent":    map[string]any{vocabulary.ReferenceValueKey: mossRef},
-			"provider": map[string]any{vocabulary.ReferenceValueKey: sonioxRef},
-			"model":    "omnio-v1",
-			"voice":    "Emma",
-			"mode":     "dualbrain",
+			"agent":         map[string]any{vocabulary.ReferenceValueKey: mossRef},
+			"voiceProvider": map[string]any{vocabulary.ReferenceValueKey: sonioxRef},
+			"model":         "anthropic:claude-sonnet-5-5",
+			"voiceModel":    "omnio-v1",
+			"voice":         "Emma",
+			"voiceMode":     "dualbrain",
 		},
 	})
 	if err != nil {
-		t.Fatalf("put llm/agentvoice: %v", err)
+		t.Fatalf("put llm/agentoverride: %v", err)
 	}
 
 	// Second override for the same agent must fail with ErrConflict.
 	_, dupErr := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
-		Kind: vocabulary.KindLLMAgentVoice,
+		Kind: vocabulary.KindLLMAgentOverride,
 		Properties: map[string]any{
 			"agent": map[string]any{vocabulary.ReferenceValueKey: mossRef},
 			"voice": "Aoede",
 		},
 	})
 	if !errors.Is(dupErr, substrate.ErrConflict) {
-		t.Fatalf("duplicate agentvoice err = %v, want ErrConflict", dupErr)
+		t.Fatalf("duplicate agentoverride err = %v, want ErrConflict", dupErr)
 	}
 
 	// Capabilities now reflect override on moss.
@@ -185,12 +187,18 @@ func TestVoiceSonioxOmnioConfigOverrideAndSession(t *testing.T) {
 
 	// Open session without request overrides -> uses Soniox Omnio override.
 	sess, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossID, substrate.VoiceSessionRequest{
-		Timezone: "Europe/Amsterdam",
+		Timezone:    "Europe/Amsterdam",
+		Environment: noSandbox,
 	})
 	if err != nil {
 		t.Fatalf("OpenVoiceSession(soniox): %v", err)
 	}
 	ready := sess.Ready()
+	row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: ready.ThreadID})
+	if err != nil || row == nil || threadEnvironment(row) != noSandbox || propString(row, "defaultModelRecord") != "anthropic:claude-sonnet-5-5" {
+		_ = sess.Close()
+		t.Fatalf("voice chat did not retain the chat model and sandbox selection: %v, %v", row, err)
+	}
 	if ready.Provider != "soniox" || ready.Wire != substrate.VoiceWireSonioxOmnio ||
 		ready.Model != "omnio-v1" || ready.Voice != "Emma" {
 		_ = sess.Close()
@@ -266,8 +274,8 @@ func TestVoiceSonioxOmnioConfigOverrideAndSession(t *testing.T) {
 	}
 
 	// Removing override restores default Gemini capability.
-	if _, err := ds.Delete(ctx, substrate.ActorPerson, vocabulary.KindLLMAgentVoice, created.ID, substrate.DeleteInput{}); err != nil {
-		t.Fatalf("delete agentvoice: %v", err)
+	if _, err := ds.Delete(ctx, substrate.ActorPerson, vocabulary.KindLLMAgentOverride, created.ID, substrate.DeleteInput{}); err != nil {
+		t.Fatalf("delete agentoverride: %v", err)
 	}
 	caps, err = ds.VoiceCapabilities(ctx)
 	if err != nil {

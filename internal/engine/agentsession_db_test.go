@@ -406,6 +406,43 @@ func TestSessionEnvironmentScoping(t *testing.T) {
 		t.Fatalf("liveMCPTool refused selected env-a: %v", err)
 	}
 
+	// No sandbox is a restriction, not an empty selection. It must survive
+	// delegation, resumption, and live revalidation of a previously seen tool.
+	fake.script("model-a", fakeTurn{calls: []fakeCall{{name: "child", args: `{"input":"check"}`}}}, fakeTurn{content: "done"}, fakeTurn{content: "again"})
+	fake.script("model-b", fakeTurn{content: "done"})
+	restricted, err := ds.ChatAgent(ctx, substrate.ActorPerson, envPkg+"/lead", substrate.ChatInput{Message: "No workspace", Environment: noSandbox}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, envPkg+"/lead", substrate.ChatInput{Thread: restricted.Thread, Message: "again"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"model-a", "model-b"} {
+		reqs := fake.requestsOf(key)
+		if key == "model-a" {
+			reqs = reqs[len(leadReqs):]
+		} else {
+			reqs = reqs[len(childReqs):]
+		}
+		if len(reqs) == 0 {
+			t.Fatalf("missing %s requests", key)
+		}
+		for _, req := range reqs {
+			for _, tool := range toolNamesSent(t, req) {
+				if strings.HasPrefix(tool, "mcp_env_") {
+					t.Fatalf("sandbox tool %s offered in no-sandbox chat", tool)
+				}
+			}
+		}
+	}
+	scopedLoop.in.environment = noSandbox
+	if _, _, err := scopedLoop.liveMCPTool(ctx, "env-a", "workspace_status"); err == nil {
+		t.Fatal("no-sandbox chat could execute env-a")
+	}
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, envPkg+"/lead", substrate.ChatInput{Thread: restricted.Thread, Message: "switch", Environment: "env-a"}, nil); !errors.Is(err, substrate.ErrValidation) {
+		t.Fatalf("changed disabled sandbox: %v", err)
+	}
+
 	// Continuation locks environment.
 	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, envPkg+"/lead", substrate.ChatInput{
 		Thread: res.Thread, Message: "switch", Environment: "env-b",

@@ -2105,6 +2105,7 @@ func (s *service) openNew(ctx context.Context, repo Repository) (*dataset, error
 		// The shipped records after the upgrade, which declares the kinds a
 		// newer binary's records are of (recordseed.go).
 		ds.ensureShippedRecords,
+		ds.consolidateAgentOverrides,
 		// The roles before the people, whose actors name them (roles.go).
 		ds.ensureShippedRoles,
 		// After the upgrade, which declares the identity a person's actor

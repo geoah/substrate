@@ -81,7 +81,7 @@ type TriggerStatus struct {
 	LastParkedError string     `json:"lastParkedError,omitempty"`
 	LastParkedAt    *time.Time `json:"lastParkedAt,omitempty"`
 	// Held says why the dispatcher holds a trigger's deliveries: for an agent
-	// trigger, the spend cap reached (the cap the owner's `llm/agentbudget`
+	// trigger, the spend cap reached (the cap the owner's `llm/agentoverride`
 	// for the agent sets, else its `budgets.spendCentsPerDay`, or the
 	// repository's `substrate.reamde.dev/llm/spendCentsPerDay` setting) and
 	// the spend so far, or the operator's daily allowance; for

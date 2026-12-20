@@ -281,7 +281,7 @@ func TestAnIdempotentCallsRepeatAnswersTheSettledCause(t *testing.T) {
 	}
 }
 
-// The cap an owner's llm/agentbudget sets (decision 0314) refuses a run by
+// The cap an owner's llm/agentoverride sets (decision 0314) refuses a run by
 // the reason every spend cap does, on each entry a person starts one by: a
 // call, a new chat and a message to a thread that ran before the cap.
 func TestAnOwnersBudgetRefusesARunWithTheSpendCapsReason(t *testing.T) {
@@ -296,7 +296,7 @@ func TestAnOwnersBudgetRefusesARunWithTheSpendCapsReason(t *testing.T) {
 	thread := log.snapshot()[0].Thread
 
 	budget := putAgentBudget(t, ds, "open", 50)
-	where := "(" + vocabulary.KindLLMAgentBudget + " " + budget + ")"
+	where := "(" + vocabulary.KindLLMAgentOverride + " " + budget + ")"
 	refused := func(what string, err error) {
 		t.Helper()
 		if !errors.Is(err, errSpendHeld) || substrate.ReasonOf(err) != substrate.ReasonSpendCap || !strings.HasSuffix(err.Error(), where) {

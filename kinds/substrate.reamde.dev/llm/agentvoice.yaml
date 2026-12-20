@@ -1,10 +1,4 @@
-# The owner's override of one agent's live voice configuration: a record
-# naming the agent, allowing the owner to switch its live provider, model,
-# synthetic voice or dualbrain/direct mode without editing the shipped agent
-# declaration. One live record per agent: the write of a second is refused.
-#
-# INTERNAL: a glob in an agent's writes never reaches it; only a grant that
-# names this kind or the owner's token may write it.
+# Kept for replay. The engine migrates live records to agentoverride.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/llm/agentvoice

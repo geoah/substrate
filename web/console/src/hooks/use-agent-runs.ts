@@ -7,7 +7,10 @@ import { useMemo } from "react"
 import { useQuery } from "@tanstack/react-query"
 
 import { useModelKeys, type ModelKeys } from "@/hooks/use-model-keys"
-import { llmModelsQueryOptions } from "@/lib/api/agents"
+import {
+  agentOverrideQueryOptions,
+  llmModelsQueryOptions,
+} from "@/lib/api/agents"
 import type { SubstrateRecord } from "@/lib/api/types"
 import {
   agentRuns,
@@ -44,10 +47,15 @@ export function useAgentRuns(
   const keys = useModelKeys()
   const needed = loadModels || agents.some((a) => a && agentRunsOn(a))
   const read = useQuery(llmModelsQueryOptions(needed))
+  const overrides = useQuery({
+    ...agentOverrideQueryOptions(),
+    enabled: needed,
+  })
   const models = read.data?.records
   return useMemo(() => {
     const ctx: AgentRunsContext = {
       models,
+      overrides: overrides.data,
       rows: keys.rows,
       keyOf: keys.keyOf,
       resolves: keys.resolves,
@@ -59,7 +67,15 @@ export function useAgentRuns(
       of: (agent) => agentRuns(agent, ctx),
       next: (agent, thread, threadId) =>
         threadRuns(agent, thread, threadId, ctx),
-      pending: keys.pending || (needed && read.isPending),
+      pending:
+        keys.pending || (needed && (read.isPending || overrides.isPending)),
     }
-  }, [keys, models, needed, read.isPending])
+  }, [
+    keys,
+    models,
+    needed,
+    read.isPending,
+    overrides.data,
+    overrides.isPending,
+  ])
 }

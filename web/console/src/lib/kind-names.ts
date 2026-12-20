@@ -137,6 +137,7 @@ const WORDS = new Set([
   "occurrence",
   "of",
   "organization",
+  "override",
   "package",
   "page",
   "patch",

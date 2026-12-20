@@ -3,7 +3,7 @@ package engine
 // The spend cap (decision 0149). An agent's cap and the repository's
 // `substrate.reamde.dev/llm/spendCentsPerDay` setting cap what root agent
 // runs may spend in a rolling 24 hours, whoever's key pays. An agent's cap
-// is the `spendCentsPerDay` of the owner's `llm/agentbudget` for it, where
+// is the `spendCentsPerDay` of the owner's `llm/agentoverride` for it, where
 // that sets one, and otherwise its declared `budgets.spendCentsPerDay`
 // (decision 0314). At a cap the dispatcher HOLDS the agent's triggers: the delivery is not claimed, so the
 // cursor or fire state stays, no run row and no park is written, and the
@@ -152,7 +152,7 @@ type spendRun struct {
 }
 
 // spendCaps is one read of the caps the owner wrote: the repository's
-// setting and the cap of every live llm/agentbudget that sets one.
+// setting and the cap of every live llm/agentoverride that sets one.
 type spendCaps struct {
 	readAt time.Time
 	// cents is the setting's value; nil is no cap.
@@ -160,12 +160,12 @@ type spendCaps struct {
 	// bad is the setting's value when it is not a whole number of cents at
 	// or above 0; every agent run is held until it is.
 	bad string
-	// agents is the owner's cap of each agent an agentbudget sets one for,
+	// agents is the owner's cap of each agent an agentoverride sets one for,
 	// by agent identity.
 	agents map[string]ownerSpendCap
 }
 
-// ownerSpendCap is the cap the owner's llm/agentbudget sets for one agent.
+// ownerSpendCap is the cap the owner's llm/agentoverride sets for one agent.
 type ownerSpendCap struct {
 	cents int
 	// id is that record's id, which a hold names.
@@ -336,7 +336,7 @@ func (s *spendLedger) unsettled(sums *spendSums, now time.Time) (map[string]floa
 }
 
 // readSpendCaps reads the caps the owner wrote: the setting row's value,
-// parsed, and the cap each live llm/agentbudget sets.
+// parsed, and the cap each live llm/agentoverride sets.
 func (ds *dataset) readSpendCaps(ctx context.Context) (*spendCaps, error) {
 	out := &spendCaps{readAt: ds.spend.clock()}
 	agents, err := ds.ownerSpendCaps(ctx)
@@ -361,20 +361,20 @@ func (ds *dataset) readSpendCaps(ctx context.Context) (*spendCaps, error) {
 	return out, nil
 }
 
-// ownerSpendCapsQuery reads every live llm/agentbudget that sets a daily
+// ownerSpendCapsQuery reads every live llm/agentoverride that sets a daily
 // cap: its id, the agent it names and the cap.
 var ownerSpendCapsQuery = `
-	SELECT id, ` + referencePathSQL("props", propAgentBudgetAgent) + `, props->>'spendCentsPerDay'
+	SELECT id, ` + referencePathSQL("props", propOverrideAgent) + `, props->>'spendCentsPerDay'
 	FROM records
 	WHERE kind = $1 AND deleted_at IS NULL AND props ? 'spendCentsPerDay'`
 
-// ownerSpendCaps is the cap each live llm/agentbudget sets, by agent
+// ownerSpendCaps is the cap each live llm/agentoverride sets, by agent
 // identity. The write keeps one live record per agent
-// (guardAgentBudgetWrite), so where history holds two all the same, the
+// (guardAgentOverrideWrite), so where history holds two all the same, the
 // lower holds. A cap that does not read as whole cents is skipped: the kind
 // bounds it on write.
 func (ds *dataset) ownerSpendCaps(ctx context.Context) (map[string]ownerSpendCap, error) {
-	rows, err := ds.db.QueryContext(ctx, ownerSpendCapsQuery, vocabulary.KindLLMAgentBudget)
+	rows, err := ds.db.QueryContext(ctx, ownerSpendCapsQuery, vocabulary.KindLLMAgentOverride)
 	if err != nil {
 		return nil, err
 	}
@@ -556,12 +556,12 @@ func (ds *dataset) personSpendHold(ctx context.Context, ag *vocabulary.Agent) (s
 }
 
 // agentSpendCap is the cap a root run of ag is held to, and where it is
-// written, or nil for none: the cap the owner's llm/agentbudget for the
+// written, or nil for none: the cap the owner's llm/agentoverride for the
 // agent sets, which replaces the declared one, else the declared
 // `budgets.spendCentsPerDay` (decision 0314).
 func agentSpendCap(ag *vocabulary.Agent, caps *spendCaps) (*int, string) {
 	if own, set := caps.agents[ag.Identity()]; set {
-		return &own.cents, vocabulary.KindLLMAgentBudget + " " + own.id
+		return &own.cents, vocabulary.KindLLMAgentOverride + " " + own.id
 	}
 	if ag.Budgets.SpendCentsPerDay == nil {
 		return nil, ""

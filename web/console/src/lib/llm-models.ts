@@ -24,7 +24,7 @@
 import { tokenWords } from "@/lib/agent-runs"
 import { providerHasKey } from "@/lib/api/agents"
 import { readReference, type SubstrateRecord } from "@/lib/api/types"
-import { LLM_MODEL_KIND, LLM_PACKAGE } from "@/lib/core-kinds"
+import { AGENT_KIND, LLM_MODEL_KIND, LLM_PACKAGE } from "@/lib/core-kinds"
 import {
   modelName,
   type ModelKey,
@@ -470,6 +470,7 @@ export interface AgentRuns {
  * names its provider (useModelKeys' resolves): that agent is read as it was
  * before `runsOn`. */
 export interface AgentRunsContext extends RunsOnContext {
+  overrides?: readonly SubstrateRecord[]
   resolves: (rowId: string | undefined) => boolean | undefined
 }
 
@@ -492,7 +493,18 @@ export function agentRuns(
     if (canRun === false) runs.keyRow = row
     return runs
   }
-  const choice = chooseRunsOn(ids, ctx)
+  const override = ctx.overrides?.find(
+    (r) =>
+      !r.deletedAt && referentId(r.properties.agent, AGENT_KIND) === agent.id
+  )
+  const preferred = referentId(override?.properties.model, LLM_MODEL_KIND)
+  const choice = chooseRunsOn(
+    preferred &&
+      !ctx.models?.some((r) => r.id === preferred && r.properties.live === true)
+      ? [preferred, ...ids.filter((id) => id !== preferred)]
+      : ids,
+    ctx
+  )
   const runs: AgentRuns = { runsOn: choice }
   const shown =
     choice.chosen ??
@@ -536,7 +548,12 @@ export function threadRuns(
   const row = referentId(thread.properties.provider, PROVIDER_KIND)
   const model = thread.properties.model
   if (!row || typeof model !== "string") return {}
-  const next = continuedRunsOn(ids, { row, model }, ctx)
+  const pin = thread.properties.defaultModelRecord
+  const next = continuedRunsOn(
+    typeof pin === "string" && pin ? [pin] : ids,
+    { row, model },
+    ctx
+  )
   const runs: Pick<AgentRuns, "row" | "canRun" | "keyRow"> = { row }
   if (next.available !== undefined) runs.canRun = next.available
   const refusal = next.entry?.refusal

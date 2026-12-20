@@ -247,11 +247,11 @@ func (ds *dataset) chooseRunsOn(ctx context.Context, ag *vocabulary.Agent, threa
 			return ds.continuedRunsOn(ctx, ag, thread)
 		}
 	}
-	pref, err := ds.agentOverride(ctx, vocabulary.KindLLMAgentModel, ag.Identity())
+	pref, err := ds.agentOverride(ctx, ag.Identity())
 	if err != nil {
 		return agentChoice{}, err
 	}
-	if pref != nil {
+	if pref != nil && pref.Props["model"] != nil {
 		id := vocabulary.ReferentID(pref.Props["model"], typeModel)
 		choice, reason, err := ds.runsOnEntry(ctx, id)
 		if err != nil {

@@ -21,7 +21,6 @@ import {
   recordsQueryOptions,
   type FirstPageParams,
 } from "./records"
-import { deleteRecord } from "./sync"
 import {
   API_BASE,
   collectionPath,
@@ -43,9 +42,8 @@ import {
   type SubstrateRecord,
 } from "./types"
 import {
-  AGENT_BUDGET_KIND,
+  AGENT_OVERRIDE_KIND,
   AGENT_KIND,
-  AGENT_VOICE_KIND,
   ENVIRONMENT_KIND,
   GRANT_KIND,
   LLM_MODEL_KIND,
@@ -283,28 +281,18 @@ export function llmModelsQueryOptions(enabled = true) {
   })
 }
 
-/** The owner's overrides of one agent's budgets (`llm/agentbudget`,
- * decision record 0314). */
-export function agentBudgetsQueryOptions(agentId: string) {
-  return agentOverrideQueryOptions(agentId, "agentbudget", AGENT_BUDGET_KIND)
-}
-
-/** The owner's overrides of one agent's live voice settings (`llm/agentvoice`). */
-export function agentVoiceQueryOptions(agentId: string) {
-  return agentOverrideQueryOptions(agentId, "agentvoice", AGENT_VOICE_KIND)
-}
-
-function agentOverrideQueryOptions(
-  agentId: string,
-  name: "agentbudget" | "agentvoice",
-  kind: string
-) {
+/** One shared query keeps voice and budget editors on the same record. */
+export function agentOverrideQueryOptions(agentId?: string) {
+  const kind = AGENT_OVERRIDE_KIND
+  const name = "agentoverride"
   const params: FirstPageParams = {
     authority: CORE_AUTHORITY,
     package: LLM_PACKAGE_NAME,
     name,
-    first: AGENT_BUDGETS_READ,
-    filter: { properties: { agent: { eq: `${AGENT_KIND}/${agentId}` } } },
+    first: 50,
+    ...(agentId && {
+      filter: { properties: { agent: { eq: `${AGENT_KIND}/${agentId}` } } },
+    }),
   }
   return queryOptions({
     queryKey: [...recordsQueryOptions(params).queryKey, name],
@@ -341,93 +329,30 @@ export function voiceCapabilitiesQueryOptions() {
   })
 }
 
-interface SaveAgentVoiceInput {
-  provider?: string | null
-  model?: string | null
-  voice?: string | null
-  mode?: string | null
-}
-
-/** Set the owner's live voice override for one agent. */
-export async function saveAgentVoice(
+/** Patch only the edited fields. A null resets one setting to the declaration. */
+export async function saveAgentOverride(
   agentId: string,
-  input: SaveAgentVoiceInput,
   held: SubstrateRecord | undefined,
-  others: readonly SubstrateRecord[]
+  properties: Record<string, unknown>
 ): Promise<void> {
-  for (const record of others) await deleteRecord(record)
-  const props: Record<string, unknown> = {}
-  if (input.provider !== undefined) {
-    props.provider = input.provider
-      ? { [REFERENCE_KEY]: `${LLM_PACKAGE}/provider/${input.provider}` }
-      : null
-  }
-  if (input.model !== undefined) props.model = input.model || null
-  if (input.voice !== undefined) props.voice = input.voice || null
-  if (input.mode !== undefined) props.mode = input.mode || null
-  if (held) {
-    await patchRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "agentvoice", held.id, {
-      properties: props,
-    })
-    return
-  }
-  const createProps: Record<string, unknown> = {
-    agent: { [REFERENCE_KEY]: `${AGENT_KIND}/${agentId}` },
-  }
-  for (const [k, v] of Object.entries(props)) {
-    if (v !== null) createProps[k] = v
-  }
-  await createRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "agentvoice", {
-    properties: createProps,
-  })
-}
-
-/** Remove every live voice override for an agent so its manifest default returns. */
-export async function removeAgentVoice(
-  records: readonly SubstrateRecord[]
-): Promise<void> {
-  for (const record of records) await deleteRecord(record)
-}
-
-/** The page size of the overrides read: one override is the rule, so the
- * first page is the whole list everywhere but after an odd import. */
-const AGENT_BUDGETS_READ = 50
-
-/** Set the owner's daily cap for one agent, in US cents, on the override
- * that holds, or on a new one where there is none. The others an import left
- * are deleted first: the server refuses a write to one override while
- * another names the same agent. */
-export async function saveAgentSpendCap(
-  agentId: string,
-  cents: number,
-  held: SubstrateRecord | undefined,
-  others: readonly SubstrateRecord[]
-): Promise<void> {
-  for (const record of others) await deleteRecord(record)
   if (held) {
     await patchRecord(
       CORE_AUTHORITY,
       LLM_PACKAGE_NAME,
-      "agentbudget",
+      "agentoverride",
       held.id,
-      { properties: { spendCentsPerDay: cents } }
+      { properties }
     )
     return
   }
-  await createRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "agentbudget", {
+  await createRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "agentoverride", {
     properties: {
       agent: { [REFERENCE_KEY]: `${AGENT_KIND}/${agentId}` },
-      spendCentsPerDay: cents,
+      ...Object.fromEntries(
+        Object.entries(properties).filter(([, v]) => v != null)
+      ),
     },
   })
-}
-
-/** Remove every override of one agent's budgets, so the cap it declares
- * holds again. The daily cap is the only limit one carries today. */
-export async function removeAgentBudgets(
-  budgets: readonly SubstrateRecord[]
-): Promise<void> {
-  for (const record of budgets) await deleteRecord(record)
 }
 
 /** The standing rules for agent writes (`recordpatchpolicy`). */
@@ -1007,7 +932,7 @@ export interface ChatRequest {
   model?: string
   /** Pin the reasoning effort for the session (`CHAT_SESSION_CONFIG_REVISION`). */
   reasoningEffort?: string
-  /** Pin one llm/environment record (plus its paired sandbox mcpserver) for the session. */
+  /** Pin one granted sandbox or use @none to exclude all sandbox tools. */
   environment?: string
   /** Allowlist of connected provider account paths (`<kind>/<id>`) for the session. */
   accounts?: string[]

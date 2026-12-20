@@ -84,7 +84,7 @@ func TestAnAgentCannotWriteItsOwnBudgetsThroughAGlob(t *testing.T) {
 	ctx := context.Background()
 	ds, fake, _ := openMossDataset(t)
 	fake.script(mossModel,
-		fakeTurn{calls: []fakeCall{{"write", writeArgs(t, "put", vocabulary.KindLLMAgentBudget, "", map[string]any{
+		fakeTurn{calls: []fakeCall{{"write", writeArgs(t, "put", vocabulary.KindLLMAgentOverride, "", map[string]any{
 			"agent":            map[string]any{vocabulary.ReferenceValueKey: vocabulary.RecordPath(kindAgent, mossID)},
 			"spendCentsPerDay": 1_000_000,
 		})}}},
@@ -98,7 +98,7 @@ func TestAnAgentCannotWriteItsOwnBudgetsThroughAGlob(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("tool rows = %v, want the one write", rows)
 	}
-	if content, _ := rows[0]["content"].(string); rows[0]["ok"] != false || !strings.Contains(content, vocabulary.KindLLMAgentBudget+" is an internal kind") {
+	if content, _ := rows[0]["content"].(string); rows[0]["ok"] != false || !strings.Contains(content, vocabulary.KindLLMAgentOverride+" is an internal kind") {
 		t.Fatalf("Moss's write of its own cap under *: ok %v, %s; want a refusal naming the kind as internal", rows[0]["ok"], content)
 	}
 	if caps, err := ds.ownerSpendCaps(ctx); err != nil || len(caps) != 0 {

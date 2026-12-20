@@ -404,7 +404,7 @@ func (ds *dataset) runApprovedCall(ctx context.Context, row *erow) (out string, 
 		if rootRow, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: rootID}); err != nil {
 			return toolError("cannot read thread configuration: " + err.Error()), false, nil
 		} else if rootRow != nil && rootRow.DeletedAt == nil {
-			l.in.environment = propRefID(rootRow.Props["environment"])
+			l.in.environment = threadEnvironment(rootRow)
 			l.in.accounts = normalizeAccounts(anyStrings(rootRow.Props["accounts"]))
 			l.in.accountsRestricted = len(l.in.accounts) > 0
 		}

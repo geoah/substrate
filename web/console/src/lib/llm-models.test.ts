@@ -607,6 +607,27 @@ describe("what an agent runs on", () => {
     })
   })
 
+  it("prefers the repository model and keeps it on an existing chat after reset", () => {
+    const agent = agentOn(["o:gpt-5"])
+    const ctx = context([keyed, keyless], [OPUS, gpt5])
+    const override = record("substrate.reamde.dev/llm/agentoverride", "one", {
+      agent: { ref: `substrate.reamde.dev/core/agent/${agent.id}` },
+      model: { ref: `substrate.reamde.dev/llm/model/${OPUS.id}` },
+    })
+    expect(agentRuns(agent, { ...ctx, overrides: [override] }).model).toBe(
+      "claude-opus-5-5"
+    )
+    const thread = record(THREAD, "t1", {
+      provider: "anthropic",
+      model: "claude-opus-5-5",
+      defaultModelRecord: OPUS.id,
+    })
+    expect(threadRuns(agent, thread, "t1", ctx)).toMatchObject({
+      row: "anthropic",
+      canRun: true,
+    })
+  })
+
   it("reads a conversation's next turn: a new chat's choice, or the thread's own row", () => {
     const agent = agentOn(["anthropic:claude-opus-5-5", "o:gpt-5"])
     const ctx = context([keyed, keyless], [OPUS, gpt5])
