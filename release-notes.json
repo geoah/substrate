@@ -1,5 +1,227 @@
 [
   {
+    "version": "0.141.0",
+    "date": "2026-12-20",
+    "inputs": {
+      "#1725@ed2aff1172ea": "fccfc27878a0c0ce",
+      "#1724@c543db6b0c0e": "1084b949303f8101",
+      "#1682@5c9da55d84d0": "8a16115c51643ed1",
+      "#1688@e670fae2cfc4": "1c232abafb4ee928",
+      "#1685@1b666d569c86": "eed11b1cf735b1ff",
+      "#1699@ecdb363edbfa": "0776d1e844aa63da",
+      "#1701@0a374537a432": "65f759f3fe3e33a9",
+      "#1680@a194018966b8": "9cf360cb49936695",
+      "#1726@3f847cbd3990": "aa5340199edc565a",
+      "#1727@1b7c2281ba4c": "abd796db785f9380",
+      "#1697@b5955191e8b2": "ddcb6a968c735b62",
+      "#1713@a48588ed797c": "64456af7c71f08ab",
+      "#1714@ab0bbae5a37c": "32a9876604de4ba8",
+      "#1706@ba542eb373cf": "7cde9b403dbb619d",
+      "#1686@e353411a93dd": "54dc8f0dd03c4d03",
+      "ba542eb373cf": "356676d74aea8554",
+      "#1705@8142186ae0d2": "bf1fa11b92897dee",
+      "#1722@a4f6bc24f695": "1625580ea964eb88",
+      "#1707@ccfe6520b466": "c166fe99519c3e8e",
+      "#1711@6fb8317b5c1d": "5721b28ba5db2e82",
+      "#1692@04a04bbe6659": "1f3e274e00d45091",
+      "#1719@9391aba7fc2c": "e8ec4769e6848487",
+      "#1708@0a7c825653a1": "ea451487801676d4",
+      "#1723@3c0dd6cafae0": "8fe4c639ac506907",
+      "#1683@9432c95fceb3": "2407e1e4fb357ba9",
+      "#1709@d1bd63473466": "8713095b1e7d56fa",
+      "#1710@2c4d8d876fe8": "1523f1ccf53ff61d"
+    },
+    "omitted": [],
+    "fixed": [
+      {
+        "scope": "Collections",
+        "text": "You can edit records with an enum or text field named origin again.",
+        "sources": [
+          "#1704@ab6a537bfd58"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Read access is now strictly enforced for aggregate buckets, neighborhood traversals, host functions, and cursors to prevent unauthorized data leaks.",
+        "sources": [
+          "#1706@ba542eb373cf",
+          "ba542eb373cf"
+        ]
+      },
+      {
+        "scope": "Account",
+        "text": "OAuth token and revocation form reads now have a 30-second time limit to improve request handling reliability.",
+        "sources": [
+          "#1686@e353411a93dd"
+        ]
+      },
+      {
+        "scope": "Providers",
+        "text": "Auto-upgrade allowlists and provider URL origin checks are now stricter to enhance security for connected services.",
+        "sources": [
+          "#1705@8142186ae0d2"
+        ]
+      },
+      {
+        "scope": "Console",
+        "text": "The Apple Console WebView bridge is hardened against unsafe URL schemes, and Substrate Apps no longer auto-execute URL prompts or proxy remote images without proper checks.",
+        "sources": [
+          "#1707@ccfe6520b466"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Function log output is now limited and enforced in the parent process to prevent excessive log retention.",
+        "sources": [
+          "#1692@04a04bbe6659"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Host proxy now rejects zoned IPv6 addresses and non-DNS hosts, and the Linux function worker seccomp filter is hardened for better security.",
+        "sources": [
+          "#1708@0a7c825653a1"
+        ]
+      },
+      {
+        "scope": "Voice",
+        "text": "The live chat audio worklet now loads under the console's content security policy to enable voice connections without CSP errors.",
+        "sources": [
+          "#1683@9432c95fceb3"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Sandbox watch webhooks are isolated with improved rate limiting and existence checks to enhance webhook reliability and security.",
+        "sources": [
+          "#1710@2c4d8d876fe8"
+        ]
+      },
+      {
+        "scope": "Providers",
+        "text": "API keys for providers now reset automatically when the endpoint origin changes to keep your connections secure.",
+        "sources": [
+          "#1711@6fb8317b5c1d"
+        ]
+      },
+      {
+        "scope": "Voice",
+        "text": "Voice control now keeps app actors active across sessions and isolates daily threads for better performance and reliability.",
+        "sources": [
+          "#1709@d1bd63473466"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Moss chat replies now let the model decide the output length limit for better response control.",
+        "sources": [
+          "#1713@a48588ed797c"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Agents now report when replies are cut off and prevent repeated tool actions when continuing a conversation, ensuring smoother interactions.",
+        "sources": [
+          "#1714@ab0bbae5a37c"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Python starts are now isolated inside the server container, sharing preparation per installation and limiting concurrent starts per repository for better resource management.",
+        "sources": [
+          "#1719@9391aba7fc2c"
+        ]
+      },
+      {
+        "scope": "Console",
+        "text": "The repository inspect command now correctly reads staged archive replacements, showing accurate record counts and vocabulary versions.",
+        "sources": [
+          "#1722@a4f6bc24f695"
+        ]
+      },
+      {
+        "scope": "Providers",
+        "text": "Slack integration now prevents inline playlists from being saved in file URL fields, avoiding validation errors and update failures.",
+        "sources": [
+          "#1723@3c0dd6cafae0"
+        ]
+      }
+    ],
+    "added": [
+      {
+        "scope": "Apps",
+        "text": "You can now search the dashboard and have your view filters remembered until you sign out or change the app, improving your workflow continuity.",
+        "sources": [
+          "#1682@5c9da55d84d0",
+          "#1688@e670fae2cfc4"
+        ]
+      },
+      {
+        "scope": "Console",
+        "text": "The console shows you all additions and fixes since your last acknowledged update, so you can easily catch up on what's new.",
+        "sources": [
+          "#1685@1b666d569c86"
+        ]
+      },
+      {
+        "scope": "Account",
+        "text": "Operators can quarantine all sign-ins and tokens on an offline restore to secure access before issuing fresh credentials.",
+        "sources": [
+          "#1699@ecdb363edbfa"
+        ]
+      },
+      {
+        "scope": "Account",
+        "text": "Sign-in and consent processes are more secure with session-bound connections, explicit limits, and improved token handling for safer access.",
+        "sources": [
+          "#1701@0a374537a432"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Storage now reduces unnecessary writes and lets you reclaim unused Postgres space offline to optimize database performance and disk usage.",
+        "sources": [
+          "#1680@a194018966b8"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Webhook endpoints can require authentication and use durable replay checks to prevent unauthorized or duplicate deliveries.",
+        "sources": [
+          "#1697@b5955191e8b2"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Each repository can now prefer a specific chat model for its agents, improving how conversations are handled and allowing fallback if the preferred model is unavailable.",
+        "sources": [
+          "#1724@c543db6b0c0e"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Agent settings now combine repository, voice, and budget overrides in one place, with a simpler chat composer and improved controls for chat and voice sandboxing.",
+        "sources": [
+          "#1725@ed2aff1172ea"
+        ]
+      },
+      {
+        "scope": "Voice",
+        "text": "You can now click to talk live with Moss using the new Voice PE alpha bridge, starting and ending sessions with a click and streaming microphone audio in real time.",
+        "sources": [
+          "#1726@3f847cbd3990"
+        ]
+      },
+      {
+        "scope": "Voice",
+        "text": "The Voice PE bridge is now published with each Substrate release, allowing operators to pin the bridge and server to the same version for Linux amd64 and arm64.",
+        "sources": [
+          "#1727@1b7c2281ba4c"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.140.1",
     "date": "2026-12-17"
   }
