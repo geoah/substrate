@@ -424,7 +424,11 @@ For repositories that exceed the 16 MiB snapshot ceiling or contain large
 binary assets, symlinks or submodules, configure `worktree` in the project
 JSON instead of fetching snapshots over the GitHub REST API. The worker
 maintains a bare Git mirror and checks out one detached worktree per
-conversation.
+conversation. Run the worker on a host with Git and the Docker CLI, connected
+to a local Docker daemon that can mount the worker's task directory. The
+stock worker image lacks these tools. Pin a local guest image with
+`/usr/bin/timeout`, `/bin/sh`, the toolchain and any dependencies needed for
+an offline build. Use `worktree` or `agentSubstrate` in one project, never both.
 
 ```json
 {
@@ -445,15 +449,16 @@ conversation.
     "memory": "2g",
     "pidsLimit": 256,
     "timeoutSeconds": 90,
-    "backgroundSeconds": 900,
-    "cacheDir": "/var/lib/substrate-worker/cache"
+    "backgroundSeconds": 900
   }
 }
 ```
 
 - `mirror` must be an existing bare Git repository outside `directory`. When
   `fetchBeforeOpen` is true, `workspace_preflight` refreshes `refs/remotes/origin/<base>`
-  before returning the live SHA. For HTTPS remotes, an optional `tokenFile` is
+  before returning the live SHA. Opening a new task fetches again and refuses a
+  stale pin. An existing task keeps its original commit until closed or expired.
+  For HTTPS remotes, an optional `tokenFile` is
   supplied to `git fetch` via ephemeral environment configuration and never
   written to disk or argv.
 - `brokerPublish: true` uses Substrate's record-backed `llm/environment` GitHub
@@ -463,13 +468,20 @@ conversation.
   with durable watch callbacks and `workspace_cancel`) runs in a fresh offline
   Docker container (`--network=none`, `--read-only`, `--cap-drop=ALL`,
   `--user=65532:65532`) with the worktree bind-mounted read-only at
-  `/workspace` and `/workspace/.git` shadowed by `/dev/null`. The optional
-  `cacheDir` mounts writable at `/var/cache/substrate` to speed up builds.
+  `/workspace` and `/workspace/.git` shadowed by `/dev/null`. The guest can
+  read the **whole repository**, even when `sourceDirectory` limits the file
+  tools and publication. The home directory and build cache are disposable,
+  with no shared writable host cache. Background runs allow 30–900 seconds.
 - Reads, searches and edits run on the broker host, reject symlinks, binary
   files, path traversal and `.github/` edits, and work regardless of total
-  repository size. Publication emits a compact `githubDelta` carrying only
-  modified, added and deleted regular files; unchanged symlinks (`120000`) and
-  submodules (`160000`) are preserved intact by root delta publishing.
+  repository size. Edits under submodules are refused. New files in this private
+  checkout are included in the review even when Git ignores them. Check the
+  review before approving publication.
+- The worker compares a digest of the changes before and after each successful
+  check and at review and publication. If the files change, run
+  `workspace_check` again. Publication emits a compact `githubDelta` carrying
+  only modified, added and deleted regular files. Unchanged symlinks (`120000`)
+  and submodules (`160000`) are preserved intact by root delta publishing.
 
 ## Run a project on Agent Substrate
 

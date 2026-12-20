@@ -200,6 +200,14 @@ func TestWorktreeLifecycleSearchEditPublishAndCleanup(t *testing.T) {
 	runTestGit(t, f.remote, "commit", "-m", "second commit")
 	newSHA := runTestGit(t, f.remote, "rev-parse", "HEAD")
 
+	// The old SHA is still present in the mirror. A fresh open must fetch
+	// and reject the stale approval, even without an intervening preflight.
+	if _, err := f.call(scope, "workspace_open", workspaceArgs{
+		Repository: "team/project", Base: "main", SourceDirectory: ".", SHA: f.baseSHA,
+		Goal: "Bump version", Criteria: "Tests pass",
+	}); err == nil || !strings.Contains(err.Error(), "base commit changed") {
+		t.Fatalf("stale pin accepted or unexpected error: %v", err)
+	}
 	preRaw, err := f.call(scope, "workspace_preflight", workspaceArgs{})
 	if err != nil {
 		t.Fatalf("workspace_preflight: %v", err)
@@ -530,6 +538,11 @@ func TestWorktreeBackgroundCheckCallbackAndCancel(t *testing.T) {
 		t.Fatalf("bad callback: sig=%s want=%s body=%s", gotSig, wantSig, gotBody)
 	}
 
+	w, err := f.store.load(scope)
+	if err != nil || !w.Verified || w.CheckedDelta == "" {
+		t.Fatalf("missing background verification: %+v, %v", w, err)
+	}
+
 	// Verify workspace_cancel stops a running background command without deleting the draft.
 	started2 := make(chan struct{}, 1)
 	f.execFn = func(ctx context.Context, _, _ string, _ bool) (result, error) {
@@ -557,7 +570,6 @@ func TestWorktreeBackgroundCheckCallbackAndCancel(t *testing.T) {
 func TestWorktreeDockerArgsHardening(t *testing.T) {
 	cfg := &worktreeConfig{
 		Mirror:    "/srv/mirror.git",
-		CacheDir:  "/srv/cache",
 		CPUs:      "4",
 		Memory:    "4g",
 		PIDsLimit: 512,
@@ -576,7 +588,7 @@ func TestWorktreeDockerArgsHardening(t *testing.T) {
 		"--pids-limit=512",
 		"type=bind,src=/srv/state/wt-abc,dst=/workspace,readonly",
 		"type=bind,src=/dev/null,dst=/workspace/.git,readonly",
-		"type=bind,src=/srv/cache,dst=/var/cache/substrate",
+		"type=tmpfs,dst=/var/cache/substrate,tmpfs-size=512m",
 		"--env=HOME=/var/cache/substrate",
 		"--env=GOPROXY=off",
 		"--env=GOTOOLCHAIN=local",
@@ -719,3 +731,283 @@ func TestWorktreeDeltaPublishesThroughAgentGitHubWithSymlinkAndLargeBinary(t *te
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func (f *worktreeFixture) open(scope string) checkpoint {
+	f.t.Helper()
+	raw, err := f.call(scope, "workspace_open", workspaceArgs{
+		Repository: "team/project", Base: "main", SourceDirectory: f.store.config.SourceDirectory, SHA: f.baseSHA,
+		Goal: "Update app", Criteria: "Tests pass",
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return raw.(checkpoint)
+}
+
+func (f *worktreeFixture) edit(scope string, cp checkpoint, name, content string) checkpoint {
+	f.t.Helper()
+	raw, err := f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: name, Content: &content})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return raw.(checkpoint)
+}
+
+func (f *worktreeFixture) check(scope string, cp checkpoint) checkpoint {
+	f.t.Helper()
+	raw, err := f.call(scope, "workspace_check", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: f.store.config.Check, Image: f.store.image})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if !raw.(map[string]any)["verified"].(bool) {
+		f.t.Fatalf("check failed: %+v", raw)
+	}
+	w, err := f.store.load(scope)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return w.checkpoint
+}
+
+func TestWorktreeDockerGuest(t *testing.T) {
+	image := os.Getenv("SUBSTRATE_TEST_WORKTREE_GO_IMAGE")
+	if !imageID.MatchString(image) {
+		t.Skip("set SUBSTRATE_TEST_WORKTREE_GO_IMAGE to a local Go image ID for the Docker test")
+	}
+	t.Setenv("SUBSTRATE_SANDBOX_WORKER_TOKEN", "test-only")
+	f := newWorktreeFixture(t, true, ".")
+	f.store.image = image
+	f.store.runWorktree = f.store.execWorktreeDocker
+	f.store.config.Worktree.TimeoutSeconds = 120
+	f.store.config.Check = `set -eu
+test "$(id -u)" = 65532
+test ! -s .git
+test ! -e /sys/class/net/eth0
+test ! -S /var/run/docker.sock
+test -z "${SUBSTRATE_SANDBOX_WORKER_TOKEN:-}"
+test ! -w src/app.go
+test ! -e "$HOME/previous"
+touch "$HOME/previous"
+go test ./src`
+	scope := strings.Repeat("a", 64)
+	cp := f.open(scope)
+	cp = f.edit(scope, cp, "go.mod", "module example.org/project\n\ngo 1.23\n")
+	cp = f.edit(scope, cp, "src/app_test.go", `package src
+import ("os"; "testing")
+func TestGolden(t *testing.T) {
+	data, err := os.ReadFile("testdata/golden.out")
+	if err != nil || string(data) != Version {t.Fatal("missing fixture")}
+}
+`)
+	cp = f.edit(scope, cp, ".gitignore", "*.out\n")
+	cp = f.edit(scope, cp, "src/testdata/golden.out", "v1")
+	cp = f.check(scope, cp)
+	f.check(scope, cp)
+}
+
+func TestWorktreePublishIncludesInputsIgnoredBeforeAndAfterCreation(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	scope := strings.Repeat("a", 64)
+	cp := f.open(scope)
+	cp = f.edit(scope, cp, "src/testdata/first.out", "golden-one")
+	cp = f.edit(scope, cp, ".gitignore", "*.out\n")
+	cp = f.edit(scope, cp, "src/testdata/second.out", "golden-two")
+	cp = f.check(scope, cp)
+	f.restart()
+	// Checkpoints advance the revision without changing the verified bytes.
+	raw, err := f.call(scope, "workspace_checkpoint", workspaceArgs{
+		Task: cp.Task, Revision: cp.Revision, Completed: "Add fixtures", Next: "Publish", Evidence: "Tests passed",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp = raw.(checkpoint)
+	var review string
+	for _, tool := range []string{"workspace_read", "workspace_search", "workspace_diff"} {
+		raw, err := f.call(scope, tool, workspaceArgs{Task: cp.Task, Revision: cp.Revision, Query: "golden-"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		review = raw.(map[string]any)["chunk"].(string)
+		for _, name := range []string{"src/testdata/first.out", "src/testdata/second.out"} {
+			if !strings.Contains(review, name) {
+				t.Errorf("%s omitted %s", tool, name)
+			}
+		}
+	}
+	pub, err := f.call(scope, "workspace_publish", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Review: review, Title: "New inputs", Body: "Verified"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := pub.(mcp.LargeResult).Value.(map[string]any)["githubDelta"].(agentgithub.Delta)
+	if !d.Verified || len(d.Changed) != 3 || string(d.Changed["src/testdata/first.out"].Data) != "golden-one" || string(d.Changed["src/testdata/second.out"].Data) != "golden-two" {
+		t.Fatalf("verified delta omitted inputs: %+v", d)
+	}
+}
+
+func TestWorktreeInterruptedEditRefusesStaleVerification(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	scope := strings.Repeat("a", 64)
+	cp := f.open(scope)
+	cp = f.edit(scope, cp, "new.txt", "verified")
+	cp = f.check(scope, cp)
+	wt := f.store.worktreePath(scope)
+	// A failed checkpoint must leave the old verified file intact.
+	pending := filepath.Join(f.stateDir, scope+".pending")
+	if err := os.Mkdir(pending, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: "new.txt", Content: strPtr("unchecked")}); err == nil {
+		t.Fatal("expected checkpoint failure")
+	}
+	if err := os.Remove(pending); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(wt, "new.txt")
+	if data, err := os.ReadFile(name); err != nil || string(data) != "verified" {
+		t.Errorf("failed checkpoint altered verified file: %q, %v", data, err)
+	}
+	// Simulate a worker restarting with the old snapshot but new bytes.
+	if err := os.WriteFile(name, []byte("changed on disk"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.restart()
+	w, err := f.store.load(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := agentgithub.Delta{
+		Repository: "team/project", Base: "main", SHA: cp.SHA, Task: cp.Task, Revision: cp.Revision,
+		Verified: true, OutputDigest: cp.OutputDigest, OriginalTreeSHA: w.RootTreeSHA,
+		Changed: agentgithub.Files{"new.txt": {Data: []byte("changed on disk")}},
+	}
+	review, err := d.Review()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.call(scope, "workspace_publish", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Review: review, Title: "Stale", Body: "Old verification"}); err == nil {
+		t.Fatal("published an exact review of unchecked bytes")
+	}
+	f.check(scope, cp)
+}
+
+func TestWorktreeRejectsChangesDuringCheck(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	scope := strings.Repeat("a", 64)
+	cp := f.open(scope)
+	f.execFn = func(_ context.Context, wtDir, _ string, _ bool) (result, error) {
+		return result{}, os.WriteFile(filepath.Join(wtDir, "new.txt"), []byte("unexpected"), 0o644)
+	}
+	if _, err := f.call(scope, "workspace_check", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: f.store.config.Check, Image: f.image}); err == nil {
+		t.Fatal("verified files that changed during the check")
+	}
+	w, err := f.store.load(scope)
+	if err != nil || w.Verified {
+		t.Fatalf("changed check persisted as verified: %+v, %v", w, err)
+	}
+}
+
+func TestWorktreeRejectsMixedBackendAndExcessiveWatchTime(t *testing.T) {
+	f := newWorktreeFixture(t, true, "")
+	cfg := f.store.config
+	for _, tc := range []struct {
+		actor   *actorConfig
+		timeout int
+		want    string
+	}{
+		{&actorConfig{}, 120, "cannot be combined with agentSubstrate"},
+		{nil, 901, "backgroundSeconds"},
+	} {
+		cfg.Actor, cfg.Worktree.BackgroundSeconds = tc.actor, tc.timeout
+		data, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f.configPath, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		store, err := openWorkspaces(f.configPath, f.image)
+		if store != nil {
+			_ = store.disk.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("openWorkspaces = %v, want %q", err, tc.want)
+		}
+	}
+}
+
+func TestWorktreeRejectsEditsBelowSubmodulesAndSymlinks(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	runTestGit(t, f.remote, "update-index", "--add", "--cacheinfo", "160000,"+f.baseSHA+",src/vendor/dep")
+	if err := os.Symlink("src", filepath.Join(f.remote, "lib")); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, f.remote, "add", "lib")
+	runTestGit(t, f.remote, "commit", "-m", "add nested submodule and symlink")
+	f.baseSHA = runTestGit(t, f.remote, "rev-parse", "HEAD")
+	scope := strings.Repeat("a", 64)
+	cp := f.open(scope)
+	for _, name := range []string{"src/vendor/dep/new/input.txt", "lib/new/input.txt"} {
+		_, err := f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: name, Content: strPtr("unchecked")})
+		if err == nil {
+			t.Fatalf("unexpected edit accepted: %s", name)
+		}
+		if _, err := os.Stat(filepath.Join(f.store.worktreePath(scope), name)); !os.IsNotExist(err) {
+			t.Fatalf("unexpected file %s: %v", name, err)
+		}
+	}
+	cp = f.edit(scope, cp, "src/vendor/dependency.txt", "ok")
+	f.check(scope, cp)
+}
+
+func TestWorktreeRejectsBinaryAndOversizedDeletesBeforeInvalidation(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	if err := os.WriteFile(filepath.Join(f.remote, "small.bin"), []byte{1, 0, 2}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, f.remote, "add", "small.bin")
+	runTestGit(t, f.remote, "commit", "-m", "add binary")
+	f.baseSHA = runTestGit(t, f.remote, "rev-parse", "HEAD")
+	scope := strings.Repeat("a", 64)
+	cp := f.check(scope, f.open(scope))
+	for _, name := range []string{"small.bin", "big.bin"} {
+		if _, err := f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: name, Delete: true}); err == nil {
+			t.Fatalf("deleted %s", name)
+		}
+		if _, err := os.Stat(filepath.Join(f.store.worktreePath(scope), name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w, err := f.store.load(scope)
+	if err != nil || w.Revision != cp.Revision || !w.Verified {
+		t.Fatalf("rejected deletion changed checkpoint: %+v, %v", w, err)
+	}
+}
+
+func TestWorktreeDeltaUsesExactBytesAndModesDespiteGitNormalization(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	runTestGit(t, f.mirror, "config", "core.filemode", "false")
+	scope := strings.Repeat("a", 64)
+	cp := f.open(scope)
+	cp = f.edit(scope, cp, ".gitattributes", "*.go text eol=lf\n")
+	const crlf = "package src\r\n\r\nconst Version = \"v1\"\r\n"
+	cp = f.edit(scope, cp, "src/app.go", crlf)
+	raw, err := f.call(scope, "workspace_edit", workspaceArgs{
+		Task: cp.Task, Revision: cp.Revision, Path: "src/run.sh",
+		Content: strPtr("#!/bin/sh\necho ok\n"), Executable: boolPtr(false),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.restart()
+	f.check(scope, raw.(checkpoint))
+	w, err := f.store.load(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := f.store.worktreeDelta(t.Context(), scope, w)
+	if err != nil || len(d.Changed) != 3 || string(d.Changed["src/app.go"].Data) != crlf ||
+		!d.OriginalChanged["src/run.sh"].Executable || d.Changed["src/run.sh"].Executable {
+		t.Fatalf("normalized away a verified edit: %+v, %v", d, err)
+	}
+}

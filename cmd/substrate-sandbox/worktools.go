@@ -443,16 +443,16 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	switch name {
 	case "workspace_edit":
 		if s.config.Worktree != nil {
-			if err := s.worktreeEdit(a.Scope, w, a); err != nil {
+			if err := s.worktreeEdit(ctx, a.Scope, w, a); err != nil {
 				return nil, err
 			}
-		} else {
-			if dir := s.config.editableDirectory(); dir != "" && !strings.HasPrefix(a.Path, dir+"/") {
-				return nil, errors.New("edit outside configured directory")
-			}
-			if err := w.edit(a); err != nil {
-				return nil, err
-			}
+			return w.checkpoint, s.save(a.Scope, w)
+		}
+		if dir := s.config.editableDirectory(); dir != "" && !strings.HasPrefix(a.Path, dir+"/") {
+			return nil, errors.New("edit outside configured directory")
+		}
+		if err := w.edit(a); err != nil {
+			return nil, err
 		}
 	case "workspace_checkpoint":
 		if !bounded(a.Completed, 1536) || !bounded(a.Next, 1024) || !bounded(a.Evidence, 1024) {

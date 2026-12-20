@@ -5,10 +5,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -49,7 +51,6 @@ type worktreeConfig struct {
 	PIDsLimit         int    `json:"pidsLimit,omitempty"`
 	TimeoutSeconds    int    `json:"timeoutSeconds,omitempty"`
 	BackgroundSeconds int    `json:"backgroundSeconds,omitempty"`
-	CacheDir          string `json:"cacheDir,omitempty"`
 }
 
 func (c *worktreeConfig) cpus() string {
@@ -109,11 +110,6 @@ func (c *worktreeConfig) validate(p project, image string) error {
 	if !filepath.IsAbs(c.Mirror) || pathsOverlap(p.Directory, c.Mirror) {
 		return errors.New("worktree mirror must be an absolute path outside the workspace directory")
 	}
-	if c.CacheDir != "" {
-		if !filepath.IsAbs(c.CacheDir) || pathsOverlap(p.Directory, c.CacheDir) || pathsOverlap(c.Mirror, c.CacheDir) {
-			return errors.New("worktree cacheDir must be an absolute path outside the workspace directory and mirror")
-		}
-	}
 	if c.RemoteURL != "" && !validWorktreeRemote(c.RemoteURL) {
 		return errors.New("invalid worktree remoteUrl")
 	}
@@ -132,8 +128,8 @@ func (c *worktreeConfig) validate(p project, image string) error {
 	if c.TimeoutSeconds != 0 && (c.TimeoutSeconds < 5 || c.TimeoutSeconds > 600) {
 		return errors.New("worktree timeoutSeconds must be between 5 and 600")
 	}
-	if c.BackgroundSeconds != 0 && (c.BackgroundSeconds < 30 || c.BackgroundSeconds > 1800) {
-		return errors.New("worktree backgroundSeconds must be between 30 and 1800")
+	if c.BackgroundSeconds != 0 && (c.BackgroundSeconds < 30 || c.BackgroundSeconds > defaultWorktreeBackgroundSeconds) {
+		return errors.New("worktree backgroundSeconds must be between 30 and 900")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -298,19 +294,17 @@ func (s *workspaceStore) worktreeOpen(ctx context.Context, scope, sha string) (s
 	s.gitMu.Lock()
 	defer s.gitMu.Unlock()
 	cfg := s.config.Worktree
-	verify := func() error {
-		return gitCmd(ctx, nil, "--git-dir="+cfg.Mirror, "rev-parse", "--verify", "--quiet", sha+"^{commit}").Run()
+	if cfg.FetchBeforeOpen {
+		if err := s.fetchMirrorLocked(ctx); err != nil {
+			return "", err
+		}
 	}
-	if err := verify(); err != nil {
-		if !cfg.FetchBeforeOpen {
-			return "", errors.New("commit not found in worktree mirror")
-		}
-		if ferr := s.fetchMirrorLocked(ctx); ferr != nil {
-			return "", ferr
-		}
-		if err := verify(); err != nil {
-			return "", errors.New("commit not found in worktree mirror")
-		}
+	base, err := s.resolveMirrorBaseSHA(ctx)
+	if err != nil {
+		return "", err
+	}
+	if base != sha {
+		return "", errors.New("base commit changed. Run workspace_preflight again")
 	}
 	var treeRef string
 	if dir := s.config.editableDirectory(); dir != "" {
@@ -412,7 +406,7 @@ func (s *workspaceStore) worktreeListFiles(ctx context.Context, wtDir string) ([
 	if err != nil {
 		return nil, errors.New("cannot list deleted worktree files")
 	}
-	otherOut, err := gitCmd(ctx, nil, "-C", wtDir, "ls-files", "-z", "--others", "--exclude-standard").Output()
+	otherOut, err := gitCmd(ctx, nil, "-C", wtDir, "ls-files", "-z", "--others").Output()
 	if err != nil {
 		return nil, errors.New("cannot list untracked worktree files")
 	}
@@ -585,7 +579,7 @@ func (s *workspaceStore) worktreeSearch(ctx context.Context, scope string, a wor
 	}
 
 	// Include newly created untracked files that `git grep` does not scan.
-	otherOut, oerr := gitCmd(ctx, nil, "-C", wtDir, "ls-files", "-z", "--others", "--exclude-standard").Output()
+	otherOut, oerr := gitCmd(ctx, nil, "-C", wtDir, "ls-files", "-z", "--others").Output()
 	if oerr == nil && totalBytes < maxWorktreeSearchBytes {
 		for item := range bytes.SplitSeq(otherOut, []byte{0}) {
 			if len(item) == 0 {
@@ -622,7 +616,7 @@ func (s *workspaceStore) worktreeSearch(ctx context.Context, scope string, a wor
 	return page(strings.Join(matches, "\n"), a.Offset)
 }
 
-func (s *workspaceStore) worktreeEdit(scope string, w *workspace, a workspaceArgs) error {
+func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *workspace, a workspaceArgs) error {
 	if w.Edits >= maxEdits || !agentgithub.ValidEditablePath(a.Path) {
 		return errors.New("edit limit reached or invalid relative file path")
 	}
@@ -637,7 +631,7 @@ func (s *workspaceStore) worktreeEdit(scope string, w *workspace, a workspaceArg
 	for parent := path.Dir(a.Path); parent != "."; parent = path.Dir(parent) {
 		info, lerr := root.Lstat(parent)
 		if errors.Is(lerr, fs.ErrNotExist) {
-			break
+			continue
 		}
 		if lerr != nil || !info.IsDir() {
 			return errors.New("edit path traverses a non-directory entry")
@@ -651,9 +645,40 @@ func (s *workspaceStore) worktreeEdit(scope string, w *workspace, a workspaceArg
 	if exists && !existing.Mode().IsRegular() {
 		return errors.New("cannot edit symlink or non-regular file")
 	}
+	var prevData []byte
+	var mode fs.FileMode = 0o644
+	if exists {
+		if existing.Size() > agentgithub.MaxFileBytes {
+			return errors.New("file exceeds maximum editable size")
+		}
+		var rerr error
+		prevData, rerr = root.ReadFile(a.Path)
+		if rerr != nil || !agentgithub.TextFile(prevData) {
+			return errors.New("only UTF-8 text can be changed")
+		}
+		if existing.Mode()&0o111 != 0 {
+			mode = 0o755
+		}
+	}
+	// The files and the checkpoint live separately. A crash or partial write
+	// must leave the persisted task unverified before any filesystem mutation.
+	beginEdit := func() error {
+		w.invalidate()
+		if w.EditedPaths == nil {
+			w.EditedPaths = make(map[string]bool)
+		}
+		w.EditedPaths[a.Path] = true
+		w.Edits++
+		w.Revision++
+		w.Phase = "edit interrupted"
+		return s.save(scope, w)
+	}
 	if a.Delete {
 		if !exists || a.Content != nil || a.Replace != nil || a.Executable != nil {
 			return errors.New("delete requires an existing path alone")
+		}
+		if err := beginEdit(); err != nil {
+			return err
 		}
 		if err := root.Remove(a.Path); err != nil {
 			return errors.New("cannot remove file")
@@ -661,21 +686,6 @@ func (s *workspaceStore) worktreeEdit(scope string, w *workspace, a workspaceArg
 	} else {
 		if a.Content == nil || len(*a.Content) > maxScript || !agentgithub.TextFile([]byte(*a.Content)) {
 			return errors.New("supply up to 64 KiB of text")
-		}
-		var prevData []byte
-		var mode fs.FileMode = 0o644
-		if exists {
-			if existing.Size() > agentgithub.MaxFileBytes {
-				return errors.New("file exceeds maximum editable size")
-			}
-			var rerr error
-			prevData, rerr = root.ReadFile(a.Path)
-			if rerr != nil || !agentgithub.TextFile(prevData) {
-				return errors.New("only UTF-8 text can be changed")
-			}
-			if existing.Mode()&0o111 != 0 {
-				mode = 0o755
-			}
 		}
 		next := []byte(*a.Content)
 		if a.Replace != nil {
@@ -695,6 +705,14 @@ func (s *workspaceStore) worktreeEdit(scope string, w *workspace, a workspaceArg
 				mode = 0o644
 			}
 		}
+		if !exists {
+			if err := checkNewWorktreePath(ctx, s.worktreePath(scope), a.Path); err != nil {
+				return err
+			}
+		}
+		if err := beginEdit(); err != nil {
+			return err
+		}
 		if parent := path.Dir(a.Path); parent != "." {
 			if err := root.MkdirAll(parent, 0o755); err != nil {
 				return errors.New("cannot create parent directory")
@@ -711,10 +729,100 @@ func (s *workspaceStore) worktreeEdit(scope string, w *workspace, a workspaceArg
 			return errors.New("cannot commit edited file")
 		}
 	}
-	w.Edits++
 	w.Phase = "edited"
-	w.invalidate()
 	return nil
+}
+
+// An uninitialized submodule is an empty directory. Git will silently
+// omit new files below its gitlink, even when listing ignored files.
+func checkNewWorktreePath(ctx context.Context, wtDir, name string) error {
+	top, _, nested := strings.Cut(name, "/")
+	if !nested {
+		return nil
+	}
+	out, err := gitCmd(ctx, nil, "-C", wtDir, "--literal-pathspecs", "ls-files", "-z", "--stage", "--", top).Output()
+	if err != nil {
+		return errors.New("cannot inspect worktree parents")
+	}
+	for entry := range bytes.SplitSeq(out, []byte{0}) {
+		meta, parent, ok := bytes.Cut(entry, []byte{'\t'})
+		if ok && bytes.HasPrefix(meta, []byte("160000 ")) && strings.HasPrefix(name, string(parent)+"/") {
+			return errors.New("cannot edit inside a submodule")
+		}
+	}
+	return nil
+}
+
+// Bind verification to the pinned tree, contents, modes and deletions.
+// Checkpoints and diagnostic commands may advance the revision independently.
+func worktreeDigest(d agentgithub.Delta) string {
+	d.Revision, d.Verified, d.OutputDigest = 0, false, ""
+	raw, _ := json.Marshal(d)
+	return digest(raw)
+}
+
+func (s *workspaceStore) checkWorktree(ctx context.Context, scope string, w *workspace, background bool) (result, error) {
+	before, err := s.worktreeDelta(ctx, scope, w)
+	if err != nil {
+		return result{}, err
+	}
+	proof := worktreeDigest(before)
+	out, err := s.runWorktree(ctx, s.worktreePath(scope), s.config.Check, background)
+	if err != nil || out.ExitCode != 0 {
+		return out, err
+	}
+	after, err := s.worktreeDelta(ctx, scope, w)
+	if err != nil {
+		return result{}, err
+	}
+	if proof != worktreeDigest(after) {
+		return result{}, errors.New("worktree changed during the check. Run workspace_check again")
+	}
+	w.CheckedDelta = proof
+	return out, nil
+}
+
+// Only workspace_edit writes this private checkout. Reject unexpected
+// inputs, including ignored ones, instead of publishing files supplied by
+// some other process. Git's idea of a clean file is not the converse: text
+// normalization and core.filemode can hide edits visible to the guest.
+func worktreeBaseModes(ctx context.Context, wtDir string, w *workspace) (map[string]string, error) {
+	for _, args := range [][]string{
+		{"-C", wtDir, "diff", "--name-only", "-z", "--no-renames", w.SHA},
+		{"-C", wtDir, "ls-files", "-z", "--others"},
+	} {
+		out, err := gitCmd(ctx, nil, args...).Output()
+		if err != nil {
+			return nil, errors.New("cannot inspect worktree changes")
+		}
+		for name := range bytes.SplitSeq(out, []byte{0}) {
+			if len(name) != 0 && !w.EditedPaths[string(name)] {
+				return nil, errors.New("unrecorded worktree change. Close and reopen the workspace")
+			}
+		}
+	}
+	if len(w.EditedPaths) == 0 {
+		return nil, nil
+	}
+	args := []string{"-C", wtDir, "--literal-pathspecs", "ls-tree", "-z", w.SHA, "--"}
+	args = slices.AppendSeq(args, maps.Keys(w.EditedPaths))
+	out, err := gitCmd(ctx, nil, args...).Output()
+	if err != nil {
+		return nil, errors.New("cannot inspect original worktree entries")
+	}
+	modes := make(map[string]string)
+	for row := range bytes.SplitSeq(out, []byte{0}) {
+		if len(row) == 0 {
+			continue
+		}
+		meta, name, ok := bytes.Cut(row, []byte{'\t'})
+		mode, _, _ := strings.Cut(string(meta), " ")
+		if !ok || !w.EditedPaths[string(name)] || (mode != "100644" && mode != "100755") {
+			return nil, errors.New("workspaces accept regular files only")
+		}
+		modes[string(name)] = mode
+	}
+	return modes, nil
 }
 
 func (s *workspaceStore) worktreeDelta(ctx context.Context, scope string, w *workspace) (agentgithub.Delta, error) {
@@ -732,57 +840,33 @@ func (s *workspaceStore) worktreeDelta(ctx context.Context, scope string, w *wor
 		OriginalTreeSHA: w.RootTreeSHA,
 	}
 
-	rawDiff, err := gitCmd(ctx, nil, "-C", wtDir, "diff", "--raw", "-z", "--no-renames", w.SHA).Output()
+	modes, err := worktreeBaseModes(ctx, wtDir, w)
 	if err != nil {
-		return agentgithub.Delta{}, errors.New("cannot inspect worktree diff")
+		return agentgithub.Delta{}, err
 	}
-	parts := bytes.Split(rawDiff, []byte{0})
-	for i := 0; i+1 < len(parts); i += 2 {
-		meta := string(parts[i])
-		name := string(parts[i+1])
-		if meta == "" {
-			break
-		}
-		if !strings.HasPrefix(meta, ":") {
-			return agentgithub.Delta{}, errors.New("unexpected git diff entry")
-		}
-		fields := strings.Fields(meta[1:])
-		if len(fields) < 5 {
-			return agentgithub.Delta{}, errors.New("unexpected git diff metadata")
-		}
-		oldMode, newMode, status := fields[0], fields[1], fields[4]
-		if oldMode == "120000" || oldMode == "160000" || newMode == "120000" || newMode == "160000" {
-			return agentgithub.Delta{}, errors.New("workspaces accept regular files only")
-		}
-		if !agentgithub.ValidEditablePath(name) {
+	for name := range w.EditedPaths {
+		if !agentgithub.ValidEditablePath(name) || (dir != "" && !strings.HasPrefix(name, dir+"/")) {
 			return agentgithub.Delta{}, errors.New("change outside editable scope")
 		}
-		if dir != "" && !strings.HasPrefix(name, dir+"/") {
-			return agentgithub.Delta{}, errors.New("change outside configured directory")
-		}
 		var orig agentgithub.File
-		had := oldMode != "000000"
+		mode, had := modes[name]
 		if had {
-			origData, err := gitCmd(ctx, nil, "--git-dir="+mirror, "show", w.SHA+":"+name).Output()
-			if err != nil || len(origData) > agentgithub.MaxFileBytes {
-				return agentgithub.Delta{}, errors.New("cannot read original file from mirror")
+			data, err := gitCmd(ctx, nil, "--git-dir="+mirror, "cat-file", "blob", w.SHA+":"+name).Output()
+			if err != nil || len(data) > agentgithub.MaxFileBytes || !agentgithub.TextFile(data) {
+				return agentgithub.Delta{}, errors.New("cannot read original text file from mirror")
 			}
-			orig = agentgithub.File{Data: origData, Executable: oldMode == "100755"}
-		}
-		if status == "D" {
-			if d.OriginalChanged == nil {
-				d.OriginalChanged = agentgithub.Files{}
-			}
-			d.OriginalChanged[name] = orig
-			d.Deleted = append(d.Deleted, name)
-			continue
+			orig = agentgithub.File{Data: data, Executable: mode == "100755"}
 		}
 		data, info, err := readRegularNoSymlink(wtDir, name)
-		if err != nil {
-			return agentgithub.Delta{}, errors.New("changed entry must be a regular file within size limits")
+		deleted := errors.Is(err, fs.ErrNotExist)
+		if !deleted && (err != nil || !agentgithub.TextFile(data)) {
+			return agentgithub.Delta{}, errors.New("changed entry must be a regular text file within size limits")
 		}
-		after := agentgithub.File{Data: data, Executable: info.Mode()&0o111 != 0}
-		if had && orig.Executable == after.Executable && bytes.Equal(orig.Data, after.Data) {
+		if deleted && !had {
+			continue // Added and then deleted in the same draft.
+		}
+		after := agentgithub.File{Data: data, Executable: !deleted && info.Mode()&0o111 != 0}
+		if !deleted && had && orig.Executable == after.Executable && bytes.Equal(orig.Data, after.Data) {
 			continue
 		}
 		if had {
@@ -790,39 +874,15 @@ func (s *workspaceStore) worktreeDelta(ctx context.Context, scope string, w *wor
 				d.OriginalChanged = agentgithub.Files{}
 			}
 			d.OriginalChanged[name] = orig
+		}
+		if deleted {
+			d.Deleted = append(d.Deleted, name)
+			continue
 		}
 		if d.Changed == nil {
 			d.Changed = agentgithub.Files{}
 		}
 		d.Changed[name] = after
-	}
-
-	untrackedOut, err := gitCmd(ctx, nil, "-C", wtDir, "ls-files", "-z", "--others", "--exclude-standard").Output()
-	if err != nil {
-		return agentgithub.Delta{}, errors.New("cannot inspect untracked worktree files")
-	}
-	for item := range bytes.SplitSeq(untrackedOut, []byte{0}) {
-		if len(item) == 0 {
-			continue
-		}
-		name := string(item)
-		if !agentgithub.ValidEditablePath(name) {
-			return agentgithub.Delta{}, errors.New("untracked file outside editable scope")
-		}
-		if dir != "" && !strings.HasPrefix(name, dir+"/") {
-			return agentgithub.Delta{}, errors.New("untracked file outside configured directory")
-		}
-		data, info, err := readRegularNoSymlink(wtDir, name)
-		if err != nil {
-			return agentgithub.Delta{}, errors.New("untracked entry must be a regular file within size limits")
-		}
-		if d.Changed == nil {
-			d.Changed = agentgithub.Files{}
-		}
-		d.Changed[name] = agentgithub.File{Data: data, Executable: info.Mode()&0o111 != 0}
-	}
-	if len(d.Changed) == 0 && len(d.Deleted) == 0 {
-		return agentgithub.Delta{}, errors.New("no changes to review")
 	}
 	if err := agentgithub.Validate(d.OriginalChanged); err != nil {
 		return agentgithub.Delta{}, err
@@ -831,14 +891,13 @@ func (s *workspaceStore) worktreeDelta(ctx context.Context, scope string, w *wor
 		return agentgithub.Delta{}, err
 	}
 	slices.Sort(d.Deleted)
+	if w.Verified && w.CheckedDelta != worktreeDigest(d) {
+		return agentgithub.Delta{}, errors.New("worktree changed since verification. Run workspace_check again")
+	}
 	return d, nil
 }
 
 func worktreeDockerArgs(image, name, wtDir string, cfg *worktreeConfig, timeoutSec int, command string) []string {
-	cacheMount := "type=tmpfs,dst=/var/cache/substrate,tmpfs-size=512m"
-	if cfg.CacheDir != "" {
-		cacheMount = "type=bind,src=" + cfg.CacheDir + ",dst=/var/cache/substrate"
-	}
 	return []string{
 		"run", "--rm", "--pull=never", "--name", name,
 		"--network=none", "--read-only", "--no-healthcheck",
@@ -852,7 +911,7 @@ func worktreeDockerArgs(image, name, wtDir string, cfg *worktreeConfig, timeoutS
 		"--mount", "type=bind,src=" + wtDir + ",dst=/workspace,readonly",
 		"--mount", "type=bind,src=/dev/null,dst=/workspace/.git,readonly",
 		"--tmpfs=/tmp:rw,exec,nosuid,nodev,size=512m",
-		"--mount", cacheMount,
+		"--mount", "type=tmpfs,dst=/var/cache/substrate,tmpfs-size=512m",
 		"--workdir=/workspace",
 		"--env=HOME=/var/cache/substrate",
 		"--env=GOCACHE=/var/cache/substrate/go-build",

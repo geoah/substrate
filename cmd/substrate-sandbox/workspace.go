@@ -29,8 +29,8 @@ import (
 	"github.com/geoah/substrate/internal/strictjson"
 )
 
-// A worker serves one configured repository. Files are data in a snapshot,
-// never a host checkout. Only the broker has a network and credentials.
+// A worker serves one configured repository. Only the broker has
+// network access, Git metadata and credentials.
 type project struct {
 	Actor               *actorConfig    `json:"agentSubstrate,omitempty"`
 	Worktree            *worktreeConfig `json:"worktree,omitempty"`
@@ -130,11 +130,6 @@ func openWorkspaces(path, image string) (*workspaceStore, error) {
 	}
 	var github source
 	switch {
-	case cfg.Actor != nil:
-		if err := cfg.Actor.validate(cfg); err != nil {
-			return nil, err
-		}
-		image = cfg.Actor.Image
 	case cfg.Worktree != nil:
 		if err := cfg.Worktree.validate(cfg, image); err != nil {
 			return nil, err
@@ -145,6 +140,11 @@ func openWorkspaces(path, image string) (*workspaceStore, error) {
 				return nil, err
 			}
 		}
+	case cfg.Actor != nil:
+		if err := cfg.Actor.validate(cfg); err != nil {
+			return nil, err
+		}
+		image = cfg.Actor.Image
 	default:
 		github, err = agentgithub.New(cfg.Repository, cfg.Base, cfg.TokenFile)
 		if err != nil {
@@ -204,7 +204,9 @@ type checkpoint struct {
 type workspace struct {
 	checkpoint
 	Project           string
-	RootTreeSHA       string `json:"rootTreeSHA,omitempty"`
+	CheckedDelta      string          `json:"checkedDelta,omitempty"`
+	EditedPaths       map[string]bool `json:"editedPaths,omitempty"`
+	RootTreeSHA       string          `json:"rootTreeSHA,omitempty"`
 	Original          agentgithub.Files
 	Files             agentgithub.Files
 	Build             []byte
@@ -613,6 +615,7 @@ func (w *workspace) invalidate() {
 	w.Build = nil
 	w.Artifact = ""
 	w.OutputDigest = ""
+	w.CheckedDelta = ""
 }
 
 func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *workspace, locked *bool) (any, error) {
@@ -660,10 +663,9 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 		}
 		out = result{ExitCode: reply.ExitCode, Output: reply.Output, Truncated: reply.Truncated}
 	case s.config.Worktree != nil:
-		wtDir := s.worktreePath(a.Scope)
 		*locked = false
 		s.mu.Unlock()
-		out, err = s.runWorktree(ctx, wtDir, a.Command, false)
+		out, err = s.checkWorktree(ctx, a.Scope, w, false)
 		s.mu.Lock()
 		*locked = true
 	default:
@@ -688,6 +690,7 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 	if loadErr != nil || current == nil || current.Task != w.Task || current.Revision != w.Revision || current.Project != w.Project {
 		return nil, errStale
 	}
+	current.CheckedDelta = w.CheckedDelta
 	return s.finishCheck(a.Scope, current, out, build)
 }
 
@@ -862,11 +865,11 @@ func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w
 	var out result
 	var runErr error
 	if s.config.Worktree != nil {
-		cmd := s.config.Check
 		if job.isExec {
-			cmd = job.command
+			out, runErr = s.runWorktree(ctx, s.worktreePath(job.scope), job.command, true)
+		} else {
+			out, runErr = s.checkWorktree(ctx, job.scope, w, true)
 		}
-		out, runErr = s.runWorktree(ctx, s.worktreePath(job.scope), cmd, true)
 	} else {
 		var reply agentguest.Response
 		if job.isExec {
@@ -901,6 +904,7 @@ func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w
 		if job.isExec {
 			_, err = s.finishExec(job.scope, current, out, job.prevPhase)
 		} else {
+			current.CheckedDelta = w.CheckedDelta
 			_, err = s.finishCheck(job.scope, current, out, nil)
 		}
 	}
