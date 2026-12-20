@@ -433,3 +433,29 @@ func TestMicrophoneGainDisabled(t *testing.T) {
 		t.Fatal("unity gain changed samples")
 	}
 }
+
+// Supply a cold start's worth of real 32 ms packets before session.ready
+// without imposing a wall-clock delay on the test suite.
+func TestSlowStartupPreservesQuestion(t *testing.T) {
+	d := startBridge(t, time.Minute)
+	ws := d.click()
+	const frames = 1000 // 32 seconds, including both provider startup stages
+	pcm := make([]byte, 1024)
+	for i := range frames {
+		binary.LittleEndian.PutUint16(pcm, uint16(i))
+		d.send(106, protowire.AppendBytes([]byte{10}, pcm)...)
+	}
+	// The ESPHome reader has processed every packet before this pong.
+	d.send(7)
+	d.expect(8)
+	control(t, ws, ready)
+	for i := range frames {
+		kind, data, err := ws.ReadMessage()
+		check(t, err)
+		if kind != websocket.BinaryMessage || len(data) != 1029 || binary.LittleEndian.Uint16(data[5:]) != uint16(i) {
+			t.Fatalf("missing or reordered microphone packet %d", i)
+		}
+	}
+	d.send(90)
+	d.ended()
+}

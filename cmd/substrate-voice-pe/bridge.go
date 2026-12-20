@@ -181,7 +181,7 @@ func (b *bridge) VoiceRequest(start, wakeWord bool) error {
 		ctx: ctx, cancel: cancel, done: make(chan struct{}),
 		output: output{device: b.device, player: b.player},
 		epoch:  1, gain: micGain{limit: b.cfg.gain},
-		mic:    make(chan esphome.Audio, 320), // ~10 seconds at 32 ms per frame during cold startup
+		mic:    make(chan esphome.Audio, startupFrames),
 		states: make(chan esphome.PlayerState, 16),
 	}
 	b.active = s

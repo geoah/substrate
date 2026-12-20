@@ -15,6 +15,15 @@ import (
 	"github.com/geoah/substrate/internal/substrate"
 )
 
+// The server opens a provider WebSocket and waits for its ready event
+// before replying. Both Gemini and Soniox allow 15 seconds for each step.
+// Cover both, plus the bridge dial and thread setup, with one deadline.
+const (
+	startupBudget    = 45 * time.Second
+	micFrameDuration = 32 * time.Millisecond
+	startupFrames    = int(startupBudget/micFrameDuration) + 1
+)
+
 type session struct {
 	output
 	ctx    context.Context
@@ -48,6 +57,7 @@ func (s *session) run(cfg config) {
 }
 
 func (s *session) connect(cfg config) error {
+	started := time.Now()
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
 	ws, resp, err := dialer.DialContext(s.ctx, cfg.endpoint, http.Header{"Authorization": {"Bearer " + cfg.token}})
 	if resp != nil {
@@ -64,7 +74,7 @@ func (s *session) connect(cfg config) error {
 	stop := context.AfterFunc(s.ctx, func() { _ = ws.Close() })
 	defer stop()
 	ws.SetReadLimit(1 << 20)
-	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+	_ = ws.SetReadDeadline(started.Add(startupBudget))
 	if err := s.control(struct {
 		Type string `json:"type"`
 		substrate.VoiceSessionRequest
@@ -74,20 +84,22 @@ func (s *session) connect(cfg config) error {
 		return err
 	}
 	var ready struct {
-		Type string
+		Type   string
+		Code   string
+		Reason string
 		substrate.VoiceSessionReady
 	}
 	if err := ws.ReadJSON(&ready); err != nil {
 		return fmt.Errorf("starting live voice: %w", err)
 	}
 	if ready.Type != "session.ready" {
-		return errors.New("live voice session rejected by Substrate")
+		return fmt.Errorf("live voice session rejected by Substrate (code %q, reason %q)", ready.Code, ready.Reason)
 	}
 	if ready.Codec != "pcm16" || ready.SampleRateIn != 16000 || ready.SampleRateOut != sampleRate {
 		return errors.New("unsupported live audio format")
 	}
 	_ = ws.SetReadDeadline(time.Time{})
-	slog.Info("Live voice connected", "wire", ready.Wire, "model", ready.Model)
+	slog.Info("Live voice connected", "wire", ready.Wire, "model", ready.Model, "startup_ms", time.Since(started).Milliseconds(), "queued_frames", len(s.mic))
 	return s.converse(cfg.idle)
 }
 
