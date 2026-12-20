@@ -26,7 +26,8 @@ data:
   # `cutBy` for live voice turns.
   # Version 26: requested effort on chat messages.
   # Version 27 adds tool review choices for chat.
-  version: 27
+  # Version 28 records a plan-only turn.
+  version: 28
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -42,6 +43,7 @@ data:
       type: enum
       values:
         - default
+        - plan
         - ask
         - read
         - auto

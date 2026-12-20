@@ -498,12 +498,14 @@ data:
   description: >-
     Track your own work on any topic in this conversation. For complex requests
     use plan before starting. Give a stable name, a short goal and the full
-    ordered steps. Update the same plan as work progresses, including before
-    waits and on completion. Phase follows the steps. Set phase to cancelled
-    only to retire a plan. Use list to recover work before resuming. Use save
-    for a separate checkpoint or text artifact. Omitted checkpoint fields
-    stay unchanged. No environment is needed. Keep text fields within 4096
-    bytes. Never include credentials.
+    ordered steps. The goal stays fixed. Use a new name for a new goal. Update
+    the same plan as work progresses, including before waits and on completion.
+    Phase follows the steps. Set phase to cancelled only to retire a plan.
+    Use list to recover work before resuming. Use skill with name set to the
+    id of a relevant owner skill from your instructions to read its procedure.
+    Use save for a separate checkpoint or text artifact. Omitted checkpoint
+    fields stay unchanged. No environment is needed. Keep text fields within
+    4096 bytes. Never include credentials.
   runtime: host
   arguments:
     - name: op
@@ -512,6 +514,7 @@ data:
         - list
         - plan
         - save
+        - skill
       required: true
     - name: name
       type: string

@@ -72,6 +72,11 @@ const REVIEW = [
     hint: "Use each tool’s usual review rules",
   },
   {
+    value: "plan",
+    label: "Plan only",
+    hint: "Read records and update the plan. No commands, delegation or external actions.",
+  },
+  {
     value: "ask",
     label: "Ask every time",
     hint: "Review reads and changes before they run",

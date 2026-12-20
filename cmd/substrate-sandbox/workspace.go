@@ -221,6 +221,7 @@ type workspace struct {
 	LastCheck         *result
 	LastExec          *result `json:"lastExec,omitempty"`
 	PublishIntent     string
+	PendingDigest     string `json:"pendingDigest,omitempty"`
 	PublishRevision   int    `json:"publishRevision,omitempty"`
 	PublishedRevision int    `json:"publishedRevision,omitempty"`
 	PublishedHead     string `json:"publishedHead,omitempty"`
@@ -1106,6 +1107,11 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 		if err != nil || len(raw) > mcp.MaxLargeResult {
 			return nil, errors.New("workspace delta exceeds maximum MCP payload. Split the task into smaller changes")
 		}
+		frozen, err := json.Marshal(delta)
+		if err != nil {
+			return nil, err
+		}
+		w.PendingDigest = digest(frozen)
 		w.PublishIntent = intent
 		w.PublishRevision = w.Revision
 		w.PublishAttempts++

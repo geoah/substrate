@@ -74,8 +74,9 @@ func signWatchBody(secret string, ts int64, body []byte) (string, string) {
 
 func makeWatchDue(t *testing.T, ds *dataset, watchID string) {
 	t.Helper()
-	attempts := intFrom(watchRow(t, ds, watchID).Props["attempts"])
-	if err := ds.updateWatchPollState(t.Context(), watchID, attempts, time.Now().UTC().Add(-time.Minute), "", "", nil, ""); err != nil {
+	row := watchRow(t, ds, watchID)
+	attempts := intFrom(row.Props["attempts"])
+	if err := ds.updateWatchPollState(t.Context(), row, attempts, time.Now().UTC().Add(-time.Minute), "", "", nil, ""); err != nil {
 		t.Fatalf("makeWatchDue(%s): %v", watchID, err)
 	}
 }
@@ -363,6 +364,7 @@ func TestWorkspaceWatchGitHubCICoalescingAndReviews(t *testing.T) {
 		t.Fatal("watch should stay active after non-terminal review activity")
 	}
 
+	stale := watchRow(t, ds, w.ID)
 	// Poll 3: CI passes & PR merges -> settles watch completed with reason pr_merged.
 	mu.Lock()
 	checkStatus = "completed"
@@ -385,6 +387,11 @@ func TestWorkspaceWatchGitHubCICoalescingAndReviews(t *testing.T) {
 		}
 		return false
 	})
+	before := len(systemMessagesOf(t, ds, res.Thread))
+	ds.settleWorkspaceWatch(ctx, stale, watchStateFailed, "", "", "stale callback", map[string]any{"event": "workspaceWatchFailed"}, true)
+	if propString(watchRow(t, ds, w.ID), "state") != watchStateCompleted || len(systemMessagesOf(t, ds, res.Thread)) != before {
+		t.Fatal("a stale callback replaced the completed watch or woke the thread twice")
+	}
 }
 
 func TestWorkspaceWatchCancelRevocationAndRestart(t *testing.T) {

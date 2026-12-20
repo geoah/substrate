@@ -69,8 +69,13 @@ func TestWorktreeRecoveryBeforeAndAfterDispatch(t *testing.T) {
 	if _, err = f.call(scope, "workspace_publish", a); err == nil || !strings.Contains(err.Error(), "workspace_ci") {
 		t.Fatalf("re-issued stale dispatch: %v", err)
 	}
-	if _, err = f.call(scope, "workspace_ci", a); err != nil {
+	receipt, err := f.call(scope, "workspace_ci", a)
+	if err != nil {
 		t.Fatal(err)
+	}
+	frozen := receipt.(mcp.LargeResult).Value.(map[string]any)["githubDelta"].(agentgithub.Delta)
+	if frozen.Revision != cp.Revision || frozen.Task != cp.Task || !frozen.Verified {
+		t.Fatal("lost frozen publication")
 	}
 	a.PullRequest = &agentgithub.PullRequest{Number: 11, Branch: "substrate/" + cp.Task, State: "open", Commit: strings.Repeat("b", 40)}
 	for range 2 {

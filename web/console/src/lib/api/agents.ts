@@ -949,7 +949,7 @@ export interface ChatRequest {
   /** Budget for a new run. A message joining a run keeps its limits. */
   effort?: "low" | "medium" | "high"
   /** Change review for this thread when a new turn starts. */
-  autonomy?: "default" | "ask" | "read" | "auto"
+  autonomy?: "default" | "plan" | "ask" | "read" | "auto"
   /** Pin a specific llm/model record for the new thread (`CHAT_SESSION_CONFIG_REVISION`). */
   model?: string
   /** Pin the reasoning effort for the session (`CHAT_SESSION_CONFIG_REVISION`). */

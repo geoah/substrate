@@ -40,7 +40,7 @@ func (l *agentLoop) takesInstructions() bool {
 // takeInstructions reads the agent's active instructions and renders the
 // block, empty when there are none. A repository that predates the kind has
 // none to read.
-func (ds *dataset) takeInstructions(ctx context.Context, ag *vocabulary.Agent) (string, error) {
+func (ds *dataset) takeInstructions(ctx context.Context, ag *vocabulary.Agent, environment string) (string, error) {
 	if _, err := ds.resolveType(vocabulary.KindLLMInstruction); err != nil {
 		return "", nil
 	}
@@ -58,13 +58,20 @@ func (ds *dataset) takeInstructions(ctx context.Context, ag *vocabulary.Agent) (
 	}
 	lines := make([]string, 0, len(page.Records))
 	for _, rec := range page.Records {
+		if scope := propRefID(rec.Properties["environment"]); scope != "" && scope != environment {
+			continue
+		}
 		text, _ := rec.Properties["text"].(string)
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
 		// HTML escaping stays on: an instruction's text can never close the
 		// block it is quoted in.
-		buf, err := json.Marshal(map[string]any{"id": rec.ID, "text": text})
+		entry := map[string]any{"id": rec.ID, "text": text}
+		if summary, _ := rec.Properties["skill"].(string); strings.TrimSpace(summary) != "" {
+			entry = map[string]any{"id": rec.ID, "skill": utf8Prefix(summary, 256)}
+		}
+		buf, err := json.Marshal(entry)
 		if err != nil {
 			return "", err
 		}
@@ -95,4 +102,24 @@ func renderInstructions(lines []string, maxBytes int) string {
 	}
 	b.WriteString(instructionsClose)
 	return b.String()
+}
+
+// A skill is an owner instruction whose body is read only on demand. Check
+// the active record again so a stale index cannot read a retired skill.
+func (l *agentLoop) readSkill(ctx context.Context, id string) (string, bool) {
+	denied := func() (string, bool) { return toolError("skill unavailable in this conversation"), false }
+	if !l.takesInstructions() || !vocabulary.ValidID(id) || l.ds.heldReads(ctx, vocabulary.KindLLMInstruction) != nil {
+		return denied()
+	}
+	rec, err := l.ds.Get(ctx, vocabulary.KindLLMInstruction, id)
+	if err != nil || rec == nil || rec.DeletedAt != nil {
+		return denied()
+	}
+	p := rec.Properties
+	summary, _ := p["skill"].(string)
+	scope := propRefID(p["environment"])
+	if p["active"] != true || strings.TrimSpace(summary) == "" || propRefID(p["agent"]) != l.ag.Identity() || scope != "" && scope != l.in.environment {
+		return denied()
+	}
+	return l.capToolResult(toolJSON(map[string]any{"id": id, "skill": summary, "instructions": p["text"]})), true
 }

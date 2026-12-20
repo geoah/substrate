@@ -381,27 +381,23 @@ func TestRejectsUntrustedConfiguration(t *testing.T) {
 	}
 }
 
-func TestPublishAllowsAncestorBaseAdvance(t *testing.T) {
+func TestPublishRequiresTestedBase(t *testing.T) {
 	t.Parallel()
-	c, a := setup(t)
-	const newHead = "3333333333333333333333333333333333333333"
-	a.fault = func(r *http.Request, key string) (int, any) {
-		switch key {
-		case "GET /git/ref/heads/main":
-			return 200, reference{Ref: "refs/heads/main", Object: object{SHA: newHead, Type: "commit"}}
-		case "GET /compare/" + baseSHA + "..." + newHead:
-			return 200, map[string]any{"status": "ahead", "behind_by": 0}
-		case "POST /pulls":
-			a.checkBody(r, map[string]string{"head": branch, "base": "main", "title": "change", "body": "reviewed"})
-			p := a.pull("open")
-			p.Base.SHA = newHead
-			a.pulls = []pull{p}
-			return 201, p
+	for _, when := range []int{1, 2, 3} {
+		c, a := setup(t)
+		reads := 0
+		a.fault = func(_ *http.Request, key string) (int, any) {
+			if key == "GET /git/ref/heads/main" {
+				reads++
+				if reads >= when {
+					return 200, reference{Ref: "refs/heads/main", Object: object{SHA: strings.Repeat("3", 40), Type: "commit"}}
+				}
+			}
+			return -1, nil
 		}
-		return -1, nil
-	}
-	got, err := c.Publish(t.Context(), taskID, baseSHA, a.files, a.after, "change", "reviewed")
-	if err != nil || got.Number != 23 {
-		t.Fatalf("publish after base advance = %+v, %v", got, err)
+		got, err := c.Publish(t.Context(), taskID, baseSHA, a.files, a.after, "change", "reviewed")
+		if err == nil || !strings.Contains(err.Error(), "base branch moved") || got.Number != 0 || len(a.pulls) != 0 {
+			t.Fatalf("base changed at read %d: %+v, %v", when, got, err)
+		}
 	}
 }

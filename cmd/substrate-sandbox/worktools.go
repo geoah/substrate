@@ -438,6 +438,29 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			if a.IncludeReviews {
 				res["includeReviews"] = true
 			}
+			// Older pending attempts have no frozen digest. Keep CI
+			// inspection available, with no permission to confirm them.
+			if w.PublishIntent != "" && (w.PendingDigest == "" || w.retired != nil) {
+				return res, nil
+			}
+			if w.PublishedHead != "" {
+				res["expectedHead"] = w.PublishedHead
+			}
+			if w.PublishIntent != "" {
+				var d agentgithub.Delta
+				var derr error
+				if s.config.Worktree != nil {
+					d, derr = s.worktreeDelta(ctx, a.Scope, w)
+				} else {
+					d, derr = s.patch(w).Delta(s.config.editableDirectory())
+				}
+				frozen, marshalErr := json.Marshal(d)
+				if derr != nil || marshalErr != nil || w.PublishRevision != w.Revision || digest(frozen) != w.PendingDigest {
+					return nil, errors.New("cannot verify the pending publication against its frozen patch")
+				}
+				res["githubDelta"] = d
+				return mcp.LargeResult{Value: res}, nil
+			}
 			return res, nil
 		}
 		task, sha, includeReviews := w.Task, w.SHA, a.IncludeReviews
@@ -471,6 +494,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			w.PublishedHead = pr.Commit
 			w.PublishedRevision = w.PublishRevision
 			w.PublishIntent = ""
+			w.PendingDigest = ""
 			w.PublishRevision = 0
 			w.Phase = "published"
 			return w.checkpoint, s.save(a.Scope, w)

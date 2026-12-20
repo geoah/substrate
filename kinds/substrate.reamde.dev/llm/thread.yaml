@@ -32,7 +32,8 @@ data:
   # Version 25 records why an operator-paid turn was refused.
   # Version 26 remembers a repository model separately from an explicit choice.
   # Version 27 distinguishes no sandbox from the default grant set.
-  version: 27
+  # Version 28 binds a session to its reviewed sandbox destination.
+  version: 28
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -56,6 +57,7 @@ data:
       type: enum
       values:
         - default
+        - plan
         - ask
         - read
         - auto
@@ -314,6 +316,9 @@ data:
     sandboxDisabled:
       type: bool
       description: whether this chat excludes every sandbox connection
+    environmentBinding:
+      type: string
+      description: Digest of the destination selected when the thread opened
     environment:
       type: reference
       kind: substrate.reamde.dev/llm/environment

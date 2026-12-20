@@ -352,6 +352,22 @@ describe("Conversation", () => {
     expect(screen.queryByRole("button", { name: "Stop desktop" })).toBeNull()
   })
 
+  it("asks the engine to plan without executing", async () => {
+    agentsRevision = 16
+    stubRows([])
+    mount()
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
+    fireEvent.click(
+      screen.getByRole("button", { name: /Tool review for this chat, Default/ })
+    )
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", { name: /^Plan only/ })
+    )
+    type("Plan a migration")
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    expect(calls[0].autonomy).toBe("plan")
+  })
+
   it("sends review independently of effort and never changes a running turn", async () => {
     agentsRevision = 11
     stubRows([])

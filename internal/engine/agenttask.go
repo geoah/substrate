@@ -50,6 +50,10 @@ func (l *agentLoop) dispatchThreadTask(ctx context.Context, fn *vocabulary.Funct
 	if _, ok := args["steps"]; ok && op != "plan" {
 		return toolError("steps belong to a plan"), false
 	}
+	if op == "skill" {
+		id, _ := args["name"].(string)
+		return l.readSkill(ctx, id)
+	}
 	if op == "list" {
 		out, err := l.threadTasks(ctx)
 		if err != nil {
@@ -58,7 +62,7 @@ func (l *agentLoop) dispatchThreadTask(ctx context.Context, fn *vocabulary.Funct
 		return l.capToolResult(toolJSON(map[string]any{"tasks": out})), true
 	}
 	if op != "save" && op != "plan" {
-		return toolError("choose list, plan or save"), false
+		return toolError("choose list, plan, save or skill"), false
 	}
 	name, _ := args["name"].(string)
 	name = strings.TrimSpace(name)
@@ -106,10 +110,17 @@ func (l *agentLoop) dispatchThreadTask(ctx context.Context, fn *vocabulary.Funct
 		if err != nil {
 			return err
 		}
+		// A tool result can suggest different steps but cannot silently
+		// retarget an existing plan. Keep the original for inspection.
+		if old != nil && old.DeletedAt == nil && op == "plan" {
+			if goal, ok := props["goal"].(string); ok && goal != propString(old, "goal") {
+				return errors.New("a plan keeps its original goal. For a new user request use a different plan name")
+			}
+		}
 		if old == nil || old.DeletedAt != nil {
 			goal, _ := props["goal"].(string)
 			if strings.TrimSpace(goal) == "" {
-				return errors.New("a new task needs a goal")
+				return errors.New("a new task needs a goal. To update a plan use op plan with the same name and all steps")
 			}
 			if props["phase"] == nil {
 				props["phase"] = "active"
