@@ -200,7 +200,7 @@ func (d workspaceClose) discard(ctx context.Context, ds *dataset) error {
 		"task": propString(d.task, "remoteId"), "revision": intFrom(d.task.Props["revision"]), "idleOnly": true,
 	})
 	body, _, _ := decodeWorkspaceResult(raw)
-	if !ok || body["discarded"] != true {
+	if !ok || body["discarded"] != true || body["actorCleanupPending"] == true {
 		return fmt.Errorf("%w: sandbox disposal was not confirmed, check the current draft", substrate.ErrConflict)
 	}
 	return nil

@@ -365,7 +365,9 @@ func (s *workspaceStore) worktreeOpen(ctx context.Context, scope, sha string) (s
 		return "", errors.New("invalid base tree SHA")
 	}
 	wtDir := s.worktreePath(scope)
-	s.removeWorktreeLocked(scope, wtDir)
+	if err := s.removeWorktreeLocked(scope, wtDir); err != nil {
+		return "", err
+	}
 	cmd := gitCmd(ctx, nil, "--git-dir="+cfg.Mirror, "worktree", "add", "--detach", "--force", wtDir, sha)
 	if err := cmd.Run(); err != nil {
 		return "", errors.New("cannot create git worktree")
@@ -373,28 +375,43 @@ func (s *workspaceStore) worktreeOpen(ctx context.Context, scope, sha string) (s
 	// Make the worktree root readable by uid 65532 inside the read-only bind
 	// mount while keeping the parent workspace storage directory mode 0700.
 	if err := os.Chmod(wtDir, 0o755); err != nil { //nolint:gosec // G302: container guest uid 65532 needs traverse/read access inside the 0700 parent.
-		s.removeWorktreeLocked(scope, wtDir)
+		_ = s.removeWorktreeLocked(scope, wtDir)
 		return "", errors.New("cannot prepare worktree permissions")
 	}
 	return treeSHA, nil
 }
 
-func (s *workspaceStore) worktreeRemove(scope string) {
+func (s *workspaceStore) worktreeRemove(scope string) error {
 	if s.config.Worktree == nil || !scopePattern.MatchString(scope) {
-		return
+		return errors.New("invalid workspace for cleanup")
 	}
 	s.gitMu.Lock()
 	defer s.gitMu.Unlock()
-	s.removeWorktreeLocked(scope, s.worktreePath(scope))
+	return s.removeWorktreeLocked(scope, s.worktreePath(scope))
 }
 
-func (s *workspaceStore) removeWorktreeLocked(scope, wtDir string) {
+func (s *workspaceStore) removeWorktreeLocked(scope, wtDir string) error {
 	mirror := s.config.Worktree.Mirror
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	_ = gitCmd(ctx, nil, "--git-dir="+mirror, "worktree", "remove", "--force", wtDir).Run()
-	_ = s.disk.RemoveAll("wt-" + scope)
-	_ = gitCmd(ctx, nil, "--git-dir="+mirror, "worktree", "prune").Run()
+	dir := "wt-" + scope
+	if _, err := s.disk.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	// Never force a filesystem fallback on a registered checkout that
+	// Git refused to remove (for example, a locked worktree).
+	if _, err := s.disk.Lstat(dir + "/.git"); errors.Is(err, fs.ErrNotExist) {
+		// An interrupted checkout may leave only an unregistered directory.
+		if s.disk.RemoveAll(dir) != nil || gitCmd(ctx, nil, "--git-dir="+mirror, "worktree", "prune").Run() != nil {
+			return errors.New("cannot clean up incomplete checkout")
+		}
+	} else if err != nil || gitCmd(ctx, nil, "--git-dir="+mirror, "worktree", "remove", "--force", wtDir).Run() != nil {
+		return errors.New("cannot remove workspace checkout")
+	}
+	if _, err := s.disk.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+		return errors.New("workspace checkout removal was not confirmed")
+	}
+	return nil
 }
 
 func checkRegularNoSymlink(root *os.Root, relPath string) (fs.FileInfo, error) {

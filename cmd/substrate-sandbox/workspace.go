@@ -277,18 +277,22 @@ func projectDigest(p project, image string) string {
 func (s *workspaceStore) load(scope string) (*workspace, error) {
 	w, expired, err := s.loadUnlockedCheck(scope)
 	if expired {
-		s.reconcileScope(scope)
+		_ = s.reconcileScope(scope)
 	}
 	return w, err
 }
 
-func (s *workspaceStore) reconcileScope(scope string) {
+func (s *workspaceStore) reconcileScope(scope string) error {
 	if s.config.Actor != nil {
 		s.reconcileActor(scope, "")
+		if s.actorState(scope, nil) != "unassigned" {
+			return errors.New("workspace actor cleanup pending")
+		}
 	}
 	if s.config.Worktree != nil {
-		s.worktreeRemove(scope)
+		return s.worktreeRemove(scope)
 	}
+	return nil
 }
 
 func (s *workspaceStore) brokerPublish() bool {
@@ -460,7 +464,9 @@ func (s *workspaceStore) sweep() (int, error) {
 	}
 	for _, orphan := range orphans {
 		if s.config.Worktree != nil && orphan.liveTask == "" {
-			s.worktreeRemove(orphan.scope)
+			if err := s.worktreeRemove(orphan.scope); err != nil {
+				count++
+			}
 			continue
 		}
 		s.reconcileActor(orphan.scope, orphan.liveTask)
@@ -521,7 +527,9 @@ func (s *workspaceStore) reapLocked(locked *bool) (int, error) {
 	}()
 	for _, c := range dirty {
 		if s.config.Worktree != nil && c.liveTask == "" {
-			s.worktreeRemove(c.scope)
+			if err := s.worktreeRemove(c.scope); err != nil {
+				count++
+			}
 			continue
 		}
 		s.reconcileActor(c.scope, c.liveTask)
@@ -723,7 +731,7 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 	if expired {
 		*locked = false
 		s.mu.Unlock()
-		s.reconcileScope(a.Scope)
+		_ = s.reconcileScope(a.Scope)
 		s.mu.Lock()
 		*locked = true
 		return nil, errStale
@@ -824,7 +832,7 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 	if expired {
 		*locked = false
 		s.mu.Unlock()
-		s.reconcileScope(a.Scope)
+		_ = s.reconcileScope(a.Scope)
 		s.mu.Lock()
 		*locked = true
 		return nil, errStale
@@ -932,7 +940,7 @@ func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w
 	current, expired, err := s.loadUnlockedCheck(job.scope)
 	if expired || err != nil || current == nil || current.Task != w.Task || current.Revision != w.Revision || current.Project != w.Project {
 		s.mu.Unlock()
-		s.reconcileScope(job.scope)
+		_ = s.reconcileScope(job.scope)
 		s.mu.Lock()
 		s.setInFlight(job.scope, false)
 		s.mu.Unlock()

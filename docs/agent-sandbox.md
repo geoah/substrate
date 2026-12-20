@@ -29,8 +29,8 @@ An agent selects from the environments its grants allow.
    operator provisions each worker, its image and its approved checkout
    separately. A worker entering the catalog requires explicit grants.
 3. Under **Environments**, pair a provider and one of its available
-   connections with a repository. Leave the repository empty for a script
-   worker. Each environment has a dedicated connection, so its grants,
+   connections with a repository. Leave the repository empty for scripts,
+   desktops or cloud lookups. Each environment has a dedicated connection, so its grants,
    bearer and private storage stay separate. Give agents the tools they
    need on that connection. An existing registration can keep its id,
    credentials and grants when you link it to the catalog.
@@ -66,7 +66,9 @@ code.
 changes. Chat history and recorded results remain. Only the original owner
 can do this for a chat bound to an environment. The request checks the
 task version, scope, revision, active operations, approvals and watches.
-Refresh tools after upgrading the worker to enable this action. Stopping
+Refresh tools after upgrading the worker to enable this action. If cleanup
+fails, the worker keeps the draft locked for cleanup. Retry **End sandbox**
+after resolving the worker error. Stopping
 a turn, closing the browser or archiving a chat leaves the checkout intact.
 The worker collects expired drafts on startup and every minute.
 
@@ -122,9 +124,11 @@ Prebuilt worker and static actor-guest images are also published from the
 
 ### Register an environment
 
-Choose **Register environment** on the connection to require a separate
-[grant per agent](agents.md#work-across-turns). Choose the agent and
-select the actions to allow. This step removes access until you grant it.
+Under **Manage → Sandboxes → Environments**, link the connection to a
+provider, then open **Agent access** to set a separate
+[grant per agent](agents.md#work-across-turns). On earlier servers use
+**Register environment** on the connection. Choose the agent and select
+the actions to allow. This step removes access until you grant it.
 Pausing the environment suspends new calls while retaining its grants.
 Revoking a grant removes that agent's access. The registration id is the
 connection id. Only `ondemand` is enabled. The `persistent` lifecycle
@@ -276,7 +280,8 @@ Scripts still have one CPU, 512 MiB of memory and 128 MiB of scratch.
    root, origin and HEAD, counts tracked paths and probes commands on PATH.
    A failed probe prevents startup. The probe never signs in to a service.
 2. Refresh tools on the sandbox connection. Select **Read and write**,
-   **Register environment** and grant `workspace_source` to the intended
+   link the environment to the image's code repository and grant
+   `workspace_source` to the intended
    agent. Grant `workspace_run` separately if it should request scripts.
    Each script requires the initiating person's approval even in Auto.
 3. Ask Moss to read the project's instructions and find a symbol at the

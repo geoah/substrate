@@ -307,7 +307,11 @@ function EnvironmentMenu({
 }) {
   const chosen = environments.find((e) => e.id === environment)
   const label =
-    environment === "@none" ? "No sandbox" : (chosen?.label ?? "Any granted")
+    environment === "@none"
+      ? "No sandbox"
+      : environment
+        ? (chosen?.label ?? "Unavailable")
+        : "Any granted"
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -350,7 +354,7 @@ function EnvironmentMenu({
             <span>
               Any granted
               <span className="block text-xs text-muted-foreground">
-                Allow every sandbox granted to this agent
+                Allow granted sandboxes that don’t require a selection
               </span>
             </span>
           </DropdownMenuRadioItem>

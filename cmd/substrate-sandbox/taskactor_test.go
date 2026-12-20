@@ -200,6 +200,29 @@ func TestTaskActorRotationAndTargets(t *testing.T) {
 	f.call("close", a)
 }
 
+func TestActorIdleCloseRetriesUnconfirmedCleanup(t *testing.T) {
+	f, actors, a := taskFixture(t)
+	c := f.call("open", a).(checkpoint)
+	a.Task, a.Revision, a.IdleOnly = c.Task, c.Revision, true
+	actors.fail = "remove"
+	f.refuse("close", a)
+	f.restart()
+	f.store.actors = actors
+	status := f.call("status", a).(map[string]any)
+	saved := status["checkpoint"].(checkpoint)
+	if saved.Task != c.Task || saved.Revision != c.Revision || saved.Phase != "cleanup pending" || status["actorState"] != "cleanup pending" {
+		t.Fatal("lost the pending cleanup")
+	}
+	f.refuse("check", a)
+	actors.fail = ""
+	if out := f.call("close", a).(map[string]bool); !out["discarded"] || out["actorCleanupPending"] {
+		t.Fatal(out)
+	}
+	if status := f.call("status", a).(map[string]any); status["checkpoint"] != nil || status["actorState"] != "unassigned" {
+		t.Fatal("actor or receipt survived cleanup")
+	}
+}
+
 func TestActorCloseReportsUnconfirmedCleanup(t *testing.T) {
 	f, actors, a := taskFixture(t)
 	c := f.call("open", a).(checkpoint)

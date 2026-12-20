@@ -68,7 +68,7 @@ func openCloseTestDraft(t *testing.T, mode string) *closeTestDraft {
 			if err := loop.claimThread(ctx); !errors.Is(err, substrate.ErrConflict) {
 				t.Errorf("chat raced the close: %v", err)
 			}
-			return map[string]any{"discarded": d.confirmed.Load()}, nil
+			return map[string]any{"discarded": d.confirmed.Load(), "actorCleanupPending": mode == "cleanup pending"}, nil
 		}},
 	)
 	root, agent, model := mcpTestPackage+"/helper", mcpTestPackage+"/helper", "mcp"
@@ -169,6 +169,18 @@ func TestWorkspaceCloseOwnerOnlyAndConfirmed(t *testing.T) {
 	}
 	if _, pending := d.closingWorkspaces.Load(d.thread); pending {
 		t.Fatal("close leaked its reservation")
+	}
+}
+
+func TestWorkspaceCloseRejectsPendingCleanup(t *testing.T) {
+	d := openCloseTestDraft(t, "cleanup pending")
+	d.confirmed.Store(true)
+	if err := d.CloseAgentWorkspace(d.ctx, substrate.ActorPerson, d.task.ID, d.task.Version); !errors.Is(err, substrate.ErrConflict) || d.calls.Load() != 1 {
+		t.Fatalf("unconfirmed cleanup: %v", err)
+	}
+	task, err := d.Get(d.ctx, vocabulary.KindLLMTask, d.task.ID)
+	if err != nil || task.Properties["phase"] != "opened" || task.Version != d.task.Version {
+		t.Fatal("unconfirmed cleanup changed the saved draft")
 	}
 }
 

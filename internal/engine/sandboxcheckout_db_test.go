@@ -51,6 +51,19 @@ func TestSandboxCheckoutCredential(t *testing.T) {
 	put(source, "lib", map[string]any{"label": "Library", "repository": repo, "base": "main", "directory": "."})
 	put(provider, "pool", map[string]any{"label": "Container pool", "runtime": "docker", "connections": []any{"demo"}, "enabled": true})
 	put(env, "demo", map[string]any{"label": "Test", "provider": "demo", "runtime": "docker", "environmentProvider": "pool", "codeRepository": "lib", "repository": repo, "base": "main", "directory": ".", "enabled": true, "lifecycle": "ondemand"})
+	// Duplicate and malformed descriptors cannot fall back to legacy
+	// access, even before a credential has been added.
+	envRow, err := ds.loadRowDB(ctx, eref{Kind: env, ID: "demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preflight := map[string]any{"name": "workspace_preflight", "inputSchema": map[string]any{"x-substrate-checkout": meta}}
+	invalid := map[string]any{"name": "workspace_preflight", "inputSchema": map[string]any{"x-substrate-checkout": false}}
+	for _, tools := range [][]any{{preflight, preflight}, {invalid}} {
+		if matchesWorker(envRow, &erow{Props: map[string]any{"discoveredTools": tools}}) {
+			t.Fatal("ambiguous or malformed checkout metadata allowed legacy access")
+		}
+	}
 	binding := reviewedConnection(t, ds)
 	put(vocabulary.KindLLMGrant, "access", map[string]any{"provider": "demo", "binding": binding, "agent": mcpTestPackage + "/helper", "tools": []any{"workspace_status", "workspace_open", "workspace_preflight", "workspace_publish"}})
 	save := func(p map[string]any) error {

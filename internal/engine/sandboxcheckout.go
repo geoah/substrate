@@ -26,15 +26,31 @@ func catalogSafetyEdit(props map[string]any) bool {
 	return len(props) > 0
 }
 
-func checkoutDescriptor(server *erow) map[string]any {
-	tool, _ := findDiscoveredMCPTool(server, "workspace_preflight")
-	meta, _ := tool.InputSchema["x-substrate-checkout"].(map[string]any)
-	return meta
+// Only the complete absence of a descriptor indicates a legacy worker.
+// Ambiguous or malformed discovery must not downgrade to that path.
+func checkoutDescriptor(server *erow) (map[string]any, bool) {
+	var schema map[string]any
+	var found bool
+	for _, tool := range mcpDiscoveredToolsOf(server) {
+		if tool.Name != "workspace_preflight" {
+			continue
+		}
+		if found {
+			return nil, false
+		}
+		found, schema = true, tool.InputSchema
+	}
+	raw, present := schema["x-substrate-checkout"]
+	if !present {
+		return nil, true
+	}
+	meta, ok := raw.(map[string]any)
+	return meta, ok && meta != nil
 }
 
 func trustedCheckout(prop func(string) any, server *erow) bool {
-	meta := checkoutDescriptor(server)
-	return propRefID(prop("environmentProvider")) != "" && propRefID(prop("codeRepository")) != "" &&
+	meta, ok := checkoutDescriptor(server)
+	return ok && propRefID(prop("environmentProvider")) != "" && propRefID(prop("codeRepository")) != "" &&
 		prop("runtime") == "docker" && prop("checkoutBinding") == propString(server, "grantBinding") && propString(server, "grantBinding") != "" &&
 		mcpAuthType(server) == "bearer" && mcp.NormalizeTransport(propString(server, "transport")) == mcp.TransportStreamableHTTP &&
 		strings.HasPrefix(propString(server, "url"), "https://") && meta["token"] == true &&
@@ -84,7 +100,10 @@ func matchesWorker(env, server *erow) bool {
 	if propRefID(env.Props["environmentProvider"]) == "" {
 		return true
 	}
-	desc := checkoutDescriptor(server)
+	desc, ok := checkoutDescriptor(server)
+	if !ok {
+		return false
+	}
 	if desc == nil {
 		return true
 	}

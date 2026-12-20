@@ -237,9 +237,13 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			}()
 		}
 		unlock()
-		s.reconcileScope(a.Scope)
+		_ = s.reconcileScope(a.Scope)
 		s.mu.Lock()
 		locked = true
+	}
+	const cleanupPending = "cleanup pending"
+	if w != nil && w.Phase == cleanupPending && name != "workspace_close" && name != "workspace_status" {
+		return nil, errors.New("workspace cleanup pending. Retry workspace_close")
 	}
 	if s.pending != nil {
 		if s.running(a.Scope) {
@@ -320,7 +324,11 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			}
 		}
 		if status["stateful"] == true {
-			status["actorState"] = s.actorState(a.Scope, w)
+			actorTask := w
+			if w != nil && w.Phase == cleanupPending {
+				actorTask = nil
+			}
+			status["actorState"] = s.actorState(a.Scope, actorTask)
 			status["backgroundCheckSeconds"] = int(agentguest.BackgroundTimeout.Seconds())
 			status["checkRunning"] = s.running(a.Scope)
 			if s.running(a.Scope) {
@@ -431,13 +439,35 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		if a.IdleOnly && (w.retired != nil || w.publicationStarted()) {
 			return nil, errors.New("only idle, unpublished drafts can be discarded with idleOnly")
 		}
+		if a.IdleOnly || w.Phase == cleanupPending || (s.config.Worktree != nil && !s.running(a.Scope)) {
+			// Persist the exact task and revision while teardown runs outside
+			// the lock. A partial cleanup can only be inspected or retried.
+			if w.Phase != cleanupPending {
+				w.Phase = cleanupPending
+				w.invalidate()
+				if err := s.save(a.Scope, w); err != nil {
+					return nil, err
+				}
+			}
+			unlock()
+			err := s.reconcileScope(a.Scope)
+			s.mu.Lock()
+			locked = true
+			if err != nil {
+				return nil, err
+			}
+			if _, err := s.discardLocked(a.Scope); err != nil {
+				return nil, err
+			}
+			return map[string]bool{"discarded": true}, nil
+		}
 		needReconcile, err := s.discardLocked(a.Scope)
 		if err != nil {
 			return nil, err
 		}
-		if needReconcile || s.config.Worktree != nil {
+		if needReconcile {
 			unlock()
-			s.reconcileScope(a.Scope)
+			_ = s.reconcileScope(a.Scope)
 			s.mu.Lock()
 			locked = true
 		}
