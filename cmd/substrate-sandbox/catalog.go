@@ -1,0 +1,160 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/geoah/substrate/internal/agentgithub"
+	"github.com/geoah/substrate/internal/strictjson"
+)
+
+// Profiles describe the checkout. The operator binds each one to a reusable
+// image and a separate authenticated endpoint. No request can choose a mirror,
+// credential or image. A process serves exactly one trust domain.
+type workspaceCatalog struct {
+	Environments map[string]workerEnvironment `json:"environments"`
+	Repositories map[string]repositoryProfile `json:"repositories"`
+	Bindings     map[string]workerBinding     `json:"bindings"`
+}
+
+type repositoryProfile struct {
+	Realm         string   `json:"realm"`
+	Base          string   `json:"base"`
+	Scope         string   `json:"scope"`
+	Instructions  string   `json:"instructions"`
+	Setup         string   `json:"setup"`
+	Check         string   `json:"check"`
+	Review        string   `json:"review"`
+	MaxExecutions int      `json:"maxExecutions,omitempty"`
+	Environments  []string `json:"environments"`
+}
+
+type workerEnvironment struct {
+	Realm             string   `json:"realm"`
+	Image             string   `json:"image"`
+	Repositories      []string `json:"repositories"`
+	CPUs              string   `json:"cpus,omitempty"`
+	Memory            string   `json:"memory,omitempty"`
+	PIDs              int      `json:"pids,omitempty"`
+	BackgroundSeconds int      `json:"backgroundSeconds,omitempty"`
+}
+
+type workerBinding struct {
+	Environment    string `json:"environment"`
+	Repository     string `json:"repository"`
+	Directory      string `json:"directory"`
+	Mirror         string `json:"mirror"`
+	TokenFile      string `json:"tokenFile"`
+	FetchTokenFile string `json:"fetchTokenFile,omitempty"`
+	Publish        bool   `json:"publish,omitempty"`
+	Exec           bool   `json:"exec,omitempty"`
+}
+
+var catalogID = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+
+func (c workspaceCatalog) resolve(realm, name string) (project, string, error) {
+	b := c.Bindings[name]
+	p := c.Repositories[b.Repository]
+	e := c.Environments[b.Environment]
+	if !catalogID.MatchString(name) || !catalogID.MatchString(realm) || realm != e.Realm || realm != p.Realm ||
+		!slices.Contains(e.Repositories, b.Repository) || !slices.Contains(p.Environments, b.Environment) {
+		return project{}, "", errors.New("repository, environment and worker must authorize the same binding")
+	}
+	if agentgithub.ValidateProject(b.Repository, p.Base) != nil || !agentgithub.ValidEditableScope(p.Scope) ||
+		p.MaxExecutions < 0 || !bounded(p.Check, 4096) || !bounded(p.Setup, 2048) || !bounded(p.Review, 2048) || !bounded(p.Instructions, 4096) ||
+		!imageID.MatchString(e.Image) || !filepath.IsAbs(b.Directory) || !filepath.IsAbs(b.Mirror) ||
+		!filepath.IsAbs(b.TokenFile) || (b.FetchTokenFile != "" && !filepath.IsAbs(b.FetchTokenFile)) {
+		return project{}, "", errors.New("invalid repository profile, image or binding path")
+	}
+	// Include the route and profile in the persistent draft identity. Never
+	// store the credential bytes or disclose storage paths in tool responses.
+	binding, err := json.Marshal([]any{name, b, p})
+	if err != nil {
+		return project{}, "", err
+	}
+	return project{
+		Profile: &p, binding: digest(binding), Directory: b.Directory, Repository: b.Repository,
+		Base: p.Base, SourceDirectory: p.Scope, Check: p.Check, AllowExec: b.Exec, AllowPullRequests: b.Publish,
+		TokenFile: b.FetchTokenFile, Worktree: &worktreeConfig{
+			Mirror: b.Mirror, FetchBeforeOpen: true,
+			RemoteURL: "https://github.com/" + b.Repository + ".git", BrokerPublish: true,
+			CPUs: e.CPUs, Memory: e.Memory, PIDsLimit: e.PIDs, BackgroundSeconds: e.BackgroundSeconds,
+		},
+	}, e.Image, nil
+}
+
+func catalogWorker(ctx context.Context, path, realm string) (http.Handler, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: operator-supplied catalog.
+	if err != nil {
+		return nil, err
+	}
+	var c workspaceCatalog
+	if strictjson.DecodeBytes(raw, &c, false) != nil || len(c.Bindings) == 0 || len(c.Bindings) > 16 {
+		return nil, errors.New("expected one to sixteen workspace bindings")
+	}
+	mux := http.NewServeMux()
+	var paths []string
+	seen := map[string]bool{}
+	var stores []*workspaceStore
+	ready := false
+	defer func() {
+		if !ready {
+			for _, s := range stores {
+				_ = s.disk.Close()
+			}
+		}
+	}()
+	for name, b := range c.Bindings {
+		cfg, image, err := c.resolve(realm, name)
+		if err != nil {
+			return nil, err
+		}
+		for _, dir := range []string{cfg.Directory, cfg.Worktree.Mirror} {
+			// Resolve aliases before comparing persistent paths. Catalog storage
+			// is provisioned by the operator before startup.
+			dir, err = filepath.EvalSymlinks(dir)
+			if err != nil {
+				return nil, errors.New("provision workspace directories and mirrors first")
+			}
+			for _, other := range paths {
+				if pathsOverlap(dir, other) {
+					return nil, errors.New("workspace bindings need separate storage")
+				}
+			}
+			paths = append(paths, dir)
+		}
+		data, err := os.ReadFile(b.TokenFile)
+		token := strings.TrimSpace(string(data))
+		if err != nil || !bounded(token, 4096) || len(token) < 32 || strings.ContainsAny(token, " \t\r\n") || seen[digest([]byte(token))] {
+			return nil, errors.New("each workspace requires its own worker token")
+		}
+		seen[digest([]byte(token))] = true
+		store, err := configuredStore(cfg, image)
+		if err != nil {
+			return nil, err
+		}
+		stores = append(stores, store)
+		prefix := "/" + name
+		mux.Handle("POST "+prefix+"/mcp", http.StripPrefix(prefix, toolHandler(token, store.tools())))
+	}
+	for _, s := range stores {
+		if _, err := s.sweep(); err != nil {
+			return nil, err
+		}
+	}
+	for _, s := range stores {
+		go func() {
+			defer s.disk.Close()
+			s.reap(ctx)
+		}()
+	}
+	ready = true
+	return mux, nil
+}

@@ -253,6 +253,15 @@ func (s *workspaceStore) resolveMirrorBaseSHA(ctx context.Context) (string, erro
 	return "", errors.New("cannot resolve base commit in worktree mirror")
 }
 
+func (s *workspaceStore) liveBase(ctx context.Context) (string, error) {
+	s.gitMu.Lock()
+	defer s.gitMu.Unlock()
+	if err := s.fetchMirrorLocked(ctx); err != nil {
+		return "", err
+	}
+	return s.resolveMirrorBaseSHA(ctx)
+}
+
 func (s *workspaceStore) worktreePreflight(ctx context.Context) (map[string]any, error) {
 	s.gitMu.Lock()
 	defer s.gitMu.Unlock()
