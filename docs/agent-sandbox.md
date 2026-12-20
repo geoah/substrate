@@ -483,6 +483,38 @@ an offline build. Use `worktree` or `agentSubstrate` in one project, never both.
   only modified, added and deleted regular files. Unchanged symlinks (`120000`)
   and submodules (`160000`) are preserved intact by root delta publishing.
 
+#### Run the offline checkout test
+
+`TestWorktreeLocalCheckout` in `cmd/substrate-sandbox/checkout_test.go` is an
+opt-in check of the worktree flow against a local clone. It needs Git, a local
+Docker daemon and a pinned local Go image. It skips when
+`SUBSTRATE_TEST_WORKTREE_CHECKOUT` is empty. Once that is set, an absent or
+invalid package or image fails the test. It uses no remote, GitHub credential
+or push, and leaves the source checkout alone.
+
+```sh
+export SUBSTRATE_TEST_WORKTREE_CHECKOUT=/path/to/substrate-checkout
+export SUBSTRATE_TEST_WORKTREE_PACKAGE=./internal/strictjson
+export SUBSTRATE_TEST_WORKTREE_GO_IMAGE="$(docker image inspect --format '{{.Id}}' example/go-offline:1.27)"
+go test -count=1 -v -run '^TestWorktreeLocalCheckout$' ./cmd/substrate-sandbox
+```
+
+- The checkout must already have a local `refs/remotes/origin/main`, for
+  instance from `git fetch origin main`. The test reads that ref only, makes a
+  disposable bare mirror that shares the checkout's object store and pins its
+  `main` to that commit. Nothing is fetched during the test.
+- The package must be repository-local (`./dir/name`) and the image must be
+  an ID, not a tag. The test runs `go test -count=1` on that package in the
+  guest, so the image needs the toolchain and offline dependencies.
+- The test preflights and opens a task, searches and edits two probe files,
+  starts a background `sleep 60` and cancels it, then runs the check and
+  confirms the diff is verified, lists the probe file and names the base SHA.
+- It then closes and reopens the store, as a worker restart would. The
+  verification, last result and task revision must survive and the diff must
+  be byte for byte the same.
+- Finally it closes the task and confirms the private checkout directory is
+  gone. The temporary mirror and state directory are removed with the test.
+
 ### Share an offline image across repository profiles
 
 Set `SUBSTRATE_SANDBOX_CATALOG` to a private JSON file and
