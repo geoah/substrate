@@ -1,0 +1,997 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"net/url"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/geoah/substrate/internal/agentgithub"
+	"github.com/geoah/substrate/internal/agentguest"
+)
+
+const (
+	defaultWorktreeCPUs              = "2"
+	defaultWorktreeMemory            = "2g"
+	defaultWorktreePIDs              = 256
+	defaultWorktreeTimeoutSeconds    = 90
+	defaultWorktreeBackgroundSeconds = 900
+	maxWorktreeSearchBytes           = 256 << 10
+)
+
+var dockerMemoryPattern = regexp.MustCompile(`^[1-9][0-9]*[mMgG]$`)
+
+// worktreeConfig runs repository tasks directly against a bare Git mirror using
+// per-conversation detached worktrees. Only the broker accesses Git metadata
+// and credentials; check containers mount the worktree read-only with .git
+// shadowed.
+type worktreeConfig struct {
+	Mirror            string `json:"mirror"`
+	RemoteURL         string `json:"remoteUrl,omitempty"`
+	FetchBeforeOpen   bool   `json:"fetchBeforeOpen,omitempty"`
+	BrokerPublish     bool   `json:"brokerPublish,omitempty"`
+	CPUs              string `json:"cpus,omitempty"`
+	Memory            string `json:"memory,omitempty"`
+	PIDsLimit         int    `json:"pidsLimit,omitempty"`
+	TimeoutSeconds    int    `json:"timeoutSeconds,omitempty"`
+	BackgroundSeconds int    `json:"backgroundSeconds,omitempty"`
+}
+
+func (c *worktreeConfig) cpus() string {
+	if c.CPUs != "" {
+		return c.CPUs
+	}
+	return defaultWorktreeCPUs
+}
+
+func (c *worktreeConfig) memory() string {
+	if c.Memory != "" {
+		return c.Memory
+	}
+	return defaultWorktreeMemory
+}
+
+func (c *worktreeConfig) pidsLimit() int {
+	if c.PIDsLimit != 0 {
+		return c.PIDsLimit
+	}
+	return defaultWorktreePIDs
+}
+
+func (c *worktreeConfig) foregroundTimeout() int {
+	if c.TimeoutSeconds != 0 {
+		return c.TimeoutSeconds
+	}
+	return defaultWorktreeTimeoutSeconds
+}
+
+func (c *worktreeConfig) backgroundTimeout() int {
+	if c.BackgroundSeconds != 0 {
+		return c.BackgroundSeconds
+	}
+	return defaultWorktreeBackgroundSeconds
+}
+
+func (c *worktreeConfig) validate(p project, image string) error {
+	if p.Actor != nil {
+		return errors.New("worktree cannot be combined with agentSubstrate")
+	}
+	if p.ArtifactPath != "" {
+		return errors.New("artifactPath is not supported in worktree mode")
+	}
+	if !imageID.MatchString(image) {
+		return errors.New("worktree mode requires a pinned local image ID")
+	}
+	if err := agentgithub.ValidateProject(p.Repository, p.Base); err != nil {
+		return err
+	}
+	if !agentgithub.ValidEditableScope(p.SourceDirectory) {
+		return errors.New("sourceDirectory must be \".\" or a valid GitHub path")
+	}
+	if !c.BrokerPublish && p.TokenFile == "" {
+		return errors.New("tokenFile is required unless brokerPublish is true")
+	}
+	if !filepath.IsAbs(c.Mirror) || pathsOverlap(p.Directory, c.Mirror) {
+		return errors.New("worktree mirror must be an absolute path outside the workspace directory")
+	}
+	if c.RemoteURL != "" && !validWorktreeRemote(c.RemoteURL) {
+		return errors.New("invalid worktree remoteUrl")
+	}
+	if c.CPUs != "" {
+		v, err := strconv.ParseFloat(c.CPUs, 64)
+		if err != nil || !(v > 0 && v <= 16) {
+			return errors.New("worktree cpus must be between 0 and 16")
+		}
+	}
+	if c.Memory != "" && !dockerMemoryPattern.MatchString(c.Memory) {
+		return errors.New("worktree memory must match <positive-int>[m|g]")
+	}
+	if c.PIDsLimit != 0 && (c.PIDsLimit < 1 || c.PIDsLimit > 2048) {
+		return errors.New("worktree pidsLimit must be between 1 and 2048")
+	}
+	if c.TimeoutSeconds != 0 && (c.TimeoutSeconds < 5 || c.TimeoutSeconds > 600) {
+		return errors.New("worktree timeoutSeconds must be between 5 and 600")
+	}
+	if c.BackgroundSeconds != 0 && (c.BackgroundSeconds < 30 || c.BackgroundSeconds > defaultWorktreeBackgroundSeconds) {
+		return errors.New("worktree backgroundSeconds must be between 30 and 900")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := gitCmd(ctx, nil, "--git-dir="+c.Mirror, "rev-parse", "--is-bare-repository").Output()
+	if err != nil || strings.TrimSpace(string(out)) != "true" {
+		return errors.New("worktree mirror must be a bare Git repository")
+	}
+	return nil
+}
+
+func validWorktreeRemote(raw string) bool {
+	if !bounded(raw, 1024) || strings.HasPrefix(raw, "-") || strings.ContainsFunc(raw, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return false
+	}
+	if filepath.IsAbs(raw) {
+		return true
+	}
+	if strings.HasPrefix(raw, "git@") {
+		return true
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return u.Scheme == "https" || u.Scheme == "ssh"
+}
+
+func pathsOverlap(a, b string) bool {
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	relAB, err1 := filepath.Rel(ca, cb)
+	relBA, err2 := filepath.Rel(cb, ca)
+	inside := func(rel string, err error) bool {
+		if err != nil {
+			return false
+		}
+		return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+	}
+	return inside(relAB, err1) || inside(relBA, err2)
+}
+
+func gitCmd(ctx context.Context, extraEnv []string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // G204: fixed git binary, no shell.
+	cmd.Env = []string{
+		"LANG=C",
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=/dev/null",
+	}
+	for _, key := range []string{"HOME", "PATH", "TMPDIR"} {
+		if v := os.Getenv(key); v != "" {
+			cmd.Env = append(cmd.Env, key+"="+v)
+		}
+	}
+	cmd.Env = append(cmd.Env, extraEnv...)
+	cmd.WaitDelay = time.Second
+	return cmd
+}
+
+func (s *workspaceStore) worktreePath(scope string) string {
+	return filepath.Join(s.config.Directory, "wt-"+scope)
+}
+
+func (s *workspaceStore) worktreeFetchEnv() ([]string, error) {
+	if s.config.TokenFile == "" {
+		return nil, nil
+	}
+	remote := s.config.Worktree.RemoteURL
+	if remote != "" && !strings.HasPrefix(remote, "https://") {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(s.config.TokenFile) //nolint:gosec // G304: operator-configured token path.
+	if err != nil {
+		return nil, errors.New("cannot read worktree fetch token")
+	}
+	tok := strings.TrimSpace(string(raw))
+	if tok == "" || strings.ContainsAny(tok, "\r\n\x00") {
+		return nil, errors.New("invalid worktree fetch token")
+	}
+	header := "AUTHORIZATION: basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+tok))
+	return []string{
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=http.extraHeader",
+		"GIT_CONFIG_VALUE_0=" + header,
+	}, nil
+}
+
+func (s *workspaceStore) fetchMirrorLocked(ctx context.Context) error {
+	cfg := s.config.Worktree
+	remote := cfg.RemoteURL
+	if remote == "" {
+		remote = "origin"
+	}
+	env, err := s.worktreeFetchEnv()
+	if err != nil {
+		return err
+	}
+	fctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	refspec := "+refs/heads/" + s.config.Base + ":refs/remotes/origin/" + s.config.Base
+	cmd := gitCmd(fctx, env, "--git-dir="+cfg.Mirror, "fetch", "--prune", "--no-tags", "--", remote, refspec)
+	var stderr capture
+	stderr.limit = 4 << 10
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return errors.New("cannot fetch base branch from remote")
+	}
+	return nil
+}
+
+func (s *workspaceStore) resolveMirrorBaseSHA(ctx context.Context) (string, error) {
+	cfg := s.config.Worktree
+	for _, ref := range []string{"refs/remotes/origin/" + s.config.Base + "^{commit}", "refs/heads/" + s.config.Base + "^{commit}"} {
+		out, err := gitCmd(ctx, nil, "--git-dir="+cfg.Mirror, "rev-parse", "--verify", "--quiet", ref).Output()
+		if err == nil {
+			sha := strings.TrimSpace(string(out))
+			if commitPattern.MatchString(sha) {
+				return sha, nil
+			}
+		}
+	}
+	return "", errors.New("cannot resolve base commit in worktree mirror")
+}
+
+func (s *workspaceStore) worktreePreflight(ctx context.Context) (map[string]any, error) {
+	s.gitMu.Lock()
+	defer s.gitMu.Unlock()
+	cfg := s.config.Worktree
+	if cfg.FetchBeforeOpen {
+		if err := s.fetchMirrorLocked(ctx); err != nil {
+			return nil, err
+		}
+	}
+	sha, err := s.resolveMirrorBaseSHA(ctx)
+	if err != nil {
+		return nil, err
+	}
+	target := sha
+	if dir := s.config.editableDirectory(); dir != "" {
+		target = sha + ":" + dir
+	}
+	out, err := gitCmd(ctx, nil, "--git-dir="+cfg.Mirror, "ls-tree", "-r", "--name-only", "-z", target).Output()
+	if err != nil {
+		return nil, errors.New("cannot list files in base commit")
+	}
+	count := 0
+	for item := range bytes.SplitSeq(out, []byte{0}) {
+		if len(item) > 0 {
+			count++
+		}
+	}
+	return map[string]any{
+		"repository":      s.config.Repository,
+		"base":            s.config.Base,
+		"sourceDirectory": s.config.SourceDirectory,
+		"sha":             sha,
+		"files":           count,
+		"mode":            "worktree",
+	}, nil
+}
+
+func (s *workspaceStore) worktreeOpen(ctx context.Context, scope, sha string) (string, error) {
+	s.gitMu.Lock()
+	defer s.gitMu.Unlock()
+	cfg := s.config.Worktree
+	if cfg.FetchBeforeOpen {
+		if err := s.fetchMirrorLocked(ctx); err != nil {
+			return "", err
+		}
+	}
+	base, err := s.resolveMirrorBaseSHA(ctx)
+	if err != nil {
+		return "", err
+	}
+	if base != sha {
+		return "", errors.New("base commit changed. Run workspace_preflight again")
+	}
+	var treeRef string
+	if dir := s.config.editableDirectory(); dir != "" {
+		treeRef = sha + ":" + dir
+		kindOut, kerr := gitCmd(ctx, nil, "--git-dir="+cfg.Mirror, "cat-file", "-t", treeRef).Output()
+		if kerr != nil || strings.TrimSpace(string(kindOut)) != "tree" {
+			return "", errors.New("configured sourceDirectory is not a directory in base commit")
+		}
+	} else {
+		treeRef = sha + "^{tree}"
+	}
+	treeOut, err := gitCmd(ctx, nil, "--git-dir="+cfg.Mirror, "rev-parse", "--verify", "--quiet", treeRef).Output()
+	if err != nil {
+		return "", errors.New("cannot resolve tree for base commit")
+	}
+	treeSHA := strings.TrimSpace(string(treeOut))
+	if !commitPattern.MatchString(treeSHA) {
+		return "", errors.New("invalid base tree SHA")
+	}
+	wtDir := s.worktreePath(scope)
+	s.removeWorktreeLocked(scope, wtDir)
+	cmd := gitCmd(ctx, nil, "--git-dir="+cfg.Mirror, "worktree", "add", "--detach", "--force", wtDir, sha)
+	if err := cmd.Run(); err != nil {
+		return "", errors.New("cannot create git worktree")
+	}
+	// Make the worktree root readable by uid 65532 inside the read-only bind
+	// mount while keeping the parent workspace storage directory mode 0700.
+	if err := os.Chmod(wtDir, 0o755); err != nil { //nolint:gosec // G302: container guest uid 65532 needs traverse/read access inside the 0700 parent.
+		s.removeWorktreeLocked(scope, wtDir)
+		return "", errors.New("cannot prepare worktree permissions")
+	}
+	return treeSHA, nil
+}
+
+func (s *workspaceStore) worktreeRemove(scope string) {
+	if s.config.Worktree == nil || !scopePattern.MatchString(scope) {
+		return
+	}
+	s.gitMu.Lock()
+	defer s.gitMu.Unlock()
+	s.removeWorktreeLocked(scope, s.worktreePath(scope))
+}
+
+func (s *workspaceStore) removeWorktreeLocked(scope, wtDir string) {
+	mirror := s.config.Worktree.Mirror
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_ = gitCmd(ctx, nil, "--git-dir="+mirror, "worktree", "remove", "--force", wtDir).Run()
+	_ = s.disk.RemoveAll("wt-" + scope)
+	_ = gitCmd(ctx, nil, "--git-dir="+mirror, "worktree", "prune").Run()
+}
+
+func checkRegularNoSymlink(root *os.Root, relPath string) (fs.FileInfo, error) {
+	for dir := path.Dir(relPath); dir != "."; dir = path.Dir(dir) {
+		info, err := root.Lstat(dir)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, errors.New("path traverses a non-directory entry")
+		}
+	}
+	info, err := root.Lstat(relPath)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("path is not a regular file")
+	}
+	return info, nil
+}
+
+func readRegularNoSymlink(wtDir, relPath string) ([]byte, fs.FileInfo, error) {
+	root, err := os.OpenRoot(wtDir)
+	if err != nil {
+		return nil, nil, errors.New("worktree unavailable")
+	}
+	defer root.Close()
+	info, err := checkRegularNoSymlink(root, relPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	if info.Size() > agentgithub.MaxFileBytes {
+		return nil, nil, errors.New("file exceeds maximum readable size")
+	}
+	data, err := root.ReadFile(relPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	return data, info, nil
+}
+
+func (s *workspaceStore) worktreeListFiles(ctx context.Context, wtDir string) ([]string, error) {
+	trackedOut, err := gitCmd(ctx, nil, "-C", wtDir, "ls-files", "-z").Output()
+	if err != nil {
+		return nil, errors.New("cannot list worktree files")
+	}
+	deletedOut, err := gitCmd(ctx, nil, "-C", wtDir, "ls-files", "-z", "--deleted").Output()
+	if err != nil {
+		return nil, errors.New("cannot list deleted worktree files")
+	}
+	otherOut, err := gitCmd(ctx, nil, "-C", wtDir, "ls-files", "-z", "--others").Output()
+	if err != nil {
+		return nil, errors.New("cannot list untracked worktree files")
+	}
+	deleted := make(map[string]bool)
+	for item := range bytes.SplitSeq(deletedOut, []byte{0}) {
+		if len(item) > 0 {
+			deleted[string(item)] = true
+		}
+	}
+	seen := make(map[string]bool)
+	dir := s.config.editableDirectory()
+	add := func(raw []byte) {
+		if len(raw) == 0 {
+			return
+		}
+		name := string(raw)
+		if deleted[name] || seen[name] || !agentgithub.ValidPath(name) {
+			return
+		}
+		if dir != "" && !strings.HasPrefix(name, dir+"/") {
+			return
+		}
+		seen[name] = true
+	}
+	for item := range bytes.SplitSeq(trackedOut, []byte{0}) {
+		add(item)
+	}
+	for item := range bytes.SplitSeq(otherOut, []byte{0}) {
+		if len(item) > 0 {
+			delete(deleted, string(item))
+		}
+		add(item)
+	}
+	names := make([]string, 0, len(seen))
+	for name := range seen {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+func (s *workspaceStore) worktreeRead(ctx context.Context, scope string, a workspaceArgs) (any, error) {
+	wtDir := s.worktreePath(scope)
+	if a.Path == "" {
+		if a.StartLine != 0 || a.EndLine != 0 {
+			return nil, errors.New("startLine and endLine require a file path")
+		}
+		names, err := s.worktreeListFiles(ctx, wtDir)
+		if err != nil {
+			return nil, err
+		}
+		if a.Glob != "" {
+			filtered := names[:0]
+			for _, n := range names {
+				ok, err := matchWorkspaceGlob(n, a.Glob)
+				if err != nil {
+					return nil, err
+				}
+				if ok {
+					filtered = append(filtered, n)
+				}
+			}
+			names = filtered
+		}
+		return page(strings.Join(names, "\n"), a.Offset)
+	}
+	if a.Glob != "" {
+		return nil, errors.New("glob applies only when path is omitted")
+	}
+	if !agentgithub.ValidPath(a.Path) {
+		return nil, errors.New("unsafe workspace path")
+	}
+	if dir := s.config.editableDirectory(); dir != "" && !strings.HasPrefix(a.Path, dir+"/") {
+		return nil, errors.New("path outside configured directory")
+	}
+	data, _, err := readRegularNoSymlink(wtDir, a.Path)
+	if err != nil || !agentgithub.TextFile(data) {
+		return nil, errors.New("file missing, oversized, symlink or not UTF-8 text")
+	}
+	if a.StartLine != 0 || a.EndLine != 0 {
+		if a.Offset != 0 {
+			return nil, errors.New("cannot combine offset with line numbers")
+		}
+		return pageLineRange(string(data), a.StartLine, a.EndLine)
+	}
+	return page(string(data), a.Offset)
+}
+
+func (s *workspaceStore) worktreeSearch(ctx context.Context, scope string, a workspaceArgs) (any, error) {
+	if !bounded(a.Query, 512) || strings.ContainsAny(a.Query, "\r\n") || (a.Path != "" && !agentgithub.ValidPath(a.Path)) {
+		return nil, errors.New("supply a single-line literal query up to 512 bytes")
+	}
+	dir := s.config.editableDirectory()
+	if dir != "" && a.Path != "" && a.Path != dir && !strings.HasPrefix(a.Path, dir+"/") {
+		return nil, errors.New("path outside configured directory")
+	}
+	wtDir := s.worktreePath(scope)
+	args := []string{"-C", wtDir, "grep", "-n", "-I", "-F", "--no-color", "-z", "-e", a.Query}
+	pathspec := ""
+	switch {
+	case a.Path != "":
+		pathspec = a.Path
+	case dir != "":
+		pathspec = dir
+	}
+	if pathspec != "" {
+		args = append(args, "--", pathspec)
+	}
+	cmd := gitCmd(ctx, nil, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &limitedBuffer{buf: &stdout, limit: maxWorktreeSearchBytes}
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || stderr.Len() != 0 {
+			return nil, errors.New("workspace search failed")
+		}
+	}
+
+	matches := make([]string, 0)
+	totalBytes := 0
+	addMatch := func(line string) bool {
+		if totalBytes+len(line)+1 > maxWorktreeSearchBytes {
+			return false
+		}
+		matches = append(matches, line)
+		totalBytes += len(line) + 1
+		return true
+	}
+	keepPath := func(name string) (bool, error) {
+		if !agentgithub.ValidPath(name) {
+			return false, nil
+		}
+		if dir != "" && !strings.HasPrefix(name, dir+"/") {
+			return false, nil
+		}
+		if a.Path != "" && name != a.Path && !strings.HasPrefix(name, a.Path+"/") {
+			return false, nil
+		}
+		if a.Glob != "" {
+			return matchWorkspaceGlob(name, a.Glob)
+		}
+		return true, nil
+	}
+
+	for rawLine := range bytes.SplitSeq(stdout.Bytes(), []byte{'\n'}) {
+		if len(rawLine) == 0 {
+			continue
+		}
+		nameRaw, rest, ok := bytes.Cut(rawLine, []byte{0})
+		if !ok {
+			continue
+		}
+		numRaw, textRaw, ok := bytes.Cut(rest, []byte{0})
+		if !ok {
+			continue
+		}
+		name := string(nameRaw)
+		keep, err := keepPath(name)
+		if err != nil {
+			return nil, err
+		}
+		if !keep {
+			continue
+		}
+		if !addMatch(fmt.Sprintf("%s:%s:%s", name, string(numRaw), string(textRaw))) {
+			break
+		}
+	}
+
+	// Include newly created untracked files that `git grep` does not scan.
+	otherOut, oerr := gitCmd(ctx, nil, "-C", wtDir, "ls-files", "-z", "--others").Output()
+	if oerr == nil && totalBytes < maxWorktreeSearchBytes {
+		for item := range bytes.SplitSeq(otherOut, []byte{0}) {
+			if len(item) == 0 {
+				continue
+			}
+			name := string(item)
+			keep, err := keepPath(name)
+			if err != nil {
+				return nil, err
+			}
+			if !keep {
+				continue
+			}
+			data, _, err := readRegularNoSymlink(wtDir, name)
+			if err != nil || !agentgithub.TextFile(data) || len(data) == 0 {
+				continue
+			}
+			lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+			full := false
+			for i, line := range lines {
+				if strings.Contains(line, a.Query) {
+					if !addMatch(fmt.Sprintf("%s:%d:%s", name, i+1, line)) {
+						full = true
+						break
+					}
+				}
+			}
+			if full {
+				break
+			}
+		}
+	}
+	slices.Sort(matches)
+	return page(strings.Join(matches, "\n"), a.Offset)
+}
+
+func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *workspace, a workspaceArgs) error {
+	if w.Edits >= maxEdits || !agentgithub.ValidEditablePath(a.Path) {
+		return errors.New("edit limit reached or invalid relative file path")
+	}
+	if dir := s.config.editableDirectory(); dir != "" && !strings.HasPrefix(a.Path, dir+"/") {
+		return errors.New("edit outside configured directory")
+	}
+	root, err := os.OpenRoot(s.worktreePath(scope))
+	if err != nil {
+		return errors.New("worktree unavailable")
+	}
+	defer root.Close()
+	for parent := path.Dir(a.Path); parent != "."; parent = path.Dir(parent) {
+		info, lerr := root.Lstat(parent)
+		if errors.Is(lerr, fs.ErrNotExist) {
+			continue
+		}
+		if lerr != nil || !info.IsDir() {
+			return errors.New("edit path traverses a non-directory entry")
+		}
+	}
+	existing, statErr := root.Lstat(a.Path)
+	exists := statErr == nil
+	if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
+		return errors.New("cannot inspect target file")
+	}
+	if exists && !existing.Mode().IsRegular() {
+		return errors.New("cannot edit symlink or non-regular file")
+	}
+	var prevData []byte
+	var mode fs.FileMode = 0o644
+	if exists {
+		if existing.Size() > agentgithub.MaxFileBytes {
+			return errors.New("file exceeds maximum editable size")
+		}
+		var rerr error
+		prevData, rerr = root.ReadFile(a.Path)
+		if rerr != nil || !agentgithub.TextFile(prevData) {
+			return errors.New("only UTF-8 text can be changed")
+		}
+		if existing.Mode()&0o111 != 0 {
+			mode = 0o755
+		}
+	}
+	// The files and the checkpoint live separately. A crash or partial write
+	// must leave the persisted task unverified before any filesystem mutation.
+	beginEdit := func() error {
+		w.invalidate()
+		if w.EditedPaths == nil {
+			w.EditedPaths = make(map[string]bool)
+		}
+		w.EditedPaths[a.Path] = true
+		w.Edits++
+		w.Revision++
+		w.Phase = "edit interrupted"
+		return s.save(scope, w)
+	}
+	if a.Delete {
+		if !exists || a.Content != nil || a.Replace != nil || a.Executable != nil {
+			return errors.New("delete requires an existing path alone")
+		}
+		if err := beginEdit(); err != nil {
+			return err
+		}
+		if err := root.Remove(a.Path); err != nil {
+			return errors.New("cannot remove file")
+		}
+	} else {
+		if a.Content == nil || len(*a.Content) > maxScript || !agentgithub.TextFile([]byte(*a.Content)) {
+			return errors.New("supply up to 64 KiB of text")
+		}
+		next := []byte(*a.Content)
+		if a.Replace != nil {
+			old := []byte(*a.Replace)
+			if !exists || len(old) == 0 || !bytes.Contains(prevData, old) || bytes.Index(prevData, old) != bytes.LastIndex(prevData, old) {
+				return errors.New("replace must occur exactly once")
+			}
+			next = bytes.Replace(prevData, old, next, 1)
+		}
+		if len(next) > agentgithub.MaxFileBytes {
+			return errors.New("edited file exceeds maximum size")
+		}
+		if a.Executable != nil {
+			if *a.Executable {
+				mode = 0o755
+			} else {
+				mode = 0o644
+			}
+		}
+		if !exists {
+			if err := checkNewWorktreePath(ctx, s.worktreePath(scope), a.Path); err != nil {
+				return err
+			}
+		}
+		if err := beginEdit(); err != nil {
+			return err
+		}
+		if parent := path.Dir(a.Path); parent != "." {
+			if err := root.MkdirAll(parent, 0o755); err != nil {
+				return errors.New("cannot create parent directory")
+			}
+		}
+		f, err := root.OpenFile(a.Path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+		if err != nil {
+			return errors.New("cannot write file")
+		}
+		_, werr := f.Write(next)
+		cerr := f.Chmod(mode)
+		ferr := f.Close()
+		if werr != nil || cerr != nil || ferr != nil {
+			return errors.New("cannot commit edited file")
+		}
+	}
+	w.Phase = "edited"
+	return nil
+}
+
+// An uninitialized submodule is an empty directory. Git will silently
+// omit new files below its gitlink, even when listing ignored files.
+func checkNewWorktreePath(ctx context.Context, wtDir, name string) error {
+	top, _, nested := strings.Cut(name, "/")
+	if !nested {
+		return nil
+	}
+	out, err := gitCmd(ctx, nil, "-C", wtDir, "--literal-pathspecs", "ls-files", "-z", "--stage", "--", top).Output()
+	if err != nil {
+		return errors.New("cannot inspect worktree parents")
+	}
+	for entry := range bytes.SplitSeq(out, []byte{0}) {
+		meta, parent, ok := bytes.Cut(entry, []byte{'\t'})
+		if ok && bytes.HasPrefix(meta, []byte("160000 ")) && strings.HasPrefix(name, string(parent)+"/") {
+			return errors.New("cannot edit inside a submodule")
+		}
+	}
+	return nil
+}
+
+// Bind verification to the pinned tree, contents, modes and deletions.
+// Checkpoints and diagnostic commands may advance the revision independently.
+func worktreeDigest(d agentgithub.Delta) string {
+	d.Revision, d.Verified, d.OutputDigest = 0, false, ""
+	raw, _ := json.Marshal(d)
+	return digest(raw)
+}
+
+func (s *workspaceStore) checkWorktree(ctx context.Context, scope string, w *workspace, background bool) (result, error) {
+	before, err := s.worktreeDelta(ctx, scope, w)
+	if err != nil {
+		return result{}, err
+	}
+	proof := worktreeDigest(before)
+	out, err := s.runWorktree(ctx, s.worktreePath(scope), s.config.Check, background)
+	if err != nil || out.ExitCode != 0 {
+		return out, err
+	}
+	after, err := s.worktreeDelta(ctx, scope, w)
+	if err != nil {
+		return result{}, err
+	}
+	if proof != worktreeDigest(after) {
+		return result{}, errors.New("worktree changed during the check. Run workspace_check again")
+	}
+	w.CheckedDelta = proof
+	return out, nil
+}
+
+// Only workspace_edit writes this private checkout. Reject unexpected
+// inputs, including ignored ones, instead of publishing files supplied by
+// some other process. Git's idea of a clean file is not the converse: text
+// normalization and core.filemode can hide edits visible to the guest.
+func worktreeBaseModes(ctx context.Context, wtDir string, w *workspace) (map[string]string, error) {
+	for _, args := range [][]string{
+		{"-C", wtDir, "diff", "--name-only", "-z", "--no-renames", w.SHA},
+		{"-C", wtDir, "ls-files", "-z", "--others"},
+	} {
+		out, err := gitCmd(ctx, nil, args...).Output()
+		if err != nil {
+			return nil, errors.New("cannot inspect worktree changes")
+		}
+		for name := range bytes.SplitSeq(out, []byte{0}) {
+			if len(name) != 0 && !w.EditedPaths[string(name)] {
+				return nil, errors.New("unrecorded worktree change. Close and reopen the workspace")
+			}
+		}
+	}
+	if len(w.EditedPaths) == 0 {
+		return nil, nil
+	}
+	args := []string{"-C", wtDir, "--literal-pathspecs", "ls-tree", "-z", w.SHA, "--"}
+	args = slices.AppendSeq(args, maps.Keys(w.EditedPaths))
+	out, err := gitCmd(ctx, nil, args...).Output()
+	if err != nil {
+		return nil, errors.New("cannot inspect original worktree entries")
+	}
+	modes := make(map[string]string)
+	for row := range bytes.SplitSeq(out, []byte{0}) {
+		if len(row) == 0 {
+			continue
+		}
+		meta, name, ok := bytes.Cut(row, []byte{'\t'})
+		mode, _, _ := strings.Cut(string(meta), " ")
+		if !ok || !w.EditedPaths[string(name)] || (mode != "100644" && mode != "100755") {
+			return nil, errors.New("workspaces accept regular files only")
+		}
+		modes[string(name)] = mode
+	}
+	return modes, nil
+}
+
+func (s *workspaceStore) worktreeDelta(ctx context.Context, scope string, w *workspace) (agentgithub.Delta, error) {
+	wtDir := s.worktreePath(scope)
+	mirror := s.config.Worktree.Mirror
+	dir := s.config.editableDirectory()
+	d := agentgithub.Delta{
+		Repository:      s.config.Repository,
+		Base:            s.config.Base,
+		SHA:             w.SHA,
+		Task:            w.Task,
+		Revision:        w.Revision,
+		Verified:        w.Verified,
+		OutputDigest:    w.OutputDigest,
+		OriginalTreeSHA: w.RootTreeSHA,
+	}
+
+	modes, err := worktreeBaseModes(ctx, wtDir, w)
+	if err != nil {
+		return agentgithub.Delta{}, err
+	}
+	for name := range w.EditedPaths {
+		if !agentgithub.ValidEditablePath(name) || (dir != "" && !strings.HasPrefix(name, dir+"/")) {
+			return agentgithub.Delta{}, errors.New("change outside editable scope")
+		}
+		var orig agentgithub.File
+		mode, had := modes[name]
+		if had {
+			data, err := gitCmd(ctx, nil, "--git-dir="+mirror, "cat-file", "blob", w.SHA+":"+name).Output()
+			if err != nil || len(data) > agentgithub.MaxFileBytes || !agentgithub.TextFile(data) {
+				return agentgithub.Delta{}, errors.New("cannot read original text file from mirror")
+			}
+			orig = agentgithub.File{Data: data, Executable: mode == "100755"}
+		}
+		data, info, err := readRegularNoSymlink(wtDir, name)
+		deleted := errors.Is(err, fs.ErrNotExist)
+		if !deleted && (err != nil || !agentgithub.TextFile(data)) {
+			return agentgithub.Delta{}, errors.New("changed entry must be a regular text file within size limits")
+		}
+		if deleted && !had {
+			continue // Added and then deleted in the same draft.
+		}
+		after := agentgithub.File{Data: data, Executable: !deleted && info.Mode()&0o111 != 0}
+		if !deleted && had && orig.Executable == after.Executable && bytes.Equal(orig.Data, after.Data) {
+			continue
+		}
+		if had {
+			if d.OriginalChanged == nil {
+				d.OriginalChanged = agentgithub.Files{}
+			}
+			d.OriginalChanged[name] = orig
+		}
+		if deleted {
+			d.Deleted = append(d.Deleted, name)
+			continue
+		}
+		if d.Changed == nil {
+			d.Changed = agentgithub.Files{}
+		}
+		d.Changed[name] = after
+	}
+	if err := agentgithub.Validate(d.OriginalChanged); err != nil {
+		return agentgithub.Delta{}, err
+	}
+	if err := agentgithub.Validate(d.Changed); err != nil {
+		return agentgithub.Delta{}, err
+	}
+	slices.Sort(d.Deleted)
+	if w.Verified && w.CheckedDelta != worktreeDigest(d) {
+		return agentgithub.Delta{}, errors.New("worktree changed since verification. Run workspace_check again")
+	}
+	return d, nil
+}
+
+func worktreeDockerArgs(image, name, wtDir string, cfg *worktreeConfig, timeoutSec int, command string) []string {
+	return []string{
+		"run", "--rm", "--pull=never", "--name", name,
+		"--network=none", "--read-only", "--no-healthcheck",
+		"--cap-drop=ALL", "--security-opt=no-new-privileges",
+		"--user=65532:65532",
+		"--cpus=" + cfg.cpus(),
+		"--memory=" + cfg.memory(),
+		"--memory-swap=" + cfg.memory(),
+		"--pids-limit=" + strconv.Itoa(cfg.pidsLimit()),
+		"--log-driver=none",
+		"--mount", "type=bind,src=" + wtDir + ",dst=/workspace,readonly",
+		"--mount", "type=bind,src=/dev/null,dst=/workspace/.git,readonly",
+		"--tmpfs=/tmp:rw,exec,nosuid,nodev,size=512m",
+		"--mount", "type=tmpfs,dst=/var/cache/substrate,tmpfs-size=512m",
+		"--workdir=/workspace",
+		"--env=HOME=/var/cache/substrate",
+		"--env=GOCACHE=/var/cache/substrate/go-build",
+		"--env=TMPDIR=/tmp",
+		"--env=GOPROXY=off",
+		"--env=GOTOOLCHAIN=local",
+		"--env=HTTP_PROXY=", "--env=HTTPS_PROXY=", "--env=ALL_PROXY=", "--env=NO_PROXY=", "--env=FTP_PROXY=",
+		"--env=http_proxy=", "--env=https_proxy=", "--env=all_proxy=", "--env=no_proxy=", "--env=ftp_proxy=",
+		"--entrypoint=/usr/bin/timeout", image, "-s", "KILL", strconv.Itoa(timeoutSec), "/bin/sh", "-ec", command,
+	}
+}
+
+func (s *workspaceStore) execWorktreeDocker(ctx context.Context, wtDir, command string, background bool) (result, error) {
+	if !imageID.MatchString(s.image) {
+		return result{}, errors.New("sandbox requires a local image ID")
+	}
+	cfg := s.config.Worktree
+	timeoutSec := cfg.foregroundTimeout()
+	if background {
+		timeoutSec = cfg.backgroundTimeout()
+	}
+	rctx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second+5*time.Second)
+	defer cancel()
+	name := "substrate-wt-" + strings.ToLower(rand.Text())
+	cidDir, err := os.MkdirTemp("", "substrate-cid-*")
+	if err != nil {
+		return result{}, errors.New("sandbox unavailable, check the worker runtime and local image")
+	}
+	defer func() { _ = os.RemoveAll(cidDir) }()
+	cidFile := filepath.Join(cidDir, "cid")
+	args := worktreeDockerArgs(s.image, name, wtDir, cfg, timeoutSec, command)
+	dockerArgs := make([]string, 0, len(args)+1)
+	dockerArgs = append(dockerArgs, args[0], "--cidfile="+cidFile)
+	dockerArgs = append(dockerArgs, args[1:]...)
+	cmd := exec.CommandContext(rctx, "docker", dockerArgs...)
+	cmd.Env = dockerEnv()
+	output := capture{limit: agentguest.MaxOutput}
+	cmd.Stdout, cmd.Stderr = &output, &output
+	cmd.WaitDelay = time.Second
+	err = cmd.Run()
+	if rctx.Err() != nil {
+		cleanup, done := context.WithTimeout(context.Background(), 5*time.Second)
+		defer done()
+		remove := exec.CommandContext(cleanup, "docker", "rm", "--force", "--volumes", name)
+		remove.Env = dockerEnv()
+		_ = remove.Run()
+		return result{}, rctx.Err()
+	}
+	var exit *exec.ExitError
+	if err != nil {
+		if !errors.As(err, &exit) || exit.ExitCode() < 0 {
+			return result{}, errors.New("sandbox unavailable, check the worker runtime and local image")
+		}
+		if exit.ExitCode() == 125 {
+			cid, cidErr := os.ReadFile(cidFile)
+			if cidErr != nil || isDockerDaemonFailure(cid, output.bytes) {
+				return result{}, errors.New("sandbox unavailable, check the worker runtime and local image")
+			}
+		}
+	}
+	return result{
+		ExitCode: cmd.ProcessState.ExitCode(), Output: strings.ToValidUTF8(string(output.bytes), "?"), Truncated: output.truncated,
+	}, nil
+}
+
+type limitedBuffer struct {
+	buf   *bytes.Buffer
+	limit int
+}
+
+func (l *limitedBuffer) Write(p []byte) (int, error) {
+	rem := l.limit - l.buf.Len()
+	if rem > 0 {
+		if len(p) > rem {
+			_, _ = l.buf.Write(p[:rem])
+		} else {
+			_, _ = l.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+var _ io.Writer = (*limitedBuffer)(nil)

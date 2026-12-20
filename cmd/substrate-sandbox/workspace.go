@@ -29,20 +29,21 @@ import (
 	"github.com/geoah/substrate/internal/strictjson"
 )
 
-// A worker serves one configured repository. Files are data in a snapshot,
-// never a host checkout. Only the broker has a network and credentials.
+// A worker serves one configured repository. Only the broker has
+// network access, Git metadata and credentials.
 type project struct {
-	Actor               *actorConfig `json:"agentSubstrate,omitempty"`
-	Directory           string       `json:"directory"`
-	SourceDirectory     string       `json:"sourceDirectory,omitempty"`
-	Repository          string       `json:"repository"`
-	Base                string       `json:"base"`
-	TokenFile           string       `json:"tokenFile"`
-	Check               string       `json:"check"`
-	ArtifactPath        string       `json:"artifactPath,omitempty"`
-	AllowPullRequests   bool         `json:"allowPullRequests,omitempty"`
-	AllowExec           bool         `json:"allowExec,omitempty"`
-	AllowedExecPrefixes []string     `json:"allowedExecPrefixes,omitempty"`
+	Actor               *actorConfig    `json:"agentSubstrate,omitempty"`
+	Worktree            *worktreeConfig `json:"worktree,omitempty"`
+	Directory           string          `json:"directory"`
+	SourceDirectory     string          `json:"sourceDirectory,omitempty"`
+	Repository          string          `json:"repository"`
+	Base                string          `json:"base"`
+	TokenFile           string          `json:"tokenFile"`
+	Check               string          `json:"check"`
+	ArtifactPath        string          `json:"artifactPath,omitempty"`
+	AllowPullRequests   bool            `json:"allowPullRequests,omitempty"`
+	AllowExec           bool            `json:"allowExec,omitempty"`
+	AllowedExecPrefixes []string        `json:"allowedExecPrefixes,omitempty"`
 }
 
 type source interface {
@@ -65,18 +66,20 @@ func (p project) editableDirectory() string {
 }
 
 type workspaceStore struct {
-	mu        sync.Mutex
-	sweepMu   sync.Mutex
-	config    project
-	image     string
-	disk      *os.Root
-	github    source
-	actors    actorDriver
-	pending   *pendingCheck
-	inFlight  map[string]bool
-	actorBusy bool
-	run       func(context.Context, string, agentgithub.Files, string, string) (result, []byte, error)
-	now       func() time.Time
+	mu          sync.Mutex
+	sweepMu     sync.Mutex
+	gitMu       sync.Mutex
+	config      project
+	image       string
+	disk        *os.Root
+	github      source
+	actors      actorDriver
+	pending     *pendingCheck
+	inFlight    map[string]bool
+	actorBusy   bool
+	run         func(context.Context, string, agentgithub.Files, string, string) (result, []byte, error)
+	runWorktree func(context.Context, string, string, bool) (result, error)
+	now         func() time.Time
 }
 
 func (s *workspaceStore) setInFlight(scope string, busy bool) {
@@ -126,12 +129,23 @@ func openWorkspaces(path, image string) (*workspaceStore, error) {
 		return nil, errors.New("configure an absolute workspace directory, check command, pinned image and valid optional artifact path")
 	}
 	var github source
-	if cfg.Actor != nil {
+	switch {
+	case cfg.Worktree != nil:
+		if err := cfg.Worktree.validate(cfg, image); err != nil {
+			return nil, err
+		}
+		if !cfg.Worktree.BrokerPublish {
+			github, err = agentgithub.New(cfg.Repository, cfg.Base, cfg.TokenFile)
+			if err != nil {
+				return nil, err
+			}
+		}
+	case cfg.Actor != nil:
 		if err := cfg.Actor.validate(cfg); err != nil {
 			return nil, err
 		}
 		image = cfg.Actor.Image
-	} else {
+	default:
 		github, err = agentgithub.New(cfg.Repository, cfg.Base, cfg.TokenFile)
 		if err != nil {
 			return nil, err
@@ -153,6 +167,9 @@ func openWorkspaces(path, image string) (*workspaceStore, error) {
 		inFlight: make(map[string]bool),
 		run:      runSnapshot,
 		now:      func() time.Time { return time.Now().UTC() },
+	}
+	if cfg.Worktree != nil {
+		s.runWorktree = s.execWorktreeDocker
 	}
 	if cfg.Actor != nil {
 		s.actors = cfg.Actor
@@ -187,7 +204,9 @@ type checkpoint struct {
 type workspace struct {
 	checkpoint
 	Project           string
-	RootTreeSHA       string `json:"rootTreeSHA,omitempty"`
+	CheckedDelta      string          `json:"checkedDelta,omitempty"`
+	EditedPaths       map[string]bool `json:"editedPaths,omitempty"`
+	RootTreeSHA       string          `json:"rootTreeSHA,omitempty"`
 	Original          agentgithub.Files
 	Files             agentgithub.Files
 	Build             []byte
@@ -218,9 +237,33 @@ func projectDigest(p project, image string) string {
 func (s *workspaceStore) load(scope string) (*workspace, error) {
 	w, expired, err := s.loadUnlockedCheck(scope)
 	if expired {
-		s.reconcileActor(scope, "")
+		s.reconcileScope(scope)
 	}
 	return w, err
+}
+
+func (s *workspaceStore) reconcileScope(scope string) {
+	if s.config.Actor != nil {
+		s.reconcileActor(scope, "")
+	}
+	if s.config.Worktree != nil {
+		s.worktreeRemove(scope)
+	}
+}
+
+func (s *workspaceStore) brokerPublish() bool {
+	return s.config.Actor != nil || (s.config.Worktree != nil && s.config.Worktree.BrokerPublish)
+}
+
+func (s *workspaceStore) supportsBackground() bool {
+	return (s.config.Actor != nil && s.config.Actor.Stateful) || s.config.Worktree != nil
+}
+
+func (s *workspaceStore) backgroundTimeout() time.Duration {
+	if s.config.Worktree != nil {
+		return time.Duration(s.config.Worktree.backgroundTimeout()) * time.Second
+	}
+	return agentguest.BackgroundTimeout
 }
 
 func (s *workspaceStore) loadUnlockedCheck(scope string) (*workspace, bool, error) {
@@ -363,6 +406,9 @@ func (s *workspaceStore) scanDiskLocked() (int, []actorCandidate, error) {
 		if scope, ok := strings.CutSuffix(entry.Name(), ".actor"); ok && scopePattern.MatchString(scope) && !s.running(scope) && !s.inFlight[scope] {
 			orphans = append(orphans, actorCandidate{scope: scope, liveTask: live[scope]})
 		}
+		if scope, ok := strings.CutPrefix(entry.Name(), "wt-"); ok && entry.IsDir() && scopePattern.MatchString(scope) && live[scope] == "" && !s.running(scope) && !s.inFlight[scope] {
+			orphans = append(orphans, actorCandidate{scope: scope, liveTask: ""})
+		}
 	}
 	return count, orphans, nil
 }
@@ -373,6 +419,10 @@ func (s *workspaceStore) sweep() (int, error) {
 		return 0, err
 	}
 	for _, orphan := range orphans {
+		if s.config.Worktree != nil && orphan.liveTask == "" {
+			s.worktreeRemove(orphan.scope)
+			continue
+		}
 		s.reconcileActor(orphan.scope, orphan.liveTask)
 		// A failed cleanup still occupies a slot. Never allow new
 		// conversations to accumulate unbounded orphan allocations.
@@ -403,6 +453,11 @@ func (s *workspaceStore) reapLocked(locked *bool) (int, error) {
 	}
 	var dirty []actorCandidate
 	for _, c := range candidates {
+		if s.config.Worktree != nil && c.liveTask == "" {
+			s.setInFlight(c.scope, true)
+			dirty = append(dirty, c)
+			continue
+		}
 		lease, lerr := s.lease(c.scope)
 		if lerr == nil && (lease == nil || c.liveTask != "" && lease.Task == c.liveTask && lease.Project == s.projectID() && lease.Suspended) {
 			continue
@@ -425,12 +480,19 @@ func (s *workspaceStore) reapLocked(locked *bool) (int, error) {
 		}
 	}()
 	for _, c := range dirty {
+		if s.config.Worktree != nil && c.liveTask == "" {
+			s.worktreeRemove(c.scope)
+			continue
+		}
 		s.reconcileActor(c.scope, c.liveTask)
 	}
 	s.mu.Lock()
 	*locked = true
 	for _, c := range dirty {
 		s.setInFlight(c.scope, false)
+		if s.config.Worktree != nil && c.liveTask == "" {
+			continue
+		}
 		if c.liveTask == "" && s.actorState(c.scope, nil) != "unassigned" {
 			count++
 		}
@@ -482,7 +544,9 @@ func (s *workspaceStore) openLocked(ctx context.Context, a workspaceArgs, w *wor
 		Project:    s.projectID(),
 	}
 	var files agentgithub.Files
-	if cfg := s.config.Actor; cfg != nil {
+	switch {
+	case s.config.Actor != nil:
+		cfg := s.config.Actor
 		if a.SHA != cfg.SHA {
 			return nil, errors.New("use the pinned SHA from workspace_status")
 		}
@@ -498,7 +562,18 @@ func (s *workspaceStore) openLocked(ctx context.Context, a workspaceArgs, w *wor
 		}
 		files = reply.Files
 		w.RootTreeSHA = reply.TreeSHA
-	} else {
+	case s.config.Worktree != nil:
+		*locked = false
+		s.mu.Unlock()
+		treeSHA, openErr := s.worktreeOpen(ctx, a.Scope, a.SHA)
+		s.mu.Lock()
+		*locked = true
+		if openErr != nil {
+			return nil, openErr
+		}
+		w.RootTreeSHA = treeSHA
+		return w.checkpoint, s.save(a.Scope, w)
+	default:
 		*locked = false
 		s.mu.Unlock()
 		files, err = s.github.Fetch(ctx, a.SHA, s.config.editableDirectory())
@@ -540,14 +615,15 @@ func (w *workspace) invalidate() {
 	w.Build = nil
 	w.Artifact = ""
 	w.OutputDigest = ""
+	w.CheckedDelta = ""
 }
 
 func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *workspace, locked *bool) (any, error) {
 	if a.Command != s.config.Check || a.Image != s.image {
 		return nil, errors.New("command and image must exactly match workspace_status")
 	}
-	if a.Background && (s.config.Actor == nil || !s.config.Actor.Stateful) {
-		return nil, errors.New("background checks require a stateful actor")
+	if a.Background && !s.supportsBackground() {
+		return nil, errors.New("background checks require a stateful actor or worktree worker")
 	}
 	cbURL, cbToken, err := validWatchCallback(a.Background, a.CallbackURL, a.CallbackToken)
 	if err != nil {
@@ -564,7 +640,7 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 		return nil, err
 	}
 	if a.Background {
-		limit := min(agentguest.BackgroundTimeout+time.Minute, w.ExpiresAt.Sub(s.now()))
+		limit := min(s.backgroundTimeout()+time.Minute, w.ExpiresAt.Sub(s.now()))
 		run, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
 		job := &pendingCheck{scope: a.Scope, cancel: cancel, done: make(chan struct{}), callbackURL: cbURL, callbackToken: cbToken}
 		s.pending = job
@@ -573,7 +649,8 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 	}
 	var out result
 	var build []byte
-	if cfg := s.config.Actor; cfg != nil {
+	switch {
+	case s.config.Actor != nil:
 		s.actorBusy = true
 		*locked = false
 		s.mu.Unlock()
@@ -585,7 +662,13 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 			return nil, runErr
 		}
 		out = result{ExitCode: reply.ExitCode, Output: reply.Output, Truncated: reply.Truncated}
-	} else {
+	case s.config.Worktree != nil:
+		*locked = false
+		s.mu.Unlock()
+		out, err = s.checkWorktree(ctx, a.Scope, w, false)
+		s.mu.Lock()
+		*locked = true
+	default:
 		*locked = false
 		s.mu.Unlock()
 		out, build, err = s.run(ctx, s.image, w.Files, a.Command, s.config.ArtifactPath)
@@ -599,7 +682,7 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 	if expired {
 		*locked = false
 		s.mu.Unlock()
-		s.reconcileActor(a.Scope, "")
+		s.reconcileScope(a.Scope)
 		s.mu.Lock()
 		*locked = true
 		return nil, errStale
@@ -607,6 +690,7 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 	if loadErr != nil || current == nil || current.Task != w.Task || current.Revision != w.Revision || current.Project != w.Project {
 		return nil, errStale
 	}
+	current.CheckedDelta = w.CheckedDelta
 	return s.finishCheck(a.Scope, current, out, build)
 }
 
@@ -636,8 +720,8 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 	if !execAllowed(a.Command, s.config.AllowedExecPrefixes) {
 		return nil, errors.New("command does not match allowedExecPrefixes")
 	}
-	if a.Background && (s.config.Actor == nil || !s.config.Actor.Stateful) {
-		return nil, errors.New("background execution requires a stateful actor")
+	if a.Background && !s.supportsBackground() {
+		return nil, errors.New("background execution requires a stateful actor or worktree worker")
 	}
 	cbURL, cbToken, err := validWatchCallback(a.Background, a.CallbackURL, a.CallbackToken)
 	if err != nil {
@@ -653,7 +737,7 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 		return nil, err
 	}
 	if a.Background {
-		limit := min(agentguest.BackgroundTimeout+time.Minute, w.ExpiresAt.Sub(s.now()))
+		limit := min(s.backgroundTimeout()+time.Minute, w.ExpiresAt.Sub(s.now()))
 		run, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
 		job := &pendingCheck{scope: a.Scope, cancel: cancel, done: make(chan struct{}), isExec: true, command: a.Command, prevPhase: prevPhase, callbackURL: cbURL, callbackToken: cbToken}
 		s.pending = job
@@ -661,7 +745,8 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 		return map[string]any{"task": w.Task, "revision": w.Revision, "running": true}, nil
 	}
 	var out result
-	if cfg := s.config.Actor; cfg != nil {
+	switch {
+	case s.config.Actor != nil:
 		s.actorBusy = true
 		*locked = false
 		s.mu.Unlock()
@@ -673,7 +758,14 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 			return nil, runErr
 		}
 		out = result{ExitCode: reply.ExitCode, Output: reply.Output, Truncated: reply.Truncated}
-	} else {
+	case s.config.Worktree != nil:
+		wtDir := s.worktreePath(a.Scope)
+		*locked = false
+		s.mu.Unlock()
+		out, err = s.runWorktree(ctx, wtDir, a.Command, false)
+		s.mu.Lock()
+		*locked = true
+	default:
 		*locked = false
 		s.mu.Unlock()
 		out, _, err = s.run(ctx, s.image, w.Files, a.Command, "")
@@ -687,7 +779,7 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 	if expired {
 		*locked = false
 		s.mu.Unlock()
-		s.reconcileActor(a.Scope, "")
+		s.reconcileScope(a.Scope)
 		s.mu.Lock()
 		*locked = true
 		return nil, errStale
@@ -770,12 +862,24 @@ func (s *workspaceStore) cancelLocked(ctx context.Context, scope string, w *work
 func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w *workspace) {
 	defer close(job.done)
 	defer job.cancel()
-	var reply agentguest.Response
+	var out result
 	var runErr error
-	if job.isExec {
-		reply, runErr = s.runActor(ctx, job.scope, w, "", job.command, true)
+	if s.config.Worktree != nil {
+		if job.isExec {
+			out, runErr = s.runWorktree(ctx, s.worktreePath(job.scope), job.command, true)
+		} else {
+			out, runErr = s.checkWorktree(ctx, job.scope, w, true)
+		}
 	} else {
-		reply, runErr = s.runActor(ctx, job.scope, w, s.config.Check, "", true)
+		var reply agentguest.Response
+		if job.isExec {
+			reply, runErr = s.runActor(ctx, job.scope, w, "", job.command, true)
+		} else {
+			reply, runErr = s.runActor(ctx, job.scope, w, s.config.Check, "", true)
+		}
+		if runErr == nil {
+			out = result{ExitCode: reply.ExitCode, Output: reply.Output, Truncated: reply.Truncated}
+		}
 	}
 	s.mu.Lock()
 	s.pending = nil
@@ -783,7 +887,7 @@ func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w
 	current, expired, err := s.loadUnlockedCheck(job.scope)
 	if expired || err != nil || current == nil || current.Task != w.Task || current.Revision != w.Revision || current.Project != w.Project {
 		s.mu.Unlock()
-		s.reconcileActor(job.scope, "")
+		s.reconcileScope(job.scope)
 		s.mu.Lock()
 		s.setInFlight(job.scope, false)
 		s.mu.Unlock()
@@ -797,10 +901,10 @@ func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w
 		}
 		err = s.save(job.scope, current)
 	} else {
-		out := result{ExitCode: reply.ExitCode, Output: reply.Output, Truncated: reply.Truncated}
 		if job.isExec {
 			_, err = s.finishExec(job.scope, current, out, job.prevPhase)
 		} else {
+			current.CheckedDelta = w.CheckedDelta
 			_, err = s.finishCheck(job.scope, current, out, nil)
 		}
 	}
@@ -917,7 +1021,17 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 	if !s.config.AllowPullRequests || !w.Verified || !bounded(a.Title, 256) || strings.ContainsAny(a.Title, "\r\n") || !bounded(a.Body, 8192) {
 		return nil, errors.New("publication requires a verified revision, title, body, and enabled GitHub publishing")
 	}
-	review, err := s.review(w)
+	var delta agentgithub.Delta
+	var review string
+	var err error
+	if s.config.Worktree != nil {
+		delta, err = s.worktreeDelta(ctx, a.Scope, w)
+		if err == nil {
+			review, err = delta.Review()
+		}
+	} else {
+		review, err = s.review(w)
+	}
 	if err != nil || a.Review != review {
 		return nil, errors.New("review does not match the current patch and base")
 	}
@@ -934,10 +1048,12 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 	if w.PublishAttempts >= maxPublishAttempts {
 		return nil, errors.New("publication attempts exhausted. Inspect the remote branch")
 	}
-	if s.config.Actor != nil {
-		delta, err := s.patch(w).Delta(s.config.editableDirectory())
-		if err != nil {
-			return nil, err
+	if s.brokerPublish() {
+		if s.config.Worktree == nil {
+			delta, err = s.patch(w).Delta(s.config.editableDirectory())
+			if err != nil {
+				return nil, err
+			}
 		}
 		payload := map[string]any{"githubDelta": delta}
 		if w.PublishedHead != "" && w.PublishedRevision != w.Revision {
@@ -965,7 +1081,10 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 	}
 	task, sha, orig, files := w.Task, w.SHA, w.Original, w.Files
 	dir := s.config.editableDirectory()
-	patch := s.patch(w)
+	var patch agentgithub.Patch
+	if s.config.Worktree == nil {
+		patch = s.patch(w)
+	}
 	expectedHead := w.PublishedHead
 	if w.PublishedRevision == w.Revision {
 		expectedHead = ""
@@ -975,11 +1094,15 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 	s.mu.Unlock()
 	var pr agentgithub.PullRequest
 	switch {
+	case s.config.Worktree != nil && expectedHead != "":
+		pr, err = s.github.UpdateDirectoryDelta(ctx, dir, delta, expectedHead, review, a.Title)
+	case s.config.Worktree != nil:
+		pr, err = s.github.PublishDirectoryDelta(ctx, dir, delta, review, a.Title, a.Body)
 	case expectedHead != "" && dir != "":
-		var delta agentgithub.Delta
-		delta, err = patch.Delta(dir)
+		var patchDelta agentgithub.Delta
+		patchDelta, err = patch.Delta(dir)
 		if err == nil {
-			pr, err = s.github.UpdateDirectoryDelta(ctx, dir, delta, expectedHead, review, a.Title)
+			pr, err = s.github.UpdateDirectoryDelta(ctx, dir, patchDelta, expectedHead, review, a.Title)
 		}
 	case expectedHead != "":
 		pr, err = s.github.UpdatePullRequest(ctx, task, sha, expectedHead, orig, files, a.Title)
