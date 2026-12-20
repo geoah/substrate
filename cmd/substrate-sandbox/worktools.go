@@ -77,6 +77,35 @@ func workInput(required, optional string) map[string]any {
 	return input
 }
 
+// Keep the checkpoint at the top level even when the last two logs exceed
+// the normal MCP summary limit. JSON escaping can expand both 64 KiB logs
+// past the large response limit. Shorten only the returned copies then.
+func resumeStatus(status map[string]any) (any, error) {
+	raw, err := json.Marshal(status)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) <= mcp.MaxResult {
+		return status, nil
+	}
+	if len(raw) <= mcp.MaxLargeResult {
+		return mcp.LargeResult{Value: json.RawMessage(raw)}, nil
+	}
+	const limit = 16 << 10
+	for _, key := range []string{"lastCheck", "lastExec"} {
+		log, _ := status[key].(*result)
+		if log == nil || len(log.Output) <= limit {
+			continue
+		}
+		end := limit
+		for !utf8.RuneStart(log.Output[end]) {
+			end--
+		}
+		status[key] = &result{ExitCode: log.ExitCode, Output: log.Output[:end], Truncated: true}
+	}
+	return mcp.LargeResult{Value: status}, nil
+}
+
 func (s *workspaceStore) tools() []mcp.Tool {
 	var out []mcp.Tool
 	add := func(name, description, required, optional string, read bool) {
@@ -284,7 +313,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 				status["actorState"] = "running"
 			}
 		}
-		return status, nil
+		return resumeStatus(status)
 	case "workspace_open":
 		return s.openLocked(ctx, a, w, &locked)
 	}
