@@ -496,18 +496,21 @@ data:
   authority: substrate.reamde.dev
   package: core
   description: >-
-    Track work across turns in this conversation on any topic. Use list to
-    recover your recent tasks. Use save with a short stable name and a goal
-    to start one. Reuse the name to checkpoint progress or mark it complete.
-    Omitted fields stay unchanged. An optional artifact saves a result such
-    as a shopping list or draft. No environment is needed. Never include credentials.
-    Keep each field within 4096 bytes.
+    Track your own work on any topic in this conversation. For complex requests
+    use plan before starting. Give a stable name, a short goal and the full
+    ordered steps. Update the same plan as work progresses, including before
+    waits and on completion. Phase follows the steps. Set phase to cancelled
+    only to retire a plan. Use list to recover work before resuming. Use save
+    for a separate checkpoint or text artifact. Omitted checkpoint fields
+    stay unchanged. No environment is needed. Keep text fields within 4096
+    bytes. Never include credentials.
   runtime: host
   arguments:
     - name: op
       type: enum
       values:
         - list
+        - plan
         - save
       required: true
     - name: name
@@ -515,6 +518,13 @@ data:
       description: a stable name of up to 96 bytes
     - name: goal
       type: string
+    - name: steps
+      type: json
+      repeated: true
+      description: >-
+        For plan, send 1 to 20 objects (8192 bytes total) with label (200),
+        status (pending, working, waiting, blocked, done, skipped), optional
+        owner (96), detail and evidence (512 each), all text.
     - name: phase
       type: enum
       values:

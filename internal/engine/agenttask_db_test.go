@@ -8,14 +8,14 @@ import (
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
-func TestThreadTasksWithoutEnvironment(t *testing.T) {
+func openThreadTaskDataset(t *testing.T) (*dataset, *fakeLLM) {
+	t.Helper()
 	ds := openInternalDataset(t)
 	fake := newFakeLLM(t)
 	ds.mu.Lock()
 	ds.skipThreadTitles = true
 	ds.mu.Unlock()
 	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
-	const agent = shopPackage + "/buyer"
 	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: typeProvider, ID: "cataloguellm", Properties: map[string]any{
 		"wire": "openai", "baseURL": fake.srv.URL, "apiKey": "fixture",
 	}}); err != nil {
@@ -28,6 +28,13 @@ func TestThreadTasksWithoutEnvironment(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	return ds, fake
+}
+
+func TestThreadTasksWithoutEnvironment(t *testing.T) {
+	ds, fake := openThreadTaskDataset(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	const agent = shopPackage + "/buyer"
 	fake.script("writer", fakeTurn{content: "Dinner"})
 	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, shopPackage+"/writer", substrate.ChatInput{Message: "Title my menu"}, nil); err != nil {
 		t.Fatal(err)
@@ -102,5 +109,134 @@ func TestThreadTaskRespectsOfferedAlias(t *testing.T) {
 	}
 	if tool := loop.byName["threadtask"]; tool.fn == nil || tool.fn.Identity() != shopPackage+"/menu" || loop.byName["threadtask_2"].builtin != vocabulary.AgentToolThreadTask {
 		t.Fatalf("tools = %v", loop.byName)
+	}
+}
+
+func TestThreadTaskPlanLifecycle(t *testing.T) {
+	ds, fake := openThreadTaskDataset(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	call := func(args string) fakeTurn {
+		return fakeTurn{calls: []fakeCall{{"threadtask", args}}}
+	}
+	start := call(`{"op":"plan","name":"trip","goal":"Plan a day out","steps":[{"label":"Check trains","status":"working","owner":"Researcher"},{"label":"Choose lunch","status":"pending"}]}`)
+	list := call(`{"op":"list"}`)
+	const agent = shopPackage + "/buyer"
+	turn := func(thread, autonomy string, action fakeTurn) string {
+		t.Helper()
+		fake.script("cbuyer", action, fakeTurn{content: "Noted"})
+		res, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, substrate.ChatInput{Thread: thread, Message: "Plan an outing", Autonomy: autonomy}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Thread
+	}
+	thread := turn("", "auto", start)
+	var id string
+	assertPlan := func(phase, content string, count int) {
+		t.Helper()
+		rows, err := ds.liveRowsOf(ctx, vocabulary.KindLLMTask)
+		if err != nil || len(rows) != count {
+			t.Fatalf("rows = %v, %v, messages %v", rows, err, threadMessages(t, ds, thread))
+		}
+		for _, row := range rows {
+			if row.Props["operation"] != "plan" {
+				continue
+			}
+			if id == "" {
+				id = row.ID
+			}
+			if row.ID != id || propRefID(row.Props["thread"]) != thread || propRefID(row.Props["agent"]) != agent ||
+				row.Props["workspace"] != nil || row.Props["goal"] != "Plan a day out" || row.Props["phase"] != phase ||
+				!strings.Contains(toolJSON(row.Props["steps"]), content) {
+				t.Fatalf("wrong plan: %v", row)
+			}
+			return
+		}
+		t.Fatalf("missing plan: %v", rows)
+	}
+	assertPlan("active", "Researcher", 1)
+	turn(thread, "auto", call(`{"op":"save","name":"trip","goal":"Keep the timetable"}`))
+	turn(thread, "auto", call(`{"op":"plan","name":"trip","steps":[{"label":"Check trains","status":"done","evidence":"Leaves at noon"},{"label":"Choose lunch","status":"blocked","detail":"Need dietary requirements"}]}`))
+	assertPlan("blocked", "Need dietary requirements", 2)
+	// Both a direct reference condition and a reverse reference lookup
+	// must return only the plan, with the step fields the chat renders.
+	path := vocabulary.RecordPath(typeThread, thread)
+	for _, filter := range []substrate.Filter{
+		{Properties: map[string]substrate.Cond{"thread": {Eq: path}, "operation": {Eq: "plan"}}},
+		{Referencing: &substrate.Referencing{Property: "thread", Ref: path}, Properties: map[string]substrate.Cond{"operation": {Eq: "plan"}}},
+	} {
+		filter.Kinds = []string{vocabulary.KindLLMTask}
+		page, err := ds.List(ctx, substrate.Query{Filter: filter, First: 30, OrderBy: []substrate.Order{{Property: "updatedAt", Desc: true}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Records) != 1 || page.Records[0].ID != id ||
+			!strings.Contains(toolJSON(page.Records[0].Properties["steps"]), "Need dietary requirements") {
+			t.Fatalf("plan listing: %v", page.Records)
+		}
+	}
+	turn(thread, "read", list)
+	messages := toolJSON(lastRequestMessages(t, fake, "cbuyer"))
+	if !strings.Contains(messages, "Leaves at noon") || !strings.Contains(messages, "Keep the timetable") {
+		t.Fatal(messages)
+	}
+	other := turn("", "read", list)
+	if strings.Contains(toolJSON(lastRequestMessages(t, fake, "cbuyer")), "Leaves at noon") {
+		t.Fatal("plan crossed conversations")
+	}
+	turn(thread, "auto", call(`{"op":"plan","name":"trip","steps":[{"label":"Check trains","status":"done"},{"label":"Choose lunch","status":"skipped","detail":"Packed lunch"}]}`))
+	assertPlan("completed", "Packed lunch", 2)
+	turn(other, "read", start)
+	if len(approvalsOf(t, ds, other)) != 1 {
+		t.Fatal("expected plan write held for review")
+	}
+	assertPlan("completed", "Packed lunch", 2)
+}
+
+func TestThreadTaskPlanValidation(t *testing.T) {
+	steps := func(statuses ...string) []any {
+		var out []any
+		for _, status := range statuses {
+			out = append(out, map[string]any{"label": "Find a venue", "status": status})
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		phase string
+		steps []any
+	}{
+		{"active", steps("waiting", "pending")},
+		{"active", steps("working", "blocked", "working")},
+		{"blocked", steps("blocked", "pending")},
+		{"completed", steps("done", "skipped")},
+	} {
+		if got, err := threadPlanPhase(map[string]any{"steps": tc.steps}); err != nil || got != tc.phase {
+			t.Errorf("phase = %q %v, want %q", got, err, tc.phase)
+		}
+	}
+	if got, err := threadPlanPhase(map[string]any{"steps": steps("waiting"), "phase": threadTaskCanceled}); err != nil || got != threadTaskCanceled {
+		t.Errorf("cancel = %q %v", got, err)
+	}
+	long := steps(strings.Fields(strings.Repeat("pending ", 20))...)
+	for _, step := range long {
+		step.(map[string]any)["detail"] = strings.Repeat("x", 512)
+	}
+	for _, invalid := range []map[string]any{
+		{},
+		{"steps": []any{}},
+		{"steps": long},
+		{"steps": append(long, long...)},
+		{"steps": []any{"text"}},
+		{"steps": steps("finished")},
+		{"steps": steps("waiting"), "phase": "completed"},
+		{"steps": steps("done"), "artifact": "draft"},
+		{"steps": []any{map[string]any{"label": "  ", "status": "pending"}}},
+		{"steps": []any{map[string]any{"label": "Find", "status": "done", "html": "x"}}},
+		{"steps": []any{map[string]any{"label": "Find", "status": "done", "owner": []any{}}}},
+		{"steps": []any{map[string]any{"label": "Find", "status": "done", "detail": "a\x00b"}}},
+	} {
+		if phase, err := threadPlanPhase(invalid); err == nil {
+			t.Errorf("unexpected plan phase %q for %v", phase, invalid)
+		}
 	}
 }

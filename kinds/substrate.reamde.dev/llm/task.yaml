@@ -4,6 +4,7 @@ metadata:
 data:
   authority: substrate.reamde.dev
   package: llm
+  version: 21
   description: >-
     A unit of work in any conversation. The latest checkpoint describes how
     to continue, with an optional workspace for execution.
@@ -64,3 +65,32 @@ data:
     evidence:
       type: text
       description: the observations supporting this checkpoint
+    steps:
+      type: object
+      repeated: true
+      description: the ordered steps of a conversation plan
+      fields:
+        label:
+          type: string
+          required: true
+          description: the outcome to achieve
+        status:
+          type: enum
+          required: true
+          description: the current state of this step
+          values:
+            - pending
+            - working
+            - waiting
+            - blocked
+            - done
+            - skipped
+        owner:
+          type: string
+          description: who is working on this step
+        detail:
+          type: text
+          description: the current activity, dependency or reason for a delay
+        evidence:
+          type: text
+          description: what confirmed this outcome

@@ -46,32 +46,59 @@ func (l *agentLoop) dispatchThreadTask(ctx context.Context, fn *vocabulary.Funct
 	if err := l.ds.heldReads(ctx, vocabulary.KindLLMTask, vocabulary.KindLLMArtifact); err != nil {
 		return toolError(err.Error()), false
 	}
-	if args["op"] == "list" {
+	op, _ := args["op"].(string)
+	if _, ok := args["steps"]; ok && op != "plan" {
+		return toolError("steps belong to a plan"), false
+	}
+	if op == "list" {
 		out, err := l.threadTasks(ctx)
 		if err != nil {
 			return toolError(err.Error()), false
 		}
 		return l.capToolResult(toolJSON(map[string]any{"tasks": out})), true
 	}
-	if args["op"] != "save" {
-		return toolError("choose list or save"), false
+	if op != "save" && op != "plan" {
+		return toolError("choose list, plan or save"), false
 	}
 	name, _ := args["name"].(string)
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 96 {
 		return toolError("give the task a name of 1 to 96 bytes"), false
 	}
-	for _, v := range args {
+	for k, v := range args {
+		if k == "steps" {
+			continue
+		}
 		if s, ok := v.(string); !ok || len(s) > 4096 || strings.ContainsRune(s, 0) {
 			return toolError("task fields must be text of at most 4096 bytes"), false
 		}
 	}
-	key, _ := json.Marshal([]string{"threadtask", l.threadID, l.ag.Identity(), name})
+	// A plan and a free-form checkpoint can share a name. Neither may
+	// overwrite the other or a workspace receipt.
+	operation := vocabulary.AgentToolThreadTask
+	if op == "plan" {
+		operation = "plan"
+	}
+	key, _ := json.Marshal([]string{operation, l.threadID, l.ag.Identity(), name})
 	id := fmt.Sprintf("%x", sha256.Sum256(key))
-	props := map[string]any{"thread": l.threadID, "agent": l.ag.Identity(), "name": name, "operation": vocabulary.AgentToolThreadTask}
-	for _, k := range []string{"goal", "phase", "completed", "next", "evidence"} {
-		if v, ok := args[k]; ok {
-			props[k] = v
+	props := map[string]any{"thread": l.threadID, "agent": l.ag.Identity(), "name": name, "operation": operation}
+	if goal, ok := args["goal"].(string); ok {
+		if op == "plan" && strings.TrimSpace(goal) == "" {
+			return toolError("give the task a goal"), false
+		}
+		props["goal"] = goal
+	}
+	if op == "plan" {
+		phase, err := threadPlanPhase(args)
+		if err != nil {
+			return toolError(err.Error()), false
+		}
+		props["steps"], props["phase"] = args["steps"], phase
+	} else {
+		for _, k := range []string{"phase", "completed", "next", "evidence"} {
+			if v, ok := args[k]; ok {
+				props[k] = v
+			}
 		}
 	}
 	err := l.ds.runRecordTx(ctx, l.actor, exemptConversation, func(t *txn) error {
@@ -107,6 +134,73 @@ func (l *agentLoop) dispatchThreadTask(ctx context.Context, fn *vocabulary.Funct
 	return toolJSON(map[string]any{"saved": name, "id": id}), true
 }
 
+const threadTaskCanceled = "cancelled" //nolint:misspell // Spelling in the existing threadtask phase enum.
+
+// A plan replaces its ordered steps as a single snapshot. Only cancellation
+// is independent of their statuses. Several helpers may work in parallel.
+func threadPlanPhase(args map[string]any) (string, error) {
+	for _, key := range []string{"completed", "next", "evidence", "artifact"} {
+		if _, ok := args[key]; ok {
+			return "", fmt.Errorf("use save for %s or include progress in the plan steps", key)
+		}
+	}
+	steps, _ := args["steps"].([]any)
+	if len(steps) < 1 || len(steps) > 20 {
+		return "", errors.New("send all 1 to 20 plan steps")
+	}
+	var working, blocked, outstanding bool
+	for i, raw := range steps {
+		step, _ := raw.(map[string]any)
+		if step["label"] == nil || step["status"] == nil {
+			return "", fmt.Errorf("step %d needs a label and status", i+1)
+		}
+		for field, value := range step {
+			var limit int
+			switch field {
+			case "label":
+				limit = 200
+			case "status", "owner":
+				limit = 96
+			case "detail", "evidence":
+				limit = 512
+			default:
+				return "", fmt.Errorf("unknown field %q in step %d", field, i+1)
+			}
+			s, ok := value.(string)
+			if !ok || strings.TrimSpace(s) == "" || strings.ContainsRune(s, 0) || len(s) > limit {
+				return "", fmt.Errorf("step %d %s must be non-empty text of at most %d bytes", i+1, field, limit)
+			}
+		}
+		switch step["status"] {
+		case "pending", "waiting":
+			outstanding = true
+		case "working":
+			working = true
+		case "blocked":
+			blocked = true
+		case "done", "skipped":
+		default:
+			return "", fmt.Errorf("unknown status in step %d", i+1)
+		}
+	}
+	if data, err := json.Marshal(steps); err != nil || len(data) > 8192 {
+		return "", errors.New("keep plan steps within 8192 bytes")
+	}
+	phase := "active"
+	switch {
+	case args["phase"] == threadTaskCanceled:
+		return threadTaskCanceled, nil
+	case blocked && !working:
+		phase = "blocked"
+	case !working && !blocked && !outstanding:
+		phase = "completed"
+	}
+	if supplied, ok := args["phase"]; ok && supplied != phase {
+		return "", fmt.Errorf("omit phase, the steps indicate %s", phase)
+	}
+	return phase, nil
+}
+
 // The thread and agent come from the invocation, never the model. The
 // bounded list can reconstruct a plan after compaction or a restart.
 func (l *agentLoop) threadTasks(ctx context.Context) ([]map[string]any, error) {
@@ -126,7 +220,8 @@ func (l *agentLoop) threadTasks(ctx context.Context) ([]map[string]any, error) {
 			AND a.props->'task'->>'ref' = t.kind || '/' || t.id
 		WHERE t.kind = `+task+` AND t.deleted_at IS NULL AND `+thread+`
 			AND t.props->'agent'->>'ref' = `+agent+`
-		ORDER BY t.updated_at DESC, t.id LIMIT 20`, b.args...)
+		ORDER BY CASE WHEN t.props->>'operation' = 'plan' AND t.props->>'phase' IN ('active', 'blocked')
+			THEN 0 ELSE 1 END, t.updated_at DESC, t.id LIMIT 20`, b.args...)
 	if err != nil {
 		return nil, err
 	}

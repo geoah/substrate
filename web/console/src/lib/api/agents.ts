@@ -861,12 +861,33 @@ export function grantsQueryOptions(providerId?: string, enabled = true) {
   })
 }
 
+/** Keep plans visible even after a long run has produced many workspace receipts. */
+export function threadPlansQueryOptions(threadId: string) {
+  return queryOptions({
+    ...recordsQueryOptions({
+      kinds: [TASK_KIND],
+      filter: {
+        referencing: {
+          property: "thread",
+          ref: `${LLM_PACKAGE}/thread/${threadId}`,
+        },
+        properties: { operation: { eq: "plan" } },
+      },
+      orderBy: "updatedAt:desc",
+      first: 30,
+    }),
+    enabled: Boolean(threadId),
+    placeholderData: undefined,
+  })
+}
+
 /** Workspace tasks recorded for one conversation thread, newest first. */
 export function threadTasksQueryOptions(threadId: string, enabled = true) {
   return queryOptions({
     ...recordsQueryOptions({
       kinds: [TASK_KIND],
       filter: {
+        properties: { workspace: { exists: true } },
         referencing: {
           property: "thread",
           ref: `${LLM_PACKAGE}/thread/${threadId}`,
@@ -876,6 +897,7 @@ export function threadTasksQueryOptions(threadId: string, enabled = true) {
       orderBy: "updatedAt:desc",
       first: 20,
     }),
+    placeholderData: undefined,
     enabled: enabled && Boolean(threadId),
   })
 }
