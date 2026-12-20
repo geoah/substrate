@@ -37,13 +37,13 @@ merge commit `vX.Y.Z`, creates the GitHub release with the section as its
 body, swaps the label to `autorelease: tagged`, and calls
 `.github/workflows/release.yml`,
 which builds the console, checks that the tagged commit's own `ci` run was
-green, and runs `mise run release`: goreleaser builds the CLI archives and
-the multi-arch image and attaches them to that release. The workflow then
-boots the published image (`mise run image:smoke`) and points the `v0` image
-tag at the new version when it is the newest v0.x
-([the published image](operations.md#the-published-image)); an image that
-fails to boot leaves `v0` where it was. Beside the boot, it records the
-archives' and the image's build provenance
+green, and runs `mise run release`. GoReleaser attaches the CLI archives and
+publishes the server and [Voice PE bridge](voice-pe.md) images with the
+same release tags. The workflow checks the bridge's reported version and
+boots the server (`mise run image:smoke`). Both checks must pass before
+the two images' major tags move to the newest release of their line
+([the published image](operations.md#the-published-image)). The workflow
+also records build provenance for the archives and both images
 ([verifying a release](#verifying-a-release)). Each of those steps is a job
 of its own, so the code pnpm installs never shares a runner with the token
 that publishes.
@@ -246,19 +246,20 @@ in the dialog.
 
 ## Verifying a release
 
-Each release carries build provenance for its CLI archives and its image: a
-signed statement, kept in GitHub's attestation store, naming the repository,
+Each release carries build provenance for its CLI archives and images. A
+signed statement in GitHub's attestation store names the repository,
 the workflow run that built the artifact and the commit that workflow ran
-from. `gh attestation verify` checks it, for a downloaded archive and for
-the image by its tag:
+from. Use `gh attestation verify` on a downloaded archive or an image tag.
+Voice PE image attestations start with v0.141.0.
 
 ```
 gh release download vX.Y.Z -R geoah/substrate -p 'substrate_*_linux_amd64.tar.gz'
 gh attestation verify substrate_X.Y.Z_linux_amd64.tar.gz -R geoah/substrate
 gh attestation verify oci://ghcr.io/geoah/substrate:vX.Y.Z -R geoah/substrate
+gh attestation verify oci://ghcr.io/geoah/substrate/voice-pe:vX.Y.Z -R geoah/substrate
 ```
 
-Both print the signing workflow, `.github/workflows/release.yml`, and fail
+The checks print the signing workflow, `.github/workflows/release.yml`, and fail
 on an artifact no workflow of this repository attested. The image
 check reads the tag's digest from the registry; the attestation is not
 pushed beside the image, so `docker buildx imagetools inspect` still lists

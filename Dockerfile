@@ -9,9 +9,8 @@
 #   source    (default) compiled here, from the tree: compose, `ci:image`,
 #             `image:push` and the `latest` workflow.
 #   prebuilt  copied from the build context, laid out as goreleaser stages
-#             it: <os>/<arch>/substrated, <os>/<arch>/substratectl and
-#             web/console/dist. Only .goreleaser.yaml passes this, with the
-#             context only goreleaser lays out.
+#             it, under <os>/<arch>/. The server also gets web/console/dist.
+#             Each release image gets only its own artifacts.
 #
 # BuildKit builds only the stages the final image reaches, so `prebuilt` never
 # runs the web or go stages and `source` never COPYs paths only the release
@@ -214,17 +213,23 @@ EXPOSE 8080
 COPY --from=slack-socket-build /out/slack-socket /usr/local/bin/slack-socket
 ENTRYPOINT ["/usr/local/bin/slack-socket"]
 
-FROM socket-build AS voice-pe-build
+FROM socket-build AS voice-pe-source
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w \
       -X github.com/geoah/substrate/internal/build.version=${VERSION} \
       -X github.com/geoah/substrate/internal/build.commit=${COMMIT}" \
       -o /out/substrate-voice-pe ./cmd/substrate-voice-pe
 
+FROM scratch AS voice-pe-prebuilt
+ARG TARGETPLATFORM
+COPY --chmod=0755 $TARGETPLATFORM/substrate-voice-pe /out/substrate-voice-pe
+
+FROM voice-pe-${ARTIFACTS} AS voice-pe-artifacts
+
 FROM socket-runtime AS voice-pe
 LABEL org.opencontainers.image.source="https://github.com/geoah/substrate" \
       org.opencontainers.image.description="Home Assistant Voice Preview Edition bridge for live Moss (alpha)"
-COPY --from=voice-pe-build /out/substrate-voice-pe /usr/local/bin/substrate-voice-pe
+COPY --from=voice-pe-artifacts /out/substrate-voice-pe /usr/local/bin/substrate-voice-pe
 EXPOSE 8095
 ENTRYPOINT ["/usr/local/bin/substrate-voice-pe"]
 

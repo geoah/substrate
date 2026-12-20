@@ -100,8 +100,8 @@ func TestStampedSymbolsAreTheOnesShipped(t *testing.T) {
 	want := []string{pkg + ".version=", pkg + ".commit="}
 
 	// Every file that cuts a versioned artifact, and how many binaries each one
-	// cuts. .goreleaser.yaml stamps the released CLI and server; the Dockerfile
-	// stamps both binaries of the image built from source, which is what
+	// cuts. .goreleaser.yaml stamps the released CLI, server and Voice PE
+	// bridge. The Dockerfile stamps both binaries of the source image, which
 	// `image:push` and the latest workflow ship, the `slack-socket` and
 	// `beeper-socket` bridges, the `push-relay` and the Home Assistant
 	// Voice PE bridge its `voice-pe` target builds.
@@ -111,7 +111,7 @@ func TestStampedSymbolsAreTheOnesShipped(t *testing.T) {
 	// stamps nothing and ships a binary reporting "dev". Raise the number with
 	// the build, or the new artifact is unstamped and silent about it.
 	for name, builds := range map[string]int{
-		"../../.goreleaser.yaml": 2,
+		"../../.goreleaser.yaml": 3,
 		"../../Dockerfile":       6,
 	} {
 		b, err := os.ReadFile(name)
@@ -127,7 +127,7 @@ func TestStampedSymbolsAreTheOnesShipped(t *testing.T) {
 	}
 }
 
-// The release image carries both binaries, and goreleaser SKIPS the image build
+// Each release image names its binaries, and goreleaser SKIPS the image build
 // for a platform one of its named ids did not produce, rather than failing it:
 // narrowing a build's goos or goarch below the image's platforms would publish
 // a release missing an architecture, with nothing in the log to catch. Every id
@@ -182,6 +182,43 @@ func TestReleaseImageIDsCoverEveryPlatform(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// An operator pins the server and bridge with one version variable.
+func TestVoicePEFollowsServerReleases(t *testing.T) {
+	type image struct {
+		Images    []string `yaml:"images"`
+		Platforms []string `yaml:"platforms"`
+		Tags      []string `yaml:"tags"`
+		Flags     []string `yaml:"flags"`
+	}
+	var release struct {
+		Images []image `yaml:"dockers_v2"`
+	}
+	b, err := os.ReadFile("../../.goreleaser.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(b, &release); err != nil {
+		t.Fatal(err)
+	}
+	byName := make(map[string]image)
+	for _, img := range release.Images {
+		for _, name := range img.Images {
+			byName[name] = img
+		}
+	}
+	server := byName["ghcr.io/geoah/substrate"]
+	bridge := byName["ghcr.io/geoah/substrate/voice-pe"]
+	if !slices.Contains(bridge.Flags, "--target=voice-pe") {
+		t.Fatal("missing Voice PE release image or Docker target")
+	}
+	if len(server.Tags) == 0 || !slices.Equal(bridge.Tags, server.Tags) {
+		t.Errorf("Voice PE release tags %v differ from server tags %v", bridge.Tags, server.Tags)
+	}
+	if !slices.Equal(bridge.Platforms, server.Platforms) {
+		t.Errorf("Voice PE platforms %v differ from server platforms %v", bridge.Platforms, server.Platforms)
 	}
 }
 

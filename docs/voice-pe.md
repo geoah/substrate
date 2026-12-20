@@ -72,14 +72,17 @@ ESPHOME_HOST=192.0.2.42
 ESPHOME_PSK=<base64 ESPHome API key>
 ```
 
-On Linux, run the image built from a green Substrate main commit. Set
-`SHA12` to its first twelve characters to pin the image. The `latest` tag
-tracks the newest published tip.
+On Linux amd64 or arm64, use the same image tag for the server and bridge.
+Releases starting with v0.141.0 include the experimental bridge.
+For example, pair `ghcr.io/geoah/substrate:v0.141.0` with the image below. If you track
+main, pin both images to the same `main-<sha12>` tag. The `latest` tag
+tracks the newest published tip of main.
 
 ```sh
+SUBSTRATE_VERSION=v0.141.0
 docker run -d --name voice-pe --restart unless-stopped --read-only \
   --network host --env-file /path/to/voice-pe.env \
-  "ghcr.io/geoah/substrate/voice-pe:main-${SHA12:?set SHA12 to the published commit prefix}"
+  "ghcr.io/geoah/substrate/voice-pe:$SUBSTRATE_VERSION"
 ```
 
 Set `ESPHOME_HOST` to the device IP, especially inside Docker where local
