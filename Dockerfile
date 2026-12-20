@@ -176,7 +176,7 @@ RUN set -eu; \
     tar -xzf /tmp/uv.tar.gz -C /out --strip-components=1 "uv-${target}/uv" "uv-${target}/uvx"
 
 # ---- socket bridges ------------------------------------------------------
-# Only the selected bridge compiles. Both use the same unprivileged runtime.
+# Only the selected bridge compiles. All use the same unprivileged runtime.
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS socket-build
 ARG TARGETOS TARGETARCH
 ARG VERSION=""
@@ -187,7 +187,6 @@ RUN go mod download
 COPY . .
 FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 AS socket-runtime
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
-EXPOSE 8080
 USER 65532:65532
 
 FROM socket-build AS beeper-socket-build
@@ -198,6 +197,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
       -o /out/beeper-socket ./cmd/beeper-socket
 
 FROM socket-runtime AS beeper-socket
+EXPOSE 8080
 LABEL org.opencontainers.image.source="https://github.com/geoah/substrate"
 COPY --from=beeper-socket-build /out/beeper-socket /usr/local/bin/beeper-socket
 ENTRYPOINT ["/usr/local/bin/beeper-socket"]
@@ -210,8 +210,23 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
       -o /out/slack-socket ./cmd/slack-socket
 
 FROM socket-runtime AS slack-socket
+EXPOSE 8080
 COPY --from=slack-socket-build /out/slack-socket /usr/local/bin/slack-socket
 ENTRYPOINT ["/usr/local/bin/slack-socket"]
+
+FROM socket-build AS voice-pe-build
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w \
+      -X github.com/geoah/substrate/internal/build.version=${VERSION} \
+      -X github.com/geoah/substrate/internal/build.commit=${COMMIT}" \
+      -o /out/substrate-voice-pe ./cmd/substrate-voice-pe
+
+FROM socket-runtime AS voice-pe
+LABEL org.opencontainers.image.source="https://github.com/geoah/substrate" \
+      org.opencontainers.image.description="Home Assistant Voice Preview Edition bridge for live Moss (alpha)"
+COPY --from=voice-pe-build /out/substrate-voice-pe /usr/local/bin/substrate-voice-pe
+EXPOSE 8095
+ENTRYPOINT ["/usr/local/bin/substrate-voice-pe"]
 
 # ---- push-relay ---------------------------------------------------------
 # The publisher's push relay (cmd/substrate-push-relay), a third image built
@@ -255,30 +270,6 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
         wget -q -O /dev/null "http://${host}:${PORT}/healthz" || exit 1
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/substrate-push-relay"]
-
-# ---- voice-pe -----------------------------------------------------------
-# Standalone Home Assistant Voice Preview Edition bridge
-# (cmd/substrate-voice-pe), built optionally via `docker build --target voice-pe .`.
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS voice-pe-build
-ARG TARGETOS TARGETARCH
-ARG VERSION=""
-ARG COMMIT=""
-WORKDIR /src
-COPY go.mod go.sum ./
-RUN go mod download
-COPY . .
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w \
-      -X github.com/geoah/substrate/internal/build.version=${VERSION} \
-      -X github.com/geoah/substrate/internal/build.commit=${COMMIT}" \
-      -o /out/substrate-voice-pe ./cmd/substrate-voice-pe
-
-FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 AS voice-pe
-RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
-COPY --from=voice-pe-build /out/substrate-voice-pe /usr/local/bin/substrate-voice-pe
-EXPOSE 8095
-USER 65532:65532
-ENTRYPOINT ["/usr/local/bin/substrate-voice-pe"]
 
 # ---- sandbox ------------------------------------------------------------
 # Standalone sandbox worker (cmd/substrate-sandbox), built optionally via

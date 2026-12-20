@@ -1,10 +1,11 @@
-// Command substrate-voice-pe bridges a Home Assistant Voice Preview Edition
-// device directly to Substrate's live voice and control WebSocket endpoints over
-// ESPHome's Native API (:6053), requiring no Home Assistant server.
+// Command substrate-voice-pe connects a button-operated Voice Preview
+// Edition to a Substrate live agent. The bridge is in alpha.
 package main
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -17,72 +18,63 @@ import (
 )
 
 func main() {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
-	if err := runMain(os.Args[1:]); err != nil {
+	level := new(slog.LevelVar)
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level})))
+	if err := runMain(os.Args[1:], level); err != nil && !errors.Is(err, flag.ErrHelp) {
 		slog.Error("substrate-voice-pe stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
-func runMain(args []string) error {
+func runMain(args []string, level *slog.LevelVar) error {
 	fs := flag.NewFlagSet("substrate-voice-pe", flag.ContinueOnError)
-
-	var cfg Config
-	var showVersion bool
-
-	fs.StringVar(&cfg.SubstrateURL, "substrate-url", os.Getenv("SUBSTRATE_URL"), "Substrate base URL (e.g. https://home.example.com)")
-	fs.StringVar(&cfg.Token, "token", os.Getenv("SUBSTRATE_TOKEN"), "Substrate API bearer token")
-	fs.StringVar(&cfg.Agent, "agent", envOr("SUBSTRATE_VOICE_AGENT", defaultAgent), "Target voice agent identity")
-	fs.StringVar(&cfg.VoicePEAddr, "voice-pe", os.Getenv("ESPHOME_HOST"), "ESPHome Voice PE host or host:port (defaults to :6053)")
-	fs.StringVar(&cfg.ESPHomePassword, "esphome-password", os.Getenv("ESPHOME_PASSWORD"), "Optional ESPHome Native API password")
-	fs.StringVar(&cfg.ESPHomePSK, "esphome-psk", os.Getenv("ESPHOME_PSK"), "Optional ESPHome Noise_NNpsk0 base64 key")
-	fs.StringVar(&cfg.DeviceID, "device-id", os.Getenv("SUBSTRATE_DEVICE_ID"), "Logical device identifier (defaults to Voice PE MAC)")
-	fs.StringVar(&cfg.Voice, "voice", os.Getenv("SUBSTRATE_VOICE"), "Optional voice name override")
-	fs.StringVar(&cfg.Timezone, "timezone", os.Getenv("SUBSTRATE_TIMEZONE"), "Optional IANA timezone for daily voice threads")
-	fs.StringVar(&cfg.HTTPListen, "http-listen", envOr("VOICE_PE_HTTP_LISTEN", defaultHTTPListen), "Listen address for streaming WAV playback URLs")
-	fs.StringVar(&cfg.HTTPAdvertise, "http-advertise", os.Getenv("VOICE_PE_HTTP_ADVERTISE"), "Optional host[:port] or URL advertised to Voice PE")
-	fs.DurationVar(&cfg.ReconnectDelay, "reconnect-delay", envDuration("VOICE_PE_RECONNECT_DELAY", defaultReconnectDelay), "Delay before reconnecting on drop")
-	fs.BoolVar(&showVersion, "version", false, "Print version and exit")
-
+	var cfg config
+	var version, debug bool
+	var server, key string
+	fs.StringVar(&server, "substrate-url", os.Getenv("SUBSTRATE_URL"), "Substrate HTTPS base URL")
+	fs.StringVar(&cfg.agent, "agent", cmp.Or(os.Getenv("SUBSTRATE_VOICE_AGENT"), defaultAgent), "Live agent identity")
+	fs.StringVar(&cfg.host, "voice-pe", os.Getenv("ESPHOME_HOST"), "Voice PE host or host:port (default port 6053)")
+	// flag prints defaults on --help and on usage errors. Never use a secret as a default.
+	fs.StringVar(&cfg.token, "token", "", "Repository bearer token (prefer SUBSTRATE_TOKEN)")
+	fs.StringVar(&key, "esphome-psk", "", "Native API encryption key (prefer ESPHOME_PSK)")
+	fs.StringVar(&cfg.deviceID, "device-id", os.Getenv("SUBSTRATE_DEVICE_ID"), "Device identifier (default Voice PE MAC)")
+	fs.StringVar(&cfg.voice, "voice", os.Getenv("SUBSTRATE_VOICE"), "Override the agent's voice")
+	fs.StringVar(&cfg.timezone, "timezone", os.Getenv("SUBSTRATE_TIMEZONE"), "IANA timezone for daily threads")
+	fs.StringVar(&cfg.listen, "http-listen", cmp.Or(os.Getenv("VOICE_PE_HTTP_LISTEN"), ":8095"), "Listen address for the speaker's WAV downloads")
+	fs.StringVar(&cfg.advertise, "http-advertise", os.Getenv("VOICE_PE_HTTP_ADVERTISE"), "LAN host[:port] the Voice PE can reach (default automatic)")
+	fs.DurationVar(&cfg.retry, "reconnect-delay", 3*time.Second, "Delay after device disconnect")
+	fs.DurationVar(&cfg.idle, "idle-timeout", time.Minute, "End the conversation after this much inactivity")
+	fs.Float64Var(&cfg.gain, "mic-gain", 64, "Maximum adaptive gain (1 to 128, 1 leaves the microphone unchanged)")
+	fs.BoolVar(&version, "version", false, "Print version and exit")
+	fs.BoolVar(&debug, "debug", false, "Log microphone peaks and playback states")
+	if delay := os.Getenv("VOICE_PE_RECONNECT_DELAY"); delay != "" {
+		if err := fs.Set("reconnect-delay", delay); err != nil {
+			return err
+		}
+	}
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if showVersion {
-		fmt.Println("substrate-voice-pe", build.Version())
+	if version {
+		fmt.Println("substrate-voice-pe", build.Version(), "(alpha)")
 		return nil
 	}
-
-	bridge, err := NewBridge(cfg, slog.Default())
-	if err != nil {
+	if fs.NArg() != 0 {
+		return errors.New("expected flags only")
+	}
+	if debug {
+		level.Set(slog.LevelDebug)
+	}
+	if os.Getenv("ESPHOME_PASSWORD") != "" {
+		return errors.New("this bridge requires ESPHome 2026.1 or later, replace the legacy password with native API encryption")
+	}
+	cfg.token = cmp.Or(cfg.token, os.Getenv("SUBSTRATE_TOKEN"))
+	if err := cfg.configure(server, cmp.Or(key, os.Getenv("ESPHOME_PSK"))); err != nil {
 		return err
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-
-	slog.Info("starting substrate-voice-pe",
-		"version", build.Version(),
-		"voice_pe", cfg.VoicePEAddr,
-		"agent", cfg.Agent)
-
-	if err := bridge.Run(ctx); err != nil && ctx.Err() == nil {
-		return err
-	}
-	return nil
-}
-
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
-}
-
-func envDuration(key string, fallback time.Duration) time.Duration {
-	if v := os.Getenv(key); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			return d
-		}
-	}
-	return fallback
+	slog.Info("starting substrate-voice-pe (alpha)", "version", build.Version(), "voice_pe", cfg.host, "agent", cfg.agent)
+	return cfg.run(ctx)
 }
