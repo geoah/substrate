@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/geoah/substrate/internal/agentgithub"
+	"github.com/geoah/substrate/internal/agentguest"
+	"github.com/geoah/substrate/internal/mcp"
 )
 
 func TestWorktreeRecoveryBeforeAndAfterDispatch(t *testing.T) {
@@ -111,5 +115,62 @@ func TestWorktreeMovedBaseStopsBeforePublishing(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(f.store.worktreePath(scope), "README.md"))
 	if err != nil || string(data) != "pending\n" {
 		t.Fatal("draft lost")
+	}
+}
+
+func TestResumeThroughMCPAfterLongLogs(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	scope := strings.Repeat("b", 64)
+	cp := f.open(scope)
+	for _, char := range []string{"x", "<"} {
+		t.Run(char, func(t *testing.T) {
+			log := strings.Repeat(char, agentguest.MaxOutput)
+			w, err := f.store.load(scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.LastExec = &result{Output: log}
+			w.LastCheck = &result{ExitCode: 1, Output: log}
+			if err = f.store.save(scope, w); err != nil {
+				t.Fatal(err)
+			}
+			f.restart()
+			// Exercise the actual server. A generic MCP summary wraps the
+			// checkpoint under "answer", breaking callers that need its revision.
+			server := mcp.NewToolServer("worker", "1", f.store.tools())
+			request := []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"workspace_status","arguments":{"_scope":"` + scope + `"}}}`)
+			code, body := server.Handle(t.Context(), nil, request, "")
+			var reply struct {
+				Result struct {
+					Content []struct{ Text string }
+					IsError bool
+				}
+			}
+			if code != http.StatusOK || json.Unmarshal(body, &reply) != nil || reply.Result.IsError || len(reply.Result.Content) != 1 {
+				t.Fatalf("status RPC failed (HTTP %d)", code)
+			}
+			var status struct {
+				Checkpoint          checkpoint
+				LastCheck, LastExec result
+			}
+			if err := json.Unmarshal([]byte(reply.Result.Content[0].Text), &status); err != nil {
+				t.Fatal(err)
+			}
+			if status.Checkpoint.Task != cp.Task || status.Checkpoint.Revision != cp.Revision || status.LastCheck.ExitCode != 1 {
+				t.Fatal("missing resume checkpoint or exit status")
+			}
+			for _, out := range []result{status.LastExec, status.LastCheck} {
+				if char == "x" && (out.Output != log || out.Truncated) {
+					t.Fatal("lost a log that fits")
+				}
+				if char == "<" && (!out.Truncated || len(out.Output) == 0 || len(out.Output) >= len(log)) {
+					t.Fatal("oversized encoded log was not visibly bounded")
+				}
+			}
+			saved, err := f.store.load(scope)
+			if err != nil || saved.LastCheck.Output != log || saved.LastExec.Output != log {
+				t.Fatal("status modified stored logs")
+			}
+		})
 	}
 }
