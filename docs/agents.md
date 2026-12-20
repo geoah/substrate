@@ -632,8 +632,35 @@ An agent with no other tools can opt in by declaring
 `substrate.reamde.dev/core/threadtask`. Otherwise its model receives
 no tools. A policy judge remains tool-free.
 
-The agent can save a goal with a short name, update it by name, and
-recover the latest 20 tasks with `list`.
+For complex work the agent starts with a short plan. It calls
+`threadtask` with `op` set to `plan`, a stable name and a goal. For example,
+a trip planner can start with these steps.
+
+```json
+{
+  "op": "plan",
+  "name": "outing",
+  "goal": "Plan a day out",
+  "steps": [
+    {"label": "Check trains", "status": "working"},
+    {"label": "Choose lunch", "status": "pending"}
+  ]
+}
+```
+
+Reuse the name and send the full ordered list on every update. The goal
+can be omitted after the first call. Each of the 1 to 20 steps can include
+an owner, a short detail and evidence. The console shows the goal and
+progress above the composer. A step can be `pending`, `working`, `waiting`,
+`blocked`, `done` or `skipped`. A blocked step blocks the plan when no
+other step is running. Finishing or skipping every step closes it.
+Set `phase` to `cancelled` to retire a plan. Stopping a turn preserves
+its plan for later. The conversation's tool review settings still apply.
+
+The plan belongs to the conversation and creates no personal to-do.
+A simple answer needs no plan. On resumption, `list` returns up to
+20 tasks, unfinished plans first and then the most recent work.
+The agent can also save a separate checkpoint, even under the same name.
 For example, a meal planner can call
 
 ```json

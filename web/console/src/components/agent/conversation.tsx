@@ -78,6 +78,7 @@ import { Composer } from "@/components/agent/composer"
 import { DesktopSessions } from "@/components/agent/desktop-sessions"
 import { ThreadHeading } from "@/components/agent/thread-heading"
 import { ContextChips, Transcript } from "@/components/agent/transcript"
+import { ThreadPlans } from "@/components/agent/thread-plans"
 import { WorkspaceStatusBar } from "@/components/agent/workspace-status-bar"
 import { Pill } from "@/components/identity/pill"
 import { Button } from "@/components/ui/button"
@@ -2764,11 +2765,18 @@ export function Conversation({
                   "agents",
                   CHAT_AUTONOMY_REVISION
                 ) && (
-                  <WorkspaceStatusBar
-                    thread={current}
-                    environmentId={pinnedEnvId || undefined}
-                    watchesEnabled={watchesEnabled}
-                  />
+                  <>
+                    <ThreadPlans
+                      key={current}
+                      thread={current}
+                      paused={Boolean(ended)}
+                    />
+                    <WorkspaceStatusBar
+                      thread={current}
+                      environmentId={pinnedEnvId || undefined}
+                      watchesEnabled={watchesEnabled}
+                    />
+                  </>
                 )}
               {keylessBanner && (
                 <div className="px-3.5 pt-2 sm:px-4 md:px-6">

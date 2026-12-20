@@ -68,9 +68,9 @@ export function WorkspaceStatusBar({
   )
 
   const taskRecords = tasks.data?.records ?? []
-  const latestTask =
-    taskRecords.find((r) => Boolean(readReference(r.properties.workspace))) ??
-    taskRecords[0]
+  const latestTask = taskRecords.find((r) =>
+    Boolean(readReference(r.properties.workspace))
+  )
   const watchRecords = watches.data?.records ?? []
   const activeWatches = watchRecords.filter(
     (w) => w.properties.state === "active"
