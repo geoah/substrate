@@ -1,5 +1,51 @@
 # Changelog
 
+## [0.141.0](https://github.com/geoah/substrate/compare/v0.140.1...v0.141.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* **voice:** The Voice PE bridge now starts only on a button press. Stop the old instance, save the device configuration and keys, and follow docs/voice-pe.md to install continuous button firmware if needed. Remove --esphome-password and ESPHOME_PASSWORD, set ESPHOME_PSK for an encrypted device, use HTTPS for a remote SUBSTRATE_URL, and allow the speaker to reach the bridge on TCP 8095. Wake words and idle announcements are disabled. To roll back, restore the previous bridge, configuration and matching firmware together.
+* **agents:** Back up the database and repository data together before upgrading. On first open llm 19 combines agentmodel, agentvoice and agentbudget into llm/agentoverride. Query it by agent and patch the returned ID. Use model for the chat reference, voiceProvider, voiceModel, voice and voiceMode for speech, and the existing spendCentsPerDay and voiceMinutesPerDay fields for limits. Update clients before writing and review explicit grants separately. Old grants do not carry over. Restore the paired backup to roll back.
+* **server:** Before upgrading, run substratectl database check-python in the target environment and resolve dependencies without compatible wheels. Verify legacy static MCP token URLs with each provider before refresh. Serve the console, API and OAuth callback on one HTTPS origin. Pause new connections for 15 minutes and restart unfinished authorizations after the upgrade. Back up Postgres, the data root and archive with writers stopped, and keep the credential key separately. Upgrade the server, bundled console and substratectl together, then update native clients. Migration 0036 follows release acknowledgements in 0035. Earlier servers refuse the migrated database. Use 15 characters for new password-only credentials where verification is enabled. For rollback, stop writers, restore the matching backup and credential key, remove new settings, clear runtime caches and revert the server and clients together.
+* **console:** Stop all Substrate writers and verify a Postgres backup with matching copies of the data root and archive. Keep the credential key safe separately. Upgrade the server and substratectl together and start the server to apply migration 0035. Earlier binaries refuse the migrated database. To roll back, stop all writers and restore the pre-upgrade copies together with their key before starting the previous server.
+* **storage:** Stop all Substrate writers. Verify a pre-upgrade Postgres backup with a matching copy of the data root and archive, and secure the credential key separately. Upgrade the server and substratectl together and start the server once to apply migration 0034. Earlier binaries refuse the new schema. To roll back, stop the writers and restore those pre-upgrade copies together with their key before starting the old server. Update parsers of repository history before using the new CLI. Its columns changed and its order and share now use stored payload bytes. With -o json, bytes still measures JSON text and storedBytes measures the stored payload.
+
+### Added
+
+* **agents:** combine repository overrides and simplify the chat composer ([#1725](https://github.com/geoah/substrate/issues/1725)) ([ed2aff1](https://github.com/geoah/substrate/commit/ed2aff1172eab1aba02fc1d716a6c7765354009f))
+* **agents:** let each repository prefer a chat model per agent ([#1724](https://github.com/geoah/substrate/issues/1724)) ([c543db6](https://github.com/geoah/substrate/commit/c543db6b0c0ec2f73678d07f0d97d78c813c20b3))
+* **apps:** add dashboard search and remember view filters ([#1682](https://github.com/geoah/substrate/issues/1682)) ([5c9da55](https://github.com/geoah/substrate/commit/5c9da55d84d0b2df7e6a9cc2d2b5f20f070e9adb))
+* **apps:** ship a standalone Substrate Apps image and document both web deployments ([#1688](https://github.com/geoah/substrate/issues/1688)) ([e670fae](https://github.com/geoah/substrate/commit/e670fae2cfc44502bcd23b81db780f958543ea2a))
+* **console:** show additions and fixes since the last update you acknowledged ([#1685](https://github.com/geoah/substrate/issues/1685)) ([1b666d5](https://github.com/geoah/substrate/commit/1b666d569c86531acd688d4d556f0ec371a85b55))
+* **recovery:** quarantine sign-ins and tokens on an offline restore ([#1699](https://github.com/geoah/substrate/issues/1699)) ([ecdb363](https://github.com/geoah/substrate/commit/ecdb363edbfaccf1628f69c79f38b0fb043e5c8b))
+* **server:** harden sign-in, consent, function dependencies and shared spending ([#1701](https://github.com/geoah/substrate/issues/1701)) ([0a37453](https://github.com/geoah/substrate/commit/0a374537a43205a3eeb832ad8cf2238ace133128))
+* **storage:** reduce write churn and reclaim unused Postgres space offline ([#1680](https://github.com/geoah/substrate/issues/1680)) ([a194018](https://github.com/geoah/substrate/commit/a194018966b8123630274fc6390443326b4097dd))
+* **voice:** click to talk to live Moss with the Voice PE alpha bridge ([#1726](https://github.com/geoah/substrate/issues/1726)) ([3f847cb](https://github.com/geoah/substrate/commit/3f847cbd3990e66a65c849d9f4ce4b6899965d76))
+* **voice:** publish the Voice PE bridge with each Substrate release ([#1727](https://github.com/geoah/substrate/issues/1727)) ([1b7c228](https://github.com/geoah/substrate/commit/1b7c2281ba4c9e9a2272cfb488894c87e4d37073))
+* **webhooks:** add optional authentication policy and durable replay checks ([#1697](https://github.com/geoah/substrate/issues/1697)) ([b595519](https://github.com/geoah/substrate/commit/b5955191e8b2403b196a79b55bf4e8849d8dd6c8))
+
+
+### Fixed
+
+* **agents:** let the model choose the output limit for Moss chat replies ([#1713](https://github.com/geoah/substrate/issues/1713)) ([a48588e](https://github.com/geoah/substrate/commit/a48588ed797c59b6eef0f3ed809a6cd60e622dd1))
+* **agents:** report truncated replies and prevent repeated tool writes on continue ([#1714](https://github.com/geoah/substrate/issues/1714)) ([ab0bbae](https://github.com/geoah/substrate/commit/ab0bbae5a37ca1e70e45431e4d369a788b2c1a15))
+* **api,engine:** enforce read scopes across aggregate buckets, neighborhood, and host functions ([#1706](https://github.com/geoah/substrate/issues/1706)) ([ba542eb](https://github.com/geoah/substrate/commit/ba542eb373cfaeaa15b918debcbae79b154617a0))
+* **api:** bound the time to read OAuth token and revocation forms ([#1686](https://github.com/geoah/substrate/issues/1686)) ([e353411](https://github.com/geoah/substrate/commit/e353411a93dd8222246c1644a4eefbf4568ee7d2))
+* **api:** enforce read isolation on aggregate buckets, neighborhood, host calls, and cursors ([ba542eb](https://github.com/geoah/substrate/commit/ba542eb373cfaeaa15b918debcbae79b154617a0))
+* **catalog,providers:** tighten auto-upgrade allowlists and provider URL origin checks ([#1705](https://github.com/geoah/substrate/issues/1705)) ([8142186](https://github.com/geoah/substrate/commit/8142186ae0d2315bdf67042e4504428bec13b67f))
+* **cli:** read staged archive replacements when inspecting repositories ([#1722](https://github.com/geoah/substrate/issues/1722)) ([a4f6bc2](https://github.com/geoah/substrate/commit/a4f6bc24f69546cf87bd4abd3bbe41a03dcfec0b))
+* **console,apps:** harden Apple Console WebView bridge and Substrate Apps prompt/image handling ([#1707](https://github.com/geoah/substrate/issues/1707)) ([ccfe652](https://github.com/geoah/substrate/commit/ccfe6520b466f42680c31ebfa7a10fa2ee50186d))
+* **console:** keep records editable when origin is an enum or string ([#1704](https://github.com/geoah/substrate/issues/1704)) ([ab6a537](https://github.com/geoah/substrate/commit/ab6a537bfd581d1372b79f39d758205bdee3b8b2))
+* **engine:** clear carried llm/provider apiKey when endpoint origin changes ([#1711](https://github.com/geoah/substrate/issues/1711)) ([6fb8317](https://github.com/geoah/substrate/commit/6fb8317b5c1d344acb704ca0f52bdb1361c50d10))
+* **runner:** enforce function log limits in the parent ([#1692](https://github.com/geoah/substrate/issues/1692)) ([04a04bb](https://github.com/geoah/substrate/commit/04a04bbe665973518eb591d125d7366f402c9c6c))
+* **runner:** isolate Python starts inside the server container ([#1719](https://github.com/geoah/substrate/issues/1719)) ([9391aba](https://github.com/geoah/substrate/commit/9391aba7fc2ce6e790beefea88969e14ade942b3))
+* **sandbox,egress:** reject zoned IPv6 in hostProxy and harden function seccomp filter ([#1708](https://github.com/geoah/substrate/issues/1708)) ([0a7c825](https://github.com/geoah/substrate/commit/0a7c825653a18f0ce77f37191f8cb0a3fa5953de))
+* **slack:** keep inline playlists out of file URL fields ([#1723](https://github.com/geoah/substrate/issues/1723)) ([3c0dd6c](https://github.com/geoah/substrate/commit/3c0dd6cafae0a287cd036d74578ec038ec67e82d))
+* **voice:** load the live chat audio worklet under the console CSP ([#1683](https://github.com/geoah/substrate/issues/1683)) ([9432c95](https://github.com/geoah/substrate/commit/9432c95fceb32cda74c18e4e98f33e61f6e95e7f))
+* **voice:** scope voice control hub, preserve app actors, and isolate daily threads ([#1709](https://github.com/geoah/substrate/issues/1709)) ([d1bd634](https://github.com/geoah/substrate/commit/d1bd63473466decac261d130140bc0b67cb687bf))
+* **webhooks:** isolate sandbox watch webhooks and collapse existence oracles ([#1710](https://github.com/geoah/substrate/issues/1710)) ([2c4d8d8](https://github.com/geoah/substrate/commit/2c4d8d876fe8fc7c177e4e74e57b84c9a9c674ca))
+
 ## [0.140.1](https://github.com/geoah/substrate/compare/v0.140.0...v0.140.1) (2026-12-17)
 
 
