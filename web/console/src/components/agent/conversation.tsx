@@ -67,6 +67,7 @@ import {
 } from "lucide-react"
 
 import { AgentMark } from "@/components/agent/agent-mark"
+import { reviewOption } from "@/components/agent/review-options"
 import { PendingApprovals } from "@/components/agent/approval-card"
 import { HandoffDialog } from "@/components/agent/handoff-dialog"
 import { AddKeyButton } from "@/components/agent/model-key-link"
@@ -774,15 +775,8 @@ export function Conversation({
   })
   const canDisableSandbox = hasFeature(discovery.data, "agents", 16)
   const [reviewChange, setReviewChange] = useState<ChatRequest["autonomy"]>()
-  const savedReview = threadRecord?.properties.autonomy
   const review =
-    reviewChange ??
-    (savedReview === "plan" ||
-    savedReview === "ask" ||
-    savedReview === "read" ||
-    savedReview === "auto"
-      ? savedReview
-      : "default")
+    reviewChange ?? reviewOption(threadRecord?.properties.autonomy).value
   const [effort, setEffort] = useState<ChatRequest["effort"]>()
   const [sessionModel, setSessionModel] = useState<string>()
   const [sessionReasoningChange, setSessionReasoningChange] = useState<string>()
