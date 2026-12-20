@@ -101,12 +101,12 @@ data:
 #
 # Moss decides first whether a question is about the world or about the
 # owner: the first is answered from the model's own knowledge with no tool
-# call, the second from records. Its two helpers are sub-agents so that
-# their grants and budgets are their own: `architect` alone may write
-# declarations (the `vocabulary` tool, decision record 0239), and
-# `librarian` runs bulk record work in the background on a budget a
-# chat turn could not spend. The emit ceiling intersects each with Moss's
-# own `*`, so neither can write what Moss could not. The secretary and Moss
+# call, the second from records. Each sub-agent has its own grants and
+# budget. The sandbox helper works in isolation and the reviewer has
+# no tools. Only `architect` may write declarations with the `vocabulary`
+# tool (decision record 0239). The librarian runs bulk record work in the
+# background on a budget a chat turn could not spend. Moss's emit ceiling
+# also limits what each sub-agent can write. The secretary and Moss
 # both take the Google tools by pattern. What those tools send no ceiling or
 # policy sees (decision record 0125); the sends wait for the owner's approval
 # card instead (decision record 0254).
