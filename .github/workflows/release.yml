@@ -1,8 +1,6 @@
-# Cuts a release: the CLI for every platform and the multi-arch image, all
-# tagged from the git tag, attached to the GitHub release release-please made,
-# the published image booted, and `v0` (and `0`) moved to that image when it
-# is the newest v0.x release, with build provenance for the archives and the
-# image.
+# Publish the CLI archives, server and Voice PE images from the same git
+# tag. Smoke-test both images before moving their major tags. Attest the
+# archives and both image indexes.
 #
 # This file holds NO build definition. It runs `mise run console:build`, then
 # `mise run release`, which runs goreleaser against .goreleaser.yaml. A person
@@ -111,6 +109,7 @@ jobs:
       actions: read
     outputs:
       digest: ${{ steps.image.outputs.digest }}
+      voice_pe_digest: ${{ steps.image.outputs.voice_pe_digest }}
     env:
       MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
@@ -202,22 +201,25 @@ jobs:
       - run: mise run release -- --skip=before
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # The index goreleaser just pushed, read back by its tag, for the
-      # `attest` job. Validated, because an empty or malformed digest would
-      # attest nothing.
+      # Read back both indexes by tag for the attest job.
       - id: image
-        name: read the pushed image's digest
+        name: read the published image digests
         env:
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          digest="$(docker buildx imagetools inspect "ghcr.io/geoah/substrate:$TAG" --format '{{json .Manifest}}' | jq -r .digest)"
-          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "ghcr.io/geoah/substrate:$TAG has no index digest (read '$digest')" >&2
-            exit 1
-          fi
-          echo "digest=$digest" >>"$GITHUB_OUTPUT"
-          echo "ghcr.io/geoah/substrate:$TAG is $digest" >&2
+          record_digest() {
+            local name="$1" image="$2:$TAG" digest
+            digest="$(docker buildx imagetools inspect "$image" --format '{{json .Manifest}}' | jq -r .digest)"
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "$image has no index digest (read '$digest')" >&2
+              exit 1
+            fi
+            echo "$name=$digest" >>"$GITHUB_OUTPUT"
+            echo "$image is $digest" >&2
+          }
+          record_digest digest ghcr.io/geoah/substrate
+          record_digest voice_pe_digest ghcr.io/geoah/substrate/voice-pe
 
   # The image this release published, pulled anonymously as a user pulls it
   # and booted: ci only ever boots the source build, and the release image is
@@ -225,7 +227,7 @@ jobs:
   # headless Chrome; `major` waits for it, so an image that fails to boot
   # leaves `v0` and `0` on the previous release.
   smoke:
-    name: boot the release image
+    name: check the release images
     needs: release
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -246,6 +248,14 @@ jobs:
           cache_key_prefix: mise-v2
           install_args: node pnpm
           cache: false
+      - name: verify the Voice PE bridge reports this release
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version="$(docker run --rm --read-only --network none "ghcr.io/geoah/substrate/voice-pe:$TAG" --version)"
+          echo "$version"
+          [[ "$version" == "substrate-voice-pe $TAG (alpha)" ]]
       - run: mise run image:smoke "ghcr.io/geoah/substrate:$TAG"
         env:
           TAG: ${{ inputs.tag }}
@@ -293,6 +303,10 @@ jobs:
       - run: mise run image:major "$TAG"
         env:
           TAG: ${{ inputs.tag }}
+      - run: mise run image:major "$TAG"
+        env:
+          TAG: ${{ inputs.tag }}
+          IMAGE: ghcr.io/geoah/substrate/voice-pe
 
   # Build provenance for the archives and the image, stored by GitHub and
   # checked with `gh attestation verify` (docs/releasing.md). A job of its
@@ -354,6 +368,12 @@ jobs:
         with:
           subject-name: ghcr.io/geoah/substrate
           subject-digest: ${{ needs.release.outputs.digest }}
+          push-to-registry: false
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: steps.commit.outputs.same == 'true'
+        with:
+          subject-name: ghcr.io/geoah/substrate/voice-pe
+          subject-digest: ${{ needs.release.outputs.voice_pe_digest }}
           push-to-registry: false
 
   # The web kit's npm packages (apps/kit/web), packed on a runner whose

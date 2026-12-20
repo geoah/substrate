@@ -1,4 +1,4 @@
-# Releasing substrate: the CLI for every platform, and one multi-arch image.
+# Release the CLI, the server image and the Voice PE bridge together.
 #
 # Versions come from the git tag, which release-please cuts when its release
 # pull request merges (.github/workflows/release-please.yml): `feat:` bumps
@@ -23,7 +23,7 @@ before:
     - mise run console:build
 
 builds:
-  # Both binaries learn their version the SAME way: the linker writes it into
+  # All three binaries learn their version the same way: the linker writes it into
   # internal/build, which `substratectl version` prints and which discovery
   # serves as `server.version`. The symbol path is a string to the linker, so
   # a typo (or a rename of that package) is a flag it silently drops and a
@@ -65,8 +65,20 @@ builds:
         }} -X github.com/geoah/substrate/internal/build.commit={{ .FullCommit
         }}
 
+  - id: substrate-voice-pe
+    binary: substrate-voice-pe
+    main: ./cmd/substrate-voice-pe
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X github.com/geoah/substrate/internal/build.version={{ .Tag
+        }} -X github.com/geoah/substrate/internal/build.commit={{ .FullCommit
+        }}
+
 archives:
-  # Only the CLI is worth downloading on its own — the server ships as an image.
+  # Only the CLI ships as a standalone archive.
   - id: substratectl
     ids: [substratectl]
     formats: [tar.gz]
@@ -120,7 +132,7 @@ dockers_v2:
     # Both spellings of the release. The git tag, the releases page and the
     # `server.version` a running deployment reports all say `v0.85.0`, and a
     # pull of that spelling answered `manifest unknown`.
-    tags:
+    tags: &release_tags
       - "{{ .Tag }}"
       - "{{ .Version }}"
       - "{{ .Major }}.{{ .Minor }}"
@@ -129,6 +141,26 @@ dockers_v2:
       org.opencontainers.image.description: A personal data substrate
       org.opencontainers.image.source: https://github.com/geoah/substrate
       org.opencontainers.image.url: https://github.com/geoah/substrate
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+
+  - id: voice-pe
+    ids: [substrate-voice-pe]
+    images:
+      - ghcr.io/geoah/substrate/voice-pe
+    platforms: [linux/amd64, linux/arm64]
+    dockerfile: Dockerfile
+    build_args:
+      ARTIFACTS: prebuilt
+    sbom: false
+    flags:
+      - --target=voice-pe
+      - --provenance=false
+    tags: *release_tags
+    labels:
+      org.opencontainers.image.title: substrate-voice-pe
+      org.opencontainers.image.url: https://github.com/geoah/substrate/blob/{{
+        .Tag }}/docs/voice-pe.md
       org.opencontainers.image.version: "{{ .Version }}"
       org.opencontainers.image.revision: "{{ .FullCommit }}"
 

@@ -78,6 +78,12 @@ left at v0.113.0; it is not moved again. `GET
 published image instead, replace its `build: .` with
 `image: ghcr.io/geoah/substrate:0.85.0`.
 
+The [Voice PE bridge](voice-pe.md) ships as
+`ghcr.io/geoah/substrate/voice-pe` on both platforms. Starting with v0.141.0,
+it follows the server's release tags, including the rolling major tags.
+Use the same exact version for both containers. It also follows the server's
+`main-<sha12>` and `latest` tags. The bridge remains experimental.
+
 `ghcr.io/geoah/substrate-slack-socket` is the Slack Socket Mode bridge
 ([`cmd/slack-socket`](../cmd/slack-socket/README.md)), the Dockerfile's
 `slack-socket` stage, for the same two platforms. It gets `main-<sha12>` and
