@@ -238,11 +238,12 @@
   {
     "name": "agents",
     "stability": "experimental",
-    "revision": 16,
+    "revision": 17,
     "routes": [
       "GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
       "POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
       "POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
+      "POST /api/v1/substrate.reamde.dev/llm/task/{id}/close",
       "POST /api/v1/substrate.reamde.dev/llm/thread/{id}/continue",
       "POST /api/v1/substrate.reamde.dev/llm/thread/{id}/stop",
       "POST /webhooks/sandbox/{repository}/{watch}"

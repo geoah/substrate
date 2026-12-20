@@ -422,6 +422,10 @@ func (a *assistantDataset) ProcessScheduledActions(context.Context) (int, error)
 	return 0, errAssistant("the scheduled action dispatcher")
 }
 
+func (a *assistantDataset) CloseAgentWorkspace(context.Context, substrate.Actor, string, int64) error {
+	return errAssistant("closing an agent workspace")
+}
+
 func (a *assistantDataset) ProcessWorkspaceWatches(context.Context) (int, error) {
 	return 0, errAssistant("workspace watches")
 }

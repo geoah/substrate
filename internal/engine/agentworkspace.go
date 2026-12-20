@@ -20,6 +20,9 @@ import (
 // local operations below may bypass a card. A remote hint or tool override
 // cannot turn publication or execution into a read.
 func (s agentMCPServer) sandboxPermission(name string, ceiling []string) (bool, string, string) {
+	if s.environment != nil && propRefID(s.environment.Props["environmentProvider"]) != "" && propRefID(s.environment.Props["codeRepository"]) == "" && strings.HasPrefix(name, "workspace_") {
+		return false, "", ""
+	}
 	if s.policy["mode"] != mcpPolicyReadwrite || matchMCPToolName(anyStrings(s.policy["deniedTools"]), name) {
 		return false, "", ""
 	}

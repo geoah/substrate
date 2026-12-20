@@ -1581,6 +1581,10 @@ func (s *scopedDataset) ProcessScheduledActions(context.Context) (int, error) {
 	return 0, errScope("scheduled actions")
 }
 
+func (s *scopedDataset) CloseAgentWorkspace(context.Context, substrate.Actor, string, int64) error {
+	return errScope("closing an agent workspace")
+}
+
 func (s *scopedDataset) ProcessWorkspaceWatches(context.Context) (int, error) {
 	return 0, errScope("workspace watches")
 }

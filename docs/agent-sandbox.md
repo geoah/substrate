@@ -14,9 +14,44 @@ card to keep operations together, even when two workers have the same tools.
 The [environment plan](plans/agent-environments.md) covers longer builds,
 live service access and warm workers.
 
+## Configure a sandbox in the console
+
+Open **Manage → Sandboxes**. The owner sets up reusable resources here.
+An agent selects from the environments its grants allow.
+
+1. Under **Code repositories**, add a GitHub repository, base branch and
+   editable directory. A dot allows edits across the repository outside
+   `.github`. The entire checkout is readable. Keep secrets out of setup,
+   instructions and checks. These fields are agent guidance. The worker's
+   image and configured verification command still determine what runs.
+2. Under **Environment providers**, connect the workers supplied by a
+   compute provider. Choose a runtime and group the connections. The
+   operator provisions each worker, its image and its approved checkout
+   separately. A worker entering the catalog requires explicit grants.
+3. Under **Environments**, pair a provider and one of its available
+   connections with a repository. Leave the repository empty for a script
+   worker. Each environment has a dedicated connection, so its grants,
+   bearer and private storage stay separate. Give agents the tools they
+   need on that connection. An existing registration can keep its id,
+   credentials and grants when you link it to the catalog.
+4. Under **Credentials**, manage connection authentication and optional
+   [private checkout access](#private-checkout-access). Set a publishing
+   account on the environment only when needed. Publication requires
+   separate approval of the tested revision.
+5. Choose the environment when starting a chat. For example, two environments
+   can use the same Go provider with different repositories. The first
+   checkout opens a private workspace at the current base commit. A second
+   chat or delegated helper gets its own workspace. Each Docker command gets
+   a fresh guest. Use workspace edits to persist changes between commands.
+
+The server checks the current provider, checkout, model restrictions and
+tool grants at use. Pausing a provider blocks new work on its environments.
+Changing a checkout or runtime requires reviewing the affected environment.
+Older servers retain the single connections page.
+
 ## Follow work in the console
 
-**Manage → Sandboxes** shows connections, requests
+**Manage → Sandboxes → Activity** shows thread workspaces, requests
 waiting for review and approved actions that are starting or running.
 Choose **Review in chat** to see the exact action before deciding. The
 page follows changes while open. It shows the latest saved update per task
@@ -25,9 +60,15 @@ reports its result. The page does not stream terminal output.
 
 Use **Open chat** to return to the conversation. Expand **Developer details**
 on a task for identifiers, the last saved result and any reported exit
-code. Choose **Manage** on a connection to set agent access. Its own
-**Developer details** control reveals connection settings, tool names and
-policy options.
+code.
+
+**End sandbox** discards the selected unpublished checkout and its local
+changes. Chat history and recorded results remain. Only the original owner
+can do this for a chat bound to an environment. The request checks the
+task version, scope, revision, active operations, approvals and watches.
+Refresh tools after upgrading the worker to enable this action. Stopping
+a turn, closing the browser or archiving a chat leaves the checkout intact.
+The worker collects expired drafts on startup and every minute.
 
 ## Set up a worker
 
@@ -406,7 +447,7 @@ reopens a closed PR. Check GitHub for subsequent reviews, or read
 
 ### Limits
 
-- Up to 16 live drafts per worker. A task expires 24 hours after opening.
+- Up to 16 live drafts per worker. The default expiry is 24 hours after opening.
   The worker collects expired files on startup and every minute. Changing
   the connection credential or the project configuration can make a
   draft inaccessible before expiry.
@@ -533,6 +574,7 @@ it a private directory, mirror and endpoint.
       "directory": "/var/lib/substrate-worker/drafts/widgets",
       "mirror": "/var/lib/substrate-worker/mirrors/widgets.git",
       "tokenFile": "/run/secrets/widgets-worker",
+      "threadIdle": true,
       "exec": true,
       "publish": false
     }
@@ -543,7 +585,7 @@ it a private directory, mirror and endpoint.
 Replace the example image ID. Create a private directory (mode 0700) and
 a separate bare Git repository for each binding. Keep secrets outside both.
 Use a distinct random bearer token of at least 32 characters per endpoint.
-For private repositories, set `fetchTokenFile` to a separate read token file.
+For private repositories, choose one [checkout credential](#private-checkout-access).
 The worker fetches the configured branch from GitHub before opening a draft.
 For up to 16 bindings, list each pair on both sides and keep all three
 realm values equal. Run different trust domains on separate hosts with
@@ -561,6 +603,30 @@ interrupted commands. Checks have a separate limit. After a restart, read
 check. If the base moved, preserve the patch and test it on a fresh base
 before seeking approval again. If publication was already dispatched, use
 `workspace_ci` to reconcile the original pull request first.
+
+With `threadIdle: true`, new drafts expire after 24 hours of inactivity.
+A changed edit or checkpoint, successful command or verified check renews
+the deadline. Reads, status polls and failed commands leave it unchanged.
+The setting does not extend existing drafts or publication receipts.
+Check the reported expiry before leaving unpublished work unattended.
+
+### Private checkout access
+
+Choose a read-only GitHub token limited to the one repository. Either set
+`fetchTokenFile` on the worker or enable `allowCheckoutToken: true` on
+its catalog binding. The latter requires a trusted worker with an HTTPS
+streamable HTTP connection and bearer authentication. Refresh its tools,
+link the matching code repository and provider, then add the token under
+**Credentials**. The server stores it sealed and pins the worker connection.
+Start a new chat after adding, replacing or removing the token.
+
+On an explicitly selected environment, the broker sends the token to
+that worker for preflight, opening the checkout and rechecking the base
+before publication. The worker verifies the repository, base and scope
+and passes the token to Git fetch only. The guest, tool arguments and
+conversation never receive the credential. The operator must trust the
+worker host and its local Git configuration. Remove the token in the
+console to stop using it and revoke it at GitHub to invalidate it.
 
 ### Plan, delegate and review
 

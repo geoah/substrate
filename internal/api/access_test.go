@@ -88,6 +88,7 @@ var routeList = map[string]access{
 	"POST /api/v1/substrate.reamde.dev/core/trigger/{id}/replay":             accessAdmin,
 	"POST /api/v1/substrate.reamde.dev/core/trigger/{id}/run":                accessAdmin,
 	"POST /api/v1/substrate.reamde.dev/core/trigger/{id}/wake":               accessAdmin,
+	"POST /api/v1/substrate.reamde.dev/llm/task/{id}/close":                  accessAdmin,
 	"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events":                accessRules,
 	"POST /api/v1/substrate.reamde.dev/llm/thread/{id}/stop":                 accessRules,
 	"POST /api/v1/substrate.reamde.dev/llm/thread/{id}/continue":             accessRules,

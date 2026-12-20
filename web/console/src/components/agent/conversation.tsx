@@ -126,6 +126,7 @@ import {
   DESKTOP_STOP_REVISION,
   continueThread,
   environmentsQueryOptions,
+  SANDBOX_CATALOG_REVISION,
   fetchEarlierThreadMessages,
   grantsQueryOptions,
   agentOverrideQueryOptions,
@@ -172,7 +173,8 @@ import {
   type Placement,
   type TurnView,
 } from "@/lib/api/transcript"
-import { ApiError, type SubstrateRecord } from "@/lib/api/types"
+import { catalogMatches, workerMatches } from "@/lib/sandbox-catalog"
+import { ApiError, readReference, type SubstrateRecord } from "@/lib/api/types"
 import {
   APPROVAL_KIND,
   MCP_SERVER_KIND,
@@ -759,8 +761,13 @@ export function Conversation({
   )
   const modelsQuery = useQuery(llmModelsQueryOptions(canConfigureSession))
   const keys = useModelKeys(canConfigureSession)
+  const hasCatalog = hasFeature(
+    discovery.data,
+    "agents",
+    SANDBOX_CATALOG_REVISION
+  )
   const environmentsQuery = useQuery(
-    environmentsQueryOptions(canConfigureSession)
+    environmentsQueryOptions(canConfigureSession, hasCatalog)
   )
   const grantsQuery = useQuery(
     grantsQueryOptions(undefined, canConfigureSession)
@@ -863,10 +870,17 @@ export function Conversation({
       (mcpServersQuery.data?.records ?? []).map((s) => [s.id, s])
     )
     const grants = grantsQuery.data?.records ?? []
+    const linked = (value: unknown) =>
+      environmentsQuery.data?.included?.[readReference(value)?.path ?? ""]
     return (environmentsQuery.data?.records ?? [])
       .filter((env) => {
         if (
           env.deletedAt ||
+          !catalogMatches(
+            env,
+            linked(env.properties.environmentProvider),
+            linked(env.properties.codeRepository)
+          ) ||
           env.properties.enabled !== true ||
           env.properties.lifecycle !== "ondemand"
         ) {
@@ -876,6 +890,7 @@ export function Conversation({
         if (
           !srv ||
           srv.deletedAt ||
+          !workerMatches(env, srv) ||
           srv.properties.enabled === false ||
           srv.properties.status !== "connected" ||
           typeof srv.properties.grantBinding !== "string" ||
@@ -929,12 +944,21 @@ export function Conversation({
             ? "PR by approval"
             : "No PR",
         ].filter(Boolean)
-        const detail = repo
-          ? [
+        const provider = linked(env.properties.environmentProvider)?.properties
+          .label
+        const detail =
+          [
+            typeof provider === "string" && provider,
+            repo &&
               `${base ? `${repo}@${base}` : repo}${dir && dir !== "." ? ` · ${dir}` : ""}`,
-              ...permissions,
-            ].join(" · ")
-          : undefined
+            ...(repo
+              ? permissions
+              : writable && tools.includes("run_script")
+                ? ["Run scripts"]
+                : []),
+          ]
+            .filter(Boolean)
+            .join(" · ") || undefined
         return { id: env.id, label, detail }
       })
   }, [
@@ -942,7 +966,7 @@ export function Conversation({
     agentId,
     mcpServersQuery.data?.records,
     grantsQuery.data?.records,
-    environmentsQuery.data?.records,
+    environmentsQuery.data,
   ])
 
   const effectiveKeylessProvider = useMemo(() => {
@@ -2794,6 +2818,11 @@ export function Conversation({
                       paused={Boolean(ended)}
                     />
                     <WorkspaceStatusBar
+                      manageWorkspace={
+                        hasCatalog &&
+                        Boolean(threadRecord?.properties.environmentBinding) &&
+                        threadRecord?.properties.status !== "running"
+                      }
                       thread={current}
                       environmentId={pinnedEnvId || undefined}
                       watchesEnabled={watchesEnabled}

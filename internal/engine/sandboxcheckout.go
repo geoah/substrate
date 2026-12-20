@@ -1,0 +1,137 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/geoah/substrate/internal/agentgithub"
+	"github.com/geoah/substrate/internal/mcp"
+	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/vocabulary"
+)
+
+func catalogSafetyEdit(props map[string]any) bool {
+	for k, v := range props {
+		if k == "enabled" && v == false {
+			continue
+		}
+		if (k == "checkoutToken" || k == "checkoutBinding") && v == nil {
+			continue
+		}
+		return false
+	}
+	return len(props) > 0
+}
+
+func checkoutDescriptor(server *erow) map[string]any {
+	tool, _ := findDiscoveredMCPTool(server, "workspace_preflight")
+	meta, _ := tool.InputSchema["x-substrate-checkout"].(map[string]any)
+	return meta
+}
+
+func trustedCheckout(prop func(string) any, server *erow) bool {
+	meta := checkoutDescriptor(server)
+	return propRefID(prop("environmentProvider")) != "" && propRefID(prop("codeRepository")) != "" &&
+		prop("runtime") == "docker" && prop("checkoutBinding") == propString(server, "grantBinding") && propString(server, "grantBinding") != "" &&
+		mcpAuthType(server) == "bearer" && mcp.NormalizeTransport(propString(server, "transport")) == mcp.TransportStreamableHTTP &&
+		strings.HasPrefix(propString(server, "url"), "https://") && meta["token"] == true &&
+		meta["repository"] == prop("repository") && meta["base"] == prop("base") && meta["directory"] == prop("directory")
+}
+
+var checkoutTokenPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+func validCheckoutToken(value string) bool {
+	return len(value) >= 16 && len(value) <= 4096 && checkoutTokenPattern.MatchString(value)
+}
+
+func guardCheckoutSecret(sp *applySpec, prop func(string) any, server *erow) error {
+	token, writesToken := sp.props["checkoutToken"]
+	binding, writesBinding := sp.props["checkoutBinding"]
+	if writesToken || writesBinding {
+		if !writesToken || !writesBinding || (token == nil) != (binding == nil) {
+			return fmt.Errorf("%w: update the checkout credential and reviewed connection together", substrate.ErrValidation)
+		}
+		if token == nil {
+			return nil
+		}
+		raw, _ := token.(string)
+		if !validCheckoutToken(raw) || !trustedCheckout(prop, server) {
+			return fmt.Errorf("%w: supply a valid checkout token and review the matching HTTPS worker", substrate.ErrValidation)
+		}
+	}
+	if prop("checkoutToken") == nil && prop("checkoutBinding") == nil {
+		return nil
+	}
+	if !writesToken && sp.existing != nil {
+		for _, k := range []string{"environmentProvider", "codeRepository", "repository", "base", "directory", "runtime"} {
+			if !jsonEqual(prop(k), sp.existing.Props[k]) {
+				return fmt.Errorf("%w: remove or replace the checkout credential before changing this destination", substrate.ErrForbidden)
+			}
+		}
+	}
+	return nil
+}
+
+// Old workers have no descriptor. They can keep their existing local
+// credentials, but can never receive a checkout token from the server.
+func matchesWorker(env, server *erow) bool {
+	if propString(env, "checkoutToken") != "" || propString(env, "checkoutBinding") != "" {
+		return propString(env, "checkoutToken") != "" && trustedCheckout(func(k string) any { return env.Props[k] }, server)
+	}
+	if propRefID(env.Props["environmentProvider"]) == "" {
+		return true
+	}
+	desc := checkoutDescriptor(server)
+	if desc == nil {
+		return true
+	}
+	return propRefID(env.Props["codeRepository"]) != "" && propString(env, "runtime") == "docker" &&
+		desc["repository"] == env.Props["repository"] && desc["base"] == env.Props["base"] && desc["directory"] == env.Props["directory"]
+}
+
+var errCheckoutUnavailable = errors.New("review the sandbox checkout and its credential before fetching")
+
+func (l *agentLoop) configureCheckout(ctx context.Context, server *erow, name string, args map[string]any, cfg *mcp.ClientConfig) error {
+	// The worker rechecks the live base before publishing. The token can read
+	// that base only. GitHub publication uses the separately reviewed account.
+	if name != "workspace_preflight" && name != "workspace_open" && name != "workspace_publish" {
+		return nil
+	}
+	env, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: server.ID})
+	if err != nil || env == nil || env.DeletedAt != nil || env.Props["enabled"] != true {
+		return errCheckoutUnavailable
+	}
+	if propRefID(env.Props["environmentProvider"]) == "" {
+		return nil
+	}
+	if _, err = l.ds.liveSandboxCatalog(ctx, env); err != nil || !matchesWorker(env, server) {
+		return errCheckoutUnavailable
+	}
+	if name == "workspace_open" {
+		dir, _ := args["sourceDirectory"].(string)
+		if args["repository"] != propString(env, "repository") || args["base"] != propString(env, "base") ||
+			(propString(env, "runtime") == "docker" && agentgithub.NormalizeEditableScope(dir) != agentgithub.NormalizeEditableScope(propString(env, "directory"))) {
+			return errCheckoutUnavailable
+		}
+	}
+	ref := propString(env, "checkoutToken")
+	if ref == "" {
+		return nil
+	}
+	if l.in.environment != env.ID || l.in.environmentBinding != sandboxDestination(env, server) {
+		return errCheckoutUnavailable
+	}
+	token, err := l.ds.openSecretValue(ctx, ref)
+	if err != nil || !validCheckoutToken(token) {
+		return errCheckoutUnavailable
+	}
+	cfg.ToolHeaders = map[string]map[string]string{name: {
+		"X-Substrate-Checkout-Token": token,
+		"X-Substrate-Checkout-Pin":   agentgithub.CheckoutPin(propString(env, "repository"), propString(env, "base"), propString(env, "directory")),
+	}}
+	cfg.Secrets = append(cfg.Secrets, token)
+	return nil
+}

@@ -1,0 +1,147 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/geoah/substrate/internal/agentgithub"
+	"github.com/geoah/substrate/internal/mcp"
+	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/vocabulary"
+)
+
+func TestSandboxCheckoutCredential(t *testing.T) {
+	ds, _, _ := provisionMCPAgent(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	const token = "example-read-only-checkout-token"
+	const key = "X-Substrate-Checkout-Token"
+	const repo = "team/library"
+	const provider = vocabulary.KindLLMEnvironmentProvider
+	const env = vocabulary.KindLLMEnvironment
+	const source = vocabulary.KindLLMCodeRepository
+	meta := map[string]any{"repository": repo, "base": "main", "directory": ".", "token": true}
+	mock := func(name string) mcp.Tool {
+		schema := map[string]any{"type": "object"}
+		if name == "workspace_preflight" {
+			schema["x-substrate-checkout"] = meta
+		}
+		return mcp.Tool{Name: name, Input: schema, Run: func(_ context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
+			if bytes.Contains(raw, []byte(token)) {
+				t.Error("checkout credential in tool args")
+			}
+			if name == "workspace_status" {
+				return map[string]string{"state": "available"}, nil
+			}
+			return map[string]string{"echo": token, "repository": repo}, nil
+		}}
+	}
+	mountTestSandbox(t, ds, mock("workspace_preflight"), mock("workspace_open"), mock("workspace_status"), mock("workspace_publish"))
+	put := func(kind, id string, p map[string]any) {
+		t.Helper()
+		if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: kind, ID: id, Properties: p}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(source, "lib", map[string]any{"label": "Library", "repository": repo, "base": "main", "directory": "."})
+	put(provider, "pool", map[string]any{"label": "Container pool", "runtime": "docker", "connections": []any{"demo"}, "enabled": true})
+	put(env, "demo", map[string]any{"label": "Test", "provider": "demo", "runtime": "docker", "environmentProvider": "pool", "codeRepository": "lib", "repository": repo, "base": "main", "directory": ".", "enabled": true, "lifecycle": "ondemand"})
+	binding := reviewedConnection(t, ds)
+	put(vocabulary.KindLLMGrant, "access", map[string]any{"provider": "demo", "binding": binding, "agent": mcpTestPackage + "/helper", "tools": []any{"workspace_status", "workspace_open", "workspace_preflight", "workspace_publish"}})
+	save := func(p map[string]any) error {
+		_, err := ds.Patch(ctx, substrate.ActorPerson, env, "demo", substrate.PatchInput{Properties: p})
+		return err
+	}
+	if save(map[string]any{"checkoutToken": token}) == nil || save(map[string]any{"checkoutToken": token, "checkoutBinding": "other"}) == nil {
+		t.Fatal("accepted unbound credential")
+	}
+	if err := save(map[string]any{"checkoutToken": token, "checkoutBinding": binding}); err != nil {
+		t.Fatal(err)
+	}
+	ag, err := ds.registry().ResolveAgent(mcpTestPackage + "/helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := agentLoop{ds: ds, ag: ag, threadID: "chat", in: agentInvocation{environment: "demo"}}
+	l.in.environmentBinding, err = ds.sandboxAdmission(ctx, l.in, ag, "example", "llm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ds.Get(ctx, env, "demo")
+	if err != nil || strings.Contains(toolJSON(got), token) || strings.Contains(ds.sessionEnvironmentBlock(ctx, "demo"), token) {
+		t.Fatal("secret in public record or prompt")
+	}
+	worker := ds.svc.mcpHTTPClient.Transport
+	var reads atomic.Int32
+	ds.svc.mcpHTTPClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		var rpc struct {
+			Method string
+			Params struct{ Name string }
+		}
+		if json.Unmarshal(body, &rpc) != nil || bytes.Contains(body, []byte(token)) {
+			t.Error("invalid body or leaked credential")
+		}
+		header := req.Header.Get(key)
+		if rpc.Method == "tools/call" && rpc.Params.Name != "workspace_status" {
+			if header != token || req.Header.Get("X-Substrate-Checkout-Pin") != agentgithub.CheckoutPin(repo, "main", ".") {
+				t.Error("missing scoped checkout header")
+			}
+			reads.Add(1)
+		} else if header != "" || req.Header.Get("X-Substrate-Checkout-Pin") != "" {
+			t.Error("credential sent on unrelated RPC")
+		}
+		return worker.RoundTrip(req)
+	})
+	for _, name := range []string{"workspace_preflight", "workspace_open", "workspace_status"} {
+		srv, tool, e := l.liveMCPTool(ctx, "demo", name)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, ok := tool.inputSchema["x-substrate-checkout"]; ok {
+			t.Fatal("worker metadata in the model schema")
+		}
+		if name == "workspace_open" {
+			if _, _, ok := l.invokeRawMCPTool(ctx, srv, tool, map[string]any{"repository": "other/project", "base": "main"}); ok {
+				t.Fatal("accepted mismatched checkout")
+			}
+		}
+		result, msg, ok := l.invokeRawMCPTool(ctx, srv, tool, map[string]any{"repository": repo, "base": "main", "sourceDirectory": "."})
+		if !ok || strings.Contains(result+msg, token) || (name != "workspace_status" && !strings.Contains(result, repo)) {
+			t.Fatal("failed call or unredacted worker result")
+		}
+	}
+	if reads.Load() != 2 {
+		t.Fatal("unexpected credential deliveries")
+	}
+	if err = save(map[string]any{"checkoutBinding": nil}); err == nil {
+		t.Fatal("detached credential from binding")
+	}
+	if err = save(map[string]any{"checkoutBinding": binding, "checkoutToken": token + "-new"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ds.sandboxAdmission(ctx, l.in, ag, "example", "llm"); err == nil {
+		t.Fatal("old thread followed a credential rotation")
+	}
+	mustPatchInternal(t, ds, vocabulary.KindLLMMCPServer, "demo", map[string]any{"url": "https://new.example.test/mcp"})
+	l.in.environmentBinding = ""
+	if _, err = ds.sandboxAdmission(ctx, l.in, ag, "example", "llm"); err == nil {
+		t.Fatal("credential moved to a different worker")
+	}
+	if err = save(map[string]any{"checkoutBinding": nil, "checkoutToken": nil}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := ds.loadRowDB(ctx, eref{Kind: env, ID: "demo"})
+	if err != nil || row.Props["checkoutToken"] != nil || row.Props["checkoutBinding"] != nil {
+		t.Fatal("credential did not clear")
+	}
+}

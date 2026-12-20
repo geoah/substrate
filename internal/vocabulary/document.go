@@ -89,12 +89,14 @@ const KindLLMAgentVoice = PackageLLM + "/agentvoice"
 
 // Execution settings and the work a conversation performs with them.
 const (
-	KindLLMEnvironment = PackageLLM + "/environment"
-	KindLLMGrant       = PackageLLM + "/grant"
-	KindLLMWorkspace   = PackageLLM + "/workspace"
-	KindLLMTask        = PackageLLM + "/task"
-	KindLLMArtifact    = PackageLLM + "/artifact"
-	KindLLMWatch       = PackageLLM + "/watch"
+	KindLLMCodeRepository      = PackageLLM + "/coderepository"
+	KindLLMEnvironmentProvider = PackageLLM + "/environmentprovider"
+	KindLLMEnvironment         = PackageLLM + "/environment"
+	KindLLMGrant               = PackageLLM + "/grant"
+	KindLLMWorkspace           = PackageLLM + "/workspace"
+	KindLLMTask                = PackageLLM + "/task"
+	KindLLMArtifact            = PackageLLM + "/artifact"
+	KindLLMWatch               = PackageLLM + "/watch"
 )
 
 // SeededOwnerData reports whether a kind of a substrate-state package holds

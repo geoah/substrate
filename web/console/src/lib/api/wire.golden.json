@@ -1337,5 +1337,8 @@
   },
   "WebhookAccepted": {
     "fire": true
+  },
+  "WorkspaceCloseResult": {
+    "discarded": true
   }
 }

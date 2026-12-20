@@ -34,6 +34,8 @@ import (
 type project struct {
 	Profile             *repositoryProfile `json:"-"`
 	binding             string
+	threadIdle          bool
+	allowCheckoutToken  bool
 	Actor               *actorConfig    `json:"agentSubstrate,omitempty"`
 	Worktree            *worktreeConfig `json:"worktree,omitempty"`
 	Directory           string          `json:"directory"`
@@ -212,6 +214,7 @@ type checkpoint struct {
 type workspace struct {
 	checkpoint
 	Project           string
+	ThreadIdle        bool            `json:"threadIdle,omitempty"`
 	CheckedDelta      string          `json:"checkedDelta,omitempty"`
 	EditedPaths       map[string]bool `json:"editedPaths,omitempty"`
 	RootTreeSHA       string          `json:"rootTreeSHA,omitempty"`
@@ -226,6 +229,30 @@ type workspace struct {
 	PublishedRevision int    `json:"publishedRevision,omitempty"`
 	PublishedHead     string `json:"publishedHead,omitempty"`
 	retired           *retiredTemplate
+}
+
+// A catalog opt-in may be revoked. It cannot prolong pre-existing drafts,
+// pending publication attempts or the retention of published work.
+func (s *workspaceStore) threadIdle(w *workspace) bool {
+	return s.config.threadIdle && (w == nil || w.ThreadIdle && w.retired == nil && !w.publicationStarted())
+}
+
+func (w *workspace) publicationStarted() bool {
+	return w.PR != nil || w.PublishedHead != "" || w.PublishedRevision != 0 ||
+		w.PublishIntent != "" || w.PublishRevision != 0 || w.PendingDigest != "" || w.PublishAttempts != 0 ||
+		w.Phase == "published" || w.Phase == "publication uncertain" || w.Phase == "submitted to server, use workspace_ci to confirm publication"
+}
+
+// Only successful work renews a draft. Saving a dispatch receipt, polling or
+// reconciling after a crash must leave the original deadline intact.
+func (s *workspaceStore) renewDraft(w *workspace) {
+	if !s.threadIdle(w) {
+		return
+	}
+	now := s.now()
+	if next := now.Add(taskLifetime); now.Before(w.ExpiresAt) && next.After(w.ExpiresAt) {
+		w.ExpiresAt = next
+	}
 }
 
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
@@ -555,6 +582,7 @@ func (s *workspaceStore) openLocked(ctx context.Context, a workspaceArgs, w *wor
 	w = &workspace{
 		checkpoint: checkpoint{Task: hex.EncodeToString(id[:]), Revision: 1, SHA: a.SHA, ExpiresAt: s.now().Add(taskLifetime), Goal: a.Goal, Criteria: a.Criteria, Phase: "opened"},
 		Project:    s.projectID(),
+		ThreadIdle: s.config.threadIdle,
 	}
 	var files agentgithub.Files
 	switch {
@@ -996,10 +1024,16 @@ func (s *workspaceStore) finishExec(scope string, w *workspace, out result, prev
 	} else {
 		w.Phase = "failed"
 	}
+	if out.ExitCode == 0 {
+		s.renewDraft(w)
+	}
 	if err := s.save(scope, w); err != nil {
 		return nil, err
 	}
 	res := map[string]any{"revision": w.Revision, "exitCode": out.ExitCode, "output": out.Output, "truncated": out.Truncated}
+	if s.threadIdle(w) {
+		res["expiresAt"] = w.ExpiresAt
+	}
 	if len(out.Output) > 16<<10 {
 		return mcp.LargeResult{Value: res}, nil
 	}
@@ -1023,11 +1057,15 @@ func (s *workspaceStore) finishCheck(scope string, w *workspace, out result, bui
 			w.Artifact = digest(build)
 			w.Build = build
 		}
+		s.renewDraft(w)
 	}
 	if err := s.save(scope, w); err != nil {
 		return nil, err
 	}
 	res := map[string]any{"revision": w.Revision, "verified": w.Verified, "artifact": w.Artifact, "exitCode": out.ExitCode, "output": out.Output, "truncated": out.Truncated}
+	if s.threadIdle(w) {
+		res["expiresAt"] = w.ExpiresAt
+	}
 	if len(out.Output) > 16<<10 {
 		return mcp.LargeResult{Value: res}, nil
 	}

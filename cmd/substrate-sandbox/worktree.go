@@ -192,7 +192,39 @@ func (s *workspaceStore) worktreePath(scope string) string {
 	return filepath.Join(s.config.Directory, "wt-"+scope)
 }
 
-func (s *workspaceStore) worktreeFetchEnv() ([]string, error) {
+func fetchAuthorization(token string) string {
+	return "AUTHORIZATION: basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))
+}
+
+func (s *workspaceStore) worktreeFetchEnv(ctx context.Context) ([]string, error) {
+	if token, supplied := ctx.Value(checkoutTokenKey{}).(string); supplied {
+		if !s.config.acceptsCheckoutToken() {
+			return nil, errors.New("checkout credential refused")
+		}
+		// Scope authorization to this exact GitHub URL. A mirror's URL
+		// rewrites must never redirect a credentialed fetch.
+		cfg := s.config.Worktree
+		target, err := gitCmd(ctx, nil, "--git-dir="+cfg.Mirror, "ls-remote", "--get-url", "--", cfg.RemoteURL).Output()
+		if err != nil || strings.TrimSpace(string(target)) != cfg.RemoteURL {
+			return nil, errors.New("checkout destination changed")
+		}
+		return []string{
+			"GIT_ALLOW_PROTOCOL=https",
+			"GIT_CONFIG_COUNT=6",
+			"GIT_CONFIG_KEY_0=http." + cfg.RemoteURL + ".extraHeader",
+			"GIT_CONFIG_VALUE_0=" + fetchAuthorization(token),
+			"GIT_CONFIG_KEY_1=http." + cfg.RemoteURL + ".followRedirects",
+			"GIT_CONFIG_VALUE_1=false",
+			"GIT_CONFIG_KEY_2=credential.helper",
+			"GIT_CONFIG_VALUE_2=",
+			"GIT_CONFIG_KEY_3=core.hooksPath",
+			"GIT_CONFIG_VALUE_3=/dev/null",
+			"GIT_CONFIG_KEY_4=fetch.recurseSubmodules",
+			"GIT_CONFIG_VALUE_4=false",
+			"GIT_CONFIG_KEY_5=maintenance.auto",
+			"GIT_CONFIG_VALUE_5=false",
+		}, nil
+	}
 	if s.config.TokenFile == "" {
 		return nil, nil
 	}
@@ -208,11 +240,10 @@ func (s *workspaceStore) worktreeFetchEnv() ([]string, error) {
 	if tok == "" || strings.ContainsAny(tok, "\r\n\x00") {
 		return nil, errors.New("invalid worktree fetch token")
 	}
-	header := "AUTHORIZATION: basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+tok))
 	return []string{
 		"GIT_CONFIG_COUNT=1",
 		"GIT_CONFIG_KEY_0=http.extraHeader",
-		"GIT_CONFIG_VALUE_0=" + header,
+		"GIT_CONFIG_VALUE_0=" + fetchAuthorization(tok),
 	}, nil
 }
 
@@ -222,7 +253,7 @@ func (s *workspaceStore) fetchMirrorLocked(ctx context.Context) error {
 	if remote == "" {
 		remote = "origin"
 	}
-	env, err := s.worktreeFetchEnv()
+	env, err := s.worktreeFetchEnv(ctx)
 	if err != nil {
 		return err
 	}
@@ -682,6 +713,7 @@ func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *work
 		w.Phase = "edit interrupted"
 		return s.save(scope, w)
 	}
+	changed := true
 	if a.Delete {
 		if !exists || a.Content != nil || a.Replace != nil || a.Executable != nil {
 			return errors.New("delete requires an existing path alone")
@@ -714,6 +746,7 @@ func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *work
 				mode = 0o644
 			}
 		}
+		changed = !exists || !bytes.Equal(prevData, next) || (existing.Mode()&0o111 != 0) != (mode&0o111 != 0)
 		if !exists {
 			if err := checkNewWorktreePath(ctx, s.worktreePath(scope), a.Path); err != nil {
 				return err
@@ -739,6 +772,9 @@ func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *work
 		}
 	}
 	w.Phase = "edited"
+	if changed {
+		s.renewDraft(w)
+	}
 	return nil
 }
 

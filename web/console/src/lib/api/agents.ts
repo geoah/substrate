@@ -493,6 +493,10 @@ export type TurnCause =
   | "turn_limit"
   | "write_failed"
 
+export interface WorkspaceCloseResult {
+  discarded: boolean
+}
+
 /** One settled agent invocation (substrate.AgentResult). */
 export interface AgentResult extends AllowanceLimit {
   reply: string
@@ -829,10 +833,11 @@ export async function readAgentStream(
  * turn context after the message (decision 0196). */
 /** The sandbox environment records: paired with llm/mcpserver rows, carrying
  * repository, base, directory, githubAccount, and runtime. */
-export function environmentsQueryOptions(enabled = true) {
+export function environmentsQueryOptions(enabled = true, catalog = false) {
   return queryOptions({
     ...recordsQueryOptions({
       kinds: [ENVIRONMENT_KIND],
+      ...(catalog && { expand: ["environmentProvider", "codeRepository"] }),
       first: 100,
     }),
     enabled,
@@ -933,6 +938,14 @@ export function activeWatchesQueryOptions(enabled = true) {
   })
 }
 
+export function closeWorkspace(id: string, ifVersion: number) {
+  return request<WorkspaceCloseResult>(
+    "POST",
+    `${collectionPath(CORE_AUTHORITY, LLM_PACKAGE_NAME, "task")}/${encodeURIComponent(id)}/close`,
+    { ifVersion }
+  )
+}
+
 /** Ask the engine to cancel an active workspace watch and any running sandbox
  * background command tied to it. */
 export function cancelWorkspaceWatch(watchId: string, version: number) {
@@ -1016,6 +1029,7 @@ export const CHAT_EFFORT_REVISION = 9
 export const CHAT_AUTONOMY_REVISION = 11
 export const CHAT_SESSION_CONFIG_REVISION = 12
 export const WORKSPACE_WATCH_REVISION = 13
+export const SANDBOX_CATALOG_REVISION = 17
 
 /** Approvals on older servers have no desktop expiry to filter on. */
 export const DESKTOP_STOP_REVISION = 10
