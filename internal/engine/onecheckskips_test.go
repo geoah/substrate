@@ -28,6 +28,7 @@ var oneCheckSkips = map[string]string{
 	"agentoverride_upgrade.go:consolidateAgentOverrides": "internal: the shipped upgrade copies per-agent model, voice and budget settings into overrides and tombstones the old rows together",
 
 	"agenttask.go:dispatchThreadTask":               "exempt (conversation): only the caller's own task checkpoints and artifacts in this thread",
+	"agentworkspaceclose.go:CloseAgentWorkspace":    "exempt (conversation): record a worker-confirmed closure of the original owner's draft at the reviewed task version",
 	"agentenvironment.go:recordWorkspace":           "exempt (conversation): the workspace, task checkpoint and bounded tool output of a registered environment",
 	"actors.go:disableActor":                        "internal: an app's actor record disabled when its last token goes",
 	"devices.go:DeletePushDevice":                   "internal: a device the push relay refused, deleted only while it holds the key that send carried",

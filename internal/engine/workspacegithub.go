@@ -62,6 +62,9 @@ func (l *agentLoop) githubGrant(ctx context.Context, row *erow) *workspaceGrant 
 	}
 	if env, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: row.ID}); err == nil &&
 		env != nil && env.DeletedAt == nil && env.Props["enabled"] == true && propString(env, "lifecycle") == "ondemand" {
+		if _, err = l.ds.liveSandboxCatalog(ctx, env); err != nil {
+			return nil
+		}
 		acct := propString(env, "githubAccount")
 		repo := propString(env, "repository")
 		base := propString(env, "base")
@@ -84,6 +87,9 @@ func (l *agentLoop) githubGrant(ctx context.Context, row *erow) *workspaceGrant 
 				Directory:       dir,
 				fromEnvironment: true,
 			}
+		}
+		if propRefID(env.Props["environmentProvider"]) != "" {
+			return nil
 		}
 	}
 	g := l.ds.svc.workspaceGitHub
@@ -113,6 +119,9 @@ func (g *workspaceGrant) stamp(ctx context.Context, ds *dataset) (string, error)
 			propString(env, "lifecycle") != "ondemand" || propString(env, "githubAccount") != g.Account ||
 			propString(env, "repository") != g.Project || propString(env, "base") != g.Base ||
 			propString(env, "directory") != g.Directory {
+			return "", errAccountUnavailable
+		}
+		if _, err = ds.liveSandboxCatalog(ctx, env); err != nil {
 			return "", errAccountUnavailable
 		}
 	}

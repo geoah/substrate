@@ -590,7 +590,9 @@ and refresh the tools. Changing a label or policy keeps the credentials.
 
 The engine filters the cached discoveries before building the model's tool
 list. At most 32 eligible remote tools go straight to the model. Above 32,
-the model starts with a local `search_mcp_tools` tool. For example,
+the model starts with a local `search_mcp_tools` tool. If the owner chose
+a sandbox for the conversation, its granted tools start loaded within the
+same 32-tool limit. Other workers remain outside the selection. For example,
 `{"query":"github search"}` looks for both words across the name, server
 and description. A query of `*` browses the catalog. Pass `nextOffset` as
 `offset` with the same query to continue. A page loads up to eight typed

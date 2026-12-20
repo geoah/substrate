@@ -38,7 +38,7 @@ import { ObservationsTimelinePage } from "@/pages/observations-timeline"
 import { ToolsPage } from "@/pages/tools"
 import { ToolPage } from "@/pages/tool"
 import { MCPServerDetailPage, MCPServerNewPage } from "@/pages/mcp-server"
-import { SandboxesPage } from "@/pages/sandboxes"
+import { SandboxesPage, SandboxSectionPage } from "@/pages/sandboxes"
 import { ProvidersPage } from "@/pages/providers"
 import {
   oauthReturnRedirect,
@@ -536,6 +536,16 @@ export const sandboxesRoute = createRoute({
   component: SandboxesPage,
 })
 
+function sandboxSection<
+  P extends "repositories" | "providers" | "environments" | "credentials",
+>(section: P) {
+  return createRoute({
+    getParentRoute: () => shellRoute,
+    path: `/sandboxes/${section}` as const,
+    component: () => <SandboxSectionPage section={section} />,
+  })
+}
+
 export const providersRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/providers",
@@ -624,6 +634,10 @@ const routeTree = rootRoute.addChildren([
     toolRoute,
     providersRoute,
     sandboxesRoute,
+    sandboxSection("repositories"),
+    sandboxSection("providers"),
+    sandboxSection("environments"),
+    sandboxSection("credentials"),
     mcpServerNewRoute,
     mcpServerRoute,
     providerRoute,

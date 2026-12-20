@@ -70,6 +70,28 @@ An app's token reaches the chat, these three routes and the change feed only
 under the scopes [app authorization](apps.md#talk-to-agents) describes, and
 the function call under a `call:` scope ([run functions](apps.md#run-functions)).
 
+An admin signed in as the person who opened a sandbox can end its idle,
+unpublished draft without sending a chat message.
+
+```http
+POST /api/v1/substrate.reamde.dev/llm/task/{id}/close
+Content-Type: application/json
+
+{"ifVersion": 4}
+```
+
+Use the local `workspace_open` task's id and current record version.
+The server checks the conversation, its selected environment and current
+access, then asks the worker to discard that exact draft revision only if
+idle. A running turn, unresolved approval, active watch, expired draft or
+stale version returns `409`. A changed binding or revoked access returns `403`.
+On success the response is `{"discarded":true}` and the task phase is
+`closed`. The conversation and saved results remain. Ending a sandbox
+requires a worker advertising `idleOnly` on `workspace_close` and the
+agent's live access to `workspace_status`. The owner can also discard a
+helper's draft without giving that tool to the helper. An app cannot call
+this route.
+
 **There is no repository segment anywhere.** The bearer token names the
 repository, so an address never has to, and there is nothing to get wrong.
 
@@ -1258,7 +1280,7 @@ them:
 | `aggregate` | `experimental` | [The aggregate read](#the-aggregate-read), `aggregate=` on the records route. |
 | `embeddings` | `experimental` | The semantic arm of `q=`, its one door. |
 | `units` | `experimental` | `GET /api/v1/units` and `GET /api/v1/units/convert` ([units](#units-and-conversions)). |
-| `agents` | `experimental` | The agent chat and call routes, and a thread's `events`, `stop` and `continue` ([agents](agents.md)). Since revision 6 a message sent while a chat turn runs joins it ([a message while a turn runs](agents.md#a-message-while-a-turn-runs)). Since revision 7 a chat message may name the question it answers, `repliesTo` ([a message that answers a question](agents.md#a-message-that-answers-a-question)), and a resolved question, approval and change request link whose hand resolved it ([who resolved it](agents.md#who-resolved-it)). Since revision 8 the tool events and a tool row say when the call ran, `startedAt` and `finishedAt` ([when a call ran](agents.md#when-a-call-ran)). Revision 9 adds optional [chat effort](agents.md#chat-effort). Revision 10 adds [desktop expiry and owner stop requests](agent-sandbox.md#use-an-offline-desktop) on approval records. Revision 11 adds [tool review](agents.md#tool-review) through `autonomy` on chat and the thread, plus [task history and grants](agents.md#work-across-turns). Revision 15 adds [`cutBy` on the result](agents.md#a-reply-that-was-cut-short) and the causes `output_limit` and `output_filtered` for empty cuts. |
+| `agents` | `experimental` | The agent chat and call routes, and a thread's `events`, `stop` and `continue` ([agents](agents.md)). Since revision 6 a message sent while a chat turn runs joins it ([a message while a turn runs](agents.md#a-message-while-a-turn-runs)). Since revision 7 a chat message may name the question it answers, `repliesTo` ([a message that answers a question](agents.md#a-message-that-answers-a-question)), and a resolved question, approval and change request link whose hand resolved it ([who resolved it](agents.md#who-resolved-it)). Since revision 8 the tool events and a tool row say when the call ran, `startedAt` and `finishedAt` ([when a call ran](agents.md#when-a-call-ran)). Revision 9 adds optional [chat effort](agents.md#chat-effort). Revision 10 adds [desktop expiry and owner stop requests](agent-sandbox.md#use-an-offline-desktop) on approval records. Revision 11 adds [tool review](agents.md#tool-review) through `autonomy` on chat and the thread, plus [task history and grants](agents.md#work-across-turns). Revision 15 adds [`cutBy` on the result](agents.md#a-reply-that-was-cut-short) and the causes `output_limit` and `output_filtered` for empty cuts. Revision 17 adds owner-initiated disposal of an idle draft at `llm/task/{id}/close`. |
 | `mcp` | `experimental` | The MCP door at `/mcp` and its protected-resource metadata ([connecting an assistant](mcp.md)). Revision 5 adds optional [effort](agents.md#chat-effort) to the chat tool. Revision 6 adds `cutBy` to the chat answer and reports empty cuts as `failed`. |
 | `images` | `experimental` | The outbound image proxy `GET /api/v1/images` ([image proxy](#image-proxy)). |
 | `operatorDefaults` | `experimental` | `GET /api/v1/operator/defaults` ([operator defaults](#operator-defaults)). |

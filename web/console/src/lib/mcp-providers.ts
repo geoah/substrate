@@ -282,13 +282,41 @@ export function mcpServerStanding(
   }
 }
 
+// The engine uses Go path.Match on MCP names (ASCII without slashes).
+// Track matching prefixes instead of expanding stars into a backtracking
+// expression. A bracket class matches exactly one character.
 function globMatch(pattern: string, value: string): boolean {
-  if (!pattern) return false
-  if (pattern === "*") return true
-  const escaped = pattern
-    .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*/g, ".*")
-  return new RegExp(`^${escaped}$`).test(value)
+  if (pattern === value || pattern === "*") return true
+  const matched = new Uint8Array(value.length + 1)
+  matched[0] = 1
+  for (let i = 0; i < pattern.length; i++) {
+    let token = pattern[i]
+    if (token === "*") {
+      for (let j = 1; j <= value.length; j++) matched[j] ||= matched[j - 1]
+      continue
+    }
+    const any = token === "?"
+    let range: RegExp | undefined
+    if (token === "[") {
+      const group = /^\[\^?(?:\\.|[^\]\\])+\]/u.exec(pattern.slice(i))?.[0]
+      if (!group) return false
+      try {
+        range = new RegExp(group, "u")
+      } catch {
+        return false
+      }
+      i += group.length - 1
+    } else if (token === "\\") {
+      token = pattern[++i]
+    }
+    for (let j = value.length; j > 0; j--) {
+      const ch = value[j - 1]
+      matched[j] =
+        any || (range ? range.test(ch) : token === ch) ? matched[j - 1] : 0
+    }
+    matched[0] = 0
+  }
+  return !!matched[value.length]
 }
 
 export function evaluateMCPToolAllowed(
@@ -307,7 +335,11 @@ export function evaluateMCPToolAllowed(
   if (preset === "sandbox" && tool.name !== "sandbox_info") {
     const blocked = { allowed: false, effect: "blocked by sandbox policy" }
     if (policy.mode !== "readwrite") return blocked
-    const suffix = rule?.approval === "required" ? " (approval)" : ""
+    const suffix = policy.toolOverrides.some(
+      (r) => r.tool === tool.name && r.approval === "required"
+    )
+      ? " (approval)"
+      : ""
     switch (tool.name) {
       case "desktop_observe":
       case "workspace_source":
@@ -321,6 +353,7 @@ export function evaluateMCPToolAllowed(
       case "desktop_stop":
       case "workspace_edit":
       case "workspace_checkpoint":
+      case "workspace_cancel":
         return { allowed: true, effect: "write" + suffix }
       case "desktop_start":
       case "desktop_action":

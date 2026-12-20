@@ -369,12 +369,14 @@ var featureTable = []feature{
 	// Revision 14 adds operator limit details. Revision 15 adds cutBy on
 	// the result and the output_limit and output_filtered causes.
 	// Revision 16 accepts @none for environment on chat and voice sessions.
-	{name: "agents", stability: substrate.StabilityExperimental, revision: 16, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 17 lets the owner close an idle workspace draft by task version.
+	{name: "agents", stability: substrate.StabilityExperimental, revision: 17, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
 		"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
 		"POST /api/v1/substrate.reamde.dev/llm/thread/{id}/stop",
 		"POST /api/v1/substrate.reamde.dev/llm/thread/{id}/continue",
+		"POST /api/v1/substrate.reamde.dev/llm/task/{id}/close",
 		"POST /webhooks/sandbox/{repository}/{watch}",
 	}},
 	// The MCP door (decision 0230): an assistant's tools over the REST verbs,

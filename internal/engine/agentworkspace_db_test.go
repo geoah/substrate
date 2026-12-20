@@ -167,6 +167,34 @@ func TestRepositoryImageGrantsAndReview(t *testing.T) {
 	if err != nil || cloud.approval != vocabulary.FunctionApprovalRequired || cloud.automatic {
 		t.Fatal("cloud access bypassed review", err)
 	}
+	// A managed cloud-only environment still needs an explicit grant and
+	// a separate review. It cannot use the worker's repository image.
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMEnvironmentProvider, ID: "cloud", Properties: map[string]any{
+		"label": "Cloud", "runtime": "docker", "enabled": true, "connections": []any{"demo"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	patch := func(props map[string]any) {
+		t.Helper()
+		if _, err := ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindLLMEnvironment, "demo", substrate.PatchInput{Properties: props}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	patch(map[string]any{"environmentProvider": "cloud", "runtime": "docker"})
+	if _, tool, err := loop.liveMCPTool(ctx, "demo", "workspace_cloud"); err != nil || tool.approval != vocabulary.FunctionApprovalRequired || tool.automatic {
+		t.Fatal("managed cloud lookup lost individual review", err)
+	}
+	for _, name := range []string{"workspace_source", "workspace_run"} {
+		if _, _, err := loop.liveMCPTool(ctx, "demo", name); err == nil {
+			t.Fatal("cloud-only environment gained access to repository image")
+		}
+	}
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMCodeRepository, ID: "project", Properties: map[string]any{
+		"label": "Project", "repository": "example/project", "base": "main", "directory": ".",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	patch(map[string]any{"codeRepository": "project", "repository": "example/project", "base": "main", "directory": "."})
 	fake.script("mcp", fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_source", `{}`}}},
 		fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_run", `{"repository":"example/project","image":"pin","sha":"commit","script":"git status"}`}}},
 		fakeTurn{content: "Waiting."}, fakeTurn{content: "Grant revoked."})

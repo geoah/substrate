@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router"
 import { useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
@@ -8,6 +9,7 @@ import { agentName } from "@/lib/agent-chat"
 import {
   agentsQueryOptions,
   CHAT_AUTONOMY_REVISION,
+  SANDBOX_CATALOG_REVISION,
   CHAT_SESSION_CONFIG_REVISION,
 } from "@/lib/api/agents"
 import {
@@ -129,6 +131,8 @@ function EnvironmentSettings({
   sessionConfigSupported: boolean
 }) {
   const client = useQueryClient()
+  const discovery = useQuery(discoveryQueryOptions)
+  const catalog = hasFeature(discovery.data, "agents", SANDBOX_CATALOG_REVISION)
   const environments = useQuery(
     recordsQueryOptions({
       ...pkg,
@@ -182,7 +186,8 @@ function EnvironmentSettings({
         title="On-demand environment"
         hint={environment ? (enabled ? "Enabled" : "Paused") : undefined}
         actions={
-          environments.isSuccess && (
+          environments.isSuccess &&
+          (!catalog || environment) && (
             <Button
               size="sm"
               variant="outline"
@@ -210,6 +215,18 @@ function EnvironmentSettings({
           script needs your approval.
         </p>
       )}
+      {catalog && (
+        <p className="mt-2 text-[13px]">
+          <Link
+            to="/sandboxes/environments"
+            className="font-medium text-primary-text hover:underline"
+          >
+            {environment
+              ? "Manage environment and credentials"
+              : "Create an environment"}
+          </Link>
+        </p>
+      )}
       {environment ? (
         <>
           <p className="text-[13px] text-muted-foreground">
@@ -217,7 +234,7 @@ function EnvironmentSettings({
             its chats. Connection restrictions still apply.
           </p>
           <AgentGrants server={server} />
-          {sessionConfigSupported && (
+          {sessionConfigSupported && !catalog && (
             <EnvironmentRepositorySettings
               key={environment.id}
               server={server}
@@ -226,10 +243,12 @@ function EnvironmentSettings({
           )}
         </>
       ) : (
-        <p className="max-w-prose text-[13px] text-muted-foreground">
-          Registration immediately limits this worker to the agents and tools
-          you grant here. All agents lose access until you add a grant.
-        </p>
+        !catalog && (
+          <p className="max-w-prose text-[13px] text-muted-foreground">
+            Registration immediately limits this worker to the agents and tools
+            you grant here. All agents lose access until you add a grant.
+          </p>
+        )
       )}
     </section>
   )

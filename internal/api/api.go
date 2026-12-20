@@ -525,6 +525,7 @@ func (h *handler) mountResources(r chi.Router) {
 			// Curated MCP server presets and live discovery refresh.
 			r.Get("/mcp/presets", h.getMCPPresets)
 			r.Post("/mcp/servers/{id}/refresh", h.postMCPServerRefresh)
+			r.Post("/"+llmPackage+"/task/{id}/close", h.postWorkspaceClose)
 		})
 
 		r.Group(func(r chi.Router) {

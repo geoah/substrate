@@ -184,6 +184,13 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 	"agenttask.go:dispatchThreadTask": func(t *testing.T, r *runsRepository) (bool, string) {
 		return r.toolRefused(t, "editor", fakeCall{"threadtask", `{"op":"list"}`})
 	},
+	"sandboxcatalog.go:liveSandboxCatalog": func(t *testing.T, r *runsRepository) (bool, string) {
+		env := &erow{Props: map[string]any{"environmentProvider": vocabulary.RecordPath(vocabulary.KindLLMEnvironmentProvider, "worker")}}
+		r.fail("roles")
+		defer r.heal()
+		_, err := r.ds.liveSandboxCatalog(r.adaCtx(), env)
+		return errRefused(err)
+	},
 	"agentenvironment.go:readConnectionGrants": func(t *testing.T, r *runsRepository) (bool, string) {
 		l := &agentLoop{ds: r.ds}
 		r.fail("roles")
@@ -597,6 +604,13 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		r.fail("holders")
 		defer r.heal()
 		return errRefused(r.ds.stopApprovedDesktop(context.Background(), row))
+	},
+	"agentworkspaceclose.go:discard": func(t *testing.T, r *runsRepository) (bool, string) {
+		thread := r.staged(t, "scribe", fakeTurn{content: "first."})
+		draft := workspaceClose{thread: &erow{ID: thread}, root: thread}
+		r.fail("holders")
+		defer r.heal()
+		return errRefused(draft.discard(r.adaCtx(), r.ds))
 	},
 	"agentwatches.go:pollWorkspaceWatch": func(t *testing.T, r *runsRepository) (bool, string) {
 		thread := r.staged(t, "scribe", fakeTurn{content: "first."})

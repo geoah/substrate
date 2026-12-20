@@ -544,6 +544,10 @@ func (s agentMCPServer) resolve(rt mcp.RemoteTool) *resolvedMCPTool {
 			effect:       effect, approval: approval,
 			maxResultBytes: intFrom(s.policy["maxResultBytes"]), timeoutSeconds: timeout,
 		}
+		if _, ok := rt.InputSchema["x-substrate-checkout"]; ok {
+			tool.inputSchema = maps.Clone(rt.InputSchema)
+			delete(tool.inputSchema, "x-substrate-checkout")
+		}
 		if tool.sandbox && rt.Name == "desktop_start" {
 			tool.desktopConnection = fmt.Sprintf("%x", mcpConnectionDigest(s.row))
 		}
@@ -887,6 +891,12 @@ func (l *agentLoop) invokeRawMCPTool(ctx context.Context, row *erow, tool *resol
 	cfg, secrets, err := l.ds.buildMCPClientConfig(ctx, row, l.ds.mcpHTTPClient())
 	if err != nil {
 		return "", toolError(scrubSecretStrings(err.Error(), secrets)), false
+	}
+	if tool.sandbox && tool.registered {
+		if err = l.configureCheckout(ctx, row, tool.remoteName, args, &cfg); err != nil {
+			return "", toolError(err.Error()), false
+		}
+		secrets = cfg.Secrets
 	}
 	client, err := mcp.NewClient(cfg)
 	if err != nil {

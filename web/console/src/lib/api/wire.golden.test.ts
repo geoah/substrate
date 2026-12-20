@@ -38,6 +38,7 @@ import type {
   AgentEvent,
   AgentMention,
   AgentResult,
+  WorkspaceCloseResult,
   ChatRequest,
 } from "./agents"
 import type { LoginRequest, RegisterInput, RegisterResult } from "./auth"
@@ -1172,6 +1173,7 @@ const repositoryNames: Shape<RepositoryNames> = {
 const registerResult: Shape<RegisterResult> = mintedToken
 
 /** The agent chat stream (agents.ts). */
+const workspaceCloseResult: Shape<WorkspaceCloseResult> = { discarded: true }
 const agentResult: Shape<AgentResult> = {
   reply: true,
   cutBy: false,
@@ -1770,6 +1772,7 @@ const mirrors: Record<string, Record<string, boolean>> = {
   RepositoryNames: repositoryNames,
   FormerName: formerName,
   AgentResult: agentResult,
+  WorkspaceCloseResult: workspaceCloseResult,
   AgentMention: agentMention,
   AgentEvent: agentEvent,
   ChatRequest: chatRequest,

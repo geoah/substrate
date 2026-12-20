@@ -126,6 +126,7 @@ import {
   DESKTOP_STOP_REVISION,
   continueThread,
   environmentsQueryOptions,
+  SANDBOX_CATALOG_REVISION,
   fetchEarlierThreadMessages,
   grantsQueryOptions,
   agentOverrideQueryOptions,
@@ -172,14 +173,18 @@ import {
   type Placement,
   type TurnView,
 } from "@/lib/api/transcript"
+import { sandboxChoice } from "@/lib/sandbox-catalog"
 import { ApiError, type SubstrateRecord } from "@/lib/api/types"
 import {
   APPROVAL_KIND,
+  ENVIRONMENT_KIND,
+  GRANT_KIND,
   MCP_SERVER_KIND,
   TASK_KIND,
   WATCH_KIND,
 } from "@/lib/core-kinds"
 import {
+  agentRuns,
   chooseRunsOn,
   modelAvailable,
   modelFacts,
@@ -759,8 +764,13 @@ export function Conversation({
   )
   const modelsQuery = useQuery(llmModelsQueryOptions(canConfigureSession))
   const keys = useModelKeys(canConfigureSession)
+  const hasCatalog = hasFeature(
+    discovery.data,
+    "agents",
+    SANDBOX_CATALOG_REVISION
+  )
   const environmentsQuery = useQuery(
-    environmentsQueryOptions(canConfigureSession)
+    environmentsQueryOptions(canConfigureSession, hasCatalog)
   )
   const grantsQuery = useQuery(
     grantsQueryOptions(undefined, canConfigureSession)
@@ -857,93 +867,60 @@ export function Conversation({
       })
   }, [canConfigureSession, modelsQuery.data?.records, sessionRunCtx, keys.rows])
 
+  // A provider or repository update changes the expanded environments even
+  // when no environment row changes. Keep the new-chat picker up to date.
+  const sandboxKinds =
+    !current && hasCatalog
+      ? [
+          ENVIRONMENT_KIND,
+          MCP_SERVER_KIND,
+          GRANT_KIND,
+          `${LLM_PACKAGE}/environmentprovider`,
+          `${LLM_PACKAGE}/coderepository`,
+        ]
+      : []
+  useLiveRecords(
+    sandboxKinds,
+    [ENVIRONMENT_KIND, MCP_SERVER_KIND, GRANT_KIND].map((kind) => [
+      "records",
+      [kind],
+    ])
+  )
   const environmentOptions = useMemo(() => {
     if (!canConfigureSession || !agentId) return []
     const servers = new Map(
       (mcpServersQuery.data?.records ?? []).map((s) => [s.id, s])
     )
     const grants = grantsQuery.data?.records ?? []
-    return (environmentsQuery.data?.records ?? [])
-      .filter((env) => {
-        if (
-          env.deletedAt ||
-          env.properties.enabled !== true ||
-          env.properties.lifecycle !== "ondemand"
-        ) {
-          return false
-        }
-        const srv = servers.get(env.id)
-        if (
-          !srv ||
-          srv.deletedAt ||
-          srv.properties.enabled === false ||
-          srv.properties.status !== "connected" ||
-          typeof srv.properties.grantBinding !== "string" ||
-          !srv.properties.grantBinding
-        ) {
-          return false
-        }
-        const binding = srv.properties.grantBinding
-        return grants.some(
-          (g) =>
-            !g.deletedAt &&
-            refId(g.properties.agent) === agentId &&
-            refId(g.properties.provider) === env.id &&
-            g.properties.binding === binding
-        )
-      })
-      .map((env) => {
-        const label =
-          typeof env.properties.label === "string" && env.properties.label
-            ? env.properties.label
-            : env.id
-        const repo =
-          typeof env.properties.repository === "string"
-            ? env.properties.repository
-            : ""
-        const base =
-          typeof env.properties.base === "string" ? env.properties.base : ""
-        const dir =
-          typeof env.properties.directory === "string"
-            ? env.properties.directory
-            : ""
-        const srv = servers.get(env.id)
-        const grant = grants.find(
-          (g) =>
-            !g.deletedAt &&
-            refId(g.properties.agent) === agentId &&
-            refId(g.properties.provider) === env.id &&
-            g.properties.binding === srv?.properties.grantBinding
-        )
-        const tools = Array.isArray(grant?.properties.tools)
-          ? grant.properties.tools
-          : []
-        const policy = srv?.properties.policy as { mode?: string } | undefined
-        const writable = policy?.mode === "readwrite"
-        const permissions = [
-          writable && tools.includes("workspace_edit") ? "Edit" : "Read",
-          writable && tools.includes("workspace_check") && "Test",
-          writable &&
-          env.properties.githubAccount &&
-          tools.includes("workspace_publish")
-            ? "PR by approval"
-            : "No PR",
-        ].filter(Boolean)
-        const detail = repo
-          ? [
-              `${base ? `${repo}@${base}` : repo}${dir && dir !== "." ? ` · ${dir}` : ""}`,
-              ...permissions,
-            ].join(" · ")
-          : undefined
-        return { id: env.id, label, detail }
-      })
+    const model = sessionModel
+      ? chooseRunsOn([sessionModel], sessionRunCtx).entries[0]?.facts
+      : agent && agentRuns(agent, sessionRunCtx)
+    return (environmentsQuery.data?.records ?? []).flatMap((env) => {
+      const choice = sandboxChoice(
+        env,
+        environmentsQuery.data?.included,
+        servers.get(env.id),
+        grants,
+        agentId,
+        model
+      )
+      return choice ? [choice] : []
+    })
   }, [
     canConfigureSession,
     agentId,
+    agent,
+    sessionModel,
+    sessionRunCtx,
     mcpServersQuery.data?.records,
     grantsQuery.data?.records,
-    environmentsQuery.data?.records,
+    environmentsQuery.data,
   ])
+  const missingEnvironment =
+    !current &&
+    sessionEnvironment &&
+    sessionEnvironment !== "@none" &&
+    !environmentOptions.some((e) => e.id === sessionEnvironment)
 
   const effectiveKeylessProvider = useMemo(() => {
     if (!current && sessionModel && canConfigureSession) {
@@ -1272,7 +1249,9 @@ export function Conversation({
     ? "Sending your last message again"
     : busy
       ? "Waiting for the previous turn to finish"
-      : undefined
+      : missingEnvironment
+        ? "Environment unavailable. Choose another in Advanced settings."
+        : undefined
   // A message sent while a turn streams joins it, once the turn's thread is
   // known and unless a stop is on its way.
   const canQueue =
@@ -2794,6 +2773,11 @@ export function Conversation({
                       paused={Boolean(ended)}
                     />
                     <WorkspaceStatusBar
+                      manageWorkspace={
+                        hasCatalog &&
+                        Boolean(threadRecord?.properties.environmentBinding) &&
+                        threadRecord?.properties.status !== "running"
+                      }
                       thread={current}
                       environmentId={pinnedEnvId || undefined}
                       watchesEnabled={watchesEnabled}

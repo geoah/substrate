@@ -64,6 +64,7 @@ import {
 import { recordTitleQueryOptions } from "@/lib/reference-titles"
 import { toolName } from "@/lib/tools"
 import { brandedTitle, onSite } from "@/lib/site"
+import { sandboxSections } from "@/lib/sandbox-sections"
 import type { Stage } from "@/lib/stage"
 import { cn } from "@/lib/utils"
 
@@ -200,8 +201,17 @@ export function crumbsFor(pathname: string, technical = false): Crumb[] {
           ? { label: rest.join("/"), mono: true }
           : { label: agentName(rest.join("/")) },
       ]
-    case "sandboxes":
+    case "sandboxes": {
+      const section = sandboxSections.find(
+        (item) => item.to === "/sandboxes/" + rest[0]
+      )
+      if (section)
+        return [
+          { label: "Sandboxes", to: "/sandboxes", stage: "alpha" },
+          { label: section.label },
+        ]
       return [{ label: "Sandboxes", stage: "alpha" }]
+    }
     case "tools": {
       if (!rest.length) return [{ label: "Tools" }]
       return [

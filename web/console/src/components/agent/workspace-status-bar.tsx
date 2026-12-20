@@ -2,6 +2,8 @@ import { useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 
+import { useNow } from "@/hooks/use-now"
+import { WorkspaceLease } from "./workspace-lease"
 import { ExternalLink } from "@/components/external-link"
 import { Pill } from "@/components/identity/pill"
 import { Button } from "@/components/ui/button"
@@ -14,7 +16,12 @@ import {
   threadWatchesQueryOptions,
 } from "@/lib/api/agents"
 import { readReference, type SubstrateRecord } from "@/lib/api/types"
-import { taskStatus, watchKindLabel, watchStatus } from "@/lib/sandbox"
+import {
+  liveWorkspace,
+  taskStatus,
+  watchKindLabel,
+  watchStatus,
+} from "@/lib/sandbox"
 import { refId } from "@/lib/tools"
 import { safeHttpsUrl } from "@/lib/workspace-diff"
 
@@ -52,10 +59,12 @@ export function WorkspaceStatusBar({
   thread,
   environmentId,
   watchesEnabled = false,
+  manageWorkspace = false,
 }: {
   thread: string
   environmentId?: string
   watchesEnabled?: boolean
+  manageWorkspace?: boolean
 }) {
   const client = useQueryClient()
   const [cancelingId, setCancelingId] = useState<string | null>(null)
@@ -68,6 +77,10 @@ export function WorkspaceStatusBar({
   )
 
   const taskRecords = tasks.data?.records ?? []
+  const now = useNow(30000)
+  const draft = manageWorkspace
+    ? taskRecords.find((r) => liveWorkspace(r, now))
+    : undefined
   const latestTask = taskRecords.find((r) =>
     Boolean(readReference(r.properties.workspace))
   )
@@ -140,6 +153,9 @@ export function WorkspaceStatusBar({
             >
               PR #{prLink.number}
             </ExternalLink>
+          )}
+          {draft && (
+            <WorkspaceLease draft={draft} canEnd={activeWatches.length === 0} />
           )}
           {activeWatches.map((w) => {
             const p = w.properties

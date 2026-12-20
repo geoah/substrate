@@ -1,0 +1,40 @@
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/llm/coderepository
+data:
+  authority: substrate.reamde.dev
+  package: llm
+  description: >-
+    A reusable GitHub checkout and the owner's guidance for working on it.
+    It carries no credentials and grants no access to a worker.
+  purpose: internal
+  names:
+    singular: coderepository
+  displayTemplate: "{label}"
+  properties:
+    label:
+      type: string
+      required: true
+      description: a name for this checkout
+    repository:
+      type: string
+      required: true
+      description: GitHub owner and repository separated by a slash
+    base:
+      type: string
+      required: true
+      description: the base branch for new work
+    directory:
+      type: string
+      required: true
+      description: the editable path, or a dot for the whole repository outside
+        .github
+    setup:
+      type: text
+      description: preparation guidance for agents using this checkout
+    instructions:
+      type: text
+      description: working conventions for agents
+    check:
+      type: text
+      description: how agents should verify their work

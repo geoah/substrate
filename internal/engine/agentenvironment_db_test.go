@@ -434,12 +434,21 @@ func TestEnvironmentTaskExecReceipts(t *testing.T) {
 		t.Fatalf("unexpected task states before settle: %+v", tasks)
 	}
 
-	if err := l.recordWorkspace(ctx, row, "workspace_status", map[string]any{}, `{"checkRunning":false,"checkpoint":{"task":"plan","revision":4,"verified":true},"lastExec":{"exitCode":2,"output":"exec failed"}}`); err != nil {
+	if err := l.recordWorkspace(ctx, row, "workspace_status", map[string]any{}, `{"checkRunning":false,"checkpoint":{"task":"plan","revision":4,"verified":true,"expiresAt":"2031-06-13T11:00:00Z"},"lastExec":{"exitCode":2,"output":"exec failed"}}`); err != nil {
 		t.Fatal(err)
 	}
 	tasks, err = l.threadTasks(ctx)
 	if err != nil || len(tasks) != 3 {
 		t.Fatalf("after settle: %v %v", tasks, err)
+	}
+	rows, err := ds.liveRowsOf(ctx, vocabulary.KindLLMTask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range rows {
+		if propString(task, "operation") == "workspace_open" && (intFrom(task.Props["revision"]) != 4 || !strings.HasPrefix(propString(task, "expiresAt"), "2031-06-13T11:00:00")) {
+			t.Fatalf("stale working copy: %v", task.Props)
+		}
 	}
 	failedExec := findOpPhase("workspace_exec", "failed")
 	draftTask := findOpPhase("workspace_open", "checked")

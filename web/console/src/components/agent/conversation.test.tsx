@@ -2756,6 +2756,11 @@ describe("session configuration (revision 12)", () => {
                 enabled: true,
                 status: "connected",
                 grantBinding: "b1",
+                policy: { mode: "readwrite" },
+                discoveredTools: [
+                  { name: "workspace_open" },
+                  { name: "workspace_read" },
+                ],
               },
               labels: {},
               version: 1,
@@ -2776,6 +2781,7 @@ describe("session configuration (revision 12)", () => {
                 agent: { ref: "substrate.reamde.dev/core/agent/helper" },
                 provider: { ref: "substrate.reamde.dev/llm/mcpserver/env-a" },
                 binding: "b1",
+                tools: ["workspace_open", "workspace_read"],
               },
               labels: {},
               version: 1,
@@ -2789,6 +2795,54 @@ describe("session configuration (revision 12)", () => {
       return Response.json({ records: [], head: 1 })
     })
   }
+
+  it("keeps a withdrawn environment explicit until the owner chooses another", async () => {
+    agentsRevision = 17
+    stubSessionApis()
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <Harness initialDraft="Keep this draft" />
+      </QueryClientProvider>
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /Environment for this session/i,
+      })
+    )
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", { name: /Worker A/i })
+    )
+    act(() => {
+      client.setQueriesData(
+        { queryKey: ["records", ["substrate.reamde.dev/llm/grant"]] },
+        () => ({ records: [], head: 2 })
+      )
+    })
+    const unavailable = await screen.findByRole("button", {
+      name: /Environment for this session, Unavailable/,
+    })
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled
+    ).toBe(true)
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+    expect(calls).toHaveLength(0)
+    fireEvent.click(unavailable)
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", { name: /No sandbox/i })
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    await waitFor(() =>
+      expect(calls[0]).toMatchObject({
+        environment: "@none",
+        message: "Keep this draft",
+      })
+    )
+  })
 
   it("forwards session model, reasoning, environment and handoff without an account filter, unblocking keyless agents and keeping retries identical", async () => {
     agentsRevision = 12

@@ -2146,6 +2146,13 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 		if err := t.lockRegistryDepShared(); err != nil {
 			return err
 		}
+		claimRoot := l.in.root
+		if claimRoot == "" {
+			claimRoot = l.in.threadID
+		}
+		if _, closing := l.ds.closingWorkspaces.Load(claimRoot); closing {
+			return fmt.Errorf("%w: a sandbox in this thread is closing", substrate.ErrConflict)
+		}
 		if err := t.lockRecord(eref{Kind: typeThread, ID: l.in.threadID}); err != nil {
 			return err
 		}

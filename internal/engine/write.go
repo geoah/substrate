@@ -1864,7 +1864,7 @@ func (t *txn) installedCode() bool {
 // person's hand, and lands.
 func (t *txn) refuseInstalledPolicyWrite(kind string, op substrate.Op) error {
 	switch kind {
-	case vocabulary.KindLLMGrant, vocabulary.KindLLMEnvironment:
+	case vocabulary.KindLLMGrant, vocabulary.KindLLMEnvironment, vocabulary.KindLLMCodeRepository, vocabulary.KindLLMEnvironmentProvider:
 		if !t.personalAgentDecision() {
 			return fmt.Errorf("%w: only the owner can change environments and grants", substrate.ErrForbidden)
 		}

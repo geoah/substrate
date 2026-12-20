@@ -3,6 +3,7 @@ package agentgithub
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -33,6 +34,12 @@ func NormalizeEditableScope(dir string) string {
 		return ""
 	}
 	return dir
+}
+
+// CheckoutPin binds a per-request credential to the checkout reviewed
+// during discovery. A worker can be reconfigured at the same endpoint.
+func CheckoutPin(repository, base, directory string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(repository+"\x00"+base+"\x00"+NormalizeEditableScope(directory))))
 }
 
 // ValidEditableScope accepts "" / "." (full repository) or a valid subdirectory.

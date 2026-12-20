@@ -16,8 +16,8 @@ import (
 )
 
 // Profiles describe the checkout. The operator binds each one to a reusable
-// image and a separate authenticated endpoint. No request can choose a mirror,
-// credential or image. A process serves exactly one trust domain.
+// image and a separate authenticated endpoint. Only the authenticated broker
+// can supply the optional checkout credential for an enrolled binding.
 type workspaceCatalog struct {
 	Environments map[string]workerEnvironment `json:"environments"`
 	Repositories map[string]repositoryProfile `json:"repositories"`
@@ -47,14 +47,16 @@ type workerEnvironment struct {
 }
 
 type workerBinding struct {
-	Environment    string `json:"environment"`
-	Repository     string `json:"repository"`
-	Directory      string `json:"directory"`
-	Mirror         string `json:"mirror"`
-	TokenFile      string `json:"tokenFile"`
-	FetchTokenFile string `json:"fetchTokenFile,omitempty"`
-	Publish        bool   `json:"publish,omitempty"`
-	Exec           bool   `json:"exec,omitempty"`
+	Environment        string `json:"environment"`
+	Repository         string `json:"repository"`
+	Directory          string `json:"directory"`
+	Mirror             string `json:"mirror"`
+	TokenFile          string `json:"tokenFile"`
+	FetchTokenFile     string `json:"fetchTokenFile,omitempty"`
+	Publish            bool   `json:"publish,omitempty"`
+	Exec               bool   `json:"exec,omitempty"`
+	ThreadIdle         bool   `json:"threadIdle,omitempty"`
+	AllowCheckoutToken bool   `json:"allowCheckoutToken,omitempty"`
 }
 
 var catalogID = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
@@ -73,6 +75,13 @@ func (c workspaceCatalog) resolve(realm, name string) (project, string, error) {
 		!filepath.IsAbs(b.TokenFile) || (b.FetchTokenFile != "" && !filepath.IsAbs(b.FetchTokenFile)) {
 		return project{}, "", errors.New("invalid repository profile, image or binding path")
 	}
+	if b.AllowCheckoutToken && b.FetchTokenFile != "" {
+		return project{}, "", errors.New("choose one source of checkout credentials")
+	}
+	// These operator defaults do not redirect a checkout. Toggling either
+	// must leave existing drafts and publication receipts reachable.
+	threadIdle, allowCheckoutToken := b.ThreadIdle, b.AllowCheckoutToken
+	b.ThreadIdle, b.AllowCheckoutToken = false, false
 	// Include the route and profile in the persistent draft identity. Never
 	// store the credential bytes or disclose storage paths in tool responses.
 	binding, err := json.Marshal([]any{name, b, p})
@@ -80,14 +89,59 @@ func (c workspaceCatalog) resolve(realm, name string) (project, string, error) {
 		return project{}, "", err
 	}
 	return project{
-		Profile: &p, binding: digest(binding), Directory: b.Directory, Repository: b.Repository,
+		Profile: &p, binding: digest(binding), threadIdle: threadIdle, allowCheckoutToken: allowCheckoutToken,
+		Directory: b.Directory, Repository: b.Repository,
 		Base: p.Base, SourceDirectory: p.Scope, Check: p.Check, AllowExec: b.Exec, AllowPullRequests: b.Publish,
 		TokenFile: b.FetchTokenFile, Worktree: &worktreeConfig{
 			Mirror: b.Mirror, FetchBeforeOpen: true,
-			RemoteURL: "https://github.com/" + b.Repository + ".git", BrokerPublish: true,
+			RemoteURL: checkoutURL(b.Repository), BrokerPublish: true,
 			CPUs: e.CPUs, Memory: e.Memory, PIDsLimit: e.PIDs, BackgroundSeconds: e.BackgroundSeconds,
 		},
 	}, e.Image, nil
+}
+
+func checkoutURL(repository string) string {
+	return "https://github.com/" + repository + ".git"
+}
+
+func (p project) checkoutPin() string {
+	return agentgithub.CheckoutPin(p.Repository, p.Base, p.SourceDirectory)
+}
+
+func (p project) acceptsCheckoutToken() bool {
+	return p.allowCheckoutToken && p.binding != "" && p.Profile != nil && p.TokenFile == "" &&
+		p.Worktree != nil && p.Worktree.FetchBeforeOpen && p.Worktree.BrokerPublish &&
+		p.Worktree.RemoteURL == checkoutURL(p.Repository)
+}
+
+type checkoutTokenKey struct{}
+
+const (
+	checkoutHeader    = "X-Substrate-Checkout-Token"
+	checkoutPinHeader = "X-Substrate-Checkout-Pin"
+)
+
+var checkoutTokenChars = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+
+// The token may accompany exactly one Git-backed tool call. In particular
+// never admit it to discovery, a script or a detached background job.
+func (p project) checkoutCall(body []byte) bool {
+	var msg struct {
+		Method string `json:"method"`
+		Params struct {
+			Name string `json:"name"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(body, &msg) != nil || msg.Method != "tools/call" {
+		return false
+	}
+	switch msg.Params.Name {
+	case "workspace_preflight", "workspace_open":
+		return true
+	case "workspace_publish":
+		return p.AllowPullRequests
+	}
+	return false
 }
 
 func catalogWorker(ctx context.Context, path, realm string) (http.Handler, error) {
@@ -142,7 +196,7 @@ func catalogWorker(ctx context.Context, path, realm string) (http.Handler, error
 		}
 		stores = append(stores, store)
 		prefix := "/" + name
-		mux.Handle("POST "+prefix+"/mcp", http.StripPrefix(prefix, toolHandler(token, store.tools())))
+		mux.Handle("POST "+prefix+"/mcp", http.StripPrefix(prefix, toolHandler(token, store.tools(), store)))
 	}
 	for _, s := range stores {
 		if _, err := s.sweep(); err != nil {

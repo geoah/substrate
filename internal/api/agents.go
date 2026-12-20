@@ -118,6 +118,31 @@ func (h *handler) postThreadStop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// The body accepts only the version the owner saw. The task and the
+// conversation determine the worker, its private scope and its revision.
+func (h *handler) postWorkspaceClose(w http.ResponseWriter, r *http.Request) {
+	if bad := unsupportedParam(r); bad != "" {
+		writeError(w, http.StatusBadRequest, codeBadRequest, bad)
+		return
+	}
+	var req struct {
+		IfVersion int64 `json:"ifVersion"`
+	}
+	if !readJSON(w, r, &req, jsonBody) {
+		return
+	}
+	if req.IfVersion < 1 {
+		writeError(w, http.StatusBadRequest, codeBadRequest, "ifVersion must be a positive task version")
+		return
+	}
+	ctx := r.Context()
+	if err := DatasetFrom(ctx).CloseAgentWorkspace(ctx, ActorFrom(ctx), pathParam(r, "id"), req.IfVersion); err != nil {
+		writeSubstrateError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, substrate.WorkspaceCloseResult{Discarded: true})
+}
+
 // errStreamPanicked ends a stream whose producer panicked. It maps to no
 // sentinel, so it answers 500 `internal` before the first event and an
 // `internal error` event after it.

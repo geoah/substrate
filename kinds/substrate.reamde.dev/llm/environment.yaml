@@ -4,10 +4,10 @@ metadata:
 data:
   authority: substrate.reamde.dev
   package: llm
-  version: 21
+  version: 22
   description: >-
-    An execution provider registered for any conversation. Its id matches
-    its sandbox connection.
+    A named configuration an agent can use. Its id matches its dedicated worker
+    connection. A provider can supply several environments.
   purpose: internal
   names:
     singular: environment
@@ -23,6 +23,17 @@ data:
       mustExist: true
       required: true
       description: the sandbox connection that supplies the tools
+    environmentProvider:
+      type: reference
+      kind: substrate.reamde.dev/llm/environmentprovider
+      mustExist: true
+      description: the compute provider offering this environment's connection
+    codeRepository:
+      type: reference
+      kind: substrate.reamde.dev/llm/coderepository
+      mustExist: true
+      description: the checkout whose repository, base and directory are pinned
+        here
     lifecycle:
       type: enum
       values:
@@ -46,6 +57,14 @@ data:
       type: string
       description: the editable repository scope ("." for the full repository
         outside .github, or a relative subdirectory)
+    checkoutToken:
+      type: secret
+      description: sealed repository read token for Git fetch by the trusted
+        worker
+    checkoutBinding:
+      type: string
+      description: the worker connection consent reviewed when the owner supplied
+        the checkout token
     githubAccount:
       type: string
       description: the providers.substrate.reamde.dev/github/account record

@@ -1,0 +1,36 @@
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/llm/environmentprovider
+data:
+  authority: substrate.reamde.dev
+  package: llm
+  description: >-
+    A compute provider and the dedicated sandbox connections it offers. Pausing
+    a provider stops new agent work on all its linked environments.
+  purpose: internal
+  names:
+    singular: environmentprovider
+  displayTemplate: "{label}"
+  properties:
+    label:
+      type: string
+      required: true
+      description: a name for the compute provider
+    runtime:
+      type: enum
+      required: true
+      values:
+        - docker
+        - agentsubstrate
+      description: the runtime provided by these workers
+    connections:
+      type: reference
+      kind: substrate.reamde.dev/llm/mcpserver
+      repeated: true
+      mustExist: true
+      required: true
+      description: the dedicated sandbox connections this provider offers
+    enabled:
+      type: bool
+      required: true
+      description: whether agents can use environments on this provider

@@ -55,9 +55,6 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 		}
 		return nil
 	}
-	if sp.ty.Identity != vocabulary.KindLLMGrant && sp.ty.Identity != vocabulary.KindLLMEnvironment {
-		return nil
-	}
 	prop := func(name string) any {
 		if v, ok := sp.props[name]; ok {
 			return v
@@ -67,9 +64,28 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 		}
 		return nil
 	}
+	switch sp.ty.Identity {
+	case vocabulary.KindLLMCodeRepository:
+		return guardCodeRepository(prop)
+	case vocabulary.KindLLMEnvironmentProvider:
+		return t.guardEnvironmentProvider(prop)
+	case vocabulary.KindLLMGrant, vocabulary.KindLLMEnvironment:
+	default:
+		return nil
+	}
 	isEnv := sp.ty.Identity == vocabulary.KindLLMEnvironment
 	id := propRefID(prop("provider"))
 	if isEnv {
+		// The owner must still be able to revoke a credential or pause work
+		// after the provider, account or connection disappeared.
+		if sp.existing != nil && !sp.resurrect && catalogSafetyEdit(sp.props) {
+			_, a := sp.props["checkoutBinding"]
+			_, b := sp.props["checkoutToken"]
+			if a != b {
+				return fmt.Errorf("%w: clear the checkout credential and binding together", substrate.ErrValidation)
+			}
+			return nil
+		}
 		if _, changing := sp.props["allowedModels"]; changing {
 			if !t.personalAgentDecision() {
 				return fmt.Errorf("%w: only the owner chooses environment models", substrate.ErrForbidden)
@@ -98,6 +114,15 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 	if isEnv {
 		if propString(server, "preset") != "sandbox" {
 			return fmt.Errorf("%w: an environment needs a sandbox connection", substrate.ErrValidation)
+		}
+		if sp.existing != nil && propRefID(sp.existing.Props["environmentProvider"]) != "" && propRefID(prop("environmentProvider")) == "" {
+			return fmt.Errorf("%w: choose an environment provider", substrate.ErrValidation)
+		}
+		if err = guardCheckoutSecret(sp, prop, server); err != nil {
+			return err
+		}
+		if _, err = t.checkEnvironmentProfiles(prop); err != nil {
+			return err
 		}
 		repo, _ := prop("repository").(string)
 		base, _ := prop("base").(string)
@@ -241,6 +266,12 @@ func (l *agentLoop) executionServer(ctx context.Context, row *erow, ag *vocabula
 		if env.DeletedAt != nil || env.Props["enabled"] != true || propString(env, "lifecycle") != "ondemand" || propRefID(env.Props["provider"]) != row.ID || propString(row, "preset") != "sandbox" || !substrate.IsPerson(substrate.OnBehalfOfFrom(ctx)) {
 			return s, nil
 		}
+		if !matchesWorker(env, row) || propString(env, "checkoutBinding") != "" && l.in.environment != env.ID {
+			return s, nil
+		}
+		if ok, err := l.ds.sandboxCatalogAvailable(ctx, env); !ok {
+			return s, err
+		}
 		if len(anyStrings(env.Props["allowedModels"])) > 0 && l.in.environment != env.ID {
 			return s, nil
 		}
@@ -300,7 +331,7 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 	if err != nil {
 		return err
 	}
-	wid := fmt.Sprintf("%x", sha256.Sum256([]byte("workspace/"+scope)))
+	wid := workerWorkspaceID(scope)
 	var result map[string]any
 	if err := json.Unmarshal([]byte(content), &result); err != nil {
 		result = nil
@@ -321,7 +352,7 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 			return nil
 		}
 		check, _ := statusResult["lastCheck"].(map[string]any)
-		result = map[string]any{"revision": cp["revision"], "verified": cp["verified"], "exitCode": check["exitCode"], "output": check["output"], "truncated": check["truncated"]}
+		result = map[string]any{"expiresAt": cp["expiresAt"], "revision": cp["revision"], "verified": cp["verified"], "exitCode": check["exitCode"], "output": check["output"], "truncated": check["truncated"]}
 		op = "workspace_check"
 	}
 	taskKey := remote
@@ -350,7 +381,7 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 	}
 	tid := id
 	if taskKey != "" {
-		tid = fmt.Sprintf("%x", sha256.Sum256([]byte(wid+"/"+taskKey)))
+		tid = workerTaskID(wid, taskKey)
 	}
 	props := map[string]any{"thread": l.threadID, "agent": l.ag.Identity(), "workspace": wid}
 	goal, _ := args["goal"].(string)
@@ -437,15 +468,39 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 				return err
 			}
 		}
+		// Commands get their own evidence row, but advance the revision and
+		// lease of the working copy. A late receipt cannot reopen a closed copy.
+		syncCopy := func() error {
+			draftID := workerTaskID(wid, remote)
+			ref := eref{Kind: vocabulary.KindLLMTask, ID: draftID}
+			draft, e := t.loadRow(ref, false)
+			if e != nil || draft == nil || draft.DeletedAt != nil || propString(draft, "operation") != "workspace_open" || propString(draft, "phase") == "closed" || propString(draft, "phase") == "published" || intFrom(draft.Props["revision"]) > intFrom(props["revision"]) {
+				return e
+			}
+			update := map[string]any{"revision": props["revision"]}
+			if expires, ok := props["expiresAt"].(string); ok {
+				update["expiresAt"] = expires
+			}
+			_, e = t.patch(ref, substrate.PatchInput{Properties: update})
+			return e
+		}
+		if op == "workspace_exec" && remote != "" {
+			if err = syncCopy(); err != nil {
+				return err
+			}
+		}
 		if settling {
 			rev := intFrom(props["revision"])
 			execKey := fmt.Sprintf("%s/exec/%d", remote, rev)
-			execTID := fmt.Sprintf("%x", sha256.Sum256([]byte(wid+"/"+execKey)))
+			execTID := workerTaskID(wid, execKey)
 			execTask, err := t.loadRow(eref{Kind: vocabulary.KindLLMTask, ID: execTID}, false)
 			if err != nil {
 				return err
 			}
 			if execTask != nil && propString(execTask, "phase") == "checking" && intFrom(execTask.Props["revision"]) == rev {
+				if err = syncCopy(); err != nil {
+					return err
+				}
 				lastExec, _ := statusResult["lastExec"].(map[string]any)
 				execResult := map[string]any{
 					"revision": rev, "exitCode": lastExec["exitCode"],
@@ -464,8 +519,9 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 					"thread": l.threadID, "agent": l.ag.Identity(), "workspace": wid,
 					"phase": execPhase, "revision": rev,
 				}
+				cp, _ := statusResult["checkpoint"].(map[string]any)
 				for _, k := range []string{"completed", "next", "evidence", "expiresAt"} {
-					if v, ok := statusResult[k].(string); ok && v != "" {
+					if v, ok := cp[k].(string); ok && v != "" {
 						execProps[k] = v
 					}
 				}
@@ -548,7 +604,13 @@ func pinEnvironment(props map[string]any, env string) {
 // checkout or model policy requires a new conversation. Tool grants remain
 // live, so removing an operation takes effect without reopening a thread.
 func sandboxDestination(env, server *erow) string {
-	data, _ := json.Marshal([]any{env.ID, propString(server, "grantBinding"), propString(env, "repository"), propString(env, "base"), propString(env, "directory"), propString(env, "runtime"), propString(env, "githubAccount"), env.Props["allowedModels"]})
+	pin := []any{env.ID, propString(server, "grantBinding"), propString(env, "repository"), propString(env, "base"), propString(env, "directory"), propString(env, "runtime"), propString(env, "githubAccount"), env.Props["allowedModels"]}
+	// Attaching a catalog profile to an identical worker and checkout
+	// preserves existing threads. The sealed ref changes on token rotation.
+	if ref := propString(env, "checkoutToken"); ref != "" {
+		pin = append(pin, propString(env, "checkoutBinding"), ref)
+	}
+	data, _ := json.Marshal(pin)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
@@ -566,6 +628,9 @@ func (ds *dataset) sandboxAdmission(ctx context.Context, in agentInvocation, ag 
 	if env == nil || env.DeletedAt != nil || env.Props["enabled"] != true || propRefID(env.Props["provider"]) != id || propString(env, "lifecycle") != "ondemand" {
 		return "", fmt.Errorf("%w: selected environment is unavailable", substrate.ErrValidation)
 	}
+	if _, err = ds.liveSandboxCatalog(ctx, env); err != nil {
+		return "", err
+	}
 	if allowed := anyStrings(env.Props["allowedModels"]); len(allowed) > 0 && !slices.Contains(allowed, provider+":"+model) {
 		return "", fmt.Errorf("%w: selected environment does not permit this model", substrate.ErrForbidden)
 	}
@@ -575,6 +640,9 @@ func (ds *dataset) sandboxAdmission(ctx context.Context, in agentInvocation, ag 
 	}
 	if server == nil || server.DeletedAt != nil || !mcpServerEnabled(server) || propString(server, "preset") != "sandbox" || propString(server, "status") != mcpStatusConnected {
 		return "", fmt.Errorf("%w: sandbox connection unavailable", substrate.ErrValidation)
+	}
+	if !matchesWorker(env, server) {
+		return "", fmt.Errorf("%w: worker no longer matches this environment, review the checkout and credentials", substrate.ErrForbidden)
 	}
 	dest := sandboxDestination(env, server)
 	if in.environmentBinding != "" && in.environmentBinding != dest {
