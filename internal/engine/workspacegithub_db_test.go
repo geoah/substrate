@@ -169,6 +169,7 @@ func TestFinishWorkspaceDeltaLargePayloadAndBaseAdvance(t *testing.T) {
 
 	var blobReads atomic.Int32
 	var branchHead string
+	liveBase := advancedSHA
 	ds.svc.githubTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		key := r.Method + " " + strings.TrimPrefix(r.URL.Path, "/repos/org/project")
 		if strings.Contains(key, "/blobs/") {
@@ -191,7 +192,7 @@ func TestFinishWorkspaceDeltaLargePayloadAndBaseAdvance(t *testing.T) {
 				{"path": "big", "mode": "100644", "type": "blob", "sha": bigSHA, "size": len(bigData)},
 			}})
 		case "GET /git/ref/heads/main":
-			return reply(200, map[string]any{"ref": "refs/heads/main", "object": map[string]string{"type": "commit", "sha": advancedSHA}})
+			return reply(200, map[string]any{"ref": "refs/heads/main", "object": map[string]string{"type": "commit", "sha": liveBase}})
 		case "GET /compare/" + baseSHA + "..." + advancedSHA:
 			return reply(200, map[string]any{"status": "ahead", "behind_by": 0})
 		case "GET /git/ref/heads/substrate/" + taskID:
@@ -218,7 +219,7 @@ func TestFinishWorkspaceDeltaLargePayloadAndBaseAdvance(t *testing.T) {
 		case "POST /pulls":
 			return reply(201, map[string]any{
 				"number": 88, "state": "open",
-				"base": map[string]any{"ref": "main", "sha": advancedSHA, "repo": map[string]string{"full_name": "org/project"}},
+				"base": map[string]any{"ref": "main", "sha": liveBase, "repo": map[string]string{"full_name": "org/project"}},
 				"head": map[string]any{"ref": "substrate/" + taskID, "sha": headSHA, "repo": map[string]string{"full_name": "org/project"}},
 			})
 		}
@@ -257,6 +258,12 @@ func TestFinishWorkspaceDeltaLargePayloadAndBaseAdvance(t *testing.T) {
 	tool := &resolvedMCPTool{remoteName: "workspace_publish", approval: vocabulary.FunctionApprovalRequired}
 	args := map[string]any{"task": taskID, "revision": 3, "review": review, "title": "Fix app", "body": "Verified", "githubAccount": stamp}
 	out, err := l.finishWorkspace(ctx, nil, server, tool, args, rpc.Result.Content[0].Text)
+	if err == nil || !strings.Contains(err.Error(), "base branch moved") || branchHead != "" {
+		t.Fatalf("published a stale delta: %q, %v", out, err)
+	}
+	// A newly tested and approved request must match the live base.
+	liveBase = baseSHA
+	out, err = l.finishWorkspace(ctx, nil, server, tool, args, rpc.Result.Content[0].Text)
 	if err != nil || !strings.Contains(out, `"number":88`) || blobReads.Load() != 0 {
 		t.Fatalf("finishWorkspace delta = %q, err=%v, blobReads=%d", out, err, blobReads.Load())
 	}
@@ -470,9 +477,15 @@ func TestWithWorkspaceGitHubRootAndFinishUpdateDeltaConfirm(t *testing.T) {
 
 	ciTool := &resolvedMCPTool{remoteName: "workspace_ci"}
 	ciArgs := map[string]any{"_scope": "scope", "task": taskID, "revision": 4}
-	ciOut, err := l.finishWorkspace(ctx, mcpClient, server, ciTool, ciArgs, toolJSON(map[string]any{"task": taskID, "sha": baseSHA, "includeReviews": true}))
+	ciOut, err := l.finishWorkspace(ctx, mcpClient, server, ciTool, ciArgs, toolJSON(map[string]any{"task": taskID, "sha": baseSHA, "includeReviews": true, "githubDelta": delta, "expectedHead": head1}))
 	if err != nil || !strings.Contains(ciOut, `"LGTM"`) || reviewFetch.Load() != 1 || commentFetch.Load() != 1 || issueFetch.Load() != 1 || statusFetch.Load() != 1 {
 		t.Fatalf("finishWorkspace ci includeReviews = %q, err=%v", ciOut, err)
+	}
+	// A conflicting tree on a valid task branch cannot reconcile the
+	// interrupted submission. It must leave the worker frozen.
+	delta.Changed["app.txt"] = agentgithub.File{Data: []byte("different content")}
+	if got, e := l.finishWorkspace(ctx, mcpClient, server, ciTool, ciArgs, toolJSON(map[string]any{"task": taskID, "sha": baseSHA, "githubDelta": delta, "expectedHead": head1})); e == nil || got != "" {
+		t.Fatalf("accepted a different tree: %q %v", got, e)
 	}
 	if len(confirmedCommits) != 2 || confirmedCommits[0] != taskID+":4:"+head2 || confirmedCommits[1] != taskID+":4:"+head2 {
 		t.Fatalf("workspace_confirm callbacks = %v", confirmedCommits)

@@ -67,6 +67,7 @@ import {
 } from "lucide-react"
 
 import { AgentMark } from "@/components/agent/agent-mark"
+import { reviewOption } from "@/components/agent/review-options"
 import { PendingApprovals } from "@/components/agent/approval-card"
 import { HandoffDialog } from "@/components/agent/handoff-dialog"
 import { AddKeyButton } from "@/components/agent/model-key-link"
@@ -774,12 +775,8 @@ export function Conversation({
   })
   const canDisableSandbox = hasFeature(discovery.data, "agents", 16)
   const [reviewChange, setReviewChange] = useState<ChatRequest["autonomy"]>()
-  const savedReview = threadRecord?.properties.autonomy
   const review =
-    reviewChange ??
-    (savedReview === "ask" || savedReview === "read" || savedReview === "auto"
-      ? savedReview
-      : "default")
+    reviewChange ?? reviewOption(threadRecord?.properties.autonomy).value
   const [effort, setEffort] = useState<ChatRequest["effort"]>()
   const [sessionModel, setSessionModel] = useState<string>()
   const [sessionReasoningChange, setSessionReasoningChange] = useState<string>()
@@ -910,8 +907,33 @@ export function Conversation({
           typeof env.properties.directory === "string"
             ? env.properties.directory
             : ""
+        const srv = servers.get(env.id)
+        const grant = grants.find(
+          (g) =>
+            !g.deletedAt &&
+            refId(g.properties.agent) === agentId &&
+            refId(g.properties.provider) === env.id &&
+            g.properties.binding === srv?.properties.grantBinding
+        )
+        const tools = Array.isArray(grant?.properties.tools)
+          ? grant.properties.tools
+          : []
+        const policy = srv?.properties.policy as { mode?: string } | undefined
+        const writable = policy?.mode === "readwrite"
+        const permissions = [
+          writable && tools.includes("workspace_edit") ? "Edit" : "Read",
+          writable && tools.includes("workspace_check") && "Test",
+          writable &&
+          env.properties.githubAccount &&
+          tools.includes("workspace_publish")
+            ? "PR by approval"
+            : "No PR",
+        ].filter(Boolean)
         const detail = repo
-          ? `${base ? `${repo}@${base}` : repo}${dir && dir !== "." ? ` · ${dir}` : ""}`
+          ? [
+              `${base ? `${repo}@${base}` : repo}${dir && dir !== "." ? ` · ${dir}` : ""}`,
+              ...permissions,
+            ].join(" · ")
           : undefined
         return { id: env.id, label, detail }
       })

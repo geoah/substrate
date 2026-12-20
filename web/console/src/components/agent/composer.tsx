@@ -28,6 +28,7 @@ import {
 } from "lucide-react"
 
 import { AgentMark } from "@/components/agent/agent-mark"
+import { REVIEW, reviewOption } from "@/components/agent/review-options"
 import { Button, buttonVariants } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -65,29 +66,6 @@ const EFFORTS = [
   { value: "high", label: "High", hint: "Longer tasks that may cost more" },
 ] as const
 
-const REVIEW = [
-  {
-    value: "default",
-    label: "Default",
-    hint: "Use each tool’s usual review rules",
-  },
-  {
-    value: "ask",
-    label: "Ask every time",
-    hint: "Review reads and changes before they run",
-  },
-  {
-    value: "read",
-    label: "Ask before writes",
-    hint: "Let the agent read without asking",
-  },
-  {
-    value: "auto",
-    label: "Auto",
-    hint: "Allow granted actions. Required reviews still apply.",
-  },
-] as const
-
 function ReviewMenu({
   choice,
   onPick,
@@ -95,7 +73,7 @@ function ReviewMenu({
   choice: ChatRequest["autonomy"]
   onPick: (choice: ChatRequest["autonomy"]) => void
 }) {
-  const selected = REVIEW.find((item) => item.value === choice) ?? REVIEW[0]
+  const selected = reviewOption(choice)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger

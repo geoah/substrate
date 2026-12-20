@@ -79,7 +79,16 @@ func (l *agentLoop) workerScope(ctx context.Context, row *erow) (string, error) 
 	if err := l.ds.heldReads(ctx, kinds...); err != nil {
 		return "", err
 	}
-	data, _ := json.Marshal([]any{l.ds.info.ID, l.ds.turnPerson(ctx), l.rootThread(), l.ag.Identity(), mcpConnectionDigest(row)})
+	// The same helper may be called more than once in a single turn.
+	// Keep pre-existing scopes for other agents and isolate helper drafts.
+	owner := l.rootThread()
+	if l.ag.Identity() == vocabulary.PackageAssistant+"/helper" {
+		if l.threadID == "" {
+			return "", errors.New("a helper needs its own thread")
+		}
+		owner = l.threadID
+	}
+	data, _ := json.Marshal([]any{l.ds.info.ID, l.ds.turnPerson(ctx), owner, l.ag.Identity(), mcpConnectionDigest(row)})
 	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 

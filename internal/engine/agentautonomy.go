@@ -12,6 +12,7 @@ import (
 )
 
 const (
+	autonomyPlan = "plan"
 	autonomyAsk  = "ask"
 	autonomyRead = "read"
 	autonomyAuto = "auto"
@@ -21,13 +22,13 @@ func (ds *dataset) validateAutonomy(ctx context.Context, actor substrate.Actor, 
 	switch choice {
 	case "":
 		return nil
-	case "default", autonomyAsk, autonomyRead, autonomyAuto:
+	case "default", autonomyPlan, autonomyAsk, autonomyRead, autonomyAuto:
 		if !ds.personalControl(ctx, ds.db, actor) {
 			return fmt.Errorf("%w: a person chooses tool review in chat", substrate.ErrForbidden)
 		}
 		return nil
 	default:
-		return fmt.Errorf("%w: autonomy must be default, ask, read or auto", substrate.ErrValidation)
+		return fmt.Errorf("%w: autonomy must be default, plan, ask, read or auto", substrate.ErrValidation)
 	}
 }
 
@@ -118,7 +119,7 @@ func (l *agentLoop) reviewLocalCall(c *toolRun) bool {
 	case vocabulary.AgentToolEdit:
 		read = c.args["op"] == "view"
 	case vocabulary.AgentToolSchedule, vocabulary.AgentToolThreadTask:
-		read = c.args["op"] == "list"
+		read = c.args["op"] == "list" || t.builtin == vocabulary.AgentToolThreadTask && c.args["op"] == "skill"
 	case vocabulary.AgentToolVocabulary:
 		read = c.args["plan"] == true
 	}

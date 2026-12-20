@@ -46,7 +46,12 @@ const visibleCacheMax = 4096
 // rowKind reports whether the grant's agent verbs reach records of kind.
 func (s *scopedDataset) rowKind(kind string) bool {
 	switch kind {
-	case kindAgent, kindThread, kindMessage, kindInteraction, kindApproval, kindThreadMark:
+	case kindAgent:
+		// A person's ability to chat does not grant access to agent
+		// declarations. Their roles must name this control kind explicitly.
+		// An app's agents: scope still reaches the agents it names.
+		return !s.person && s.grant.Talks()
+	case kindThread, kindMessage, kindInteraction, kindApproval, kindThreadMark:
 		return s.grant.Talks()
 	case kindRequest:
 		return s.grant.DecidesAny()

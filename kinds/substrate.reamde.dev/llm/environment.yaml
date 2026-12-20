@@ -4,6 +4,7 @@ metadata:
 data:
   authority: substrate.reamde.dev
   package: llm
+  version: 21
   description: >-
     An execution provider registered for any conversation. Its id matches
     its sandbox connection.
@@ -56,3 +57,8 @@ data:
         - agentsubstrate
       description: the sandbox runtime advertised by this environment for
         discovery and console display
+    allowedModels:
+      type: string
+      repeated: true
+      description: Exact provider:model pairs that may receive this environment's
+        content. A restricted environment must be selected explicitly.

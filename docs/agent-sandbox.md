@@ -387,14 +387,18 @@ failed or interrupted check requires fresh verification. When a check
 fails, read its output, make a targeted edit and repeat the check.
 Approval cards for publishing use the worker's context-bounded patch, including
 file modes and quoted source lines. The worker recomputes it and refuses
-a mismatch. Publication succeeds if the base branch stayed ahead as a clean
-descendant (`behind_by: 0`), and refuses a diverged base. The broker verifies
-both branch heads again after creating a PR. Inspect the PR manually if
-a branch moved during the request.
+a mismatch. The broker checks the exact base commit before updating a
+branch or opening a PR. Even a fast-forward requires a fresh checkout,
+tests and approval. GitHub can move between requests. If it does, inspect
+the task branch and PR before proceeding.
 
-An interrupted publication freezes the draft. Read status, then repeat
-the identical publish request if appropriate. The broker reconciles
-`substrate/<task id>` and existing PRs before writing. Once confirmed open,
+An interrupted publication freezes the draft. Read status and use
+`workspace_ci` to reconcile the original request. The broker verifies
+the single parent and tested tree against the frozen delta. A different
+head or patch leaves the draft frozen. Older pending attempts without a
+digest support inspection only through CI. Reconcile with the original
+approved request and check the remote state before any further action.
+The broker finds `substrate/<task id>` and existing PRs before writing. Once confirmed open,
 further verified edits push follow-up commits onto the same branch instead
 of opening a second PR. It never updates a branch moved outside the task or
 reopens a closed PR. Check GitHub for subsequent reviews, or read
@@ -557,6 +561,40 @@ interrupted commands. Checks have a separate limit. After a restart, read
 check. If the base moved, preserve the patch and test it on a fresh base
 before seeking approval again. If publication was already dispatched, use
 `workspace_ci` to reconcile the original pull request first.
+
+### Plan, delegate and review
+
+Choose an environment in chat to bind the conversation to its repository,
+branch, directory and connection. Choose **No sandbox** for work that only
+needs records. When the owner sets `allowedModels` on `llm/environment`,
+use exact entries such as `openai:gpt-5`. A restricted environment requires
+an explicit selection. The server checks every model call, including
+helpers. A changed destination or model policy requires a new conversation.
+Removing a grant takes effect on the next tool call.
+
+**Plan only** allows record queries, owner skill lookups and conversation
+plans. Send a new message with an execution setting to act on the plan.
+Keep the plan's name and goal when updating its steps. Record waiting
+steps and evidence on the existing plan. A new goal needs a new name.
+Stopping a run preserves prior changes and approval decisions.
+
+To add a procedure, create an active `llm/instruction` for the desired
+agent. Set `skill` to a short description, `text` to the full procedure,
+and optionally `environment` to its binding. For example, describe a
+release checklist and put the specific verification steps in the text.
+A new conversation indexes matching descriptions. The agent retrieves
+the current procedure with `threadtask`, operation `skill` and the
+instruction id as `name`. Retiring it prevents another lookup. Previously
+read text remains in history. Instructions cannot grant permissions.
+
+Moss can assign independent work to `assistant/helper`. Each call starts
+a separate thread and draft unless it explicitly resumes its own thread.
+For sandbox work, grant that agent only the required status, preflight,
+open, read, search, edit, check and diff tools on the selected connection.
+No helper can publish. The separate `assistant/reviewer` receives the
+goal, proposed diff and evidence without tools. The parent compares
+results, resolves overlapping changes, tests the combined draft and
+requests publication approval. Helpers share the root cost accounting.
 
 ## Run a project on Agent Substrate
 

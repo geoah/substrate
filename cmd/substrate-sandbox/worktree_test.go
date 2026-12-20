@@ -356,7 +356,7 @@ func TestWorktreeLifecycleSearchEditPublishAndCleanup(t *testing.T) {
 
 	// workspace_ci returns broker stub when brokerPublish is true.
 	ciStub, err := f.call(scope, "workspace_ci", workspaceArgs{Task: cp.Task, Revision: cp.Revision, IncludeReviews: true})
-	if err != nil || ciStub.(map[string]any)["includeReviews"] != true {
+	if err != nil || ciStub.(mcp.LargeResult).Value.(map[string]any)["includeReviews"] != true {
 		t.Fatalf("unexpected ci stub: %+v, %v", ciStub, err)
 	}
 

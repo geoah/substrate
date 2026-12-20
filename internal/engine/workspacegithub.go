@@ -196,7 +196,23 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, mcpClient *mcp.Client, 
 		if err == nil {
 			if m, ok := result.(map[string]any); ok {
 				if pr, ok := m["pullRequest"].(agentgithub.PullRequest); ok {
-					confirmWorkspace(ctx, mcpClient, args, pr)
+					// A CI read may repair a lost publish receipt only for
+					// the worker's frozen patch. Legacy CI responses remain
+					// readable but cannot unlock a pending publication.
+					if d := response.Delta; d != nil {
+						if d.Task != response.Task || d.SHA != response.SHA || d.Revision != intFrom(args["revision"]) {
+							return "", errors.New("publication receipt does not match the requested revision")
+						}
+						if e := client.VerifyPublishedDelta(ctx, g.Directory, *d, response.ExpectedHead, pr.Commit); e != nil {
+							return "", e
+						}
+						confirmWorkspace(ctx, mcpClient, args, pr)
+					} else if response.ExpectedHead != "" {
+						if response.ExpectedHead != pr.Commit {
+							return "", errors.New("pull request head changed outside the workspace")
+						}
+						confirmWorkspace(ctx, mcpClient, args, pr)
+					}
 				}
 			}
 		}

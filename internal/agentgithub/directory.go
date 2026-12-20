@@ -82,13 +82,9 @@ func (c *Client) PublishDirectoryDelta(ctx context.Context, dir string, d Delta,
 	if err := c.validatePublishInputs(d.Task, d.SHA, title, body); err != nil {
 		return PullRequest{}, err
 	}
-	normDir, rootAfter, baseTree, subtreeSHA, specs, err := c.prepareDeltaPublication(ctx, dir, d, review)
+	p, subtreeSHA, specs, err := c.deltaPublication(ctx, dir, d, review)
 	if err != nil {
 		return PullRequest{}, err
-	}
-	p := publication{
-		branch: "substrate/" + d.Task, parent: d.SHA, tree: rootAfter,
-		directory: normDir, baseTree: baseTree,
 	}
 	return c.publishTree(ctx, d.SHA, p, subtreeSHA, specs, title, body)
 }
@@ -103,6 +99,36 @@ func (c *Client) UpdateDirectoryDelta(ctx context.Context, dir string, d Delta, 
 		return PullRequest{}, err
 	}
 	return c.updateBranchTree(ctx, d.Task, d.SHA, expectedHead, normDir, baseTree, rootAfter, subtreeSHA, specs, message)
+}
+
+// VerifyPublishedDelta reconciles a lost response without issuing any
+// writes. An unrelated descendant, even with a matching branch name, is
+// insufficient evidence that GitHub accepted the reviewed revision.
+func (c *Client) VerifyPublishedDelta(ctx context.Context, dir string, d Delta, parent, head string) error {
+	if parent == "" {
+		parent = d.SHA
+	}
+	if !commitID.MatchString(parent) || !commitID.MatchString(head) || !commitID.MatchString(d.SHA) {
+		return errors.New("invalid publication receipt")
+	}
+	review, err := d.Review()
+	if err != nil {
+		return err
+	}
+	p, _, _, err := c.deltaPublication(ctx, dir, d, review)
+	if err != nil {
+		return err
+	}
+	p.parent = parent
+	return c.verifyHead(ctx, p, head)
+}
+
+func (c *Client) deltaPublication(ctx context.Context, dir string, d Delta, review string) (publication, string, []treeSpec, error) {
+	normDir, rootAfter, baseTree, subtreeSHA, specs, err := c.prepareDeltaPublication(ctx, dir, d, review)
+	if err != nil {
+		return publication{}, "", nil, err
+	}
+	return publication{branch: "substrate/" + d.Task, parent: d.SHA, tree: rootAfter, directory: normDir, baseTree: baseTree}, subtreeSHA, specs, nil
 }
 
 func (c *Client) prepareDeltaPublication(ctx context.Context, dir string, d Delta, review string) (normDir, rootAfter, baseTree, subtreeSHA string, specs []treeSpec, err error) {

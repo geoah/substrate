@@ -360,6 +360,11 @@ func TestSessionEnvironmentScoping(t *testing.T) {
 		}
 	}
 
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMInstruction, ID: fid("scoped-skill"), Properties: map[string]any{
+		"agent": vocabulary.RecordPath(kindAgent, envPkg+"/lead"), "environment": "env-a", "skill": "Review team A", "text": "Inspect their checklist.",
+	}}); err != nil {
+		t.Fatal(err)
+	}
 	// Disabled and ungranted environments are refused.
 	for _, badEnv := range []string{"env-ungranted", "env-paused"} {
 		if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, envPkg+"/lead", substrate.ChatInput{
@@ -399,6 +404,17 @@ func TestSessionEnvironmentScoping(t *testing.T) {
 
 	leadAg, _ := ds.registry().ResolveAgent(envPkg + "/lead")
 	scopedLoop := agentLoop{ds: ds, ag: leadAg, in: agentInvocation{environment: "env-a"}}
+	for _, scope := range []string{"env-a", "env-b", "", noSandbox} {
+		index, e := ds.takeInstructions(ctx, leadAg, scope)
+		if e != nil || strings.Contains(index, "Review team A") != (scope == "env-a") || strings.Contains(index, "Inspect their checklist") {
+			t.Fatalf("wrong skill index for %q: %s %v", scope, index, e)
+		}
+		loop := agentLoop{ds: ds, ag: leadAg, in: agentInvocation{environment: scope}}
+		result, ok := loop.readSkill(ctx, fid("scoped-skill"))
+		if ok != (scope == "env-a") || strings.Contains(result, "Inspect their checklist") != ok {
+			t.Fatalf("wrong skill access for %q: %s", scope, result)
+		}
+	}
 	if _, _, err := scopedLoop.liveMCPTool(ctx, "env-b", "workspace_status"); err == nil {
 		t.Fatal("liveMCPTool allowed env-b outside session environment")
 	}
@@ -448,6 +464,34 @@ func TestSessionEnvironmentScoping(t *testing.T) {
 		Thread: res.Thread, Message: "switch", Environment: "env-b",
 	}, nil); !errors.Is(err, substrate.ErrValidation) {
 		t.Fatalf("expected ErrValidation switching environment on continuation, got %v", err)
+	}
+	// Changing the destination under a stored ID must fail before the
+	// previous transcript or any new message reaches a provider.
+	before := len(fake.requestsOf("model-a"))
+	patchEnv := func(props map[string]any) {
+		t.Helper()
+		if _, err := ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindLLMEnvironment, "env-a", substrate.PatchInput{Properties: props}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	patchEnv(map[string]any{"repository": "team/changed"})
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, envPkg+"/lead", substrate.ChatInput{Thread: res.Thread, Message: "private"}, nil); !errors.Is(err, substrate.ErrForbidden) {
+		t.Fatalf("retargeted continuation: %v", err)
+	}
+	patchEnv(map[string]any{"repository": "team/repo-a", "allowedModels": []any{"beta:model-b"}})
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, envPkg+"/lead", substrate.ChatInput{Environment: "env-a", Message: "private"}, nil); !errors.Is(err, substrate.ErrForbidden) {
+		t.Fatalf("wrong model: %v", err)
+	}
+	if len(fake.requestsOf("model-a")) != before {
+		t.Fatal("content reached unauthorized provider")
+	}
+	scopedLoop.in.environment = ""
+	if _, _, err := scopedLoop.liveMCPTool(ctx, "env-a", "workspace_status"); err == nil {
+		t.Fatal("restricted sandbox available through default selection")
+	}
+	fake.script("model-b", fakeTurn{content: "permitted"})
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, envPkg+"/lead", substrate.ChatInput{Environment: "env-a", Model: "m-beta", Message: "selected"}, nil); err != nil {
+		t.Fatalf("allowed model: %v", err)
 	}
 }
 

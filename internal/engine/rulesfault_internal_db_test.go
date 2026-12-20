@@ -157,6 +157,30 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 	"agentedit.go:dispatchEdit": func(t *testing.T, r *runsRepository) (bool, string) {
 		return r.toolRefused(t, "editor", fakeCall{"edit", toolArgs(t, map[string]any{"op": "view", "kind": r.note, "id": fid("n1"), "property": "name"})})
 	},
+	"agentinstructions.go:readSkill": func(t *testing.T, r *runsRepository) (bool, string) {
+		ag, err := r.ds.registry().ResolveAgent(r.pkg + "/scribe")
+		if err != nil {
+			return false, err.Error()
+		}
+		ctx := r.adaCtx()
+		id := fid("restricted-skill")
+		const body = "Inspect the private checklist."
+		if _, err := r.ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMInstruction, ID: id, Properties: map[string]any{
+			"agent": vocabulary.RecordPath(kindAgent, ag.Identity()), "skill": "Review a draft", "text": body,
+		}}); err != nil {
+			return false, err.Error()
+		}
+		l := &agentLoop{ds: r.ds, ag: ag, actor: substrate.Actor(ag.Actor())}
+		// A denied skill conceals even its existence. Prove the same read
+		// succeeds before failing the rules lookup.
+		if out, ok := l.readSkill(ctx, id); !ok || !strings.Contains(out, body) {
+			return false, "healthy skill read failed: " + out
+		}
+		r.fail("roles")
+		defer r.heal()
+		out, ok := l.readSkill(ctx, id)
+		return !ok && strings.Contains(out, "skill unavailable") && !strings.Contains(out, body), out
+	},
 	"agenttask.go:dispatchThreadTask": func(t *testing.T, r *runsRepository) (bool, string) {
 		return r.toolRefused(t, "editor", fakeCall{"threadtask", `{"op":"list"}`})
 	},

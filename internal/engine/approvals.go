@@ -405,6 +405,7 @@ func (ds *dataset) runApprovedCall(ctx context.Context, row *erow) (out string, 
 			return toolError("cannot read thread configuration: " + err.Error()), false, nil
 		} else if rootRow != nil && rootRow.DeletedAt == nil {
 			l.in.environment = threadEnvironment(rootRow)
+			l.in.environmentBinding = propString(rootRow, "environmentBinding")
 			l.in.accounts = normalizeAccounts(anyStrings(rootRow.Props["accounts"]))
 			l.in.accountsRestricted = len(l.in.accounts) > 0
 		}

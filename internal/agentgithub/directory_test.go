@@ -256,15 +256,12 @@ func TestDeltaAndPublishDirectoryDelta(t *testing.T) {
 	blobEntry := func(name string, f File) entry {
 		return entry{Path: name, Type: "blob", Mode: f.mode(), SHA: hex.EncodeToString(objectID("blob", f.Data)), Size: new(len(f.Data))}
 	}
-	compareStatus := "ahead"
-	compareBehind := 0
+	liveBase := advancedBase
 	a.after = afterRoot
 	a.fault = func(r *http.Request, key string) (int, any) {
 		switch key {
 		case "GET /git/ref/heads/main":
-			return 200, reference{Ref: "refs/heads/main", Object: object{SHA: advancedBase, Type: "commit"}}
-		case "GET /compare/" + baseSHA + "..." + advancedBase:
-			return 200, map[string]any{"status": compareStatus, "behind_by": compareBehind}
+			return 200, reference{Ref: "refs/heads/main", Object: object{SHA: liveBase, Type: "commit"}}
 		case "GET /git/trees/" + rootSHA:
 			return 200, map[string]any{"sha": rootSHA, "tree": []entry{
 				blobEntry("README.md", a.files["README.md"]),
@@ -294,7 +291,7 @@ func TestDeltaAndPublishDirectoryDelta(t *testing.T) {
 			return 201, commit{SHA: headSHA, Tree: object{SHA: afterRootSHA}, Parents: []object{{SHA: baseSHA}}}
 		case "POST /pulls":
 			pr := a.pull("open")
-			pr.Base.SHA = advancedBase
+			pr.Base.SHA = liveBase
 			a.pulls = []pull{pr}
 			return 201, pr
 		}
@@ -307,11 +304,10 @@ func TestDeltaAndPublishDirectoryDelta(t *testing.T) {
 	if _, err := c.PublishDirectoryDelta(t.Context(), dir, badDelta, wantReview, "change", "reviewed"); err == nil {
 		t.Fatal("accepted wrong OriginalTreeSHA")
 	}
-	compareStatus, compareBehind = "diverged", 1
 	if _, err := c.PublishDirectoryDelta(t.Context(), dir, delta, wantReview, "change", "reviewed"); err == nil {
-		t.Fatal("accepted diverged base branch")
+		t.Fatal("accepted changed base branch")
 	}
-	compareStatus, compareBehind = "ahead", 0
+	liveBase = baseSHA
 
 	pr, err := c.PublishDirectoryDelta(t.Context(), dir, delta, wantReview, "change", "reviewed")
 	if err != nil || pr.Number != 23 {

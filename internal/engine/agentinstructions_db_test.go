@@ -168,7 +168,8 @@ func TestBootUpgradeDeliversTheAssistant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{mossID, architectID, vocabulary.PackageAssistant + "/librarian"} {
+	for _, name := range []string{"architect", "coder", "helper", "librarian", "moss", "reviewer", "secretary"} {
+		id := vocabulary.PackageAssistant + "/" + name
 		if _, err := ds.Get(ctx, kindAgent, id); err != nil {
 			t.Fatalf("the upgrade did not deliver %s: %v", id, err)
 		}

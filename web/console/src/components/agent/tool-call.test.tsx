@@ -120,6 +120,24 @@ function reviewLink(container: HTMLElement): HTMLAnchorElement | null {
 }
 
 describe("the tool line", () => {
+  it("pages long responses without splitting a character or running the tool", () => {
+    renderCard(
+      call({
+        name: "fetch",
+        arguments: "{}",
+        output: "x".repeat(4095) + "🌍end",
+      }),
+      undefined,
+      true
+    )
+    fireEvent.click(screen.getByRole("button", { name: /Used fetch/ }))
+    expect(screen.getByText(/🌍$/)).toBeTruthy()
+    expect(screen.queryByText("end")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }))
+    expect(screen.getByText("end")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Previous page" }))
+    expect(screen.getByText(/🌍$/)).toBeTruthy()
+  })
   it("never reports a canceled deletion as completed", () => {
     renderCard(
       call({
