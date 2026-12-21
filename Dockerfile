@@ -42,7 +42,7 @@ ARG ARTIFACTS=source
 # The version here is held to .mise.toml's node pin by `lint:toolchain`,
 # exactly, because this stage must build the console on the node the console
 # is TESTED on.
-FROM --platform=$BUILDPLATFORM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS web-tools
+FROM --platform=$BUILDPLATFORM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392 AS web-tools
 RUN npm install --global corepack@0.34.0
 RUN corepack enable
 
