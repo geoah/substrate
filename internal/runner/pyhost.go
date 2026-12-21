@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -212,7 +213,11 @@ func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 	}
 	var environment string
 	cleanup := func() {
-		_ = os.RemoveAll(root)
+		// The body owned part of this tree and may have a descendant left
+		// that still does (removeTree).
+		if err := removeTree(root); err != nil {
+			slog.Warn("a function's working directory was not removed", "error", err)
+		}
 		if environment != "" {
 			_ = os.RemoveAll(environment)
 		}
