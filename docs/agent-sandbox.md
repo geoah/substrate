@@ -598,8 +598,11 @@ reclaims interrupted actors without repeating their commands.
 The separate top-level `agentSubstrate` setting below remains available
 for older, image-pinned projects. Use a new storage directory when changing
 modes. Finish or close existing drafts first and refresh the connection's
-tools after switching. Verify that preflight reports the current branch
-head and a second thread opens a separate checkout.
+tools after switching. If you already refreshed on a server that dropped
+the runtime, refresh again after upgrading the server. Check that the
+environment appears under Agent Substrate in the new conversation picker,
+preflight reports the current branch head and a second thread opens a
+separate checkout.
 
 ### Share an offline image across repository profiles
 

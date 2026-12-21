@@ -158,3 +158,31 @@ func TestSandboxCheckoutCredential(t *testing.T) {
 		t.Fatal("credential did not clear")
 	}
 }
+
+func TestAgentSubstrateCheckoutRefresh(t *testing.T) {
+	ds, _, _ := provisionMCPAgent(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	const repo = "team/library"
+	mountTestSandbox(t, ds, mcp.Tool{Name: "workspace_preflight", Input: map[string]any{
+		"type": "object",
+		"x-substrate-checkout": map[string]any{
+			"runtime": "agentsubstrate", "repository": repo, "base": "main", "directory": "src", "token": false,
+		},
+	}})
+	server, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: "demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &erow{Props: map[string]any{
+		"environmentProvider": map[string]any{"ref": vocabulary.KindLLMEnvironmentProvider + "/pool"},
+		"codeRepository":      map[string]any{"ref": vocabulary.KindLLMCodeRepository + "/lib"},
+		"runtime":             "agentsubstrate", "repository": repo, "base": "main", "directory": "src",
+	}}
+	if !matchesWorker(env, server) {
+		t.Fatal("refreshed connection lost its Agent Substrate checkout")
+	}
+	env.Props["runtime"] = "docker"
+	if matchesWorker(env, server) {
+		t.Fatal("refreshed connection accepted a Docker environment")
+	}
+}

@@ -300,6 +300,38 @@ func TestClientRejectsUnsafeDescriptors(t *testing.T) {
 	}
 }
 
+func TestCheckoutRuntimeDiscovery(t *testing.T) {
+	const key = "x-substrate-checkout"
+	meta := map[string]any{"repository": "team/project", "base": "main", "directory": ".", "token": false, "extra": "ignored"}
+	raw := map[string]any{"type": "object", key: meta}
+	for _, runtime := range []string{"", "docker", "agentsubstrate"} {
+		if runtime != "" {
+			meta["runtime"] = runtime
+		}
+		schema := discoveredSchema("workspace_preflight", raw)
+		got, _ := schema[key].(map[string]any)
+		value, present := got["runtime"]
+		if got["repository"] != "team/project" || present != (runtime != "") || (present && value != runtime) {
+			t.Fatalf("runtime %q discovered as %v", runtime, got)
+		}
+		if _, ok := got["extra"]; ok {
+			t.Fatal("unrecognized metadata retained")
+		}
+		if _, ok := SanitizeSchema(schema)[key]; ok {
+			t.Fatal("checkout metadata leaked into model arguments")
+		}
+	}
+	if _, ok := discoveredSchema("workspace_edit", raw)[key]; ok {
+		t.Fatal("checkout metadata accepted on unrelated tool")
+	}
+	for _, v := range []any{nil, "", "other", "Docker", false, []any{"docker"}, map[string]any{}} {
+		meta["runtime"] = v
+		if discoveredSchema("workspace_preflight", raw) != nil {
+			t.Fatalf("invalid runtime %v silently accepted", v)
+		}
+	}
+}
+
 func TestClientChallengeScrubsHeaders(t *testing.T) {
 	t.Setenv(egress.AllowVar, "127.0.0.1")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

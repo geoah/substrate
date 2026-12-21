@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/geoah/substrate/internal/agentguest"
+	"github.com/geoah/substrate/internal/egress"
+	"github.com/geoah/substrate/internal/mcp"
 )
 
 func TestWorktreeActorFreshSourceAndCleanup(t *testing.T) {
@@ -65,15 +67,29 @@ func TestWorktreeActorFreshSourceAndCleanup(t *testing.T) {
 	actors := &testActors{}
 	store.actors = actors
 	scope := strings.Repeat("d", 64)
+	// Use the same tools/list discovery path as the server's connection refresh.
+	t.Setenv(egress.AllowVar, "127.0.0.1/32")
+	worker := httptest.NewServer(toolHandler("worker", store.tools(), store))
+	defer worker.Close()
+	client, err := mcp.NewClient(mcp.ClientConfig{
+		URL: worker.URL + "/mcp", HTTPClient: worker.Client(), BearerToken: "worker",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := client.Discover(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	found := false
-	for _, tool := range store.tools() {
+	for _, tool := range res.Tools {
 		if tool.Name == "workspace_preflight" {
-			desc := tool.Input["x-substrate-checkout"].(map[string]any)
+			desc, _ := tool.InputSchema["x-substrate-checkout"].(map[string]any)
 			found = desc["runtime"] == "agentsubstrate" && desc["directory"] == "src" && desc["token"] == false && desc["repository"] == cfg.Repository && desc["base"] == "main"
 		}
 	}
 	if !found {
-		t.Fatal("missing worker descriptor")
+		t.Fatal("private VM checkout did not survive discovery")
 	}
 	if err := os.WriteFile(filepath.Join(f.remote, "src/fresh.txt"), []byte("latest\n"), 0o600); err != nil {
 		t.Fatal(err)

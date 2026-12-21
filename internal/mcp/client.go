@@ -537,20 +537,28 @@ func (c *Client) parseToolsPage(raw json.RawMessage) ([]RemoteTool, string, erro
 func discoveredSchema(name string, raw any) map[string]any {
 	schema := SanitizeSchema(raw)
 	data, _ := raw.(map[string]any)
-	if name == "workspace_preflight" {
-		if meta, found := data["x-substrate-checkout"]; found {
-			block, _ := meta.(map[string]any)
-			repo, r := block["repository"].(string)
-			base, b := block["base"].(string)
-			dir, d := block["directory"].(string)
-			token, t := block["token"].(bool)
-			if r && b && d && t && len(repo) <= 256 && len(base) <= 256 && len(dir) <= 4096 {
-				schema["x-substrate-checkout"] = map[string]any{"repository": repo, "base": base, "directory": dir, "token": token}
-			} else {
-				return nil
-			}
-		}
+	meta, found := data["x-substrate-checkout"]
+	if name != "workspace_preflight" || !found {
+		return schema
 	}
+	block, _ := meta.(map[string]any)
+	repo, r := block["repository"].(string)
+	base, b := block["base"].(string)
+	dir, d := block["directory"].(string)
+	token, t := block["token"].(bool)
+	if !r || !b || !d || !t || len(repo) > 256 || len(base) > 256 || len(dir) > 4096 {
+		return nil
+	}
+	// Omitting runtime identifies the original Docker workers. Dropping an
+	// explicit runtime here would silently give a different worker that identity.
+	checkout := map[string]any{"repository": repo, "base": base, "directory": dir, "token": token}
+	if runtime, present := block["runtime"]; present {
+		if runtime != "docker" && runtime != "agentsubstrate" {
+			return nil
+		}
+		checkout["runtime"] = runtime
+	}
+	schema["x-substrate-checkout"] = checkout
 	return schema
 }
 
