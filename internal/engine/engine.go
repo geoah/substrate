@@ -2158,11 +2158,20 @@ func (s *service) openNew(ctx context.Context, repo Repository) (*dataset, error
 	unregisterDB := metrics.RegisterDBStats("repository:"+repo.ID, db)
 	unregisterSpool := metrics.RegisterWebhookSpool(repo.ID, ds.spoolStats)
 	unregisterInventory := metrics.RegisterInventory(repo.ID, ds.inventory)
+	unregisterFunctions := metrics.RegisterFunctionResources(repo.ID, func() metrics.FunctionResources {
+		return metrics.FunctionResources(runner.Shared.Usage(repo.ID))
+	})
 	unregisterArchive := func() {}
 	if ds.archive != nil {
 		unregisterArchive = metrics.RegisterArchive(repo.ID, ds.archive.stats)
 	}
-	ds.unregisterMetrics = func() { unregisterDB(); unregisterSpool(); unregisterInventory(); unregisterArchive() }
+	ds.unregisterMetrics = func() {
+		unregisterDB()
+		unregisterSpool()
+		unregisterInventory()
+		unregisterFunctions()
+		unregisterArchive()
+	}
 	return ds, nil
 }
 

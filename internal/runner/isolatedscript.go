@@ -59,7 +59,7 @@ func RunIsolatedScript(ctx context.Context, script string) (output string, exitC
 	if err := Shared.sandbox.Wrap(cmd, policy); err != nil {
 		return "", -1, false, err
 	}
-	err = Shared.runGatedCmd(cmd)
+	err = Shared.runGatedCmd(cmd, "")
 	// On normal exit too, discard any remaining background jobs. The script
 	// policy refuses setsid and setpgid so children cannot leave this group.
 	if cmd.Process != nil {
