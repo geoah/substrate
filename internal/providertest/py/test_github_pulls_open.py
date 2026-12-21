@@ -270,7 +270,7 @@ class PullsOpenStageTest(unittest.TestCase):
         for _ in range(max_runs):
             host = _FakeHost(cur, rows)
             stats = self._counted(host)
-            clock = lambda _budget: bool(host.records.list_calls)
+            clock = lambda _budget, host=host: bool(host.records.list_calls)
             with mock.patch.object(BODY["_Budget"], "spent", clock):
                 res = BODY["main"]({"config": self._cfg(), "args": {}}, host)
             runs.append((stats, host))
