@@ -438,6 +438,17 @@ entry could name only a function.
   The result is a `patch` through `write`'s door, so the emit, the policy
   door and admission hold it and its `changes` ride the tool row. It
   requires both `permissions.reads` and `permissions.writes`.
+- **`substrate.reamde.dev/core/schedule`** puts work off: `op: create` writes
+  a `core/scheduledaction` that later applies one `patch` or runs one agent
+  as a `followup`, once at `runAt` or on a `recurrence` of at most 60 runs;
+  `op: list` and `op: cancel` read and stop them. A follow-up runs under its
+  own agent's reads and tools, so its agent is the caller, a sub-agent the
+  caller declares, or an agent that gets at nothing the caller and its
+  sub-agents do not: its writes within the caller's, and every kind it
+  reads, function it calls and MCP server it uses covered by theirs, with no
+  tool that needs approval and no `propose`, `edit` or `vocabulary`. Any
+  other is refused when it is scheduled, naming what it reaches and the
+  `subagents` entry that would allow it.
 - **A function tool** runs through the same runner invoke a host call uses, its
   declared [arguments and returns](functions.md#arguments-and-returns) enforced,
   and its compiled argument schema is the card the model is shown. Its effects

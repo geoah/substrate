@@ -652,8 +652,9 @@ func (l *agentLoop) validateScheduledFollowup(_ context.Context, fm map[string]a
 }
 
 // authorizeScheduledFollowupAgent restricts scheduled follow-ups to the caller
-// itself, its declared sub-agents, or non-privileged non-internal agents whose
-// writes are a subset of the caller's effective writes.
+// itself, its declared sub-agents, or non-privileged non-internal agents that
+// reach nothing the caller does not: writes within its effective writes, and
+// reads, functions and MCP servers within its own or its sub-agents'.
 func (l *agentLoop) authorizeScheduledFollowupAgent(target *vocabulary.Agent) error {
 	if target.Identity() == l.ag.Identity() {
 		return nil
@@ -684,7 +685,107 @@ func (l *agentLoop) authorizeScheduledFollowupAgent(target *vocabulary.Agent) er
 		return fmt.Errorf("%w: agent %s write grants exceed caller %s's effective writes",
 			substrate.ErrForbidden, target.Identity(), l.ag.Identity())
 	}
+	if beyond := agentReachOf(reg, l.ag).lacks(agentReachOf(reg, target)); beyond != "" {
+		return fmt.Errorf("%w: agent %s %s, which agent %s and its sub-agents do not: declare it as a sub-agent of %s to schedule it",
+			substrate.ErrForbidden, target.Identity(), beyond, l.ag.Identity(), l.ag.Identity())
+	}
 	return nil
+}
+
+// agentReach is what an agent's declaration lets it get at, itself or by
+// calling the sub-agents it declares. Writes are not in it: a run's ceiling
+// holds those down the whole chain, where a sub-agent reads and calls under
+// its own grants.
+type agentReach struct {
+	// reads are `permissions.reads` patterns, functions the identities under
+	// `tools:` and the patterns under `toolsFrom:`.
+	reads, functions []string
+	// privileged are the host functions a run is refused for holding, by
+	// identity: no `toolsFrom` pattern takes a host function.
+	privileged []string
+	mcp        []vocabulary.MCPToolsFrom
+}
+
+func agentReachOf(reg *vocabulary.Registry, ag *vocabulary.Agent) agentReach {
+	var out agentReach
+	seen := map[string]bool{}
+	var visit func(ag *vocabulary.Agent)
+	visit = func(ag *vocabulary.Agent) {
+		if seen[ag.Identity()] {
+			return
+		}
+		seen[ag.Identity()] = true
+		if ag.Reads != nil {
+			out.reads = append(out.reads, ag.Reads.Kinds...)
+		}
+		for _, t := range ag.Tools {
+			switch t.Builtin {
+			case "":
+				out.functions = append(out.functions, t.Callable)
+			case vocabulary.AgentToolVocabulary, vocabulary.AgentToolEdit, vocabulary.AgentToolPropose:
+				out.privileged = append(out.privileged, t.Callable)
+			}
+		}
+		out.functions = append(out.functions, ag.ToolsFrom...)
+		out.mcp = append(out.mcp, ag.MCPFrom...)
+		for _, ident := range ag.Subagents {
+			// One that does not resolve reaches nothing: a run that would call
+			// it fails before its first turn (buildTools).
+			if sub, err := reg.ResolveAgent(ident); err == nil {
+				visit(sub)
+			}
+		}
+	}
+	visit(ag)
+	return out
+}
+
+// lacks says what of other r does not cover, as the words after the other
+// agent's name, or "" when it covers all of it. A `toolsFrom` pattern covers
+// every function it matches, one that is not offered included: whoever wrote
+// the pattern trusted the packages it names.
+func (r agentReach) lacks(other agentReach) string {
+	covers := func(patterns []string, want string) bool {
+		return slices.ContainsFunc(patterns, func(p string) bool { return vocabulary.GrantSubsumes(p, want) })
+	}
+	for _, k := range other.reads {
+		if !covers(r.reads, k) {
+			return "reads " + k
+		}
+	}
+	for _, f := range other.functions {
+		if !covers(r.functions, f) {
+			return "calls " + f
+		}
+	}
+	for _, f := range other.privileged {
+		if !slices.Contains(r.privileged, f) {
+			return "calls " + f + " through a sub-agent"
+		}
+	}
+	for _, m := range other.mcp {
+		if !slices.ContainsFunc(r.mcp, func(own vocabulary.MCPToolsFrom) bool { return mcpEntryCovers(own, m) }) {
+			return "uses tools of the MCP server " + m.MCP
+		}
+	}
+	return ""
+}
+
+// mcpEntryCovers reports whether every remote tool inner can take, outer can.
+// An entry with no `tools` takes every tool, and one with no `effect` has no
+// effect ceiling.
+func mcpEntryCovers(outer, inner vocabulary.MCPToolsFrom) bool {
+	narrower := func(outer, inner []string) bool {
+		if len(outer) == 0 {
+			return true
+		}
+		return len(inner) > 0 && !slices.ContainsFunc(inner, func(v string) bool { return !slices.Contains(outer, v) })
+	}
+	server := outer.MCP == inner.MCP
+	if prefix, ok := strings.CutSuffix(outer.MCP, "*"); ok {
+		server = strings.HasPrefix(inner.MCP, prefix)
+	}
+	return server && narrower(outer.Tools, inner.Tools) && narrower(outer.Effect, inner.Effect)
 }
 
 func writesSubsetOf(childWrites, callerWrites []string) bool {
