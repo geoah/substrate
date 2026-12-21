@@ -19,21 +19,30 @@ live service access and warm workers.
 Open **Manage → Sandboxes**. The owner sets up reusable resources here.
 An agent selects from the environments its grants allow.
 
-1. Under **Code repositories**, add a GitHub repository, base branch and
-   editable directory. A dot allows edits across the repository outside
-   `.github`. The entire checkout is readable. Keep secrets out of setup,
+1. Under **Code repositories**, choose **Add repository**. Paste a
+   GitHub.com URL such as `https://github.com/geoah/substrate.git` or
+   `git@github.com:geoah/substrate.git` and choose the base branch.
+   Console shows the HTTPS clone URL and stores the same GitHub identity
+   for either spelling. For **Files the agent can change**, choose **Whole
+   repository** or **One folder**. A folder path such as `internal/strictjson`
+   includes its subfolders. The top-level `.github` folder stays protected.
+   The agent can read the whole checkout. Keep secrets out of setup,
    instructions and checks. These fields are agent guidance. The worker's
    image and configured verification command still determine what runs.
-2. Under **Environment providers**, connect the workers supplied by a
-   compute provider. Choose a runtime and group the connections. The
-   operator provisions each worker, its image and its approved checkout
-   separately. A worker entering the catalog requires explicit grants.
+2. Under **Environment providers**, connect a worker and choose **Add
+   provider**. Choose **Docker** or **Agent Substrate** to match the
+   runtime already running on the workers you select. The list shows
+   configured providers. The operator provisions each worker, its image
+   and its approved checkout separately. A worker entering the catalog
+   requires explicit grants.
 3. Under **Environments**, pair a provider and one of its available
    connections with a repository. Leave the repository empty for scripts,
-   desktops or cloud lookups. Each environment has a dedicated connection, so its grants,
-   bearer and private storage stay separate. Give agents the tools they
-   need on that connection. An existing registration can keep its id,
-   credentials and grants when you link it to the catalog.
+   desktops or cloud lookups. Each environment has a dedicated connection,
+   so its grants, bearer and private storage stay separate. Give agents
+   the tools they need on that connection. A **Direct connection** keeps
+   its own settings even when a provider lists the worker. **Link provider**
+   permanently switches that environment to the catalog. Review its
+   checkout, publishing rules and existing chats first.
 4. Under **Credentials**, manage connection authentication and optional
    [private checkout access](#private-checkout-access). Set a publishing
    account on the environment only when needed. Publication requires
@@ -154,13 +163,13 @@ The other review choices are in [tool review](agents.md#tool-review).
 
 #### Record-backed repository publishing
 
-Each `llm/environment` record can also bind its own repository, base branch,
-editable directory, runtime (`docker` or `agentsubstrate`), and connected
-GitHub account (`repository`, `base`, `directory`, `runtime`, `githubAccount`)
-directly from the connection page. When set on an enabled `ondemand`
-environment, that binding is the primary multi-repository publishing path
-across `workspace_publish` and `workspace_ci`, while `SUBSTRATE_WORKSPACE_GITHUB`
-remains available as a single-binding fallback. Disabling the environment or
+Each `llm/environment` record can bind its own GitHub project
+(`repository`, stored as `owner/name`), base branch (`base`), folder
+(`directory`, with `.` for the whole repository), runtime (`docker` or
+`agentsubstrate`) and connected account (`githubAccount`). These settings
+on an enabled `ondemand` environment govern `workspace_publish` and
+`workspace_ci`. Linking the environment to a provider disables the
+`SUBSTRATE_WORKSPACE_GITHUB` fallback even if no account is selected. Disabling the environment or
 changing its binding invalidates active broker stamps.
 
 ### Use the function runner for scripts

@@ -1,10 +1,11 @@
-import { useState } from "react"
+import { useState, type ComponentProps } from "react"
 import { useNow } from "@/hooks/use-now"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { ChevronRightIcon, PlusIcon } from "lucide-react"
 
 import { SandboxCatalogPage } from "./sandbox-catalog"
+import { githubCloneUrl } from "@/lib/sandbox-catalog"
 import { sandboxSections } from "@/lib/sandbox-sections"
 import { WorkspaceLease } from "@/components/agent/workspace-lease"
 import { ApprovalCard } from "@/components/agent/approval-card"
@@ -61,6 +62,14 @@ const link = "text-[13px] font-medium text-primary-text hover:underline"
 const quiet = "text-[13px] text-muted-foreground"
 const list = "divide-y border-y text-sm [overflow-wrap:anywhere]"
 
+function RepositoryLink({ url }: { url: string }) {
+  return (
+    <ExternalLink href={url.replace(/\.git$/, "")} className={link}>
+      {url}
+    </ExternalLink>
+  )
+}
+
 function Retry({ what, retry }: { what: string; retry: () => void }) {
   return (
     <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
@@ -72,14 +81,12 @@ function Retry({ what, retry }: { what: string; retry: () => void }) {
   )
 }
 
-export function SandboxSectionPage({
-  section,
-}: {
-  section: "repositories" | "providers" | "environments" | "credentials"
-}) {
+export function SandboxSectionPage(
+  props: ComponentProps<typeof SandboxCatalogPage>
+) {
   const discovery = useQuery(discoveryQueryOptions)
   if (hasFeature(discovery.data, "agents", SANDBOX_CATALOG_REVISION))
-    return <SandboxCatalogPage section={section} />
+    return <SandboxCatalogPage {...props} />
   return <SandboxesPage />
 }
 
@@ -247,7 +254,7 @@ function SandboxOverview({
                 )
                 const repo =
                   typeof env?.properties.repository === "string"
-                    ? env.properties.repository
+                    ? githubCloneUrl(env.properties.repository)
                     : ""
                 const base =
                   typeof env?.properties.base === "string"
@@ -273,13 +280,16 @@ function SandboxOverview({
                         <span className="font-medium">{server.label}</span>
                         <Pill tone={tone}>{status}</Pill>
                         {runtime && <Pill tone="neutral">{runtime}</Pill>}
-                        {repo && (
-                          <Pill tone="neutral">
-                            {base ? `${repo}@${base}` : repo}
-                            {dir && dir !== "." ? ` · ${dir}` : ""}
-                          </Pill>
-                        )}
                       </div>
+                      {repo && (
+                        <p className={quiet}>
+                          <RepositoryLink url={repo} />
+                          {base && ` · Branch ${base}`}
+                          {dir === "."
+                            ? " · Whole repository"
+                            : dir && ` · Folder ${dir}`}
+                        </p>
+                      )}
                       <p className={quiet}>{description}</p>
                     </div>
                     <Link
@@ -450,7 +460,8 @@ function ActiveWatches({
           const cancelRequested = p.cancelRequested === true
           const [label, tone] = watchStatus(p.state, cancelRequested)
           const serverLabel = names.get(refId(p.server) ?? "")
-          const repo = typeof p.repository === "string" ? p.repository : ""
+          const repo =
+            typeof p.repository === "string" ? githubCloneUrl(p.repository) : ""
           const prUrl = safeHttpsUrl(p.prUrl)
           const prNum =
             typeof p.prNumber === "number" &&
@@ -472,11 +483,7 @@ function ActiveWatches({
                   <Pill tone={tone} live={!cancelRequested}>
                     {label}
                   </Pill>
-                  {repo && (
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {repo}
-                    </span>
-                  )}
+                  {repo && <RepositoryLink url={repo} />}
                   {prUrl && prNum && (
                     <ExternalLink href={prUrl} className={link}>
                       PR #{prNum}

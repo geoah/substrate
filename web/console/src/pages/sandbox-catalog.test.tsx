@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
-import type { ReactNode } from "react"
+import {
+  createMemoryHistory,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import {
   cleanup,
@@ -8,38 +12,26 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react"
-import { afterEach, expect, it, vi } from "vitest"
+import { beforeEach, afterEach, expect, it, vi } from "vitest"
 
-import { SandboxCatalogPage } from "./sandbox-catalog"
+import { discoveryQueryOptions } from "@/lib/api/discovery"
+import { clearSession, saveSession } from "@/lib/api/session"
+import { router } from "@/router"
 import { LLM_PACKAGE } from "@/lib/core-kinds"
 import { catalogMatches, workerMatches } from "@/lib/sandbox-catalog"
 
 vi.mock("@/hooks/use-live-records", () => ({ useLiveRecords: vi.fn() }))
-vi.mock("@tanstack/react-router", () => ({
-  Link: ({
-    to,
-    params,
-    children,
-    search,
-  }: {
-    to: string
-    params?: { id: string }
-    children: ReactNode
-    search?: { preset: string }
-  }) => (
-    <a
-      href={
-        to.replace("$id", params?.id ?? "") +
-        (search ? "?" + new URLSearchParams(search).toString() : "")
-      }
-    >
-      {children}
-    </a>
-  ),
+vi.mock("@/components/site/shell-or-landing", async () => ({
+  ShellOrLanding: (await import("@tanstack/react-router")).Outlet,
 }))
+
+beforeEach(async () => {
+  await saveSession("secret", "ada.example.com", "token-1")
+})
 
 afterEach(() => {
   cleanup()
+  clearSession()
   vi.unstubAllGlobals()
 })
 
@@ -98,7 +90,8 @@ const rows = {
 function show(
   section: "repositories" | "providers" | "environments" | "credentials",
   data: Record<string, unknown[]> = rows,
-  mode?: "conflict" | "retry" | "paged" | "echo"
+  mode?: "conflict" | "retry" | "paged" | "echo",
+  suffix = ""
 ) {
   const writes: { path: string; method: string; body: unknown }[] = []
   const reads: string[] = []
@@ -150,26 +143,36 @@ function show(
     }
   )
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
+  client.setQueryData(discoveryQueryOptions.queryKey, {
+    features: [{ name: "agents", stability: "experimental", revision: 17 }],
+  })
+  const history = createMemoryHistory({
+    initialEntries: ["/sandboxes/" + section + suffix],
+  })
+  const app = createRouter({ routeTree: router.routeTree, history })
   render(
     <QueryClientProvider client={client}>
-      <SandboxCatalogPage section={section} />
+      <RouterProvider router={app} />
     </QueryClientProvider>
   )
-  return { writes, reads, client }
+  return { writes, reads, client, history }
 }
 
 async function edit(name: string) {
-  fireEvent.click(await screen.findByRole("button", { name }))
-  await screen.findByRole("dialog")
+  fireEvent.click(await screen.findByRole("link", { name }))
+  await screen.findByRole("button", { name: "Cancel" })
+  expect(screen.queryByRole("dialog")).toBeNull()
 }
 function set(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } })
 }
-async function save() {
-  fireEvent.click(screen.getByRole("button", { name: "Save" }))
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+async function save(name = "Save") {
+  fireEvent.click(screen.getByRole("button", { name }))
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull()
+  )
 }
 
 it("retries an unavailable repository list, then saves guidance without requesting credentials", async () => {
@@ -177,8 +180,9 @@ it("retries an unavailable repository list, then saves guidance without requesti
   fireEvent.click(await screen.findByRole("button", { name: "Try again" }))
   await edit("Add repository")
   set("Name", "Code")
-  set("GitHub repository", "team/code")
-  set("Editable directory", "pkg")
+  set("Git repository URL", "https://github.com/team/code.git")
+  fireEvent.click(screen.getByLabelText("One folder"))
+  set("Folder path", "pkg")
   set("Setup", " Prepare modules ")
   set("Instructions", "Keep tests offline")
   set("Checks", "Run tests")
@@ -308,7 +312,7 @@ it("reserves an unused worker from the selected provider and pins a checkout wit
 
 it("adopts a legacy environment only after choosing its checkout, retaining the worker and saved account", async () => {
   const { writes } = show("environments")
-  await edit("Adopt Production")
+  await edit("Link provider to Production")
   expect(
     screen.getByLabelText<HTMLSelectElement>("Worker connection").disabled
   ).toBe(true)
@@ -318,7 +322,7 @@ it("adopts a legacy environment only after choosing its checkout, retaining the 
   ).toBe(false)
   set("Code repository", "code")
   await screen.findByRole("option", { name: "work-account" })
-  await save()
+  await save("Link provider")
   expect(writes[0]).toMatchObject({
     method: "PATCH",
     path: "/api/v1/" + path("environment", "taken"),
@@ -581,12 +585,13 @@ it.each([
     const { writes, client } = show("credentials", credentials(binding))
     await edit(button + " for Production")
     if (binding === "old-worker")
-      expect(screen.getByText("Worker changed")).toBeTruthy()
-    const dialog = screen.getByRole("dialog")
-    expect(dialog.textContent).toContain("Production · team/code @ main · pkg")
-    expect(dialog.textContent).toContain("Worker taken")
-    expect(dialog.textContent).toContain("https://worker.test")
-    expect(dialog.textContent).not.toContain("internal=hidden")
+      expect(screen.getByText("Worker changed.")).toBeTruthy()
+    expect(screen.getByRole("heading", { name: "Production" })).toBeTruthy()
+    expect(screen.getByText("https://github.com/team/code.git")).toBeTruthy()
+    expect(screen.getByText(/Branch main · Folder pkg/)).toBeTruthy()
+    expect(screen.getByText("Worker taken")).toBeTruthy()
+    expect(screen.getByText("https://worker.test")).toBeTruthy()
+    expect(document.body.textContent).not.toContain("internal=hidden")
     const input = screen.getByLabelText<HTMLInputElement>(
       "Read-only GitHub token"
     )
@@ -594,7 +599,9 @@ it.each([
     expect(input.value).toBe("")
     set("Read-only GitHub token", "credentials-are-private")
     fireEvent.click(screen.getByRole("button", { name: "Save token" }))
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull()
+    )
     expect(writes).toEqual([
       {
         method: "PATCH",
@@ -639,7 +646,9 @@ it("allows removal on an environment whose worker is missing", async () => {
   expect(screen.queryByText("Replace token")).toBeNull()
   await edit("Remove token for Production")
   fireEvent.click(screen.getByRole("button", { name: "Remove token" }))
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull()
+  )
   expect(writes[0].body).toEqual({
     ifVersion: 7,
     properties: { checkoutToken: null, checkoutBinding: null },
@@ -732,4 +741,161 @@ it("gates chat on checkout capability and consent using only the binding", () =>
       oldWorker
     )
   ).toBe(true)
+})
+
+it("opens a full GitHub URL for a saved folder and cancels back to the list", async () => {
+  const { history, writes } = show("repositories")
+  const url = "https://github.com/team/code"
+  const link = await screen.findByText(url + ".git")
+  expect(link.getAttribute("href")).toBe(url)
+  await edit("Edit Code")
+  expect(history.location.pathname).toBe("/sandboxes/repositories/code/edit")
+  expect(
+    screen.getByLabelText<HTMLInputElement>("Git repository URL").value
+  ).toBe(url + ".git")
+  expect(screen.getByLabelText<HTMLInputElement>("One folder").checked).toBe(
+    true
+  )
+  expect(screen.getByLabelText<HTMLInputElement>("Folder path").value).toBe(
+    "pkg"
+  )
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+  await screen.findByText("Add repository")
+  expect(history.location.pathname).toBe("/sandboxes/repositories")
+  expect(writes).toHaveLength(0)
+})
+
+it("allows HTTPS and SSH inputs but never submits an embedded credential or a different host", async () => {
+  const { writes, client } = show("repositories", rows, undefined, "/code/edit")
+  await screen.findByLabelText("Git repository URL")
+  for (const invalid of [
+    "https://a:secret-token@github.com/a/code.git",
+    "https://gitlab.com/a/code.git",
+  ]) {
+    set("Git repository URL", invalid)
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /GitHub.com repository URL/
+    )
+    await waitFor(() => expect(client.isMutating()).toBe(0))
+    expect(writes).toHaveLength(0)
+    for (const mutation of client.getMutationCache().getAll())
+      expect((mutation.state.variables as FormData).get("repository")).toBe("")
+  }
+  set("Git repository URL", "git@github.com:Geoah/rxtx.dev.git")
+  fireEvent.click(screen.getByLabelText("Whole repository"))
+  await save()
+  expect(writes[0].body).toMatchObject({
+    properties: { repository: "Geoah/rxtx.dev", directory: "." },
+  })
+})
+
+it("never widens a folder to the whole repository or permits protected paths", async () => {
+  const { writes } = show("repositories")
+  await edit("Edit Code")
+  for (const bad of [
+    ".",
+    "../pkg",
+    "/pkg",
+    "pkg//api",
+    ".GitHub/workflows",
+    "a/.git",
+    "   ",
+    "a/b/c/d/e/f/g/h/i",
+  ]) {
+    set("Folder path", bad)
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    expect(await screen.findByRole("alert")).toBeTruthy()
+    expect(writes).toHaveLength(0)
+  }
+  set("Folder path", "services/api")
+  await save()
+  expect(writes[0].body).toMatchObject({
+    properties: { repository: "team/code", directory: "services/api" },
+  })
+})
+
+it("distinguishes a direct connection from a provider-managed environment", async () => {
+  const { writes } = show("providers")
+  expect(await screen.findByText("Agent Substrate")).toBeTruthy()
+  expect(screen.getByText(/Production .direct connection./)).toBeTruthy()
+  expect(screen.getByText("Worker taken").getAttribute("href")).toBe(
+    "/providers/mcp/taken"
+  )
+  expect(writes).toHaveLength(0)
+})
+
+it("does not silently adopt a direct worker with a server-managed checkout", async () => {
+  const { writes } = show("environments", {
+    ...rows,
+    environment: [
+      row("taken", {
+        provider: environment.properties.provider,
+        label: "Pilot",
+        enabled: true,
+      }),
+    ],
+  })
+  expect(await screen.findByText("Direct connection")).toBeTruthy()
+  expect(screen.getByText(/Agent Substrate · Worker taken/)).toBeTruthy()
+  await edit("Link provider to Pilot")
+  set("Environment provider", "pool")
+  expect(screen.getByText(/Linking is permanent/)).toBeTruthy()
+  expect(
+    screen.getByLabelText<HTMLSelectElement>("Code repository").checkValidity()
+  ).toBe(false)
+  fireEvent.click(screen.getByRole("button", { name: "Link provider" }))
+  expect(writes).toHaveLength(0)
+})
+
+it.each([
+  ["/missing/edit", "repositories", /no longer available/],
+  ["/taken/remove", "credentials", /no checkout token/],
+  ["/taken/token", "credentials", /Select a provider/],
+] as const)(
+  "rejects unavailable actions on direct visit to %s",
+  async (suffix, section, reason) => {
+    const { writes } = show(section, rows, undefined, suffix)
+    expect(await screen.findByText(reason)).toBeTruthy()
+    expect(screen.queryByRole("button")).toBeNull()
+    expect(screen.queryByLabelText("Read-only GitHub token")).toBeNull()
+    expect(writes).toHaveLength(0)
+  }
+)
+
+it("goes back from token entry without writing or putting the token in history", async () => {
+  const { writes, history } = show("credentials", credentials())
+  await edit("Add token for Production")
+  set("Read-only GitHub token", "credentials-are-private")
+  expect(history.location.href).toBe("/sandboxes/credentials/taken/token")
+  history.back()
+  await screen.findByText("GitHub checkout tokens")
+  expect(writes).toHaveLength(0)
+  history.forward()
+  expect(
+    (await screen.findByLabelText<HTMLInputElement>("Read-only GitHub token"))
+      .value
+  ).toBe("")
+})
+
+it("blocks assigning a Docker checkout to an Agent Substrate provider", async () => {
+  const { writes } = show("providers", credentials())
+  await edit("Edit Pool")
+  set("Runtime", "agentsubstrate")
+  fireEvent.click(screen.getByRole("button", { name: "Save" }))
+  expect((await screen.findByRole("alert")).textContent).toMatch(
+    /requires Docker/
+  )
+  expect(writes).toHaveLength(0)
+})
+
+it("rejects an active checkout that cannot run on its worker", async () => {
+  const { writes } = show("environments", credentials())
+  await edit("Edit Production")
+  set("Code repository", "@none")
+  fireEvent.click(screen.getByRole("button", { name: "Save" }))
+  expect((await screen.findByRole("alert")).textContent).toMatch(
+    /worker checkout differs/
+  )
+  expect(writes).toHaveLength(0)
 })

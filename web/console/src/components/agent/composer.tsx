@@ -367,7 +367,7 @@ function EnvironmentMenu({
               <span className="min-w-0">
                 <span className="block truncate">{env.label}</span>
                 {env.detail && (
-                  <span className="block truncate text-xs text-muted-foreground">
+                  <span className="block text-xs [overflow-wrap:anywhere] whitespace-normal text-muted-foreground">
                     {env.detail}
                   </span>
                 )}

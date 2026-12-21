@@ -254,7 +254,7 @@ it("offers setup for an empty repository and makes no activity requests on old s
   )
 })
 
-it("shows repository binding and runtime pills on connected sandbox rows", async () => {
+it("shows the clone URL, branch, folder and runtime on connected sandbox rows", async () => {
   show({
     mcpserver: [
       row("worker", {
@@ -279,7 +279,12 @@ it("shows repository binding and runtime pills on connected sandbox rows", async
   })
   expect(await screen.findByText("Worker A")).toBeTruthy()
   expect(screen.getByText("Agent Substrate")).toBeTruthy()
-  expect(screen.getByText("team/project@main · pkg/service")).toBeTruthy()
+  expect(
+    screen
+      .getByRole("link", { name: /https:\/\/github\.com\/team\/project\.git/ })
+      .getAttribute("href")
+  ).toBe("https://github.com/team/project")
+  expect(screen.getByText(/Branch main · Folder pkg\/service/)).toBeTruthy()
 })
 
 it("expands an inline approval card on Review & decide and manages active watches on rev 13", async () => {
@@ -386,6 +391,11 @@ it("expands an inline approval card on Review & decide and manages active watche
   )
   expect(watchesRegion.getByText("Pull request CI")).toBeTruthy()
   expect(watchesRegion.getByText("Waiting on build")).toBeTruthy()
+  expect(
+    watchesRegion
+      .getByText("https://github.com/acme/widgets.git")
+      .getAttribute("href")
+  ).toBe("https://github.com/acme/widgets")
   expect(
     watchesRegion.getByRole("link", { name: /PR #42/ }).getAttribute("href")
   ).toBe("https://github.com/acme/widgets/pull/42")

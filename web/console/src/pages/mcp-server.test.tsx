@@ -865,13 +865,22 @@ describe("MCPServerDetailPage", () => {
     )
 
     renderPage(<MCPServerDetailPage />)
-    fireEvent.change(await screen.findByLabelText("Repository"), {
-      target: { value: "team/app" },
+    const repo = await screen.findByLabelText("Git repository URL")
+    const save = screen.getByRole("button", {
+      name: "Save repository settings",
+    })
+    expect(
+      screen.getByRole<HTMLInputElement>("radio", { name: "Not specified" })
+        .checked
+    ).toBe(true)
+    fireEvent.change(repo, {
+      target: { value: "git@github.com:team/app.git" },
     })
     fireEvent.change(screen.getByLabelText("Base branch"), {
       target: { value: "main" },
     })
-    fireEvent.change(screen.getByLabelText("Directory"), {
+    fireEvent.click(screen.getByRole("radio", { name: "One folder" }))
+    fireEvent.change(screen.getByLabelText("Folder path"), {
       target: { value: "pkg/app" },
     })
     fireEvent.change(screen.getByLabelText("Runtime"), {
@@ -881,9 +890,7 @@ describe("MCPServerDetailPage", () => {
     fireEvent.change(screen.getByLabelText("GitHub account"), {
       target: { value: "gh-1" },
     })
-    fireEvent.click(
-      screen.getByRole("button", { name: "Save repository settings" })
-    )
+    fireEvent.click(save)
 
     await waitFor(() => expect(envWrites).toHaveLength(1))
     expect(envWrites[0]).toEqual({
@@ -898,13 +905,32 @@ describe("MCPServerDetailPage", () => {
     })
 
     await screen.findByText("Repository settings saved.")
-    fireEvent.change(screen.getByLabelText("Repository"), {
+    expect(screen.getByDisplayValue("https://github.com/team/app.git")).toBe(
+      repo
+    )
+    expect(screen.getByDisplayValue("pkg/app")).toBeTruthy()
+    fireEvent.change(repo, {
+      target: { value: "https://example.com/team/app.git" },
+    })
+    fireEvent.click(save)
+    await screen.findByText(/Enter a GitHub repository URL/)
+    expect(envWrites).toHaveLength(1)
+
+    fireEvent.change(repo, {
+      target: { value: "https://github.com/team/app.git" },
+    })
+    fireEvent.click(screen.getByRole("radio", { name: "Whole repository" }))
+    fireEvent.click(save)
+    await screen.findByText("Repository settings saved.")
+    expect(envWrites[1]).toMatchObject({
+      ifVersion: 3,
+      properties: { repository: "team/app", directory: "." },
+    })
+
+    fireEvent.change(repo, {
       target: { value: "" },
     })
     fireEvent.change(screen.getByLabelText("Base branch"), {
-      target: { value: "" },
-    })
-    fireEvent.change(screen.getByLabelText("Directory"), {
       target: { value: "" },
     })
     fireEvent.change(screen.getByLabelText("Runtime"), {
@@ -913,13 +939,11 @@ describe("MCPServerDetailPage", () => {
     fireEvent.change(screen.getByLabelText("GitHub account"), {
       target: { value: "" },
     })
-    fireEvent.click(
-      screen.getByRole("button", { name: "Save repository settings" })
-    )
+    fireEvent.click(save)
 
-    await waitFor(() => expect(envWrites).toHaveLength(2))
-    expect(envWrites[1]).toEqual({
-      ifVersion: 3,
+    await waitFor(() => expect(envWrites).toHaveLength(3))
+    expect(envWrites[2]).toEqual({
+      ifVersion: 4,
       properties: {
         repository: null,
         base: null,

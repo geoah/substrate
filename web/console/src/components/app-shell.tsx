@@ -205,12 +205,25 @@ export function crumbsFor(pathname: string, technical = false): Crumb[] {
       const section = sandboxSections.find(
         (item) => item.to === "/sandboxes/" + rest[0]
       )
-      if (section)
-        return [
-          { label: "Sandboxes", to: "/sandboxes", stage: "alpha" },
-          { label: section.label },
-        ]
-      return [{ label: "Sandboxes", stage: "alpha" }]
+      if (!section) return [{ label: "Sandboxes", stage: "alpha" }]
+      const crumbs: Crumb[] = [
+        { label: "Sandboxes", to: "/sandboxes", stage: "alpha" },
+      ]
+      const action = rest.at(-1)
+      const label =
+        action === "new" && "create" in section
+          ? section.create
+          : action === "edit" && "edit" in section
+            ? section.edit
+            : action === "token"
+              ? "Set checkout token"
+              : action === "remove"
+                ? "Remove checkout token"
+                : undefined
+      if (label)
+        crumbs.push({ label: section.label, to: section.to }, { label })
+      else crumbs.push({ label: section.label })
+      return crumbs
     }
     case "tools": {
       if (!rest.length) return [{ label: "Tools" }]

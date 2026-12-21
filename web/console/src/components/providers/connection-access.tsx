@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router"
 import { useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
+import { RepositoryScope } from "@/components/agent/repository-scope"
 import { SectionHead } from "@/components/identity/section-head"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -28,6 +29,11 @@ import type { SubstrateRecord } from "@/lib/api/types"
 import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/core-kinds"
 import type { MCPServerDetails } from "@/lib/mcp-providers"
 import { sandboxAction } from "@/lib/sandbox"
+import {
+  githubCloneUrl,
+  githubSlug,
+  repositoryDirectory,
+} from "@/lib/sandbox-catalog"
 import { accountViewsOf } from "@/lib/sync"
 import { refId } from "@/lib/tools"
 
@@ -268,6 +274,7 @@ function EnvironmentRepositorySettings({
     typeof environment.properties.repository === "string"
       ? environment.properties.repository
       : ""
+  const initialUrl = githubCloneUrl(initialRepo) || initialRepo
   const initialBase =
     typeof environment.properties.base === "string"
       ? environment.properties.base
@@ -286,17 +293,15 @@ function EnvironmentRepositorySettings({
       : ""
 
   const [syncedVersion, setSyncedVersion] = useState(environment.version)
-  const [repository, setRepository] = useState(initialRepo)
+  const [repository, setRepository] = useState(initialUrl)
   const [base, setBase] = useState(initialBase)
-  const [directory, setDirectory] = useState(initialDir)
   const [runtime, setRuntime] = useState(initialRuntime)
   const [githubAccount, setGithubAccount] = useState(initialGithubAccount)
 
   if (syncedVersion !== environment.version) {
     setSyncedVersion(environment.version)
-    setRepository(initialRepo)
+    setRepository(initialUrl)
     setBase(initialBase)
-    setDirectory(initialDir)
     setRuntime(initialRuntime)
     setGithubAccount(initialGithubAccount)
   }
@@ -309,17 +314,30 @@ function EnvironmentRepositorySettings({
     !githubAccount || accountViews.some((v) => v.record.id === githubAccount)
 
   const save = useMutation({
-    mutationFn: () =>
-      patchRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "environment", server.id, {
-        properties: {
-          repository: repository.trim() || null,
-          base: base.trim() || null,
-          directory: directory.trim() || null,
-          runtime: runtime || null,
-          githubAccount: githubAccount || null,
-        },
-        ifVersion: environment.version,
-      }),
+    mutationFn: async (form: FormData) => {
+      const slug = githubSlug(repository)
+      if (repository && !slug) {
+        throw new Error(
+          "Enter a GitHub repository URL such as https://github.com/owner/repo.git."
+        )
+      }
+      return patchRecord(
+        CORE_AUTHORITY,
+        LLM_PACKAGE_NAME,
+        "environment",
+        server.id,
+        {
+          properties: {
+            repository: slug || null,
+            base: base.trim() || null,
+            directory: slug ? repositoryDirectory(form, true) || null : null,
+            runtime: runtime || null,
+            githubAccount: githubAccount || null,
+          },
+          ifVersion: environment.version,
+        }
+      )
+    },
     onSuccess: () => client.invalidateQueries({ queryKey: ["records"] }),
   })
 
@@ -334,42 +352,34 @@ function EnvironmentRepositorySettings({
         className="mt-3 max-w-md space-y-3"
         onSubmit={(event) => {
           event.preventDefault()
-          save.mutate()
+          save.mutate(new FormData(event.currentTarget))
         }}
       >
         <label className="block space-y-1 text-sm">
-          <span>Repository</span>
+          <span>Git repository URL</span>
           <Input
-            aria-label="Repository"
-            placeholder="owner/name"
+            placeholder="https://github.com/owner/repo.git"
+            inputMode="url"
+            autoCapitalize="none"
+            spellCheck={false}
             value={repository}
             onChange={(event) => setRepository(event.target.value)}
           />
         </label>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label className="block space-y-1 text-sm">
-            <span>Base branch</span>
-            <Input
-              aria-label="Base branch"
-              placeholder="main"
-              value={base}
-              onChange={(event) => setBase(event.target.value)}
-            />
-          </label>
-          <label className="block space-y-1 text-sm">
-            <span>Directory</span>
-            <Input
-              aria-label="Directory"
-              placeholder="."
-              value={directory}
-              onChange={(event) => setDirectory(event.target.value)}
-            />
-          </label>
-        </div>
-        <p className="text-[12px] text-muted-foreground">
-          Use <code>.</code> for the full repository outside{" "}
-          <code>.github</code>, or name a relative subdirectory.
-        </p>
+        <label className="block space-y-1 text-sm">
+          <span>Base branch</span>
+          <Input
+            aria-label="Base branch"
+            placeholder="main"
+            value={base}
+            onChange={(event) => setBase(event.target.value)}
+          />
+        </label>
+        <RepositoryScope
+          key={environment.version}
+          directory={initialDir}
+          allowUnset
+        />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="block space-y-1 text-sm">
             <span>Runtime</span>
@@ -404,7 +414,11 @@ function EnvironmentRepositorySettings({
             </select>
           </label>
         </div>
-        {save.error && <p role="alert">{save.error.message}</p>}
+        {save.error && (
+          <p role="alert" className="[overflow-wrap:anywhere]">
+            {save.error.message}
+          </p>
+        )}
         {save.isSuccess && (
           <p role="status" className="text-[13px] text-muted-foreground">
             Repository settings saved.

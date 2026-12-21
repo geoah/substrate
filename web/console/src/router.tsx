@@ -9,6 +9,7 @@ import {
   createRoute,
   createRouter,
   redirect,
+  useParams,
 } from "@tanstack/react-router"
 import { NuqsAdapter } from "nuqs/adapters/tanstack-router"
 
@@ -536,14 +537,47 @@ export const sandboxesRoute = createRoute({
   component: SandboxesPage,
 })
 
-function sandboxSection<
-  P extends "repositories" | "providers" | "environments" | "credentials",
->(section: P) {
+type SandboxEntry = "repositories" | "providers" | "environments"
+
+function sandboxSection<P extends SandboxEntry | "credentials">(section: P) {
   return createRoute({
     getParentRoute: () => shellRoute,
     path: `/sandboxes/${section}` as const,
     component: () => <SandboxSectionPage section={section} />,
   })
+}
+
+function sandboxItem<
+  P extends SandboxEntry | "credentials",
+  A extends "edit" | "token" | "remove",
+>(section: P, action: A) {
+  return createRoute({
+    getParentRoute: () => shellRoute,
+    path: `/sandboxes/${section}/$id/${action}` as const,
+    component: function SandboxItemPage() {
+      const { id } = useParams({ strict: false })
+      return (
+        <SandboxSectionPage
+          key={id}
+          section={section}
+          action={action}
+          id={id}
+        />
+      )
+    },
+  })
+}
+
+function sandboxEntryRoutes<P extends SandboxEntry>(section: P) {
+  return [
+    sandboxSection(section),
+    createRoute({
+      getParentRoute: () => shellRoute,
+      path: `/sandboxes/${section}/new` as const,
+      component: () => <SandboxSectionPage section={section} action="new" />,
+    }),
+    sandboxItem(section, "edit"),
+  ] as const
 }
 
 export const providersRoute = createRoute({
@@ -634,10 +668,12 @@ const routeTree = rootRoute.addChildren([
     toolRoute,
     providersRoute,
     sandboxesRoute,
-    sandboxSection("repositories"),
-    sandboxSection("providers"),
-    sandboxSection("environments"),
+    ...sandboxEntryRoutes("repositories"),
+    ...sandboxEntryRoutes("providers"),
+    ...sandboxEntryRoutes("environments"),
     sandboxSection("credentials"),
+    sandboxItem("credentials", "token"),
+    sandboxItem("credentials", "remove"),
     mcpServerNewRoute,
     mcpServerRoute,
     providerRoute,

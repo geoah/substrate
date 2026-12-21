@@ -2,7 +2,68 @@ import { expect, it } from "vitest"
 
 import type { SubstrateRecord } from "@/lib/api/types"
 import { AGENT_KIND, LLM_PACKAGE } from "@/lib/core-kinds"
-import { sandboxChoice } from "./sandbox-catalog"
+import { githubCloneUrl, githubSlug, sandboxChoice } from "./sandbox-catalog"
+
+it("reads GitHub web, HTTPS clone and SSH addresses without changing case", () => {
+  for (const input of [
+    " https://github.com/Geoah/RxTx.dev/ ",
+    "https://GitHub.com/Geoah/RxTx.dev.git",
+    "https://github.com/Geoah/RxTx.dev.git/",
+    "git@github.com:Geoah/RxTx.dev.git",
+  ])
+    expect(githubSlug(input)).toBe("Geoah/RxTx.dev")
+})
+
+it("round-trips stored repository names through their HTTPS clone URL", () => {
+  for (const slug of [
+    "Geo-ah/Repo_name",
+    "org/.github",
+    "owner/project.git",
+    "a".repeat(39) + "/" + "b".repeat(100),
+  ]) {
+    const url = githubCloneUrl(slug)
+    expect(url).toBe("https://github.com/" + slug + ".git")
+    expect(githubSlug(url)).toBe(slug)
+    expect(githubSlug(slug)).toBe(slug)
+  }
+})
+
+it("rejects invalid GitHub identities instead of constructing a clone URL", () => {
+  for (const slug of [
+    "",
+    "owner/",
+    "-owner/repo",
+    "bad_owner/repo",
+    "owner/.",
+    "owner/..",
+    "owner/repo/path",
+    "a".repeat(40) + "/repo",
+    "owner/" + "a".repeat(101),
+  ]) {
+    expect(githubCloneUrl(slug)).toBe("")
+    expect(githubSlug(slug)).toBe("")
+    expect(githubSlug("https://github.com/" + slug + ".git")).toBe("")
+  }
+})
+
+it("rejects other origins, credentials, ambiguous paths and extra URL parts", () => {
+  for (const input of [
+    "http://github.com/org/app",
+    "https://gitlab.com/org/app.git",
+    "https://github.com.example/org/app",
+    "https://github.com:443/org/app",
+    "https://user:secret@github.com/org/app.git",
+    "git@example.com:org/app.git",
+    "https://github.com/org/app?ref=main",
+    "https://github.com/org/app#readme",
+    "https://github.com/org/app/tree/main",
+    "https://github.com/discard/../org/app",
+    "https://github.com/org%2fapp",
+    "https://github.com/org\\app",
+    "https://github.com/org//app",
+  ])
+    expect(githubSlug(input), input).toBe("")
+})
 
 function row(
   kind: string,
@@ -77,7 +138,8 @@ it("requires a single grant for this agent and worker with the current binding",
   expect(choose(grant)).toEqual({
     id: "a",
     label: "Library",
-    detail: "Build host · org/app@trunk · src · Edit · Test · PR by approval",
+    detail:
+      "Build host · https://github.com/org/app.git · Branch trunk · src · Edit · Test · PR by approval",
   })
   expect(choose()).toBeUndefined()
   expect(choose(grant, grant)).toBeUndefined()
@@ -100,7 +162,9 @@ it("shows only capabilities still advertised, granted and permitted", () => {
     detail({
       discoveredTools: [{ name: "workspace_open" }, { name: "workspace_read" }],
     })
-  ).toBe("Build host · org/app@trunk · src · Read · No PR")
+  ).toBe(
+    "Build host · https://github.com/org/app.git · Branch trunk · src · Read · No PR"
+  )
   expect(
     detail({
       policy: {
@@ -108,7 +172,9 @@ it("shows only capabilities still advertised, granted and permitted", () => {
         deniedTools: ["workspace_e*", "workspace_check", "workspace_publish"],
       },
     })
-  ).toBe("Build host · org/app@trunk · src · Read · No PR")
+  ).toBe(
+    "Build host · https://github.com/org/app.git · Branch trunk · src · Read · No PR"
+  )
   expect(
     detail({
       policy: {
@@ -193,10 +259,10 @@ it("keeps seed and cloud-only grants available without pretending they open draf
     return sandboxChoice(e, included, server, [access], "helper")
   }
   expect(choose(env, "workspace_source")?.detail).toBe(
-    "Build host · org/app · Read repository image"
+    "Build host · https://github.com/org/app.git · Read repository image"
   )
   expect(choose(env, "workspace_run")?.detail).toBe(
-    "Build host · org/app · Run on repository image"
+    "Build host · https://github.com/org/app.git · Run on repository image"
   )
   expect(choose(noRepo, "workspace_source")).toBeUndefined()
   expect(choose(noRepo, "workspace_cloud")?.detail).toBe(
