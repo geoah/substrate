@@ -449,6 +449,8 @@ entry could name only a function.
   tool that needs approval and no `propose`, `edit` or `vocabulary`. Any
   other is refused when it is scheduled, naming what it reaches and the
   `subagents` entry that would allow it.
+  A schedule whose agent later loses that permission
+  [raises an alert, and an operator may have it paused](operations.md#schedules-that-outlive-a-permission).
 - **A function tool** runs through the same runner invoke a host call uses, its
   declared [arguments and returns](functions.md#arguments-and-returns) enforced,
   and its compiled argument schema is the card the model is shown. Its effects

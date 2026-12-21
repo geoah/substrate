@@ -115,6 +115,8 @@ type options struct {
 	// less is the default: the mark is made, nothing is collected.
 	orphanGrace time.Duration
 	tokenMaxAge time.Duration
+	// enforceSchedulePermissions is WithSchedulePermissions.
+	enforceSchedulePermissions bool
 	// laneWorkers is how many schedule fires one pass runs at once
 	// (WithTriggerLaneWorkers); scheduleLaneWorkers when zero.
 	laneWorkers        int
@@ -467,6 +469,13 @@ func WithTokenMaxAge(age time.Duration) Option {
 	return func(o *options) { o.tokenMaxAge = age }
 }
 
+// WithSchedulePermissions says what a scheduled action does at a fire where
+// the agent that made it has lost what it needs. False reports it in an alert
+// and runs it as it was made; true holds it until its owner acts.
+func WithSchedulePermissions(enforce bool) Option {
+	return func(o *options) { o.enforceSchedulePermissions = enforce }
+}
+
 // WithTriggerLaneWorkers sets how many due schedule fires one repository's
 // dispatcher pass runs at once, each of a different trigger
 // (SUBSTRATE_TRIGGER_LANE_WORKERS, decision 0150). Zero, or not given, is
@@ -750,6 +759,8 @@ type service struct {
 	// collects nothing (orphans.go collectOrphans).
 	orphanGrace time.Duration
 	tokenMaxAge time.Duration
+	// enforceSchedulePermissions is WithSchedulePermissions.
+	enforceSchedulePermissions bool
 	// laneWorkers is how many schedule fires one pass's schedule lane runs
 	// at once (functions.go scheduleLane).
 	laneWorkers int
@@ -1320,30 +1331,32 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 
 		searchSemanticHook: o.searchSemanticHook,
 
-		conversionCeiling:  o.conversionCeiling,
-		orphanGrace:        o.orphanGrace,
-		tokenMaxAge:        o.tokenMaxAge,
-		healthFailingAfter: o.healthFailingAfter,
-		healthNow:          o.healthNow,
-		testNamesNow:       o.namesNow,
-		retryNow:           o.retryNow,
-		scheduleNow:        o.scheduleNow,
-		foreignPackages:    o.foreignPackages,
-		withoutSecrets:     lostSecretsList(o.withoutSecrets),
-		laneWorkers:        o.laneWorkers,
-		chatTurnsPerPerson: o.chatTurnsPerPerson,
-		pushSink:           o.pushSink,
-		voiceHub:           newVoiceControlHub(),
-		testLiveDialer:     o.liveDialer,
-		deliverySlots:      make(chan struct{}, TriggerDeliverySlots),
-		totpDisabled:       o.insecureDisableTOTP,
-		requireWebhookAuth: o.requireWebhookAuth,
-		requireTOTP:        o.requireTOTP,
-		operatorDefaults:   o.operatorDefaults,
-		operatorName:       o.operatorName,
-		operatorInstaller:  o.operatorInstaller,
-		operatorNow:        time.Now,
-		outsideCode:        o.outsideCode, unconfinedOutsideCode: o.unconfinedOutsideCode,
+		conversionCeiling: o.conversionCeiling,
+		orphanGrace:       o.orphanGrace,
+		tokenMaxAge:       o.tokenMaxAge,
+
+		enforceSchedulePermissions: o.enforceSchedulePermissions,
+		healthFailingAfter:         o.healthFailingAfter,
+		healthNow:                  o.healthNow,
+		testNamesNow:               o.namesNow,
+		retryNow:                   o.retryNow,
+		scheduleNow:                o.scheduleNow,
+		foreignPackages:            o.foreignPackages,
+		withoutSecrets:             lostSecretsList(o.withoutSecrets),
+		laneWorkers:                o.laneWorkers,
+		chatTurnsPerPerson:         o.chatTurnsPerPerson,
+		pushSink:                   o.pushSink,
+		voiceHub:                   newVoiceControlHub(),
+		testLiveDialer:             o.liveDialer,
+		deliverySlots:              make(chan struct{}, TriggerDeliverySlots),
+		totpDisabled:               o.insecureDisableTOTP,
+		requireWebhookAuth:         o.requireWebhookAuth,
+		requireTOTP:                o.requireTOTP,
+		operatorDefaults:           o.operatorDefaults,
+		operatorName:               o.operatorName,
+		operatorInstaller:          o.operatorInstaller,
+		operatorNow:                time.Now,
+		outsideCode:                o.outsideCode, unconfinedOutsideCode: o.unconfinedOutsideCode,
 		now:              o.now,
 		webhookNow:       o.webhookNow,
 		readOnly:         o.dirReadOnly,

@@ -276,6 +276,7 @@ boot.
 | `SUBSTRATE_ARCHIVE_BYTES_PER_SECOND` | `8388608`                       | The most bytes per second the process's archive passes copy, over every repository together ([the archive](#the-archive)). A pass encodes and checksums every line it copies, one core busy for as long as the bytes last, so the default, 8 MiB, keeps it under half a core on a four-core arm64 box, where the first pass over a 27 GB history takes about an hour; the passes also pause while any function or agent runs, whatever the cap, for at most 30 s at a time. `0` removes the cap; a negative value, or one above `0` and below `65536`, refuses the boot, naming the variable. |
 | `SUBSTRATE_CONVERSION_CEILING` | `10000`                                | The most live records one declaration change (a vocabulary apply, a provider upgrade, the boot upgrade) may rewrite in its transaction ([vocabulary evolution](vocabulary.md#backfilling-and-remapping)). A plan above it is refused and the previews list the refusal; `0` removes the ceiling. |
 | `SUBSTRATE_TOKEN_MAX_AGE` | `0` (no server limit) | A positive duration such as `12h` limits existing and new bearer tokens, bounds delegation by the approving token's deadline and signs the person out everywhere on password change. A negative or malformed duration refuses startup. See [limiting token lifetime](#limiting-token-lifetime). |
+| `SUBSTRATE_SCHEDULE_PERMISSIONS` | `report` | What happens to a scheduled action whose agent has since lost the permission it was made with. `report` runs it as before and raises an alert; `enforce` pauses it, or runs it without the lost writes. Any other value refuses the boot, naming the variable. See [schedules that outlive a permission](#schedules-that-outlive-a-permission). |
 | `SUBSTRATE_ORPHAN_GRACE`       | — (unset: nothing is collected)        | Turns the GC sweep's **orphan collection** on, and sets the window a marked record waits out first (`168h`, `720h`). A mapping target with no live source, nothing above the machine tier holding a property, and nothing live pointing at it is tombstoned once its mark is older than this. Unset or `0` collects nothing, which is the default: the mark is derived either way and `filter.orphaned` lists it. See [collecting orphaned mapping targets](#collecting-orphaned-mapping-targets). |
 | `SUBSTRATE_TRIGGER_INTERVAL`   | `5s`                                   | How often the trigger dispatcher checks every repository for a delivery due, so the longest a record write waits for the trigger it fires. Each tick lists the repositories and runs one pass per idle repository, at most eight passes at once; a host with many repositories may want a slower tick, a test suite that waits on deliveries a faster one. Zero or negative refuses the boot, naming the variable. |
 | `SUBSTRATE_REQUIRE_WEBHOOK_AUTH` | `false` | Set to `true` on a hosted server. Every enabled webhook trigger needs a key or a timestamped signature. Webhook keys must travel in the Authorization header. See [webhook authentication](#webhook-authentication). |
@@ -340,6 +341,88 @@ can make an unrevoked token usable again up to its stored expiry, or
 indefinitely if it had none. New tokens store their deadline at mint.
 Setting the variable to `0` or unsetting it and restarting restores the
 default policy. It leaves stored deadlines and revocations intact.
+
+### Schedules that outlive a permission
+
+An agent with the [`core/schedule`](agents.md#tools) tool puts work off, and
+the `core/scheduledaction` it makes can run for up to a year. Each time one
+fires, the server compares it with the agent that made it as that agent is
+declared **now**, and finds three things:
+
+| What changed since it was made | `report` (default) | `enforce` |
+| --- | --- | --- |
+| The agent that made it was deleted, or its package is quarantined | it runs, with a warning | paused, with an error |
+| It runs another agent, which the agent that made it could no longer schedule | it runs, with a warning | paused, with an error |
+| It runs a sub-agent with writes the agent that made it has since lost | it runs, with a warning | it runs without those writes, with a warning |
+
+The warning or the error is an alert under **Needs attention** on the
+console's Home. It names the schedule, says what was lost and what to do, and
+is raised whatever the schedule's `notifyPolicy` says. It resolves itself when
+the schedule fires with nothing lost, or is canceled or deleted.
+
+A paused schedule keeps its place: it stays `scheduled` with `enabled: false`,
+and the held fire does not count against its runs. To start it again, its owner
+brings the agent back, or adds the agent it runs to the `subagents` of the
+agent that made it, and sets `enabled: true` on the scheduled action. Or they
+cancel it and ask an agent to make it again.
+
+Two things this setting does not change. A single `patch` is always held to
+the writes its agent has now. And whether an expired token ends a schedule
+made through it is up to
+[`SUBSTRATE_TOKEN_MAX_AGE`](#limiting-token-lifetime); a revoked token always
+does, and that also raises an alert.
+
+**Before turning `enforce` on**, count what it would stop:
+
+1. List the candidates in the database, before or after upgrading:
+
+   ```sql
+   WITH schedules AS (
+     SELECT s.repository, s.id, s.props->>'label' AS label,
+            substr(s.props->'createdByAgent'->>'ref', length('substrate.reamde.dev/core/agent/') + 1) AS made_by,
+            s.props->'action'->'followup'->>'agent' AS runs,
+            EXISTS (
+              SELECT 1 FROM jsonb_array_elements(COALESCE(s.props->'heldTo'->'tokens', '[]')) h
+                JOIN records t ON t.repository = s.repository AND t.kind = 'substrate.reamde.dev/core/token'
+                 AND t.id = substr(h->>'ref', length('substrate.reamde.dev/core/token/') + 1)
+               WHERE t.deleted_at IS NULL AND (t.props->>'expiresAt')::timestamptz <= now()
+            ) AS token_expired
+       FROM records s
+      WHERE s.kind = 'substrate.reamde.dev/core/scheduledaction' AND s.deleted_at IS NULL
+        AND s.states->>'state' = 'scheduled' AND s.props->>'enabled' IS DISTINCT FROM 'false'
+   ), checked AS (
+     SELECT s.*, a.id IS NULL AS agent_gone,
+            COALESCE(a.id IS NOT NULL AND s.runs <> s.made_by
+              AND NOT COALESCE(a.props->'subagents', '[]') @> jsonb_build_array(
+                    jsonb_build_object('ref', 'substrate.reamde.dev/core/agent/' || s.runs)), false) AS runs_undeclared_agent
+       FROM schedules s
+       LEFT JOIN records a ON a.repository = s.repository AND a.deleted_at IS NULL
+        AND a.kind = 'substrate.reamde.dev/core/agent' AND a.id = s.made_by
+   )
+   SELECT * FROM checked WHERE agent_gone OR runs_undeclared_agent OR token_expired ORDER BY repository, id;
+   ```
+
+   `agent_gone` would be paused. `runs_undeclared_agent` is an upper bound: an
+   agent that itself reaches everything the other one does is still allowed.
+   `token_expired` stops only under `SUBSTRATE_TOKEN_MAX_AGE`. An agent in a
+   quarantined package and a lost write do not show here.
+2. Leave the setting at `report` for as long as your least frequent schedule
+   takes to fire once. Every schedule that fired and lost something has an
+   open alert, and this counts them exactly:
+
+   ```sql
+   SELECT repository, props->>'summary' AS summary FROM records
+    WHERE kind = 'substrate.reamde.dev/core/alert' AND deleted_at IS NULL
+      AND props->>'state' = 'open' AND props->>'level' = 'warning'
+      AND props->>'key' LIKE 'schedule.permission/%'
+    ORDER BY repository;
+   ```
+
+3. Have the owners act on their alerts, then set
+   `SUBSTRATE_SCHEDULE_PERMISSIONS=enforce` and restart.
+
+Setting it back to `report` stops nothing further. A schedule already paused
+stays paused until its owner enables it.
 
 ## Webhook authentication
 

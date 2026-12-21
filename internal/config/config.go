@@ -114,6 +114,10 @@ type Config struct {
 	// TokenMaxAge limits sign-ins and everything they mint or approve.
 	// A positive age also signs the person out everywhere on password change.
 	TokenMaxAge time.Duration `envconfig:"SUBSTRATE_TOKEN_MAX_AGE" default:"0"`
+	// SchedulePermissions says what happens to a scheduled action whose agent
+	// has lost the permission it was made with: `report` runs it and raises an
+	// alert, `enforce` holds it.
+	SchedulePermissions string `envconfig:"SUBSTRATE_SCHEDULE_PERMISSIONS" default:"report"`
 
 	// TriggerInterval is the trigger dispatcher's tick: how often every
 	// repository is checked for a trigger due to run, so it bounds the delay
@@ -311,6 +315,9 @@ func (c Config) Validate() error {
 		}
 	default:
 		return errors.New("SUBSTRATE_REGISTRATION must be closed, invite or open")
+	}
+	if c.SchedulePermissions != "" && c.SchedulePermissions != "report" && c.SchedulePermissions != "enforce" {
+		return fmt.Errorf("SUBSTRATE_SCHEDULE_PERMISSIONS is %q: it is report or enforce", c.SchedulePermissions)
 	}
 	if c.OutsideCode != "" && c.OutsideCode != "allow" && c.OutsideCode != "refuse" {
 		return fmt.Errorf("SUBSTRATE_OUTSIDE_CODE must be allow or refuse")

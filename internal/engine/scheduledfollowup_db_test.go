@@ -22,9 +22,9 @@ const (
 // everything through patterns, and the rest are what either may name as a
 // scheduled follow-up. Each agent's model is its own name, so a test scripts
 // one without the others reading it.
-func followupRepository(t *testing.T) (*dataset, *fakeLLM) {
+func followupRepository(t *testing.T, opts ...Option) (*dataset, *fakeLLM) {
 	t.Helper()
-	ds := openInternalDataset(t)
+	ds := openInternalDataset(t, opts...)
 	fake := newFakeLLM(t)
 	ds.mu.Lock()
 	ds.skipThreadTitles = true

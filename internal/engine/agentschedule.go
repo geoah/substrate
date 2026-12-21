@@ -656,17 +656,23 @@ func (l *agentLoop) validateScheduledFollowup(_ context.Context, fm map[string]a
 // reach nothing the caller does not: writes within its effective writes, and
 // reads, functions and MCP servers within its own or its sub-agents'.
 func (l *agentLoop) authorizeScheduledFollowupAgent(target *vocabulary.Agent) error {
-	if target.Identity() == l.ag.Identity() {
+	return authorizeFollowup(l.ds.registry(), l.ag, l.emit, target)
+}
+
+// authorizeFollowup is authorizeScheduledFollowupAgent for any caller whose
+// effective writes are emit: the fire asks it again of the agent that
+// scheduled the follow-up (scheduleLapseOf).
+func authorizeFollowup(reg *vocabulary.Registry, caller *vocabulary.Agent, emit []string, target *vocabulary.Agent) error {
+	if target.Identity() == caller.Identity() {
 		return nil
 	}
-	if slices.Contains(l.ag.Subagents, target.Identity()) {
+	if slices.Contains(caller.Subagents, target.Identity()) {
 		return nil
 	}
 	if target.Purpose == vocabulary.PurposeInternal {
 		return fmt.Errorf("%w: agent %s is internal and cannot be scheduled as a follow-up target",
 			substrate.ErrForbidden, target.Identity())
 	}
-	reg := l.ds.registry()
 	for _, t := range target.Tools {
 		fn, err := reg.ResolveFunction(t.Callable)
 		if err != nil {
@@ -681,13 +687,13 @@ func (l *agentLoop) authorizeScheduledFollowupAgent(target *vocabulary.Agent) er
 				substrate.ErrForbidden, target.Identity(), t.Name)
 		}
 	}
-	if !writesSubsetOf(target.Emit, l.emit) {
+	if !writesSubsetOf(target.Emit, emit) {
 		return fmt.Errorf("%w: agent %s write grants exceed caller %s's effective writes",
-			substrate.ErrForbidden, target.Identity(), l.ag.Identity())
+			substrate.ErrForbidden, target.Identity(), caller.Identity())
 	}
-	if beyond := agentReachOf(reg, l.ag).lacks(agentReachOf(reg, target)); beyond != "" {
+	if beyond := agentReachOf(reg, caller).lacks(agentReachOf(reg, target)); beyond != "" {
 		return fmt.Errorf("%w: agent %s %s, which agent %s and its sub-agents do not: declare it as a sub-agent of %s to schedule it",
-			substrate.ErrForbidden, target.Identity(), beyond, l.ag.Identity(), l.ag.Identity())
+			substrate.ErrForbidden, target.Identity(), beyond, caller.Identity(), caller.Identity())
 	}
 	return nil
 }
