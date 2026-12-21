@@ -483,3 +483,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0339](0339-openui-substrate-apps-replace-a2ui-applets.md) | OpenUI Substrate Apps replace server-rendered A2UI applets | accepted |
 | [0340](0340-the-console-drops-the-technical-details-switch-and-a-developer-fact-sits-where-it-is-used.md) | The console drops the Technical details switch, and a developer fact sits where it is used | accepted |
 | [0342](0342-a-roles-rule-may-hold-to-the-records-a-where-matches.md) | A role's rule may hold to the records a where matches | accepted |
+| [0343](0343-an-admin-writes-people-and-roles-as-records-and-a-person-may-have-no-sign-in.md) | An admin writes people and roles as records, and a person may have no sign-in | accepted |

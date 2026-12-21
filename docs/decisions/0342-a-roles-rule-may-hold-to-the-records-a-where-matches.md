@@ -40,14 +40,17 @@ may do what; a where narrows a rule without a second home for permissions.
   person's view gates the kind row by row, as it gates the rows an agent verb
   reaches: a get, a list of the kind alone narrowed before it pages, and the
   feed. A put, a patch and a delete are held by the engine on the merged row,
-  as it was and as it becomes, inside the write's transaction.
+  as it was and as it becomes, inside the write's transaction; a record the
+  where does not reach is answered as missing before any other check of the
+  write (a version, a state, a tombstone, a purge's holds) can say it is
+  there.
 - **Checked when written.** Its kinds are named exactly, never a glob, a
   trait or a control kind; its properties are declared on each, one string,
   enum or reference each; `$me` only on a reference to the actor kind. A
   stored where the engine cannot read drops its rule, never widens it.
-- **Who writes a role** stays the operator's, by `PutRole` beside
-  `AddPerson` and `SetPersonRoles`. The door that adds people decides who
-  else may.
+- **Who writes a role** is an admin, through the record surface, and the
+  operator, by `PutRole`
+  ([0343](0343-an-admin-writes-people-and-roles-as-records-and-a-person-may-have-no-sign-in.md)).
 
 ### Consequences
 
@@ -73,7 +76,6 @@ where tests of internal/scope.
 ## More Information
 
 Amends [0275](0275-what-a-person-may-do-is-the-roles-they-hold-and-nothing-is-called-owner.md),
-whose plan put "write only the records you created" under Later. A person
-who signs in with no identity, by a token their actor holds, is the next
-change and will amend
-[0274](0274-a-person-signs-in-as-an-identity-beside-the-repositories-and-picks-the-repository.md).
+whose plan put "write only the records you created" under Later. Who
+writes such a role, and the person without a sign-in who holds it, are
+[0343](0343-an-admin-writes-people-and-roles-as-records-and-a-person-may-have-no-sign-in.md).

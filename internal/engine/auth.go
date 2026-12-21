@@ -1137,6 +1137,9 @@ func (ds *dataset) mintWithFactors(ctx context.Context, in substrate.MintTokenIn
 // holdFactors) or on nothing that can end (the seed).
 func (t *txn) inheritPrincipal(in *substrate.MintTokenInput) error {
 	if t.principal == "" {
+		if in.Person != "" {
+			return fmt.Errorf("%w: %w: a token for another person is minted by an admin's token", substrate.ErrForbidden, substrate.ErrNotPermitted)
+		}
 		return nil
 	}
 	row, err := t.loadRow(eref{Kind: kindToken, ID: t.principal}, false)
@@ -1159,6 +1162,16 @@ func (t *txn) inheritPrincipal(in *substrate.MintTokenInput) error {
 		if !ok {
 			return errPersonMayNotOpen
 		}
+	}
+	// A token minted standing on one an admin minted for a person without a
+	// sign-in, by that person or by an app they approve, ends with the same
+	// admin's sign out everywhere: nothing it mints outlives that.
+	in.MintedBy, _ = row.Props["mintedBy"].(string)
+	if in.Person != "" {
+		if in.Identity, err = t.mintForPerson(row, person, in.Person); err != nil {
+			return err
+		}
+		in.MintedBy, person = person, in.Identity
 	}
 	if in.Identity == "" {
 		in.Identity = person
@@ -1269,6 +1282,9 @@ func (t *txn) mintToken(in substrate.MintTokenInput, version time.Time) (substra
 	}
 	if in.Identity != "" {
 		props["identity"] = in.Identity
+	}
+	if in.MintedBy != "" {
+		props["mintedBy"] = in.MintedBy
 	}
 	ent, err := t.put(substrate.PutInput{Kind: kindToken, Properties: props})
 	if err != nil {
@@ -1491,8 +1507,10 @@ var tokenRepositoryColumns = "p." + strings.ReplaceAll(repositoryColumns, ", ", 
 // scan of every repository, and reads the repository in the same round
 // trip. A token whose repository row is gone matches
 // nothing. A token naming a person authenticates only while that person may
-// open its repository; one naming none is from before identities, and the
-// open names it after the repository's person (nameTokensPeople).
+// open its repository: one the index names, or a person without a sign-in
+// whose live actor there names them (decision 0343). One naming none is from
+// before identities, and the open names it after the repository's person
+// (nameTokensPeople).
 func (s *service) tokenByHash(ctx context.Context, hash string) (Repository, substrate.TokenInfo, error) {
 	var zero substrate.TokenInfo
 	var info substrate.TokenInfo
@@ -1507,9 +1525,13 @@ func (s *service) tokenByHash(ctx context.Context, hash string) (Repository, sub
 		       COALESCE(r.props->>'identity', ''),
 		       COALESCE(r.props->>'identity', '') = '' OR EXISTS (SELECT 1 FROM identity_repositories l
 		           WHERE l.identity = r.props->>'identity' AND l.repository_id = r.repository)
+		         OR (starts_with(r.props->>'identity', $3) AND EXISTS (SELECT 1 FROM records a
+		           WHERE a.repository = r.repository AND a.kind = $4 AND a.deleted_at IS NULL
+		             AND a.props @> jsonb_build_object('type', 'person', 'identity', r.props->>'identity')
+		             AND COALESCE(a.props->>'disabled', 'false') <> 'true'))
 		FROM records r JOIN repositories p ON p.id = r.repository
 		WHERE r.kind = $1 AND r.deleted_at IS NULL AND r.props @> jsonb_build_object('hash', $2::text)`,
-		kindToken, hash)
+		kindToken, hash, vocabulary.LocalPersonIDPrefix, kindActor)
 	var member bool
 	repo, err := scanRepositoryRow(func(dest ...any) error {
 		return row.Scan(append(dest, &info.ID, &label, &got, &expires, &scopes, &clientID, &clientName, &info.Created, &appAuthority, &info.AppLocal, &info.AppAuthorityFromFile, &build, &info.Identity, &member)...)

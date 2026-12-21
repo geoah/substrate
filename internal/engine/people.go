@@ -120,6 +120,12 @@ func personActorsOf(ctx context.Context, q dbx, repository string) ([]personActo
 // repository whose actor kind does not declare `identity` yet (one mid
 // upgrade) is named at the open after its upgrade (settlePeople).
 func (t *txn) namePersonActor(key substrate.Actor, identity, name string) error {
+	return t.namePersonActorBy(key, identity, name, substrate.ActorSystem)
+}
+
+// namePersonActorBy is namePersonActor written by the hand by: the system,
+// or the admin who added the person (decision 0343).
+func (t *txn) namePersonActorBy(key substrate.Actor, identity, name string, by substrate.Actor) error {
 	if ty, err := t.resolveType(kindActor); err != nil || ty.Props["identity"] == nil {
 		return nil
 	}
@@ -127,7 +133,7 @@ func (t *txn) namePersonActor(key substrate.Actor, identity, name string) error 
 	t.scoped, t.internal = false, true
 	defer func() { t.scoped, t.internal = wasScoped, wasInternal }()
 	id := actorID(key)
-	return t.asActor(substrate.ActorSystem, func() error {
+	return t.asActor(by, func() error {
 		row, err := t.loadRow(eref{Kind: kindActor, ID: id}, true)
 		if err != nil {
 			return err
@@ -521,8 +527,8 @@ func (ds *dataset) nameTokensPeople(ctx context.Context) error {
 // AddPerson lets the identity named identityName open the repository named
 // repository, holding roles, as its first person when its first person names
 // nobody, else as another, with an actor of their own: the actor first, then
-// the index. Nothing on the network adds a person; this is the operator's
-// door and the tests'.
+// the index. It is the operator's door and the tests'; on the network an
+// admin adds a person by writing their actor (admindoor.go).
 func (s *service) AddPerson(ctx context.Context, identityName, repository string, roles ...string) error {
 	if len(roles) == 0 {
 		return fmt.Errorf("%w: a person is added holding at least one role", substrate.ErrValidation)
@@ -570,8 +576,8 @@ func (s *service) AddPerson(ctx context.Context, identityName, repository string
 }
 
 // SetPersonRoles replaces the roles the person named identityName holds in
-// the repository named repository. It is the operator's door and the tests':
-// nothing on the network changes a role at 1.0.
+// the repository named repository. It is the operator's door and the tests';
+// on the network an admin patches the person's actor (admindoor.go).
 func (s *service) SetPersonRoles(ctx context.Context, identityName, repository string, roles ...string) error {
 	if len(roles) == 0 {
 		return fmt.Errorf("%w: a person holds at least one role; take them out of the repository instead", substrate.ErrValidation)
@@ -607,6 +613,12 @@ func (s *service) SetPersonRoles(ctx context.Context, identityName, repository s
 // ask is the door's to decide; at 1.0 only the operator's and the engine's
 // own do.
 func (t *txn) setPersonRoles(key substrate.Actor, roles []string) error {
+	return t.setPersonRolesBy(key, roles, substrate.ActorSystem)
+}
+
+// setPersonRolesBy is setPersonRoles written by the hand by: the system, or
+// the admin who changed them (decision 0343).
+func (t *txn) setPersonRolesBy(key substrate.Actor, roles []string, by substrate.Actor) error {
 	if ty, err := t.resolveType(kindActor); err != nil || ty.Props["roles"] == nil {
 		return nil
 	}
@@ -636,7 +648,7 @@ func (t *txn) setPersonRoles(key substrate.Actor, roles []string) error {
 	t.scoped, t.internal = false, true
 	defer func() { t.scoped, t.internal = wasScoped, wasInternal }()
 	delete(t.roles, key)
-	return t.asActor(substrate.ActorSystem, func() error {
+	return t.asActor(by, func() error {
 		_, err := t.patch(eref{Kind: kindActor, ID: actorID(key)}, substrate.PatchInput{
 			Properties: map[string]any{"roles": roleRefs(roles...)},
 		})

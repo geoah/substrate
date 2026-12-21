@@ -92,6 +92,7 @@ var systemHands = map[string]string{
 	"people.go:nameTokensPeople":                 "decides: the person of every token from before identities, the repository's first person",
 	"people.go:SetPersonRoles":                   "carries: the roles an operator gives a person; held to the operator's own door on the box, which nothing on the network reaches, and to setPersonRoles' checks",
 	"people.go:setPersonRoles":                   "carries: the roles its caller gives a person's actor; held to each being a role the repository holds and to never leaving the repository without an admin, its callers' checks (each listed) beside them, into a core kind that declares no writer:",
+	"rolewhere.go:PutRole":                       "carries: the role an operator writes; held to the operator's own door on the box, to never being a shipped role, and to guardRoleWrite holding its wheres to their kinds, into a core kind that declares no writer:",
 	"people.go:settlePeople":                     "decides: the identity the boot gave a repository from before identities, written onto its first person's actor",
 	"oauth.go:noteTokenRefresh":                  "decides: the OAuth facility's token state after a refresh",
 	"oauthconsent.go:checkedOAuthTarget":         "decides: provider and MCP credentials after authenticated consent",

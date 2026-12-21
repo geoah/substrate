@@ -344,9 +344,19 @@ func (s *service) holdFactors(ctx context.Context, identity string, version time
 	return tx, nil
 }
 
-// mayOpen answers whether an identity may open a repository.
+// mayOpen answers whether an identity may open a repository: the index
+// names it there, or it is a person without a sign-in whose live actor there
+// names them (decision 0343), who is in no index.
 func mayOpen(ctx context.Context, q dbx, identity, repository string) (bool, error) {
 	var ok bool
+	if vocabulary.ValidLocalPersonID(identity) {
+		err := q.QueryRowContext(ctx, `
+			SELECT EXISTS (SELECT 1 FROM records WHERE repository = $1 AND kind = $2 AND deleted_at IS NULL
+			  AND props @> jsonb_build_object('type', 'person', 'identity', $3::text)
+			  AND COALESCE(props->>'disabled', 'false') <> 'true')`,
+			repository, kindActor, identity).Scan(&ok)
+		return ok, err
+	}
 	err := q.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM identity_repositories WHERE identity = $1 AND repository_id = $2)`,
 		identity, repository).Scan(&ok)

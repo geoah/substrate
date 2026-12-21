@@ -120,6 +120,11 @@ func (ds *dataset) Put(ctx context.Context, actor substrate.Actor, in substrate.
 // putBounded is Put with an optional effect ceiling: the SAME door, so the
 // bounded caller keeps schema admission and every guard behind it.
 func (ds *dataset) putBounded(ctx context.Context, actor substrate.Actor, in substrate.PutInput, ceiling *effectCeiling) (*substrate.Record, error) {
+	// A person's write of a role or a person is the admin's door
+	// (admindoor.go).
+	if ty, ok := ds.adminDoor(ctx, actor, in.Kind); ok {
+		return ds.putByAdmin(ctx, actor, ty, in)
+	}
 	// Schema is records: a put of a schema kind is a batch of one, through
 	// the loader as admission (schemawrite.go). A declaration is not a change
 	// request, so no ceiling travels into it.
@@ -282,6 +287,9 @@ func (t *txn) putSpec(ty *vocabulary.Kind, in substrate.PutInput) (*applySpec, e
 
 	existing, err := t.loadRow(eref{Kind: ty.Identity, ID: id}, true)
 	if err != nil {
+		return nil, err
+	}
+	if err := t.hideUnmatched(ty, eref{Kind: ty.Identity, ID: id}, existing); err != nil {
 		return nil, err
 	}
 	if in.ID != "" && existing == nil {
@@ -605,6 +613,9 @@ func (ds *dataset) Patch(ctx context.Context, actor substrate.Actor, typ, id str
 // agent's `write` accept goes through: the ceiling reaches applyEditDiff's
 // authorizeRequestOp, which fails closed without one.
 func (ds *dataset) patchBounded(ctx context.Context, actor substrate.Actor, typ, id string, in substrate.PatchInput, ceiling *effectCeiling) (*substrate.Record, error) {
+	if ty, ok := ds.adminDoor(ctx, actor, typ); ok {
+		return ds.patchByAdmin(ctx, actor, ty, id, in)
+	}
 	// A patch of a run's own record by a person or an app continues the
 	// run: admitted where that hand could have started it (run.go).
 	if err := ds.continuation(ctx, actor, typ, id); err != nil {
@@ -729,6 +740,9 @@ func (t *txn) patch(ref eref, in substrate.PatchInput) (*substrate.Record, error
 	}
 	if existing == nil {
 		return nil, fmt.Errorf("%w: record %s", substrate.ErrNotFound, id)
+	}
+	if err := t.hideUnmatched(ty, ref, existing); err != nil {
+		return nil, err
 	}
 	// A tombstone is gone to every list, so an edit landing on it would move
 	// the version and the properties of a row nobody can see, and a mapping
@@ -3149,6 +3163,12 @@ func (ds *dataset) deleteBounded(ctx context.Context, actor substrate.Actor, typ
 	ty, err := ds.resolveType(typ)
 	if err != nil {
 		return nil, err
+	}
+	if _, ok := ds.adminDoor(ctx, actor, typ); ok {
+		if in.Purge || in.IfVersion != nil {
+			return nil, fmt.Errorf("%w: a role is deleted without purge or ifVersion", substrate.ErrValidation)
+		}
+		return ds.deleteByAdmin(ctx, actor, ty, id)
 	}
 	// A schema record's delete removes the declaration through admission: the
 	// closure must hold without it, and a type with live instances refuses

@@ -28,3 +28,27 @@ func NewIdentityID() (string, error) {
 	}
 	return IdentityIDPrefix + EncodeMintedID(b), nil
 }
+
+// A person without a sign-in has no identity the server holds: an admin
+// added them to one repository, and they reach it only by a token an admin
+// minted for them there (decision 0343). Their actor still names an id in
+// `identity`, minted in the repository and never in the `identities` table,
+// so everything keyed by a person's id (their actor's key, their tokens,
+// their roles) holds them as it holds anyone else. `prs-` tells the two
+// apart: no sign-in, index or reset ever takes one for an identity.
+const LocalPersonIDPrefix = "prs-"
+
+var reLocalPersonID = regexp.MustCompile(`^prs-[0-7][0-9a-hjkmnp-tv-z]{25}$`)
+
+// ValidLocalPersonID reports whether s is the id of a person without a
+// sign-in that this binary mints.
+func ValidLocalPersonID(s string) bool { return reLocalPersonID.MatchString(s) }
+
+// NewLocalPersonID mints the id of a person without a sign-in.
+func NewLocalPersonID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return LocalPersonIDPrefix + EncodeMintedID(b), nil
+}

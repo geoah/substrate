@@ -1063,10 +1063,11 @@ def main(input, host):
 	}
 }
 
-// NO REQUEST WRITES AN ACTOR RECORD (decision 0270): the engine writes every
-// one. A batch that carries an actor document is refused naming why, and the
-// generic put and patch are refused like any other record the substrate
-// manages. The person's record is untouched.
+// NO REQUEST FORGES AN ACTOR RECORD (decision 0270): the engine writes every
+// one but a person an admin adds (decision 0343). A batch that carries an
+// actor document is refused naming why, an admin's put that names the id is
+// refused, and so is a patch of an actor's type. The person's record is
+// untouched.
 func TestActorRecordsRefuseEveryRequestWrite(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1088,13 +1089,14 @@ func TestActorRecordsRefuseEveryRequestWrite(t *testing.T) {
 		Kind: "substrate.reamde.dev/core/actor", ID: person,
 		Properties: map[string]any{"type": "system", "name": "a forged hand"},
 	})
-	wantErr(t, err, substrate.ErrForbidden, "managed by the substrate")
+	wantErr(t, err, substrate.ErrValidation, "a person actor's id is the engine's")
 
-	// Through a patch of the person's own record.
+	// Through a patch of the person's own record: an admin writes people,
+	// and never an actor's type (decision 0343).
 	_, err = ds.Patch(ctx, owner, "substrate.reamde.dev/core/actor", person, substrate.PatchInput{
 		Properties: map[string]any{"type": "system"},
 	})
-	wantErr(t, err, substrate.ErrForbidden, "managed by the substrate")
+	wantErr(t, err, substrate.ErrValidation, "never changes an actor's type")
 
 	if row := mustGet(t, ds, "substrate.reamde.dev/core/actor", person); row.Properties["type"] != substrate.ActorTypePerson {
 		t.Fatalf("the person's actor record = %v", row.Properties)

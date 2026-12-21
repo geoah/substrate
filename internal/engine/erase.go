@@ -752,6 +752,25 @@ func (t *txn) scopeOfErasure(ref eref) (erasureScope, error) {
 // purges with it, refuses the delete and rolls every part of it back. It
 // reports the record and what the transaction did.
 func (t *txn) purgeForErasure(ref eref, ifVersion *int64) (*substrate.Record, erasurePurge, error) {
+	// A where the hand is held to answers a record it does not reach as
+	// missing before the scope's holds can say anything about it.
+	if ty, err := t.resolveType(ref.Kind); err == nil && !t.internal {
+		// The lock order softDeleteIf keeps: the shared registry lock first.
+		if err := t.lockRegistryDepShared(); err != nil {
+			return nil, erasurePurge{}, err
+		}
+		at := eref{Kind: ty.Identity, ID: vocabulary.LocalizeID(ty.Identity, ref.ID, t.names()...)}
+		if at, err = t.lockCanonical(at); err != nil {
+			return nil, erasurePurge{}, err
+		}
+		row, err := t.loadRow(at, true)
+		if err != nil {
+			return nil, erasurePurge{}, err
+		}
+		if err := t.hideUnmatched(ty, at, row); err != nil {
+			return nil, erasurePurge{}, err
+		}
+	}
 	scope, err := t.scopeOfErasure(ref)
 	if err != nil {
 		return nil, erasurePurge{}, err

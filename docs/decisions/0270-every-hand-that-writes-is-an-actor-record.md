@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-11-13
 decision-makers: George Antoniadis
+amended-by: 0343
 ---
 
 # 0270. Every hand that writes is an actor record, and a write links three of them

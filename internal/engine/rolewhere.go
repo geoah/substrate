@@ -45,6 +45,23 @@ func (r recordRule) matches(row *erow) bool {
 // each match. A record that did not match before is answered as missing,
 // as the person's reads answer it; a write that would leave it unmatched is
 // refused by a rule.
+// hideUnmatched answers a record a hand's where does not reach as missing,
+// right after the write loads it and before any other check reads it: a
+// version, a state, a tombstone or a taken id would otherwise tell a person
+// what their where hides. The write's own authorization runs where it did;
+// a hand it refuses is refused there, so an error reading the wheres here
+// hides nothing and decides nothing.
+func (t *txn) hideUnmatched(ty *vocabulary.Kind, ref eref, existing *erow) error {
+	if existing == nil || t.internal {
+		return nil
+	}
+	held, err := t.authorizeRecordWrite(ty)
+	if err != nil || len(held) == 0 {
+		return nil
+	}
+	return t.checkRecordRules(held, ref, existing, nil)
+}
+
 func (t *txn) checkRecordRules(held []recordRule, ref eref, before, after *erow) error {
 	for _, r := range held {
 		if before != nil && !r.matches(before) {
@@ -142,9 +159,9 @@ func whereComparable(ty *vocabulary.Kind, name string, c scope.Cond) error {
 
 // PutRole writes a role a repository holds beside the three that ship, as
 // the engine's own write: rules of verbs over kinds, a rule's where among
-// them (decision 0342). Nothing on the network writes a role at 1.0; this
-// is the operator's door and the tests'. A shipped role is the engine's and
-// is refused.
+// them (decision 0342). It is the operator's door and the tests'; on the
+// network an admin writes the role record (admindoor.go, decision 0343). A
+// shipped role is the engine's and is refused.
 func (s *service) PutRole(ctx context.Context, repository, id, name, description string, rules []substrate.RoleRule) error {
 	if slices.ContainsFunc(scope.ShippedRoles, func(r scope.ShippedRole) bool { return r.ID == id }) {
 		return fmt.Errorf("%w: %s ships with the substrate and is the engine's to write", substrate.ErrValidation, id)

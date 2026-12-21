@@ -153,6 +153,12 @@ func WithAssistant(ctx context.Context) context.Context {
 	return context.WithValue(ctx, assistantKey{}, true)
 }
 
+// IsAssistant reports whether ctx is an assistant's request at the MCP door.
+func IsAssistant(ctx context.Context) bool {
+	marked, _ := ctx.Value(assistantKey{}).(bool)
+	return marked
+}
+
 // OwnersHand reports whether actor acts as the repository's owner: the
 // person, or an app's actor on a request the MCP door marked.
 // Code the assistant runs writes under its own actor (`function:`,

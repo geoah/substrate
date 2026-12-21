@@ -169,6 +169,15 @@ func TestAGuestReachesOnlyTheRecordsTheirWhereMatches(t *testing.T) {
 	wantStatus(t, env.do(t, http.MethodGet, recordPath(shelfKind, "carols"), bob.token, nil), http.StatusNotFound)
 	wantStatus(t, env.do(t, http.MethodPatch, recordPath(shelfKind, "carols"), bob.token, map[string]any{"properties": map[string]any{"name": "Mine"}}), http.StatusNotFound)
 	wantStatus(t, env.do(t, http.MethodDelete, recordPath(shelfKind, "carols"), bob.token, nil), http.StatusNotFound)
+	// Nothing a write checks before the where tells him the list is there:
+	// not its version, not a put over it.
+	zero := int64(0)
+	wantStatus(t, env.do(t, http.MethodPatch, recordPath(shelfKind, "carols"), bob.token, map[string]any{
+		"properties": map[string]any{"name": "Mine"}, "ifVersion": zero,
+	}), http.StatusNotFound)
+	wantStatus(t, env.do(t, http.MethodPut, recordPath(shelfKind, "carols"), bob.token, map[string]any{
+		"properties": map[string]any{"name": "Mine", "owner": "me"}, "ifVersion": zero,
+	}), http.StatusNotFound)
 	if got := env.get(t, shelfKind, "carols"); got == nil || got.Properties["name"] != "Carol's" {
 		t.Fatalf("carol's list after bob's writes: %v", got)
 	}
