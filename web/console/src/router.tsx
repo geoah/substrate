@@ -244,7 +244,7 @@ export const registryRoute = createRoute({
   path: "/registry",
   beforeLoad: ({ location }) => {
     throw redirect({
-      ...oauthReturnRedirect(location.search as Record<string, unknown>),
+      ...oauthReturnRedirect(location.search),
       replace: true,
     })
   },
