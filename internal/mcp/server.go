@@ -295,9 +295,13 @@ func (s *Server) call(ctx context.Context, api API, t Tool, args json.RawMessage
 		if err != nil {
 			return toolResult("the answer could not be encoded: "+err.Error(), true)
 		}
-		if len(text) > MaxLargeResult {
+		limit := MaxLargeResult
+		if t.Name == "workspace_publish" || t.Name == "workspace_ci" {
+			limit = MaxBrokerResult
+		}
+		if len(text) > limit {
 			return toolResult(fmt.Sprintf("the answer is %d KiB, past the %d KiB maximum MCP payload",
-				len(text)>>10, MaxLargeResult>>10), true)
+				len(text)>>10, limit>>10), true)
 		}
 		return toolResult(text, false)
 	}

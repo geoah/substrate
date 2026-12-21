@@ -1161,7 +1161,14 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 			payload["expectedHead"] = w.PublishedHead
 		}
 		raw, err := json.Marshal(payload)
-		if err != nil || len(raw) > mcp.MaxLargeResult {
+		// The transport quotes the JSON payload as a text field. Check that
+		// size before freezing the draft, including room for workspace_ci's
+		// task, base SHA and review flag if the first response is lost.
+		if err != nil || len(raw) > mcp.MaxBrokerResult {
+			return nil, errors.New("workspace delta exceeds maximum MCP payload. Split the task into smaller changes")
+		}
+		quoted, err := json.Marshal(string(raw))
+		if err != nil || len(quoted) > mcp.MaxBrokerResult-1024 {
 			return nil, errors.New("workspace delta exceeds maximum MCP payload. Split the task into smaller changes")
 		}
 		frozen, err := json.Marshal(delta)

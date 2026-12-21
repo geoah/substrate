@@ -47,11 +47,15 @@ type Tool struct {
 	Run         func(ctx context.Context, api API, args json.RawMessage) (any, error)
 }
 
-// MaxLargeResult is the maximum serialized payload permitted for LargeResult,
+// MaxLargeResult is the default payload ceiling for LargeResult,
 // kept strictly below MaxResultTextLen so evidence persistence never truncates.
 const MaxLargeResult = 512 << 10
 
-// LargeResult bypasses the default text summary ceiling up to MaxLargeResult.
+// MaxBrokerResult leaves room for the JSON-RPC envelope within a 1 MiB
+// response. Only publication and its recovery carry both versions of a file.
+const MaxBrokerResult = MaxResultTextLen - (64 << 10)
+
+// LargeResult bypasses text summarization. Other tools keep MaxLargeResult.
 type LargeResult struct {
 	Value any
 }
