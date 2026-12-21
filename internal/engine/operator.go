@@ -27,6 +27,10 @@ type Operator interface {
 	// refuses to leave the repository without an admin (people.go). Nothing
 	// on the network changes a role.
 	SetPersonRoles(ctx context.Context, identityName, repository string, roles ...string) error
+	// PutRole writes a role the repository holds beside the three that
+	// ship, its rules' wheres among them (rolewhere.go). Nothing on the
+	// network writes a role.
+	PutRole(ctx context.Context, repository, id, name, description string, rules []substrate.RoleRule) error
 	// RebuildRepository replays a repository's changelog into its fold
 	// (rebuild.go).
 	RebuildRepository(ctx context.Context, repository string) (RebuildReport, error)

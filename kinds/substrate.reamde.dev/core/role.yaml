@@ -1,6 +1,7 @@
 # A role: what the people who hold it may read and write (decision 0275).
 # The engine writes the three that ship and nothing else writes one at 1.0;
 # a role a repository writes itself waits for the door that adds people.
+# A rule's `where` holds it to the records that match (decision 0342).
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/core/role
@@ -12,6 +13,9 @@ data:
     list of rules, each a list of verbs over a list of kinds. Rules only add.
     Admin, editor and viewer ship, and nothing is called owner.
   purpose: internal
+  # version 74: a rule's `where`, the records of its kinds it reaches
+  # (decision 0342).
+  version: 74
   names:
     singular: role
   displayTemplate: "{name}"
@@ -43,3 +47,29 @@ data:
           required: true
           description: the kinds the rule covers, as a scope names them; a
             control kind or sign-in material only by its own reference
+        # Absent, the rule reaches its kinds whole. Present, it reaches only
+        # the records that match, every condition at once, and its kinds are
+        # named exactly: no glob, no trait, no control kind (decision 0342).
+        where:
+          type: object
+          description: the records of the rule's kinds it reaches; absent,
+            it reaches them all
+          fields:
+            ids:
+              type: string
+              repeated: true
+              description: the record ids the rule reaches
+            properties:
+              type: object
+              keyed: true
+              keyPattern: camel
+              description: a condition per property, eq or in; the value $me
+                is the person the request acts for
+              fields:
+                eq:
+                  type: string
+                  description: the one value the property holds
+                in:
+                  type: string
+                  repeated: true
+                  description: the values the property may hold, one of them

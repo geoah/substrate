@@ -33,10 +33,12 @@ const (
 )
 
 // Rule is one rule of a role: the verbs it allows over the kinds its
-// patterns reach.
+// patterns reach, and, where Where is set, over only the records of those
+// kinds that match it (where.go).
 type Rule struct {
 	Verbs []Verb
 	Kinds []string
+	Where *Where
 }
 
 // Role is one role as a request reads it: its record id and its rules.
@@ -124,7 +126,7 @@ func (r Roles) Reaches(verb Verb, kind Kind) bool {
 	}
 	for _, role := range r.roles {
 		for _, rule := range role.Rules {
-			if !ruleAllows(rule, verb) {
+			if !whole(rule) || !ruleAllows(rule, verb) {
 				continue
 			}
 			for _, p := range rule.Kinds {
@@ -156,7 +158,7 @@ func (r Roles) Covers(verb Verb, pattern string, kind Kind, controlKinds []strin
 	}
 	for _, role := range r.roles {
 		for _, rule := range role.Rules {
-			if !ruleAllows(rule, verb) {
+			if !whole(rule) || !ruleAllows(rule, verb) {
 				continue
 			}
 			for _, p := range rule.Kinds {
@@ -169,6 +171,11 @@ func (r Roles) Covers(verb Verb, pattern string, kind Kind, controlKinds []strin
 	}
 	return false
 }
+
+// whole reports whether a rule reaches its kinds whole: it has no Where. A
+// rule with one never answers Reaches or Covers, so every door that holds a
+// read or a write to a kind whole refuses what only such a rule allows.
+func whole(rule Rule) bool { return rule.Where == nil }
 
 func ruleAllows(rule Rule, verb Verb) bool {
 	return slices.Contains(rule.Verbs, verb) || (verb == Read && slices.Contains(rule.Verbs, Write))

@@ -36,7 +36,7 @@ var errRulesFault = errors.New("the rules' database did not answer")
 var ruleReaders = []string{
 	"rolesIn", "rolesOf", "appGrants", "runReads", "heldScope", "readsAllow", "heldReads", "hostReadsHeld", "pinnedAnswer",
 	"heldBy", "settlingHeld", "actorKeyOfID", "itemHolders", "requestHolders",
-	"mayContinue", "continuation", "authorizeWrite", "handWrites", "mayWrite", "behalfMayWrite", "PersonRoles",
+	"mayContinue", "continuation", "authorizeWrite", "authorizeRecordWrite", "handWrites", "mayWrite", "behalfMayWrite", "PersonRoles",
 }
 
 // faulted reports whether err is the failing read's.

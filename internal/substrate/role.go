@@ -8,8 +8,11 @@ type RoleRules struct {
 	Rules []RoleRule
 }
 
-// RoleRule is one rule of a role.
+// RoleRule is one rule of a role. Where, when set, is the rule's `where` as
+// the role stores it: the rule reaches only the records of its kinds that
+// match (decision 0342).
 type RoleRule struct {
 	Verbs []string
 	Kinds []string
+	Where map[string]any
 }

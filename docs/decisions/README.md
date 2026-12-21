@@ -482,3 +482,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0338](0338-a-function-writes-its-own-packages-internal-kinds-under-the-calling-agents-glob.md) | A function writes its own package's internal kinds under the calling agent's glob | accepted |
 | [0339](0339-openui-substrate-apps-replace-a2ui-applets.md) | OpenUI Substrate Apps replace server-rendered A2UI applets | accepted |
 | [0340](0340-the-console-drops-the-technical-details-switch-and-a-developer-fact-sits-where-it-is-used.md) | The console drops the Technical details switch, and a developer fact sits where it is used | accepted |
+| [0342](0342-a-roles-rule-may-hold-to-the-records-a-where-matches.md) | A role's rule may hold to the records a where matches | accepted |

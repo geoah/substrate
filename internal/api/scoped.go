@@ -846,6 +846,12 @@ func (s *scopedDataset) checkReferenceValues(ctx context.Context, kind string, p
 				if read, err = s.pinReadable(ctx, k, site.pin, site.trait); err != nil {
 					return err
 				}
+			} else if site.value != "" && k != "" && (site.pin == "" || site.pin == k) && site.trait == "" {
+				// A kind a person's roles reach through a where: the record
+				// itself must be one they read.
+				if read, err = s.whereTargetVisible(ctx, k, site.value); err != nil {
+					return err
+				}
 			}
 			if !read {
 				return fmt.Errorf("%w: an app's token writes %s only with references to kinds it reads", substrate.ErrForbidden, name)
@@ -1189,10 +1195,16 @@ func (s *scopedDataset) Put(ctx context.Context, actor substrate.Actor, in subst
 	if in.Kind == kindThreadMark {
 		return s.putMark(ctx, actor, in)
 	}
-	if err := s.requireWrite(ctx, in.Kind); err != nil {
+	byWhere, held, err := s.whereWrites(ctx, in.Kind, in.Properties)
+	if err != nil {
 		return nil, err
 	}
-	if err := s.checkReferenceValues(ctx, in.Kind, in.Properties); err != nil {
+	if !byWhere {
+		if err := s.requireWrite(ctx, in.Kind); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.checkReferenceValues(ctx, in.Kind, without(in.Properties, held)); err != nil {
 		return nil, err
 	}
 	rec, err := s.inner.Put(ctx, s.writer(actor), in)
@@ -1217,10 +1229,16 @@ func (s *scopedDataset) Patch(ctx context.Context, actor substrate.Actor, typ, i
 			return s.patchRow(ctx, actor, typ, id, in)
 		}
 	}
-	if err := s.requireWrite(ctx, typ); err != nil {
+	byWhere, held, err := s.whereWrites(ctx, typ, in.Properties)
+	if err != nil {
 		return nil, err
 	}
-	if err := s.checkReferenceValues(ctx, typ, in.Properties); err != nil {
+	if !byWhere {
+		if err := s.requireWrite(ctx, typ); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.checkReferenceValues(ctx, typ, without(in.Properties, held)); err != nil {
 		return nil, err
 	}
 	rec, err := s.inner.Patch(ctx, s.writer(actor), typ, id, in)
@@ -1237,8 +1255,12 @@ func (s *scopedDataset) Delete(ctx context.Context, actor substrate.Actor, typ, 
 	if s.person && typ == vocabulary.CoreKind("token") {
 		return s.inner.Delete(ctx, s.writer(actor), typ, id, in)
 	}
-	if err := s.requireWrite(ctx, typ); err != nil {
+	if byWhere, _, err := s.whereWrites(ctx, typ, nil); err != nil {
 		return nil, err
+	} else if !byWhere {
+		if err := s.requireWrite(ctx, typ); err != nil {
+			return nil, err
+		}
 	}
 	rec, err := s.inner.Delete(ctx, s.writer(actor), typ, id, in)
 	if err != nil {

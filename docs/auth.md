@@ -515,7 +515,52 @@ person's roles among them. Only an admin changes them, and the last admin
 keeps the role. Nothing is called owner: the creator is the first admin,
 and every person a repository had before roles became one. At 1.0 nothing
 on the network adds a person or changes a role; the operator's interface
-does (`AddPerson` with roles, `SetPersonRoles`).
+does (`AddPerson` with roles, `SetPersonRoles`, and `PutRole`, which writes
+a role beside the three that ship).
+
+**A rule may hold to some records.** A rule's `where` narrows it from its
+kinds to the records of them that match
+([0342](decisions/0342-a-roles-rule-may-hold-to-the-records-a-where-matches.md)):
+record `ids`, and per property `eq` or `in`, every condition at once. A
+value is a string: a reference's record path, an enum's value or a
+string's. `$me` is the person the request acts for, on a reference to the
+actor kind; any other word beginning with `$` is refused, kept for the
+variables a later release adds. A rule with a where names its kinds
+exactly, never a glob, a trait or a control kind, and compares only
+properties each of them declares, which the engine checks when the role is
+written.
+
+```yaml
+rules:
+  - verbs: [read]
+    kinds: [~/library/library]
+  - verbs: [write]
+    kinds: [~/library/book]
+    where:
+      properties:
+        library: {eq: ~/library/library/lib1}
+  - verbs: [write]
+    kinds: [~/library/list]
+    where:
+      properties:
+        owner: {eq: $me}
+```
+
+A person whose rules reach a kind only through a where reads a record of it
+that matches, and one that does not is answered as missing. A list names
+the kind alone and is narrowed by the where before it pages; a condition the
+list names on a property the where holds keeps the values the two share
+(`me` names their own actor there too). The change feed shows the records
+that match as they stand. A search, a window, an aggregate and the list of
+every kind have no record to narrow by: one naming the kind is refused, and
+one that names none leaves it out. A put, a patch and a delete land when
+the record matches as it was and as it becomes, so a person cannot take a
+record that is not theirs or give theirs away; writing `me` on a property
+the where holds to `$me` writes their actor. A reference they write to
+such a kind names a record they read. Every other write of the kind (a pin,
+a merge, a vocabulary apply) is refused, and so is a function or an agent's
+reach over it: the doors that act on a kind whole are held to a rule that
+reaches it whole.
 
 **One check holds every hand.** A write is allowed when the rules of the
 hand that writes allow it and, where it acts for someone, that person's
