@@ -42,15 +42,16 @@ var dockerMemoryPattern = regexp.MustCompile(`^[1-9][0-9]*[mMgG]$`)
 // and credentials; check containers mount the worktree read-only with .git
 // shadowed.
 type worktreeConfig struct {
-	Mirror            string `json:"mirror"`
-	RemoteURL         string `json:"remoteUrl,omitempty"`
-	FetchBeforeOpen   bool   `json:"fetchBeforeOpen,omitempty"`
-	BrokerPublish     bool   `json:"brokerPublish,omitempty"`
-	CPUs              string `json:"cpus,omitempty"`
-	Memory            string `json:"memory,omitempty"`
-	PIDsLimit         int    `json:"pidsLimit,omitempty"`
-	TimeoutSeconds    int    `json:"timeoutSeconds,omitempty"`
-	BackgroundSeconds int    `json:"backgroundSeconds,omitempty"`
+	Actor             *actorConfig `json:"agentSubstrate,omitempty"`
+	Mirror            string       `json:"mirror"`
+	RemoteURL         string       `json:"remoteUrl,omitempty"`
+	FetchBeforeOpen   bool         `json:"fetchBeforeOpen,omitempty"`
+	BrokerPublish     bool         `json:"brokerPublish,omitempty"`
+	CPUs              string       `json:"cpus,omitempty"`
+	Memory            string       `json:"memory,omitempty"`
+	PIDsLimit         int          `json:"pidsLimit,omitempty"`
+	TimeoutSeconds    int          `json:"timeoutSeconds,omitempty"`
+	BackgroundSeconds int          `json:"backgroundSeconds,omitempty"`
 }
 
 func (c *worktreeConfig) cpus() string {
@@ -91,6 +92,12 @@ func (c *worktreeConfig) backgroundTimeout() int {
 func (c *worktreeConfig) validate(p project, image string) error {
 	if p.Actor != nil {
 		return errors.New("worktree cannot be combined with agentSubstrate")
+	}
+	if a := c.Actor; a != nil {
+		if !a.validTarget() || a.Stateful || a.SHA != "" || a.Directory != "" || len(a.Retired) != 0 ||
+			!c.FetchBeforeOpen || c.RemoteURL == "" || !c.BrokerPublish || a.Image != image {
+			return errors.New("configure a disposable Agent Substrate template with live fetch, broker publishing and no baked checkout")
+		}
 	}
 	if p.ArtifactPath != "" {
 		return errors.New("artifactPath is not supported in worktree mode")
@@ -133,9 +140,31 @@ func (c *worktreeConfig) validate(p project, image string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if err := c.initMirror(ctx); err != nil {
+		return err
+	}
 	out, err := gitCmd(ctx, nil, "--git-dir="+c.Mirror, "rev-parse", "--is-bare-repository").Output()
 	if err != nil || strings.TrimSpace(string(out)) != "true" {
 		return errors.New("worktree mirror must be a bare Git repository")
+	}
+	return nil
+}
+
+// A mirror is an optional cache. Only provision a missing directory when
+// the operator gave us an explicit origin and required fetching before open.
+// Never reinitialize, replace, or repair an existing directory.
+func (c *worktreeConfig) initMirror(ctx context.Context) error {
+	if !c.FetchBeforeOpen || c.RemoteURL == "" {
+		return nil
+	}
+	if _, err := os.Lstat(c.Mirror); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Mkdir(c.Mirror, 0o700); err != nil {
+		return errors.New("cannot create private mirror directory")
+	}
+	if err := gitCmd(ctx, nil, "init", "--bare", "--template=", "--", c.Mirror).Run(); err != nil {
+		return errors.New("cannot initialize worktree mirror")
 	}
 	return nil
 }

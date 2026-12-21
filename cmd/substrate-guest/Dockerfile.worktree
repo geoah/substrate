@@ -1,0 +1,11 @@
+# Generic offline-capable toolchain image. The guest receives source only in
+# the compressed /worktree snapshot request; this image contains no checkout.
+ARG TOOLS_IMAGE=golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
+FROM ${TOOLS_IMAGE}
+USER 0:0
+COPY guest /usr/local/bin/guest
+RUN chmod 0555 /usr/local/bin/guest && \
+    mkdir -p /var/cache/substrate && \
+    chmod 0700 /var/cache/substrate && chown 65532:65532 /var/cache/substrate
+ENV WORKSPACE_WORKTREE=true WORKSPACE_DIRECTORY=.
+ENTRYPOINT ["/usr/local/bin/guest"]

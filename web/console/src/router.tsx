@@ -9,6 +9,7 @@ import {
   createRoute,
   createRouter,
   redirect,
+  useParams,
 } from "@tanstack/react-router"
 import { NuqsAdapter } from "nuqs/adapters/tanstack-router"
 
@@ -38,6 +39,7 @@ import { ObservationsTimelinePage } from "@/pages/observations-timeline"
 import { ToolsPage } from "@/pages/tools"
 import { ToolPage } from "@/pages/tool"
 import { MCPServerDetailPage, MCPServerNewPage } from "@/pages/mcp-server"
+import { SandboxAccessPage } from "@/pages/sandbox-access"
 import { SandboxesPage, SandboxSectionPage } from "@/pages/sandboxes"
 import { ProvidersPage } from "@/pages/providers"
 import {
@@ -536,14 +538,53 @@ export const sandboxesRoute = createRoute({
   component: SandboxesPage,
 })
 
-function sandboxSection<
-  P extends "repositories" | "providers" | "environments" | "credentials",
->(section: P) {
+const sandboxAccessRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/sandboxes/environments/$id/access",
+  component: SandboxAccessPage,
+})
+
+type SandboxEntry = "repositories" | "providers" | "environments"
+
+function sandboxSection<P extends SandboxEntry | "credentials">(section: P) {
   return createRoute({
     getParentRoute: () => shellRoute,
     path: `/sandboxes/${section}` as const,
     component: () => <SandboxSectionPage section={section} />,
   })
+}
+
+function sandboxItem<
+  P extends SandboxEntry | "credentials",
+  A extends "edit" | "token" | "remove",
+>(section: P, action: A) {
+  return createRoute({
+    getParentRoute: () => shellRoute,
+    path: `/sandboxes/${section}/$id/${action}` as const,
+    component: function SandboxItemPage() {
+      const { id } = useParams({ strict: false })
+      return (
+        <SandboxSectionPage
+          key={id}
+          section={section}
+          action={action}
+          id={id}
+        />
+      )
+    },
+  })
+}
+
+function sandboxEntryRoutes<P extends SandboxEntry>(section: P) {
+  return [
+    sandboxSection(section),
+    createRoute({
+      getParentRoute: () => shellRoute,
+      path: `/sandboxes/${section}/new` as const,
+      component: () => <SandboxSectionPage section={section} action="new" />,
+    }),
+    sandboxItem(section, "edit"),
+  ] as const
 }
 
 export const providersRoute = createRoute({
@@ -634,10 +675,13 @@ const routeTree = rootRoute.addChildren([
     toolRoute,
     providersRoute,
     sandboxesRoute,
-    sandboxSection("repositories"),
-    sandboxSection("providers"),
-    sandboxSection("environments"),
+    ...sandboxEntryRoutes("repositories"),
+    ...sandboxEntryRoutes("providers"),
+    ...sandboxEntryRoutes("environments"),
+    sandboxAccessRoute,
     sandboxSection("credentials"),
+    sandboxItem("credentials", "token"),
+    sandboxItem("credentials", "remove"),
     mcpServerNewRoute,
     mcpServerRoute,
     providerRoute,

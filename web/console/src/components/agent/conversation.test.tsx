@@ -2830,9 +2830,22 @@ describe("session configuration (revision 12)", () => {
     ).toBe(true)
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
     expect(calls).toHaveLength(0)
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("menuitemradio", { name: /No sandbox/i })
+      ).toBeNull()
+    )
     fireEvent.click(unavailable)
     fireEvent.click(
       await screen.findByRole("menuitemradio", { name: /No sandbox/i })
+    )
+    await screen.findByRole("button", {
+      name: /Environment for this session, No sandbox/i,
+    })
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled
+      ).toBe(false)
     )
     fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
     fireEvent.click(screen.getByRole("button", { name: "Send" }))

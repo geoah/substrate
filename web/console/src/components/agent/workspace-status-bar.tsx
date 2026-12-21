@@ -22,6 +22,7 @@ import {
   watchKindLabel,
   watchStatus,
 } from "@/lib/sandbox"
+import { githubCloneUrl } from "@/lib/sandbox-catalog"
 import { refId } from "@/lib/tools"
 import { safeHttpsUrl } from "@/lib/workspace-diff"
 
@@ -34,25 +35,20 @@ function prLinkFromWatch(watch: SubstrateRecord) {
   return { number: num, url }
 }
 
-function repoBadgeLabel(
+function repositoryDetails(
   envRecord: SubstrateRecord | undefined,
   watchRecord: SubstrateRecord | undefined
-): string {
-  const repo =
-    typeof envRecord?.properties.repository === "string" &&
-    envRecord.properties.repository
-      ? envRecord.properties.repository
-      : typeof watchRecord?.properties.repository === "string"
-        ? watchRecord.properties.repository
-        : ""
-  if (!repo) return ""
-  const base =
-    typeof envRecord?.properties.base === "string" && envRecord.properties.base
-      ? envRecord.properties.base
-      : typeof watchRecord?.properties.base === "string"
-        ? watchRecord.properties.base
-        : ""
-  return base ? `${repo}@${base}` : repo
+) {
+  for (const record of [envRecord, watchRecord]) {
+    if (!record) continue
+    const { repository, base } = record.properties
+    if (typeof repository !== "string" || !repository) continue
+    return {
+      url: githubCloneUrl(repository) || "Invalid GitHub repository",
+      base: typeof base === "string" ? base : "",
+    }
+  }
+  return null
 }
 
 export function WorkspaceStatusBar({
@@ -94,10 +90,7 @@ export function WorkspaceStatusBar({
   const envRecord = environmentId
     ? environments.data?.records.find((r) => r.id === environmentId)
     : undefined
-  const repoLabel = repoBadgeLabel(
-    envRecord,
-    activeWatches[0] ?? watchRecords[0]
-  )
+  const repo = repositoryDetails(envRecord, activeWatches[0] ?? watchRecords[0])
   const prLink =
     watchRecords.map(prLinkFromWatch).find((item) => item !== null) ?? null
 
@@ -128,9 +121,14 @@ export function WorkspaceStatusBar({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-panel/70 px-3 py-1.5 text-[12.5px]">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {repoLabel && (
-            <span className="font-mono text-xs text-foreground">
-              {repoLabel}
+          {repo && (
+            <span className="min-w-0 font-mono text-xs [overflow-wrap:anywhere] text-foreground">
+              {repo.url}
+            </span>
+          )}
+          {repo?.base && (
+            <span className="min-w-0 text-xs [overflow-wrap:anywhere] text-muted-foreground">
+              Branch {repo.base}
             </span>
           )}
           {phaseInfo && (
@@ -194,7 +192,7 @@ export function WorkspaceStatusBar({
               </span>
             )
           })}
-          {!repoLabel && latestTask && (
+          {!repo && latestTask && (
             <span className="font-mono text-xs text-muted-foreground">
               {refId(latestTask.properties.workspace) ?? latestTask.id}
             </span>

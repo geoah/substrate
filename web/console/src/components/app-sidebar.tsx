@@ -167,6 +167,8 @@ function SandboxNav() {
   const path = useRouterState({ select: (s) => s.location.pathname })
   const close = useCloseOnPhone()
   const inside = path === "/sandboxes" || path.startsWith("/sandboxes/")
+  const active =
+    sandboxSections.find((item) => path.startsWith(item.to + "/"))?.to ?? path
   const [expanded, setExpanded] = useState(inside)
   const [previous, setPrevious] = useState(inside)
   if (previous !== inside) {
@@ -205,11 +207,11 @@ function SandboxNav() {
               key={item.to}
               to={item.to}
               onClick={close}
-              aria-current={path === item.to ? "page" : undefined}
+              activeOptions={{ exact: item.to === "/sandboxes" }}
               className={cn(
                 ROW,
                 "h-[28px] pl-8 text-[13px]",
-                path === item.to && ACTIVE
+                active === item.to && ACTIVE
               )}
             >
               <span className="min-w-0 truncate">{item.label}</span>

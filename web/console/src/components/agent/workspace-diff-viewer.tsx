@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Segmented } from "@/components/ui/segmented"
+import { githubCloneUrl } from "@/lib/sandbox-catalog"
 import type { CodeToken } from "@/lib/shiki"
 import { cn } from "@/lib/utils"
 import type {
@@ -509,10 +510,10 @@ function DiffViewerBody({
 
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-panel px-2.5 py-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
-          <span className="font-mono font-medium text-foreground">
-            {review.repository}
+          <span className="min-w-0 font-mono font-medium [overflow-wrap:anywhere] text-foreground">
+            {githubCloneUrl(review.repository) || review.repository}
           </span>
-          <span className="font-mono text-muted-foreground">
+          <span className="min-w-0 font-mono [overflow-wrap:anywhere] text-muted-foreground">
             {shortSha ? `${review.base}@${shortSha}` : review.base} →{" "}
             {review.branch}
           </span>

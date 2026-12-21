@@ -37,13 +37,14 @@ type repositoryProfile struct {
 }
 
 type workerEnvironment struct {
-	Realm             string   `json:"realm"`
-	Image             string   `json:"image"`
-	Repositories      []string `json:"repositories"`
-	CPUs              string   `json:"cpus,omitempty"`
-	Memory            string   `json:"memory,omitempty"`
-	PIDs              int      `json:"pids,omitempty"`
-	BackgroundSeconds int      `json:"backgroundSeconds,omitempty"`
+	Actor             *actorConfig `json:"agentSubstrate,omitempty"`
+	Realm             string       `json:"realm"`
+	Image             string       `json:"image"`
+	Repositories      []string     `json:"repositories"`
+	CPUs              string       `json:"cpus,omitempty"`
+	Memory            string       `json:"memory,omitempty"`
+	PIDs              int          `json:"pids,omitempty"`
+	BackgroundSeconds int          `json:"backgroundSeconds,omitempty"`
 }
 
 type workerBinding struct {
@@ -71,7 +72,7 @@ func (c workspaceCatalog) resolve(realm, name string) (project, string, error) {
 	}
 	if agentgithub.ValidateProject(b.Repository, p.Base) != nil || !agentgithub.ValidEditableScope(p.Scope) ||
 		p.MaxExecutions < 0 || !bounded(p.Check, 4096) || !bounded(p.Setup, 2048) || !bounded(p.Review, 2048) || !bounded(p.Instructions, 4096) ||
-		!imageID.MatchString(e.Image) || !filepath.IsAbs(b.Directory) || !filepath.IsAbs(b.Mirror) ||
+		!imageID.MatchString(e.Image) || (e.Actor != nil && e.Image != e.Actor.Image) || !filepath.IsAbs(b.Directory) || !filepath.IsAbs(b.Mirror) ||
 		!filepath.IsAbs(b.TokenFile) || (b.FetchTokenFile != "" && !filepath.IsAbs(b.FetchTokenFile)) {
 		return project{}, "", errors.New("invalid repository profile, image or binding path")
 	}
@@ -93,7 +94,7 @@ func (c workspaceCatalog) resolve(realm, name string) (project, string, error) {
 		Directory: b.Directory, Repository: b.Repository,
 		Base: p.Base, SourceDirectory: p.Scope, Check: p.Check, AllowExec: b.Exec, AllowPullRequests: b.Publish,
 		TokenFile: b.FetchTokenFile, Worktree: &worktreeConfig{
-			Mirror: b.Mirror, FetchBeforeOpen: true,
+			Actor: e.Actor, Mirror: b.Mirror, FetchBeforeOpen: true,
 			RemoteURL: checkoutURL(b.Repository), BrokerPublish: true,
 			CPUs: e.CPUs, Memory: e.Memory, PIDsLimit: e.PIDs, BackgroundSeconds: e.BackgroundSeconds,
 		},

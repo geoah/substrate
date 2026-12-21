@@ -40,7 +40,7 @@ describe("WorkspaceDiffViewer", () => {
       />
     )
 
-    expect(screen.getByText("acme/widgets")).toBeTruthy()
+    expect(screen.getByText("https://github.com/acme/widgets.git")).toBeTruthy()
     expect(screen.getByText("Revision 2")).toBeTruthy()
     expect(screen.getByText("Checks verified")).toBeTruthy()
     expect(screen.getByText("1 file")).toBeTruthy()
@@ -74,6 +74,8 @@ describe("WorkspaceDiffViewer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Expand diff" }))
     const dialog = screen.getByRole("dialog")
     expect(within(dialog).getByText("Pull request diff")).toBeTruthy()
-    expect(within(dialog).getByText("acme/widgets")).toBeTruthy()
+    expect(
+      within(dialog).getByText("https://github.com/acme/widgets.git")
+    ).toBeTruthy()
   })
 })

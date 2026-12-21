@@ -6,6 +6,62 @@ import {
 import { readReference, type SubstrateRecord } from "@/lib/api/types"
 import { refId } from "@/lib/tools"
 
+// Match agentgithub.ValidRepository. Checkout pins use the exact stored slug.
+function validGithubSlug(slug: string) {
+  const repo = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/([A-Za-z0-9_.-]{1,100})$/.exec(
+    slug
+  )?.[1]
+  return !!repo && repo !== "." && repo !== ".."
+}
+
+export function githubCloneUrl(slug: string): string {
+  return validGithubSlug(slug) ? "https://github.com/" + slug + ".git" : ""
+}
+
+export function githubSlug(input: string): string {
+  const value = input.trim()
+  // Check the raw path before a URL parser can resolve dot segments. Only
+  // clone URLs have a suffix to strip. A stored name can itself end in .git.
+  const prefix = /^(?:https:\/\/github\.com\/|git@github\.com:)/i.exec(value)
+  const slug = prefix
+    ? value
+        .slice(prefix[0].length)
+        .replace(/\/$/, "")
+        .replace(/\.git$/, "")
+    : value
+  return validGithubSlug(slug) ? slug : ""
+}
+
+// Only an explicit whole-repository selection may grant root access.
+export function repositoryDirectory(form: FormData, allowUnset = false) {
+  const scope = form.get("scope")
+  if (scope === "all") return "."
+  if (allowUnset && scope === "unset") return ""
+  const dir = form.get("directory")
+  if (scope !== "folder" || typeof dir !== "string" || !dir.trim())
+    throw new Error("Choose a folder inside the repository.")
+  const parts = dir.split("/")
+  const bytes = new TextEncoder()
+  if (
+    parts.length > 8 ||
+    parts[0].toLowerCase() === ".github" ||
+    bytes.encode(dir).length > 512 ||
+    /[\\:\p{Cc}\p{Cf}\u2028\u2029]/u.test(dir) ||
+    parts.some(
+      (part) =>
+        !part ||
+        part !== part.trim() ||
+        part.endsWith(".") ||
+        part.toLowerCase() === ".git" ||
+        bytes.encode(part).length > 255
+    )
+  )
+    throw new Error(
+      "Enter a relative folder path such as services/api, outside .github."
+    )
+  return dir
+}
+
 export function sameCheckout(a: SubstrateRecord, b: SubstrateRecord) {
   return ["repository", "base", "directory"].every(
     (key) => a.properties[key] === b.properties[key]
@@ -79,12 +135,24 @@ export function catalogWorker(row: SubstrateRecord): CatalogWorker {
   }
 }
 
-export function checkoutMismatch(env: SubstrateRecord, worker?: CatalogWorker) {
+export function checkoutRuntime(worker: CatalogWorker) {
+  if (!worker.checkout || worker.invalidCheckout) return
+  const value = worker.checkout.runtime
+  if (value === undefined || value === "docker") return "docker"
+  if (value === "agentsubstrate") return value
+  return undefined
+}
+
+export function checkoutMismatch(
+  env: Pick<SubstrateRecord, "properties">,
+  worker?: CatalogWorker
+) {
   if (worker?.invalidCheckout) return true
   const checkout = worker?.checkout
   return (
     !!checkout &&
-    (env.properties.runtime !== "docker" ||
+    (!checkoutRuntime(worker) ||
+      env.properties.runtime !== checkoutRuntime(worker) ||
       !refId(env.properties.codeRepository) ||
       ["repository", "base", "directory"].some(
         (key) => !env.properties[key] || checkout[key] !== env.properties[key]
@@ -181,6 +249,7 @@ export function sandboxChoice(
     return
   const tools = matching[0].properties.tools
   if (!Array.isArray(tools)) return
+  const grantedOpen = tools.includes("workspace_open")
   const permission = (name: string) => {
     if (!tools.includes(name)) return
     const tool = worker.discoveredTools.find((t) => t.name === name)
@@ -193,17 +262,20 @@ export function sandboxChoice(
   const providerName = provider?.properties.label
   if (typeof providerName === "string" && providerName)
     details.push(providerName)
-  if (
-    typeof p.repository === "string" &&
-    p.repository &&
-    permission("workspace_open")
-  ) {
-    const base = typeof p.base === "string" && p.base ? "@" + p.base : ""
-    const dir =
-      typeof p.directory === "string" && p.directory && p.directory !== "."
-        ? " · " + p.directory
-        : ""
-    details.push(p.repository + base + dir)
+  const repository =
+    typeof p.repository === "string" && p.repository
+      ? githubCloneUrl(p.repository) || "Invalid GitHub repository"
+      : ""
+  if (repository && permission("workspace_open")) {
+    details.push(repository)
+    if (typeof p.base === "string" && p.base)
+      details.push(
+        worker.checkout && p.environmentProvider
+          ? "New worktree from origin/" + p.base
+          : "Branch " + p.base
+      )
+    if (typeof p.directory === "string" && p.directory && p.directory !== ".")
+      details.push(p.directory)
     if (permission("workspace_edit")) details.push("Edit")
     else if (permission("workspace_read")) details.push("Read")
     if (permission("workspace_check")) details.push("Test")
@@ -216,9 +288,12 @@ export function sandboxChoice(
         : "No PR"
     )
   } else if (
-    !p.repository &&
+    !grantedOpen &&
     (permission("run_script") || permission("workspace_cloud"))
   ) {
+    // A script-only grant can run on a repository worker without revealing
+    // which checkout is mounted there. A blocked workspace_open is not a
+    // workspace capability; only an independently granted tool is shown.
     if (permission("run_script")) details.push("Run scripts")
     if (permission("workspace_cloud")) details.push("Cloud status")
   } else if (
@@ -232,8 +307,7 @@ export function sandboxChoice(
     (permission("workspace_source") || permission("workspace_run"))
   ) {
     // Image workers can offer a prepared checkout without a mutable draft.
-    if (typeof p.repository === "string" && p.repository)
-      details.push(p.repository)
+    if (repository) details.push(repository)
     details.push(
       permission("workspace_run")
         ? "Run on repository image"

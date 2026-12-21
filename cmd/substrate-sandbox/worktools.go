@@ -111,15 +111,20 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	var out []mcp.Tool
 	add := func(name, description, required, optional string, read bool) {
 		input := workInput(required, optional)
-		if name == "workspace_preflight" && s.config.binding != "" {
+		worktreeActor := s.config.Worktree != nil && s.config.Worktree.Actor != nil
+		if name == "workspace_preflight" && (s.config.binding != "" || worktreeActor) {
 			dir := s.config.SourceDirectory
 			if dir == "" {
 				dir = "."
 			}
-			input["x-substrate-checkout"] = map[string]any{
+			desc := map[string]any{
 				"repository": s.config.Repository, "base": s.config.Base,
 				"directory": dir, "token": s.config.acceptsCheckoutToken(),
 			}
+			if worktreeActor {
+				desc["runtime"] = "agentsubstrate"
+			}
+			input["x-substrate-checkout"] = desc
 		}
 		out = append(out, mcp.Tool{
 			Name: name, Title: strings.ReplaceAll(name, "_", " "), Description: description, Input: input, Hints: mcp.Hints{ReadOnly: read, Idempotent: read},
@@ -276,10 +281,10 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	switch name {
 	case "workspace_status":
 		status := map[string]any{"repository": s.config.Repository, "base": s.config.Base, "command": s.config.Check, "image": s.image, "artifactPath": s.config.ArtifactPath, "publishing": s.config.AllowPullRequests, "allowExec": s.config.AllowExec}
+		if s.threadIdle(w) {
+			status["threadIdle"] = true
+		}
 		if profile := s.config.Profile; profile != nil {
-			if s.threadIdle(w) {
-				status["threadIdle"] = true
-			}
 			status["instructions"] = profile.Instructions
 			status["setup"] = profile.Setup
 			if profile.MaxExecutions > 0 {
@@ -298,6 +303,9 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		} else {
 			status["runtime"] = "docker"
 			if s.config.Worktree != nil {
+				if s.config.Worktree.Actor != nil {
+					status["runtime"] = "agent-substrate"
+				}
 				status["mode"] = "worktree"
 				status["backgroundCheckSeconds"] = s.config.Worktree.backgroundTimeout()
 				status["checkRunning"] = s.running(a.Scope)

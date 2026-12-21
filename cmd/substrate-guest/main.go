@@ -23,28 +23,78 @@ import (
 
 func main() {
 	var task *taskGuest
-	if sha := os.Getenv("WORKSPACE_SHA"); sha != "" {
-		task = &taskGuest{work: "/opt/substrate-source", state: "/var/lib/substrate-guest", sha: sha}
-		if err := task.prepare(os.Getenv("WORKSPACE_DIRECTORY")); err != nil {
-			slog.Error("cannot prepare workspace", "error", err)
-			os.Exit(1)
+	worktree := os.Getenv("WORKSPACE_WORKTREE") == "true"
+	if !worktree {
+		if sha := os.Getenv("WORKSPACE_SHA"); sha != "" {
+			task = &taskGuest{work: "/opt/substrate-source", state: "/var/lib/substrate-guest", sha: sha}
+			if err := task.prepare(os.Getenv("WORKSPACE_DIRECTORY")); err != nil {
+				slog.Error("cannot prepare workspace", "error", err)
+				os.Exit(1)
+			}
 		}
 	}
 	allowExec := os.Getenv("WORKSPACE_ALLOW_EXEC") == "true"
-	server := http.Server{Addr: ":80", Handler: guestHandler(task, os.Getenv("WORKSPACE_DIRECTORY"), os.Getenv("WORKSPACE_CHECK"), allowExec), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: agentguest.BackgroundTimeout + time.Minute, IdleTimeout: 15 * time.Second}
+	server := http.Server{Addr: ":80", Handler: guestHandler(task, os.Getenv("WORKSPACE_DIRECTORY"), os.Getenv("WORKSPACE_CHECK"), allowExec, worktree), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Minute, WriteTimeout: agentguest.BackgroundTimeout + time.Minute, IdleTimeout: 15 * time.Second}
 	if err := server.ListenAndServe(); err != nil {
 		os.Exit(1)
 	}
 }
 
-func guestHandler(task *taskGuest, directory, check string, allowExec bool) http.Handler {
+func guestHandler(task *taskGuest, directory, check string, allowExec bool, worktreeMode ...bool) http.Handler {
+	worktree := len(worktreeMode) > 0 && worktreeMode[0]
+	if worktree && directory == "" {
+		directory = "."
+	}
 	var started atomic.Bool
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	if task != nil {
+	if task != nil || worktree {
 		// Agent Substrate's wakeup probe requires exactly 200. The old
 		// worker polls /ready for 204 even for disposable guests.
 		mux.HandleFunc("GET /wakeup", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	}
+	if worktree {
+		mux.HandleFunc("POST /worktree", func(w http.ResponseWriter, r *http.Request) {
+			if !started.CompareAndSwap(false, true) {
+				http.Error(w, "guest already used", http.StatusBadRequest)
+				return
+			}
+			defer r.Body.Close()
+			work, err := os.MkdirTemp("", "substrate-worktree-")
+			if err != nil {
+				http.Error(w, "cannot prepare worktree", http.StatusInternalServerError)
+				return
+			}
+			defer os.RemoveAll(work)
+			limited := http.MaxBytesReader(w, r.Body, agentguest.MaxSnapshotWireBytes+1)
+			req, err := agentguest.ExtractSnapshot(limited, work)
+			if err != nil || !validWorktreeRequest(req, directory, check, allowExec) {
+				http.Error(w, "invalid worktree snapshot request", http.StatusBadRequest)
+				return
+			}
+			selected := check
+			if req.Command != "" {
+				selected = req.Command
+			}
+			limit := 90 * time.Second
+			if req.Background {
+				limit = agentguest.BackgroundTimeout
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), limit)
+			defer cancel()
+			out, err := runCheck(ctx, work, selected, true)
+			if err != nil {
+				http.Error(w, "cannot run worktree check", http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(out)
+		})
+		// Worktree actors accept only the snapshot protocol.
+		mux.HandleFunc("POST /run", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "worktree actor requires /worktree", http.StatusBadRequest)
+		})
+		return mux
 	}
 	mux.HandleFunc("POST /run", func(w http.ResponseWriter, r *http.Request) {
 		var req agentguest.Request
@@ -82,6 +132,15 @@ func guestHandler(task *taskGuest, directory, check string, allowExec bool) http
 		_ = json.NewEncoder(w).Encode(out)
 	})
 	return mux
+}
+
+func validWorktreeRequest(req agentguest.Request, directory, check string, allowExec bool) bool {
+	if req.Binding != (agentguest.Binding{}) || req.SHA != "" || req.Initialize || req.DeltaOnly || len(req.Files) != 0 || len(req.Deleted) != 0 ||
+		!agentgithub.ValidEditableScope(req.Directory) || req.Directory != directory || (req.Check == "") == (req.Command == "") ||
+		(req.Check != "" && req.Check != check) || (req.Command != "" && (!allowExec || len(req.Command) > 16<<10 || strings.ContainsRune(req.Command, 0))) {
+		return false
+	}
+	return true
 }
 
 func checkout(ctx context.Context, req agentguest.Request) (agentguest.Response, error) {

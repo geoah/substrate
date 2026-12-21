@@ -131,7 +131,10 @@ describe("WorkspaceStatusBar", () => {
       watchesEnabled: true,
     })
 
-    expect(await screen.findByText("acme/widgets@main")).toBeTruthy()
+    expect(
+      await screen.findByText("https://github.com/acme/widgets.git")
+    ).toBeTruthy()
+    expect(screen.getByText("Branch main")).toBeTruthy()
     expect(screen.getByText("Checking")).toBeTruthy()
     expect(screen.getByText("rev 3")).toBeTruthy()
     expect(

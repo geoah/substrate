@@ -2,12 +2,12 @@ import { Link } from "@tanstack/react-router"
 import { useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
+import { RepositoryScope } from "@/components/agent/repository-scope"
 import { SectionHead } from "@/components/identity/section-head"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { agentName } from "@/lib/agent-chat"
 import {
-  agentsQueryOptions,
   CHAT_AUTONOMY_REVISION,
   SANDBOX_CATALOG_REVISION,
   CHAT_SESSION_CONFIG_REVISION,
@@ -16,18 +16,34 @@ import {
   ACCOUNT_CONFIG_TRAIT,
   traitRecordsQueryOptions,
 } from "@/lib/api/bundles"
+import { walkPages } from "@/lib/api/compacted"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import {
   createRecord,
+  fetchRecordsPage,
   patchRecord,
   recordsQueryOptions,
 } from "@/lib/api/records"
 import { deleteRecord } from "@/lib/api/sync"
 import type { SubstrateRecord } from "@/lib/api/types"
-import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/core-kinds"
-import type { MCPServerDetails } from "@/lib/mcp-providers"
+import {
+  AGENT_KIND,
+  GRANT_KIND,
+  MCP_SERVER_KIND,
+  CORE_AUTHORITY,
+  LLM_PACKAGE_NAME,
+} from "@/lib/core-kinds"
+import {
+  evaluateMCPToolAllowed,
+  type MCPServerDetails,
+} from "@/lib/mcp-providers"
 import { sandboxAction } from "@/lib/sandbox"
+import {
+  githubCloneUrl,
+  githubSlug,
+  repositoryDirectory,
+} from "@/lib/sandbox-catalog"
 import { accountViewsOf } from "@/lib/sync"
 import { refId } from "@/lib/tools"
 
@@ -268,6 +284,7 @@ function EnvironmentRepositorySettings({
     typeof environment.properties.repository === "string"
       ? environment.properties.repository
       : ""
+  const initialUrl = githubCloneUrl(initialRepo) || initialRepo
   const initialBase =
     typeof environment.properties.base === "string"
       ? environment.properties.base
@@ -286,17 +303,15 @@ function EnvironmentRepositorySettings({
       : ""
 
   const [syncedVersion, setSyncedVersion] = useState(environment.version)
-  const [repository, setRepository] = useState(initialRepo)
+  const [repository, setRepository] = useState(initialUrl)
   const [base, setBase] = useState(initialBase)
-  const [directory, setDirectory] = useState(initialDir)
   const [runtime, setRuntime] = useState(initialRuntime)
   const [githubAccount, setGithubAccount] = useState(initialGithubAccount)
 
   if (syncedVersion !== environment.version) {
     setSyncedVersion(environment.version)
-    setRepository(initialRepo)
+    setRepository(initialUrl)
     setBase(initialBase)
-    setDirectory(initialDir)
     setRuntime(initialRuntime)
     setGithubAccount(initialGithubAccount)
   }
@@ -309,17 +324,30 @@ function EnvironmentRepositorySettings({
     !githubAccount || accountViews.some((v) => v.record.id === githubAccount)
 
   const save = useMutation({
-    mutationFn: () =>
-      patchRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "environment", server.id, {
-        properties: {
-          repository: repository.trim() || null,
-          base: base.trim() || null,
-          directory: directory.trim() || null,
-          runtime: runtime || null,
-          githubAccount: githubAccount || null,
-        },
-        ifVersion: environment.version,
-      }),
+    mutationFn: async (form: FormData) => {
+      const slug = githubSlug(repository)
+      if (repository && !slug) {
+        throw new Error(
+          "Enter a GitHub repository URL such as https://github.com/owner/repo.git."
+        )
+      }
+      return patchRecord(
+        CORE_AUTHORITY,
+        LLM_PACKAGE_NAME,
+        "environment",
+        server.id,
+        {
+          properties: {
+            repository: slug || null,
+            base: base.trim() || null,
+            directory: slug ? repositoryDirectory(form, true) || null : null,
+            runtime: runtime || null,
+            githubAccount: githubAccount || null,
+          },
+          ifVersion: environment.version,
+        }
+      )
+    },
     onSuccess: () => client.invalidateQueries({ queryKey: ["records"] }),
   })
 
@@ -334,42 +362,34 @@ function EnvironmentRepositorySettings({
         className="mt-3 max-w-md space-y-3"
         onSubmit={(event) => {
           event.preventDefault()
-          save.mutate()
+          save.mutate(new FormData(event.currentTarget))
         }}
       >
         <label className="block space-y-1 text-sm">
-          <span>Repository</span>
+          <span>Git repository URL</span>
           <Input
-            aria-label="Repository"
-            placeholder="owner/name"
+            placeholder="https://github.com/owner/repo.git"
+            inputMode="url"
+            autoCapitalize="none"
+            spellCheck={false}
             value={repository}
             onChange={(event) => setRepository(event.target.value)}
           />
         </label>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label className="block space-y-1 text-sm">
-            <span>Base branch</span>
-            <Input
-              aria-label="Base branch"
-              placeholder="main"
-              value={base}
-              onChange={(event) => setBase(event.target.value)}
-            />
-          </label>
-          <label className="block space-y-1 text-sm">
-            <span>Directory</span>
-            <Input
-              aria-label="Directory"
-              placeholder="."
-              value={directory}
-              onChange={(event) => setDirectory(event.target.value)}
-            />
-          </label>
-        </div>
-        <p className="text-[12px] text-muted-foreground">
-          Use <code>.</code> for the full repository outside{" "}
-          <code>.github</code>, or name a relative subdirectory.
-        </p>
+        <label className="block space-y-1 text-sm">
+          <span>Base branch</span>
+          <Input
+            aria-label="Base branch"
+            placeholder="main"
+            value={base}
+            onChange={(event) => setBase(event.target.value)}
+          />
+        </label>
+        <RepositoryScope
+          key={environment.version}
+          directory={initialDir}
+          allowUnset
+        />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="block space-y-1 text-sm">
             <span>Runtime</span>
@@ -404,7 +424,11 @@ function EnvironmentRepositorySettings({
             </select>
           </label>
         </div>
-        {save.error && <p role="alert">{save.error.message}</p>}
+        {save.error && (
+          <p role="alert" className="[overflow-wrap:anywhere]">
+            {save.error.message}
+          </p>
+        )}
         {save.isSuccess && (
           <p role="status" className="text-[13px] text-muted-foreground">
             Repository settings saved.
@@ -418,39 +442,69 @@ function EnvironmentRepositorySettings({
   )
 }
 
-function AgentGrants({ server }: { server: MCPServerDetails }) {
-  const agents = useQuery(agentsQueryOptions())
-  const grants = useQuery(
-    recordsQueryOptions({
-      ...pkg,
-      name: "grant",
-      filter: {
-        referencing: {
-          property: "provider",
-          ref: `${CORE_AUTHORITY}/${LLM_PACKAGE_NAME}/mcpserver/${server.id}`,
-        },
-      },
-      first: 200,
-    })
-  )
+// A grant beyond the first page must still be editable and revocable.
+function accessRows(kind: string, worker?: string) {
+  return {
+    queryKey: ["records", [kind], "connection-access", worker],
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
+      const { pages } = await walkPages(
+        `connection access ${kind} ${worker ?? ""}`,
+        (after: string | undefined) =>
+          fetchRecordsPage(
+            {
+              kinds: [kind],
+              first: 500,
+              after,
+              ...(worker
+                ? {
+                    filter: {
+                      referencing: {
+                        property: "provider",
+                        ref: `${MCP_SERVER_KIND}/${worker}`,
+                      },
+                    },
+                  }
+                : { orderBy: "createdAt:desc" }),
+            },
+            signal
+          ),
+        (page) => page.cursor || undefined
+      )
+      return pages
+        .flatMap((page) => page.records)
+        .filter((row) => !row.deletedAt)
+    },
+  }
+}
+
+export function AgentGrants({ server }: { server: MCPServerDetails }) {
+  const agents = useQuery(accessRows(AGENT_KIND))
+  const grants = useQuery(accessRows(GRANT_KIND, server.id))
   const [agent, setAgent] = useState("")
   if (agents.error || grants.error)
-    return <p role="alert">{(agents.error ?? grants.error)?.message}</p>
-  if (!agents.data || !grants.data) return null
+    return (
+      <p role="alert">
+        Couldn’t load agent permissions. Reload this page to try again.
+      </p>
+    )
+  if (!agents.data || !grants.data)
+    return (
+      <p className="mt-3 text-sm text-muted-foreground">
+        Loading agent permissions…
+      </p>
+    )
   const sandbox = server.preset === "sandbox"
   const granted = new Set<string>()
   const stale = new Set<string>()
-  for (const g of grants.data.records) {
+  for (const g of grants.data) {
     const id = refId(g.properties.agent)
     if (!id) continue
     if (server.grantBinding && g.properties.binding === server.grantBinding)
       granted.add(id)
     else stale.add(id)
   }
-  const names = agents.data.records.map((a) => agentName(a.id))
-  const grant = grants.data.records.find(
-    (g) => refId(g.properties.agent) === agent
-  )
+  const names = agents.data.map((a) => agentName(a.id))
+  const grant = grants.data.find((g) => refId(g.properties.agent) === agent)
   return (
     <div className="mt-3 space-y-3">
       {sandbox && (
@@ -481,7 +535,7 @@ function AgentGrants({ server }: { server: MCPServerDetails }) {
           onChange={(event) => setAgent(event.target.value)}
         >
           <option value="">Choose an agent</option>
-          {agents.data.records.map((a) => (
+          {agents.data.map((a) => (
             <option key={a.id} value={a.id}>
               {agentName(a.id)}
               {granted.has(a.id)
@@ -568,7 +622,9 @@ function GrantForm({
       <legend className="mb-1 text-sm font-medium">Allowed tools</legend>
       <p className="text-[13px] [overflow-wrap:anywhere] text-muted-foreground">
         {server.grantBinding
-          ? server.url
+          ? server.preset === "sandbox"
+            ? server.label
+            : server.url
           : "Refresh the connection before granting access."}
       </p>
       {server.preset === "sandbox" && (
@@ -578,51 +634,72 @@ function GrantForm({
         </p>
       )}
       <div className="divide-y">
-        {names.map((name) => (
-          <div
-            key={name}
-            className="flex flex-wrap items-center justify-between gap-2 py-2 text-[13px]"
-          >
-            <label className="flex min-w-0 items-center gap-2">
-              <input
-                type="checkbox"
-                checked={tools.includes(name)}
-                onChange={(event) => {
-                  setTools(toggle(tools, name, event.target.checked))
-                  if (!event.target.checked)
-                    setAutomatic(toggle(automatic, name, false))
-                }}
-              />
-              {server.preset === "sandbox" && sandboxAction(name) ? (
-                <span>{sandboxAction(name)}</span>
-              ) : (
-                <code className="[overflow-wrap:anywhere]">{name}</code>
+        {names.map((name) => {
+          const tool = server.discoveredTools.find(
+            (entry) => entry.name === name
+          )
+          const blocked =
+            server.preset === "sandbox" &&
+            (!tool ||
+              !evaluateMCPToolAllowed(server.policy, tool, server.preset)
+                .allowed)
+          return (
+            <div
+              key={name}
+              className="flex flex-wrap items-center justify-between gap-2 py-2 text-[13px]"
+            >
+              <label className="flex min-w-0 items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={tools.includes(name)}
+                  disabled={blocked && !tools.includes(name)}
+                  onChange={(event) => {
+                    setTools(toggle(tools, name, event.target.checked))
+                    if (!event.target.checked)
+                      setAutomatic(toggle(automatic, name, false))
+                  }}
+                />
+                {server.preset === "sandbox" && sandboxAction(name) ? (
+                  <span>{sandboxAction(name)}</span>
+                ) : (
+                  <code className="[overflow-wrap:anywhere]">{name}</code>
+                )}
+              </label>
+              {blocked && (
+                <span className="text-muted-foreground">
+                  {tool ? "Blocked by connection policy" : "No longer offered"}
+                </span>
               )}
-            </label>
-            {server.preset === "sandbox" &&
-              automatable.has(name) &&
-              tools.includes(name) && (
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    aria-label={`Allow in Auto – ${sandboxAction(name) ?? name}`}
-                    checked={automatic.includes(name)}
-                    onChange={(event) =>
-                      setAutomatic(
-                        toggle(automatic, name, event.target.checked)
-                      )
-                    }
-                  />
-                  Allow in Auto
-                </label>
-              )}
-          </div>
-        ))}
+              {!blocked &&
+                server.preset === "sandbox" &&
+                automatable.has(name) &&
+                tools.includes(name) && (
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      aria-label={`Allow in Auto – ${sandboxAction(name) ?? name}`}
+                      checked={automatic.includes(name)}
+                      onChange={(event) =>
+                        setAutomatic(
+                          toggle(automatic, name, event.target.checked)
+                        )
+                      }
+                    />
+                    Allow in Auto
+                  </label>
+                )}
+            </div>
+          )
+        })}
       </div>
       {!names.length && (
         <p className="text-sm">Refresh the connection to discover tools.</p>
       )}
-      {save.error && <p role="alert">{save.error.message}</p>}
+      {save.error && (
+        <p role="alert">
+          Couldn’t update permissions. Review the connection and try again.
+        </p>
+      )}
       <div className="flex gap-2">
         <Button
           size="sm"

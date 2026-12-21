@@ -113,6 +113,8 @@ beforeEach(() => {
           ],
         })
       }
+      if (url.endsWith("server.json"))
+        return Response.json({ features: [{ name: "agents", revision: 17 }] })
       if (url.startsWith("/api/v1/records")) {
         return Response.json({ records: [], count: 0 })
       }
@@ -131,16 +133,17 @@ beforeEach(() => {
   )
 })
 
-function renderGroups(kinds = GROUP_KINDS) {
+function renderGroups(kinds = GROUP_KINDS, path = "/") {
   return renderTree(
     <SidebarProvider>
       <AppSidebar onSearch={() => {}} />
     </SidebarProvider>,
-    kinds
+    kinds,
+    path
   )
 }
 
-function renderTree(tree: ReactNode, kinds?: KindInfo[]) {
+function renderTree(tree: ReactNode, kinds?: KindInfo[], path = "/") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -153,14 +156,16 @@ function renderTree(tree: ReactNode, kinds?: KindInfo[]) {
     ),
   })
   // The paths the links spell have to exist, or the router has no href to
-  // build. Their components are never reached: the memory history stays at the
-  // root, which renders the groups under test.
+  // build. Only the root component renders the groups under test.
   const routeTree = rootRoute.addChildren(
     [
       "/data",
       "/agents",
       "/tools",
       "/providers",
+      "/sandboxes",
+      "/sandboxes/repositories",
+      "/sandboxes/repositories/$id/edit",
       "/history",
       "/settings",
       "/settings/sessions",
@@ -181,7 +186,7 @@ function renderTree(tree: ReactNode, kinds?: KindInfo[]) {
   )
   const router = createRouter({
     routeTree,
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+    history: createMemoryHistory({ initialEntries: [path] }),
   })
   // The app registers ITS router type globally, so `RouterProvider` asks for
   // that one router; this test tree is a different router of the same shape.
@@ -225,6 +230,17 @@ beforeAll(() => {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+})
+
+it("selects only the owning sandbox section on an edit page", async () => {
+  renderGroups(GROUP_KINDS, "/sandboxes/repositories/worker/edit")
+  const group = within(await screen.findByRole("group", { name: "Sandboxes" }))
+  expect(group.getByRole("link", { current: "page" }).textContent).toBe(
+    "Code repositories"
+  )
+  expect(
+    group.getByRole("link", { name: "Activity" }).hasAttribute("aria-current")
+  ).toBe(false)
 })
 
 describe("everyday groups", () => {
