@@ -243,13 +243,14 @@ func (ds *dataset) appGrants(ctx context.Context, q dbx, tokens []string) ([]sco
 			return nil, fmt.Errorf("read the token this work runs for: %w", err)
 		}
 		var props struct {
-			Scopes   []string `json:"scopes"`
-			ClientID string   `json:"clientId"`
+			Scopes      []string `json:"scopes"`
+			ClientID    string   `json:"clientId"`
+			MintedUnder any      `json:"mintedUnder"`
 		}
 		if err := json.Unmarshal(raw, &props); err != nil {
 			return nil, fmt.Errorf("read the token this work runs for: %w", err)
 		}
-		if ds.svc.tokenMaxAge == 0 && props.ClientID == "" && len(props.Scopes) == 0 {
+		if ds.svc.tokenMaxAge == 0 && props.ClientID == "" && props.MintedUnder == nil && len(props.Scopes) == 0 {
 			continue
 		}
 		if deleted {

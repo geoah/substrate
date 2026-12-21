@@ -24,6 +24,7 @@ import { ChevronDownIcon, CopyIcon, XIcon } from "lucide-react"
 
 import { Pill } from "@/components/identity/pill"
 import { SectionHead } from "@/components/identity/section-head"
+import { AppMintedNote } from "@/components/settings-page/app-minted-note"
 import {
   SettingRow,
   SettingsSection,
@@ -59,6 +60,7 @@ import {
 } from "@/lib/api/auth"
 import { getTokenId } from "@/lib/api/session"
 import { ApiError, type MintedToken, type TokenInfo } from "@/lib/api/types"
+import { appHolding, endsWith } from "@/lib/app-minted"
 import { FULL_ACCESS_SENTENCE, scopeWords } from "@/lib/app-scopes"
 import { isAssistantToken } from "@/lib/assistants"
 import { relativeTime, shortDateTime } from "@/lib/format"
@@ -174,10 +176,28 @@ function signedInAs(t: TokenInfo): string {
   return title === t.label ? title : title.toLowerCase()
 }
 
+/** What ends beside a token, for the question that ends it: the tokens made
+ * with it, where an app made it (decision 0344). */
+function alsoEnds(count: number): string {
+  if (count === 0) return ""
+  return count === 1
+    ? " A token made with it stops working too."
+    : ` The ${count} tokens made with it stop working too.`
+}
+
+/** The app a token ends with, for its row: the name of the one that made it,
+ * nothing for the app's own token or a sign-in. */
+function endsWithApp(tokens: TokenInfo[], t: TokenInfo): string | undefined {
+  if (!t.mintedUnder) return undefined
+  const app = appHolding(tokens, t.mintedUnder)
+  return app ? `Ends with ${appName(app)}` : "Ends with the app that made it"
+}
+
 /** Signing a token out, confirmed first: it cannot be undone, and signing
  * out THIS browser ends the session the console is running on. */
 function useSignOut() {
   const queryClient = useQueryClient()
+  const tokens = useTokens()
   const currentId = getTokenId()
   const [pending, setPending] = useState<TokenInfo | null>(null)
   const revoke = useMutation({
@@ -202,6 +222,7 @@ function useSignOut() {
       })
     },
   })
+  const also = pending ? alsoEnds(endsWith(tokens.data ?? [], pending.id)) : ""
   const dialog =
     pending &&
     (pending.id === currentId ? (
@@ -212,7 +233,7 @@ function useSignOut() {
     ) : isAppToken(pending) ? (
       <ConfirmDialog
         title={`Revoke ${appName(pending)}’s access?`}
-        consequence="The app stops reaching your repository straight away. To use it again, approve it again."
+        consequence={`The app stops reaching your repository straight away. To use it again, approve it again.${also}`}
         confirm="Revoke"
         destructive
         pending={revoke.isPending}
@@ -222,7 +243,7 @@ function useSignOut() {
     ) : (
       <ConfirmDialog
         title={`Sign out ${signedInAs(pending)}?`}
-        consequence="It stops working straight away and has to sign in again."
+        consequence={`It stops working straight away and has to sign in again.${also}`}
         confirm="Sign out"
         destructive
         pending={revoke.isPending}
@@ -355,7 +376,8 @@ export function SignedInRows() {
               <TableBody>
                 {visibleOther.map((t) => {
                   const words = tokenWords(t, false)
-                  const detail = sessionSubtitle(t)
+                  const detail =
+                    sessionSubtitle(t) ?? endsWithApp(tokens.data, t)
                   return (
                     <TableRow key={t.id}>
                       <TableCell>
@@ -914,6 +936,7 @@ export function ApiTokens() {
       {minted && (
         <MintedPanel minted={minted} onDismiss={() => setMinted(null)} />
       )}
+      <AppMintedNote />
       <MintForm onMinted={setMinted} />
       {tokens.isPending ? (
         <Skeleton className="h-20 w-full" />
@@ -942,6 +965,11 @@ export function ApiTokens() {
                       <span className="ml-2 rounded-full bg-hover px-1.5 py-px text-xs text-muted-foreground">
                         this session
                       </span>
+                    )}
+                    {t.mintedUnder && (
+                      <div className="text-xs text-muted-foreground">
+                        {endsWithApp(tokens.data, t)}
+                      </div>
                     )}
                   </TableCell>
                   <TableCell className="font-mono text-xs text-muted-foreground">

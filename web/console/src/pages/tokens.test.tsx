@@ -460,6 +460,67 @@ describe("Signed in and API tokens", () => {
     expect(navigate).not.toHaveBeenCalled()
   })
 
+  describe("in the native Console, which signs in as an app", () => {
+    const CONSOLE = {
+      id: "tok-console",
+      label: "console.example.com",
+      createdAt: "2026-08-11T00:00:00Z",
+      expiresAt: "2026-09-10T12:00:00Z",
+      clientId: "https://console.example.com/client.json",
+      clientName: "Substrate",
+    }
+    const SCRIPT = {
+      id: "tok-script",
+      label: "backup script",
+      createdAt: "2026-08-12T00:00:00Z",
+      expiresAt: "2026-09-10T12:00:00Z",
+      mintedUnder: "tok-console",
+    }
+    const NESTED = { ...SCRIPT, id: "tok-nested", mintedUnder: "tok-script" }
+
+    beforeEach(() => {
+      fetchMock.mockImplementation(async (_url, init) => {
+        const method = init?.method ?? "GET"
+        if (method === "POST") return jsonResponse(201, MINT)
+        if (method === "DELETE") return jsonResponse(204, undefined)
+        return jsonResponse(200, {
+          items: [CONSOLE, SCRIPT, NESTED, TOKENS[1]],
+        })
+      })
+    })
+
+    it("mints as before, and says first when the token will end", async () => {
+      await saveSession("substrate_tok_current", "geoah", "tok-console")
+      renderWithClient(<ApiTokens />)
+      const note = await screen.findByText(/signed in through/)
+      expect(note.textContent).toBe(
+        "You’re signed in through the Substrate app. A token you make here stops working when you sign out of the app or sign in to it again, and on 2026-09-10 at the latest. For a token that lasts, open this server in a browser."
+      )
+      fireEvent.change(screen.getByLabelText("Label"), {
+        target: { value: "laptop" },
+      })
+      fireEvent.click(screen.getByRole("button", { name: "Mint" }))
+      await screen.findByText("substrate_tok_fresh_secret")
+    })
+
+    it("says nothing in a browser, and names the app each token ends with", async () => {
+      await saveSession("substrate_tok_current", "geoah", "tok-2")
+      renderWithClient(<ApiTokens />)
+      expect(await screen.findAllByText("Ends with Substrate")).toHaveLength(2)
+      expect(screen.queryByText(/signed in through/)).toBeNull()
+    })
+
+    it("counts what ends with the app before revoking it", async () => {
+      renderWithClient(<AppTokenRows />)
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Revoke Substrate" })
+      )
+      expect(
+        await screen.findByText(/The 2 tokens made with it stop working too\./)
+      ).toBeTruthy()
+    })
+  })
+
   it("warns that signing this browser out ends the session, and cancelling sends nothing", async () => {
     renderWithClient(<SignedInRows />)
     await screen.findByText("ci runner")
