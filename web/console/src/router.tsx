@@ -39,6 +39,7 @@ import { ObservationsTimelinePage } from "@/pages/observations-timeline"
 import { ToolsPage } from "@/pages/tools"
 import { ToolPage } from "@/pages/tool"
 import { MCPServerDetailPage, MCPServerNewPage } from "@/pages/mcp-server"
+import { SandboxAccessPage } from "@/pages/sandbox-access"
 import { SandboxesPage, SandboxSectionPage } from "@/pages/sandboxes"
 import { ProvidersPage } from "@/pages/providers"
 import {
@@ -537,6 +538,12 @@ export const sandboxesRoute = createRoute({
   component: SandboxesPage,
 })
 
+const sandboxAccessRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/sandboxes/environments/$id/access",
+  component: SandboxAccessPage,
+})
+
 type SandboxEntry = "repositories" | "providers" | "environments"
 
 function sandboxSection<P extends SandboxEntry | "credentials">(section: P) {
@@ -671,6 +678,7 @@ const routeTree = rootRoute.addChildren([
     ...sandboxEntryRoutes("repositories"),
     ...sandboxEntryRoutes("providers"),
     ...sandboxEntryRoutes("environments"),
+    sandboxAccessRoute,
     sandboxSection("credentials"),
     sandboxItem("credentials", "token"),
     sandboxItem("credentials", "remove"),

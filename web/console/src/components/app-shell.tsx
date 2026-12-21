@@ -219,7 +219,9 @@ export function crumbsFor(pathname: string, technical = false): Crumb[] {
               ? "Set checkout token"
               : action === "remove"
                 ? "Remove checkout token"
-                : undefined
+                : action === "access"
+                  ? "Agent access"
+                  : undefined
       if (label)
         crumbs.push({ label: section.label, to: section.to }, { label })
       else crumbs.push({ label: section.label })

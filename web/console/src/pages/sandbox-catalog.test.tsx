@@ -369,6 +369,10 @@ it("clears repository scope and publishing together", async () => {
 it("links to credential and environment settings without exposing URLs or secret values", async () => {
   const { reads } = show("credentials")
   await screen.findByText("Account linked")
+  expect(screen.getByText(/Workers that support checkout tokens/)).toBeTruthy()
+  expect(
+    screen.getByText(/Guest commands never receive the token/)
+  ).toBeTruthy()
   expect(
     screen.getAllByText("Manage authentication")[0].getAttribute("href")
   ).toBe("/providers/mcp/free")
@@ -884,7 +888,7 @@ it("blocks assigning a Docker checkout to an Agent Substrate provider", async ()
   set("Runtime", "agentsubstrate")
   fireEvent.click(screen.getByRole("button", { name: "Save" }))
   expect((await screen.findByRole("alert")).textContent).toMatch(
-    /requires Docker/
+    /runtime that matches every selected worker/
   )
   expect(writes).toHaveLength(0)
 })

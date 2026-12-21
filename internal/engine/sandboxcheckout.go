@@ -48,10 +48,20 @@ func checkoutDescriptor(server *erow) (map[string]any, bool) {
 	return meta, ok && meta != nil
 }
 
+// Original worktree workers only supported Docker and omitted runtime.
+// An explicit, unrecognized runtime must never fall back to that default.
+func checkoutRuntimeMatches(meta map[string]any, runtime any) bool {
+	v, present := meta["runtime"]
+	if !present {
+		return runtime == "docker"
+	}
+	return (v == "docker" || v == "agentsubstrate") && v == runtime
+}
+
 func trustedCheckout(prop func(string) any, server *erow) bool {
 	meta, ok := checkoutDescriptor(server)
 	return ok && propRefID(prop("environmentProvider")) != "" && propRefID(prop("codeRepository")) != "" &&
-		prop("runtime") == "docker" && prop("checkoutBinding") == propString(server, "grantBinding") && propString(server, "grantBinding") != "" &&
+		checkoutRuntimeMatches(meta, prop("runtime")) && prop("checkoutBinding") == propString(server, "grantBinding") && propString(server, "grantBinding") != "" &&
 		mcpAuthType(server) == "bearer" && mcp.NormalizeTransport(propString(server, "transport")) == mcp.TransportStreamableHTTP &&
 		strings.HasPrefix(propString(server, "url"), "https://") && meta["token"] == true &&
 		meta["repository"] == prop("repository") && meta["base"] == prop("base") && meta["directory"] == prop("directory")
@@ -107,7 +117,7 @@ func matchesWorker(env, server *erow) bool {
 	if desc == nil {
 		return true
 	}
-	return propRefID(env.Props["codeRepository"]) != "" && propString(env, "runtime") == "docker" &&
+	return propRefID(env.Props["codeRepository"]) != "" && checkoutRuntimeMatches(desc, env.Props["runtime"]) &&
 		desc["repository"] == env.Props["repository"] && desc["base"] == env.Props["base"] && desc["directory"] == env.Props["directory"]
 }
 
@@ -131,8 +141,9 @@ func (l *agentLoop) configureCheckout(ctx context.Context, server *erow, name st
 	}
 	if name == "workspace_open" {
 		dir, _ := args["sourceDirectory"].(string)
+		desc, _ := checkoutDescriptor(server)
 		if args["repository"] != propString(env, "repository") || args["base"] != propString(env, "base") ||
-			(propString(env, "runtime") == "docker" && agentgithub.NormalizeEditableScope(dir) != agentgithub.NormalizeEditableScope(propString(env, "directory"))) {
+			((desc != nil || propString(env, "runtime") == "docker") && agentgithub.NormalizeEditableScope(dir) != agentgithub.NormalizeEditableScope(propString(env, "directory"))) {
 			return errCheckoutUnavailable
 		}
 	}

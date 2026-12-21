@@ -214,8 +214,12 @@ it("requires script access for a worker with no checkout", () => {
     runtime: "docker",
     environmentProvider: poolRef,
   })
+  const scriptOnly = {
+    ...grant,
+    properties: { ...grant.properties, tools: ["run_script"] },
+  }
   const choose = (changes: Record<string, unknown>) =>
-    sandboxChoice(script, included, worker(changes), [grant], "helper")
+    sandboxChoice(script, included, worker(changes), [scriptOnly], "helper")
   expect(choose({})?.detail).toBe("Build host · Run scripts")
   expect(
     choose({ discoveredTools: [{ name: "workspace_open" }] })
@@ -223,6 +227,53 @@ it("requires script access for a worker with no checkout", () => {
   expect(
     choose({ policy: { mode: "readwrite", deniedTools: ["run_*"] } })
   ).toBeUndefined()
+})
+
+it("keeps a script-only grant usable without revealing a repository checkout", () => {
+  const scriptOnly = {
+    ...grant,
+    properties: { ...grant.properties, tools: ["run_script"] },
+  }
+  const choice = sandboxChoice(env, included, worker(), [scriptOnly], "helper")
+  expect(choice?.detail).toBe("Build host · Run scripts")
+  expect(choice?.detail).not.toContain("github.com")
+  expect(choice?.detail).not.toContain("trunk")
+})
+
+it("shows Agent Substrate prepared checkouts through source and run grants", () => {
+  const prepared = {
+    ...env,
+    properties: { ...env.properties, runtime: "agentsubstrate" },
+  }
+  const preparedIncluded = {
+    ...included,
+    [poolRef.ref]: row("environmentprovider", "pool", {
+      label: "Build host",
+      runtime: "agentsubstrate",
+      enabled: true,
+      connections: [workerRef],
+    }),
+  }
+  const server = worker({
+    discoveredTools: ["workspace_source", "workspace_run"].map((name) => ({
+      name,
+    })),
+  })
+  const access = {
+    ...grant,
+    properties: {
+      ...grant.properties,
+      tools: ["workspace_source", "workspace_run"],
+    },
+  }
+  expect(
+    sandboxChoice(prepared, preparedIncluded, server, [access], "helper")
+  ).toEqual({
+    id: "a",
+    label: "Library",
+    detail:
+      "Build host · https://github.com/org/app.git · Run on repository image",
+  })
 })
 
 it("matches the worker deny list with single characters, classes and escaped literals", () => {
@@ -292,4 +343,41 @@ it("does not mistake duplicate or malformed preflight metadata for a legacy work
       sandboxChoice(env, included, server, [grant], "helper")
     ).toBeUndefined()
   }
+})
+
+it("offers a fresh worktree only for a matching runtime and checkout", () => {
+  const choose = (runtime: string, advertised?: unknown) => {
+    const server = worker({
+      discoveredTools: [
+        ...tools.map((name) => ({ name })),
+        {
+          name: "workspace_preflight",
+          inputSchema: {
+            "x-substrate-checkout": { ...checkout, runtime: advertised },
+          },
+        },
+      ],
+    })
+    const pool = included[poolRef.ref]
+    return sandboxChoice(
+      { ...env, properties: { ...env.properties, runtime } },
+      {
+        ...included,
+        [poolRef.ref]: { ...pool, properties: { ...pool.properties, runtime } },
+      },
+      server,
+      [grant],
+      "helper"
+    )
+  }
+  for (const runtime of ["docker", "agentsubstrate"]) {
+    expect(choose(runtime, runtime)?.detail).toContain(
+      "https://github.com/org/app.git · New worktree from origin/trunk · src"
+    )
+    expect(choose(runtime, null)).toBeUndefined()
+    expect(choose(runtime, "other")).toBeUndefined()
+  }
+  expect(choose("docker")?.detail).toContain("New worktree")
+  expect(choose("agentsubstrate")).toBeUndefined()
+  expect(choose("docker", "agentsubstrate")).toBeUndefined()
 })

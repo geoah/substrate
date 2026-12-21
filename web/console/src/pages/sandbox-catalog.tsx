@@ -44,6 +44,7 @@ import {
   catalogWorker,
   checkoutMismatch,
   checkoutOrigin,
+  checkoutRuntime,
   type CatalogWorker,
 } from "@/lib/sandbox-catalog"
 import { catalogSections as sections } from "@/lib/sandbox-sections"
@@ -535,8 +536,9 @@ function Credentials({ catalog }: { catalog: Catalog }) {
       )}
       <SectionHead title="GitHub checkout tokens" />
       <p className={quiet}>
-        For private repositories, give a trusted worker read-only access to
-        fetch one checkout. The token stays outside guest commands.
+        Workers that support checkout tokens use them to fetch private
+        repositories. Guest commands never receive the token. Select a GitHub
+        account on the environment for approved pull requests and CI checks.
       </p>
       {checkouts.length ? (
         <ul className={list + " mt-3"}>
@@ -626,14 +628,15 @@ function saveEntry(
       properties.runtime = field("runtime")
       if (
         properties.enabled &&
-        properties.runtime !== "docker" &&
         catalog.workers.some(
-          (worker) => connections.includes(worker.id) && worker.checkout
+          (worker) =>
+            connections.includes(worker.id) &&
+            (worker.invalidCheckout ||
+              (worker.checkout &&
+                checkoutRuntime(worker) !== properties.runtime))
         )
       )
-        throw new Error(
-          "A selected worker requires Docker. Choose Docker or remove that worker."
-        )
+        throw new Error("Choose a runtime that matches every selected worker.")
     } else {
       const provider = catalog.providers.find(
         (p) => p.id === field("environmentProvider")
@@ -900,7 +903,13 @@ function ProviderFields({ row, catalog }: EditorProps) {
                 />
                 {worker.label}
                 {worker.checkout && (
-                  <span className={quiet}>Requires Docker</span>
+                  <span className={quiet}>
+                    {checkoutRuntime(worker) === "docker"
+                      ? "Requires Docker"
+                      : checkoutRuntime(worker) === "agentsubstrate"
+                        ? "Requires Agent Substrate"
+                        : "Unknown runtime"}
+                  </span>
                 )}
                 {owner && <span className={quiet}>Used by {label(owner)}</span>}
               </label>
@@ -1006,8 +1015,9 @@ function EnvironmentFields({ row, catalog }: EditorProps) {
         </Callout>
       )}
       <p className={quiet}>
-        An operator must configure this worker with the matching runtime and
-        checkout. Grant agents access after saving.
+        The worker must match the provider and checkout. Worktree workers fetch
+        the selected branch when a thread opens its workspace. Grant agents
+        access after saving.
       </p>
       {row?.properties.checkoutBinding ? (
         <Callout tone="warn">

@@ -124,6 +124,12 @@ func openWorkspaces(path, image string) (*workspaceStore, error) {
 }
 
 func configuredStore(cfg project, image string) (*workspaceStore, error) {
+	if cfg.Worktree != nil && cfg.Worktree.Actor != nil {
+		image = cfg.Worktree.Actor.Image
+		if cfg.Profile == nil {
+			cfg.threadIdle = true
+		}
+	}
 	if cfg.SourceDirectory != "" && (cfg.Actor != nil || !agentgithub.ValidEditableScope(cfg.SourceDirectory)) {
 		return nil, errors.New("sourceDirectory must be a valid GitHub directory and cannot be combined with agentSubstrate")
 	}
@@ -179,6 +185,10 @@ func configuredStore(cfg project, image string) (*workspaceStore, error) {
 	}
 	if cfg.Worktree != nil {
 		s.runWorktree = s.execWorktreeDocker
+		if cfg.Worktree.Actor != nil {
+			s.runWorktree = s.execWorktreeActor
+			s.actors = cfg.Worktree.Actor
+		}
 	}
 	if cfg.Actor != nil {
 		s.actors = cfg.Actor
@@ -283,7 +293,7 @@ func (s *workspaceStore) load(scope string) (*workspace, error) {
 }
 
 func (s *workspaceStore) reconcileScope(scope string) error {
-	if s.config.Actor != nil {
+	if s.actors != nil {
 		s.reconcileActor(scope, "")
 		if s.actorState(scope, nil) != "unassigned" {
 			return errors.New("workspace actor cleanup pending")
@@ -374,6 +384,7 @@ func (s *workspaceStore) persist(scope, suffix string, value any) error {
 }
 
 type actorCandidate struct {
+	worktree bool
 	scope    string
 	liveTask string
 }
@@ -451,7 +462,7 @@ func (s *workspaceStore) scanDiskLocked() (int, []actorCandidate, error) {
 			orphans = append(orphans, actorCandidate{scope: scope, liveTask: live[scope]})
 		}
 		if scope, ok := strings.CutPrefix(entry.Name(), "wt-"); ok && entry.IsDir() && scopePattern.MatchString(scope) && live[scope] == "" && !s.running(scope) && !s.inFlight[scope] {
-			orphans = append(orphans, actorCandidate{scope: scope, liveTask: ""})
+			orphans = append(orphans, actorCandidate{scope: scope, worktree: true})
 		}
 	}
 	return count, orphans, nil
@@ -463,7 +474,7 @@ func (s *workspaceStore) sweep() (int, error) {
 		return 0, err
 	}
 	for _, orphan := range orphans {
-		if s.config.Worktree != nil && orphan.liveTask == "" {
+		if s.config.Worktree != nil && orphan.worktree {
 			if err := s.worktreeRemove(orphan.scope); err != nil {
 				count++
 			}
@@ -499,7 +510,7 @@ func (s *workspaceStore) reapLocked(locked *bool) (int, error) {
 	}
 	var dirty []actorCandidate
 	for _, c := range candidates {
-		if s.config.Worktree != nil && c.liveTask == "" {
+		if s.config.Worktree != nil && c.worktree {
 			s.setInFlight(c.scope, true)
 			dirty = append(dirty, c)
 			continue
@@ -526,7 +537,7 @@ func (s *workspaceStore) reapLocked(locked *bool) (int, error) {
 		}
 	}()
 	for _, c := range dirty {
-		if s.config.Worktree != nil && c.liveTask == "" {
+		if s.config.Worktree != nil && c.worktree {
 			if err := s.worktreeRemove(c.scope); err != nil {
 				count++
 			}
@@ -538,7 +549,7 @@ func (s *workspaceStore) reapLocked(locked *bool) (int, error) {
 	*locked = true
 	for _, c := range dirty {
 		s.setInFlight(c.scope, false)
-		if s.config.Worktree != nil && c.liveTask == "" {
+		if s.config.Worktree != nil && c.worktree {
 			continue
 		}
 		if c.liveTask == "" && s.actorState(c.scope, nil) != "unassigned" {

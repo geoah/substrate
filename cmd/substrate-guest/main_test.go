@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -260,5 +262,47 @@ func TestRunCheckCapturesSixtyFourKiB(t *testing.T) {
 	over, err := runCheck(t.Context(), dir, fmt.Sprintf(`awk 'BEGIN { for (i = 0; i < %d; i++) printf "b" }'`, agentguest.MaxOutput+1024), false)
 	if err != nil || over.ExitCode != 0 || !over.Truncated || len(over.Output) != agentguest.MaxOutput {
 		t.Fatalf("70k output: len=%d truncated=%v exit=%d err=%v", len(over.Output), over.Truncated, over.ExitCode, err)
+	}
+}
+
+func TestValidWorktreeRequest(t *testing.T) {
+	t.Parallel()
+	validCheck := agentguest.Request{Check: "make test", Directory: "."}
+	validCommand := agentguest.Request{Command: "make test", Directory: "src", Background: true}
+	if !validWorktreeRequest(validCheck, ".", "make test", false) {
+		t.Fatal("valid check request rejected")
+	}
+	if !validWorktreeRequest(validCommand, "src", "make test", true) {
+		t.Fatal("valid command request rejected")
+	}
+	for _, req := range []agentguest.Request{
+		{},
+		{Check: "make test", Command: "make test", Directory: "."},
+		{Check: "other", Directory: "."},
+		{Check: "make test", Directory: "elsewhere"},
+		{Check: "make test", Directory: ".", SHA: strings.Repeat("a", 40)},
+		{Check: "make test", Directory: ".", Binding: agentguest.Binding{Task: strings.Repeat("a", 32), Revision: 1}},
+		{Check: "make test", Directory: ".", Initialize: true},
+	} {
+		if validWorktreeRequest(req, ".", "make test", true) {
+			t.Fatalf("accepted invalid request: %+v", req)
+		}
+	}
+}
+
+func TestWorktreeHandlerHasSeparateSingleUseEndpoint(t *testing.T) {
+	t.Parallel()
+	h := guestHandler(nil, ".", "true", false, true)
+	for path, want := range map[string]int{"/ready": http.StatusNoContent, "/wakeup": http.StatusOK, "/run": http.StatusMethodNotAllowed} {
+		r := httptest.NewRecorder()
+		h.ServeHTTP(r, httptest.NewRequest(http.MethodGet, path, nil))
+		if r.Code != want {
+			t.Fatalf("GET %s = %d, want %d", path, r.Code, want)
+		}
+	}
+	r := httptest.NewRecorder()
+	h.ServeHTTP(r, httptest.NewRequest(http.MethodPost, "/run", strings.NewReader(`{"sha":"abc"}`)))
+	if r.Code != http.StatusBadRequest {
+		t.Fatalf("POST /run = %d", r.Code)
 	}
 }

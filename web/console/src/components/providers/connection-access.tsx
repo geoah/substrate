@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { agentName } from "@/lib/agent-chat"
 import {
-  agentsQueryOptions,
   CHAT_AUTONOMY_REVISION,
   SANDBOX_CATALOG_REVISION,
   CHAT_SESSION_CONFIG_REVISION,
@@ -17,17 +16,28 @@ import {
   ACCOUNT_CONFIG_TRAIT,
   traitRecordsQueryOptions,
 } from "@/lib/api/bundles"
+import { walkPages } from "@/lib/api/compacted"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import {
   createRecord,
+  fetchRecordsPage,
   patchRecord,
   recordsQueryOptions,
 } from "@/lib/api/records"
 import { deleteRecord } from "@/lib/api/sync"
 import type { SubstrateRecord } from "@/lib/api/types"
-import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/core-kinds"
-import type { MCPServerDetails } from "@/lib/mcp-providers"
+import {
+  AGENT_KIND,
+  GRANT_KIND,
+  MCP_SERVER_KIND,
+  CORE_AUTHORITY,
+  LLM_PACKAGE_NAME,
+} from "@/lib/core-kinds"
+import {
+  evaluateMCPToolAllowed,
+  type MCPServerDetails,
+} from "@/lib/mcp-providers"
 import { sandboxAction } from "@/lib/sandbox"
 import {
   githubCloneUrl,
@@ -432,39 +442,69 @@ function EnvironmentRepositorySettings({
   )
 }
 
-function AgentGrants({ server }: { server: MCPServerDetails }) {
-  const agents = useQuery(agentsQueryOptions())
-  const grants = useQuery(
-    recordsQueryOptions({
-      ...pkg,
-      name: "grant",
-      filter: {
-        referencing: {
-          property: "provider",
-          ref: `${CORE_AUTHORITY}/${LLM_PACKAGE_NAME}/mcpserver/${server.id}`,
-        },
-      },
-      first: 200,
-    })
-  )
+// A grant beyond the first page must still be editable and revocable.
+function accessRows(kind: string, worker?: string) {
+  return {
+    queryKey: ["records", [kind], "connection-access", worker],
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
+      const { pages } = await walkPages(
+        `connection access ${kind} ${worker ?? ""}`,
+        (after: string | undefined) =>
+          fetchRecordsPage(
+            {
+              kinds: [kind],
+              first: 500,
+              after,
+              ...(worker
+                ? {
+                    filter: {
+                      referencing: {
+                        property: "provider",
+                        ref: `${MCP_SERVER_KIND}/${worker}`,
+                      },
+                    },
+                  }
+                : { orderBy: "createdAt:desc" }),
+            },
+            signal
+          ),
+        (page) => page.cursor || undefined
+      )
+      return pages
+        .flatMap((page) => page.records)
+        .filter((row) => !row.deletedAt)
+    },
+  }
+}
+
+export function AgentGrants({ server }: { server: MCPServerDetails }) {
+  const agents = useQuery(accessRows(AGENT_KIND))
+  const grants = useQuery(accessRows(GRANT_KIND, server.id))
   const [agent, setAgent] = useState("")
   if (agents.error || grants.error)
-    return <p role="alert">{(agents.error ?? grants.error)?.message}</p>
-  if (!agents.data || !grants.data) return null
+    return (
+      <p role="alert">
+        Couldn’t load agent permissions. Reload this page to try again.
+      </p>
+    )
+  if (!agents.data || !grants.data)
+    return (
+      <p className="mt-3 text-sm text-muted-foreground">
+        Loading agent permissions…
+      </p>
+    )
   const sandbox = server.preset === "sandbox"
   const granted = new Set<string>()
   const stale = new Set<string>()
-  for (const g of grants.data.records) {
+  for (const g of grants.data) {
     const id = refId(g.properties.agent)
     if (!id) continue
     if (server.grantBinding && g.properties.binding === server.grantBinding)
       granted.add(id)
     else stale.add(id)
   }
-  const names = agents.data.records.map((a) => agentName(a.id))
-  const grant = grants.data.records.find(
-    (g) => refId(g.properties.agent) === agent
-  )
+  const names = agents.data.map((a) => agentName(a.id))
+  const grant = grants.data.find((g) => refId(g.properties.agent) === agent)
   return (
     <div className="mt-3 space-y-3">
       {sandbox && (
@@ -495,7 +535,7 @@ function AgentGrants({ server }: { server: MCPServerDetails }) {
           onChange={(event) => setAgent(event.target.value)}
         >
           <option value="">Choose an agent</option>
-          {agents.data.records.map((a) => (
+          {agents.data.map((a) => (
             <option key={a.id} value={a.id}>
               {agentName(a.id)}
               {granted.has(a.id)
@@ -582,7 +622,9 @@ function GrantForm({
       <legend className="mb-1 text-sm font-medium">Allowed tools</legend>
       <p className="text-[13px] [overflow-wrap:anywhere] text-muted-foreground">
         {server.grantBinding
-          ? server.url
+          ? server.preset === "sandbox"
+            ? server.label
+            : server.url
           : "Refresh the connection before granting access."}
       </p>
       {server.preset === "sandbox" && (
@@ -592,51 +634,72 @@ function GrantForm({
         </p>
       )}
       <div className="divide-y">
-        {names.map((name) => (
-          <div
-            key={name}
-            className="flex flex-wrap items-center justify-between gap-2 py-2 text-[13px]"
-          >
-            <label className="flex min-w-0 items-center gap-2">
-              <input
-                type="checkbox"
-                checked={tools.includes(name)}
-                onChange={(event) => {
-                  setTools(toggle(tools, name, event.target.checked))
-                  if (!event.target.checked)
-                    setAutomatic(toggle(automatic, name, false))
-                }}
-              />
-              {server.preset === "sandbox" && sandboxAction(name) ? (
-                <span>{sandboxAction(name)}</span>
-              ) : (
-                <code className="[overflow-wrap:anywhere]">{name}</code>
+        {names.map((name) => {
+          const tool = server.discoveredTools.find(
+            (entry) => entry.name === name
+          )
+          const blocked =
+            server.preset === "sandbox" &&
+            (!tool ||
+              !evaluateMCPToolAllowed(server.policy, tool, server.preset)
+                .allowed)
+          return (
+            <div
+              key={name}
+              className="flex flex-wrap items-center justify-between gap-2 py-2 text-[13px]"
+            >
+              <label className="flex min-w-0 items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={tools.includes(name)}
+                  disabled={blocked && !tools.includes(name)}
+                  onChange={(event) => {
+                    setTools(toggle(tools, name, event.target.checked))
+                    if (!event.target.checked)
+                      setAutomatic(toggle(automatic, name, false))
+                  }}
+                />
+                {server.preset === "sandbox" && sandboxAction(name) ? (
+                  <span>{sandboxAction(name)}</span>
+                ) : (
+                  <code className="[overflow-wrap:anywhere]">{name}</code>
+                )}
+              </label>
+              {blocked && (
+                <span className="text-muted-foreground">
+                  {tool ? "Blocked by connection policy" : "No longer offered"}
+                </span>
               )}
-            </label>
-            {server.preset === "sandbox" &&
-              automatable.has(name) &&
-              tools.includes(name) && (
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    aria-label={`Allow in Auto – ${sandboxAction(name) ?? name}`}
-                    checked={automatic.includes(name)}
-                    onChange={(event) =>
-                      setAutomatic(
-                        toggle(automatic, name, event.target.checked)
-                      )
-                    }
-                  />
-                  Allow in Auto
-                </label>
-              )}
-          </div>
-        ))}
+              {!blocked &&
+                server.preset === "sandbox" &&
+                automatable.has(name) &&
+                tools.includes(name) && (
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      aria-label={`Allow in Auto – ${sandboxAction(name) ?? name}`}
+                      checked={automatic.includes(name)}
+                      onChange={(event) =>
+                        setAutomatic(
+                          toggle(automatic, name, event.target.checked)
+                        )
+                      }
+                    />
+                    Allow in Auto
+                  </label>
+                )}
+            </div>
+          )
+        })}
       </div>
       {!names.length && (
         <p className="text-sm">Refresh the connection to discover tools.</p>
       )}
-      {save.error && <p role="alert">{save.error.message}</p>}
+      {save.error && (
+        <p role="alert">
+          Couldn’t update permissions. Review the connection and try again.
+        </p>
+      )}
       <div className="flex gap-2">
         <Button
           size="sm"

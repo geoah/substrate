@@ -135,6 +135,14 @@ export function catalogWorker(row: SubstrateRecord): CatalogWorker {
   }
 }
 
+export function checkoutRuntime(worker: CatalogWorker) {
+  if (!worker.checkout || worker.invalidCheckout) return
+  const value = worker.checkout.runtime
+  if (value === undefined || value === "docker") return "docker"
+  if (value === "agentsubstrate") return value
+  return undefined
+}
+
 export function checkoutMismatch(
   env: Pick<SubstrateRecord, "properties">,
   worker?: CatalogWorker
@@ -143,7 +151,8 @@ export function checkoutMismatch(
   const checkout = worker?.checkout
   return (
     !!checkout &&
-    (env.properties.runtime !== "docker" ||
+    (!checkoutRuntime(worker) ||
+      env.properties.runtime !== checkoutRuntime(worker) ||
       !refId(env.properties.codeRepository) ||
       ["repository", "base", "directory"].some(
         (key) => !env.properties[key] || checkout[key] !== env.properties[key]
@@ -240,6 +249,7 @@ export function sandboxChoice(
     return
   const tools = matching[0].properties.tools
   if (!Array.isArray(tools)) return
+  const grantedOpen = tools.includes("workspace_open")
   const permission = (name: string) => {
     if (!tools.includes(name)) return
     const tool = worker.discoveredTools.find((t) => t.name === name)
@@ -258,7 +268,12 @@ export function sandboxChoice(
       : ""
   if (repository && permission("workspace_open")) {
     details.push(repository)
-    if (typeof p.base === "string" && p.base) details.push("Branch " + p.base)
+    if (typeof p.base === "string" && p.base)
+      details.push(
+        worker.checkout && p.environmentProvider
+          ? "New worktree from origin/" + p.base
+          : "Branch " + p.base
+      )
     if (typeof p.directory === "string" && p.directory && p.directory !== ".")
       details.push(p.directory)
     if (permission("workspace_edit")) details.push("Edit")
@@ -273,9 +288,12 @@ export function sandboxChoice(
         : "No PR"
     )
   } else if (
-    !p.repository &&
+    !grantedOpen &&
     (permission("run_script") || permission("workspace_cloud"))
   ) {
+    // A script-only grant can run on a repository worker without revealing
+    // which checkout is mounted there. A blocked workspace_open is not a
+    // workspace capability; only an independently granted tool is shown.
     if (permission("run_script")) details.push("Run scripts")
     if (permission("workspace_cloud")) details.push("Cloud status")
   } else if (

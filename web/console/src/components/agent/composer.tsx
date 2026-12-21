@@ -341,7 +341,11 @@ function EnvironmentMenu({
         >
           <DropdownMenuLabel>Sandbox environment</DropdownMenuLabel>
           {canDisableSandbox && (
-            <DropdownMenuRadioItem value="@none" className="py-1.5">
+            <DropdownMenuRadioItem
+              closeOnClick
+              value="@none"
+              className="py-1.5"
+            >
               <span>
                 No sandbox
                 <span className="block text-xs text-muted-foreground">
@@ -350,7 +354,7 @@ function EnvironmentMenu({
               </span>
             </DropdownMenuRadioItem>
           )}
-          <DropdownMenuRadioItem value="@any" className="py-1.5">
+          <DropdownMenuRadioItem closeOnClick value="@any" className="py-1.5">
             <span>
               Any granted
               <span className="block text-xs text-muted-foreground">
@@ -360,6 +364,7 @@ function EnvironmentMenu({
           </DropdownMenuRadioItem>
           {environments.map((env) => (
             <DropdownMenuRadioItem
+              closeOnClick
               key={env.id}
               value={env.id}
               className="py-1.5"

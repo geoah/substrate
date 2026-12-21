@@ -47,10 +47,15 @@ An agent selects from the environments its grants allow.
    [private checkout access](#private-checkout-access). Set a publishing
    account on the environment only when needed. Publication requires
    separate approval of the tested revision.
-5. Choose the environment when starting a chat. For example, two environments
+5. Under **Agent access**, select the connection and grant the agent its
+   tools. For a live Git checkout, include `workspace_preflight`,
+   `workspace_open`, `workspace_status` and `workspace_close`. Choose the
+   tools for reading, editing, checking, publishing and following CI separately.
+   A GitHub account alone grants no agent access.
+6. Choose the environment when starting a chat. For example, two environments
    can use the same Go provider with different repositories. The first
    checkout opens a private workspace at the current base commit. A second
-   chat or delegated helper gets its own workspace. Each Docker command gets
+   chat or delegated helper gets its own workspace. Each command on a worktree worker gets
    a fresh guest. Use workspace edits to persist changes between commands.
 
 When the catalog is large, the selected environment's permitted tools
@@ -487,11 +492,12 @@ For repositories that exceed the 16 MiB snapshot ceiling or contain large
 binary assets, symlinks or submodules, configure `worktree` in the project
 JSON instead of fetching snapshots over the GitHub REST API. The worker
 maintains a bare Git mirror and checks out one detached worktree per
-conversation. Run the worker on a host with Git and the Docker CLI, connected
+conversation. For Docker, run the worker on a host with Git and the Docker CLI, connected
 to a local Docker daemon that can mount the worker's task directory. The
 stock worker image lacks these tools. Pin a local guest image with
 `/usr/bin/timeout`, `/bin/sh`, the toolchain and any dependencies needed for
-an offline build. Use `worktree` or `agentSubstrate` in one project, never both.
+an offline build. For a private VM, select the
+[Agent Substrate worktree runtime](#live-worktrees-on-agent-substrate).
 
 ```json
 {
@@ -517,7 +523,10 @@ an offline build. Use `worktree` or `agentSubstrate` in one project, never both.
 }
 ```
 
-- `mirror` must be an existing bare Git repository outside `directory`. When
+- `mirror` is a bare Git repository outside `directory`. A single-project
+  worker can initialize a missing mirror under a private existing parent
+  when both `remoteUrl` and `fetchBeforeOpen` are set. Catalog workers
+  require preprovisioned storage for each binding. When
   `fetchBeforeOpen` is true, `workspace_preflight` refreshes `refs/remotes/origin/<base>`
   before returning the live SHA. Opening a new task fetches again and refuses a
   stale pin. An existing task keeps its original commit until closed or expired.
@@ -527,7 +536,7 @@ an offline build. Use `worktree` or `agentSubstrate` in one project, never both.
 - `brokerPublish: true` uses Substrate's record-backed `llm/environment` GitHub
   account for `workspace_publish` and `workspace_ci`, so the worker holds no
   PR-writing credential. Leaving it false uses `tokenFile` directly.
-- Each `workspace_check` and `workspace_exec` (including `background: true`
+- On Docker, each `workspace_check` and `workspace_exec` (including `background: true`
   with durable watch callbacks and `workspace_cancel`) runs in a fresh offline
   Docker container (`--network=none`, `--read-only`, `--cap-drop=ALL`,
   `--user=65532:65532`) with the worktree bind-mounted read-only at
@@ -545,6 +554,52 @@ an offline build. Use `worktree` or `agentSubstrate` in one project, never both.
   `workspace_check` again. Publication emits a compact `githubDelta` carrying
   only modified, added and deleted regular files. Unchanged symlinks (`120000`)
   and submodules (`160000`) are preserved intact by root delta publishing.
+
+### Live worktrees on Agent Substrate
+
+Use the same Git setup and tool grants as for Docker. Build the static
+Linux guest binary as `guest` and use the [worktree Dockerfile](../cmd/substrate-guest/Dockerfile.worktree)
+with an offline toolchain. The image needs no checkout. In an immutable,
+network-denied template, set `WORKSPACE_DIRECTORY` to the project's
+`sourceDirectory` (default `.`) and `WORKSPACE_CHECK` to its exact check.
+Enable `WORKSPACE_ALLOW_EXEC=true` only if commands are allowed.
+The guest starts as root and drops to UID 65532 to run the command.
+Keep the actor endpoint private and give the template its own CPU and
+memory limits.
+
+Add this object **inside** `worktree` in the example above. Set the
+digest to the template's guest image. Keep `fetchBeforeOpen`,
+`remoteUrl` and `brokerPublish` enabled. For a catalog, add the same
+object to the worker environment and match its image digest.
+
+```json
+{
+  "agentSubstrate": {
+    "cli": "/usr/local/bin/kubectl-ate",
+    "apiTokenFile": "/run/workspace/api-token",
+    "context": "kind-kind",
+    "atespace": "builds",
+    "template": "go-worktree",
+    "image": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+}
+```
+
+The broker keeps the worktree across turns and sends a bounded source
+snapshot to a disposable guest for each command. It excludes Git metadata,
+rejects unexpected local changes and keeps checkout credentials on the
+worker. The guest can read the entire repository. Keep secrets out of
+source files. Archive limits are 256 MiB compressed, 512 MiB expanded,
+50,000 entries including the initial `request.json` control entry and
+64 MiB per file. The root path `request.json` is reserved. Only regular
+files and internal relative symlinks are supported. A worker restart
+reclaims interrupted actors without repeating their commands.
+
+The separate top-level `agentSubstrate` setting below remains available
+for older, image-pinned projects. Use a new storage directory when changing
+modes. Finish or close existing drafts first and refresh the connection's
+tools after switching. Verify that preflight reports the current branch
+head and a second thread opens a separate checkout.
 
 ### Share an offline image across repository profiles
 

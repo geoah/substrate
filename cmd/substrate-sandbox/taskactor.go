@@ -82,9 +82,13 @@ func (s *workspaceStore) lease(scope string) (*actorLease, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
+	cfg := s.config.Actor
+	if s.config.Worktree != nil {
+		cfg = s.config.Worktree.Actor
+	}
 	var lease actorLease
 	if err != nil || json.Unmarshal(b, &lease) != nil || !actorID.MatchString(lease.ID) ||
-		s.config.Actor == nil || lease.Target != s.config.Actor.target() {
+		cfg == nil || lease.Target != cfg.target() {
 		return nil, errors.New("cannot resolve actor lease in this cluster and atespace")
 	}
 	return &lease, nil

@@ -46,9 +46,13 @@ type actorConfig struct {
 
 var dnsLabel = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 
+func (c *actorConfig) validTarget() bool {
+	return filepath.IsAbs(c.CLI) && filepath.IsAbs(c.TokenFile) && bounded(c.Context, 256) &&
+		dnsLabel.MatchString(c.Space) && dnsLabel.MatchString(c.Template) && imageID.MatchString(c.Image)
+}
+
 func (c *actorConfig) validate(p project) error {
-	if !filepath.IsAbs(c.CLI) || !filepath.IsAbs(c.TokenFile) || !bounded(c.Context, 256) || !dnsLabel.MatchString(c.Space) || !dnsLabel.MatchString(c.Template) ||
-		!imageID.MatchString(c.Image) || !agentgithub.ValidEditableScope(c.Directory) || !commitPattern.MatchString(c.SHA) || p.TokenFile != "" || p.ArtifactPath != "" {
+	if !c.validTarget() || !agentgithub.ValidEditableScope(c.Directory) || !commitPattern.MatchString(c.SHA) || p.TokenFile != "" || p.ArtifactPath != "" {
 		return errors.New("configure a pinned actor, checkout and directory without worker credentials or artifacts")
 	}
 	if len(c.Retired) > 16 {
@@ -108,6 +112,12 @@ func (c *actorConfig) execLogged(ctx context.Context, op, id string, args ...str
 }
 
 func (c *actorConfig) run(ctx context.Context, id string, input agentguest.Request) (agentguest.Response, error) {
+	return c.withProxy(ctx, id, func(base string, done <-chan struct{}) (agentguest.Response, error) {
+		return exchange(ctx, base, input, done)
+	})
+}
+
+func (c *actorConfig) withProxy(ctx context.Context, id string, send func(string, <-chan struct{}) (agentguest.Response, error)) (agentguest.Response, error) {
 	var empty agentguest.Response
 	pctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -156,7 +166,7 @@ func (c *actorConfig) run(ctx context.Context, id string, input agentguest.Reque
 				if !found || len(port) > 5 || port == "" || strings.Trim(port, "0123456789") != "" {
 					return empty, errors.New("actor proxy did not bind a loopback port")
 				}
-				return exchange(ctx, "http://127.0.0.1:"+port, input, done)
+				return send("http://127.0.0.1:"+port, done)
 			}
 		case <-bindTimer.C:
 			slog.Warn("actor proxy bind timed out", "actor", id, "stderr", strings.ToValidUTF8(string(errTail.bytes), "?"))
@@ -168,6 +178,14 @@ func (c *actorConfig) run(ctx context.Context, id string, input agentguest.Reque
 }
 
 func exchange(ctx context.Context, base string, input agentguest.Request, done <-chan struct{}) (agentguest.Response, error) {
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return agentguest.Response{}, err
+	}
+	return postToGuest(ctx, base, done, "/run", "application/json", bytes.NewReader(raw), input.Binding)
+}
+
+func postToGuest(ctx context.Context, base string, done <-chan struct{}, endpoint, contentType string, body io.Reader, binding agentguest.Binding) (agentguest.Response, error) {
 	var out agentguest.Response
 	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	// An actor resumes lazily on first access. Retry only readiness. The
@@ -194,15 +212,11 @@ func exchange(ctx context.Context, base string, input agentguest.Request, done <
 		case <-time.After(350 * time.Millisecond):
 		}
 	}
-	raw, err := json.Marshal(input)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+endpoint, body)
 	if err != nil {
 		return out, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/run", bytes.NewReader(raw))
-	if err != nil {
-		return out, err
-	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	resp, err := client.Do(req)
 	if err != nil {
 		return out, errors.New("actor request interrupted")
@@ -216,7 +230,7 @@ func exchange(ctx context.Context, base string, input agentguest.Request, done <
 		Output    string            `json:"output"`
 		Truncated bool              `json:"truncated"`
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, agentguest.MaxPayload)).Decode(&reply) != nil || reply.Binding != input.Binding || reply.ExitCode == nil || len(reply.Output) > agentguest.MaxOutput {
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, agentguest.MaxPayload)).Decode(&reply) != nil || reply.Binding != binding || reply.ExitCode == nil || len(reply.Output) > agentguest.MaxOutput {
 		return out, errors.New("invalid or incomplete actor reply")
 	}
 	return agentguest.Response{Binding: reply.Binding, TreeSHA: reply.TreeSHA, Files: reply.Files, ExitCode: *reply.ExitCode, Output: reply.Output, Truncated: reply.Truncated}, nil
