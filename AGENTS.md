@@ -332,7 +332,9 @@ authority that are NOT seeded: `substrate.reamde.dev/health` (sleep, workout,
 medication, medicationschedule, `health/*` metrics; requires `routines`), `…/labs` (lab reports and results, `labs/*` metrics,
 `convertlab`; requires `health`), `…/environment` (`environment/*`
 metrics) and `…/clinical` (the medical record as FHIR-shaped kinds; requires
-`labs`, decision 0193). Two more catalogues carry no metrics: `…/routines`
+`labs`, decision 0193). Three more catalogues carry no metrics: `…/banking` (`institution`,
+`account`, `balance`, `transaction` and `counterparty`; kinds only, requires
+nothing, and `providers.substrate.reamde.dev/synci` requires it), `…/routines`
 (the `series` and `occurrencelog` traits, `routine` and `routinelog`; traits and
 kinds only, and `health` requires it for its `medicationschedule`) and
 `…/today` (a day planner's own kinds, `fade`, `prepare` and `stampurgent`,

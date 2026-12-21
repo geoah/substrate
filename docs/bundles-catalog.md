@@ -1,26 +1,26 @@
 # Bundles catalog
 
-The catalog in the binary serves twenty-seven bundles, in the two sorts
+The catalog in the binary serves twenty-nine bundles, in the two sorts
 [decision record 0048](decisions/0048-providers-are-published-samples-are-copied.md)
-draws: seventeen published packages (eleven providers and six well-known
+draws: nineteen published packages (twelve providers and seven well-known
 catalogues) and ten samples. `keptBy` says only who keeps a package; each
 entry also says whether it is a provider, what it brings and which provider
 an add-on extends
 ([0238](decisions/0238-the-catalog-tier-says-who-keeps-a-package-and-what-it-is-for-is-read-from-its-declarations.md),
 [0258](decisions/0258-one-catalog-route-adds-a-package-and-keptby-says-who-keeps-it.md)),
 so the console lists the providers on Providers and offers the catalogues as
-standard collections under Add a collection. This page covers the eleven
+standard collections under Add a collection. This page covers the twelve
 providers and four of the samples; the catalogues (`health`, `labs`, `environment`,
-`clinical`, `routines` and `today`, under `substrate.reamde.dev`,
+`clinical`, `routines`, `today` and `banking`, under `substrate.reamde.dev`,
 [0192](decisions/0192-observations-is-seeded-and-the-well-known-catalogues-are-first-party-packages.md),
 [0193](decisions/0193-the-clinical-record-is-a-first-party-catalogue-shaped-on-fhir.md))
 and the vocabulary samples (`people`, `tasks`, `calendar`, `messaging` and
 `scheduling`) are in [built-in kinds](builtin-kinds.md).
 
-**Eleven providers**: Google, GitHub, Linear, WHOOP, Notion, Beeper, Slack,
-Slack live events, Apple, Apple Health and Firecrawl. Each is a package its
+**Twelve providers**: Google, GitHub, Linear, WHOOP, Synci, Notion, Beeper,
+Slack, Slack live events, Apple, Apple Health and Firecrawl. Each is a package its
 publisher owns, installed under `providers.substrate.reamde.dev` and upgraded
-there. Seven sync from the provider into the repository. Firecrawl syncs
+there. Eight sync from the provider into the repository. Firecrawl syncs
 nothing: its two functions are tools an agent calls. Slack live events applies
 Slack's pushed events to the Slack bundle's rows and needs that bundle
 ([0168](decisions/0168-a-provider-s-live-events-ship-as-an-opt-in-bundle-that-requires-it.md)).
@@ -29,7 +29,8 @@ ships no function. Apple Health has no API to read, so its provider receives
 what the Health Auto Export app on the phone sends to a webhook. WHOOP and
 Apple Health each also ship an adapter that turns their mirror rows into
 [observations](observations.md#the-adapters), and require the `health`
-catalogue it writes, which adding either adds first. Three also
+catalogue it writes, which adding either adds first. Synci does the same with
+the `banking` catalogue. Three also
 ship one write each, a function
 nothing fires on its own: Slack's `postmessage`, Beeper's `sendmessage` and
 GitHub's `submitreview`. A write sends one request with the credential the
@@ -1205,6 +1206,43 @@ function's output and not written: a sleep's `sleepNeeded`,
 `totalNoDataTimeMilli` and `sleepCycleCount`, and a workout's
 `percentRecorded` and `altitudeChangeMeter`. A cycle's `step_count` never
 reaches the mirror.
+
+## Synci
+
+Package `providers.substrate.reamde.dev/synci`. It mirrors a person's bank
+connections, accounts, balances and transactions from
+[Synci](https://synci.io), which reaches UK and European banks through open
+banking, and writes them into the
+[`banking` catalogue](builtin-kinds.md#substratereamdedevbanking-a-well-known-catalogue),
+which adding it adds first. Read only: nothing here moves money or writes to a
+bank.
+
+- **Kinds (6)**: `config` (the Synci credentials), `account` (one Synci user,
+  and every cursor in the closure), and the mirrors `connection`,
+  `financialaccount`, `balance` and `transaction`.
+- **Functions (4)**: `synciportal` registers the person with Synci and answers
+  a link to its hosted page for connecting a bank, good once and for ten
+  minutes; `syncisync` walks the enabled streams a page at a time, reading
+  each account whole until Synci holds its full history;
+  `synciwebhook` queues a sync when Synci says something changed; `adaptsynci`
+  writes one mirror row into `banking`.
+- **Triggers (5)**: `synci-on-connect`, `synci-on-request` and
+  `synci-scheduled` fire `syncisync`, `synci-to-banking` fires `adaptsynci`,
+  and `synci-webhook` is the webhook endpoint. It ships off: the scheduled
+  sync reads everything without it, and Synci signs no timestamp, so a server
+  with [required webhook authentication](operations.md#webhook-authentication)
+  refuses to enable it. Its signing secret is a record the owner adds,
+  `webhooks/synci`, which no function is handed.
+- **Mappings**: none shipped.
+
+`fullSyncRequestedAt` on the `account` reads every account again from the start
+of its backfill depth. The credentials are either a Synci Managed App's `clientId` and
+`clientSecret`, or a personal access token in `apiToken`. They go only to
+`https://api.synci.io` or a loopback host, through an opener that refuses
+redirects. The
+[bundle's README](../kinds/providers.substrate.reamde.dev/synci/README.md)
+says how to set up either, what a sync reads and deletes, how the walk meets
+Synci's limits and how a transaction finds its counterparty or its other side.
 
 ## Notion
 

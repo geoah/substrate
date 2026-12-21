@@ -106,6 +106,7 @@ def _load_body(name):
 GOOGLE_API = _load_module("google_api")
 WHOOP_MIRROR = _load_module("whoop_mirror")
 FIRECRAWL_API = _load_module("firecrawl_api")
+SYNCI_API = _load_module("synci_api")
 
 BODIES = {
     name: _load_body(name)
@@ -195,6 +196,11 @@ class ProviderOriginPinningTest(unittest.TestCase):
             with self.subTest(provider="firecrawl", bad=bad), self.assertRaises(ValueError):
                 FIRECRAWL_API.origin({"apiKey": "k", "baseUrl": bad})
 
+        self.assertEqual(SYNCI_API.resolve_base({"apiBase": "http://127.0.0.1:8080"}), "http://127.0.0.1:8080")
+        for bad in self.bad_urls():
+            with self.subTest(provider="synci", bad=bad), self.assertRaises(ValueError):
+                SYNCI_API.resolve_base({"apiBase": bad})
+
     def test_google_api_and_sync_bodies(self):
         for bad in self.bad_urls():
             with self.subTest(google="api", bad=bad):
@@ -221,6 +227,7 @@ class ProviderOriginPinningTest(unittest.TestCase):
 
     def test_all_urllib_openers_refuse_non_http_schemes(self):
         self.assert_opener_refuses_non_http(FIRECRAWL_API._OPENER)
+        self.assert_opener_refuses_non_http(SYNCI_API._OPENER)
         for name in (
             "sendmessage",
             "submitreview",

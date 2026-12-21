@@ -1,0 +1,48 @@
+# Who is on the other side of a transaction: one merchant, organisation or
+# person, however many ways a bank spells it. A provider creates one per
+# name, and per account number where the bank gives the other side's: one
+# account may collect for several payees, and two records of one party can be
+# merged while one record of two cannot be split. It adds each raw spelling to
+# `aliases` and never rewrites a row that exists, so the owner's name and
+# contact stay. `contact` is how
+# counterparties group: Acme Video and Acme Music both name the owner's Acme
+# contact.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/banking/counterparty
+data:
+  authority: substrate.reamde.dev
+  package: banking
+  description: >-
+    A merchant, organisation or person money is paid to or received from:
+    the name it is shown by, the ways banks spell it and the contact it is.
+  purpose: primary
+  names:
+    singular: counterparty
+  label:
+    singular: Counterparty
+    plural: Counterparties
+  displayTemplate: "{name}"
+  properties:
+    name:
+      type: string
+      required: true
+      displayName: Name
+      description: the name it is shown by, such as Acme Video
+    aliases:
+      type: string
+      repeated: true
+      displayName: Bank spellings
+      description: the raw statement lines and names banks have used for it,
+        such as ACME*VIDEO LONDON GBR
+    merchantCategoryCode:
+      type: string
+      displayName: MCC
+      description: the ISO 18245 merchant category code its card payments
+        carry, when it is a merchant
+    contact:
+      type: reference
+      kind: substrate.reamde.dev/core/contact
+      displayName: Contact
+      description: the person or organisation this is, such as the Acme contact
+        for Acme Video
