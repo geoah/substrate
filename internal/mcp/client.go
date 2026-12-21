@@ -155,6 +155,18 @@ func NormalizeTransport(t string) string {
 // forbidden literals before making a request. The dial gate checks every
 // resolved address again. Never quote a URL that may contain credentials.
 func ValidateRemoteURL(rawURL string) (*url.URL, error) {
+	return validateURL(rawURL, false)
+}
+
+// ValidateServerURL is ValidateRemoteURL for the MCP server's own address,
+// which only egress.DirectTransport dials and no browser opens. Where the
+// operator allows addresses, it also takes a plain HTTP name, as a server on
+// a home network has: the dial refuses it unless it resolves to one of them.
+func ValidateServerURL(rawURL string) (*url.URL, error) {
+	return validateURL(rawURL, true)
+}
+
+func validateURL(rawURL string, server bool) (*url.URL, error) {
 	if len(rawURL) > 8192 || strings.ContainsAny(rawURL, " \\#") {
 		return nil, errors.New("mcp client: invalid URL")
 	}
@@ -176,8 +188,12 @@ func ValidateRemoteURL(rawURL string) (*url.URL, error) {
 	local := host == "localhost" || strings.HasSuffix(host, ".localhost")
 	if u.Scheme == "http" || local || (addr.IsValid() && egress.Blocked(addr)) {
 		// Plain HTTP is an exception for explicit addresses. A DNS answer
-		// checked here could change to a public IP at the dial.
+		// checked here could change to a public IP at the dial, so a name
+		// passes only where the dial itself holds it to the allowlist.
 		allow, _ := egress.ParseAllow(os.Getenv(egress.AllowVar))
+		if server && !addr.IsValid() && host != "localhost" && len(allow) > 0 {
+			return u, nil
+		}
 		for _, p := range allow {
 			if p.Contains(addr.Unmap()) || (host == "localhost" &&
 				(p.Contains(netip.MustParseAddr("127.0.0.1")) || p.Contains(netip.IPv6Loopback()))) {
@@ -228,7 +244,7 @@ func newSecretReplacer(cfg ClientConfig) *strings.Replacer {
 
 // NewClient constructs a remote MCP client validating URL, egress, redirects, and secret scrubbing.
 func NewClient(cfg ClientConfig) (*Client, error) {
-	u, err := ValidateRemoteURL(cfg.URL)
+	u, err := ValidateServerURL(cfg.URL)
 	if err != nil {
 		return nil, err
 	}
@@ -248,9 +264,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		rt = cfg.HTTPClient.Transport
 	}
 	if rt == nil {
-		tr := egress.Transport()
-		tr.Proxy = nil // The dial gate must see the destination itself.
-		rt = tr
+		rt = egress.DirectTransport()
 	}
 	return &Client{
 		cfg:             cfg,
@@ -922,7 +936,7 @@ func (c *Client) openSSE(ctx context.Context) (*sseSession, error) {
 		cancel()
 		return nil, errors.New("mcp client: refusing cross-origin sse endpoint")
 	}
-	if _, err := ValidateRemoteURL(resolved.String()); err != nil {
+	if _, err := ValidateServerURL(resolved.String()); err != nil {
 		cancel()
 		return nil, err
 	}
