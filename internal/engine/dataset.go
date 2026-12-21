@@ -297,7 +297,7 @@ type dataset struct {
 	skipThreadTitles bool
 	// agentWriteTimeout and agentRowWrite are set only by tests, before any
 	// loop runs: the budget of a detached chat turn's own writes (zero is
-	// agentSettleTimeout), and a hook every agent message row passes
+	// the production budget), and a hook every agent message row passes
 	// through before it is written, so a test can hold one.
 	agentWriteTimeout time.Duration
 	agentRowWrite     func(ctx context.Context, props map[string]any) error
@@ -306,7 +306,7 @@ type dataset struct {
 	// (agentqueue.go readQueuedRow).
 	queuedRowRead func(ctx context.Context, id string) (*erow, error)
 	// failedSettleTimeout is set only by tests: the budget of the settle
-	// after a failed write (zero is agentFailedSettleTimeout).
+	// after a failed write (zero is agentChatWriteTimeout).
 	failedSettleTimeout time.Duration
 	// spoolCopy pairs a copy of the webhook spool with the snapshot read
 	// after it: the archive pass and an export share it from before they
@@ -938,6 +938,8 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 	// outlives the request that scheduled it. Rollback after Commit reports
 	// sql.ErrTxDone and changes nothing. It runs before wc.release, so the
 	// transaction ends here and not in database/sql's answer to the cancel.
+	var timing changelogTiming
+	defer timing.report(ds.svc.log, ds.scope.Repository)
 	defer func() { _ = tx.Rollback() }()
 	_, scoped := substrate.ScopesFrom(ctx)
 	t := &txn{
@@ -955,9 +957,11 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 	// record lock, while waiting for the changelog that another writer holds
 	// while waiting for that row. A transaction that appends nothing and must
 	// not wait here uses inRawTx.
+	timing.waiting = time.Now()
 	if err := t.lockKey(changelogLockKey); err != nil {
 		return err
 	}
+	timing.acquired = time.Now()
 	pass()
 	t.seqLocked = true
 	if err := fn(t); err != nil {
@@ -1023,6 +1027,11 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 		ds.svc.tokens.fence(repository)
 	}
 	err = ds.commit(tx, t)
+	// Stop timing before signaling observers or running post-commit hooks.
+	// A refusal before COMMIT still holds the lock until deferred rollback.
+	if t.commitSent {
+		timing.finished = time.Now()
+	}
 	if errors.Is(err, substrate.ErrWriteInDoubt) {
 		ds.commitDoubted()
 	}

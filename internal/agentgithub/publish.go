@@ -41,11 +41,18 @@ type pull struct {
 
 type publication struct {
 	branch, parent, tree string
+	mergeParent          string
 	directory, baseTree  string
 }
 
 func (p publication) matches(got commit) bool {
-	return got.Tree.SHA == p.tree && len(got.Parents) == 1 && got.Parents[0].SHA == p.parent
+	if got.Tree.SHA != p.tree || len(got.Parents) == 0 || got.Parents[0].SHA != p.parent {
+		return false
+	}
+	if p.mergeParent != "" {
+		return len(got.Parents) == 2 && got.Parents[1].SHA == p.mergeParent
+	}
+	return len(got.Parents) == 1
 }
 
 // Publish creates one new branch and pull request for an approved change.
@@ -78,7 +85,7 @@ func (c *Client) UpdatePullRequest(ctx context.Context, taskID, baseSHA, expecte
 		old, had := before[name]
 		return had && slices.Equal(old.Data, f.Data), hex.EncodeToString(objectID("blob", f.Data))
 	})
-	return c.updateBranchTree(ctx, taskID, baseSHA, expectedHead, "", "", afterTree, "", entries, message)
+	return c.updateBranchTree(ctx, taskID, baseSHA, expectedHead, "", "", afterTree, "", entries, message, nil)
 }
 
 func blobTreeSpecs(after Files, match func(string, File) (bool, string)) []treeSpec {
@@ -238,7 +245,7 @@ func (c *Client) findPull(ctx context.Context, p publication) (PullRequest, erro
 	return c.result(p, got)
 }
 
-func (c *Client) updateBranchTree(ctx context.Context, taskID, baseSHA, expectedHead, directory, baseTree, rootAfter, subtreeSHA string, specs []treeSpec, message string) (PullRequest, error) {
+func (c *Client) updateBranchTree(ctx context.Context, taskID, baseSHA, expectedHead, directory, baseTree, rootAfter, subtreeSHA string, specs []treeSpec, message string, update *BaseUpdate) (PullRequest, error) {
 	branchName := "substrate/" + taskID
 	pr, err := c.lookupTaskPull(ctx, branchName)
 	if err != nil {
@@ -248,13 +255,22 @@ func (c *Client) updateBranchTree(ctx context.Context, taskID, baseSHA, expected
 		!strings.EqualFold(pr.Head.Repo.FullName, c.repository) || !strings.EqualFold(pr.Base.Repo.FullName, c.repository) {
 		return PullRequest{}, errors.New("no open matching pull request to update")
 	}
+	want := publication{tree: rootAfter, parent: expectedHead}
+	parents := []string{expectedHead}
+	if update != nil {
+		if update.Number != pr.Number || update.Head != expectedHead {
+			return PullRequest{}, errors.New("pull request differs from the reviewed base update")
+		}
+		want.mergeParent = baseSHA
+		parents = append(parents, baseSHA)
+	}
 	head, err := c.branch(ctx, branchName)
 	if err != nil {
 		return PullRequest{}, err
 	}
 	if head != expectedHead {
 		got, err := c.getCommit(ctx, head)
-		if err == nil && got.Tree.SHA == rootAfter && len(got.Parents) == 1 && got.Parents[0].SHA == expectedHead {
+		if err == nil && want.matches(got) {
 			if pr.Head.SHA == head {
 				return c.result(publication{branch: branchName}, pr)
 			}
@@ -270,7 +286,13 @@ func (c *Client) updateBranchTree(ctx context.Context, taskID, baseSHA, expected
 	if err := c.checkBase(ctx, baseSHA); err != nil {
 		return PullRequest{}, err
 	}
-	if expectedHead != baseSHA {
+	if update != nil {
+		// Only advance a known task branch and a fast-forwarded base. The
+		// reviewed tree is built from the new base, never the old PR tree.
+		if pr.Head.SHA != expectedHead || c.requireAncestor(ctx, update.PreviousBase, expectedHead) != nil || c.requireAncestor(ctx, update.PreviousBase, baseSHA) != nil {
+			return PullRequest{}, errors.New("pull request or base history changed since the reviewed checkout")
+		}
+	} else if expectedHead != baseSHA {
 		if err := c.requireAncestor(ctx, baseSHA, expectedHead); err != nil {
 			return PullRequest{}, errors.New("existing PR branch has unexpected ancestry")
 		}
@@ -279,7 +301,7 @@ func (c *Client) updateBranchTree(ctx context.Context, taskID, baseSHA, expected
 	if err != nil {
 		return PullRequest{}, err
 	}
-	if expectedCommit.Tree.SHA == rootAfter {
+	if update == nil && expectedCommit.Tree.SHA == rootAfter {
 		return PullRequest{}, errors.New("no new changes relative to the current pull request commit")
 	}
 	treeSHA, err := c.buildGitHubTree(ctx, directory, baseTree, subtreeSHA, specs)
@@ -290,11 +312,11 @@ func (c *Client) updateBranchTree(ctx context.Context, taskID, baseSHA, expected
 		return PullRequest{}, errors.New("GitHub created a tree that differs from the reviewed change")
 	}
 	var got commit
-	input := map[string]any{"message": message, "tree": rootAfter, "parents": []string{expectedHead}}
+	input := map[string]any{"message": message, "tree": rootAfter, "parents": parents}
 	if err := c.request(ctx, "/git/commits", input, &got); err != nil {
 		return PullRequest{}, err
 	}
-	if !commitID.MatchString(got.SHA) || got.Tree.SHA != rootAfter || len(got.Parents) != 1 || got.Parents[0].SHA != expectedHead {
+	if !commitID.MatchString(got.SHA) || !want.matches(got) {
 		return PullRequest{}, errors.New("GitHub created an unexpected commit")
 	}
 	if err := c.checkBase(ctx, baseSHA); err != nil {

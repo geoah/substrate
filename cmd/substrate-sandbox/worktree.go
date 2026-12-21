@@ -416,7 +416,7 @@ func (s *workspaceStore) worktreeRemove(scope string) error {
 	}
 	s.gitMu.Lock()
 	defer s.gitMu.Unlock()
-	return s.removeWorktreeLocked(scope, s.worktreePath(scope))
+	return errors.Join(s.removeWorktreeLocked(scope, s.worktreePath(scope)), s.removeWorktreeLocked(scope+alternateSuffix, s.worktreePath(scope+alternateSuffix)))
 }
 
 func (s *workspaceStore) removeWorktreeLocked(scope, wtDir string) error {
@@ -709,7 +709,7 @@ func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *work
 	if dir := s.config.editableDirectory(); dir != "" && !strings.HasPrefix(a.Path, dir+"/") {
 		return errors.New("edit outside configured directory")
 	}
-	root, err := os.OpenRoot(s.worktreePath(scope))
+	root, err := os.OpenRoot(s.worktreePath(w.slot(scope)))
 	if err != nil {
 		return errors.New("worktree unavailable")
 	}
@@ -794,32 +794,39 @@ func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *work
 		}
 		changed = !exists || !bytes.Equal(prevData, next) || (existing.Mode()&0o111 != 0) != (mode&0o111 != 0)
 		if !exists {
-			if err := checkNewWorktreePath(ctx, s.worktreePath(scope), a.Path); err != nil {
+			if err := checkNewWorktreePath(ctx, s.worktreePath(w.slot(scope)), a.Path); err != nil {
 				return err
 			}
 		}
 		if err := beginEdit(); err != nil {
 			return err
 		}
-		if parent := path.Dir(a.Path); parent != "." {
-			if err := root.MkdirAll(parent, 0o755); err != nil {
-				return errors.New("cannot create parent directory")
-			}
-		}
-		f, err := root.OpenFile(a.Path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
-		if err != nil {
-			return errors.New("cannot write file")
-		}
-		_, werr := f.Write(next)
-		cerr := f.Chmod(mode)
-		ferr := f.Close()
-		if werr != nil || cerr != nil || ferr != nil {
-			return errors.New("cannot commit edited file")
+		if err := writeWorktreeFile(root, a.Path, next, mode); err != nil {
+			return err
 		}
 	}
 	w.Phase = "edited"
 	if changed {
 		s.renewDraft(w)
+	}
+	return nil
+}
+
+func writeWorktreeFile(root *os.Root, name string, next []byte, mode fs.FileMode) error {
+	if parent := path.Dir(name); parent != "." {
+		if err := root.MkdirAll(parent, 0o755); err != nil {
+			return errors.New("cannot create parent directory")
+		}
+	}
+	f, err := root.OpenFile(name, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+	if err != nil {
+		return errors.New("cannot write file")
+	}
+	_, werr := f.Write(next)
+	cerr := f.Chmod(mode)
+	ferr := f.Close()
+	if werr != nil || cerr != nil || ferr != nil {
+		return errors.New("cannot commit edited file")
 	}
 	return nil
 }
@@ -847,7 +854,8 @@ func checkNewWorktreePath(ctx context.Context, wtDir, name string) error {
 // Bind verification to the pinned tree, contents, modes and deletions.
 // Checkpoints and diagnostic commands may advance the revision independently.
 func worktreeDigest(d agentgithub.Delta) string {
-	d.Revision, d.Verified, d.OutputDigest = 0, false, ""
+	// A receipt clears publication metadata without changing the checked files.
+	d.Revision, d.Verified, d.OutputDigest, d.BaseUpdate = 0, false, "", nil
 	raw, _ := json.Marshal(d)
 	return digest(raw)
 }
@@ -858,7 +866,7 @@ func (s *workspaceStore) checkWorktree(ctx context.Context, scope string, w *wor
 		return result{}, err
 	}
 	proof := worktreeDigest(before)
-	out, err := s.runWorktree(ctx, s.worktreePath(scope), s.config.Check, background)
+	out, err := s.runWorktree(ctx, s.worktreePath(w.slot(scope)), s.config.Check, background)
 	if err != nil || out.ExitCode != 0 {
 		return out, err
 	}
@@ -917,7 +925,7 @@ func worktreeBaseModes(ctx context.Context, wtDir string, w *workspace) (map[str
 }
 
 func (s *workspaceStore) worktreeDelta(ctx context.Context, scope string, w *workspace) (agentgithub.Delta, error) {
-	wtDir := s.worktreePath(scope)
+	wtDir := s.worktreePath(w.slot(scope))
 	mirror := s.config.Worktree.Mirror
 	dir := s.config.editableDirectory()
 	d := agentgithub.Delta{
@@ -929,6 +937,7 @@ func (s *workspaceStore) worktreeDelta(ctx context.Context, scope string, w *wor
 		Verified:        w.Verified,
 		OutputDigest:    w.OutputDigest,
 		OriginalTreeSHA: w.RootTreeSHA,
+		BaseUpdate:      w.BaseUpdate,
 	}
 
 	modes, err := worktreeBaseModes(ctx, wtDir, w)

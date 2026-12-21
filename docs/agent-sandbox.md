@@ -456,9 +456,28 @@ branch or opening a PR. Even a fast-forward requires a fresh checkout,
 tests and approval. GitHub can move between requests. If it does, inspect
 the task branch and PR before proceeding.
 
+On a worktree with `fetchBeforeOpen`, keep the same task if the base
+advances. Read `workspace_status`, then call `workspace_edit` with only
+`task`, `revision` and `refreshBase` set to the SHA returned by
+`workspace_preflight`. Resolve any pending publication first. The worker
+stages a second checkout, carries over edits where upstream is unchanged,
+and skips changes already applied upstream. If staging fails, the original
+draft is still available. A successful refresh consumes one edit, clears
+verification and leaves the remaining budgets and expiry in place.
+
+For every path in `conflicts`, compare the earlier patch
+(`workspace_diff` with `previous=true`) with the upstream file
+(`workspace_read`). Use `workspace_edit` to resolve it or explicitly
+choose upstream with `path` and `keepBase=true`. Checks remain blocked
+until all paths have a decision. Run `workspace_check`, inspect the
+current diff and request fresh approval. For an existing open PR, the
+review includes its number, prior head and old and new base commits.
+The broker appends a merge commit to that same branch without force.
+A rewritten base or unexpected branch head stops the update.
+
 An interrupted publication freezes the draft. Read status and use
 `workspace_ci` to reconcile the original request. The broker verifies
-the single parent and tested tree against the frozen delta. A different
+the exact parents and tested tree against the frozen delta. A different
 head or patch leaves the draft frozen. Older pending attempts without a
 digest support inspection only through CI. Reconcile with the original
 approved request and check the remote state before any further action.

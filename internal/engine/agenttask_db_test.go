@@ -343,3 +343,69 @@ func TestMossPlanningSkillsAndHelpers(t *testing.T) {
 		t.Fatal("parent did not receive the review")
 	}
 }
+
+// In read mode each plan mutation is held. The next model call after an
+// approval must see the committed plan, even if the previous call returned
+// only the request for approval. A completed plan drops out of active context.
+func TestPlanAcrossTwoApprovalResumes(t *testing.T) {
+	t.Parallel()
+	ds, fake := openThreadTaskDataset(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	plan := func(args string) fakeTurn { return fakeTurn{calls: []fakeCall{{"threadtask", args}}} }
+	fake.script("cbuyer",
+		plan(`{"op":"plan","name":"menu","goal":"Plan dinner","steps":[{"label":"Choose a dish","status":"working","detail":"Look at the pantry"}]}`),
+		fakeTurn{content: "Waiting for the first approval."},
+		plan(`{"op":"plan","name":"menu","steps":[{"label":"Choose a dish","status":"done","evidence":"Picked pasta"}]}`),
+		fakeTurn{content: "Waiting for the second approval."},
+		fakeTurn{content: "Dinner is planned."},
+	)
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, shopPackage+"/buyer", substrate.ChatInput{Message: "Plan dinner", Autonomy: "read"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approve := func(reply string) {
+		t.Helper()
+		var pending *erow
+		for _, a := range approvalsOf(t, ds, res.Thread) {
+			if a.States[propApprovalState] == approvalPending {
+				if pending != nil {
+					t.Fatal("duplicate pending approval")
+				}
+				pending = a
+			}
+		}
+		if pending == nil {
+			t.Fatal("missing approval")
+		}
+		if err := decideApproval(t, ds, substrate.ActorPerson, pending.ID, approvalApproved); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, reply, func() bool {
+			_, props := threadStatusOf(t, ds, res.Thread)
+			return props[propThreadLastReply] == reply
+		})
+	}
+	approve("Waiting for the second approval.")
+	rows, err := ds.liveRowsOf(ctx, vocabulary.KindLLMTask)
+	if err != nil || len(rows) != 1 || rows[0].Props["phase"] != "active" {
+		t.Fatalf("first approval: %v %v", rows, err)
+	}
+	id := rows[0].ID
+	approve("Dinner is planned.")
+	rows, err = ds.liveRowsOf(ctx, vocabulary.KindLLMTask)
+	if err != nil || len(rows) != 1 || rows[0].ID != id || rows[0].Props["phase"] != "completed" || !strings.Contains(toolJSON(rows[0].Props["steps"]), "Picked pasta") {
+		t.Fatalf("second approval: %v %v", rows, err)
+	}
+	reqs := fake.requestsOf("cbuyer")
+	if len(reqs) != 5 || !requestCarries(reqs[2], eventApprovalDecided) || !requestCarries(reqs[4], eventApprovalDecided) {
+		t.Fatalf("missing approval outcomes in %d requests", len(reqs))
+	}
+	system := func(i int) string {
+		msg := reqs[i]["messages"].([]any)[0].(map[string]any)
+		content, _ := msg["content"].(string)
+		return content
+	}
+	if !strings.Contains(system(2), "<current_conversation_plans>\n") || !strings.Contains(system(2), "Look at the pantry") || strings.Contains(system(4), "<current_conversation_plans>\n") {
+		t.Fatal("wrong active plan snapshot on resume")
+	}
+}

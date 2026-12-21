@@ -29,6 +29,24 @@ const SAMPLE = [
 ].join("\n")
 
 describe("WorkspaceDiffViewer", () => {
+  it("shows the existing PR, head and both bases for a reviewed merge", () => {
+    const base = "1234567890abcdef1234567890abcdef12345678"
+    const update = `Update PR #23 at ${"c".repeat(40)}, merging base ${base} (previous base ${"d".repeat(40)})`
+    const raw = SAMPLE.replace("\n\nFile", `\n${update}\n\nFile`)
+    const review = parseWorkspaceReview(raw)!
+    expect(review.baseUpdate?.number).toBe(23)
+    expect(parseWorkspaceReview(SAMPLE)?.baseUpdate).toBeUndefined()
+    expect(
+      parseWorkspaceReview(
+        raw.replace(`merging base ${base}`, `merging base ${"e".repeat(40)}`)
+      )
+    ).toBeNull()
+    render(<WorkspaceDiffViewer review={review} rawReview={raw} />)
+    expect(screen.getByText(/Update PR #23/).textContent).toContain(
+      "Update PR #23 at ccccccccc by merging main from ddddddddd to 123456789"
+    )
+  })
+
   it("shows metadata, PR Markdown preview/raw toggle, layout toggle, expand modal, and escapes HTML", () => {
     const parsed = parseWorkspaceReview(SAMPLE)!
     render(

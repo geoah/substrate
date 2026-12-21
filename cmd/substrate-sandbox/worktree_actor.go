@@ -25,8 +25,9 @@ import (
 // allocation before create so a restart can collect an interrupted check.
 func (s *workspaceStore) execWorktreeActor(ctx context.Context, wtDir, command string, background bool) (result, error) {
 	cfg := s.config.Worktree
-	scope := strings.TrimPrefix(filepath.Base(wtDir), "wt-")
-	if !scopePattern.MatchString(scope) || wtDir != s.worktreePath(scope) {
+	slot := strings.TrimPrefix(filepath.Base(wtDir), "wt-")
+	scope := strings.TrimSuffix(slot, alternateSuffix)
+	if !scopePattern.MatchString(scope) || wtDir != s.worktreePath(slot) {
 		return result{}, errors.New("invalid worktree actor scope")
 	}
 	if s.actorState(scope, nil) != "unassigned" {
@@ -39,7 +40,7 @@ func (s *workspaceStore) execWorktreeActor(ctx context.Context, wtDir, command s
 	// unrelated, untracked or ignored local files (including credentials).
 	raw, err := s.disk.ReadFile(scope + ".task")
 	var w workspace
-	if err != nil || json.Unmarshal(raw, &w) != nil || w.Project != s.projectID() || !commitPattern.MatchString(w.SHA) {
+	if err != nil || json.Unmarshal(raw, &w) != nil || w.Project != s.projectID() || w.slot(scope) != slot || !commitPattern.MatchString(w.SHA) {
 		return result{}, errStale
 	}
 	if _, err := worktreeBaseModes(ctx, wtDir, &w); err != nil {

@@ -1009,3 +1009,98 @@ func TestChecksMovedBaseValidatesLivePullBeforeReportingConflict(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateReviewedBaseAndReconcile(t *testing.T) {
+	t.Parallel()
+	c, a := setup(t)
+	oldBase, newHead := strings.Repeat("7", 40), strings.Repeat("8", 40)
+	files := source()
+	after := source()
+	after["pkg.txt"] = File{Data: []byte("resolved\n")}
+	baseTree, trees := testRawTreeSHA(files)
+	tree, _ := testRawTreeSHA(after)
+	delta, err := (Patch{Repository: repository, Base: "main", SHA: baseSHA, Task: taskID, Revision: 8, Verified: true, OutputDigest: strings.Repeat("f", 64), Original: files, Files: after, OriginalTreeSHA: baseTree}).Delta("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	delta.BaseUpdate = &BaseUpdate{Number: 23, PreviousBase: oldBase, Head: headSHA}
+	review, err := delta.Review()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.after = after
+	live := headSHA
+	parents := []object{{SHA: headSHA}, {SHA: baseSHA}}
+	diverged := true
+	a.fault = func(r *http.Request, key string) (int, any) {
+		switch {
+		case key == "GET /pulls":
+			p := a.pull("open")
+			p.Head.SHA = live
+			return 200, []pull{p}
+		case key == "GET /git/ref/heads/"+branch:
+			return 200, reference{Ref: "refs/heads/" + branch, Object: object{SHA: live, Type: "commit"}}
+		case key == "GET /compare/"+oldBase+"..."+baseSHA && diverged:
+			return 200, map[string]any{"status": "diverged", "behind_by": 1}
+		case key == "GET /compare/"+oldBase+"..."+headSHA || key == "GET /compare/"+oldBase+"..."+baseSHA:
+			return 200, map[string]any{"status": "ahead", "behind_by": 0}
+		case key == "GET /git/commits/"+baseSHA:
+			return 200, commit{SHA: baseSHA, Tree: object{SHA: baseTree}}
+		case key == "GET /git/commits/"+headSHA:
+			return 200, commit{SHA: headSHA, Tree: object{SHA: strings.Repeat("3", 40)}, Parents: []object{{SHA: oldBase}}}
+		case key == "GET /git/commits/"+newHead:
+			return 200, commit{SHA: newHead, Tree: object{SHA: tree}, Parents: parents}
+		case strings.HasPrefix(key, "GET /git/trees/"):
+			sha := strings.TrimPrefix(key, "GET /git/trees/")
+			return 200, map[string]any{"sha": sha, "tree": trees[sha]}
+		case key == "POST /git/trees":
+			return 201, object{SHA: tree}
+		case key == "POST /git/commits":
+			a.checkBody(r, map[string]any{"tree": tree, "message": "Resolve", "parents": []string{headSHA, baseSHA}})
+			return 201, commit{SHA: newHead, Tree: object{SHA: tree}, Parents: parents}
+		case key == "PATCH /git/refs/heads/"+branch:
+			a.checkBody(r, map[string]any{"sha": newHead, "force": false})
+			live = newHead
+			return 0, nil // GitHub accepted it, but the response was lost.
+		}
+		return -1, nil
+	}
+	update := func(head, review string) (PullRequest, error) {
+		return c.UpdateDirectoryDelta(t.Context(), ".", delta, head, review, "Resolve")
+	}
+	if _, err = c.PublishDirectoryDelta(t.Context(), ".", delta, review, "Title", "Body"); err == nil {
+		t.Fatal("created a new PR from a base update")
+	}
+	if _, err = update(headSHA, review); err == nil {
+		t.Fatal("accepted rewritten base")
+	}
+	diverged = false
+	if _, err = update(strings.Repeat("9", 40), review); err == nil {
+		t.Fatal("accepted wrong head")
+	}
+	if _, err = update(headSHA, review+"stale"); err == nil {
+		t.Fatal("accepted stale approval")
+	}
+	if a.counts["POST /git/commits"] != 0 {
+		t.Fatal("wrote before validating history")
+	}
+	for range 2 {
+		got, err := update(headSHA, review)
+		if err != nil || got.Number != 23 || got.Commit != newHead {
+			t.Fatalf("update %+v %v", got, err)
+		}
+	}
+	if a.counts["PATCH /git/refs/heads/"+branch] != 1 || a.counts["POST /git/commits"] != 1 {
+		t.Fatal("duplicate remote write")
+	}
+	if err = c.VerifyPublishedDelta(t.Context(), ".", delta, headSHA, newHead); err != nil {
+		t.Fatal(err)
+	}
+	parents[1].SHA = oldBase
+	if err = c.VerifyPublishedDelta(t.Context(), ".", delta, headSHA, newHead); err == nil {
+		t.Fatal("accepted a different second parent")
+	}
+	if _, err = update(headSHA, review); err == nil {
+		t.Fatal("replayed over an unexpected merge")
+	}
+}

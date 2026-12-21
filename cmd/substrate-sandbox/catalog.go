@@ -130,7 +130,10 @@ func (p project) checkoutCall(body []byte) bool {
 	var msg struct {
 		Method string `json:"method"`
 		Params struct {
-			Name string `json:"name"`
+			Name      string `json:"name"`
+			Arguments struct {
+				RefreshBase string `json:"refreshBase"`
+			} `json:"arguments"`
 		} `json:"params"`
 	}
 	if json.Unmarshal(body, &msg) != nil || msg.Method != "tools/call" {
@@ -139,6 +142,8 @@ func (p project) checkoutCall(body []byte) bool {
 	switch msg.Params.Name {
 	case "workspace_preflight", "workspace_open":
 		return true
+	case "workspace_edit":
+		return commitPattern.MatchString(msg.Params.Arguments.RefreshBase)
 	case "workspace_publish":
 		return p.AllowPullRequests
 	}

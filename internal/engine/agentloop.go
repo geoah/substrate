@@ -106,13 +106,10 @@ func stoppedCall(reason string) string {
 // context its stop and its shutdown do not cancel.
 const agentSettleTimeout = 30 * time.Second
 
-// agentFailedSettleTimeout bounds a detached turn's settle after a failed
-// write or model call (settleAfterFailure). It is longer than
-// agentSettleTimeout because a write usually fails by waiting out its own
-// budget behind a burst of background writes on the changelog lock, and a
-// settle given the same budget queues behind the same burst and fails the
-// same way.
-const agentFailedSettleTimeout = 2 * time.Minute
+// agentChatWriteTimeout also covers the failure settle. A reply can already
+// have streamed, or a tool already have acted, when a long changelog write
+// blocks its record. Wait for that write without replaying the call.
+const agentChatWriteTimeout = 2 * time.Minute
 
 // The two `reason`s of an overbudget thread the deadline ended. The second
 // says the run had its final phase: the nudge is sent and never stored, so
@@ -1592,7 +1589,7 @@ func (l *agentLoop) failWrite(ctx context.Context, err error) error {
 //
 // A detached turn settles on a context of its own: its run context may have
 // ended and a failed write's budget is spent. That settle goes ahead of
-// queued background writers and waits up to agentFailedSettleTimeout,
+// queued background writers and waits up to agentChatWriteTimeout,
 // because the usual cause is a burst of background writes on the changelog
 // lock. A call or a triggered run keeps its settle on its caller's context
 // (decision 0169; 0151 owns what a shutdown leaves of those).
@@ -1602,7 +1599,7 @@ func (l *agentLoop) settleAfterFailure(ctx context.Context, fail turnFailure, re
 	if l.in.stopHub != nil {
 		timeout := l.ds.failedSettleTimeout
 		if timeout <= 0 {
-			timeout = agentFailedSettleTimeout
+			timeout = agentChatWriteTimeout
 		}
 		var cancel context.CancelFunc
 		sctx, cancel = context.WithTimeout(withForegroundWrites(context.WithoutCancel(ctx)), timeout)
@@ -1634,11 +1631,20 @@ func (l *agentLoop) writeContext(ctx context.Context) (context.Context, context.
 	if l.in.stopHub == nil {
 		return ctx, func() {}
 	}
-	timeout := l.ds.agentWriteTimeout
-	if timeout <= 0 {
-		timeout = agentSettleTimeout
+	ctx = context.WithoutCancel(ctx)
+	timeout := agentSettleTimeout
+	// Only the interactive root writes on behalf of a waiting person. Keep
+	// helper runs, automatic resumes and the tools themselves in the queue.
+	if l.in.hub != nil && !l.in.resume {
+		ctx = withForegroundWrites(ctx)
+		// Keep the usual stop/settle grace, but never extend it past the
+		// turn lease just to give a fresh reply the full two minutes.
+		timeout = max(timeout, min(agentChatWriteTimeout, time.Until(l.leaseAt)))
 	}
-	return context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	if l.ds.agentWriteTimeout > 0 {
+		timeout = l.ds.agentWriteTimeout
+	}
+	return context.WithTimeout(ctx, timeout)
 }
 
 // settleContext is the context a run's settle writes on: writeContext, so a
