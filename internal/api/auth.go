@@ -142,22 +142,31 @@ func (h *handler) authenticate(r *http.Request) (ctx context.Context, status int
 	return h.authenticateSecret(r, bearerSecret(r))
 }
 
+// errLookupPaced refuses a token lookup to an address that spent its budget
+// of bad ones.
+var errLookupPaced = errors.New("this address sent too many bad tokens")
+
+// lookUpToken asks the service for the token a bearer names. Where addresses
+// are paced, a lookup holds credit while it runs, concurrent ones included,
+// and only a bad credential spends it.
+func (h *handler) lookUpToken(r *http.Request, secret string) (ds substrate.Dataset, tok substrate.TokenInfo, err error) {
+	if h.authPeerLimits {
+		key := bearerPeerKey + peerIP(r)
+		if !h.bearerRate.reserve(costRequest, key) {
+			return nil, substrate.TokenInfo{}, errLookupPaced
+		}
+		defer func() { h.bearerRate.release(costRequest, key, errors.Is(err, substrate.ErrAuth)) }()
+	}
+	return h.svc.Authenticate(r.Context(), secret)
+}
+
 func (h *handler) authenticateSecret(r *http.Request, secret string) (ctx context.Context, status int, code, msg string, cause error) {
 	if secret == "" {
 		return nil, http.StatusUnauthorized, codeAuth, "missing bearer token", nil
 	}
-	// Reserve before hitting the service, including concurrent lookups.
-	// Only a bad credential spends credit after the service answers.
-	var key string
-	if h.authPeerLimits {
-		key = bearerPeerKey + peerIP(r)
-		if ok, _ := h.bearerRate.allow(costRequest, key); !ok {
-			return nil, http.StatusTooManyRequests, codeRateLimited, "too many authentication attempts", nil
-		}
-	}
-	ds, tok, err := h.svc.Authenticate(r.Context(), secret)
-	if h.authPeerLimits && !errors.Is(err, substrate.ErrAuth) {
-		h.bearerRate.refund(key)
+	ds, tok, err := h.lookUpToken(r, secret)
+	if errors.Is(err, errLookupPaced) {
+		return nil, http.StatusTooManyRequests, codeRateLimited, "too many authentication attempts", nil
 	}
 	if err != nil {
 		// A genuine bad/expired/unknown token is 401. A well-formed token whose

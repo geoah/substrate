@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/geoah/substrate/internal/substrate"
 )
@@ -95,14 +96,141 @@ func TestAuthBodyIsBounded(t *testing.T) {
 	}
 }
 
-func TestRateLimiterMapIsBounded(t *testing.T) {
-	clock := &testClock{}
-	l := newRateLimiter(defaultAuthInterval, clock.now)
-	for i := range 20 * maxLimiterEntries {
-		l.allow(costRequest, fmt.Sprintf("10.0.0.%d|geoah", i))
+// A caller who spent their pace waits it out, however many other keys are
+// charged meanwhile, and a caller who spent nothing is still let in. Every
+// kind of key is held to both, with no global bucket slowing the flood.
+func TestAFloodOfKeysFreesNobodyAndLocksOutNobody(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		prefix string
+		cost   int
+		burst  int
+	}{
+		{"user|", costRequest, 1},
+		{"user|", costPaired, 2},
+		{authPeerKey, costRequest, authPeerBurst},
+		{bearerPeerKey, costRequest, bearerPeerBurst},
+	} {
+		t.Run(fmt.Sprintf("%s%d", tc.prefix, tc.cost), func(t *testing.T) {
+			t.Parallel()
+			clock := &testClock{t: time.Unix(1_700_000_000, 0)}
+			l := newRateLimiter(defaultAuthInterval, clock.now)
+			// Throttled callers: enough that forgetting any share of them shows.
+			const throttled = 200
+			for i := range throttled {
+				for range tc.burst {
+					if ok, _ := l.allow(tc.cost, fmt.Sprintf("%sthrottled-%d", tc.prefix, i)); !ok {
+						t.Fatalf("caller %d was refused inside their own burst", i)
+					}
+				}
+			}
+			// All of it inside the callers' interval.
+			for i := range 10_000 {
+				key := fmt.Sprintf("%sflood-%d", tc.prefix, i)
+				l.spare(tc.cost, key)
+				l.allow(tc.cost, key)
+				if i%1000 == 0 {
+					clock.advance(time.Millisecond)
+				}
+			}
+			for i := range throttled {
+				if ok, wait := l.allow(tc.cost, fmt.Sprintf("%sthrottled-%d", tc.prefix, i)); ok || wait <= 0 {
+					t.Fatalf("the flood freed throttled caller %d", i)
+				}
+			}
+			const newcomers = 1000
+			refused := 0
+			for i := range newcomers {
+				if !l.spare(tc.cost, fmt.Sprintf("%snewcomer-%d", tc.prefix, i)) {
+					refused++
+				}
+			}
+			if refused > newcomers/20 {
+				t.Errorf("the flood locked out %d of %d first-time callers", refused, newcomers)
+			}
+			t.Logf("%d of %d newcomers refused", refused, newcomers)
+			clock.advance(defaultAuthInterval)
+			if ok, wait := l.allow(tc.cost, tc.prefix+"throttled-0"); !ok {
+				t.Errorf("a throttled caller still waits %s after the whole interval", wait)
+			}
+		})
 	}
-	if len(l.buckets) > maxLimiterEntries {
-		t.Fatalf("limiter holds %d entries, want at most %d", len(l.buckets), maxLimiterEntries)
+}
+
+// What a refused or merely asked-about key costs is nothing: it slows no
+// other caller down.
+func TestARefusedRequestSpendsNothing(t *testing.T) {
+	t.Parallel()
+	clock := &testClock{t: time.Unix(1_700_000_000, 0)}
+	l := newRateLimiter(defaultAuthInterval, clock.now)
+	l.allow(costRequest, "spent")
+	before := l.full
+	for i := range 1000 {
+		key := fmt.Sprintf("name-%d", i)
+		if ok, _ := l.allow(costRequest, "spent", key); ok {
+			t.Fatal("a spent key paid")
+		}
+		l.spare(costRequest, key)
+	}
+	if l.full != before {
+		t.Error("a refused request charged a key")
+	}
+}
+
+// A reservation counts against calls running beside it, costs nothing once
+// it is given back, and leaves nothing behind.
+func TestAReservationIsHeldThenChargedOrReturned(t *testing.T) {
+	t.Parallel()
+	clock := &testClock{t: time.Unix(1_700_000_000, 0)}
+	l := newRateLimiter(defaultAuthInterval, clock.now)
+	key := bearerPeerKey + "192.0.2.1"
+	for _, charge := range []bool{false, true} {
+		for i := range bearerPeerBurst {
+			if !l.reserve(costRequest, key) {
+				t.Fatalf("charge %t: reservation %d refused inside the burst", charge, i)
+			}
+		}
+		if l.reserve(costRequest, key) {
+			t.Fatalf("charge %t: one more than the burst ran at once", charge)
+		}
+		for range bearerPeerBurst {
+			l.release(costRequest, key, charge)
+		}
+		if len(l.held) != 0 {
+			t.Fatalf("charge %t: %d finished reservations are kept", charge, len(l.held))
+		}
+	}
+	if l.reserve(costRequest, key) {
+		t.Fatal("a burst of charged lookups left credit")
+	}
+}
+
+// The door under a flood of sign-ins for names nobody has: the throttled
+// name stays throttled for every address, and somebody signing in for the
+// first time from an address of their own still gets through.
+func TestALoginFloodNeitherResetsAThrottledNameNorLocksOutANewcomer(t *testing.T) {
+	t.Parallel()
+	svc := &guardLoginSvc{stubService: &stubService{}}
+	env := newStubEnvOn(t, svc, trustedAuthClients)
+	login := func(client, name string) int {
+		return env.do(t, http.MethodPost, loginPath, "", loginBody(name, "wrong", "000000"), "X-Forwarded-For", client).Code
+	}
+	if got := login("192.0.2.1", "victim.example.com"); got != http.StatusUnauthorized {
+		t.Fatalf("first attempt answered %d", got)
+	}
+	for i := range 10_000 {
+		login("192.0.2.1", fmt.Sprintf("flood%d.example.com", i))
+		if i%100 == 0 {
+			env.clock.advance(10 * time.Millisecond)
+		}
+	}
+	for _, client := range []string{"192.0.2.1", "192.0.2.2"} {
+		if got := login(client, "victim.example.com"); got != http.StatusTooManyRequests {
+			t.Errorf("the throttled name answered %d to %s after the flood, want 429", got, client)
+		}
+	}
+	if got := login("192.0.2.3", "newcomer.example.com"); got != http.StatusUnauthorized {
+		t.Errorf("a first sign-in during the flood answered %d, want it to reach the service", got)
 	}
 }
 
