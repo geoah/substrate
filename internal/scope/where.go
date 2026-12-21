@@ -266,8 +266,8 @@ func storedPath(v any) (string, bool) {
 }
 
 // Conditions are the wheres of the rules that let verb reach records of
-// kind, write including read, each naming kind exactly, with their record
-// paths in the repository's `~` spelling. None for an admin, who reaches
+// kind, write including read, each naming kind exactly. Keep literal strings intact until
+// the property is known to be a reference. None for an admin, who reaches
 // every kind whole; none for a control kind or sign-in material, which no
 // rule with a where reaches; none for a write of an actor or a role, which
 // is the fixed check's.
@@ -285,32 +285,8 @@ func (r Roles) Conditions(verb Verb, kind Kind) []Where {
 				continue
 			}
 			if slices.ContainsFunc(rule.Kinds, func(p string) bool { return r.resolve(p) == kind.Ref }) {
-				out = append(out, r.localized(*rule.Where))
+				out = append(out, *rule.Where)
 			}
-		}
-	}
-	return out
-}
-
-// localized is w with every record path it names in the `~` spelling.
-func (r Roles) localized(w Where) Where {
-	out := Where{IDs: w.IDs}
-	if w.Properties != nil {
-		out.Properties = make(map[string]Cond, len(w.Properties))
-		for name, c := range w.Properties {
-			if s, ok := c.Eq.(string); ok {
-				c.Eq = vocabulary.LocalizeRef(s, r.spellings...)
-			}
-			if c.In != nil {
-				in := slices.Clone(c.In)
-				for i, v := range in {
-					if s, ok := v.(string); ok {
-						in[i] = vocabulary.LocalizeRef(s, r.spellings...)
-					}
-				}
-				c.In = in
-			}
-			out.Properties[name] = c
 		}
 	}
 	return out

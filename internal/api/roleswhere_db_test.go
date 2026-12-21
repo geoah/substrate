@@ -228,6 +228,103 @@ func TestAGuestReachesOnlyTheRecordsTheirWhereMatches(t *testing.T) {
 	wantStatus(t, env.do(t, http.MethodDelete, recordPath(shelfKind, bobs), bob.token, nil), http.StatusOK)
 }
 
+func TestLibraryRulesSelectRecordsByValue(t *testing.T) {
+	t.Parallel()
+	env := newDBEnv(t)
+	libraryKinds(t, env)
+	addPerson(t, env, "admin", scope.RoleAdmin)
+	op := env.svc.(engine.Operator)
+	rules := guestRules()
+	rules = append(rules, substrate.RoleRule{Verbs: []string{"read"}, Kinds: []string{bookKind}, Where: map[string]any{
+		"properties": map[string]any{"library": map[string]any{"eq": libraryKind + "/lib2"}},
+	}})
+	if err := op.PutRole(context.Background(), env.repository, guestRole, "Reader", "", rules); err != nil {
+		t.Fatal(err)
+	}
+	bob := addGuest(t, env, "bob", guestRole)
+	for _, lib := range []string{"lib1", "lib2", "lib3"} {
+		env.put(t, libraryKind, lib, map[string]any{"name": lib})
+		env.put(t, bookKind, lib, map[string]any{"name": lib, "library": libraryKind + "/" + lib})
+	}
+	if got := listIDs(t, env, bookKind, bob.token); !slices.Equal(got, []string{"lib1", "lib2"}) {
+		t.Fatalf("shared books = %v, want both shared libraries", got)
+	}
+	for _, lib := range []string{"lib1", "lib2", "lib3"} {
+		filter := `{"kinds":["` + bookKind + `"],"properties":{"library":{"eq":"` + libraryKind + "/" + lib + `"}}}`
+		rec := env.do(t, http.MethodGet, recordsPath+"?filter="+url.QueryEscape(filter), bob.token, nil)
+		wantStatus(t, rec, http.StatusOK)
+		got := decodeJSON[substrate.Page](t, rec).Records
+		if lib == "lib3" {
+			if len(got) != 0 {
+				t.Errorf("unshared library returned %d books", len(got))
+			}
+		} else if len(got) != 1 || got[0].ID != lib {
+			t.Errorf("expected the book from %s, got %v", lib, got)
+		}
+	}
+
+	// Two conditions per rule must stay paired. A name that looks like a
+	// local path is still literal, while the library is a reference.
+	literal := env.repository + "/library/library/lib1"
+	paired := func(lib, name string) substrate.RoleRule {
+		return substrate.RoleRule{Verbs: []string{"read"}, Kinds: []string{bookKind}, Where: map[string]any{
+			"properties": map[string]any{
+				"library": map[string]any{"eq": env.repository + "/library/library/" + lib},
+				"name":    map[string]any{"eq": name},
+			},
+		}}
+	}
+	rules = []substrate.RoleRule{rules[0], paired("lib1", "lib1"), paired("lib2", literal)}
+	if err := op.PutRole(context.Background(), env.repository, guestRole, "Reader", "", rules); err != nil {
+		t.Fatal(err)
+	}
+	env.put(t, bookKind, "shared", map[string]any{"name": literal, "library": libraryKind + "/lib2"})
+	env.put(t, bookKind, "alias", map[string]any{"name": libraryKind + "/lib1", "library": libraryKind + "/lib2"})
+	env.put(t, bookKind, "crossed", map[string]any{"name": "lib1", "library": libraryKind + "/lib2"})
+	for _, name := range []string{literal, libraryKind + "/lib1", "lib1"} {
+		filter := `{"kinds":["` + bookKind + `"],"properties":{"library":{"eq":"` + libraryKind + `/lib2"},"name":{"eq":"` + name + `"}}}`
+		rec := env.do(t, http.MethodGet, recordsPath+"?filter="+url.QueryEscape(filter), bob.token, nil)
+		wantStatus(t, rec, http.StatusOK)
+		got := decodeJSON[substrate.Page](t, rec).Records
+		if name == literal {
+			if len(got) != 1 || got[0].ID != "shared" {
+				t.Errorf("second rule returned %v, want shared", got)
+			}
+		} else if len(got) != 0 {
+			t.Errorf("unshared name %q returned %v", name, got)
+		}
+	}
+}
+
+func TestReplayHonorsCurrentRoleWhere(t *testing.T) {
+	t.Parallel()
+	env := newDBEnv(t)
+	libraryKinds(t, env)
+	addPerson(t, env, "admin", scope.RoleAdmin)
+	op := env.svc.(engine.Operator)
+	rules := guestRules()
+	save := func() {
+		t.Helper()
+		if err := op.PutRole(context.Background(), env.repository, guestRole, "Guest", "", rules); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	bob := addGuest(t, env, "bob", guestRole)
+	env.put(t, bookKind, "dune", map[string]any{"name": "Dune", "library": libraryKind + "/lib1"})
+	patch := func(status int) {
+		t.Helper()
+		rec := env.do(t, http.MethodPatch, recordPath(bookKind, "dune"), bob.token,
+			map[string]any{"properties": map[string]any{"name": "Dune (1965)"}}, idempotencyHeader, "edit")
+		wantStatus(t, rec, status)
+	}
+	patch(http.StatusOK)
+	patch(http.StatusOK)
+	rules[1].Where = map[string]any{"ids": []any{"other"}}
+	save()
+	patch(http.StatusNotFound)
+}
+
 func TestARoleWhoseWhereItsKindsCannotAnswerIsRefused(t *testing.T) {
 	t.Parallel()
 	env := newDBEnv(t)

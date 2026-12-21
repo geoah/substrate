@@ -40,11 +40,6 @@ func (r recordRule) matches(row *erow) bool {
 	return false
 }
 
-// checkRecordRules holds a write of one record to every where held: the row
-// before the write (nil for a create) and after it (nil for a delete) must
-// each match. A record that did not match before is answered as missing,
-// as the person's reads answer it; a write that would leave it unmatched is
-// refused by a rule.
 // hideUnmatched answers a record a hand's where does not reach as missing,
 // right after the write loads it and before any other check reads it: a
 // version, a state, a tombstone or a taken id would otherwise tell a person
@@ -62,6 +57,7 @@ func (t *txn) hideUnmatched(ty *vocabulary.Kind, ref eref, existing *erow) error
 	return t.checkRecordRules(held, ref, existing, nil)
 }
 
+// Each person's rules must cover both the old and the new row, when present.
 func (t *txn) checkRecordRules(held []recordRule, ref eref, before, after *erow) error {
 	for _, r := range held {
 		if before != nil && !r.matches(before) {

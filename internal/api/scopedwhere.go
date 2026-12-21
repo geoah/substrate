@@ -98,91 +98,157 @@ func (s *scopedDataset) listWhere(ctx context.Context, q substrate.Query) (*subs
 	if err := s.holdReferencedBy(ctx, q.Filter.ReferencedBy, false); err != nil {
 		return nil, err
 	}
-	w, err := s.whereFor(q.Filter, ws)
+	reg, err := s.kinds(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if len(w.IDs) > 0 {
-		ids := w.IDs
-		if len(q.Filter.IDs) > 0 {
-			ids = slices.DeleteFunc(slices.Clone(q.Filter.IDs), func(id string) bool { return !slices.Contains(w.IDs, id) })
-		}
-		if len(ids) == 0 {
-			return noneReached(q)
-		}
-		q.Filter.IDs = ids
-	}
-	props := make(map[string]substrate.Cond, len(q.Filter.Properties)+len(w.Properties))
-	rest := make(map[string]substrate.Cond, len(q.Filter.Properties))
-	for name, c := range q.Filter.Properties {
-		props[name] = c
-		if _, held := w.Properties[name]; !held {
-			rest[name] = c
-		}
-	}
-	spellings := s.inner.Repository().LocalNames()
 	me := ""
 	if id, err := s.personActor(ctx); err != nil {
 		return nil, err
 	} else if id != "" {
 		me = vocabulary.RecordPath(kindActorRow, id)
 	}
+	ws = combineSimpleRules(ws)
+	covered := false
+	for _, w := range ws {
+		if len(ws) > 1 && !namesConditions(q.Filter, w) {
+			continue
+		}
+		covered = true
+		f, ok, err := s.narrowWhere(q.Filter, w, reg[s.local(kind)], me)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		rest := make(map[string]substrate.Cond)
+		for name, c := range f.Properties {
+			if _, held := w.Properties[name]; !held {
+				rest[name] = c
+			}
+		}
+		if err := s.checkReferenceFilters(ctx, f.Kinds, rest); err != nil {
+			return nil, err
+		}
+		q.Filter = f
+		page, err := s.inner.List(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		return s.cutPage(ctx, page)
+	}
+	if covered {
+		return noneReached(q)
+	}
+	return nil, fmt.Errorf("%w: your roles reach %s through several wheres; name the records one of them reaches in the list's filter",
+		substrate.ErrForbidden, kind)
+}
+
+// Combine only alternatives on one field. Combining conditions on two
+// fields independently would admit pairs that no rule grants.
+func combineSimpleRules(ws []scope.Where) []scope.Where {
+	if len(ws) < 2 {
+		return ws
+	}
+	var ids []string
+	var prop string
+	var values []any
+	for _, w := range ws {
+		switch {
+		case len(w.Properties) == 0 && len(values) == 0:
+			ids = append(ids, w.IDs...)
+		case len(w.Properties) == 1 && len(w.IDs) == 0 && len(ids) == 0:
+			for name, c := range w.Properties {
+				if len(values) > 0 && name != prop {
+					return ws
+				}
+				prop = name
+				values = append(values, conditionChoices(c)...)
+			}
+		default:
+			return ws
+		}
+	}
+	if len(ids) > 0 {
+		return []scope.Where{{IDs: ids}}
+	}
+	return []scope.Where{{Properties: map[string]scope.Cond{prop: {In: values}}}}
+}
+
+func conditionChoices(c scope.Cond) []any {
+	if c.In != nil {
+		return c.In
+	}
+	return []any{c.Eq}
+}
+
+func namesConditions(f substrate.Filter, w scope.Where) bool {
+	if len(w.IDs) > 0 && len(f.IDs) == 0 {
+		return false
+	}
+	for name := range w.Properties {
+		if _, named := f.Properties[name]; !named {
+			return false
+		}
+	}
+	return true
+}
+
+// narrowWhere tries one complete rule against the original filter. An empty
+// intersection leaves the caller free to try the next rule.
+func (s *scopedDataset) narrowWhere(f substrate.Filter, w scope.Where, k substrate.KindInfo, me string) (substrate.Filter, bool, error) {
+	if len(w.IDs) > 0 {
+		if len(f.IDs) == 0 {
+			f.IDs = w.IDs
+		} else {
+			f.IDs = slices.DeleteFunc(slices.Clone(f.IDs), func(id string) bool { return !slices.Contains(w.IDs, id) })
+			if len(f.IDs) == 0 {
+				return f, false, nil
+			}
+		}
+	}
+	props := make(map[string]substrate.Cond, len(f.Properties)+len(w.Properties))
+	for name, c := range f.Properties {
+		props[name] = c
+	}
+	spellings := s.inner.Repository().LocalNames()
 	for name, held := range w.Properties {
-		allowed := held.In
-		if allowed == nil {
-			allowed = []any{held.Eq}
+		pin, ref := referenceProperty(k, name)
+		allowed := slices.Clone(conditionChoices(held))
+		if ref {
+			for i, v := range allowed {
+				if path, ok := v.(string); ok {
+					allowed[i] = vocabulary.LocalizeRef(path, spellings...)
+				}
+			}
 		}
 		if asked, named := props[name]; named {
 			values, ok := eqOrIn(asked)
 			if !ok {
-				return nil, fmt.Errorf("%w: your roles hold a list of %s to %s, which the list filters by eq or in alone", substrate.ErrForbidden, kind, name)
+				return f, false, fmt.Errorf("%w: your roles hold a list of %s to %s, which the list filters by eq or in alone", substrate.ErrForbidden, f.Kinds[0], name)
 			}
 			var kept []any
 			for _, v := range values {
-				if v == substrate.FilterMe {
-					v = me
+				if path, ok := v.(string); ok && ref {
+					if path == substrate.FilterMe && pin == kindActorRow {
+						path = me
+					}
+					v = vocabulary.LocalizeRef(path, spellings...)
 				}
-				if slices.ContainsFunc(allowed, func(a any) bool { return sameCondValue(v, a, spellings) }) {
+				if slices.Contains(allowed, v) {
 					kept = append(kept, v)
 				}
 			}
 			if len(kept) == 0 {
-				return noneReached(q)
+				return f, false, nil
 			}
 			allowed = kept
 		}
 		props[name] = substrate.Cond{In: allowed}
 	}
-	if err := s.checkReferenceFilters(ctx, q.Filter.Kinds, rest); err != nil {
-		return nil, err
-	}
-	q.Filter.Properties = props
-	page, err := s.inner.List(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	return s.cutPage(ctx, page)
-}
-
-// whereFor is the one where a list is held to: the only one, or the one
-// whose every condition the list's own filter already names.
-func (s *scopedDataset) whereFor(f substrate.Filter, ws []scope.Where) (scope.Where, error) {
-	if len(ws) == 1 {
-		return ws[0], nil
-	}
-	for _, w := range ws {
-		covered := len(w.IDs) == 0 || len(f.IDs) > 0
-		for name := range w.Properties {
-			if _, named := f.Properties[name]; !named {
-				covered = false
-			}
-		}
-		if covered {
-			return w, nil
-		}
-	}
-	return scope.Where{}, fmt.Errorf("%w: your roles reach %s through several wheres; name the records one of them reaches in the list's filter",
-		substrate.ErrForbidden, f.Kinds[0])
+	f.Properties = props
+	return f, true, nil
 }
 
 // eqOrIn are the values a condition names by eq or in, false for any other
@@ -197,17 +263,6 @@ func eqOrIn(c substrate.Cond) ([]any, bool) {
 		values = append(values, c.Eq)
 	}
 	return values, len(values) > 0
-}
-
-// sameCondValue compares two condition values, a record path in its `~`
-// spelling.
-func sameCondValue(a, b any, spellings []string) bool {
-	as, aok := a.(string)
-	bs, bok := b.(string)
-	if aok && bok {
-		return vocabulary.LocalizeRef(as, spellings...) == vocabulary.LocalizeRef(bs, spellings...)
-	}
-	return a == b
 }
 
 // whereWrites reports whether a person writes records of kind through a

@@ -1211,7 +1211,7 @@ func (s *scopedDataset) Put(ctx context.Context, actor substrate.Actor, in subst
 	if err != nil {
 		return nil, err
 	}
-	return s.cut(ctx, rec)
+	return s.cutWrite(ctx, rec, byWhere)
 }
 
 func (s *scopedDataset) Patch(ctx context.Context, actor substrate.Actor, typ, id string, in substrate.PatchInput) (*substrate.Record, error) {
@@ -1245,7 +1245,7 @@ func (s *scopedDataset) Patch(ctx context.Context, actor substrate.Actor, typ, i
 	if err != nil {
 		return nil, err
 	}
-	return s.cut(ctx, rec)
+	return s.cutWrite(ctx, rec, byWhere)
 }
 
 func (s *scopedDataset) Delete(ctx context.Context, actor substrate.Actor, typ, id string, in substrate.DeleteInput) (*substrate.Record, error) {
@@ -1255,7 +1255,8 @@ func (s *scopedDataset) Delete(ctx context.Context, actor substrate.Actor, typ, 
 	if s.person && typ == vocabulary.CoreKind("token") {
 		return s.inner.Delete(ctx, s.writer(actor), typ, id, in)
 	}
-	if byWhere, _, err := s.whereWrites(ctx, typ, nil); err != nil {
+	byWhere, _, err := s.whereWrites(ctx, typ, nil)
+	if err != nil {
 		return nil, err
 	} else if !byWhere {
 		if err := s.requireWrite(ctx, typ); err != nil {
@@ -1265,6 +1266,19 @@ func (s *scopedDataset) Delete(ctx context.Context, actor substrate.Actor, typ, 
 	rec, err := s.inner.Delete(ctx, s.writer(actor), typ, id, in)
 	if err != nil {
 		return nil, err
+	}
+	return s.cutWrite(ctx, rec, byWhere)
+}
+
+// An idempotent retry can return the original result without running a
+// write transaction. The person's current rules must still read that row.
+func (s *scopedDataset) cutWrite(ctx context.Context, rec *substrate.Record, byWhere bool) (*substrate.Record, error) {
+	if byWhere && rec != nil && substrate.IdempotencyKeyFrom(ctx) != "" {
+		if ok, err := s.visible(ctx, rec); err != nil {
+			return nil, err
+		} else if !ok {
+			return nil, fmt.Errorf("%w: %s", substrate.ErrNotFound, vocabulary.RecordPath(rec.Kind, rec.ID))
+		}
 	}
 	return s.cut(ctx, rec)
 }

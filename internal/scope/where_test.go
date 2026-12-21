@@ -155,16 +155,24 @@ func TestAWhereMatchesTheRecordItNames(t *testing.T) {
 	}
 }
 
-func TestConditionsSpellTheRepositoryAsTilde(t *testing.T) {
+func TestConditionsLocalizeOnlyReferences(t *testing.T) {
 	t.Parallel()
-	w, err := ParseWhere(map[string]any{"properties": map[string]any{"library": map[string]any{"eq": "example.com/library/library/lib1"}}})
+	const path = "example.com/library/library/lib1"
+	w, err := ParseWhere(map[string]any{"properties": map[string]any{
+		"library": map[string]any{"eq": path}, "name": map[string]any{"in": []any{path}},
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	roles := NewRoles([]Role{{ID: "r", Rules: []Rule{{Verbs: []Verb{Read}, Kinds: []string{"example.com/library/book"}, Where: w}}}}, "example.com")
 	got := roles.Conditions(Read, Kind{Ref: testBook})
-	if len(got) != 1 || got[0].Properties["library"].Eq != "~/library/library/lib1" {
-		t.Fatalf("Conditions = %+v, want the where in the ~ spelling", got)
+	props := map[string]any{"library": map[string]any{"ref": "~/library/library/lib1"}, "name": path}
+	if len(got) != 1 || !got[0].Matches("b", props, roles.Spellings()...) {
+		t.Fatalf("Conditions = %+v, want the reference to match its ~ spelling", got)
+	}
+	props["name"] = "~/library/library/lib1"
+	if got[0].Matches("b", props, roles.Spellings()...) {
+		t.Fatal("a literal name matched another spelling")
 	}
 }
 

@@ -590,7 +590,10 @@ A person whose rules reach a kind only through a where reads a record of it
 that matches, and one that does not is answered as missing. A list names
 the kind alone and is narrowed by the where before it pages; a condition the
 list names on a property the where holds keeps the values the two share
-(`me` names their own actor there too). The change feed shows the records
+(`me` names their own actor there too). Rules that each select by id alone
+or each by the same single property combine into one list. For other
+combinations, list one rule at a time by naming all its conditions in the
+filter. The change feed shows the records
 that match as they stand. A search, a window, an aggregate and the list of
 every kind have no record to narrow by: one naming the kind is refused, and
 one that names none leaves it out. A put, a patch and a delete land when

@@ -60,6 +60,10 @@ func TestAnAdminAddsAPersonWithoutASignInAndHoldsThemToARole(t *testing.T) {
 	// The role, through the record surface.
 	role := map[string]any{"properties": map[string]any{"name": "Library guest", "rules": storedRules(guestRules())}}
 	wantStatus(t, env.do(t, http.MethodPut, recordPath(roleKind, guestRole), alice.token, role), http.StatusCreated)
+	// A create-only retry must not replace a role that already exists.
+	wantErrorCode(t, env.do(t, http.MethodPut, recordPath(roleKind, guestRole), alice.token, map[string]any{
+		"ifVersion": 0, "properties": map[string]any{"name": "Stale"},
+	}), http.StatusConflict, codeConflict)
 	// An assistant acting with the admin's hand writes neither kind.
 	assistant := substrate.WithAssistant(substrate.WithIdentity(context.Background(), alice.identity))
 	if _, err := env.ds.Put(assistant, substrate.ActorPerson, substrate.PutInput{Kind: roleKind, ID: "sneaky", Properties: role["properties"].(map[string]any)}); !errors.Is(err, substrate.ErrForbidden) {
@@ -76,9 +80,12 @@ func TestAnAdminAddsAPersonWithoutASignInAndHoldsThemToARole(t *testing.T) {
 
 	// Bob, a person without a sign-in: an actor naming no identity the
 	// server holds.
-	rec = env.do(t, http.MethodPost, recordsPath, alice.token, map[string]any{"kind": actorKind, "properties": map[string]any{
+	person := map[string]any{"kind": actorKind, "properties": map[string]any{
 		"type": "person", "name": "Bob", "roles": []any{guestRole},
-	}})
+	}}
+	wantErrorCode(t, env.do(t, http.MethodPost, recordsPath, alice.token, person, idempotencyHeader, "new-bob"),
+		http.StatusUnprocessableEntity, codeValidation)
+	rec = env.do(t, http.MethodPost, recordsPath, alice.token, person)
 	wantStatus(t, rec, http.StatusCreated)
 	bobActor := decodeJSON[substrate.Record](t, rec)
 	bobIdentity, _ := bobActor.Properties["identity"].(string)

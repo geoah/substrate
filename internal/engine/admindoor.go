@@ -87,16 +87,37 @@ const (
 	whyPerson = "only an admin adds a person or changes one"
 )
 
+// These writes run outside the record replay store. Refuse the key before
+// any change to the people index or the repository, as for declarations.
+func refuseKeyOnAdminWrite(ctx context.Context) error {
+	if substrate.IdempotencyKeyFrom(ctx) != "" {
+		return fmt.Errorf("%w: a write of a person or role does not take an Idempotency-Key", substrate.ErrValidation)
+	}
+	return nil
+}
+
 // putByAdmin is the admin's put of a role or a person actor.
 func (ds *dataset) putByAdmin(ctx context.Context, actor substrate.Actor, ty *vocabulary.Kind, in substrate.PutInput) (*substrate.Record, error) {
+	if err := refuseKeyOnAdminWrite(ctx); err != nil {
+		return nil, err
+	}
+	if len(in.Labels) > 0 || len(in.Annotations) > 0 {
+		return nil, fmt.Errorf("%w: a %s is written by its properties alone", substrate.ErrValidation, ty.Name)
+	}
 	if ty.Identity == kindRole {
-		return ds.writeRoleByAdmin(ctx, actor, in.ID, substrate.PatchInput{Properties: in.Properties}, false)
+		return ds.writeRoleByAdmin(ctx, actor, in.ID, substrate.PatchInput{Properties: in.Properties, IfVersion: in.IfVersion}, false)
+	}
+	if in.IfVersion != nil && *in.IfVersion != 0 {
+		return nil, fmt.Errorf("%w: a person actor is created without a previous version", substrate.ErrValidation)
 	}
 	return ds.addPersonByAdmin(ctx, actor, in)
 }
 
 // patchByAdmin is the admin's patch of a role or a person actor.
 func (ds *dataset) patchByAdmin(ctx context.Context, actor substrate.Actor, ty *vocabulary.Kind, id string, in substrate.PatchInput) (*substrate.Record, error) {
+	if err := refuseKeyOnAdminWrite(ctx); err != nil {
+		return nil, err
+	}
 	if len(in.Labels) > 0 || len(in.Annotations) > 0 || len(in.AddFinalizers) > 0 || len(in.RemoveFinalizers) > 0 {
 		return nil, fmt.Errorf("%w: a %s is patched by its properties alone", substrate.ErrValidation, ty.Name)
 	}
@@ -113,6 +134,9 @@ func (ds *dataset) patchByAdmin(ctx context.Context, actor substrate.Actor, ty *
 // deleted, so an old write still links it: a person is taken out by
 // disabling theirs.
 func (ds *dataset) deleteByAdmin(ctx context.Context, actor substrate.Actor, ty *vocabulary.Kind, id string) (*substrate.Record, error) {
+	if err := refuseKeyOnAdminWrite(ctx); err != nil {
+		return nil, err
+	}
 	if ty.Identity == kindActor {
 		return nil, fmt.Errorf("%w: an actor is never deleted: take a person out by setting `disabled` on theirs", substrate.ErrForbidden)
 	}
@@ -154,7 +178,7 @@ func (ds *dataset) writeRoleByAdmin(ctx context.Context, actor substrate.Actor, 
 		if patch {
 			out, err = t.patch(eref{Kind: kindRole, ID: id}, in)
 		} else {
-			out, err = t.put(substrate.PutInput{Kind: kindRole, ID: id, Properties: in.Properties})
+			out, err = t.put(substrate.PutInput{Kind: kindRole, ID: id, Properties: in.Properties, IfVersion: in.IfVersion})
 		}
 		return err
 	})

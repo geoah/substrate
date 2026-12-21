@@ -682,6 +682,10 @@ attempt moved, and its `conflict` may be its own.
 A function or agent body hands its own external effects an idempotency key
 derived from the client's, so a retry presents the same key downstream too.
 
+An admin's writes of people and roles reject `Idempotency-Key`. If the
+answer to adding a person without a sign-in is lost, check the actors
+before retrying. Another create gives the person a second actor.
+
 ```http
 POST /api/v1/records
 Idempotency-Key: 6f1c2e3a-9b0d-4c7e-8a21-5d3f0b9e7c44
