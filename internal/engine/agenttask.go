@@ -273,6 +273,54 @@ func (l *agentLoop) threadTasks(ctx context.Context) ([]map[string]any, error) {
 	return out, rows.Err()
 }
 
+// Refresh plans when a thread resumes, including after an approval. Keep
+// this block after the pinned prefix, bounded, and free of artifact contents.
+func (l *agentLoop) currentPlanContext(ctx context.Context) (string, error) {
+	if l.threadID == "" || l.in.mode == agentModeJudge || !l.takesInstructions() {
+		return "", nil
+	}
+	offered := false
+	for _, tool := range l.byName {
+		if tool.builtin == vocabulary.AgentToolThreadTask {
+			offered = true
+			break
+		}
+	}
+	if !offered {
+		return "", nil
+	}
+	if err := l.ds.heldReads(ctx, vocabulary.KindLLMTask, vocabulary.KindLLMArtifact); err != nil {
+		// Prompt context has no authority to cross the same read boundary the
+		// threadtask tool observes. The turn can still proceed without it.
+		return "", nil
+	}
+	tasks, err := l.threadTasks(ctx)
+	if err != nil {
+		return "", err
+	}
+	var block strings.Builder
+	for _, task := range tasks {
+		if task["operation"] != "plan" || (task["phase"] != "active" && task["phase"] != "blocked") {
+			continue
+		}
+		plan := map[string]any{"name": task["name"], "goal": task["goal"], "phase": task["phase"], "steps": task["steps"]}
+		data, err := json.Marshal(plan)
+		if err != nil {
+			return "", err
+		}
+		if block.Len()+len(data) > 8192 {
+			block.WriteString("Use the task list to read the remaining plan details.\n")
+			break
+		}
+		block.Write(data)
+		block.WriteByte('\n')
+	}
+	if block.Len() == 0 {
+		return "", nil
+	}
+	return "<current_conversation_plans>\n" + block.String() + "</current_conversation_plans>", nil
+}
+
 func (t *txn) putTaskArtifact(id, task, operation, content, output string, truncated bool, exit *int) error {
 	output = strings.ReplaceAll(output, "\x00", "�")
 	preview := utf8Prefix(output, 4096)

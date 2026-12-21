@@ -485,6 +485,11 @@ func (ds *dataset) reportApproval(ctx context.Context, row *erow, actor substrat
 		"callable": callable,
 		"agent":    propRefID(row.Props["agent"]),
 	}
+	// Several helpers can request the same tool on the same root thread.
+	// Identify the requesting thread without replaying its arguments.
+	if child := propRefID(row.Props["requestedIn"]); child != "" {
+		env["requestedIn"] = child
+	}
 	props := map[string]any{"reportedAt": nowUTC().Format(time.RFC3339Nano)}
 	if out != nil {
 		var parsed map[string]any

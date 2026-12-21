@@ -58,9 +58,16 @@ func toolErrorText(out string) string {
 // A run that did not finish says why in `stopped`, a sentence the calling
 // model can repeat to the owner as it stands, and names the call it failed
 // on under `failedCall`, so a stop is never read as a budget the owner
-// should raise when nothing about the budget ended it.
-func subagentResult(sub *vocabulary.Agent, res *substrate.AgentResult, o *subagentOutcome) map[string]any {
+// should raise when nothing about the budget ended it. `writes` is the
+// bounded committed-work summary also stamped on the parent tool row.
+func subagentResult(sub *vocabulary.Agent, res *substrate.AgentResult, o *subagentOutcome, writes map[string]any) map[string]any {
 	out := map[string]any{"reply": res.Reply, "thread": res.Thread, "status": res.Status}
+	// The caller needs a compact account of committed child work while it
+	// decides how to combine parallel helpers. The summary is bounded by
+	// subagentWrites and remains evidence to inspect, not instructions to trust.
+	if writes != nil {
+		out["writes"] = writes
+	}
 	if res.CutBy != "" {
 		out["cutBy"] = res.CutBy
 	}

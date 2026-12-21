@@ -967,3 +967,45 @@ func TestRootDeltaPreservesSymlinksAndSubmodules(t *testing.T) {
 		}
 	}
 }
+
+func TestChecksMovedBaseValidatesLivePullBeforeReportingConflict(t *testing.T) {
+	c, a := setup(t)
+	current := strings.Repeat("e", 40)
+	pr := a.pull("open")
+	pr.Base.SHA = current
+	detail := pr
+	a.fault = func(_ *http.Request, key string) (int, any) {
+		switch key {
+		case "GET /git/ref/heads/" + branch:
+			return 200, reference{Ref: "refs/heads/" + branch, Object: object{SHA: headSHA, Type: "commit"}}
+		case "GET /git/commits/" + headSHA:
+			return 200, commit{SHA: headSHA, Tree: object{SHA: strings.Repeat("3", 40)}, Parents: []object{{SHA: baseSHA}}}
+		case "GET /pulls":
+			return 200, []pull{pr}
+		case "GET /pulls/23":
+			return 200, detail
+		case "GET /commits/" + headSHA + "/check-runs":
+			return 200, map[string]any{"total_count": 1, "check_runs": []any{map[string]any{"head_sha": headSHA, "name": "build", "status": "completed", "conclusion": "success"}}}
+		}
+		return -1, nil
+	}
+	for _, mergeable := range []*bool{nil, new(false), new(true)} {
+		detail.Mergeable = mergeable
+		raw, err := c.Checks(t.Context(), taskID, baseSHA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := raw.(map[string]any)
+		conflict, known := got["conflict"]
+		if got["baseMoved"] != true || got["testedBase"] != baseSHA || got["currentBase"] != current || known != (mergeable != nil) || known && conflict != !*mergeable {
+			t.Fatalf("bad base warning: %v", got)
+		}
+	}
+	for _, mutate := range []func(*pull){func(p *pull) { p.Head.SHA = current }, func(p *pull) { p.Base.SHA = baseSHA }, func(p *pull) { p.Number++ }, func(p *pull) { p.Head.Repo.FullName = "other/project" }} {
+		detail = pr
+		mutate(&detail)
+		if _, err := c.Checks(t.Context(), taskID, baseSHA); err == nil {
+			t.Fatal("accepted a changed pull request")
+		}
+	}
+}

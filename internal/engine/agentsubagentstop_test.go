@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -22,7 +23,7 @@ func TestASubagentStoppedByItsDeadlineSaysWhichCallTookTheTime(t *testing.T) {
 	o.noteTool("vocabulary", toolError("substrate/engine: create index for ~/trips/flight: timeout: context deadline exceeded"), false, nil)
 	got := subagentResult(sub, &substrate.AgentResult{
 		Thread: "t1", Status: threadOverBudget, Cause: substrate.CauseDeadline, Reason: reasonDeadline,
-	}, o)
+	}, o, nil)
 	if got["cause"] != substrate.CauseDeadline || got["reason"] != reasonDeadline {
 		t.Fatalf("cause %v reason %v", got["cause"], got["reason"])
 	}
@@ -73,7 +74,7 @@ func TestASubagentWhoseIndexWorkTheDeadlineCutSaysWhereItStood(t *testing.T) {
 		o.noteTool("vocabulary", toolError(cut.Error()), false, cut)
 		got := subagentResult(&vocabulary.Agent{Name: "architect"}, &substrate.AgentResult{
 			Thread: "t1", Status: threadOverBudget, Cause: substrate.CauseDeadline, Reason: reasonDeadline,
-		}, o)
+		}, o, nil)
 		failed, _ := got["failedCall"].(map[string]any)
 		if failed["tool"] != "vocabulary" || failed["error"] != tc.error {
 			t.Fatalf("phase %d: failedCall = %v\nwant error %q", tc.phase, got["failedCall"], tc.error)
@@ -99,7 +100,7 @@ func TestASubagentCutShortByItsCallerSaysTheCallersTimeEnded(t *testing.T) {
 	o := &subagentOutcome{window: 95 * time.Second, callerBound: true}
 	got := subagentResult(&vocabulary.Agent{Name: "architect"}, &substrate.AgentResult{
 		Status: threadOverBudget, Cause: substrate.CauseDeadline, Reason: reasonDeadline,
-	}, o)
+	}, o, nil)
 	if s := got["stopped"].(string); !strings.Contains(s, "it had 95 s, the time left in your own run.") {
 		t.Fatalf("stopped = %q", s)
 	}
@@ -115,7 +116,7 @@ func TestALaterCallThatSucceededClearsTheFailedOne(t *testing.T) {
 	o.noteTool("query", `{"records":[]}`, true, nil)
 	got := subagentResult(&vocabulary.Agent{Name: "librarian", Budgets: vocabulary.AgentBudgets{MaxTurns: 24}}, &substrate.AgentResult{
 		Status: threadOverBudget, Cause: substrate.CauseTurnLimit,
-	}, o)
+	}, o, nil)
 	if _, ok := got["failedCall"]; ok {
 		t.Fatalf("failedCall after a later success: %v", got)
 	}
@@ -126,9 +127,38 @@ func TestALaterCallThatSucceededClearsTheFailedOne(t *testing.T) {
 
 func TestAFinishedSubagentAnswersAsBefore(t *testing.T) {
 	t.Parallel()
-	got := subagentResult(&vocabulary.Agent{Name: "architect"}, &substrate.AgentResult{Reply: "done", Thread: "t", Status: threadOK}, &subagentOutcome{})
+	got := subagentResult(&vocabulary.Agent{Name: "architect"}, &substrate.AgentResult{Reply: "done", Thread: "t", Status: threadOK}, &subagentOutcome{}, nil)
 	if len(got) != 3 || got["reply"] != "done" || got["status"] != threadOK {
 		t.Fatalf("ok result = %v, want reply, thread and status alone", got)
+	}
+}
+
+// A parent must see the bounded child-write evidence in the tool result it
+// reads next, so it can reconcile helpers that changed overlapping records.
+func TestSubagentResultExposesBoundedWriteEvidence(t *testing.T) {
+	t.Parallel()
+	writes := map[string]any{
+		"thread": "child-1", "records": 2,
+		"kinds": []any{"example.dev/tasks/task", "example.dev/notes/note"},
+	}
+	got := subagentResult(&vocabulary.Agent{Name: "helper"}, &substrate.AgentResult{
+		Reply: "Prepared a proposal.", Thread: "child-1", Status: threadOK,
+	}, &subagentOutcome{}, writes)
+
+	encoded, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("marshal helper result: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("decode helper result: %v", err)
+	}
+	w, _ := decoded["writes"].(map[string]any)
+	if decoded["thread"] != "child-1" || decoded["reply"] != "Prepared a proposal." || w["thread"] != "child-1" || w["records"] != float64(2) {
+		t.Fatalf("helper result does not expose its evidence and answer: %s", encoded)
+	}
+	if _, held := decoded["stopped"]; held {
+		t.Fatalf("successful helper gained stop details: %s", encoded)
 	}
 }
 

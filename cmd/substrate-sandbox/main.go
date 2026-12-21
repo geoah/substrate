@@ -167,17 +167,31 @@ func workerHandler(token, image string, run runner, extra ...mcp.Tool) http.Hand
 func toolHandler(token string, tools []mcp.Tool, catalog *workspaceStore) http.Handler {
 	expected := sha256.Sum256([]byte("Bearer " + token))
 	busy := make(chan struct{}, 1)
+	// Independent helpers share one guest slot. Bound queued checks so a
+	// burst of approvals cannot leave an unbounded backlog of runs.
+	checks := make(chan struct{}, 4)
 	for i, t := range tools {
 		if t.Name != "run_script" && t.Name != "workspace_check" && t.Name != "workspace_exec" && t.Name != "workspace_source" && t.Name != "workspace_run" && t.Name != "workspace_cloud" {
 			continue
 		}
 		tools[i].Run = func(ctx context.Context, api mcp.API, raw json.RawMessage) (any, error) {
-			// An agent may batch independent file reads. Serialize those
-			// without increasing the number of concurrent guests.
-			if t.Name == "workspace_source" {
+			if t.Name == "workspace_check" {
+				select {
+				case checks <- struct{}{}:
+					defer func() { <-checks }()
+				default:
+					return nil, errors.New("sandbox check queue full")
+				}
+			}
+			// Only reads and configured checks can wait. Arbitrary commands
+			// retain their existing fail-fast semantics.
+			if t.Name == "workspace_source" || t.Name == "workspace_check" {
 				select {
 				case busy <- struct{}{}:
 					defer func() { <-busy }()
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
 					return t.Run(ctx, api, raw)
 				case <-ctx.Done():
 					return nil, ctx.Err()

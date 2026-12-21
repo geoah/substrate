@@ -1085,7 +1085,9 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 	if err != nil {
 		return nil, nil, err
 	}
-	l.composeSystemPrompt()
+	if err := l.composeSystemPrompt(ctx); err != nil {
+		return nil, nil, err
+	}
 	// The turn that messages sent while the last one ran start says which
 	// it reads; it was held to their senders before it read anything
 	// (continueThreadFrom).
@@ -4042,7 +4044,7 @@ func (l *agentLoop) dispatchSubAgent(ctx context.Context, c *toolRun, sub *vocab
 	if err != nil {
 		return toolError(err.Error()), false
 	}
-	return toolJSON(subagentResult(sub, res, outcome)), res.Status != threadError
+	return toolJSON(subagentResult(sub, res, outcome, c.writes)), res.Status != threadError
 }
 
 // continuedChild admits a sub-agent call that continues an earlier thread:
@@ -4079,8 +4081,13 @@ func (l *agentLoop) system() string { return l.systemPrompt }
 // what moves least first, so a provider's cached prefix covers the most. The
 // agent's prompt, the kinds list, the engine's guidance, the pinned context
 // the thread keeps, then the engine's suffix for a run whose reply it parses.
-func (l *agentLoop) composeSystemPrompt() {
-	l.systemPrompt = composeSystem(l.ag.Prompt, l.catalogue, l.guidance(), l.pinnedBlock, l.in.systemSuffix)
+func (l *agentLoop) composeSystemPrompt(ctx context.Context) error {
+	planContext, err := l.currentPlanContext(ctx)
+	if err != nil {
+		return err
+	}
+	l.systemPrompt = composeSystem(l.ag.Prompt, l.catalogue, l.guidance(), l.pinnedBlock, planContext, l.in.systemSuffix)
+	return nil
 }
 
 // cache is what every turn of the run asks the provider to keep: the tool
