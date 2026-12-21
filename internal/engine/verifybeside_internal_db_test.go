@@ -658,6 +658,40 @@ func TestAVerifyOnOneConnectionReadsTheArchiveAgain(t *testing.T) {
 	}
 }
 
+// A verification is a read of the ledger, not a writer waiting behind one.
+// In particular it must not take the changelog advisory lock: a long verify
+// beside the server must not become part of the critical path for Moss saves.
+func TestVerifyDoesNotWaitForTheChangelogWriterLock(t *testing.T) {
+	t.Parallel()
+	b := newBesideServer(t)
+	ctx := context.Background()
+	lock, err := b.server.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Rollback() }()
+	if _, err := lock.ExecContext(ctx, `SELECT pg_advisory_xact_lock(`+advisoryKeySQL+`)`, b.server.scope.lockKey(changelogLockKey)); err != nil {
+		t.Fatalf("hold changelog writer lock: %v", err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		report, err := b.op.VerifyRepository(ctx, b.repo)
+		if err == nil && (!report.OK || report.ArchiveUnverified != "") {
+			err = fmt.Errorf("verification found %v (%q)", report.Findings, report.ArchiveUnverified)
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("verification waited for the changelog writer lock")
+	}
+}
+
 // Verify holds no open Postgres transaction during its table walk, blob
 // checks, or archive I/O, so concurrent CREATE INDEX CONCURRENTLY never blocks
 // on Lock / virtualxid.

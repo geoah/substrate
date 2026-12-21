@@ -727,6 +727,21 @@ func (c *Client) ChecksDetailed(ctx context.Context, task, base string, includeR
 	if err != nil {
 		return nil, err
 	}
+	// A check run belongs to the PR head, even when the base has moved
+	// underneath it. The list endpoint omits mergeability. Only spend the
+	// extra request for an open PR whose tested base no longer matches.
+	baseMoved := pr.State == "open" && !pr.Merged && rawPR.Base.SHA != base
+	if baseMoved {
+		var detail pull
+		if err := c.request(ctx, "/pulls/"+strconv.Itoa(pr.Number), nil, &detail); err != nil {
+			return nil, err
+		}
+		gotPR, err := c.result(publication{branch: branch}, detail)
+		if err != nil || gotPR != pr || !commitID.MatchString(detail.Base.SHA) || detail.Base.SHA != rawPR.Base.SHA {
+			return nil, errors.New("pull request changed during CI read, check again")
+		}
+		rawPR = detail
+	}
 	var runs struct {
 		Total int `json:"total_count"`
 		Runs  []struct {
@@ -764,6 +779,16 @@ func (c *Client) ChecksDetailed(ctx context.Context, task, base string, includeR
 		})
 	}
 	out := map[string]any{"pullRequest": pr, "checks": checks, "total": runs.Total, "partial": len(checks) < runs.Total}
+	if baseMoved {
+		out["baseMoved"] = true
+		out["testedBase"] = base
+		out["currentBase"] = rawPR.Base.SHA
+		out["actionRequired"] = "Review against the current base, rerun checks and get fresh approval before publishing."
+		// null means GitHub has not computed the merge yet.
+		if rawPR.Mergeable != nil {
+			out["conflict"] = !*rawPR.Mergeable
+		}
+	}
 	if !includeReviews {
 		return out, nil
 	}

@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/geoah/substrate/internal/egress"
 	"github.com/geoah/substrate/internal/mcp"
@@ -178,5 +180,50 @@ func TestDockerDaemonFailureDistinction(t *testing.T) {
 	}
 	if isDockerDaemonFailure([]byte("abc123\n"), []byte("script exited intentionally\n")) {
 		t.Fatal("guest script exit 125 misclassified as daemon failure")
+	}
+}
+
+// Checks from two approved helper drafts may arrive together. They share
+// one execution slot, and a canceled waiter must not launch a guest.
+func TestHelperChecksWaitForWorker(t *testing.T) {
+	entered := make(chan struct{}, 3)
+	release := make(chan struct{})
+	tools := []mcp.Tool{{Name: "workspace_check", Run: func(ctx context.Context, _ mcp.API, _ json.RawMessage) (any, error) {
+		entered <- struct{}{}
+		select {
+		case <-release:
+			return true, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}}}
+	_ = toolHandler("token", tools, nil)
+	run := func(ctx context.Context) error { _, err := tools[0].Run(ctx, nil, nil); return err }
+	first := make(chan error, 1)
+	go func() { first <- run(t.Context()) }()
+	<-entered
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := run(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled waiter: %v", err)
+	}
+	next := make(chan error, 1)
+	go func() { next <- run(t.Context()) }()
+	select {
+	case <-entered:
+		t.Fatal("overlapping guests")
+	case err := <-next:
+		t.Fatalf("dropped concurrent check: %v", err)
+	case <-time.After(25 * time.Millisecond):
+	}
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-next; err != nil {
+		t.Fatal(err)
+	}
+	if len(entered) != 1 {
+		t.Fatalf("second check should run exactly once; calls %d", len(entered))
 	}
 }

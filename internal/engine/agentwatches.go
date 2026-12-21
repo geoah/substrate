@@ -498,6 +498,9 @@ func (l *agentLoop) registerGitHubCIWatch(ctx context.Context, srvRow *erow, too
 		rev = 1
 	}
 
+	if snap.baseMoved {
+		return "", mode, snap.summary + ". No background watch started.", nil
+	}
 	if snap.prState != "open" || snap.prMerged || (mode == watchModeCI && snap.total > 0 && snap.pending == 0) {
 		return "", mode, "CI or pull request is already settled; no background watch started.", nil
 	}
@@ -892,6 +895,13 @@ func (ds *dataset) pollGitHubCIWatch(wctx, sysCtx context.Context, l *agentLoop,
 		"reviewCount":  snap.reviewCount,
 		"commentCount": snap.commentCount,
 	}
+	if snap.baseMoved {
+		ev["testedBase"] = snap.testedBase
+		ev["currentBase"] = snap.currentBase
+		if snap.conflict {
+			ev["conflict"] = true
+		}
+	}
 	if len(snap.failedChecks) > 0 {
 		ev["failedChecks"] = snap.failedChecks
 	}
@@ -1019,6 +1029,10 @@ type githubCISnapshot struct {
 	prMerged      bool
 	branch        string
 	headSHA       string
+	baseMoved     bool
+	testedBase    string
+	currentBase   string
+	conflict      bool
 	passing       int
 	failing       int
 	pending       int
@@ -1059,6 +1073,10 @@ func analyzeGitHubCISnapshot(ci map[string]any, includeReviews bool) githubCISna
 	snap.prMerged = pr["merged"] == true
 	snap.branch, _ = pr["branch"].(string)
 	snap.headSHA, _ = pr["commit"].(string)
+	snap.baseMoved = ci["baseMoved"] == true
+	snap.conflict = ci["conflict"] == true
+	snap.testedBase, _ = ci["testedBase"].(string)
+	snap.currentBase, _ = ci["currentBase"].(string)
 
 	var ciItems []string
 	checks, _ := ci["checks"].([]any)
@@ -1102,9 +1120,15 @@ func analyzeGitHubCISnapshot(ci map[string]any, includeReviews bool) githubCISna
 			}
 		}
 	}
+	// Never announce a green PR based on the first page of checks.
+	if missing := intFrom(ci["total"]) - len(checks); missing > 0 {
+		snap.pending += missing
+	} else if ci["partial"] == true {
+		snap.pending++
+	}
 	snap.total = snap.passing + snap.failing + snap.pending
-	if rawTotal := intFrom(ci["total"]); rawTotal > snap.total {
-		snap.total = rawTotal
+	if snap.baseMoved {
+		ciItems = append(ciItems, "base:"+snap.currentBase+":"+strconv.FormatBool(snap.conflict))
 	}
 	sort.Strings(ciItems)
 	ciSum := sha256.Sum256([]byte(snap.prState + "|" + strconv.FormatBool(snap.prMerged) + "|" + snap.headSHA + "|" + strings.Join(ciItems, "\n")))
@@ -1173,6 +1197,13 @@ func analyzeGitHubCISnapshot(ci map[string]any, includeReviews bool) githubCISna
 	if snap.pending > 0 {
 		snap.summary += fmt.Sprintf(" · %d pending", snap.pending)
 	}
+	if snap.baseMoved {
+		snap.summary += " · base changed"
+		if snap.conflict {
+			snap.summary += " · merge conflict"
+		}
+		snap.summary += " · retest and get fresh approval before publishing"
+	}
 	if snap.reviewCount+snap.commentCount > 0 {
 		snap.summary += fmt.Sprintf(" · %d reviews/%d comments", snap.reviewCount, snap.commentCount)
 	}
@@ -1185,6 +1216,12 @@ func shouldWakeGitHubWatch(mode string, prev map[string]any, prevFP string, cur 
 			return true, true, "pr_merged"
 		}
 		return true, true, "pr_closed"
+	}
+	if cur.baseMoved {
+		if cur.conflict {
+			return true, true, "pr_conflict"
+		}
+		return true, true, "base_changed"
 	}
 	if mode == watchModeCI && cur.total > 0 && cur.pending == 0 {
 		terminal = true

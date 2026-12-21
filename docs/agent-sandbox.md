@@ -986,7 +986,17 @@ cancels its active watches and issues `workspace_cancel` to the broker.
 Similarly, `workspace_ci` with `watch: true` (`on: "ci" | "reviews" | "all"`,
 `timeoutMinutes` 5–240) registers a `githubci` watch that coalesces unchanged
 polls and delivers `workspaceWatchEvent` notifications when CI finishes or fails,
-new PR reviews or comments arrive, or the PR merges or closes.
+new PR reviews or comments arrive, or the PR merges or closes. An open PR
+whose base changed ends the watch with `base_changed` or, when GitHub has
+confirmed a conflict, `pr_conflict`. The result names the tested and current
+base commits. Checks on the previous head cannot verify a new diff. Review
+the change on the new base, rerun checks and obtain fresh approval. A change
+to the published head outside the workspace still stops reconciliation.
+
+When helpers share a worker, up to four configured checks can run or wait
+for its single execution slot. A canceled waiter never starts a check.
+Approval results identify the requesting helper thread so the parent can
+record the correct outcome on its plan.
 
 In the console (`agents` rev 13+), pending `workspace_publish` approvals render
 a structured **WorkspaceDiffViewer** (unified/split toggle, collapsible file

@@ -180,6 +180,15 @@ func TestThreadTaskPlanLifecycle(t *testing.T) {
 		}
 	}
 	turn(thread, "read", list)
+	// Each invocation receives the current plan snapshot in its system
+	// context, so a continuation does not depend on a stale tool result.
+	reqs := fake.requestsOf("cbuyer")
+	system := reqs[len(reqs)-1]["messages"].([]any)[0].(map[string]any)
+	if got, _ := system["content"].(string); system["role"] != "system" || !strings.Contains(got, "<current_conversation_plans>\n") ||
+		!strings.Contains(got, "Leaves at noon") || !strings.Contains(got, "Need dietary requirements") ||
+		!strings.Contains(got, "After an approval outcome") {
+		t.Fatalf("current plan guidance missing from system prompt: %s", got)
+	}
 	messages := toolJSON(lastRequestMessages(t, fake, "cbuyer"))
 	if !strings.Contains(messages, "Leaves at noon") || !strings.Contains(messages, "Keep the timetable") {
 		t.Fatal(messages)

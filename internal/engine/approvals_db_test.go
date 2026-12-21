@@ -288,6 +288,9 @@ func TestSubagentApprovalIsAskedOnTheRootConversation(t *testing.T) {
 		_, props := threadStatusOf(t, ds, res.Thread)
 		return props[propThreadLastReply] == "Sent hi."
 	})
+	if envs := decidedRows(t, ds, res.Thread); len(envs) != 1 || envs[0]["requestedIn"] != child {
+		t.Fatalf("approval outcome lost its requesting thread: %v", envs)
+	}
 	row, err := ds.loadRowDB(ctx, eref{Kind: apprSent, ID: vocabulary.DerivedMintedID("hi")})
 	if err != nil || row == nil {
 		t.Fatalf("the approved call did not run: %v", err)
