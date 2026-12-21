@@ -281,7 +281,9 @@ it("shows the clone URL, branch, folder and runtime on connected sandbox rows", 
   expect(screen.getByText("Agent Substrate")).toBeTruthy()
   expect(
     screen
-      .getByRole("link", { name: /https:\/\/github\.com\/team\/project\.git/ })
+      .getByRole("link", {
+        name: "https://github.com/team/project.git (opens in a new tab)",
+      })
       .getAttribute("href")
   ).toBe("https://github.com/team/project")
   expect(screen.getByText(/Branch main · Folder pkg\/service/)).toBeTruthy()
