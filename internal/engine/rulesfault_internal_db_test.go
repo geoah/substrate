@@ -36,7 +36,7 @@ var errRulesFault = errors.New("the rules' database did not answer")
 var ruleReaders = []string{
 	"rolesIn", "rolesOf", "appGrants", "runReads", "heldScope", "readsAllow", "heldReads", "hostReadsHeld", "pinnedAnswer",
 	"heldBy", "settlingHeld", "actorKeyOfID", "itemHolders", "requestHolders",
-	"mayContinue", "continuation", "authorizeWrite", "handWrites", "mayWrite", "behalfMayWrite", "PersonRoles",
+	"mayContinue", "continuation", "authorizeWrite", "authorizeRecordWrite", "handWrites", "mayWrite", "behalfMayWrite", "PersonRoles",
 }
 
 // faulted reports whether err is the failing read's.
@@ -454,8 +454,59 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		_, err = r.r.s.rolesHeldIn(context.Background(), repo, r.adaID)
 		return errRefused(err)
 	},
-	"people.go:setPersonRoles": personRolesRefused,
-	"people.go:adminsBut":      personRolesRefused,
+	"people.go:setPersonRolesBy": personRolesRefused,
+	"people.go:adminsBut":        personRolesRefused,
+
+	// The admin door (decision 0343): a write of a role or a person reads
+	// first that its hand holds admin, and with the roles unread it is
+	// refused.
+	"admindoor.go:asAdmin": func(t *testing.T, r *runsRepository) (bool, string) {
+		r.fail("roles")
+		defer r.heal()
+		_, err := r.ds.Put(r.adaCtx(), substrate.ActorPerson, substrate.PutInput{Kind: kindRole, ID: "reader", Properties: map[string]any{
+			"name": "Reader", "rules": []any{map[string]any{"verbs": []any{"read"}, "kinds": []any{r.note}}},
+		}})
+		return errRefused(err)
+	},
+	"admindoor.go:adminHolds": func(t *testing.T, r *runsRepository) (bool, string) {
+		r.fail("roles")
+		defer r.heal()
+		_, err := r.ds.Put(r.adaCtx(), substrate.ActorPerson, substrate.PutInput{Kind: kindActor, Properties: map[string]any{
+			"type": "person", "name": "Eve", "roles": []any{"viewer"},
+		}})
+		return errRefused(err)
+	},
+	"admindoor.go:changePersonByAdmin": func(t *testing.T, r *runsRepository) (bool, string) {
+		r.fail("roles")
+		defer r.heal()
+		_, err := r.ds.Patch(r.adaCtx(), substrate.ActorPerson, kindActor, actorID(substrate.PersonActor(r.boID)), substrate.PatchInput{Properties: map[string]any{"roles": []any{"viewer"}}})
+		return errRefused(err)
+	},
+	// A token an admin mints for a person without a sign-in reads that the
+	// minter holds admin.
+	"admindoor.go:mintForPerson": func(t *testing.T, r *runsRepository) (bool, string) {
+		eve, err := r.ds.Put(r.adaCtx(), substrate.ActorPerson, substrate.PutInput{Kind: kindActor, Properties: map[string]any{
+			"type": "person", "name": "Eve", "roles": []any{"viewer"},
+		}})
+		if err != nil {
+			return false, err.Error()
+		}
+		tok := r.mint(t, r.adaID, nil)
+		r.fail("roles")
+		defer r.heal()
+		_, _, err = r.ds.MintToken(r.tokenCtx(r.adaID, tok.ID), substrate.MintTokenInput{Label: "eve", Person: eve.ID})
+		return errRefused(err)
+	},
+	// A write of a record its hand's where hides answers it as missing,
+	// read before any other check; with the wheres unread the write is
+	// refused where it is authorized.
+	"rolewhere.go:hideUnmatched": func(t *testing.T, r *runsRepository) (bool, string) {
+		r.fail("roles")
+		defer r.heal()
+		v := int64(1)
+		_, err := r.ds.Patch(r.adaCtx(), substrate.ActorPerson, r.note, fid("n1"), substrate.PatchInput{IfVersion: &v, Properties: map[string]any{"name": "x"}})
+		return errRefused(err)
+	},
 
 	// Continuations.
 	// Whether a push offers a card's decision is the continuation the

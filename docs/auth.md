@@ -37,8 +37,11 @@ A **user** is a person, and three things make one
   anyone, at every boot and at the end of a rebuild. A sign-in names the
   person, who picks the repository it opens.
 
-A person has one repository today, which registration creates and names
-after them. A **token** is how anything reaches a repository; every token is
+A person may also have no sign-in at all: an admin adds them to one
+repository and mints the tokens they reach it with ([roles](#roles)).
+
+Registration creates a person's first repository and names it after them;
+an admin may add them to others. A **token** is how anything reaches a repository; every token is
 an ordinary [record](data-model.md) in the repository it opens and names the
 identity it acts for, so the same reads, the same changelog and the same
 console pages that show your tasks show your tokens too. The identity is no
@@ -395,6 +398,11 @@ GET    /tokens        # → 200 {"items": [ … ]} — metadata only, never a ha
 DELETE /tokens/{id}   # revoke
 ```
 
+An admin's full token mints a token for a person without a sign-in by
+naming their actor's id in `person` ([roles](#roles)); the token acts for
+that person and records who minted it (`mintedBy`), and every token minted
+standing on it carries the same. A person with a sign-in mints their own.
+
 Five things follow from a token being a record:
 
 - **A token without `scopes` has full access to its repository.** There are
@@ -513,9 +521,89 @@ target.
 Who may do what is fixed, not a rule: no rule writes an actor or a role, a
 person's roles among them. Only an admin changes them, and the last admin
 keeps the role. Nothing is called owner: the creator is the first admin,
-and every person a repository had before roles became one. At 1.0 nothing
-on the network adds a person or changes a role; the operator's interface
-does (`AddPerson` with roles, `SetPersonRoles`).
+and every person a repository had before roles became one.
+
+**An admin writes people and roles as records**
+([0343](decisions/0343-an-admin-writes-people-and-roles-as-records-and-a-person-may-have-no-sign-in.md)),
+through the same record routes as anything else, with a token of their
+own; no other hand writes either kind, an assistant's or an app's token
+for an admin included, and the operator's interface does the same
+(`AddPerson`, `SetPersonRoles`, `PutRole`).
+
+- A **role** is put, patched and deleted at
+  `/api/v1/substrate.reamde.dev/core/role/{id}`. The three that ship stay
+  the engine's, and a role a person holds is not deleted.
+- A **person** is added by creating an actor of type `person` with the
+  roles they hold, which must exist. Naming `identity`, the name someone
+  signs in with (or its id), adds that person, who then signs in to the
+  repository. Naming none adds a person without a sign-in (below). The
+  actor's id is the engine's, derived from the person.
+- A person's `name` and `roles` are patched on their actor, and
+  `disabled: true` takes them out: their tokens there stop at once, the
+  first person and the last admin stay, and nothing puts a person back.
+  An actor is never deleted.
+
+```http
+POST /api/v1/records
+{"kind": "substrate.reamde.dev/core/actor",
+ "properties": {"type": "person", "name": "Bob", "roles": ["library-guest"]}}
+```
+
+**A person without a sign-in** has an actor and no identity the server
+holds: its `identity` is an id the engine minted in the repository
+(`prs-…`), which no sign-in, index or reset takes for an identity. They
+never sign in. An admin mints their tokens (`POST /tokens` with
+`person`, below), which authenticate while their actor is live, and
+taking them out revokes those tokens in the same write. They hold roles as
+anyone does, and `$me` is their actor. A server that requires a second
+factor adds nobody without a sign-in.
+
+**A rule may hold to some records.** A rule's `where` narrows it from its
+kinds to the records of them that match
+([0342](decisions/0342-a-roles-rule-may-hold-to-the-records-a-where-matches.md)):
+record `ids`, and per property `eq` or `in`, every condition at once. A
+value is a string: a reference's record path, an enum's value or a
+string's. `$me` is the person the request acts for, on a reference to the
+actor kind; any other word beginning with `$` is refused, kept for the
+variables a later release adds. A rule with a where names its kinds
+exactly, never a glob, a trait or a control kind, and compares only
+properties each of them declares, which the engine checks when the role is
+written.
+
+```yaml
+rules:
+  - verbs: [read]
+    kinds: [~/library/library]
+  - verbs: [write]
+    kinds: [~/library/book]
+    where:
+      properties:
+        library: {eq: ~/library/library/lib1}
+  - verbs: [write]
+    kinds: [~/library/list]
+    where:
+      properties:
+        owner: {eq: $me}
+```
+
+A person whose rules reach a kind only through a where reads a record of it
+that matches, and one that does not is answered as missing. A list names
+the kind alone and is narrowed by the where before it pages; a condition the
+list names on a property the where holds keeps the values the two share
+(`me` names their own actor there too). Rules that each select by id alone
+or each by the same single property combine into one list. For other
+combinations, list one rule at a time by naming all its conditions in the
+filter. The change feed shows the records
+that match as they stand. A search, a window, an aggregate and the list of
+every kind have no record to narrow by: one naming the kind is refused, and
+one that names none leaves it out. A put, a patch and a delete land when
+the record matches as it was and as it becomes, so a person cannot take a
+record that is not theirs or give theirs away; writing `me` on a property
+the where holds to `$me` writes their actor. A reference they write to
+such a kind names a record they read. Every other write of the kind (a pin,
+a merge, a vocabulary apply) is refused, and so is a function or an agent's
+reach over it: the doors that act on a kind whole are held to a rule that
+reaches it whole.
 
 **One check holds every hand.** A write is allowed when the rules of the
 hand that writes allow it and, where it acts for someone, that person's
@@ -574,6 +662,7 @@ repository they may open, with each repository's tokens that name no person:
 | Minted from another through `POST /tokens` | yes | A leaked token can mint one, so a sign-out that left it would leave the leak a way back. |
 | An assistant's, for the MCP door (`scopes: ["mcp"]`) | yes | It reaches everything but the auth material, and a full token can mint one. |
 | An app's, from the authorization flow | yes | A full token can approve an app, `full` access included, so the same reason holds. The app asks to be approved again. |
+| One an admin minted for a person without a sign-in (`person`) | when the admin who minted it signs out | Such a person signs out of nothing, and a leaked admin token could otherwise add one and keep a way back in through them. Another person's sign out leaves it. |
 
 This browser or script is one of them: after a sign out everywhere every
 client signs in again. This works whether or not the tokens have an expiry.

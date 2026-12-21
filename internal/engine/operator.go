@@ -20,13 +20,17 @@ type Operator interface {
 	// recovery copy, before the operator resets any one person.
 	QuarantineAccess(ctx context.Context) (QuarantineReport, error)
 	// AddPerson lets an identity open a repository, holding roles: a person
-	// actor of theirs there, then the server's index of it (people.go).
-	// Nothing on the network adds a person.
+	// actor of theirs there, then the server's index of it (people.go). On
+	// the network an admin writes the actor (admindoor.go).
 	AddPerson(ctx context.Context, identityName, repository string, roles ...string) error
 	// SetPersonRoles replaces the roles a person of a repository holds, and
-	// refuses to leave the repository without an admin (people.go). Nothing
-	// on the network changes a role.
+	// refuses to leave the repository without an admin (people.go), as an
+	// admin's patch of the actor does on the network.
 	SetPersonRoles(ctx context.Context, identityName, repository string, roles ...string) error
+	// PutRole writes a role the repository holds beside the three that
+	// ship, its rules' wheres among them (rolewhere.go), as an admin's put
+	// of the role record does on the network.
+	PutRole(ctx context.Context, repository, id, name, description string, rules []substrate.RoleRule) error
 	// RebuildRepository replays a repository's changelog into its fold
 	// (rebuild.go).
 	RebuildRepository(ctx context.Context, repository string) (RebuildReport, error)

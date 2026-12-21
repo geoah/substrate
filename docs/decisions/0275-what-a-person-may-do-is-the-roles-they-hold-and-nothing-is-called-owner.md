@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-11-14
 decision-makers: George Antoniadis
+amended-by: 0342, 0343
 ---
 
 # 0275. What a person may do is the roles they hold, and nothing is called owner

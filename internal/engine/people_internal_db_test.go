@@ -439,9 +439,10 @@ func TestARegistrationWhoseClientLeavesBeforeItsCommitLeavesNothing(t *testing.T
 	}
 }
 
-// Nothing but a repository's erase takes a person's actor out while the
-// server runs: the record routes, a merge, and a function's or an agent's
-// effects, which write through the same guard, refuse the actor kind.
+// Nothing but a repository's erase takes the first person's actor out while
+// the server runs: an admin's patch is refused (the door takes out other
+// people alone, decision 0343), and a delete, a merge, and a function's or an
+// agent's effects, which write through the same guard, refuse the actor kind.
 func TestNoRouteTakesAPersonsActorOut(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -453,8 +454,8 @@ func TestNoRouteTakesAPersonsActorOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := actorID(substrate.ActorPerson)
-	if _, err := d.Patch(ctx, substrate.ActorPerson, kindActor, id, substrate.PatchInput{Properties: map[string]any{"disabled": true}}); !errors.Is(err, substrate.ErrForbidden) {
-		t.Fatalf("a patch disabling the person's actor = %v, want ErrForbidden", err)
+	if _, err := d.Patch(ctx, substrate.ActorPerson, kindActor, id, substrate.PatchInput{Properties: map[string]any{"disabled": true}}); !errors.Is(err, substrate.ErrConflict) {
+		t.Fatalf("a patch disabling the first person's actor = %v, want ErrConflict", err)
 	}
 	if _, err := d.Delete(ctx, substrate.ActorPerson, kindActor, id, substrate.DeleteInput{}); !errors.Is(err, substrate.ErrForbidden) {
 		t.Fatalf("a delete of the person's actor = %v, want ErrForbidden", err)

@@ -83,6 +83,9 @@ type mintRequest struct {
 	Label     string     `json:"label,omitempty"`
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
 	Scopes    []string   `json:"scopes,omitempty"`
+	// Person is the actor id of a person without a sign-in, for whom an
+	// admin mints the token (decision 0343).
+	Person string `json:"person,omitempty"`
 }
 
 // deleteRequest is the deletion of a repository: the identity, its two
@@ -584,7 +587,7 @@ func (h *handler) postMintToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	info, secret, err := DatasetFrom(ctx).MintToken(ctx, substrate.MintTokenInput{Label: req.Label, ExpiresAt: req.ExpiresAt, Scopes: req.Scopes})
+	info, secret, err := DatasetFrom(ctx).MintToken(ctx, substrate.MintTokenInput{Label: req.Label, ExpiresAt: req.ExpiresAt, Scopes: req.Scopes, Person: req.Person})
 	if err != nil {
 		writeSubstrateError(w, r, err)
 		return

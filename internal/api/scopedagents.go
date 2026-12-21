@@ -60,10 +60,14 @@ func (s *scopedDataset) rowKind(kind string) bool {
 }
 
 // rowGated reports whether kind is reached row by row: the agent verbs reach
-// it and no read or write scope reaches it whole.
+// it and no read or write scope reaches it whole, or a person's roles reach
+// it only through a where (scopedwhere.go).
 func (s *scopedDataset) rowGated(ctx context.Context, kind string) (bool, error) {
 	if s.devicesHeld(kind) {
 		return true, nil
+	}
+	if gated, err := s.whereGated(ctx, kind); err != nil || gated {
+		return gated, err
 	}
 	if !s.rowKind(kind) {
 		return false, nil
@@ -125,7 +129,7 @@ func (s *scopedDataset) rowVisible(ctx context.Context, rec *substrate.Record) (
 		me, err := s.personActor(ctx)
 		return err == nil && me != "" && referencedID(rec.Properties["person"], vocabulary.CoreKind("actor")) == me, err
 	}
-	return false, nil
+	return s.whereVisible(ctx, rec)
 }
 
 // devicesHeld reports whether kind is the device kind in a person's view,
@@ -343,6 +347,11 @@ func (s *scopedDataset) anyRowGated(ctx context.Context, kinds []string) (bool, 
 // answered 404, as the record itself would be.
 func (s *scopedDataset) listRows(ctx context.Context, q substrate.Query) (*substrate.Page, error) {
 	kind := q.Filter.Kinds[0]
+	if gated, err := s.whereGated(ctx, kind); err != nil {
+		return nil, err
+	} else if gated {
+		return s.listWhere(ctx, q)
+	}
 	if q.Filter.Referencing != nil {
 		return nil, fmt.Errorf("%w: an app's token reads %s without a referencing filter", substrate.ErrForbidden, kind)
 	}
@@ -813,6 +822,11 @@ func (s *scopedDataset) recordVisible(ctx context.Context, kind, id string) (boo
 	ok, err := s.rowVisible(ctx, rec)
 	if err != nil || !ok {
 		return false, err
+	}
+	// A record a where reaches can stop matching at its next write, so it
+	// is read again each time.
+	if !s.rowKind(kind) {
+		return true, nil
 	}
 	// A message, an interaction, an approval or a request never moves to
 	// another thread,

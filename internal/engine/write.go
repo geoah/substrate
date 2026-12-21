@@ -47,6 +47,11 @@ type applySpec struct {
 	removeFinalizers []string
 
 	resurrect bool
+
+	// recordRules are the wheres of the persons among the write's hands
+	// whose rules reach its kind only through one (authorizeRecordWrite):
+	// apply holds the row to each, as it was and as it becomes.
+	recordRules []recordRule
 }
 
 // ref is the write's full (type, id) storage identity.
@@ -115,6 +120,11 @@ func (ds *dataset) Put(ctx context.Context, actor substrate.Actor, in substrate.
 // putBounded is Put with an optional effect ceiling: the SAME door, so the
 // bounded caller keeps schema admission and every guard behind it.
 func (ds *dataset) putBounded(ctx context.Context, actor substrate.Actor, in substrate.PutInput, ceiling *effectCeiling) (*substrate.Record, error) {
+	// A person's write of a role or a person is the admin's door
+	// (admindoor.go).
+	if ty, ok := ds.adminDoor(ctx, actor, in.Kind); ok {
+		return ds.putByAdmin(ctx, actor, ty, in)
+	}
 	// Schema is records: a put of a schema kind is a batch of one, through
 	// the loader as admission (schemawrite.go). A declaration is not a change
 	// request, so no ceiling travels into it.
@@ -224,7 +234,8 @@ func (t *txn) putSpec(ty *vocabulary.Kind, in substrate.PutInput) (*applySpec, e
 	if err := t.forbidSystemKind(ty, substrate.OpPut); err != nil {
 		return nil, err
 	}
-	if err := t.authorizeWrite(ty); err != nil {
+	held, err := t.authorizeRecordWrite(ty)
+	if err != nil {
 		return nil, err
 	}
 	// Global lock order: the registry-dep/subject locks this type needs come
@@ -256,7 +267,6 @@ func (t *txn) putSpec(ty *vocabulary.Kind, in substrate.PutInput) (*applySpec, e
 	// (conflict), so nothing here canonicalizes. Reads, patches, links and
 	// deletes still follow the trail.
 	id := in.ID
-	var err error
 	if id != "" {
 		if err := t.checkID(ty.Identity, id); err != nil {
 			return nil, err
@@ -277,6 +287,9 @@ func (t *txn) putSpec(ty *vocabulary.Kind, in substrate.PutInput) (*applySpec, e
 
 	existing, err := t.loadRow(eref{Kind: ty.Identity, ID: id}, true)
 	if err != nil {
+		return nil, err
+	}
+	if err := t.hideUnmatched(ty, eref{Kind: ty.Identity, ID: id}, existing); err != nil {
 		return nil, err
 	}
 	if in.ID != "" && existing == nil {
@@ -318,7 +331,8 @@ func (t *txn) putSpec(ty *vocabulary.Kind, in substrate.PutInput) (*applySpec, e
 		// undeleted. It is not id reuse, so the canonical-id contract is
 		// untouched — and deletion stays explicit, because only `delete`
 		// tombstones.
-		resurrect: existing != nil && existing.DeletedAt != nil,
+		resurrect:   existing != nil && existing.DeletedAt != nil,
+		recordRules: held,
 	}, nil
 }
 
@@ -599,6 +613,9 @@ func (ds *dataset) Patch(ctx context.Context, actor substrate.Actor, typ, id str
 // agent's `write` accept goes through: the ceiling reaches applyEditDiff's
 // authorizeRequestOp, which fails closed without one.
 func (ds *dataset) patchBounded(ctx context.Context, actor substrate.Actor, typ, id string, in substrate.PatchInput, ceiling *effectCeiling) (*substrate.Record, error) {
+	if ty, ok := ds.adminDoor(ctx, actor, typ); ok {
+		return ds.patchByAdmin(ctx, actor, ty, id, in)
+	}
 	// A patch of a run's own record by a person or an app continues the
 	// run: admitted where that hand could have started it (run.go).
 	if err := ds.continuation(ctx, actor, typ, id); err != nil {
@@ -724,6 +741,9 @@ func (t *txn) patch(ref eref, in substrate.PatchInput) (*substrate.Record, error
 	if existing == nil {
 		return nil, fmt.Errorf("%w: record %s", substrate.ErrNotFound, id)
 	}
+	if err := t.hideUnmatched(ty, ref, existing); err != nil {
+		return nil, err
+	}
 	// A tombstone is gone to every list, so an edit landing on it would move
 	// the version and the properties of a row nobody can see, and a mapping
 	// source among them would mint subjects from it (#633). A put restores
@@ -749,7 +769,8 @@ func (t *txn) patch(ref eref, in substrate.PatchInput) (*substrate.Record, error
 			return nil, err
 		}
 	}
-	if err := t.authorizeWrite(ty); err != nil {
+	held, err := t.authorizeRecordWrite(ty)
+	if err != nil {
 		return nil, err
 	}
 	// Resolving a NOTIFYING machine is optimistic on the record's own
@@ -810,6 +831,7 @@ func (t *txn) patch(ref eref, in substrate.PatchInput) (*substrate.Record, error
 		clearHot:      hot.clear,
 		states:        states,
 		addFinalizers: in.AddFinalizers, removeFinalizers: in.RemoveFinalizers,
+		recordRules: held,
 	})
 }
 
@@ -1425,6 +1447,14 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 	// oauth; syncToken/lastSyncedAt/syncStatus → connector; email/toggles →
 	// owner) accepts a change only from its role's actor.
 	if err := t.checkPropertyOwnership(sp.ty, accepted); err != nil {
+		return nil, err
+	}
+	// A where the hands are held to reads the row as it lands, and a role
+	// written holds its wheres to the declarations (rolewhere.go).
+	if err := t.checkRecordRules(sp.recordRules, sp.ref(), before, row); err != nil {
+		return nil, err
+	}
+	if err := t.guardRoleWrite(sp, row); err != nil {
 		return nil, err
 	}
 	// Whose rules hold the run's work, which the engine writes after the
@@ -3134,6 +3164,12 @@ func (ds *dataset) deleteBounded(ctx context.Context, actor substrate.Actor, typ
 	if err != nil {
 		return nil, err
 	}
+	if _, ok := ds.adminDoor(ctx, actor, typ); ok {
+		if in.Purge || in.IfVersion != nil {
+			return nil, fmt.Errorf("%w: a role is deleted without purge or ifVersion", substrate.ErrValidation)
+		}
+		return ds.deleteByAdmin(ctx, actor, ty, id)
+	}
 	// A schema record's delete removes the declaration through admission: the
 	// closure must hold without it, and a type with live instances refuses
 	// (schemawrite.go).
@@ -3283,7 +3319,11 @@ func (t *txn) softDeleteIf(ref eref, ifVersion *int64) (*substrate.Record, error
 			substrate.ErrForbidden, ty.Name)
 	}
 	if ty.Identity != kindToken || !t.ownToken(row) {
-		if err := t.authorizeWrite(ty); err != nil {
+		held, err := t.authorizeRecordWrite(ty)
+		if err != nil {
+			return nil, err
+		}
+		if err := t.checkRecordRules(held, ref, row, nil); err != nil {
 			return nil, err
 		}
 	}

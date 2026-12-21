@@ -12,7 +12,9 @@ data:
     access to its repository; sessions are these records, login mints one,
     and revoking one is an ordinary record delete.
   # version 14: the version of the factors behind a mandatory TOTP sign-in.
-  version: 14
+  # version 15: who minted a token for a person without a sign-in
+  # (decision 0343).
+  version: 15
   purpose: internal
   names:
     singular: token
@@ -79,8 +81,16 @@ data:
     identity:
       type: string
       managed: true
-      description: the id of the identity of the person the token acts for;
-        absent on a token no person stands behind
+      description: the id of the identity of the person the token acts for,
+        or of a person without a sign-in; absent on a token no person stands
+        behind
+    # An admin mints the tokens of a person without a sign-in (decision
+    # record 0343); their sign out everywhere ends those tokens too.
+    mintedBy:
+      type: string
+      managed: true
+      description: the id of the identity of the admin who minted this token
+        for a person without a sign-in
     totpVersion:
       type: datetime
       managed: true

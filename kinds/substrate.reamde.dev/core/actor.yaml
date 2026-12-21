@@ -11,13 +11,17 @@ data:
     approved, an installed function or agent, a package's own installs, or
     the substrate itself. Every history line, change event and stored attribution
     links the actor record it names, never a spelling.
+  # version 74: an admin writes a person, and a person may have no sign-in
+  # (decision 0343).
+  version: 74
   purpose: internal
   names:
     singular: actor
   displayTemplate: "{name}"
   # The engine writes every actor record, when the hand comes to be: the
   # repository's creation writes its person and the system, an approval its
-  # app, an install its package and the package's functions and agents. A
+  # app, an install its package and the package's functions and agents, and
+  # an admin's write of a person the person (decision 0343). A
   # record whose code is gone is disabled and never deleted, so an old write
   # still links to something (decision 0270). The four declaration keys an
   # actor document carried are spent: no package declares an actor.
@@ -45,11 +49,12 @@ data:
         person
     # A person names their identity, the sign-in the server holds and the one
     # link that leaves the repository: a person is in the repository while a
-    # live person actor here names them (decision 0274).
+    # live person actor here names them (decision 0274). A person without a
+    # sign-in names an id minted in the repository, `prs-…` (decision 0343).
     identity:
       type: string
       description: the sign-in this person signs in with, held by the server,
-        for a person
+        or the id minted for a person without a sign-in, for a person
     roles:
       type: reference
       kind: substrate.reamde.dev/core/role

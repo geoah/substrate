@@ -94,6 +94,16 @@ func rolesOf(held []substrate.RoleRules, spellings ...string) scope.Roles {
 			for _, v := range r.Verbs {
 				rule.Verbs = append(rule.Verbs, scope.Verb(v))
 			}
+			// The engine answered a where it read; one that no longer reads
+			// leaves a rule that reaches nothing, never the kinds whole.
+			if r.Where != nil {
+				w, err := scope.ParseWhere(r.Where)
+				if err != nil {
+					rule.Verbs = nil
+				} else {
+					rule.Where = w
+				}
+			}
 			roles[i].Rules[j] = rule
 		}
 	}

@@ -104,9 +104,11 @@ func (rr *rolesRepository) columnWrites() map[string]columnWrite {
 		string(vocabulary.ControlProviders):    {kind: typeProvider, props: map[string]any{"wire": "openai"}},
 		string(vocabulary.ControlSettings):     {kind: kindSetting, id: timezoneSettingID, props: map[string]any{"value": "Europe/Athens"}},
 		string(vocabulary.ControlDeclarations): {kind: kindKind, props: map[string]any{}},
-		string(vocabulary.ControlActors):       {kind: kindActor, props: map[string]any{"type": "person", "name": "nobody"}},
-		string(vocabulary.ControlRoles):        {kind: kindRole, props: map[string]any{"name": "a role of the table's"}},
-		vocabulary.ControlSignIn:               {kind: kindToken, id: rr.deeToken},
+		string(vocabulary.ControlActors):       {kind: kindActor, props: map[string]any{"type": "person", "name": "nobody", "roles": []any{"viewer"}}},
+		string(vocabulary.ControlRoles): {kind: kindRole, props: map[string]any{
+			"name": "a role of the table's", "rules": []any{map[string]any{"verbs": []any{"read"}, "kinds": []any{"x.example.com/p/*"}}},
+		}},
+		vocabulary.ControlSignIn: {kind: kindToken, id: rr.deeToken},
 	}
 }
 
@@ -127,7 +129,12 @@ func (rr *rolesRepository) rows() []tableRow {
 				_, err := ds.Delete(ctx, substrate.ActorPerson, w.kind, w.id, substrate.DeleteInput{})
 				return err
 			}
-			_, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: w.kind, ID: rowID(w, n), Properties: w.props})
+			id := rowID(w, n)
+			if w.kind == kindActor {
+				// A person actor's id is the engine's (admindoor.go).
+				id = ""
+			}
+			_, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: w.kind, ID: id, Properties: w.props})
 			return err
 		}
 	}
@@ -193,7 +200,7 @@ func (rr *rolesRepository) rows() []tableRow {
 	// beside the one check (write.go refuseInstalledPolicyWrite).
 	//                      triggers policies providers settings declarations actors roles sign-in
 	return []tableRow{
-		{name: "an admin", typ: substrate.ActorTypePerson, writes: "YYYYYNNY", write: person(rr.adaID)},
+		{name: "an admin", typ: substrate.ActorTypePerson, writes: "YYYYYYYY", write: person(rr.adaID)},
 		{name: "an editor", typ: substrate.ActorTypePerson, writes: "NNNNNNNN", write: person(rr.boID)},
 		{name: "a viewer", typ: substrate.ActorTypePerson, writes: "NNNNNNNN", write: person(rr.cyID)},
 		{name: "an app's token for an admin, writing everything", typ: substrate.ActorTypeApp, writes: "NNNNNNNN", write: app(rr.adaID, []string{"write:*"})},
@@ -230,9 +237,10 @@ func rowID(w columnWrite, n int) string {
 // TestEveryActorTypeAgainstEveryControlKind is the table of actor types
 // against control kinds: every type has rows, every class a column, and each
 // cell is what the one check answers for that hand's write. A type or a
-// class without its place in the table fails it. Actors and roles are no
-// hand's to write but the engine's own (the fixed check), and a declaration
-// passes the one check where Y says so and is then the loader's.
+// class without its place in the table fails it. Actors and roles are an
+// admin's to write and no other hand's but the engine's own (the fixed
+// check, decision 0343), and a declaration passes the one check where Y says
+// so and is then the loader's.
 func TestEveryActorTypeAgainstEveryControlKind(t *testing.T) {
 	t.Parallel()
 	rr := newRolesRepository(t)

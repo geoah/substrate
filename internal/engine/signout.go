@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/vocabulary"
 )
 
 // SignOutEverywhere verifies both current factors, as a credential change
@@ -89,7 +90,10 @@ func signOutIncomplete(newPassword string, err error) error {
 // naming nobody is one the boot could not give a person (identityboot.go),
 // and one naming a stranger came back with a restore from a server whose
 // people are not this one's: ending them with the repository's sign-out is
-// what keeps them from outliving one. Each delete
+// what keeps them from outliving one. A token of a person without a sign-in
+// is nobody's in the index and stays, unless the person signing out minted
+// it (decision 0343): a leaked admin's token cannot leave a way back in
+// through a person it added. Each delete
 // folds a token record, so the token cache empties before the sign-out
 // answers, and the commit wakes every stream, which reads its token again and
 // ends (internal/api).
@@ -100,8 +104,10 @@ func (ds *dataset) endTokens(ctx context.Context, person string, people []string
 	var ended int
 	err := ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {
 		rows, err := t.query(`SELECT id FROM records WHERE kind = $1 AND deleted_at IS NULL
-			AND (COALESCE(props->>'identity', '') = $2 OR NOT COALESCE(props->>'identity', '') = ANY($3::text[]))
-			ORDER BY id`, kindToken, person, people)
+			AND (COALESCE(props->>'identity', '') = $2 OR COALESCE(props->>'mintedBy', '') = $2
+			     OR (NOT COALESCE(props->>'identity', '') = ANY($3::text[])
+			         AND NOT starts_with(COALESCE(props->>'identity', ''), $4)))
+			ORDER BY id`, kindToken, person, people, vocabulary.LocalPersonIDPrefix)
 		if err != nil {
 			return err
 		}

@@ -214,6 +214,13 @@ type MintTokenInput struct {
 	// the token it stands on (PrincipalFrom), so a token a person minted or
 	// approved acts for that person.
 	Identity string
+	// Person is the record id of a person actor without a sign-in that an
+	// admin mints a token for (decision 0343): the token acts for that
+	// person, not for the admin whose token asked.
+	Person string
+	// MintedBy is the engine's: the identity of the admin whose token
+	// minted a token for Person, whose sign out everywhere ends it.
+	MintedBy string
 }
 
 // MintedToken is what a login, a registration and a `POST /tokens` answer

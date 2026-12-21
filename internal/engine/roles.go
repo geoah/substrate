@@ -65,29 +65,50 @@ func (t *txn) reachKind(ty *vocabulary.Kind) scope.Kind { return reachKindIn(t.d
 // authorizeWrite is the one check for a write of ty: the hand's own rules,
 // those of the person it acts for, and for code, those of every person and
 // app the work it runs is held to (run.go), each read now. The record of a
-// run is held to its writing hand's transaction alone (exemptOp).
+// run is held to its writing hand's transaction alone (exemptOp). It writes
+// the kind whole: a person whose rules reach it only through a where is
+// refused here, and only a put, a patch and a delete, which hold the record
+// itself to the where, ask authorizeRecordWrite instead (decision 0342).
 func (t *txn) authorizeWrite(ty *vocabulary.Kind) error {
+	held, err := t.authorizeRecordWrite(ty)
+	if err != nil {
+		return err
+	}
+	if len(held) > 0 {
+		return fmt.Errorf("%w: %w: %s may not write %s here: the rules of the roles they hold reach only the records a where matches, and this write is not of one record",
+			substrate.ErrForbidden, substrate.ErrNotPermitted, handWords(held[0].person), ty.Identity)
+	}
+	return nil
+}
+
+// authorizeRecordWrite is authorizeWrite for a write of one record, which
+// answers the where each person among its hands is held to where their rules
+// reach ty only through one: the caller holds the record to every one, as
+// it was and as it becomes (checkRecordRules). An answer it drops is a write
+// no rule allowed.
+func (t *txn) authorizeRecordWrite(ty *vocabulary.Kind) ([]recordRule, error) {
 	if t.internal || t.exempts(ty.Identity) {
-		return nil
+		return nil, nil
 	}
 	k := t.reachKind(ty)
-	if err := t.handWrites(t.actor, k); err != nil {
-		return err
+	var held []recordRule
+	if err := t.handWrites(t.actor, k, &held); err != nil {
+		return nil, err
 	}
 	behalf := t.onBehalfOfKey(t.actor)
 	if behalf != "" && substrate.CanonicalActor(behalf) != substrate.CanonicalActor(t.actor) {
-		if err := t.handWrites(behalf, k); err != nil {
-			return err
+		if err := t.handWrites(behalf, k, &held); err != nil {
+			return nil, err
 		}
 	}
 	switch substrate.ActorTypeOf(t.actor) {
 	case substrate.ActorTypeFunction, substrate.ActorTypeAgent:
 	default:
-		return nil
+		return held, nil
 	}
 	for _, p := range heldPersons(t.ctx) {
-		if err := t.handWrites(p, k); err != nil {
-			return err
+		if err := t.handWrites(p, k, &held); err != nil {
+			return nil, err
 		}
 	}
 	var q dbx = t.ds.db
@@ -96,18 +117,20 @@ func (t *txn) authorizeWrite(ty *vocabulary.Kind) error {
 	}
 	grants, err := t.ds.appGrants(t.ctx, q, runTokens(t.ctx))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, g := range grants {
 		if !g.Writes(k) {
-			return fmt.Errorf("%w: %w: %s may not write %s: the app it works for does not write it", substrate.ErrForbidden, substrate.ErrNotPermitted, handWords(t.actor), k.Ref)
+			return nil, fmt.Errorf("%w: %w: %s may not write %s: the app it works for does not write it", substrate.ErrForbidden, substrate.ErrNotPermitted, handWords(t.actor), k.Ref)
 		}
 	}
-	return nil
+	return held, nil
 }
 
-// handWrites reports, as an error, whether hand's own rules write k.
-func (t *txn) handWrites(hand substrate.Actor, k scope.Kind) error {
+// handWrites reports, as an error, whether hand's own rules write k. A
+// person whose rules reach k only through a where adds that where to held,
+// for the write of one record to answer.
+func (t *txn) handWrites(hand substrate.Actor, k scope.Kind, held *[]recordRule) error {
 	refuse := func(why string) error {
 		return fmt.Errorf("%w: %w: %s may not write %s: %s", substrate.ErrForbidden, substrate.ErrNotPermitted, handWords(hand), k.Ref, why)
 	}
@@ -120,14 +143,19 @@ func (t *txn) handWrites(hand substrate.Actor, k scope.Kind) error {
 		}
 		return nil
 	case substrate.ActorTypePerson:
-		roles, err := t.rolesOf(t.ds.personActorFor(t.ctx, hand))
+		person := t.ds.personActorFor(t.ctx, hand)
+		roles, err := t.rolesOf(person)
 		if err != nil {
 			return err
 		}
-		if !roles.Reaches(scope.Write, k) {
-			return refuse("no rule of the roles they hold covers it")
+		if roles.Reaches(scope.Write, k) {
+			return nil
 		}
-		return nil
+		if wheres := roles.Conditions(scope.Write, k); len(wheres) > 0 {
+			*held = append(*held, recordRule{person: person, wheres: wheres, spellings: roles.Spellings()})
+			return nil
+		}
+		return refuse("no rule of the roles they hold covers it")
 	case substrate.ActorTypeApp:
 		// An app's own scopes are held by the API's scoped view, which every
 		// request of an app's token passes and which alone reads the rows
@@ -301,11 +329,14 @@ func roleIDs(raw []byte) []string {
 }
 
 // rulesOf reads a stored `rules` value. A rule that does not read is
-// dropped: rules only add, so a damaged one never reads as wider.
+// dropped: rules only add, so a damaged one never reads as wider. A rule
+// whose `where` does not read is dropped whole, never read as the rule
+// without it, which would reach its kinds whole (decision 0342).
 func rulesOf(raw []byte) []scope.Rule {
 	var stored []struct {
 		Verbs []string `json:"verbs"`
 		Kinds []string `json:"kinds"`
+		Where any      `json:"where"`
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &stored) != nil {
 		return nil
@@ -316,6 +347,16 @@ func rulesOf(raw []byte) []scope.Rule {
 		for _, v := range s.Verbs {
 			if v == string(scope.Read) || v == string(scope.Write) {
 				rule.Verbs = append(rule.Verbs, scope.Verb(v))
+			}
+		}
+		if s.Where != nil {
+			w, err := scope.ParseWhere(s.Where)
+			if err != nil {
+				continue
+			}
+			rule.Where = w
+			if scope.CheckRule(rule) != nil {
+				continue
 			}
 		}
 		out = append(out, rule)
@@ -481,6 +522,9 @@ func (ds *dataset) PersonRoles(ctx context.Context) ([]substrate.RoleRules, erro
 				verbs[k] = string(v)
 			}
 			out[i].Rules[j] = substrate.RoleRule{Verbs: verbs, Kinds: slices.Clone(rule.Kinds)}
+			if rule.Where != nil {
+				out[i].Rules[j].Where = rule.Where.Stored()
+			}
 		}
 	}
 	return out, nil
