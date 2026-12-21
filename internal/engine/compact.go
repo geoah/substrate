@@ -1789,15 +1789,19 @@ func (ds *dataset) withCompactionTx(ctx context.Context, lock bool, fn func(t *t
 	if err != nil {
 		return err
 	}
+	var timing changelogTiming
+	defer timing.report(ds.svc.log, ds.scope.Repository)
 	defer func() { _ = tx.Rollback() }()
 	t := &txn{
 		ctx: ctx, ds: ds, tx: tx, actor: substrate.ActorSystem,
 		now: nowUTC(), internal: true,
 	}
 	if lock {
+		timing.waiting = time.Now()
 		if err := t.lockKey(changelogLockKey); err != nil {
 			return err
 		}
+		timing.acquired = time.Now()
 		t.seqLocked = true
 		if err := t.refuseNewerChangelogDialect(); err != nil {
 			return err

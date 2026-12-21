@@ -849,6 +849,17 @@ upgrade, or a new archive) copies it again from the start. Let the first pass
 finish before a planned restart: `repository inspect` shows the archive
 behind the head while it runs, and `0 behind the head` when it is done.
 
+## Diagnosing slow writes
+
+For ordinary writes and locked compaction transactions the server logs
+`slow changelog write` when waiting for or holding the repository lock
+takes at least a second. Look for a long `lockHeld` on the same repository
+as a long `lockWait`. The operation names the Go caller. A wait with
+`acquired=false` ended without acquiring the lock. These timings exclude
+the admission queue and the connection pool. Interactive chat saves can
+wait up to two minutes within the turn lease without repeating a model
+or tool call.
+
 ## The compaction pass
 
 Each repository runs a compaction pass every `SUBSTRATE_COMPACTION_INTERVAL`

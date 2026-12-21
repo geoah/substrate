@@ -34,7 +34,7 @@ var (
 // A person's write (personFirst: in practice a person's put, patch or delete of a
 // data record through the API or the console, the webhook spool drain's
 // admission of a request the door already answered, and a detached chat
-// turn's settle after a failed write or model call) is not queued: it goes straight
+// turn's interactive writes and failure settle) is not queued: it goes straight
 // on to the lock, and people's writes do not wait for one another here. It still
 // waits for the transaction holding the lock and at most one admitted
 // background writer; priority never shortens the transaction already holding
@@ -103,12 +103,10 @@ type foregroundWritesKey struct{}
 // transaction. The sender holds a 202 for a request that is in no list until
 // that commit, so it cannot queue behind every agent, sync and function
 // effect of the repository. The admission takes it, and the fire the drain
-// spawns runs on its own context, as background. The one other taker is a
-// detached chat turn's settle after a failed write or model call
-// (agentloop.go settleAfterFailure): one row, written only on that failure,
-// whose thread otherwise stays `running` until its lease expires. Each
-// waiting settle holds one pool connection, and at most the chat turns its
-// people run at once (chatTurnsPerPerson) wait at once.
+// spawns runs on its own context, as background. Detached chat also uses this
+// for interactive replies, tool results and settlement. The model and tools
+// keep their own context. Each waiting writer takes a pool connection, so
+// normal helper writes stay in the queue.
 func withForegroundWrites(ctx context.Context) context.Context {
 	return context.WithValue(ctx, foregroundWritesKey{}, true)
 }

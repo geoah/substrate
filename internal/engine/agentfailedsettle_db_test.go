@@ -247,7 +247,7 @@ func TestATurnThatLostItsLeaseLeavesTheNewerClaimRunning(t *testing.T) {
 
 // The settle after a failed write goes ahead of background writers queued at
 // the write gate: with the lock held, one background writer admitted and two
-// queued, the reply write times out in the queue, and the settle commits
+// queued, the reply write times out on the lock, and the settle commits
 // before either queued writer runs. The writers' wait is kept out of reach of
 // the gate's bound (backgroundMaxWait), past which the gate admits a queued
 // writer while a person's write is still on its way to the lock.
@@ -266,6 +266,7 @@ func TestASettleAfterAFailedWriteGoesAheadOfQueuedBackgroundWriters(t *testing.T
 	// gate; stood says whether they stood one admitted and the rest queued.
 	placed := make(chan struct{})
 	var stood bool
+	var beforeReply uint64
 	log := newEventLog()
 	onFirstReply(ds, func() {
 		defer close(placed)
@@ -288,7 +289,11 @@ func TestASettleAfterAFailedWriteGoesAheadOfQueuedBackgroundWriters(t *testing.T
 				})
 			}()
 		}
-		// The reply write queues behind them.
+		// Count both foreground arrivals so the test only releases
+		// the lock once the reply timed out and the settle took its place.
+		ds.gate.mu.Lock()
+		beforeReply = ds.gate.personEntries
+		ds.gate.mu.Unlock()
 		stood = gateReaches(&ds.gate, func(admitted bool, queued, _ int) bool {
 			return admitted && queued == writers-1
 		})
@@ -310,7 +315,10 @@ func TestASettleAfterAFailedWriteGoesAheadOfQueuedBackgroundWriters(t *testing.T
 		t.Fatalf("the writers never stood one admitted and %d queued: admitted=%v queued=%d owners=%d", writers-1, admitted, queued, owners)
 	}
 	if !gateReaches(&ds.gate, func(admitted bool, queued, owners int) bool {
-		return admitted && queued == writers-1 && owners == 1
+		ds.gate.mu.Lock()
+		arrivals := ds.gate.personEntries - beforeReply
+		ds.gate.mu.Unlock()
+		return arrivals >= 2 && admitted && queued == writers-1 && owners == 1
 	}) {
 		admitted, queued, owners := gateState(&ds.gate)
 		t.Fatalf("the settle never reached the gate as a person's write with the writers in place: admitted=%v queued=%d owners=%d", admitted, queued, owners)
