@@ -181,6 +181,28 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		out, ok := l.readSkill(ctx, id)
 		return !ok && strings.Contains(out, "skill unavailable") && !strings.Contains(out, body), out
 	},
+	"agenttask.go:currentPlanContext": func(t *testing.T, r *runsRepository) (bool, string) {
+		ag, err := r.ds.registry().ResolveAgent(r.pkg + "/scribe")
+		if err != nil {
+			return false, err.Error()
+		}
+		const plan = `{"op":"plan","name":"trip","goal":"Plan a private trip","steps":[{"label":"Check trains","status":"working"}]}`
+		thread := r.staged(t, "scribe", fakeTurn{calls: []fakeCall{{"threadtask", plan}}}, fakeTurn{content: "Planning."})
+		ctx := r.adaCtx()
+		l := &agentLoop{ds: r.ds, ag: ag, actor: substrate.Actor(ag.Actor()), threadID: thread}
+		if err := l.buildTools(ctx); err != nil {
+			return false, err.Error()
+		}
+		// A fresh invocation may still proceed without its optional plan.
+		// First prove this thread actually has a plan the prompt would include.
+		if out, err := l.currentPlanContext(ctx); err != nil || !strings.Contains(out, "Plan a private trip") {
+			return false, fmt.Sprintf("healthy plan read: %q, %v", out, err)
+		}
+		r.fail("roles")
+		defer r.heal()
+		out, err := l.currentPlanContext(ctx)
+		return out == "" && err == nil, fmt.Sprintf("plan context: %q, %v", out, err)
+	},
 	"agenttask.go:dispatchThreadTask": func(t *testing.T, r *runsRepository) (bool, string) {
 		return r.toolRefused(t, "editor", fakeCall{"threadtask", `{"op":"list"}`})
 	},
