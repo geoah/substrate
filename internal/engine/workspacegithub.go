@@ -209,7 +209,7 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, mcpClient *mcp.Client, 
 					// the worker's frozen patch. Legacy CI responses remain
 					// readable but cannot unlock a pending publication.
 					if d := response.Delta; d != nil {
-						if d.Task != response.Task || d.SHA != response.SHA || d.Revision != intFrom(args["revision"]) {
+						if d.Task != response.Task || d.SHA != response.SHA || d.Revision != intFrom(args["revision"]) || d.BaseUpdate != nil && d.BaseUpdate.Number != pr.Number {
 							return "", errors.New("publication receipt does not match the requested revision")
 						}
 						if e := client.VerifyPublishedDelta(ctx, g.Directory, *d, response.ExpectedHead, pr.Commit); e != nil {

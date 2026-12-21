@@ -876,6 +876,21 @@ func TestGolden(t *testing.T) {
 	cp = f.edit(scope, cp, ".gitignore", "*.out\n")
 	cp = f.edit(scope, cp, "src/testdata/golden.out", "v1")
 	cp = f.check(scope, cp)
+	// The second guest must see both the fresh base and the ignored
+	// fixture carried over from the first checkout.
+	sha := f.advance("src/app.go", "package src\nconst Version = \"v2\"\n")
+	raw, err := f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, RefreshBase: sha})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp = raw.(checkpoint)
+	raw, err = f.call(scope, "workspace_edit", workspaceArgs{
+		Task: cp.Task, Revision: cp.Revision, Path: "src/testdata/golden.out", Replace: strPtr("v1"), Content: strPtr("v2"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp = raw.(checkpoint)
 	f.check(scope, cp)
 }
 

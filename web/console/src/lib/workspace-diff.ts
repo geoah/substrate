@@ -35,6 +35,7 @@ export interface ParsedWorkspaceReview {
   repository: string
   base: string
   baseSha: string
+  baseUpdate?: { number: number; head: string; previousBase: string }
   branch: string
   revision: number | null
   verified: boolean | null
@@ -155,6 +156,7 @@ export function parseWorkspaceReview(
   let repository = ""
   let base = ""
   let baseSha = ""
+  let baseUpdate: ParsedWorkspaceReview["baseUpdate"]
   let branch = ""
   let revision: number | null = null
   let verified: boolean | null = null
@@ -196,6 +198,26 @@ export function parseWorkspaceReview(
     }
     if (!currentFile && line.startsWith("Check output SHA-256 ")) {
       outputDigest = line.slice("Check output SHA-256 ".length).trim()
+      continue
+    }
+
+    if (!currentFile && line.startsWith("Update PR ")) {
+      const match =
+        /^Update PR #([1-9][0-9]*) at ([0-9a-f]{40}), merging base ([0-9a-f]{40}) \(previous base ([0-9a-f]{40})\)$/.exec(
+          line
+        )
+      if (
+        !match ||
+        baseUpdate ||
+        !Number.isSafeInteger(Number(match[1])) ||
+        match[3] !== baseSha
+      )
+        return null
+      baseUpdate = {
+        number: Number(match[1]),
+        head: match[2],
+        previousBase: match[4],
+      }
       continue
     }
 
@@ -293,6 +315,7 @@ export function parseWorkspaceReview(
     repository,
     base,
     baseSha,
+    baseUpdate,
     branch,
     revision,
     verified,

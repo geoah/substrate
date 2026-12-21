@@ -126,7 +126,7 @@ func TestCatalogCheckoutToken(t *testing.T) {
 		post("tools/call", "workspace_preflight", workspaceArgs{}, "worker", "", 400, first)
 	}
 	pins = []string{pin}
-	for _, name := range []string{"workspace_status", "workspace_exec", "workspace_check", "workspace_read", "workspace_close"} {
+	for _, name := range []string{"workspace_status", "workspace_exec", "workspace_check", "workspace_read", "workspace_edit", "workspace_close"} {
 		post("tools/call", name, workspaceArgs{}, "worker", "", 400, first)
 	}
 	for _, tokens := range [][]string{{""}, {"short"}, {first + " "}, {first + "," + second}, {first, second}, {strings.Repeat("x", 4097)}} {
@@ -184,6 +184,14 @@ esac
 	if err != nil || w == nil {
 		t.Fatal("checkout missing")
 	}
+	// Simulate a new remote-tracking ref in the local mirror.
+	next := f.advance("src/app.go", "package src\n")
+	runTestGit(t, f.mirror, "fetch", "--no-tags", f.remote, "refs/heads/main:refs/remotes/origin/main")
+	call("workspace_edit", workspaceArgs{Task: w.Task, Revision: w.Revision, RefreshBase: next}, second)
+	w, err = f.store.load(scope)
+	if err != nil || w.SHA != next {
+		t.Fatal("scoped refresh failed")
+	}
 	cp := f.check(scope, f.edit(scope, w.checkpoint, "README.md", "updated\n"))
 	args := workspaceArgs{Task: cp.Task, Revision: cp.Revision, Title: "Edit", Body: "Checked"}
 	diff, err := f.call(scope, "workspace_diff", args)
@@ -202,7 +210,7 @@ esac
 		t.Fatal("rewritten checkout target accepted")
 	}
 	got, err := os.ReadFile(log)
-	if err != nil || string(got) != "first\nsecond\npublic\nfirst\n" {
+	if err != nil || string(got) != "first\nsecond\npublic\nsecond\nfirst\n" {
 		t.Fatalf("unexpected fetch sequence %s: %v", got, err)
 	}
 }

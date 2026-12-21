@@ -471,6 +471,20 @@ function DiffViewerBody({
         inDialog && "min-h-0 flex-1 overflow-hidden"
       )}
     >
+      {review.baseUpdate && (
+        <p className="text-sm [overflow-wrap:anywhere]">
+          Update PR #{review.baseUpdate.number} at{" "}
+          <code title={review.baseUpdate.head}>
+            {review.baseUpdate.head.slice(0, 9)}
+          </code>{" "}
+          by merging {review.base} from{" "}
+          <code title={review.baseUpdate.previousBase}>
+            {review.baseUpdate.previousBase.slice(0, 9)}
+          </code>{" "}
+          to <code title={review.baseSha}>{review.baseSha.slice(0, 9)}</code>.
+          The diff shows your changes against the new base.
+        </p>
+      )}
       {(title || body) && (
         <div className="rounded-lg border border-border bg-panel/60 px-3 py-2.5">
           {title && (

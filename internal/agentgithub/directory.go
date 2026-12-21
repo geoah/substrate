@@ -86,6 +86,9 @@ func (c *Client) PublishDirectory(ctx context.Context, dir string, p Patch, revi
 // PublishDirectoryDelta applies a reviewed Delta against dir (or "" / "." for
 // full repository root) without requiring unchanged files in the broker payload.
 func (c *Client) PublishDirectoryDelta(ctx context.Context, dir string, d Delta, review, title, body string) (PullRequest, error) {
+	if d.BaseUpdate != nil {
+		return PullRequest{}, errors.New("a base update requires an existing pull request")
+	}
 	if err := c.validatePublishInputs(d.Task, d.SHA, title, body); err != nil {
 		return PullRequest{}, err
 	}
@@ -105,7 +108,7 @@ func (c *Client) UpdateDirectoryDelta(ctx context.Context, dir string, d Delta, 
 	if err != nil {
 		return PullRequest{}, err
 	}
-	return c.updateBranchTree(ctx, d.Task, d.SHA, expectedHead, normDir, baseTree, rootAfter, subtreeSHA, specs, message)
+	return c.updateBranchTree(ctx, d.Task, d.SHA, expectedHead, normDir, baseTree, rootAfter, subtreeSHA, specs, message, d.BaseUpdate)
 }
 
 // VerifyPublishedDelta reconciles a lost response without issuing any
@@ -127,6 +130,12 @@ func (c *Client) VerifyPublishedDelta(ctx context.Context, dir string, d Delta, 
 		return err
 	}
 	p.parent = parent
+	if d.BaseUpdate != nil {
+		if d.BaseUpdate.Head != parent {
+			return errors.New("wrong parent for base update")
+		}
+		p.mergeParent = d.SHA
+	}
 	return c.verifyHead(ctx, p, head)
 }
 

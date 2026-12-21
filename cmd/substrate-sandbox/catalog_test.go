@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -167,7 +168,7 @@ func TestCatalogThreadIdle(t *testing.T) {
 	}
 	opened := cp
 	f.now = f.now.Add(23 * time.Hour)
-	if repeated := f.open(scope); repeated != cp {
+	if repeated := f.open(scope); !reflect.DeepEqual(repeated, cp) {
 		t.Fatal("opening the same draft changed the checkpoint")
 	}
 	call := func(name string, a workspaceArgs) any {
@@ -189,7 +190,7 @@ func TestCatalogThreadIdle(t *testing.T) {
 	if _, err := f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: "LINK.md", Content: strPtr("invalid")}); err == nil {
 		t.Fatal("edited symlink")
 	}
-	if status() != opened {
+	if !reflect.DeepEqual(status(), opened) {
 		t.Fatal("read or failed edit changed the draft")
 	}
 	cp = f.edit(scope, cp, "README.md", "new\n")
@@ -199,7 +200,7 @@ func TestCatalogThreadIdle(t *testing.T) {
 	f.now = f.now.Add(2 * time.Hour)
 	f.restart()
 	policy(true)
-	if restored := status(); restored != cp || !restored.ExpiresAt.After(opened.ExpiresAt) {
+	if restored := status(); !reflect.DeepEqual(restored, cp) || !restored.ExpiresAt.After(opened.ExpiresAt) {
 		t.Fatal("lost the renewed draft on restart")
 	}
 	before := cp.ExpiresAt

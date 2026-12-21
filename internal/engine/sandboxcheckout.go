@@ -121,12 +121,15 @@ func matchesWorker(env, server *erow) bool {
 		desc["repository"] == env.Props["repository"] && desc["base"] == env.Props["base"] && desc["directory"] == env.Props["directory"]
 }
 
+var refreshCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
 var errCheckoutUnavailable = errors.New("review the sandbox checkout and its credential before fetching")
 
 func (l *agentLoop) configureCheckout(ctx context.Context, server *erow, name string, args map[string]any, cfg *mcp.ClientConfig) error {
 	// The worker rechecks the live base before publishing. The token can read
 	// that base only. GitHub publication uses the separately reviewed account.
-	if name != "workspace_preflight" && name != "workspace_open" && name != "workspace_publish" {
+	refresh, _ := args["refreshBase"].(string)
+	if name != "workspace_preflight" && name != "workspace_open" && name != "workspace_publish" && !(name == "workspace_edit" && refreshCommit.MatchString(refresh)) {
 		return nil
 	}
 	env, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: server.ID})

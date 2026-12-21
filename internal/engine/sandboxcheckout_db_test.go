@@ -41,7 +41,7 @@ func TestSandboxCheckoutCredential(t *testing.T) {
 			return map[string]string{"echo": token, "repository": repo}, nil
 		}}
 	}
-	mountTestSandbox(t, ds, mock("workspace_preflight"), mock("workspace_open"), mock("workspace_status"), mock("workspace_publish"))
+	mountTestSandbox(t, ds, mock("workspace_preflight"), mock("workspace_open"), mock("workspace_edit"), mock("workspace_status"), mock("workspace_publish"))
 	put := func(kind, id string, p map[string]any) {
 		t.Helper()
 		if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: kind, ID: id, Properties: p}); err != nil {
@@ -88,6 +88,19 @@ func TestSandboxCheckoutCredential(t *testing.T) {
 	got, err := ds.Get(ctx, env, "demo")
 	if err != nil || strings.Contains(toolJSON(got), token) || strings.Contains(ds.sessionEnvironmentBlock(ctx, "demo"), token) {
 		t.Fatal("secret in public record or prompt")
+	}
+	server, _, err := l.liveMCPTool(ctx, "demo", "workspace_preflight")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, refresh := range []string{"", "invalid", strings.Repeat("a", 40)} {
+		var cfg mcp.ClientConfig
+		if err := l.configureCheckout(ctx, server, "workspace_edit", map[string]any{"refreshBase": refresh}, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if (cfg.ToolHeaders["workspace_edit"][key] == token) != (len(refresh) == 40) {
+			t.Fatal("wrong credential scope on edit")
+		}
 	}
 	worker := ds.svc.mcpHTTPClient.Transport
 	var reads atomic.Int32

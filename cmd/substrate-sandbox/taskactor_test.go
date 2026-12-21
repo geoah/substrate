@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -79,7 +80,7 @@ func taskFixture(t *testing.T) (*projectFixture, *testActors, workspaceArgs) {
 func TestTaskActorRestartAndClose(t *testing.T) {
 	f, actors, a := taskFixture(t)
 	c := f.call("open", a).(checkpoint)
-	if c != f.call("open", a).(checkpoint) {
+	if !reflect.DeepEqual(c, f.call("open", a).(checkpoint)) {
 		t.Fatal("opened another task")
 	}
 	f.restart()

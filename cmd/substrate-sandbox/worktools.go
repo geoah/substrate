@@ -19,6 +19,9 @@ import (
 )
 
 type workspaceArgs struct {
+	RefreshBase     string                   `json:"refreshBase"`
+	KeepBase        bool                     `json:"keepBase"`
+	Previous        bool                     `json:"previous"`
 	Scope           string                   `json:"_scope"`
 	Task            string                   `json:"task"`
 	Revision        int                      `json:"revision"`
@@ -64,7 +67,7 @@ func workInput(required, optional string) map[string]any {
 		switch field {
 		case "revision", "offset", "startLine", "endLine", "timeoutMinutes":
 			kind = "integer"
-		case "executable", "delete", "background", "idleOnly", "list", "includeReviews", "watch":
+		case "keepBase", "previous", "executable", "delete", "background", "idleOnly", "list", "includeReviews", "watch":
 			kind = "boolean"
 		case "pullRequest":
 			kind = "object"
@@ -149,7 +152,16 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	add("workspace_open", "Start a private 24-hour draft. Copy the repository, base, exact SHA and any sourceDirectory from this worker. Specify the goal and acceptance criteria. Use workspace_status first.", openFields, "", false)
 	add("workspace_read", "Read a UTF-8 file (optionally bounded by startLine..endLine), or list paths when path is omitted (optionally filtered by glob). Supply nextOffset as offset to continue.", current, "path glob startLine endLine offset", true)
 	add("workspace_search", "Search live UTF-8 files in this workspace for a literal single-line query, optionally scoped by path or glob. Page with nextOffset as offset.", current+" query", "path glob offset", true)
-	add("workspace_edit", "Set one file to content, optionally replacing one exact unique substring named replace. Or pass delete=true. Each edit increments revision and invalidates verification.", current+" path", "content replace delete executable", false)
+	editRequired, editOptional := current+" path", "content replace delete executable"
+	editDesc := "Set one file at path to content, optionally replacing one exact unique substring named replace. Or pass delete=true. Each edit increments revision and invalidates verification."
+	diffDesc, diffOpts := "Inspect the exact patch and base for a review. Page with nextOffset as offset.", "offset"
+	if cfg := s.config.Worktree; cfg != nil && cfg.FetchBeforeOpen {
+		editRequired, editOptional = current, editOptional+" path refreshBase keepBase"
+		editDesc += " If the base moved, pass task, revision and refreshBase alone with the exact SHA from workspace_preflight. Inspect conflicts via workspace_diff previous=true and workspace_read. Edit each conflicting path or pass path and keepBase=true to accept upstream. Check again and request fresh approval."
+		diffDesc += " While resolving conflicts, previous=true reads the old patch for comparison only."
+		diffOpts += " previous"
+	}
+	add("workspace_edit", editDesc, editRequired, editOptional, false)
 	add("workspace_checkpoint", "Save the complete progress summary, next action and evidence references for a later run. Use the returned revision.", current+" completed next evidence", "", false)
 	options := ""
 	description := "Run the configured check offline. Copy command and image from status. Read status after interruption. Each attempt invalidates earlier verification."
@@ -166,7 +178,7 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		add("workspace_exec", "Run a command against the current edits inside the sandbox without changing check verification.", current+" command", execOpts, false)
 	}
 	add("workspace_cancel", "Cancel a running background check or command on this task without discarding draft edits.", current, "", false)
-	add("workspace_diff", "Inspect the exact patch and base for a review. Page with nextOffset as offset.", current, "offset", true)
+	add("workspace_diff", diffDesc, current, diffOpts, true)
 	if s.config.AllowPullRequests {
 		add("workspace_ci", "Read GitHub check runs (and optional reviews/comments with includeReviews=true) for this task's published branch and commit. Pass watch=true to wake the conversation on CI completion or new reviews.", current, "includeReviews watch on timeoutMinutes", true)
 		add("workspace_publish", "Open or update the task pull request from a verified task. The server attaches the exact diff to the approval. Reconcile uncertain publication with identical arguments.", current+" title body", "", false)
@@ -370,7 +382,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	switch name {
 	case "workspace_read":
 		if s.config.Worktree != nil {
-			return s.worktreeRead(ctx, a.Scope, a)
+			return s.worktreeRead(ctx, w.slot(a.Scope), a)
 		}
 		if a.Path == "" {
 			if a.StartLine != 0 || a.EndLine != 0 {
@@ -408,7 +420,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		return page(string(file.Data), a.Offset)
 	case "workspace_search":
 		if s.config.Worktree != nil {
-			return s.worktreeSearch(ctx, a.Scope, a)
+			return s.worktreeSearch(ctx, w.slot(a.Scope), a)
 		}
 		if !bounded(a.Query, 512) || strings.ContainsAny(a.Query, "\r\n") || (a.Path != "" && !agentgithub.ValidPath(a.Path)) {
 			return nil, errors.New("supply a single-line literal query up to 512 bytes")
@@ -443,6 +455,12 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		}
 		return page(strings.Join(matches, "\n"), a.Offset)
 	case "workspace_diff":
+		if a.Previous {
+			if w.PreviousReview == "" {
+				return nil, errors.New("no previous patch with unresolved conflicts")
+			}
+			return page(w.PreviousReview, a.Offset)
+		}
 		var review string
 		var err error
 		if s.config.Worktree != nil {
@@ -506,7 +524,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			return nil, errors.New("no publication to check")
 		}
 		if s.brokerPublish() {
-			res := map[string]any{"task": w.Task, "sha": w.SHA}
+			res := map[string]any{"task": w.Task, "sha": w.publishedBase()}
 			if a.IncludeReviews {
 				res["includeReviews"] = true
 			}
@@ -535,7 +553,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			}
 			return res, nil
 		}
-		task, sha, includeReviews := w.Task, w.SHA, a.IncludeReviews
+		task, sha, includeReviews := w.Task, w.publishedBase(), a.IncludeReviews
 		unlock()
 		return s.github.ChecksDetailed(ctx, task, sha, includeReviews)
 	case "workspace_publish":
@@ -562,6 +580,8 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 				return w.checkpoint, nil
 			}
 			pr := *a.PullRequest
+			w.ConfirmedIntent = w.PublishIntent
+			w.BaseUpdate = nil
 			w.PR = &pr
 			w.PublishedHead = pr.Commit
 			w.PublishedRevision = w.PublishRevision
@@ -585,8 +605,25 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	switch name {
 	case "workspace_edit":
 		if s.config.Worktree != nil {
-			if err := s.worktreeEdit(ctx, a.Scope, w, a); err != nil {
+			if a.RefreshBase != "" {
+				return s.refreshLocked(ctx, a, w, &locked)
+			}
+			if a.KeepBase {
+				if !slices.Contains(w.Conflicts, a.Path) || hasEdit(a) || w.Edits >= maxEdits {
+					return nil, errors.New("keepBase requires a conflicting path alone and an available edit")
+				}
+				w.Edits++
+				w.Revision++
+				w.invalidate()
+				w.Phase = "edited"
+			} else if err := s.worktreeEdit(ctx, a.Scope, w, a); err != nil {
 				return nil, err
+			}
+			w.Conflicts = slices.DeleteFunc(w.Conflicts, func(name string) bool { return name == a.Path })
+			if len(w.Conflicts) == 0 {
+				w.PreviousReview = ""
+			} else {
+				w.Phase = "conflicts"
 			}
 			return w.checkpoint, s.save(a.Scope, w)
 		}

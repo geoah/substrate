@@ -218,16 +218,20 @@ type checkpoint struct {
 	Artifact        string                   `json:"artifact,omitempty"`
 	OutputDigest    string                   `json:"outputDigest,omitempty"`
 	PublishAttempts int                      `json:"publishAttempts,omitempty"`
+	Conflicts       []string                 `json:"conflicts,omitempty"`
 	PR              *agentgithub.PullRequest `json:"pullRequest,omitempty"`
 }
 
 type workspace struct {
 	checkpoint
 	Project           string
-	ThreadIdle        bool            `json:"threadIdle,omitempty"`
-	CheckedDelta      string          `json:"checkedDelta,omitempty"`
-	EditedPaths       map[string]bool `json:"editedPaths,omitempty"`
-	RootTreeSHA       string          `json:"rootTreeSHA,omitempty"`
+	ThreadIdle        bool                    `json:"threadIdle,omitempty"`
+	CheckedDelta      string                  `json:"checkedDelta,omitempty"`
+	EditedPaths       map[string]bool         `json:"editedPaths,omitempty"`
+	Alternate         bool                    `json:"alternate,omitempty"`
+	PreviousReview    string                  `json:"previousReview,omitempty"`
+	BaseUpdate        *agentgithub.BaseUpdate `json:"baseUpdate,omitempty"`
+	RootTreeSHA       string                  `json:"rootTreeSHA,omitempty"`
 	Original          agentgithub.Files
 	Files             agentgithub.Files
 	Build             []byte
@@ -236,6 +240,7 @@ type workspace struct {
 	PublishIntent     string
 	PendingDigest     string `json:"pendingDigest,omitempty"`
 	PublishRevision   int    `json:"publishRevision,omitempty"`
+	ConfirmedIntent   string `json:"confirmedIntent,omitempty"`
 	PublishedRevision int    `json:"publishedRevision,omitempty"`
 	PublishedHead     string `json:"publishedHead,omitempty"`
 	retired           *retiredTemplate
@@ -461,7 +466,16 @@ func (s *workspaceStore) scanDiskLocked() (int, []actorCandidate, error) {
 		if scope, ok := strings.CutSuffix(entry.Name(), ".actor"); ok && scopePattern.MatchString(scope) && !s.running(scope) && !s.inFlight[scope] {
 			orphans = append(orphans, actorCandidate{scope: scope, liveTask: live[scope]})
 		}
-		if scope, ok := strings.CutPrefix(entry.Name(), "wt-"); ok && entry.IsDir() && scopePattern.MatchString(scope) && live[scope] == "" && !s.running(scope) && !s.inFlight[scope] {
+		scope, checkout := strings.CutPrefix(entry.Name(), "wt-")
+		alternate := strings.HasSuffix(scope, alternateSuffix)
+		scope = strings.TrimSuffix(scope, alternateSuffix)
+		// One cleanup removes both slots. Do not reserve a scope twice.
+		if alternate {
+			if _, err := s.disk.Lstat("wt-" + scope); err == nil {
+				continue
+			}
+		}
+		if checkout && entry.IsDir() && scopePattern.MatchString(scope) && live[scope] == "" && !s.running(scope) && !s.inFlight[scope] {
 			orphans = append(orphans, actorCandidate{scope: scope, worktree: true})
 		}
 	}
@@ -679,6 +693,9 @@ func (w *workspace) invalidate() {
 }
 
 func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *workspace, locked *bool) (any, error) {
+	if len(w.Conflicts) > 0 {
+		return nil, errors.New("resolve every conflicting path with workspace_edit before checking")
+	}
 	if a.Command != s.config.Check || a.Image != s.image {
 		return nil, errors.New("command and image must exactly match workspace_status")
 	}
@@ -823,7 +840,7 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 		}
 		out = result{ExitCode: reply.ExitCode, Output: reply.Output, Truncated: reply.Truncated}
 	case s.config.Worktree != nil:
-		wtDir := s.worktreePath(a.Scope)
+		wtDir := s.worktreePath(w.slot(a.Scope))
 		*locked = false
 		s.mu.Unlock()
 		out, err = s.runWorktree(ctx, wtDir, a.Command, false)
@@ -930,7 +947,7 @@ func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w
 	var runErr error
 	if s.config.Worktree != nil {
 		if job.isExec {
-			out, runErr = s.runWorktree(ctx, s.worktreePath(job.scope), job.command, true)
+			out, runErr = s.runWorktree(ctx, s.worktreePath(w.slot(job.scope)), job.command, true)
 		} else {
 			out, runErr = s.checkWorktree(ctx, job.scope, w, true)
 		}
@@ -1092,7 +1109,7 @@ func (s *workspaceStore) finishCheck(scope string, w *workspace, out result, bui
 }
 
 func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *workspace, locked *bool) (any, error) {
-	if !s.config.AllowPullRequests || !w.Verified || !bounded(a.Title, 256) || strings.ContainsAny(a.Title, "\r\n") || !bounded(a.Body, 8192) {
+	if !s.config.AllowPullRequests || !w.Verified || len(w.Conflicts) > 0 || !bounded(a.Title, 256) || strings.ContainsAny(a.Title, "\r\n") || !bounded(a.Body, 8192) {
 		return nil, errors.New("publication requires a verified revision, title, body, and enabled GitHub publishing")
 	}
 	var delta agentgithub.Delta
@@ -1106,10 +1123,15 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 	} else {
 		review, err = s.review(w)
 	}
+	intent := digest([]byte(a.Title + "\x00" + a.Body + "\x00" + a.Review))
+	// A confirmed merge consumes its base-update metadata. An exact
+	// replay of the approved request returns the receipt without a write.
+	if err == nil && w.PR != nil && w.PublishIntent == "" && w.PublishedRevision == w.Revision && w.ConfirmedIntent == intent {
+		return w.PR, nil
+	}
 	if err != nil || a.Review != review {
 		return nil, errors.New("review does not match the current patch and base")
 	}
-	intent := digest([]byte(a.Title + "\x00" + a.Body + "\x00" + a.Review))
 	if w.PublishIntent != "" && w.PublishIntent != intent {
 		return nil, errors.New("a different publication is pending. Inspect the existing branch before continuing")
 	}
@@ -1143,7 +1165,7 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 			if err := s.save(a.Scope, w); err != nil {
 				return nil, err
 			}
-			return nil, errors.New("base changed since testing. Preserve the patch, refresh the checkout, retest and request a new review")
+			return nil, errors.New("base changed since testing. Read workspace_status, then use workspace_edit with refreshBase from workspace_preflight, resolve conflicts, retest and request a new review")
 		}
 	}
 	if w.PublishAttempts >= maxPublishAttempts {
@@ -1233,6 +1255,8 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 	if loadErr != nil || current == nil || current.Task != task {
 		return pr, nil
 	}
+	current.ConfirmedIntent = current.PublishIntent
+	current.BaseUpdate = nil
 	current.PR = &pr
 	current.PublishedHead = pr.Commit
 	current.PublishedRevision = publishRev

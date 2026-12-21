@@ -22,20 +22,29 @@ type Patch struct {
 	Original, Files             Files
 }
 
+// BaseUpdate pins both the existing pull request and the shared base
+// when an approved update needs to incorporate a newer base commit.
+type BaseUpdate struct {
+	Number       int    `json:"number"`
+	Head         string `json:"head"`
+	PreviousBase string `json:"previousBase"`
+}
+
 // Delta carries only modified, added and deleted paths plus the pinned base
 // tree SHA, keeping brokered publication payloads compact for large directories.
 type Delta struct {
-	Repository      string   `json:"repository"`
-	Base            string   `json:"base"`
-	SHA             string   `json:"sha"`
-	Task            string   `json:"task"`
-	Revision        int      `json:"revision"`
-	Verified        bool     `json:"verified"`
-	OutputDigest    string   `json:"outputDigest"`
-	OriginalTreeSHA string   `json:"originalTreeSHA"`
-	OriginalChanged Files    `json:"originalChanged,omitempty"`
-	Changed         Files    `json:"changed,omitempty"`
-	Deleted         []string `json:"deleted,omitempty"`
+	BaseUpdate      *BaseUpdate `json:"baseUpdate,omitempty"`
+	Repository      string      `json:"repository"`
+	Base            string      `json:"base"`
+	SHA             string      `json:"sha"`
+	Task            string      `json:"task"`
+	Revision        int         `json:"revision"`
+	Verified        bool        `json:"verified"`
+	OutputDigest    string      `json:"outputDigest"`
+	OriginalTreeSHA string      `json:"originalTreeSHA"`
+	OriginalChanged Files       `json:"originalChanged,omitempty"`
+	Changed         Files       `json:"changed,omitempty"`
+	Deleted         []string    `json:"deleted,omitempty"`
 }
 
 func TextFile(data []byte) bool {
@@ -155,6 +164,12 @@ func (d Delta) Review() (string, error) {
 	}
 	var b strings.Builder
 	writeReviewHeader(&b, d.Repository, d.Base, d.SHA, d.Task, d.Revision, d.Verified, d.OutputDigest)
+	if u := d.BaseUpdate; u != nil {
+		if u.Number < 1 || !commitID.MatchString(u.Head) || !commitID.MatchString(u.PreviousBase) || !commitID.MatchString(d.SHA) || u.PreviousBase == d.SHA || u.Head == d.SHA {
+			return "", errors.New("invalid pull request base update")
+		}
+		fmt.Fprintf(&b, "Update PR #%d at %s, merging base %s (previous base %s)\n", u.Number, u.Head, d.SHA, u.PreviousBase)
+	}
 	paths := maps.Clone(d.OriginalChanged)
 	if paths == nil {
 		paths = Files{}
