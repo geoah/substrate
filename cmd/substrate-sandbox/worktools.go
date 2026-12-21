@@ -212,6 +212,23 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			s.mu.Unlock()
 		}
 	}()
+	// The handler's bounded queue serializes requests, but a detached check
+	// returns its slot before the guest exits. Wait without holding mu or
+	// reserving the draft, then load and validate the current revision below.
+	for name == "workspace_check" && s.pending != nil && !s.pending.isExec && !s.running(a.Scope) {
+		done := s.pending.done
+		unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-done:
+		}
+		s.mu.Lock()
+		locked = true
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if !readOnly {
 		if s.inFlight[a.Scope] || (name == "workspace_close" && a.IdleOnly && s.running(a.Scope)) {
 			return nil, errors.New("workspace operation already in progress for this conversation")

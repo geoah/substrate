@@ -863,7 +863,8 @@ Keep the editable directory nonempty (deleting the last remaining file is
 refused; `"."` exposes the whole checkout except `.github`). For Agent
 Substrate workers, `workspace_publish` sends a compact delta
 carrying only changed, added and deleted paths plus the pinned base tree SHA (up
-to the 512 KiB broker payload ceiling) instead of resending unchanged files. The
+to 960 KiB including space for JSON escaping and recovery metadata). Other
+large tool results retain their 512 KiB limit. The
 server reconstructs the approved review, verifies the original subtree (or root
 manifest without `.github`) and every changed preimage against GitHub without
 downloading unchanged blobs, creates or updates the PR commit, and automatically
