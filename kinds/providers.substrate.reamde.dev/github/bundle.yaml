@@ -126,7 +126,8 @@ data:
   # 43: reconcile open github/pullrequest rows (e.g. githubfetchurl-hydrated or
   # review-requested PRs merged by others) via pullsOpen before pullsFetch.
   # 44: require http/https schemes on loopback origin checks and disable non-HTTP(S) urllib handlers.
-  version: 44
+  # 45: pullsOpen keeps its 1,000 row and 64 call share per invocation, counts fallback lookups, and carries one page cursor plus the stage's queued total (80 cap) across continuations.
+  version: 45
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members. No mapping: this
@@ -2902,6 +2903,12 @@ data:
     MAX_HYDRATE = 400
     OPEN_PR_RECHECK = 80
     OPEN_PR_PAGE = 50
+    # The pullsOpen walk's own share of one invocation's reads: the engine's
+    # 1,000 rows and 64 calls, counting every page and every fallback repository
+    # lookup. Skipped (restricted) rows spend rows too, so the walk stops on these
+    # and resumes from `openAfter` on the chain's next invocation.
+    OPEN_PR_ROWS = 1000
+    OPEN_PR_CALLS = 64
     # The CHAIN's budget, measured from the first invocation of the drain. The
     # engine parks a chain whose middle page arrives past its two-minute drain
     # deadline (internal/engine/functions.go, `drainDeadline`) and drops that
@@ -5715,9 +5722,23 @@ data:
                     queued.add((str(entry[0]), int(entry[1])))
             restricted_orgs = set(cur.get("restricted") or [])
             repo_cache = {}
-            added = 0
-            after = None
-            while added < OPEN_PR_RECHECK and not budget.spent():
+            # The stage's own totals, carried across its continuations: the page
+            # cursor and the PRs queued so far. The 80 cap is for the whole stage,
+            # so a continuation starts from what the last invocation queued.
+            added = int(cur.get("openAdded") or 0)
+            after = cur.get("openAfter") or None
+            rows_read = 0
+            calls = 0
+            more = False
+            while added < OPEN_PR_RECHECK:
+                # One continuation test before every page, the first included: the
+                # invocation's wall time is out, or the next page's list call and
+                # one fallback lookup per row would not fit beside its reads.
+                if (budget.spent()
+                        or calls + 1 + OPEN_PR_PAGE > OPEN_PR_CALLS
+                        or rows_read + 2 * OPEN_PR_PAGE > OPEN_PR_ROWS):
+                    more = True
+                    break
                 res = host.records.list(
                     PULL_TYPE,
                     where={"account": {"eq": aid}, "state": {"eq": "open"}},
@@ -5725,7 +5746,9 @@ data:
                     first=OPEN_PR_PAGE,
                     after=after,
                 ) or {}
+                calls += 1
                 recs = res.get("records") or []
+                rows_read += len(recs)
                 for rec in recs:
                     if added >= OPEN_PR_RECHECK:
                         break
@@ -5748,6 +5771,8 @@ data:
                                    else str(repo_ref))
                         repo_id = repo_id.rsplit("/", 1)[-1]
                         if repo_id and repo_id not in repo_cache:
+                            calls += 1
+                            rows_read += 1
                             repo_rec = host.records.get(REPO_TYPE, repo_id) or {}
                             repo_cache[repo_id] = str(
                                 (repo_rec.get("properties") or {}).get("fullName")
@@ -5767,10 +5792,18 @@ data:
                     added += 1
                 nxt_cursor = res.get("cursor")
                 if not nxt_cursor or len(recs) < OPEN_PR_PAGE:
+                    after = None
                     break
                 after = nxt_cursor
             if added:
                 _save_pending(host, acct, aid, cur)
+            if more:
+                # Stopped with pages left, on this invocation's wall time or read
+                # share: the chain continues this stage from the saved position.
+                return _more(host, cur, openAfter=after, openAdded=added)
+            # Walked to the end or reached the stage's cap: the stage ends here.
+            cur.pop("openAfter", None)
+            cur.pop("openAdded", None)
             return _advance(host, acct, aid, cur, queue)
 
         # issues | pulls | pullsReview | pullsReviewed: the four searches.
