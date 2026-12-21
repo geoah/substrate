@@ -63,7 +63,11 @@ import {
 } from "@/hooks/use-console-preferences"
 import { useListedGroups } from "@/hooks/use-listed-groups"
 import { useProvidersInUse } from "@/hooks/use-model-keys"
-import { CHAT_AUTONOMY_REVISION } from "@/lib/api/agents"
+import { sandboxSections } from "@/lib/sandbox-sections"
+import {
+  CHAT_AUTONOMY_REVISION,
+  SANDBOX_CATALOG_REVISION,
+} from "@/lib/api/agents"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
 import { logout } from "@/lib/api/auth"
 import { catalogQueryOptions } from "@/lib/api/catalog"
@@ -151,9 +155,72 @@ function NavRow({
 
 function SandboxesRow() {
   const discovery = useQuery(discoveryQueryOptions)
-  return hasFeature(discovery.data, "agents", CHAT_AUTONOMY_REVISION) ? (
-    <NavRow to="/sandboxes" icon={BoxIcon} label="Sandboxes" stage="alpha" />
-  ) : null
+  if (!hasFeature(discovery.data, "agents", CHAT_AUTONOMY_REVISION)) return null
+  if (!hasFeature(discovery.data, "agents", SANDBOX_CATALOG_REVISION))
+    return (
+      <NavRow to="/sandboxes" icon={BoxIcon} label="Sandboxes" stage="alpha" />
+    )
+  return <SandboxNav />
+}
+
+function SandboxNav() {
+  const path = useRouterState({ select: (s) => s.location.pathname })
+  const close = useCloseOnPhone()
+  const inside = path === "/sandboxes" || path.startsWith("/sandboxes/")
+  const active =
+    sandboxSections.find((item) => path.startsWith(item.to + "/"))?.to ?? path
+  const [expanded, setExpanded] = useState(inside)
+  const [previous, setPrevious] = useState(inside)
+  if (previous !== inside) {
+    setPrevious(inside)
+    if (inside) setExpanded(true)
+  }
+  return (
+    <div className="flex flex-col">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        className={cn(
+          ROW,
+          "w-full cursor-pointer",
+          !expanded && inside && ACTIVE
+        )}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <BoxIcon className="size-4 shrink-0" strokeWidth={1.8} />
+        <span className="min-w-0 truncate">Sandboxes</span>
+        <StageTag stage="alpha" />
+        <ChevronDownIcon
+          className={cn(
+            "ml-auto size-3.5 text-faint transition-transform",
+            !expanded && "-rotate-90"
+          )}
+        />
+      </button>
+      {expanded && (
+        <div role="group" aria-label="Sandboxes" className="flex flex-col">
+          {[
+            ...sandboxSections,
+            { to: "/sandboxes", label: "Activity" } as const,
+          ].map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              onClick={close}
+              activeOptions={{ exact: item.to === "/sandboxes" }}
+              className={cn(
+                ROW,
+                "h-[28px] pl-8 text-[13px]",
+                active === item.to && ACTIVE
+              )}
+            >
+              <span className="min-w-0 truncate">{item.label}</span>
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 /** Observations, a place only where something records measurements: a kind

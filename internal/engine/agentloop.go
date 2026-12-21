@@ -305,6 +305,7 @@ type agentInvocation struct {
 	modelRecord        string
 	reasoningEffort    string
 	environment        string
+	environmentBinding string
 	accounts           []string
 	accountsRestricted bool
 	handoffFrom        string
@@ -969,6 +970,12 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 			in.reasoningEffort = storedReasoning
 		}
 		in.environment = storedEnv
+		if stored := propString(threadRow, "environmentBinding"); stored != "" {
+			if in.environmentBinding != "" && in.environmentBinding != stored {
+				return nil, nil, fmt.Errorf("%w: helper belongs to another sandbox", substrate.ErrForbidden)
+			}
+			in.environmentBinding = stored
+		}
 		in.accounts = storedAccounts
 		in.accountsRestricted = len(storedAccounts) > 0
 	}
@@ -995,6 +1002,10 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 		}
 	}()
 	provider, model, err := ds.resolveAgentProvider(ctx, ag, in.threadID)
+	if err != nil {
+		return nil, nil, err
+	}
+	in.environmentBinding, err = ds.sandboxAdmission(ctx, in, ag, provider.id, model)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1960,6 +1971,9 @@ func (l *agentLoop) openThread(ctx context.Context) ([]llm.Message, error) {
 			props["reasoningEffort"] = l.in.reasoningEffort
 		}
 		pinEnvironment(props, l.in.environment)
+		if l.in.environmentBinding != "" {
+			props["environmentBinding"] = l.in.environmentBinding
+		}
 		if l.in.accountsRestricted && len(l.in.accounts) > 0 {
 			accounts := make([]any, len(l.in.accounts))
 			for i, a := range l.in.accounts {
@@ -2132,6 +2146,13 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 		if err := t.lockRegistryDepShared(); err != nil {
 			return err
 		}
+		claimRoot := l.in.root
+		if claimRoot == "" {
+			claimRoot = l.in.threadID
+		}
+		if _, closing := l.ds.closingWorkspaces.Load(claimRoot); closing {
+			return fmt.Errorf("%w: a sandbox in this thread is closing", substrate.ErrConflict)
+		}
 		if err := t.lockRecord(eref{Kind: typeThread, ID: l.in.threadID}); err != nil {
 			return err
 		}
@@ -2200,6 +2221,11 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 		l.pinnedStored = row.Props[propThreadPinned]
 		t.claiming = true
 		props := map[string]any{"status": threadRunning, "leaseUntil": l.leaseAt.Format(time.RFC3339Nano)}
+		if stored := propString(row, "environmentBinding"); stored != "" && stored != l.in.environmentBinding {
+			return fmt.Errorf("%w: sandbox destination changed", substrate.ErrForbidden)
+		} else if stored == "" && l.in.environmentBinding != "" {
+			props["environmentBinding"] = l.in.environmentBinding
+		}
 		if l.in.reasoningEffort != "" && l.in.reasoningEffort != propString(row, "reasoningEffort") {
 			props["reasoningEffort"] = l.in.reasoningEffort
 		}
@@ -2850,6 +2876,12 @@ func (l *agentLoop) dispatch(ctx context.Context, c *toolRun) (string, bool) {
 		return toolError(err.Error()), false
 	}
 	tool, args := c.tool, c.args
+	// Also enforce the restriction on calls invented by a model or replayed
+	// from an earlier turn with a wider catalog.
+	if l.in.autonomy == autonomyPlan && !isReadBuiltin(tool.builtin) &&
+		!(tool.builtin == vocabulary.AgentToolThreadTask && (args["op"] == "list" || args["op"] == "plan" || args["op"] == "skill")) {
+		return toolError("Plan only. Read records and maintain the plan. Wait for the owner to enable execution."), false
+	}
 	if l.reviewLocalCall(c) {
 		out, ok := l.dispatchApproval(ctx, c, tool.fn, args)
 		if !ok && c.readShare > 0 {
@@ -3984,7 +4016,7 @@ func (l *agentLoop) dispatchSubAgent(ctx context.Context, c *toolRun, sub *vocab
 	res, err := l.ds.runAgent(cctx, sub, agentInvocation{
 		mode: agentModeSubagent, autonomy: l.in.autonomy, user: input, notAfter: notAfter, outcome: outcome,
 		parent: l.threadID, root: l.rootThread(), depth: depth, threadID: continued,
-		environment: l.in.environment, accounts: l.in.accounts, accountsRestricted: l.in.accountsRestricted,
+		environment: l.in.environment, environmentBinding: l.in.environmentBinding, accounts: l.in.accounts, accountsRestricted: l.in.accountsRestricted,
 		// A stop of the detached turn stops the child with it, and the
 		// child settles `stopped` on its own bounded writes.
 		stopHub:  l.in.stopHub,
@@ -4079,6 +4111,13 @@ func (l *agentLoop) turnRequest(messages []llm.Message, deadlineTurn, answerOnly
 		Model: l.model, System: l.system(), Messages: messages,
 		Tools: l.defs, Params: l.params, Cache: l.cache(), DisableTools: answerOnly,
 	}
+	if l.in.autonomy == autonomyPlan {
+		req.System += "\nPlan only. Read relevant records and maintain a conversation plan. Do not execute, delegate or mark proposed actions done. Wait for the owner to switch to execution."
+		req.Tools = slices.DeleteFunc(slices.Clone(req.Tools), func(tool llm.Tool) bool {
+			b := l.byName[tool.Name].builtin
+			return b != vocabulary.AgentToolThreadTask && !isReadBuiltin(b)
+		})
+	}
 	if l.in.mode != agentModeChat {
 		return req
 	}
@@ -4110,6 +4149,11 @@ func (l *agentLoop) turnRequest(messages []llm.Message, deadlineTurn, answerOnly
 // otherwise. The wire lives in internal/llm; the loop only ever sees the
 // neutral request and result.
 func (l *agentLoop) complete(ctx context.Context, req llm.Request) (*llm.Result, error) {
+	if l.in.environmentBinding != "" {
+		if _, err := l.ds.sandboxAdmission(ctx, l.in, l.ag, l.provider.id, l.model); err != nil {
+			return nil, err
+		}
+	}
 	l.reasoning = turnReasoning{}
 	l.partial.Reset()
 	var onDelta func(llm.Delta)

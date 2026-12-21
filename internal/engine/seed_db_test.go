@@ -233,9 +233,8 @@ func TestSeedIsWrittenAtCreation(t *testing.T) {
 	}
 }
 
-// A new repository ships one assistant: the seeded Moss and its two helpers,
-// naming the seeded anthropic provider, and no copy of the LLM sample, whose
-// lessons are the catalog's to import.
+// A new repository ships Moss, Coder and the supporting agents. Only the
+// two primary agents appear in chat. The LLM sample stays in the catalog.
 func TestCreationSeedsTheAssistantAndNoSample(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -259,20 +258,29 @@ func TestCreationSeedsTheAssistantAndNoSample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var agents []string
+	var agents, visible []string
 	for _, r := range page.Records {
 		agents = append(agents, r.ID)
+		if r.Properties["hiddenFromChat"] != true {
+			visible = append(visible, r.ID)
+		}
 	}
 	slices.Sort(agents)
 	want := []string{
 		"substrate.reamde.dev/assistant/architect",
 		"substrate.reamde.dev/assistant/coder",
+		"substrate.reamde.dev/assistant/helper",
 		"substrate.reamde.dev/assistant/librarian",
 		"substrate.reamde.dev/assistant/moss",
+		"substrate.reamde.dev/assistant/reviewer",
 		"substrate.reamde.dev/assistant/secretary",
 	}
 	if !slices.Equal(agents, want) {
 		t.Fatalf("agents = %v, want only the shipped assistant's %v", agents, want)
+	}
+	slices.Sort(visible)
+	if !slices.Equal(visible, []string{"substrate.reamde.dev/assistant/coder", "substrate.reamde.dev/assistant/moss"}) {
+		t.Fatalf("agents visible in chat = %v, want only Coder and Moss", visible)
 	}
 	if _, err := ds.KindByRef(ctx, repo+"/llm/scratchpad"); err == nil {
 		t.Fatal("creation imported the LLM sample's scratchpad")

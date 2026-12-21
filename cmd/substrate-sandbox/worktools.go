@@ -35,6 +35,7 @@ type workspaceArgs struct {
 	Content         *string                  `json:"content"`
 	Replace         *string                  `json:"replace"`
 	Background      bool                     `json:"background"`
+	IdleOnly        bool                     `json:"idleOnly"`
 	Delete          bool                     `json:"delete"`
 	Executable      *bool                    `json:"executable"`
 	Offset          int                      `json:"offset"`
@@ -63,7 +64,7 @@ func workInput(required, optional string) map[string]any {
 		switch field {
 		case "revision", "offset", "startLine", "endLine", "timeoutMinutes":
 			kind = "integer"
-		case "executable", "delete", "background", "list", "includeReviews", "watch":
+		case "executable", "delete", "background", "idleOnly", "list", "includeReviews", "watch":
 			kind = "boolean"
 		case "pullRequest":
 			kind = "object"
@@ -77,10 +78,54 @@ func workInput(required, optional string) map[string]any {
 	return input
 }
 
+// Keep the checkpoint at the top level even when the last two logs exceed
+// the normal MCP summary limit. JSON escaping can expand both 64 KiB logs
+// past the large response limit. Shorten only the returned copies then.
+func resumeStatus(status map[string]any) (any, error) {
+	raw, err := json.Marshal(status)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) <= mcp.MaxResult {
+		return status, nil
+	}
+	if len(raw) <= mcp.MaxLargeResult {
+		return mcp.LargeResult{Value: json.RawMessage(raw)}, nil
+	}
+	const limit = 16 << 10
+	for _, key := range []string{"lastCheck", "lastExec"} {
+		log, _ := status[key].(*result)
+		if log == nil || len(log.Output) <= limit {
+			continue
+		}
+		end := limit
+		for !utf8.RuneStart(log.Output[end]) {
+			end--
+		}
+		status[key] = &result{ExitCode: log.ExitCode, Output: log.Output[:end], Truncated: true}
+	}
+	return mcp.LargeResult{Value: status}, nil
+}
+
 func (s *workspaceStore) tools() []mcp.Tool {
 	var out []mcp.Tool
 	add := func(name, description, required, optional string, read bool) {
 		input := workInput(required, optional)
+		worktreeActor := s.config.Worktree != nil && s.config.Worktree.Actor != nil
+		if name == "workspace_preflight" && (s.config.binding != "" || worktreeActor) {
+			dir := s.config.SourceDirectory
+			if dir == "" {
+				dir = "."
+			}
+			desc := map[string]any{
+				"repository": s.config.Repository, "base": s.config.Base,
+				"directory": dir, "token": s.config.acceptsCheckoutToken(),
+			}
+			if worktreeActor {
+				desc["runtime"] = "agentsubstrate"
+			}
+			input["x-substrate-checkout"] = desc
+		}
 		out = append(out, mcp.Tool{
 			Name: name, Title: strings.ReplaceAll(name, "_", " "), Description: description, Input: input, Hints: mcp.Hints{ReadOnly: read, Idempotent: read},
 			Run: func(ctx context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
@@ -127,7 +172,7 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		add("workspace_publish", "Open or update the task pull request from a verified task. The server attaches the exact diff to the approval. Reconcile uncertain publication with identical arguments.", current+" title body", "", false)
 		add("workspace_confirm", "Internal: record confirmed pull request commit after broker publication.", current+" pullRequest", "", false)
 	}
-	add("workspace_close", "Discard this task's private workspace, progress and artifacts. The remote pull request remains.", current, "", false)
+	add("workspace_close", "Discard this task's private workspace, progress and artifacts. The remote pull request remains. Pass idleOnly=true to refuse if a command is running or publication has started.", current, "idleOnly", false)
 	return out
 }
 
@@ -168,7 +213,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		}
 	}()
 	if !readOnly {
-		if s.inFlight[a.Scope] {
+		if s.inFlight[a.Scope] || (name == "workspace_close" && a.IdleOnly && s.running(a.Scope)) {
 			return nil, errors.New("workspace operation already in progress for this conversation")
 		}
 		s.setInFlight(a.Scope, true)
@@ -197,9 +242,13 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			}()
 		}
 		unlock()
-		s.reconcileScope(a.Scope)
+		_ = s.reconcileScope(a.Scope)
 		s.mu.Lock()
 		locked = true
+	}
+	const cleanupPending = "cleanup pending"
+	if w != nil && w.Phase == cleanupPending && name != "workspace_close" && name != "workspace_status" {
+		return nil, errors.New("workspace cleanup pending. Retry workspace_close")
 	}
 	if s.pending != nil {
 		if s.running(a.Scope) {
@@ -232,6 +281,9 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	switch name {
 	case "workspace_status":
 		status := map[string]any{"repository": s.config.Repository, "base": s.config.Base, "command": s.config.Check, "image": s.image, "artifactPath": s.config.ArtifactPath, "publishing": s.config.AllowPullRequests, "allowExec": s.config.AllowExec}
+		if s.threadIdle(w) {
+			status["threadIdle"] = true
+		}
 		if profile := s.config.Profile; profile != nil {
 			status["instructions"] = profile.Instructions
 			status["setup"] = profile.Setup
@@ -251,6 +303,9 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		} else {
 			status["runtime"] = "docker"
 			if s.config.Worktree != nil {
+				if s.config.Worktree.Actor != nil {
+					status["runtime"] = "agent-substrate"
+				}
 				status["mode"] = "worktree"
 				status["backgroundCheckSeconds"] = s.config.Worktree.backgroundTimeout()
 				status["checkRunning"] = s.running(a.Scope)
@@ -277,14 +332,18 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			}
 		}
 		if status["stateful"] == true {
-			status["actorState"] = s.actorState(a.Scope, w)
+			actorTask := w
+			if w != nil && w.Phase == cleanupPending {
+				actorTask = nil
+			}
+			status["actorState"] = s.actorState(a.Scope, actorTask)
 			status["backgroundCheckSeconds"] = int(agentguest.BackgroundTimeout.Seconds())
 			status["checkRunning"] = s.running(a.Scope)
 			if s.running(a.Scope) {
 				status["actorState"] = "running"
 			}
 		}
-		return status, nil
+		return resumeStatus(status)
 	case "workspace_open":
 		return s.openLocked(ctx, a, w, &locked)
 	}
@@ -385,13 +444,38 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	case "workspace_cancel":
 		return s.cancelLocked(ctx, a.Scope, w, &locked)
 	case "workspace_close":
+		if a.IdleOnly && (w.retired != nil || w.publicationStarted()) {
+			return nil, errors.New("only idle, unpublished drafts can be discarded with idleOnly")
+		}
+		if a.IdleOnly || w.Phase == cleanupPending || (s.config.Worktree != nil && !s.running(a.Scope)) {
+			// Persist the exact task and revision while teardown runs outside
+			// the lock. A partial cleanup can only be inspected or retried.
+			if w.Phase != cleanupPending {
+				w.Phase = cleanupPending
+				w.invalidate()
+				if err := s.save(a.Scope, w); err != nil {
+					return nil, err
+				}
+			}
+			unlock()
+			err := s.reconcileScope(a.Scope)
+			s.mu.Lock()
+			locked = true
+			if err != nil {
+				return nil, err
+			}
+			if _, err := s.discardLocked(a.Scope); err != nil {
+				return nil, err
+			}
+			return map[string]bool{"discarded": true}, nil
+		}
 		needReconcile, err := s.discardLocked(a.Scope)
 		if err != nil {
 			return nil, err
 		}
-		if needReconcile || s.config.Worktree != nil {
+		if needReconcile {
 			unlock()
-			s.reconcileScope(a.Scope)
+			_ = s.reconcileScope(a.Scope)
 			s.mu.Lock()
 			locked = true
 		}
@@ -408,6 +492,29 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			res := map[string]any{"task": w.Task, "sha": w.SHA}
 			if a.IncludeReviews {
 				res["includeReviews"] = true
+			}
+			// Older pending attempts have no frozen digest. Keep CI
+			// inspection available, with no permission to confirm them.
+			if w.PublishIntent != "" && (w.PendingDigest == "" || w.retired != nil) {
+				return res, nil
+			}
+			if w.PublishedHead != "" {
+				res["expectedHead"] = w.PublishedHead
+			}
+			if w.PublishIntent != "" {
+				var d agentgithub.Delta
+				var derr error
+				if s.config.Worktree != nil {
+					d, derr = s.worktreeDelta(ctx, a.Scope, w)
+				} else {
+					d, derr = s.patch(w).Delta(s.config.editableDirectory())
+				}
+				frozen, marshalErr := json.Marshal(d)
+				if derr != nil || marshalErr != nil || w.PublishRevision != w.Revision || digest(frozen) != w.PendingDigest {
+					return nil, errors.New("cannot verify the pending publication against its frozen patch")
+				}
+				res["githubDelta"] = d
+				return mcp.LargeResult{Value: res}, nil
 			}
 			return res, nil
 		}
@@ -442,6 +549,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			w.PublishedHead = pr.Commit
 			w.PublishedRevision = w.PublishRevision
 			w.PublishIntent = ""
+			w.PendingDigest = ""
 			w.PublishRevision = 0
 			w.Phase = "published"
 			return w.checkpoint, s.save(a.Scope, w)
@@ -474,6 +582,9 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	case "workspace_checkpoint":
 		if !bounded(a.Completed, 1536) || !bounded(a.Next, 1024) || !bounded(a.Evidence, 1024) {
 			return nil, errors.New("provide bounded completed, next and evidence text")
+		}
+		if w.Completed != a.Completed || w.Next != a.Next || w.Evidence != a.Evidence {
+			s.renewDraft(w)
 		}
 		w.Completed, w.Next, w.Evidence = a.Completed, a.Next, a.Evidence
 	case "workspace_check":

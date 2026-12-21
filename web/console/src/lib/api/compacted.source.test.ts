@@ -239,6 +239,19 @@ const READERS: Record<string, Partial<Record<Used, Use[]>>> = {
       { by: "walkPages", why: "the package records, read whole" },
     ],
   },
+  "src/components/providers/connection-access.tsx": {
+    fetchRecordsPage: [
+      { by: "walkPages", why: "all agents and grants for a connection" },
+    ],
+  },
+  "src/pages/sandbox-catalog.tsx": {
+    fetchRecordsPage: [
+      {
+        by: "walkPages",
+        why: "the full sandbox catalog, including workers already assigned to an environment",
+      },
+    ],
+  },
   "src/lib/reference-titles.ts": {
     fetchRecordsPage: [{ by: "firstPage", why: "a batch of titles by id" }],
   },

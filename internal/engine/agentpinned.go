@@ -239,7 +239,7 @@ func (l *agentLoop) openPinned(ctx context.Context) any {
 	var parts []string
 	complete := true
 	if l.takesInstructions() {
-		block, err := l.ds.takeInstructions(ctx, l.ag)
+		block, err := l.ds.takeInstructions(ctx, l.ag, l.in.environment)
 		if err != nil {
 			l.ds.svc.log.Warn("substrate: an agent's instructions were not read", "agent", l.ag.Identity(), "error", err)
 			complete = false

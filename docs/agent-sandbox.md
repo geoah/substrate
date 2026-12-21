@@ -14,9 +14,62 @@ card to keep operations together, even when two workers have the same tools.
 The [environment plan](plans/agent-environments.md) covers longer builds,
 live service access and warm workers.
 
+## Configure a sandbox in the console
+
+Open **Manage → Sandboxes**. The owner sets up reusable resources here.
+An agent selects from the environments its grants allow.
+
+1. Under **Code repositories**, choose **Add repository**. Paste a
+   GitHub.com URL such as `https://github.com/geoah/substrate.git` or
+   `git@github.com:geoah/substrate.git` and choose the base branch.
+   Console shows the HTTPS clone URL and stores the same GitHub identity
+   for either spelling. For **Files the agent can change**, choose **Whole
+   repository** or **One folder**. A folder path such as `internal/strictjson`
+   includes its subfolders. The top-level `.github` folder stays protected.
+   The agent can read the whole checkout. Keep secrets out of setup,
+   instructions and checks. These fields are agent guidance. The worker's
+   image and configured verification command still determine what runs.
+2. Under **Environment providers**, connect a worker and choose **Add
+   provider**. Choose **Docker** or **Agent Substrate** to match the
+   runtime already running on the workers you select. The list shows
+   configured providers. The operator provisions each worker, its image
+   and its approved checkout separately. A worker entering the catalog
+   requires explicit grants.
+3. Under **Environments**, pair a provider and one of its available
+   connections with a repository. Leave the repository empty for scripts,
+   desktops or cloud lookups. Each environment has a dedicated connection,
+   so its grants, bearer and private storage stay separate. Give agents
+   the tools they need on that connection. A **Direct connection** keeps
+   its own settings even when a provider lists the worker. **Link provider**
+   permanently switches that environment to the catalog. Review its
+   checkout, publishing rules and existing chats first.
+4. Under **Credentials**, manage connection authentication and optional
+   [private checkout access](#private-checkout-access). Set a publishing
+   account on the environment only when needed. Publication requires
+   separate approval of the tested revision.
+5. Under **Agent access**, select the connection and grant the agent its
+   tools. For a live Git checkout, include `workspace_preflight`,
+   `workspace_open`, `workspace_status` and `workspace_close`. Choose the
+   tools for reading, editing, checking, publishing and following CI separately.
+   A GitHub account alone grants no agent access.
+6. Choose the environment when starting a chat. For example, two environments
+   can use the same Go provider with different repositories. The first
+   checkout opens a private workspace at the current base commit. A second
+   chat or delegated helper gets its own workspace. Each command on a worktree worker gets
+   a fresh guest. Use workspace edits to persist changes between commands.
+
+When the catalog is large, the selected environment's permitted tools
+start loaded alongside tool search. Searching for other tools can evict
+older selections. Search again to reload an operation.
+
+The server checks the current provider, checkout, model restrictions and
+tool grants at use. Pausing a provider blocks new work on its environments.
+Changing a checkout or runtime requires reviewing the affected environment.
+Older servers retain the single connections page.
+
 ## Follow work in the console
 
-**Manage → Sandboxes** shows connections, requests
+**Manage → Sandboxes → Activity** shows thread workspaces, requests
 waiting for review and approved actions that are starting or running.
 Choose **Review in chat** to see the exact action before deciding. The
 page follows changes while open. It shows the latest saved update per task
@@ -25,9 +78,17 @@ reports its result. The page does not stream terminal output.
 
 Use **Open chat** to return to the conversation. Expand **Developer details**
 on a task for identifiers, the last saved result and any reported exit
-code. Choose **Manage** on a connection to set agent access. Its own
-**Developer details** control reveals connection settings, tool names and
-policy options.
+code.
+
+**End sandbox** discards the selected unpublished checkout and its local
+changes. Chat history and recorded results remain. Only the original owner
+can do this for a chat bound to an environment. The request checks the
+task version, scope, revision, active operations, approvals and watches.
+Refresh tools after upgrading the worker to enable this action. If cleanup
+fails, the worker keeps the draft locked for cleanup. Retry **End sandbox**
+after resolving the worker error. Stopping
+a turn, closing the browser or archiving a chat leaves the checkout intact.
+The worker collects expired drafts on startup and every minute.
 
 ## Set up a worker
 
@@ -81,9 +142,11 @@ Prebuilt worker and static actor-guest images are also published from the
 
 ### Register an environment
 
-Choose **Register environment** on the connection to require a separate
-[grant per agent](agents.md#work-across-turns). Choose the agent and
-select the actions to allow. This step removes access until you grant it.
+Under **Manage → Sandboxes → Environments**, link the connection to a
+provider, then open **Agent access** to set a separate
+[grant per agent](agents.md#work-across-turns). On earlier servers use
+**Register environment** on the connection. Choose the agent and select
+the actions to allow. This step removes access until you grant it.
 Pausing the environment suspends new calls while retaining its grants.
 Revoking a grant removes that agent's access. The registration id is the
 connection id. Only `ondemand` is enabled. The `persistent` lifecycle
@@ -105,13 +168,13 @@ The other review choices are in [tool review](agents.md#tool-review).
 
 #### Record-backed repository publishing
 
-Each `llm/environment` record can also bind its own repository, base branch,
-editable directory, runtime (`docker` or `agentsubstrate`), and connected
-GitHub account (`repository`, `base`, `directory`, `runtime`, `githubAccount`)
-directly from the connection page. When set on an enabled `ondemand`
-environment, that binding is the primary multi-repository publishing path
-across `workspace_publish` and `workspace_ci`, while `SUBSTRATE_WORKSPACE_GITHUB`
-remains available as a single-binding fallback. Disabling the environment or
+Each `llm/environment` record can bind its own GitHub project
+(`repository`, stored as `owner/name`), base branch (`base`), folder
+(`directory`, with `.` for the whole repository), runtime (`docker` or
+`agentsubstrate`) and connected account (`githubAccount`). These settings
+on an enabled `ondemand` environment govern `workspace_publish` and
+`workspace_ci`. Linking the environment to a provider disables the
+`SUBSTRATE_WORKSPACE_GITHUB` fallback even if no account is selected. Disabling the environment or
 changing its binding invalidates active broker stamps.
 
 ### Use the function runner for scripts
@@ -235,7 +298,8 @@ Scripts still have one CPU, 512 MiB of memory and 128 MiB of scratch.
    root, origin and HEAD, counts tracked paths and probes commands on PATH.
    A failed probe prevents startup. The probe never signs in to a service.
 2. Refresh tools on the sandbox connection. Select **Read and write**,
-   **Register environment** and grant `workspace_source` to the intended
+   link the environment to the image's code repository and grant
+   `workspace_source` to the intended
    agent. Grant `workspace_run` separately if it should request scripts.
    Each script requires the initiating person's approval even in Auto.
 3. Ask Moss to read the project's instructions and find a symbol at the
@@ -387,14 +451,18 @@ failed or interrupted check requires fresh verification. When a check
 fails, read its output, make a targeted edit and repeat the check.
 Approval cards for publishing use the worker's context-bounded patch, including
 file modes and quoted source lines. The worker recomputes it and refuses
-a mismatch. Publication succeeds if the base branch stayed ahead as a clean
-descendant (`behind_by: 0`), and refuses a diverged base. The broker verifies
-both branch heads again after creating a PR. Inspect the PR manually if
-a branch moved during the request.
+a mismatch. The broker checks the exact base commit before updating a
+branch or opening a PR. Even a fast-forward requires a fresh checkout,
+tests and approval. GitHub can move between requests. If it does, inspect
+the task branch and PR before proceeding.
 
-An interrupted publication freezes the draft. Read status, then repeat
-the identical publish request if appropriate. The broker reconciles
-`substrate/<task id>` and existing PRs before writing. Once confirmed open,
+An interrupted publication freezes the draft. Read status and use
+`workspace_ci` to reconcile the original request. The broker verifies
+the single parent and tested tree against the frozen delta. A different
+head or patch leaves the draft frozen. Older pending attempts without a
+digest support inspection only through CI. Reconcile with the original
+approved request and check the remote state before any further action.
+The broker finds `substrate/<task id>` and existing PRs before writing. Once confirmed open,
 further verified edits push follow-up commits onto the same branch instead
 of opening a second PR. It never updates a branch moved outside the task or
 reopens a closed PR. Check GitHub for subsequent reviews, or read
@@ -402,7 +470,7 @@ reopens a closed PR. Check GitHub for subsequent reviews, or read
 
 ### Limits
 
-- Up to 16 live drafts per worker. A task expires 24 hours after opening.
+- Up to 16 live drafts per worker. The default expiry is 24 hours after opening.
   The worker collects expired files on startup and every minute. Changing
   the connection credential or the project configuration can make a
   draft inaccessible before expiry.
@@ -424,11 +492,12 @@ For repositories that exceed the 16 MiB snapshot ceiling or contain large
 binary assets, symlinks or submodules, configure `worktree` in the project
 JSON instead of fetching snapshots over the GitHub REST API. The worker
 maintains a bare Git mirror and checks out one detached worktree per
-conversation. Run the worker on a host with Git and the Docker CLI, connected
+conversation. For Docker, run the worker on a host with Git and the Docker CLI, connected
 to a local Docker daemon that can mount the worker's task directory. The
 stock worker image lacks these tools. Pin a local guest image with
 `/usr/bin/timeout`, `/bin/sh`, the toolchain and any dependencies needed for
-an offline build. Use `worktree` or `agentSubstrate` in one project, never both.
+an offline build. For a private VM, select the
+[Agent Substrate worktree runtime](#live-worktrees-on-agent-substrate).
 
 ```json
 {
@@ -454,7 +523,10 @@ an offline build. Use `worktree` or `agentSubstrate` in one project, never both.
 }
 ```
 
-- `mirror` must be an existing bare Git repository outside `directory`. When
+- `mirror` is a bare Git repository outside `directory`. A single-project
+  worker can initialize a missing mirror under a private existing parent
+  when both `remoteUrl` and `fetchBeforeOpen` are set. Catalog workers
+  require preprovisioned storage for each binding. When
   `fetchBeforeOpen` is true, `workspace_preflight` refreshes `refs/remotes/origin/<base>`
   before returning the live SHA. Opening a new task fetches again and refuses a
   stale pin. An existing task keeps its original commit until closed or expired.
@@ -464,7 +536,7 @@ an offline build. Use `worktree` or `agentSubstrate` in one project, never both.
 - `brokerPublish: true` uses Substrate's record-backed `llm/environment` GitHub
   account for `workspace_publish` and `workspace_ci`, so the worker holds no
   PR-writing credential. Leaving it false uses `tokenFile` directly.
-- Each `workspace_check` and `workspace_exec` (including `background: true`
+- On Docker, each `workspace_check` and `workspace_exec` (including `background: true`
   with durable watch callbacks and `workspace_cancel`) runs in a fresh offline
   Docker container (`--network=none`, `--read-only`, `--cap-drop=ALL`,
   `--user=65532:65532`) with the worktree bind-mounted read-only at
@@ -515,6 +587,55 @@ go test -count=1 -v -run '^TestWorktreeLocalCheckout$' ./cmd/substrate-sandbox
 - Finally it closes the task and confirms the private checkout directory is
   gone. The temporary mirror and state directory are removed with the test.
 
+### Live worktrees on Agent Substrate
+
+Use the same Git setup and tool grants as for Docker. Build the static
+Linux guest binary as `guest` and use the [worktree Dockerfile](../cmd/substrate-guest/Dockerfile.worktree)
+with an offline toolchain. The image needs no checkout. In an immutable,
+network-denied template, set `WORKSPACE_DIRECTORY` to the project's
+`sourceDirectory` (default `.`) and `WORKSPACE_CHECK` to its exact check.
+Enable `WORKSPACE_ALLOW_EXEC=true` only if commands are allowed.
+The guest starts as root and drops to UID 65532 to run the command.
+Keep the actor endpoint private and give the template its own CPU and
+memory limits.
+
+Add this object **inside** `worktree` in the example above. Set the
+digest to the template's guest image. Keep `fetchBeforeOpen`,
+`remoteUrl` and `brokerPublish` enabled. For a catalog, add the same
+object to the worker environment and match its image digest.
+
+```json
+{
+  "agentSubstrate": {
+    "cli": "/usr/local/bin/kubectl-ate",
+    "apiTokenFile": "/run/workspace/api-token",
+    "context": "kind-kind",
+    "atespace": "builds",
+    "template": "go-worktree",
+    "image": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+}
+```
+
+The broker keeps the worktree across turns and sends a bounded source
+snapshot to a disposable guest for each command. It excludes Git metadata,
+rejects unexpected local changes and keeps checkout credentials on the
+worker. The guest can read the entire repository. Keep secrets out of
+source files. Archive limits are 256 MiB compressed, 512 MiB expanded,
+50,000 entries including the initial `request.json` control entry and
+64 MiB per file. The root path `request.json` is reserved. Only regular
+files and internal relative symlinks are supported. A worker restart
+reclaims interrupted actors without repeating their commands.
+
+The separate top-level `agentSubstrate` setting below remains available
+for older, image-pinned projects. Use a new storage directory when changing
+modes. Finish or close existing drafts first and refresh the connection's
+tools after switching. If you already refreshed on a server that dropped
+the runtime, refresh again after upgrading the server. Check that the
+environment appears under Agent Substrate in the new conversation picker,
+preflight reports the current branch head and a second thread opens a
+separate checkout.
+
 ### Share an offline image across repository profiles
 
 Set `SUBSTRATE_SANDBOX_CATALOG` to a private JSON file and
@@ -561,6 +682,7 @@ it a private directory, mirror and endpoint.
       "directory": "/var/lib/substrate-worker/drafts/widgets",
       "mirror": "/var/lib/substrate-worker/mirrors/widgets.git",
       "tokenFile": "/run/secrets/widgets-worker",
+      "threadIdle": true,
       "exec": true,
       "publish": false
     }
@@ -571,7 +693,7 @@ it a private directory, mirror and endpoint.
 Replace the example image ID. Create a private directory (mode 0700) and
 a separate bare Git repository for each binding. Keep secrets outside both.
 Use a distinct random bearer token of at least 32 characters per endpoint.
-For private repositories, set `fetchTokenFile` to a separate read token file.
+For private repositories, choose one [checkout credential](#private-checkout-access).
 The worker fetches the configured branch from GitHub before opening a draft.
 For up to 16 bindings, list each pair on both sides and keep all three
 realm values equal. Run different trust domains on separate hosts with
@@ -589,6 +711,64 @@ interrupted commands. Checks have a separate limit. After a restart, read
 check. If the base moved, preserve the patch and test it on a fresh base
 before seeking approval again. If publication was already dispatched, use
 `workspace_ci` to reconcile the original pull request first.
+
+With `threadIdle: true`, new drafts expire after 24 hours of inactivity.
+A changed edit or checkpoint, successful command or verified check renews
+the deadline. Reads, status polls and failed commands leave it unchanged.
+The setting does not extend existing drafts or publication receipts.
+Check the reported expiry before leaving unpublished work unattended.
+
+### Private checkout access
+
+Choose a read-only GitHub token limited to the one repository. Either set
+`fetchTokenFile` on the worker or enable `allowCheckoutToken: true` on
+its catalog binding. The latter requires a trusted worker with an HTTPS
+streamable HTTP connection and bearer authentication. Refresh its tools,
+link the matching code repository and provider, then add the token under
+**Credentials**. The server stores it sealed and pins the worker connection.
+Start a new chat after adding, replacing or removing the token.
+
+On an explicitly selected environment, the broker sends the token to
+that worker for preflight, opening the checkout and rechecking the base
+before publication. The worker verifies the repository, base and scope
+and passes the token to Git fetch only. The guest, tool arguments and
+conversation never receive the credential. The operator must trust the
+worker host and its local Git configuration. Remove the token in the
+console to stop using it and revoke it at GitHub to invalidate it.
+
+### Plan, delegate and review
+
+Choose an environment in chat to bind the conversation to its repository,
+branch, directory and connection. Choose **No sandbox** for work that only
+needs records. When the owner sets `allowedModels` on `llm/environment`,
+use exact entries such as `openai:gpt-5`. A restricted environment requires
+an explicit selection. The server checks every model call, including
+helpers. A changed destination or model policy requires a new conversation.
+Removing a grant takes effect on the next tool call.
+
+**Plan only** allows record queries, owner skill lookups and conversation
+plans. Send a new message with an execution setting to act on the plan.
+Keep the plan's name and goal when updating its steps. Record waiting
+steps and evidence on the existing plan. A new goal needs a new name.
+Stopping a run preserves prior changes and approval decisions.
+
+To add a procedure, create an active `llm/instruction` for the desired
+agent. Set `skill` to a short description, `text` to the full procedure,
+and optionally `environment` to its binding. For example, describe a
+release checklist and put the specific verification steps in the text.
+A new conversation indexes matching descriptions. The agent retrieves
+the current procedure with `threadtask`, operation `skill` and the
+instruction id as `name`. Retiring it prevents another lookup. Previously
+read text remains in history. Instructions cannot grant permissions.
+
+Moss can assign independent work to `assistant/helper`. Each call starts
+a separate thread and draft unless it explicitly resumes its own thread.
+For sandbox work, grant that agent only the required status, preflight,
+open, read, search, edit, check and diff tools on the selected connection.
+No helper can publish. The separate `assistant/reviewer` receives the
+goal, proposed diff and evidence without tools. The parent compares
+results, resolves overlapping changes, tests the combined draft and
+requests publication approval. Helpers share the root cost accounting.
 
 ## Run a project on Agent Substrate
 

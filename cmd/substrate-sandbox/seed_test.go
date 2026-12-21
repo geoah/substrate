@@ -168,7 +168,10 @@ git ls-files | head -n 1`)
 		t.Fatal("search did not find the first line at the pinned revision")
 	}
 	delete(pins, "path")
-	if got := call("workspace_source", "query", `$(echo unsafe)'; exit 2; #`); got.Output != "" {
+	// A seed of this repository contains the probe itself. Include the
+	// pinned revision so a literal search cannot match this source line.
+	probeQuery := `$(echo unsafe)'; exit 2; #` + s.SHA
+	if got := call("workspace_source", "query", probeQuery); got.Output != "" {
 		t.Fatal("query was not literal")
 	}
 	call("workspace_run", "script", `test ! -e "$TMPDIR/marker"`)

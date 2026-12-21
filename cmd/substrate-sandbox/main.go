@@ -161,10 +161,10 @@ func scriptRuntime(name, image string) (string, runner, error) {
 }
 
 func workerHandler(token, image string, run runner, extra ...mcp.Tool) http.Handler {
-	return toolHandler(token, append(workerTools(image, run), extra...))
+	return toolHandler(token, append(workerTools(image, run), extra...), nil)
 }
 
-func toolHandler(token string, tools []mcp.Tool) http.Handler {
+func toolHandler(token string, tools []mcp.Tool, catalog *workspaceStore) http.Handler {
 	expected := sha256.Sum256([]byte("Bearer " + token))
 	busy := make(chan struct{}, 1)
 	for i, t := range tools {
@@ -202,7 +202,7 @@ func toolHandler(token string, tools []mcp.Tool) http.Handler {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		if r.Header.Get("Origin") != "" {
+		if len(r.Header.Values("Origin")) != 0 {
 			http.Error(w, "browser requests refused", http.StatusForbidden)
 			return
 		}
@@ -213,6 +213,19 @@ func toolHandler(token string, tools []mcp.Tool) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 135*time.Second)
 		defer cancel()
+		if values := r.Header.Values(checkoutHeader); len(values) != 0 {
+			// The worker may have been reconfigured since the broker's last
+			// discovery. Match the approved checkout before using the token.
+			pins := r.Header.Values(checkoutPinHeader)
+			if catalog == nil || !catalog.config.acceptsCheckoutToken() || len(values) != 1 ||
+				len(pins) != 1 || pins[0] != catalog.config.checkoutPin() ||
+				len(values[0]) < 16 || len(values[0]) > 4096 || !checkoutTokenChars.MatchString(values[0]) ||
+				!catalog.config.checkoutCall(body) {
+				http.Error(w, "checkout credential refused", http.StatusBadRequest)
+				return
+			}
+			ctx = context.WithValue(ctx, checkoutTokenKey{}, values[0])
+		}
 		status, response := server.Handle(ctx, nil, body, r.Header.Get("MCP-Protocol-Version"))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)

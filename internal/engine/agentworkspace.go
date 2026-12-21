@@ -20,6 +20,11 @@ import (
 // local operations below may bypass a card. A remote hint or tool override
 // cannot turn publication or execution into a read.
 func (s agentMCPServer) sandboxPermission(name string, ceiling []string) (bool, string, string) {
+	// A cloud lookup uses its own operator-configured identity and has no
+	// dependency on a checkout. Its grant and individual review still apply.
+	if name != "workspace_cloud" && s.environment != nil && propRefID(s.environment.Props["environmentProvider"]) != "" && propRefID(s.environment.Props["codeRepository"]) == "" && strings.HasPrefix(name, "workspace_") {
+		return false, "", ""
+	}
 	if s.policy["mode"] != mcpPolicyReadwrite || matchMCPToolName(anyStrings(s.policy["deniedTools"]), name) {
 		return false, "", ""
 	}
@@ -79,7 +84,16 @@ func (l *agentLoop) workerScope(ctx context.Context, row *erow) (string, error) 
 	if err := l.ds.heldReads(ctx, kinds...); err != nil {
 		return "", err
 	}
-	data, _ := json.Marshal([]any{l.ds.info.ID, l.ds.turnPerson(ctx), l.rootThread(), l.ag.Identity(), mcpConnectionDigest(row)})
+	// The same helper may be called more than once in a single turn.
+	// Keep pre-existing scopes for other agents and isolate helper drafts.
+	owner := l.rootThread()
+	if l.ag.Identity() == vocabulary.PackageAssistant+"/helper" {
+		if l.threadID == "" {
+			return "", errors.New("a helper needs its own thread")
+		}
+		owner = l.threadID
+	}
+	data, _ := json.Marshal([]any{l.ds.info.ID, l.ds.turnPerson(ctx), owner, l.ag.Identity(), mcpConnectionDigest(row)})
 	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 

@@ -115,7 +115,24 @@ func (ds *dataset) sessionEnvironmentBlock(ctx context.Context, envID string) st
 			attrs = append(attrs, fmt.Sprintf("%s=%q", pair.attr, v))
 		}
 	}
-	return fmt.Sprintf("<session_environment %s/>", strings.Join(attrs, " "))
+	block := fmt.Sprintf("<session_environment %s/>", strings.Join(attrs, " "))
+	if propRefID(row.Props["codeRepository"]) != "" {
+		repo, err := ds.liveSandboxCatalog(ctx, row)
+		if err != nil || repo == nil {
+			return ""
+		}
+		guidance := map[string]string{}
+		for _, k := range []string{"setup", "instructions", "check"} {
+			if text := propString(repo, k); text != "" {
+				guidance[k] = text
+			}
+		}
+		if len(guidance) > 0 {
+			data, _ := json.Marshal(guidance)
+			block += "\n<checkout_guidance>" + string(data) + "</checkout_guidance>"
+		}
+	}
+	return block
 }
 
 func (ds *dataset) handoffContextBlock(ctx context.Context, sourceThreadID string) (string, error) {

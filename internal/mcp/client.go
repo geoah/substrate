@@ -48,6 +48,10 @@ const (
 
 // ClientConfig configures a remote MCP client connection.
 type ClientConfig struct {
+	// ToolHeaders are sent only on a streamable HTTP call to the named tool,
+	// never on discovery, initialization, notifications or another tool. Include
+	// confidential values in Secrets, leaving public checkout pins visible.
+	ToolHeaders map[string]map[string]string
 	URL         string
 	Transport   string
 	Headers     map[string]string
@@ -514,14 +518,48 @@ func (c *Client) parseToolsPage(raw json.RawMessage) ([]RemoteTool, string, erro
 				OpenWorldHint:   t.Annotations.OpenWorldHint,
 			}
 		}
+		schema := discoveredSchema(t.Name, t.InputSchema)
+		if schema == nil {
+			return nil, "", errors.New("mcp client: invalid checkout descriptor")
+		}
 		out = append(out, RemoteTool{
 			Name:        t.Name,
 			Description: desc,
-			InputSchema: SanitizeSchema(t.InputSchema),
+			InputSchema: schema,
 			Annotations: ann,
 		})
 	}
 	return out, parsed.NextCursor, nil
+}
+
+// Keep the worker identity in the discovery cache only. The ordinary
+// schema sanitizer strips it before constructing model-facing arguments.
+func discoveredSchema(name string, raw any) map[string]any {
+	schema := SanitizeSchema(raw)
+	data, _ := raw.(map[string]any)
+	meta, found := data["x-substrate-checkout"]
+	if name != "workspace_preflight" || !found {
+		return schema
+	}
+	block, _ := meta.(map[string]any)
+	repo, r := block["repository"].(string)
+	base, b := block["base"].(string)
+	dir, d := block["directory"].(string)
+	token, t := block["token"].(bool)
+	if !r || !b || !d || !t || len(repo) > 256 || len(base) > 256 || len(dir) > 4096 {
+		return nil
+	}
+	// Omitting runtime identifies the original Docker workers. Dropping an
+	// explicit runtime here would silently give a different worker that identity.
+	checkout := map[string]any{"repository": repo, "base": base, "directory": dir, "token": token}
+	if runtime, present := block["runtime"]; present {
+		if runtime != "docker" && runtime != "agentsubstrate" {
+			return nil
+		}
+		checkout["runtime"] = runtime
+	}
+	schema["x-substrate-checkout"] = checkout
+	return schema
 }
 
 func (c *Client) callToolStreamable(ctx context.Context, toolName string, args map[string]any) (*CallResult, error) {
@@ -637,6 +675,13 @@ func (c *Client) postRPC(ctx context.Context, endpoint, method string, params an
 	}
 	req.Header.Set("Content-Type", "application/json")
 	c.applyHeaders(req, "application/json, text/event-stream")
+	if method == "tools/call" && endpoint == c.baseURL.String() {
+		call, _ := params.(map[string]any)
+		name, _ := call["name"].(string)
+		for key, value := range c.cfg.ToolHeaders[name] {
+			req.Header.Set(key, value)
+		}
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("mcp client: %s: %w", method, err)

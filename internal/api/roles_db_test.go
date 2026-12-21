@@ -174,7 +174,11 @@ func TestAPersonReadsOnlyWhatTheirRolesRead(t *testing.T) {
 
 	wantStatus(t, env.do(t, http.MethodGet, recordPath(note, "one"), editor.token, nil), http.StatusOK)
 	wantStatus(t, env.do(t, http.MethodGet, recordPath(vocabulary.LLMKind("provider"), "anthropic"), env.token, nil), http.StatusOK)
+	// Even a callable agent with no record reads is a control record.
+	helper := recordPath(kindAgent, vocabulary.PackageAssistant+"/helper")
+	wantStatus(t, env.do(t, http.MethodGet, helper, env.token, nil), http.StatusOK)
 	for what, path := range map[string]string{
+		"a helper's declaration":     helper,
 		"a provider":                 recordPath(vocabulary.LLMKind("provider"), "anthropic"),
 		"their own token":            recordPath(vocabulary.CoreKind("token"), editor.tokenID),
 		"the admin role":             recordPath(vocabulary.CoreKind("role"), scope.RoleAdmin),

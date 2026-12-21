@@ -34,6 +34,8 @@ import (
 type project struct {
 	Profile             *repositoryProfile `json:"-"`
 	binding             string
+	threadIdle          bool
+	allowCheckoutToken  bool
 	Actor               *actorConfig    `json:"agentSubstrate,omitempty"`
 	Worktree            *worktreeConfig `json:"worktree,omitempty"`
 	Directory           string          `json:"directory"`
@@ -122,6 +124,12 @@ func openWorkspaces(path, image string) (*workspaceStore, error) {
 }
 
 func configuredStore(cfg project, image string) (*workspaceStore, error) {
+	if cfg.Worktree != nil && cfg.Worktree.Actor != nil {
+		image = cfg.Worktree.Actor.Image
+		if cfg.Profile == nil {
+			cfg.threadIdle = true
+		}
+	}
 	if cfg.SourceDirectory != "" && (cfg.Actor != nil || !agentgithub.ValidEditableScope(cfg.SourceDirectory)) {
 		return nil, errors.New("sourceDirectory must be a valid GitHub directory and cannot be combined with agentSubstrate")
 	}
@@ -177,6 +185,10 @@ func configuredStore(cfg project, image string) (*workspaceStore, error) {
 	}
 	if cfg.Worktree != nil {
 		s.runWorktree = s.execWorktreeDocker
+		if cfg.Worktree.Actor != nil {
+			s.runWorktree = s.execWorktreeActor
+			s.actors = cfg.Worktree.Actor
+		}
 	}
 	if cfg.Actor != nil {
 		s.actors = cfg.Actor
@@ -212,6 +224,7 @@ type checkpoint struct {
 type workspace struct {
 	checkpoint
 	Project           string
+	ThreadIdle        bool            `json:"threadIdle,omitempty"`
 	CheckedDelta      string          `json:"checkedDelta,omitempty"`
 	EditedPaths       map[string]bool `json:"editedPaths,omitempty"`
 	RootTreeSHA       string          `json:"rootTreeSHA,omitempty"`
@@ -221,10 +234,35 @@ type workspace struct {
 	LastCheck         *result
 	LastExec          *result `json:"lastExec,omitempty"`
 	PublishIntent     string
+	PendingDigest     string `json:"pendingDigest,omitempty"`
 	PublishRevision   int    `json:"publishRevision,omitempty"`
 	PublishedRevision int    `json:"publishedRevision,omitempty"`
 	PublishedHead     string `json:"publishedHead,omitempty"`
 	retired           *retiredTemplate
+}
+
+// A catalog opt-in may be revoked. It cannot prolong pre-existing drafts,
+// pending publication attempts or the retention of published work.
+func (s *workspaceStore) threadIdle(w *workspace) bool {
+	return s.config.threadIdle && (w == nil || w.ThreadIdle && w.retired == nil && !w.publicationStarted())
+}
+
+func (w *workspace) publicationStarted() bool {
+	return w.PR != nil || w.PublishedHead != "" || w.PublishedRevision != 0 ||
+		w.PublishIntent != "" || w.PublishRevision != 0 || w.PendingDigest != "" || w.PublishAttempts != 0 ||
+		w.Phase == "published" || w.Phase == "publication uncertain" || w.Phase == "submitted to server, use workspace_ci to confirm publication"
+}
+
+// Only successful work renews a draft. Saving a dispatch receipt, polling or
+// reconciling after a crash must leave the original deadline intact.
+func (s *workspaceStore) renewDraft(w *workspace) {
+	if !s.threadIdle(w) {
+		return
+	}
+	now := s.now()
+	if next := now.Add(taskLifetime); now.Before(w.ExpiresAt) && next.After(w.ExpiresAt) {
+		w.ExpiresAt = next
+	}
 }
 
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
@@ -249,18 +287,22 @@ func projectDigest(p project, image string) string {
 func (s *workspaceStore) load(scope string) (*workspace, error) {
 	w, expired, err := s.loadUnlockedCheck(scope)
 	if expired {
-		s.reconcileScope(scope)
+		_ = s.reconcileScope(scope)
 	}
 	return w, err
 }
 
-func (s *workspaceStore) reconcileScope(scope string) {
-	if s.config.Actor != nil {
+func (s *workspaceStore) reconcileScope(scope string) error {
+	if s.actors != nil {
 		s.reconcileActor(scope, "")
+		if s.actorState(scope, nil) != "unassigned" {
+			return errors.New("workspace actor cleanup pending")
+		}
 	}
 	if s.config.Worktree != nil {
-		s.worktreeRemove(scope)
+		return s.worktreeRemove(scope)
 	}
+	return nil
 }
 
 func (s *workspaceStore) brokerPublish() bool {
@@ -342,6 +384,7 @@ func (s *workspaceStore) persist(scope, suffix string, value any) error {
 }
 
 type actorCandidate struct {
+	worktree bool
 	scope    string
 	liveTask string
 }
@@ -419,7 +462,7 @@ func (s *workspaceStore) scanDiskLocked() (int, []actorCandidate, error) {
 			orphans = append(orphans, actorCandidate{scope: scope, liveTask: live[scope]})
 		}
 		if scope, ok := strings.CutPrefix(entry.Name(), "wt-"); ok && entry.IsDir() && scopePattern.MatchString(scope) && live[scope] == "" && !s.running(scope) && !s.inFlight[scope] {
-			orphans = append(orphans, actorCandidate{scope: scope, liveTask: ""})
+			orphans = append(orphans, actorCandidate{scope: scope, worktree: true})
 		}
 	}
 	return count, orphans, nil
@@ -431,8 +474,10 @@ func (s *workspaceStore) sweep() (int, error) {
 		return 0, err
 	}
 	for _, orphan := range orphans {
-		if s.config.Worktree != nil && orphan.liveTask == "" {
-			s.worktreeRemove(orphan.scope)
+		if s.config.Worktree != nil && orphan.worktree {
+			if err := s.worktreeRemove(orphan.scope); err != nil {
+				count++
+			}
 			continue
 		}
 		s.reconcileActor(orphan.scope, orphan.liveTask)
@@ -465,7 +510,7 @@ func (s *workspaceStore) reapLocked(locked *bool) (int, error) {
 	}
 	var dirty []actorCandidate
 	for _, c := range candidates {
-		if s.config.Worktree != nil && c.liveTask == "" {
+		if s.config.Worktree != nil && c.worktree {
 			s.setInFlight(c.scope, true)
 			dirty = append(dirty, c)
 			continue
@@ -492,8 +537,10 @@ func (s *workspaceStore) reapLocked(locked *bool) (int, error) {
 		}
 	}()
 	for _, c := range dirty {
-		if s.config.Worktree != nil && c.liveTask == "" {
-			s.worktreeRemove(c.scope)
+		if s.config.Worktree != nil && c.worktree {
+			if err := s.worktreeRemove(c.scope); err != nil {
+				count++
+			}
 			continue
 		}
 		s.reconcileActor(c.scope, c.liveTask)
@@ -502,7 +549,7 @@ func (s *workspaceStore) reapLocked(locked *bool) (int, error) {
 	*locked = true
 	for _, c := range dirty {
 		s.setInFlight(c.scope, false)
-		if s.config.Worktree != nil && c.liveTask == "" {
+		if s.config.Worktree != nil && c.worktree {
 			continue
 		}
 		if c.liveTask == "" && s.actorState(c.scope, nil) != "unassigned" {
@@ -554,6 +601,7 @@ func (s *workspaceStore) openLocked(ctx context.Context, a workspaceArgs, w *wor
 	w = &workspace{
 		checkpoint: checkpoint{Task: hex.EncodeToString(id[:]), Revision: 1, SHA: a.SHA, ExpiresAt: s.now().Add(taskLifetime), Goal: a.Goal, Criteria: a.Criteria, Phase: "opened"},
 		Project:    s.projectID(),
+		ThreadIdle: s.config.threadIdle,
 	}
 	var files agentgithub.Files
 	switch {
@@ -694,7 +742,7 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 	if expired {
 		*locked = false
 		s.mu.Unlock()
-		s.reconcileScope(a.Scope)
+		_ = s.reconcileScope(a.Scope)
 		s.mu.Lock()
 		*locked = true
 		return nil, errStale
@@ -795,7 +843,7 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 	if expired {
 		*locked = false
 		s.mu.Unlock()
-		s.reconcileScope(a.Scope)
+		_ = s.reconcileScope(a.Scope)
 		s.mu.Lock()
 		*locked = true
 		return nil, errStale
@@ -903,7 +951,7 @@ func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w
 	current, expired, err := s.loadUnlockedCheck(job.scope)
 	if expired || err != nil || current == nil || current.Task != w.Task || current.Revision != w.Revision || current.Project != w.Project {
 		s.mu.Unlock()
-		s.reconcileScope(job.scope)
+		_ = s.reconcileScope(job.scope)
 		s.mu.Lock()
 		s.setInFlight(job.scope, false)
 		s.mu.Unlock()
@@ -995,10 +1043,16 @@ func (s *workspaceStore) finishExec(scope string, w *workspace, out result, prev
 	} else {
 		w.Phase = "failed"
 	}
+	if out.ExitCode == 0 {
+		s.renewDraft(w)
+	}
 	if err := s.save(scope, w); err != nil {
 		return nil, err
 	}
 	res := map[string]any{"revision": w.Revision, "exitCode": out.ExitCode, "output": out.Output, "truncated": out.Truncated}
+	if s.threadIdle(w) {
+		res["expiresAt"] = w.ExpiresAt
+	}
 	if len(out.Output) > 16<<10 {
 		return mcp.LargeResult{Value: res}, nil
 	}
@@ -1022,11 +1076,15 @@ func (s *workspaceStore) finishCheck(scope string, w *workspace, out result, bui
 			w.Artifact = digest(build)
 			w.Build = build
 		}
+		s.renewDraft(w)
 	}
 	if err := s.save(scope, w); err != nil {
 		return nil, err
 	}
 	res := map[string]any{"revision": w.Revision, "verified": w.Verified, "artifact": w.Artifact, "exitCode": out.ExitCode, "output": out.Output, "truncated": out.Truncated}
+	if s.threadIdle(w) {
+		res["expiresAt"] = w.ExpiresAt
+	}
 	if len(out.Output) > 16<<10 {
 		return mcp.LargeResult{Value: res}, nil
 	}
@@ -1106,6 +1164,11 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 		if err != nil || len(raw) > mcp.MaxLargeResult {
 			return nil, errors.New("workspace delta exceeds maximum MCP payload. Split the task into smaller changes")
 		}
+		frozen, err := json.Marshal(delta)
+		if err != nil {
+			return nil, err
+		}
+		w.PendingDigest = digest(frozen)
 		w.PublishIntent = intent
 		w.PublishRevision = w.Revision
 		w.PublishAttempts++

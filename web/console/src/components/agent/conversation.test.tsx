@@ -352,6 +352,42 @@ describe("Conversation", () => {
     expect(screen.queryByRole("button", { name: "Stop desktop" })).toBeNull()
   })
 
+  it.each([
+    ["plan", "Plan only"],
+    ["unrecognized", "Default"],
+  ])("shows the saved tool review for %s", (autonomy, label) => {
+    agentsRevision = 16
+    stubRows([])
+    mount("t-1", {
+      threadRecord: {
+        ...runningThread("t-1"),
+        properties: { status: "ok", autonomy },
+      },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
+    expect(
+      screen.getByRole("button", {
+        name: `Tool review for this chat, ${label}`,
+      })
+    ).toBeTruthy()
+  })
+
+  it("asks the engine to plan without executing", async () => {
+    agentsRevision = 16
+    stubRows([])
+    mount()
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
+    fireEvent.click(
+      screen.getByRole("button", { name: /Tool review for this chat, Default/ })
+    )
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", { name: /^Plan only/ })
+    )
+    type("Plan a migration")
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    expect(calls[0].autonomy).toBe("plan")
+  })
+
   it("sends review independently of effort and never changes a running turn", async () => {
     agentsRevision = 11
     stubRows([])
@@ -2720,6 +2756,11 @@ describe("session configuration (revision 12)", () => {
                 enabled: true,
                 status: "connected",
                 grantBinding: "b1",
+                policy: { mode: "readwrite" },
+                discoveredTools: [
+                  { name: "workspace_open" },
+                  { name: "workspace_read" },
+                ],
               },
               labels: {},
               version: 1,
@@ -2740,6 +2781,7 @@ describe("session configuration (revision 12)", () => {
                 agent: { ref: "substrate.reamde.dev/core/agent/helper" },
                 provider: { ref: "substrate.reamde.dev/llm/mcpserver/env-a" },
                 binding: "b1",
+                tools: ["workspace_open", "workspace_read"],
               },
               labels: {},
               version: 1,
@@ -2753,6 +2795,67 @@ describe("session configuration (revision 12)", () => {
       return Response.json({ records: [], head: 1 })
     })
   }
+
+  it("keeps a withdrawn environment explicit until the owner chooses another", async () => {
+    agentsRevision = 17
+    stubSessionApis()
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <Harness initialDraft="Keep this draft" />
+      </QueryClientProvider>
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /Environment for this session/i,
+      })
+    )
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", { name: /Worker A/i })
+    )
+    act(() => {
+      client.setQueriesData(
+        { queryKey: ["records", ["substrate.reamde.dev/llm/grant"]] },
+        () => ({ records: [], head: 2 })
+      )
+    })
+    const unavailable = await screen.findByRole("button", {
+      name: /Environment for this session, Unavailable/,
+    })
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled
+    ).toBe(true)
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+    expect(calls).toHaveLength(0)
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("menuitemradio", { name: /No sandbox/i })
+      ).toBeNull()
+    )
+    fireEvent.click(unavailable)
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", { name: /No sandbox/i })
+    )
+    await screen.findByRole("button", {
+      name: /Environment for this session, No sandbox/i,
+    })
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled
+      ).toBe(false)
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    await waitFor(() =>
+      expect(calls[0]).toMatchObject({
+        environment: "@none",
+        message: "Keep this draft",
+      })
+    )
+  })
 
   it("forwards session model, reasoning, environment and handoff without an account filter, unblocking keyless agents and keeping retries identical", async () => {
     agentsRevision = 12

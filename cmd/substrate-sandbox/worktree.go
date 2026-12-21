@@ -42,15 +42,16 @@ var dockerMemoryPattern = regexp.MustCompile(`^[1-9][0-9]*[mMgG]$`)
 // and credentials; check containers mount the worktree read-only with .git
 // shadowed.
 type worktreeConfig struct {
-	Mirror            string `json:"mirror"`
-	RemoteURL         string `json:"remoteUrl,omitempty"`
-	FetchBeforeOpen   bool   `json:"fetchBeforeOpen,omitempty"`
-	BrokerPublish     bool   `json:"brokerPublish,omitempty"`
-	CPUs              string `json:"cpus,omitempty"`
-	Memory            string `json:"memory,omitempty"`
-	PIDsLimit         int    `json:"pidsLimit,omitempty"`
-	TimeoutSeconds    int    `json:"timeoutSeconds,omitempty"`
-	BackgroundSeconds int    `json:"backgroundSeconds,omitempty"`
+	Actor             *actorConfig `json:"agentSubstrate,omitempty"`
+	Mirror            string       `json:"mirror"`
+	RemoteURL         string       `json:"remoteUrl,omitempty"`
+	FetchBeforeOpen   bool         `json:"fetchBeforeOpen,omitempty"`
+	BrokerPublish     bool         `json:"brokerPublish,omitempty"`
+	CPUs              string       `json:"cpus,omitempty"`
+	Memory            string       `json:"memory,omitempty"`
+	PIDsLimit         int          `json:"pidsLimit,omitempty"`
+	TimeoutSeconds    int          `json:"timeoutSeconds,omitempty"`
+	BackgroundSeconds int          `json:"backgroundSeconds,omitempty"`
 }
 
 func (c *worktreeConfig) cpus() string {
@@ -91,6 +92,12 @@ func (c *worktreeConfig) backgroundTimeout() int {
 func (c *worktreeConfig) validate(p project, image string) error {
 	if p.Actor != nil {
 		return errors.New("worktree cannot be combined with agentSubstrate")
+	}
+	if a := c.Actor; a != nil {
+		if !a.validTarget() || a.Stateful || a.SHA != "" || a.Directory != "" || len(a.Retired) != 0 ||
+			!c.FetchBeforeOpen || c.RemoteURL == "" || !c.BrokerPublish || a.Image != image {
+			return errors.New("configure a disposable Agent Substrate template with live fetch, broker publishing and no baked checkout")
+		}
 	}
 	if p.ArtifactPath != "" {
 		return errors.New("artifactPath is not supported in worktree mode")
@@ -133,9 +140,31 @@ func (c *worktreeConfig) validate(p project, image string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if err := c.initMirror(ctx); err != nil {
+		return err
+	}
 	out, err := gitCmd(ctx, nil, "--git-dir="+c.Mirror, "rev-parse", "--is-bare-repository").Output()
 	if err != nil || strings.TrimSpace(string(out)) != "true" {
 		return errors.New("worktree mirror must be a bare Git repository")
+	}
+	return nil
+}
+
+// A mirror is an optional cache. Only provision a missing directory when
+// the operator gave us an explicit origin and required fetching before open.
+// Never reinitialize, replace, or repair an existing directory.
+func (c *worktreeConfig) initMirror(ctx context.Context) error {
+	if !c.FetchBeforeOpen || c.RemoteURL == "" {
+		return nil
+	}
+	if _, err := os.Lstat(c.Mirror); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Mkdir(c.Mirror, 0o700); err != nil {
+		return errors.New("cannot create private mirror directory")
+	}
+	if err := gitCmd(ctx, nil, "init", "--bare", "--template=", "--", c.Mirror).Run(); err != nil {
+		return errors.New("cannot initialize worktree mirror")
 	}
 	return nil
 }
@@ -192,7 +221,39 @@ func (s *workspaceStore) worktreePath(scope string) string {
 	return filepath.Join(s.config.Directory, "wt-"+scope)
 }
 
-func (s *workspaceStore) worktreeFetchEnv() ([]string, error) {
+func fetchAuthorization(token string) string {
+	return "AUTHORIZATION: basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))
+}
+
+func (s *workspaceStore) worktreeFetchEnv(ctx context.Context) ([]string, error) {
+	if token, supplied := ctx.Value(checkoutTokenKey{}).(string); supplied {
+		if !s.config.acceptsCheckoutToken() {
+			return nil, errors.New("checkout credential refused")
+		}
+		// Scope authorization to this exact GitHub URL. A mirror's URL
+		// rewrites must never redirect a credentialed fetch.
+		cfg := s.config.Worktree
+		target, err := gitCmd(ctx, nil, "--git-dir="+cfg.Mirror, "ls-remote", "--get-url", "--", cfg.RemoteURL).Output()
+		if err != nil || strings.TrimSpace(string(target)) != cfg.RemoteURL {
+			return nil, errors.New("checkout destination changed")
+		}
+		return []string{
+			"GIT_ALLOW_PROTOCOL=https",
+			"GIT_CONFIG_COUNT=6",
+			"GIT_CONFIG_KEY_0=http." + cfg.RemoteURL + ".extraHeader",
+			"GIT_CONFIG_VALUE_0=" + fetchAuthorization(token),
+			"GIT_CONFIG_KEY_1=http." + cfg.RemoteURL + ".followRedirects",
+			"GIT_CONFIG_VALUE_1=false",
+			"GIT_CONFIG_KEY_2=credential.helper",
+			"GIT_CONFIG_VALUE_2=",
+			"GIT_CONFIG_KEY_3=core.hooksPath",
+			"GIT_CONFIG_VALUE_3=/dev/null",
+			"GIT_CONFIG_KEY_4=fetch.recurseSubmodules",
+			"GIT_CONFIG_VALUE_4=false",
+			"GIT_CONFIG_KEY_5=maintenance.auto",
+			"GIT_CONFIG_VALUE_5=false",
+		}, nil
+	}
 	if s.config.TokenFile == "" {
 		return nil, nil
 	}
@@ -208,11 +269,10 @@ func (s *workspaceStore) worktreeFetchEnv() ([]string, error) {
 	if tok == "" || strings.ContainsAny(tok, "\r\n\x00") {
 		return nil, errors.New("invalid worktree fetch token")
 	}
-	header := "AUTHORIZATION: basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+tok))
 	return []string{
 		"GIT_CONFIG_COUNT=1",
 		"GIT_CONFIG_KEY_0=http.extraHeader",
-		"GIT_CONFIG_VALUE_0=" + header,
+		"GIT_CONFIG_VALUE_0=" + fetchAuthorization(tok),
 	}, nil
 }
 
@@ -222,7 +282,7 @@ func (s *workspaceStore) fetchMirrorLocked(ctx context.Context) error {
 	if remote == "" {
 		remote = "origin"
 	}
-	env, err := s.worktreeFetchEnv()
+	env, err := s.worktreeFetchEnv(ctx)
 	if err != nil {
 		return err
 	}
@@ -334,7 +394,9 @@ func (s *workspaceStore) worktreeOpen(ctx context.Context, scope, sha string) (s
 		return "", errors.New("invalid base tree SHA")
 	}
 	wtDir := s.worktreePath(scope)
-	s.removeWorktreeLocked(scope, wtDir)
+	if err := s.removeWorktreeLocked(scope, wtDir); err != nil {
+		return "", err
+	}
 	cmd := gitCmd(ctx, nil, "--git-dir="+cfg.Mirror, "worktree", "add", "--detach", "--force", wtDir, sha)
 	if err := cmd.Run(); err != nil {
 		return "", errors.New("cannot create git worktree")
@@ -342,28 +404,43 @@ func (s *workspaceStore) worktreeOpen(ctx context.Context, scope, sha string) (s
 	// Make the worktree root readable by uid 65532 inside the read-only bind
 	// mount while keeping the parent workspace storage directory mode 0700.
 	if err := os.Chmod(wtDir, 0o755); err != nil { //nolint:gosec // G302: container guest uid 65532 needs traverse/read access inside the 0700 parent.
-		s.removeWorktreeLocked(scope, wtDir)
+		_ = s.removeWorktreeLocked(scope, wtDir)
 		return "", errors.New("cannot prepare worktree permissions")
 	}
 	return treeSHA, nil
 }
 
-func (s *workspaceStore) worktreeRemove(scope string) {
+func (s *workspaceStore) worktreeRemove(scope string) error {
 	if s.config.Worktree == nil || !scopePattern.MatchString(scope) {
-		return
+		return errors.New("invalid workspace for cleanup")
 	}
 	s.gitMu.Lock()
 	defer s.gitMu.Unlock()
-	s.removeWorktreeLocked(scope, s.worktreePath(scope))
+	return s.removeWorktreeLocked(scope, s.worktreePath(scope))
 }
 
-func (s *workspaceStore) removeWorktreeLocked(scope, wtDir string) {
+func (s *workspaceStore) removeWorktreeLocked(scope, wtDir string) error {
 	mirror := s.config.Worktree.Mirror
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	_ = gitCmd(ctx, nil, "--git-dir="+mirror, "worktree", "remove", "--force", wtDir).Run()
-	_ = s.disk.RemoveAll("wt-" + scope)
-	_ = gitCmd(ctx, nil, "--git-dir="+mirror, "worktree", "prune").Run()
+	dir := "wt-" + scope
+	if _, err := s.disk.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	// Never force a filesystem fallback on a registered checkout that
+	// Git refused to remove (for example, a locked worktree).
+	if _, err := s.disk.Lstat(dir + "/.git"); errors.Is(err, fs.ErrNotExist) {
+		// An interrupted checkout may leave only an unregistered directory.
+		if s.disk.RemoveAll(dir) != nil || gitCmd(ctx, nil, "--git-dir="+mirror, "worktree", "prune").Run() != nil {
+			return errors.New("cannot clean up incomplete checkout")
+		}
+	} else if err != nil || gitCmd(ctx, nil, "--git-dir="+mirror, "worktree", "remove", "--force", wtDir).Run() != nil {
+		return errors.New("cannot remove workspace checkout")
+	}
+	if _, err := s.disk.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+		return errors.New("workspace checkout removal was not confirmed")
+	}
+	return nil
 }
 
 func checkRegularNoSymlink(root *os.Root, relPath string) (fs.FileInfo, error) {
@@ -682,6 +759,7 @@ func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *work
 		w.Phase = "edit interrupted"
 		return s.save(scope, w)
 	}
+	changed := true
 	if a.Delete {
 		if !exists || a.Content != nil || a.Replace != nil || a.Executable != nil {
 			return errors.New("delete requires an existing path alone")
@@ -714,6 +792,7 @@ func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *work
 				mode = 0o644
 			}
 		}
+		changed = !exists || !bytes.Equal(prevData, next) || (existing.Mode()&0o111 != 0) != (mode&0o111 != 0)
 		if !exists {
 			if err := checkNewWorktreePath(ctx, s.worktreePath(scope), a.Path); err != nil {
 				return err
@@ -739,6 +818,9 @@ func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *work
 		}
 	}
 	w.Phase = "edited"
+	if changed {
+		s.renewDraft(w)
+	}
 	return nil
 }
 

@@ -20,6 +20,7 @@ metadata:
 data:
   authority: substrate.reamde.dev
   package: llm
+  version: 21
   description: >-
     One standing instruction the owner gives one agent about how to work.
     The agent reads its active instructions at the start of every thread,
@@ -54,3 +55,11 @@ data:
         - import
       description: where the instruction came from; owner (written by hand),
         agent (an agent proposed it and the owner accepted) or import
+    environment:
+      type: reference
+      kind: substrate.reamde.dev/llm/environment
+      mustExist: true
+      description: Only apply in a conversation pinned to this environment.
+    skill:
+      type: string
+      description: Short description of when to load this instruction on demand.

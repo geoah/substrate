@@ -319,7 +319,9 @@ it("renders the structured diff viewer and publish CTA for sandbox workspace_pub
     })
   )
   renderCard()
-  expect(await screen.findByText("acme/widgets")).toBeTruthy()
+  expect(
+    await screen.findByText("https://github.com/acme/widgets.git")
+  ).toBeTruthy()
   expect(screen.getByText("src/app.ts")).toBeTruthy()
   expect(screen.getByText("Add widget safety check")).toBeTruthy()
   expect(screen.getByText("Checked").tagName).toBe("STRONG")

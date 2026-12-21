@@ -199,23 +199,9 @@ func (c *Client) checkBase(ctx context.Context, sha string) error {
 		return err
 	}
 	if head != sha {
-		return errors.New("GitHub base branch moved, refresh and review the workspace")
+		return errors.New("GitHub base branch moved, refresh the checkout, rerun checks and request fresh approval")
 	}
 	return nil
-}
-
-func (c *Client) checkBaseAncestor(ctx context.Context, sha string) (string, error) {
-	head, err := c.branch(ctx, c.base)
-	if err != nil {
-		return "", err
-	}
-	if head == sha {
-		return head, nil
-	}
-	if err := c.requireAncestor(ctx, sha, head); err != nil {
-		return "", err
-	}
-	return head, nil
 }
 
 func (c *Client) requireAncestor(ctx context.Context, ancestor, target string) error {
@@ -224,7 +210,7 @@ func (c *Client) requireAncestor(ctx context.Context, ancestor, target string) e
 		BehindBy int    `json:"behind_by"`
 	}
 	if err := c.request(ctx, "/compare/"+ancestor+"..."+target, nil, &cmp); err != nil {
-		return errors.New("GitHub base branch moved, refresh and review the workspace")
+		return errors.New("GitHub base branch moved, refresh the checkout, rerun checks and request fresh approval")
 	}
 	if (cmp.Status != "ahead" && cmp.Status != "identical") || cmp.BehindBy != 0 {
 		return errors.New("GitHub base branch diverged, refresh and review the workspace")

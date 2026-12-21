@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import {
   cleanup,
   fireEvent,
+  waitFor,
   render,
   screen,
   within,
@@ -57,35 +58,47 @@ function row(id: string, properties: Record<string, unknown>) {
 
 function show(rows: Record<string, unknown[]> = {}, revision = 11) {
   const requests: URL[] = []
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
-    const url = new URL(String(input), "https://example.test")
-    if (url.pathname.endsWith("server.json"))
-      return Response.json({ features: [{ name: "agents", revision }] })
-    requests.push(url)
-    if (url.pathname.endsWith("/artifact/result"))
-      return Response.json(
-        row("result", {
-          task: ref("task", "calculation"),
-          exitCode: 0,
-          output: "<em>450 grams</em>",
-          truncated: true,
-        })
-      )
-    const kind = JSON.parse(url.searchParams.get("filter") ?? "{}")
-      .kinds[0].split("/")
-      .pop()
-    return Response.json({
-      records: rows[kind] ?? [],
-      head: 1,
-      included: {
-        [workspace.ref]: row("files", {
-          environment: ref("environment", "worker"),
-          thread,
-        }),
-        [thread.ref]: row("chat", { subject: "Dinner for six" }),
-      },
-    })
-  })
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "https://example.test")
+      if (url.pathname.endsWith("server.json"))
+        return Response.json({ features: [{ name: "agents", revision }] })
+      requests.push(url)
+      if (url.pathname.endsWith("/close")) {
+        expect(init?.method).toBe("POST")
+        expect(JSON.parse(String(init?.body))).toEqual({ ifVersion: 7 })
+        rows.task = []
+        return Response.json({ discarded: true })
+      }
+      if (url.pathname.endsWith("/artifact/result"))
+        return Response.json(
+          row("result", {
+            task: ref("task", "calculation"),
+            exitCode: 0,
+            output: "<em>450 grams</em>",
+            truncated: true,
+          })
+        )
+      const kind = JSON.parse(url.searchParams.get("filter") ?? "{}")
+        .kinds[0].split("/")
+        .pop()
+      return Response.json({
+        records: rows[kind] ?? [],
+        head: 1,
+        included: {
+          [workspace.ref]: row("files", {
+            environment: ref("environment", "worker"),
+            thread,
+          }),
+          [thread.ref]: row("chat", {
+            subject: "Dinner for six",
+            environmentBinding: "pinned",
+          }),
+        },
+      })
+    }
+  )
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -241,7 +254,7 @@ it("offers setup for an empty repository and makes no activity requests on old s
   )
 })
 
-it("shows repository binding and runtime pills on connected sandbox rows", async () => {
+it("shows the clone URL, branch, folder and runtime on connected sandbox rows", async () => {
   show({
     mcpserver: [
       row("worker", {
@@ -266,7 +279,14 @@ it("shows repository binding and runtime pills on connected sandbox rows", async
   })
   expect(await screen.findByText("Worker A")).toBeTruthy()
   expect(screen.getByText("Agent Substrate")).toBeTruthy()
-  expect(screen.getByText("team/project@main · pkg/service")).toBeTruthy()
+  expect(
+    screen
+      .getByRole("link", {
+        name: "https://github.com/team/project.git (opens in a new tab)",
+      })
+      .getAttribute("href")
+  ).toBe("https://github.com/team/project")
+  expect(screen.getByText(/Branch main · Folder pkg\/service/)).toBeTruthy()
 })
 
 it("expands an inline approval card on Review & decide and manages active watches on rev 13", async () => {
@@ -374,6 +394,11 @@ it("expands an inline approval card on Review & decide and manages active watche
   expect(watchesRegion.getByText("Pull request CI")).toBeTruthy()
   expect(watchesRegion.getByText("Waiting on build")).toBeTruthy()
   expect(
+    watchesRegion
+      .getByText("https://github.com/acme/widgets.git")
+      .getAttribute("href")
+  ).toBe("https://github.com/acme/widgets")
+  expect(
     watchesRegion.getByRole("link", { name: /PR #42/ }).getAttribute("href")
   ).toBe("https://github.com/acme/widgets/pull/42")
   fireEvent.click(watchesRegion.getByRole("button", { name: "Cancel" }))
@@ -392,4 +417,60 @@ it("expands an inline approval card on Review & decide and manages active watche
   const oldCalls = show({}, 12)
   expect(await screen.findByText(/No work recorded/)).toBeTruthy()
   expect(oldCalls.some((u) => u.search.includes("/watch"))).toBe(false)
+})
+
+it("separates catalog management from activity and confirms the exact private workspace before discarding", async () => {
+  const draft = {
+    ...row("checkout", {
+      thread,
+      workspace,
+      agent,
+      goal: "Finish report",
+      operation: "workspace_open",
+      phase: "edited",
+      revision: 4,
+      expiresAt: "2099-01-01T00:00:00Z",
+    }),
+    version: 7,
+  }
+  const requests = show(
+    {
+      task: [
+        draft,
+        {
+          ...draft,
+          id: "expired",
+          properties: {
+            ...draft.properties,
+            expiresAt: "2000-01-01T00:00:00Z",
+          },
+        },
+      ],
+    },
+    17
+  )
+  const workspaces = within(
+    await screen.findByRole("region", { name: "Thread workspaces" })
+  )
+  const end = await workspaces.findByRole("button", { name: "End sandbox" })
+  expect(
+    screen
+      .getByRole("link", { name: "Environment providers" })
+      .getAttribute("href")
+  ).toBe("/sandboxes/providers")
+  expect(workspaces.getByText("Dinner for six")).toBeTruthy()
+  fireEvent.click(end)
+  expect(await screen.findByText(/permanently discards/)).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+  expect(requests.filter((r) => r.pathname.endsWith("/close"))).toHaveLength(0)
+  fireEvent.click(end)
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Discard workspace" })
+  )
+  await waitFor(() =>
+    expect(
+      requests.filter((r) => r.pathname.endsWith("/task/checkout/close"))
+    ).toHaveLength(1)
+  )
+  expect(await workspaces.findByText(/No active workspaces/)).toBeTruthy()
 })

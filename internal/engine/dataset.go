@@ -158,6 +158,9 @@ type dataset struct {
 	// loop returns (agentloop.go runAgent). A `running` thread outside it
 	// whose lease expired has no loop left to settle it (settleLostThreads).
 	runningThreads sync.Map
+	// closingWorkspaces reserves a root conversation against new turns
+	// during the worker round trip, without holding a database write lock.
+	closingWorkspaces sync.Map
 	// unansweredSwept is set once this process has looked for the chat
 	// threads a restart left with a message no turn answered
 	// (agentqueue.go startUnansweredTurns).

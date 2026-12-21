@@ -188,8 +188,65 @@ func (f *worktreeFixture) call(scope, name string, args workspaceArgs) (any, err
 func strPtr(s string) *string { return &s }
 func boolPtr(b bool) *bool    { return &b }
 
+func TestWorktreeCloseRetriesFailedRemoval(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	scope := strings.Repeat("2", 64)
+	cp := f.open(scope)
+	wt := f.store.worktreePath(scope)
+	runTestGit(t, f.mirror, "worktree", "lock", wt)
+	closeArgs := workspaceArgs{Task: cp.Task, Revision: cp.Revision, IdleOnly: true}
+	if _, err := f.call(scope, "workspace_close", closeArgs); err == nil {
+		t.Fatal("reported removal of a locked worktree")
+	}
+	f.restart()
+	status, err := f.call(scope, "workspace_status", workspaceArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := status.(map[string]any)["checkpoint"].(checkpoint)
+	if saved.Task != cp.Task || saved.Revision != cp.Revision || saved.Phase != "cleanup pending" {
+		t.Fatal("lost the cleanup receipt")
+	}
+	if _, err := f.call(scope, "workspace_read", workspaceArgs{Task: cp.Task, Revision: cp.Revision}); err == nil {
+		t.Fatal("read a closing checkout")
+	}
+	runTestGit(t, f.mirror, "worktree", "unlock", wt)
+	if _, err := f.call(scope, "workspace_close", closeArgs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Fatal("checkout survived the retry")
+	}
+	if w, err := f.store.load(scope); err != nil || w != nil {
+		t.Fatal("workspace survived the retry")
+	}
+}
+
+func TestWorktreeExpiryRetriesFailedRemoval(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	scope := strings.Repeat("2", 64)
+	cp := f.open(scope)
+	wt := f.store.worktreePath(scope)
+	runTestGit(t, f.mirror, "worktree", "lock", wt)
+	f.now = cp.ExpiresAt
+	if count, err := f.store.reapOnce(); err != nil || count != 1 {
+		t.Fatalf("orphan lost its capacity reservation: %d, %v", count, err)
+	}
+	if count, err := f.store.sweep(); err != nil || count != 1 {
+		t.Fatalf("startup failed to reserve capacity: %d, %v", count, err)
+	}
+	runTestGit(t, f.mirror, "worktree", "unlock", wt)
+	if count, err := f.store.reapOnce(); err != nil || count != 0 {
+		t.Fatalf("orphan retry: %d, %v", count, err)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Fatal("expired checkout survived the retry")
+	}
+}
+
 func TestWorktreeLifecycleSearchEditPublishAndCleanup(t *testing.T) {
 	f := newWorktreeFixture(t, true, ".")
+	f.store.config.threadIdle = true
 	scope := strings.Repeat("1", 64)
 
 	// Push a new commit to remote main and verify preflight fetches it.
@@ -356,11 +413,15 @@ func TestWorktreeLifecycleSearchEditPublishAndCleanup(t *testing.T) {
 
 	// workspace_ci returns broker stub when brokerPublish is true.
 	ciStub, err := f.call(scope, "workspace_ci", workspaceArgs{Task: cp.Task, Revision: cp.Revision, IncludeReviews: true})
-	if err != nil || ciStub.(map[string]any)["includeReviews"] != true {
+	if err != nil || ciStub.(mcp.LargeResult).Value.(map[string]any)["includeReviews"] != true {
 		t.Fatalf("unexpected ci stub: %+v, %v", ciStub, err)
 	}
 
 	// Confirm PR, make a follow-up edit, re-check, and verify expectedHead.
+	idleClose := workspaceArgs{Task: cp.Task, Revision: cp.Revision, IdleOnly: true}
+	if _, err := f.call(scope, "workspace_close", idleClose); err == nil {
+		t.Fatal("discarded an unresolved publication")
+	}
 	head1 := strings.Repeat("7", 40)
 	confirmRaw, err := f.call(scope, "workspace_confirm", workspaceArgs{
 		Task: cp.Task, Revision: cp.Revision,
@@ -370,6 +431,10 @@ func TestWorktreeLifecycleSearchEditPublishAndCleanup(t *testing.T) {
 		t.Fatalf("workspace_confirm: %v", err)
 	}
 	cp = confirmRaw.(checkpoint)
+	if _, err := f.call(scope, "workspace_close", idleClose); err == nil {
+		t.Fatal("discarded a publication receipt")
+	}
+	f.now = f.now.Add(time.Hour)
 
 	edit4, err := f.call(scope, "workspace_edit", workspaceArgs{
 		Task: cp.Task, Revision: cp.Revision, Path: "src/app.go",
@@ -377,6 +442,9 @@ func TestWorktreeLifecycleSearchEditPublishAndCleanup(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("follow-up edit: %v", err)
+	}
+	if edit4.(checkpoint).ExpiresAt != cp.ExpiresAt {
+		t.Fatal("editing a published task renewed its deadline")
 	}
 	cp = edit4.(checkpoint)
 	check2, err := f.call(scope, "workspace_check", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: "go test ./...", Image: f.image})
@@ -468,6 +536,7 @@ func TestWorktreeScopedSourceDirectoryAndExpirySweep(t *testing.T) {
 
 func TestWorktreeBackgroundCheckCallbackAndCancel(t *testing.T) {
 	f := newWorktreeFixture(t, true, ".")
+	f.store.config.threadIdle = true
 	scope := strings.Repeat("3", 64)
 	cpRaw, err := f.call(scope, "workspace_open", workspaceArgs{
 		Repository: "team/project", Base: "main", SourceDirectory: ".", SHA: f.baseSHA,
@@ -512,6 +581,7 @@ func TestWorktreeBackgroundCheckCallbackAndCancel(t *testing.T) {
 		}
 	}
 
+	f.now = f.now.Add(time.Hour)
 	startRaw, err := f.call(scope, "workspace_check", workspaceArgs{
 		Task: cp.Task, Revision: cp.Revision, Command: "go test ./...", Image: f.image,
 		Background: true, CallbackURL: cbSrv.URL, CallbackToken: token,
@@ -521,6 +591,9 @@ func TestWorktreeBackgroundCheckCallbackAndCancel(t *testing.T) {
 	}
 	rev := startRaw.(map[string]any)["revision"].(int)
 	<-started
+	if _, err := f.call(scope, "workspace_close", workspaceArgs{Task: cp.Task, Revision: rev, IdleOnly: true}); err == nil {
+		t.Fatal("idle close canceled an active check")
+	}
 	close(release)
 
 	select {
@@ -539,7 +612,7 @@ func TestWorktreeBackgroundCheckCallbackAndCancel(t *testing.T) {
 	}
 
 	w, err := f.store.load(scope)
-	if err != nil || !w.Verified || w.CheckedDelta == "" {
+	if err != nil || !w.Verified || w.CheckedDelta == "" || w.ExpiresAt != f.now.Add(taskLifetime) {
 		t.Fatalf("missing background verification: %+v, %v", w, err)
 	}
 

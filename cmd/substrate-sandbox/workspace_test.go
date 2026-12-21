@@ -258,6 +258,7 @@ func TestWorkspaceRestartAndReviewedPublication(t *testing.T) {
 		t.Fatalf("lost response = %v", err)
 	}
 	f.restart()
+	f.refuse("close", workspaceArgs{Task: a.Task, Revision: a.Revision, Scope: a.Scope, IdleOnly: true})
 	f.refuse("edit", a)
 	f.refuse("check", a)
 	tamper = a

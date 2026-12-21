@@ -1,3 +1,5 @@
+import type { SubstrateRecord } from "@/lib/api/types"
+
 /** Only use these descriptions for a sandbox preset or a call the engine
  * has identified as one. A custom server can use the same tool names. */
 const actions = new Map([
@@ -91,4 +93,15 @@ export function taskStatus(phase: unknown): [string, WatchStatusTone] {
     default:
       return ["Outcome unconfirmed", "warn"]
   }
+}
+
+export function liveWorkspace(draft: SubstrateRecord, now: number) {
+  const p = draft.properties
+  return (
+    p.operation === "workspace_open" &&
+    p.phase !== "published" &&
+    p.phase !== "closed" &&
+    typeof p.expiresAt === "string" &&
+    Date.parse(p.expiresAt) > now
+  )
 }

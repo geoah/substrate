@@ -52,6 +52,8 @@ var controlKinds = map[string]ControlClass{
 	LLMKind("model"):            ControlProviders,
 	LLMKind("mcpserver"):        ControlProviders,
 	KindLLMEnvironment:          ControlProviders,
+	KindLLMCodeRepository:       ControlProviders,
+	KindLLMEnvironmentProvider:  ControlProviders,
 	KindLLMGrant:                ControlPolicies,
 	CoreKind("setting"):         ControlSettings,
 	CoreKind("kind"):            ControlDeclarations,

@@ -231,9 +231,10 @@ var wireTypes = map[string]any{
 
 	// The agent chat stream (agents.ts): one ndjson event, and the settled
 	// result the done event carries.
-	"AgentResult":  AgentResult{},
-	"AgentMention": AgentMention{},
-	"AgentEvent":   AgentEvent{},
+	"AgentResult":          AgentResult{},
+	"WorkspaceCloseResult": WorkspaceCloseResult{},
+	"AgentMention":         AgentMention{},
+	"AgentEvent":           AgentEvent{},
 	// The chat body: the message, and the turn context's two fields.
 	"ChatRequest": ChatInput{},
 

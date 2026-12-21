@@ -71,10 +71,42 @@ import { cn } from "@/lib/utils"
 
 function Payload({ label, raw }: { label: string; raw: string }) {
   const { text, json } = prettyJSON(raw)
+  const [page, setPage] = useState(0)
+  const size = 4096
+  const pages = text.length > size ? Array.from(text) : []
+  const count = Math.ceil(pages.length / size)
+  const current = Math.min(page, Math.max(0, count - 1))
   return (
     <div className="flex flex-col gap-1">
       <span className="text-[11.5px] font-medium text-faint">{label}</span>
-      {text ? (
+      {count > 1 ? (
+        <>
+          <div className="flex items-center gap-3 text-xs">
+            <button
+              type="button"
+              disabled={!current}
+              className="disabled:opacity-50"
+              onClick={() => setPage(current - 1)}
+            >
+              Previous page
+            </button>
+            <span aria-live="polite">
+              {current + 1} of {count}
+            </span>
+            <button
+              type="button"
+              disabled={current + 1 === count}
+              className="disabled:opacity-50"
+              onClick={() => setPage(current + 1)}
+            >
+              Next page
+            </button>
+          </div>
+          <pre className="max-h-72 overflow-auto rounded-md bg-background p-2 font-mono text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">
+            {pages.slice(current * size, (current + 1) * size).join("")}
+          </pre>
+        </>
+      ) : text ? (
         json ? (
           <CodeBlock source={text} lang="json" />
         ) : (
@@ -371,9 +403,13 @@ function ToolCall({
       )}
       {open && opens && (
         <div className="flex flex-col gap-2 rounded-lg border bg-panel px-3 py-2 text-[12.5px] text-muted-foreground">
-          {details.map((detail, i) => (
-            <Detail key={`${detail.type}:${i}`} detail={detail} />
-          ))}
+          {details.map((detail, i) =>
+            (technical || showRaw) &&
+            detail.type === "output" &&
+            detail.raw === call.output ? null : (
+              <Detail key={`${detail.type}:${i}`} detail={detail} />
+            )
+          )}
           {!technical && hasRaw && (
             <button
               type="button"

@@ -16,6 +16,11 @@ package substrate
 
 import "time"
 
+// WorkspaceCloseResult confirms the worker discarded the private draft.
+type WorkspaceCloseResult struct {
+	Discarded bool `json:"discarded"`
+}
+
 // AgentResult is one settled agent invocation: the final reply, the thread
 // that recorded it, and the rolled-up tally (sub-agents included).
 type AgentResult struct {

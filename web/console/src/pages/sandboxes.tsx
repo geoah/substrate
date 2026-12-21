@@ -1,8 +1,13 @@
-import { useState } from "react"
+import { useState, type ComponentProps } from "react"
+import { useNow } from "@/hooks/use-now"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { ChevronRightIcon, PlusIcon } from "lucide-react"
 
+import { SandboxCatalogPage } from "./sandbox-catalog"
+import { githubCloneUrl } from "@/lib/sandbox-catalog"
+import { sandboxSections } from "@/lib/sandbox-sections"
+import { WorkspaceLease } from "@/components/agent/workspace-lease"
 import { ApprovalCard } from "@/components/agent/approval-card"
 import { ExternalLink } from "@/components/external-link"
 import { PageHeader } from "@/components/identity/page-header"
@@ -25,6 +30,7 @@ import {
   cancelWorkspaceWatch,
   CHAT_AUTONOMY_REVISION,
   environmentsQueryOptions,
+  SANDBOX_CATALOG_REVISION,
   WORKSPACE_WATCH_REVISION,
 } from "@/lib/api/agents"
 import { approvalViewOf } from "@/lib/api/approvals"
@@ -43,6 +49,7 @@ import {
 import { tableDateTime, shortDateTime } from "@/lib/format"
 import { mcpServerDetails, type MCPServerDetails } from "@/lib/mcp-providers"
 import {
+  liveWorkspace,
   sandboxAction,
   taskStatus,
   watchKindLabel,
@@ -55,6 +62,14 @@ const link = "text-[13px] font-medium text-primary-text hover:underline"
 const quiet = "text-[13px] text-muted-foreground"
 const list = "divide-y border-y text-sm [overflow-wrap:anywhere]"
 
+function RepositoryLink({ url }: { url: string }) {
+  return (
+    <ExternalLink href={url.replace(/\.git$/, "")} className={link}>
+      {url}
+    </ExternalLink>
+  )
+}
+
 function Retry({ what, retry }: { what: string; retry: () => void }) {
   return (
     <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
@@ -66,14 +81,28 @@ function Retry({ what, retry }: { what: string; retry: () => void }) {
   )
 }
 
+export function SandboxSectionPage(
+  props: ComponentProps<typeof SandboxCatalogPage>
+) {
+  const discovery = useQuery(discoveryQueryOptions)
+  if (hasFeature(discovery.data, "agents", SANDBOX_CATALOG_REVISION))
+    return <SandboxCatalogPage {...props} />
+  return <SandboxesPage />
+}
+
 export function SandboxesPage() {
   const discovery = useQuery(discoveryQueryOptions)
+  const catalog = hasFeature(discovery.data, "agents", SANDBOX_CATALOG_REVISION)
   return (
     <DocPage>
       <PageHeader
-        title="Sandboxes"
+        title={catalog ? "Sandbox activity" : "Sandboxes"}
         stage="alpha"
-        description="Agents can run code in isolation. Each chat has its own workspace."
+        description={
+          catalog
+            ? "Each chat keeps a private workspace across turns. Commands run in isolation."
+            : "Agents can run code in isolation. Each chat has its own workspace."
+        }
       />
       {discovery.isPending ? (
         <Skeleton className="mt-6 h-16" />
@@ -81,6 +110,7 @@ export function SandboxesPage() {
         <Retry what="server features" retry={discovery.refetch} />
       ) : hasFeature(discovery.data, "agents", CHAT_AUTONOMY_REVISION) ? (
         <SandboxOverview
+          catalog={catalog}
           watchesEnabled={hasFeature(
             discovery.data,
             "agents",
@@ -129,7 +159,13 @@ function connectionStatus(
   return ["Enabled", "ok", "Starts on demand for agents you allow."]
 }
 
-function SandboxOverview({ watchesEnabled }: { watchesEnabled: boolean }) {
+function SandboxOverview({
+  watchesEnabled,
+  catalog,
+}: {
+  watchesEnabled: boolean
+  catalog: boolean
+}) {
   const connections = useQuery(
     recordsQueryOptions({
       kinds: [MCP_SERVER_KIND],
@@ -149,95 +185,128 @@ function SandboxOverview({ watchesEnabled }: { watchesEnabled: boolean }) {
   const names = new Map(servers.map((s) => [s.id, s.label]))
   return (
     <>
+      {catalog && (
+        <nav
+          aria-label="Sandbox configuration"
+          className="mt-4 flex flex-wrap gap-x-4 gap-y-1"
+        >
+          {sandboxSections.map((item) => (
+            <Link key={item.to} className={link} to={item.to}>
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+      )}
       <Requests names={names} />
       <ActiveWatches names={names} enabled={watchesEnabled} />
-      <section aria-labelledby="sandbox-connections">
-        <SectionHead
-          id="sandbox-connections"
-          title="Connections"
-          actions={
-            <Link
-              className={buttonVariants({ variant: "outline", size: "sm" })}
-              to="/providers/mcp/new"
-              search={{ preset: "sandbox" }}
-            >
-              <PlusIcon /> Connect sandbox
-            </Link>
+      {catalog ? (
+        <ThreadWorkspaces
+          names={
+            new Map(
+              environments.data?.records.map((e) => [
+                e.id,
+                typeof e.properties.label === "string"
+                  ? e.properties.label
+                  : e.id,
+              ])
+            )
           }
         />
-        {connections.isError || environments.isError ? (
-          <Retry
-            what="connections"
-            retry={() => {
-              void connections.refetch()
-              void environments.refetch()
-            }}
+      ) : (
+        <section aria-labelledby="sandbox-connections">
+          <SectionHead
+            id="sandbox-connections"
+            title="Connections"
+            actions={
+              <Link
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+                to="/providers/mcp/new"
+                search={{ preset: "sandbox" }}
+              >
+                <PlusIcon /> Connect sandbox
+              </Link>
+            }
           />
-        ) : !connections.data || !environments.data ? (
-          <Skeleton className="h-16" />
-        ) : servers.length === 0 ? (
-          <p className={quiet}>
-            Connect a sandbox to let agents run code on a separate machine. You
-            choose who can use it.
-          </p>
-        ) : (
-          <ul className={list}>
-            {servers.map((server) => {
-              const env = environments.data.records.find(
-                (r) => r.id === server.id
-              )
-              const [status, tone, description] = connectionStatus(server, env)
-              const repo =
-                typeof env?.properties.repository === "string"
-                  ? env.properties.repository
-                  : ""
-              const base =
-                typeof env?.properties.base === "string"
-                  ? env.properties.base
-                  : ""
-              const dir =
-                typeof env?.properties.directory === "string"
-                  ? env.properties.directory
-                  : ""
-              const runtime =
-                env?.properties.runtime === "docker"
-                  ? "Docker"
-                  : env?.properties.runtime === "agentsubstrate"
-                    ? "Agent Substrate"
+          {connections.isError || environments.isError ? (
+            <Retry
+              what="connections"
+              retry={() => {
+                void connections.refetch()
+                void environments.refetch()
+              }}
+            />
+          ) : !connections.data || !environments.data ? (
+            <Skeleton className="h-16" />
+          ) : servers.length === 0 ? (
+            <p className={quiet}>
+              Connect a sandbox to let agents run code on a separate machine.
+              You choose who can use it.
+            </p>
+          ) : (
+            <ul className={list}>
+              {servers.map((server) => {
+                const env = environments.data.records.find(
+                  (r) => r.id === server.id
+                )
+                const [status, tone, description] = connectionStatus(
+                  server,
+                  env
+                )
+                const repo =
+                  typeof env?.properties.repository === "string"
+                    ? githubCloneUrl(env.properties.repository)
                     : ""
-              return (
-                <li
-                  key={server.id}
-                  className="flex flex-wrap items-center justify-between gap-2 py-3"
-                >
-                  <div className="min-w-0 flex-1 basis-48">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium">{server.label}</span>
-                      <Pill tone={tone}>{status}</Pill>
-                      {runtime && <Pill tone="neutral">{runtime}</Pill>}
-                      {repo && (
-                        <Pill tone="neutral">
-                          {base ? `${repo}@${base}` : repo}
-                          {dir && dir !== "." ? ` · ${dir}` : ""}
-                        </Pill>
-                      )}
-                    </div>
-                    <p className={quiet}>{description}</p>
-                  </div>
-                  <Link
-                    className={link}
-                    to="/providers/mcp/$id"
-                    params={{ id: server.id }}
-                    aria-label={`Manage ${server.label}`}
+                const base =
+                  typeof env?.properties.base === "string"
+                    ? env.properties.base
+                    : ""
+                const dir =
+                  typeof env?.properties.directory === "string"
+                    ? env.properties.directory
+                    : ""
+                const runtime =
+                  env?.properties.runtime === "docker"
+                    ? "Docker"
+                    : env?.properties.runtime === "agentsubstrate"
+                      ? "Agent Substrate"
+                      : ""
+                return (
+                  <li
+                    key={server.id}
+                    className="flex flex-wrap items-center justify-between gap-2 py-3"
                   >
-                    Manage
-                  </Link>
-                </li>
-              )
-            })}
-          </ul>
-        )}
-      </section>
+                    <div className="min-w-0 flex-1 basis-48">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium">{server.label}</span>
+                        <Pill tone={tone}>{status}</Pill>
+                        {runtime && <Pill tone="neutral">{runtime}</Pill>}
+                      </div>
+                      {repo && (
+                        <p className={quiet}>
+                          <RepositoryLink url={repo} />
+                          {base && ` · Branch ${base}`}
+                          {dir === "."
+                            ? " · Whole repository"
+                            : dir && ` · Folder ${dir}`}
+                        </p>
+                      )}
+                      <p className={quiet}>{description}</p>
+                    </div>
+                    <Link
+                      className={link}
+                      to="/providers/mcp/$id"
+                      params={{ id: server.id }}
+                      aria-label={`Manage ${server.label}`}
+                    >
+                      Manage
+                    </Link>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </section>
+      )}
       <RecentWork names={names} />
     </>
   )
@@ -391,7 +460,8 @@ function ActiveWatches({
           const cancelRequested = p.cancelRequested === true
           const [label, tone] = watchStatus(p.state, cancelRequested)
           const serverLabel = names.get(refId(p.server) ?? "")
-          const repo = typeof p.repository === "string" ? p.repository : ""
+          const repo =
+            typeof p.repository === "string" ? githubCloneUrl(p.repository) : ""
           const prUrl = safeHttpsUrl(p.prUrl)
           const prNum =
             typeof p.prNumber === "number" &&
@@ -413,11 +483,7 @@ function ActiveWatches({
                   <Pill tone={tone} live={!cancelRequested}>
                     {label}
                   </Pill>
-                  {repo && (
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {repo}
-                    </span>
-                  )}
+                  {repo && <RepositoryLink url={repo} />}
                   {prUrl && prNum && (
                     <ExternalLink href={prUrl} className={link}>
                       PR #{prNum}
@@ -451,6 +517,91 @@ function ActiveWatches({
           )
         })}
       </ul>
+    </section>
+  )
+}
+
+function ThreadWorkspaces({ names }: { names: Map<string, string> }) {
+  const now = useNow(30000)
+  const query = useQuery(
+    recordsQueryOptions({
+      kinds: [TASK_KIND],
+      first: 100,
+      orderBy: "updatedAt:desc",
+      expand: ["workspace", "thread"],
+      filter: {
+        properties: {
+          operation: { eq: "workspace_open" },
+          workspace: { exists: true },
+        },
+      },
+    })
+  )
+  const drafts = query.data?.records.filter((r) => liveWorkspace(r, now)) ?? []
+  return (
+    <section aria-labelledby="thread-workspaces">
+      <SectionHead id="thread-workspaces" title="Thread workspaces" />
+      {query.isError ? (
+        <Retry what="workspaces" retry={query.refetch} />
+      ) : !query.data ? (
+        <Skeleton className="h-16" />
+      ) : !drafts.length ? (
+        <p className={quiet}>
+          No active workspaces. Choose an environment in a chat to start work.
+        </p>
+      ) : (
+        <ul className={list}>
+          {drafts.map((task) => {
+            const records = query.data?.included
+            const workspace =
+              records?.[readReference(task.properties.workspace)?.path ?? ""]
+            const thread =
+              records?.[readReference(task.properties.thread)?.path ?? ""]
+            const [label, tone] = taskStatus(task.properties.phase)
+            return (
+              <li
+                key={task.id}
+                className="flex flex-wrap items-center justify-between gap-3 py-3"
+              >
+                <div className="min-w-0 flex-1 basis-48">
+                  <h3 className="font-medium">
+                    {threadSubject(thread) ||
+                      (typeof task.properties.goal === "string"
+                        ? task.properties.goal
+                        : "Working copy")}
+                  </h3>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    <Pill tone={tone}>{label}</Pill>
+                    <span className={quiet}>
+                      {names.get(
+                        refId(workspace?.properties.environment) ?? ""
+                      )}
+                    </span>
+                    <ChatLink
+                      thread={
+                        refId(workspace?.properties.thread) ??
+                        refId(task.properties.thread)
+                      }
+                    />
+                  </div>
+                </div>
+                <WorkspaceLease
+                  draft={task}
+                  canEnd={
+                    Boolean(thread?.properties.environmentBinding) &&
+                    thread?.properties.status !== "running"
+                  }
+                />
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {query.data?.cursor && (
+        <p className={quiet}>
+          Showing workspaces from the latest 100 checkouts.
+        </p>
+      )}
     </section>
   )
 }

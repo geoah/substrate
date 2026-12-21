@@ -657,8 +657,10 @@ func (ds *dataset) pollWorkspaceWatch(ctx context.Context, watchID string) bool 
 	}
 
 	envID := propRefID(row.Props["environment"])
+	var binding string
 	var accounts []string
 	if rootRow, rerr := ds.loadRowDB(wctx, eref{Kind: typeThread, ID: rootThread}); rerr == nil && rootRow != nil && rootRow.DeletedAt == nil {
+		binding = propString(rootRow, "environmentBinding")
 		if pinnedEnv := threadEnvironment(rootRow); pinnedEnv != "" {
 			envID = pinnedEnv
 		}
@@ -672,6 +674,7 @@ func (ds *dataset) pollWorkspaceWatch(ctx context.Context, watchID string) bool 
 		in: agentInvocation{
 			root:               rootThread,
 			environment:        envID,
+			environmentBinding: binding,
 			accounts:           accounts,
 			accountsRestricted: len(accounts) > 0,
 		},
@@ -729,7 +732,7 @@ func (ds *dataset) pollSandboxWatch(wctx, sysCtx context.Context, l *agentLoop, 
 	if !ok {
 		if attempts < 3 {
 			nextAt := nowUTC().Add(sandboxBackoff(attempts))
-			_ = ds.updateWatchPollState(sysCtx, row.ID, attempts, nextAt, "Retrying workspace status", "", nil, "")
+			_ = ds.updateWatchPollState(sysCtx, row, attempts, nextAt, "Retrying workspace status", "", nil, "")
 			return true
 		}
 		ev := map[string]any{
@@ -746,7 +749,7 @@ func (ds *dataset) pollSandboxWatch(wctx, sysCtx context.Context, l *agentLoop, 
 	if checkRunning && (cpTask == "" || cpTask == remoteTask) {
 		nextAt := nowUTC().Add(sandboxBackoff(attempts))
 		summary := fmt.Sprintf("Running in background (poll %d)", attempts)
-		_ = ds.updateWatchPollState(sysCtx, row.ID, attempts, nextAt, summary, "", nil, "")
+		_ = ds.updateWatchPollState(sysCtx, row, attempts, nextAt, summary, "", nil, "")
 		return true
 	}
 	if cpTask != "" && cpTask != remoteTask {
@@ -841,7 +844,7 @@ func (ds *dataset) pollGitHubCIWatch(wctx, sysCtx context.Context, l *agentLoop,
 	if !ok {
 		if attempts < 4 {
 			nextAt := nowUTC().Add(githubBackoff(attempts))
-			_ = ds.updateWatchPollState(sysCtx, row.ID, attempts, nextAt, propString(row, "lastSummary"), "", nil, "")
+			_ = ds.updateWatchPollState(sysCtx, row, attempts, nextAt, propString(row, "lastSummary"), "", nil, "")
 			return true
 		}
 		ev := map[string]any{
@@ -864,7 +867,7 @@ func (ds *dataset) pollGitHubCIWatch(wctx, sysCtx context.Context, l *agentLoop,
 			ds.settleWorkspaceWatch(sysCtx, row, watchStateCompleted, snap.summary, snap.fingerprint, "", nil, false)
 			return true
 		}
-		_ = ds.updateWatchPollState(sysCtx, row.ID, attempts, nextAt, snap.summary, snap.fingerprint, snap.checksMap(), snap.headSHA)
+		_ = ds.updateWatchPollState(sysCtx, row, attempts, nextAt, snap.summary, snap.fingerprint, snap.checksMap(), snap.headSHA)
 		return true
 	}
 
@@ -917,7 +920,7 @@ func (ds *dataset) pollGitHubCIWatch(wctx, sysCtx context.Context, l *agentLoop,
 		if snap.headSHA != "" {
 			patchProps["headSha"] = snap.headSHA
 		}
-		if _, err := t.patch(eref{Kind: vocabulary.KindLLMWatch, ID: row.ID}, substrate.PatchInput{Properties: patchProps}); err != nil {
+		if _, err := t.patch(eref{Kind: vocabulary.KindLLMWatch, ID: row.ID}, substrate.PatchInput{Properties: patchProps, IfVersion: &row.Version}); err != nil {
 			return err
 		}
 		id, perr := t.putThreadSystemRowID(threadID, ev, nil, heldOf(row.Props[propHeldTo]))
@@ -929,7 +932,7 @@ func (ds *dataset) pollGitHubCIWatch(wctx, sysCtx context.Context, l *agentLoop,
 	return true
 }
 
-func (ds *dataset) updateWatchPollState(ctx context.Context, watchID string, attempts int, nextAt time.Time, summary, fp string, checks map[string]any, headSHA string) error {
+func (ds *dataset) updateWatchPollState(ctx context.Context, row *erow, attempts int, nextAt time.Time, summary, fp string, checks map[string]any, headSHA string) error {
 	return ds.runRecordTx(ctx, substrate.ActorSystem, exemptConversation, func(t *txn) error {
 		props := map[string]any{
 			"attempts":    attempts,
@@ -947,7 +950,7 @@ func (ds *dataset) updateWatchPollState(ctx context.Context, watchID string, att
 		if headSHA != "" {
 			props["headSha"] = headSHA
 		}
-		_, err := t.patch(eref{Kind: vocabulary.KindLLMWatch, ID: watchID}, substrate.PatchInput{Properties: props})
+		_, err := t.patch(eref{Kind: vocabulary.KindLLMWatch, ID: row.ID}, substrate.PatchInput{Properties: props, IfVersion: &row.Version})
 		return err
 	})
 }
@@ -984,7 +987,7 @@ func (ds *dataset) settleWorkspaceWatchWithChecks(ctx context.Context, row *erow
 		if errMsg != "" {
 			props["error"] = errMsg
 		}
-		if _, err := t.patch(eref{Kind: vocabulary.KindLLMWatch, ID: row.ID}, substrate.PatchInput{Properties: props}); err != nil {
+		if _, err := t.patch(eref{Kind: vocabulary.KindLLMWatch, ID: row.ID}, substrate.PatchInput{Properties: props, IfVersion: &row.Version}); err != nil {
 			return err
 		}
 		if ev != nil {
@@ -996,6 +999,10 @@ func (ds *dataset) settleWorkspaceWatchWithChecks(ctx context.Context, row *erow
 		}
 		return nil
 	})
+	if errors.Is(err, substrate.ErrConflict) {
+		// A newer poll, cancellation or re-registration superseded this callback.
+		return
+	}
 	if err != nil {
 		ds.svc.log.Warn("substrate: settle workspace watch failed", "watch", row.ID, "error", err)
 		return
