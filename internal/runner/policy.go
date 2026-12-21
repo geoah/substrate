@@ -257,7 +257,9 @@ func runtimeRoot(bin string) []string {
 
 // provisionPolicy grants uv the installation's own cache for writing
 // and the network to fetch wheels. The body itself gets neither grant
-// from declaring dependencies.
+// from declaring dependencies. When the operator lists package hosts, the
+// network is the host proxy alone, which reaches only those, so a redirect
+// or a link in an index is held to them too.
 func provisionPolicy(work, uvCache string, bins ...string) sandbox.Policy {
 	readExec := append([]string{}, systemReadExec...)
 	for _, bin := range bins {
@@ -265,8 +267,11 @@ func provisionPolicy(work, uvCache string, bins ...string) sandbox.Policy {
 			readExec = append(readExec, runtimeRoot(bin)...)
 		}
 	}
+	hosts, restricted := packageHosts()
 	return sandbox.Policy{
 		Provision:     true,
+		ProxyOnly:     restricted,
+		Hosts:         hosts,
 		ReadExec:      readExec,
 		ReadOnly:      systemReadOnly,
 		ReadWrite:     append([]string{work, uvCache}, deviceReadWrite...),

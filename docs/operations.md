@@ -305,6 +305,7 @@ boot.
 | `SUBSTRATE_INSECURE_UNCONFINED_OUTSIDE_CODE` | `false` | Permits an outside function body ([decision 0220](decisions/0220-outside-code-is-confined-and-reviewed.md)) where the sandbox cannot confine it: macOS, sandbox mode `off`, or a kernel missing a layer such as Landlock. An outside agent, trigger, mapping or OAuth block needs no sandbox and is admitted without it. Boots with a warning. It does not override `SUBSTRATE_OUTSIDE_CODE=refuse`. |
 | `SUBSTRATE_SANDBOX`            | `best-effort`                          | How hard to confine function bodies: `off`, `best-effort`, or `enforce` (refuse to run a body unconfined). |
 | `SUBSTRATE_SANDBOX_EGRESS_ALLOW` | —                                   | A comma-separated list of CIDRs (or bare addresses) a network body may reach despite the private-range block. A binary-shipped body that declares `permissions.network` reaches the public internet but not the deployment's own loopback, link-local or RFC1918 ranges, so a local provider (a loopback Ollama) needs its address listed here. The Beeper provider is one: Beeper Desktop serves its API on a private address, so every Beeper sync is refused until that address is listed ([its setup](../kinds/providers.substrate.reamde.dev/beeper/README.md#operator-setup)). Empty blocks every private range. The body sees `EACCES`; the failed call's error names the gate and the value to set (`the sandbox's connect gate refused 10.0.0.7:5432; allow it with SUBSTRATE_SANDBOX_EGRESS_ALLOW=10.0.0.7`), and the server logs `egress blocked by the sandbox's connect gate` at `WARN` at most once per destination per body process. An entry that is neither a CIDR nor an address is ignored, and the boot warns naming it. |
+| `SUBSTRATE_PYTHON_PACKAGE_HOSTS` | — | A comma-separated list of the hosts functions' Python packages may be installed from, `*.example.com` for every name under one. Empty allows any public host a function's script block names. `pypi.org,files.pythonhosted.org` is PyPI alone. With a list set, `uv` reaches those hosts and nothing else, redirects and links in an index included, and a function that needs another host does not start. A list that the sandbox cannot hold (macOS, `SUBSTRATE_SANDBOX=off`) stops every install. See [limiting where packages come from](#limiting-where-packages-come-from). |
 | `SUBSTRATE_EGRESS_ALLOW`       | —                                      | A comma-separated list of CIDRs (or bare addresses) the SERVER may dial for a repository-chosen URL despite the private-range block. An `llm/provider` row's `baseURL` is written by the repository owner, so the engine confines its completion and embedding dials to public destinations, refusing the deployment's own loopback, link-local, RFC1918 and CGNAT ranges at connect time (issue #241). A local provider (a loopback Ollama) needs its address listed here, and so does an MCP server on a private address. A listed address is also the only one an MCP connection reaches over plain HTTP. Empty blocks every private range. This is the server's own dials; `SUBSTRATE_SANDBOX_EGRESS_ALLOW` is the separate escape for a function body's dials. A refused dial fails with `egress blocked by the server's dial gate: 10.0.0.7:4000; allow it with SUBSTRATE_EGRESS_ALLOW=10.0.0.7`. These dials honor `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`: with a proxy set, the server dials the proxy, so the gate checks the proxy's address and never the destination's. A proxy on a private address has to be listed here, and from then on the proxy alone decides what a repository-chosen URL reaches. An entry that is neither a CIDR nor an address is ignored, and the boot warns naming it. |
 
 `SUBSTRATE_CREDENTIAL_KEY` is the one that must be backed up apart from the
@@ -1748,6 +1749,31 @@ To get the filesystem layer, build the Raspberry Pi kernel with
 for example `lsm=landlock,apparmor` to keep AppArmor. A kernel built with
 Landlock but booted without it in the list makes the boot line say
 `built in but disabled` instead.
+
+### Limiting where packages come from
+
+A function names its Python packages in a
+[script block](functions.md), and `uv` installs them before the function
+starts. The block may name another package index, a direct URL or a Git
+address, so by default the server makes a request to any public host a
+function's author chose, whether or not the function declares
+`permissions.network`. The function itself runs later, without that access.
+
+To limit it, find who uses another source first:
+
+1. Run `substratectl database check-python`
+   ([how](#upgrading-the-binary)). It lists each function whose block names a
+   source other than PyPI, with the hosts and never the whole URL.
+2. Set `SUBSTRATE_PYTHON_PACKAGE_HOSTS` to PyPI's two hosts and the ones to
+   keep: `pypi.org,files.pythonhosted.org,packages.example.com`. An index may
+   serve its files from another host, which has to be listed too.
+3. Run the check again with the variable set. It installs under the list, so
+   a function that would stop is reported as a failure.
+4. Restart the server with the variable set.
+
+A function that needs an unlisted host does not start, and its error names the
+variable. Its records and every other function are untouched. Add the host, or
+unset the variable, and restart to bring it back.
 
 ## The invite code
 
