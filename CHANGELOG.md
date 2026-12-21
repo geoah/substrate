@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.142.0](https://github.com/geoah/substrate/compare/v0.141.0...v0.142.0) (2026-12-21)
+
+
+### Added
+
+* **agents:** manage reusable environments and thread workspaces ([#1735](https://github.com/geoah/substrate/issues/1735)) ([f0b72d7](https://github.com/geoah/substrate/commit/f0b72d7613ffaefc8513e3d948d3615baee35b9e))
+* **agents:** plan work, isolate helpers and verify sandbox publication ([#1734](https://github.com/geoah/substrate/issues/1734)) ([90a2b4d](https://github.com/geoah/substrate/commit/90a2b4da286d8d492325755fdee79ba3fda5b59f))
+* **agents:** recover interactive chat writes and refresh drafts on the same PR ([#1746](https://github.com/geoah/substrate/issues/1746)) ([e831cbb](https://github.com/geoah/substrate/commit/e831cbbbb9aaed435c8543a1d11dcb78ef815c5b))
+* **agents:** show live plans for multi-step work in chat ([#1729](https://github.com/geoah/substrate/issues/1729)) ([6012338](https://github.com/geoah/substrate/commit/6012338a42aaa75e8edd0edc370f3b769e845475))
+* **roles:** restrict access to matching records and let admins manage roles and people without sign-in ([#1747](https://github.com/geoah/substrate/issues/1747)) ([25851b4](https://github.com/geoah/substrate/commit/25851b4ccad3ff4ff0976f86271a2fd318aa9c58))
+* **sandbox:** add dynamic Git worktree mode for large repositories ([#1720](https://github.com/geoah/substrate/issues/1720)) ([aaa62fd](https://github.com/geoah/substrate/commit/aaa62fd3d7be83a91d505d5f37ae2dd0bfdb9201))
+* **sandbox:** bind repository profiles to isolated worktree environments ([#1731](https://github.com/geoah/substrate/issues/1731)) ([5ae20c3](https://github.com/geoah/substrate/commit/5ae20c38f5a4f12d7263352775e3d5bcd0c20129))
+* **sandbox:** manage agent access and open fresh Git worktrees on private VMs ([#1741](https://github.com/geoah/substrate/issues/1741)) ([4928dbc](https://github.com/geoah/substrate/commit/4928dbc95da11ea03da601e69ba08dcd015b9803))
+
+
+### Fixed
+
+* **agents:** preserve plan and helper evidence across approvals and base moves ([#1743](https://github.com/geoah/substrate/issues/1743)) ([a14d438](https://github.com/geoah/substrate/commit/a14d438353704d6508b1e3723e815e558af8813c))
+* **github:** bound open pull request reconciliation across pages ([#1744](https://github.com/geoah/substrate/issues/1744)) ([4fa1b3c](https://github.com/geoah/substrate/commit/4fa1b3c41ba70c08596ad79ac0e4f2bcba20f79c))
+* **mcp:** preserve the private VM runtime when refreshing checkout tools ([#1742](https://github.com/geoah/substrate/issues/1742)) ([4249e34](https://github.com/geoah/substrate/commit/4249e349380e0be3996cf2a960df7caa4c5886e9))
+* **sandbox:** keep resume checkpoints readable after long command logs ([#1733](https://github.com/geoah/substrate/issues/1733)) ([c026062](https://github.com/geoah/substrate/commit/c0260624ad17ed9b183fa548a12dc49274165121))
+* **sandbox:** queue checks behind detached runs and carry larger reviewed changes ([#1745](https://github.com/geoah/substrate/issues/1745)) ([da6ff0a](https://github.com/geoah/substrate/commit/da6ff0aba9daf5ddf6116241df7793fba7533c37))
+
 ## [0.141.0](https://github.com/geoah/substrate/compare/v0.140.1...v0.141.0) (2026-12-20)
 
 

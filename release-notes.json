@@ -1,5 +1,99 @@
 [
   {
+    "version": "0.142.0",
+    "date": "2026-12-21",
+    "inputs": {
+      "#1735@f0b72d7613ff": "dbb9da69b810933a",
+      "#1734@90a2b4da286d": "b53726d57fe6bfcd",
+      "#1746@e831cbbbb9aa": "0fd628a609dcaa99",
+      "#1720@aaa62fd3d7be": "1ae39751e9d9e84b",
+      "#1731@5ae20c38f5a4": "c2522b7515c8dd32",
+      "#1743@a14d43835370": "597aa9d44d77997a",
+      "#1744@4fa1b3c41ba7": "68bee319d6492b15",
+      "#1742@4249e349380e": "6bb52371ed47695a",
+      "#1733@c0260624ad17": "cb00973036458b35",
+      "#1745@da6ff0aba9da": "d9ad049d181db5af"
+    },
+    "omitted": [],
+    "added": [
+      {
+        "scope": "Chat",
+        "text": "Follow a multi-step request in chat and see what is done, waiting or blocked.",
+        "sources": [
+          "#1729@6012338a42aa"
+        ]
+      },
+      {
+        "scope": "Account",
+        "text": "Admins can share selected records and give someone access with a token without creating a sign-in. Before downgrading, remove rules with record filters because older servers ignore those filters.",
+        "sources": [
+          "#1747@25851b4ccad3"
+        ]
+      },
+      {
+        "scope": "Console",
+        "text": "Manage sandbox access on dedicated pages, see full GitHub URLs and start a private worktree from the configured branch with Docker or Agent Substrate.",
+        "sources": [
+          "#1741@4928dbc95da1"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Owners can now manage reusable sandbox environments and thread workspaces, plan work with isolated helpers, and verify sandbox publication with improved control and security.",
+        "sources": [
+          "#1735@f0b72d7613ff",
+          "#1734@90a2b4da286d"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Large repositories can use a new dynamic Git worktree mode for efficient coding tasks, and repository profiles can bind to isolated worktree environments with better command tracking and publication checks.",
+        "sources": [
+          "#1720@aaa62fd3d7be",
+          "#1731@5ae20c38f5a4"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Interactive chat replies now save reliably and refresh drafts on the same pull request without losing work or requiring force updates.",
+        "sources": [
+          "#1746@e831cbbbb9aa"
+        ]
+      }
+    ],
+    "fixed": [
+      {
+        "scope": "Agents",
+        "text": "Agents now preserve plan and helper evidence across approvals and base moves, and queue checks properly behind detached runs while handling larger reviewed changes.",
+        "sources": [
+          "#1743@a14d43835370",
+          "#1745@da6ff0aba9da"
+        ]
+      },
+      {
+        "scope": "Providers",
+        "text": "GitHub pull request sync now correctly handles many open PRs by bounding reconciliation across pages and resuming from saved positions without losing progress.",
+        "sources": [
+          "#1744@4fa1b3c41ba7"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Refreshing checkout tools now preserves the private VM runtime, ensuring the environment remains visible and correctly identified after updates.",
+        "sources": [
+          "#1742@4249e349380e"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Sandbox resume checkpoints remain readable even after long command logs, preventing loss of task ID and revision information after failures and restarts.",
+        "sources": [
+          "#1733@c0260624ad17"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.141.0",
     "date": "2026-12-20",
     "inputs": {
