@@ -114,7 +114,7 @@ func TestUVNeverProbesAnInstalledEnvironment(t *testing.T) {
 	}
 	block := "# /// script\n# dependencies = [\"fixture @ file://" + wheel + "\"]\n# ///"
 	for range 2 {
-		dir, err := r.provisionUV(t.Context(), root, block, python, 0)
+		dir, err := r.provisionUV(t.Context(), "", root, block, python, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -140,12 +140,12 @@ func TestUVHonorsPythonRequirementAndCancellation(t *testing.T) {
 	}
 	root := t.TempDir()
 	block := "# /// script\n# requires-python = '>=999'\n# dependencies = []\n# ///"
-	if _, err := r.provisionUV(t.Context(), root, block, python, 0); err == nil {
+	if _, err := r.provisionUV(t.Context(), "", root, block, python, 0); err == nil {
 		t.Fatal("incompatible Python accepted")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := r.provisionUV(ctx, root, emptyScript, python, 0); !errors.Is(err, context.Canceled) {
+	if _, err := r.provisionUV(ctx, "", root, emptyScript, python, 0); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled provision: %v", err)
 	}
 	if runs, err := filepath.Glob(filepath.Join(root, "run-*")); err != nil || len(runs) != 0 {

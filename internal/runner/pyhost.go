@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -210,9 +211,14 @@ func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 	if err != nil {
 		return nil, err
 	}
-	var environment string
+	var environment, cache string
+	var measured *processTree
 	cleanup := func() {
-		_ = os.RemoveAll(root)
+		// The body owned part of this tree and may have a descendant left
+		// that still does (removeTree).
+		if err := removeTree(root); err != nil {
+			slog.Warn("a function's working directory was not removed", "error", err)
+		}
 		if environment != "" {
 			_ = os.RemoveAll(environment)
 		}
@@ -225,6 +231,7 @@ func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 		}
 		go func() {
 			<-child.waited
+			r.meter.ended(measured, child.cmd.ProcessState)
 			cleanup()
 		}()
 	}()
@@ -260,8 +267,9 @@ func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 	if block, ok := spec.pep723(); ok {
 		// Only the wheel cache survives a restart. The body's writable
 		// files are never inputs to uv.
-		cache := filepath.Join(base, spec.wheelCacheID()+"-uv")
-		environment, err = r.provisionUV(ctx, cache, block, interpreter, spec.timeout())
+		installation := filepath.Join(base, spec.wheelCacheID()+"-uv")
+		cache = filepath.Join(installation, "cache")
+		environment, err = r.provisionUV(ctx, spec.Repository, installation, block, interpreter, spec.timeout())
 		if err != nil {
 			return nil, err
 		}
@@ -296,6 +304,7 @@ func (r *Runner) startPython(ctx context.Context, spec Spec) (*proc, error) {
 	if err != nil {
 		return nil, fmt.Errorf("runner: start python: %w", err)
 	}
+	measured = r.meter.start(spec.Repository, child.cmd.Process.Pid, work, environment, cache)
 	return child, nil
 }
 

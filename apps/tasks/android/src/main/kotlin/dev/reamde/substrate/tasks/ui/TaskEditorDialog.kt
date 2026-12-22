@@ -71,8 +71,8 @@ internal fun TaskEditorDialog(editor: TaskEditorPresentation, send: (TaskEditor.
 }
 
 /**
- * The edit form: each field under the label the read view gives it, every keystroke a command to the editor, Cancel and Save in the top bar, and above them why
- * the last save was not kept, when it was not.
+ * The edit form: each field under the label the read view gives it (Parent, the task it is a step of, after its list), every keystroke a command to the editor,
+ * Cancel and Save in the top bar, and above them why the last save was not kept, when it was not.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,6 +97,7 @@ internal fun TaskEditorForm(editor: TaskEditorPresentation, send: (TaskEditor.Co
             editor.notes?.let { notes -> TextField(notes, lines = true) { send(TaskEditor.Command.SetNotes(it)) } }
             editor.link?.let { link -> TextField(link) { send(TaskEditor.Command.SetLink(it)) } }
             editor.list?.let { list -> Choice(list) { send(TaskEditor.Command.SetList(it.ifEmpty { null })) } }
+            editor.parent?.let { parent -> Choice(parent) { send(TaskEditor.Command.SetParent(it.ifEmpty { null })) } }
             editor.due?.let { due -> Due(due, send, zone) }
             editor.priority?.let { priority -> Choice(priority) { send(TaskEditor.Command.SetPriority(it.ifEmpty { null })) } }
         }

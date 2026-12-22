@@ -275,9 +275,10 @@ export function mcpServerStanding(
     tone: "setup",
     pill: "Set up",
     line:
-      d.authType === "oauth2"
+      d.lastError ||
+      (d.authType === "oauth2"
         ? "Needs OAuth sign-in to connect"
-        : "Needs connection check to discover tools",
+        : "Needs connection check to discover tools"),
     problems: [],
   }
 }

@@ -78,7 +78,9 @@ export function Row(props: {
   )
 }
 
-/** A row whose value is a choice: the platform's own picker over the value. */
+/** A row whose value is a choice: the platform's own picker over the value.
+ * The value wraps beneath when it is long, as `Row`'s does, rather than
+ * being cut. */
 export function SelectRow<T extends string>(props: {
   label: ReactNode
   value: T
@@ -90,10 +92,10 @@ export function SelectRow<T extends string>(props: {
     props.options.find((o) => o.value === props.value)?.label ?? props.value
   return (
     // The select is invisible over the row, so the row shows its focus.
-    <label className="relative flex min-h-11 w-full items-center gap-3 px-4 py-2.5 active:bg-selected has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-accent">
+    <label className="relative flex min-h-11 w-full flex-wrap items-center gap-x-3 gap-y-0.5 px-4 py-2.5 active:bg-selected has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-accent">
       <span className="shrink-0 text-[17px]">{props.label}</span>
-      <span className="ml-auto flex min-w-0 items-center gap-1 text-[17px] text-secondary">
-        <span className="truncate">{current}</span>
+      <span className="ml-auto flex min-w-0 items-center gap-1 text-right text-[17px] text-secondary">
+        <span className="min-w-0 break-words">{current}</span>
         <ChevronsUpDown className="size-4 shrink-0" aria-hidden />
       </span>
       <select

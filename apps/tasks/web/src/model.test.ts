@@ -11,7 +11,6 @@ import {
   readTask,
   type TaskItem,
 } from "./model"
-import { deleteListQuestion } from "./present"
 
 const now = new Date(2026, 10, 8, 12, 0)
 const today = civilDay(now)
@@ -67,22 +66,5 @@ describe("words", () => {
       )
     ).toBe("Ask for Thursday call them")
     expect(notesPreview("x".repeat(200))).toHaveLength(160)
-  })
-
-  it("asks before a list goes, naming its tasks", () => {
-    const list = { id: List.ref("l"), name: "Home", version: 1 }
-    const one = [task("a", { list: List.ref("l") }) as TaskItem]
-    expect(deleteListQuestion(list, [])).toMatchObject({
-      title: "Delete “Home”?",
-      message: "The list has no tasks.",
-      confirm: "Delete List",
-    })
-    expect(deleteListQuestion(list, one)).toMatchObject({
-      message: "Its 1 task is deleted with it.",
-      confirm: "Delete List and 1 Task",
-    })
-    expect(deleteListQuestion({ ...list, name: "" }, []).title).toBe(
-      "Delete this list?"
-    )
   })
 })

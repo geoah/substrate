@@ -49,7 +49,8 @@ WHAT IT ASSERTS, and why each one is worth a run:
    14. write      `sendmessage` sends through the config's token: the body it
                   sends, its output, no record written, Beeper's refusal
                   surfaced, a public apiBase refused unsent, and an agent
-                  calling it as a tool (#712)
+                  calling it as a tool (#712); the message read back as
+                  delivered, and a refused read-back answering `pending`
 
 Run against `raw/beeper` (MODE=seed) two families of check relax, and only
 two; both are commented "SEED:" at the site and described in
@@ -325,6 +326,8 @@ def expected():
         if isinstance(pv, dict) and pv.get("id"):
             messages[(pv.get("chatID") or c["id"], pv["id"])] = pv
     for name, doc in each("GET_v1_chats_*_messages*.json"):
+        if "items" not in doc:
+            continue  # `sendmessage`'s read-back of one message, not a page
         after = "direction-after" in name
         if after:
             forward_pages += 1
@@ -1242,8 +1245,18 @@ def sendmessage():
     st, reply = w.call(SEND_FN, {"chat": chat, "text": text, "replyTo": mine[0]})
     ok(st == 200, "a reply answered %s: %s" % (st, error_text(reply)[:300]))
     out = (reply or {}).get("output") or {} if st == 200 else {}
-    ok(out == {"chat": chat, "pendingMessageId": rec.get("pendingMessageID")},
-       "the reply's output is %r, want the recording's chat and pending id" % out)
+    pending = rec.get("pendingMessageID")
+    read_name = next((n for n, _ in each(
+        "GET_v1_chats_*_messages_%s.json" % pending)), None)
+    back = load(read_name) if read_name else None
+    if not ok(back, "no recording reads the sent message back"):
+        return
+    want = {"chat": chat, "pendingMessageId": pending, "status": "delivered",
+            "messageId": back.get("id")}
+    ok(out == want, "the reply's output is %r, want %r" % (out, want))
+    read = "%s/%s" % (route, pending)
+    ok(len(w.requests("GET", read)) == 1,
+       "%d read-backs of a delivered message, want 1" % len(w.requests("GET", read)))
     ok((reply or {}).get("effects") == 0,
        "sendmessage wrote %r records; it writes none" % (reply or {}).get("effects"))
     sent = w.requests("POST", route)
@@ -1265,6 +1278,17 @@ def sendmessage():
     ok(st >= 400 and "Chat not found" in error_text(reply),
        "Beeper's refusal did not reach the caller: %s %s"
        % (st, error_text(reply)[:300]))
+    w.faults([])
+
+    before = len(w.requests("POST", route))
+    w.faults([{"match": "GET /v1/chats/*/messages/*", "status": [403],
+               "body": {"message": "Forbidden", "code": "FORBIDDEN"}}])
+    st, reply = w.call(SEND_FN, {"chat": chat, "text": text})
+    out = (reply or {}).get("output") or {} if st == 200 else {}
+    ok(out.get("status") == "pending" and "may still arrive" in str(out.get("detail")),
+       "a refused read-back answered %s: %r" % (st, out or error_text(reply)[:300]))
+    ok(len(w.requests("POST", route)) == before + 1,
+       "a refused read-back did not leave exactly one send")
     w.faults([])
 
     before = len(w.requests("POST", route))
@@ -1302,7 +1326,7 @@ def sendmessage():
     ok("sendmessage" in run["tools"],
        "the agent was offered %r, not sendmessage" % run["tools"])
     tr = run["toolResult"] if isinstance(run["toolResult"], dict) else {}
-    ok(tr.get("output") == {"chat": chat, "pendingMessageId": rec.get("pendingMessageID")}
+    ok(tr.get("output") == want
        and tr.get("effects") == 0,
        "the agent's tool result is %r" % run["toolResult"])
     sent = w.requests("POST", route)[before:]

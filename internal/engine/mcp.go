@@ -299,7 +299,7 @@ func (ds *dataset) patchMCPServerSystem(ctx context.Context, expected *erow, pro
 // scrub errors as well as tool outputs.
 func (ds *dataset) buildMCPClientConfig(ctx context.Context, row *erow, httpClient *http.Client) (mcp.ClientConfig, []string, error) {
 	rawURL := propString(row, "url")
-	if _, err := mcp.ValidateRemoteURL(rawURL); err != nil {
+	if _, err := mcp.ValidateServerURL(rawURL); err != nil {
 		return mcp.ClientConfig{}, nil, fmt.Errorf("%w: %w", substrate.ErrValidation, err)
 	}
 	transport := mcp.NormalizeTransport(propString(row, "transport"))
@@ -629,21 +629,65 @@ func mcpPinsExistingTokenURL(before, row *erow) bool {
 	return jsonEqual(mcpConnectionSettings(&pinned), mcpConnectionSettings(row))
 }
 
+// Refuse an unsafe address when it arrives, and only then. A record that
+// already holds one keeps every other edit: the dial refuses it regardless,
+// and the owner may be on the way to replacing it.
+func checkMCPAddresses(before, row *erow) error {
+	stored := before
+	if stored == nil {
+		stored = &erow{}
+	}
+	if raw := propString(row, "url"); raw != propString(stored, "url") {
+		if _, err := mcp.ValidateServerURL(raw); err != nil {
+			return fmt.Errorf("%w: url: %w", substrate.ErrValidation, err)
+		}
+	}
+	old, next := mcpAuthMetadata(mcpOAuthConfig(stored)), mcpAuthMetadata(mcpOAuthConfig(row))
+	for _, a := range []struct{ field, old, next string }{
+		{"authorizeURL", old.AuthorizeURL, next.AuthorizeURL},
+		{"tokenURL", old.TokenURL, next.TokenURL},
+	} {
+		if a.next == "" || a.next == a.old {
+			continue
+		}
+		if _, err := mcp.ValidateRemoteURL(a.next); err != nil {
+			return fmt.Errorf("%w: auth.oauth.%s: %w", substrate.ErrValidation, a.field, err)
+		}
+	}
+	return nil
+}
+
+const mcpCredentialsCleared = "The connection changed, so its saved credentials were cleared. Enter them again or sign in to reconnect."
+
 // A connection edit cannot carry sealed credentials to a new destination,
 // even when this connection does not require per-agent grants. A replacement
 // supplied with the edit belongs to the new settings. Erase the old material
 // through the same path as an explicit secret deletion.
+//
+// The destination is an origin, as for an llm/provider row: each secret goes
+// only when the origin it is sent to, or the account it belongs to, is
+// another one. Cached tools go with any change, since they describe one
+// endpoint and the next refresh reads them again.
 func (t *txn) withdrawMCPGrant(sp *applySpec, before, row *erow, accepted []string, deleted map[string]bool) ([]string, error) {
-	changed := before == nil || sp.resurrect || propString(before, "url") != propString(row, "url") ||
-		mcp.NormalizeTransport(propString(before, "transport")) != mcp.NormalizeTransport(propString(row, "transport")) ||
-		!jsonEqual(before.Props["auth"], row.Props["auth"])
-	if changed {
-		if err := oauthflow.ValidateMCPAuth(propString(row, "url"), mcpAuthMetadata(mcpOAuthConfig(row))); err != nil {
-			return nil, fmt.Errorf("%w: %w", substrate.ErrValidation, err)
+	// A record carried in from another kind brings the address it had.
+	if !t.movingRecords {
+		if err := checkMCPAddresses(before, row); err != nil {
+			return nil, err
 		}
 	}
-	if before == nil || (!changed && before.Props["oauthClientSecret"] == row.Props["oauthClientSecret"]) ||
-		(!sp.resurrect && mcpPinsExistingTokenURL(before, row)) {
+	if before == nil {
+		return accepted, nil
+	}
+	oldOAuth, newOAuth := mcpOAuthConfig(before), mcpOAuthConfig(row)
+	moved := sp.resurrect || mcpAuthType(before) != mcpAuthType(row) ||
+		urlOrigin(propString(before, "url")) != urlOrigin(propString(row, "url"))
+	// An absent block and an empty one ask for the same consent.
+	consent := moved || before.Props["oauthClientSecret"] != row.Props["oauthClientSecret"] ||
+		((len(oldOAuth) != 0 || len(newOAuth) != 0) && !jsonEqual(oldOAuth, newOAuth))
+	changed := consent || propString(before, "url") != propString(row, "url") ||
+		mcp.NormalizeTransport(propString(before, "transport")) != mcp.NormalizeTransport(propString(row, "transport")) ||
+		!jsonEqual(before.Props["auth"], row.Props["auth"])
+	if !changed || (!sp.resurrect && mcpPinsExistingTokenURL(before, row)) {
 		return accepted, nil
 	}
 	// Completion can refine the URL to the validated resource path as
@@ -655,25 +699,46 @@ func (t *txn) withdrawMCPGrant(sp *applySpec, before, row *erow, accepted []stri
 		}
 	}
 	var removed []string
-	clear := func(key string) {
-		if _, ok := row.Props[key]; ok {
-			delete(row.Props, key)
-			deleted[key] = true
-			removed = append(removed, key)
+	clear := func(key string) bool {
+		if _, ok := row.Props[key]; !ok {
+			return false
 		}
+		delete(row.Props, key)
+		deleted[key] = true
+		removed = append(removed, key)
+		return true
 	}
-	if changed {
-		for _, key := range []string{"authToken", "authSecretHeaders", "oauthClientSecret"} {
+	withdrawn := false
+	carried := func(keys ...string) {
+		for _, key := range keys {
 			if sp.props[key] == nil || sp.props[key] == before.Props[key] {
-				clear(key)
+				withdrawn = clear(key) || withdrawn
 			}
 		}
 	}
-	for _, key := range []string{
-		"oauthAccessToken", "oauthRefreshToken", "oauthRegisteredClientSecret", "oauthSession",
-		"serverInfo", "discoveredAt", "discoveredTools", "lastError",
-	} {
+	if moved {
+		carried("authToken", "authSecretHeaders")
+	}
+	// A static secret belongs to one client and goes to its token endpoint.
+	if moved || oldOAuth["clientId"] != newOAuth["clientId"] ||
+		urlOrigin(mcpAuthMetadata(oldOAuth).TokenURL) != urlOrigin(mcpAuthMetadata(newOAuth).TokenURL) {
+		carried("oauthClientSecret")
+	}
+	if consent {
+		for _, key := range []string{"oauthAccessToken", "oauthRefreshToken", "oauthRegisteredClientSecret", "oauthSession"} {
+			withdrawn = clear(key) || withdrawn
+		}
+	}
+	for _, key := range []string{"serverInfo", "discoveredAt", "discoveredTools"} {
 		clear(key)
+	}
+	// The reply to the edit says a credential went. Otherwise the last error
+	// was the old endpoint's.
+	if withdrawn {
+		row.Props["lastError"] = mcpCredentialsCleared
+		accepted = append(accepted, "lastError")
+	} else {
+		clear("lastError")
 	}
 	if _, err := t.storeSecretProps(sp.ty, sp.ref(), before, row, removed); err != nil {
 		return nil, err
