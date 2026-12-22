@@ -39,8 +39,14 @@ const (
 	sandboxPollPatience = 5 * time.Minute
 
 	// watchPollBudget is how long a worker or GitHub has to answer a poll.
-	watchPollBudget        = 45 * time.Second
+	watchPollBudget = 45 * time.Second
+	// A worker says how long a run may take, and is believed up to
+	// sandboxRunMaxSeconds. The watch outlasts the run by sandboxWatchMargin,
+	// in which its end arrives. sandboxWatchDefaultTTL serves a worker that
+	// does not say.
 	sandboxWatchDefaultTTL = 17 * time.Minute
+	sandboxRunMaxSeconds   = 2 * 60 * 60
+	sandboxWatchMargin     = 2 * time.Minute
 	watchCallbackSkew      = 5 * time.Minute
 	watchOutputPreviewMax  = 2048
 
@@ -340,7 +346,11 @@ func (l *agentLoop) registerWorkspaceWatches(ctx context.Context, srvRow *erow, 
 		if remoteTask == "" || rev < 1 {
 			return rawContent
 		}
-		watchID, note, err := l.registerSandboxWatch(ctx, srvRow, tool, watchKind, remoteTask, rev, pendingCB)
+		ttl := sandboxWatchDefaultTTL
+		if limit := intFrom(resMap["limitSeconds"]); limit > 0 {
+			ttl = time.Duration(min(limit, sandboxRunMaxSeconds))*time.Second + sandboxWatchMargin
+		}
+		watchID, note, err := l.registerSandboxWatch(ctx, srvRow, tool, watchKind, remoteTask, rev, ttl, pendingCB)
 		if err != nil {
 			l.ds.svc.log.Warn("substrate: could not register sandbox watch", "error", err)
 			if note != "" {
@@ -400,7 +410,7 @@ func (l *agentLoop) registerWorkspaceWatches(ctx context.Context, srvRow *erow, 
 	}
 }
 
-func (l *agentLoop) registerSandboxWatch(ctx context.Context, srvRow *erow, tool *resolvedMCPTool, watchKind, remoteTask string, rev int, pendingCB *pendingWatchEntry) (string, string, error) {
+func (l *agentLoop) registerSandboxWatch(ctx context.Context, srvRow *erow, tool *resolvedMCPTool, watchKind, remoteTask string, rev int, ttl time.Duration, pendingCB *pendingWatchEntry) (string, string, error) {
 	rows, err := l.ds.liveRowsOf(ctx, vocabulary.KindLLMWatch)
 	if err != nil {
 		return "", "", err
@@ -453,7 +463,7 @@ func (l *agentLoop) registerSandboxWatch(ctx context.Context, srvRow *erow, tool
 	}
 	props := l.watchProps(ctx, srvRow, tool, watchKind, remoteTask, taskKey, rev)
 	now := nowUTC()
-	expiresAt := now.Add(sandboxWatchDefaultTTL)
+	expiresAt := now.Add(ttl)
 	if id, _ := props["task"].(string); id != "" {
 		if task, lerr := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMTask, ID: id}); lerr == nil && task != nil {
 			if until, ok := parseWatchTime(task.Props["expiresAt"]); ok && until.After(now) && until.Before(expiresAt) {

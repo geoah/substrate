@@ -381,4 +381,28 @@ it("shows a PR link on decided sandbox workspace_publish and Background pill on 
   ).toBeTruthy()
   expect(screen.getByRole("button", { name: "Run command" })).toBeTruthy()
   expect(screen.getByText("go test ./...")).toBeTruthy()
+  expect(screen.getByText(/without changing check verification/)).toBeTruthy()
+
+  cleanup()
+  serve(
+    approval("pending", {
+      function: undefined,
+      mcp: {
+        server: { ref: "substrate.reamde.dev/llm/mcpserver/worker-1" },
+        sandbox: true,
+        tool: "workspace_exec",
+      },
+      arguments: {
+        task: "task123",
+        revision: 5,
+        command: "gofmt -w .",
+        keep: true,
+      },
+    })
+  )
+  renderCard()
+  expect(
+    await screen.findByText(/takes the files it changes into the draft/)
+  ).toBeTruthy()
+  expect(screen.queryByText(/without changing check verification/)).toBeNull()
 })

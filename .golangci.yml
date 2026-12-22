@@ -212,6 +212,13 @@ linters:
         text: "G702"
         linters:
           - gosec
+      # The prepared sandbox's files on the host lie in the operator's state
+      # folder and mirror, under names of its own. A draft's paths go into a Git
+      # pack and never into a host path, which G703 does not see.
+      - path: ^cmd/substrate-sandbox/(guest|prepared)\.go$
+        text: "G703"
+        linters:
+          - gosec
 formatters:
   enable:
     - gofumpt

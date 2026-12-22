@@ -455,6 +455,28 @@ func TestEnvironmentTaskExecReceipts(t *testing.T) {
 	if draftTask == nil || failedExec == nil || failedExec["artifact"] != "exec failed" || failedExec["exitCode"] != 2 || failedExec["goal"] != "Run a command in the workspace" {
 		t.Fatalf("unexpected settled exec/draft tasks: %+v", tasks)
 	}
+
+	// A command that kept what it changed edited the draft, in the foreground
+	// as in the background, also after a check or a publication.
+	for _, c := range []struct{ name, op, content, phase string }{
+		{"an edit by a command", "workspace_exec", `{"revision":5,"exitCode":0,"output":"formatted","phase":"edited"}`, "edited"},
+		{"a check", "workspace_check", `{"revision":6,"verified":true,"exitCode":0,"output":"ok"}`, "checked"},
+		{"a command in the background", "workspace_exec", `{"task":"plan","revision":7,"running":true}`, "checked"},
+		{"its edit", "workspace_status", `{"checkRunning":false,"checkpoint":{"task":"plan","revision":7,"phase":"edited","verified":false},"lastExec":{"exitCode":0,"output":"generated"}}`, "edited"},
+		{"a publication", "workspace_publish", `{"revision":8,"url":"https://github.com/team/project/pull/1","number":1}`, "published"},
+		{"a command after it", "workspace_exec", `{"revision":9,"exitCode":0,"output":"ok"}`, "published"},
+		{"an edit after it", "workspace_exec", `{"revision":10,"exitCode":0,"output":"formatted","phase":"edited"}`, "edited"},
+	} {
+		if err := l.recordWorkspace(ctx, row, c.op, map[string]any{"task": "plan"}, c.content); err != nil {
+			t.Fatal(err)
+		}
+		if tasks, err = l.threadTasks(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if findOpPhase("workspace_open", c.phase) == nil {
+			t.Fatalf("after %s the draft is not %s: %+v", c.name, c.phase, tasks)
+		}
+	}
 }
 
 func TestAutonomyResumedChild(t *testing.T) {

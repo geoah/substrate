@@ -1,0 +1,131 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The other tests have a stand-in for Docker. This one has a real daemon, for
+// what only that can show: networks, users, limits, processes and layers.
+func TestPreparedSandboxDocker(t *testing.T) {
+	image := os.Getenv("SUBSTRATE_TEST_PREPARED_IMAGE")
+	if image == "" {
+		t.Skip("set SUBSTRATE_TEST_PREPARED_IMAGE to the ID of a local image with Git, for user 65532")
+	}
+	f := &guestFixture{worktreeFixture: newWorktreeFixture(t, true, ".")}
+	f.image = image
+	docker := func(args ...string) string {
+		t.Helper()
+		var out, said bytes.Buffer
+		if err := runDocker(t.Context(), nil, &out, &said, args...); err != nil {
+			t.Fatalf("docker %s: %v: %s", strings.Join(args, " "), err, said.String())
+		}
+		return strings.TrimSpace(out.String())
+	}
+	f.commit(map[string]string{"media/raw/film.txt": "a long film\n", "media/index.txt": "index\n"})
+	f.prepare(preparation{
+		Command: `mkdir -p cache && echo built > cache/output
+echo tools > ~/tools
+ls /sys/class/net | tr '\n' ' ' > ~/networks
+sleep 300 &`,
+		// What it starts keeps the call's output open, as a careless daemon does.
+		Start:   `rm -f ~/daemon && (sleep 300 & echo $! > ~/daemon)`,
+		Exclude: []string{"media/raw"},
+	})
+	f.configure(func(cfg *project) { cfg.Worktree.TimeoutSeconds = 15 })
+	g := f.store.guests
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		for _, name := range []string{g.name(strings.Repeat("a", 64)), g.name(prepareScope), g.name(checkScope)} {
+			g.remove(ctx, name)
+		}
+		if err := g.load(ctx); err != nil {
+			t.Error(err)
+		}
+		for _, i := range g.images {
+			if err := runDocker(ctx, nil, io.Discard, io.Discard, "image", "rm", i.id); err != nil {
+				t.Errorf("image %s stays: %v", i.id, err)
+			}
+		}
+	})
+
+	began := time.Now()
+	scope := strings.Repeat("a", 64)
+	cp := f.ready(scope)
+	t.Logf("prepared in %s", time.Since(began))
+	cp = f.edit(scope, cp, "src/app.go", "package src // next\n")
+	got := f.must(scope, &cp, `id -u
+ls /sys/class/net | tr '\n' ' '; echo
+cat ~/tools cache/output; grep -c eth ~/networks
+git status --porcelain; git diff-files --name-only
+git log --format=%s origin/main | wc -l | tr -d ' '
+ls media; test ! -e /var/run/docker.sock
+kill -0 "$(cat ~/daemon)" && echo daemon
+touch /etc/x 2>/dev/null || echo unprivileged
+echo mine > ~/mine`)
+	if want := "65532\nlo \ntools\nbuilt\n1\nM  src/app.go\n3\nindex.txt\ndaemon\nunprivileged\n"; got != want {
+		t.Fatalf("the sandbox holds:\n%s\nwant:\n%s", got, want)
+	}
+	name := g.name(scope)
+	if state := docker("inspect", "--format={{.State.Running}} {{.HostConfig.NetworkMode}} {{len .Mounts}}", name); state != "false none 0" {
+		t.Fatalf("between two commands the container is %s", state)
+	}
+
+	began = time.Now()
+	if code, out := f.run(scope, &cp, "cat ~/mine; echo '// more' >> src/app.go; echo x > cache/new", true); code != 0 || out != "mine\n[sandbox] Taken into the draft: src/app.go.\n" {
+		t.Fatalf("keep answered %d %q", code, out)
+	}
+	t.Logf("a command took %s", time.Since(began))
+	if d := f.delta(scope); string(d.Changed["src/app.go"].Data) != "package src // next\n// more\n" || len(d.Changed) != 1 {
+		t.Fatalf("the draft holds %v", d.Changed)
+	}
+
+	cp = f.edit(scope, cp, "src/check.sh", "test ! -e ~/mine && test ! -e cache/new && cat cache/output && git status --porcelain\n")
+	cp = f.check(scope, cp)
+	if w, err := f.store.load(scope); err != nil || w.LastCheck == nil || w.LastCheck.Output != "built\nM  src/app.go\nM  src/check.sh\n" {
+		t.Fatalf("the check answered %+v, %v", w.LastCheck, err)
+	}
+	if names := docker("ps", "--all", "--filter=label="+guestWorkerLabel+"="+g.id, "--format={{.Names}}"); names != name {
+		t.Fatalf("the check left %q", names)
+	}
+
+	code, out := f.run(scope, &cp, "head -c 1500m /dev/zero | tail -c 1400m | wc -c", false)
+	if !strings.Contains(out, "0\n") && code != 137 {
+		t.Errorf("a command with too much memory answered %d %q", code, out)
+	}
+	code, out = f.run(scope, &cp, "head -c 1500m /dev/zero | tail -c 1400m", false)
+	if want := "[sandbox] The command was killed, most likely for using more than 1g of memory. Do less at once.\n"; code != 137 || !strings.HasSuffix(out, want) {
+		t.Errorf("a command with too much memory answered %d %q", code, out)
+	}
+	if code, out = f.run(scope, &cp, "echo started; sleep 60 & sleep 60", false); code != 137 || !strings.HasPrefix(out, "started\n[sandbox] The command was stopped after ") {
+		t.Errorf("a command out of time answered %d %q", code, out)
+	}
+
+	raw, err := f.call(scope, "workspace_exec", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: "echo up > ~/up; sleep 60", Background: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp.Revision = raw.(map[string]any)["revision"].(int)
+	f.store.mu.Lock()
+	job := f.store.pending
+	f.store.mu.Unlock()
+	waitFor(t, func() bool {
+		return runDocker(t.Context(), nil, io.Discard, io.Discard, "exec", name, "/bin/sh", "-c", "test -e ~/up") == nil
+	})
+	if _, err := f.call(scope, "workspace_cancel", workspaceArgs{Task: cp.Task, Revision: cp.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	<-job.done
+	if state := docker("inspect", "--format={{.State.Running}}", name); state != "false" {
+		t.Fatal("a canceled command runs on")
+	}
+	if got := f.must(scope, &cp, "git status --porcelain; cat ~/up"); got != "M  src/app.go\nM  src/check.sh\nup\n" {
+		t.Fatalf("the command after a canceled one found %q", got)
+	}
+}

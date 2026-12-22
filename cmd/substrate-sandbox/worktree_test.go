@@ -588,7 +588,7 @@ func TestWorktreeBackgroundCheckCallbackAndCancel(t *testing.T) {
 		Task: cp.Task, Revision: cp.Revision, Command: "go test ./...", Image: f.image,
 		Background: true, CallbackURL: cbSrv.URL, CallbackToken: token,
 	})
-	if err != nil || startRaw.(map[string]any)["running"] != true {
+	if err != nil || startRaw.(map[string]any)["running"] != true || startRaw.(map[string]any)["limitSeconds"] != 180 {
 		t.Fatalf("background start = %+v, %v", startRaw, err)
 	}
 	rev := startRaw.(map[string]any)["revision"].(int)
@@ -1007,13 +1007,16 @@ func TestWorktreeRejectsMixedBackendAndExcessiveWatchTime(t *testing.T) {
 	cfg := f.store.config
 	for _, tc := range []struct {
 		actor   *actorConfig
+		vm      *actorConfig
 		timeout int
+		image   string
 		want    string
 	}{
-		{&actorConfig{}, 120, "cannot be combined with agentSubstrate"},
-		{nil, 901, "backgroundSeconds"},
+		{&actorConfig{}, nil, 120, f.image, "cannot be combined with agentSubstrate"},
+		{nil, nil, 3601, f.image, "backgroundSeconds must be between 30 and 3600"},
+		{nil, &actorConfig{CLI: "/bin/true", TokenFile: "/private/api-token", Space: "builds", Context: "kind-kind", Template: "go", Image: f.image}, 901, "", "backgroundSeconds must be between 30 and 900"},
 	} {
-		cfg.Actor, cfg.Worktree.BackgroundSeconds = tc.actor, tc.timeout
+		cfg.Actor, cfg.Worktree.Actor, cfg.Worktree.BackgroundSeconds = tc.actor, tc.vm, tc.timeout
 		data, err := json.Marshal(cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -1021,7 +1024,7 @@ func TestWorktreeRejectsMixedBackendAndExcessiveWatchTime(t *testing.T) {
 		if err := os.WriteFile(f.configPath, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		store, err := openWorkspaces(f.configPath, f.image)
+		store, err := openWorkspaces(f.configPath, tc.image)
 		if store != nil {
 			_ = store.disk.Close()
 		}

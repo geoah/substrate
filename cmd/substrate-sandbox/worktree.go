@@ -33,17 +33,20 @@ const (
 	defaultWorktreePIDs              = 256
 	defaultWorktreeTimeoutSeconds    = 90
 	defaultWorktreeBackgroundSeconds = 900
+	maxWorktreeBackgroundSeconds     = 3600
 	maxWorktreeSearchBytes           = 256 << 10
 )
 
 var dockerMemoryPattern = regexp.MustCompile(`^[1-9][0-9]*[mMgG]$`)
 
 // worktreeConfig runs repository tasks directly against a bare Git mirror using
-// per-conversation detached worktrees. Only the broker accesses Git metadata
-// and credentials; check containers mount the worktree read-only with .git
-// shadowed.
+// per-conversation detached worktrees. Only the broker accesses its Git
+// metadata and credentials. Check containers mount the worktree read-only with
+// .git shadowed, or hold a copy with a repository of its own where the profile
+// prepares an image.
 type worktreeConfig struct {
 	Actor             *actorConfig `json:"agentSubstrate,omitempty"`
+	Prepare           *preparation `json:"prepare,omitempty"`
 	Mirror            string       `json:"mirror"`
 	RemoteURL         string       `json:"remoteUrl,omitempty"`
 	FetchBeforeOpen   bool         `json:"fetchBeforeOpen,omitempty"`
@@ -100,6 +103,14 @@ func (c *worktreeConfig) validate(p project, image string) error {
 			return errors.New("configure a disposable Agent Substrate template with live fetch, broker publishing and no baked checkout")
 		}
 	}
+	if c.Prepare != nil {
+		if c.Actor != nil {
+			return errors.New("prepare requires Docker")
+		}
+		if err := c.Prepare.validate(p.SourceDirectory); err != nil {
+			return err
+		}
+	}
 	if p.ArtifactPath != "" {
 		return errors.New("artifactPath is not supported in worktree mode")
 	}
@@ -136,8 +147,12 @@ func (c *worktreeConfig) validate(p project, image string) error {
 	if c.TimeoutSeconds != 0 && (c.TimeoutSeconds < 5 || c.TimeoutSeconds > 600) {
 		return errors.New("worktree timeoutSeconds must be between 5 and 600")
 	}
-	if c.BackgroundSeconds != 0 && (c.BackgroundSeconds < 30 || c.BackgroundSeconds > defaultWorktreeBackgroundSeconds) {
-		return errors.New("worktree backgroundSeconds must be between 30 and 900")
+	longest := maxWorktreeBackgroundSeconds
+	if c.Actor != nil {
+		longest = defaultWorktreeBackgroundSeconds
+	}
+	if c.BackgroundSeconds != 0 && (c.BackgroundSeconds < 30 || c.BackgroundSeconds > longest) {
+		return fmt.Errorf("worktree backgroundSeconds must be between 30 and %d", longest)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -297,6 +312,7 @@ func (s *workspaceStore) fetchMirrorLocked(ctx context.Context) error {
 	if err := cmd.Run(); err != nil {
 		return errors.New("cannot fetch base branch from remote")
 	}
+	s.guests.wake()
 	return nil
 }
 
@@ -746,28 +762,19 @@ func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *work
 	if dir := s.config.editableDirectory(); dir != "" && !strings.HasPrefix(a.Path, dir+"/") {
 		return errors.New("edit outside configured directory")
 	}
+	if s.guests.leavesOut(a.Path) {
+		return errors.New("the sandbox leaves this folder out, so no check would cover the edit")
+	}
 	root, err := os.OpenRoot(s.worktreePath(w.slot(scope)))
 	if err != nil {
 		return errors.New("worktree unavailable")
 	}
 	defer root.Close()
-	for parent := path.Dir(a.Path); parent != "."; parent = path.Dir(parent) {
-		info, lerr := root.Lstat(parent)
-		if errors.Is(lerr, fs.ErrNotExist) {
-			continue
-		}
-		if lerr != nil || !info.IsDir() {
-			return errors.New("edit path traverses a non-directory entry")
-		}
+	existing, err := editTarget(root, a.Path)
+	if err != nil {
+		return err
 	}
-	existing, statErr := root.Lstat(a.Path)
-	exists := statErr == nil
-	if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
-		return errors.New("cannot inspect target file")
-	}
-	if exists && !existing.Mode().IsRegular() {
-		return errors.New("cannot edit symlink or non-regular file")
-	}
+	exists := existing != nil
 	var prevData []byte
 	var mode fs.FileMode = 0o644
 	if exists {
@@ -783,18 +790,9 @@ func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *work
 			mode = 0o755
 		}
 	}
-	// The files and the checkpoint live separately. A crash or partial write
-	// must leave the persisted task unverified before any filesystem mutation.
 	beginEdit := func() error {
-		w.invalidate()
-		if w.EditedPaths == nil {
-			w.EditedPaths = make(map[string]bool)
-		}
-		w.EditedPaths[a.Path] = true
-		w.Edits++
 		w.Revision++
-		w.Phase = "edit interrupted"
-		return s.save(scope, w)
+		return s.beginEdit(scope, w, a.Path)
 	}
 	changed := true
 	if a.Delete {
@@ -831,7 +829,7 @@ func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *work
 		}
 		changed = !exists || !bytes.Equal(prevData, next) || (existing.Mode()&0o111 != 0) != (mode&0o111 != 0)
 		if !exists {
-			if err := checkNewWorktreePath(ctx, s.worktreePath(w.slot(scope)), a.Path); err != nil {
+			if err := checkNewWorktreePaths(ctx, s.worktreePath(w.slot(scope)), a.Path); err != nil {
 				return err
 			}
 		}
@@ -846,6 +844,132 @@ func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *work
 	if changed {
 		s.renewDraft(w)
 	}
+	return nil
+}
+
+// editTarget looks at the file that an edit replaces, nil when there is none.
+func editTarget(root *os.Root, name string) (fs.FileInfo, error) {
+	for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
+		info, err := root.Lstat(parent)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil || !info.IsDir() {
+			return nil, errors.New("edit path traverses a non-directory entry")
+		}
+	}
+	info, err := root.Lstat(name)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, errors.New("cannot inspect target file")
+	case !info.Mode().IsRegular():
+		return nil, errors.New("cannot edit symlink or non-regular file")
+	}
+	return info, nil
+}
+
+// beginEdit records an edit before it touches the files. The files and the
+// checkpoint live separately, so a crash or a partial write must find the
+// saved task unverified.
+func (s *workspaceStore) beginEdit(scope string, w *workspace, names ...string) error {
+	w.invalidate()
+	if w.EditedPaths == nil {
+		w.EditedPaths = make(map[string]bool)
+	}
+	for _, name := range names {
+		w.EditedPaths[name] = true
+	}
+	w.Edits++
+	w.Phase = "edit interrupted"
+	return s.save(scope, w)
+}
+
+// keepChanges takes what a command changed into the draft, all of it or none,
+// by the rules of workspace_edit. The changes come from the sandbox, where a
+// command can make up any of them.
+func (s *workspaceStore) keepChanges(ctx context.Context, scope string, w *workspace, changes []draftChange) error {
+	dir, wtDir := s.config.editableDirectory(), s.worktreePath(w.slot(scope))
+	root, err := os.OpenRoot(wtDir)
+	if err != nil {
+		return errors.New("worktree unavailable")
+	}
+	defer root.Close()
+	if len(changes) > agentgithub.MaxFiles {
+		return fmt.Errorf("a draft takes %d files at most", agentgithub.MaxFiles)
+	}
+	draft, err := s.worktreeDelta(ctx, scope, w)
+	if err != nil {
+		return err
+	}
+	// The whole draft has to stay one that can be read back and published.
+	before, after := agentgithub.Files{}, agentgithub.Files{}
+	maps.Copy(before, draft.OriginalChanged)
+	maps.Copy(after, draft.Changed)
+	files := agentgithub.Files{}
+	var names, added []string
+	for _, c := range changes {
+		name := plainName(c.name)
+		names = append(names, c.name)
+		switch {
+		case !agentgithub.ValidEditablePath(c.name) || dir != "" && !strings.HasPrefix(c.name, dir+"/"):
+			return fmt.Errorf("%s is outside of what this draft may edit", name)
+		case s.guests.leavesOut(c.name):
+			return fmt.Errorf("%s is in a folder that the sandbox leaves out, so no check would cover it", name)
+		case !c.deleted() && c.mode != "100644" && c.mode != "100755":
+			return fmt.Errorf("%s is not a regular file", name)
+		case len(c.data) > agentgithub.MaxFileBytes || !agentgithub.TextFile(c.data):
+			return fmt.Errorf("%s is larger than 1 MiB or not UTF-8 text", name)
+		}
+		existing, err := editTarget(root, c.name)
+		if err != nil {
+			return fmt.Errorf("%s cannot be written: %w", name, err)
+		}
+		_, edited := draft.Changed[c.name]
+		if existing == nil {
+			added = append(added, c.name)
+		} else if !edited { // The file is still the base's.
+			data, _, err := readRegularNoSymlink(wtDir, c.name)
+			if err != nil || !agentgithub.TextFile(data) {
+				return fmt.Errorf("%s was larger than 1 MiB or not UTF-8 text before, and a draft cannot change such a file", name)
+			}
+			before[c.name] = agentgithub.File{Data: data, Executable: existing.Mode()&0o111 != 0}
+		}
+		delete(after, c.name)
+		if !c.deleted() {
+			files[c.name] = agentgithub.File{Data: c.data, Executable: c.mode == "100755"}
+			after[c.name] = files[c.name]
+		}
+	}
+	if err := checkNewWorktreePaths(ctx, wtDir, added...); err != nil {
+		return err
+	}
+	for _, all := range []agentgithub.Files{before, after} {
+		if err := agentgithub.Validate(all); err != nil {
+			return err
+		}
+	}
+	if err := s.beginEdit(scope, w, names...); err != nil {
+		return err
+	}
+	for _, name := range names {
+		f, stays := files[name]
+		if !stays {
+			if err := root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return errors.New("cannot remove file")
+			}
+			continue
+		}
+		mode := fs.FileMode(0o644)
+		if f.Executable {
+			mode = 0o755
+		}
+		if err := writeWorktreeFile(root, name, f.Data, mode); err != nil {
+			return err
+		}
+	}
+	w.Phase = "edited"
 	return nil
 }
 
@@ -870,19 +994,30 @@ func writeWorktreeFile(root *os.Root, name string, next []byte, mode fs.FileMode
 
 // An uninitialized submodule is an empty directory. Git will silently
 // omit new files below its gitlink, even when listing ignored files.
-func checkNewWorktreePath(ctx context.Context, wtDir, name string) error {
-	top, _, nested := strings.Cut(name, "/")
-	if !nested {
+func checkNewWorktreePaths(ctx context.Context, wtDir string, names ...string) error {
+	args := []string{"-C", wtDir, "--literal-pathspecs", "ls-files", "-z", "--stage"}
+	if !slices.ContainsFunc(names, func(name string) bool { return strings.Contains(name, "/") }) {
 		return nil
 	}
-	out, err := gitCmd(ctx, nil, "-C", wtDir, "--literal-pathspecs", "ls-files", "-z", "--stage", "--", top).Output()
+	if len(names) == 1 {
+		top, _, _ := strings.Cut(names[0], "/")
+		args = append(args, "--", top)
+	}
+	out, err := gitCmd(ctx, nil, args...).Output()
 	if err != nil {
 		return errors.New("cannot inspect worktree parents")
 	}
+	submodules := map[string]bool{}
 	for entry := range bytes.SplitSeq(out, []byte{0}) {
-		meta, parent, ok := bytes.Cut(entry, []byte{'\t'})
-		if ok && bytes.HasPrefix(meta, []byte("160000 ")) && strings.HasPrefix(name, string(parent)+"/") {
-			return errors.New("cannot edit inside a submodule")
+		if meta, folder, ok := bytes.Cut(entry, []byte{'\t'}); ok && bytes.HasPrefix(meta, []byte("160000 ")) {
+			submodules[string(folder)] = true
+		}
+	}
+	for _, name := range names {
+		for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
+			if submodules[parent] {
+				return errors.New("cannot edit inside a submodule")
+			}
 		}
 	}
 	return nil
@@ -902,10 +1037,24 @@ func (s *workspaceStore) checkWorktree(ctx context.Context, scope string, w *wor
 	if err != nil {
 		return result{}, err
 	}
+	// An edit can be older than the setting that leaves its folder out.
+	for _, name := range slices.Concat(slices.Sorted(maps.Keys(before.Changed)), before.Deleted) {
+		if s.guests.leavesOut(name) {
+			return result{}, fmt.Errorf("the sandbox leaves out %s, so no check covers its edit. Save the patch with workspace_diff, close the task and leave that file out of a new one", name)
+		}
+	}
 	proof := worktreeDigest(before)
-	out, err := s.runWorktree(ctx, s.worktreePath(w.slot(scope)), s.config.Check, background)
-	if err != nil || out.ExitCode != 0 {
+	out, err := s.runDraft(ctx, w.slot(scope), guestCall{draft: before, command: s.config.Check, background: background, check: true})
+	if err != nil {
 		return out, err
+	}
+	if len(out.changes) > 0 {
+		// What passed is not what would be published.
+		out.note("The check changed files of the draft: " + changedNames(out.changes) + ". Run what changes them with workspace_exec and keep=true, then check again.")
+		out.ExitCode = max(out.ExitCode, 1)
+	}
+	if out.ExitCode != 0 {
+		return out, nil
 	}
 	after, err := s.worktreeDelta(ctx, scope, w)
 	if err != nil {
@@ -918,7 +1067,54 @@ func (s *workspaceStore) checkWorktree(ctx context.Context, scope string, w *wor
 	return out, nil
 }
 
-// Only workspace_edit writes this private checkout. Reject unexpected
+// runDraft runs a command over a draft: in a copy of the prepared image if the
+// profile has one, else on the checkout itself, which it cannot change.
+func (s *workspaceStore) runDraft(ctx context.Context, slot string, c guestCall) (result, error) {
+	if s.guests == nil {
+		return s.runWorktree(ctx, s.worktreePath(slot), c.command, c.background)
+	}
+	out, err := s.guests.command(ctx, c)
+	if errors.Is(err, errDisk) {
+		err = fmt.Errorf("%w. The worker clears what it can within a minute. Try once more after that, with a command that writes less if this one writes much. Otherwise tell the owner", err)
+	}
+	return out, err
+}
+
+// execWorktree runs a command of the agent over a draft.
+func (s *workspaceStore) execWorktree(ctx context.Context, scope string, w *workspace, command string, background, keep bool) (result, error) {
+	c := guestCall{scope: scope, command: command, background: background, keep: keep}
+	if s.guests != nil {
+		var err error
+		if c.draft, err = s.worktreeDelta(ctx, scope, w); err != nil {
+			return result{}, err
+		}
+	}
+	return s.runDraft(ctx, w.slot(scope), c)
+}
+
+// changedNames lists files for a sentence.
+func changedNames(changes []draftChange) string {
+	const shown = 20
+	var names []string
+	for _, c := range changes[:min(len(changes), shown)] {
+		names = append(names, plainName(c.name))
+	}
+	if more := len(changes) - shown; more > 0 {
+		names = append(names, fmt.Sprintf("and %d more", more))
+	}
+	return strings.Join(names, ", ")
+}
+
+// plainName is a file's name for a sentence. One that no draft could take is
+// quoted, as it can hold anything, a line break among them.
+func plainName(name string) string {
+	if agentgithub.ValidPath(name) {
+		return name
+	}
+	return strconv.QuoteToASCII(name[:min(len(name), 200)])
+}
+
+// Only the worker's own edits reach this private checkout. Reject unexpected
 // inputs, including ignored ones, instead of publishing files supplied by
 // some other process. Git's idea of a clean file is not the converse: text
 // normalization and core.filemode can hide edits visible to the guest.

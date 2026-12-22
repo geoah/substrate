@@ -343,6 +343,8 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 	// A background result is recorded on the first observation of the
 	// finished revision. Other status reads must leave task history alone.
 	settling := op == "workspace_status"
+	// A command can take the files that it changed into the draft.
+	edited := op == "workspace_exec" && result["phase"] == "edited"
 	var statusResult map[string]any
 	if settling {
 		statusResult = result
@@ -351,6 +353,7 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 		if remote == "" || statusResult["checkRunning"] != false || intFrom(cp["revision"]) < 1 {
 			return nil
 		}
+		edited = cp["phase"] == "edited"
 		check, _ := statusResult["lastCheck"].(map[string]any)
 		result = map[string]any{"expiresAt": cp["expiresAt"], "revision": cp["revision"], "verified": cp["verified"], "exitCode": check["exitCode"], "output": check["output"], "truncated": check["truncated"]}
 		op = "workspace_check"
@@ -474,10 +477,13 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 			draftID := workerTaskID(wid, remote)
 			ref := eref{Kind: vocabulary.KindLLMTask, ID: draftID}
 			draft, e := t.loadRow(ref, false)
-			if e != nil || draft == nil || draft.DeletedAt != nil || propString(draft, "operation") != "workspace_open" || propString(draft, "phase") == "closed" || propString(draft, "phase") == "published" || intFrom(draft.Props["revision"]) > intFrom(props["revision"]) {
+			if e != nil || draft == nil || draft.DeletedAt != nil || propString(draft, "operation") != "workspace_open" || propString(draft, "phase") == "closed" || propString(draft, "phase") == "published" && !edited || intFrom(draft.Props["revision"]) > intFrom(props["revision"]) {
 				return e
 			}
 			update := map[string]any{"revision": props["revision"]}
+			if edited {
+				update["phase"] = "edited"
+			}
 			if expires, ok := props["expiresAt"].(string); ok {
 				update["expiresAt"] = expires
 			}

@@ -24,6 +24,8 @@ type result struct {
 	ExitCode  int    `json:"exitCode"`
 	Output    string `json:"output"`
 	Truncated bool   `json:"truncated"`
+	// changes are the draft's files that a command left different in its copy.
+	changes []draftChange
 }
 
 // Drain even after the cap so a writer cannot block the guest on a full

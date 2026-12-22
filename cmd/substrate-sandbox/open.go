@@ -11,18 +11,19 @@ import (
 // call workspace_status for.
 type openedDraft struct {
 	checkpoint
-	Repository             string      `json:"repository"`
-	Base                   string      `json:"base"`
-	Command                string      `json:"command"`
-	Image                  string      `json:"image"`
-	AllowExec              bool        `json:"allowExec"`
-	AllowedExecPrefixes    []string    `json:"allowedExecPrefixes,omitempty"`
-	BackgroundCheckSeconds int         `json:"backgroundCheckSeconds"`
-	Instructions           string      `json:"instructions,omitempty"`
-	Setup                  string      `json:"setup,omitempty"`
-	Review                 string      `json:"review,omitempty"`
-	MaxExecutions          int         `json:"maxExecutions,omitempty"`
-	Guides                 *repoGuides `json:"guides,omitempty"`
+	Repository             string          `json:"repository"`
+	Base                   string          `json:"base"`
+	Command                string          `json:"command"`
+	Image                  string          `json:"image"`
+	AllowExec              bool            `json:"allowExec"`
+	AllowedExecPrefixes    []string        `json:"allowedExecPrefixes,omitempty"`
+	BackgroundCheckSeconds int             `json:"backgroundCheckSeconds"`
+	Instructions           string          `json:"instructions,omitempty"`
+	Setup                  string          `json:"setup,omitempty"`
+	Review                 string          `json:"review,omitempty"`
+	MaxExecutions          int             `json:"maxExecutions,omitempty"`
+	Prepared               *preparedStatus `json:"prepared,omitempty"`
+	Guides                 *repoGuides     `json:"guides,omitempty"`
 }
 
 // editedDraft names the nested guides that cover an edited file.
@@ -42,6 +43,7 @@ func (s *workspaceStore) opened(ctx context.Context, c checkpoint) any {
 		Command: s.config.Check, Image: s.image,
 		AllowExec: s.config.AllowExec, AllowedExecPrefixes: s.config.AllowedExecPrefixes,
 		BackgroundCheckSeconds: cfg.backgroundTimeout(),
+		Prepared:               s.guests.status(ctx, c.SHA),
 	}
 	if p := s.config.Profile; p != nil {
 		out.Instructions, out.Setup, out.Review, out.MaxExecutions = p.Instructions, p.Setup, p.Review, p.MaxExecutions

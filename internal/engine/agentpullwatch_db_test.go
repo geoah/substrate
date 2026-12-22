@@ -934,7 +934,7 @@ func TestStopKeepsFollowingThePullRequest(t *testing.T) {
 		pullTool("workspace_status", func(map[string]any) (any, error) { return map[string]any{"checkRunning": false}, nil }),
 	)
 	pull, _ := p.publish(t, 88, 1, true)["watch"].(string)
-	check, _, err := p.loop.registerSandboxWatch(p.ctx, p.server, &resolvedMCPTool{remoteName: "workspace_check"}, watchKindSandboxCheck, strings.Repeat("a", 32), 1, nil)
+	check, _, err := p.loop.registerSandboxWatch(p.ctx, p.server, &resolvedMCPTool{remoteName: "workspace_check"}, watchKindSandboxCheck, strings.Repeat("a", 32), 1, sandboxWatchDefaultTTL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -962,7 +962,7 @@ func TestReplacedSandboxWatchesEndWithoutAMessage(t *testing.T) {
 	}))
 	register := func(kind string, revision int) string {
 		t.Helper()
-		id, _, err := p.loop.registerSandboxWatch(p.ctx, p.server, &resolvedMCPTool{remoteName: "workspace_check"}, kind, draft, revision, nil)
+		id, _, err := p.loop.registerSandboxWatch(p.ctx, p.server, &resolvedMCPTool{remoteName: "workspace_check"}, kind, draft, revision, sandboxWatchDefaultTTL, nil)
 		if err != nil || id == "" {
 			t.Fatalf("watch %q, %v", id, err)
 		}
@@ -989,6 +989,30 @@ func TestReplacedSandboxWatchesEndWithoutAMessage(t *testing.T) {
 	}
 }
 
+// A watch lasts as long as its run may take, which the worker says.
+func TestASandboxWatchLastsAsLongAsItsRun(t *testing.T) {
+	t.Parallel()
+	p := openPullWatchTest(t, pullTool("workspace_status", func(map[string]any) (any, error) {
+		return map[string]any{"checkRunning": true}, nil
+	}))
+	for i, tc := range []struct {
+		limit any
+		want  time.Duration
+	}{{nil, 17 * time.Minute}, {3660, 63 * time.Minute}, {1e12, 122 * time.Minute}, {-60, 17 * time.Minute}} {
+		run := map[string]any{"task": pullTestTask, "revision": i + 1, "running": true, "limitSeconds": tc.limit}
+		out := p.loop.registerWorkspaceWatches(p.ctx, p.server, &resolvedMCPTool{remoteName: "workspace_exec"}, map[string]any{}, toolJSON(run), nil)
+		answer, _, _ := decodeWorkspaceResult(out)
+		id, _ := answer["watch"].(string)
+		if id == "" {
+			t.Fatalf("a run of %v seconds is not followed: %s", tc.limit, out)
+		}
+		until, _ := parseWatchTime(watchRow(t, p.dataset, id).Props["expiresAt"])
+		if left := time.Until(until); left > tc.want || left < tc.want-time.Minute {
+			t.Fatalf("a run of %v seconds is followed for %s, want %s", tc.limit, left, tc.want)
+		}
+	}
+}
+
 func TestSandboxWatchOutlastsARestartingWorker(t *testing.T) {
 	t.Parallel()
 	var up atomic.Bool
@@ -998,7 +1022,7 @@ func TestSandboxWatchOutlastsARestartingWorker(t *testing.T) {
 		}
 		return map[string]any{"checkRunning": true, "checkpoint": map[string]any{"task": pullTestTask, "revision": 2}}, nil
 	}))
-	id, _, err := p.loop.registerSandboxWatch(p.ctx, p.server, &resolvedMCPTool{remoteName: "workspace_check"}, watchKindSandboxCheck, pullTestTask, 2, nil)
+	id, _, err := p.loop.registerSandboxWatch(p.ctx, p.server, &resolvedMCPTool{remoteName: "workspace_check"}, watchKindSandboxCheck, pullTestTask, 2, sandboxWatchDefaultTTL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
