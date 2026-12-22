@@ -299,4 +299,72 @@ describe("live conversations", () => {
     expect(client.sendText("Keep draft")).toBe(false)
     expect(snap?.threadId).toBeUndefined()
   })
+
+  it("shows every line once when words are finished after the answer began", async () => {
+    const ws = new FakeVoiceWS()
+    let snap: VoiceClientSnapshot | undefined
+    const client = new VoiceClient({
+      client: authenticatedClient(),
+      agent: "substrate.reamde.dev/assistant/moss",
+      webSocketFactory: () => {
+        queueMicrotask(() => ws.open())
+        return ws as unknown as WebSocket
+      },
+      audioFactory: async () => ({
+        enqueuePCM16: vi.fn(),
+        flushPlayback: vi.fn(),
+        setMuted: vi.fn(),
+        stop: vi.fn().mockResolvedValue(undefined),
+      }),
+      onStateChange: (s) => {
+        snap = s
+      },
+    })
+    await client.start()
+    const say = (role: string, text: string, messageId?: string) =>
+      ws.push(
+        JSON.stringify({
+          type: `transcript.${role}`,
+          text,
+          final: !!messageId,
+          messageId,
+        })
+      )
+    const lines = () => snap?.transcript.map((t) => `${t.role}: ${t.text}`)
+
+    // The provider reports the turn's end, and nothing before it.
+    for (const turn of [1, 2]) {
+      say("user", "And")
+      say("user", `And question ${turn}`)
+      const asked = snap?.transcript.at(-1)?.id
+      say("assistant", "Answer")
+      say("assistant", `Answer ${turn}`)
+      say("user", `And question ${turn}`, `u${turn}`)
+      expect(snap?.transcript.at(-2)).toMatchObject({
+        id: asked,
+        messageId: `u${turn}`,
+        final: true,
+      })
+      say("assistant", `Answer ${turn}`, `a${turn}`)
+    }
+    const exchanges = [
+      "user: And question 1",
+      "assistant: Answer 1",
+      "user: And question 2",
+      "assistant: Answer 2",
+    ]
+    expect(lines()).toEqual(exchanges)
+
+    // Words that cut an answer short come after what was heard of it.
+    say("assistant", "A long answer that goes on")
+    say("user", "Wait")
+    ws.push(JSON.stringify({ type: "turn.interrupted", epoch: 2 }))
+    say("assistant", "A long answer", "a3")
+    say("user", "Wait a moment")
+    expect(lines()?.slice(4)).toEqual([
+      "assistant: A long answer",
+      "user: Wait a moment",
+    ])
+    await client.stop(false)
+  })
 })

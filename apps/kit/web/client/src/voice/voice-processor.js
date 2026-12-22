@@ -8,7 +8,9 @@ class VoiceProcessor extends AudioWorkletProcessor {
     this.capPrev = 0;
     this.capBuf = new Int16Array(320);
     this.capOff = 0;
-    this.ringCap = 24000 * 6;
+    // A provider sends an answer faster than it is spoken. What waits here
+    // is all there is of it, so there has to be room for a long one.
+    this.ringCap = 24000 * 120;
     this.ring = new Float32Array(this.ringCap);
     this.ringR = 0;
     this.ringW = 0;
