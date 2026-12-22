@@ -1,5 +1,56 @@
 [
   {
+    "version": "0.143.0",
+    "date": "2026-12-22",
+    "inputs": {
+      "#1765@47ff2e54351f": "11b213109973f570",
+      "#1760@efef8e03335c": "fa60b1be9cc926ca",
+      "#1762@b2cd01140d3c": "7d38356e7eeed507",
+      "#1764@43e026422889": "a9048195a8caef27",
+      "#1758@5312e480f109": "b442c5521ccecfc9"
+    },
+    "omitted": [],
+    "added": [
+      {
+        "scope": "Agents",
+        "text": "You can now open a draft from a goal with one call and keep it active for days, even after confirming publication, so your work stays available longer.",
+        "sources": [
+          "#1762@b2cd01140d3c"
+        ]
+      },
+      {
+        "scope": "Providers",
+        "text": "You can now see if a sent message via Beeper was delivered, sent, pending, or failed, with detailed status updates for up to 20 seconds after sending.",
+        "sources": [
+          "#1760@efef8e03335c"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Agents can now open the sandbox needed for a request, binding the chat to that environment and keeping the owner's review and drafts intact.",
+        "sources": [
+          "#1765@47ff2e54351f"
+        ]
+      },
+      {
+        "scope": "Today",
+        "text": "The app is now called Mneme with a warm paper look, serif titles, and a new icon matching the desktop app's style.",
+        "sources": [
+          "#1764@43e026422889"
+        ]
+      }
+    ],
+    "fixed": [
+      {
+        "scope": "Agents",
+        "text": "Agents now correctly report when a pull request is merged even if its branch has been deleted on GitHub.",
+        "sources": [
+          "#1758@5312e480f109"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.142.0",
     "date": "2026-12-21",
     "inputs": {
