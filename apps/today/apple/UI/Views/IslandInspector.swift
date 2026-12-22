@@ -90,7 +90,7 @@ struct TaskInspectorSections {
             guard let text = value?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, shown.insert(text).inserted else { return nil }
             return text
         }
-        reason = additional(suggestion?.options.rows.first(where: \.suggested)?.reason) ?? additional(card.why)
+        reason = additional(suggestion?.options.rows.first(where: \.suggested)?.reason ?? suggestion?.reason) ?? additional(card.why)
         proof = additional(suggestion?.proof ?? suggestion?.reply?.ask.quote)
         quote = additional(suggestion?.quote)
         if let work {
@@ -1283,7 +1283,7 @@ struct IslandDetailPanel: View {
                         if !showsWhy, !suggestion.origin.isEmpty {
                             Text(suggestion.origin).font(sizes.text.footnote).foregroundStyle(.inkSecond)
                         }
-                        suggestionBody(suggestion)
+                        suggestionBody(suggestion, card: card, scope: scope)
                     } else {
                         taskCardDetails(card, scope: scope, summary: overview.summary)
                     }
@@ -1405,7 +1405,9 @@ struct IslandDetailPanel: View {
         }
     }
 
-    private func suggestionBody(_ item: SuggestedItem) -> some View {
+    private func suggestionBody(_ item: SuggestedItem, card: TaskCard, scope: String) -> some View {
+        // Its project is the row above, as an open task's is.
+        let doors = card.doors.filter { $0.id != "project" }
         var suggestion = item
         suggestion.chips.project = nil
         suggestion.doubt = nil
@@ -1417,6 +1419,7 @@ struct IslandDetailPanel: View {
                 SuggestedToldView(told: told)
             } else {
                 SuggestedStartView(item: suggestion)
+                if !doors.isEmpty { taskInlineControls(card, scope: scope, inlineDoors: doors) }
                 SuggestedAnswersView(item: suggestion, compact: true)
             }
         }

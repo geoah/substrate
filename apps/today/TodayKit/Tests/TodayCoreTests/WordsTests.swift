@@ -459,30 +459,31 @@ struct SessionWordsTests {
 
 @Suite("One set of names for what is done with a suggested task", .timeLimit(.minutes(10)))
 struct AnswerNameTests {
-    @Test func theRowsMenuItsOpenedListAndThePageSayTheSameFiveNames() throws {
+    @Test func theRowsMenuItsOpenedListAndThePageSayTheSameNames() throws {
         let day = engine("08:20")
         let pane = day.pane
         // A suggested task's row of Next: its menu behind a long press, in the order drawn, and its tick's name.
         let row = try #require(pane.next.rows.first { $0.id.hasPrefix("heard:") }?.row)
         // After its first step, where it has one, which a row of Next offers first.
         let menu = row.menu.filter { $0 != row.stepEntry }
-        #expect(menu.map(\.title) == ["Keep as a task", "Done", "Won't do", "Bad suggestion", "Not mine"])
+        #expect(menu.map(\.title) == ["Done", "Won't do", "Bad suggestion", "Not mine"])
         guard case let .tick(tick) = row.trailing, case let .heard(item) = row.body else { return #expect(Bool(false)) }
-        #expect(tick.title == "Done" && tick.command == menu[1].command)
-        // Opened, its list: the same five names. What each writes is as it was.
-        #expect(item.options.rows.map(\.name) == ["Keep as a task", "Done", "Won't do", "Not mine", "Bad suggestion"])
-        #expect(item.options.rows.map(\.id) == ["task", "done", "dismiss", "notmine", "other"])
+        #expect(tick.title == "Done" && tick.command == menu[0].command)
+        // Opened, its list: the same four names. What each writes is as it was.
+        #expect(item.options.rows.map(\.name) == ["Done", "Won't do", "Not mine", "Bad suggestion"])
+        #expect(item.options.rows.map(\.id) == ["done", "dismiss", "notmine", "other"])
         #expect(Set(item.options.rows.map(\.name)) == Set(menu.map(\.title)))
         // The page of every open task draws the same row: the same menu, the same tick.
         guard case let .openTasks(open) = day.page(.openTasks) else { return #expect(Bool(false)) }
         let listed = try #require(open.groups.flatMap(\.rows).first { $0.suggested })
         #expect(listed.menu.map(\.title) == menu.map(\.title) && listed.tick.title == "Done")
-        // The suggested tasks' page: what Moss would do, in the same words, and every row's list.
+        // The suggested tasks' page: what Moss would do, in the same words, and every row's list, which there
+        // alone starts with "Keep as a task": many are answered in one go, and it says that one was right.
         let page = day.suggestedPage
         let advised = Set(page.items.compactMap(\.advised))
         #expect(advised.isSubset(of: ["Moss: keep as a task", "Moss: done", "Moss: won't do", "Moss is not sure", "With Moss"]))
         #expect(advised.contains("Moss: done") && advised.contains("Moss: won't do"))
-        #expect(page.items.filter { $0.told == nil }.allSatisfy { $0.options.rows.map(\.name) == item.options.rows.map(\.name) })
+        #expect(page.items.filter { $0.told == nil }.allSatisfy { $0.options.rows.map(\.name) == ["Keep as a task"] + item.options.rows.map(\.name) })
         // What the owner chose, said as its option names it.
         let picks: [(SuggestedAnswer, String)] = [
             (.task, "Keep as a task"), (.done, "Done"), (.dismiss, "Won't do"), (.notMine, "Not mine"), (.other, "Bad suggestion"),
@@ -507,7 +508,7 @@ struct AnswerNameTests {
     @Test func anAnswersLineSaysWhatItsNameDoesNotAndNeverRepeatsIt() throws {
         let day = engine("08:20")
         func lines(_ id: String) throws -> [String: String?] {
-            let item = day.suggestedItem(day.day.task(id)!, own: true)
+            let item = day.suggestedItem(day.day.task(id)!, own: false)
             return Dictionary(uniqueKeysWithValues: item.options.rows.map { ($0.id, $0.line) })
         }
         // "Keep as a task" says the day it is for and its flag, where it has them, and nothing where it has neither.
@@ -519,12 +520,12 @@ struct AnswerNameTests {
         let plain = engine("08:20") { state in
             state.linked.records[RecordFold.key(TodayKinds.task, "p-kenji")]?.properties["priority"] = "none"
         }
-        let unflagged = plain.suggestedItem(plain.day.task("p-kenji")!, own: true)
+        let unflagged = plain.suggestedItem(plain.day.task("p-kenji")!, own: false)
         #expect(unflagged.options.rows.first?.name == "Keep as a task" && unflagged.options.rows.first?.line == nil)
         let due = engine("08:20") { state in
             state.linked.records[RecordFold.key(TodayKinds.task, "p-kenji")]?.properties["dueDay"] = "2026-11-20"
         }
-        #expect(due.suggestedItem(due.day.task("p-kenji")!, own: true).options.rows.first?.line == "For Fri 20 Nov, flagged High.")
+        #expect(due.suggestedItem(due.day.task("p-kenji")!, own: false).options.rows.first?.line == "For Fri 20 Nov, flagged High.")
         // The field of the owner's own words: its placeholder says what to write, and its note that the words are kept.
         let writing = engine("08:20") { $0.drafts.suggested = ["p-kenji": .other] }
         let other = try #require(writing.suggestedItem(writing.day.task("p-kenji")!, own: true).other)

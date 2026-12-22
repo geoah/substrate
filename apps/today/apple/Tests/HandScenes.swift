@@ -451,8 +451,8 @@ enum HandScenes {
     /// What a long press on a suggested task's row offers, as the core says it.
     static func suggestedMenu(_ id: String, _ title: String) -> [ButtonPresentation] {
         let entries: [(String, TodayCommand)] = [
-            ("Keep as a task", .row(task: id, .keep)), ("Done", .done(id)), ("Won't do", .row(task: id, .wontDo)),
-            ("Bad suggestion", .row(task: id, .bad)), ("Not mine", .row(task: id, .notMine)),
+            ("Done", .done(id)), ("Won't do", .row(task: id, .wontDo)), ("Bad suggestion", .row(task: id, .bad)),
+            ("Not mine", .row(task: id, .notMine)),
         ]
         return entries.map { ButtonPresentation($0.0, role: .quiet, command: $0.1, said: "\($0.0): \(title)") }
     }
@@ -592,6 +592,8 @@ enum HandScenes {
     ) -> SuggestedItem {
         var item = suggestedItem(
             id, title, origin: origin, quote: quote, fade: fade, pick: pick, own: own, objection: objection, project: project, people: people)
+        // Drawn alone it has no "Keep as a task" to say why under, and says it by itself.
+        if own { item.reason = "You said in the morning." }
         item.proof = proof
         item.waiting = waiting
         return item
@@ -601,7 +603,11 @@ enum HandScenes {
         _ id: String, _ title: String, origin: String, quote: String?, fade: Int, pick: SuggestedAnswer, own: Bool, objection: Bool,
         project: ProjectChip?, people: [PersonChip]
     ) -> SuggestedItem {
-        SuggestedItem(
+        // Drawn alone it has no "Keep as a task", which is the pick where none is said: nothing is chosen there then.
+        let chosen = !own || pick != .task
+        let kept = option(
+            "task", "Keep as a task", "For today, flagged High.", selected: pick == .task, suggested: true, reason: "You said in the morning.")
+        return SuggestedItem(
             id: id, title: title, origin: origin, quote: quote,
             fade: SuggestedItem.Fade(
                 level: fade,
@@ -609,10 +615,7 @@ enum HandScenes {
             chips: Chips(project: project, people: people),
             options: OptionList(
                 .round,
-                [
-                    option(
-                        "task", "Keep as a task", "For today, flagged High.", selected: pick == .task, suggested: true,
-                        reason: "You said in the morning."),
+                (own ? [] : [kept]) + [
                     option("done", "Done", "Closed. Nothing more is asked.", selected: pick == .done),
                     option("dismiss", "Won't do", "Closed as not done.", selected: pick == .dismiss),
                     option("notmine", "Not mine", "Won't do. Kept, so Moss suggests better.", selected: pick == .notMine),
@@ -625,8 +628,8 @@ enum HandScenes {
                 ? SuggestedItem.Objection(line: "Marcus asked twice, and the list is on the agenda at 17:40.", note: "Moss says this once and leaves it.")
                 : nil,
             save: own
-                ? SaveRow(button: ButtonPresentation("Save", role: .primary, command: .saveSuggested([id], words: [:]))) : nil,
-            pending: true)
+                ? SaveRow(button: ButtonPresentation("Save", role: .primary, enabled: chosen, command: .saveSuggested([id], words: [:]))) : nil,
+            pending: chosen)
     }
 
     /// A suggestion the owner answered in words, with the exchange that followed.

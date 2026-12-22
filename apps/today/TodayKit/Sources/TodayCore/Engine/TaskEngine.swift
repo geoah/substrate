@@ -60,10 +60,20 @@ extension DayEngine {
         return todaysTasks.contains { $0.id == task.id } ? "today" : nil
     }
 
+    /// What moving a task there does, as its option says it. A suggestion
+    /// put on today is the owner's task from then on; one put off is out
+    /// of sight until its day and is still a suggestion when it is back.
+    private func whenLine(_ option: WhenOption, for task: TaskItem) -> String {
+        guard task.isProposed else { return option.line }
+        return option.id == "today" ? "It becomes a task for today." : "It is suggested again then."
+    }
+
     func whenDoor(_ task: TaskItem) -> Door {
         let selected = whenSelected(task)
         var rows = whenOptions.map { option in
-            OptionRow(id: option.id, name: option.name, line: option.line, selected: option.id == selected, command: .setWhen(task: task.id, option: option.id))
+            OptionRow(
+                id: option.id, name: option.name, line: whenLine(option, for: task), selected: option.id == selected,
+                command: .setWhen(task: task.id, option: option.id))
         }
         if selected == "other", let moved = task.notBefore {
             rows.append(
@@ -94,10 +104,11 @@ extension DayEngine {
             id: "flag", label: "Flag", value: value, stripe: task.urgent ? nil : control.stripe, pills: pills, options: control.options, notes: control.notes)
     }
 
-    /// The project door: available on every open task so the owner can
-    /// link or reassign a project directly from the task detail panel.
+    /// The project door: available on every open task, and on a suggested
+    /// one, so the owner can link or reassign a project directly from the
+    /// task detail panel.
     func projectDoor(_ task: TaskItem) -> Door? {
-        guard task.isOpen else { return nil }
+        guard task.isOpen || task.isProposed else { return nil }
         let suggestion = listSuggestion(task.path)
         let lists = projects.roots.flatMap { projects.branch($0).map(\.id) }.compactMap(day.list)
         guard !lists.isEmpty else { return nil }
@@ -243,7 +254,8 @@ extension DayEngine {
     /// A task, open. It holds all of its description.
     func taskCard(_ task: TaskItem) -> TaskCard {
         var doors: [Door] = []
-        if task.isOpen {
+        // A suggested task has the same ones: changing its flag or its project makes it the owner's.
+        if task.isOpen || task.isProposed {
             doors.append(flagDoor(task))
             if let project = projectDoor(task) { doors.append(project) }
             doors.append(whenDoor(task))
@@ -467,9 +479,10 @@ extension DayEngine {
 
     /// What a long press on a task's row offers, in the order drawn. An
     /// open task: Done, as its tick, and Won't do, which drops it. A
-    /// suggested task: Keep as a task, Done, Won't do, Bad suggestion where
-    /// the repository keeps the owner's corrections, and Not mine where
-    /// they can say why. Nothing for a task that is closed. Each entry
+    /// suggested task: the same two, Bad suggestion where the repository
+    /// keeps the owner's corrections, and Not mine where they can say why.
+    /// Nothing keeps it: it is a task as it stands, and its flag, its
+    /// project and "today" make it the owner's. Nothing for a task that is closed. Each entry
     /// names its task to a screen reader (`ButtonPresentation.said`): the
     /// menu's words alone do not say which row they are of. A row of Next
     /// offers its first step before these (`stepEntry`).
@@ -480,7 +493,7 @@ extension DayEngine {
         let done = entry(DayEngine.doneWords, .done(task.id))
         let wontDo = entry(DayEngine.wontDoWords, .row(task: task.id, .wontDo))
         guard task.isProposed else { return task.isOpen ? [done, wontDo] : [] }
-        var out = [entry(DayEngine.keepWords, .row(task: task.id, .keep)), done, wontDo]
+        var out = [done, wontDo]
         if keepsCorrections { out.append(entry(DayEngine.badSuggestionWords, .row(task: task.id, .bad))) }
         if keepsReasons { out.append(entry(DayEngine.notMineWords, .row(task: task.id, .notMine))) }
         return out

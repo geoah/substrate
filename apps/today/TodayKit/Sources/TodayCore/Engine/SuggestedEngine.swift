@@ -1,15 +1,17 @@
 import Foundation
 import SubstrateCore
 
-// Suggested tasks: a `tasks/task` in `proposed`. Its options, always: keep
-// it as a task, done, won't do, and the owner's own words ("Bad suggestion",
-// where the repository keeps them), by one set of names (`answerNames`). Drawn alone, above a Save of its own,
-// the assistant's answer is selected where it is to make the task; an
-// answer that would close the suggestion carries the Suggested pill and is
-// never selected for the owner, and where the assistant is not sure no
-// option is marked at all. Nothing takes effect until Save. They are
-// answered on a page of their own (SuggestedPage.swift), one row each,
-// where nothing is selected until the owner chooses.
+// Suggested tasks: a `tasks/task` in `proposed`. One is a task as it
+// stands: it can be done, put off and changed like any other, and changing
+// what it says (its flag, its project, putting it on today) makes it the
+// owner's. Nothing asks them to keep it first. What closes it is by one set
+// of names (`answerNames`): done, won't do, not mine, and the owner's own
+// words ("Bad suggestion", where the repository keeps them). An answer the
+// assistant advises carries the Suggested pill and is never selected for
+// the owner, and where it is not sure no option is marked at all. Nothing
+// of the list takes effect until Save. Many are answered in one go on a
+// page of their own (SuggestedPage.swift), one row each, and only there is
+// "Keep as a task" an answer: it says that the suggestion was right.
 
 extension DayEngine {
 
@@ -20,7 +22,8 @@ extension DayEngine {
     /// Since when nothing new was said about a suggestion, as the `fade`
     /// function counts it (today 7): the latest of when it was heard, the
     /// newest message of the thread it was made in where a check read one,
-    /// and the end of the day it is for.
+    /// the end of the day it is for, and when it comes back where the
+    /// owner put it off (today 18).
     func quietSince(_ task: TaskItem) -> Date {
         var at = heard(task)
         if let last = advice(task)?.quietSince, last > at, last <= now { at = last }
@@ -28,6 +31,7 @@ extension DayEngine {
             let end = due.adding(days: 1, in: calendar).start(in: calendar)
             if end > at { at = end }
         }
+        if let back = task.notBefore, back > at { at = back }
         return at
     }
 
@@ -128,9 +132,12 @@ extension DayEngine {
     /// The answers a suggestion is given, in the order they are drawn: the
     /// three the assistant may advise, "Not mine" where a correction can
     /// say so, and "Bad suggestion" where the owner's words are kept.
-    var suggestedAnswers: [SuggestedAnswer] {
+    /// - Parameter own: drawn alone, where nothing has to keep it: "Keep as
+    ///   a task" is an answer only on the page that answers many.
+    func suggestedAnswers(own: Bool) -> [SuggestedAnswer] {
         SuggestedAnswer.allCases.filter { answer in
             switch answer {
+            case .task: !own
             case .other: keepsCorrections
             case .notMine: keepsReasons
             default: true
@@ -161,17 +168,6 @@ extension DayEngine {
         if let details = task.details, Words.flat(details).contains(Words.flat(quote)) { return nil }
         return Words.unmarked(quote)
     }
-
-    /// The answer that starts selected for a suggestion: the assistant's,
-    /// where it would make the task (`Advice.preselects`). What it would
-    /// drop, and what it is not sure of, start with none.
-    func preselected(_ task: TaskItem) -> SuggestedAnswer? {
-        advice(task).flatMap { $0.preselects ? $0.answer : nil }
-    }
-
-    /// What Save would apply to one suggestion: the owner's pick, else the
-    /// answer that started selected; nil leaves it as it is.
-    func pending(_ task: TaskItem) -> SuggestedAnswer? { pick(task) ?? preselected(task) }
 
     /// The answer the assistant's advice marks for a suggestion. Where it
     /// is not sure, and where it has not looked, it advises nothing.
@@ -222,10 +218,9 @@ extension DayEngine {
     ///     names the project.
     func suggestedItem(_ task: TaskItem, own: Bool, whole: Bool = false, named: Bool? = nil) -> SuggestedItem {
         let advice = advice(task)
-        let pick = pick(task)
-        // Above its own Save the assistant's answer starts selected. As a row of the page, under one Save
-        // for every row, nothing is selected until the owner chooses.
-        let selected = own ? pick ?? preselected(task) : pick
+        let answers = suggestedAnswers(own: own)
+        // Nothing is selected until the owner chooses. "Keep as a task", chosen on the page, is no answer here.
+        let pick = pick(task).flatMap { answers.contains($0) ? $0 : nil }
         // The option the assistant's advice marks. Where it is not sure it advises nothing.
         let marked = advised(task)
         // What choosing each means, where its name does not say it all. "Bad suggestion" has none: the field it
@@ -237,9 +232,9 @@ extension DayEngine {
         let names = DayEngine.answerNames
         let options = OptionList(
             .round,
-            suggestedAnswers.map { answer in
+            answers.map { answer in
                 OptionRow(
-                    id: answer.rawValue, name: names[answer] ?? answer.rawValue, line: lines[answer], selected: selected == answer,
+                    id: answer.rawValue, name: names[answer] ?? answer.rawValue, line: lines[answer], selected: pick == answer,
                     suggested: marked == answer, reason: marked == answer ? advice?.reason : nil,
                     command: .suggest(task.id, answer))
             })
@@ -249,14 +244,14 @@ extension DayEngine {
         if pick == .dismiss, let advice, advice.answer != .dismiss, let line = advice.objection {
             objection = SuggestedItem.Objection(line: line, note: "It is said once. \(DayEngine.wontDoWords) stands if you save it.")
         }
-        let todo = selected != nil
+        let todo = pick != nil
         var item = SuggestedItem(
             // Its description is drawn as Markdown, whose marks a view draws: a chat's id in it is said as a name.
             id: task.id, title: task.name, origin: origin(task), quote: details(task),
             brief: whole ? nil : task.details.flatMap { Words.letters($0) > Words.excerptWholeLimit ? Brief(text: Words.named(Words.excerpt($0))) : nil },
             fade: fade(task), chips: Chips(project: named ?? own ? chip(task.list) : nil, people: people(task)), stripe: stripe(task),
             options: options,
-            other: selected == .other
+            other: pick == .other
                 ? SuggestedItem.Other(placeholder: "What is wrong, or what to do instead", note: DayEngine.keptWords)
                 : nil,
             objection: objection,
@@ -269,6 +264,7 @@ extension DayEngine {
         item.proof = proof(advice, of: task)
         // Who the check says is waiting, in the frame a row says it in: "Wei is waiting since Thu 19 Nov".
         item.waiting = advice?.waiting.map { waits($0, among: task.people.compactMap(day.person)) }
+        if marked == .task, !answers.contains(.task) { item.reason = advice?.reason }
         item.doubt = doubt(advice)
         item.evidence = advice.flatMap(evidence)
         item.advised = advisedWords(task)

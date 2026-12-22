@@ -225,7 +225,7 @@ struct SuggestedStartView: View {
     }
 }
 
-/// What the assistant's check of a suggestion found to keep it: the
+/// What the assistant's check of a suggestion found to keep it: why, the
 /// sentence that makes it the owner's, as a quotation, and who is waiting
 /// and since when.
 struct SuggestedProofView: View {
@@ -233,6 +233,9 @@ struct SuggestedProofView: View {
     var item: SuggestedItem
 
     var body: some View {
+        if let reason = item.reason {
+            Text(reason).font(sizes.text.body).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
+        }
         if let proof = item.proof { QuotationView(proof).padding(.top, 2) }
         if let waiting = item.waiting {
             Text(waiting).font(sizes.text.second.weight(.medium)).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
@@ -633,12 +636,7 @@ struct TaskCardView: View {
     /// The records it relates to (the one it was made from, its sub-steps).
     var related: [RelatedRecord] = []
 
-    @Environment(PaneViewState.self) private var state
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.pane) private var pane
     @Environment(\.rowStep) private var step
-
-    private var flagDoor: String { "door:\(scope):flag" }
 
     /// The row's first step, where it leaves the app for a place that no
     /// link of the card goes to: it is then drawn as itself.
@@ -674,23 +672,8 @@ struct TaskCardView: View {
             // Where it starts: the reply to what it was made from, or the brief where a session is its first step.
             if let reply = card.reply { ReplyCardView(card: reply) }
             if let brief = card.brief, brief.first { SessionBriefView(brief: brief) }
-            if let steps = card.steps { StepsView(steps: steps, label: card.stepsLabel) }
-            if let field = card.addStep {
-                // Where it has no steps yet, the field is where they begin, under the same label.
-                if card.steps == nil { SectionLabel(card.stepsLabel) }
-                StepFieldView(field: field)
-            }
-            if !card.doors.isEmpty || card.holding?.door != nil || card.brief?.first == false {
-                VStack(spacing: 0) {
-                    ForEach(card.doors) { door in
-                        DoorView(door: door, open: state.open("door:\(scope):\(door.id)"))
-                    }
-                    // "Waiting on…": a tap takes effect at once, so its list closes over what it left.
-                    if let door = card.holding?.door { FilterDoor(door: door, id: "door:\(scope):\(door.id)") }
-                    if let brief = card.brief, !brief.first { SessionBriefDoor(brief: brief, id: "door:\(scope):brief") }
-                }
-                .overlay(alignment: .bottom) { Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5) }
-            }
+            TaskStepsView(card: card)
+            TaskDoorsView(card: card, scope: scope)
             if let place {
                 HStack(spacing: sizes.betweenChips) {
                     StepButton(step: place) {}
@@ -709,13 +692,57 @@ struct TaskCardView: View {
                 MossBoxView(box: moss)
             }
         }
-        // The flag is changed here, in the opened row. The order of the
-        // day follows it once its list is closed, or the card is.
-        .onChange(of: state.isOpen(flagDoor)) { _, open in
-            if !open { pane.send(.settleFlags) }
+    }
+}
+
+/// A task's steps, and the field that adds one.
+struct TaskStepsView: View {
+    var card: TaskCard
+
+    var body: some View {
+        if let steps = card.steps { StepsView(steps: steps, label: card.stepsLabel) }
+        if let field = card.addStep {
+            // Where it has no steps yet, the field is where they begin, under the same label.
+            if card.steps == nil { SectionLabel(card.stepsLabel) }
+            StepFieldView(field: field)
         }
-        .onDisappear {
-            if state.isOpen(flagDoor) { pane.send(.settleFlags) }
+    }
+}
+
+/// A task's own controls, a line each: its flag, its project, when it is
+/// for, and where it has them, who has it and the brief for a session. A
+/// suggested task has the first three: what is chosen there makes it the
+/// owner's, so nothing asks them to keep it first.
+struct TaskDoorsView: View {
+    var card: TaskCard
+    /// What keeps these open lines apart from another card's.
+    var scope: String
+
+    @Environment(PaneViewState.self) private var state
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.pane) private var pane
+
+    private var flagDoor: String { "door:\(scope):flag" }
+
+    var body: some View {
+        if !card.doors.isEmpty || card.holding?.door != nil || card.brief?.first == false {
+            VStack(spacing: 0) {
+                ForEach(card.doors) { door in
+                    DoorView(door: door, open: state.open("door:\(scope):\(door.id)"))
+                }
+                // "Waiting on…": a tap takes effect at once, so its list closes over what it left.
+                if let door = card.holding?.door { FilterDoor(door: door, id: "door:\(scope):\(door.id)") }
+                if let brief = card.brief, !brief.first { SessionBriefDoor(brief: brief, id: "door:\(scope):brief") }
+            }
+            .overlay(alignment: .bottom) { Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5) }
+            // The flag is changed here, in the opened row. The order of the
+            // day follows it once its list is closed, or the card is.
+            .onChange(of: state.isOpen(flagDoor)) { _, open in
+                if !open { pane.send(.settleFlags) }
+            }
+            .onDisappear {
+                if state.isOpen(flagDoor) { pane.send(.settleFlags) }
+            }
         }
     }
 }

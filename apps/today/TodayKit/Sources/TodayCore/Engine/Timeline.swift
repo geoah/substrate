@@ -309,7 +309,7 @@ extension DayEngine {
         switch task.status {
         case .done: line = finishedWords(task)
         case .abandoned: line = DayEngine.wontDoWords
-        case .proposed: line = "A suggestion, not answered yet"
+        case .proposed: line = comesBack(task) ?? "A suggestion, not answered yet"
         case .open:
             // On today, else when it comes back or is due, as a real date and in the words every line says it in.
             line = todaysTasks.contains(where: { $0.id == task.id }) ? "Today" : comesBack(task) ?? dueWords(task) ?? "Not today"

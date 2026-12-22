@@ -350,13 +350,21 @@ after the three seconds every tick has, and the same control takes that
 back. A tap opens it in place to what was said and its answers, and its long
 press offers its first step first, as a task's does.
 
+**Nothing asks to keep a suggestion.** It is a task as it stands: it can be
+done, dismissed, put off or changed. Changing what it says makes it the
+owner's task, in the same write: its priority, its project, a step of its
+own, or "Today" under When. It then no longer fades. Putting it off answers
+nothing: it is out of sight until its day, is suggested again then, and its
+week with nothing new counts from there. Meanwhile the page of every open
+task lists it, and says when it comes back.
+
 **A long press on a task's row** opens the system's menu, which a right click
 opens on a Mac and a screen reader offers as the row's actions:
 
-| On               | The menu, in its order                                   |
-| ---------------- | -------------------------------------------------------- |
-| An open task     | Done, Won't do                                           |
-| A suggested task | Keep as a task, Done, Won't do, Bad suggestion, Not mine |
+| On               | The menu, in its order                   |
+| ---------------- | ---------------------------------------- |
+| An open task     | Done, Won't do                           |
+| A suggested task | Done, Won't do, Bad suggestion, Not mine |
 
 A row of Next offers its first step before these, in the step's own words:
 "Answer Lena", "Investigate with Moss", "Open in Slack". It does what the step
@@ -364,17 +372,15 @@ does ([Where a thing starts](#where-a-thing-starts)). A session's row, which
 is no task, offers its step alone: "Open the session".
 
 What is done with a suggested task has one set of names, the owner's own,
-wherever it is offered or said: Keep as a task, Done, Won't do, Bad
-suggestion, Not mine. The menu has them, the opened row's list has them (in
-its order: Keep as a task, Done, Won't do, Not mine, Bad suggestion), the
-suggested tasks' page says what the assistant would do and what the owner
-chose in them ("Moss: won't do", "Your answer: Won't do"), a suggested
-task's tick is named "Done", and the plan and the close of the day offer
-"Won't do" for a task that will not be done. What each writes is unchanged.
+wherever it is offered or said: Done, Won't do, Bad suggestion, Not mine. The
+menu has them, the opened row's list has them (in its order: Done, Won't do,
+Not mine, Bad suggestion), the suggested tasks' page says what the assistant
+would do and what the owner chose in them ("Moss: won't do", "Your answer:
+Won't do"), a suggested task's tick is named "Done", and the plan and the
+close of the day offer "Won't do" for a task that will not be done. The
+suggested tasks' page, where many are answered in one go, has one more:
+"Keep as a task", which says that a suggestion was right.
 
-"Keep as a task" makes it an open task at once, and it no longer fades;
-chosen while another choice of the menu still waits, it takes that choice
-back first, so the task that was just kept is not closed a moment later.
 "Done" is the tick. "Won't do" drops an open task as the plan's "Won't do"
 does, and dismisses a suggested one. "Bad suggestion" dismisses it and keeps
 the owner's correction, so the assistant suggests better; nothing is sent to
@@ -711,10 +717,10 @@ The rules are the engine's, and a test pins each:
   says how many of each ("2 of 5 taken, 3 skipped, at 07:31"): it is not
   said to be taken while part of it was skipped.
 - **The assistant suggests and never acts.** Above a Save of one thing its
-  option starts selected and nothing takes effect until Save; on the
-  suggested tasks' page, where one Save answers many, its answer is said on
-  the row and selected only by the owner; where a tap takes effect at once
-  its option only carries the pill. A flag or a project it suggests on
+  option starts selected and nothing takes effect until Save; a suggested
+  task's answers are selected only by the owner, on its own page and on the
+  page where one Save answers many, which says the assistant's on the row;
+  where a tap takes effect at once its option only carries the pill. A flag or a project it suggests on
   something that exists is a patch request, accepted by choosing it.
 - **A choice hides nothing.** An answered thing stays where it was with its
   choice filled and when it was chosen, and another tap moves the choice.
@@ -847,7 +853,8 @@ then the mark of what the line is, its words, and what ends it.
   tick and the same long press, and its line says who asked or who waits.
   The page's count and the door on Next's head count them ("All tasks, 86"),
   and "Suggested" narrows the page to them. What the assistant would drop is
-  not there: it stays on the suggested tasks' page.
+  not there: it stays on the suggested tasks' page. A suggestion that was put
+  off is there until it is back, and is not counted as suggested meanwhile.
 - **The suggested tasks are one row each.** A row is a suggested task's row
   as Next has it: the assistant's mark, the suggestion's name, its project
   while the page lists every project, who asked and when ("Lena, Tue 17 Nov

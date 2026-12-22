@@ -43,6 +43,26 @@ public extension TodayApp {
             out.append(.decided([suggestion.id]))
         }
 
+        /// A request answered by its own buttons, as it stands. Accepted,
+        /// one that moves or closes a task takes the task's steps along in
+        /// the same write, as the owner's own move and tick do.
+        func decide(_ request: Suggestion?, accept: Bool) {
+            guard let request else { return }
+            var steps: [LocalWrite] = []
+            let target = RecordReference(path: request.target)
+            guard accept, target?.kind == TodayKinds.task, let task = target.flatMap({ day.task($0.recordID) }) else {
+                return settle(request, accept: accept)
+            }
+            if let list = request.list {
+                steps = engine.reached(task).filter { $0.list != list }.map { writes.project($0, list, own: false) }
+            } else if let status = request.closingStatus.flatMap(TaskItem.Status.init) {
+                steps = engine.openSteps(task).map { writes.status($0, status) }
+            }
+            guard !steps.isEmpty else { return settle(request, accept: true) }
+            wrote(writes.together(task, steps: steps, then: writes.decide(request, accept: true)))
+            out.append(.decided([request.id]))
+        }
+
         func ask(_ subject: MossSubject, _ text: String) {
             let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !question.isEmpty else { return }
@@ -62,20 +82,20 @@ public extension TodayApp {
             notes.added.append(id)
         }
 
-        /// Each suggested task that has an answer, the owner's or the
-        /// assistant's, is written with it; one with none is left as it
-        /// is. "Bad suggestion" with words typed is written as the owner's
-        /// words (`today/correction`) and they go to the assistant about
-        /// that task; with none typed it is what the row's menu writes
-        /// under that name, the task dismissed and the fixed words kept.
+        /// Each suggested task that the owner chose an answer for is written
+        /// with it; one with none is left as it is. "Bad suggestion" with
+        /// words typed is written as the owner's words (`today/correction`)
+        /// and they go to the assistant about that task; with none typed it
+        /// is what the row's menu writes under that name, the task
+        /// dismissed and the fixed words kept.
         /// "Not mine" dismisses the task and keeps a correction that says so.
         func answer(_ tasks: [TaskItem], words: [String: String]) {
             var counts = notes.suggestedSaved
             while counts.count < 4 { counts.append(0) }
             // A Save with nothing answered under it changes nothing, and is no save of the page.
-            guard tasks.contains(where: { engine.pending($0) != nil }) else { return }
+            guard tasks.contains(where: { engine.pick($0) != nil }) else { return }
             for task in tasks {
-                guard let answer = engine.pending(task) else { continue }
+                guard let answer = engine.pick(task) else { continue }
                 var counted = answer.counted
                 if answer == .other {
                     guard engine.keepsCorrections else { continue }
@@ -239,7 +259,7 @@ public extension TodayApp {
             drafts.suggested[id] = drafts.suggested[id] == answer ? nil : answer
         case let .decideTaskClosure(id, request, version, accept):
             if let task = day.task(id), let pending = engine.closureRequest(for: task), pending.id == request, pending.version == version {
-                settle(pending, accept: accept)
+                decide(pending, accept: accept)
             }
 
         case let .suggestAdvised(ids):
@@ -377,6 +397,7 @@ public extension TodayApp {
             let suggestion = engine.flagSuggestion(task.path)
             settle(suggestion, accept: suggestion?.flag == flag)
             wrote(writes.flag(task, flag))
+            drafts.suggested[id] = nil
             notes.urgentTaken[id] = nil
             notes.urgentLeft[id] = nil
         case .settleFlags:
@@ -385,6 +406,8 @@ public extension TodayApp {
         case let .setWhen(id, option):
             guard let task = day.task(id) else { break }
             move(task, option: option)
+            // Answered with a day, on the suggested tasks' page it has no answer left to save.
+            drafts.suggested[id] = nil
         case let .moveTo(id, option):
             guard let task = day.task(id) else { break }
             // Left where it is, nothing holds it back and no day is written: only "When" puts a task on today.
@@ -394,8 +417,9 @@ public extension TodayApp {
             let suggestion = engine.listSuggestion(task.path)
             settle(suggestion, accept: suggestion?.list == project)
             // A step sits in its task's list: its steps move with it, one patch each, in the task's write.
-            let steps = engine.reached(task).filter { $0.list != project }.map { writes.project($0, project) }
+            let steps = engine.reached(task).filter { $0.list != project }.map { writes.project($0, project, own: false) }
             wrote(writes.together(task, steps: steps, then: writes.project(task, project)))
+            drafts.suggested[id] = nil
         case let .done(id):
             // Only what is still open, or still suggested, is finished. The command comes seconds after its tap
             // (`Finishing`): a suggestion that faded on the server meanwhile is abandoned there, and a write over
@@ -415,32 +439,33 @@ public extension TodayApp {
             // As Done: a choice of the row's menu reaches only a task that is still open or still suggested.
             guard let task = day.task(id), task.isOpen || task.isProposed else { break }
             // A suggested task is dismissed as its answer "Won't do" dismisses it: abandoned, its open steps with it
-            // in the same write. An answer picked for it on the suggested tasks' page is a pick no more.
+            // in the same write. An answer picked for it on the suggested tasks' page is a pick no more. An open
+            // task is dropped as the plan's "Won't do" drops one, with its open steps.
             func dismiss() {
+                guard task.isProposed else {
+                    _ = drop([task])
+                    return
+                }
                 let steps = engine.openSteps(task).map { writes.status($0, .abandoned) }
                 wrote(steps.isEmpty ? writes.answer(task, .dismiss) : writes.together(task, steps: steps, then: writes.answer(task, .dismiss)))
                 drafts.suggested[id] = nil
             }
             switch answer {
-            case .keep:
-                // "Keep as a task": open, and the owner's. It is no suggestion any more, so it does not fade.
-                guard task.isProposed else { break }
-                wrote(writes.answer(task, .task))
-                drafts.suggested[id] = nil
             case .wontDo:
-                // An open task is dropped as the plan's "Won't do" drops one, with its open steps.
-                if task.isProposed { dismiss() } else if task.isOpen { _ = drop([task]) }
+                dismiss()
+            // The other two are offered on a suggestion alone. One that was changed while its choice counted down
+            // (a flag, a project) is an open task by now: the choice was not taken back, so it stands.
             case .bad:
                 // Kept for whoever suggests tasks, so the same suggestion is not made again. Nothing is asked of
                 // the assistant: it is no question, and the owner said all there is to say.
-                guard task.isProposed, engine.keepsCorrections else { break }
+                guard engine.keepsCorrections else { break }
                 dismiss()
                 wrote(
                     writes.correction(
                         subject: task.path, DayEngine.badSuggestionWords, reason: engine.keepsReasons ? Correction.other : nil,
                         id: writes.writes.newID()))
             case .notMine:
-                guard task.isProposed, engine.keepsReasons else { break }
+                guard engine.keepsReasons else { break }
                 dismiss()
                 wrote(writes.correction(subject: task.path, DayEngine.notMineWords, reason: Correction.notMine, id: writes.writes.newID()))
             }
@@ -455,7 +480,10 @@ public extension TodayApp {
             let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let task = day.task(id), !typed.isEmpty, day.discovery.steps else { break }
             let after = engine.steps.children[id]?.compactMap { day.task($0)?.position }.max()
-            wrote(writes.step(typed, of: task, id: writes.writes.newID(), after: after))
+            let step = writes.step(typed, of: task, id: writes.writes.newID(), after: after)
+            // A suggestion the owner breaks into steps is their task.
+            wrote(task.isProposed ? writes.together(task, steps: [step], then: writes.answer(task, .task)) : step)
+            drafts.suggested[id] = nil
 
         // MARK: Urgent
         case let .urgent(id, choice):
@@ -588,7 +616,7 @@ public extension TodayApp {
             wrote(writes.decide(approval, approve: approve))
             out.append(.approvalsDecided([approval.id]))
         case let .decideRequest(id, version, accept):
-            if let request = day.suggestions.first(where: { $0.id == id && $0.version == version }) { settle(request, accept: accept) }
+            decide(day.suggestions.first { $0.id == id && $0.version == version }, accept: accept)
         case let .toggleRule(id):
             guard let rule = day.rules.first(where: { $0.id == id }) else { break }
             wrote(writes.rule(rule, enabled: !rule.enabled))

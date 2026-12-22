@@ -217,13 +217,6 @@ public struct Advice: Equatable, Sendable {
     /// done: its answer is no advice, and no option is marked as one.
     public var unsure: Bool { verdict == .unsure }
 
-    /// Whether the assistant's answer starts selected above a Save: only
-    /// where it would keep the suggestion as a task. What it would drop is
-    /// marked and never selected, so a wrong verdict closes nothing the
-    /// owner did not choose to close; and where it is not sure it has no
-    /// answer to select.
-    public var preselects: Bool { !drops && !unsure }
-
     // Where the task starts and who has it (today 8, proposal 111), read
     // by `takeStart` in Model/AdviceStart.swift. All optional: an advice
     // written before today 8 holds none of them.

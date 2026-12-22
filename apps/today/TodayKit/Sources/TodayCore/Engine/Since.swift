@@ -454,7 +454,7 @@ extension DayEngine {
                 projectID: projectID,
                 originKind: row.originKind,
                 suggestedTask: row,
-                primaryAction: buttons.keep,
+                primaryAction: buttons.done,
                 secondaryAction: buttons.dismiss
             )
         }
@@ -553,7 +553,7 @@ extension DayEngine {
             let readyAttachments = attachmentsByKey[list.id] ?? []
             let allTaskRows = tasksByKey[list.id] ?? []
             let regularOpenRows = allTaskRows.filter { !$0.suggested }
-            let suggestedProposals = allTaskRows.filter(\.suggested).map { suggestedProposal(from: $0, projectID: list.id) }
+            let suggestedProposals = allTaskRows.filter(\.asked).map { suggestedProposal(from: $0, projectID: list.id) }
             let proposals = suggestedProposals + (patchProposalsByKey[list.id] ?? [])
             let deltas = makeDeltas(
                 openPRs: openPRs, activeThreads: activeThreads,
@@ -622,7 +622,7 @@ extension DayEngine {
         let unlinkedTaskRows = tasksByKey[TodayKinds.unfiled] ?? []
         let unlinkedOpenCount = unlinkedTaskRows.filter { !$0.suggested }.count
         let unfiledProposals =
-            unlinkedTaskRows.filter(\.suggested).map { suggestedProposal(from: $0, projectID: nil) }
+            unlinkedTaskRows.filter(\.asked).map { suggestedProposal(from: $0, projectID: nil) }
             + (patchProposalsByKey[TodayKinds.unfiled] ?? [])
         let unlinkedDeltas = makeDeltas(
             openPRs: [], activeThreads: [],

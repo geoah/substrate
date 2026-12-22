@@ -86,7 +86,7 @@ extension GalleryTests {
     /// the assistant's mark where a task's glyph stands, and its tick on the
     /// tick's column. The tick while it
     /// counts and once it has; a choice of its menu waiting in the tick's
-    /// place, as "Won't do" does; the row opened in place to its five
+    /// place, as "Won't do" does; the row opened in place to its
     /// answers; and the same task as a row of what is done, once its tick
     /// is written. At each size, at the narrowest phone, and beside the
     /// page column. The menu itself is the system's and is drawn by no
@@ -94,8 +94,8 @@ extension GalleryTests {
     @Test func aSuggestedTasksRowIsATasksRowWithTheAssistantsMark() async throws {
         let morning = TodayFixtures.present(TodayFixtures.state(at: "08:20"), at: "08:20")
         let row = try #require(morning.pane.next.rows.first { $0.id == "heard:t-stefan" })
-        // Its menu: its first step, then the five things done with a suggested task.
-        #expect(row.row.glyph == .moss && row.row.stepEntry == row.row.menu.first && row.row.menu.count == 6)
+        // Its menu: its first step, then the four things done with a suggested task.
+        #expect(row.row.glyph == .moss && row.row.stepEntry == row.row.menu.first && row.row.menu.count == 5)
         try await everySize("start-suggested-row", height: 1500, wide: 300) { DayScreen(app: morning, showsDone: false) }
         try await gallery.write("start-suggested-row-narrow", DayScreen(app: morning, showsDone: false), size: CGSize(width: 320, height: 1600))
         try await gallery.write(
@@ -112,7 +112,7 @@ extension GalleryTests {
                     size: CGSize(width: 393, height: 1500))
             }
         }
-        // Tapped, it opens in place to what was said and all five answers, over its own Save.
+        // Tapped, it opens in place to what was said and its answers.
         try await gallery.both("start-suggested-row-open", size: CGSize(width: 393, height: 2300)) {
             DayScreen(app: morning, opened: ["row:heard:t-stefan"], showsDone: false)
         }
@@ -170,6 +170,37 @@ extension GalleryTests {
                     app: narrowed, path: [.openTasks],
                     finishing: ([.done(first.id), .row(task: second.id, .wontDo)], began, began.addingTimeInterval(after))),
                 size: CGSize(width: 393, height: 2200))
+        }
+    }
+
+    /// The Tasks tab. A choice of a row's menu waits in its tick's place,
+    /// and the row says which it was, as a row of the day does; "Won't do"
+    /// on a suggestion waits in its thumbs-down. A suggestion that was put
+    /// off stands among the others with when it comes back, and its
+    /// project's head does not count it.
+    @Test func whatARowsMenuChoseIsTakenBackInTheTasksTab() async throws {
+        let day = TodayFixtures.state(at: "08:20") { state in
+            state.linked.records["\(TodayKinds.task)/p-ticket"]?.properties["notBefore"] = .string(
+                TodayFixtures.stamp(TodayFixtures.at("00:00", day: 1)))
+        }
+        let app = TodayFixtures.present(day, at: "08:20")
+        let page = try #require(app.island.tasksPage)
+        let nav = IslandNav()
+        nav.selectedProjects = ["security"]
+        let began = Date(timeIntervalSince1970: 1_800_000_000)
+        for (phase, after) in [("counting", 1.2), ("counted", 4.0)] {
+            let state = PaneViewState(showsDone: false)
+            for command: TodayCommand in [.row(task: "t-proxy", .wontDo), .row(task: "p-kenji", .bad), .row(task: "p-origin", .wontDo)] {
+                state.draw(command, began: began, at: began.addingTimeInterval(after))
+            }
+            try await gallery.both("start-tasks-tab-\(phase)", size: CGSize(width: 393, height: 760)) {
+                VStack(alignment: .leading, spacing: 14) {
+                    IslandTasksTab(app: app, page: page, projects: app.island.taskProjects, scope: .constant(.all))
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .environment(state).environment(nav)
+            }
         }
     }
 

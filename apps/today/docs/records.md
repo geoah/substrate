@@ -68,7 +68,9 @@ Rules:
   and choosing anything else rejects it. A decision is a `PATCH` of the request's `decision` to `accepted`
   or `rejected`, and it must carry `ifVersion`. An accept may carry `adjustedDiff`, which is applied in place
   of `diff`: the app accepts a flag on a task with `{"properties": {"priority": …, "prioritySetBy":
-  "owner"}}`, so the rule above holds for a flag taken from a suggestion too.
+  "owner"}}`, so the rule above holds for a flag taken from a suggestion too. A request that moves a task to a
+  project, or closes it, takes the task's steps along when it is accepted, in the same batch and before the
+  decision, as choosing the project and the tick do.
 
 ## Projects inside projects and a task's steps: `parent`
 
@@ -1806,8 +1808,10 @@ A suggested task is a `tasks/task` in `proposed`. Beyond what the tasks section 
   or so where the task has no other line. So what an assistant writes into `description` is read where the
   task is.
 - **`today/advice`** for the same task id: its `answer` marks the option and is said on the suggestion's
-  row, by the names the answers have everywhere ("Moss: keep as a task", "Moss: done", "Moss: won't do"). Above the Save of one suggestion it
-  starts selected; on the suggested tasks' page, whose one Save answers many, nothing is selected until
+  row, by the names the answers have everywhere ("Moss: keep as a task", "Moss: done", "Moss: won't do"). Nothing is selected
+  for the owner: alone on its page a suggestion has no "Keep as a task" to select, since it is a task as it
+  stands, and says the advice's `reason` to keep it by itself; and on the suggested tasks' page, whose one
+  Save answers many, nothing is selected until
   the owner chooses or takes the assistant's answer for a group. It decides the suggestion's group: one
   with `waiting` and a verdict to keep it is under "Someone is waiting", another to keep under "Moss would
   make a task", one whose `verdict` is `unsure` under "Moss is not sure" with the reason and no option
@@ -1849,14 +1853,13 @@ is not one. The app never changes or deletes a correction.
 
 A suggested task's row is a task's row (the owner, 2 December: "consider this a task"), so it is finished
 and answered from where it stands, in Next and on the page of every open task, and an open task's row has
-the same long press ([the seam](seam.md#a-tasks-row-its-tick-and-its-menu)). "Keep as a task" is written
-at once. Nothing else below is written on the tap: each waits in the app as a tick does, three seconds in
-which the same control takes it back and two more drawn finished, and leaving the app writes it at once.
+the same long press ([the seam](seam.md#a-tasks-row-its-tick-and-its-menu)). Nothing below is written on
+the tap: each waits in the app as a tick does, three seconds in which the same control takes it back and
+two more drawn finished, and leaving the app writes it at once.
 
 | Choice               | On an open task                                                 | On a suggested task (`status: proposed`)                                                                |
 | -------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | The tick, and "Done" | `status: done`, with its open steps                             | The same write: it is the answer "Done" of its opened list                                              |
-| "Keep as a task"     | not offered                                                     | `status: open`, as the same answer of its opened list writes: it is the owner's task now, and `fade` leaves it alone |
 | "Won't do"           | `status: abandoned` with its open steps, as the plan's "Won't do" | `status: abandoned` with its open steps, as the same answer of its opened list writes                 |
 | "Bad suggestion"     | not offered                                                     | Abandoned as "Won't do" abandons it, and a `today/correction`: `subject` the task, `reason: other`, `text` "Bad suggestion" |
 | "Not mine"           | not offered                                                     | Abandoned, and the `notmine` correction, as "Not mine" writes on the suggested tasks' page              |
@@ -1869,20 +1872,33 @@ which the same control takes it back and two more drawn finished, and leaving th
   a `reason`.
 - **A pick is a pick no more.** An answer chosen for the same suggestion on the suggested tasks' page and
   not saved yet is forgotten once its row's tick or menu writes.
-- **"Keep as a task" takes back a choice that still waits.** The menu offers it while "Won't do", "Bad
-  suggestion", "Not mine" or the tick waits to be written. Chosen then, what waited is never written: the
-  one write is `status: open`.
+- **A change makes a suggestion the owner's task.** Its flag, its project, "Today" under When, and a step
+  added to it are written with `status: open` in the same write, so `fade` leaves it alone from then on. A
+  flag somebody else gave it is then the owner's (`prioritySetBy: owner`), as with "Keep as a task"; a
+  suggestion without that mark gets none, since it has no flag to take over. A step that is itself only
+  suggested and moves to a project with its task stays suggested: the owner chose the project of the task.
+- **Accepting the assistant's change to a suggestion leaves it suggested.** The patch request is applied as
+  it stands: the change is the assistant's, and says nothing of whether the owner wants the task.
+- **Putting a suggestion off leaves it a suggestion.** Any other choice under When writes `notBefore` and
+  `deferrals` alone. Until then it is in no list that asks about it and in no count of what waits; the page
+  of every open task lists it with when it comes back, also one that its advice would drop. `fade` counts its
+  seven quiet days from `notBefore`
+  (today 18; an earlier version of the package counts them from when it was last said, and may drop one that
+  is still put off).
 - **Each is written only to a task that is still `open` or `proposed`.** The write comes five seconds after
   the tap, and the task may have closed by then: `fade` abandoned the suggestion, or the task was finished
   or dropped, here or on another device. Nothing is written over a closed task, so "Done" does not bring an
-  abandoned suggestion back as done today, and a tick pressed twice writes once.
+  abandoned suggestion back as done today, and a tick pressed twice writes once. A suggestion that the
+  owner changed in those five seconds is an open task by then. "Bad suggestion" and "Not mine" are still
+  written, since they were not taken back: the task is abandoned with its open steps, and the correction is
+  kept.
 - **The page of every open task lists the suggested tasks that wait for an answer** with the open ones:
   each task in `proposed` that the owner has not answered in words and that its `today/advice` would not
   drop (a `verdict` of `show` or `unsure`, or no advice yet). It stands after its `list`'s open tasks, its
   line says who asked or who waits, and the page's count and the door on Next's head ("All tasks, 86") count
   it. The page's filter has "Suggested" for them alone. One its advice would drop (`merge`, `settled`,
-  `drop`) is on the suggested tasks' page alone. A project's own count of what is open ("9 open") is of
-  open tasks, as before.
+  `drop`) is on the suggested tasks' page alone, unless it was put off. A project's own count of what is
+  open ("9 open") is of open tasks, as before.
 - **Unchanged**: a suggested task is in Next only by rule 2 and three at most, the suggested tasks' page
   answers every one, and `fade` abandons one nobody answered seven days after anything new was said.
 

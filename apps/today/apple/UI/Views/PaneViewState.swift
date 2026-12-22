@@ -204,9 +204,8 @@ final class PaneViewState {
     /// A command on its way from a view to the core: every command the
     /// day's screen sends goes through here (`PaneActions.send`). What
     /// finishes a thing waits where it can be taken back (`finish`); what
-    /// keeps a thing takes back whatever waited to close it; what was
-    /// typed under "Bad suggestion" goes with the Save it was typed above; and
-    /// everything else goes at once.
+    /// was typed under "Bad suggestion" goes with the Save it was typed
+    /// above; and everything else goes at once.
     func send(_ command: TodayCommand, deliver: @escaping @MainActor (TodayCommand) -> Void) {
         // What was typed under "Bad suggestion" is the view's until its Save: it goes with that Save, and is the view's no more.
         guard case let .saveSuggested(ids, _) = command else { return finish(command, deliver: deliver) }
@@ -217,16 +216,9 @@ final class PaneViewState {
 
     /// A control that finishes something was pressed: its command waits,
     /// and `deliver` is where it goes when its time is up. A command that
-    /// finishes nothing goes at once. "Keep as a task" goes at once too,
-    /// and whatever waited to close its task is taken back first
-    /// (`TodayCommand.takesBack`): the choice that waited is never written
-    /// over the task the owner just kept.
+    /// finishes nothing goes at once.
     func finish(_ command: TodayCommand, deliver: @escaping @MainActor (TodayCommand) -> Void) {
         self.deliver = deliver
-        if let kept = command.takesBack {
-            if written[kept] != nil { return }
-            if finishing.command(kept) != nil { takeBack(kept) }
-        }
         // What finishes nothing goes at once, and moves nothing that is drawn from what waits.
         guard command.finishing != nil else {
             if let key = command.immediateKey {
@@ -276,11 +268,15 @@ final class PaneViewState {
     /// row waits to be taken back (a choice of the row's menu), that
     /// choice stands in the tick's place under its own word: one control
     /// takes back whichever was chosen.
-    func ticking(_ tick: ButtonPresentation, menu: [ButtonPresentation]) -> ButtonPresentation {
-        guard let key = tick.command?.finishing, let waits = waiting(key), waits != tick.command else { return tick }
+    /// - Parameter button: a button the row has beside its tick for one of
+    ///   those ways: what it closes the row with waits in it, not here.
+    func ticking(_ tick: ButtonPresentation, menu: [ButtonPresentation], besides button: ButtonPresentation? = nil) -> ButtonPresentation {
+        guard let key = tick.command?.finishing, let waits = waiting(key), waits != tick.command, waits != button?.command else { return tick }
         let entry = menu.first { $0.command == waits }
         var other = tick
         other.command = waits
+        // Once written it is drawn as what closed the row, and no tick.
+        other.glyph = entry?.glyph
         other.title = entry?.title ?? tick.title
         // What a screen reader is told is the choice's as well, with its task.
         other.said = entry?.said ?? tick.said

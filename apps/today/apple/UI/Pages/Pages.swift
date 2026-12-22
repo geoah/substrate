@@ -335,6 +335,8 @@ struct TaskPageView: View {
                 SuggestedToldView(told: told)
             } else {
                 SuggestedStartView(item: suggestion)
+                TaskStepsView(card: page.card)
+                TaskDoorsView(card: page.card, scope: "page:" + page.id)
                 SuggestedAnswersView(item: suggestion)
             }
             if let moss = page.card.moss { MossBoxView(box: moss) }

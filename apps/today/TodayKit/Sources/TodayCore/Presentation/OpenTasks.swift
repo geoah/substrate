@@ -94,6 +94,12 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
         /// It is a suggested task: the assistant's mark leads its line,
         /// where a task's has none.
         public var suggested: Bool
+        /// A suggested task the owner put off to a time that has not come:
+        /// it is listed, and is not asked about before then.
+        public var putOff: Bool
+        /// A suggested task that waits for an answer now, which is what a
+        /// count or a list of suggestions holds.
+        public var asked: Bool { suggested && !putOff }
         /// What a long press on it offers, as a row of the day's does
         /// (`Row.menu`).
         public var menu: [ButtonPresentation]
@@ -119,8 +125,8 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
 
         public init(
             id: String, title: String, line: String? = nil, context: String? = nil, pill: Pill? = nil, stripe: Stripe = .none,
-            tick: ButtonPresentation, suggested: Bool = false, closure: TaskClosureProposal? = nil, menu: [ButtonPresentation] = [],
-            originKind: RecordKind? = nil,
+            tick: ButtonPresentation, suggested: Bool = false, putOff: Bool = false, closure: TaskClosureProposal? = nil,
+            menu: [ButtonPresentation] = [], originKind: RecordKind? = nil,
             details: String? = nil, links: [SourceLink] = [], related: [RelatedRecord] = [], actions: [RecordAction] = [],
             steps: [OpenTasksPage.Row] = [], nesting: Nesting = .none, horizon: Horizon? = nil, badges: [InlineBadge] = []
         ) {
@@ -133,6 +139,7 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
             self.tick = tick
             opens = .task(id)
             self.suggested = suggested
+            self.putOff = putOff
             self.closure = closure
             self.menu = menu
             self.originKind = originKind
@@ -157,6 +164,7 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
             tick = try values.decode(ButtonPresentation.self, forKey: .tick)
             opens = try values.decodeIfPresent(TodayRoute.self, forKey: .opens) ?? .task(id)
             suggested = try values.decodeIfPresent(Bool.self, forKey: .suggested) ?? false
+            putOff = try values.decodeIfPresent(Bool.self, forKey: .putOff) ?? false
             closure = try values.decodeIfPresent(TaskClosureProposal.self, forKey: .closure)
             menu = try values.decodeIfPresent([ButtonPresentation].self, forKey: .menu) ?? []
             originKind = try values.decodeIfPresent(RecordKind.self, forKey: .originKind)
@@ -170,15 +178,16 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
             badges = try values.decodeIfPresent([InlineBadge].self, forKey: .badges) ?? []
         }
 
-        /// Standard accept/dismiss button presentations for a suggested (`proposed`) task row.
-        public static func suggestedButtons(taskID: String, title: String) -> (dismiss: ButtonPresentation, keep: ButtonPresentation) {
+        /// What a suggested (`proposed`) task's row ends with: the way to
+        /// dismiss it, and the tick every task has. It is not accepted
+        /// first: a suggestion can be done as it stands.
+        public static func suggestedButtons(taskID: String, title: String) -> (dismiss: ButtonPresentation, done: ButtonPresentation) {
             (
                 dismiss: ButtonPresentation(
                     "Won't do", iconOnly: true, role: .quiet, command: .row(task: taskID, .wontDo),
                     said: DayEngine.said("Won't do", of: title)),
-                keep: ButtonPresentation(
-                    "Keep as a task", glyph: .done, iconOnly: true, role: .primary, command: .row(task: taskID, .keep),
-                    said: DayEngine.said("Keep as a task", of: title))
+                done: ButtonPresentation(
+                    "Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(taskID), said: DayEngine.said("Done", of: title))
             )
         }
     }

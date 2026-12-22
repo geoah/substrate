@@ -69,6 +69,25 @@ struct TodayWrites {
         writes.change(TodayKinds.task, task.id, properties: properties, version: task.version)
     }
 
+    /// What makes a suggestion the owner's task: it is open, and a flag the
+    /// assistant gave it is theirs. With no such mark there is no flag to
+    /// take over, and nothing says the owner set one.
+    private func taken(_ task: TaskItem) -> JSONObject {
+        var out: JSONObject = ["status": "open"]
+        if day.discovery.taskMoves, task.setBy != .owner { out["prioritySetBy"] = "owner" }
+        return out
+    }
+
+    /// A change of what a task says. A suggestion is the owner's task once
+    /// they change it, in the same write: nothing asks them to keep it
+    /// first.
+    private func edit(_ task: TaskItem, _ properties: JSONObject) -> LocalWrite {
+        guard task.isProposed else { return change(task, properties) }
+        var out = taken(task)
+        for (key, value) in properties { out[key] = value }
+        return change(task, out)
+    }
+
     /// The flag write: High, Medium, Low or none, never urgent, always as
     /// the owner's, with everything urgent left behind cleared.
     func flagProperties(_ flag: Flag?) -> JSONObject {
@@ -79,21 +98,28 @@ struct TodayWrites {
         return out
     }
 
-    func flag(_ task: TaskItem, _ flag: Flag?) -> LocalWrite { change(task, flagProperties(flag)) }
+    func flag(_ task: TaskItem, _ flag: Flag?) -> LocalWrite { edit(task, flagProperties(flag)) }
 
     /// "Not urgent": the flag it had comes back.
     func notUrgent(_ task: TaskItem) -> LocalWrite { flag(task, task.was) }
 
-    /// "When": `notBefore`, and one more deferral when it moved later.
+    /// "When": `notBefore`, and one more deferral when it moved later. A
+    /// suggestion put off is still a suggestion when it comes back; put on
+    /// today, it is the owner's task.
     func move(_ task: TaskItem, to moment: Date?) -> LocalWrite {
         guard day.discovery.taskMoves else { return LocalWrite(entries: []) }
         var out: JSONObject = ["notBefore": moment.map(Self.stamp) ?? .null]
         if let moment, moment > max(task.notBefore ?? .distantPast, day.now) { out["deferrals"] = .number(Decimal(task.deferrals + 1)) }
-        return change(task, out)
+        guard let moment, moment <= day.now else { return change(task, out) }
+        return edit(task, out)
     }
 
-    func project(_ task: TaskItem, _ list: String?) -> LocalWrite {
-        change(task, ["list": list.map { Self.reference("\(TodayKinds.list)/\($0)") } ?? .null])
+    /// The project a task is on.
+    /// - Parameter own: the owner chose it for this task. False for a step
+    ///   that moves with its task: one that is only suggested stays so.
+    func project(_ task: TaskItem, _ list: String?, own: Bool = true) -> LocalWrite {
+        let properties: JSONObject = ["list": list.map { Self.reference("\(TodayKinds.list)/\($0)") } ?? .null]
+        return own ? edit(task, properties) : change(task, properties)
     }
 
     func status(_ task: TaskItem, _ status: TaskItem.Status) -> LocalWrite { change(task, ["status": .string(status.rawValue)]) }
@@ -103,11 +129,7 @@ struct TodayWrites {
     /// their own (`correction`).
     func answer(_ task: TaskItem, _ answer: SuggestedAnswer) -> LocalWrite {
         switch answer {
-        case .task:
-            var out: JSONObject = ["status": "open"]
-            // Taken by the owner, its flag is the owner's.
-            if day.discovery.taskMoves { out["prioritySetBy"] = "owner" }
-            return change(task, out)
+        case .task: return change(task, taken(task))
         case .done: return status(task, .done)
         case .dismiss, .notMine: return status(task, .abandoned)
         case .other: return LocalWrite(entries: [])

@@ -26,7 +26,8 @@ public struct IslandProjectOption: Codable, Identifiable, Equatable, Sendable {
     public var flag: Flag?
     /// Its open tasks, not counting the suggested ones.
     public var openCount: Int
-    /// The suggested tasks that wait for an answer in it.
+    /// The suggested tasks listed in it, with the ones the owner put off:
+    /// with `openCount`, how many rows the page of every open task has for it.
     public var suggestedCount: Int
     /// Its open tasks the owner is waiting on someone for.
     public var waitingCount: Int
@@ -901,11 +902,12 @@ public struct IslandPresentation: Codable, Equatable, Sendable {
     public var activeProjectTree: [IslandProjectOption] = []
     /// What ⌘K searches and jumps to.
     public var commands: [IslandCommandItem] = []
-    /// The ids of every open task and every suggested task that waits for an
-    /// answer, which the day's unfinished part counts whatever tab ticked it.
+    /// The ids of what the page of every open task lists, the open tasks and
+    /// the suggested ones, which can still be finished whatever tab ticks it.
     public var openTaskIDs: [String] = []
-    /// The ids of every suggested (`proposed`) task that currently waits for
-    /// a decision (either in Next, Tasks, or Updates).
+    /// The ids of every suggested (`proposed`) task the owner has not
+    /// answered, which can still be finished too: also one they put off and
+    /// one the assistant would drop, so it is no count of what waits.
     public var proposedTaskIDs: [String] = []
     /// Every unsettled external coding session (`today/session`), newest active first.
     public var sessions: [AgentSession] = []

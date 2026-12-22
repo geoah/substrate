@@ -418,7 +418,7 @@ struct DayScreen<Notices: View>: View {
                     state.followed(sends: pane.sends, after: before.sends, reply: reply(of:))
                 }
                 // A task the island's Tasks tab ticked leaves the open ones in its own drawing, which is not the pane's.
-                // Proposed tasks accepted with thumbs-up leave `proposedTaskIDs`, and patch/tool approvals leave `moss.approvals`.
+                // A suggested task that was answered leaves `proposedTaskIDs`, and patch/tool approvals leave `moss.approvals`.
                 .onChange(of: app.island.openTaskIDs) { _, _ in
                     state.followed(open: stillOpen(app.pane))
                 }
@@ -827,7 +827,6 @@ struct DayScreen<Notices: View>: View {
     static func stillOpen(pane: PanePresentation, island: IslandPresentation) -> Set<String> {
         var open = pane.unfinished
         open.formUnion(island.openTaskIDs.map { "task:" + $0 })
-        open.formUnion(island.proposedTaskIDs.map { "suggested:" + $0 })
         open.formUnion(island.proposedTaskIDs.map { "task:" + $0 })
         for approval in island.moss.approvals {
             switch approval {

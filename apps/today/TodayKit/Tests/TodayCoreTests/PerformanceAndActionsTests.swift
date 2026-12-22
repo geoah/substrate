@@ -198,8 +198,8 @@ struct PerformanceAndActionsTests {
 
         harness.clearTrace()
 
-        // 3. Thumbs up on suggested task (.row(.keep)) removes from proposedTaskIDs while keeping in openTaskIDs.
-        await harness.send(.row(task: "t-suggest-up", .keep))
+        // 3. A priority chosen on a suggested task removes it from proposedTaskIDs while keeping it in openTaskIDs.
+        await harness.send(.setFlag(task: "t-suggest-up", .high))
         presentation = await harness.presentation
         #expect(!presentation.island.proposedTaskIDs.contains("t-suggest-up"))
         #expect(presentation.island.openTaskIDs.contains("t-suggest-up"))
@@ -207,6 +207,9 @@ struct PerformanceAndActionsTests {
             if case let .records(.enqueue(write)) = effect { return write }
             return nil
         }.flatMap(\.entries)
-        #expect(upWrites.contains { $0.recordID == "t-suggest-up" && $0.properties?["status"]?.text == "open" })
+        #expect(
+            upWrites.contains {
+                $0.recordID == "t-suggest-up" && $0.properties?["status"]?.text == "open" && $0.properties?["priority"]?.text == "high"
+            })
     }
 }

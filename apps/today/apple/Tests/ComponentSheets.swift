@@ -300,7 +300,9 @@ enum ComponentSheets {
 
     static var options: some View {
         Group {
-            Case(caption: "Default: above a Save, Moss's option starts selected") { OptionListView(h.suggestedItem("a", "", origin: "", quote: nil).options) }
+            Case(caption: "Default: above a Save, what Moss would choose starts selected") {
+                OptionListView(h.suggestedItem("a", "", origin: "", quote: nil).options)
+            }
             Case(caption: "Changed: you picked another; the pill stays") {
                 OptionListView(h.suggestedItem("a", "", origin: "", quote: nil, pick: .dismiss).options)
             }

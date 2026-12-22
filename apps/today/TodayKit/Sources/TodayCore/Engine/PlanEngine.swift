@@ -145,7 +145,7 @@ extension DayEngine {
         if all.contains(where: { $0.list == nil || day.list($0.list) == nil }) { groups.append(group(nil)) }
 
         let left = leftTasks
-        let waiting = proposed.count
+        let waiting = asked.count
         let picked = pickedForToday
         let high = picked.filter { planFlag($0) == .high }.count
         let overlaps = overlaps.filter { ($0.meetings.map(\.end).max() ?? .distantPast) > now }

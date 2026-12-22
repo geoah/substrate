@@ -137,6 +137,41 @@ private struct TestProjectPickerHarness: View {
         #expect(sections().quote == nil)
         #expect(sections().proof == "Can you check the first failure?")
         #expect(sections().hasExplanation)
+        // Why Moss would keep it is said first: a suggestion's own answers have no line that says it.
+        #expect(sections().reason == nil)
+        page.suggestion?.reason = "Mira asked, and nothing since answers it."
+        #expect(sections().reason == "Mira asked, and nothing since answers it.")
+    }
+
+    /// A suggestion the owner put off is still a row of the Tasks tab, and
+    /// is counted neither as suggested nor as an open task: "Suggested"
+    /// lists and counts the ones that wait for an answer.
+    @Test func aSuggestionThatWasPutOffIsListedInTheTasksTabAndNotCounted() throws {
+        func counted(_ mode: IslandTasksMode, putOff: Bool) throws -> (counts: IslandTasksFilterModel.Counts, line: String) {
+            let state = TodayFixtures.state(at: "08:20") { state in
+                guard putOff else { return }
+                state.linked.records["\(TodayKinds.task)/t-stefan"]?.properties["notBefore"] = .string(
+                    TodayFixtures.stamp(TodayFixtures.at("00:00", day: 1)))
+            }
+            let app = TodayFixtures.present(state, at: "08:20")
+            let nav = IslandNav()
+            nav.tasksMode = mode
+            let model = IslandTasksFilterModel(
+                app: app, page: try #require(app.island.tasksPage), projects: app.island.taskProjects, nav: nav, scope: .all)
+            let counts = model.computeCounts()
+            return (counts, model.subtitle(counts: counts))
+        }
+        let asked = try counted(.open, putOff: false)
+        let putOff = try counted(.open, putOff: true)
+        #expect(asked.counts.suggested > 1 && asked.counts.accepted + asked.counts.suggested == asked.counts.open)
+        #expect(putOff.counts.open == asked.counts.open && putOff.counts.accepted == asked.counts.accepted)
+        #expect(putOff.counts.suggested == asked.counts.suggested - 1)
+        #expect(putOff.line.hasPrefix("\(asked.counts.accepted) open · \(putOff.counts.suggested) suggested"))
+        let row = putOff.counts.groups.flatMap(\.rows).first { $0.id == "t-stefan" }
+        #expect(row?.suggested == true && row?.line == "Comes back Fri 20 Nov")
+        for listed in [try counted(.suggested, putOff: false), try counted(.suggested, putOff: true)] {
+            #expect(listed.counts.total == listed.counts.suggested && listed.counts.groups.flatMap(\.rows).allSatisfy(\.asked))
+        }
     }
 
     @Test func inspectorKeepsTimeSensitiveActionsOutsideTheDisclosure() {

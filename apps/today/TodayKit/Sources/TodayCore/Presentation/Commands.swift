@@ -98,11 +98,10 @@ public enum SuggestedAnswer: String, Codable, Hashable, Sendable, CaseIterable {
 
 /// What a long press on a task's row offers beside Done, which is the
 /// tick's own command (`TodayCommand.row`). An open task has `wontDo`
-/// alone; a suggested task has all of them.
+/// alone; a suggested task has all of them. None of them keeps a
+/// suggestion: it is a task as it stands, and the owner's once they
+/// change what it says.
 public enum RowAnswer: String, Codable, Hashable, Sendable, CaseIterable {
-    /// "Keep as a task": a suggested task becomes an open one, as its
-    /// answer "Keep as a task" makes it, and no longer fades. At once.
-    case keep
     /// "Won't do": an open task is dropped with its open steps, as the
     /// plan's "Won't do" drops one; a suggested task is dismissed, as its
     /// answer "Won't do" does.
@@ -240,9 +239,9 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// Done. A task with steps still open closes them with it, under the
     /// same way back. On a suggested task it is the answer "Done".
     case done(String)
-    /// A choice of a task's row's menu, by the task's id: Keep as a task,
-    /// Won't do, Bad suggestion, Not mine. Every one but the first closes
-    /// the row, so a view lets it wait as a finish waits (`finishing`).
+    /// A choice of a task's row's menu, by the task's id: Won't do, Bad
+    /// suggestion, Not mine. Each closes the row, so a view lets it wait
+    /// as a finish waits (`finishing`).
     case row(task: String, RowAnswer)
     /// A finished task is open again. Its steps stay as they are.
     case reopen(String)
