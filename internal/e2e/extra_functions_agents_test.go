@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
 
@@ -449,6 +450,11 @@ func xfFetch(c *C, name, target string) xfFetched {
 }
 
 func xfCaseFunctionEgress(c *C) {
+	// Only Linux confines a body. Anywhere else an ungranted body does open a
+	// socket, and the case would report the platform as a broken sandbox.
+	if platform := os.Getenv("SUBSTRATE_E2E_SERVER_OS"); platform != "" && platform != "linux" {
+		c.skipf("the server runs on %s, which cannot confine a function body: this case needs Linux", platform)
+	}
 	loop := newXfCountingServer(nil)
 	defer loop.srv.Close()
 	// The grant names the address the counting server really listens on:
