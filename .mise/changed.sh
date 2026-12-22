@@ -113,7 +113,12 @@ run() {
     if [ "$(uname -s)" = Linux ]; then export SUBSTRATE_TEST_REQUIRE_SANDBOX=1; fi
     mise run test:short
     ;;
-  db-engine) suite internal/engine ;;
+  db-engine)
+    # A quarter at a time: one process for the whole package takes over 8 GB.
+    local shard failures=0
+    for shard in 1 2 3 4; do SHARD=$shard SHARDS=4 suite internal/engine || failures=1; done
+    return "$failures"
+    ;;
   db-api) suite internal/api ;;
   db-catalog) suite internal/catalog ;;
   db-providertest) suite internal/providertest ;;

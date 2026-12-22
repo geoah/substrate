@@ -338,12 +338,12 @@ for file in internal/engine/x.go internal/engine/migrations/1.up.sql internal/ap
 done
 mkdir -p "$steps/.mise" "$tmp/stepbin"
 cp "$changescheck" "$steps/.mise/changescheck.sh"
-# A suite says its name and what it runs under, and fails if asked to.
+# A suite says its name, its shard and what it runs under, and fails if asked to.
 for script in dblock dbshard; do
   cat >"$steps/.mise/$script.sh" <<'FAKE'
 #!/usr/bin/env bash
 if [ "$#" -gt 0 ]; then exec "$@"; fi
-echo "suite ${PKG} ${SUBSTRATE_REQUIRE_PROVIDER_SUITES}" >>"$FAKE_LOG"
+echo "suite ${PKG} ${SHARD:-1}/${SHARDS:-1} ${SUBSTRATE_REQUIRE_PROVIDER_SUITES}" >>"$FAKE_LOG"
 [ "${FAKE_FAIL:-}" != "$PKG" ]
 FAKE
 done
@@ -442,7 +442,7 @@ changed_steps FAKE_LIST_FAILS=1 -- --list
   flag "go list failed: '${steps_out}', expected every database suite"
 changed_steps --
 [ "$steps_status" -eq 0 ] || flag "steps that pass: exit ${steps_status}: ${steps_out}"
-want="$(printf '%s\n' 'run ci:lint ' 'run ci:lint:go 1' 'run test:short ' 'suite internal/engine 1' 'suite internal/api 1' 'go test')"
+want="$(printf '%s\n' 'run ci:lint ' 'run ci:lint:go 1' 'run test:short ' 'suite internal/engine '{1,2,3,4}'/4 1' 'suite internal/api 1/1 1' 'go test')"
 [ "$(cat "$tmp/steps.log")" = "$want" ] || flag "steps that pass ran '$(cat "$tmp/steps.log")', expected '${want}'"
 changed_steps FAKE_FAIL=ci:lint --
 [ "$steps_status" -eq 1 ] || flag "a step that fails: exit ${steps_status}, expected 1"
@@ -453,7 +453,7 @@ changed_steps FAKE_FAIL=internal/engine --
 [[ "$steps_out" == *"FAILED   db-engine"*"skipped  db-api"* ]] && [ "$steps_status" -eq 1 ] ||
   flag "a suite that fails: exit ${steps_status}: ${steps_out}"
 changed_steps -- db-api
-[ "$(cat "$tmp/steps.log")" = "suite internal/api 1" ] || flag "one step by name ran '$(cat "$tmp/steps.log")'"
+[ "$(cat "$tmp/steps.log")" = "suite internal/api 1/1 1" ] || flag "one step by name ran '$(cat "$tmp/steps.log")'"
 # A new linter config is checked against its schema.
 sseed .golangci.yml changed
 changed_steps -- lint-go

@@ -30,6 +30,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 
+	"github.com/geoah/substrate/internal/runner"
 	"github.com/geoah/substrate/internal/tmpfstest"
 )
 
@@ -276,12 +277,16 @@ func NewSchema(t testing.TB) string {
 }
 
 // Main runs a test binary that uses this package: the data roots on tmpfs
-// where there is one (tmpfstest.Use), m.Run, then every database the run
+// where there is one (tmpfstest.Use), the packages of function bodies from the
+// cache SUBSTRATE_TEST_WHEELS names, m.Run, then every database the run
 // made dropped, the shared container stopped, and the tmpfs directory
 // removed. A TestMain is
 // `os.Exit(testdb.Main(m))`, so a package cannot adopt half of it.
 func Main(m *testing.M) int {
 	cleanup := tmpfstest.Use()
+	if dir := os.Getenv("SUBSTRATE_TEST_WHEELS"); dir != "" {
+		runner.Shared.WheelsFrom(dir)
+	}
 	code := m.Run()
 	DropAll()
 	if shared != nil {

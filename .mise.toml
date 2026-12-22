@@ -193,6 +193,13 @@ description = "Remove this machine's test containers whose owner process has exi
 # and dblock.sh does at its end; this is it on its own, after a killed run.
 run = ".mise/testclean.sh"
 
+[tasks."test:wheels"]
+description = "Fill the uv cache at $SUBSTRATE_TEST_WHEELS with the packages of the shipped function bodies"
+# Every test that installs one starts from an empty data root and asks the
+# package index again. With the variable set, the database suites install from
+# this cache alone, and then run without a network.
+run = 'python3 .mise/pybodies.py wheels "${SUBSTRATE_TEST_WHEELS:?names the directory to fill}"'
+
 [tasks."test:db:engine"]
 description = "The engine suite alone, or one shard of it: SHARD and SHARDS from the environment"
 # `go test -list` in the script, the cut itself in .mise/shardselect.sh

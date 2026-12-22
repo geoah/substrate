@@ -264,7 +264,7 @@ version = "1"
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = r.syncWheels(t.Context(), "", work, cache, block, python)
+	err = r.syncWheels(t.Context(), "", work, cache, block, python, false)
 	if err == nil || !strings.Contains(err.Error(), "Building source distributions is disabled") {
 		t.Fatalf("want a wheel-only refusal, got %v", err)
 	}

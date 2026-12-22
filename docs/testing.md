@@ -24,13 +24,12 @@ checks that your change can fail, and no others. A change to the docs runs
 the linters alone, one to the engine runs the Go checks and every database
 suite, those last and only if the rest passed. It compares the working tree
 with the merge base, so it reads the same before a commit and after;
-`--list` names the steps, and naming steps runs just those. Once each step
-has run on a machine, it needs no network. `mise run ci:quick` is the
-required checks that need no database, Docker or Android toolchain (`lint`,
-`lint go`, `console`, `console test`, `go test`), whatever changed.
-`mise run ci` is the pipeline as CI runs it, including the linters, the
-console, an image build and the provider suite, except the weekly live suite
-(`ci:llm`), which spends money.
+`--list` names the steps, and naming steps runs just those. `mise run
+ci:quick` is the required checks that need no database, Docker or Android
+toolchain (`lint`, `lint go`, `console`, `console test`, `go test`), whatever
+changed. `mise run ci` is the pipeline as CI runs it, including the linters,
+the console, an image build and the provider suite, except the weekly live
+suite (`ci:llm`), which spends money.
 
 The two provider suites (`internal/providertest` and `internal/providere2e`)
 skip a case when `uv` or `python3` is missing or a dependency resolve fails
@@ -40,6 +39,17 @@ offline, so a laptop without them still passes. The CI jobs that run them
 failure and fails a run in which no case ran. Each suite prints how many
 cases ran past those gates, with `-v` or on a failure, and writes the count
 to the job summary on GitHub Actions.
+
+`ci:changed` needs no network once each of its steps has run on a machine,
+with one exception. The provider suites and the catalog's install function
+bodies, and every such test asks the package index for their packages. Name a
+directory in `SUBSTRATE_TEST_WHEELS` and fill it with `mise run test:wheels`,
+and the tests take them from there instead. Fill it again when a body's
+requirements change. `.mise/sandbox.sh` does all of this for a machine that
+only works on this tree, such as an agent's sandbox: `prepare` once with a
+network, `start` before work. Without Docker,
+`TestOpenFailsClosedWithoutSafeRoles` skips there, because it needs a Postgres
+cluster in which nobody has made the roles.
 
 Python has two floors. The host every body is exec'd into,
 `internal/runner/host.py`, holds to 3.9, `.ruff.toml`'s `target-version`,
