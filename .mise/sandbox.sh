@@ -52,7 +52,10 @@ prepare() {
   fi
   export SUBSTRATE_TEST_WHEELS="${home}/wheels"
   mise run test:wheels
-  mise x -- go mod download all
+  # Into a go.sum of its own: this adds the sums of modules that nothing here
+  # builds, which `lint:go` then finds too many.
+  cp go.mod go.sum /tmp
+  mise x -- go mod download -modfile=/tmp/go.mod all
   # The database suites are built here and run by nobody yet.
   mise x -- go test -count=1 -run '^$' ./... >/dev/null
   # A check may fail on the base branch, and its sandbox is of use all the same.
