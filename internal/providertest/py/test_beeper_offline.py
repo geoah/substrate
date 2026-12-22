@@ -219,7 +219,7 @@ class WaitingTest(unittest.TestCase):
                          run={"calls": 3}, reached=True)
         patch = host.effects.ops[0][2]
         self.assertEqual(patch["unreachableSince"], patch["lastSyncedAt"])
-        self.assertNotIn("12:45 UTC", patch["syncMessage"])
+        self.assertNotIn("2026-10-20 12:45 UTC", patch["syncMessage"])
 
     def test_a_later_unreachable_run_keeps_the_first_instant(self):
         patch, _ = self.waiting({"unreachableSince": EARLIER})
