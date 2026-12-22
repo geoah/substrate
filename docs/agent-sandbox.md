@@ -698,9 +698,10 @@ or to a repository profile in a [catalog](#share-an-offline-image-across-reposit
 | --- | --- |
 | `command` | A shell script that runs once, with network, over a clean checkout of the base branch. Up to 8 KiB. |
 | `inputs` | Up to 64 files and folders. A change to one of them on the base branch calls for a new image at once. |
-| `exclude` | Up to 16 folders that no command sees, such as large media. Git still lists their files. |
+| `exclude` | Up to 16 folders that no command sees, such as large media. Git still lists their files, and a draft cannot change them. |
 | `start` | A shell script that runs before every command, offline and for a minute at most. It can start a database. |
 | `minutes` | How long `command` may take: 30 when absent, 180 at most. |
+| `network` | The Docker network that `command` runs in: `bridge` when absent, never the host's own. |
 
 **The worker makes the image itself.** It runs `command` in a container of the
 environment's image and keeps the result with `docker commit`. It looks at the
@@ -712,7 +713,11 @@ failed preparation again after 15 minutes, and waits twice as long after each
 further failure, up to six hours.
 
 The command runs code from the base branch with network access, as an ordinary
-build on a CI machine does. It gets no credential and never sees a draft.
+build on a CI machine does. The worker gives it no credential and no draft. On
+Docker's default network it can still reach what the host can: the local
+network, and on a cloud machine the metadata address, which may hand out that
+machine's own credentials. Fence the machine, or name a Docker network with
+filtered egress in `network`.
 
 **Each draft has a container of its own**, without network and with nothing of
 the host mounted. The draft goes in as a Git pack. `HEAD` is the base commit,
@@ -721,7 +726,8 @@ it, so `git diff`, `git log` and tools that compare with `origin/<base>` work.
 Give a repository whose checks read the history a mirror that is not shallow.
 Before each command the checkout is put back to the draft. Build output that
 Git ignores stays, and so does what a command wrote outside of the checkout.
-Nothing runs on between two commands.
+Nothing runs on between two commands. If `start` fails after earlier commands,
+the draft gets a new container without what they left.
 
 Commands run as user 65532 without capabilities and can write to the whole
 container. The environment's `cpus`, `memory` and `pids` hold for it, and
@@ -737,15 +743,18 @@ needs more than the default 15 minutes: raise `backgroundSeconds`.
 - `workspace_check` runs in a new copy of the image, so nothing that an earlier
   command left has a part in its result. A check that changes files of the
   draft fails, because what passed is not what would be published.
-- An answer holds the first 8 KiB and the last 24 KiB of the output. Lines that
-  begin with `[sandbox]` are the worker's own.
+- An answer holds the first 8 KiB and the last 24 KiB of the output. The
+  worker's own remarks begin with `[sandbox]`. A command can print such a line
+  too, so go by the answer's `exitCode`, `phase` and `verified`.
 - `workspace_open` and `workspace_status` answer with `prepared`: whether an
   image is `ready`, its `commit` and `preparedAt`, the folders `excluded`, and
   a `note` when something is missing. Without an image, commands and checks are
   refused before they count. Reading and editing work all the same.
 - If a draft's base asks for another image than there is, the newest one stands
   in, and every answer says so.
-- A change to `prepare` leaves open drafts as they are.
+- A change to `prepare` leaves open drafts as they are. A change to the check,
+  the environment's image or a limit such as `backgroundSeconds` does not: the
+  worker refuses the drafts from before it. Publish or close them first.
 
 The environment's image needs `/bin/sh`, `/bin/sleep`, `/usr/bin/timeout`, Git
 2.34 or newer, a user 65532 with a home directory, and an empty `/workspace`
@@ -755,8 +764,14 @@ that this user owns. `docker commit` leaves out what lies in a declared
 A preparation needs 12 GiB of free disk space, and a command is stopped when
 less than 1 GiB is left. The worker keeps the newest image, one older image
 while a draft needs it, and the containers of the four drafts that ran a
-command last, each for a day at most. Its images and containers carry the label
-`dev.reamde.substrate.worker`.
+command last, each for a day at most and only while 12 GiB are free. It looks
+at the disk with its drafts and at Docker's. Inside a container of its own, or
+with Docker in a virtual machine, it may see the first alone.
+
+Its images and containers carry the label `dev.reamde.substrate.worker` with a
+name made from the workspace directory. Give each worker that shares a Docker
+daemon a directory path of its own, and remove what has the label after you
+take `prepare` out.
 
 #### Run the prepared sandbox test
 

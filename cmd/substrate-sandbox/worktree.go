@@ -762,6 +762,9 @@ func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *work
 	if dir := s.config.editableDirectory(); dir != "" && !strings.HasPrefix(a.Path, dir+"/") {
 		return errors.New("edit outside configured directory")
 	}
+	if s.guests.leavesOut(a.Path) {
+		return errors.New("the sandbox leaves this folder out, so no check would cover the edit")
+	}
 	root, err := os.OpenRoot(s.worktreePath(w.slot(scope)))
 	if err != nil {
 		return errors.New("worktree unavailable")
@@ -826,7 +829,7 @@ func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *work
 		}
 		changed = !exists || !bytes.Equal(prevData, next) || (existing.Mode()&0o111 != 0) != (mode&0o111 != 0)
 		if !exists {
-			if err := checkNewWorktreePath(ctx, s.worktreePath(w.slot(scope)), a.Path); err != nil {
+			if err := checkNewWorktreePaths(ctx, s.worktreePath(w.slot(scope)), a.Path); err != nil {
 				return err
 			}
 		}
@@ -884,10 +887,11 @@ func (s *workspaceStore) beginEdit(scope string, w *workspace, names ...string) 
 }
 
 // keepChanges takes what a command changed into the draft, all of it or none,
-// by the rules of workspace_edit.
-func (s *workspaceStore) keepChanges(scope string, w *workspace, changes []draftChange) error {
-	dir := s.config.editableDirectory()
-	root, err := os.OpenRoot(s.worktreePath(w.slot(scope)))
+// by the rules of workspace_edit. The changes come from the sandbox, where a
+// command can make up any of them.
+func (s *workspaceStore) keepChanges(ctx context.Context, scope string, w *workspace, changes []draftChange) error {
+	dir, wtDir := s.config.editableDirectory(), s.worktreePath(w.slot(scope))
+	root, err := os.OpenRoot(wtDir)
 	if err != nil {
 		return errors.New("worktree unavailable")
 	}
@@ -895,27 +899,56 @@ func (s *workspaceStore) keepChanges(scope string, w *workspace, changes []draft
 	if len(changes) > agentgithub.MaxFiles {
 		return fmt.Errorf("a draft takes %d files at most", agentgithub.MaxFiles)
 	}
+	draft, err := s.worktreeDelta(ctx, scope, w)
+	if err != nil {
+		return err
+	}
+	// The whole draft has to stay one that can be read back and published.
+	before, after := agentgithub.Files{}, agentgithub.Files{}
+	maps.Copy(before, draft.OriginalChanged)
+	maps.Copy(after, draft.Changed)
 	files := agentgithub.Files{}
-	names := make([]string, 0, len(changes))
+	var names, added []string
 	for _, c := range changes {
+		name := plainName(c.name)
 		names = append(names, c.name)
 		switch {
 		case !agentgithub.ValidEditablePath(c.name) || dir != "" && !strings.HasPrefix(c.name, dir+"/"):
-			return fmt.Errorf("%s is outside of what this draft may edit", c.name)
+			return fmt.Errorf("%s is outside of what this draft may edit", name)
+		case s.guests.leavesOut(c.name):
+			return fmt.Errorf("%s is in a folder that the sandbox leaves out, so no check would cover it", name)
 		case !c.deleted() && c.mode != "100644" && c.mode != "100755":
-			return fmt.Errorf("%s is not a regular file", c.name)
+			return fmt.Errorf("%s is not a regular file", name)
 		case len(c.data) > agentgithub.MaxFileBytes || !agentgithub.TextFile(c.data):
-			return fmt.Errorf("%s is larger than 1 MiB or not UTF-8 text", c.name)
+			return fmt.Errorf("%s is larger than 1 MiB or not UTF-8 text", name)
 		}
-		if _, err := editTarget(root, c.name); err != nil {
-			return fmt.Errorf("%s cannot be written: %w", c.name, err)
+		existing, err := editTarget(root, c.name)
+		if err != nil {
+			return fmt.Errorf("%s cannot be written: %w", name, err)
 		}
+		_, edited := draft.Changed[c.name]
+		if existing == nil {
+			added = append(added, c.name)
+		} else if !edited { // The file is still the base's.
+			data, _, err := readRegularNoSymlink(wtDir, c.name)
+			if err != nil || !agentgithub.TextFile(data) {
+				return fmt.Errorf("%s was larger than 1 MiB or not UTF-8 text before, and a draft cannot change such a file", name)
+			}
+			before[c.name] = agentgithub.File{Data: data, Executable: existing.Mode()&0o111 != 0}
+		}
+		delete(after, c.name)
 		if !c.deleted() {
 			files[c.name] = agentgithub.File{Data: c.data, Executable: c.mode == "100755"}
+			after[c.name] = files[c.name]
 		}
 	}
-	if err := agentgithub.Validate(files); err != nil {
+	if err := checkNewWorktreePaths(ctx, wtDir, added...); err != nil {
 		return err
+	}
+	for _, all := range []agentgithub.Files{before, after} {
+		if err := agentgithub.Validate(all); err != nil {
+			return err
+		}
 	}
 	if err := s.beginEdit(scope, w, names...); err != nil {
 		return err
@@ -961,19 +994,30 @@ func writeWorktreeFile(root *os.Root, name string, next []byte, mode fs.FileMode
 
 // An uninitialized submodule is an empty directory. Git will silently
 // omit new files below its gitlink, even when listing ignored files.
-func checkNewWorktreePath(ctx context.Context, wtDir, name string) error {
-	top, _, nested := strings.Cut(name, "/")
-	if !nested {
+func checkNewWorktreePaths(ctx context.Context, wtDir string, names ...string) error {
+	args := []string{"-C", wtDir, "--literal-pathspecs", "ls-files", "-z", "--stage"}
+	if !slices.ContainsFunc(names, func(name string) bool { return strings.Contains(name, "/") }) {
 		return nil
 	}
-	out, err := gitCmd(ctx, nil, "-C", wtDir, "--literal-pathspecs", "ls-files", "-z", "--stage", "--", top).Output()
+	if len(names) == 1 {
+		top, _, _ := strings.Cut(names[0], "/")
+		args = append(args, "--", top)
+	}
+	out, err := gitCmd(ctx, nil, args...).Output()
 	if err != nil {
 		return errors.New("cannot inspect worktree parents")
 	}
+	submodules := map[string]bool{}
 	for entry := range bytes.SplitSeq(out, []byte{0}) {
-		meta, parent, ok := bytes.Cut(entry, []byte{'\t'})
-		if ok && bytes.HasPrefix(meta, []byte("160000 ")) && strings.HasPrefix(name, string(parent)+"/") {
-			return errors.New("cannot edit inside a submodule")
+		if meta, folder, ok := bytes.Cut(entry, []byte{'\t'}); ok && bytes.HasPrefix(meta, []byte("160000 ")) {
+			submodules[string(folder)] = true
+		}
+	}
+	for _, name := range names {
+		for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
+			if submodules[parent] {
+				return errors.New("cannot edit inside a submodule")
+			}
 		}
 	}
 	return nil
@@ -992,6 +1036,12 @@ func (s *workspaceStore) checkWorktree(ctx context.Context, scope string, w *wor
 	before, err := s.worktreeDelta(ctx, scope, w)
 	if err != nil {
 		return result{}, err
+	}
+	// An edit can be older than the setting that leaves its folder out.
+	for _, name := range slices.Concat(slices.Sorted(maps.Keys(before.Changed)), before.Deleted) {
+		if s.guests.leavesOut(name) {
+			return result{}, fmt.Errorf("the sandbox leaves out %s, so no check covers its edit. Save the patch with workspace_diff, close the task and leave that file out of a new one", name)
+		}
 	}
 	proof := worktreeDigest(before)
 	out, err := s.runDraft(ctx, w.slot(scope), guestCall{draft: before, command: s.config.Check, background: background, check: true})
@@ -1023,7 +1073,11 @@ func (s *workspaceStore) runDraft(ctx context.Context, slot string, c guestCall)
 	if s.guests == nil {
 		return s.runWorktree(ctx, s.worktreePath(slot), c.command, c.background)
 	}
-	return s.guests.command(ctx, c)
+	out, err := s.guests.command(ctx, c)
+	if errors.Is(err, errDisk) {
+		err = fmt.Errorf("%w. The worker clears what it can within a minute. Try once more after that, with a command that writes less if this one writes much. Otherwise tell the owner", err)
+	}
+	return out, err
 }
 
 // execWorktree runs a command of the agent over a draft.
@@ -1043,12 +1097,21 @@ func changedNames(changes []draftChange) string {
 	const shown = 20
 	var names []string
 	for _, c := range changes[:min(len(changes), shown)] {
-		names = append(names, c.name)
+		names = append(names, plainName(c.name))
 	}
 	if more := len(changes) - shown; more > 0 {
 		names = append(names, fmt.Sprintf("and %d more", more))
 	}
 	return strings.Join(names, ", ")
+}
+
+// plainName is a file's name for a sentence. One that no draft could take is
+// quoted, as it can hold anything, a line break among them.
+func plainName(name string) string {
+	if agentgithub.ValidPath(name) {
+		return name
+	}
+	return strconv.QuoteToASCII(name[:min(len(name), 200)])
 }
 
 // Only the worker's own edits reach this private checkout. Reject unexpected

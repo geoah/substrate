@@ -147,7 +147,7 @@ func (s *workspaceStore) stageRefresh(ctx context.Context, scope string, w, next
 			}
 		} else {
 			if !exists {
-				if err := checkNewWorktreePath(ctx, dir, name); err != nil {
+				if err := checkNewWorktreePaths(ctx, dir, name); err != nil {
 					return err
 				}
 			}

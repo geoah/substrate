@@ -52,6 +52,11 @@ func TestPreparationPolicy(t *testing.T) {
 		"a folder with a similar name": {preparation{Command: "true", Exclude: []string{"src"}}, "src2", true},
 		"too many folders":             {preparation{Command: "true", Exclude: slices.Repeat([]string{"a"}, 17)}, ".", false},
 		"too many inputs":              {preparation{Command: "true", Inputs: slices.Repeat([]string{"a"}, 65)}, ".", false},
+		"a network":                    {preparation{Command: "true", Network: "filtered_egress-1.2"}, ".", true},
+		"no network":                   {preparation{Command: "true", Network: "none"}, ".", true},
+		"the host's network":           {preparation{Command: "true", Network: "host"}, ".", false},
+		"a container's network":        {preparation{Command: "true", Network: "container:db"}, ".", false},
+		"a network with a flag":        {preparation{Command: "true", Network: "-x"}, ".", false},
 	} {
 		if err := c.p.validate(c.scope); (err == nil) != c.ok {
 			t.Errorf("%s: %v", name, err)
@@ -487,9 +492,17 @@ func TestPreparedExcludedFolders(t *testing.T) {
 	if d := f.delta(scope); len(d.Changed) != 1 || len(d.Deleted) != 0 {
 		t.Fatalf("the draft lost what was left out: %v, %v", d.Changed, d.Deleted)
 	}
-	if code, out := f.run(scope, &cp, "mkdir -p media/raw && echo new > media/raw/new.txt", true); code != 0 || !strings.Contains(out, "Taken into the draft: media/raw/new.txt.") {
+	// Nothing would check a change in there.
+	if code, out := f.run(scope, &cp, "mkdir -p media/raw && echo new > media/raw/new.txt", true); code != 0 ||
+		!strings.Contains(out, "Nothing was taken into the draft: media/raw/new.txt is in a folder that the sandbox leaves out, so no check would cover it.") {
 		t.Fatalf("a new file in an excluded folder: %d %q", code, out)
 	}
+	for _, name := range []string{"media/raw/film.txt", "media/raw/new.txt"} {
+		if _, err := f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: name, Content: strPtr("x\n")}); err == nil || !strings.Contains(err.Error(), "leaves this folder out") {
+			t.Fatalf("an edit of %s: %v", name, err)
+		}
+	}
+	cp = f.edit(scope, cp, "media/raw.txt", "beside it\n")
 	// Changes in an excluded folder on the base do not matter, and a file that
 	// leaves it arrives.
 	f.commit(map[string]string{"old/app.txt": "older\n", "y/film.txt": "a long film\n"})
@@ -497,6 +510,38 @@ func TestPreparedExcludedFolders(t *testing.T) {
 	next := f.opened(other)
 	if got := f.must(other, &next, "git status --porcelain; cat y/film.txt; test ! -e old"); got != "a long film\n" {
 		t.Fatalf("the checkout on a newer base: %q", got)
+	}
+}
+
+// A folder can be left out after a draft was edited in there.
+func TestPreparedCheckOfAnEditItCannotSee(t *testing.T) {
+	t.Parallel()
+	f := newGuestFixture(t, ".", preparation{Command: preparedTools})
+	f.commit(map[string]string{"media/film.txt": "a film\n", "media/index.txt": "index\n"})
+	scopes := []string{strings.Repeat("a", 64), strings.Repeat("b", 64)}
+	first := f.edit(scopes[0], f.ready(scopes[0]), "media/film.txt", "another film\n")
+	second := f.opened(scopes[1])
+	raw, err := f.call(scopes[1], "workspace_edit", workspaceArgs{Task: second.Task, Revision: second.Revision, Path: "media/index.txt", Delete: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second = raw.(checkpoint)
+	f.configure(func(cfg *project) { cfg.Worktree.Prepare.Exclude = []string{"media"} })
+	f.look()
+	for i, c := range []struct {
+		cp   checkpoint
+		name string
+	}{{first, "media/film.txt"}, {second, "media/index.txt"}} {
+		_, err := f.call(scopes[i], "workspace_check", workspaceArgs{Task: c.cp.Task, Revision: c.cp.Revision, Command: f.store.config.Check, Image: f.image})
+		if err == nil || !strings.HasPrefix(err.Error(), "the sandbox leaves out "+c.name+", so no check covers its edit.") {
+			t.Fatalf("a check of %s: %v", c.name, err)
+		}
+		if w, err := f.store.load(scopes[i]); err != nil || w.Verified {
+			t.Fatalf("the draft counts as verified: %+v, %v", w.checkpoint, err)
+		}
+	}
+	if d := f.delta(scopes[0]); string(d.Changed["media/film.txt"].Data) != "another film\n" {
+		t.Fatalf("the draft lost its edit: %+v", d)
 	}
 }
 
@@ -625,20 +670,69 @@ func TestPreparedSandboxesLeaveDiskSpace(t *testing.T) {
 	cp.Revision++
 	// A command that fills the disk is stopped, and gives nothing.
 	f.free.Store(guestFloor)
+	wrote := filepath.Join(t.TempDir(), "wrote")
 	go func() {
-		time.Sleep(300 * time.Millisecond)
-		f.free.Store(guestFloor - 1)
+		for ; t.Context().Err() == nil; time.Sleep(time.Millisecond) {
+			if _, err := os.Stat(wrote); err == nil {
+				f.free.Store(guestFloor - 1)
+				return
+			}
+		}
 	}()
-	began := time.Now()
-	_, err := f.call(scope, "workspace_exec", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: "echo x >> src/app.go; sleep 20", Keep: true})
-	if !errors.Is(err, errDisk) || time.Since(began) > 15*time.Second {
-		t.Fatalf("a command that fills the disk: %v after %s", err, time.Since(began))
+	_, err := f.call(scope, "workspace_exec", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: "echo x >> src/app.go; touch " + wrote + "; sleep 20; touch " + wrote + ".out", Keep: true})
+	if _, late := os.Stat(wrote + ".out"); !errors.Is(err, errDisk) || late == nil {
+		t.Fatalf("a command that fills the disk: %v", err)
 	}
 	if d := f.delta(scope); len(d.Changed) != 0 {
 		t.Fatalf("it changed the draft: %v", d.Changed)
 	}
-	if name := f.store.guests.name(scope); f.docker.containers[name] == nil || f.docker.containers[name].running {
+	name := f.store.guests.name(scope)
+	if f.docker.containers[name] == nil || f.docker.containers[name].running {
 		t.Fatal("it runs on")
+	}
+	cp.Revision++
+	f.free.Store(100 << 30)
+
+	// It can also fill while the draft or the base branch is being copied.
+	f.looks.Store(2)
+	if _, err := f.call(scope, "workspace_exec", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: "true"}); !errors.Is(err, errDisk) {
+		t.Fatalf("the disk filled before the command ran: %v", err)
+	}
+	cp.Revision++
+	f.free.Store(100 << 30)
+	f.store.guests.profile().Command += " # again"
+	f.now = f.now.Add(time.Minute)
+	f.looks.Store(2)
+	if err := f.store.guests.update(t.Context(), true); !errors.Is(err, errDisk) {
+		t.Fatalf("the disk filled before the preparation ran: %v", err)
+	}
+	f.free.Store(100 << 30)
+
+	// Docker may keep its containers on another disk than the drafts.
+	f.dockerFree.Store(guestFloor - 1)
+	if _, err := f.call(scope, "workspace_exec", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: "true"}); !errors.Is(err, errDisk) || !strings.Contains(err.Error(), "clears what it can within a minute") {
+		t.Fatalf("ran a command on Docker's full disk: %v", err)
+	}
+	cp.Revision++
+	f.store.guests.profile().Command += " # changed"
+	f.now = f.now.Add(time.Minute)
+	f.dockerFree.Store(prepareFloor - 1)
+	if err := f.store.guests.update(t.Context(), true); !errors.Is(err, errDisk) {
+		t.Fatalf("prepared an image on Docker's full disk: %v", err)
+	}
+	// A resting container is not worth the space that a preparation needs.
+	if f.docker.containers[name] == nil {
+		t.Fatal("the container went before the worker tidied")
+	}
+	f.store.guests.tidy(t.Context())
+	if names := f.docker.names(); len(names) != 0 {
+		t.Fatalf("on a full disk there still are %v", names)
+	}
+	f.dockerFree.Store(prepareFloor)
+	f.must(scope, &cp, "true")
+	f.store.guests.tidy(t.Context())
+	if names := f.docker.names(); !slices.Equal(names, []string{name}) {
+		t.Fatalf("with enough space there are %v", names)
 	}
 }
 
@@ -708,6 +802,24 @@ func TestPreparationRunsApart(t *testing.T) {
 	}
 	if s := f.status(scope).Prepared; !s.Ready || s.Note != "" {
 		t.Fatalf("the status after a preparation: %+v", s)
+	}
+}
+
+// An operator can fence what the prepare command reaches.
+func TestPreparationNetwork(t *testing.T) {
+	t.Parallel()
+	f := newGuestFixture(t, ".", preparation{Command: preparedTools, Network: "fenced"})
+	scope := strings.Repeat("a", 64)
+	cp := f.ready(scope)
+	f.must(scope, &cp, "true")
+	var networks []string
+	for _, call := range f.docker.calls {
+		if call[0] == "run" {
+			networks = append(networks, flagValues(call, "--network")...)
+		}
+	}
+	if !slices.Equal(networks, []string{"fenced", "none"}) {
+		t.Fatalf("the preparation and the draft have the networks %v", networks)
 	}
 }
 

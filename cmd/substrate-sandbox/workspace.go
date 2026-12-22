@@ -1173,7 +1173,7 @@ func (s *workspaceStore) finishExec(ctx context.Context, scope string, w *worksp
 	if !s.now().Before(w.ExpiresAt) {
 		return nil, errStale
 	}
-	kept, err := s.settleChanges(scope, w, &out, keep)
+	kept, err := s.settleChanges(ctx, scope, w, &out, keep)
 	if err != nil {
 		return nil, err
 	}
@@ -1212,7 +1212,7 @@ func (s *workspaceStore) finishExec(ctx context.Context, scope string, w *worksp
 
 // settleChanges takes what a command changed into the draft if the call asked
 // for it, and says in the output what became of it.
-func (s *workspaceStore) settleChanges(scope string, w *workspace, out *result, keep bool) (kept bool, err error) {
+func (s *workspaceStore) settleChanges(ctx context.Context, scope string, w *workspace, out *result, keep bool) (kept bool, err error) {
 	names := changedNames(out.changes)
 	switch {
 	case len(out.changes) == 0:
@@ -1227,7 +1227,7 @@ func (s *workspaceStore) settleChanges(scope string, w *workspace, out *result, 
 		out.note("The command failed, so what it changed is not in the draft: " + names + ".")
 		return false, nil
 	}
-	if err := s.keepChanges(scope, w, out.changes); err != nil {
+	if err := s.keepChanges(ctx, scope, w, out.changes); err != nil {
 		if w.Phase == "edit interrupted" {
 			return false, err
 		}

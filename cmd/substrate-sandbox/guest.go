@@ -59,15 +59,21 @@ if [ $# -gt 0 ]; then
   git config core.sparseCheckoutCone false
   echo '/*' > .git/info/sparse-checkout
   for folder; do echo "!/$folder/" >> .git/info/sparse-checkout; done
-fi`
+fi
+cp .git/config .git/substrate/config
+cp -R .git/info .git/substrate/info`
 
 // guestSync brings the checkout to the draft $1 on base $2 of branch $3,
 // whatever a command left behind, with a pack on stdin if $4 says so. The
 // history ends at the commits that follow, where the mirror's does. Files that
-// Git ignores stay, among them build output.
+// Git ignores stay, among them build output. The index is the last sync's, as
+// a command can tell its own to overlook a file.
 const guestSync = `set -eu
-rm -rf .git/*.lock .git/refs/heads/substrate/*.lock .git/refs/remotes/origin/*.lock \
-  .git/rebase-merge .git/rebase-apply .git/sequencer
+rm -rf .git/*.lock .git/substrate/*.lock .git/refs/heads/substrate/*.lock .git/refs/remotes/origin/*.lock \
+  .git/rebase-merge .git/rebase-apply .git/sequencer .git/objects/pack/tmp_* .git/info
+cp .git/substrate/config .git/config
+cp -R .git/substrate/info .git/info
+if [ -f .git/substrate/index ]; then cp -p .git/substrate/index .git/index; fi
 if [ "$4" = pack ]; then git index-pack --stdin >/dev/null; fi
 draft=$1 base=$2 branch=$3
 shift 4
@@ -96,6 +102,13 @@ git diff-tree -r -z --no-renames --raw "$1" "$tree"`
 
 const guestBlobs = `exec git cat-file --batch`
 
+// guestStart runs the start command $1. A service that it leaves running can
+// hold on to its output for good, so that goes to a file.
+const guestStart = `code=0
+/bin/sh -ec "$1" > .git/substrate/start 2>&1 < /dev/null || code=$?
+tail -c 2048 .git/substrate/start
+exit $code`
+
 type guestCall struct {
 	scope      string
 	draft      agentgithub.Delta
@@ -120,7 +133,7 @@ type draftChange struct {
 func (c draftChange) deleted() bool { return c.mode == "000000" }
 
 // command runs one command over a draft.
-func (g *preparedGuests) command(ctx context.Context, c guestCall) (result, error) {
+func (g *preparedGuests) command(ctx context.Context, c guestCall) (out result, err error) {
 	began, cfg := time.Now(), g.store.config.Worktree
 	limit := time.Duration(cfg.foregroundTimeout()) * time.Second
 	if c.background {
@@ -138,11 +151,12 @@ func (g *preparedGuests) command(ctx context.Context, c guestCall) (result, erro
 	if err != nil {
 		return result{}, err
 	}
-	if free, err := g.free(); err != nil || free < guestFloor {
+	if g.short(guestFloor) {
 		return result{}, errDisk
 	}
 	ctx, stop := g.watchDisk(ctx)
 	defer stop()
+	defer stopReason(ctx, &err)
 
 	name := g.name(checkScope)
 	if c.check {
@@ -154,17 +168,9 @@ func (g *preparedGuests) command(ctx context.Context, c guestCall) (result, erro
 		g.used[c.scope] = g.store.now()
 		g.mu.Unlock()
 	}
-	draft, err := g.place(ctx, name, image, c)
+	draft, err := g.ready(ctx, name, image, c)
 	if err != nil {
 		return result{}, err
-	}
-	if start := g.profile().Start; start != "" {
-		var said excerpt
-		if code, err := g.shell(ctx, name, startLimit, start, &said); err != nil {
-			return result{}, err
-		} else if code != 0 {
-			return result{}, fmt.Errorf("the sandbox's start command ended with exit code %d. Tell the owner: %s", code, said.last(2<<10))
-		}
 	}
 	var said excerpt
 	left, from := limit-time.Since(began), time.Now()
@@ -175,7 +181,7 @@ func (g *preparedGuests) command(ctx context.Context, c guestCall) (result, erro
 	if err != nil {
 		return result{}, err
 	}
-	out := result{ExitCode: code}
+	out.ExitCode = code
 	out.Output, out.Truncated = said.text()
 	if code == 128+9 {
 		switch {
@@ -202,36 +208,60 @@ func (g *preparedGuests) command(ctx context.Context, c guestCall) (result, erro
 	return out, nil
 }
 
-// place puts the draft into a running container and answers with its commit.
-func (g *preparedGuests) place(ctx context.Context, name string, image preparedImage, c guestCall) (string, error) {
+// ready puts the draft into a running container, runs the start command there
+// and answers with the draft's commit. What an earlier command left can be in
+// the way of the start command, which then gets a new container.
+func (g *preparedGuests) ready(ctx context.Context, name string, image preparedImage, c guestCall) (string, error) {
+	for {
+		draft, again, err := g.place(ctx, name, image, c)
+		if err != nil || g.profile().Start == "" {
+			return draft, err
+		}
+		var said excerpt
+		code, err := g.shell(ctx, name, startLimit, guestStart, &said, g.profile().Start)
+		switch {
+		case err != nil:
+			return "", err
+		case code == 0:
+			return draft, nil
+		case !again:
+			return "", fmt.Errorf("the sandbox's start command ended with exit code %d. Tell the owner: %s", code, said.last(2<<10))
+		}
+		g.remove(ctx, name)
+	}
+}
+
+// place puts the draft into a running container and answers with its commit,
+// and whether an earlier command ran in there.
+func (g *preparedGuests) place(ctx context.Context, name string, image preparedImage, c guestCall) (draft string, again bool, err error) {
 	dir, err := os.MkdirTemp(g.store.config.Directory, runPrefix+"*")
 	if err != nil {
-		return "", errSandbox
+		return "", false, errSandbox
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	repository, draft, err := g.commitDraft(ctx, dir, c.draft)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	pack := filepath.Join(dir, "pack")
 	if err := g.writePack(ctx, repository, draft, image.commit, pack); err != nil {
-		return "", err
+		return "", false, err
 	}
 	scope := checkScope
 	if !c.check {
 		scope = c.scope
 		// A command may have left a checkout that Git cannot repair.
 		if g.resume(ctx, name, image.id) && g.sync(ctx, name, pack, draft, c.draft.SHA) == nil {
-			return draft, nil
+			return draft, true, nil
 		}
 	}
 	g.remove(ctx, name)
 	// The container ends by itself if the worker does not end it.
 	life := time.Duration(g.store.config.Worktree.backgroundTimeout())*time.Second + 10*time.Minute
 	if err := g.create(ctx, name, scope, image.id, "none", life); err != nil {
-		return "", err
+		return "", false, err
 	}
-	return draft, g.sync(ctx, name, pack, draft, c.draft.SHA)
+	return draft, false, g.sync(ctx, name, pack, draft, c.draft.SHA)
 }
 
 // commitDraft writes the draft as a commit on its base, into a repository in
@@ -562,8 +592,12 @@ func (g *preparedGuests) script(ctx context.Context, name string, stdin io.Reade
 
 // shell runs a command of the profile or of the agent in a container and
 // answers with its exit code.
-func (g *preparedGuests) shell(ctx context.Context, name string, limit time.Duration, command string, said *excerpt) (int, error) {
-	err := g.docker(ctx, nil, said, said, "exec", name, "/usr/bin/timeout", "-s", "KILL", strconv.Itoa(max(int(limit.Seconds()), 1)), "/bin/sh", "-ec", command)
+func (g *preparedGuests) shell(ctx context.Context, name string, limit time.Duration, command string, said *excerpt, args ...string) (int, error) {
+	run := []string{"exec", name, "/usr/bin/timeout", "-s", "KILL", strconv.Itoa(max(int(limit.Seconds()), 1)), "/bin/sh", "-ec", command}
+	if len(args) > 0 {
+		run = append(append(run, "sandbox"), args...)
+	}
+	err := g.docker(ctx, nil, said, said, run...)
 	if ctx.Err() != nil {
 		return 0, context.Cause(ctx)
 	}

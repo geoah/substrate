@@ -71,7 +71,8 @@ draft's leftovers pass another draft's tests.
 - Bad, because images of several gigabytes are made on the worker's disk. It
   keeps two per repository and refuses to work when space runs out.
 - Bad, because an excluded folder is absent. A command that needs it fails
-  with Git's own words about a missing object.
+  with Git's own words about a missing object, and a draft cannot change what
+  is in it.
 - Bad, because the container is looser than the read-only one before it. A
   command can write everywhere in it, and Docker's system call filter lets a
   process trace others of its own user, which tests of process sandboxes do. It

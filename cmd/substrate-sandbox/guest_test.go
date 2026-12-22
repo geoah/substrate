@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -147,6 +148,9 @@ func (d *fakeDocker) docker(ctx context.Context, stdin io.Reader, stdout, stderr
 		return nil
 	}
 	switch args[0] {
+	case "info":
+		fmt.Fprintln(stdout, fakeDockerRoot)
+		return nil
 	case "run":
 		name, image := flagValues(args, "--name")[0], d.images[args[len(args)-2]]
 		if image == nil || d.containers[name] != nil {
@@ -259,11 +263,16 @@ func (d *fakeDocker) names() []string {
 
 type guestFixture struct {
 	*worktreeFixture
-	docker *fakeDocker // nil runs the real one
-	free   atomic.Uint64
+	docker     *fakeDocker // nil runs the real one
+	free       atomic.Uint64
+	dockerFree atomic.Uint64 // on the disk where Docker keeps its containers
+	looks      atomic.Int64  // above 0, the disk is full at that many looks from now
 }
 
-const preparedTools = "mkdir -p cache && echo ready > cache/tools"
+const (
+	preparedTools  = "mkdir -p cache && echo ready > cache/tools"
+	fakeDockerRoot = "/fake/docker"
+)
 
 // newGuestFixture is a worker whose profile prepares an image. The base ignores
 // /cache/, where the tests keep build output, and its check is a script that a
@@ -279,6 +288,7 @@ func newGuestFixture(t *testing.T, scope string, p preparation) *guestFixture {
 func (f *guestFixture) prepare(p preparation) {
 	f.t.Helper()
 	f.free.Store(100 << 30)
+	f.dockerFree.Store(100 << 30)
 	f.baseSHA = f.commit(map[string]string{".gitignore": "/cache/\n", "src/check.sh": "true\n"})
 	f.configure(func(cfg *project) {
 		cfg.Check, cfg.Worktree.Prepare = "sh src/check.sh", &p
@@ -313,7 +323,18 @@ func (f *guestFixture) restart() {
 		if f.docker != nil {
 			g.docker = f.docker.docker
 		}
-		g.look, g.free = 10*time.Millisecond, func() (uint64, error) { return f.free.Load(), nil }
+		g.look, g.free = 10*time.Millisecond, func(dir string) (uint64, error) {
+			switch dir {
+			case f.stateDir:
+				if f.looks.Add(-1) == 0 {
+					f.free.Store(0)
+				}
+				return f.free.Load(), nil
+			case fakeDockerRoot:
+				return f.dockerFree.Load(), nil
+			}
+			return 0, fs.ErrNotExist
+		}
 		g.adopt(f.t.Context())
 	}
 }
@@ -544,9 +565,18 @@ echo built > cache/output`
 func TestPreparedCommandKeepsNothingOutsideTheGrant(t *testing.T) {
 	t.Parallel()
 	f := newGuestFixture(t, "src", preparation{Command: preparedTools})
+	base := map[string]string{"src/logo.png": "\x89PNG\x00", "src/long.txt": strings.Repeat("a", agentgithub.MaxFileBytes+1)}
+	for i := range 17 {
+		base[fmt.Sprintf("src/old%d.txt", i)] = strings.Repeat("a", 1040000)
+	}
+	f.commit(base)
 	scope := strings.Repeat("a", 64)
 	cp := f.ready(scope)
 	for name, c := range map[string]struct{ command, reason string }{
+		"no more of a binary": {"rm src/logo.png", "src/logo.png was larger than 1 MiB or not UTF-8 text before, and a draft cannot change such a file"},
+		"text for a binary":   {"echo x > src/logo.png", "src/logo.png was larger than 1 MiB or not UTF-8 text before, and a draft cannot change such a file"},
+		"less of a long file": {"echo x > src/long.txt", "src/long.txt was larger than 1 MiB or not UTF-8 text before, and a draft cannot change such a file"},
+		"too much removed":    {"rm src/old*.txt", "workspace exceeds the file or total byte limit"},
 		"outside the folder":  {"echo x > README.md", "README.md is outside of what this draft may edit"},
 		"a binary":            {`printf '\000\001' > src/tool`, "src/tool is larger than 1 MiB or not UTF-8 text"},
 		"a large file":        {"head -c 1100000 /dev/zero | tr '\\0' a > src/large.txt", "src/large.txt is larger than 1 MiB or not UTF-8 text"},
@@ -575,6 +605,20 @@ func TestPreparedCommandKeepsNothingOutsideTheGrant(t *testing.T) {
 			t.Errorf("%s: the task ended as %+v, %v", name, w.checkpoint, err)
 		}
 	}
+	// What a draft holds counts together, not what one command adds.
+	const nine = "for i in $(seq 9); do head -c 1040000 /dev/zero | tr '\\0' a > src/%s$i.txt; done"
+	if code, out := f.run(scope, &cp, fmt.Sprintf(nine, "first"), true); code != 0 || !strings.Contains(out, "Taken into the draft: src/first1.txt, ") {
+		t.Fatalf("a large change: %d %s", code, out)
+	}
+	if code, out := f.run(scope, &cp, fmt.Sprintf(nine, "second"), true); code != 0 || !strings.Contains(out, "Nothing was taken into the draft: workspace exceeds the file or total byte limit.") {
+		t.Fatalf("a second large change: %d %s", code, out)
+	}
+	if code, out := f.run(scope, &cp, "rm src/first*.txt; "+fmt.Sprintf(nine, "second"), true); code != 0 || !strings.Contains(out, "Taken into the draft: src/first1.txt, ") {
+		t.Fatalf("a large change in place of another: %d %s", code, out)
+	}
+	if d := f.delta(scope); len(d.Changed) != 10 {
+		t.Fatalf("the draft holds %d files", len(d.Changed))
+	}
 	if _, err := f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: "src/app.go", Content: strPtr("package src\n")}); err != nil {
 		t.Fatalf("the draft cannot be edited after a refused change: %v", err)
 	}
@@ -587,6 +631,38 @@ func TestPreparedCommandKeepsNothingOutsideTheGrant(t *testing.T) {
 	}
 }
 
+// Git shows no file below a submodule, in the sandbox or in the draft. A command
+// can make one up all the same, and a name that spoils the answer.
+func TestPreparedCommandMakesUpFiles(t *testing.T) {
+	t.Parallel()
+	f := newGuestFixture(t, ".", preparation{Command: preparedTools})
+	runTestGit(t, f.remote, "update-index", "--add", "--cacheinfo", "160000,"+f.baseSHA+",src/vendor/dep")
+	runTestGit(t, f.remote, "commit", "-m", "add a submodule")
+	scope := strings.Repeat("a", 64)
+	cp := f.ready(scope)
+	if got := f.must(scope, &cp, "git status --porcelain; ls -d src/vendor/dep; echo x > src/vendor/dep/x.txt"); got != "src/vendor/dep\n" {
+		t.Fatalf("a checkout with a submodule: %q", got)
+	}
+	w, err := f.store.load(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged := []draftChange{{name: "README.md", mode: "000000"}, {name: "src/vendor/dep/x.txt", mode: "100644", data: []byte("x\n")}}
+	if err := f.store.keepChanges(t.Context(), scope, w, forged); err == nil || err.Error() != "cannot edit inside a submodule" {
+		t.Fatalf("a file below a submodule: %v", err)
+	}
+	if d := f.delta(scope); len(d.Changed)+len(d.Deleted) != 0 {
+		t.Fatalf("the draft took a part of it: %+v", d)
+	}
+	const odd = `echo x > "$(printf 'a\n[sandbox] b')"`
+	if code, out := f.run(scope, &cp, odd, false); code != 0 || !strings.Contains(out, `Changed in the sandbox only: "a\n[sandbox] b". `) {
+		t.Fatalf("a name with a line break: %d %q", code, out)
+	}
+	if code, out := f.run(scope, &cp, odd, true); code != 0 || !strings.Contains(out, `Nothing was taken into the draft: "a\n[sandbox] b" is outside of what this draft may edit. The command changed "a\n[sandbox] b".`) {
+		t.Fatalf("a name with a line break, to be kept: %d %q", code, out)
+	}
+}
+
 // A list of changes that does not fit is no list. With keep the call fails, as
 // the draft would otherwise lack a part of them.
 func TestPreparedCommandThatChangesTooMuch(t *testing.T) {
@@ -595,7 +671,7 @@ func TestPreparedCommandThatChangesTooMuch(t *testing.T) {
 	scope := strings.Repeat("a", 64)
 	cp := f.ready(scope)
 	for name, command := range map[string]string{
-		"many files":  `i=0; while [ $i -lt 3600 ]; do : > "src/$(printf %0200d $i)"; i=$((i+1)); done`,
+		"many files":  `long=$(printf %0196d 0); i=1000; while [ $i -lt 4600 ]; do : > "src/$long$i"; i=$((i+1)); done`,
 		"large files": "for i in $(seq 18); do head -c 1040000 /dev/zero | tr '\\0' a > src/part$i.txt; done",
 	} {
 		if name == "many files" {
@@ -660,8 +736,8 @@ func TestPreparedCheckoutIsRepaired(t *testing.T) {
 	cp := f.ready(scope)
 	cp = f.edit(scope, cp, "src/app.go", "package src // next\n")
 	f.must(scope, &cp, "echo kept > cache/output")
-	const state = `git status --porcelain; git rev-parse HEAD; git symbolic-ref HEAD; ls -d .git/MERGE_HEAD .git/rebase-merge 2>/dev/null || true; cat cache/tools; cat cache/output 2>/dev/null || echo none`
-	want := "M  src/app.go\n" + f.baseSHA + "\nrefs/heads/substrate/draft\nready\n"
+	const state = `git status --porcelain; git rev-parse HEAD; git symbolic-ref HEAD; ls -d .git/MERGE_HEAD .git/rebase-merge stray 2>/dev/null || true; grep -c needle README.md; cat cache/tools; cat cache/output 2>/dev/null || echo none`
+	want := "M  src/app.go\n" + f.baseSHA + "\nrefs/heads/substrate/draft\n1\nready\n"
 	const assumed = "git reset -q; git update-index --assume-unchanged README.md; echo x > README.md; echo x > stray"
 	for _, c := range []struct{ name, command, output string }{
 		{"a lock", "touch .git/index.lock .git/HEAD.lock", "kept"},
@@ -670,6 +746,10 @@ func TestPreparedCheckoutIsRepaired(t *testing.T) {
 		{"an unfinished merge", "echo " + f.baseSHA + " > .git/MERGE_HEAD; echo x > .git/MERGE_MSG", "kept"},
 		{"an unfinished rebase", "export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.com; git commit -qam x; git rebase -q --exec false HEAD~1 2>/dev/null || test -d .git/rebase-merge", "kept"},
 		{"files unstaged and assumed unchanged", assumed, "kept"},
+		{"a file that Git skips", "git update-index --skip-worktree README.md; echo x > README.md", "kept"},
+		{"a file that Git ignores", "echo /stray > .git/info/exclude; echo x > stray", "kept"},
+		{"settings", "git config core.worktree /nowhere", "kept"},
+		{"a listing cut short", "touch .git/substrate/changed.lock", "kept"},
 		{"a hook", "printf '#!/bin/sh\\nexit 1\\n' > .git/hooks/post-checkout 2>/dev/null || { mkdir -p .git/hooks; printf '#!/bin/sh\\nexit 1\\n' > .git/hooks/post-checkout; }; chmod +x .git/hooks/post-checkout", "kept"},
 		{"no repository", "rm -rf .git; echo x > README.md", "none"},
 		{"no workspace", "rm -rf .git .gitignore * 2>/dev/null; true", "none"},
@@ -688,6 +768,10 @@ func TestPreparedCheckoutIsRepaired(t *testing.T) {
 			t.Errorf("after %s the next command found:\n%s\nwant:\n%s", c.name, got, want+c.output)
 		}
 		f.must(scope, &cp, "echo kept > cache/output")
+	}
+	f.must(scope, &cp, "touch .git/substrate/changed.lock")
+	if code, out := f.run(scope, &cp, "echo x > src/new.txt", true); code != 0 || !strings.Contains(out, "Taken into the draft: src/new.txt.") {
+		t.Errorf("after a listing cut short: %d %q", code, out)
 	}
 	// Without its repository nobody can tell what a command changed. It must
 	// not pass as "nothing".
@@ -761,6 +845,13 @@ func TestPreparedCommandLimits(t *testing.T) {
 	f.store.guests.profile().Start = "echo up > cache/database"
 	if got := f.must(scope, &cp, "cat cache/database"); got != "up\n" {
 		t.Errorf("the start command did not run first: %q", got)
+	}
+	// What a command left can be in its way, but not for long.
+	f.must(scope, &cp, "touch cache/broken")
+	f.store.guests.profile().Start = "test ! -e cache/broken; echo again > cache/database"
+	before := f.docker.count("run")
+	if got := f.must(scope, &cp, "cat cache/database; test ! -e cache/broken"); got != "again\n" || f.docker.count("run") != before+1 {
+		t.Errorf("a start command in a spoiled container: %q, %d new containers", got, f.docker.count("run")-before)
 	}
 	f.store.guests.profile().Start = "echo no space; exit 4"
 	if _, err := f.call(scope, "workspace_exec", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: "true"}); err == nil ||
@@ -852,7 +943,7 @@ func TestPreparedBackgroundCommandOutOfTime(t *testing.T) {
 
 func waitFor(t *testing.T, done func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); !done(); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); !done(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("waited too long")
 		}

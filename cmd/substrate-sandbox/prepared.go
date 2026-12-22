@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -33,6 +34,8 @@ type preparation struct {
 	Exclude []string `json:"exclude,omitempty"`
 	// Start runs before every command, for example to start a database.
 	Start string `json:"start,omitempty"`
+	// Network is the Docker network that Command runs in.
+	Network string `json:"network,omitempty"`
 	// Minutes bounds Command.
 	Minutes int `json:"minutes,omitempty"`
 }
@@ -44,9 +47,11 @@ const (
 	// then compiles a day of changes at most.
 	prepareEvery = 24 * time.Hour
 	// The free disk space that a preparation needs, and below which a command
-	// is stopped.
+	// is stopped. A resting container has to go for the former already.
 	prepareFloor = 12 << 30
 	guestFloor   = 1 << 30
+	// Docker keeps containers here when it uses containerd's image store.
+	containerdRoot = "/var/lib/containerd"
 
 	guestIdle   = 24 * time.Hour
 	maxGuests   = 4
@@ -67,7 +72,10 @@ const (
 
 var (
 	errSandbox = errors.New("sandbox unavailable, check the worker runtime and local image")
-	errDisk    = errors.New("the worker's disk is nearly full. Tell the owner")
+	errDisk    = errors.New("the worker's disk is nearly full")
+
+	// Docker's own networks "host" and "container:name" are not among these.
+	networkPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 
 	// preparationTurn admits one preparation at a time over all repositories.
 	preparationTurn sync.Mutex
@@ -77,6 +85,9 @@ func (p *preparation) validate(scope string) error {
 	if !bounded(p.Command, 8<<10) || p.Start != "" && !bounded(p.Start, 4<<10) || p.Minutes < 0 || p.Minutes > maxPrepareMinutes ||
 		len(p.Inputs) > 64 || len(p.Exclude) > 16 {
 		return errors.New("prepare takes a command up to 8 KiB, a start command up to 4 KiB, up to 180 minutes, 64 inputs and 16 excluded folders")
+	}
+	if p.Network != "" && !networkPattern.MatchString(p.Network) || p.Network == "host" {
+		return errors.New("prepare's network must name a Docker network other than the host's")
 	}
 	for _, name := range slices.Concat(p.Inputs, p.Exclude) {
 		if !agentgithub.ValidPath(name) {
@@ -100,6 +111,13 @@ func (p *preparation) limit() time.Duration {
 		return time.Duration(p.Minutes) * time.Minute
 	}
 	return defaultPrepareMinutes * time.Minute
+}
+
+func (p *preparation) network() string {
+	if p.Network != "" {
+		return p.Network
+	}
+	return "bridge"
 }
 
 func (p *preparation) excludes(name string) bool {
@@ -145,7 +163,7 @@ func (f preparationFailure) retryAt() time.Time {
 type preparedGuests struct {
 	store  *workspaceStore
 	docker dockerCLI
-	free   func() (uint64, error)
+	free   func(dir string) (uint64, error)
 	look   time.Duration // between two looks at the free disk space
 	id     string        // names this worker's images and containers
 	soon   chan struct{}
@@ -155,6 +173,7 @@ type preparedGuests struct {
 	run chan struct{}
 
 	mu     sync.Mutex      // guards the rest
+	root   string          // Docker's own folder, once it was asked
 	images []preparedImage // newest first
 	making time.Time
 	failed preparationFailure
@@ -163,8 +182,7 @@ type preparedGuests struct {
 
 func newPreparedGuests(s *workspaceStore) *preparedGuests {
 	return &preparedGuests{
-		store: s, docker: runDocker, look: 5 * time.Second,
-		free: func() (uint64, error) { return freeBytes(s.config.Directory) },
+		store: s, docker: runDocker, free: freeBytes, look: 5 * time.Second,
 		id:   digest([]byte(filepath.Clean(s.config.Directory)))[:12],
 		soon: make(chan struct{}, 1),
 		run:  make(chan struct{}, 1),
@@ -180,7 +198,28 @@ func freeBytes(dir string) (uint64, error) {
 	return uint64(st.Bavail) * uint64(st.Bsize), nil //nolint:unconvert // Each platform has its own types for the two.
 }
 
+// short tells whether less than floor is free, on the disk with the drafts or
+// on the one with Docker's containers. A worker that runs in a container, or
+// whose Docker runs in a virtual machine, sees the first alone.
+func (g *preparedGuests) short(floor uint64) bool {
+	g.mu.Lock()
+	root := g.root
+	g.mu.Unlock()
+	if free, err := g.free(g.store.config.Directory); err != nil || free < floor {
+		return true
+	}
+	for _, dir := range []string{root, containerdRoot} {
+		if free, err := g.free(dir); err == nil && free < floor {
+			return true
+		}
+	}
+	return false
+}
+
 func (g *preparedGuests) profile() *preparation { return g.store.config.Worktree.Prepare }
+
+// leavesOut tells whether no command sees this file.
+func (g *preparedGuests) leavesOut(name string) bool { return g != nil && g.profile().excludes(name) }
 
 func (g *preparedGuests) name(scope string) string {
 	return "substrate-" + g.id + "-" + scope[:min(len(scope), 32)]
@@ -209,7 +248,7 @@ func (g *preparedGuests) key(ctx context.Context, commit string) (string, error)
 			return "", errors.New("cannot read the preparation's inputs from the base commit")
 		}
 	}
-	raw, err := json.Marshal([]any{g.store.image, p.Command, p.Exclude, string(inputs)})
+	raw, err := json.Marshal([]any{guestInit, g.store.image, p.Command, p.Exclude, string(inputs)})
 	if err != nil {
 		return "", err
 	}
@@ -268,11 +307,17 @@ func (g *preparedGuests) adopt(ctx context.Context) {
 	}
 }
 
-// load reads the prepared images from Docker.
+// load reads the prepared images from Docker, and where it keeps its files.
 func (g *preparedGuests) load(ctx context.Context) error {
-	var out bytes.Buffer
+	var out, dir bytes.Buffer
 	if err := g.docker(ctx, nil, &out, io.Discard, "image", "ls", "--quiet", "--no-trunc", "--filter=label="+guestWorkerLabel+"="+g.id); err != nil {
 		return errSandbox
+	}
+	g.mu.Lock()
+	root := g.root
+	g.mu.Unlock()
+	if root == "" && g.docker(ctx, nil, &dir, io.Discard, "info", "--format={{.DockerRootDir}}") == nil {
+		root = strings.TrimSpace(dir.String())
 	}
 	var images []preparedImage
 	for _, id := range slices.Compact(slices.Sorted(strings.FieldsSeq(out.String()))) {
@@ -290,7 +335,7 @@ func (g *preparedGuests) load(ctx context.Context) error {
 	slices.SortStableFunc(images, func(a, b preparedImage) int { return b.at.Compare(a.at) })
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.images = images
+	g.images, g.root = images, root
 	return nil
 }
 
@@ -350,10 +395,10 @@ func (g *preparedGuests) update(ctx context.Context, fetch bool) error {
 	return nil
 }
 
-func (g *preparedGuests) prepare(ctx context.Context, base, key string) error {
+func (g *preparedGuests) prepare(ctx context.Context, base, key string) (err error) {
 	preparationTurn.Lock()
 	defer preparationTurn.Unlock()
-	if free, err := g.free(); err != nil || free < prepareFloor {
+	if g.short(prepareFloor) {
 		return errDisk
 	}
 	s, p, began := g.store, g.profile(), time.Now()
@@ -362,6 +407,7 @@ func (g *preparedGuests) prepare(ctx context.Context, base, key string) error {
 	defer cancel()
 	ctx, stop := g.watchDisk(ctx)
 	defer stop()
+	defer stopReason(ctx, &err)
 	dir, err := os.MkdirTemp(s.config.Directory, runPrefix+"*")
 	if err != nil {
 		return errSandbox
@@ -374,7 +420,7 @@ func (g *preparedGuests) prepare(ctx context.Context, base, key string) error {
 	name := g.name(prepareScope)
 	g.remove(ctx, name)
 	defer g.cleanup(ctx, name, g.remove)
-	if err := g.create(ctx, name, prepareScope, s.image, "bridge", life); err != nil {
+	if err := g.create(ctx, name, prepareScope, s.image, p.network(), life); err != nil {
 		return err
 	}
 	if err := g.script(ctx, name, nil, nil, guestInit, append([]string{checkoutURL(s.config.Repository)}, p.Exclude...)...); err != nil {
@@ -484,7 +530,8 @@ func (g *preparedGuests) status(ctx context.Context, base string) *preparedStatu
 
 // tidy removes what no draft needs: the containers of drafts that ended or
 // have rested for a day, all but the newest few, and the images that a newer
-// one replaced. A running command keeps it out until the next minute.
+// one replaced. When the disk gets full, every container goes, as its draft can
+// have another one. A running command keeps tidy out until the next minute.
 func (g *preparedGuests) tidy(ctx context.Context) {
 	if g == nil {
 		return
@@ -528,12 +575,12 @@ func (g *preparedGuests) tidy(ctx context.Context) {
 		}
 	}
 	slices.SortStableFunc(guests, func(a, b guestContainer) int { return b.used.Compare(a.used) })
-	kept, now := 0, g.store.now()
+	kept, now, full := 0, g.store.now(), g.short(prepareFloor)
 	for _, c := range guests {
 		if c.scope == prepareScope {
 			continue
 		}
-		if drafts[c.scope] != "" && now.Sub(c.used) < guestIdle && kept < maxGuests && staying[c.image] {
+		if drafts[c.scope] != "" && !full && now.Sub(c.used) < guestIdle && kept < maxGuests && staying[c.image] {
 			kept++
 			continue
 		}
@@ -579,7 +626,7 @@ func (g *preparedGuests) watchDisk(ctx context.Context) (context.Context, contex
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-				if free, err := g.free(); err == nil && free < guestFloor {
+				if g.short(guestFloor) {
 					cancel(errDisk)
 					return
 				}
@@ -587,4 +634,12 @@ func (g *preparedGuests) watchDisk(ctx context.Context) (context.Context, contex
 		}
 	}()
 	return ctx, func() { cancel(context.Canceled) }
+}
+
+// stopReason replaces the error of a step that was stopped with the reason for
+// it. The step itself only knows that it did not finish.
+func stopReason(ctx context.Context, err *error) {
+	if *err != nil && ctx.Err() != nil {
+		*err = context.Cause(ctx)
+	}
 }
