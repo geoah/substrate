@@ -429,11 +429,11 @@ func (l *agentLoop) measureContext(request []llm.Message, usage *llm.Usage) {
 
 const omittedReadResult = `{"compacted":true,"note":"Older read result omitted to fit context. Request a narrower read if needed."}`
 
-// A search can load several large schemas for the next request. The last
-// prompt count already includes the old cards. A changed selection always
-// publishes a new slice, so unchanged cards need no serialization.
+// load_tools can bring several large schemas into the next request. The last
+// prompt count already includes the old cards, and unchanged ones need no
+// serialization.
 func (p *toolPressure) cardDelta(cards []llm.Tool) int {
-	if len(cards) == len(p.cards) && (len(cards) == 0 || &cards[0] == &p.cards[0]) {
+	if sameCards(cards, p.cards) {
 		return 0
 	}
 	before := p.cardTokens
@@ -452,7 +452,7 @@ func (l *agentLoop) fitToolResults(messages []llm.Message) []llm.Message {
 		return messages
 	}
 	p := &l.pressure
-	size := p.prompt + messagesTokens(messages[p.sent:]) + p.cardDelta(l.defs)
+	size := p.prompt + messagesTokens(messages[p.sent:]) + p.cardDelta(l.cards())
 	if p.sent == 0 {
 		size += (len(l.system()) + 3) / 4
 	}
@@ -504,16 +504,6 @@ func (l *agentLoop) omitOlderReads(messages []llm.Message, keep int) bool {
 // read with a handle the model must keep.
 func (l *agentLoop) removableRead(i int, name string) bool {
 	t, ok := l.byName[name]
-	if !ok && l.mcpSearch != nil {
-		// A later search can unload a read before the window fills.
-		// Its wire name still identifies it in this run's catalog.
-		for _, candidate := range l.mcpSearch.catalog {
-			if candidate.wireName == name {
-				t, ok = agentTool{mcp: candidate}, true
-				break
-			}
-		}
-	}
 	if !ok {
 		return false
 	}
@@ -528,7 +518,7 @@ func (l *agentLoop) removableRead(i int, name string) bool {
 	case t.mcp != nil:
 		return t.mcp.effect == vocabulary.FunctionEffectRead && t.mcp.approval != vocabulary.FunctionApprovalRequired
 	case t.builtin != "":
-		return isReadBuiltin(t.builtin) || t.builtin == mcpSearchBuiltin || t.builtin == mcpEvidenceBuiltin
+		return isReadBuiltin(t.builtin) || t.builtin == mcpEvidenceBuiltin
 	default:
 		return t.fn != nil && !t.fn.RequiresApproval() && !t.runsInBackground(l.ag) && l.toolConcurrentSafe(name)
 	}

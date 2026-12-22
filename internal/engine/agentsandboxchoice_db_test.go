@@ -467,9 +467,9 @@ func TestSandboxChoiceSaysWhenItsListIsCut(t *testing.T) {
 	}
 }
 
-// What a search loaded before the choice stays callable after it, beside the
+// A tool loaded before the choice stays callable after it, beside the
 // sandbox's own tools.
-func TestSandboxChoiceKeepsSearchedTools(t *testing.T) {
+func TestSandboxChoiceKeepsLoadedTools(t *testing.T) {
 	fake := newFakeLLM(t)
 	ds := setupSessionSandboxes(t, fake)
 	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
@@ -502,8 +502,19 @@ func TestSandboxChoiceKeepsSearchedTools(t *testing.T) {
 	if _, err := ds.RefreshMCPServer(ctx, substrate.ActorPerson, "library"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
+		vocabulary.PackageManifest(otherPackage, 0),
+		vocabulary.BundleManifest(otherPackage, map[string]any{"description": "a bundle offering one function", "installs": []any{otherPackage + "/ping"}}),
+		vocabulary.FunctionManifest(otherPackage, "ping", map[string]any{
+			"description": "answers", "runtime": vocabulary.RuntimePython, "effect": vocabulary.FunctionEffectRead,
+			"offer": map[string]any{"agents": true}, "source": "def main(input, host):\n    return {\"output\": {}}\n",
+		}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mustPatchInternal(t, ds, kindAgent, leadAgent, map[string]any{"toolsFrom": []any{map[string]any{"functions": "*"}, map[string]any{"mcp": "*"}}})
 	fake.script(leadModel,
-		fakeTurn{calls: []fakeCall{{mcpSearchBuiltin, `{"query":"shelf_07"}`}}},
+		fakeTurn{calls: []fakeCall{{loadToolsBuiltin, `{"names":["mcp_library_shelf_07"]}`}}},
 		chooseTurn("env-a"),
 		fakeTurn{calls: []fakeCall{{"mcp_library_shelf_07", `{}`}, {envATool, `{}`}}},
 		fakeTurn{content: "Done."})
@@ -511,14 +522,11 @@ func TestSandboxChoiceKeepsSearchedTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqs := fake.requestsOf(leadModel)
-	names := toolNamesSent(t, reqs[2])
-	for _, want := range []string{"mcp_library_shelf_07", envATool, mcpSearchBuiltin} {
-		if !slices.Contains(names, want) {
-			t.Fatalf("missing %s after the choice: %v", want, names)
-		}
+	if got, want := toolNamesSent(t, reqs[1]), []string{"threadtask", "child", "other_ping", envATool, envBTool, loadToolsBuiltin, chooseSandboxBuiltin, "mcp_library_shelf_07"}; !slices.Equal(got, want) {
+		t.Fatalf("tools before the choice: %v, want %v", got, want)
 	}
-	if slices.Contains(names, envBTool) || slices.Contains(names, chooseSandboxBuiltin) {
-		t.Fatalf("tools after the choice: %v", names)
+	if got, want := toolNamesSent(t, reqs[2]), []string{"threadtask", "child", "other_ping", envATool, loadToolsBuiltin, "mcp_library_shelf_07"}; !slices.Equal(got, want) {
+		t.Fatalf("tools after the choice: %v, want %v", got, want)
 	}
 	books, env := toolAnswers(reqs[3], "mcp_library_shelf_07"), toolAnswers(reqs[3], envATool)
 	if len(books) != 1 || !strings.Contains(books[0], `{\"books\":7}`) || len(env) != 1 || !strings.Contains(env[0], `{\"env\":\"A\"}`) {

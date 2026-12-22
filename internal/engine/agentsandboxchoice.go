@@ -338,42 +338,27 @@ func (l *agentLoop) publishSandboxChoice(ctx context.Context) error {
 		return nil
 	}
 	l.sandboxChosen = false
-	var kept []*resolvedMCPTool
-	if l.mcpSearch != nil {
-		kept = slices.DeleteFunc(slices.Clone(l.mcpSearch.selected), func(t *resolvedMCPTool) bool { return t.sandbox })
-		l.mcpSearch = nil
-	}
 	l.byName = maps.Clone(l.byName)
+	offered := map[string]bool{}
+	for _, o := range l.offers {
+		offered[o.def.Name] = true
+	}
+	replaced := func(t agentTool) bool {
+		return t.mcp != nil || t.builtin == loadToolsBuiltin || t.builtin == chooseSandboxBuiltin
+	}
+	// The functions' cards are placed again too. They share their room with the
+	// connected servers' cards, and a server that now has to wait beside the
+	// sandbox leaves its part to them.
 	l.defs = slices.DeleteFunc(slices.Clone(l.defs), func(def llm.Tool) bool {
-		t := l.byName[def.Name]
-		if t.mcp == nil && t.builtin != mcpSearchBuiltin && t.builtin != chooseSandboxBuiltin {
-			return false
-		}
-		delete(l.byName, def.Name)
-		return true
+		return offered[def.Name] || replaced(l.byName[def.Name])
 	})
+	maps.DeleteFunc(l.byName, func(_ string, t agentTool) bool { return replaced(t) })
+	l.offers = slices.DeleteFunc(slices.Clone(l.offers), func(o toolOffer) bool { return o.tool.mcp != nil })
 	if err := l.addMCPTools(ctx); err != nil {
 		return err
 	}
-	if l.mcpSearch != nil {
-		l.mcpSearch.keep(kept)
-	}
+	l.placeOffers()
 	l.sandboxLimits()
 	l.composeSystemPrompt()
 	return nil
-}
-
-// keep carries the tools an earlier search loaded into a rebuilt catalog, as
-// many as fit beside what is already selected.
-func (s *mcpToolSearch) keep(tools []*resolvedMCPTool) {
-	for _, old := range tools {
-		i := slices.IndexFunc(s.catalog, func(t *resolvedMCPTool) bool {
-			return t.serverID == old.serverID && t.remoteName == old.remoteName
-		})
-		if i < 0 || len(s.selected) >= vocabulary.MaxAgentMCPTools || slices.Contains(s.selected, s.catalog[i]) {
-			continue
-		}
-		s.selected = append(s.selected, s.catalog[i])
-		s.dirty = true
-	}
 }

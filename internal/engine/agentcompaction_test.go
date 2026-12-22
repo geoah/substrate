@@ -582,15 +582,15 @@ func TestCompactionCountsNewToolDefinitions(t *testing.T) {
 	messages := []llm.Message{
 		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "a", Name: "query"}}},
 		{Role: llm.RoleTool, ToolCallID: "a", ToolName: "query", Content: strings.Repeat("x", 300)},
-		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "b", Name: "search_mcp_tools"}}},
-		{Role: llm.RoleTool, ToolCallID: "b", ToolName: "search_mcp_tools", Content: "results"},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "b", Name: loadToolsBuiltin}}},
+		{Role: llm.RoleTool, ToolCallID: "b", ToolName: loadToolsBuiltin, Content: "loaded"},
 	}
 	l.measureContext(l.fitToolResults(messages[:2]), &llm.Usage{PromptTokens: 600})
 	if l.fitToolResults(messages)[1].Content == omittedReadResult {
 		t.Fatal("counted tool cards already included in the measured context twice")
 	}
-	l.defs = []llm.Tool{{Name: "search", Description: strings.Repeat("x", 2400)}}
+	l.waiting = &waitingTools{cards: append(slices.Clone(l.defs), llm.Tool{Name: "late", Description: strings.Repeat("x", 1200)})}
 	if l.fitToolResults(messages)[1].Content != omittedReadResult {
-		t.Fatal("ignored larger cards published after tool search")
+		t.Fatal("ignored the card a load brought into the next request")
 	}
 }

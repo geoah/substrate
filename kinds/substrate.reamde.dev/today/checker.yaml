@@ -323,8 +323,8 @@ data:
     writes:
       - substrate.reamde.dev/today/advice
   budgets:
-    maxTurns: 8
-    maxToolCalls: 24
+    maxTurns: 9
+    maxToolCalls: 25
     maxParallelTools: 6
     deadlineSeconds: 300
     spendCentsPerDay: 150

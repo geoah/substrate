@@ -417,9 +417,10 @@ func (ds *dataset) mcpHTTPClient() *http.Client {
 	return nil
 }
 
-// Assign names over the entire permitted catalog before paging it. Two
-// similar names must always identify the same servers within a run, even if
-// the model loads them in the opposite order.
+// addMCPTools takes the connected servers' tools the agent may use. Names are
+// assigned over the entire permitted catalog, whichever of the cards then
+// wait: two similar names must always identify the same servers within a run,
+// even if the model loads them in the opposite order.
 func (l *agentLoop) addMCPTools(ctx context.Context) error {
 	if len(l.ag.MCPFrom) == 0 {
 		return nil
@@ -441,8 +442,6 @@ func (l *agentLoop) addMCPTools(ctx context.Context) error {
 		taken[name] = true
 	}
 	access := &connectionCatalog{grants: make(map[bool][]*erow)}
-	var catalog []*resolvedMCPTool
-	var prefixes []string
 	for _, row := range rows {
 		if !mcpServerEnabled(row) || propString(row, "status") != mcpStatusConnected {
 			continue
@@ -470,16 +469,8 @@ func (l *agentLoop) addMCPTools(ctx context.Context) error {
 			}
 			tool.wireName = uniqueMCPToolName(server.prefix, rt.Name, taken)
 			taken[tool.wireName] = true
-			catalog = append(catalog, tool)
-			if len(prefixes) == 0 || prefixes[len(prefixes)-1] != server.prefix {
-				prefixes = append(prefixes, server.prefix)
-			}
+			l.takeOffer(remoteOffer(tool, server.names(rt)))
 		}
-	}
-	if len(catalog) > vocabulary.MaxAgentMCPTools {
-		l.addMCPSearch(catalog, prefixes, taken)
-	} else {
-		l.mountMCPTools(catalog)
 	}
 	return nil
 }
@@ -501,6 +492,18 @@ func mcpServerForAgent(row *erow, ag *vocabulary.Agent) agentMCPServer {
 		}
 	}
 	return s
+}
+
+// names says whether an entry that admits a tool asks for it, or for this
+// server, by name. An entry reaches a server through a pattern otherwise.
+func (s agentMCPServer) names(rt mcp.RemoteTool) bool {
+	return slices.ContainsFunc(s.entries, func(entry vocabulary.MCPToolsFrom) bool {
+		if len(entry.Tools) > 0 && !slices.Contains(entry.Tools, rt.Name) || len(entry.Tools) == 0 && strings.Contains(entry.MCP, "*") {
+			return false
+		}
+		ok, _, _ := s.permits(rt, entry.Effect)
+		return ok
+	})
 }
 
 // Discovery, a direct call and an approval must all find an allowing entry.

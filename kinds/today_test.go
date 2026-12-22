@@ -50,14 +50,17 @@ func TestTheTodayAgentsHoldOnlyTheirTools(t *testing.T) {
 		todayRef + "/preparer": {
 			tools:  []string{todayRef + "/gather", todayRef + "/admit"},
 			writes: []string{todayRef + "/dossier"},
-			turns:  6, toolCalls: 6, deadlineSeconds: 180, centsPerDay: 150,
+			// One turn and one call more since version 19: a connected server
+			// with many tools waits until its reader loads them.
+			turns: 7, toolCalls: 7, deadlineSeconds: 180, centsPerDay: 150,
 		},
 		todayRef + "/checker": {
 			tools:  []string{todayRef + "/evidence", todayRef + "/advise"},
 			writes: []string{todayRef + "/advice"},
 			// The deadline is longer since version 8: one advise call carries
-			// a question and facts beside its verdict.
-			turns: 8, toolCalls: 24, deadlineSeconds: 300, centsPerDay: 150,
+			// a question and facts beside its verdict. The turn and the call
+			// that load a waiting server's tools came with version 19.
+			turns: 9, toolCalls: 25, deadlineSeconds: 300, centsPerDay: 150,
 		},
 		todayRef + "/urgentchecker": {
 			tools:  []string{coreQueryRef, coreWriteRef},
@@ -562,8 +565,9 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	// version 16 prefers Beam-1.0-501B-A23B in today agents and prepares solo Ashby interview invites.
 	// Version 17 checks deployment and review evidence against the requested change.
 	// Version 18 counts a suggestion's quiet days from when it comes back, and hands on every wording of a correction before repeats.
-	if version != 18 {
-		t.Errorf("the today package is at version %v, want 18", version)
+	// Version 19 gives preparer and checker one more turn and call, to load the tools of a connected server that waits.
+	if version != 19 {
+		t.Errorf("the today package is at version %v, want 19", version)
 	}
 	property := func(kind, name string) map[string]any {
 		t.Helper()

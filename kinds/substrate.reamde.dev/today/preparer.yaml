@@ -129,7 +129,7 @@ data:
     writes:
       - substrate.reamde.dev/today/dossier
   budgets:
-    maxTurns: 6
-    maxToolCalls: 6
+    maxTurns: 7
+    maxToolCalls: 7
     deadlineSeconds: 180
     spendCentsPerDay: 150

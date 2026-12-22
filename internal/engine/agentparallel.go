@@ -105,9 +105,9 @@ func isReadBuiltin(builtin string) bool {
 	return builtin == vocabulary.AgentToolQuery || builtin == vocabulary.AgentToolNeighborhood
 }
 
-// toolConcurrentSafe is `query`; a function whose permissions grant no
-// effect, no mutation and no call that could carry one, and whose declared
-// effect is read (or undeclared, without egress); and a sub-agent
+// toolConcurrentSafe is `query`; load_tools; a function whose permissions
+// grant no effect, no mutation and no call that could carry one, and whose
+// declared effect is read (or undeclared, without egress); and a sub-agent
 // whose effective emit is empty, which no tool below it can widen. `write`,
 // `propose` and `ask` write, and run in order. A name the agent does not
 // carry answers an error and touches nothing.
@@ -121,7 +121,7 @@ func (l *agentLoop) toolConcurrentSafe(name string) bool {
 		return true
 	}
 	switch {
-	case isReadBuiltin(tool.builtin):
+	case isReadBuiltin(tool.builtin), tool.builtin == loadToolsBuiltin:
 		return true
 	case tool.builtin != "":
 		return false
@@ -273,6 +273,10 @@ func (l *agentLoop) prepareCall(c *toolRun, pending int) {
 	tool, ok := l.byName[c.call.Name]
 	if !ok {
 		settle(toolError("unknown tool: " + c.call.Name))
+		return
+	}
+	if l.waiting.withheld(c.call.Name) {
+		settle(toolError(fmt.Sprintf("%s waits until you load it. Call %s with its name, read its card, and call it on your next turn", c.call.Name, l.waiting.name)))
 		return
 	}
 	c.tool = tool

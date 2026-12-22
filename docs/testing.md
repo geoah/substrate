@@ -699,7 +699,9 @@ SUBSTRATE_TEST_ANTHROPIC_MODEL=claude-3-5-haiku-latest mise run test:llm
 Both halves honor the same two variables. The one case that needs adaptive
 thinking, the replayed tool exchange with thinking on, asks
 `claude-haiku-5-5`, re-pointed by `SUBSTRATE_TEST_ANTHROPIC_THINKING_MODEL`,
-and runs only against Anthropic's own endpoint.
+and runs only against Anthropic's own endpoint. So does the case of a card
+that a tool result loads, because the adapter sends a card that way nowhere
+else.
 
 ### The endpoints
 

@@ -107,6 +107,7 @@ var liveCases = map[string]func(*testing.T){
 	"TestLiveStreaming":                               TestLiveStreaming,
 	"TestLiveAnthropicConsecutiveUserTurns":           TestLiveAnthropicConsecutiveUserTurns,
 	"TestLiveAnthropicReadsTheRunsPrefixFromTheCache": TestLiveAnthropicReadsTheRunsPrefixFromTheCache,
+	"TestLiveAnthropicCallsALoadedTool":               TestLiveAnthropicCallsALoadedTool,
 	"TestLiveOpenAIAcceptsThePromptCacheKey":          TestLiveOpenAIAcceptsThePromptCacheKey,
 	"TestLiveReplayedToolExchange":                    TestLiveReplayedToolExchange,
 }

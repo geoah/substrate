@@ -833,10 +833,14 @@ type agentLoop struct {
 	// agent's declared emit alone.
 	emit []string
 
-	defs      []llm.Tool
-	byName    map[string]agentTool
-	mcpSearch *mcpToolSearch
-	evidence  *mcpEvidence
+	defs   []llm.Tool
+	byName map[string]agentTool
+	// offers are the tools the run takes from packages and connected servers,
+	// and waiting those of them whose cards wait, nil where none does
+	// (agenttoolcards.go).
+	offers   []toolOffer
+	waiting  *waitingTools
+	evidence *mcpEvidence
 	// sandboxChosen is set once this run bound its conversation to a sandbox
 	// and until the sandbox's tools replaced the cards (agentsandboxchoice.go).
 	sandboxChosen bool
@@ -1289,6 +1293,7 @@ loop:
 		l.turns++
 		var lastTurn bool
 		messages, lastTurn = l.warnBudget(lctx, messages, final || answerOnly)
+		l.markLoaded(messages)
 		request := l.fitToolResults(messages)
 		req := l.turnRequest(request, answerOnly || lastTurn)
 		res, err := l.complete(lctx, req)
@@ -1516,7 +1521,6 @@ loop:
 			// of its tools: the next run builds them from the stored choice.
 			return nil, l.failWrite(ctx, err)
 		}
-		l.publishMCPSelection()
 		l.publishEvidenceReader()
 		// Jobs that finished meanwhile follow the batch's results.
 		messages = l.deliverJobs(messages)
@@ -2812,6 +2816,7 @@ func (l *agentLoop) buildTools(ctx context.Context) error {
 	if err := l.addMCPTools(ctx); err != nil {
 		return err
 	}
+	l.placeOffers()
 	if err := l.addSandboxChoice(ctx); err != nil {
 		return err
 	}
@@ -3063,8 +3068,8 @@ func (l *agentLoop) dispatch(ctx context.Context, c *toolRun) (string, bool) {
 		return l.dispatchThreadTask(ctx, tool.fn, args)
 	case tool.builtin == vocabulary.AgentToolSchedule:
 		return l.dispatchSchedule(ctx, c, args)
-	case tool.builtin == mcpSearchBuiltin:
-		return l.mcpSearch.search(args)
+	case tool.builtin == loadToolsBuiltin:
+		return l.loadTools(args)
 	case tool.builtin == chooseSandboxBuiltin:
 		return l.chooseSandbox(ctx, args)
 	case tool.builtin == mcpEvidenceBuiltin:
@@ -4250,10 +4255,16 @@ func (l *agentLoop) system() string { return l.systemPrompt }
 
 // composeSystemPrompt lays the system prompt out once the thread is open:
 // what moves least first, so a provider's cached prefix covers the most. The
-// agent's prompt, the kinds list, the engine's guidance, the pinned context
-// the thread keeps, then the engine's suffix for a run whose reply it parses.
+// agent's prompt, the kinds list, the tools it can load, the engine's
+// guidance, the pinned context the thread keeps, then the engine's suffix for
+// a run whose reply it parses.
 func (l *agentLoop) composeSystemPrompt() {
-	l.systemPrompt = composeSystem(l.ag.Prompt, l.catalogue, l.guidance(), l.pinnedBlock, l.in.systemSuffix)
+	waiting := ""
+	if l.in.autonomy != autonomyPlan {
+		// A run that only plans is not sent the tool that loads them.
+		waiting = l.waiting.list()
+	}
+	l.systemPrompt = composeSystem(l.ag.Prompt, l.catalogue, waiting, l.guidance(), l.pinnedBlock, l.in.systemSuffix)
 }
 
 // cache is what every turn of the run asks the provider to keep: the tool
@@ -4348,7 +4359,7 @@ func (l *agentLoop) warnBudget(ctx context.Context, messages []llm.Message, boun
 func (l *agentLoop) turnRequest(messages []llm.Message, withoutTools bool) llm.Request {
 	req := llm.Request{
 		Model: l.model, System: l.system(), Messages: messages,
-		Tools: l.defs, Params: l.params, Cache: l.cache(), DisableTools: withoutTools,
+		Tools: l.cards(), Params: l.params, Cache: l.cache(), DisableTools: withoutTools,
 	}
 	if l.in.autonomy == autonomyPlan {
 		req.System += "\nPlan only. Read relevant records and maintain a conversation plan. Do not execute, delegate or mark proposed actions done. Wait for the owner to switch to execution."

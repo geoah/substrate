@@ -236,7 +236,10 @@ func TestMCPServerRefreshAndApprovalDBFlow(t *testing.T) {
 	}
 }
 
-func TestMCPSearchAndApproveBeyondFirstPageDB(t *testing.T) {
+// A server with more tools than a request carries waits whole, although the
+// agent names it. Its tools are loaded by name, called on the next turn, and
+// keep their review.
+func TestLoadedRemoteToolsKeepTheirReviewDB(t *testing.T) {
 	ds, fake, createCalls := provisionMCPAgent(t)
 	ctx := context.Background()
 	ref := eref{Kind: vocabulary.KindLLMMCPServer, ID: "demo"}
@@ -257,7 +260,7 @@ func TestMCPSearchAndApproveBeyondFirstPageDB(t *testing.T) {
 	}})
 	fake.script("mcp",
 		fakeTurn{calls: []fakeCall{
-			{name: mcpSearchBuiltin, args: `{"query":"Demo issue"}`},
+			{name: loadToolsBuiltin, args: `{"names":["mcp_demo_create_issue","mcp_demo_list_issues"]}`},
 			{name: "mcp_demo_list_issues", args: `{}`},
 		}},
 		fakeTurn{calls: []fakeCall{
@@ -275,12 +278,16 @@ func TestMCPSearchAndApproveBeyondFirstPageDB(t *testing.T) {
 	if res.Status != threadOK || len(reqs) != 3 {
 		t.Fatalf("agent = %+v, got %d requests", res, len(reqs))
 	}
-	if got := toolNamesSent(t, reqs[0]); !slices.Equal(got, []string{"threadtask", mcpSearchBuiltin}) {
+	if got := toolNamesSent(t, reqs[0]); !slices.Equal(got, []string{"threadtask", loadToolsBuiltin}) {
 		t.Fatalf("initial tools = %v", got)
 	}
-	want := []string{"threadtask", mcpSearchBuiltin, "mcp_demo_create_issue", "mcp_demo_list_issues"}
+	if system := systemOf(t, reqs[0]); !strings.Contains(system, "\nConnected server \"Demo MCP\"\n- mcp_demo_a00\n") || !strings.Contains(system, "\n- mcp_demo_create_issue: Create an issue\n- mcp_demo_list_issues: List open issues\n") ||
+		strings.Contains(system, "forbidden_issue") {
+		t.Fatalf("the system prompt = %s", system)
+	}
+	want := []string{"threadtask", loadToolsBuiltin, "mcp_demo_create_issue", "mcp_demo_list_issues"}
 	if got := toolNamesSent(t, reqs[1]); !slices.Equal(got, want) {
-		t.Fatalf("tools after search = %v, want %v", got, want)
+		t.Fatalf("tools after the load = %v, want %v", got, want)
 	}
 	cards := objectRows(reqs[1]["tools"])
 	create, _ := cards[2]["function"].(map[string]any)
@@ -289,7 +296,7 @@ func TestMCPSearchAndApproveBeyondFirstPageDB(t *testing.T) {
 	if props["title"] == nil {
 		t.Fatalf("missing typed arguments in %v", create)
 	}
-	for i, want := range []string{"unknown tool: mcp_demo_list_issues", "ran list_issues token=[redacted]"} {
+	for i, want := range []string{"mcp_demo_list_issues waits until you load it", "ran list_issues token=[redacted]"} {
 		transcript := toolJSON(reqs[i+1]["messages"])
 		if !strings.Contains(transcript, want) || strings.Contains(transcript, "forbidden_issue") {
 			t.Fatalf("request %d transcript = %s", i+1, transcript)
@@ -302,13 +309,13 @@ func TestMCPSearchAndApproveBeyondFirstPageDB(t *testing.T) {
 	if err := decideApproval(t, ds, substrate.ActorPerson, held[0].ID, approvalApproved); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "approved search result", func() bool {
+	waitFor(t, "approved result", func() bool {
 		_, props := threadStatusOf(t, ds, res.Thread)
 		return props[propThreadLastReply] == "Issue created."
 	})
 	reqs = fake.requestsOf("mcp")
-	if got := toolNamesSent(t, reqs[len(reqs)-1]); !slices.Equal(got, []string{"threadtask", mcpSearchBuiltin}) || createCalls.Load() != 1 {
-		t.Fatalf("resumed with tools %v, writes = %d", got, createCalls.Load())
+	if got := toolNamesSent(t, reqs[len(reqs)-1]); !slices.Equal(got, want) || createCalls.Load() != 1 {
+		t.Fatalf("resumed with tools %v, writes = %d, want the loaded ones still", got, createCalls.Load())
 	}
 }
 

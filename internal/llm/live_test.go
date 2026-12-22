@@ -409,6 +409,40 @@ func TestLiveAnthropicReadsTheRunsPrefixFromTheCache(t *testing.T) {
 	}
 }
 
+func TestLiveAnthropicCallsALoadedTool(t *testing.T) {
+	// A card that a tool result loads reaches the model there: it calls the
+	// tool with the arguments that only the card names. Only on Anthropic's
+	// own endpoint, the one place the adapter sends a card so.
+	if os.Getenv(liveAnthropicBaseURLEnv) != "" {
+		t.Skipf("the loaded card runs against Anthropic's own endpoint; %s is set", liveAnthropicBaseURLEnv)
+	}
+	client, model := liveAnthropic.client(t)
+	loader := Tool{Name: "load_tools", Description: "Loads tools by name.", Parameters: map[string]any{
+		"type": "object", "properties": map[string]any{"names": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}},
+	}}
+	add := liveAddTool()
+	add.Deferred = true
+	res, err := client.Complete(liveContext(t), Request{
+		Model:  model,
+		System: "You are a calculator. Use the tools you are given.",
+		Messages: []Message{
+			{Role: RoleUser, Content: "Load the add tool, then use it to add 2 and 3."},
+			{Role: RoleAssistant, ToolCalls: []ToolCall{{ID: "toolu_load", Name: loader.Name, Arguments: `{"names":["add"]}`}}},
+			{Role: RoleTool, ToolCallID: "toolu_load", ToolName: loader.Name, Content: `{"loaded":["add"],"note":"You can call these now."}`, Loads: []string{"add"}},
+		},
+		Tools:  []Tool{loader, add},
+		Params: Params{MaxTokens: liveMaxTokens},
+		Cache:  &Cache{TTL: CacheTTL5m},
+	}, nil)
+	if err != nil {
+		t.Fatalf("a request with a loaded card: %v", err)
+	}
+	if len(res.ToolCalls) != 1 || res.ToolCalls[0].Name != "add" ||
+		!strings.Contains(res.ToolCalls[0].Arguments, `"a"`) || !strings.Contains(res.ToolCalls[0].Arguments, `"b"`) {
+		t.Fatalf("calls = %+v, content %q", res.ToolCalls, res.Content)
+	}
+}
+
 func TestLiveOpenAIAcceptsThePromptCacheKey(t *testing.T) {
 	// prompt_cache_key is sent only where a row opts in; OpenAI's own
 	// endpoint, which the seeded row names, must take it.
