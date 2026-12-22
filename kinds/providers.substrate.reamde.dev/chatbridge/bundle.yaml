@@ -13,7 +13,7 @@
 # Signal chat are one kind because the bridge's contract makes them one
 # shape; the network is a property, never a name prefix.
 #
-# WHAT ONLY THE OWNER WRITES. An account's settings are `writer: owner`, so no
+# WHAT ONLY THE OWNER WRITES. An account's settings are `writer: person`, so no
 # app token, function or agent writes them, and an action's `allowNewChat` and
 # `cancelRequestedAt` the same. Every agent write of a `chataction` is held for
 # the owner by the shipped `chatbridge-agent-actions` policy (policies.yaml,
@@ -23,7 +23,7 @@
 # 0166), so how a chat and an account read is the record views this package
 # ships (views.yaml).
 #
-# Install:   substratectl install providers.substrate.reamde.dev/chatbridge,
+# Install:   substratectl add providers.substrate.reamde.dev/chatbridge,
 #            or approve the chat bridge's authorization request, which also
 #            keys and turns on its webhook.
 # ---- the owned package ----------------------------------------------------
@@ -33,6 +33,8 @@ metadata:
 data:
   authority: providers.substrate.reamde.dev
   package: chatbridge
+  # `writer:` naming types of actor is dialect 5 (decision record 0290).
+  dialect: 5
   # 1: the seven kinds, `chatevents` on the `chatbridge-events` webhook, the
   # six agent tools and the gate policy that holds their writes (decision
   # records 0250, 0251 and 0252).
@@ -176,24 +178,24 @@ data:
     instanceId:
       type: string
       required: true
-      writer: connector
+      writer: [function, agent]
       displayName: Instance ID
       description: the id the bridge minted when its store was created; a
         bridge that lost its store starts again under a new one
     instanceName:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: Name
       description: the name the bridge was given where it runs
     version:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: Build
       description: the bridge build that last said hello
     networks:
       type: object
       repeated: true
-      writer: connector
+      writer: [function, agent]
       displayName: Networks
       description: the networks this bridge can sign in to
       fields:
@@ -205,24 +207,24 @@ data:
           description: the network's name for a person, such as WhatsApp
     appliedSeq:
       type: int
-      writer: connector
+      writer: [function, agent]
       displayName: Applied through
       description: the sequence number of the last event applied; the bridge
         sends its next batch once this reaches the last one it sent
     skippedEvents:
       type: int
-      writer: connector
+      writer: [function, agent]
       displayName: Skipped events
       description: how many events were skipped because this package could
         not apply them
     lastSkipped:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: Last skipped
       description: the last skipped event and why
     lastSeenAt:
       type: datetime
-      writer: connector
+      writer: [function, agent]
       displayName: Last delivery
       description: when a delivery from this bridge last arrived, written
         at most every five minutes
@@ -254,49 +256,49 @@ data:
     network:
       type: string
       required: true
-      writer: connector
+      writer: [function, agent]
       displayName: Network
       description: the network's id in the bridge's events, such as whatsapp
     loginId:
       type: string
       required: true
-      writer: connector
+      writer: [function, agent]
       displayName: Login ID
       description: the bridge's id for this sign-in, which the ids of every
         row it brought in are composed from
     instance:
       type: reference
       kind: providers.substrate.reamde.dev/chatbridge/instance
-      writer: connector
+      writer: [function, agent]
       displayName: Runs on
       description: the bridge instance that runs this sign-in; absent once
         the bridge signed out and forgot it
     remoteName:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: Name on the network
       description: the name the network shows for you
     handle:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: Handle
       description: your handle on the network, where it has one
     phoneNumber:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: Phone
       description: the number this sign-in is registered to, where the network
         has one
     user:
       type: reference
       kind: providers.substrate.reamde.dev/chatbridge/user
-      writer: connector
+      writer: [function, agent]
       displayName: You
       description: your own person on this network, the sender of what you
         send
     connectionState:
       type: enum
-      writer: connector
+      writer: [function, agent]
       displayName: Connection
       description: the bridge's last report of the connection
       values:
@@ -316,14 +318,14 @@ data:
           label: Error
     connectionMessage:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: Connection message
       description: what the network or the bridge said about the connection,
         in its own words
     warnings:
       type: object
       repeated: true
-      writer: connector
+      writer: [function, agent]
       displayName: Warnings
       description: limits the network put on this account, which stop all
         sending on it while they last
@@ -353,24 +355,24 @@ data:
     # The owner's settings, which the bridge reads and nothing else writes.
     displayName:
       type: string
-      writer: owner
+      writer: person
       displayName: Name
       description: a name for this account, shown wherever it is listed
     syncPaused:
       type: bool
-      writer: owner
+      writer: person
       displayName: Paused
       description: while true the bridge mirrors nothing from this account
         and sends nothing through it
     syncRequestedAt:
       type: datetime
-      writer: owner
+      writer: person
       displayName: Sync requested
       description: stamp it with the current time to have the bridge catch
         this account up now
     downloadMedia:
       type: enum
-      writer: owner
+      writer: person
       displayName: Download media
       description: which files the bridge fetches; small is images and voice
         notes up to 5 MiB, and absent reads as small
@@ -384,20 +386,20 @@ data:
     sendsPerHour:
       type: int
       min: 0
-      writer: owner
+      writer: person
       displayName: Sends per hour
       description: the most messages the bridge sends through this account
         in an hour; absent reads as 30
     sendsPerDay:
       type: int
       min: 0
-      writer: owner
+      writer: person
       displayName: Sends per day
       description: the most messages the bridge sends through this account
         in a day; absent reads as 200
     unlinkRequestedAt:
       type: datetime
-      writer: owner
+      writer: person
       displayName: Unlink requested
       description: stamp it to have the bridge sign out of this account and
         forget it; the chats and messages stay, where deleting the account
@@ -405,61 +407,61 @@ data:
     # The sync trait's connector hands, stamped by chatevents.
     syncState:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: Sync state
       description: "from the connection: ok when connected, running while
         it connects, throttled while it is down for a moment, erroring when
         it needs you"
     syncMessage:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: Sync message
       description: the network's words on the connection, its first warning's
         where it gave one
     lastSyncedAt:
       type: datetime
-      writer: connector
+      writer: [function, agent]
       displayName: Last synced
       description: when a delivery last carried an event of this account,
         written at most every five minutes
     lastSyncStartedAt:
       type: datetime
-      writer: connector
+      writer: [function, agent]
       displayName: Last sync started
       description: "sync trait contract, unwritten: the account syncs as a
         stream, not in runs"
     lastSyncDurationMs:
       type: int
-      writer: connector
+      writer: [function, agent]
       displayName: Last sync duration (ms)
       description: "sync trait contract, unwritten: the account syncs as a
         stream, not in runs"
     syncRequestedAck:
       type: datetime
-      writer: connector
+      writer: [function, agent]
       displayName: Sync request served
       description: equals syncRequestedAt once the bridge reported its history
         complete after the request
     syncProgress:
       type: json
-      writer: connector
+      writer: [function, agent]
       displayName: Sync progress
       description: "{phase, pending} while the bridge is still fetching history;
         cleared when it is complete"
     syncError:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: Sync error
       description: what needs your hand, in the network's words, while the
         connection is signed out, banned or failing; cleared once it connects
     syncErrorAt:
       type: datetime
-      writer: connector
+      writer: [function, agent]
       displayName: Sync error at
       description: when syncError was written; cleared with it
     syncStreams:
       type: json
-      writer: connector
+      writer: [function, agent]
       displayName: Sync streams
       description: "history, as {state, lastAt, pending}: how far back the
         bridge has fetched, and how many chats it has left"
@@ -489,68 +491,68 @@ data:
       kind: providers.substrate.reamde.dev/chatbridge/account
       required: true
       onDelete: cascade
-      writer: connector
+      writer: [function, agent]
       displayName: Account
       description: the sign-in this person was seen through
     network:
       type: string
       required: true
-      writer: connector
+      writer: [function, agent]
       displayName: Network
       description: the network's id in the bridge's events, such as whatsapp
     userId:
       type: string
       required: true
-      writer: connector
+      writer: [function, agent]
       displayName: User ID
       description: the network's id for this person, as the bridge sends it
     fullName:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: Name
       description: the name the network shows for this person
     handle:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: Handle
       description: their handle on the network, where it has one
     phoneNumbers:
       type: string
       repeated: true
-      writer: connector
+      writer: [function, agent]
       displayName: Phones
       description: their numbers, as the network gives them
     emails:
       type: email
       repeated: true
-      writer: connector
+      writer: [function, agent]
       displayName: Emails
       description: their addresses, where the network gives any
     isBot:
       type: bool
-      writer: connector
+      writer: [function, agent]
       displayName: Bot
       description: the network marks this account as automated
     isSelf:
       type: bool
-      writer: connector
+      writer: [function, agent]
       displayName: You
       description: this is your own person on the network
     contactName:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: Contact name
       description: the name you saved them under in the network's address
         book
     isContact:
       type: bool
-      writer: connector
+      writer: [function, agent]
       displayName: In your contacts
       description: they are in your address book on the network
     avatar:
       type: blobref
       mediaTypes: [image/*]
-      writer: connector
+      writer: [function, agent]
       displayName: Avatar
       description: their picture, once the bridge fetched it
 ---
@@ -577,24 +579,24 @@ data:
       kind: providers.substrate.reamde.dev/chatbridge/account
       required: true
       onDelete: cascade
-      writer: connector
+      writer: [function, agent]
       displayName: Account
       description: the sign-in this chat belongs to
     network:
       type: string
       required: true
-      writer: connector
+      writer: [function, agent]
       displayName: Network
       description: the network's id in the bridge's events, such as whatsapp
     chatId:
       type: string
       required: true
-      writer: connector
+      writer: [function, agent]
       displayName: Chat ID
       description: the network's id for this chat, as the bridge sends it
     category:
       type: enum
-      writer: connector
+      writer: [function, agent]
       displayName: Kind of chat
       description: a direct chat with one person, a group, a channel you follow,
         or a space that holds chats
@@ -609,32 +611,32 @@ data:
           label: Space
     chatName:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: Name
       description: the chat's name, where it has one; a direct chat takes
         the other person's
     topic:
       type: text
-      writer: connector
+      writer: [function, agent]
       displayName: Topic
       description: the chat's topic or description, where it has one
     avatar:
       type: blobref
       mediaTypes: [image/*]
-      writer: connector
+      writer: [function, agent]
       displayName: Avatar
       description: the chat's picture, once the bridge fetched it
     otherUser:
       type: reference
       kind: providers.substrate.reamde.dev/chatbridge/user
-      writer: connector
+      writer: [function, agent]
       displayName: With
       description: the other person in a direct chat
     members:
       type: reference
       kind: providers.substrate.reamde.dev/chatbridge/user
       repeated: true
-      writer: connector
+      writer: [function, agent]
       displayName: Members
       description: everyone in the chat or invited to it; someone who left
         or was banned is no longer listed
@@ -659,50 +661,50 @@ data:
               label: Owner
     mutedUntil:
       type: datetime
-      writer: connector
+      writer: [function, agent]
       displayName: Muted until
       description: notifications are off for this chat until then
     archived:
       type: bool
-      writer: connector
+      writer: [function, agent]
       displayName: Archived
       description: you archived this chat
     pinned:
       type: bool
-      writer: connector
+      writer: [function, agent]
       displayName: Pinned
       description: you pinned this chat
     markedUnread:
       type: bool
-      writer: connector
+      writer: [function, agent]
       displayName: Marked unread
       description: you marked this chat unread by hand
     readOnly:
       type: bool
-      writer: connector
+      writer: [function, agent]
       displayName: Read-only
       description: you cannot send here, such as in a channel or a group you
         left
     messageRequest:
       type: bool
-      writer: connector
+      writer: [function, agent]
       displayName: Message request
       description: someone you have not accepted wrote to you here
     disappearAfterSeconds:
       type: int
-      writer: connector
+      writer: [function, agent]
       displayName: Disappearing after (s)
       description: the network removes messages this many seconds after they
         are sent; nothing here acts on it
     parent:
       type: reference
       kind: providers.substrate.reamde.dev/chatbridge/chat
-      writer: connector
+      writer: [function, agent]
       displayName: In
       description: the space this chat belongs to, where the network has spaces
     features:
       type: object
-      writer: connector
+      writer: [function, agent]
       displayName: What the network allows
       description: what the network lets you do in this chat, as the bridge
         reads it; the bridge checks an action against it
@@ -744,19 +746,19 @@ data:
           description: the longest message the network takes, in characters
     lastActivityAt:
       type: datetime
-      writer: connector
+      writer: [function, agent]
       displayName: Last activity
       description: when something last happened here; a page of history never
         moves it back
     readUpTo:
       type: reference
       kind: providers.substrate.reamde.dev/chatbridge/message
-      writer: connector
+      writer: [function, agent]
       displayName: Read up to
       description: the last message you read here, on any of your devices
     sourceSeq:
       type: int
-      writer: connector
+      writer: [function, agent]
       displayName: Event
       description: the sequence number of the bridge event that last changed
         this chat
@@ -787,7 +789,7 @@ data:
       kind: providers.substrate.reamde.dev/chatbridge/account
       required: true
       onDelete: cascade
-      writer: connector
+      writer: [function, agent]
       displayName: Account
       description: the sign-in this message came through
     chat:
@@ -795,35 +797,35 @@ data:
       kind: providers.substrate.reamde.dev/chatbridge/chat
       required: true
       onDelete: cascade
-      writer: connector
+      writer: [function, agent]
       displayName: Chat
       description: the chat this message is in
     network:
       type: string
       required: true
-      writer: connector
+      writer: [function, agent]
       displayName: Network
       description: the network's id in the bridge's events, such as whatsapp
     messageId:
       type: string
       required: true
-      writer: connector
+      writer: [function, agent]
       displayName: Message ID
       description: the network's id for this message, unique within its chat
     sender:
       type: reference
       kind: providers.substrate.reamde.dev/chatbridge/user
-      writer: connector
+      writer: [function, agent]
       displayName: From
       description: who sent it
     fromOwner:
       type: bool
-      writer: connector
+      writer: [function, agent]
       displayName: From you
       description: you sent it, from any of your devices
     content:
       type: enum
-      writer: connector
+      writer: [function, agent]
       displayName: Content
       description: what the message is, such as text, an image or a voice
         note
@@ -855,59 +857,59 @@ data:
     text:
       type: text
       embed: true
-      writer: connector
+      writer: [function, agent]
       displayName: Text
       description: the message's words as markdown, kept when the message
         is deleted
     editedAt:
       type: datetime
-      writer: connector
+      writer: [function, agent]
       displayName: Edited
       description: when it was last edited
     editCount:
       type: int
-      writer: connector
+      writer: [function, agent]
       displayName: Edits
       description: how many times it was edited; a page of history never lowers
         it, so an older copy cannot undo an edit
     replyTo:
       type: reference
       kind: providers.substrate.reamde.dev/chatbridge/message
-      writer: connector
+      writer: [function, agent]
       displayName: In reply to
       description: the message this one replies to
     threadRoot:
       type: reference
       kind: providers.substrate.reamde.dev/chatbridge/message
-      writer: connector
+      writer: [function, agent]
       displayName: Thread
       description: the message that started the thread this one is in
     mentions:
       type: reference
       kind: providers.substrate.reamde.dev/chatbridge/user
       repeated: true
-      writer: connector
+      writer: [function, agent]
       displayName: Mentions
       description: the people it names
     mentionsEveryone:
       type: bool
-      writer: connector
+      writer: [function, agent]
       displayName: Mentions everyone
       description: it names everyone in the chat at once
     forwarded:
       type: bool
-      writer: connector
+      writer: [function, agent]
       displayName: Forwarded
       description: it was forwarded from another chat
     expiresAt:
       type: datetime
-      writer: connector
+      writer: [function, agent]
       displayName: Disappears at
       description: when the network removes it; nothing here acts on it
     reactions:
       type: object
       repeated: true
-      writer: connector
+      writer: [function, agent]
       displayName: Reactions
       description: everyone's reactions, the whole set the bridge holds; an
         object because one person may react more than once
@@ -924,7 +926,7 @@ data:
           description: when they reacted, where the network says
     deleted:
       type: enum
-      writer: connector
+      writer: [function, agent]
       displayName: Deleted
       description: deleted for everyone, or by you on another device; either
         way its text and files stay here
@@ -935,12 +937,12 @@ data:
           label: For you
     deletedAt:
       type: datetime
-      writer: connector
+      writer: [function, agent]
       displayName: Deleted at
       description: when it was deleted
     sendStatus:
       type: enum
-      writer: connector
+      writer: [function, agent]
       displayName: Status
       description: how far one of your messages got
       values:
@@ -954,12 +956,12 @@ data:
           label: Failed
     backfilled:
       type: bool
-      writer: connector
+      writer: [function, agent]
       displayName: From history
       description: it arrived in a page of history, not as it happened
     sourceSeq:
       type: int
-      writer: connector
+      writer: [function, agent]
       displayName: Event
       description: the sequence number of the bridge event that last changed
         this message
@@ -989,18 +991,18 @@ data:
       kind: providers.substrate.reamde.dev/chatbridge/message
       required: true
       onDelete: cascade
-      writer: connector
+      writer: [function, agent]
       displayName: Message
       description: the message this file was sent with
     partId:
       type: string
       required: true
-      writer: connector
+      writer: [function, agent]
       displayName: Part ID
       description: the bridge's id for this part of the message
     content:
       type: enum
-      writer: connector
+      writer: [function, agent]
       displayName: Content
       description: what the file is
       values:
@@ -1018,49 +1020,49 @@ data:
           label: Sticker
     mimeType:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: Media type
       description: the file's media type, such as image/jpeg
     fileName:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: File name
       description: the file's name, where the network gives one
     size:
       type: int
-      writer: connector
+      writer: [function, agent]
       displayName: Size (bytes)
       description: the file's size in bytes
     width:
       type: int
-      writer: connector
+      writer: [function, agent]
       displayName: Width
       description: an image's or a video's width in pixels
     height:
       type: int
-      writer: connector
+      writer: [function, agent]
       displayName: Height
       description: an image's or a video's height in pixels
     durationMs:
       type: int
-      writer: connector
+      writer: [function, agent]
       displayName: Duration (ms)
       description: an audio or video file's length in milliseconds
     caption:
       type: text
-      writer: connector
+      writer: [function, agent]
       displayName: Caption
       description: the words sent with the file, kept when the message is
         deleted
     file:
       type: blobref
       mediaTypes: [image/*, video/*, audio/*, application/*, text/*]
-      writer: connector
+      writer: [function, agent]
       displayName: File
       description: the file's bytes, once the bridge fetched them
     mediaState:
       type: enum
-      writer: connector
+      writer: [function, agent]
       displayName: Fetched
       description: whether the bytes are here, and why not when they are not
       values:
@@ -1165,13 +1167,13 @@ data:
         with none expires an hour after it was written
     allowNewChat:
       type: bool
-      writer: owner
+      writer: person
       displayName: Allow a new chat
       description: you allow a first message to someone who is not a contact
         on the network, which the bridge otherwise refuses
     cancelRequestedAt:
       type: datetime
-      writer: owner
+      writer: person
       displayName: Cancel requested
       description: stamp it to cancel; the bridge cancels the action unless
         it already claimed it
@@ -1209,25 +1211,25 @@ data:
           to: expired
     attempt:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: Attempt
       description: the bridge's id for its attempt; a report from another
         attempt changes nothing
     claimedVersion:
       type: int
-      writer: connector
+      writer: [function, agent]
       displayName: Claimed version
       description: the version of this record the bridge claimed and carried
         out; an edit after the claim is not carried out
     result:
       type: reference
       kind: providers.substrate.reamde.dev/chatbridge/message
-      writer: connector
+      writer: [function, agent]
       displayName: Result
       description: the message the action sent or changed
     errorCode:
       type: enum
-      writer: connector
+      writer: [function, agent]
       displayName: Error
       description: why the action failed, expired or was cancelled
       values:
@@ -1251,7 +1253,7 @@ data:
           label: Invalid
     errorMessage:
       type: string
-      writer: connector
+      writer: [function, agent]
       displayName: Error message
       description: the network's or the bridge's own words for the error
 ---

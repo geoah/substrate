@@ -34,11 +34,11 @@ writer, the webhook function.
 **One record per action.** Send, react, remove a reaction, edit, delete and
 mark read are each a `chataction`. Its request properties are whoever writes
 it; `allowNewChat` (a first message to a stranger) and `cancelRequestedAt`
-are `writer: owner`, as are the account's settings the bridge obeys
+are `writer: person`, as are the account's settings the bridge obeys
 (`syncPaused`, `downloadMedia`, the send limits, `unlinkRequestedAt`): only
 the owner's unscoped hand writes them, never an app token, a function or an
 agent. The outcome (`attempt`, `claimedVersion`, `result`, the error) is
-`writer: connector`, written by the function from the bridge's reports.
+`writer: [function, agent]`, written by the function from the bridge's reports.
 `state` moves `queued` to `sending`, `failed`, `expired` or `cancelled`,
 and `sending` to `done`, `failed`, `uncertain` or `expired`. The bridge
 claims an action with a fresh attempt before anything leaves, carries out

@@ -127,7 +127,7 @@ func cbRequest(t *testing.T, ds substrate.Dataset, batch map[string]any, files [
 	}
 	parts := []any{map[string]any{"name": "batch", "value": string(raw)}}
 	for _, f := range files {
-		info, err := ds.PutBlob(context.Background(), substrate.ActorAPI,
+		info, err := ds.PutBlob(context.Background(), substrate.ActorPerson,
 			substrate.BlobUpload{Name: f.Filename, MediaType: f.MediaType}, []byte(f.Text), "")
 		if err != nil {
 			t.Fatalf("store part %s: %v", f.Part, err)
@@ -297,7 +297,7 @@ func TestChatBridgeInstallAdmitsTheGateWithTheKinds(t *testing.T) {
 	}
 
 	// The owner gives the gate a criteria line; installing again keeps it.
-	if _, err := ds.Patch(ctx, substrate.ActorAPI, vocabulary.KindRecordPatchPolicy, cbPolicy, substrate.PatchInput{
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindRecordPatchPolicy, cbPolicy, substrate.PatchInput{
 		Properties: map[string]any{"criteria": "reactions are fine; ask me before anything is sent"},
 	}); err != nil {
 		t.Fatalf("edit the policy: %v", err)
@@ -1092,7 +1092,7 @@ func TestChatBridgeDeletedAccountTakesNoMoreEvents(t *testing.T) {
 	ctx := context.Background()
 	s := &cbStream{}
 	cbOpen(t, ds, s, cbDirect)
-	if _, err := ds.Delete(ctx, substrate.ActorAPI, cbAccount, cbAccountID(), substrate.DeleteInput{}); err != nil {
+	if _, err := ds.Delete(ctx, substrate.ActorPerson, cbAccount, cbAccountID(), substrate.DeleteInput{}); err != nil {
 		t.Fatalf("the owner deletes the account: %v", err)
 	}
 	out, _ := cbDeliver(t, ds, cbBatch(
@@ -1163,7 +1163,7 @@ func TestChatBridgeStampsTheSyncTrait(t *testing.T) {
 
 	// The owner asks for a sync; history complete answers it.
 	asked := "2026-11-09T12:08:00Z"
-	if _, err := ds.Patch(context.Background(), substrate.ActorAPI, cbAccount, cbAccountID(), substrate.PatchInput{
+	if _, err := ds.Patch(context.Background(), substrate.ActorPerson, cbAccount, cbAccountID(), substrate.PatchInput{
 		Properties: map[string]any{"syncRequestedAt": asked, "sendsPerHour": 10},
 	}); err != nil {
 		t.Fatalf("the owner's settings: %v", err)
@@ -1225,7 +1225,7 @@ func TestChatBridgeToolsWriteOneQueuedAction(t *testing.T) {
 			map[string]any{"action": "markread", "target": theirs},
 		},
 	} {
-		out, _, err := ds.CallFunction(ctx, substrate.ActorAPI, chatBridgePkg+"/"+tc.fn, tc.args)
+		out, _, err := ds.CallFunction(ctx, substrate.ActorPerson, chatBridgePkg+"/"+tc.fn, tc.args)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.fn, err)
 		}
@@ -1256,18 +1256,18 @@ func TestChatBridgeToolsWriteOneQueuedAction(t *testing.T) {
 		{"send", map[string]any{"chat": cbChatID(cbGroup), "text": "x", "replyTo": theirs}, "is not in chat"},
 		{"react", map[string]any{"message": cbMessageID(cbDirect, "nowhere"), "reactionKey": "👍"}, "is not a"},
 	} {
-		if _, _, err := ds.CallFunction(ctx, substrate.ActorAPI, chatBridgePkg+"/"+tc.fn, tc.args); err == nil ||
+		if _, _, err := ds.CallFunction(ctx, substrate.ActorPerson, chatBridgePkg+"/"+tc.fn, tc.args); err == nil ||
 			!strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s %v answered %v, want %q", tc.fn, tc.args, err, tc.want)
 		}
 	}
 	// A retried call names the action it wrote the first time.
 	key := substrate.WithIdempotencyKey(ctx, "retry-1")
-	first, _, err := ds.CallFunction(key, substrate.ActorAPI, chatBridgePkg+"/send", map[string]any{"chat": direct, "text": "once"})
+	first, _, err := ds.CallFunction(key, substrate.ActorPerson, chatBridgePkg+"/send", map[string]any{"chat": direct, "text": "once"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, _, err := ds.CallFunction(key, substrate.ActorAPI, chatBridgePkg+"/send", map[string]any{"chat": direct, "text": "once"})
+	again, _, err := ds.CallFunction(key, substrate.ActorPerson, chatBridgePkg+"/send", map[string]any{"chat": direct, "text": "once"})
 	if err != nil {
 		t.Fatal(err)
 	}

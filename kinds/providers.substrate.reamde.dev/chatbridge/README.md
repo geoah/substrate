@@ -563,10 +563,10 @@ bridge carries out once
   `replyTo`, `reactionKey`, `forEveryone`, `notBefore` (held until then)
   and `notAfter` (expires unsent after it; a `send` or an `edit` with none
   expires an hour after it was written, which the bridge applies).
-- **Yours alone** (`writer: owner`, so no app, function or agent writes
+- **Yours alone** (`writer: person`, so no app, function or agent writes
   them): `allowNewChat`, which lets a first message reach someone who is not
   a contact on the network, and `cancelRequestedAt`.
-- **Outcome** (`writer: connector`, the function's): `attempt`,
+- **Outcome** (`writer: [function, agent]`, the function's): `attempt`,
   `claimedVersion`, `result`, `errorCode`, `errorMessage`, and `state`.
 
 `state` starts `queued` and moves `queued` to `sending`, `failed`,

@@ -1,7 +1,7 @@
 # The chat bridge's delivery wiring: one webhook trigger, an ordinary data
 # record of core's `trigger` kind.
 #
-#   chat bridge  --POST /webhooks/<authority>/chatbridge-events-->  chatevents
+#   chat bridge  --POST /webhooks/<repository>/chatbridge-events-->  chatevents
 #
 # It ships DISABLED and without a key, because an enabled trigger with no key
 # writes chat rows for anyone who can reach the server. Approving the bridge's

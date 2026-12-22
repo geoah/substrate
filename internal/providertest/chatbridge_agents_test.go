@@ -52,7 +52,7 @@ func cbAssistant(t *testing.T, ds substrate.Dataset) *cbModel {
 	m := &cbModel{}
 	m.srv = httptest.NewServer(http.HandlerFunc(m.serve))
 	t.Cleanup(m.srv.Close)
-	if _, err := ds.Put(context.Background(), substrate.ActorAPI, substrate.PutInput{
+	if _, err := ds.Put(context.Background(), substrate.ActorPerson, substrate.PutInput{
 		Kind: vocabulary.PackageLLM + "/provider", ID: "anthropic",
 		Properties: map[string]any{"wire": "openai", "baseURL": m.srv.URL, "apiKey": "row-key-chatbridge"},
 	}); err != nil {
@@ -265,7 +265,7 @@ func TestChatBridgeAssistantReactsAndMarksReadUnasked(t *testing.T) {
 
 	// The allow names the assistant: another agent's reaction waits.
 	pkg := testdb.Repository(t) + "/helpers"
-	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorAPI, []map[string]any{
+	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
 		vocabulary.PackageManifest(pkg, 0),
 		vocabulary.AgentManifest(pkg, "scribe", map[string]any{
 			"description": "another agent the owner runs", "prompt": "You help with chats.",
@@ -283,7 +283,7 @@ func TestChatBridgeAssistantReactsAndMarksReadUnasked(t *testing.T) {
 
 	// The owner's own writes, a tool call and a put, are never held.
 	before, held := cbLive(t, ds, cbAction), cbLive(t, ds, vocabulary.KindRecordPatchRequest)
-	if _, _, err := ds.CallFunction(ctx, substrate.ActorAPI, chatBridgePkg+"/send",
+	if _, _, err := ds.CallFunction(ctx, substrate.ActorPerson, chatBridgePkg+"/send",
 		map[string]any{"chat": direct, "text": "running late"}); err != nil {
 		t.Fatalf("the owner's send: %v", err)
 	}
@@ -297,7 +297,7 @@ func TestChatBridgeAssistantReactsAndMarksReadUnasked(t *testing.T) {
 
 	// The owner turns the reaction allow off; installing again keeps it off,
 	// and the assistant's reaction waits again.
-	if _, err := ds.Patch(ctx, substrate.ActorAPI, vocabulary.KindRecordPatchPolicy, "chatbridge-assistant-react",
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindRecordPatchPolicy, "chatbridge-assistant-react",
 		substrate.PatchInput{Properties: map[string]any{"disabled": true}}); err != nil {
 		t.Fatalf("turn the allow off: %v", err)
 	}

@@ -1579,7 +1579,7 @@ waits: the assistant's sends, edits and deletes, its direct writes, and every
 other agent's. The owner widens or narrows that per agent and tool with allows
 of their own, or by disabling a shipped one.
 `allowNewChat` and `cancelRequestedAt`, like the account's settings, are
-`writer: owner`.
+`writer: person`.
 
 **Unlinking and disconnecting.** Stamping an account's `unlinkRequestedAt`
 signs it out of its network and keeps its chats and messages; deleting the
