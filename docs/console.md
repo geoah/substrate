@@ -1110,6 +1110,14 @@ opens the agent's panel as a sheet.
   and both leave anything you were typing in the box. A chat from before
   runs had causes says what its status alone tells. The chats column marks
   such a chat **Didn't finish**, **Stopped** or **Failed**.
+- **Long work goes on by itself.** Where the agent's plan has steps left when
+  a run ends, a line in the chat says so ("This run reached its limit. Moss
+  goes on by itself with 3 steps left.") and the next run streams under it.
+  There is nothing to press, and **Stop** works between the two as well.
+  After a restart, or trouble at the provider, the next run can take a few
+  minutes to start, or as long as the provider asked for. One that has not
+  started five minutes after it was due leaves the note above, with
+  **Continue** ([when work goes on](agents.md#work-longer-than-one-run)).
 - **A message the server did not answer is sent again by itself.** Every
   message goes out under an id of its own
   ([a message with its own id](agents.md#a-message-with-its-own-id)), so

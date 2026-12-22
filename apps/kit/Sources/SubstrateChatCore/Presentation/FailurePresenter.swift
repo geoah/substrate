@@ -89,6 +89,8 @@ enum FailurePresenter {
         /// How many messages the run that ended left unread: sent while it
         /// worked, and nothing starts their turn after a stop or a failure.
         var unread = 0
+        /// The chat is between two runs of work that goes on by itself.
+        var goesOn = false
     }
 
     struct Words {
@@ -343,7 +345,9 @@ enum FailurePresenter {
         case .reply:
             return Words(tone: .bad, sentence: "\(c.agent) couldn't finish this reply.", note: because, button: button)
         case .stop:
-            return Words(tone: .warn, sentence: "Couldn't stop \(c.agent). The reply is still being written.", note: because, button: button)
+            return Words(
+                tone: .warn, sentence: "Couldn't stop \(c.agent). \(c.goesOn ? "It still goes on by itself." : "The reply is still being written.")",
+                note: because, button: button)
         case .attach:
             return Words(tone: .warn, sentence: "Couldn't open the reply \(c.agent) is writing.", note: because, button: button)
         case .reload:

@@ -33,11 +33,11 @@ func TestMossChatOutputLimitScope(t *testing.T) {
 			provider: &providerConfig{wire: tc.wire, operator: tc.operator},
 			params:   llm.Params{MaxTokens: limit},
 		}
-		if got := l.turnRequest(nil, true, false).Params.MaxTokens; got != tc.want || l.params.MaxTokens != limit {
+		if got := l.turnRequest(nil, false).Params.MaxTokens; got != tc.want || l.params.MaxTokens != limit {
 			t.Errorf("%s: request limit %d, want %d, run limit %d", tc.name, got, tc.want, l.params.MaxTokens)
 		}
 		if tc.mode == agentModeChat {
-			req := l.turnRequest(nil, false, true)
+			req := l.turnRequest(nil, true)
 			if req.Params.MaxTokens != tc.want || !req.DisableTools {
 				t.Errorf("%s: continue limit %d, want %d with tools disabled", tc.name, req.Params.MaxTokens, tc.want)
 			}

@@ -90,9 +90,9 @@ struct PresenterPartsTests {
         let own = try #require(parts.first?.value as? ChatPresentation)
         #expect(own.conversations.isEmpty && own.list == tree.list && own.scenes == tree.scenes)
         // The app's own part says what a view of it needs of a conversation:
-        // the thread a window shows, and which conversations stream.
+        // the thread a window shows, and which conversations can be stopped.
         #expect(own.scenes["a"]?.thread == "t-5" && own.scenes["b"]?.thread == "t1")
-        #expect(own.streaming == [live])
+        #expect(own.stoppable == [live])
         for part in parts.dropFirst() {
             #expect(part.value as? ConversationScreen == tree.conversations[try #require(part.path.first)])
         }

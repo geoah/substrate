@@ -47,7 +47,6 @@ extension ChatApp {
         var defaultAgent: AgentChoice?
         var emptyList: EmptyList
         var onScreen: [String]
-        var streaming: [ChildKey]
         var keys: [String: KeySheet]
     }
 
@@ -153,7 +152,8 @@ extension ChatApp {
         return ChatPresentation(
             signedIn: state.session != nil, canChat: state.session?.canChat ?? true, voiceEnabled: state.voiceListed,
             host: state.session.map { ServerAddress.display($0.server) } ?? "", list: list, scenes: scenes,
-            routePending: state.route != nil, onScreen: framed.onScreen, streaming: framed.streaming, conversations: conversations,
+            routePending: state.route != nil, onScreen: framed.onScreen,
+            stoppable: conversations.filter(\.value.stops).keys.sorted(), conversations: conversations,
             offered: framed.offered, defaultAgent: framed.defaultAgent, settings: settings, unread: listed.unread,
             notificationOffer: state.notificationOffer == .offered ? Self.notificationOffer(platform) : nil,
             keys: framed.keys, keySaved: state.keySaved, answered: state.answered,
@@ -310,8 +310,7 @@ extension ChatApp {
                     ? "There is no assistant to chat with yet. Install a package that ships one from the console's Providers page."
                     : "Start one with \(state.defaultAgent?.name ?? "an assistant").",
                 action: offered.isEmpty ? nil : "New Chat"),
-            onScreen: state.visibleThreads.sorted(),
-            streaming: state.conversations.filter(\.value.streaming).keys.sorted(), keys: keys)
+            onScreen: state.visibleThreads.sorted(), keys: keys)
     }
 
     /// What the app notifies, in a sentence, before the system's own
@@ -590,6 +589,7 @@ extension ChatApp {
         // it is found the chat stands at the top of what it holds.
         let seeks = entry?.line == .reading && at == nil && newLine == nil
         let top = seeks ? held?.turns.first.map { stands(drawn($0.id)) } : nil
+        let failures = failures(state, live: live, row: row, all: all, turns: folded, pace: pace)
         return ConversationScreen(
             key: key, thread: live.thread, threadPath: live.thread.map { "\(Kinds.thread)/\($0)" },
             title: row.map(state.title) ?? live.called ?? (live.thread == nil ? "New Chat" : "Chat"),
@@ -599,7 +599,7 @@ extension ChatApp {
             picker: live.thread == nil && live.called == nil ? Self.picker(live.agent) : nil,
             older: Self.olderRows(held, reading: live.thread.map(state.olderReading.contains) ?? false, seeking: seeks),
             turns: folded, newLine: newLine, typing: live.awaitingFirstEvent, status: status,
-            failures: failures(state, live: live, row: row, all: all, turns: folded), technical: technical,
+            failures: failures, technical: technical,
             cards: shown, approvals: asked, titles: titles,
             composer: ComposerPresentation(
                 draft: live.draft, draftRevision: live.draftRevision, draftReplaced: live.draftReplaced, draftBefore: live.draftBefore,
@@ -610,7 +610,7 @@ extension ChatApp {
                 listenOnOpen: live.listenOnOpen,
                 canSend: blocked == nil, status: Self.status(live, agent: agent), queues: live.queues,
                 queued: Self.queuedNote(live), answering: Self.answering(state, live), focus: live.focuses),
-            streaming: live.phase == .streaming, stopping: live.stopping,
+            streaming: live.phase == .streaming, stops: live.phase == .streaming || live.follows || failures.goesOn, stopping: live.stopping,
             wrapsCode: state.preferences.wrapCode,
             expandThinking: state.preferences.expandThinking, sends: live.sends,
             opens: at.map { .turn($0) } ?? newLine.map { .turn($0.turn) } ?? top.map { .turn($0) } ?? .end, seeks: seeks,
@@ -634,8 +634,8 @@ extension ChatApp {
     /// What the composer says is happening, from the send to the end of
     /// the reply: the newest thing the stream said.
     static func status(_ live: ConversationLive, agent: Agent?) -> ComposerStatus? {
-        guard live.phase == .streaming else { return nil }
         if live.stopping { return ComposerStatus(kind: .stopping, words: "Stopping…") }
+        guard live.phase == .streaming else { return nil }
         if live.failures.reconnecting { return ComposerStatus(kind: .reconnecting, words: "Reconnecting…") }
         if !live.connected { return ComposerStatus(kind: .connecting, words: "Connecting…") }
         if let call = live.provisional.turns.reversed().lazy.compactMap({ $0.tools.last(where: \.running) }).first {

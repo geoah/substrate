@@ -244,6 +244,32 @@ describe("the transcript", () => {
     expect(screen.queryByText(/toolCompleted/)).toBeNull()
   })
 
+  it("says that the work went on by itself, and never the words the model got", () => {
+    render(
+      <Transcript
+        agentId="substrate.reamde.dev/assistant/moss"
+        turns={[
+          turn({
+            key: "s4",
+            role: "system",
+            content: JSON.stringify({
+              event: "workContinued",
+              reason: "deadline",
+              next: "Do the open steps of the plan.",
+              openSteps: 2,
+            }),
+          }),
+        ]}
+      />
+    )
+    expect(
+      screen.getByText(
+        "This run reached its limit. Moss goes on by itself with 2 steps left."
+      )
+    ).toBeTruthy()
+    expect(screen.queryByText(/Do the open steps/)).toBeNull()
+  })
+
   it("says a decision in words", () => {
     render(
       <Transcript

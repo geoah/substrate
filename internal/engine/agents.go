@@ -837,7 +837,9 @@ func (ds *dataset) AttachAgentTurn(ctx context.Context, threadID string, emit fu
 
 // StopAgentTurn cancels the running detached chat turn of a thread and waits
 // for its settle: the result is the turn's own, `stopped` unless it settled
-// first. A triggered run is not stoppable: it ends within its own budget.
+// first. Work that goes on by itself (agentnextrun.go) stops whether a run
+// does it now or the next one has yet to start. A triggered run is not
+// stoppable: it ends within its own budget.
 func (ds *dataset) StopAgentTurn(ctx context.Context, actor substrate.Actor, threadID string) (*substrate.AgentResult, error) {
 	// A stop continues the run: it settles the turn and its jobs, which are
 	// the run's work. A person or an app stops only a run it could have
@@ -855,13 +857,23 @@ func (ds *dataset) StopAgentTurn(ctx context.Context, actor substrate.Actor, thr
 	// (decision record 0200).
 	stopped := ds.jobs.stop(threadID, actor)
 	ds.cancelThreadWatches(ctx, threadID)
+	var res *substrate.AgentResult
+	if err == nil {
+		res, err = hub.wait(ctx)
+	}
+	if ctx.Err() != nil {
+		return res, err
+	}
+	// A turn that settled before the stop reached it may have left its work to
+	// a next run, and so may one that settled earlier: the stop is for that
+	// work, whichever run does it.
+	if next, took, nerr := ds.stopNextRun(ctx, actor, threadID); took {
+		return next, nerr
+	}
 	if errors.Is(err, substrate.ErrNoRunningTurn) && stopped > 0 {
 		return ds.stopIdleThread(ctx, actor, threadID)
 	}
-	if err != nil {
-		return nil, err
-	}
-	return hub.wait(ctx)
+	return res, err
 }
 
 // agentUserContent renders a call input as the first user message: a string
@@ -1341,7 +1353,8 @@ func leaseExpired(lease string, now time.Time) bool {
 	return err != nil || !now.Before(at)
 }
 
-// settleInterruptedThreads settles every `running` thread to `error`.
+// settleInterruptedThreads settles every `running` thread to `error`. A
+// chat's work that can go on by itself does, once (agentnextrun.go).
 func (ds *dataset) settleInterruptedThreads(ctx context.Context) error {
 	rows, err := ds.db.QueryContext(ctx, `
 		SELECT id FROM records
@@ -1371,11 +1384,26 @@ func (ds *dataset) settleInterruptedThreads(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("settle interrupted thread %s: %w", id, err)
 		}
+		next := ds.goesOnAfterCrash(rctx, id)
 		err = ds.inTx(rctx, substrate.ActorSystem, true, func(t *txn) error {
-			_, err := t.patch(eref{Kind: typeThread, ID: id}, substrate.PatchInput{Properties: ds.withCause(map[string]any{
+			ref, settled := eref{Kind: typeThread, ID: id}, t.now
+			if next != nil {
+				row, err := t.loadRow(ref, true)
+				if err != nil || row == nil {
+					return err
+				}
+				held, err := t.crashedHolders(row)
+				if err != nil {
+					return err
+				}
+				if settled, err = t.continueWork(id, next, substrate.CauseInterrupted, held); err != nil {
+					return err
+				}
+			}
+			_, err := t.patch(ref, substrate.PatchInput{Properties: ds.withCause(map[string]any{
 				"status":     threadError,
 				"reason":     interruptedThreadReason,
-				"finishedAt": t.now.Format(time.RFC3339Nano),
+				"finishedAt": settled.Format(time.RFC3339Nano),
 				"leaseUntil": nil,
 			}, turnFailure{cause: substrate.CauseInterrupted})})
 			return err
@@ -1383,7 +1411,7 @@ func (ds *dataset) settleInterruptedThreads(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("settle interrupted thread %s: %w", id, err)
 		}
-		ds.svc.log.Warn("substrate: agent thread interrupted by a stop, marked error", "thread", id)
+		ds.svc.log.Warn("substrate: agent thread interrupted by a stop, marked error", "thread", id, "goesOn", next != nil)
 	}
 	return nil
 }

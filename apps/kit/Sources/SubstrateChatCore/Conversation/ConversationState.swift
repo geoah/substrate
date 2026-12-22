@@ -267,9 +267,9 @@ public struct ConversationState: Codable, Equatable, Sendable {
     /// stopped or failed: nothing starts their turn, and the card at the
     /// end of the chat says so.
     var unread = 0
-    /// The run that just ended finished on its own with messages unread:
-    /// the server starts their turn itself, and the conversation looks for
-    /// it once the run's rows are read.
+    /// The run that just ended finished on its own with messages unread, or
+    /// its work goes on by itself: the server starts the next turn, and the
+    /// conversation looks for it once the run's rows are read.
     var follows = false
     /// The questions the person chose to answer in their own words: their
     /// card is off the transcript and the composer says so, until the

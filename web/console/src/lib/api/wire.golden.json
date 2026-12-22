@@ -19,6 +19,7 @@
     "callable": false,
     "cause": false,
     "code": false,
+    "continues": false,
     "covered": false,
     "error": false,
     "finishedAt": false,
@@ -49,6 +50,7 @@
   "AgentResult": {
     "cause": false,
     "completionTokens": true,
+    "continues": false,
     "costUSD": true,
     "cutBy": false,
     "effects": true,

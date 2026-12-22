@@ -140,8 +140,12 @@ extension Conversation {
     ///
     /// A stream that says how its run ended has said all the run did: what
     /// it said was queued and never said taken was not read.
-    func ended(_ state: inout State, queueAfter status: String?) {
+    ///
+    /// - Parameter goesOn: the run's work goes on by itself, so its next run
+    ///   is looked for as the turn of an unread message is.
+    func ended(_ state: inout State, queueAfter status: String?, goesOn: Bool = false) {
         catchUp(&state)
+        if goesOn { state.follows = true }
         guard !state.queued.isEmpty else { return }
         if status == "ok" || status == "overbudget" {
             state.follows = true
@@ -152,8 +156,9 @@ extension Conversation {
     }
 
     /// The run is over and its rows are read, with the thread's row as it
-    /// stood then. Where it left messages unread and the thread runs
-    /// again, that is the turn they start: the server gives it a moment to
+    /// stood then. Where it left messages unread, or work that goes on by
+    /// itself, and the thread runs again, that is the turn they start: the
+    /// server gives it a moment to
     /// take the thread before it says the run before is done, and its
     /// stream opens with a `messageTaken` for each. Where the thread does
     /// not run, the turn has not started: the messages are unanswered in

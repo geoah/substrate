@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -73,7 +74,7 @@ func rowIDs(rows []threadRow) map[string]int {
 func plan(t *testing.T, rows []threadRow, keep int) (*compactionPlan, bool) {
 	t.Helper()
 	view, origin, _ := replayView(rows, true, nil)
-	return planCompaction(rows, view, origin, keep)
+	return planCompaction(rows, view, origin, keep, false)
 }
 
 var (
@@ -157,6 +158,69 @@ func TestCompactionCutsAtAUserRowAndKeepsTheTail(t *testing.T) {
 	}
 	if _, ok := plan(t, sys, 1); ok {
 		t.Fatal("the planner cut at a system row")
+	}
+}
+
+// Work that went on by itself has no user row between its runs, so its tail
+// may begin at one of the agent's own turns, with every call before it
+// answered. Without that, one long request could never be compacted.
+func TestCompactionCutsInsideWorkThatWentOnByItself(t *testing.T) {
+	work := []threadRow{
+		userRow("u0", "earlier"), assistantRow("a0", body),
+		userRow("u1", "Plan dinner"),
+		callsRow("c1", "call_a"), toolRow("t1", "call_a", body),
+		callsRow("c2", "call_b"), toolRow("t2", "call_b", body),
+	}
+	went := systemRow("r0", (&nextRun{plan: "x.test.dev/p/plan/1", continuation: 1}).envelope("turn_limit"))
+	more := []threadRow{
+		callsRow("c3", "call_c", "call_d"), toolRow("t3", "call_c", body), toolRow("t4", "call_d", body),
+		callsRow("c4", "call_e"), toolRow("t5", "call_e", body),
+	}
+	// One run alone is cut at the person's message, never inside, unless its
+	// work is about to go on.
+	alone := slices.Concat(work, more)
+	p, ok := plan(t, alone, 1)
+	if !ok || p.throughIdx != 1 {
+		t.Fatalf("a run nobody split was cut: %+v, %v", p, ok)
+	}
+	view, origin, _ := replayView(alone, true, nil)
+	if p, ok = planCompaction(alone, view, origin, 1, true); !ok || alone[p.throughIdx].id != "t4" {
+		t.Fatalf("a run whose work goes on: %+v, %v", p, ok)
+	}
+	rows := slices.Concat(work, []threadRow{went}, more)
+	idx := rowIDs(rows)
+	for keep, through := range map[int]string{1: "t4", 4 * bodyTokens: "r0"} {
+		p, ok = plan(t, rows, keep)
+		if !ok || p.fromIdx != 0 || p.throughIdx != idx[through] {
+			t.Fatalf("keep %d: plan %+v, %v, want one through %s", keep, p, ok, through)
+		}
+		// The summary covers the request, so it carries the person's words.
+		if got := requestCovered(rows, p, requestCap); got != requestHeading+"[User]: earlier\n[User]: Plan dinner" {
+			t.Fatalf("keep %d: the request kept = %q", keep, got)
+		}
+	}
+	// A message since is a boundary of its own. It may only steer the
+	// request before it, which the next summary, of this one, still carries.
+	summed := slices.Concat(rows[:idx["t4"]+1], []threadRow{summaryRow("s0", "Dinner is being planned."+requestHeading+"[User]: Plan dinner", "u0", "t4")},
+		rows[idx["t4"]+1:], []threadRow{userRow("u2", body), assistantRow("a2", body)})
+	for name, steered := range map[string][]threadRow{"a first summary": append(slices.Clone(rows), summed[len(summed)-2:]...), "a summary of one": summed} {
+		p, ok = plan(t, steered, 1)
+		if !ok || steered[p.throughIdx].id != "t5" || requestCovered(steered, p, requestCap) != requestHeading+"[User]: earlier\n[User]: Plan dinner" {
+			t.Fatalf("%s: plan %+v, %v keeps %q", name, p, ok, requestCovered(steered, p, requestCap))
+		}
+	}
+	// The copy is bounded: a pasted log is no request to repeat, and what
+	// came before it is kept whole or not at all.
+	last, earlier := rows[idx["u1"]].props, rows[idx["u0"]].props
+	for _, tc := range []struct{ earlier, last, want string }{
+		{"Plan\ndinner", "no nuts", "[User]: Plan\n  dinner\n[User]: no nuts"},
+		{"Plan dinner", strings.Repeat("é", requestCap+10), "[User]: " + strings.Repeat("é", requestCap)},
+		{"Plan dinner", strings.Repeat("é", requestCap-10), "[User]: " + strings.Repeat("é", requestCap-10)},
+	} {
+		earlier["content"], last["content"] = tc.earlier, tc.last
+		if p, ok = plan(t, rows, 1); !ok || requestCovered(rows, p, requestCap) != requestHeading+tc.want {
+			t.Fatalf("%d and %d characters kept %d", len([]rune(tc.earlier)), len([]rune(tc.last)), len([]rune(requestCovered(rows, p, requestCap))))
+		}
 	}
 }
 

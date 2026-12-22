@@ -124,6 +124,8 @@ public struct Conversation: Controller, Equatable {
         case polled(thread: Record?, rows: [Record])
         case pollFailed(Failure)
         case stopAsked
+        /// The server took the stop.
+        case stopped
         case stopFailed(Failure)
         case stopWaited
         case checked(outcome: UUID, found: Found?, failure: Failure?)

@@ -503,6 +503,13 @@ func TestAStreamsErrorEventSaysWhatEnded(t *testing.T) {
 	if ev.Cause != substrate.CauseProviderRateLimited || ev.RetryAfter != 20 || ev.Code != codeUnavailable || !strings.Contains(ev.Error, "429 Too Many Requests") {
 		t.Fatalf("a failed turn's error event = %+v", ev)
 	}
+	if ev.Continues {
+		t.Fatalf("a turn that ended for its person says its work goes on: %+v", ev)
+	}
+	ev = last(t, &substrate.AgentFailure{Cause: substrate.CauseProviderOverloaded, Continues: true, Err: errors.New("529")})
+	if ev.Cause != substrate.CauseProviderOverloaded || !ev.Continues {
+		t.Fatalf("the error event of a turn whose work goes on = %+v", ev)
+	}
 	ev = last(t, failedRun(substrate.CauseWriteFailed, 0, errors.New("the insert was refused")))
 	if ev.Cause != substrate.CauseWriteFailed || ev.RetryAfter != 0 || ev.Code != codeInternal {
 		t.Fatalf("a failed write's error event = %+v", ev)

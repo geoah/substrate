@@ -203,7 +203,7 @@ extension Conversation {
             next.settles += 1
             // The run left messages unread and the thread runs again: that
             // is the turn they start, and its stream says each one taken.
-            let follow = follows(next, thread: record)
+            let follow = follows(next, thread: record) && !next.stopping
             next.follows = false
             if follow { attach(&next, attempt: 0) }
         case let .handoverFailed(failure):
@@ -263,20 +263,28 @@ extension Conversation {
                 }
                 break
             }
-            guard let thread = next.thread, next.phase == .streaming, !next.stopping else { break }
+            // Between two runs of work that goes on by itself nothing
+            // streams, and the stop is for the run that would come.
+            guard let thread = next.thread, next.phase != .background, !next.stopping else { break }
             next.stopping = true
             next.asks.append(.stop(thread: thread))
+        case .stopped:
+            // A turn that streams says itself how it ended.
+            if next.stopping, next.phase != .streaming { reread(&next) }
         case let .stopFailed(failure):
             next.failure = failure
             guard failure.report == nil else { break }
+            let between = next.stopping && next.phase != .streaming
             next.stopping = false
             // Nothing this process streams runs: the turn settled first, or
-            // another process owns it. An attach reads which.
+            // another process owns it. An attach reads which. Between two
+            // runs there was none to come, and the rows say why.
             if failure.status == 409 {
-                next.asks.append(.stopWait)
-            } else if next.phase == .streaming {
+                if between { reread(&next) } else { next.asks.append(.stopWait) }
+            } else if between || next.phase == .streaming {
                 // The stop failed, not the reply: the turn is still being
-                // written, and the strip above the composer says so.
+                // written, or the next run still comes, and the strip above
+                // the composer says so.
                 next.chatFailure = failure
             }
         case .stopWaited:
@@ -291,7 +299,9 @@ extension Conversation {
             case .idle where next.reloadFailed != nil:
                 // The handover's own read completes it, atomically.
                 retryReload(&next)
-            case .idle where moved?.running == true && visible:
+            case .idle where moved?.running == true && visible && !next.stopping:
+                // While a stop is out its answer decides: an attach would
+                // take the request back.
                 attach(&next, attempt: 0)
             case .background where moved?.running == false:
                 poll(&next)
@@ -853,7 +863,7 @@ extension Conversation {
                 state.run = .send(run)
                 state.provisional.mention(event.result?.mentions)
                 state.turnFailure = ended(event.result, at: at)
-                ended(&state, queueAfter: event.result?.status)
+                ended(&state, queueAfter: event.result?.status, goesOn: event.result?.continues == true)
                 return
             }
             if event.kind == .idle {
@@ -910,7 +920,7 @@ extension Conversation {
                 state.run = .attach(run)
                 state.provisional.mention(event.result?.mentions)
                 state.turnFailure = ended(event.result, at: at)
-                ended(&state, queueAfter: event.result?.status)
+                ended(&state, queueAfter: event.result?.status, goesOn: event.result?.continues == true)
                 return
             case .thread:
                 // Open again after a stream that dropped: no longer
@@ -940,9 +950,9 @@ extension Conversation {
 
     /// How a `done` result says its run ended, where it did not finish: a
     /// server that names causes says why here, before the thread's row is
-    /// read.
+    /// read. A run whose work goes on by itself failed at nothing.
     private func ended(_ result: AgentResult?, at: Date) -> Failure? {
-        guard let result, ["error", "overbudget", "stopped"].contains(result.status) else { return nil }
+        guard let result, !result.continues, ["error", "overbudget", "stopped"].contains(result.status) else { return nil }
         let wait = result.retryAfter ?? result.cause.flatMap { Self.passingCauses[$0] }
         return Failure(.reply, .run(status: result.status, cause: result.cause), said: result.reason, retryAfter: wait, at: at)
     }
@@ -1136,6 +1146,13 @@ extension Conversation {
         }
         state.phase = .handingOver
         state.asks.append(.handover(thread: thread))
+    }
+
+    /// A stop asked for between two runs was answered: the thread and its
+    /// rows are read again, and a run that started all the same is followed.
+    private func reread(_ state: inout State) {
+        state.follows = true
+        settle(&state)
     }
 
     private func retryReload(_ state: inout State) {

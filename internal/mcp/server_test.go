@@ -402,6 +402,15 @@ func TestAChatAnswersTheReplyAndTheThreadAsFarAsTheTurnGot(t *testing.T) {
 	if got["status"] != "running" || got["reply"] != "Work" || got["thread"] != "th2" {
 		t.Fatalf("a turn still running = %v", got)
 	}
+	goesOn := `{"kind":"done","result":{"reply":"","status":"overbudget","reason":"max turns reached (16)","continues":true}}` + "\n"
+	got, _ = readTurn([]byte(`{"kind":"delta","thread":"th4","text":"Half of it."}` + "\n" + goesOn))
+	if got["status"] != "running" || got["reply"] != "Half of it." || got["error"] != nil {
+		t.Fatalf("a run whose work goes on = %v", got)
+	}
+	got, _ = readTurn([]byte(`{"kind":"delta","thread":"th5","text":"Half of it."}` + "\n" + `{"kind":"error","cause":"provider_overloaded","error":"529","continues":true}` + "\n"))
+	if got["status"] != "running" || got["reply"] != "Half of it." || got["thread"] != "th5" || got["error"] != nil {
+		t.Fatalf("a run that failed and whose work goes on = %v", got)
+	}
 	got, _ = readTurn([]byte(`{"kind":"delta","thread":"th3"}` + "\n" + `{"kind":"error","error":"no provider key"}` + "\n"))
 	if got["status"] != "failed" || got["error"] != "no provider key" {
 		t.Fatalf("a failed turn = %v", got)

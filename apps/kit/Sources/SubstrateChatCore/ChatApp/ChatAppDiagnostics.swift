@@ -157,7 +157,7 @@ extension Conversation {
         case let .retryDue(attempt): lines.append(line("stream retry").with("attempt", attempt))
         case let .handedOver(_, rows): lines.append(line("handover").with("rows", rows.count).with("settles", state.settles))
         case let .handoverFailed(failure), let .pollFailed(failure), let .stopFailed(failure): lines.append(line("failure").with(failure))
-        case .stopAsked: lines.append(line("stop").with("stopping", state.stopping))
+        case .stopAsked, .stopped: lines.append(line("stop").with("stopping", state.stopping))
         case let .checked(_, found, failure): lines.append(line("delivery checked").with("found", found != nil).with(failure))
         case .resumed: lines.append(line("front again").with("phase", state.phase))
         default: break

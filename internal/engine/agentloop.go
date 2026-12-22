@@ -64,6 +64,12 @@ const (
 // stopped: a stopped thread holds until the owner writes again.
 var errResumeStopped = errors.New("a stopped thread is not resumed until its owner writes again")
 
+// stoppedByShutdown is a thread the server's own stop ended, which nobody
+// asked to hold: what resumes a settled thread resumes it too.
+func stoppedByShutdown(row *erow) bool {
+	return propString(row, "status") == threadStopped && propString(row, propThreadCause) == substrate.CauseShutdown
+}
+
 // reasonShutdown is the reason a detached chat turn the server's shutdown
 // ended settles with; reasonStoppedBy says which type of actor stopped one,
 // in words: a reason is prose, and an actor is named by a link, never by a
@@ -836,6 +842,15 @@ type agentLoop struct {
 	// pinnedStored what the claimed thread row held for it.
 	pinnedBlock  string
 	pinnedStored any
+	// plans are the thread's unfinished plans as this run found them, and
+	// planBlock what the model has yet to read of them (agenttask.go
+	// showPlans).
+	plans     []map[string]any
+	planBlock string
+	// warnedAt is the turn warnBudget last wrote a notice for, and promised the
+	// next run its last turn kept the tools for.
+	warnedAt int
+	promised *nextRun
 
 	// gateOrdinal counts the writes the policy door GATED across this
 	// invocation: it rides the request-id derivation, so two gated writes in
@@ -918,6 +933,11 @@ type agentLoop struct {
 	settledCause                 turnFailure
 	// failure is why the run is settling `error`.
 	failure turnFailure
+	// next is what the run leaves to the one its work goes on in
+	// (agentnextrun.go), nil when it ends here. goingOn is set once the
+	// settle wrote the row that run starts from.
+	next    *nextRun
+	goingOn bool
 }
 
 // runAgent is the loop's one entry. Everything the loop writes lands
@@ -1085,7 +1105,16 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := l.composeSystemPrompt(ctx); err != nil {
+	if in.resume && !in.unanswered && startedByItself(l.rows) {
+		if l.ag, err = chatEffort(l.ag, "high"); err != nil {
+			return nil, nil, err
+		}
+	}
+	l.composeSystemPrompt()
+	if l.plans, err = l.currentPlans(ctx); err != nil {
+		return nil, nil, err
+	}
+	if l.planBlock, err = planContext(l.plans); err != nil {
 		return nil, nil, err
 	}
 	// The turn that messages sent while the last one ran start says which
@@ -1139,6 +1168,7 @@ func (l *agentLoop) run(ctx context.Context) (res *substrate.AgentResult, err er
 	if n := len(messages); (l.in.continued || l.in.resume) && n > 0 && messages[n-1].Role == llm.RoleAssistant && len(messages[n-1].ToolCalls) == 0 {
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: continueNudge})
 	}
+	messages = l.showPlans(messages)
 
 	started := nowUTC()
 	deadline := started.Add(time.Duration(ag.Budgets.DeadlineSeconds) * time.Second)
@@ -1156,6 +1186,7 @@ func (l *agentLoop) run(ctx context.Context) (res *substrate.AgentResult, err er
 	// below the reserve the budget implies, and the run would then spend its
 	// first turn as its last.
 	reserve := deadlineReserve(deadline.Sub(started))
+	handover := nextRunReserve(deadline.Sub(started))
 
 	status, reason, reply := threadOverBudget, "", ""
 	var cutBy string
@@ -1173,6 +1204,14 @@ loop:
 		if left <= 0 {
 			reason = deadlineReason(final)
 			break
+		}
+		if left < handover && !final && !answerOnly {
+			if next, _ := l.goesOn(lctx); next != nil {
+				// The next run has the time this one would spend on its
+				// last turn.
+				reason = deadlineReason(final)
+				break
+			}
 		}
 		// An overflow retry comes back here with final already set: the
 		// nudge is in its tail and its turn was handed back.
@@ -1227,11 +1266,17 @@ loop:
 		if entersFinal && !answerOnly {
 			// After what the person sent, so the turn's last word is that
 			// it is the last.
-			messages = append(messages, llm.Message{Role: llm.RoleUser, Content: finalTurnNudge})
+			nudge := finalTurnNudge
+			if _, planless := l.goesOn(lctx); planless {
+				nudge += " " + savePlanNudge
+			}
+			messages = append(messages, llm.Message{Role: llm.RoleUser, Content: nudge})
 		}
 		l.turns++
+		var lastTurn bool
+		messages, lastTurn = l.warnBudget(lctx, messages, final || answerOnly)
 		request := l.fitToolResults(messages)
-		req := l.turnRequest(request, final, answerOnly)
+		req := l.turnRequest(request, answerOnly || lastTurn)
 		res, err := l.complete(lctx, req)
 		if res != nil {
 			// A failed call may carry the usage the endpoint reported beside
@@ -1268,7 +1313,7 @@ loop:
 				// never sent.
 				next, cerr := l.compactOnOverflow(ctx, messages)
 				if cerr == nil {
-					messages = next
+					messages = l.showPlans(next)
 					l.turns--
 					continue
 				}
@@ -1296,6 +1341,7 @@ loop:
 			fail, words := l.modelFailure(err)
 			reply, _ = l.keepPartial(ctx, cutByFailure)
 			serr := l.settleAfterFailure(ctx, fail, words, reply)
+			fail.continues = l.goingOn
 			if isAllowance(err) {
 				// The allowance's own refusal, whose sentinel the entries
 				// answer by.
@@ -1365,6 +1411,9 @@ loop:
 		for i, tc := range calls {
 			batch[i] = &toolRun{call: tc, turn: l.takeTurn()}
 		}
+		// handsOver is set where the batch spends the last tool call of a run
+		// whose work goes on.
+		handsOver := false
 		for _, span := range partitionCalls(l.concurrentSafe(calls)) {
 			run := batch[span[0]:span[1]]
 			// The budget is charged in call order before the run launches, so
@@ -1391,6 +1440,11 @@ loop:
 					c.refused = true
 					if reason == "" {
 						reason = fmt.Sprintf("%s (%d)", reasonMaxToolCalls, l.ag.Budgets.MaxToolCalls)
+						next, _ := l.goesOn(lctx)
+						handsOver = next != nil
+					}
+					if handsOver {
+						c.out = toolError("this run's tool calls are used up. The work goes on by itself in a new run: make this call there if it is still needed")
 					}
 					continue
 				}
@@ -1456,8 +1510,15 @@ loop:
 			status, reason = threadStopped, why
 			break loop
 		}
-		if req.DisableTools {
+		if req.DisableTools || handsOver {
 			break loop
+		}
+		if l.warnedAt == l.turns {
+			// Told that no turn with tools follows, the agent saved the plan
+			// its work lacked: the next run takes it from here.
+			if next, _ := l.goesOn(lctx); next != nil {
+				break loop
+			}
 		}
 		if lctx.Err() != nil || final {
 			reason = deadlineReason(final)
@@ -1467,7 +1528,14 @@ loop:
 	if status == threadOverBudget && reason == "" {
 		reason = fmt.Sprintf("max turns reached (%d)", l.ag.Budgets.MaxTurns)
 	}
-	if status == threadOK && l.stopRequested() == "" {
+	if status == threadOverBudget && !answerOnly && reason != reasonOutputLimit {
+		if l.next, _ = l.goesOn(ctx); l.next == nil && l.promised != nil {
+			// The last turn left its plan no step to do, and the request no
+			// reply: the next run gives it.
+			l.next = &nextRun{plan: l.promised.plan, planVersion: l.promised.planVersion, continuation: l.promised.continuation}
+		}
+	}
+	if (status == threadOK || l.next != nil) && l.stopRequested() == "" {
 		// Before the result and the settle, so the summarizer's tokens land
 		// in the same tally.
 		l.compactAtSettle(ctx, reply)
@@ -1508,6 +1576,9 @@ loop:
 	}
 	sctx, cancelSettle := l.settleContext(ctx)
 	defer cancelSettle()
+	if status == threadStopped && reason == reasonShutdown && !answerOnly {
+		l.next, _ = l.goesOn(sctx)
+	}
 	held, err := l.settle(sctx, status, reason, reply, complete)
 	if err != nil {
 		// The terminal patch rolled back with the completion: settle the
@@ -1524,6 +1595,7 @@ loop:
 	status, res.Status, res.Reason = l.settledStatus, l.settledStatus, l.settledReason
 	res.Cause, res.RetryAfter = l.settledCause.cause, l.settledCause.retryAfter
 	res.AllowanceLimit = l.settledCause.limit
+	res.Continues = l.goingOn
 	// The settle-time re-check: a resolution that landed MID-turn lost the
 	// lease to this very run, so its resume was dropped. The rows are right
 	// there — pick them up with a fresh continuation instead of waiting for
@@ -1540,8 +1612,11 @@ loop:
 			case <-l.ds.startQueuedTurn(l.threadID, l.unread[0]):
 			case <-time.After(queuedTurnOpenWait):
 			}
-		} else {
-			l.recheckResolutions(sctx)
+		} else if opened := l.recheckResolutions(sctx); l.goingOn {
+			select {
+			case <-opened:
+			case <-time.After(queuedTurnOpenWait):
+			}
 		}
 	}
 	l.event(substrate.AgentEvent{Kind: substrate.AgentEventDone, Result: res})
@@ -1613,6 +1688,9 @@ func (l *agentLoop) settleAfterFailure(ctx context.Context, fail turnFailure, re
 		sctx, cancel = context.WithTimeout(withForegroundWrites(context.WithoutCancel(ctx)), timeout)
 		defer cancel()
 	}
+	if unfinished(threadError, fail.cause) && time.Duration(fail.retryAfter)*time.Second < nextRunWindow {
+		l.next, _ = l.goesOn(sctx)
+	}
 	_, err := l.settle(sctx, threadError, reason, reply, nil)
 	if errors.Is(err, errHandGone) {
 		// The run's own hand writes nothing once its code is gone (a
@@ -1620,7 +1698,7 @@ func (l *agentLoop) settleAfterFailure(ctx context.Context, fail turnFailure, re
 		// thread, and the person reads why at once rather than at the
 		// reaper's sweep.
 		hand := l.actor
-		l.actor = substrate.ActorSystem
+		l.actor, l.next = substrate.ActorSystem, nil
 		_, err = l.settle(sctx, threadError, reason, reply, nil)
 		l.actor = hand
 	}
@@ -2126,8 +2204,9 @@ func (l *agentLoop) putSentMessage(t *txn) error {
 // this run opened its thread: the run's history could not have contained it,
 // and its resume lost the lease to this run. The continuation goes through
 // the same admission every resume does (budget, opt-out), so a settled
-// thread with nothing new stays settled.
-func (l *agentLoop) recheckResolutions(ctx context.Context) {
+// thread with nothing new stays settled. The channel closes once the
+// continuation holds the thread, or will not for now; nil is none.
+func (l *agentLoop) recheckResolutions(ctx context.Context) <-chan struct{} {
 	first, err := l.ds.firstResolution(ctx, l.threadID, l.openedAt, l.consumedRows())
 	// A job's end posted after the read is in the inbox, and one after the
 	// close resumes the thread itself.
@@ -2136,9 +2215,9 @@ func (l *agentLoop) recheckResolutions(ctx context.Context) {
 		first = left
 	}
 	if first == "" {
-		return
+		return nil
 	}
-	l.ds.resumeNotifiedThread(l.threadID, "", first)
+	return l.ds.resumeNotifiedThread(l.threadID, "", first)
 }
 
 // agentLeaseSlack pads the turn lease past the loop deadline, so only a
@@ -2197,7 +2276,7 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 		// Checked under the row lock, so a resume admitted just before a
 		// stop settled still finds the stop.
 		status, _ := row.Props["status"].(string)
-		if status == threadStopped && l.in.resume {
+		if status == threadStopped && l.in.resume && !stoppedByShutdown(row) {
 			return fmt.Errorf("%w: thread %s", errResumeStopped, l.in.threadID)
 		}
 		if status == threadRunning {
@@ -2464,11 +2543,11 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 	}
 	// What the row carries once this commits, for the root's spend: only a
 	// patch that committed puts the chain's cost on a row (spend.go).
-	var patched bool
+	var patched, goingOn bool
 	var lifetime float64
 	var cause turnFailure
 	err = l.ds.runRecordTx(ctx, l.actor, exemptConversation, func(t *txn) error {
-		patched, held = false, false
+		patched, held, goingOn = false, false, false
 		t.causedBy = l.in.causedBy
 		// The last word on a stop: one that came after the run's own check
 		// still turns a natural end into `stopped`, here, in the transaction
@@ -2544,6 +2623,19 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 			if preview := lastReplyOf(reply); preview != "" {
 				props[propThreadLastReply] = preview
 			}
+			// A message the run never read, or a stop that came meanwhile,
+			// decides what the thread does next.
+			if l.next != nil && len(unread) == 0 && l.stopRequested() == "" && unfinished(status, cause.cause) {
+				work := holdersOf(t.ctx, l.actor)
+				if substrate.IsPerson(work.onBehalfOf) {
+					work.onBehalfOf = l.ds.personActorFor(t.ctx, work.onBehalfOf)
+				}
+				settled, err := t.continueWork(l.threadID, l.next, cause.cause, work.value())
+				if err != nil {
+					return err
+				}
+				props["finishedAt"], goingOn = settled.Format(time.RFC3339Nano), true
+			}
 		}
 		// A thread deleted while the turn ran takes no settle: a tombstone
 		// refuses the patch, a collected row is absent, and what `then`
@@ -2556,8 +2648,8 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 			}
 			patched, lifetime = true, baseCost+cost
 			// What a push says of the settle (pushsignals.go), read from
-			// the row the patch left.
-			if held {
+			// the row the patch left. Work that goes on has ended nothing.
+			if held && (!goingOn || len(l.raisedItems()) > 0) {
 				if err := t.signalSettle(l.threadID, status, wasLast, l.openedAt, l.raisedItems()); err != nil {
 					return err
 				}
@@ -2576,7 +2668,7 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 		l.ds.spend.commit(l.spend, lifetime, held)
 	}
 	if err == nil {
-		l.settledStatus, l.settledReason, l.settledCause = status, reason, cause
+		l.settledStatus, l.settledReason, l.settledCause, l.goingOn = status, reason, cause, goingOn
 	}
 	return held, err
 }
@@ -4105,13 +4197,8 @@ func (l *agentLoop) system() string { return l.systemPrompt }
 // what moves least first, so a provider's cached prefix covers the most. The
 // agent's prompt, the kinds list, the engine's guidance, the pinned context
 // the thread keeps, then the engine's suffix for a run whose reply it parses.
-func (l *agentLoop) composeSystemPrompt(ctx context.Context) error {
-	planContext, err := l.currentPlanContext(ctx)
-	if err != nil {
-		return err
-	}
-	l.systemPrompt = composeSystem(l.ag.Prompt, l.catalogue, l.guidance(), l.pinnedBlock, planContext, l.in.systemSuffix)
-	return nil
+func (l *agentLoop) composeSystemPrompt() {
+	l.systemPrompt = composeSystem(l.ag.Prompt, l.catalogue, l.guidance(), l.pinnedBlock, l.in.systemSuffix)
 }
 
 // cache is what every turn of the run asks the provider to keep: the tool
@@ -4135,12 +4222,52 @@ const (
 	chatAnswerNudge = "This is your last turn. Answer now using what you have. Tools are unavailable. Say what remains uncertain or unfinished and ask for a useful missing detail if needed."
 )
 
-// turnRequest keeps budget notices out of replay, overflow retries' history
-// and the cursor measuring new messages. A deadline turn can still save work.
-func (l *agentLoop) turnRequest(messages []llm.Message, deadlineTurn, answerOnly bool) llm.Request {
+// warnBudget tells a chat's run that its next to last turn is the last with
+// tools, and that its last, which last reports, has none. bounded is a turn
+// told so already. A run whose work goes on in a next one keeps its tools to
+// the end and is told nothing.
+//
+// A notice stays in the run's messages, and out of every later run's: a
+// provider refuses or drops an earlier turn's signed thinking where what came
+// before that turn is no longer sent.
+func (l *agentLoop) warnBudget(ctx context.Context, messages []llm.Message, bounded bool) (warned []llm.Message, last bool) {
+	left := l.ag.Budgets.MaxTurns - l.turns
+	if l.in.mode != agentModeChat || bounded || l.ag.Budgets.MaxTurns < 2 || left > 1 {
+		return messages, false
+	}
+	next, planless := l.goesOn(ctx)
+	if next != nil {
+		if left == 0 {
+			l.promised = next
+		}
+		return messages, false
+	}
+	notice := ""
+	switch left {
+	case 1:
+		if len(l.defs) > 0 {
+			notice = chatBudgetNudge
+			if planless {
+				notice += " " + savePlanNudge
+			}
+		}
+	case 0:
+		last, notice = true, chatAnswerNudge
+	}
+	if notice == "" || l.warnedAt == l.turns {
+		// A turn an overflow handed back holds its notice already.
+		return messages, last
+	}
+	l.warnedAt = l.turns
+	return append(messages, llm.Message{Role: llm.RoleUser, Content: notice}), last
+}
+
+// turnRequest is the model call one turn makes. A deadline's last turn keeps
+// its tools: it can still save work.
+func (l *agentLoop) turnRequest(messages []llm.Message, withoutTools bool) llm.Request {
 	req := llm.Request{
 		Model: l.model, System: l.system(), Messages: messages,
-		Tools: l.defs, Params: l.params, Cache: l.cache(), DisableTools: answerOnly,
+		Tools: l.defs, Params: l.params, Cache: l.cache(), DisableTools: withoutTools,
 	}
 	if l.in.autonomy == autonomyPlan {
 		req.System += "\nPlan only. Read relevant records and maintain a conversation plan. Do not execute, delegate or mark proposed actions done. Wait for the owner to switch to execution."
@@ -4149,28 +4276,13 @@ func (l *agentLoop) turnRequest(messages []llm.Message, deadlineTurn, answerOnly
 			return b != vocabulary.AgentToolThreadTask && !isReadBuiltin(b)
 		})
 	}
-	if l.in.mode != agentModeChat {
-		return req
-	}
 	// Moss's declared ceiling also covers one-shot calls and wires that
 	// require it. Clear it only on this chat request, after provider defaults
 	// have merged. Operator-paid requests keep the ceiling admission priced.
-	if l.provider.operator == nil && l.ag.Identity() == vocabulary.PackageAssistant+"/moss" {
+	if l.in.mode == agentModeChat && l.provider.operator == nil && l.ag.Identity() == vocabulary.PackageAssistant+"/moss" {
 		if policy, _ := l.provider.wire.Policy(); policy.CanOmitMaxTokens {
 			req.Params.MaxTokens = 0
 		}
-	}
-	if answerOnly || deadlineTurn || l.ag.Budgets.MaxTurns < 2 {
-		return req
-	}
-	switch l.ag.Budgets.MaxTurns - l.turns {
-	case 1:
-		if len(req.Tools) > 0 {
-			req.Messages = append(slices.Clip(messages), llm.Message{Role: llm.RoleUser, Content: chatBudgetNudge})
-		}
-	case 0:
-		req.DisableTools = true
-		req.Messages = append(slices.Clip(messages), llm.Message{Role: llm.RoleUser, Content: chatAnswerNudge})
 	}
 	return req
 }

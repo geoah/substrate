@@ -181,7 +181,7 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		out, ok := l.readSkill(ctx, id)
 		return !ok && strings.Contains(out, "skill unavailable") && !strings.Contains(out, body), out
 	},
-	"agenttask.go:currentPlanContext": func(t *testing.T, r *runsRepository) (bool, string) {
+	"agenttask.go:currentPlans": func(t *testing.T, r *runsRepository) (bool, string) {
 		ag, err := r.ds.registry().ResolveAgent(r.pkg + "/scribe")
 		if err != nil {
 			return false, err.Error()
@@ -195,13 +195,13 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		}
 		// A fresh invocation may still proceed without its optional plan.
 		// First prove this thread actually has a plan the prompt would include.
-		if out, err := l.currentPlanContext(ctx); err != nil || !strings.Contains(out, "Plan a private trip") {
-			return false, fmt.Sprintf("healthy plan read: %q, %v", out, err)
+		if out, err := l.currentPlans(ctx); err != nil || !strings.Contains(toolJSON(out), "Plan a private trip") {
+			return false, fmt.Sprintf("healthy plan read: %v, %v", out, err)
 		}
 		r.fail("roles")
 		defer r.heal()
-		out, err := l.currentPlanContext(ctx)
-		return out == "" && err == nil, fmt.Sprintf("plan context: %q, %v", out, err)
+		out, err := l.currentPlans(ctx)
+		return len(out) == 0 && err == nil, fmt.Sprintf("plans: %v, %v", out, err)
 	},
 	"agenttask.go:dispatchThreadTask": func(t *testing.T, r *runsRepository) (bool, string) {
 		return r.toolRefused(t, "editor", fakeCall{"threadtask", `{"op":"list"}`})

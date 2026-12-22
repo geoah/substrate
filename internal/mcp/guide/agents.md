@@ -14,7 +14,7 @@ The owner's agents (Moss and its helpers), when to hand work to one with `chat`,
 Prefer doing the work yourself with `query`, `write` and `apply`: a chat turn costs the owner money on a model you cannot watch. Hand to Moss when the owner asks, when the job needs its helpers (a collection, a bulk cleanup), or when its instructions and memories should apply.
 
 - `chat {agent, message, thread?, timezone?}` answers `{thread, reply, status, tools?, error?, cutBy?}`. A cut reply carries `cutBy` (`length`, `filter` or `stop`). Partial text stays in `reply` with status `done`. No visible text means `failed` with an `error`.
-- The 50 second bound is yours alone: `status: "running"` means the turn runs on detached; read the thread's messages (below), and continue it with the same `thread` once settled. One turn per thread.
+- The 50 second bound is yours alone: `status: "running"` means the turn runs on detached, or that long work goes on in a next run by itself; read the thread's messages (below), and send to the same `thread` once settled. One turn per thread.
 - `timezone` is the IANA zone "today" resolves in (default: the `substrate.reamde.dev/llm/timezone` setting, then UTC). `chat {thread, stop: true}` stops a turn.
 - A background helper reports into the thread later as a `toolCompleted` message: "the librarian has started" is not the end.
 

@@ -480,7 +480,7 @@ struct SeededRun {
             if let current {
                 choices += [(2, "back"), (8, "scroll")]
                 if current.screen.composer.canSend { choices.append((30, "send")) }
-                if current.screen.streaming { choices.append((5, "stop")) }
+                if current.screen.stops { choices.append((5, "stop")) }
                 if !buttons(current.screen).isEmpty { choices.append((14, "button")) }
                 // A card that stands: an option, the person's own words, a
                 // dismissal, an approval or a refusal.

@@ -59,13 +59,20 @@ func (l *agentLoop) provisionalSubject() string {
 	return ""
 }
 
-// titleAfterFirstTurn schedules the title call when this run opened a chat
-// thread and its first turn settled ok. It runs after the done event, as a
-// background task, so the turn's stream and result never wait on it and its
-// failure never reaches them.
+// titleAfterFirstTurn schedules the title call when a chat's first message
+// got its first reply: from the run that opened the thread, or from a later
+// one its work went on in by itself (agentnextrun.go). It runs after the done
+// event, as a background task, so the turn's stream and result never wait on
+// it and its failure never reaches them.
 func (l *agentLoop) titleAfterFirstTurn(status, reply string) {
-	if status != threadOK || l.in.mode != agentModeChat || l.in.threadID != "" || l.historyLen != 0 {
+	if status != threadOK || l.in.mode != agentModeChat {
 		return
+	}
+	asked := l.in.user
+	if l.in.threadID != "" || l.historyLen != 0 {
+		if asked = firstUnanswered(l.rows); asked == "" {
+			return
+		}
 	}
 	l.ds.mu.RLock()
 	skip := l.ds.skipThreadTitles
@@ -84,14 +91,29 @@ func (l *agentLoop) titleAfterFirstTurn(status, reply string) {
 		if hook := l.ds.beforeTitle; hook != nil {
 			hook()
 		}
-		l.titleThread(withHolders(ctx, held), reply)
+		l.titleThread(withHolders(ctx, held), asked, reply)
 	})
+}
+
+// firstUnanswered is a thread's only user message, where a run that started
+// by itself is the first to answer it: "" otherwise.
+func firstUnanswered(rows []threadRow) string {
+	at := lastUserRow(rows)
+	if at < 0 || !startedByItself(rows) {
+		return ""
+	}
+	for i, r := range rows {
+		if r.role() == "user" && i != at || r.role() == "assistant" && r.props["toolCalls"] == nil && r.props[propCutBy] == nil {
+			return ""
+		}
+	}
+	return rows[at].content()
 }
 
 // titleThread asks the title model for the thread's subject and writes it,
 // with the call's usage, unless the owner renamed the thread meanwhile. Any
 // failure leaves the provisional subject: it is logged and never retried.
-func (l *agentLoop) titleThread(ctx context.Context, reply string) {
+func (l *agentLoop) titleThread(ctx context.Context, asked, reply string) {
 	model, params := l.model, llm.Params{ReasoningEffort: l.params.ReasoningEffort}
 	if l.provider.titleModel != "" && l.provider.titleModel != l.model {
 		// The agent's effort was chosen for the agent's model; the title
@@ -115,7 +137,7 @@ func (l *agentLoop) titleThread(ctx context.Context, reply string) {
 	// would continue instead of titling.
 	var prompt strings.Builder
 	prompt.WriteString("<conversation>\nuser: ")
-	prompt.WriteString(cutRunes(l.in.user, titleExcerptRunes))
+	prompt.WriteString(cutRunes(asked, titleExcerptRunes))
 	prompt.WriteString("\nassistant: ")
 	prompt.WriteString(cutRunes(reply, titleExcerptRunes))
 	prompt.WriteString("\n</conversation>\n\nTitle this conversation.")

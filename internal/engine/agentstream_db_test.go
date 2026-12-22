@@ -387,8 +387,8 @@ func TestAResolutionMidTurnAtTheCapStillResumes(t *testing.T) {
 }
 
 // A resume that waits on a thread whose last turn failed is started when a
-// slot frees too: the sweep looks only at threads that settled ok or over
-// budget, so nothing else would start it.
+// slot frees too: of the failed threads the sweep takes only those a
+// provider's outage or a restart ended, so nothing else would start it.
 func TestAResumeThatWaitsOnAFailedThreadStartsWhenASlotFrees(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

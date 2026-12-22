@@ -115,7 +115,7 @@ struct ComposerBar: View {
                     // there.
                     // One field in either form: it keeps what is typed and
                     // the keyboard when the form changes under it.
-                    let under = size.isAccessibilitySize && screen.streaming && composer.queues && !empty && !dictation.active
+                    let under = size.isAccessibilitySize && screen.stops && sendsBesideStop
                     let form =
                         under
                         ? AnyLayout(VStackLayout(alignment: .trailing, spacing: ChatSpace.apart))
@@ -131,7 +131,7 @@ struct ComposerBar: View {
             .motion(
                 .status,
                 value: ComposerShape(
-                    atBottom: atBottom, jump: jump, empty: empty, streaming: screen.streaming, listening: dictation.active, liveVoice: liveVoiceActive))
+                    atBottom: atBottom, jump: jump, empty: empty, stops: screen.stops, listening: dictation.active, liveVoice: liveVoiceActive))
         }
         .motion(.status, value: composer.status?.kind)
         .padding(.horizontal, ChatSpace.gutter)
@@ -385,6 +385,11 @@ struct ComposerBar: View {
 
     // MARK: The trailing button
 
+    /// Where the server takes a message into a running turn, Send stands
+    /// beside Stop once something is typed; elsewhere only Stop is offered
+    /// until the reply ends. Between two runs any server takes one.
+    private var sendsBesideStop: Bool { (composer.queues || !screen.streaming) && !empty && !dictation.active }
+
     @ViewBuilder private var trailing: some View {
         if liveVoiceActive {
             if !empty {
@@ -403,11 +408,8 @@ struct ComposerBar: View {
                 }
             }
             round("xmark", tint: .destructiveFill, label: "End Live Voice", id: "live-voice") { onStopLiveVoice() }
-        } else if screen.streaming {
-            // Where the server takes a message into a running turn, Send
-            // stands beside Stop once something is typed; elsewhere only
-            // Stop is offered until the reply ends.
-            if composer.queues, !empty, !dictation.active {
+        } else if screen.stops {
+            if sendsBesideStop {
                 round("arrow.up", tint: .accentFill, label: "Send", id: "send") { send() }
                     .disabled(!composer.canSend)
                     .sendShortcut(on: .current)
@@ -610,7 +612,7 @@ extension EnvironmentValues {
 }
 
 /// Drawn again only for what it draws: of the conversation's screen, its
-/// composer, its agent and thread and whether a turn streams or stops, so a
+/// composer, its agent and thread and whether a turn streams or may stop, so a
 /// piece of a reply arriving above it draws nothing here. A field of the
 /// screen the bar comes to read goes into this comparison with it.
 /// What the glass of the bar is shaped by: a change of any of these moves
@@ -619,7 +621,7 @@ private struct ComposerShape: Equatable {
     var atBottom: Bool
     var jump: JumpToLatest
     var empty: Bool
-    var streaming: Bool
+    var stops: Bool
     var listening: Bool
     var liveVoice: Bool
 }
@@ -627,7 +629,7 @@ private struct ComposerShape: Equatable {
 extension ComposerBar: @MainActor Equatable {
     static func == (lhs: ComposerBar, rhs: ComposerBar) -> Bool {
         lhs.key == rhs.key && lhs.screen.composer == rhs.screen.composer && lhs.screen.streaming == rhs.screen.streaming
-            && lhs.screen.stopping == rhs.screen.stopping && lhs.screen.agent == rhs.screen.agent
+            && lhs.screen.stops == rhs.screen.stops && lhs.screen.stopping == rhs.screen.stopping && lhs.screen.agent == rhs.screen.agent
             && lhs.screen.thread == rhs.screen.thread && lhs.atBottom == rhs.atBottom && lhs.jump == rhs.jump
             && lhs.dictation === rhs.dictation
             && lhs.liveVoice === rhs.liveVoice

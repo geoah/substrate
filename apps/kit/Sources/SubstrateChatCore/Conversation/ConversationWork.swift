@@ -178,12 +178,11 @@ extension Conversation {
                 }
             }
         case let .stop(thread):
-            // The stream's own `done` settles the run.
             return .once {
                 guard let client = await current() else { return nil }
                 do {
                     try await ChatAPI.stop(client, thread: thread)
-                    return nil
+                    return Event(.stopped)
                 } catch {
                     return Task.isCancelled ? nil : Event(.stopFailed(Failure(.stop, error, server: client.server)))
                 }

@@ -649,6 +649,34 @@ export function approvalNoticeOf(turn: TurnView): ApprovalNotice | undefined {
   }
 }
 
+/** Work that went past the end of its run by itself, decoded from the row
+ * its next run starts from (internal/engine/agentnextrun.go, event
+ * "workContinued"). The row's `next` is the engine's words to the model and
+ * is never shown. */
+export interface NextRunNotice {
+  /** The cause the run before settled with: a limit, the server's restart
+   * or a provider's outage. */
+  reason: string
+  /** How many steps of the plan were neither done nor skipped. */
+  openSteps: number
+}
+
+export function nextRunNoticeOf(
+  turn: Pick<TurnView, "role" | "content">
+): NextRunNotice | undefined {
+  if (turn.role !== "system" || !turn.content.trim().startsWith("{"))
+    return undefined
+  try {
+    const parsed: unknown = JSON.parse(turn.content)
+    if (typeof parsed !== "object" || parsed === null) return undefined
+    const env = parsed as Record<string, unknown>
+    if (env.event !== "workContinued") return undefined
+    return { reason: str(env.reason), openSteps: num(env.openSteps) ?? 0 }
+  } catch {
+    return undefined
+  }
+}
+
 /** A system turn's decision envelope, decoded — `undefined` for a system turn
  * that is not one (or not parseable), which renders as plain content. The
  * shape is the engine's (internal/engine/agentdecision.go): event

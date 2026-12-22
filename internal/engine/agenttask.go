@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -273,37 +274,44 @@ func (l *agentLoop) threadTasks(ctx context.Context) ([]map[string]any, error) {
 	return out, rows.Err()
 }
 
-// Refresh plans when a thread resumes, including after an approval. Keep
-// this block after the pinned prefix, bounded, and free of artifact contents.
-func (l *agentLoop) currentPlanContext(ctx context.Context) (string, error) {
-	if l.threadID == "" || l.in.mode == agentModeJudge || !l.takesInstructions() {
-		return "", nil
-	}
-	offered := false
+// offersThreadTask reports whether the run's model may keep a plan.
+func (l *agentLoop) offersThreadTask() bool {
 	for _, tool := range l.byName {
 		if tool.builtin == vocabulary.AgentToolThreadTask {
-			offered = true
-			break
+			return true
 		}
 	}
-	if !offered {
-		return "", nil
+	return false
+}
+
+// currentPlans are the thread's unfinished plans as they stand, the newest
+// first, without artifact contents.
+func (l *agentLoop) currentPlans(ctx context.Context) ([]map[string]any, error) {
+	if l.threadID == "" || l.in.mode == agentModeJudge || !l.takesInstructions() || !l.offersThreadTask() {
+		return nil, nil
 	}
 	if err := l.ds.heldReads(ctx, vocabulary.KindLLMTask, vocabulary.KindLLMArtifact); err != nil {
 		// Prompt context has no authority to cross the same read boundary the
 		// threadtask tool observes. The turn can still proceed without it.
-		return "", nil
+		return nil, nil
 	}
 	tasks, err := l.threadTasks(ctx)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	var block strings.Builder
+	var plans []map[string]any
 	for _, task := range tasks {
-		if task["operation"] != "plan" || (task["phase"] != "active" && task["phase"] != "blocked") {
-			continue
+		if task["operation"] == "plan" && (task["phase"] == "active" || task["phase"] == "blocked") {
+			plans = append(plans, map[string]any{"name": task["name"], "goal": task["goal"], "phase": task["phase"], "steps": task["steps"]})
 		}
-		plan := map[string]any{"name": task["name"], "goal": task["goal"], "phase": task["phase"], "steps": task["steps"]}
+	}
+	return plans, nil
+}
+
+// planContext is what the model reads of plans, bounded: "" for none.
+func planContext(plans []map[string]any) (string, error) {
+	var block strings.Builder
+	for _, plan := range plans {
 		data, err := json.Marshal(plan)
 		if err != nil {
 			return "", err
@@ -319,6 +327,54 @@ func (l *agentLoop) currentPlanContext(ctx context.Context) (string, error) {
 		return "", nil
 	}
 	return "<current_conversation_plans>\n" + block.String() + "</current_conversation_plans>", nil
+}
+
+// showPlans puts the thread's unfinished plans before the model, once. They
+// stay out of the system prompt: a plan moves in every run, and a provider's
+// cached prefix ends where a request first differs from the last one. A run
+// nobody wrote a message for reads them last. Any other finds each plan's
+// last save in the replayed history, or, where a compaction took one away,
+// the block after that history.
+func (l *agentLoop) showPlans(messages []llm.Message) []llm.Message {
+	if l.planBlock == "" {
+		return messages
+	}
+	at := l.historyLen
+	if (l.in.resume || l.in.continued) && !l.in.unanswered {
+		at = len(messages)
+	} else if l.plansShown(messages) {
+		return messages
+	}
+	block := llm.Message{Role: llm.RoleUser, Content: l.planBlock}
+	l.planBlock = ""
+	return slices.Insert(messages, at, block)
+}
+
+// plansShown reports whether messages hold every plan's last save: one of
+// this run's own, or one that says what the plan said when the run began.
+func (l *agentLoop) plansShown(messages []llm.Message) bool {
+	left := make(map[any]any, len(l.plans))
+	for _, plan := range l.plans {
+		left[plan["name"]] = plan["steps"]
+	}
+	for i := len(messages) - 1; i >= 0 && len(left) > 0; i-- {
+		for _, call := range messages[i].ToolCalls {
+			var args map[string]any
+			if l.byName[call.Name].builtin != vocabulary.AgentToolThreadTask || json.Unmarshal([]byte(call.Arguments), &args) != nil || args["op"] != "plan" {
+				continue
+			}
+			name, _ := args["name"].(string)
+			steps, open := left[strings.TrimSpace(name)]
+			if !open {
+				continue
+			}
+			if i < l.historyLen && !reflect.DeepEqual(steps, args["steps"]) {
+				return false
+			}
+			delete(left, strings.TrimSpace(name))
+		}
+	}
+	return len(left) == 0
 }
 
 func (t *txn) putTaskArtifact(id, task, operation, content, output string, truncated bool, exit *int) error {

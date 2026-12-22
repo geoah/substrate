@@ -986,8 +986,9 @@ func chatTool() Tool {
 		Description: "Send a message to one of the owner's agents (substrate.reamde.dev/core/agent records; overview lists them) " +
 			"and answer its reply, the thread it is on, and the tools it ran. Moss, substrate.reamde.dev/assistant/moss, is the " +
 			"owner's assistant: it knows their memories and standing instructions, and hands collections and bulk work to " +
-			"its own helpers. thread continues a conversation. A turn still running after 50 seconds keeps running: read its " +
-			"thread's messages with query. stop with a thread stops its running turn.",
+			"its own helpers. thread continues a conversation. Status running is a turn still going after 50 seconds, or long " +
+			"work going on in a run of its own: it needs no message, so read the thread's messages with query. stop with a " +
+			"thread stops it.",
 		Input: object(map[string]any{
 			"agent":    str("the agent's id, <authority>/<package>/<name>"),
 			"message":  str("what to say"),
@@ -1058,11 +1059,15 @@ func readTurn(stream []byte) (map[string]any, error) {
 			Tool   string `json:"tool"`
 			OK     *bool  `json:"ok"`
 			Error  string `json:"error"`
-			Result *struct {
-				Reply  string `json:"reply"`
-				Thread string `json:"thread"`
-				CutBy  string `json:"cutBy"`
-				Reason string `json:"reason"`
+			// Continues, here and on the result, is work whose next run
+			// starts by itself.
+			Continues bool `json:"continues"`
+			Result    *struct {
+				Reply     string `json:"reply"`
+				Thread    string `json:"thread"`
+				CutBy     string `json:"cutBy"`
+				Reason    string `json:"reason"`
+				Continues bool   `json:"continues"`
 			} `json:"result"`
 		}
 		if json.Unmarshal(sc.Bytes(), &ev) != nil {
@@ -1081,9 +1086,11 @@ func readTurn(stream []byte) (map[string]any, error) {
 			}
 			tools = append(tools, t)
 		case "error":
-			failure = ev.Error
+			if !ev.Continues {
+				failure = ev.Error
+			}
 		case "done":
-			done = true
+			done = ev.Result == nil || !ev.Result.Continues
 			if ev.Result != nil {
 				reply, cutBy = ev.Result.Reply, ev.Result.CutBy
 				if cutBy != "" && strings.TrimSpace(reply) == "" {

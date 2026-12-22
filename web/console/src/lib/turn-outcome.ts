@@ -12,6 +12,7 @@
 import { providerName } from "@/lib/agent-chat"
 import { allowanceWords, type AllowanceLimit } from "@/lib/allowance"
 import type { TurnCause } from "@/lib/api/agents"
+import type { NextRunNotice } from "@/lib/api/transcript"
 
 export interface TurnOutcome {
   /** `bad` for a failure, `warn` for a turn something else cut short,
@@ -330,6 +331,36 @@ export function unansweredOutcome(
     title: `${name} hasn’t answered your last message.`,
     action: CONTINUE,
   }
+}
+
+const REACHED_ITS_LIMIT = "This run reached its limit."
+const RESTARTED = "The server restarted during this run."
+const PROVIDER_FAILED = "The provider had trouble during this run."
+
+/** What ended a run whose work goes on by itself (`eventWorkContinued` in
+ * internal/engine/agentnextrun.go). */
+const BEFORE_NEXT_RUN: Partial<Record<TurnCause, string>> = {
+  turn_limit: REACHED_ITS_LIMIT,
+  tool_call_limit: REACHED_ITS_LIMIT,
+  deadline: REACHED_ITS_LIMIT,
+  shutdown: RESTARTED,
+  interrupted: RESTARTED,
+  provider_rate_limited: PROVIDER_FAILED,
+  provider_overloaded: PROVIDER_FAILED,
+  provider_unavailable: PROVIDER_FAILED,
+}
+
+/** How the row a chat's work goes on from reads. The words hold while the
+ * next run is awaited and once it is history. */
+export function nextRunWords(notice: NextRunNotice, name: string): string {
+  const why =
+    (isCause(notice.reason) && BEFORE_NEXT_RUN[notice.reason]) ||
+    "This run ended before the work did."
+  const left =
+    notice.openSteps > 0
+      ? ` with ${notice.openSteps} ${notice.openSteps === 1 ? "step" : "steps"} left`
+      : ""
+  return `${why} ${name} goes on by itself${left}.`
 }
 
 /** What a turn that did not finish says about a message it never read:

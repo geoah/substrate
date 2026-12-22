@@ -20,6 +20,9 @@ struct AgentResult: Codable, Hashable, Sendable {
     /// and the seconds a provider asked to wait; nil from an older server.
     var cause: String?
     var retryAfter: Int?
+    /// The run ended before its work did, and the server starts the thread's
+    /// next run itself (`agents` 19).
+    var continues = false
 
     init() {}
 
@@ -38,6 +41,7 @@ struct AgentResult: Codable, Hashable, Sendable {
         mentions = SubstrateChatCore.mentions(try? c.decode([JSONValue].self, forKey: .mentions))
         cause = try? c.decode(String.self, forKey: .cause)
         retryAfter = try? c.decode(Int.self, forKey: .retryAfter)
+        continues = (try? c.decode(Bool.self, forKey: .continues)) ?? false
     }
 }
 

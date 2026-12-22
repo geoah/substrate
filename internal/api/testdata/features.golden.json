@@ -238,7 +238,7 @@
   {
     "name": "agents",
     "stability": "experimental",
-    "revision": 18,
+    "revision": 19,
     "routes": [
       "GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
       "POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",

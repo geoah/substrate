@@ -24,12 +24,14 @@ const (
 	propThreadRetryAfter = "retryAfter"
 )
 
-// turnFailure is why an `error` settle happened: its cause, and the whole
-// seconds a provider asked to wait where it named a wait.
+// turnFailure is why an `error` settle happened: its cause, the whole
+// seconds a provider asked to wait where it named a wait, and whether the
+// run's work goes on by itself (agentnextrun.go).
 type turnFailure struct {
 	cause      string
 	retryAfter int
 	limit      substrate.AllowanceLimit
+	continues  bool
 }
 
 // failureCauses maps the class a wire sorted a failed model call into
@@ -216,5 +218,5 @@ func failed(c turnFailure, err error) error {
 	if c.cause == "" {
 		c.cause = substrate.CauseInternal
 	}
-	return &substrate.AgentFailure{Cause: c.cause, RetryAfter: c.retryAfter, Err: err}
+	return &substrate.AgentFailure{Cause: c.cause, RetryAfter: c.retryAfter, Continues: c.continues, Err: err}
 }

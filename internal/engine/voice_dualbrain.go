@@ -142,18 +142,24 @@ func (vs *voiceSession) runAskMoss(ctx context.Context, call live.ToolCall) map[
 
 	out := map[string]any{"threadId": vs.threadID}
 	status := threadOK
-	if err != nil {
-		status = threadError
-		out["status"] = threadError
-		out["error"] = err.Error()
-	} else if res != nil {
-		status = res.Status
-		out["status"] = res.Status
+	var failure *substrate.AgentFailure
+	continues := errors.As(err, &failure) && failure.Continues
+	if res != nil {
+		status, continues = res.Status, res.Continues
 		out["reply"] = res.Reply
 		if res.Reason != "" {
 			out["reason"] = res.Reason
 		}
 	}
+	switch {
+	case continues:
+		status = threadRunning
+		out["reason"] = "The work is not finished. It goes on by itself in this chat, which will show the answer."
+	case err != nil:
+		status = threadError
+		out["error"] = err.Error()
+	}
+	out["status"] = status
 	vs.emitClientJSON(map[string]any{
 		"type":     "moss.done",
 		"threadId": vs.threadID,

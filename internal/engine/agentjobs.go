@@ -596,9 +596,9 @@ func (l *agentLoop) dispatchWait(ctx context.Context, args map[string]any) (stri
 	return toolJSON(out), true
 }
 
-// stopIdleThread is a stop of a thread with no running turn whose jobs it
-// canceled: the thread settles `stopped`, so no job's end resumes it until
-// its owner writes again.
+// stopIdleThread is a stop of a thread with no running turn, whose jobs it
+// canceled or whose work was to go on by itself: the thread settles
+// `stopped`, so nothing resumes it until its owner writes again.
 func (ds *dataset) stopIdleThread(ctx context.Context, actor substrate.Actor, threadID string) (*substrate.AgentResult, error) {
 	res := &substrate.AgentResult{Thread: threadID, Status: threadStopped, Reason: reasonStoppedBy(actor), Cause: substrate.CauseRequested}
 	err := ds.inTx(ctx, actor, true, func(t *txn) error {
@@ -622,7 +622,7 @@ func (ds *dataset) stopIdleThread(ctx context.Context, actor substrate.Actor, th
 			return nil
 		}
 		_, err = t.patch(ref, substrate.PatchInput{Properties: ds.withCause(map[string]any{
-			"status": threadStopped, "reason": res.Reason,
+			"status": threadStopped, "reason": res.Reason, "finishedAt": t.now.Format(time.RFC3339Nano),
 		}, turnFailure{cause: substrate.CauseRequested})})
 		return err
 	})

@@ -528,6 +528,9 @@ export interface AgentResult extends AllowanceLimit {
   /** Whole seconds the provider asked to wait, beside a cause that names a
    * wait. */
   retryAfter?: number
+  /** The run ended before its work did, and the work goes on by itself: the
+   * thread's next run starts without a message or a continue. */
+  continues?: boolean
   effects: number
   effectsByAction?: Record<string, number>
   turns: number
@@ -605,9 +608,12 @@ export interface AgentEvent extends AllowanceLimit {
   code?: ServerErrorCode
   /** Ride the error event of a turn that failed: the cause its thread
    * settled with, and the seconds the provider asked to wait. An error event
-   * with no cause is the stream's own end, not the turn's. */
+   * with no cause is the stream's own end, not the turn's. `continues` says
+   * that the turn's work goes on in a next run by itself, as the result's
+   * does of a turn that ended with one. */
   cause?: string
   retryAfter?: number
+  continues?: boolean
   /** Rides delta, reasoning, toolStarted, toolFinished, messageQueued and
    * messageTaken: the `turn` ordinal the matching `llm/message` row carries
    * or will carry. An attach after reading the rows drops a replayed piece
@@ -680,10 +686,11 @@ function threadVerbPath(thread: string, verb: string): string {
 }
 
 /** The turn failed after its stream opened: the server's words, with the
- * cause its thread settled with. */
+ * cause its thread settled with, and whether its work goes on by itself. */
 export class TurnFailedError extends Error {
   turnCause: string
   retryAfter?: number
+  continues: boolean
   limitKind?: string
   retryAt?: string
 
@@ -691,12 +698,14 @@ export class TurnFailedError extends Error {
     message: string,
     turnCause: string,
     retryAfter?: number,
-    limit: AllowanceLimit = {}
+    limit: AllowanceLimit = {},
+    continues = false
   ) {
     super(message)
     this.name = "TurnFailedError"
     this.turnCause = turnCause
     this.retryAfter = retryAfter
+    this.continues = continues
     if (turnCause === "allowance_spent")
       Object.assign(this, allowanceFields(limit))
   }
@@ -815,7 +824,13 @@ export async function readAgentStream(
       const words = event.error || event.text || "the agent run failed"
       handlers.onError?.(
         event.kind === "error" && event.cause
-          ? new TurnFailedError(words, event.cause, event.retryAfter, event)
+          ? new TurnFailedError(
+              words,
+              event.cause,
+              event.retryAfter,
+              event,
+              event.continues === true
+            )
           : new Error(words)
       )
       return
