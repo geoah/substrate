@@ -101,7 +101,18 @@ func TestAChatInASandboxTakesTheHighLimits(t *testing.T) {
 	if res := run(t, substrate.ChatInput{Thread: chose.Thread}, looks(7)...); res.Status != threadOK || res.Turns != 8 {
 		t.Fatalf("its next message = %+v", res)
 	}
-	// Continue and a report resume the request, with the effort it was given.
+	// One that opens it with the last of its tools is told that it has more.
+	before := len(fake.requestsOf(leadModel))
+	lists := fakeTurn{calls: []fakeCall{{"threadtask", `{"op":"list"}`}}}
+	if res := run(t, substrate.ChatInput{}, lists, lists, lists, chooseTurn("env-a"), look, look); res.Status != threadOK || res.Turns != 7 {
+		t.Fatalf("a chat that opened a sandbox on its last turn with tools = %+v", res)
+	}
+	reqs := fake.requestsOf(leadModel)[before:]
+	if !strings.HasPrefix(lastMessageText(reqs[3]), chatBudgetNudge) || lastMessageText(reqs[4]) != moreTurns || lastMessageText(reqs[5]) == moreTurns {
+		t.Fatalf("it was told %q, then %q, then %q", lastMessageText(reqs[3]), lastMessageText(reqs[4]), lastMessageText(reqs[5]))
+	}
+	extends(t, reqs[4], reqs[5])
+	// A report and Continue resume the request with the effort it was given.
 	// The model asks for tools as long as it may.
 	for effort, turns := range map[string]int{"": 8, "high": 8, "medium": 5, "low": 5} {
 		res := run(t, substrate.ChatInput{Environment: "env-a", Effort: effort})
@@ -117,6 +128,14 @@ func TestAChatInASandboxTakesTheHighLimits(t *testing.T) {
 		if props := threadProps(t, ds, res.Thread); props["status"] != threadOverBudget || intProp(props, "turns") != 1+turns {
 			t.Fatalf("a request of effort %q resumed for %d turns and settled %v, want %d", effort, intProp(props, "turns")-1, props["status"], turns)
 		}
+	}
+	fake.script(leadModel, looks(4+5)...)
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, leadAgent, substrate.ChatInput{Environment: "env-a", Effort: "low", Message: "Fix the parser"}, nil)
+	if err != nil || res.Status != threadOverBudget || res.Turns != 4 {
+		t.Fatalf("a request of low effort = %+v, %v", res, err)
+	}
+	if res, err = ds.ContinueAgentTurn(ctx, substrate.ActorPerson, res.Thread, nil); err != nil || res.Status != threadOverBudget || res.Turns != 5 {
+		t.Fatalf("its person's Continue = %+v, %v", res, err)
 	}
 	helper := agentLoop{in: agentInvocation{mode: agentModeSubagent, environmentBinding: "env-a"}, limits: vocabulary.AgentBudgets{MaxTurns: 5, HighEffortMaxTurns: 8}}
 	if helper.sandboxLimits(); helper.limits.MaxTurns != 5 {

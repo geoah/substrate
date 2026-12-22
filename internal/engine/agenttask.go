@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -102,7 +103,7 @@ func (l *agentLoop) dispatchThreadTask(ctx context.Context, fn *vocabulary.Funct
 	} else if v, ok := args["phase"]; ok {
 		props["phase"] = v
 	}
-	for _, k := range []string{"completed", "next", "evidence"} {
+	for _, k := range planRemarks {
 		// A plan is one snapshot: what it no longer says is cleared.
 		if v, ok := args[k]; ok || op == "plan" {
 			props[k] = v
@@ -303,7 +304,7 @@ func (l *agentLoop) currentPlans(ctx context.Context) ([]map[string]any, error) 
 	for _, task := range tasks {
 		if task["operation"] == "plan" && (task["phase"] == "active" || task["phase"] == "blocked") {
 			plan := map[string]any{"name": task["name"], "goal": task["goal"], "phase": task["phase"], "steps": task["steps"]}
-			for _, k := range []string{"completed", "next", "evidence"} {
+			for _, k := range planRemarks {
 				if v, ok := task[k]; ok {
 					plan[k] = v
 				}
@@ -314,20 +315,39 @@ func (l *agentLoop) currentPlans(ctx context.Context) ([]map[string]any, error) 
 	return plans, nil
 }
 
+// planRemarks are what a plan says of the work beside its steps. Where it is
+// too long for the model they go in this order, before any step.
+var planRemarks = []string{"evidence", "completed", "next"}
+
+// maxPlanContext fits the longest goal and steps a plan may have.
+const maxPlanContext = 16 << 10
+
 // planContext is what the model reads of plans, bounded: "" for none.
 func planContext(plans []map[string]any) (string, error) {
 	var block strings.Builder
+	cut := false
 	for _, plan := range plans {
 		data, err := json.Marshal(plan)
+		plan = maps.Clone(plan)
+		for _, remark := range planRemarks {
+			if err != nil || block.Len()+len(data) <= maxPlanContext {
+				break
+			}
+			cut = true
+			delete(plan, remark)
+			data, err = json.Marshal(plan)
+		}
 		if err != nil {
 			return "", err
 		}
-		if block.Len()+len(data) > 8192 {
-			block.WriteString("Use the task list to read the remaining plan details.\n")
-			break
+		if block.Len()+len(data) > maxPlanContext {
+			continue
 		}
 		block.Write(data)
 		block.WriteByte('\n')
+	}
+	if cut {
+		block.WriteString("Use the task list to read the remaining plan details.\n")
 	}
 	if block.Len() == 0 {
 		return "", nil

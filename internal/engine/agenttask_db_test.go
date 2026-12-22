@@ -257,6 +257,51 @@ func TestAPlanCarriesItsNextStep(t *testing.T) {
 	}
 }
 
+// Where plans are too long for the model, what they say beside their steps
+// goes first, and no plan takes a later one with it.
+func TestLongPlansKeepTheirSteps(t *testing.T) {
+	plan := func(name string, steps, remarks int) map[string]any {
+		return map[string]any{
+			"name": name, "goal": "Plan dinner", "phase": "active",
+			"steps":     []any{map[string]any{"label": name + strings.Repeat("s", steps), "status": "working"}},
+			"completed": name + strings.Repeat("c", remarks), "next": name + strings.Repeat("n", remarks), "evidence": name + strings.Repeat("e", remarks),
+		}
+	}
+	for name, tc := range map[string]struct {
+		plans []map[string]any
+		want  []string
+		gone  []string
+		cut   bool
+	}{
+		"short plans":            {[]map[string]any{plan("a", 20, 20), plan("b", 20, 20)}, []string{"ass", "acc", "ann", "aee", "bss", "bcc", "bnn", "bee"}, nil, false},
+		"one remark too many":    {[]map[string]any{plan("a", 7000, 4000)}, []string{"ass", "acc", "ann"}, []string{"aee"}, true},
+		"room for steps alone":   {[]map[string]any{plan("a", 4000, 2500), plan("b", 4500, 2500)}, []string{"ass", "aee", "bss"}, []string{"bcc", "bnn", "bee"}, true},
+		"no room for the second": {[]map[string]any{plan("a", 4000, 2500), plan("b", 6000, 100), plan("c", 20, 20)}, []string{"ass", "aee", "css", "cee"}, []string{"bss"}, true},
+	} {
+		before := toolJSON(tc.plans)
+		block, err := planContext(tc.plans)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range tc.want {
+			if !strings.Contains(block, s) {
+				t.Errorf("%s: the model does not read %q", name, s)
+			}
+		}
+		for _, s := range tc.gone {
+			if strings.Contains(block, s) {
+				t.Errorf("%s: the model reads %q", name, s)
+			}
+		}
+		if strings.Contains(block, "remaining plan details") != tc.cut || len(block) > maxPlanContext+200 {
+			t.Errorf("%s: a block of %d bytes that ends in %q", name, len(block), block[max(0, len(block)-120):])
+		}
+		if toolJSON(tc.plans) != before {
+			t.Errorf("%s: the plans themselves were cut", name)
+		}
+	}
+}
+
 func TestThreadTaskPlanValidation(t *testing.T) {
 	steps := func(statuses ...string) []any {
 		var out []any

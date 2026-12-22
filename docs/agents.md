@@ -1101,7 +1101,7 @@ the thread resumes from it as it does from a decision:
   "reason": "turn_limit",
   "next": "The last run reached its limit before the work was finished, …",
   "plan": "substrate.reamde.dev/llm/task/<id>",
-  "planVersion": 3,
+  "planSteps": "5d41402abc4b",
   "openSteps": 2,
   "continuation": 1
 }
@@ -1109,7 +1109,8 @@ the thread resumes from it as it does from a decision:
 
 `reason` is the thread's `cause`. `openSteps` counts the steps neither done
 nor skipped, and is 0 where the last turn did the last step it could and the
-next run only gives the reply. `continuation` counts the runs that started
+next run only gives the reply. `planSteps` is a digest of the plan's steps as
+the run left them. `continuation` counts the runs that started
 this way since the person's last message. `next` is written for the model, so
 a client shows a sentence of its own. The `done` event's result carries
 `continues: true` (agents revision 19), and so does the `error` event of a
@@ -1144,8 +1145,8 @@ Work goes on only where all of this holds:
   `medium` [effort](#chat-effort): both are ceilings.
 
 It stops and waits for the person after 12 runs that started this way, after
-three in a row that left the plan as they found it, and after a second crash
-in a row. A stop, a message the last run never read, the resume budget and
+three in a row that left the plan's steps as they found them, and after a
+second crash in a row. A stop, a message the last run never read, the resume budget and
 the [spend cap](#the-daily-spend-cap) hold as for any resume. A stop between
 two runs settles the thread again, `stopped`, and no run starts. The person's
 next message or [Continue](#continue) starts the count again.
@@ -1155,10 +1156,10 @@ its closing answer. It ends with a quarter of its time left, two minutes at
 most, because the next run repeats a call the deadline cut. It
 [compacts](#threads-messages-and-cost) before it settles when its context is
 full, and [pushes](#push) nothing unless it raised a request. A run that
-started by itself has the limits of `high` effort. An agent that saved no
-plan for the request is asked for one at the run's eighth turn. Near its
-limits it is told that saving one lets the work go on, and a run that then
-saves one ends there. The next run is held to
+started by itself has the limits of `high` effort. A run that lacks only a
+plan to go on is asked for one at its eighth turn. Near its limits it is told
+that saving one lets the work go on, and a run that then saves one ends
+there. The next run is held to
 everybody the last one was, those whose messages joined it included, also
 where a decision or a job's end starts it first.
 
@@ -2711,10 +2712,11 @@ budgets and spend controls unchanged. A longer run can cost more.
 The user message records its requested effort. Repeat a `messageId` with
 the same effort. A message sent during a running turn cannot change that
 turn's budget. Continue, an automatic resume, a trigger and a direct call
-all use the normal declaration, and a run that
+use the normal declaration, and a run that
 [goes on with long work](#work-longer-than-one-run) by itself takes the
-`high` limits. So does a run in a sandbox, from the turn that opens it, unless
-the person chose `low` or `medium` for the request. An explicit effort also
+`high` limits. A chat in a sandbox takes the `high` limits in every run, from
+the turn that opens it, Continue and automatic resumes included, unless the
+person chose `low` or `medium` for the request. An explicit effort also
 holds during the deadline reserve. It
 never grants an extra turn or tool call.
 

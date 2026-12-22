@@ -500,13 +500,15 @@ data:
     use plan before starting. Give a stable name, a short goal and the full
     ordered steps. The goal stays fixed. Use a new name for a new goal. Update
     the same plan as work progresses, including before waits and on completion.
-    In a chat, work that outlasts a run goes on by itself in a new one while
-    a step is pending or working. Phase follows the steps. Set phase to cancelled
-    only to retire a plan. Use list to recover work before resuming. Use skill
-    with name set to the id of a relevant owner skill from your instructions
-    to read its procedure. Use save for a separate checkpoint or text artifact.
-    Omitted checkpoint fields stay unchanged. No environment is needed. Keep
-    text fields within 4096 bytes. Never include credentials.
+    A plan can also say what is completed, what comes next and its evidence,
+    and drops those an update omits. In a chat, work that outlasts a run goes
+    on by itself in a new one while a step is pending or working. Phase follows
+    the steps. Set phase to cancelled only to retire a plan. Use list to recover
+    work before resuming. Use skill with name set to the id of a relevant
+    owner skill from your instructions to read its procedure. Use save for
+    a separate checkpoint or text artifact, which keeps the fields an update
+    omits. No environment is needed. Keep text fields within 4096 bytes. Never
+    include credentials.
   runtime: host
   arguments:
     - name: op

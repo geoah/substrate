@@ -20,6 +20,7 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -96,10 +97,11 @@ func nextRunReserve(window time.Duration) time.Duration {
 
 // nextRun is what a run whose work goes on leaves to the one after it.
 type nextRun struct {
-	// plan is the path of the llm/task the work follows, and planVersion the
-	// version this run left it at.
-	plan        string
-	planVersion int64
+	// plan is the path of the llm/task the work follows, and planSteps a
+	// digest of its steps as this run left them. The rest of a plan is what
+	// the agent says of the work, new words for work that stands still too.
+	plan      string
+	planSteps string
 	// openSteps counts the steps that are neither done nor skipped, 0 for a
 	// run that only gives the reply.
 	openSteps int
@@ -125,7 +127,7 @@ func (n *nextRun) envelope(cause string) map[string]any {
 	}
 	return map[string]any{
 		"event": eventWorkContinued, "reason": cause, "next": next,
-		"plan": n.plan, "planVersion": n.planVersion, "openSteps": n.openSteps,
+		"plan": n.plan, "planSteps": n.planSteps, "openSteps": n.openSteps,
 		"continuation": n.continuation,
 	}
 }
@@ -139,14 +141,14 @@ func workContinuedRow(role, content string) (*nextRun, bool) {
 		Event        string `json:"event"`
 		Reason       string `json:"reason"`
 		Plan         string `json:"plan"`
-		PlanVersion  int64  `json:"planVersion"`
+		PlanSteps    string `json:"planSteps"`
 		OpenSteps    int    `json:"openSteps"`
 		Continuation int    `json:"continuation"`
 	}
 	if json.Unmarshal([]byte(content), &env) != nil || env.Event != eventWorkContinued {
 		return nil, false
 	}
-	return &nextRun{plan: env.Plan, planVersion: env.PlanVersion, openSteps: env.OpenSteps, continuation: env.Continuation, cause: env.Reason}, true
+	return &nextRun{plan: env.Plan, planSteps: env.PlanSteps, openSteps: env.OpenSteps, continuation: env.Continuation, cause: env.Reason}, true
 }
 
 // goesOn decides whether the run's work goes on in a next run. planless says
@@ -218,7 +220,7 @@ func (ds *dataset) planNextRun(ctx context.Context, threadID, agent string, cont
 	}
 	idle := 0
 	for i, was := range went {
-		if was.plan != next.plan || was.planVersion != next.planVersion || was.continuation != count-i {
+		if was.plan != next.plan || was.planSteps != next.planSteps || was.continuation != count-i {
 			break
 		}
 		idle++
@@ -280,7 +282,7 @@ func (ds *dataset) openPlan(ctx context.Context, threadID, agent string, said ti
 		return nil, false, err
 	}
 	rows, err := ds.db.QueryContext(ctx, `
-		SELECT t.id, t.version, t.props->>'phase' = 'active', coalesce(t.props->'steps', '[]')
+		SELECT t.id, t.props->>'phase' = 'active', coalesce(t.props->'steps', '[]')
 		FROM records t
 		WHERE t.kind = `+b.arg(vocabulary.KindLLMTask)+` AND t.deleted_at IS NULL AND `+thread+`
 		  AND t.props->'agent'->>'ref' = `+b.arg(vocabulary.RecordPath(kindAgent, agent))+`
@@ -294,10 +296,9 @@ func (ds *dataset) openPlan(ctx context.Context, threadID, agent string, said ti
 	for rows.Next() {
 		planless = false
 		var id string
-		var version int64
 		var active bool
 		var raw []byte
-		if err := rows.Scan(&id, &version, &active, &raw); err != nil {
+		if err := rows.Scan(&id, &active, &raw); err != nil {
 			return nil, false, err
 		}
 		var steps []struct {
@@ -317,7 +318,9 @@ func (ds *dataset) openPlan(ctx context.Context, threadID, agent string, said ti
 			}
 		}
 		if next == nil && active && doable > 0 {
-			next = &nextRun{plan: vocabulary.RecordPath(vocabulary.KindLLMTask, id), planVersion: version, openSteps: open}
+			next = &nextRun{
+				plan: vocabulary.RecordPath(vocabulary.KindLLMTask, id), planSteps: fmt.Sprintf("%.6x", sha256.Sum256(raw)), openSteps: open,
+			}
 		}
 	}
 	return next, planless, rows.Err()

@@ -1541,7 +1541,7 @@ loop:
 		if l.next, _ = l.goesOn(ctx); l.next == nil && l.promised != nil {
 			// The last turn left its plan no step to do, and the request no
 			// reply: the next run gives it.
-			l.next = &nextRun{plan: l.promised.plan, planVersion: l.promised.planVersion, continuation: l.promised.continuation}
+			l.next = &nextRun{plan: l.promised.plan, planSteps: l.promised.planSteps, continuation: l.promised.continuation}
 		}
 	}
 	if (status == threadOK || l.next != nil) && l.stopRequested() == "" {
@@ -4237,8 +4237,12 @@ const (
 // to need one.
 const planAfterTurns = 8
 
-const askForPlan = "This request has taken several steps and has no plan yet. If more than a step or two is left, save its plan now, " +
-	"with every step and its status, and then go on. Its person follows the work there, and work past this run's limits goes on by itself only with a plan."
+const askForPlan = "This request has taken several steps and no plan was saved since its person's last message. If more than a step or two is left, save the plan now, " +
+	"with every step and its status, and then go on. The person follows the work there, and work past this run's limits goes on by itself only with a plan."
+
+// moreTurns takes back chatBudgetNudge from a run that chose a sandbox with
+// the tools it had left.
+const moreTurns = "The sandbox gives this run more turns, and it was not your last chance to use tools. Go on with the work."
 
 // warnBudget tells a chat's run that its next to last turn is the last with
 // tools, and that its last, which last reports, has none. bounded is a turn
@@ -4255,6 +4259,10 @@ func (l *agentLoop) warnBudget(ctx context.Context, messages []llm.Message, boun
 		return messages, false
 	}
 	if left > 1 {
+		if l.warnedAt != 0 {
+			l.warnedAt = 0
+			return append(messages, llm.Message{Role: llm.RoleUser, Content: moreTurns}), false
+		}
 		if l.turns != planAfterTurns || l.askedForPlan {
 			return messages, false
 		}
