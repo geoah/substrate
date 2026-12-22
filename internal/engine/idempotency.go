@@ -325,8 +325,7 @@ func (ds *dataset) idempotentRecordTx(ctx context.Context, actor substrate.Actor
 		// expires_at) is taken over, a live one cannot exist past the read
 		// above, and zero rows means one appeared anyway, which fails the
 		// write rather than settle over it. The window runs from settlement,
-		// read here and not from t.now, which predates the wait on the
-		// changelog lock.
+		// read here and not from t.now, the transaction's start.
 		settled := nowUTC()
 		res, err := t.exec(`
 			INSERT INTO idempotency_keys (operation, key, fingerprint, owner, outcome, locator, settled_at, expires_at)
@@ -509,8 +508,7 @@ const idempotencySettleSQL = `UPDATE idempotency_keys
 // settleIn completes the reservation inside the transaction that applies the
 // callable's effects. A row this attempt no longer owns fails the
 // transaction, so the effects roll back rather than land twice. The window
-// runs from settlement, not from t.now, which predates the wait on the
-// changelog lock.
+// runs from settlement, not from t.now, the transaction's start.
 func (c *idempotentCall) settleIn(t *txn, outcome any) error {
 	if c == nil {
 		return nil

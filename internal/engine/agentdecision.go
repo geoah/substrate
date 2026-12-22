@@ -540,7 +540,7 @@ func (ds *dataset) continueThread(ctx context.Context, row *erow, r deferredResu
 	}
 	if hold.text != "" {
 		// Nobody waits for this run's answer, so the thread says what holds it.
-		return ds.pauseThread(ctx, row.ID, hold, since)
+		return ds.pauseThread(ctx, row.ID, hold)
 	}
 	ctx = withSpendAdmitted(ctx, ag)
 	mode := propString(row, "mode")

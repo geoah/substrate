@@ -31,21 +31,13 @@ func pausedValue(hold spendHold) map[string]any {
 
 // pauseThread writes on a settled thread that its next run waits at hold. One
 // that already says so is written again only when the limit or when it ends is
-// another. since is when the reports the refused run was to read begin
-// (heldToWaiting), zero where the thread itself says it: a report whose write
-// waited behind the settle is older than the settle, and the run that starts
-// once the limit lets it must find it all the same.
-func (ds *dataset) pauseThread(ctx context.Context, threadID string, hold spendHold, since time.Time) error {
+// another.
+func (ds *dataset) pauseThread(ctx context.Context, threadID string, hold spendHold) error {
 	return ds.patchSettled(ctx, threadID, func(row *erow) (map[string]any, bool) {
-		props, value := map[string]any{}, pausedValue(hold)
-		if was, ok := row.Props[propThreadPaused].(map[string]any); !ok ||
-			was["limitKind"] != value["limitKind"] || was["retryAt"] != value["retryAt"] {
-			props[propThreadPaused] = value
-		}
-		if at, ok := unreadSince(row); ok && !since.IsZero() && since.Before(at) {
-			props[propThreadUnread] = since.UTC().Format(time.RFC3339Nano)
-		}
-		return props, len(props) > 0
+		value := pausedValue(hold)
+		was, ok := row.Props[propThreadPaused].(map[string]any)
+		return map[string]any{propThreadPaused: value},
+			!ok || was["limitKind"] != value["limitKind"] || was["retryAt"] != value["retryAt"]
 	})
 }
 
@@ -132,7 +124,7 @@ func (ds *dataset) dueRun(ctx context.Context, row *erow) (due deferredResume, o
 		return none, false, err
 	}
 	if hold.text != "" {
-		return none, false, ds.pauseThread(ctx, row.ID, hold, time.Time{})
+		return none, false, ds.pauseThread(ctx, row.ID, hold)
 	}
 	// Messages start a turn of a thread that settled so (claimThread).
 	if status := propString(row, "status"); status == threadOK || status == threadOverBudget {

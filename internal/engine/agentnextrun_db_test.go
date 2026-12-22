@@ -527,7 +527,7 @@ func TestAMessageDuringTheLastTurnComesFirst(t *testing.T) {
 	fake.script("cbuyer", savesPlan("working"), readsPlans, last, fakeTurn{content: "Fish it is."})
 	turn := startChat(ds, planner, substrate.ChatInput{Message: "Plan dinner", MessageID: "m0"})
 	waitArrived(t, arrived, "the first run")
-	thread := turn.log.snapshot()[0].Thread
+	thread := turn.log.waitFor(t, substrate.AgentEventThread).Thread
 	queue(t, ds, planner, thread, "q1", "No meat, please")
 	release()
 	if res, err := turn.wait(t); err != nil || res.Status != threadOverBudget || res.Continues {
@@ -557,7 +557,7 @@ func TestAStopEndsWorkThatGoesOn(t *testing.T) {
 		fake.script("cbuyer", savesPlan("working"), readsPlans, last)
 		turn = startChat(ds, planner, substrate.ChatInput{Message: "Plan dinner"})
 		waitArrived(t, arrived, "the first run")
-		return ds, fake, turn, turn.log.snapshot()[0].Thread, release
+		return ds, fake, turn, turn.log.waitFor(t, substrate.AgentEventThread).Thread, release
 	}
 	stopped := func(t *testing.T, ds *dataset, fake *fakeLLM, thread string, calls int) {
 		t.Helper()
@@ -681,7 +681,7 @@ func TestWorkGoesOnAfterARestart(t *testing.T) {
 		fake.script(model, savesPlan("working", "pending"), fakeTurn{content: "never read", arrived: arrived, release: held})
 		turn := startChat(ds, planner, substrate.ChatInput{Message: "Plan dinner"})
 		waitArrived(t, arrived, "the first run")
-		return turn.log.snapshot()[0].Thread
+		return turn.log.waitFor(t, substrate.AgentEventThread).Thread
 	}
 	resumes := func(t *testing.T, ds *dataset, fake *fakeLLM, thread, cause string) {
 		t.Helper()
@@ -945,7 +945,7 @@ func TestTheSweepFindsAReportTheLastRunLeftUnread(t *testing.T) {
 	fake.script("cbuyer", first)
 	turn := startChat(ds, planner, substrate.ChatInput{Message: "Run it"})
 	waitArrived(t, first.arrived, "the first run")
-	thread := turn.log.snapshot()[0].Thread
+	thread := turn.log.waitFor(t, substrate.AgentEventThread).Thread
 	tellThread(t, ds, thread)
 	giveBack := noSlot(ds)
 	release()

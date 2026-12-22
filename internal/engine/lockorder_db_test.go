@@ -980,6 +980,44 @@ func waitRowParked(t *testing.T, ds *dataset, n int) {
 	t.Fatalf("%d sessions never parked on a row lock within the bound", n)
 }
 
+// A write takes its time once it holds the changelog, so one that waited is
+// newer than all it waited for, its record and its line alike.
+func TestAWriteIsNewerThanAllItWaitedFor(t *testing.T) {
+	t.Parallel()
+	ds := newRaceDataset(t)
+	ctx := context.Background()
+	barrier, err := ds.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = barrier.Rollback() }()
+	if _, err := barrier.ExecContext(ctx,
+		`SELECT pg_advisory_xact_lock(`+advisoryKeySQL+`)`, ds.scope.lockKey(changelogLockKey)); err != nil {
+		t.Fatal(err)
+	}
+	put := make(chan error, 1)
+	go func() {
+		_, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+			Kind: raceWidget, ID: fid("v"), Properties: map[string]any{"name": "v"},
+		})
+		put <- err
+	}()
+	waitParked(t, ds, 1, changelogLockKey)
+	released := nowUTC()
+	_ = barrier.Rollback()
+	if err := <-put; err != nil {
+		t.Fatal(err)
+	}
+	rec, err := ds.Get(ctx, raceWidget, fid("v"))
+	if err != nil || rec.CreatedAt.Before(released) {
+		t.Fatalf("the record = %+v, %v, older than %s", rec, err, released)
+	}
+	lines, err := ds.Changes(ctx, 0, substrate.ChangeFilter{RecordID: fid("v")}, 10)
+	if err != nil || len(lines) != 1 || !lines[0].TS.Equal(rec.CreatedAt) {
+		t.Fatalf("the record's lines = %+v, %v, want one of %s", lines, err, rec.CreatedAt)
+	}
+}
+
 func TestPutAndSweepOnOneTombstoneTakeTheChangelogFirst(t *testing.T) {
 	t.Parallel()
 	ds := newRaceDataset(t)

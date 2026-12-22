@@ -57,7 +57,7 @@ func (p *pausable) begins(t *testing.T, reply string) (turn *chatRun, release fu
 	p.fake.script(p.model, next)
 	turn = startChatOn(p.person, p.ds, p.agent, substrate.ChatInput{Thread: p.thread, Message: "Run it", MessageID: fmt.Sprintf("m%d", p.calls())})
 	waitArrived(t, next.arrived, "the turn's run")
-	p.thread = turn.log.snapshot()[0].Thread
+	p.thread = turn.log.waitFor(t, substrate.AgentEventThread).Thread
 	return turn, release
 }
 
@@ -187,7 +187,7 @@ func (p *pausable) work(t *testing.T, meanwhile func()) *substrate.AgentResult {
 	p.fake.script(p.model, savesPlan("working"), readsPlans, last)
 	turn := startChatOn(p.person, p.ds, p.agent, substrate.ChatInput{Message: "Plan dinner", MessageID: "m0"})
 	waitArrived(t, last.arrived, "the first run")
-	p.thread = turn.log.snapshot()[0].Thread
+	p.thread = turn.log.waitFor(t, substrate.AgentEventThread).Thread
 	if meanwhile != nil {
 		meanwhile()
 	}
@@ -335,7 +335,7 @@ func TestAReportAndAQueuedMessagePauseAtASpendCap(t *testing.T) {
 		p.fake.script(p.model, first)
 		turn := startChat(p.ds, p.agent, substrate.ChatInput{Message: "Run it", MessageID: "m0"})
 		waitArrived(t, first.arrived, "the first run")
-		p.thread = turn.log.snapshot()[0].Thread
+		p.thread = turn.log.waitFor(t, substrate.AgentEventThread).Thread
 		p.queues(t, p.person, substrate.ActorPerson, "q1", "No meat, please")
 		release()
 		if _, err := turn.wait(t); err == nil {
@@ -356,8 +356,7 @@ func TestAReportAndAQueuedMessagePauseAtASpendCap(t *testing.T) {
 }
 
 // A report older than the settle that leaves it unread waits at the cap like
-// any other, and starts one run once the cap lets it: one that landed while the
-// last turn worked, and one whose write waited for the settle's.
+// any other, and starts one run once the cap lets it.
 func TestAReportFromBeforeTheSettleIsNotLostAtASpendCap(t *testing.T) {
 	t.Parallel()
 	ends := func(t *testing.T, turn *chatRun, release func()) {
@@ -366,20 +365,6 @@ func TestAReportFromBeforeTheSettleIsNotLostAtASpendCap(t *testing.T) {
 		if res, err := turn.wait(t); err != nil || res.Status != threadOK {
 			t.Fatalf("the turn = %+v, %v", res, err)
 		}
-	}
-	// late is a report whose transaction began before the last settle.
-	late := func(t *testing.T, p *pausable) {
-		t.Helper()
-		row, err := putReport(p.ds, p.thread, heldOf(threadProps(t, p.ds, p.thread)[propHeldTo]))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := p.ds.db.ExecContext(context.Background(), `
-			UPDATE records SET created_at = (SELECT (props->>'finishedAt')::timestamptz - interval '1 second' FROM records WHERE kind = $1 AND id = $2)
-			WHERE kind = $3 AND id = $4`, typeThread, p.thread, typeMessage, row); err != nil {
-			t.Fatal(err)
-		}
-		<-p.ds.resumeNotifiedThread(p.thread, "", row)
 	}
 	for name, waits := range map[string]func(t *testing.T, p *pausable) (calls int){
 		"while the last turn worked": func(t *testing.T, p *pausable) int {
@@ -394,22 +379,6 @@ func TestAReportFromBeforeTheSettleIsNotLostAtASpendCap(t *testing.T) {
 				t.Fatalf("the first run = %+v", res)
 			}
 			return 3
-		},
-		"behind the settle": func(t *testing.T, p *pausable) int {
-			turn, release := p.begins(t, "It runs.")
-			ends(t, turn, release)
-			p.capped(t)
-			late(t, p)
-			return 1
-		},
-		"behind the settle, as the next turn works": func(t *testing.T, p *pausable) int {
-			turn, release := p.begins(t, "It runs.")
-			ends(t, turn, release)
-			turn, release = p.begins(t, "It still runs.")
-			late(t, p)
-			p.capped(t)
-			ends(t, turn, release)
-			return 2
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -426,6 +395,27 @@ func TestAReportFromBeforeTheSettleIsNotLostAtASpendCap(t *testing.T) {
 			}
 		})
 	}
+	// One the last turn read starts nothing, although the run it was to start
+	// comes after and meets the cap.
+	t.Run("that the last turn read", func(t *testing.T) {
+		t.Parallel()
+		p := openPausable(t)
+		turn, release := p.begins(t, "It runs.")
+		ends(t, turn, release)
+		report, err := putReport(p.ds, p.thread, heldOf(threadProps(t, p.ds, p.thread)[propHeldTo]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		turn, release = p.begins(t, "It still runs.")
+		ends(t, turn, release)
+		p.capped(t)
+		<-p.ds.resumeNotifiedThread(p.thread, "", report)
+		p.waits(t)
+		p.cap(t, 300)
+		if n := p.sweeps(t); n != 0 || threadProps(t, p.ds, p.thread)[propThreadPaused] != nil {
+			t.Fatalf("the sweep started %d runs and left the thread %v", n, threadProps(t, p.ds, p.thread))
+		}
+	})
 }
 
 // A run that starts by itself reads every message and every report that waits,
@@ -443,6 +433,42 @@ func TestARunThatStartsByItselfIsHeldToEverySenderItReads(t *testing.T) {
 		if _, err := turn.wait(t); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// scripted has the next run write a note, and wrote checks whether it could.
+	scripted := func(t *testing.T, r *runsRepository) {
+		r.fake.script("scribe", savesPlan("done"),
+			fakeTurn{calls: []fakeCall{{"write", writeArgs(t, "put", r.note, "", map[string]any{"name": "x"})}}}, fakeTurn{content: "done."})
+	}
+	wrote := func(t *testing.T, r *runsRepository, p *pausable, could bool) {
+		t.Helper()
+		settledOn(t, r.ds, p.thread, threadOK, "done.")
+		rows := toolRows(t, r.ds, p.thread)
+		want := 0
+		if could {
+			want = 1
+		}
+		if last := rows[len(rows)-1]; refusedRow(last) == could || r.notes(t) != want {
+			t.Fatalf("the run's write = %v with %d notes, want %d", last, r.notes(t), want)
+		}
+		p.quiet(t, "after the run")
+	}
+	reader := func(t *testing.T, r *runsRepository) (s sender) {
+		t.Helper()
+		s.actor, s.ctx, _ = r.app(t, "reader.example.org", "agents:"+r.pkg+"/*", "read:"+r.note,
+			"read:"+vocabulary.KindLLMTask, "read:"+vocabulary.KindLLMArtifact)
+		return s
+	}
+	// opensBeside has a report of s's land as the next run opens.
+	opensBeside := func(t *testing.T, p *pausable, s sender) {
+		t.Helper()
+		lands := sync.OnceFunc(func() {
+			if _, err := putReport(p.ds, p.thread, reportOf(s)); err != nil {
+				t.Error(err)
+			}
+		})
+		p.ds.mu.Lock()
+		defer p.ds.mu.Unlock()
+		p.ds.wrapLLMClient = func(_ llm.Wire, c llm.Client) llm.Client { lands(); return c }
 	}
 	// Each has Ada's chat hold a message or a report of other's beside one of
 	// hers, and starts the run that reads both. next is that run's script.
@@ -494,19 +520,34 @@ func TestARunThatStartsByItselfIsHeldToEverySenderItReads(t *testing.T) {
 			next()
 			p.sweeps(t)
 		},
+		"a report from a run a crash ended, beside a later one": func(t *testing.T, p *pausable, ada, other sender, next func()) {
+			turn, release := p.begins(t, "It runs.")
+			settles(t, turn, release)
+			first, err := putReport(p.ds, p.thread, reportOf(ada))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := putReport(p.ds, p.thread, reportOf(other)); err != nil {
+				t.Fatal(err)
+			}
+			// Such a settle does not say what the run left unread.
+			settledAs(t, p.ds, p.thread, 0, map[string]any{"status": threadError, "cause": substrate.CauseInterrupted})
+			next()
+			<-p.ds.resumeNotifiedThread(p.thread, "", first)
+		},
 		"a report, beside one that lands as the run opens": func(t *testing.T, p *pausable, ada, other sender, next func()) {
 			turn, release := p.begins(t, "It runs.")
 			settles(t, turn, release)
-			lands := sync.OnceFunc(func() {
-				if _, err := putReport(p.ds, p.thread, reportOf(other)); err != nil {
-					t.Error(err)
-				}
-			})
-			p.ds.mu.Lock()
-			p.ds.wrapLLMClient = func(_ llm.Wire, c llm.Client) llm.Client { lands(); return c }
-			p.ds.mu.Unlock()
+			opensBeside(t, p, other)
 			next()
 			p.reports(t, reportOf(ada))
+		},
+		"a queued message, beside a report that lands as the run opens": func(t *testing.T, p *pausable, ada, other sender, next func()) {
+			turn, release := p.begins(t, "It runs.")
+			p.queues(t, ada.ctx, ada.actor, "q1", "Write it")
+			opensBeside(t, p, other)
+			next()
+			settles(t, turn, release)
 		},
 	} {
 		for _, own := range []bool{true, false} {
@@ -521,26 +562,28 @@ func TestARunThatStartsByItselfIsHeldToEverySenderItReads(t *testing.T) {
 				ada := sender{substrate.ActorPerson, p.person}
 				other := ada
 				if !own {
-					other.actor, other.ctx, _ = r.app(t, "reader.example.org", "agents:"+r.pkg+"/*", "read:"+r.note,
-						"read:"+vocabulary.KindLLMTask, "read:"+vocabulary.KindLLMArtifact)
+					other = reader(t, r)
 				}
-				starts(t, p, ada, other, func() {
-					r.fake.script("scribe", savesPlan("done"),
-						fakeTurn{calls: []fakeCall{{"write", writeArgs(t, "put", r.note, "", map[string]any{"name": "x"})}}}, fakeTurn{content: "done."})
-				})
-				settledOn(t, r.ds, p.thread, threadOK, "done.")
-				rows := toolRows(t, r.ds, p.thread)
-				want := 0
-				if own {
-					want = 1
-				}
-				if last := rows[len(rows)-1]; refusedRow(last) == own || r.notes(t) != want {
-					t.Fatalf("the run's write = %v with %d notes, want %d", last, r.notes(t), want)
-				}
-				p.quiet(t, "after the run")
+				starts(t, p, ada, other, func() { scripted(t, r) })
+				wrote(t, r, p, own)
 			})
 		}
 	}
+	t.Run("but not to the sender of a report another run has read", func(t *testing.T) {
+		t.Parallel()
+		r := newRunsRepository(t)
+		p := r.pausable()
+		turn, release := p.begins(t, "It runs.")
+		settles(t, turn, release)
+		p.fake.script(p.model, fakeTurn{content: "It is read."})
+		p.reports(t, reportOf(reader(t, r)))
+		settledOn(t, r.ds, p.thread, threadOK, "It is read.")
+		turn, release = p.begins(t, "It still runs.")
+		p.queues(t, p.person, substrate.ActorPerson, "q1", "Write it")
+		scripted(t, r)
+		settles(t, turn, release)
+		wrote(t, r, p, true)
+	})
 }
 
 // A person decides over a pause as over any thread: a stop ends it for good,
@@ -780,7 +823,7 @@ func TestOnlyASettledThreadPauses(t *testing.T) {
 			props["cause"] = tc.cause
 		}
 		settledAs(t, p.ds, p.thread, time.Minute, props)
-		if err := p.ds.pauseThread(context.Background(), p.thread, hold, time.Time{}); err != nil {
+		if err := p.ds.pauseThread(context.Background(), p.thread, hold); err != nil {
 			t.Fatal(err)
 		}
 		if paused := threadProps(t, p.ds, p.thread)[propThreadPaused] != nil; paused != tc.pauses {
@@ -792,7 +835,7 @@ func TestOnlyASettledThreadPauses(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, thread := range []string{p.thread, "gone"} {
-		if err := p.ds.pauseThread(context.Background(), thread, hold, time.Time{}); err != nil {
+		if err := p.ds.pauseThread(context.Background(), thread, hold); err != nil {
 			t.Fatalf("the pause of a thread that is gone = %v", err)
 		}
 	}
