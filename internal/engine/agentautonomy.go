@@ -161,14 +161,15 @@ func (l *agentLoop) personalTurn(ctx context.Context) bool {
 }
 
 // Full-access OAuth clients share the person's actor and have no scopes.
-// Their token still identifies the client, including on a resumed turn.
+// Their token, and any it minted, still identifies the client, including on a
+// resumed turn.
 func (ds *dataset) personalControl(ctx context.Context, q dbx, actor substrate.Actor) bool {
 	if _, scoped := substrate.ScopesFrom(ctx); scoped || !substrate.IsPerson(actor) {
 		return false
 	}
 	for _, id := range runTokens(ctx) {
 		token, err := ds.loadRowOn(ctx, q, eref{Kind: kindToken, ID: id})
-		if err != nil || token == nil || token.DeletedAt != nil || propString(token, "clientId") != "" || len(anyStrings(token.Props["scopes"])) != 0 {
+		if err != nil || token == nil || token.DeletedAt != nil || appHeldToken(token.Props) || len(anyStrings(token.Props["scopes"])) != 0 {
 			return false
 		}
 	}

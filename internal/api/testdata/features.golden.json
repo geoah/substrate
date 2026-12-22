@@ -92,7 +92,7 @@
   {
     "name": "auth",
     "stability": "beta",
-    "revision": 6,
+    "revision": 7,
     "routes": [
       "DELETE /tokens/{id}",
       "GET /identity",

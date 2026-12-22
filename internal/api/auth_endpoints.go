@@ -572,7 +572,8 @@ func (h *handler) factorsPresented(w http.ResponseWriter, password string) bool 
 
 // postMintToken mints a script or device token in the caller's own
 // repository. It is the authenticated twin of login: the same record, the
-// same secret-shown-once, a different door.
+// same secret-shown-once, a different door. One an app's token asks for ends
+// with that app's (engine/auth.go inheritPrincipal, decision 0344).
 func (h *handler) postMintToken(w http.ResponseWriter, r *http.Request) {
 	var req mintRequest
 	if !readJSON(w, r, &req, jsonBody) {

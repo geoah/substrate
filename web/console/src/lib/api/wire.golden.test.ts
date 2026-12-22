@@ -847,6 +847,7 @@ const tokenInfo: Shape<TokenInfo> = {
   appCheckedAt: false,
   appAddons: false,
   identity: false,
+  mintedUnder: false,
 }
 
 const appAddon: Shape<AppAddon> = {

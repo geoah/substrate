@@ -1532,13 +1532,14 @@ func (ds *dataset) threadHasAppToken(ctx context.Context, held storedHolders) (b
 		}
 		found[id] = true
 		var props struct {
-			ClientID string   `json:"clientId"`
-			Scopes   []string `json:"scopes"`
+			ClientID    string   `json:"clientId"`
+			MintedUnder any      `json:"mintedUnder"`
+			Scopes      []string `json:"scopes"`
 		}
 		if err := json.Unmarshal(raw, &props); err != nil {
 			return false, err
 		}
-		if props.ClientID != "" || len(props.Scopes) > 0 {
+		if props.ClientID != "" || props.MintedUnder != nil || len(props.Scopes) > 0 {
 			return true, nil
 		}
 	}

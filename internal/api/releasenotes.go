@@ -63,7 +63,7 @@ func (h *handler) currentRelease() string {
 // Even a full-access app cannot acknowledge updates for its user.
 func releaseNotesIdentity(w http.ResponseWriter, r *http.Request) string {
 	tok, _ := tokenFrom(r.Context())
-	if tok.ClientID != "" {
+	if tok.AppHeld() {
 		writeError(w, http.StatusForbidden, codeForbidden, "release notes require a personal token")
 		return ""
 	}

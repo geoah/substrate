@@ -3372,6 +3372,9 @@ func (t *txn) softDeleteIf(ref eref, ifVersion *int64) (*substrate.Record, error
 			if err := t.disableRevokedApp(row.Props); err != nil {
 				return nil, err
 			}
+			if err := t.endTokensUnder(id); err != nil {
+				return nil, err
+			}
 		}
 		// Delete does not run through apply, so what a tombstone owes the
 		// mapping graph runs here (mapping.go afterTombstone): the record's

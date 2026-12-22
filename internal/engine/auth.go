@@ -1094,6 +1094,9 @@ func (t *txn) openSealedRef(ref string) ([]byte, error) {
 // leaks one).
 const tokenPrefix = substrate.TokenSecretPrefix
 
+// propTokenMintedUnder is the app token a token was minted standing on.
+const propTokenMintedUnder = "mintedUnder"
+
 // MintToken writes one token record and returns its secret, shown exactly
 // once. The record holds the SHA-256 and never the secret; the secret is 20
 // random bytes, so no KDF is needed to make guessing hopeless.
@@ -1176,6 +1179,15 @@ func (t *txn) inheritPrincipal(in *substrate.MintTokenInput) error {
 	if in.Identity == "" {
 		in.Identity = person
 	}
+	// What an app's token mints, or approves for another app, is the app's
+	// too: it ends when that token does, by its expiry here and by its
+	// revoke in endTokensUnder, so an app cannot turn the access it was
+	// given into access that outlives it (decision 0344).
+	in.MintedUnder = ""
+	if appHeldToken(row.Props) {
+		in.MintedUnder = t.principal
+		in.ExpiresAt = earlierExpiry(in.ExpiresAt, expires)
+	}
 	if t.ds.svc.requireTOTP && in.Identity != person {
 		return errBadFactors
 	}
@@ -1183,6 +1195,61 @@ func (t *txn) inheritPrincipal(in *substrate.MintTokenInput) error {
 	// unlimited time. Every generation carries the earlier deadline.
 	if t.ds.svc.tokenMaxAge > 0 {
 		in.ExpiresAt = earlierExpiry(in.ExpiresAt, expires)
+	}
+	return nil
+}
+
+// appHeldToken reports whether an app holds the token whose record has props:
+// one the owner approved for it, or one minted standing on such a token. A
+// full-access one writes as the person, so this is what tells it from a
+// sign-in of their own.
+func appHeldToken(props map[string]any) bool {
+	client, _ := props["clientId"].(string)
+	return client != "" || props[propTokenMintedUnder] != nil
+}
+
+// endTokensUnder ends every live token minted standing on the app token id,
+// in the transaction that ends it, and each takes its own along. Whose they
+// are was settled when they were minted, so no rule of the person revoking
+// is asked about them: a token of another person an admin minted from the
+// app ends too.
+func (t *txn) endTokensUnder(id string) error {
+	rows, err := t.query(`SELECT id, props FROM records WHERE kind = $1 AND deleted_at IS NULL AND props ? $2 ORDER BY id`,
+		kindToken, propTokenMintedUnder)
+	if err != nil {
+		return err
+	}
+	var under []string
+	for rows.Next() {
+		var child string
+		var raw []byte
+		if err := rows.Scan(&child, &raw); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		var props map[string]any
+		if err := json.Unmarshal(raw, &props); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if referenceID(props[propTokenMintedUnder]) == id {
+			under = append(under, child)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	internal := t.internal
+	t.internal = true
+	defer func() { t.internal = internal }()
+	for _, child := range under {
+		if _, err := t.softDeleteIf(eref{Kind: kindToken, ID: child}, nil); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -1286,6 +1353,9 @@ func (t *txn) mintToken(in substrate.MintTokenInput, version time.Time) (substra
 	if in.MintedBy != "" {
 		props["mintedBy"] = in.MintedBy
 	}
+	if in.MintedUnder != "" {
+		props[propTokenMintedUnder] = map[string]any{vocabulary.ReferenceValueKey: vocabulary.RecordPath(kindToken, in.MintedUnder)}
+	}
 	ent, err := t.put(substrate.PutInput{Kind: kindToken, Properties: props})
 	if err != nil {
 		return zero, "", err
@@ -1302,7 +1372,7 @@ func (t *txn) mintToken(in substrate.MintTokenInput, version time.Time) (substra
 		Scopes: in.Scopes, ClientID: in.ClientID, ClientName: in.ClientName,
 		AppPackages: in.AppPackages, AppSoftwareVersion: in.AppSoftwareVersion, AppAddons: in.AppAddons, AppCheckedAt: appCheckTime(in.ClientID),
 		AppAuthority: in.AppAuthority, AppAuthorityFromFile: in.AppAuthorityFromFile, AppLocal: in.AppLocal,
-		Identity: in.Identity,
+		Identity: in.Identity, MintedUnder: in.MintedUnder,
 	}, secret, nil
 }
 
