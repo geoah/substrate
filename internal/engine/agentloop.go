@@ -3137,8 +3137,10 @@ type queryScope struct {
 	all   bool
 	kinds []string
 	rows  int
-	// requireKinds refuses a ranked read that names no kinds: an agent's
-	// query tool sets it (record 0172), a function body's host query does not.
+	// requireKinds refuses a ranked read that names no kinds, and answers a
+	// get of a kind out of reach with the readable kinds of its name: an
+	// agent's query tool sets it (record 0172), a function body's host query
+	// does not.
 	requireKinds bool
 	// held is what the persons and the apps the run works for read now
 	// (run.go heldScope), nil where nothing holds the read beyond kinds.
@@ -3253,6 +3255,19 @@ func (ds *dataset) scopeKinds(scope queryScope) []string {
 	return out
 }
 
+// readableNamesakes are the kinds in scope that share a reference's last word,
+// in full: what a call that put a kind under the wrong package meant.
+func (ds *dataset) readableNamesakes(scope queryScope, ref string) []string {
+	name := ref[strings.LastIndexByte(ref, '/')+1:]
+	var out []string
+	for _, k := range ds.registry().Kinds() {
+		if k.Name == name && scope.allows(k.Identity) {
+			out = append(out, k.Identity)
+		}
+	}
+	return out
+}
+
 // runQueryTool executes one `query` call and reports the rows it read, so the
 // caller's budget (the loop's, when there is one) stays the caller's business.
 //
@@ -3278,11 +3293,14 @@ func (ds *dataset) runQueryTool(ctx context.Context, scope queryScope, args map[
 		// A get names the FULL identity: type + id. The type is
 		// checked against the allowlist BEFORE the read, and a disallowed or
 		// unknown type answers exactly like an absent id — never an oracle.
+		// An agent that can read a kind of that name hears which, in the same
+		// words for both.
 		typ := call.kind
-		if !scope.allows(typ) {
-			if ty, err := ds.resolveType(typ); err != nil || !scope.allows(ty.Identity) {
-				return toolJSON(map[string]any{"record": nil}), true, 1
+		if ty, err := ds.resolveType(typ); err != nil || !scope.allows(ty.Identity) {
+			if names := ds.readableNamesakes(scope, typ); scope.requireKinds && len(names) > 0 {
+				return toolError(fmt.Sprintf("%q is no kind you can read; of that name you can read %s", typ, strings.Join(names, ", "))), false, 1
 			}
+			return toolJSON(map[string]any{"record": nil}), true, 1
 		}
 		e, err := ds.Get(ctx, typ, call.id)
 		if errors.Is(err, substrate.ErrNotFound) || errors.Is(err, substrate.ErrValidation) {

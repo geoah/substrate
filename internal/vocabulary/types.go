@@ -1316,6 +1316,8 @@ func (r *Registry) ByIdentity(identity string) (*Kind, bool) {
 // under it (decision record 0101), exactly as a declaration's pin is
 // (bareNameProblem): a kind IS its authority, package and name, and the same
 // word under two authorities is two kinds, so nothing picks one by searching.
+// A path that names no kind is refused with the kinds of its last word, so
+// whoever put a kind under the wrong package copies the right one.
 func (r *Registry) Resolve(nameOrIdentity string) (*Kind, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -1323,13 +1325,16 @@ func (r *Registry) Resolve(nameOrIdentity string) (*Kind, error) {
 	if t, ok := r.byIdent[nameOrIdentity]; ok {
 		return t, nil
 	}
+	var names []string
+	for _, c := range r.byName[nameOrIdentity[strings.LastIndexByte(nameOrIdentity, '/')+1:]] {
+		names = append(names, c.Identity)
+	}
+	sort.Strings(names)
 	if !Qualified(nameOrIdentity) {
-		var names []string
-		for _, c := range r.byName[nameOrIdentity] {
-			names = append(names, c.Identity)
-		}
-		sort.Strings(names)
 		return nil, errors.New(bareNameProblem("", "kind", nameOrIdentity, names))
+	}
+	if len(names) > 0 {
+		return nil, fmt.Errorf("unknown type %q; this repository declares %s", nameOrIdentity, strings.Join(names, ", "))
 	}
 	return nil, fmt.Errorf("unknown type %q", nameOrIdentity)
 }

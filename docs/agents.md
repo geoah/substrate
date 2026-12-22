@@ -313,7 +313,9 @@ entry could name only a function.
   window's buckets before the range are not counted); the rows it answers count
   against the row budget. It requires `permissions.reads`, a
   load error otherwise, and every arm is held to that allowlist: a get outside
-  it answers like an absent id, a kind outside it in `filter.kinds` or `kinds`
+  it answers like an absent id, or, where the agent reads a kind of the same
+  name, a tool error naming that one, in the same words for a kind nothing
+  declares; a kind outside it in `filter.kinds` or `kinds`
   is refused by name, an expanded referent outside it is left out, and a list
   that names no kinds lists the allowlist — expanded against the repository's
   current kinds where the allowlist globs. A window read still folds in every
@@ -339,16 +341,28 @@ entry could name only a function.
   `permissions.reads` reaches, globs expanded as the gate expands them,
   grouped under each authority and package and ordered by full kind
   reference. An `internal` kind is listed only where the allowlist names it
-  outright; one a glob reaches is still readable. Each line is the full kind
-  reference, its purpose when it is not `primary`, the first sentence of its
-  description (at most 120 characters), and its top-level references whose
-  target the list carries (`account -> <kind>`), or that point at
-  `any kind` or `any kind implementing <trait>`. The list sits in a fenced
-  block under a sentence saying the descriptions are data written by kind
-  authors, never instructions: any writer whose grant reaches
-  `substrate.reamde.dev/core/kind` can edit one. It is rendered once per run,
-  so its bytes are stable across turns and runs while the rendered fields do
-  not change, which lets a provider that caches prompt prefixes reuse them.
+  outright; one a glob reaches is still readable. Each line is the kind's
+  name, its purpose when it is not `primary`, the first sentence of its
+  description (at most 120 characters), and after `->` its top-level
+  references whose target the list carries, or that point at any kind (`*`)
+  or at any kind implementing a trait (`*(<trait>)`). A target of the same
+  package goes by its name, a property alone points at the kind it is named
+  after, and a target in another package is written in full:
+
+  ```
+  example.com/tasks/
+  - comment (supporting): A comment on a task. -> task
+  - task: A thing to do. -> links[] *, owner example.com/people/person, project
+  ```
+
+  The section's opening explains the form and says that a kind's reference is
+  the package line and the name together, since every call takes the full one.
+  The list sits in a fenced block under a sentence saying the descriptions are
+  data written by kind authors, never instructions: any writer whose grant
+  reaches `substrate.reamde.dev/core/kind` can edit one. It is rendered once
+  per run, so its bytes are stable across turns and runs while the rendered
+  fields do not change, which lets a provider that caches prompt prefixes
+  reuse them.
   Past 40 KiB the remaining kinds are listed by reference alone, primary
   kinds described first, and past a further 8 KiB they are counted. A
   sub-agent holding `query` gets its own list from its own allowlist. An
