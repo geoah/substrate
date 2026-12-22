@@ -712,8 +712,8 @@ func (t *txn) syncOffersOf(target eref) error {
 	return t.syncOffers(target, in.props, in.unionProp, in.srcs)
 }
 
-// txnStand is where a transaction stood when a recompute of one target wrote
-// nothing: the moves it had made (countMove) and the declarations it read.
+// txnStand is where a transaction stood when a recompute of one target applied
+// no effect: the moves it had made (countMove) and the declarations it read.
 type txnStand struct {
 	moves int
 	reg   *vocabulary.Registry
@@ -725,11 +725,13 @@ type txnStand struct {
 // source's offer row. A record with zero live sources keeps only what was
 // written to it directly.
 //
-// A recompute that wrote nothing is not run again in its transaction until
+// A recompute that applied no effect is not run again in its transaction until
 // something it may read has moved: a page of a sync states a person again
 // with each of their messages, and holds the changelog lock for as long as it
-// runs. A vocabulary apply always runs it, because it clears offers and
-// derives refs again without an effect (writeReg).
+// runs. The offers and the orphan mark it did write follow from the same
+// inputs, so a second run would write them alike. A vocabulary apply always
+// runs it, because it clears offers and derives refs again without an effect
+// (writeReg).
 func (t *txn) recompute(target eref) error {
 	if t.recomputing {
 		return nil
