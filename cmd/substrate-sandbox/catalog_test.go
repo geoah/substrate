@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/geoah/substrate/internal/agentgithub"
 	"github.com/geoah/substrate/internal/egress"
 	"github.com/geoah/substrate/internal/mcp"
 )
@@ -249,5 +250,140 @@ func TestCatalogThreadIdle(t *testing.T) {
 	}
 	if _, err := os.Stat(f.store.worktreePath(scope)); !os.IsNotExist(err) {
 		t.Fatal("expiry left a checkout")
+	}
+}
+
+func TestCatalogDraftHours(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	configure := func(idle bool, hours *int) (project, error) {
+		c := testCatalog(f)
+		b := c.Bindings["demo"]
+		b.ThreadIdle, b.DraftHours, b.Publish = idle, hours, true
+		c.Bindings["demo"] = b
+		cfg, _, err := c.resolve("personal", "demo")
+		return cfg, err
+	}
+	for _, bad := range []struct {
+		idle  bool
+		hours int
+	}{{true, 0}, {true, 23}, {true, 721}, {false, 72}} {
+		if _, err := configure(bad.idle, &bad.hours); err == nil || !strings.Contains(err.Error(), "draftHours") {
+			t.Fatalf("accepted draftHours %d with threadIdle %v: %v", bad.hours, bad.idle, err)
+		}
+	}
+	use := func(hours *int) {
+		t.Helper()
+		cfg, err := configure(true, hours)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Worktree.RemoteURL = f.remote
+		f.store.config = cfg
+	}
+	describes := func(want string) {
+		t.Helper()
+		for _, tool := range f.store.tools() {
+			if tool.Name == "workspace_open" && strings.Contains(tool.Description, want) {
+				return
+			}
+		}
+		t.Fatalf("workspace_open does not say %q", want)
+	}
+	use(nil)
+	describes("kept for 24 hours")
+	scope := strings.Repeat("a", 64)
+	old := f.open(scope)
+	if old.ExpiresAt != f.now.Add(taskLifetime) {
+		t.Fatal("wrong default deadline")
+	}
+	id := f.store.projectID()
+	hours := 72
+	long := 72 * time.Hour
+	use(&hours)
+	describes("kept for 72 hours")
+	if f.store.projectID() != id {
+		t.Fatal("draftHours changed the project digest")
+	}
+	f.now = f.now.Add(time.Hour)
+	cp := f.edit(scope, old, "README.md", "new\n")
+	if cp.ExpiresAt != f.now.Add(long) {
+		t.Fatalf("existing draft did not take the new lifetime: %v", cp.ExpiresAt)
+	}
+	if fresh := f.open(strings.Repeat("b", 64)); fresh.ExpiresAt != f.now.Add(long) {
+		t.Fatal("opening ignored draftHours")
+	}
+
+	// An unconfirmed publication is never renewed, a confirmed one is.
+	cp = f.check(scope, cp)
+	diff, err := f.call(scope, "workspace_diff", workspaceArgs{Task: cp.Task, Revision: cp.Revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := diff.(map[string]any)["chunk"].(string)
+	f.now = f.now.Add(time.Hour)
+	if _, err := f.call(scope, "workspace_publish", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Review: review, Title: "Change", Body: "Checked"}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := f.store.load(scope)
+	if err != nil || w.ExpiresAt != cp.ExpiresAt {
+		t.Fatalf("pending publication renewed: %v", err)
+	}
+	cp = w.checkpoint
+	f.now = f.now.Add(time.Hour)
+	raw, err := f.call(scope, "workspace_confirm", workspaceArgs{Task: cp.Task, Revision: cp.Revision, PullRequest: &agentgithub.PullRequest{Number: 9, Branch: "substrate/" + cp.Task, State: "open", Commit: strings.Repeat("7", 40)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp = raw.(checkpoint)
+	if cp.ExpiresAt != f.now.Add(long) {
+		t.Fatal("confirmation did not renew the draft")
+	}
+	f.now = f.now.Add(time.Hour)
+	cp = f.edit(scope, cp, "README.md", "after review\n")
+	if cp.ExpiresAt != f.now.Add(long) {
+		t.Fatal("work on a published draft did not renew it")
+	}
+	if _, err := f.call(scope, "workspace_close", workspaceArgs{Task: cp.Task, Revision: cp.Revision, IdleOnly: true}); err == nil {
+		t.Fatal("idle close discarded a publication")
+	}
+
+	// A follow-up that has not landed leaves the deadline alone.
+	cp = f.check(scope, cp)
+	if diff, err = f.call(scope, "workspace_diff", workspaceArgs{Task: cp.Task, Revision: cp.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	review = diff.(map[string]any)["chunk"].(string)
+	if _, err := f.call(scope, "workspace_publish", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Review: review, Title: "Follow-up", Body: "Checked"}); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(time.Hour)
+	unchanged := *cp.PR
+	raw, err = f.call(scope, "workspace_confirm", workspaceArgs{Task: cp.Task, Revision: cp.Revision, PullRequest: &unchanged})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := raw.(checkpoint).ExpiresAt; got != cp.ExpiresAt {
+		t.Fatalf("pending follow-up renewed the draft: %v", got)
+	}
+}
+
+func TestWorktreeDirectPublishRenews(t *testing.T) {
+	f := newWorktreeFixture(t, false, "src")
+	f.store.config.threadIdle = true
+	f.store.github = &workspaceSource{sha: f.baseSHA}
+	scope := strings.Repeat("a", 64)
+	cp := f.open(scope)
+	cp = f.check(scope, f.edit(scope, cp, "src/app.go", "package src\n"))
+	diff, err := f.call(scope, "workspace_diff", workspaceArgs{Task: cp.Task, Revision: cp.Revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(time.Hour)
+	if _, err := f.call(scope, "workspace_publish", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Review: diff.(map[string]any)["chunk"].(string), Title: "Change", Body: "Checked"}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := f.store.load(scope)
+	if err != nil || w.ExpiresAt != f.now.Add(taskLifetime) {
+		t.Fatalf("confirmed publication was not renewed: %v", err)
 	}
 }

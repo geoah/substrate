@@ -490,6 +490,8 @@ reopens a closed PR. Check GitHub for subsequent reviews, or read
 ### Limits
 
 - Up to 16 live drafts per worker. The default expiry is 24 hours after opening.
+  A catalog binding with `threadIdle` may keep an idle draft for
+  [up to 720 hours](#share-an-offline-image-across-repository-profiles).
   The worker collects expired files on startup and every minute. Changing
   the connection credential or the project configuration can make a
   draft inaccessible before expiry.
@@ -702,6 +704,7 @@ it a private directory, mirror and endpoint.
       "mirror": "/var/lib/substrate-worker/mirrors/widgets.git",
       "tokenFile": "/run/secrets/widgets-worker",
       "threadIdle": true,
+      "draftHours": 168,
       "exec": true,
       "publish": false
     }
@@ -731,11 +734,19 @@ check. If the base moved, preserve the patch and test it on a fresh base
 before seeking approval again. If publication was already dispatched, use
 `workspace_ci` to reconcile the original pull request first.
 
-With `threadIdle: true`, new drafts expire after 24 hours of inactivity.
-A changed edit or checkpoint, successful command or verified check renews
-the deadline. Reads, status polls and failed commands leave it unchanged.
-The setting does not extend existing drafts or publication receipts.
-Check the reported expiry before leaving unpublished work unattended.
+With `threadIdle: true`, new drafts expire after `draftHours` of
+inactivity: a whole number from 24 to 720, and 24 when absent. The worker
+refuses to start with a `draftHours` outside that range or without
+`threadIdle`. A changed edit or checkpoint, successful command or verified
+check renews the deadline. Reads, status polls and failed commands leave
+it unchanged.
+
+A confirmed publication renews the deadline too, and later work on that
+draft renews it as before. A publication that is pending or uncertain is
+never renewed. Turning on `threadIdle` does not extend a draft opened
+without it. A draft opened with it takes a changed `draftHours` at its
+next successful work, and a shorter value never brings a deadline forward.
+Check the reported expiry before leaving work unattended.
 
 ### Private checkout access
 

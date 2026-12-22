@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/geoah/substrate/internal/agentgithub"
 	"github.com/geoah/substrate/internal/strictjson"
@@ -57,6 +59,7 @@ type workerBinding struct {
 	Publish            bool   `json:"publish,omitempty"`
 	Exec               bool   `json:"exec,omitempty"`
 	ThreadIdle         bool   `json:"threadIdle,omitempty"`
+	DraftHours         *int   `json:"draftHours,omitempty"`
 	AllowCheckoutToken bool   `json:"allowCheckoutToken,omitempty"`
 }
 
@@ -79,10 +82,17 @@ func (c workspaceCatalog) resolve(realm, name string) (project, string, error) {
 	if b.AllowCheckoutToken && b.FetchTokenFile != "" {
 		return project{}, "", errors.New("choose one source of checkout credentials")
 	}
+	var lifetime time.Duration
+	if h := b.DraftHours; h != nil {
+		if !b.ThreadIdle || *h < minDraftHours || *h > maxDraftHours {
+			return project{}, "", fmt.Errorf("draftHours must be %d to %d and requires threadIdle", minDraftHours, maxDraftHours)
+		}
+		lifetime = time.Duration(*h) * time.Hour
+	}
 	// These operator defaults do not redirect a checkout. Toggling either
 	// must leave existing drafts and publication receipts reachable.
 	threadIdle, allowCheckoutToken := b.ThreadIdle, b.AllowCheckoutToken
-	b.ThreadIdle, b.AllowCheckoutToken = false, false
+	b.ThreadIdle, b.AllowCheckoutToken, b.DraftHours = false, false, nil
 	// Include the route and profile in the persistent draft identity. Never
 	// store the credential bytes or disclose storage paths in tool responses.
 	binding, err := json.Marshal([]any{name, b, p})
@@ -90,7 +100,7 @@ func (c workspaceCatalog) resolve(realm, name string) (project, string, error) {
 		return project{}, "", err
 	}
 	return project{
-		Profile: &p, binding: digest(binding), threadIdle: threadIdle, allowCheckoutToken: allowCheckoutToken,
+		Profile: &p, binding: digest(binding), threadIdle: threadIdle, draftLifetime: lifetime, allowCheckoutToken: allowCheckoutToken,
 		Directory: b.Directory, Repository: b.Repository,
 		Base: p.Base, SourceDirectory: p.Scope, Check: p.Check, AllowExec: b.Exec, AllowPullRequests: b.Publish,
 		TokenFile: b.FetchTokenFile, Worktree: &worktreeConfig{

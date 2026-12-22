@@ -35,6 +35,7 @@ type project struct {
 	Profile             *repositoryProfile `json:"-"`
 	binding             string
 	threadIdle          bool
+	draftLifetime       time.Duration
 	allowCheckoutToken  bool
 	Actor               *actorConfig    `json:"agentSubstrate,omitempty"`
 	Worktree            *worktreeConfig `json:"worktree,omitempty"`
@@ -99,6 +100,8 @@ func (s *workspaceStore) setInFlight(scope string, busy bool) {
 
 const (
 	taskLifetime       = 24 * time.Hour
+	minDraftHours      = 24
+	maxDraftHours      = 720
 	maxTasks           = 16
 	maxChecks          = 24
 	maxPublishAttempts = 5
@@ -246,10 +249,22 @@ type workspace struct {
 	retired           *retiredTemplate
 }
 
-// A catalog opt-in may be revoked. It cannot prolong pre-existing drafts,
-// pending publication attempts or the retention of published work.
+// A catalog opt-in may be revoked. It cannot prolong pre-existing drafts
+// or a publication attempt whose outcome is unknown.
 func (s *workspaceStore) threadIdle(w *workspace) bool {
-	return s.config.threadIdle && (w == nil || w.ThreadIdle && w.retired == nil && !w.publicationStarted())
+	return s.config.threadIdle && (w == nil || w.ThreadIdle && w.retired == nil && (!w.publicationStarted() || w.publicationConfirmed()))
+}
+
+func (s *workspaceStore) lifetime() time.Duration {
+	if s.config.draftLifetime > 0 {
+		return s.config.draftLifetime
+	}
+	return taskLifetime
+}
+
+// publicationConfirmed is a recorded pull request with nothing in flight.
+func (w *workspace) publicationConfirmed() bool {
+	return w.PR != nil && w.PublishIntent == "" && w.PublishRevision == 0 && w.PendingDigest == ""
 }
 
 func (w *workspace) publicationStarted() bool {
@@ -265,7 +280,7 @@ func (s *workspaceStore) renewDraft(w *workspace) {
 		return
 	}
 	now := s.now()
-	if next := now.Add(taskLifetime); now.Before(w.ExpiresAt) && next.After(w.ExpiresAt) {
+	if next := now.Add(s.lifetime()); now.Before(w.ExpiresAt) && next.After(w.ExpiresAt) {
 		w.ExpiresAt = next
 	}
 }
@@ -613,7 +628,7 @@ func (s *workspaceStore) openLocked(ctx context.Context, a workspaceArgs, w *wor
 		return nil, err
 	}
 	w = &workspace{
-		checkpoint: checkpoint{Task: hex.EncodeToString(id[:]), Revision: 1, SHA: a.SHA, ExpiresAt: s.now().Add(taskLifetime), Goal: a.Goal, Criteria: a.Criteria, Phase: "opened"},
+		checkpoint: checkpoint{Task: hex.EncodeToString(id[:]), Revision: 1, SHA: a.SHA, ExpiresAt: s.now().Add(s.lifetime()), Goal: a.Goal, Criteria: a.Criteria, Phase: "opened"},
 		Project:    s.projectID(),
 		ThreadIdle: s.config.threadIdle,
 	}
@@ -1263,5 +1278,6 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 	current.PublishIntent = ""
 	current.PublishRevision = 0
 	current.Phase = "published"
+	s.renewDraft(current)
 	return pr, s.save(a.Scope, current)
 }

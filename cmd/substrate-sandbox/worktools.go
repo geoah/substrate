@@ -10,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/geoah/substrate/internal/agentgithub"
@@ -149,7 +150,11 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	if s.config.SourceDirectory != "" {
 		openFields += " sourceDirectory"
 	}
-	add("workspace_open", "Start a private 24-hour draft. Copy the repository, base, exact SHA and any sourceDirectory from this worker. Specify the goal and acceptance criteria. Use workspace_status first.", openFields, "", false)
+	lifetime := fmt.Sprintf("kept for %d hours", int(s.lifetime()/time.Hour))
+	if s.config.threadIdle {
+		lifetime += " and renewed by successful work"
+	}
+	add("workspace_open", "Start a private draft, "+lifetime+". Copy the repository, base, exact SHA and any sourceDirectory from this worker. Specify the goal and acceptance criteria. Use workspace_status first.", openFields, "", false)
 	add("workspace_read", "Read a UTF-8 file (optionally bounded by startLine..endLine), or list paths when path is omitted (optionally filtered by glob). Supply nextOffset as offset to continue.", current, "path glob startLine endLine offset", true)
 	add("workspace_search", "Search live UTF-8 files in this workspace for a literal single-line query, optionally scoped by path or glob. Page with nextOffset as offset.", current+" query", "path glob offset", true)
 	editRequired, editOptional := current+" path", "content replace delete executable"
@@ -589,6 +594,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			w.PendingDigest = ""
 			w.PublishRevision = 0
 			w.Phase = "published"
+			s.renewDraft(w)
 			return w.checkpoint, s.save(a.Scope, w)
 		}
 		if w.PR != nil && a.PullRequest.Number == w.PR.Number && a.PullRequest.State != w.PR.State {
