@@ -243,6 +243,8 @@ type Runner struct {
 	// bodyEgress is ConfineBodyEgress's prefixes, every body policy's
 	// EgressOnly; guarded by mu. Nil in every production runner.
 	bodyEgress []netip.Prefix
+	// meter measures what each repository's processes use (usage.go).
+	meter meter
 }
 
 // Shared is the process-wide runner every dataset dispatches through.
@@ -313,6 +315,9 @@ func (r *Runner) bodyEgressOnly() []netip.Prefix {
 	defer r.mu.Unlock()
 	return r.bodyEgress
 }
+
+// Usage is what one repository's function processes use, as last sampled.
+func (r *Runner) Usage(repository string) Usage { return r.meter.usage(repository) }
 
 // Warm prepares a body ahead of its first delivery — the registration-time
 // half of "bodies prepare at registration". Build and registration errors
@@ -861,12 +866,15 @@ func gateFailure(p *proc, err error, wait time.Duration) error {
 // serviced. The provision and build steps are synchronous (they do not become a
 // supervised proc), so they cannot go through startCmd, but a resolve declares
 // network and its destinations must be filtered all the same. The caller sets
-// cmd.Stdout/Stderr before calling.
-func (r *Runner) runGatedCmd(cmd *exec.Cmd) error {
+// cmd.Stdout/Stderr before calling. What the command uses counts toward
+// repository, where one is named.
+func (r *Runner) runGatedCmd(cmd *exec.Cmd, repository string) error {
 	if err := cmd.Start(); err != nil {
 		r.sandbox.Cancel(cmd)
 		return err
 	}
+	measured := r.meter.start(repository, cmd.Process.Pid, "")
+	defer func() { r.meter.ended(measured, cmd.ProcessState) }()
 	gate, err := r.sandbox.Serve(cmd)
 	if err != nil {
 		if cmd.Process != nil {
