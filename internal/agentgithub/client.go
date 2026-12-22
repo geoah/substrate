@@ -227,8 +227,8 @@ func (c *Client) checkBase(ctx context.Context, sha string) error {
 
 // checkTestedBase confirms that the base branch still has the commit that a
 // change was tested on. The branch may have moved on since. The pull request
-// starts at that commit, GitHub's checks run on the merge, and a conflict
-// shows there.
+// starts at that commit. GitHub runs its checks on the merge, or shows the
+// conflict and runs none.
 func (c *Client) checkTestedBase(ctx context.Context, sha string) error {
 	head, err := c.branch(ctx, c.base)
 	if err != nil || head == sha {
@@ -248,7 +248,7 @@ func (c *Client) requireAncestor(ctx context.Context, ancestor, target string) e
 		return fmt.Errorf("cannot compare the GitHub base branch with the tested commit: %w", err)
 	}
 	if (cmp.Status != "ahead" && cmp.Status != "identical") || cmp.BehindBy != 0 {
-		return errors.New("GitHub base branch was rewritten, refresh the checkout, rerun checks and request fresh approval")
+		return errors.New("GitHub base branch was rewritten and no longer has the tested commit. Apply the patch in a new task, run the check and request fresh approval")
 	}
 	return nil
 }

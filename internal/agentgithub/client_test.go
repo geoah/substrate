@@ -430,8 +430,25 @@ func TestPublishNeedsTheTestedCommitOnTheBase(t *testing.T) {
 			}
 		}
 	}
-	// A comparison that fails says nothing about the branch.
+	// The branch is rewritten between the last look and the pull request.
 	c, a := setup(t)
+	a.fault = func(_ *http.Request, key string) (int, any) {
+		switch key {
+		case "GET /compare/" + baseSHA + "..." + live:
+			return 200, map[string]any{"status": "diverged", "behind_by": 1}
+		case "POST /pulls":
+			opened := a.pull("open")
+			opened.Base.SHA = live
+			a.pulls = []pull{opened}
+			return 201, opened
+		}
+		return -1, nil
+	}
+	if got, err := c.Publish(t.Context(), taskID, baseSHA, a.files, a.after, "change", "reviewed"); err == nil || !strings.Contains(err.Error(), "inspect pull request 23") || !strings.Contains(err.Error(), "rewritten") || got.Number != 0 {
+		t.Errorf("a pull request on a rewritten base: %+v, %v", got, err)
+	}
+	// A comparison that fails says nothing about the branch.
+	c, a = setup(t)
 	a.fault = func(_ *http.Request, key string) (int, any) {
 		if key == "GET /git/ref/heads/main" {
 			return 200, reference{Ref: "refs/heads/main", Object: object{SHA: live, Type: "commit"}}

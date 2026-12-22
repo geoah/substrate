@@ -205,6 +205,11 @@ func (c *Client) publishTree(ctx context.Context, sha string, p publication, sub
 	if created.Head.SHA != head || created.Base.Ref != c.base {
 		return PullRequest{}, errors.New("a GitHub branch moved during PR creation, inspect the task branch")
 	}
+	if created.Base.SHA != sha {
+		if err := c.requireAncestor(ctx, sha, created.Base.SHA); err != nil {
+			return PullRequest{}, fmt.Errorf("inspect pull request %d, it is open: %w", created.Number, err)
+		}
+	}
 	return c.result(p, created)
 }
 

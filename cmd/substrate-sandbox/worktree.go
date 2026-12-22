@@ -323,22 +323,37 @@ func (s *workspaceStore) liveBase(ctx context.Context) (string, error) {
 	return s.resolveMirrorBaseSHA(ctx)
 }
 
-// baseHolds fetches the base branch and tells whether it still has the commit
-// that a draft was tested on. The branch may have moved on since.
-func (s *workspaceStore) baseHolds(ctx context.Context, sha string) (bool, error) {
+// baseMove is what the base branch did since the commit a draft was tested on.
+// A branch that only moved on did neither.
+type baseMove struct {
+	rewritten bool // it no longer has that commit
+	workflows bool // its GitHub workflow files are others now
+}
+
+// baseSince fetches the base branch and compares it with a draft's commit.
+func (s *workspaceStore) baseSince(ctx context.Context, sha string) (baseMove, error) {
+	var move baseMove
 	head, err := s.liveBase(ctx)
 	if err != nil || head == sha {
-		return err == nil, err
+		return move, err
 	}
-	err = gitCmd(ctx, nil, "--git-dir="+s.config.Worktree.Mirror, "merge-base", "--is-ancestor", sha, head).Run()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+	// Exit code 1 is Git's no to a question, any other one a failure.
+	refused := func(args ...string) (bool, error) {
+		err := gitCmd(ctx, nil, append([]string{"--git-dir=" + s.config.Worktree.Mirror}, args...)...).Run()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return true, nil
+		}
+		if err != nil {
+			return false, errors.New("cannot compare the draft's base with the base branch")
+		}
 		return false, nil
 	}
-	if err != nil {
-		return false, errors.New("cannot compare the draft's base with the base branch")
+	if move.rewritten, err = refused("merge-base", "--is-ancestor", sha, head); err != nil || move.rewritten {
+		return move, err
 	}
-	return true, nil
+	move.workflows, err = refused("diff-tree", "--quiet", "-r", sha, head, "--", ".github/workflows")
+	return move, err
 }
 
 func (s *workspaceStore) worktreePreflight(ctx context.Context) (map[string]any, error) {
