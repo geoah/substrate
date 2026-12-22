@@ -131,3 +131,30 @@ func TestAuthorizeScheduledFollowupAgent(t *testing.T) {
 		t.Fatal("expected unrelated agent with wider emit grants to be refused")
 	}
 }
+
+func TestAgentReachLacks(t *testing.T) {
+	t.Parallel()
+	all := agentReach{reads: []string{"*"}, functions: []string{"*"}, mcp: []vocabulary.MCPToolsFrom{{MCP: "*"}}}
+	propose := []string{vocabulary.HostFunctionPropose}
+	github := func(tools, effect []string) []vocabulary.MCPToolsFrom {
+		return []vocabulary.MCPToolsFrom{{MCP: "github", Tools: tools, Effect: effect}}
+	}
+	for name, c := range map[string]struct {
+		own, other agentReach
+		want       string
+	}{
+		"nothing":                          {agentReach{}, agentReach{}, ""},
+		"everything a pattern can name":    {all, agentReach{reads: []string{"acme/app/*"}, functions: []string{"acme/app/fetch"}, mcp: github(nil, nil)}, ""},
+		"a package of an authority":        {agentReach{reads: []string{"acme/*"}}, agentReach{reads: []string{"acme/app/*", "acme/app/note"}}, ""},
+		"an authority of a package":        {agentReach{reads: []string{"acme/app/*"}}, agentReach{reads: []string{"acme/*"}}, "reads acme/*"},
+		"a host function no pattern takes": {all, agentReach{privileged: propose}, "calls " + propose[0] + " through a sub-agent"},
+		"a host function both hold":        {agentReach{privileged: propose}, agentReach{privileged: propose}, ""},
+		"one tool of a server":             {agentReach{mcp: github(nil, nil)}, agentReach{mcp: github([]string{"search"}, nil)}, ""},
+		"every tool of a server":           {agentReach{mcp: github([]string{"search"}, nil)}, agentReach{mcp: github(nil, nil)}, "uses tools of the MCP server github"},
+		"past the effect ceiling":          {agentReach{mcp: github(nil, []string{"read"})}, agentReach{mcp: github(nil, []string{"read", "write"})}, "uses tools of the MCP server github"},
+	} {
+		if got := c.own.lacks(c.other); got != c.want {
+			t.Errorf("%s: lacks = %q, want %q", name, got, c.want)
+		}
+	}
+}
