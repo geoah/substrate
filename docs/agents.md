@@ -565,7 +565,15 @@ prefix or preset and narrow its reach to particular tools and effects.
       effect: [read]
 ```
 
-Use an HTTPS endpoint without embedded credentials or a fragment.
+Use an HTTPS endpoint without embedded credentials or a fragment. For a
+server on your own network, the operator lists its address in
+[`SUBSTRATE_EGRESS_ALLOW`](operations.md). It may then use plain HTTP, by
+address or by name (`http://mcp.home.example:8080/mcp`). Each connection has
+to land on a listed address, whatever the name resolves to. OAuth sign-in
+and token endpoints need HTTPS, or a listed address written out.
+An address is checked when you enter it. A connection saved earlier with an
+address that is no longer allowed cannot connect, and you can still edit it.
+
 Discovery and credential requests do not follow redirects. If you supply an
 OAuth client secret, enter the client ID and token URL too. A partial
 endpoint override must agree with the server's discovery document.
@@ -583,10 +591,18 @@ returns a different client, issuer or endpoint, verify the new settings
 with the provider before changing the connection. An edit or refresh
 during sign-in can require another attempt.
 
-Other changes to the URL, transport or authentication settings clear saved
-credentials and cached tools, even when the connection allows all agents.
-Enter any replacement secrets with the edit, reconnect OAuth if applicable,
-and refresh the tools. Changing a label or policy keeps the credentials.
+A saved credential stays with the origin it was entered for: the scheme,
+host and port of the URL. Moving a connection to another origin, or to
+another kind of authentication, clears its token, secret headers, client
+secret and OAuth sign-in. An OAuth client secret also goes with a new client
+ID or a token URL on another origin, and a sign-in with any change to the
+OAuth settings. The reply shows the connection as `pending`, leaves the
+cleared properties out and says so in `lastError`. Send replacement secrets
+with the edit, or enter them afterwards and reconnect OAuth.
+
+Changing the path, the transport, a label or the policy keeps the
+credentials. A new path or transport clears the cached tools, which come
+back at the next refresh.
 
 The engine filters the cached discoveries before building the model's tool
 list. At most 32 eligible remote tools go straight to the model. Above 32,

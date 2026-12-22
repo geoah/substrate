@@ -1496,7 +1496,7 @@ function ConfiguredMCPServerView({
         <SectionHead
           id="mcp-connection-edit"
           title="Connection & authentication"
-          hint="Changing the URL, transport or authentication settings clears saved credentials. Enter replacement secrets here and reconnect OAuth if needed."
+          hint="Moving to another host or kind of authentication clears saved credentials. Enter replacement secrets here and reconnect OAuth if needed. A new path keeps them."
         />
         <form
           onSubmit={(e) => {

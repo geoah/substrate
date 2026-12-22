@@ -24,6 +24,27 @@ func TestClientRejectsInsecureHTTPWithoutAllowlist(t *testing.T) {
 	}
 }
 
+// A plain HTTP name is a home network's way to spell a server. It passes for
+// the server's own address alone, and only where the operator allows
+// addresses for the dial to hold it to.
+func TestServerURLTakesAPlainNameOnlyWithAnAllowlist(t *testing.T) {
+	const name = "http://mcp.home.example:8080/mcp"
+	for allow, want := range map[string]bool{"": false, "10.0.0.0/8": true} {
+		t.Setenv(egress.AllowVar, allow)
+		if _, err := ValidateServerURL(name); (err == nil) != want {
+			t.Errorf("allowlist %q: server URL %v, want accepted %v", allow, err, want)
+		}
+		if _, err := ValidateRemoteURL(name); err == nil {
+			t.Errorf("allowlist %q: an OAuth endpoint took a plain HTTP name", allow)
+		}
+		for _, raw := range []string{"http://192.168.1.4/mcp", "http://localhost/mcp", "http://user:pass@mcp.home.example/mcp", "javascript:alert(1)", "data:text/html,x"} {
+			if _, err := ValidateServerURL(raw); err == nil {
+				t.Errorf("allowlist %q: accepted %s", allow, raw)
+			}
+		}
+	}
+}
+
 func TestClientBlocksLoopbackDialWithoutEgressAllow(t *testing.T) {
 	t.Setenv(egress.AllowVar, "")
 	// Even https to loopback IP must be blocked at ValidateRemoteURL / dial time.

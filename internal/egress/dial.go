@@ -32,13 +32,60 @@ func Transport() *http.Transport {
 // newTransport is Transport with the allowlist supplied rather than read from
 // the environment, so a test can pin the escape it exercises.
 func newTransport(allow []netip.Prefix) *http.Transport {
+	return guardedTransport(func(address string) error { return guard(address, allow) })
+}
+
+func guardedTransport(check func(address string) error) *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	d.Control = func(_, address string, _ syscall.RawConn) error {
-		return guard(address, allow)
+		return check(address)
 	}
 	t.DialContext = d.DialContext
 	return t
+}
+
+// DirectTransport is Transport for a URL that may name a host over plain
+// HTTP. An https request is confined as Transport confines it. An http
+// request connects only to an address SUBSTRATE_EGRESS_ALLOW lists, checked
+// on the resolved address at each connect, so a name that starts to resolve
+// to a public host cannot draw a credential out in the clear. Neither uses a
+// proxy: the gate must see the destination itself.
+func DirectTransport() http.RoundTripper {
+	return newDirectTransport(operatorAllow())
+}
+
+func newDirectTransport(allow []netip.Prefix) http.RoundTripper {
+	t := directTransport{
+		secure: newTransport(allow),
+		plain:  guardedTransport(func(address string) error { return guardPlain(address, allow) }),
+	}
+	t.secure.Proxy, t.plain.Proxy = nil, nil
+	return t
+}
+
+type directTransport struct{ secure, plain *http.Transport }
+
+func (t directTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme == "https" {
+		return t.secure.RoundTrip(req)
+	}
+	return t.plain.RoundTrip(req)
+}
+
+// guardPlain is guard for a connection without TLS: a public address is no
+// more admissible than a private one unless the allowlist names it.
+func guardPlain(address string, allow []netip.Prefix) error {
+	if err := guard(address, allow); err != nil {
+		return err
+	}
+	addr := netip.MustParseAddrPort(address).Addr().Unmap()
+	for _, p := range allow {
+		if p.Contains(addr) {
+			return nil
+		}
+	}
+	return fmt.Errorf("egress blocked by %s: plain HTTP reaches only an address in %s; use HTTPS", dialGate, AllowVar)
 }
 
 // guard is the dialer Control decision for one resolved address: the address a

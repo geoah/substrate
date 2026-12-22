@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/geoah/substrate/internal/egress"
 	"github.com/geoah/substrate/internal/mcp"
 )
 
@@ -42,11 +43,11 @@ type DCRResponse struct {
 // A resource may refine the MCP path or cover it from the origin root.
 // It must never change the origin, switch tenants or escape the path.
 func ValidateMCPResource(serverURL, resource string) error {
-	server, err := mcp.ValidateRemoteURL(serverURL)
+	server, err := mcp.ValidateServerURL(serverURL)
 	if err != nil {
 		return err
 	}
-	res, err := mcp.ValidateRemoteURL(resource)
+	res, err := mcp.ValidateServerURL(resource)
 	if err != nil {
 		return err
 	}
@@ -63,7 +64,7 @@ func ValidateMCPResource(serverURL, resource string) error {
 // ValidateMCPAuth checks the same URLs for a discovered, configured or
 // previously stored grant. The authorization server can be a separate origin.
 func ValidateMCPAuth(serverURL string, meta MCPAuthMetadata) error {
-	if _, err := mcp.ValidateRemoteURL(serverURL); err != nil {
+	if _, err := mcp.ValidateServerURL(serverURL); err != nil {
 		return err
 	}
 	for _, raw := range []string{meta.AuthorizeURL, meta.TokenURL, meta.RegistrationEndpoint, meta.Issuer} {
@@ -94,11 +95,14 @@ func ValidateMCPAuth(serverURL string, meta MCPAuthMetadata) error {
 // through the same guarded client. A server need not support GET on its MCP
 // endpoint, so the well-known locations also work without a challenge.
 func (c *Client) DiscoverMCPAuth(ctx context.Context, serverURL string) (*MCPAuthMetadata, error) {
-	srvURL, err := mcp.ValidateRemoteURL(serverURL)
+	srvURL, err := mcp.ValidateServerURL(serverURL)
 	if err != nil {
 		return nil, err
 	}
 	hc := c.httpClient()
+	if c.HTTP == nil || c.HTTP.Transport == nil {
+		hc.Transport = egress.DirectTransport()
+	}
 	origin := srvURL.Scheme + "://" + srvURL.Host
 	var candidates []string
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, serverURL, nil)
@@ -228,7 +232,7 @@ func (c *Client) RegisterMCPClient(ctx context.Context, regEndpoint, clientName 
 }
 
 func fetchJSON(ctx context.Context, hc *http.Client, targetURL string, dst any) error {
-	if _, err := mcp.ValidateRemoteURL(targetURL); err != nil {
+	if _, err := mcp.ValidateServerURL(targetURL); err != nil {
 		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
