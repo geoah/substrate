@@ -45,10 +45,11 @@ the turn that would load it, so not everything waits. What was used lately
 differs between runs, which would move the cached prefix, and a tool nobody has
 used yet would stay hidden.
 
-**The list.** The system prompt names every waiting tool, with the first
+**The list.** The system prompt names the waiting tools, each with the first
 sentence of its description. With only a search, a model has to guess that a
-tool exists. The list depends only on what the agent may use, so loading a tool
-changes no byte of it.
+tool exists. A very long list gives bare names at its end, then their number,
+and a query of `load_tools` finds the rest. The list depends only on what the
+agent may use, so loading a tool changes no byte of it.
 
 **Loading.** The answer of `load_tools` says what it loaded, and the next
 request takes its cards from the answers in its messages. Nothing else is
@@ -65,8 +66,9 @@ schema, from review and from the transcript.
 and the cached prompt before it stays. That is the client's half of Anthropic's
 tool search. Its other half, the search on their side, exists on one wire
 alone, and the list answers the same need on all of them. An older model
-refuses the marked card. The call is then made again with ordinary cards. Every
-other endpoint gets a loaded card after the others.
+refuses the marked card, in words nothing promises. So a call with loaded cards
+that is refused as invalid is made once more with ordinary ones. Every other
+endpoint gets a loaded card after the others.
 
 ### Consequences
 

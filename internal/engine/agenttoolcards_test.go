@@ -526,17 +526,17 @@ func TestLoadedCardsAreBounded(t *testing.T) {
 	const all = maxLoadedCards + 6
 	l := runWith(agentInvocation{}, packageCards(loadersPackage, all, 60<<10, false)...)
 	names := cardNames(offerCards(l.waiting.offers))
-	messages := []llm.Message{loaded("1", names[:10]...), loaded("2", names[10:40]...), loaded("3", append(slices.Clone(names[40:]), names[1])...)}
+	messages := []llm.Message{loaded("1", names[:10]...), loaded("2", names[10:40]...), loaded("3", append(slices.Clone(names[40:]), names[5])...)}
 	l.markLoaded(messages)
 	if got := len(l.cards()); got != len(l.defs)+maxLoadedCards {
 		t.Fatalf("%d cards", got)
 	}
 	// Six are over: of the oldest result the last ones go first, and the tool
 	// loaded again keeps its place.
-	if want := []string{names[0], names[1], names[2], names[3]}; !slices.Equal(messages[0].Loads, want) || len(messages[1].Loads) != 30 {
+	if want := []string{names[0], names[1], names[2], names[5]}; !slices.Equal(messages[0].Loads, want) || len(messages[1].Loads) != 30 {
 		t.Fatalf("the oldest result loads %v, want %v", messages[0].Loads, want)
 	}
-	if !l.waiting.withheld(names[4]) || l.waiting.withheld(names[1]) {
+	if !l.waiting.withheld(names[4]) || l.waiting.withheld(names[5]) {
 		t.Fatal("the wrong tools are callable")
 	}
 	// Together with the run's own cards a request stays within what every wire
@@ -547,12 +547,18 @@ func TestLoadedCardsAreBounded(t *testing.T) {
 	if l.markLoaded(messages); len(l.cards()) != maxCards {
 		t.Fatalf("%d cards, want %d", len(l.cards()), maxCards)
 	}
+	if messages[0].Loads != nil || messages[1].Loads != nil || len(messages[2].Loads) != 3 {
+		t.Fatalf("the results load %v, %v and %v, want the three newest alone", messages[0].Loads, messages[1].Loads, messages[2].Loads)
+	}
 	if _, out, ok := loadCall(t, l, `{"names":["`+strings.Join(names[4:8], `","`)+`"]}`); ok || !strings.Contains(out, "at most 3 tools") {
 		t.Fatalf("a load of more than fit = %s", out)
 	}
 	l.defs = append(l.defs, make([]llm.Tool, 10)...)
 	if l.markLoaded(messages); len(l.cards()) != len(l.defs) {
 		t.Fatalf("%d cards beside %d of its own", len(l.cards())-len(l.defs), len(l.defs))
+	}
+	if _, out, ok := loadCall(t, l, `{"names":["`+names[0]+`"]}`); ok || !strings.Contains(out, "at most 0 tools") {
+		t.Fatalf("a load without room = %s", out)
 	}
 }
 

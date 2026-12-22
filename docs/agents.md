@@ -889,8 +889,9 @@ the model could only guess its arguments.
   none. Pass `nextOffset` as `offset` to go on. The list in the system prompt
   is bounded, and this finds what did not fit there.
 
-A load counts as one tool call and costs a turn. The tool then stays loaded
-for the rest of the conversation, in later runs too, until
+A load counts as one tool call and costs a turn, so leave room for it in an
+agent's `budgets`. The tool then stays loaded for the rest of the
+conversation, in later runs too, until
 [compaction](#threads-messages-and-cost) folds that answer into its summary.
 A run that replays no earlier tool results (`compaction.replayTools: none`)
 starts with nothing loaded. A request carries at most 64 loaded cards, the

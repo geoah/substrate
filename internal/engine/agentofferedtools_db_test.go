@@ -159,6 +159,11 @@ func TestAgentTakesOfferedFunctionsOfEnabledBundles(t *testing.T) {
 	if props, _ := today["parameters"].(map[string]any)["properties"].(map[string]any); props["day"] == nil {
 		t.Fatalf("offers_today parameters carry no day: %v", today["parameters"])
 	}
+	// A function that declares no arguments takes any object.
+	ping, _ := tools[4].(map[string]any)["function"].(map[string]any)
+	if want := map[string]any{"type": "object"}; !reflect.DeepEqual(ping["parameters"], want) {
+		t.Fatalf("other_ping parameters = %v, want %v", ping["parameters"], want)
+	}
 
 	// An offered tool dispatches like a named one: the call runs, and an
 	// effect outside the agent's write allowlist is refused, nothing applied.

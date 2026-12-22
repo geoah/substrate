@@ -123,9 +123,9 @@ type anthropicClient struct {
 	retryOnlyUnbilled bool
 	// references says whether a loaded card goes out in the wire's own form:
 	// deferred, and shown where a tool result refers to it. Anthropic's own
-	// endpoint takes that form, except for older models, and a refusal clears
-	// this. Any other endpoint gets a loaded card like the rest, because
-	// nothing says whether it knows the form.
+	// endpoint takes that form, except for older models, and a call that is
+	// answered only without it clears this. Any other endpoint gets a loaded
+	// card like the rest, because nothing says whether it knows the form.
 	references atomic.Bool
 }
 
@@ -209,15 +209,17 @@ func (c *anthropicClient) Complete(ctx context.Context, req Request, onDelta fun
 	ctx, watch := egress.WatchSends(ctx)
 	loads := slices.ContainsFunc(req.Tools, func(t Tool) bool { return t.Deferred })
 	if loads && !c.references.Load() {
-		req.Tools = undeferred(req.Tools)
+		req.Tools, loads = undeferred(req.Tools), false
 	}
 	msg, dropped, err := c.complete(ctx, anthropicParams(req), onDelta)
-	if loads && errors.Is(err, errReferencesRefused) {
-		// Refused before the model ran, so nothing streamed and nothing was
-		// billed: the call is made again without the form.
-		c.references.Store(false)
+	if loads && refusedUnread(err) {
+		// An older model does not take the form, and nothing promises the words
+		// it says so in. So the call is made once more without the form, and
+		// where that is answered the form was at fault.
 		req.Tools = undeferred(req.Tools)
-		msg, dropped, err = c.complete(ctx, anthropicParams(req), onDelta)
+		if msg, dropped, err = c.complete(ctx, anthropicParams(req), onDelta); err == nil {
+			c.references.Store(false)
+		}
 	}
 	if err != nil {
 		if !watch.Sent() {
@@ -240,6 +242,13 @@ func (c *anthropicClient) Complete(ctx context.Context, req Request, onDelta fun
 		res.Usage = sumUsage(dropped, answered)
 	}
 	return res, nil
+}
+
+// refusedUnread reports whether err refuses a request for what it says, before
+// the model ran: nothing streamed, and no attempt can have been billed.
+func refusedUnread(err error) bool {
+	class, _ := FailureOf(err)
+	return class == FailureRejected && errors.Is(err, egress.ErrUnprocessed)
 }
 
 // complete returns the message the call ended on and, separately, the summed
@@ -851,28 +860,7 @@ func (c *anthropicClient) statusError(res *http.Response, body []byte) error {
 	if refused != 0 {
 		return providersecret.MarkKeyRefused(refused, errors.New(msg.String()))
 	}
-	err := classified(class, retryAfter, errors.New(msg.String()))
-	if res.StatusCode == http.StatusBadRequest && refusesReferences(message) {
-		return referencesRefused{err}
-	}
-	return err
-}
-
-// errReferencesRefused marks a refusal of the wire's own form for loaded
-// cards, which older models do not take.
-var errReferencesRefused = errors.New("anthropic: tool references refused")
-
-type referencesRefused struct{ err error }
-
-func (e referencesRefused) Error() string   { return e.err.Error() }
-func (e referencesRefused) Unwrap() []error { return []error{e.err, errReferencesRefused} }
-
-// refusesReferences reads a refusal's own message, because no error type or
-// code tells this one from any other invalid request.
-func refusesReferences(message string) bool {
-	message = strings.ToLower(message)
-	return strings.Contains(message, "defer_loading") || strings.Contains(message, "tool_reference") ||
-		strings.Contains(message, "tool reference")
+	return classified(class, retryAfter, errors.New(msg.String()))
 }
 
 // anthropicErrorDetail is the `error.details.error_code` and the

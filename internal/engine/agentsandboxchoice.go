@@ -346,8 +346,9 @@ func (l *agentLoop) publishSandboxChoice(ctx context.Context) error {
 	replaced := func(t agentTool) bool {
 		return t.mcp != nil || t.builtin == loadToolsBuiltin || t.builtin == chooseSandboxBuiltin
 	}
-	// The functions' cards are placed again too: the sandbox's tools come
-	// before every other card, so more of the others may have to wait.
+	// The functions' cards are placed again too. They share their room with the
+	// connected servers' cards, and a server that now has to wait beside the
+	// sandbox leaves its part to them.
 	l.defs = slices.DeleteFunc(slices.Clone(l.defs), func(def llm.Tool) bool {
 		return offered[def.Name] || replaced(l.byName[def.Name])
 	})

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -171,59 +172,128 @@ func TestAnthropicRefersOnlyToDeferredCards(t *testing.T) {
 	}
 }
 
-// A model older than the form refuses it before it runs. The call is made
-// again without it, and the client's next calls leave it out.
+// refuser answers the calls refuse says nothing about, and refuses the others
+// with the status and body it returns.
+func refuser(t *testing.T, refuse func(body string) (int, string)) (*anthropicClient, *[]string) {
+	t.Helper()
+	bodies := &[]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		*bodies = append(*bodies, string(body))
+		status, answer := refuse(string(body))
+		if status == 0 {
+			anthropicMessageBody(w)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = fmt.Fprint(w, answer)
+	}))
+	t.Cleanup(srv.Close)
+	return nativeAnthropic(srv.URL), bodies
+}
+
+func refusal(errType, message string) string {
+	return mustJSON(map[string]any{"type": "error", "error": map[string]any{"type": errType, "message": message}})
+}
+
+// A model older than the form refuses it before it runs, in words nothing
+// promises. The call is made again without it, and the client's next calls
+// leave it out.
 func TestAnthropicFallsBackWhereReferencesAreRefused(t *testing.T) {
 	for name, message := range map[string]string{
-		"the card":                  "tools.2.custom.defer_loading: Extra inputs are not permitted",
-		"the result":                "messages.2.content.0.tool_result.content.0: Input tag 'tool_reference' found using 'type' does not match any of the expected tags",
-		"in its words":              "Tool reference 'late' not found in available tools",
-		"anything else":             "max_tokens: 9999999 is over the 64000 output tokens of this model",
-		"no refusal of the request": "This key may not send a tool reference",
+		"the card":       "tools.2.custom.defer_loading: Extra inputs are not permitted",
+		"the result":     "messages.2.content.0.tool_result.content.0: Input tag 'tool_reference' found using 'type' does not match any of the expected tags",
+		"in other words": "This model does not support this feature",
 	} {
 		t.Run(name, func(t *testing.T) {
-			var bodies []string
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				body, _ := io.ReadAll(r.Body)
-				bodies = append(bodies, string(body))
-				if !strings.Contains(string(body), "defer_loading") {
-					anthropicMessageBody(w)
-					return
+			client, bodies := refuser(t, func(body string) (int, string) {
+				if !strings.Contains(body, "defer_loading") {
+					return 0, ""
 				}
-				status := http.StatusBadRequest
-				if name == "no refusal of the request" {
-					status = http.StatusForbidden
-				}
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(status)
-				_, _ = fmt.Fprint(w, mustJSON(map[string]any{
-					"type": "error", "error": map[string]any{"type": "invalid_request_error", "message": message},
-				}))
-			}))
-			t.Cleanup(srv.Close)
-			client := nativeAnthropic(srv.URL)
+				return http.StatusBadRequest, refusal("invalid_request_error", message)
+			})
 			_, second := loadRun()
 			res, err := client.Complete(context.Background(), second, nil)
-			if name == "anything else" || name == "no refusal of the request" {
-				if err == nil || !strings.Contains(err.Error(), message) || len(bodies) != 1 {
-					t.Fatalf("err = %v after %d calls, want the refusal after one", err, len(bodies))
-				}
-				return
-			}
 			if err != nil || res.Content != "ok" {
 				t.Fatalf("complete = %+v, %v", res, err)
 			}
-			if len(bodies) != 2 || strings.Contains(bodies[1], "tool_reference") || !strings.Contains(bodies[1], `"name":"late"`) {
-				t.Fatalf("calls = %v", bodies)
+			if len(*bodies) != 2 || strings.Contains((*bodies)[1], "tool_reference") || !strings.Contains((*bodies)[1], `"name":"late"`) {
+				t.Fatalf("calls = %v", *bodies)
 			}
 			complete(t, client, second)
-			if len(bodies) != 3 {
-				t.Fatalf("%d calls, want the third to leave the form out at once", len(bodies))
+			if len(*bodies) != 3 {
+				t.Fatalf("%d calls, want the third to leave the form out at once", len(*bodies))
 			}
 			if !second.Tools[2].Deferred {
 				t.Fatal("the caller's own cards were changed")
 			}
 		})
+	}
+}
+
+// A call that is refused without the form too was refused for something else:
+// its error is the last one, and the next call is made in the form again.
+func TestAnthropicKeepsTheFormWhereItWasNotAtFault(t *testing.T) {
+	client, bodies := refuser(t, func(body string) (int, string) {
+		if strings.Contains(body, "defer_loading") {
+			return http.StatusBadRequest, refusal("invalid_request_error", "the first refusal")
+		}
+		return http.StatusBadRequest, refusal("invalid_request_error", "the last refusal")
+	})
+	_, second := loadRun()
+	for call := 1; call <= 2; call++ {
+		_, err := client.Complete(context.Background(), second, nil)
+		if class, _ := FailureOf(err); class != FailureRejected || !strings.Contains(err.Error(), "the last refusal") {
+			t.Fatalf("class %q: %v", class, err)
+		}
+		if len(*bodies) != 2*call || !strings.Contains((*bodies)[2*call-2], "defer_loading") {
+			t.Fatalf("%d requests after %d calls: %v", len(*bodies), call, *bodies)
+		}
+	}
+}
+
+// Only a refusal of what the request says, before the model ran, is worth a
+// second call. Every other failure is the call's own.
+func TestAnthropicFallsBackOnlyFromARefusedRequest(t *testing.T) {
+	first, second := loadRun()
+	always := func(status int, body string) func(string) (int, string) {
+		return func(string) (int, string) { return status, body }
+	}
+	for name, c := range map[string]struct {
+		req    Request
+		refuse func(string) (int, string)
+		class  FailureClass
+		plain  bool
+	}{
+		"no loaded card":   {req: first, refuse: always(http.StatusBadRequest, refusal("invalid_request_error", "tool reference")), class: FailureRejected},
+		"the form was off": {req: second, refuse: always(http.StatusBadRequest, refusal("invalid_request_error", "tool reference")), class: FailureRejected, plain: true},
+		"another class":    {req: second, refuse: always(http.StatusForbidden, refusal("permission_error", "tool reference")), class: FailureModelUnavailable},
+		"money":            {req: second, refuse: always(http.StatusBadRequest, refusal("invalid_request_error", "Your credit balance is too low")), class: FailureBilling},
+		"too long":         {req: second, refuse: always(http.StatusRequestEntityTooLarge, refusal("request_too_large", "Request exceeds the maximum size")), class: FailureContextTooLong},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, bodies := refuser(t, c.refuse)
+			client.references.Store(!c.plain)
+			_, err := client.Complete(context.Background(), c.req, nil)
+			if class, _ := FailureOf(err); class != c.class || len(*bodies) != 1 {
+				t.Fatalf("class %q after %d calls: %v", class, len(*bodies), err)
+			}
+		})
+	}
+
+	// A stream that breaks off with the same words has already told the caller
+	// something, which a second call would say again.
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		anthropicSSE(w, append(slices.Clone(anthropicStreamOK[:3]), refusal("invalid_request_error", "tool reference"))...)
+	}))
+	t.Cleanup(srv.Close)
+	var told string
+	_, err := nativeAnthropic(srv.URL).Complete(context.Background(), second, func(d Delta) { told += d.Text })
+	if class, _ := FailureOf(err); class != FailureRejected || calls != 1 || told != "ok" {
+		t.Fatalf("class %q after %d calls that said %q: %v", class, calls, told, err)
 	}
 }
 

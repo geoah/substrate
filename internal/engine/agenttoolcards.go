@@ -483,7 +483,7 @@ func (l *agentLoop) markLoaded(messages []llm.Message) {
 	loads := map[int][]string{}
 	kept, room := map[string]bool{}, l.loadRoom()
 	for i, m := range slices.Backward(messages) {
-		if m.Role != llm.RoleTool || m.ToolName != w.name || m.Failed {
+		if m.ToolName != w.name || m.Failed {
 			continue
 		}
 		var answer loadAnswer
