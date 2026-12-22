@@ -69,7 +69,7 @@ fun TasksAppView(app: TasksPresentation, banner: AccessBanner?, settings: Settin
     app.choice?.let { ChoiceDialog(it, actions) }
     app.approval?.let { ApprovalDialog(it, actions) }
     app.problem?.let { ProblemDialog(it) { actions.send(TasksApp.Command.DismissProblem) } }
-    naming?.let { ListNamingDialog(it, dismiss = { naming = null }, actions) }
+    naming?.let { ListNamingDialog(it, app.sidebar.naming, dismiss = { naming = null }, actions) }
 }
 
 @Composable
