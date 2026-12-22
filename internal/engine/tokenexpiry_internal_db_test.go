@@ -49,12 +49,12 @@ func TestTokenMaxAgeAppliesToExistingTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, independent, err := ds.MintToken(substrate.WithPrincipal(ctx, app.ID), substrate.MintTokenInput{Label: "independent"})
+	_, independent, err := ds.MintToken(substrate.WithPrincipal(ctx, reg.Token.ID), substrate.MintTokenInput{Label: "independent"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, got, err := svc.Authenticate(ctx, independent); err != nil || got.ExpiresAt != nil {
-		t.Fatalf("without a policy a mint has its own lifetime: %v, %v", got.ExpiresAt, err)
+		t.Fatalf("without a policy a sign-in's mint has its own lifetime: %v, %v", got.ExpiresAt, err)
 	}
 
 	const age = time.Hour

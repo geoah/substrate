@@ -276,6 +276,7 @@ boot.
 | `SUBSTRATE_ARCHIVE_BYTES_PER_SECOND` | `8388608`                       | The most bytes per second the process's archive passes copy, over every repository together ([the archive](#the-archive)). A pass encodes and checksums every line it copies, one core busy for as long as the bytes last, so the default, 8 MiB, keeps it under half a core on a four-core arm64 box, where the first pass over a 27 GB history takes about an hour; the passes also pause while any function or agent runs, whatever the cap, for at most 30 s at a time. `0` removes the cap; a negative value, or one above `0` and below `65536`, refuses the boot, naming the variable. |
 | `SUBSTRATE_CONVERSION_CEILING` | `10000`                                | The most live records one declaration change (a vocabulary apply, a provider upgrade, the boot upgrade) may rewrite in its transaction ([vocabulary evolution](vocabulary.md#backfilling-and-remapping)). A plan above it is refused and the previews list the refusal; `0` removes the ceiling. |
 | `SUBSTRATE_TOKEN_MAX_AGE` | `0` (no server limit) | A positive duration such as `12h` limits existing and new bearer tokens, bounds delegation by the approving token's deadline and signs the person out everywhere on password change. A negative or malformed duration refuses startup. See [limiting token lifetime](#limiting-token-lifetime). |
+| `SUBSTRATE_SCHEDULE_PERMISSIONS` | `report` | What happens to a scheduled action whose agent has since lost the permission it was made with. `report` runs it as before and raises an alert; `enforce` pauses it, or runs it without the lost writes. Any other value refuses the boot, naming the variable. See [schedules that outlive a permission](#schedules-that-outlive-a-permission). |
 | `SUBSTRATE_ORPHAN_GRACE`       | — (unset: nothing is collected)        | Turns the GC sweep's **orphan collection** on, and sets the window a marked record waits out first (`168h`, `720h`). A mapping target with no live source, nothing above the machine tier holding a property, and nothing live pointing at it is tombstoned once its mark is older than this. Unset or `0` collects nothing, which is the default: the mark is derived either way and `filter.orphaned` lists it. See [collecting orphaned mapping targets](#collecting-orphaned-mapping-targets). |
 | `SUBSTRATE_TRIGGER_INTERVAL`   | `5s`                                   | How often the trigger dispatcher checks every repository for a delivery due, so the longest a record write waits for the trigger it fires. Each tick lists the repositories and runs one pass per idle repository, at most eight passes at once; a host with many repositories may want a slower tick, a test suite that waits on deliveries a faster one. Zero or negative refuses the boot, naming the variable. |
 | `SUBSTRATE_REQUIRE_WEBHOOK_AUTH` | `false` | Set to `true` on a hosted server. Every enabled webhook trigger needs a key or a timestamped signature. Webhook keys must travel in the Authorization header. See [webhook authentication](#webhook-authentication). |
@@ -305,6 +306,7 @@ boot.
 | `SUBSTRATE_INSECURE_UNCONFINED_OUTSIDE_CODE` | `false` | Permits an outside function body ([decision 0220](decisions/0220-outside-code-is-confined-and-reviewed.md)) where the sandbox cannot confine it: macOS, sandbox mode `off`, or a kernel missing a layer such as Landlock. An outside agent, trigger, mapping or OAuth block needs no sandbox and is admitted without it. Boots with a warning. It does not override `SUBSTRATE_OUTSIDE_CODE=refuse`. |
 | `SUBSTRATE_SANDBOX`            | `best-effort`                          | How hard to confine function bodies: `off`, `best-effort`, or `enforce` (refuse to run a body unconfined). |
 | `SUBSTRATE_SANDBOX_EGRESS_ALLOW` | —                                   | A comma-separated list of CIDRs (or bare addresses) a network body may reach despite the private-range block. A binary-shipped body that declares `permissions.network` reaches the public internet but not the deployment's own loopback, link-local or RFC1918 ranges, so a local provider (a loopback Ollama) needs its address listed here. The Beeper provider is one: Beeper Desktop serves its API on a private address, so every Beeper sync is refused until that address is listed ([its setup](../kinds/providers.substrate.reamde.dev/beeper/README.md#operator-setup)). Empty blocks every private range. The body sees `EACCES`; the failed call's error names the gate and the value to set (`the sandbox's connect gate refused 10.0.0.7:5432; allow it with SUBSTRATE_SANDBOX_EGRESS_ALLOW=10.0.0.7`), and the server logs `egress blocked by the sandbox's connect gate` at `WARN` at most once per destination per body process. An entry that is neither a CIDR nor an address is ignored, and the boot warns naming it. |
+| `SUBSTRATE_PYTHON_PACKAGE_HOSTS` | — | A comma-separated list of the hosts functions' Python packages may be installed from, `*.example.com` for every name under one. Empty allows any public host a function's script block names. `pypi.org,files.pythonhosted.org` is PyPI alone. With a list set, `uv` reaches those hosts and nothing else, redirects and links in an index included, and a function that needs another host does not start. A list that the sandbox cannot hold (macOS, `SUBSTRATE_SANDBOX=off`) stops every install. See [limiting where packages come from](#limiting-where-packages-come-from). |
 | `SUBSTRATE_EGRESS_ALLOW`       | —                                      | A comma-separated list of CIDRs (or bare addresses) the SERVER may dial for a repository-chosen URL despite the private-range block. An `llm/provider` row's `baseURL` is written by the repository owner, so the engine confines its completion and embedding dials to public destinations, refusing the deployment's own loopback, link-local, RFC1918 and CGNAT ranges at connect time (issue #241). A local provider (a loopback Ollama) needs its address listed here, and so does an MCP server on a private address. A listed address is also the only one an MCP connection reaches over plain HTTP. Empty blocks every private range. This is the server's own dials; `SUBSTRATE_SANDBOX_EGRESS_ALLOW` is the separate escape for a function body's dials. A refused dial fails with `egress blocked by the server's dial gate: 10.0.0.7:4000; allow it with SUBSTRATE_EGRESS_ALLOW=10.0.0.7`. These dials honor `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`: with a proxy set, the server dials the proxy, so the gate checks the proxy's address and never the destination's. A proxy on a private address has to be listed here, and from then on the proxy alone decides what a repository-chosen URL reaches. An entry that is neither a CIDR nor an address is ignored, and the boot warns naming it. |
 
 `SUBSTRATE_CREDENTIAL_KEY` is the one that must be backed up apart from the
@@ -340,6 +342,88 @@ can make an unrevoked token usable again up to its stored expiry, or
 indefinitely if it had none. New tokens store their deadline at mint.
 Setting the variable to `0` or unsetting it and restarting restores the
 default policy. It leaves stored deadlines and revocations intact.
+
+### Schedules that outlive a permission
+
+An agent with the [`core/schedule`](agents.md#tools) tool puts work off, and
+the `core/scheduledaction` it makes can run for up to a year. Each time one
+fires, the server compares it with the agent that made it as that agent is
+declared **now**, and finds three things:
+
+| What changed since it was made | `report` (default) | `enforce` |
+| --- | --- | --- |
+| The agent that made it was deleted, or its package is quarantined | it runs, with a warning | paused, with an error |
+| It runs another agent, which the agent that made it could no longer schedule | it runs, with a warning | paused, with an error |
+| It runs a sub-agent with writes the agent that made it has since lost | it runs, with a warning | it runs without those writes, with a warning |
+
+The warning or the error is an alert under **Needs attention** on the
+console's Home. It names the schedule, says what was lost and what to do, and
+is raised whatever the schedule's `notifyPolicy` says. It resolves itself when
+the schedule fires with nothing lost, or is canceled or deleted.
+
+A paused schedule keeps its place: it stays `scheduled` with `enabled: false`,
+and the held fire does not count against its runs. To start it again, its owner
+brings the agent back, or adds the agent it runs to the `subagents` of the
+agent that made it, and sets `enabled: true` on the scheduled action. Or they
+cancel it and ask an agent to make it again.
+
+Two things this setting does not change. A single `patch` is always held to
+the writes its agent has now. And whether an expired token ends a schedule
+made through it is up to
+[`SUBSTRATE_TOKEN_MAX_AGE`](#limiting-token-lifetime); a revoked token always
+does, and that also raises an alert.
+
+**Before turning `enforce` on**, count what it would stop:
+
+1. List the candidates in the database, before or after upgrading:
+
+   ```sql
+   WITH schedules AS (
+     SELECT s.repository, s.id, s.props->>'label' AS label,
+            substr(s.props->'createdByAgent'->>'ref', length('substrate.reamde.dev/core/agent/') + 1) AS made_by,
+            s.props->'action'->'followup'->>'agent' AS runs,
+            EXISTS (
+              SELECT 1 FROM jsonb_array_elements(COALESCE(s.props->'heldTo'->'tokens', '[]')) h
+                JOIN records t ON t.repository = s.repository AND t.kind = 'substrate.reamde.dev/core/token'
+                 AND t.id = substr(h->>'ref', length('substrate.reamde.dev/core/token/') + 1)
+               WHERE t.deleted_at IS NULL AND (t.props->>'expiresAt')::timestamptz <= now()
+            ) AS token_expired
+       FROM records s
+      WHERE s.kind = 'substrate.reamde.dev/core/scheduledaction' AND s.deleted_at IS NULL
+        AND s.states->>'state' = 'scheduled' AND s.props->>'enabled' IS DISTINCT FROM 'false'
+   ), checked AS (
+     SELECT s.*, a.id IS NULL AS agent_gone,
+            COALESCE(a.id IS NOT NULL AND s.runs <> s.made_by
+              AND NOT COALESCE(a.props->'subagents', '[]') @> jsonb_build_array(
+                    jsonb_build_object('ref', 'substrate.reamde.dev/core/agent/' || s.runs)), false) AS runs_undeclared_agent
+       FROM schedules s
+       LEFT JOIN records a ON a.repository = s.repository AND a.deleted_at IS NULL
+        AND a.kind = 'substrate.reamde.dev/core/agent' AND a.id = s.made_by
+   )
+   SELECT * FROM checked WHERE agent_gone OR runs_undeclared_agent OR token_expired ORDER BY repository, id;
+   ```
+
+   `agent_gone` would be paused. `runs_undeclared_agent` is an upper bound: an
+   agent that itself reaches everything the other one does is still allowed.
+   `token_expired` stops only under `SUBSTRATE_TOKEN_MAX_AGE`. An agent in a
+   quarantined package and a lost write do not show here.
+2. Leave the setting at `report` for as long as your least frequent schedule
+   takes to fire once. Every schedule that fired and lost something has an
+   open alert, and this counts them exactly:
+
+   ```sql
+   SELECT repository, props->>'summary' AS summary FROM records
+    WHERE kind = 'substrate.reamde.dev/core/alert' AND deleted_at IS NULL
+      AND props->>'state' = 'open' AND props->>'level' = 'warning'
+      AND props->>'key' LIKE 'schedule.permission/%'
+    ORDER BY repository;
+   ```
+
+3. Have the owners act on their alerts, then set
+   `SUBSTRATE_SCHEDULE_PERMISSIONS=enforce` and restart.
+
+Setting it back to `report` stops nothing further. A schedule already paused
+stays paused until its owner enables it.
 
 ## Webhook authentication
 
@@ -1748,6 +1832,31 @@ To get the filesystem layer, build the Raspberry Pi kernel with
 for example `lsm=landlock,apparmor` to keep AppArmor. A kernel built with
 Landlock but booted without it in the list makes the boot line say
 `built in but disabled` instead.
+
+### Limiting where packages come from
+
+A function names its Python packages in a
+[script block](functions.md), and `uv` installs them before the function
+starts. The block may name another package index, a direct URL or a Git
+address, so by default the server makes a request to any public host a
+function's author chose, whether or not the function declares
+`permissions.network`. The function itself runs later, without that access.
+
+To limit it, find who uses another source first:
+
+1. Run `substratectl database check-python`
+   ([how](#upgrading-the-binary)). It lists each function whose block names a
+   source other than PyPI, with the hosts and never the whole URL.
+2. Set `SUBSTRATE_PYTHON_PACKAGE_HOSTS` to PyPI's two hosts and the ones to
+   keep: `pypi.org,files.pythonhosted.org,packages.example.com`. An index may
+   serve its files from another host, which has to be listed too.
+3. Run the check again with the variable set. It installs under the list, so
+   a function that would stop is reported as a failure.
+4. Restart the server with the variable set.
+
+A function that needs an unlisted host does not start, and its error names the
+variable. Its records and every other function are untouched. Add the host, or
+unset the variable, and restart to bring it back.
 
 ## The invite code
 

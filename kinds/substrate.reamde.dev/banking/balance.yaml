@@ -1,0 +1,117 @@
+# A point-in-time balance record for a financial account, shaped on ISO 20022
+# BalanceTypeCode and Open Banking OBBalance. `at` rides on `temporal(point)`.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/banking/balance
+data:
+  authority: substrate.reamde.dev
+  package: banking
+  description: >-
+    A reported balance snapshot for a bank account: its ISO 20022 balance
+    type, signed monetary amount, reference date and whether credit limits
+    are included.
+  purpose: supporting
+  names:
+    singular: balance
+  label:
+    singular: Balance
+    plural: Balances
+  traits:
+    - substrate.reamde.dev/core/temporal(point)
+    - substrate.reamde.dev/core/revised
+  displayTemplate: "{account.name|balanceType}"
+  indices:
+    - properties:
+        - account
+        - at
+  properties:
+    account:
+      type: reference
+      kind: substrate.reamde.dev/banking/account
+      required: true
+      onDelete: cascade
+      displayName: Account
+      description: the financial account this balance belongs to
+    amount:
+      type: money
+      required: true
+      displayName: Amount
+      description: the signed balance amount and ISO 4217 currency
+    balanceType:
+      type: enum
+      displayName: Balance type
+      description: ISO 20022 BalanceTypeCode
+      values:
+        - value: interimavailable
+          label: Interim available
+        - value: interimbooked
+          label: Interim booked
+        - value: closingbooked
+          label: Closing booked
+        - value: closingavailable
+          label: Closing available
+        - value: openingbooked
+          label: Opening booked
+        - value: openingavailable
+          label: Opening available
+        - value: expected
+          label: Expected
+        - value: forwardavailable
+          label: Forward available
+        - value: information
+          label: Information
+        - value: previouslyclosedbooked
+          label: Previously closed booked
+        - value: other
+          label: Other
+    sourceBalanceType:
+      type: string
+      displayName: Source balance type
+      description: raw balance type reported by the upstream provider
+    category:
+      type: enum
+      displayName: Category
+      description: simplified balance category
+      values:
+        - value: available
+          label: Available
+        - value: cleared
+          label: Cleared
+        - value: informational
+          label: Informational
+        - value: other
+          label: Other
+    creditLimitIncluded:
+      type: bool
+      displayName: Credit limit included
+      description: whether the reported amount includes an overdraft or credit
+        limit
+    referenceDate:
+      type: date
+      displayName: Reference date
+      description: civil date the balance applies to
+    lastCommittedEntryRef:
+      type: string
+      displayName: Last committed entry ref
+      description: entry reference of the last transaction included in this
+        balance
+    about:
+      type: reference
+      kind: any
+      displayName: About
+      description: who holds this balance; absent means the repository's owner
+    origin:
+      type: reference
+      kind: any
+      displayName: Origin
+      description: the provider record this balance was built from
+    revision:
+      type: int
+      min: 0
+      displayName: Revision
+      description: rises with each rewrite from the upstream; a lower one
+        is refused
+    adapter:
+      type: string
+      displayName: Adapter
+      description: the function and version that wrote this row, `<package>@<version>`

@@ -15,6 +15,7 @@ import { CopyButton } from "@/components/identity/copy-button"
 import { PageHeader } from "@/components/identity/page-header"
 import { DocPage } from "@/components/identity/page-layout"
 import { SectionHead } from "@/components/identity/section-head"
+import { AppMintedNote } from "@/components/settings-page/app-minted-note"
 import {
   SettingRow,
   SettingsSection,
@@ -227,12 +228,13 @@ function MakeToken({
   return (
     <form
       aria-label={name ? `Make a token for ${name}` : "Make a token"}
-      className="flex flex-wrap items-end gap-3"
+      className="flex flex-wrap items-end gap-3 *:data-[slot=callout]:basis-full"
       onSubmit={(e) => {
         e.preventDefault()
         if (label) make.mutate(label)
       }}
     >
+      <AppMintedNote />
       {!name && (
         <Field className="flex-1 basis-48">
           <FieldLabel htmlFor="assistant-name">Name</FieldLabel>

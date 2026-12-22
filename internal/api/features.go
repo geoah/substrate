@@ -223,8 +223,10 @@ var featureTable = []feature{
 	// they may open (decision 0275). Revision 5: `POST /repository/rename`
 	// gives the repository a new name, its former one resolving for 90 days
 	// (decision 0287). Revision 6: read and acknowledge server release notes.
+	// Revision 7: a token an app's token minted names it (`mintedUnder`) and
+	// ends with it (decision 0344).
 	{
-		name: "auth", stability: substrate.StabilityBeta, revision: 6, surfaces: []string{surfaceREST},
+		name: "auth", stability: substrate.StabilityBeta, revision: 7, surfaces: []string{surfaceREST},
 		routes: []string{
 			"POST /register/enroll",
 			"POST /register",

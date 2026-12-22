@@ -1265,6 +1265,7 @@
     "id": true,
     "identity": false,
     "label": true,
+    "mintedUnder": false,
     "retired": false,
     "scopes": false
   },

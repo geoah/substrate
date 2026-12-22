@@ -249,6 +249,7 @@ func run() error {
 		engine.WithRepositoryConnections(cfg.RepositoryConnections),
 		engine.WithOrphanCollection(cfg.OrphanGrace),
 		engine.WithTokenMaxAge(cfg.TokenMaxAge),
+		engine.WithSchedulePermissions(cfg.SchedulePermissions == "enforce"),
 		engine.WithTriggerLaneWorkers(cfg.TriggerLaneWorkers),
 		engine.WithRequiredWebhookAuth(cfg.RequireWebhookAuth),
 		engine.WithChatTurnsPerPerson(cfg.ChatTurnsPerPerson),

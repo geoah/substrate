@@ -484,6 +484,7 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0340](0340-the-console-drops-the-technical-details-switch-and-a-developer-fact-sits-where-it-is-used.md) | The console drops the Technical details switch, and a developer fact sits where it is used | accepted |
 | [0342](0342-a-roles-rule-may-hold-to-the-records-a-where-matches.md) | A role's rule may hold to the records a where matches | accepted |
 | [0343](0343-an-admin-writes-people-and-roles-as-records-and-a-person-may-have-no-sign-in.md) | An admin writes people and roles as records, and a person may have no sign-in | accepted |
+| [0344](0344-a-token-an-app-mints-ends-with-the-apps-own-token.md) | A token an app mints ends with the app's own token | accepted |
 | [0345](0345-an-agent-opens-the-sandbox-a-request-needs.md) | An agent opens the sandbox a request needs | accepted |
 | [0346](0346-long-work-in-a-chat-goes-on-in-a-next-run-while-its-plan-has-open-steps.md) | Long work in a chat goes on in a next run while its plan has open steps | accepted |
 | [0347](0347-a-published-pull-request-is-followed-until-it-is-merged-or-closed.md) | A published pull request is followed until it is merged or closed | accepted |

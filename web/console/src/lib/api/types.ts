@@ -1300,6 +1300,9 @@ export interface TokenInfo {
   /** The id of the identity of the person the token acts for (decision
    * 0274); absent on a token no person stands behind. */
   identity?: string
+  /** The id of the app's token this one was minted or approved by (decision
+   * 0344), which it ends with; absent on every other token. */
+  mintedUnder?: string
 }
 
 /** One add-on an approval left waiting for the provider it extends. */

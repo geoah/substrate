@@ -14,7 +14,8 @@ data:
   # version 14: the version of the factors behind a mandatory TOTP sign-in.
   # version 15: who minted a token for a person without a sign-in
   # (decision 0343).
-  version: 15
+  # version 16: the app's token a token was minted under (decision 0344).
+  version: 16
   purpose: internal
   names:
     singular: token
@@ -91,6 +92,16 @@ data:
       managed: true
       description: the id of the identity of the admin who minted this token
         for a person without a sign-in
+    # What an app mints ends with the app's own token (decision record
+    # 0344). The revoke ends it in its own transaction; the cascade is what
+    # ends it when the app's token goes any other way.
+    mintedUnder:
+      type: reference
+      kind: substrate.reamde.dev/core/token
+      managed: true
+      onDelete: cascade
+      description: the app's token this one was minted or approved by, which
+        it ends with; absent on a token no app made
     totpVersion:
       type: datetime
       managed: true

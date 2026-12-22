@@ -56,6 +56,7 @@ var oneCheckSkips = map[string]string{
 	"approvals.go:loadApproval":                     "internal: a read of an approval inside a transaction, which writes nothing",
 	"approvals.go:reportApproval":                   "exempt (conversation): an approval's outcome and its report",
 	"approvals.go:runApproval":                      "exempt (conversation): an approval's claim",
+	"auth.go:endTokensUnder":                        "internal: the tokens an app's token minted, ended by the revoke of that token, which its door admitted (decision 0344)",
 	"blobs.go:putBlobBytes":                         "internal: a blob's manifest record, which the engine writes for the upload its door admitted",
 	"conversion.go:convertTableTo":                  "internal: a history conversion's rewrite",
 	"dataset.go:inRawTx":                            "internal: the engine's raw transaction, for its own bookkeeping",

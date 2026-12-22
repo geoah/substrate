@@ -403,6 +403,24 @@ naming their actor's id in `person` ([roles](#roles)); the token acts for
 that person and records who minted it (`mintedBy`), and every token minted
 standing on it carries the same. A person with a sign-in mints their own.
 
+### A token an app makes
+
+An app the owner approved for full access, like the Console on a Mac or an
+iPhone, may mint tokens and approve other apps. Each one names the app's own
+token in `mintedUnder` and is held by it
+([0344](decisions/0344-a-token-an-app-mints-ends-with-the-apps-own-token.md)):
+
+- It expires no later than the app's token, whatever `expiresAt` asks for.
+- Revoking the app's token, or signing out of the app, revokes it in the same
+  write, and so does signing in to the app again, which replaces its token.
+- It passes no check that asks for the person's own sign-in, such as letting
+  an agent use a sandbox without asking or acknowledging release notes.
+
+What such a token mints is held by it in turn. For a token that outlasts an
+app, mint it from a browser or with `substratectl token create`. A token
+that an older server minted for an app names no app, and works until it
+expires or is revoked.
+
 Five things follow from a token being a record:
 
 - **A token without `scopes` has full access to its repository.** There are
@@ -467,7 +485,8 @@ time plus that age. This includes existing tokens. `GET /tokens` shows the
 effective deadline. The generic record API shows the stored property.
 New tokens also inherit the deadline of the token used to mint them or
 approve the app, including a full-access app or an assistant. Only a fresh
-sign-in starts a new interval. Revoking one token still ends just that token.
+sign-in starts a new interval. Revoking one token ends just that token and,
+for an app's, [the ones it made](#a-token-an-app-makes).
 
 Under this policy, scheduled actions and an agent's reads, writes, tool
 calls and model requests also check the tokens the work carries,
@@ -651,8 +670,9 @@ and the delivery's run is held to their roles.
 ## Signing out everywhere
 
 A full-access token can mint another with no password (`POST /tokens`),
-mint an assistant's token, and approve an app, so revoking a token that
-leaked does not end the leak: whatever it made meanwhile still works.
+mint an assistant's token, and approve an app, so revoking a sign-in that
+leaked does not end the leak: whatever it made meanwhile still works. Only
+[an app's token](#a-token-an-app-makes) takes what it made with it.
 Signing out everywhere does. It ends every token the person holds, in every
 repository they may open, with each repository's tokens that name no person:
 

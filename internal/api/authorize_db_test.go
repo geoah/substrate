@@ -1047,6 +1047,69 @@ func TestAnAppAskingForFullAccessGetsAFullAccessTokenNamingIt(t *testing.T) {
 	wantStatus(t, e.do(http.MethodGet, "/tokens", res.AccessToken, nil, ""), http.StatusUnauthorized)
 }
 
+// The console in the Mac and iPhone apps signs in as a full-access app and
+// shows the same Settings a browser does, so every token route it calls
+// answers it: it lists, mints for a script and for an assistant, revokes, and
+// signs out by deleting its own record. What it minted ends with it, and a
+// token the browser holds does not (decision 0344).
+func TestTheNativeConsoleManagesTokensAndWhatItMintedEndsWithIt(t *testing.T) {
+	t.Parallel()
+	e := newAuthorizeEnv(t)
+	console := e.grant("full", []string{"full"})
+	session := e.token(console)
+	mint := func(body string) substrate.MintedToken {
+		t.Helper()
+		rec := e.do(http.MethodPost, "/tokens", console, []byte(body), "application/json")
+		wantStatus(t, rec, http.StatusCreated)
+		return decodeJSON[substrate.MintedToken](t, rec)
+	}
+	works := func(secret string) int { return e.do(http.MethodGet, "/tokens", secret, nil, "").Code }
+
+	script := mint(`{"label":"backup script"}`)
+	assistant := mint(`{"label":"assistant","scopes":["mcp"]}`)
+	revoked := mint(`{"label":"mistake"}`)
+	for _, m := range []substrate.MintedToken{script, assistant, revoked} {
+		if m.Token.MintedUnder != session.ID || m.Token.ExpiresAt == nil || !m.Token.ExpiresAt.Equal(*session.ExpiresAt) {
+			t.Fatalf("the console minted %+v, want it under %s until %v", m.Token, session.ID, session.ExpiresAt)
+		}
+	}
+	if got := works(script.Secret); got != http.StatusOK {
+		t.Fatalf("the minted token answered %d while the console is signed in", got)
+	}
+
+	list := e.do(http.MethodGet, "/tokens", console, nil, "")
+	wantStatus(t, list, http.StatusOK)
+	if body := list.Body.String(); !strings.Contains(body, `"mintedUnder":"`+session.ID+`"`) {
+		t.Fatalf("the list does not say what the console minted: %s", body)
+	}
+	wantStatus(t, e.do(http.MethodDelete, "/tokens/"+revoked.Token.ID, console, nil, ""), http.StatusOK)
+	if got := works(revoked.Secret); got != http.StatusUnauthorized {
+		t.Fatalf("a token the console revoked answered %d", got)
+	}
+
+	// The token it minted buys the app no longer stay: an approval by it
+	// ends with the console too.
+	e.owner, script.Secret = script.Secret, e.owner
+	again := e.token(e.grant("full", []string{"full"}))
+	e.owner, script.Secret = script.Secret, e.owner
+	if again.MintedUnder != script.Token.ID || again.ExpiresAt.After(*session.ExpiresAt) {
+		t.Fatalf("an approval by the minted token = %+v, want it under %s", again, script.Token.ID)
+	}
+
+	wantStatus(t, e.do(http.MethodDelete, "/tokens/"+session.ID, console, nil, ""), http.StatusOK)
+	for _, id := range []string{session.ID, script.Token.ID, assistant.Token.ID, again.ID} {
+		if e.holdsToken(id) {
+			t.Errorf("token %s is live after the console signed out", id)
+		}
+	}
+	if got := works(script.Secret); got != http.StatusUnauthorized {
+		t.Errorf("what the console minted answered %d after it signed out", got)
+	}
+	if got := works(e.owner); got != http.StatusOK {
+		t.Errorf("the browser's token answered %d after the console signed out", got)
+	}
+}
+
 // The page compares a full request with the newest token the app holds: a
 // scoped one reads as not allowed, a full one as allowed before.
 func TestASecondFullRequestReadsAsAllowedBefore(t *testing.T) {

@@ -45,6 +45,7 @@ func readAppBuild(raw []byte, info *substrate.TokenInfo) error {
 		Software string               `json:"appSoftwareVersion"`
 		Checked  *time.Time           `json:"appCheckedAt"`
 		Addons   []substrate.AppAddon `json:"appAddons"`
+		Under    any                  `json:"mintedUnder"`
 	}
 	if err := json.Unmarshal(raw, &build); err != nil {
 		return fmt.Errorf("%w: token %s build facts: %w", substrate.ErrCorrupt, info.ID, err)
@@ -53,6 +54,7 @@ func readAppBuild(raw []byte, info *substrate.TokenInfo) error {
 		return err
 	}
 	info.AppPackages, info.AppSoftwareVersion, info.AppCheckedAt, info.AppAddons = build.Packages, build.Software, build.Checked, build.Addons
+	info.MintedUnder = referenceID(build.Under)
 	return nil
 }
 

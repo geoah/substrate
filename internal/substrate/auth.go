@@ -185,7 +185,16 @@ type TokenInfo struct {
 	// (decision 0274): the one that signed in, or the one behind the token
 	// that minted or approved it. Empty on a token no person stands behind.
 	Identity string `json:"identity,omitempty"`
+	// MintedUnder is the id of the app's token this one was minted or
+	// approved by (decision 0344): it ends when that one is revoked or
+	// expires, and no act that needs a person's own sign-in takes it. Empty
+	// on every other token.
+	MintedUnder string `json:"mintedUnder,omitempty"`
 }
+
+// AppHeld reports whether an app holds the token: the owner approved it for
+// one, or an app's token minted it.
+func (t TokenInfo) AppHeld() bool { return t.ClientID != "" || t.MintedUnder != "" }
 
 // Scoped reports whether the token reaches less than its whole repository.
 func (t TokenInfo) Scoped() bool { return t.Scopes != nil }
@@ -221,6 +230,9 @@ type MintTokenInput struct {
 	// MintedBy is the engine's: the identity of the admin whose token
 	// minted a token for Person, whose sign out everywhere ends it.
 	MintedBy string
+	// MintedUnder is TokenInfo's, and the engine's to set: a caller's is
+	// replaced by what the token it stands on says.
+	MintedUnder string
 }
 
 // MintedToken is what a login, a registration and a `POST /tokens` answer
