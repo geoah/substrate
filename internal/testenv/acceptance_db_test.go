@@ -1922,8 +1922,17 @@ func diffStates(want, got *state) []string {
 		}
 		// The cursor and the lag are scan positions: a restore comes back at
 		// the last acknowledged delivery, never past it (decision 0064).
-		if g.Enabled != w.Enabled || g.Kind != w.Kind || g.Parked != w.Parked || g.Pending != w.Pending || g.Error != w.Error {
+		// Nothing fires between the two reads, but a schedule counts the
+		// occurrences due by now, so its pending count can grow.
+		pendingDiffers := g.Pending != w.Pending
+		if w.Kind == substrate.TriggerKindSchedule {
+			pendingDiffers = g.Pending < w.Pending
+		}
+		if g.Enabled != w.Enabled || g.Kind != w.Kind || g.Parked != w.Parked || pendingDiffers || g.Error != w.Error {
 			report("trigger %s status = %+v, want %+v", id, g, w)
+		}
+		if !reflect.DeepEqual(g.LastFire, w.LastFire) {
+			report("trigger %s last fired at %v, want %v", id, g.LastFire, w.LastFire)
 		}
 		if g.Cursor > w.Cursor {
 			report("trigger %s came back at cursor %d, past the source's %d", id, g.Cursor, w.Cursor)
