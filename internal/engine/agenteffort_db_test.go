@@ -2,10 +2,12 @@ package engine
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/vocabulary"
 )
 
 func TestChatEffortBoundsOneRunAndTravelsWithTheSend(t *testing.T) {
@@ -62,6 +64,66 @@ func TestChatEffortHighUsesOnlyTheDeclaredExtraTurns(t *testing.T) {
 	}
 	if res := run(""); res.Status != threadOverBudget || res.Turns != 2 || res.ToolCalls != 1 {
 		t.Fatalf("subsequent ordinary chat = %+v", res)
+	}
+}
+
+// Work in a sandbox takes the high-effort limits, whoever chose the sandbox
+// and whatever starts the run. An effort its person chose stays a ceiling.
+func TestAChatInASandboxTakesTheHighLimits(t *testing.T) {
+	t.Parallel()
+	fake := newFakeLLM(t)
+	ds := setupSessionSandboxes(t, fake)
+	mustPatchInternal(t, ds, kindAgent, leadAgent, map[string]any{"budgets": map[string]any{
+		"maxTurns": 5, "maxToolCalls": 4, "highEffortMaxTurns": 8, "highEffortMaxToolCalls": 7,
+	}})
+	look := fakeTurn{calls: []fakeCall{{envATool, `{}`}}}
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	run := func(t *testing.T, in substrate.ChatInput, script ...fakeTurn) *substrate.AgentResult {
+		t.Helper()
+		in.Message = "Fix the parser"
+		fake.script(leadModel, append(script, fakeTurn{content: "Fixed."})...)
+		res, err := ds.ChatAgent(ctx, substrate.ActorPerson, leadAgent, in, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	looks := func(n int) []fakeTurn { return slices.Repeat([]fakeTurn{look}, n) }
+
+	if res := run(t, substrate.ChatInput{Environment: "env-a"}, looks(7)...); res.Status != threadOK || res.Turns != 8 || res.ToolCalls != 7 {
+		t.Fatalf("a chat opened in a sandbox = %+v", res)
+	}
+	// The run that opens the sandbox works in it from then on.
+	chose := run(t, substrate.ChatInput{}, append([]fakeTurn{chooseTurn("env-a")}, looks(6)...)...)
+	if chose.Status != threadOK || chose.Turns != 8 || chose.ToolCalls != 7 {
+		t.Fatalf("a chat that opened a sandbox = %+v", chose)
+	}
+	if res := run(t, substrate.ChatInput{Thread: chose.Thread}, looks(7)...); res.Status != threadOK || res.Turns != 8 {
+		t.Fatalf("its next message = %+v", res)
+	}
+	// Continue and a report resume the request, with the effort it was given.
+	// The model asks for tools as long as it may.
+	for effort, turns := range map[string]int{"": 8, "high": 8, "medium": 5, "low": 5} {
+		res := run(t, substrate.ChatInput{Environment: "env-a", Effort: effort})
+		fake.script(leadModel, looks(turns)...)
+		tellThread(t, ds, res.Thread)
+		if _, err := ds.SweepResolutions(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, "the resumed run to settle", func() bool {
+			_, live := ds.runningThreads.Load(res.Thread)
+			return !live && threadProps(t, ds, res.Thread)["status"] != threadOK
+		})
+		if props := threadProps(t, ds, res.Thread); props["status"] != threadOverBudget || intProp(props, "turns") != 1+turns {
+			t.Fatalf("a request of effort %q resumed for %d turns and settled %v, want %d", effort, intProp(props, "turns")-1, props["status"], turns)
+		}
+	}
+	helper := agentLoop{in: agentInvocation{mode: agentModeSubagent, environmentBinding: "env-a"}, limits: vocabulary.AgentBudgets{MaxTurns: 5, HighEffortMaxTurns: 8}}
+	if helper.sandboxLimits(); helper.limits.MaxTurns != 5 {
+		t.Fatal("a helper takes the limits of its caller's chat")
+	}
+	if res := run(t, substrate.ChatInput{Environment: noSandbox}, slices.Repeat([]fakeTurn{{calls: []fakeCall{{"threadtask", `{"op":"list"}`}}}}, 4)...); res.Turns != 5 {
+		t.Fatalf("a chat without a sandbox = %+v", res)
 	}
 }
 

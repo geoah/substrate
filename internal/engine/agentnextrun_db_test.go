@@ -206,6 +206,58 @@ func TestARunToldToSaveItsPlanEndsOnceItHas(t *testing.T) {
 	}
 }
 
+// A request that grows long without a plan is asked for one while the run
+// still has turns to follow it, once, and goes on in the same run.
+func TestALongRequestIsAskedForItsPlanOnce(t *testing.T) {
+	t.Parallel()
+	ds, fake := openPlannerDataset(t, map[string]any{"maxTurns": 16})
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	turns := func(n int) []fakeTurn { return slices.Repeat([]fakeTurn{readsPlans}, n) }
+	run := func(thread string, script ...fakeTurn) (*substrate.AgentResult, []int) {
+		t.Helper()
+		before := len(fake.requestsOf("cbuyer"))
+		fake.script("cbuyer", append(script, fakeTurn{content: "Dinner is planned."})...)
+		res, err := ds.ChatAgent(ctx, substrate.ActorPerson, planner, substrate.ChatInput{Thread: thread, Message: "Plan dinner"}, nil)
+		if err != nil || res.Status != threadOK || res.Reply != "Dinner is planned." {
+			t.Fatalf("the run = %+v, %v", res, err)
+		}
+		var asked []int
+		for i, req := range fake.requestsOf("cbuyer")[before:] {
+			if lastMessageText(req) == askForPlan {
+				asked = append(asked, i+1)
+			}
+		}
+		return res, asked
+	}
+
+	// The work goes on past the notice, with a plan or without.
+	res, asked := run("", append(turns(planAfterTurns), savesPlan("done"), readsPlans)...)
+	if !slices.Equal(asked, []int{planAfterTurns}) || res.Turns != planAfterTurns+3 {
+		t.Fatalf("asked on calls %v of %d turns", asked, res.Turns)
+	}
+	reqs := fake.requestsOf("cbuyer")
+	extends(t, reqs[planAfterTurns-1], reqs[planAfterTurns])
+	if _, asked = run("", turns(planAfterTurns+4)...); !slices.Equal(asked, []int{planAfterTurns}) {
+		t.Fatalf("an agent that did not answer it was asked on calls %v", asked)
+	}
+	// A plan saved for an earlier request is not this one's.
+	if _, asked = run(res.Thread, turns(planAfterTurns)...); !slices.Equal(asked, []int{planAfterTurns}) {
+		t.Fatalf("the next request was asked on calls %v", asked)
+	}
+	if last := fake.requestsOf("cbuyer"); requestCarries(last[len(last)-planAfterTurns-1], askForPlan) {
+		t.Fatal("a later run reads the notice of an earlier one")
+	}
+
+	for name, script := range map[string][]fakeTurn{
+		"a short request": turns(planAfterTurns - 2),
+		"one with a plan": append([]fakeTurn{savesPlan("working")}, turns(planAfterTurns+2)...),
+	} {
+		if _, asked := run("", script...); len(asked) != 0 {
+			t.Fatalf("%s was asked for a plan on calls %v", name, asked)
+		}
+	}
+}
+
 // The last turn keeps its tools while the plan has a step to do. Where it
 // does the last of them, or finds that only the person can go on, the request
 // has no reply yet: the next run gives it.

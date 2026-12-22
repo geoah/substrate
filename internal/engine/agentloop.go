@@ -847,10 +847,15 @@ type agentLoop struct {
 	// showPlans).
 	plans     []map[string]any
 	planBlock string
-	// warnedAt is the turn warnBudget last wrote a notice for, and promised the
-	// next run its last turn kept the tools for.
-	warnedAt int
-	promised *nextRun
+	// limits are the run's own: the agent's budgets, raised once its chat
+	// works in a sandbox (sandboxLimits).
+	limits vocabulary.AgentBudgets
+	// warnedAt is the turn warnBudget last wrote a notice of the run's end
+	// for, and promised the next run its last turn kept the tools for.
+	// askedForPlan is set once the run was asked for its request's plan.
+	warnedAt     int
+	promised     *nextRun
+	askedForPlan bool
 
 	// gateOrdinal counts the writes the policy door GATED across this
 	// invocation: it rides the request-id derivation, so two gated writes in
@@ -1110,6 +1115,8 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 			return nil, nil, err
 		}
 	}
+	l.limits = l.ag.Budgets
+	l.sandboxLimits()
 	l.composeSystemPrompt()
 	if l.plans, err = l.currentPlans(ctx); err != nil {
 		return nil, nil, err
@@ -1197,7 +1204,9 @@ func (l *agentLoop) run(ctx context.Context) (res *substrate.AgentResult, err er
 	// inside the reserve, the model has been told this is its last turn, and
 	// the loop settles after that turn whatever the model did.
 	final := false
-	maxToolCalls := ag.Budgets.MaxToolCalls
+	// The last turn under a deadline may save the run's work with a call past
+	// its limit, which this grants.
+	granted := 0
 loop:
 	for {
 		left := deadline.Sub(nowUTC())
@@ -1220,7 +1229,7 @@ loop:
 			// An explicit effort is a hard ceiling even in the deadline
 			// reserve. An ordinary run keeps its last chance to save work.
 			bounded := l.in.turnContext.effort != ""
-			if bounded && l.turns >= ag.Budgets.MaxTurns {
+			if bounded && l.turns >= l.limits.MaxTurns {
 				break
 			}
 			if left < reserve {
@@ -1230,9 +1239,9 @@ loop:
 				// its counter here, and only here.
 				final, entersFinal = true, true
 				if !bounded {
-					maxToolCalls = max(maxToolCalls, l.toolCalls+1)
+					granted = l.toolCalls + 1
 				}
-			} else if l.turns >= ag.Budgets.MaxTurns {
+			} else if l.turns >= l.limits.MaxTurns {
 				break
 			}
 		}
@@ -1431,15 +1440,15 @@ loop:
 					c.refused = true
 					continue
 				}
-				if l.toolCalls >= maxToolCalls {
+				if l.toolCalls >= max(l.limits.MaxToolCalls, granted) {
 					// The v4 lesson: refuse with a synthetic result the model
 					// SEES, so it can land a final reply instead of a silent
 					// truncation. MaxTurns and the deadline still bound a model
 					// that ignores the signal.
-					c.out, c.ok = toolError(fmt.Sprintf("tool-call budget exhausted (max %d) — stop calling tools and write your final reply", l.ag.Budgets.MaxToolCalls)), false
+					c.out, c.ok = toolError(fmt.Sprintf("tool-call budget exhausted (max %d) — stop calling tools and write your final reply", l.limits.MaxToolCalls)), false
 					c.refused = true
 					if reason == "" {
-						reason = fmt.Sprintf("%s (%d)", reasonMaxToolCalls, l.ag.Budgets.MaxToolCalls)
+						reason = fmt.Sprintf("%s (%d)", reasonMaxToolCalls, l.limits.MaxToolCalls)
 						next, _ := l.goesOn(lctx)
 						handsOver = next != nil
 					}
@@ -1526,7 +1535,7 @@ loop:
 		}
 	}
 	if status == threadOverBudget && reason == "" {
-		reason = fmt.Sprintf("max turns reached (%d)", l.ag.Budgets.MaxTurns)
+		reason = fmt.Sprintf("max turns reached (%d)", l.limits.MaxTurns)
 	}
 	if status == threadOverBudget && !answerOnly && reason != reasonOutputLimit {
 		if l.next, _ = l.goesOn(ctx); l.next == nil && l.promised != nil {
@@ -4224,18 +4233,36 @@ const (
 	chatAnswerNudge = "This is your last turn. Answer now using what you have. Tools are unavailable. Say what remains uncertain or unfinished and ask for a useful missing detail if needed."
 )
 
+// planAfterTurns is the turn at which a request without a plan is long enough
+// to need one.
+const planAfterTurns = 8
+
+const askForPlan = "This request has taken several steps and has no plan yet. If more than a step or two is left, save its plan now, " +
+	"with every step and its status, and then go on. Its person follows the work there, and work past this run's limits goes on by itself only with a plan."
+
 // warnBudget tells a chat's run that its next to last turn is the last with
 // tools, and that its last, which last reports, has none. bounded is a turn
 // told so already. A run whose work goes on in a next one keeps its tools to
-// the end and is told nothing.
+// the end and is told nothing. One that is far from its limits and saved no
+// plan is asked for it once.
 //
 // A notice stays in the run's messages, and out of every later run's: a
 // provider refuses or drops an earlier turn's signed thinking where what came
 // before that turn is no longer sent.
 func (l *agentLoop) warnBudget(ctx context.Context, messages []llm.Message, bounded bool) (warned []llm.Message, last bool) {
-	left := l.ag.Budgets.MaxTurns - l.turns
-	if l.in.mode != agentModeChat || bounded || l.ag.Budgets.MaxTurns < 2 || left > 1 {
+	left := l.limits.MaxTurns - l.turns
+	if l.in.mode != agentModeChat || bounded || l.limits.MaxTurns < 2 {
 		return messages, false
+	}
+	if left > 1 {
+		if l.turns != planAfterTurns || l.askedForPlan {
+			return messages, false
+		}
+		if _, planless := l.goesOn(ctx); !planless {
+			return messages, false
+		}
+		l.askedForPlan = true
+		return append(messages, llm.Message{Role: llm.RoleUser, Content: askForPlan}), false
 	}
 	next, planless := l.goesOn(ctx)
 	if next != nil {

@@ -99,11 +99,13 @@ func (l *agentLoop) dispatchThreadTask(ctx context.Context, fn *vocabulary.Funct
 			return toolError(err.Error()), false
 		}
 		props["steps"], props["phase"] = args["steps"], phase
-	} else {
-		for _, k := range []string{"phase", "completed", "next", "evidence"} {
-			if v, ok := args[k]; ok {
-				props[k] = v
-			}
+	} else if v, ok := args["phase"]; ok {
+		props["phase"] = v
+	}
+	for _, k := range []string{"completed", "next", "evidence"} {
+		// A plan is one snapshot: what it no longer says is cleared.
+		if v, ok := args[k]; ok || op == "plan" {
+			props[k] = v
 		}
 	}
 	err := l.ds.runRecordTx(ctx, l.actor, exemptConversation, func(t *txn) error {
@@ -151,10 +153,8 @@ const threadTaskCanceled = "cancelled" //nolint:misspell // Spelling in the exis
 // A plan replaces its ordered steps as a single snapshot. Only cancellation
 // is independent of their statuses. Several helpers may work in parallel.
 func threadPlanPhase(args map[string]any) (string, error) {
-	for _, key := range []string{"completed", "next", "evidence", "artifact"} {
-		if _, ok := args[key]; ok {
-			return "", fmt.Errorf("use save for %s or include progress in the plan steps", key)
-		}
+	if _, ok := args["artifact"]; ok {
+		return "", errors.New("use save for an artifact")
 	}
 	steps, _ := args["steps"].([]any)
 	if len(steps) < 1 || len(steps) > 20 {
@@ -302,7 +302,13 @@ func (l *agentLoop) currentPlans(ctx context.Context) ([]map[string]any, error) 
 	var plans []map[string]any
 	for _, task := range tasks {
 		if task["operation"] == "plan" && (task["phase"] == "active" || task["phase"] == "blocked") {
-			plans = append(plans, map[string]any{"name": task["name"], "goal": task["goal"], "phase": task["phase"], "steps": task["steps"]})
+			plan := map[string]any{"name": task["name"], "goal": task["goal"], "phase": task["phase"], "steps": task["steps"]}
+			for _, k := range []string{"completed", "next", "evidence"} {
+				if v, ok := task[k]; ok {
+					plan[k] = v
+				}
+			}
+			plans = append(plans, plan)
 		}
 	}
 	return plans, nil

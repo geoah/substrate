@@ -681,7 +681,9 @@ a trip planner can start with these steps.
 
 Reuse the name and send the full ordered list on every update. The goal
 can be omitted after the first call. Each of the 1 to 20 steps can include
-an owner, a short detail and evidence. The console shows the goal and
+an owner, a short detail and evidence. The plan can also say what is
+`completed`, what comes `next` and its `evidence`, and drops what an update
+leaves out. The console shows the goal and
 progress above the composer. A step can be `pending`, `working`, `waiting`,
 `blocked`, `done` or `skipped`. A blocked step blocks the plan when no
 other step is running. Finishing or skipping every step closes it.
@@ -1153,9 +1155,10 @@ its closing answer. It ends with a quarter of its time left, two minutes at
 most, because the next run repeats a call the deadline cut. It
 [compacts](#threads-messages-and-cost) before it settles when its context is
 full, and [pushes](#push) nothing unless it raised a request. A run that
-started by itself has the limits of `high` effort. Near its limits, an agent
-that saved no plan for the request is told that saving one lets the work go
-on, and a run that then saves one ends there. The next run is held to
+started by itself has the limits of `high` effort. An agent that saved no
+plan for the request is asked for one at the run's eighth turn. Near its
+limits it is told that saving one lets the work go on, and a run that then
+saves one ends there. The next run is held to
 everybody the last one was, those whose messages joined it included, also
 where a decision or a job's end starts it first.
 
@@ -2710,7 +2713,9 @@ the same effort. A message sent during a running turn cannot change that
 turn's budget. Continue, an automatic resume, a trigger and a direct call
 all use the normal declaration, and a run that
 [goes on with long work](#work-longer-than-one-run) by itself takes the
-`high` limits. An explicit effort also holds during the deadline reserve. It
+`high` limits. So does a run in a sandbox, from the turn that opens it, unless
+the person chose `low` or `medium` for the request. An explicit effort also
+holds during the deadline reserve. It
 never grants an extra turn or tool call.
 
 ### Session options

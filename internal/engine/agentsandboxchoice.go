@@ -358,6 +358,7 @@ func (l *agentLoop) publishSandboxChoice(ctx context.Context) error {
 	if l.mcpSearch != nil {
 		l.mcpSearch.keep(kept)
 	}
+	l.sandboxLimits()
 	l.composeSystemPrompt()
 	return nil
 }

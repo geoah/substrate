@@ -216,6 +216,47 @@ func TestThreadTaskPlanLifecycle(t *testing.T) {
 	assertPlan("completed", "Packed lunch", 2)
 }
 
+// A plan is saved with what else the model says of the work, and its next
+// save drops what that one leaves out.
+func TestAPlanCarriesItsNextStep(t *testing.T) {
+	t.Parallel()
+	ds, fake := openPlannerDataset(t, map[string]any{"maxTurns": 2})
+	saves := func(more string) fakeTurn {
+		return fakeTurn{calls: []fakeCall{{"threadtask", `{"op":"plan","name":"dinner","goal":"Plan dinner","steps":[{"label":"Shop","status":"working"}]` + more + `}`}}}
+	}
+	plan := func() map[string]any {
+		t.Helper()
+		rows, err := ds.liveRowsOf(t.Context(), vocabulary.KindLLMTask)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("plans = %v, %v", rows, err)
+		}
+		return rows[0].Props
+	}
+	fake.script("cbuyer", saves(`,"next":"Buy bread","completed":"Chose a menu","evidence":"Menu in the notes"`), fakeTurn{content: "Shopping."})
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, planner, substrate.ChatInput{Message: "Plan dinner"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settledOn(t, ds, res.Thread, threadOK, "Shopping.")
+	got := plan()
+	if got["next"] != "Buy bread" || got["completed"] != "Chose a menu" || got["evidence"] != "Menu in the notes" || got["phase"] != "active" {
+		t.Fatalf("the plan = %v", got)
+	}
+	// The run that goes on with the work reads them with the steps.
+	if reqs := fake.requestsOf("cbuyer"); !strings.Contains(lastMessageText(reqs[len(reqs)-1]), `"next":"Buy bread"`) {
+		t.Fatalf("the next run reads %q", lastMessageText(reqs[len(reqs)-1]))
+	}
+
+	fake.script("cbuyer", saves(``), fakeTurn{content: "Still shopping."})
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, planner, substrate.ChatInput{Thread: res.Thread, Message: "And?"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := plan(); got["next"] != nil || got["completed"] != nil || got["evidence"] != nil {
+		t.Fatalf("the plan keeps what its last save left out: %v", got)
+	}
+}
+
 func TestThreadTaskPlanValidation(t *testing.T) {
 	steps := func(statuses ...string) []any {
 		var out []any
