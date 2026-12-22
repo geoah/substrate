@@ -1251,6 +1251,61 @@ eval "git ${2#git-}" | {
 	}
 }
 
+// A caller who leaves must not stop Git as it tidies the mirror.
+func TestWorktreeTidiesItsMirrorApartFromTheFetch(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	began, resume := filepath.Join(f.dir, "began"), filepath.Join(f.dir, "resume")
+	hook := filepath.Join(f.mirror, "hooks", "pre-auto-gc")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\n: >\""+began+"\"\nuntil [ -e \""+resume+"\" ]; do sleep 0.1; done\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, f.mirror, "config", "fetch.unpackLimit", "1") // every fetch adds a pack
+	runTestGit(t, f.mirror, "config", "gc.autoDetach", "false")
+	for _, content := range []string{"one", "two"} {
+		f.commit(map[string]string{"packs.txt": content})
+		if _, err := f.store.liveBase(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	runTestGit(t, f.mirror, "config", "gc.autoPackLimit", "1")
+	f.commit(map[string]string{"packs.txt": "three"})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		f.store.gitMu.Lock()
+		defer f.store.gitMu.Unlock()
+		done <- f.store.fetchMirrorLocked(ctx)
+	}()
+	for {
+		if _, err := os.Stat(began); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("nothing was tidied: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	cancel()
+	if err := os.WriteFile(resume, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if packs, err := filepath.Glob(filepath.Join(f.mirror, "objects", "pack", "pack-*.pack")); err != nil || len(packs) != 1 {
+		t.Fatalf("%d packs are left: %v", len(packs), err)
+	}
+	if locks, err := filepath.Glob(filepath.Join(f.mirror, "objects", "*.lock")); err != nil || len(locks) != 0 {
+		t.Fatalf("%v is left: %v", locks, err)
+	}
+}
+
 func (f *worktreeFixture) commit(files map[string]string) string {
 	f.t.Helper()
 	for name, content := range files {
