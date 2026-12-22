@@ -1,5 +1,39 @@
 [
   {
+    "version": "0.144.0",
+    "date": "2026-12-22",
+    "inputs": {
+      "#1767@20afd7d6c849": "fc455dc4a42f18bf",
+      "#1770@7e714b85b9f5": "22e683e3338e989a"
+    },
+    "omitted": [],
+    "added": [
+      {
+        "scope": "Today",
+        "text": "In Mneme on iPhone, iPad and Mac, give a suggested task a project, a priority or a day and it becomes an open task. Put it off and it comes back on that day.",
+        "sources": [
+          "#1773@15e6eea7ae62"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Agents now continue long tasks automatically in the next run after stopping at limits, restarts, or outages, so work progresses without needing you to press Continue.",
+        "sources": [
+          "#1767@20afd7d6c849"
+        ]
+      }
+    ],
+    "fixed": [
+      {
+        "scope": "Today",
+        "text": "Suggestions you put off will now stay available until they come back, so you won't lose them prematurely.",
+        "sources": [
+          "#1770@7e714b85b9f5"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.143.1",
     "date": "2026-12-22",
     "inputs": {

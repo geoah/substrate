@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.144.0](https://github.com/geoah/substrate/compare/v0.143.1...v0.144.0) (2026-12-22)
+
+
+### Added
+
+* **agents:** go on with long work in a next run by itself ([#1767](https://github.com/geoah/substrate/issues/1767)) ([20afd7d](https://github.com/geoah/substrate/commit/20afd7d6c849a1b9f81b858ec69fa9ba1e099ddc))
+* **today:** change a suggested task like any other task ([#1773](https://github.com/geoah/substrate/issues/1773)) ([15e6eea](https://github.com/geoah/substrate/commit/15e6eea7ae6237e09261a37f0069ed4d4dfe09dd))
+
+
+### Fixed
+
+* **today:** keep a suggestion that was put off until it comes back ([#1770](https://github.com/geoah/substrate/issues/1770)) ([7e714b8](https://github.com/geoah/substrate/commit/7e714b85b9f5fd82bc85a08a1d0ef4d662d86e7c))
+
 ## [0.143.1](https://github.com/geoah/substrate/compare/v0.143.0...v0.143.1) (2026-12-22)
 
 
