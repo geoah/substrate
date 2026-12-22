@@ -3,12 +3,11 @@ package engine
 import (
 	"context"
 
-	"github.com/geoah/substrate/internal/llm"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
-// addOfferedTools appends the offered functions the agent's `toolsFrom` takes
-// (record 0198) after every tool and sub-agent it names, so the named block
+// addOfferedTools takes the offered functions the agent's `toolsFrom` covers
+// (record 0198), after every tool and sub-agent it names, so the named block
 // keeps its bytes whatever bundles come and go. A disabled bundle's functions
 // are left out; an uninstalled one's no longer resolve at all.
 func (l *agentLoop) addOfferedTools(ctx context.Context) error {
@@ -40,13 +39,7 @@ func (l *agentLoop) addOfferedTools(ctx context.Context) error {
 			"agent", l.ag.Identity(), "max", vocabulary.MaxAgentOfferedTools, "functions", over)
 	}
 	for _, fn := range picked {
-		var params any = map[string]any{"type": "object"}
-		if fn.Input != nil {
-			params = fn.Input
-		}
-		name := fn.Offer.ToolName
-		l.byName[name] = agentTool{fn: fn}
-		l.defs = append(l.defs, llm.Tool{Name: name, Description: fn.Description, Parameters: params})
+		l.takeOffer(functionOffer(fn, l.ag.NamesOffered(fn.Identity())))
 	}
 	return nil
 }

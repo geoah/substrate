@@ -3,6 +3,7 @@ package llm
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,8 +15,10 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/geoah/substrate/internal/egress"
@@ -118,11 +121,17 @@ type anthropicClient struct {
 	apiKey string
 	// retryOnlyUnbilled is Config.RetryOnlyUnbilled.
 	retryOnlyUnbilled bool
+	// references says whether a loaded card goes out in the wire's own form:
+	// deferred, and shown where a tool result refers to it. Anthropic's own
+	// endpoint takes that form, except for older models, and a refusal clears
+	// this. Any other endpoint gets a loaded card like the rest, because
+	// nothing says whether it knows the form.
+	references atomic.Bool
 }
 
 func newAnthropic(cfg Config) *anthropicClient {
 	endpoint, err := anthropicEndpoint(cfg.BaseURL)
-	return &anthropicClient{
+	c := &anthropicClient{
 		// Everything the client sends comes from the provider row, never from
 		// the host's environment: a host token or header would ride along to
 		// a repository-chosen base URL. That base URL is also why the dial is
@@ -135,6 +144,8 @@ func newAnthropic(cfg Config) *anthropicClient {
 		apiKey:            cfg.APIKey,
 		retryOnlyUnbilled: cfg.RetryOnlyUnbilled,
 	}
+	c.references.Store(strings.HasPrefix(endpoint, anthropicDefaultBaseURL))
+	return c
 }
 
 // anthropicEndpoint resolves the Messages path against a base URL the way the
@@ -196,7 +207,18 @@ func (c *anthropicClient) scrubbed(err error) error {
 // usage adds up every attempt that reported any.
 func (c *anthropicClient) Complete(ctx context.Context, req Request, onDelta func(Delta)) (*Result, error) {
 	ctx, watch := egress.WatchSends(ctx)
+	loads := slices.ContainsFunc(req.Tools, func(t Tool) bool { return t.Deferred })
+	if loads && !c.references.Load() {
+		req.Tools = undeferred(req.Tools)
+	}
 	msg, dropped, err := c.complete(ctx, anthropicParams(req), onDelta)
+	if loads && errors.Is(err, errReferencesRefused) {
+		// Refused before the model ran, so nothing streamed and nothing was
+		// billed: the call is made again without the form.
+		c.references.Store(false)
+		req.Tools = undeferred(req.Tools)
+		msg, dropped, err = c.complete(ctx, anthropicParams(req), onDelta)
+	}
 	if err != nil {
 		if !watch.Sent() {
 			err = egress.Unprocessed(err)
@@ -274,6 +296,7 @@ type anthropicTool struct {
 	// Description is sent even when empty.
 	Description  string                 `json:"description"`
 	InputSchema  map[string]any         `json:"input_schema"`
+	DeferLoading bool                   `json:"defer_loading,omitempty"`
 	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
 }
 
@@ -319,12 +342,21 @@ type anthropicToolUse struct {
 	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
 }
 
+// anthropicToolResult answers one call. Content holds either text or
+// anthropicToolReference blocks, never both.
 type anthropicToolResult struct {
 	Type         string                 `json:"type"`
 	ToolUseID    string                 `json:"tool_use_id"`
-	Content      []anthropicText        `json:"content"`
+	Content      []any                  `json:"content"`
 	IsError      bool                   `json:"is_error"`
 	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
+}
+
+// anthropicToolReference stands for a deferred card of the same request: the
+// model reads the card there.
+type anthropicToolReference struct {
+	Type     string `json:"type"`
+	ToolName string `json:"tool_name"`
 }
 
 func newAnthropicText(text string) anthropicText {
@@ -360,20 +392,40 @@ func markTail(turns []anthropicTurn, cc *anthropicCacheControl) {
 	}
 }
 
+// undeferred is tools with every card sent like the others.
+func undeferred(tools []Tool) []Tool {
+	out := slices.Clone(tools)
+	for i := range out {
+		out[i].Deferred = false
+	}
+	return out
+}
+
 func anthropicParams(req Request) anthropicRequest {
+	deferred := map[string]bool{}
+	for _, t := range req.Tools {
+		if t.Deferred {
+			deferred[t.Name] = true
+		}
+	}
+	if len(deferred) == len(req.Tools) {
+		// The wire refuses a request whose every card is deferred.
+		req.Tools, deferred = undeferred(req.Tools), nil
+	}
 	params := anthropicRequest{
 		Model:     req.Model,
 		MaxTokens: anthropicDefaultMaxTokens,
-		Messages:  anthropicMessages(req.Messages),
+		Messages:  anthropicMessages(req.Messages, deferred),
 	}
 	if req.Params.MaxTokens > 0 {
 		params.MaxTokens = req.Params.MaxTokens
 	}
 	// Three breakpoints of the wire's four, in the order it renders the
-	// prompt: the last tool (the tool cards), the system prompt (cards and
-	// prompt together), and the conversation's tail. The first two are the
-	// prefix every call of a run repeats; the tail is what the next call
-	// repeats of this one.
+	// prompt: the last tool that is not deferred (the tool cards; a deferred
+	// one is no part of them, and may not carry a breakpoint), the system
+	// prompt (cards and prompt together), and the conversation's tail. The
+	// first two are the prefix every call of a run repeats; the tail is what
+	// the next call repeats of this one.
 	cc := newCacheControl(req.Cache)
 	if req.System != "" {
 		system := newAnthropicText(req.System)
@@ -400,15 +452,20 @@ func anthropicParams(req Request) anthropicRequest {
 	if req.Params.ReasoningSummary {
 		params.Thinking = thinkingSummarized()
 	}
-	for _, t := range req.Tools {
+	last := -1
+	for i, t := range req.Tools {
 		params.Tools = append(params.Tools, anthropicTool{
-			Name:        t.Name,
-			Description: t.Description,
-			InputSchema: anthropicSchema(t.Parameters),
+			Name:         t.Name,
+			Description:  t.Description,
+			InputSchema:  anthropicSchema(t.Parameters),
+			DeferLoading: t.Deferred,
 		})
+		if !t.Deferred {
+			last = i
+		}
 	}
-	if n := len(params.Tools); n > 0 {
-		params.Tools[n-1].CacheControl = cc
+	if last >= 0 {
+		params.Tools[last].CacheControl = cc
 		if req.DisableTools {
 			params.ToolChoice = map[string]string{"type": "none"}
 		}
@@ -460,10 +517,16 @@ func anthropicSchema(params any) map[string]any {
 // that settled on an error stored no assistant reply at all), and openThread
 // then appends the new user message after it. Without the fold such a
 // continuation 400s on every attempt, forever.
-func anthropicMessages(messages []Message) []anthropicTurn {
+//
+// A result that loads cards of deferred is sent as references to them, and
+// what it says follows the results it stands among: the wire takes no text
+// beside a reference, and wants a turn's results before its text. The text is
+// needed even where it says nothing new: a model whose prompt ends in tool
+// cards may end its turn there.
+func anthropicMessages(messages []Message, deferred map[string]bool) []anthropicTurn {
 	var out []anthropicTurn
 	var side string // the side the pending blocks belong to; "" while none
-	var pending []any
+	var pending, said []any
 	flush := func() {
 		if len(pending) == 0 {
 			return
@@ -476,6 +539,9 @@ func anthropicMessages(messages []Message) []anthropicTurn {
 		pending = nil
 	}
 	for _, m := range messages {
+		if m.Role != RoleTool {
+			pending, said = append(pending, said...), nil
+		}
 		mside, blocks := anthropicBlocks(m)
 		// A turn that renders no blocks is skipped entirely rather than
 		// flushed: an empty message would otherwise split a run and put two
@@ -487,10 +553,30 @@ func anthropicMessages(messages []Message) []anthropicTurn {
 			flush()
 			side = mside
 		}
+		if refs := loadedReferences(m, deferred); len(refs) > 0 {
+			blocks = []any{anthropicToolResult{Type: "tool_result", ToolUseID: m.ToolCallID, Content: refs}}
+			said = append(said, newAnthropicText(cmp.Or(m.Content, "Loaded.")))
+		}
 		pending = append(pending, blocks...)
 	}
+	pending = append(pending, said...)
 	flush()
 	return out
+}
+
+// loadedReferences are the references a tool result is sent as, none for a
+// result that loads nothing of deferred.
+func loadedReferences(m Message, deferred map[string]bool) []any {
+	if m.Role != RoleTool || m.Failed {
+		return nil
+	}
+	var refs []any
+	for _, name := range m.Loads {
+		if deferred[name] {
+			refs = append(refs, anthropicToolReference{Type: "tool_reference", ToolName: name})
+		}
+	}
+	return refs
 }
 
 // anthropicBlocks renders one neutral turn as wire content blocks, and the
@@ -502,7 +588,7 @@ func anthropicBlocks(m Message) (string, []any) {
 		return RoleUser, []any{anthropicToolResult{
 			Type:      "tool_result",
 			ToolUseID: m.ToolCallID,
-			Content:   []anthropicText{newAnthropicText(m.Content)},
+			Content:   []any{newAnthropicText(m.Content)},
 			IsError:   m.Failed,
 		}}
 	case RoleAssistant:
@@ -765,7 +851,28 @@ func (c *anthropicClient) statusError(res *http.Response, body []byte) error {
 	if refused != 0 {
 		return providersecret.MarkKeyRefused(refused, errors.New(msg.String()))
 	}
-	return classified(class, retryAfter, errors.New(msg.String()))
+	err := classified(class, retryAfter, errors.New(msg.String()))
+	if res.StatusCode == http.StatusBadRequest && refusesReferences(message) {
+		return referencesRefused{err}
+	}
+	return err
+}
+
+// errReferencesRefused marks a refusal of the wire's own form for loaded
+// cards, which older models do not take.
+var errReferencesRefused = errors.New("anthropic: tool references refused")
+
+type referencesRefused struct{ err error }
+
+func (e referencesRefused) Error() string   { return e.err.Error() }
+func (e referencesRefused) Unwrap() []error { return []error{e.err, errReferencesRefused} }
+
+// refusesReferences reads a refusal's own message, because no error type or
+// code tells this one from any other invalid request.
+func refusesReferences(message string) bool {
+	message = strings.ToLower(message)
+	return strings.Contains(message, "defer_loading") || strings.Contains(message, "tool_reference") ||
+		strings.Contains(message, "tool reference")
 }
 
 // anthropicErrorDetail is the `error.details.error_code` and the

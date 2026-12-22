@@ -342,8 +342,9 @@ type AgentTool struct {
 // run, and a model picks worse from a longer list.
 const MaxAgentOfferedTools = 64
 
-// MaxAgentMCPTools caps how many remote MCP tools one turn exposes from
-// cached server discoveries, separate from MaxAgentOfferedTools.
+// MaxAgentMCPTools caps how many remote MCP tools a run's requests carry
+// without the model asking for them, separate from MaxAgentOfferedTools. The
+// rest wait to be loaded (decision record 0350).
 const MaxAgentMCPTools = 32
 
 // MCPToolsFrom is one `toolsFrom` entry sourcing remote MCP tools.
@@ -382,6 +383,15 @@ func (a *Agent) TakesOffered(fnIdent string) bool {
 		}
 	}
 	return false
+}
+
+// NamesOffered reports whether the agent's `toolsFrom` asks for a function, or
+// for its package, by name, rather than reaching it through `*` or
+// `<authority>/*` alone.
+func (a *Agent) NamesOffered(fnIdent string) bool {
+	return slices.ContainsFunc(a.ToolsFrom, func(pat string) bool {
+		return strings.Count(pat, "/") > 1 && MatchTypeGlob(pat, fnIdent)
+	})
 }
 
 // AgentBudgets bounds one agent invocation. Sub-agents carry their OWN

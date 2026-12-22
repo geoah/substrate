@@ -525,9 +525,9 @@ the same `callable`. A name the agent carries no tool for gets none.
 
 A model may ask for several tool calls in one response, and the loop runs
 the ones that cannot change what another reads at the same time. Those are
-`query`, a function whose permissions grant no `writes`, no `mutations`, no
-`call` and no `agents` and whose declared `effect` is `read` (or absent, with
-no `network` grant), and a sub-agent whose effective emit is empty
+`query`, `load_tools`, a function whose permissions grant no `writes`, no
+`mutations`, no `call` and no `agents` and whose declared `effect` is `read`
+(or absent, with no `network` grant), and a sub-agent whose effective emit is empty
 ([the emit ceiling](#sub-agents-budgets-and-the-emit-ceiling)). Every other
 call is ordered: `write`, `propose`, `ask`, `vocabulary`, `edit`, a function that may write or call,
 and a sub-agent that may write. The response's calls split, in order, into
@@ -632,17 +632,10 @@ credentials. A new path or transport clears the cached tools, which come
 back at the next refresh.
 
 The engine filters the cached discoveries before building the model's tool
-list. At most 32 eligible remote tools go straight to the model. Above 32,
-the model starts with a local `search_mcp_tools` tool. If the conversation
-has a sandbox, its granted tools start loaded within the same 32-tool
-limit. Other workers remain outside the selection. For example,
-`{"query":"github search"}` looks for both words across the name, server
-and description. A query of `*` browses the catalog. Pass `nextOffset` as
-`offset` with the same query to continue. A page loads up to eight typed
-tools for the **next** model turn. The latest 32 selections stay available
-in this run. A new run starts fresh. Each search counts as one tool call.
+list. The tools of a server with many of them, or with long descriptions,
+may [wait](#tools-that-wait) until the model loads them.
 
-A search never dials a server. A remote call checks the live server,
+Loading a tool never dials its server. A remote call checks the live server,
 agent grant and policy again. An approval binds the destination, credentials
 or OAuth grant, routing headers, tool name, input schema, effect and
 approval requirement. A change to any of them requires a fresh call.
@@ -827,7 +820,7 @@ What it takes:
   not offered twice, and an offered function whose tool name a named tool, a
   sub-agent or an earlier offered function holds is left out and logged.
 - **At most 64.** Past that the run keeps the first 64 by reference and logs
-  the rest.
+  the rest. The largest of what it keeps may [wait](#tools-that-wait).
 
 The tool name is the offer's `name`, else `<package>_<name>` (the `today`
 function of `feeds.example.com/feeds` is `feeds_today`). The card is the
@@ -849,10 +842,69 @@ the provider is installed, and the pattern picks its tools up once it is. The co
 tools on its page, where owners can also duplicate or author new agents in their
 local namespace (`~/<package>/<name>`).
 
+### Tools that wait
+
+Every request carries a card for each tool the model can call: its name,
+description and arguments. A large provider or MCP server costs that on every
+turn, whether a chat needs it or not. So a run sends the cards an agent is
+likely to need, and the largest sources wait
+([0350](decisions/0350-an-agents-largest-tool-sources-wait-until-the-model-loads-them.md)).
+The system prompt lists their tools under **Tools you can load**, each with
+the first sentence of its description. The model calls `load_tools` with the
+names it needs, and can call those tools from its next turn on.
+
+A source is a package or a connected server, and it waits as a whole:
+
+- **What the agent names is sent**: its `tools:`, its sub-agents, and every
+  package, function, server or remote tool that `toolsFrom` names. So is the
+  sandbox the conversation works in.
+- **What a pattern takes is sent while it fits.** The sources that `*` or
+  `<authority>/*` reaches are added from the smallest to the largest, up to
+  32 KiB of cards.
+- **Connected servers send at most 32 tools together.** A server that would
+  pass this waits, named or not. Only the conversation's sandbox is cut to its
+  first 32.
+
+To send a source always, name it beside the pattern:
+
+```yaml
+  toolsFrom:
+    - functions: "*"
+    - functions: feeds.example.com/feeds/*   # never waits
+    - mcp: "*"
+    - mcp: tracker                           # waits only past 32 tools
+```
+
+Waiting changes what the model reads and nothing else. A loaded tool runs
+under the same permissions and the same [review](#tool-review) as one that
+was sent. A call of a tool that still waits is refused with a hint, because
+the model could only guess its arguments.
+
+`load_tools` takes either of two arguments:
+
+- `names`, up to 32 exact names. The answer says which it loaded, which the
+  model could already call, and which the agent does not have.
+- `query`, words that must all occur in a tool's name, source or description,
+  or `*` for every waiting tool. It answers eight tools at a time and loads
+  none. Pass `nextOffset` as `offset` to go on. The list in the system prompt
+  is bounded, and this finds what did not fit there.
+
+A load counts as one tool call and costs a turn. The tool then stays loaded
+for the rest of the conversation, in later runs too, until
+[compaction](#threads-messages-and-cost) folds that answer into its summary.
+A run that replays no earlier tool results (`compaction.replayTools: none`)
+starts with nothing loaded. A request carries at most 64 loaded cards, the
+newest, and at most 128 cards in all.
+
+On Anthropic's own API a loaded card appears where the model asked for it, so
+the cached prompt before it stays as it was. Every other endpoint gets the card
+after the others, and each load writes the prompt to the cache once more.
+
 ## The engine's guidance
 
-Every agent's system prompt carries a short block the engine writes, after
-the agent's own `prompt` and its kinds list and before the owner's
+Every agent's system prompt carries a short block the engine writes. It stands
+after the agent's own `prompt`, its kinds list and its
+[waiting tools](#tools-that-wait), and before the owner's
 [instructions](#owner-instructions) and any pinned context:
 
 ```text
@@ -2288,8 +2340,8 @@ rate only for what is new. A title or compaction call asks for nothing, since
 nothing reads its prompt back.
 
 - On the `anthropic` wire the prefix is always marked: `cache_control` on
-  the last tool, on the system prompt and on the last block of the
-  conversation, three of the wire's four breakpoints.
+  the last tool that the run sent from its start, on the system prompt and on
+  the last block of the conversation, three of the wire's four breakpoints.
 - `ttl` is how long an entry lives, `fiveminutes` or `onehour`. Absent, a chat thread asks
   for an hour, because it waits on a person between turns, and every other
   run for five minutes, because it calls again as soon as a tool answers. An

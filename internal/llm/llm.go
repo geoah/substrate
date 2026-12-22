@@ -132,6 +132,9 @@ type Message struct {
 	ToolCalls  []ToolCall
 	ToolCallID string
 	ToolName   string
+	// Loads names the Deferred tools of the request that this tool result
+	// makes callable. A name the request does not carry so is ignored.
+	Loads []string
 	// Failed marks a tool result the call failed with; a wire that has a
 	// flag for it sends it, so the model reads the failure as one.
 	Failed bool
@@ -160,6 +163,12 @@ type Tool struct {
 	Name        string
 	Description string
 	Parameters  any
+	// Deferred marks a card a tool result of the request loads
+	// (Message.Loads). Where the anthropic wire can, it shows the model the
+	// card at that result and leaves the cards before it, and so the cached
+	// prefix, as they were. Every other wire sends it like the rest, so a
+	// caller puts it after them.
+	Deferred bool
 }
 
 // ToolCall is one call the model asked for; Arguments is the raw JSON text,

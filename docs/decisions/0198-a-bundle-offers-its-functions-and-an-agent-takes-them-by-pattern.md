@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-11-01
 decision-makers: George Antoniadis
+amended-by: 0350
 ---
 
 # 0198. A bundle offers its functions, and an agent takes them by pattern

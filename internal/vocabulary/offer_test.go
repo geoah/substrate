@@ -64,6 +64,28 @@ func TestFunctionOfferLoads(t *testing.T) {
 	}
 }
 
+// Reaching a function through `*` or an authority is no request for it. Its
+// package's name is, and so is its own.
+func TestAnAgentNamesAnOfferedFunction(t *testing.T) {
+	const fn = "ag.example.com/ag/todayFeed"
+	for _, tc := range []struct {
+		from  []string
+		named bool
+	}{
+		{nil, false},
+		{[]string{"*"}, false},
+		{[]string{"ag.example.com/*"}, false},
+		{[]string{"ag.example.com/ag/*"}, true},
+		{[]string{fn}, true},
+		{[]string{"*", "ag.example.com/other/*"}, false},
+		{[]string{"*", "ag.example.com/ag/*"}, true},
+	} {
+		if got := (&vocabulary.Agent{ToolsFrom: tc.from}).NamesOffered(fn); got != tc.named {
+			t.Errorf("toolsFrom %v names the function: %v, want %v", tc.from, got, tc.named)
+		}
+	}
+}
+
 func TestFunctionOfferRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name, fnData, want string
