@@ -1498,10 +1498,26 @@ mirrored chat's `chatId`), `text`, and an optional `replyTo`, the `messageId`
 of the message it answers. It calls `POST /v1/chats/{chatID}/messages` with
 the config's token and the same private-origin rule the sync holds, and
 answers the `chat` and the `pendingMessageId` Beeper Desktop assigns until
-the network confirms the send. It writes no record: the confirmed message
-reaches the `message` mirror when the sync next reads its chat. A Beeper refusal fails the
-call with Beeper's status and message. Redirects are refused rather than
-followed.
+the network confirms the send. A Beeper refusal of the send fails the call
+with Beeper's status and message. Redirects are refused rather than followed.
+
+It then reads the message back by that id
+(`GET /v1/chats/{chatID}/messages/{messageID}`) for up to about 20 seconds and
+answers a `status` from its `sendStatus`:
+
+| `status`    | Beeper's `sendStatus`                                        |
+| ----------- | ------------------------------------------------------------ |
+| `delivered` | `SUCCESS` with someone in `deliveredToUsers`                 |
+| `sent`      | `SUCCESS` with no delivery reported                          |
+| `pending`   | `PENDING`, no `sendStatus`, or the read-back did not answer  |
+| `failed`    | `FAIL_RETRIABLE` or `FAIL_PERMANENT`, the reason in `detail` |
+
+A sent message is read for a few more seconds in case a delivery is reported;
+many networks report none. `messageId` is there once the message is sent or
+delivered and Beeper has given it an id of its own. A `pending` message may
+still arrive, so it is not to be sent again. Nothing that happens after the
+send fails the call. It writes no record: the message reaches the `message`
+mirror when the sync next reads its chat.
 
 ## Slack
 

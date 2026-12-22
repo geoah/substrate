@@ -194,7 +194,9 @@ data:
   # 31: refresh a merged conversation when Beeper signals a member.
   # 32: verify missed deletions in the member chat that owns each message.
   # 33: harden private/Tailscale origin checks and disable non-HTTP(S) urllib handlers.
-  version: 33
+  # 34: `sendmessage` reads the message back and answers `status`, `messageId`
+  #    and `detail`.
+  version: 34
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -4155,7 +4157,9 @@ data:
 # connector input, and sends it only to a private origin, as the sync does.
 # It writes no record: the message it sends reaches the mirror only when the
 # sync reads its chat back, as every other message does (decision record
-# 0125), so the mirror is not a confirmation of the send.
+# 0125). What became of the send is what it reads back from Beeper itself
+# before it answers, and nothing after the POST may fail the call: the message
+# has gone out, and an error would invite a second send.
 kind: substrate.reamde.dev/core/function
 metadata:
   id: providers.substrate.reamde.dev/beeper/sendmessage
@@ -4164,11 +4168,13 @@ data:
   package: beeper
   description: >-
     Send a text message to one Beeper chat as the owner, on whatever network
-    the chat is bridged to, optionally as a reply to one message in it. Returns
-    the chat id and the pending message id Beeper Desktop assigns until the
-    network confirms the send.
+    the chat is bridged to, optionally as a reply to one message in it. Waits
+    up to about 20 seconds for the network and returns whether the message
+    was delivered, sent, still pending or failed. A pending message may still
+    arrive: do not send it again.
   runtime: python
-  timeout: PT30S
+  # The POST may take 20 s and the read-back another 20 s after it.
+  timeout: PT60S
   effect: external
   approval: required
   offer:
@@ -4202,6 +4208,25 @@ data:
         Beeper Desktop's id for the message until the network confirms it;
         the confirmed message reaches the mirror when the sync next reads
         this chat
+    - name: status
+      type: enum
+      required: true
+      values: [delivered, sent, pending, failed]
+      description: >-
+        delivered: reached a recipient; sent: accepted, no delivery reported;
+        pending: unconfirmed and may still arrive, so do not send it again;
+        failed: Beeper says the send failed
+    - name: messageId
+      type: string
+      description: >-
+        the network's id for the message, the messageId of its mirrored beeper/message;
+        present only once it is sent or delivered and Beeper has assigned
+        one
+    - name: detail
+      type: string
+      description: >-
+        for failed, the reason Beeper gave; for pending, why it is not to
+        be sent again. Absent otherwise
   permissions:
     network:
       - localhost
@@ -4212,15 +4237,20 @@ data:
     The token arrives on the connector input
     (config.inputs.connector.properties.accessToken) and leaves this body only
     toward a PRIVATE origin (loopback, RFC 1918, the CGNAT range a tailnet
-    hands out, or a .ts.net name), the same rule the sync holds. One call,
+    hands out, or a .ts.net name), the same rule the sync holds. One send,
     `POST /v1/chats/{chatID}/messages`, with a JSON body of `text` and, for a
     reply, `replyToMessageID`. A refusal fails the call with a sentence saying
     what to do, and Beeper's status and message on the line after it.
+
+    A send Beeper accepted is then read back by its pending id,
+    `GET /v1/chats/{chatID}/messages/{messageID}`, until its `sendStatus`
+    settles or the wait ends. No read can fail the call.
     """
     import errno
     import ipaddress
     import json
     import socket
+    import time
     import urllib.error
     import urllib.parse
     import urllib.request
@@ -4229,6 +4259,19 @@ data:
     SEALED_PREFIX = "substrate:sealsecret:v1:"
     HTTP_TIMEOUT = 20
     DETAIL_MAX = 300
+    READ_WINDOW = 20
+    READ_TIMEOUT = 5
+    # Waits before each read-back; the last repeats.
+    READ_WAITS = (0.5, 1, 1.5, 2, 3)
+    # Many networks report `SUCCESS` and never a delivery, so a sent message
+    # waits only this much longer for one.
+    DELIVERY_GRACE = 6
+    # The sync's table: `sendStatus.status` as the mirror spells it.
+    SEND_STATUS = {"SUCCESS": "success", "PENDING": "pending",
+                   "FAIL_RETRIABLE": "failretriable",
+                   "FAIL_PERMANENT": "failpermanent"}
+    UNCONFIRMED = ("Beeper accepted the message and it may still arrive, so don't "
+                   "send it again. Check the chat to see what became of it.")
 
 
     def _with_detail(sentence, detail=""):
@@ -4377,6 +4420,59 @@ data:
             _NoRedirect, urllib.request.ProxyHandler({}), _NoFile, _NoFTP, _NoData)
 
 
+    def _outcome(message, pending):
+        """(status, messageId, detail) one read of the sent message supports."""
+        send = message.get("sendStatus") or {}
+        state = SEND_STATUS.get(send.get("status"))
+        if state in ("failretriable", "failpermanent"):
+            why = " ".join(str(send.get("message") or send.get("reason")
+                               or "Beeper gave no reason.").split())[:DETAIL_MAX]
+            if state == "failretriable":
+                why += " (Beeper marks this failure as one that can be retried.)"
+            return "failed", "", why
+        if state != "success":
+            return "pending", "", UNCONFIRMED
+        mid = str(message.get("id") or "")
+        if mid == pending:
+            mid = ""
+        return "delivered" if send.get("deliveredToUsers") else "sent", mid, ""
+
+
+    def _read_back(opener, url, token, pending):
+        """What the last answered read of the message says."""
+        req = urllib.request.Request(
+            url, method="GET", headers={"Authorization": "Bearer " + token,
+                                        "Accept": "application/json"})
+        said = ("pending", "", UNCONFIRMED)
+        deadline = time.monotonic() + READ_WINDOW
+        sent = False
+        attempt = 0
+        while True:
+            wait = READ_WAITS[min(attempt, len(READ_WAITS) - 1)]
+            left = deadline - time.monotonic() - wait
+            if left <= 0:
+                return said
+            time.sleep(wait)
+            attempt += 1
+            try:
+                with opener.open(req, timeout=min(READ_TIMEOUT, left)) as resp:
+                    said = _outcome(json.loads(resp.read().decode("utf-8")),
+                                    pending)
+            except urllib.error.HTTPError as e:
+                # A 404 can be a message Beeper has not stored yet. Any other
+                # refusal, a redirect included, will not change by asking again.
+                if e.code < 500 and e.code not in (404, 408, 429):
+                    return said
+                continue
+            except Exception:
+                continue
+            if said[0] in ("delivered", "failed"):
+                return said
+            if said[0] == "sent" and not sent:
+                sent = True
+                deadline = min(deadline, time.monotonic() + DELIVERY_GRACE)
+
+
     def main(input, host):
         args = input.get("args") or {}
         chat = str(args.get("chat") or "").strip()
@@ -4451,5 +4547,13 @@ data:
             raise RuntimeError("Beeper Desktop accepted the request but didn't say "
                                "it queued the message, so it may not have been "
                                "sent. Check the chat before sending it again.")
-        return {"output": {"chat": body.get("chatID") or chat,
-                           "pendingMessageId": pending}}
+        sent_to = body.get("chatID") or chat
+        status, message_id, detail = _read_back(
+            opener, base + "/v1/chats/" + urllib.parse.quote(str(sent_to), safe="")
+            + "/messages/" + urllib.parse.quote(pending, safe=""), token, pending)
+        output = {"chat": sent_to, "pendingMessageId": pending, "status": status}
+        if message_id:
+            output["messageId"] = message_id
+        if detail:
+            output["detail"] = detail
+        return {"output": output}
