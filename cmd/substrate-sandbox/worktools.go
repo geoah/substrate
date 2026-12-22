@@ -146,15 +146,23 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	if s.config.Actor == nil {
 		add("workspace_preflight", "Resolve the live GitHub base SHA and check the configured file listing against draft limits. No file contents, draft or build. Use the returned pins for workspace_open.", "", "", true)
 	}
-	openFields := "repository base sha goal criteria"
+	openRequired, openOptional := "repository base sha goal criteria", ""
+	openPins := "Copy the repository, base, exact SHA and any sourceDirectory from this worker. Specify the goal and acceptance criteria. Use workspace_status first."
 	if s.config.SourceDirectory != "" {
-		openFields += " sourceDirectory"
+		openRequired += " sourceDirectory"
+	}
+	if cfg := s.config.Worktree; cfg != nil && cfg.FetchBeforeOpen {
+		openRequired, openOptional = "goal criteria", "repository base sha"
+		if s.config.SourceDirectory != "" {
+			openOptional += " sourceDirectory"
+		}
+		openPins = "Only goal and criteria are needed: an omitted repository, base, sourceDirectory or sha means the configured one and the current head of the base, and a given value must match. The answer holds the checkpoint, the check command and image and the profile's guidance."
 	}
 	lifetime := fmt.Sprintf("kept for %d hours", int(s.lifetime()/time.Hour))
 	if s.config.threadIdle {
 		lifetime += " and renewed by successful work"
 	}
-	add("workspace_open", "Start a private draft, "+lifetime+". Copy the repository, base, exact SHA and any sourceDirectory from this worker. Specify the goal and acceptance criteria. Use workspace_status first.", openFields, "", false)
+	add("workspace_open", "Start a private draft, "+lifetime+". "+openPins, openRequired, openOptional, false)
 	add("workspace_read", "Read a UTF-8 file (optionally bounded by startLine..endLine), or list paths when path is omitted (optionally filtered by glob). Supply nextOffset as offset to continue.", current, "path glob startLine endLine offset", true)
 	add("workspace_search", "Search live UTF-8 files in this workspace for a literal single-line query, optionally scoped by path or glob. Page with nextOffset as offset.", current+" query", "path glob offset", true)
 	editRequired, editOptional := current+" path", "content replace delete executable"

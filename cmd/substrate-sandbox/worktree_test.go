@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -291,7 +292,7 @@ func TestWorktreeLifecycleSearchEditPublishAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("workspace_open: %v", err)
 	}
-	cp := cpRaw.(checkpoint)
+	cp := openedCheckpoint(cpRaw)
 
 	// Listing, reading, line ranges, and refusals for symlink/binary.
 	listRaw, err := f.call(scope, "workspace_read", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Glob: "*.go"})
@@ -492,7 +493,7 @@ func TestWorktreeScopedSourceDirectoryAndExpirySweep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("workspace_open: %v", err)
 	}
-	cp := cpRaw.(checkpoint)
+	cp := openedCheckpoint(cpRaw)
 
 	// Cannot read or edit outside sourceDirectory.
 	if _, err := f.call(scope, "workspace_read", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: "README.md"}); err == nil {
@@ -545,7 +546,7 @@ func TestWorktreeBackgroundCheckCallbackAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cp := cpRaw.(checkpoint)
+	cp := openedCheckpoint(cpRaw)
 
 	var mu sync.Mutex
 	var gotBody []byte
@@ -684,7 +685,7 @@ func TestWorktreeDeltaPublishesThroughAgentGitHubWithSymlinkAndLargeBinary(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	cp := cpRaw.(checkpoint)
+	cp := openedCheckpoint(cpRaw)
 	editRaw, err := f.call(scope, "workspace_edit", workspaceArgs{
 		Task: cp.Task, Revision: cp.Revision, Path: "src/app.go",
 		Replace: strPtr(`"v1"`), Content: strPtr(`"v2"`),
@@ -814,7 +815,11 @@ func (f *worktreeFixture) open(scope string) checkpoint {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return raw.(checkpoint)
+	return openedCheckpoint(raw)
+}
+
+func openedCheckpoint(raw any) checkpoint {
+	return raw.(mcp.LargeResult).Value.(openedDraft).checkpoint
 }
 
 func (f *worktreeFixture) edit(scope string, cp checkpoint, name, content string) checkpoint {
@@ -1098,5 +1103,76 @@ func TestWorktreeDeltaUsesExactBytesAndModesDespiteGitNormalization(t *testing.T
 	if err != nil || len(d.Changed) != 3 || string(d.Changed["src/app.go"].Data) != crlf ||
 		!d.OriginalChanged["src/run.sh"].Executable || d.Changed["src/run.sh"].Executable {
 		t.Fatalf("normalized away a verified edit: %+v, %v", d, err)
+	}
+}
+
+func TestWorktreeOpenFromGoal(t *testing.T) {
+	f := newWorktreeFixture(t, true, "src")
+	f.store.config.Profile = &repositoryProfile{Instructions: "Read the guide", Setup: "Vendored", Review: "Inspect output", MaxExecutions: 7}
+	for _, tool := range f.store.tools() {
+		if tool.Name == "workspace_open" && !slices.Equal(tool.Input["required"].([]string), []string{"goal", "criteria"}) {
+			t.Fatalf("workspace_open requires %v", tool.Input["required"])
+		}
+	}
+	// The head moves after the mirror was made: the call must fetch it itself.
+	head := f.advance("src/app.go", "package src\n")
+	scope := strings.Repeat("a", 64)
+	goal := workspaceArgs{Goal: "Update app", Criteria: "Tests pass"}
+	for _, bad := range []workspaceArgs{
+		{Repository: "team/other"},
+		{Base: "next"},
+		{SourceDirectory: "lib"},
+		{SHA: f.baseSHA},
+		{SHA: "main"},
+	} {
+		bad.Goal, bad.Criteria = goal.Goal, goal.Criteria
+		if _, err := f.call(scope, "workspace_open", bad); err == nil {
+			t.Fatalf("accepted a wrong pin: %+v", bad)
+		}
+	}
+	open := func() openedDraft {
+		t.Helper()
+		raw, err := f.call(scope, "workspace_open", goal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw.(mcp.LargeResult).Value.(openedDraft)
+	}
+	got := open()
+	if got.SHA != head || got.Repository != "team/project" || got.Base != "main" || got.Command != "go test ./..." ||
+		got.Image != f.image || !got.AllowExec || got.BackgroundCheckSeconds != 120 ||
+		got.Instructions != "Read the guide" || got.Setup != "Vendored" || got.Review != "Inspect output" || got.MaxExecutions != 7 {
+		t.Fatalf("unexpected draft: %+v", got)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var top map[string]any
+	if err := json.Unmarshal(raw, &top); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"task", "revision", "phase", "expiresAt", "sha"} {
+		if top[key] == nil {
+			t.Fatalf("%s is not at the top level: %s", key, raw)
+		}
+	}
+	// Reopening keeps the draft and its pin, even after the base moves.
+	f.advance("src/app.go", "package src // moved\n")
+	if again := open(); !reflect.DeepEqual(again, got) {
+		t.Fatalf("reopening changed the answer: %+v", again)
+	}
+	other := goal
+	other.Goal = "Something else"
+	if _, err := f.call(scope, "workspace_open", other); err == nil {
+		t.Fatal("replaced a live draft")
+	}
+}
+
+func TestWorktreeOpenWithoutLiveFetchKeepsPins(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	f.store.config.Worktree.FetchBeforeOpen = false
+	if _, err := f.call(strings.Repeat("a", 64), "workspace_open", workspaceArgs{Goal: "Update app", Criteria: "Tests pass"}); err == nil {
+		t.Fatal("opened without pins from a mirror that is not fetched")
 	}
 }

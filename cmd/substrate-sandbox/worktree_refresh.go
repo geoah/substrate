@@ -102,7 +102,7 @@ func (s *workspaceStore) stageRefresh(ctx context.Context, scope string, w, next
 		return err
 	}
 	slot := next.slot(scope)
-	next.RootTreeSHA, err = s.worktreeOpen(ctx, slot, next.SHA)
+	_, next.RootTreeSHA, err = s.worktreeOpen(ctx, slot, next.SHA)
 	if err != nil {
 		return err
 	}

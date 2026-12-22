@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -359,55 +360,58 @@ func (s *workspaceStore) worktreePreflight(ctx context.Context) (map[string]any,
 	}, nil
 }
 
-func (s *workspaceStore) worktreeOpen(ctx context.Context, scope, sha string) (string, error) {
+// worktreeOpen checks out the base and returns its commit and tree. An empty
+// sha takes the head this call fetched, a given one must still be the head.
+func (s *workspaceStore) worktreeOpen(ctx context.Context, scope, sha string) (string, string, error) {
 	s.gitMu.Lock()
 	defer s.gitMu.Unlock()
 	cfg := s.config.Worktree
 	if cfg.FetchBeforeOpen {
 		if err := s.fetchMirrorLocked(ctx); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
 	base, err := s.resolveMirrorBaseSHA(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
+	sha = cmp.Or(sha, base)
 	if base != sha {
-		return "", errors.New("base commit changed. Run workspace_preflight again")
+		return "", "", errors.New("base commit changed. Run workspace_preflight again")
 	}
 	var treeRef string
 	if dir := s.config.editableDirectory(); dir != "" {
 		treeRef = sha + ":" + dir
 		kindOut, kerr := gitCmd(ctx, nil, "--git-dir="+cfg.Mirror, "cat-file", "-t", treeRef).Output()
 		if kerr != nil || strings.TrimSpace(string(kindOut)) != "tree" {
-			return "", errors.New("configured sourceDirectory is not a directory in base commit")
+			return "", "", errors.New("configured sourceDirectory is not a directory in base commit")
 		}
 	} else {
 		treeRef = sha + "^{tree}"
 	}
 	treeOut, err := gitCmd(ctx, nil, "--git-dir="+cfg.Mirror, "rev-parse", "--verify", "--quiet", treeRef).Output()
 	if err != nil {
-		return "", errors.New("cannot resolve tree for base commit")
+		return "", "", errors.New("cannot resolve tree for base commit")
 	}
 	treeSHA := strings.TrimSpace(string(treeOut))
 	if !commitPattern.MatchString(treeSHA) {
-		return "", errors.New("invalid base tree SHA")
+		return "", "", errors.New("invalid base tree SHA")
 	}
 	wtDir := s.worktreePath(scope)
 	if err := s.removeWorktreeLocked(scope, wtDir); err != nil {
-		return "", err
+		return "", "", err
 	}
 	cmd := gitCmd(ctx, nil, "--git-dir="+cfg.Mirror, "worktree", "add", "--detach", "--force", wtDir, sha)
 	if err := cmd.Run(); err != nil {
-		return "", errors.New("cannot create git worktree")
+		return "", "", errors.New("cannot create git worktree")
 	}
 	// Make the worktree root readable by uid 65532 inside the read-only bind
 	// mount while keeping the parent workspace storage directory mode 0700.
 	if err := os.Chmod(wtDir, 0o755); err != nil { //nolint:gosec // G302: container guest uid 65532 needs traverse/read access inside the 0700 parent.
 		_ = s.removeWorktreeLocked(scope, wtDir)
-		return "", errors.New("cannot prepare worktree permissions")
+		return "", "", errors.New("cannot prepare worktree permissions")
 	}
-	return treeSHA, nil
+	return sha, treeSHA, nil
 }
 
 func (s *workspaceStore) worktreeRemove(scope string) error {

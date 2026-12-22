@@ -178,7 +178,7 @@ esac
 		t.Fatal("could not fetch through the scoped MCP header")
 	}
 	noLeak(preflight.Content)
-	call("workspace_open", workspaceArgs{Repository: "team/project", Base: "main", SHA: f.baseSHA, SourceDirectory: ".", Goal: "Review", Criteria: "Pass"}, second)
+	call("workspace_open", workspaceArgs{Goal: "Review", Criteria: "Pass"}, second)
 	call("workspace_preflight", workspaceArgs{})
 	w, err := f.store.load(scope)
 	if err != nil || w == nil {

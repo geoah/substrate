@@ -456,6 +456,19 @@ branch or opening a PR. Even a fast-forward requires a fresh checkout,
 tests and approval. GitHub can move between requests. If it does, inspect
 the task branch and PR before proceeding.
 
+On a worktree with `fetchBeforeOpen`, `workspace_open` needs only `goal`
+and `criteria`, so no status or preflight call has to come first. An
+omitted `repository`, `base` or `sourceDirectory` means the configured
+one. An omitted `sha` means the head of the base, which the worker fetches
+in the same call, with the checkout credential when one is supplied. A
+value that is given must match exactly. Opening again with the same goal
+and criteria returns the live draft, even if the base has moved. A
+worktree worker answers with the checkpoint fields and, beside them,
+`repository`, `base`, the check `command` and `image`, `allowExec`,
+`allowedExecPrefixes`, `backgroundCheckSeconds` and the profile's
+`instructions`, `setup`, `review` and `maxExecutions`. Every other worker
+still requires the pins.
+
 On a worktree with `fetchBeforeOpen`, keep the same task if the base
 advances. Read `workspace_status`, then call `workspace_edit` with only
 `task`, `revision` and `refreshBase` set to the SHA returned by

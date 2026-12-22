@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -602,17 +603,27 @@ func (s *workspaceStore) reap(ctx context.Context) {
 }
 
 func (s *workspaceStore) openLocked(ctx context.Context, a workspaceArgs, w *workspace, locked *bool) (any, error) {
+	// A live worktree can pin the checkout itself, so only the goal is needed.
+	// A value that is given is still held to the configured one.
+	fromGoal := s.config.Worktree != nil && s.config.Worktree.FetchBeforeOpen
+	if fromGoal {
+		a.SourceDirectory = cmp.Or(a.SourceDirectory, s.config.SourceDirectory)
+		a.Repository = cmp.Or(a.Repository, s.config.Repository)
+		a.Base = cmp.Or(a.Base, s.config.Base)
+	}
 	// A delayed approval for a subtree must fail if the worker has
 	// since been pointed at its sibling or at the whole repository.
 	if a.SourceDirectory != s.config.SourceDirectory {
 		return nil, errors.New("sourceDirectory changed or missing. Check workspace_status")
 	}
-	if a.Repository != s.config.Repository || a.Base != s.config.Base || !commitPattern.MatchString(a.SHA) || !bounded(a.Goal, 1024) || !bounded(a.Criteria, 1024) {
+	if a.Repository != s.config.Repository || a.Base != s.config.Base || !commitPattern.MatchString(a.SHA) && (a.SHA != "" || !fromGoal) || !bounded(a.Goal, 1024) || !bounded(a.Criteria, 1024) {
 		return nil, errors.New("supply the configured repository and base, its full lowercase commit SHA, goal and acceptance criteria")
 	}
 	if w != nil {
-		if w.SHA == a.SHA && w.Goal == a.Goal && w.Criteria == a.Criteria {
-			return w.checkpoint, nil
+		if (a.SHA == "" || w.SHA == a.SHA) && w.Goal == a.Goal && w.Criteria == a.Criteria {
+			*locked = false
+			s.mu.Unlock()
+			return s.opened(ctx, w.checkpoint), nil
 		}
 		return nil, errors.New("finish or close the existing task before opening another")
 	}
@@ -654,14 +665,19 @@ func (s *workspaceStore) openLocked(ctx context.Context, a workspaceArgs, w *wor
 	case s.config.Worktree != nil:
 		*locked = false
 		s.mu.Unlock()
-		treeSHA, openErr := s.worktreeOpen(ctx, a.Scope, a.SHA)
+		sha, treeSHA, openErr := s.worktreeOpen(ctx, a.Scope, a.SHA)
 		s.mu.Lock()
 		*locked = true
 		if openErr != nil {
 			return nil, openErr
 		}
-		w.RootTreeSHA = treeSHA
-		return w.checkpoint, s.save(a.Scope, w)
+		w.SHA, w.RootTreeSHA = sha, treeSHA
+		if err := s.save(a.Scope, w); err != nil {
+			return nil, err
+		}
+		*locked = false
+		s.mu.Unlock()
+		return s.opened(ctx, w.checkpoint), nil
 	default:
 		*locked = false
 		s.mu.Unlock()
