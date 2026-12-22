@@ -610,6 +610,14 @@ unprivileged, none requiring a container runtime:
   group, and `fcntl(F_SETSIG)`, so a file whose owner a body sets to the
   substrate can raise only `SIGIO` or `SIGURG`, which the server ignores. It
   does not cover the substrate's thread ids (see below).
+  Since v0.141.0 it also refuses changing a file's mode, owner, times or
+  extended attributes, in the body's own scratch too, and accepting
+  connections. In Python `os.chmod` and `os.utime` raise
+  `PermissionError: [Errno 1] Operation not permitted`, and so do
+  `shutil.copy`, `shutil.copy2` and `shutil.copytree`, because they copy a
+  file's mode with it. **Copy a file with `shutil.copyfile`**, and copy a
+  folder by creating it and copying each file. `shutil.move`, `tarfile`,
+  `zipfile`, `sqlite3` and `subprocess` work as they are.
   And it enforces the network permission
   in two layers. The coarse one: **a function that
   declares no `permissions.network` is denied `AF_INET` and `AF_INET6` sockets
@@ -638,7 +646,8 @@ unprivileged, none requiring a container runtime:
   socket to reach a manager and to start a process under its `forkserver`
   method, the default on Linux from Python 3.14, so a network body uses no
   manager and starts processes with `multiprocessing.get_context("spawn")`.
-  A body that declares no network connects unix sockets as before. A netlink
+  A body that declares no network may connect a unix socket, but no body can
+  listen on one, so both fail there too. A netlink
   `connect` is refused too; runtimes bind a netlink socket and send on it
   instead.
   A network body's internet sockets are TCP streams and datagram sockets.

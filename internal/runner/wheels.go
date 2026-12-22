@@ -31,7 +31,7 @@ func CheckPythonWheels(ctx context.Context, source string) (bool, error) {
 		return true, err
 	}
 	defer func() { _ = os.RemoveAll(root) }()
-	_, err = r.provisionUV(ctx, root, block, python, uvProvisionTimeout)
+	_, err = r.provisionUV(ctx, "", root, block, python, uvProvisionTimeout)
 	// uv can echo a private dependency URL or parts of the source. An
 	// operator report spans repositories, so keep those diagnostics local.
 	var exit *exec.ExitError
@@ -45,7 +45,7 @@ func CheckPythonWheels(ctx context.Context, source string) (bool, error) {
 // exits. Only the wheel cache survives. uv probes an existing venv by running
 // its Python, which can execute .pth files with provisioning's network and
 // write access. Even simultaneous starts must each give uv a new environment.
-func (r *Runner) provisionUV(ctx context.Context, root, block, python string, timeout time.Duration) (string, error) {
+func (r *Runner) provisionUV(ctx context.Context, repository, root, block, python string, timeout time.Duration) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, max(timeout, uvProvisionTimeout))
 	defer cancel()
 	cache := filepath.Join(root, "cache")
@@ -56,14 +56,14 @@ func (r *Runner) provisionUV(ctx context.Context, root, block, python string, ti
 	if err != nil {
 		return "", err
 	}
-	if err := r.syncWheels(ctx, dir, cache, block, python); err != nil {
+	if err := r.syncWheels(ctx, repository, dir, cache, block, python); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", err
 	}
 	return dir, nil
 }
 
-func (r *Runner) syncWheels(ctx context.Context, dir, cache, block, python string) error {
+func (r *Runner) syncWheels(ctx context.Context, repository, dir, cache, block, python string) error {
 	if err := writeFileRO(filepath.Join(dir, "dependencies.py"), []byte(block+"\n")); err != nil {
 		return err
 	}
@@ -106,7 +106,7 @@ func (r *Runner) syncWheels(ctx context.Context, dir, cache, block, python strin
 	}
 	out := capBuf{cap: stderrCap}
 	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := r.runGatedCmd(cmd); err != nil {
+	if err := r.runGatedCmd(cmd, repository); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

@@ -831,7 +831,9 @@ share a limit of one attempt per five seconds for each (client IP, identity)
 pair and for each identity across all addresses. A global bucket holds 32
 attempts and refills over five seconds. The two registration requests,
 `/register/enroll` and `/register`, each cost half an attempt. A refusal
-is `429 rate_limited` with a `Retry-After`. Failures never lock an account.
+is `429 rate_limited` with a `Retry-After`, and spends nothing. Failures
+never lock an account. Requests that name other identities or come from other
+addresses never refill a spent bucket early.
 
 By default the client address is the transport peer. A server can
 [trust specific proxies](operations.md#client-addresses-and-authentication-limits)

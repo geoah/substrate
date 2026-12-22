@@ -27,7 +27,7 @@ cases declare their kinds under fixed `*.e2e.example` authorities, and a
 token otherwise creates packages only under its repository's own
 ([decision 0210](../../docs/decisions/0210-a-token-declares-new-packages-only-under-its-repositorys-authority.md)).
 
-Five preconditions gate individual cases and steps, and the `test:e2e` task
+Six preconditions gate individual cases and steps, and the `test:e2e` task
 sets every one it can:
 
 - `totp`: the enforced door, which AUTH-05 and AUTH-07 need and skip without:
@@ -53,6 +53,11 @@ sets every one it can:
   stop, so a hook that does nothing fails the case rather than passing it,
   and a case that fails while the server is down starts it again for the
   cases after it.
+- `sandbox`: a server that confines function bodies, which needs Linux
+  (seccomp and Landlock). FN-04 checks that confinement, so it skips when
+  `SUBSTRATE_E2E_SERVER_OS` names another system. `test:e2e` sets it from the
+  build. Against a server elsewhere, set it to that server's system; unset,
+  the case runs.
 - `uv`: `uv` on PATH, a `python3` on PATH at 3.11 or newer, and a reachable
   package index, which BUN-04 and BUN-07 need because a provider's body
   declares its dependencies (and `requires-python = ">=3.11"`) in a PEP 723

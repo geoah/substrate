@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
@@ -34,7 +33,7 @@ func RunIsolatedScript(ctx context.Context, script string) (output string, exitC
 		return "", -1, false, fmt.Errorf("runner: create scratch: %w", err)
 	}
 	defer func() {
-		if removeErr := removeScriptWork(work); removeErr != nil {
+		if removeErr := removeTree(work); removeErr != nil {
 			err = errors.Join(err, fmt.Errorf("runner: clean scratch: %w", removeErr))
 		}
 	}()
@@ -59,7 +58,7 @@ func RunIsolatedScript(ctx context.Context, script string) (output string, exitC
 	if err := Shared.sandbox.Wrap(cmd, policy); err != nil {
 		return "", -1, false, err
 	}
-	err = Shared.runGatedCmd(cmd)
+	err = Shared.runGatedCmd(cmd, "")
 	// On normal exit too, discard any remaining background jobs. The script
 	// policy refuses setsid and setpgid so children cannot leave this group.
 	if cmd.Process != nil {
@@ -82,29 +81,6 @@ func RunIsolatedScript(ctx context.Context, script string) (output string, exitC
 		return output, exit.ExitCode(), truncated, nil
 	}
 	return output, -1, truncated, fmt.Errorf("runner: script: %w", err)
-}
-
-// A script can create a writable but unreadable directory and fill it. If
-// ordinary removal cannot list it, restore owner access to directories under
-// the scratch root only, without following symlinks left by the script.
-func removeScriptWork(work string) error {
-	if err := os.RemoveAll(work); !errors.Is(err, fs.ErrPermission) {
-		return err
-	}
-	root, err := os.OpenRoot(work)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	if err := fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || !entry.IsDir() {
-			return err
-		}
-		return root.Chmod(path, 0o700)
-	}); err != nil {
-		return err
-	}
-	return os.RemoveAll(work)
 }
 
 // Keep draining after reaching the cap so a prolific writer can exit normally.

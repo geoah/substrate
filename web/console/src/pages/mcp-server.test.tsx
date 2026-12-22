@@ -19,6 +19,7 @@ import {
 import type { MCPPreset, SubstrateRecord } from "@/lib/api/types"
 import { DEFAULT_SETTINGS } from "@/lib/console-preferences"
 import { MCP_SERVER_KIND } from "@/lib/core-kinds"
+import { mcpServerStanding } from "@/lib/mcp-providers"
 
 const route = vi.hoisted(
   (): {
@@ -425,6 +426,21 @@ describe("MCPServerNewPage", () => {
 })
 
 describe("MCPServerDetailPage", () => {
+  it("says why a connection waits after its credentials were cleared", () => {
+    Object.assign(serverRecord.properties, {
+      status: "pending",
+      lastError:
+        "The connection changed, so its saved credentials were cleared.",
+    })
+    expect(mcpServerStanding(serverRecord).line).toBe(
+      "The connection changed, so its saved credentials were cleared."
+    )
+    delete serverRecord.properties.lastError
+    expect(mcpServerStanding(serverRecord).line).toBe(
+      "Needs OAuth sign-in to connect"
+    )
+  })
+
   it.each([
     ["sandbox", false],
     ["ashby", false],

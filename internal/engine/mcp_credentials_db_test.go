@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/geoah/substrate/internal/egress"
 	"github.com/geoah/substrate/internal/engine/enginetest"
 	"github.com/geoah/substrate/internal/oauthflow"
 	"github.com/geoah/substrate/internal/substrate"
@@ -115,7 +117,18 @@ func TestMCPDestinationChangeWithdrawsCredentials(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		mustPatchInternal(t, ds, ref.Kind, ref.ID, map[string]any{"url": "https://other.example.com/mcp"})
+		reply, err := ds.Patch(ctx, substrate.ActorPerson, ref.Kind, ref.ID, substrate.PatchInput{Properties: map[string]any{"url": "https://other.example.com/mcp"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reply.Properties["status"] != mcpStatusPending || reply.Properties["lastError"] != mcpCredentialsCleared {
+			t.Fatalf("%s reply does not say the credentials went: %v", mode, reply.Properties)
+		}
+		for _, field := range []string{"authToken", "authSecretHeaders", "oauthClientSecret", "oauthAccessToken", "oauthRefreshToken"} {
+			if _, shown := reply.Properties[field]; shown {
+				t.Fatalf("%s reply still shows %s", mode, field)
+			}
+		}
 		row, err := ds.loadRowDB(ctx, ref)
 		if err != nil {
 			t.Fatal(err)
@@ -343,5 +356,249 @@ func TestMCPLegacyTokenEndpointConfirmation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+var mcpSecretProps = []string{"authToken", "authSecretHeaders", "oauthClientSecret", "oauthAccessToken", "oauthRefreshToken", "oauthRegisteredClientSecret"}
+
+// A server with one kind of credential, connected and holding its tools.
+func putConnectedMCPServer(t *testing.T, ds *dataset, id, mode, address string) eref {
+	t.Helper()
+	ref := eref{Kind: vocabulary.KindLLMMCPServer, ID: id}
+	props := map[string]any{"url": address, "label": "Mine", "auth": map[string]any{"type": mode}}
+	setup := map[string]any{"status": mcpStatusConnected, "discoveredTools": []any{map[string]any{"name": "old"}}}
+	switch mode {
+	case "bearer":
+		props["authToken"] = "fixture-bearer"
+	case "headers":
+		props["auth"] = map[string]any{"type": "headers", "secretHeaderNames": []any{"X-Key"}}
+		props["authSecretHeaders"] = `{"X-Key":"fixture-key"}`
+	case "oauth2":
+		props["auth"] = map[string]any{"type": "oauth2", "oauth": map[string]any{
+			"clientId": "client", "tokenURL": "https://auth.example.com/one/token", "authorizeURL": "https://auth.example.com/one/authorize",
+		}}
+		props["oauthClientSecret"] = "fixture-secret"
+		setup["oauthSession"] = map[string]any{
+			"grantId": "first", "tokenURL": "https://auth.example.com/one/token", "authorizeURL": "https://auth.example.com/one/authorize",
+		}
+		setup["oauthAccessToken"] = "fixture-access"
+		setup["oauthRefreshToken"] = "fixture-refresh"
+	}
+	mustPutInternal(t, ds, substrate.PutInput{Kind: ref.Kind, ID: ref.ID, Properties: props})
+	if err := ds.patchTestMCPServer(t.Context(), ref, setup); err != nil {
+		t.Fatal(err)
+	}
+	return ref
+}
+
+// The credential follows its origin, so an edit that keeps the origin keeps
+// it, down to the stored reference and its sealed row.
+func TestMCPSameOriginEditKeepsCredentials(t *testing.T) {
+	ds := openInternalDataset(t)
+	ctx := t.Context()
+	for _, mode := range []string{"bearer", "headers", "oauth2"} {
+		for name, edit := range map[string]map[string]any{
+			"path":      {"url": "https://mcp.example.com/v2/mcp"},
+			"query":     {"url": "https://mcp.example.com/mcp?toolsets=all"},
+			"spelling":  {"url": "https://MCP.example.com:443/mcp"},
+			"transport": {"transport": "sse"},
+			"name":      {"label": "Renamed", "toolPrefix": "mine"},
+			"tools":     {"policy": map[string]any{"mode": "readwrite", "allowedTools": []any{"list"}, "deniedTools": []any{"drop"}}},
+			"pause":     {"enabled": false},
+			// What the console sends when it saves a name: every
+			// connection field, and secrets as a read shows them.
+			"redacted": {
+				"label": "Renamed", "url": "https://mcp.example.com/mcp", "transport": "streamablehttp",
+				"authToken": Redacted, "authSecretHeaders": Redacted, "oauthClientSecret": Redacted,
+			},
+		} {
+			t.Run(mode+"/"+name, func(t *testing.T) {
+				ref := putConnectedMCPServer(t, ds, mode+name, mode, "https://mcp.example.com/mcp")
+				before, err := ds.loadRowDB(ctx, ref)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reply, err := ds.Patch(ctx, substrate.ActorPerson, ref.Kind, ref.ID, substrate.PatchInput{Properties: edit})
+				if err != nil {
+					t.Fatal(err)
+				}
+				row, err := ds.loadRowDB(ctx, ref)
+				if err != nil {
+					t.Fatal(err)
+				}
+				held := 0
+				for _, field := range mcpSecretProps {
+					if propString(before, field) == "" {
+						continue
+					}
+					held++
+					if propString(row, field) != propString(before, field) || reply.Properties[field] != Redacted {
+						t.Fatalf("lost %s", field)
+					}
+					if v, err := ds.openSecretValue(ctx, propString(row, field)); err != nil || !strings.Contains(v, "fixture-") {
+						t.Fatalf("%s no longer opens: %v", field, err)
+					}
+				}
+				if held == 0 || reply.Properties["lastError"] != nil {
+					t.Fatalf("held %d secrets, last error %v", held, reply.Properties["lastError"])
+				}
+				if cfg, _, err := ds.buildMCPClientConfig(ctx, row, nil); err != nil || cfg.URL != propString(row, "url") {
+					t.Fatalf("the edited server cannot connect: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// Each secret goes with its own destination: the sign-in with any change to
+// what was consented to, the static secret with its client or token endpoint.
+func TestMCPOAuthEditWithdrawsWhatItCovers(t *testing.T) {
+	ds := openInternalDataset(t)
+	ctx := t.Context()
+	base := map[string]any{"clientId": "client", "tokenURL": "https://auth.example.com/one/token", "authorizeURL": "https://auth.example.com/one/authorize"}
+	for name, tc := range map[string]struct {
+		field      string
+		value      any
+		keepSecret bool
+	}{
+		"scopes":    {"scopes", []any{"read"}, true},
+		"tokenpath": {"tokenURL", "https://auth.example.com/two/token", true},
+		"tokenhost": {"tokenURL", "https://evil.example.net/one/token", false},
+		"tokenport": {"tokenURL", "https://auth.example.com:8443/one/token", false},
+		"tokengone": {"tokenURL", nil, false},
+		"client":    {"clientId", "another", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ref := putConnectedMCPServer(t, ds, name, "oauth2", "https://mcp.example.com/mcp")
+			before, err := ds.loadRowDB(ctx, ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			oauth := maps.Clone(base)
+			if oauth[tc.field] = tc.value; tc.value == nil {
+				delete(oauth, tc.field)
+			}
+			reply, err := ds.Patch(ctx, substrate.ActorPerson, ref.Kind, ref.ID, substrate.PatchInput{Properties: map[string]any{
+				"auth": map[string]any{"type": "oauth2", "oauth": oauth},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			row, err := ds.loadRowDB(ctx, ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, field := range []string{"oauthAccessToken", "oauthRefreshToken", "oauthSession"} {
+				if row.Props[field] != nil {
+					t.Fatalf("a sign-in for other settings kept %s", field)
+				}
+			}
+			if kept := propString(row, "oauthClientSecret") == propString(before, "oauthClientSecret"); kept != tc.keepSecret {
+				t.Fatalf("client secret kept = %v, want %v", kept, tc.keepSecret)
+			}
+			if !tc.keepSecret {
+				if _, err := ds.openSecretValue(ctx, propString(before, "oauthClientSecret")); !errors.Is(err, errSecretUnreadable) {
+					t.Fatal("the withdrawn client secret is still sealed")
+				}
+			}
+			if reply.Properties["lastError"] != mcpCredentialsCleared {
+				t.Fatal("the reply does not say credentials went")
+			}
+		})
+	}
+}
+
+// A replacement sent with the move belongs to the new address.
+func TestMCPMoveWithReplacementKeepsIt(t *testing.T) {
+	ds := openInternalDataset(t)
+	ctx := t.Context()
+	ref := putConnectedMCPServer(t, ds, "server", "bearer", "https://mcp.example.com/mcp")
+	reply, err := ds.Patch(ctx, substrate.ActorPerson, ref.Kind, ref.ID, substrate.PatchInput{Properties: map[string]any{
+		"url": "https://other.example.com/mcp", "authToken": "fixture-new",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := ds.loadRowDB(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := ds.openSecretValue(ctx, propString(row, "authToken")); err != nil || v != "fixture-new" || reply.Properties["lastError"] != nil {
+		t.Fatalf("the replacement did not land cleanly: %v, last error %v", err, reply.Properties["lastError"])
+	}
+	// The stored reference is no replacement: it names the old secret.
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, ref.Kind, ref.ID, substrate.PatchInput{Properties: map[string]any{
+		"url": "https://third.example.com/mcp", "authToken": propString(row, "authToken"),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if row, err = ds.loadRowDB(ctx, ref); err != nil || row.Props["authToken"] != nil {
+		t.Fatalf("a carried reference moved with the address: %v", err)
+	}
+}
+
+// A server stored under an address this server would refuse today stays
+// editable. Only an address that arrives is checked.
+func TestMCPStoredAddressStaysEditable(t *testing.T) {
+	ds := openInternalDataset(t)
+	ctx := t.Context()
+	t.Setenv(egress.AllowVar, "10.0.0.0/8")
+	stored := map[string]eref{}
+	for id, address := range map[string]string{
+		"literal": "http://10.0.0.7:8080/mcp",
+		"name":    "http://mcp.home.example:8080/mcp",
+		"private": "https://10.0.0.7/mcp",
+	} {
+		stored[id] = putConnectedMCPServer(t, ds, id, "bearer", address)
+		row, err := ds.loadRowDB(ctx, stored[id])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := ds.buildMCPClientConfig(ctx, row, nil); err != nil {
+			t.Fatalf("%s: an allowed address does not connect: %v", id, err)
+		}
+	}
+	t.Setenv(egress.AllowVar, "")
+	patch := func(ref eref, props map[string]any) error {
+		_, err := ds.Patch(ctx, substrate.ActorPerson, ref.Kind, ref.ID, substrate.PatchInput{Properties: props})
+		return err
+	}
+	for id, ref := range stored {
+		before, err := ds.loadRowDB(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, props := range []map[string]any{
+			{"label": "Renamed"},
+			{"policy": map[string]any{"mode": "readwrite"}},
+			{"transport": "sse"},
+			{"auth": map[string]any{"type": "bearer", "headers": []any{map[string]any{"name": "X-Team", "value": "home"}}}},
+			{"url": before.Props["url"], "enabled": false},
+		} {
+			if err := patch(ref, props); err != nil {
+				t.Fatalf("%s: refused %v: %v", id, props, err)
+			}
+		}
+		after, err := ds.loadRowDB(ctx, ref)
+		if err != nil || propString(after, "authToken") != propString(before, "authToken") {
+			t.Fatalf("%s: an edit lost the token: %v", id, err)
+		}
+		if err := ds.patchMCPServerSystem(ctx, after, map[string]any{"status": mcpStatusError, "lastError": "offline"}); err != nil {
+			t.Fatalf("%s: the server could not record its state: %v", id, err)
+		}
+		if err := patch(ref, map[string]any{"url": "http://other.home.example/mcp"}); !errors.Is(err, substrate.ErrValidation) {
+			t.Fatalf("%s: took a new unsafe address: %v", id, err)
+		}
+		if err := patch(ref, map[string]any{"auth": map[string]any{"type": "oauth2", "oauth": map[string]any{"authorizeURL": "http://evil.example/authorize"}}}); !errors.Is(err, substrate.ErrValidation) {
+			t.Fatalf("%s: took an unsafe sign-in address: %v", id, err)
+		}
+		if err := patch(ref, map[string]any{"url": "https://mcp.example.com/mcp"}); err != nil {
+			t.Fatalf("%s: could not move to a safe address: %v", id, err)
+		}
+	}
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMMCPServer, ID: "fresh", Properties: map[string]any{
+		"url": "http://mcp.home.example:8080/mcp",
+	}}); !errors.Is(err, substrate.ErrValidation) {
+		t.Fatalf("created a server on an unsafe address: %v", err)
 	}
 }

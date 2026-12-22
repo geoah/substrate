@@ -61,6 +61,30 @@ func TestUsageMetricsCountAWriteAndReadTheInventory(t *testing.T) {
 	}
 }
 
+// An open repository publishes what its functions take from the machine,
+// under its id, before any function has run.
+func TestAnOpenRepositoryPublishesItsFunctionResources(t *testing.T) {
+	t.Parallel()
+	id := newRaceDataset(t).info.ID
+	families, err := metrics.Registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range families {
+		if f.GetName() != "substrate_function_cpu_seconds_total" {
+			continue
+		}
+		for _, m := range f.GetMetric() {
+			for _, l := range m.GetLabel() {
+				if l.GetName() == "repository" && l.GetValue() == id {
+					return
+				}
+			}
+		}
+	}
+	t.Fatalf("no function CPU series for repository %s", id)
+}
+
 // counterValue reads one counter's current value.
 func counterValue(t *testing.T, c prometheus.Counter) float64 {
 	t.Helper()

@@ -130,3 +130,46 @@ func TestTransportGatesLoopback(t *testing.T) {
 		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusNoContent)
 	}
 }
+
+// A name resolves again at every dial, so plain HTTP is held to the
+// allowlist on the address it lands on, public or private.
+func TestGuardPlainReachesOnlyTheAllowlist(t *testing.T) {
+	t.Parallel()
+	allow, _ := ParseAllow("10.0.0.0/8,2606:4700::/32")
+	for address, ok := range map[string]bool{
+		"10.0.0.7:8080":             true,
+		"[::ffff:10.0.0.7]:8080":    true,
+		"[2606:4700::1111]:80":      true,
+		"192.168.1.4:8080":          false,
+		"127.0.0.1:8080":            false,
+		"93.184.216.34:80":          false,
+		"[2001:4860:4860::8888]:80": false,
+	} {
+		if err := guardPlain(address, allow); (err == nil) != ok {
+			t.Errorf("guardPlain(%s) = %v, want allowed %v", address, err, ok)
+		}
+	}
+	if guardPlain("93.184.216.34:80", nil) == nil {
+		t.Error("plain HTTP reached a public address with no allowlist")
+	}
+}
+
+func TestDirectTransportHoldsPlainHTTPToTheAllowlist(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	defer srv.Close()
+	for raw, ok := range map[string]bool{"127.0.0.0/8": true, "10.0.0.0/8": false, "": false} {
+		allow, _ := ParseAllow(raw)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := newDirectTransport(allow).RoundTrip(req)
+		if err == nil {
+			_ = res.Body.Close()
+		}
+		if (err == nil) != ok {
+			t.Errorf("allowlist %q: %v, want reached %v", raw, err, ok)
+		}
+	}
+}

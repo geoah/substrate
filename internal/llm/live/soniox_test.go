@@ -265,6 +265,24 @@ func TestSonioxOmnioRoundTripAndResumeReconnect(t *testing.T) {
 		}
 	}
 
+	// The second connection can resume before the first one's handler has read
+	// the position it was sent, so wait for that one.
+	canceledPosition := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, p := range seenPositions {
+			if p["output_index"] == float64(2) && p["done"] == true && p["played_s"] == 0.18 {
+				return true
+			}
+		}
+		return false
+	}
+	gotCanceledPosition := canceledPosition()
+	for !gotCanceledPosition && ctx.Err() == nil {
+		time.Sleep(5 * time.Millisecond)
+		gotCanceledPosition = canceledPosition()
+	}
+
 	mu.Lock()
 	defer mu.Unlock()
 	if len(seenURLs) < 2 {
@@ -306,13 +324,7 @@ func TestSonioxOmnioRoundTripAndResumeReconnect(t *testing.T) {
 	if seenStopAgentOutputs == 0 {
 		t.Fatal("expected stop_agent_output frame")
 	}
-	var foundCancelPosition bool
-	for _, p := range seenPositions {
-		if p["output_index"] == float64(2) && p["done"] == true && p["played_s"] == 0.18 {
-			foundCancelPosition = true
-		}
-	}
-	if !foundCancelPosition {
+	if !gotCanceledPosition {
 		t.Fatalf("expected position done=true played_s=0.18 for canceled output 2, got %v", seenPositions)
 	}
 }
