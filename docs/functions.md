@@ -573,6 +573,9 @@ the server's Python and platform. This applies to direct and transitive
 dependencies of every function. A dependency available only as source
 prevents registration. Choose a version that publishes a compatible wheel.
 The runner uses the provisioned interpreter directly at invocation.
+Packages come from PyPI unless the block names another index or a URL. An
+operator may [limit the hosts](operations.md#limiting-where-packages-come-from),
+and then a body that needs another one is refused.
 
 Each installation has its own wheel cache, keyed by repository, function
 and content. Every process starts with a fresh environment so that package

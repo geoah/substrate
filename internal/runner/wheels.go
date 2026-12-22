@@ -36,6 +36,9 @@ func CheckPythonWheels(ctx context.Context, source string) (bool, error) {
 	// operator report spans repositories, so keep those diagnostics local.
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
+		if errors.Is(err, ErrPackageHosts) {
+			return true, fmt.Errorf("uv could not install compatible wheels: %w; check requirements and Python version too", ErrPackageHosts)
+		}
 		return true, fmt.Errorf("uv could not install compatible wheels: check requirements, Python version and index access")
 	}
 	return true, err
@@ -64,6 +67,12 @@ func (r *Runner) provisionUV(ctx context.Context, repository, root, block, pytho
 }
 
 func (r *Runner) syncWheels(ctx context.Context, repository, dir, cache, block, python string) error {
+	_, restricted := packageHosts()
+	if restricted {
+		if err := r.packageHostsUnenforceable(); err != nil {
+			return err
+		}
+	}
 	if err := writeFileRO(filepath.Join(dir, "dependencies.py"), []byte(block+"\n")); err != nil {
 		return err
 	}
@@ -109,6 +118,9 @@ func (r *Runner) syncWheels(ctx context.Context, repository, dir, cache, block, 
 	if err := r.runGatedCmd(cmd, repository); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if restricted {
+			err = fmt.Errorf("%w; %w", err, ErrPackageHosts)
 		}
 		return fmt.Errorf("runner: uv sync (compatible wheels required): %w\n%s", err, out.tail())
 	}

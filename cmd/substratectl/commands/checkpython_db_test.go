@@ -27,16 +27,23 @@ func TestDatabaseCheckPythonFindsStoredFunctions(t *testing.T) {
 		})
 	}
 	e.ApplyVocabulary(vocabulary.PackageManifest(pkg, 1), fn("plain", ""),
-		fn("wheel", "# /// script\n# dependencies = []\n# ///\n"))
+		fn("wheel", "# /// script\n# dependencies = []\n# ///\n"),
+		fn("mirror", "# /// script\n# dependencies = []\n# [[tool.uv.index]]\n# url = \"https://reader:hunter2@packages.example.com/simple\"\n# ///\n"))
 
 	// Simulate an unavailable target toolchain after a successful install.
 	// The report must still name only the function that needs uv.
 	t.Setenv("PATH", t.TempDir())
 	out, report, err := h.run("database", "check-python", "--dsn", e.DSN)
-	if err == nil || !strings.Contains(out, "Python environments checked 1, failures 1") ||
+	if err == nil || !strings.Contains(out, "Python environments checked 2, failures 2") ||
 		!strings.Contains(report, pkg+"/wheel") || strings.Contains(report, pkg+"/plain") ||
 		strings.Contains(report, "still here") {
 		t.Fatalf("wheel check: %q, %q, %v", out, report, err)
+	}
+	// The operator learns which function a package host list would affect,
+	// and never the credential in its URL.
+	if !strings.Contains(out, pkg+"/mirror: names a package source other than PyPI: packages.example.com\n") ||
+		!strings.Contains(out, "other than PyPI 1\n") || strings.Contains(out+report, "hunter2") {
+		t.Fatalf("package source report: %q, %q", out, report)
 	}
 	if got := e.MustCallFunction(pkg+"/wheel", nil); got != "still here" {
 		t.Fatalf("function after failed preflight: %v", got)

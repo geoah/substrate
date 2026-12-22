@@ -69,6 +69,9 @@ server image. It reads the database without migrations and checks the
 [wheel requirements of existing functions](operations.md#upgrading-the-binary)
 under Linux confinement. It needs package index access and no data root.
 A failed check prints the repository id and function and exits nonzero.
+It also lists functions that name a
+[package source other than PyPI](operations.md#limiting-where-packages-come-from),
+which is not a failure.
 
 To [reclaim disk space](operations.md#reclaiming-disk-space), start with
 `substratectl database reclaim` for table and index sizes across all
