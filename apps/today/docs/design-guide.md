@@ -1,6 +1,6 @@
-# Substrate Today design guide
+# Mneme design guide
 
-This is the design system and interaction specification for **Substrate Today**
+This is the design system and interaction specification for **Mneme**
 on Apple platforms (macOS, iPadOS, and iOS). It governs spatial layout,
 transient surfaces, Visual/Liquid Glass boundaries, typography, color,
 corner radii, shared SwiftUI components, and keyboard ergonomics across
@@ -231,10 +231,20 @@ outside Island views.
 
 ### Color & Surface Roles (`TodayLook` in `TodayLook.swift`)
 
-- **Text ink:** `ink` (`#16181B` / `#F2F3F5` dark) for titles and primary controls; `inkSecond` (`#565C66` / `#AEB3BC` dark, ≥ 4.5:1 contrast) for subtitles, headers, timestamps, counts; `inkQuiet` for non-text marks (chevrons, unchosen rings).
-- **Cards & separators:** `card` (`#FFFFFF` / `#1F2128` dark) for all `IslandCard`s, scrolling control pills, and `IslandSheet` panels; `fillQuiet` (`#F3F4F6` / `#2A2D35` dark) for project group headers, nested inset panels, and secondary buttons; `line(scheme)` at `0.5pt` (`0.75pt` sheet border, `1pt` vertical `IslandHairline` dividers).
-- **Semantic accents:** `action`/`onAction`, `moss`/`mossWords`/`mossFill`, `urgent`/`urgentWords`/`urgentFill`, `cautionWords`/`cautionFill`, `flagHigh`/`flagMedium`/`flagLow` (`4pt` `StripeView`).
-- **Ambient backdrop:** `Ground` gradient (`waking`, `planning`, `working`, `meeting`, `urgent`, `closing`); `.closing` forces `.dark` color scheme automatically across columns and sheets.
+Warm paper and ink, as Mneme's desktop app is drawn: one green for what acts and what is chosen, vermilion for what needs attention, and colour nowhere else but the flags and the moments of the day.
+
+- **Text ink:** `ink` (`#282521` / `#F3EFE8` dark) for titles, and filled for a project's tile, whose letters are `onInk`; `inkSecond` (`#5E574F` / `#BCB5AA` dark, ≥ 4.5:1 contrast) for subtitles, headers, timestamps, counts; `inkQuiet` for non-text marks (chevrons, unchosen rings).
+- **Cards & separators:** `card` (`#FFFDFA` / `#242320` dark) for all `IslandCard`s, scrolling control pills, and `IslandSheet` panels; `fillQuiet` (`#F6F3ED` / `#302E2A` dark) for project group headers, nested inset panels, and secondary buttons; `edge` (`#DDD6CC` / `#403C37` dark) at `1pt` round a card, which carries the card more than its shadow does; `line(scheme)` at `0.5pt` between rows (`0.75pt` sheet border, `1pt` vertical `IslandHairline` dividers).
+- **Semantic accents:** `action`/`onAction` (`#225847` / `#A2D7BC` dark) for the primary button, a ticked box, a chosen pill and the tab that is open; `moss`/`mossWords`/`mossFill`, the same green, always beside `✨`; `urgent`/`urgentWords`/`urgentFill`, `cautionWords`/`cautionFill`, `flagHigh`/`flagMedium`/`flagLow` (`4pt` `StripeView`).
+- **Ambient backdrop:** `Ground` gradient, down to paper: `working` is paper itself, a shade deeper at the top, and `waking` (apricot), `planning` (straw), `meeting` (heather) and `urgent` (clay) tint it; `.closing` (dusk) forces `.dark` color scheme automatically across columns and sheets.
+
+`LookTests` holds every word to 4.5:1 and every mark to 3:1 on every one of these surfaces, in both appearances.
+
+### Type
+
+- **Titles** (a tab's name, a page's title, a sheet's title) are set in Newsreader SemiBold (`PaneSizes.Fonts.pageTitle(_:)` at `32pt`, `sheetTitle(_:)` at `24pt`), the serif Mneme's desktop app sets its own in, and grow with Dynamic Type. The file is in the framework (`UI/Look/Fonts/`), unchanged, under the SIL Open Font License beside it.
+- **Newsreader draws Latin alone.** A title with a letter it has not (Greek, Cyrillic, an emoji) is set whole in the system's serif (`DisplayFace.draws(_:)`), so no line changes face in the middle. That is why both take the words they set.
+- **Everything else** is the system's font, in the Dynamic Type styles of `PaneSizes.Fonts`. A title is the only serif on a screen.
 
 ### Motion & Transitions
 

@@ -1551,9 +1551,9 @@ struct IslandCard: ViewModifier {
             .clipShape(shape)
             .background {
                 shape.fill(.card)
-                    .shadow(color: .black.opacity(scheme == .dark ? 0.28 : 0.07), radius: 8, y: 3)
+                    .shadow(color: .black.opacity(scheme == .dark ? 0.18 : 0.04), radius: 3, y: 1)
             }
-            .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+            .overlay(shape.strokeBorder(.edge, lineWidth: 1))
     }
 }
 
@@ -2429,7 +2429,7 @@ struct IslandHeader<Trailing: View>: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(title)
-                        .font(sizes.text.pageTitle)
+                        .font(sizes.text.pageTitle(title))
                         .foregroundStyle(.ink)
                         .lineLimit(1)
                         .accessibilityAddTraits(.isHeader)
@@ -2515,7 +2515,7 @@ struct IslandDetailHeader<Trailing: View>: View {
                     GlyphView(glyph: glyph)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(sizes.font(.title3, weight: .bold)).foregroundStyle(.ink)
+                    Text(title).font(sizes.text.sheetTitle(title)).foregroundStyle(.ink)
                         .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                     if let line, !line.isEmpty {
                         Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond).fixedSize(horizontal: false, vertical: true)

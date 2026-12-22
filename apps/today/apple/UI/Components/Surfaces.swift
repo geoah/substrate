@@ -7,8 +7,9 @@ import UIKit
 
 extension Ground {
     /// The ground as a soft gradient, from its colour at the top down to
-    /// near white (near black in dark mode). The closing ground is dark in
-    /// both modes.
+    /// paper (charcoal in dark mode). Work is paper itself, a shade deeper at
+    /// the top, and every other moment tints it. The closing ground is dark
+    /// in both modes.
     func stops(_ scheme: ColorScheme) -> [Gradient.Stop] {
         let (top, middle, bottom, at) = shades(dark: scheme == .dark)
         return [
@@ -21,17 +22,17 @@ extension Ground {
     /// one stands.
     func shades(dark: Bool) -> (top: UInt32, middle: UInt32, bottom: UInt32, at: Double) {
         switch (self, dark) {
-        case (.closing, _): (0x1C1730, 0x14131C, 0x0E0F13, 0.50)
-        case (.waking, true): (0x4A3324, 0x2A211B, 0x121214, 0.45)
-        case (.planning, true): (0x4A3B1C, 0x2A2418, 0x121214, 0.45)
-        case (.working, true): (0x1F3247, 0x182230, 0x101216, 0.45)
-        case (.meeting, true): (0x35294A, 0x221C2E, 0x121116, 0.42)
-        case (.urgent, true): (0x5A2A1D, 0x301C17, 0x141112, 0.45)
-        case (.waking, false): (0xF8D3B4, 0xFAE6D5, 0xF8F1EA, 0.45)
-        case (.planning, false): (0xF7D9A6, 0xF8E7CC, 0xF6EFE6, 0.45)
-        case (.working, false): (0xD5E6F7, 0xEAF1F9, 0xF7F8FA, 0.45)
-        case (.meeting, false): (0xCDBCE0, 0xE0D2EA, 0xEFE5EE, 0.42)
-        case (.urgent, false): (0xF6B7A3, 0xF9D9CC, 0xF8EEE8, 0.45)
+        case (.closing, _): (0x3A2A2E, 0x262021, 0x191817, 0.50)
+        case (.waking, true): (0x443127, 0x2B2520, 0x1A1918, 0.45)
+        case (.planning, true): (0x433820, 0x2A261E, 0x1A1918, 0.45)
+        case (.working, true): (0x33302B, 0x272522, 0x1A1918, 0.45)
+        case (.meeting, true): (0x3A2C35, 0x28232A, 0x1A1918, 0.42)
+        case (.urgent, true): (0x52291E, 0x301F1A, 0x1A1918, 0.45)
+        case (.waking, false): (0xF6DCC6, 0xF9ECDF, 0xFFFDFA, 0.45)
+        case (.planning, false): (0xF3E0B8, 0xF8EED6, 0xFFFDFA, 0.45)
+        case (.working, false): (0xECE4D7, 0xF5F0E7, 0xFFFDFA, 0.45)
+        case (.meeting, false): (0xE4D3DC, 0xF0E6EA, 0xFFFDFA, 0.42)
+        case (.urgent, false): (0xF7CFC0, 0xFAE4DB, 0xFFFDFA, 0.45)
         }
     }
 
@@ -203,8 +204,8 @@ extension View {
     func groundBar(_ shown: Bool = true) -> some View { modifier(GroundBar(shown: shown)) }
 }
 
-/// A card: white on every ground (dark on the closing one), rounded, with
-/// its inset and a soft shadow.
+/// A card: paper on every ground (dark on the closing one), rounded, with
+/// its inset, a fine edge and a soft shadow.
 struct CardSurface: ViewModifier {
     /// The urgent card: its fill and outline are the urgent red's.
     var urgent = false
@@ -220,7 +221,7 @@ struct CardSurface: ViewModifier {
                 if urgent {
                     shape.fill(.urgentFill).overlay(shape.strokeBorder(.urgent, lineWidth: 1.5))
                 } else {
-                    shape.fill(.card)
+                    shape.fill(.card).overlay(shape.strokeBorder(.edge, lineWidth: 1))
                 }
             }
             .cardShadow()

@@ -230,7 +230,7 @@ struct PageTitle<Trailing: View>: View {
             HStack(alignment: .top, spacing: sizes.lead) {
                 if let icon { IconView(icon: icon, size: .page).padding(.top, 1) }
                 Text(title)
-                    .font(sizes.text.pageTitle)
+                    .font(sizes.text.pageTitle(title))
                     .foregroundStyle(.ink)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
