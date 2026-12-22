@@ -13,35 +13,44 @@
 #
 # The machine brings mise, git, a C compiler, Python 3.11, Postgres 16 with
 # pgvector, the locale en_US.UTF-8 and a /dev/shm with room for the suites'
-# databases. `prepare` writes the user's own mise settings, so it refuses a
-# home that has some.
+# databases.
+#
+# `prepare` ends with the user's own mise settings: the address of a Postgres
+# in ~/.substrate-sandbox, which the suites may change as they like, and the
+# folder with the packages of provider bodies. So it refuses a machine that has
+# such settings, and any that is not Linux. One that failed can run again.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
-settings="${HOME}/.config/mise/config.toml"
-database="${HOME}/postgres"
+settings="${MISE_GLOBAL_CONFIG_FILE:-${MISE_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME}/.config}/mise}/config.toml}"
+home="${HOME}/.substrate-sandbox"
+database="${home}/postgres"
+# Not Postgres's own: whatever serves there is somebody's.
+port=54329
 
 serve() { # <data directory>
   pg_ctl -D "$1" -l /tmp/postgres.log -w start >/dev/null \
-    -o '-c listen_addresses=127.0.0.1 -c unix_socket_directories=/tmp -c max_connections=500'
+    -o "-c port=${port} -c listen_addresses=127.0.0.1 -c unix_socket_directories=/tmp -c max_connections=500"
 }
 
 prepare() {
-  if [ -e "$settings" ]; then
-    echo "sandbox: ${settings} exists. This is for a machine that only works on this tree" >&2
+  if [ "$(uname -s)" != Linux ] || [ -e "$settings" ]; then
+    echo "sandbox: this is for a Linux machine that only works on this tree, without a ${settings}" >&2
     exit 2
   fi
   mise install
-  # Where the database suites find their server and the packages of provider
-  # bodies. `mise run` and mise's shims read these settings.
-  mise set --global SUBSTRATE_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/substrate?sslmode=disable' \
-    SUBSTRATE_TEST_DATABASE_DISPOSABLE=true SUBSTRATE_TEST_WHEELS="${HOME}/wheels"
-  # In the order that the container of a laptop's run sorts in.
-  initdb -D "$database" -U postgres --auth=trust --encoding=UTF8 --locale=en_US.UTF-8 >/dev/null
-  serve "$database"
-  createdb -h 127.0.0.1 -U postgres substrate
-  pg_ctl -D "$database" stop >/dev/null
+  if [ ! -d "$database" ]; then
+    pg_ctl -D "${database}.new" stop >/dev/null 2>&1 || true
+    rm -rf "${database}.new"
+    # In the order that the container of a laptop's run sorts in.
+    initdb -D "${database}.new" -U postgres --auth=trust --encoding=UTF8 --locale=en_US.UTF-8 >/dev/null
+    serve "${database}.new"
+    createdb -h 127.0.0.1 -p "$port" -U postgres substrate
+    pg_ctl -D "${database}.new" stop >/dev/null
+    mv "${database}.new" "$database"
+  fi
+  export SUBSTRATE_TEST_WHEELS="${home}/wheels"
   mise run test:wheels
   mise x -- go mod download all
   # The database suites are built here and run by nobody yet.
@@ -49,12 +58,19 @@ prepare() {
   # A check may fail on the base branch, and its sandbox is of use all the same.
   mise run ci:changed lint lint-go console console-test apps-web go ||
     echo "sandbox: the checks above fail here. One that only missed its network now fails in every sandbox"
+  # `mise run` and mise's shims read these settings.
+  mise set --global SUBSTRATE_TEST_DATABASE_URL="postgres://postgres:postgres@127.0.0.1:${port}/substrate?sslmode=disable" \
+    SUBSTRATE_TEST_DATABASE_DISPOSABLE=true SUBSTRATE_TEST_WHEELS="$SUBSTRATE_TEST_WHEELS"
 }
 
 # A container's memory is empty after each stop, and a copy takes no second.
 start() {
   local data=/dev/shm/postgres
-  [ -d "$data" ] || cp -a "$database" "$data"
+  if [ ! -d "$data" ]; then
+    rm -rf "${data}.new"
+    cp -a "$database" "${data}.new"
+    mv "${data}.new" "$data"
+  fi
   pg_ctl -D "$data" status >/dev/null || serve "$data"
 }
 

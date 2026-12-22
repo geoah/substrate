@@ -20,11 +20,14 @@ suites are where most of the behaviour is actually pinned down.
 | End-to-end | `mise run test:e2e` | Docker; leaves data | ~3 minutes |
 
 `mise run ci:changed` is the one to run before pushing: it runs the required
-checks that your change can fail, and no others. A change to the docs runs
-the linters alone, one to the engine runs the Go checks and every database
-suite, those last and only if the rest passed. It compares the working tree
-with the merge base, so it reads the same before a commit and after;
-`--list` names the steps, and naming steps runs just those. `mise run
+checks that your change can fail, and no others. A change to a page that no
+Go test reads runs the linters alone, one to the engine runs the Go checks and
+every database suite, those last and only if the rest passed. It compares the
+index and the working tree with the merge base, so it reads the same before a
+commit and after; `--list` names the steps, and naming steps runs just those.
+Three things are CI's alone: the check on the pull request's title and commits
+(`mise run commits:check`), your branch merged with a base that has moved on,
+and, from a Mac, the tests that only Linux can run. `mise run
 ci:quick` is the required checks that need no database, Docker or Android
 toolchain (`lint`, `lint go`, `console`, `console test`, `go test`), whatever
 changed. `mise run ci` is the pipeline as CI runs it, including the linters,
@@ -40,15 +43,21 @@ failure and fails a run in which no case ran. Each suite prints how many
 cases ran past those gates, with `-v` or on a failure, and writes the count
 to the job summary on GitHub Actions.
 
-`ci:changed` needs no network once each of its steps has run on a machine,
-with one exception. The provider suites and the catalog's install function
-bodies, and every such test asks the package index for their packages. Name a
-directory in `SUBSTRATE_TEST_WHEELS` and fill it with `mise run test:wheels`,
-and the tests take them from there instead. Fill it again when a body's
-requirements change. `.mise/sandbox.sh` does all of this for a machine that
-only works on this tree, such as an agent's sandbox: `prepare` once with a
-network, `start` before work. Without Docker,
-`TestOpenFailsClosedWithoutSafeRoles` skips there, because it needs a Postgres
+`ci:changed` can run without a network, once a machine holds what its steps
+read. The linters want every module (`go mod download all`), and a changed
+`.golangci.yml` is always checked against a schema from the network. The
+provider suites and the catalog's install function bodies, and every such test
+asks the package index for their packages. Name a directory in
+`SUBSTRATE_TEST_WHEELS` and fill it with `mise run test:wheels`, and the tests
+take them from there instead. Fill it again when a body's requirements change.
+
+`.mise/sandbox.sh` does all of this for a Linux machine that only works on
+this tree, such as an agent's sandbox: `prepare` once with a network, `start`
+before work. It makes a Postgres of its own under `~/.substrate-sandbox`, on
+port 54329, and writes its address into the user's mise settings, marked as
+one that the suites may change (`SUBSTRATE_TEST_DATABASE_DISPOSABLE`). Where
+such settings exist, `prepare` refuses. Without Docker,
+`TestOpenFailsClosedWithoutSafeRoles` skips, because it needs a Postgres
 cluster in which nobody has made the roles.
 
 Python has two floors. The host every body is exec'd into,

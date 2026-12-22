@@ -174,6 +174,13 @@ func Postgres(ctx context.Context, extra ...testcontainers.ContainerCustomizer) 
 	return c, nil
 }
 
+// SkipWithoutDocker skips a test that needs a container where no Docker
+// daemon answers.
+func SkipWithoutDocker(t *testing.T) {
+	t.Helper()
+	testcontainers.SkipIfProviderIsNotHealthy(t)
+}
+
 // durabilityGUCs are the settings that make a throwaway Postgres flush
 // nothing. Durability buys a test database nothing and costs most of the run:
 // DROP DATABASE forces a checkpoint, and with fsync on, a checkpoint under 16

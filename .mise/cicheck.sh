@@ -182,24 +182,43 @@ scenario dockerfile true touch_file Dockerfile
 scenario goreleaser true touch_file .goreleaser.yaml
 scenario wire-golden true touch_file web/console/src/lib/api/wire.golden.json
 scenario record-schema true touch_file web/console/src/lib/record-schema.ts
-# Every other file that a Go test names by a path out of its own package. One
-# that read as inert would turn main red after a green pull request.
-while IFS= read -r file; do
-  scenario "read-by-a-test-${file//\//-}" true seed "$file" changed
-done < <("$python" - <<'PY'
-import os, re, subprocess
-files = set(subprocess.run(["git", "ls-files"], capture_output=True, text=True, check=True).stdout.split("\n"))
-named = set()
-for test in files:
-    if not test.endswith("_test.go"):
+# What Go embeds, and what a Go test names by a path out of its own package.
+# One of them that read as inert would turn main red after a green pull request.
+"$python" - >"$tmp/read-by-go" <<'PY' || flag "cannot tell which files Go reads"
+import re, subprocess
+from posixpath import dirname, join, normpath
+
+files = set(subprocess.run(["git", "ls-files", "-z"], capture_output=True, text=True, check=True).stdout.split("\0"))
+paths = set()
+for source in files:
+    if not source.endswith(".go"):
         continue
-    for path in re.findall(r'"((?:\.\./)+[^"\n]+)"', open(test, encoding="utf-8").read()):
-        path = os.path.normpath(os.path.join(os.path.dirname(test), path))
-        if path in files and not path.endswith(".go"):
-            named.add(path)
-print("\n".join(sorted(named)))
+    folder, text = dirname(source), open(source, encoding="utf-8").read()
+    for patterns in re.findall(r"^//go:embed (.+)$", text, re.M):
+        paths.update(join(folder, p.removeprefix("all:")) for p in patterns.split())
+    if not source.endswith("_test.go"):
+        continue
+    paths.update(join(folder, p) for p in re.findall(r'"((?:\.\./)+[^"\n]+)"', text))
+    for args in re.findall(r"\bJoin\(([^()]+)\)", text):
+        # What is no literal can be any one name.
+        parts = [a.strip()[1:-1] if a.strip()[:1] == '"' == a.strip()[-1:] else "*" for a in args.split(",")]
+        if parts[0].startswith(".."):
+            paths.add(join(folder, *parts))
+        elif parts[0] == "*" and len(parts) > 2 and join(*parts[1:]) in files:
+            paths.add(join(*parts[1:]))
+# A path to the root alone says nothing. A folder stands for all it holds.
+paths = {p for p in map(normpath, paths) if p != "." and p[0] != "*"}
+read = re.compile("(%s)(/.*)?" % "|".join(re.escape(p).replace(r"\*", "[^/]*") for p in paths))
+for f in sorted(files):
+    if read.fullmatch(f) and not f.endswith(".go"):
+        print(f)
 PY
-)
+# One of each kind: joined, embedded, and a path in one piece.
+for file in docs/terms.md internal/mcp/guide/agents.md web/console/src/lib/money.ts; do
+  grep -qxF "$file" "$tmp/read-by-go" || flag "the files that Go reads lack ${file}"
+done
+inert_reads="$("$changescheck" --inert <"$tmp/read-by-go")"
+[ -z "$inert_reads" ] || flag "Go reads these, and ${changescheck##*/} calls them inert: ${inert_reads//$'\n'/ }"
 # A rename onto an inert path: git's rename detection would report only the
 # destination, docs/x.md, and the gate would wave a deleted Go file through.
 scenario rename-go-onto-docs true g mv internal/engine/x.go docs/x.md
@@ -349,6 +368,7 @@ FAKE
 done
 chmod +x "$steps"/.mise/*.sh
 sg add -A && sg commit --quiet -m base
+sg update-ref refs/remotes/origin/main main
 # internal/api and internal/testenv are built from internal/engine.
 cat >"$tmp/stepbin/go" <<'FAKE'
 #!/usr/bin/env bash
@@ -368,7 +388,7 @@ done
 FAKE
 cat >"$tmp/stepbin/mise" <<'FAKE'
 #!/usr/bin/env bash
-echo "$* ${SUBSTRATE_LINT_OFFLINE:-}" >>"$FAKE_LOG"
+echo "$* ${SUBSTRATE_LINT_OFFLINE:-}${GOOS:+ $GOOS/$GOARCH}" >>"$FAKE_LOG"
 if [ "${FAKE_FAIL:-}" = "$2" ]; then
   echo "    x_test.go:7: the reason"
   seq 100
@@ -411,7 +431,11 @@ calls_for() {
 calls_for docs/a.md lint
 calls_for AGENTS.md lint
 calls_for docs/new.md lint
+calls_for DESIGN.md lint console
+calls_for .editorconfig lint console apps-web
+calls_for apps/tasks/contract/case.json lint apps-web go
 calls_for web/console/p.json lint console console-test
+calls_for web/console/é.ts lint console console-test
 calls_for apps/kit/web/client/x.ts lint console console-test apps-web go
 calls_for apps/kit/x.swift lint go
 calls_for apps/pnpm-lock.yaml lint apps-web go
@@ -422,7 +446,8 @@ calls_for internal/engine/migrations/1.up.sql lint go db-engine db-api db-rest
 calls_for internal/catalog/x.go lint lint-go go db-catalog
 calls_for internal/catalog/testdata/new.yaml lint go db-catalog
 calls_for cmd/substrated/x.go lint lint-go go db-rest
-calls_for samples/s.yaml lint go db-engine db-api db-catalog db-providertest db-rest
+calls_for internal/testenv/testdata/kept/new.json lint go db-engine db-api db-catalog db-providertest db-rest
+calls_for samples/s.yaml lint console console-test go db-engine db-api db-catalog db-providertest db-rest
 calls_for kinds/core/k.yaml lint console console-test go db-engine db-api db-catalog db-providertest db-rest
 calls_for go.mod lint lint-go go db-engine db-api db-catalog db-providertest db-rest
 
@@ -433,6 +458,22 @@ changed_steps -- lint nonsense
   flag "an unknown step: '${steps_out}' (exit ${steps_status}), expected a refusal before any step"
 changed_steps CHANGED_BASE=definitely-not-a-commit --
 [ "$steps_status" -eq 2 ] || flag "an unresolvable base: exit ${steps_status}, expected 2"
+# Without origin/main, main itself has no base, and a branch off it has.
+sg update-ref -d refs/remotes/origin/main
+changed_steps -- --list
+[ "$steps_status" -eq 2 ] || flag "main with nothing to compare with: '${steps_out}' (exit ${steps_status}), expected 2"
+sg checkout --quiet -b no-remote
+sseed docs/a.md changed
+changed_steps -- --list
+[ "$steps_out" = "ci:changed: lint" ] || flag "a branch without a remote: '${steps_out}' (exit ${steps_status})"
+sg update-ref refs/remotes/origin/main main
+# What is staged counts, whatever the working tree says since.
+sseed internal/lone/x.go changed
+sg add -A
+sseed internal/lone/x.go
+changed_steps -- --list
+[ "$steps_out" = "ci:changed: lint lint-go go" ] || flag "a staged change, taken back since: '${steps_out}'"
+sg checkout --quiet --force main
 
 sg checkout --quiet -b steps-run main
 sseed internal/engine/x.go changed
@@ -442,12 +483,13 @@ changed_steps FAKE_LIST_FAILS=1 -- --list
   flag "go list failed: '${steps_out}', expected every database suite"
 changed_steps --
 [ "$steps_status" -eq 0 ] || flag "steps that pass: exit ${steps_status}: ${steps_out}"
-want="$(printf '%s\n' 'run ci:lint ' 'run ci:lint:go 1' 'run test:short ' 'suite internal/engine '{1,2,3,4}'/4 1' 'suite internal/api 1/1 1' 'go test')"
+want="$(printf '%s\n' 'run ci:lint ' 'run ci:lint:go 1 linux/amd64' 'run test:short ' 'suite internal/engine '{1,2,3,4,5,6,7,8}'/8 1' 'suite internal/api 1/1 1' 'go test')"
 [ "$(cat "$tmp/steps.log")" = "$want" ] || flag "steps that pass ran '$(cat "$tmp/steps.log")', expected '${want}'"
 changed_steps FAKE_FAIL=ci:lint --
 [ "$steps_status" -eq 1 ] || flag "a step that fails: exit ${steps_status}, expected 1"
 [[ "$steps_out" == *"FAILED   lint after"*"x_test.go:7: the reason"*"passed   go in"*"skipped  db-engine"*"failed: lint. "* ]] ||
   flag "a step that fails printed '${steps_out}'"
+[ -s "$steps/.git/ci-changed/lint.log" ] || flag "a step that fails left no log"
 [ "$(cat "$tmp/steps.log")" = "$(printf '%s\n' "$want" | head -3)" ] || flag "after a failure ran '$(cat "$tmp/steps.log")'"
 changed_steps FAKE_FAIL=internal/engine --
 [[ "$steps_out" == *"FAILED   db-engine"*"skipped  db-api"* ]] && [ "$steps_status" -eq 1 ] ||
@@ -457,7 +499,7 @@ changed_steps -- db-api
 # A new linter config is checked against its schema.
 sseed .golangci.yml changed
 changed_steps -- lint-go
-[ "$(cat "$tmp/steps.log")" = "run ci:lint:go " ] || flag "a changed linter config ran '$(cat "$tmp/steps.log")'"
+[ "$(cat "$tmp/steps.log")" = "run ci:lint:go  linux/amd64" ] || flag "a changed linter config ran '$(cat "$tmp/steps.log")'"
 sg checkout --quiet --force main
 
 # --- the shard partition ------------------------------------------------

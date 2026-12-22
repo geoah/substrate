@@ -137,7 +137,7 @@ func TestDiskUsageIsBoundedOnAHostileTree(t *testing.T) {
 		})
 		for range levels {
 			err := at.Mkdir("d", 0o700)
-			if errors.Is(err, unix.ENAMETOOLONG) {
+			if errors.Is(err, unix.ENAMETOOLONG) && os.Getenv("CI") == "" {
 				_ = at.Close()
 				t.Skip("AppArmor confines this process, and refuses the tree itself")
 			}

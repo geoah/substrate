@@ -99,7 +99,7 @@ func TestOpenFailsClosedWithoutSafeRoles(t *testing.T) {
 	ctx := context.Background()
 	c, err := testdb.Postgres(ctx)
 	if err != nil && os.Getenv("SUBSTRATE_TEST_DATABASE_URL") != "" && os.Getenv("CI") == "" {
-		t.Skipf("a machine with one Postgres and no Docker has no second cluster: %v", err)
+		testdb.SkipWithoutDocker(t) // One Postgres, and no way to a second.
 	}
 	if err != nil {
 		t.Fatalf("start a dedicated container: %v", err)

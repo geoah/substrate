@@ -28,7 +28,8 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
 steps=(lint lint-go console console-test apps-web go db-engine db-api db-catalog db-providertest db-rest)
-logs="${TMPDIR:-/tmp}/ci-changed"
+# Each worktree has its own.
+logs="$(git rev-parse --git-path ci-changed)"
 
 list=''
 wanted=()
@@ -44,13 +45,21 @@ for arg in "$@"; do
 done
 
 base="${CHANGED_BASE:-}"
-if [ -z "$base" ] &&
-  ! base="$(git merge-base HEAD origin/main 2>/dev/null || git merge-base HEAD main 2>/dev/null)"; then
-  echo "ci:changed: no base branch to compare with. Set CHANGED_BASE" >&2
-  exit 2
+if [ -z "$base" ] && ! base="$(git merge-base HEAD origin/main 2>/dev/null)"; then
+  # The branch main says nothing of what was committed on it.
+  if [ "$(git branch --show-current)" = main ] || ! base="$(git merge-base HEAD main 2>/dev/null)"; then
+    echo "ci:changed: no base branch to compare with. Set CHANGED_BASE" >&2
+    exit 2
+  fi
 fi
-# --no-renames: both sides of a move are changes.
-if ! changed="$(git diff --name-only --no-renames "$base" -- && git ls-files --others --exclude-standard)"; then
+# The index too, as a commit would take it. --no-renames: both sides of a move
+# are changes. -z: no name is quoted.
+listed() {
+  git diff -z --name-only --no-renames "$base" -- &&
+    git diff -z --name-only --no-renames --cached "$base" -- &&
+    git ls-files -z --others --exclude-standard
+}
+if ! changed="$(listed | tr '\0' '\n' | sort -u)"; then
   echo "ci:changed: cannot compare with ${base}" >&2
   exit 2
 fi
@@ -70,7 +79,7 @@ touched() { # <pattern>: did a path that starts like this change?
 # reads what its folder holds (sources, migrations, testdata), and so do the
 # packages it is built from. What the suites read past that counts for all.
 reads() {
-  touched 'go\.(mod|sum)$|\.mise\.toml$|\.mise/(dbshard|dblock)\.sh$|kinds/|samples/' && return 0
+  touched 'go\.(mod|sum)$|\.mise\.toml$|\.mise/(dbshard|dblock)\.sh$|kinds/|samples/|internal/testenv/' && return 0
   [ -n "$folders" ] || return 1
   local dirs
   dirs="$(go list -deps -test -f '{{.Dir}}' "$@")" || return 0
@@ -81,10 +90,15 @@ needed() {
   case "$1" in
   lint) [ -n "$changed" ] ;;
   lint-go) touched '.*\.go$|go\.(mod|sum)$|\.golangci\.yml$|\.mise\.toml$' ;;
-  console | console-test) touched 'web/|apps/kit/web/|kinds/|\.mise\.toml$|\.claude/skills/impeccable/' ;;
-  apps-web) touched 'apps/([^/]*$|kit/web/|[^/]+/web/)|web/console/src/lib/api/|\.mise\.toml$' ;;
-  # A gate that fails has looked at nothing, so the suite runs.
-  go) [[ "$(CHANGES_CHECK_BASE="$base" GITHUB_OUTPUT='' .mise/changescheck.sh)" != *go=false* ]] ;;
+  # What a run of these three opened, by the files' access times.
+  console)
+    touched 'web/|apps/(kit/web/|tsconfig\.base\.json$)|kinds/|samples/|release-notes\.json$|\.editorconfig$|\.mise\.toml$' ||
+      touched '(DESIGN|PRODUCT)\.md$|\.impeccable/|\.claude/skills/impeccable/'
+    ;;
+  console-test) touched 'web/|apps/kit/web/|kinds/|samples/|\.mise\.toml$' ;;
+  apps-web) touched 'apps/([^/]*$|[^/]+/web/|.*\.(json|mjs)$)|web/console/(package\.json$|src/lib/api/)|\.editorconfig$|\.mise\.toml$' ;;
+  # As CI's gate has it: one file that is not inert is enough.
+  go) [ "$(.mise/changescheck.sh --inert <<<"$changed" | grep -c .)" -lt "$(grep -c . <<<"$changed")" ] ;;
   db-engine) reads ./internal/engine/ ;;
   db-api) reads ./internal/api/ ;;
   db-catalog) reads ./internal/catalog/ ;;
@@ -103,7 +117,8 @@ run() {
   lint-go)
     # A changed config is still checked against its schema, from the network.
     touched '\.golangci\.yml$' || export SUBSTRATE_LINT_OFFLINE=1
-    mise run ci:lint:go
+    # The runner's platform, whatever this machine is.
+    GOOS=linux GOARCH=amd64 mise run ci:lint:go
     ;;
   console) mise run ci:console ;;
   console-test) mise run ci:console:test ;;
@@ -114,9 +129,10 @@ run() {
     mise run test:short
     ;;
   db-engine)
-    # A quarter at a time: one process for the whole package takes over 8 GB.
+    # In parts: one process for the whole package takes over 8 GB, and a part
+    # has 12 minutes.
     local shard failures=0
-    for shard in 1 2 3 4; do SHARD=$shard SHARDS=4 suite internal/engine || failures=1; done
+    for shard in 1 2 3 4 5 6 7 8; do SHARD=$shard SHARDS=8 suite internal/engine || failures=1; done
     return "$failures"
     ;;
   db-api) suite internal/api ;;

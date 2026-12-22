@@ -292,7 +292,7 @@ def main(input, host):
 	}
 	res, err := r.Invoke(context.Background(), spec, testInput(), nil)
 	if err != nil {
-		if strings.Contains(err.Error(), "Failed to fetch") {
+		if strings.Contains(err.Error(), "Failed to fetch") && os.Getenv("CI") == "" {
 			t.Skipf("uv could not reach the package index (offline?): %v", err)
 		}
 		t.Fatalf("uv dependency invoke: %v", err)

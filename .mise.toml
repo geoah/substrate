@@ -366,7 +366,7 @@ run = [
 # eslint from `lint` would drag pnpm into the lint job and run it twice.
 
 [tasks.lint]
-description = "Every linter: Go, YAML, shell, Python, the docs, the migrations, the toolchain pins, the sandbox gate, the CI workflows and scripts, and the apps' layering"
+description = "Every linter: Go, YAML, shell, Python, the docs, retired words, the migrations, the toolchain pins, the sandbox gate, the CI workflows and scripts, and the apps' layering"
 depends = [
   "lint:go",
   "lint:yaml",
@@ -376,6 +376,7 @@ depends = [
   "lint:migrations",
   "lint:sandboxgate",
   "lint:toolchain",
+  "lint:words",
   "lint:ci",
   "lint:apps",
 ]
@@ -519,6 +520,12 @@ description = "The version pins written more than once: .mise.toml against the D
 # check that turns a base-image bump into a named failure rather than a silent
 # split between what CI builds and what ships.
 run = ".mise/toolchaincheck.sh"
+
+[tasks."lint:words"]
+description = "No file, a page of the docs or the console among them, says a word that the tree retired"
+# Go tests, which `go test` runs too, but not for a pull request whose files no
+# other Go test reads (.mise/changescheck.sh).
+run = "go test -count=1 ./internal/retired/"
 
 [tasks."lint:apps"]
 description = "The apps' layering: the kit's libraries in order, portable code importing only what Linux and Android have, no app importing another, every app's app.json, every third-party package listed"
@@ -1307,6 +1314,7 @@ depends = [
   "lint:migrations",
   "lint:sandboxgate",
   "lint:toolchain",
+  "lint:words",
   "lint:ci",
   "lint:apps",
   "release:check",
