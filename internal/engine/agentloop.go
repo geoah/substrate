@@ -2057,6 +2057,7 @@ func (l *agentLoop) openThread(ctx context.Context) ([]llm.Message, error) {
 		if l.in.autonomy != "" {
 			props["autonomy"] = l.in.autonomy
 		}
+		l.in.storeWriteLimit(props)
 		if l.in.parent != "" {
 			props[threadRelPare] = l.in.parent
 		}
@@ -2329,6 +2330,7 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 		if l.in.reasoningEffort != "" && l.in.reasoningEffort != propString(row, "reasoningEffort") {
 			props["reasoningEffort"] = l.in.reasoningEffort
 		}
+		l.holdToThread(row)
 		if err := l.claimToolReview(t, row, props); err != nil {
 			return err
 		}
