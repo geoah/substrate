@@ -78,6 +78,21 @@ func TestBodyHelpersBeeper(t *testing.T) {
 	runBodyCases(t, bodyPython(t, dir), "py/test_beeper_offline.py", dir)
 }
 
+// TestBodyHelpersBeeperSend runs internal/providertest/py/test_beeper_send.py
+// over the shipped sendmessage body: one POST, the read-back that follows it
+// and what each `sendStatus` is reported as, on a clock the cases move.
+func TestBodyHelpersBeeperSend(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	written := writeBodies(t, providersDir+"/beeper/bundle.yaml", dir, func(name string) bool {
+		return name == "messagessync" || name == "sendmessage"
+	})
+	if written != 2 {
+		t.Fatalf("wrote %d beeper bodies, want messagessync and sendmessage", written)
+	}
+	runBodyCases(t, bodyPython(t, dir), "py/test_beeper_send.py", dir)
+}
+
 // TestBodyHelpersSlack runs internal/providertest/py/test_slack_post.py over
 // the shipped slack postmessage body: the post goes out before the
 // workspace's row is read for the permalink, that read carries a bound of

@@ -1,0 +1,18 @@
+{
+ "id": "990001",
+ "chatID": "!JSpry6d0eGyvlGnrwGVq:beeper.local",
+ "accountID": "whatsapp",
+ "senderID": "@owner:beeper.com",
+ "timestamp": "2026-01-01T12:00:00.000Z",
+ "sortKey": "990001",
+ "type": "TEXT",
+ "text": "On my way.",
+ "isSender": true,
+ "sendStatus": {
+  "status": "SUCCESS",
+  "timestamp": "2026-01-01T12:00:01.000Z",
+  "deliveredToUsers": [
+   "@recipient:beeper.local"
+  ]
+ }
+}

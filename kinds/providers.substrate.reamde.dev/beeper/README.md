@@ -5,7 +5,9 @@ machine's Beeper inbox over the Beeper Client API, which Beeper Desktop serves
 locally at `http://localhost:23373`. It authenticates with a token pasted onto
 its `config` record, since no OAuth flow runs for this bundle. The sync reads
 only and downloads no media. `sendmessage` is the one write: a function a
-caller invokes, which sends one message with the same token.
+caller invokes, which sends one message with the same token, reads it back and
+answers whether it was delivered, sent, still pending or failed
+([writing to Beeper](../../../docs/bundles-catalog.md#writing-to-beeper)).
 
 `bundle.yaml` is the closure (the config and account kinds, the six mirrors,
 the per-chat state kind, the sync function and `sendmessage`) and `triggers.yaml` is the
