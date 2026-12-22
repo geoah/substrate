@@ -10,6 +10,7 @@ would, and its clock by one that only `sleep` and a slow read move.
 """
 
 import ast
+import http.client
 import io
 import json
 import os
@@ -72,14 +73,19 @@ class Desktop:
     """Answers the POST, then each read with the next of `reads`, the last
     one repeating."""
 
-    def __init__(self, clock, reads, slow=0):
+    def __init__(self, clock, reads, slow=0, post=None):
         self.clock, self.reads, self.slow = clock, list(reads), slow
+        self.post = post
         self.requests = []
+        self.timeouts = []
 
     def open(self, req, timeout=None):
         self.requests.append(req)
+        self.timeouts.append((req.get_method(), timeout))
         if req.get_method() == "POST":
-            return Answer(json.dumps(
+            if isinstance(self.post, BaseException):
+                raise self.post
+            return Answer(self.post or json.dumps(
                 {"chatID": CHAT, "pendingMessageID": PENDING}).encode())
         if self.slow:
             self.clock.sleep(min(self.slow, timeout))
@@ -92,10 +98,10 @@ class Desktop:
 
 
 class SendReportsWhatBecameOfTheMessage(unittest.TestCase):
-    def send(self, *reads, slow=0):
+    def send(self, *reads, slow=0, post=None):
         body = _load()
         clock = Clock()
-        desktop = Desktop(clock, reads or [message()], slow)
+        desktop = self.desktop = Desktop(clock, reads or [message()], slow, post)
         body["time"] = clock
         body["_build_opener"] = lambda: desktop
         out = body["main"]({
@@ -105,7 +111,11 @@ class SendReportsWhatBecameOfTheMessage(unittest.TestCase):
         }, None)["output"]
         methods = [r.get_method() for r in desktop.requests]
         self.assertEqual(methods.count("POST"), 1, methods)
-        self.assertEqual(methods[0], "POST")
+        self.assertEqual(desktop.timeouts[0], ("POST", 20))
+        for method, timeout in desktop.timeouts[1:]:
+            self.assertEqual(method, "GET")
+            self.assertGreater(timeout, 0)
+            self.assertLessEqual(timeout, 5)
         for r in desktop.requests:
             self.assertIn(r.full_url, (SEND_URL, READ_URL))
             self.assertEqual(r.get_header("Authorization"), "Bearer unit-token")
@@ -158,12 +168,35 @@ class SendReportsWhatBecameOfTheMessage(unittest.TestCase):
         self.assertNotIn("messageId", out)
         self.assertEqual(self.reads, 1)
 
-    def test_a_retriable_failure_is_failed_and_says_so(self):
+    def test_a_retriable_failure_is_read_to_the_end_of_the_wait(self):
         out = self.send(message("PENDING"),
                         message("FAIL_RETRIABLE", reason="no_connection"))
         self.assertEqual(out["status"], "failed")
         self.assertIn("no_connection", out["detail"])
-        self.assertIn("retried", out["detail"])
+        self.assertIn("check the chat before", out["detail"])
+        self.assertGreater(self.elapsed, 15)
+
+    def test_a_retriable_failure_that_goes_through_is_delivered(self):
+        out = self.send(message("FAIL_RETRIABLE", reason="no_connection"),
+                        message("SUCCESS", "$final", deliveredToUsers=["@a:x"]))
+        self.assertEqual(out["status"], "delivered")
+        self.assertNotIn("detail", out)
+
+    def test_an_unreadable_answer_to_the_send_says_it_may_have_gone_out(self):
+        for post in (b"not json", b"\xff\xfe", b"[1]", b"{}",
+                     ConnectionResetError(), http.client.IncompleteRead(b"{")):
+            with self.subTest(post=post):
+                with self.assertRaises(RuntimeError) as raised:
+                    self.send(post=post)
+                self.assertIn("Check the chat before sending it again",
+                              str(raised.exception))
+                self.assertEqual(len(self.desktop.requests), 1)
+
+    def test_the_opener_follows_no_redirect(self):
+        body = _load()
+        opener = body["_build_opener"]()
+        self.assertTrue(any(isinstance(h, body["_NoRedirect"])
+                            for h in opener.handlers))
 
     def test_still_pending_at_the_end_of_the_wait(self):
         for read in (message("PENDING"), message(), message("SOMETHING_NEW")):

@@ -1515,9 +1515,12 @@ answers a `status` from its `sendStatus`:
 A sent message is read for a few more seconds in case a delivery is reported;
 many networks report none. `messageId` is there once the message is sent or
 delivered and Beeper has given it an id of its own. A `pending` message may
-still arrive, so it is not to be sent again. Nothing that happens after the
-send fails the call. It writes no record: the message reaches the `message`
-mirror when the sync next reads its chat.
+still arrive, so it is not to be sent again. A `FAIL_RETRIABLE` is read again
+until the wait ends, in case Beeper gets it through. Nothing that happens after
+Beeper accepts the send fails the call. A send whose answer was lost or
+unreadable does fail it, and says the message may have gone out. It writes no
+record: the message reaches the `message` mirror when the sync next reads its
+chat.
 
 ## Slack
 

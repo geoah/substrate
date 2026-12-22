@@ -4171,7 +4171,8 @@ data:
     the chat is bridged to, optionally as a reply to one message in it. Waits
     up to about 20 seconds for the network and returns whether the message
     was delivered, sent, still pending or failed. A pending message may still
-    arrive: do not send it again.
+    arrive: do not send it again. If this call times out, the message may have
+    gone out: check the chat first.
   runtime: python
   # The POST may take 20 s and the read-back another 20 s after it.
   timeout: PT60S
@@ -4272,6 +4273,10 @@ data:
                    "FAIL_PERMANENT": "failpermanent"}
     UNCONFIRMED = ("Beeper accepted the message and it may still arrive, so don't "
                    "send it again. Check the chat to see what became of it.")
+    # The request went out and its answer was lost or can't be read.
+    MAYBE_SENT = ("Beeper Desktop's answer to the send couldn't be read, so the "
+                  "message may or may not have been sent. Check the chat before "
+                  "sending it again.")
 
 
     def _with_detail(sentence, detail=""):
@@ -4421,21 +4426,25 @@ data:
 
 
     def _outcome(message, pending):
-        """(status, messageId, detail) one read of the sent message supports."""
+        """(status, messageId, detail) one read of the sent message supports,
+        and whether a later read can still change it."""
         send = message.get("sendStatus") or {}
         state = SEND_STATUS.get(send.get("status"))
         if state in ("failretriable", "failpermanent"):
             why = " ".join(str(send.get("message") or send.get("reason")
                                or "Beeper gave no reason.").split())[:DETAIL_MAX]
             if state == "failretriable":
-                why += " (Beeper marks this failure as one that can be retried.)"
-            return "failed", "", why
+                why += (" Beeper marks this failure as one it can retry, so check "
+                        "the chat before sending the message again.")
+            return ("failed", "", why), state == "failretriable"
         if state != "success":
-            return "pending", "", UNCONFIRMED
+            return ("pending", "", UNCONFIRMED), True
         mid = str(message.get("id") or "")
         if mid == pending:
             mid = ""
-        return "delivered" if send.get("deliveredToUsers") else "sent", mid, ""
+        if send.get("deliveredToUsers"):
+            return ("delivered", mid, ""), False
+        return ("sent", mid, ""), True
 
 
     def _read_back(opener, url, token, pending):
@@ -4456,8 +4465,8 @@ data:
             attempt += 1
             try:
                 with opener.open(req, timeout=min(READ_TIMEOUT, left)) as resp:
-                    said = _outcome(json.loads(resp.read().decode("utf-8")),
-                                    pending)
+                    said, may_change = _outcome(
+                        json.loads(resp.read().decode("utf-8")), pending)
             except urllib.error.HTTPError as e:
                 # A 404 can be a message Beeper has not stored yet. Any other
                 # refusal, a redirect included, will not change by asking again.
@@ -4466,7 +4475,7 @@ data:
                 continue
             except Exception:
                 continue
-            if said[0] in ("delivered", "failed"):
+            if not may_change:
                 return said
             if said[0] == "sent" and not sent:
                 sent = True
@@ -4542,6 +4551,10 @@ data:
                 said, "HTTP %d %s" % (e.code, detail))) from e
         except (urllib.error.URLError, TimeoutError) as e:
             raise RuntimeError(_with_detail(_unsent(e, base), str(e))) from e
+        except Exception as e:
+            raise RuntimeError(_with_detail(MAYBE_SENT, type(e).__name__)) from e
+        if not isinstance(body, dict):
+            body = {}
         pending = str(body.get("pendingMessageID") or "")
         if not pending:
             raise RuntimeError("Beeper Desktop accepted the request but didn't say "
