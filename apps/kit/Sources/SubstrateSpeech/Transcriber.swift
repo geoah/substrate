@@ -14,6 +14,12 @@ public struct SpeechConfiguration: Sendable {
     public var keys: SpeechKeys?
     /// The signed-in substrate, or nil while signed out.
     public var substrate: @Sendable () async -> SubstrateClient?
+    /// Why the microphone is not this app's to listen with now, in a
+    /// sentence; nil where it is free. Asked at each start. For an app that
+    /// also records on its own (a meeting): it has one audio session, so
+    /// whatever starts to listen takes the microphone from the recording,
+    /// and whatever stops ends the session for both.
+    public var microphoneTaken: (@MainActor @Sendable () -> String?)?
 
     public init(
         appName: String, settings: @escaping @Sendable () -> SpeechSettings, keys: SpeechKeys?,
@@ -106,6 +112,10 @@ public final class Transcriber {
         finalized = ""
         volatile = ""
         recording = nil
+        if let why = configuration.microphoneTaken?() {
+            problem = why
+            return
+        }
         state = .preparing("Starting…")
         let wanted = localeID.map(Locale.init(identifier:)) ?? Locale.current
         do {
@@ -288,8 +298,11 @@ public final class Transcriber {
         return text
     }
 
-    /// Stops without waiting for the last words.
+    /// Stops without waiting for the last words. One that is not listening
+    /// is left alone: the app's audio session is then somebody else's, and
+    /// not this one's to end.
     public func cancel() {
+        guard state != .idle else { return }
         generation += 1
         wordsDone()
         Task {

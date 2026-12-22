@@ -48,11 +48,16 @@ public final class ChatHost {
         /// rewritten here. Nil in Substrate Chat, whose manifest is
         /// `ChatManifest.manifest`.
         public var manifest: AppManifest?
+        /// Why the chat may not listen now
+        /// (`SpeechConfiguration.microphoneTaken`): the word of an app that
+        /// records on its own.
+        public var microphoneTaken: (@MainActor @Sendable () -> String?)?
 
         public init(
             sessions: SessionStore, transport: any HTTPTransport, folders: any AppFolders, preferences: any PreferenceStore,
             notifications: (any Notifications)? = nil, background: (any BackgroundWork)? = nil, push: PushRegistrar? = nil,
-            connectivity: (any Connectivity)? = nil, manifest: AppManifest? = nil
+            connectivity: (any Connectivity)? = nil, manifest: AppManifest? = nil,
+            microphoneTaken: (@MainActor @Sendable () -> String?)? = nil
         ) {
             self.sessions = sessions
             self.transport = transport
@@ -63,6 +68,7 @@ public final class ChatHost {
             self.push = push
             self.connectivity = connectivity
             self.manifest = manifest
+            self.microphoneTaken = microphoneTaken
         }
     }
 
@@ -109,7 +115,9 @@ public final class ChatHost {
         let store = parts.sessions
         sessions = store
         stored = store.load() != nil
-        speech = .app((parts.manifest ?? ChatManifest.manifest).appName, sessions: store)
+        var speech = SpeechConfiguration.app((parts.manifest ?? ChatManifest.manifest).appName, sessions: store)
+        speech.microphoneTaken = parts.microphoneTaken
+        self.speech = speech
         let transport = parts.transport
         let folders = parts.folders
         // No `environment.folder`: the link has one, and Chat's folder is the
@@ -142,6 +150,7 @@ public final class ChatHost {
                 signOut: "\(device.capitalizedFirst) forgets its saved chats. Your chats stay on the server."),
             offers: [.review, .signInAgain, .openFix])
         model = PresentationModel(link, environment: environment)
+        liveVoice.microphoneTaken = parts.microphoneTaken
         liveVoice.onTranscriptChange = { [weak self] thread in
             self?.send(.reloadRows(thread: thread))
         }
@@ -185,6 +194,16 @@ public final class ChatHost {
     /// One conversation's screen, by its key.
     public func conversation(_ key: ChildKey) -> ConversationScreen? {
         model.part(at: Link.appPath + [key])
+    }
+
+    /// Live Voice is in this conversation. One that has no thread yet is
+    /// known by its agent.
+    func liveVoiceActive(in screen: ConversationScreen) -> Bool {
+        guard liveVoice.active else { return false }
+        if let thread = screen.thread {
+            return liveVoice.threadId == thread || liveVoice.boundThreadId == thread
+        }
+        return liveVoice.boundThreadId == nil && liveVoice.agent == screen.agent
     }
 
     public func send(_ command: ChatApp.Command) {

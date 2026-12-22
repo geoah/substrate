@@ -88,6 +88,9 @@ public final class LiveVoiceSession {
     public private(set) var notice: String?
     /// The chat reads the saved rows on each commit and once more on disconnect.
     @ObservationIgnored public var onTranscriptChange: ((String) -> Void)?
+    /// Why the microphone is not this app's to listen with now, in a sentence
+    /// (`SpeechConfiguration.microphoneTaken`), asked at each start.
+    @ObservationIgnored public var microphoneTaken: (@MainActor @Sendable () -> String?)?
     private var finishing = false
     public var canSendText: Bool { active && !finishing && !sessionId.isEmpty && phase != .connecting }
     public private(set) var activeTools: [LiveVoiceTool] = []
@@ -136,6 +139,11 @@ public final class LiveVoiceSession {
         timezone: String = TimeZone.current.identifier
     ) async {
         stop()
+        if let why = microphoneTaken?() {
+            phase = .error
+            errorMessage = why
+            return
+        }
         let attempt = generation
         phase = .connecting
         errorMessage = nil

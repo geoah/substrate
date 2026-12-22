@@ -23,7 +23,8 @@ import SwiftUI
 /// the root reads it again. What it keeps on the device (the transcripts it
 /// read, drafts) is in a folder of the app's own, never Substrate Chat's.
 /// It asks for no notifications, no background runs and no pushes: those
-/// are the app's.
+/// are the app's. Live Voice ends with the last view of its conversation and
+/// when the app leaves the screen, also in an app that runs on behind it.
 @MainActor
 @Observable
 public final class ChatSessions {
@@ -37,26 +38,46 @@ public final class ChatSessions {
         /// The folder in Application Support the chat keeps its saved
         /// copies in: one of the app's own, such as "SubstrateToday/Chat".
         public var folder: String
+        /// For an app that records on its own: why the chat may not listen
+        /// now, in a sentence, and nil where it may. Voice typing and Live
+        /// Voice ask it before they take the microphone, and the composer
+        /// says the sentence.
+        public var microphoneTaken: (@MainActor @Sendable () -> String?)?
 
-        public init(manifest: AppManifest, sessions: SessionStore, folder: String) {
+        public init(
+            manifest: AppManifest, sessions: SessionStore, folder: String,
+            microphoneTaken: (@MainActor @Sendable () -> String?)? = nil
+        ) {
             self.manifest = manifest
             self.sessions = sessions
             self.folder = folder
+            self.microphoneTaken = microphoneTaken
         }
     }
 
-    let host: ChatHost
+    /// How long Live Voice waits for its conversation to be shown again,
+    /// once its last view has gone.
+    static let parting: Duration = .seconds(1)
 
-    public init(_ configuration: Configuration) {
+    let host: ChatHost
+    /// The wait before Live Voice ends with its conversation's view.
+    @ObservationIgnored private var leaving: Task<Void, Never>?
+
+    init(host: ChatHost) {
+        self.host = host
+    }
+
+    public convenience init(_ configuration: Configuration) {
         ChatManifest.runs(in: configuration.manifest.appName)
-        host = ChatHost(
+        let host = ChatHost(
             ChatHost.Parts(
                 sessions: configuration.sessions, transport: URLSessionTransport.shared, folders: ApplicationFolders(name: configuration.folder),
                 // The owner's choices for the chat are kept apart from the
                 // app's own defaults, under the folder's name.
                 preferences: DefaultsPreferenceStore(
                     defaults: UserDefaults(suiteName: configuration.folder.replacingOccurrences(of: "/", with: ".")) ?? .standard),
-                manifest: configuration.manifest))
+                manifest: configuration.manifest, microphoneTaken: configuration.microphoneTaken))
+        self.init(host: host)
     }
 
     /// The app signed in, signed out or changed its access: the session is
@@ -68,10 +89,35 @@ public final class ChatSessions {
     }
 
     /// The app came to the front or left it: the chat's watch and its
-    /// streams follow.
+    /// streams follow. In the background Live Voice ends. An app that may
+    /// play or record there would run on with an open microphone, and with
+    /// nothing on the screen that says so. On the way there it goes on: the
+    /// question for the microphone alone takes an app out of the front.
     public func phase(_ phase: AppPhase) {
+        if phase == .background, host.liveVoice.active { host.liveVoice.stop() }
         host.send(.phase(phase))
         if phase == .active { host.model.send(.refresh(force: false)) }
+    }
+
+    /// A view of a conversation left the screen. Live Voice ends with the
+    /// last one that shows its conversation, which had the only button that
+    /// ends it. A moment later, not at once: a sheet that becomes a column as
+    /// its window grows is one view gone and another made.
+    func left(after moment: Duration = parting) {
+        guard host.liveVoice.active else { return }
+        leaving?.cancel()
+        leaving = Task { [weak self] in
+            try? await Task.sleep(for: moment)
+            guard !Task.isCancelled, let self, !self.showsLiveVoice else { return }
+            self.host.liveVoice.stop()
+        }
+    }
+
+    /// A view on the screen shows the conversation Live Voice is in.
+    private var showsLiveVoice: Bool {
+        host.chats?.scenes.values.contains { scene in
+            scene.current.flatMap { host.conversation($0) }.map { host.liveVoiceActive(in: $0) } ?? false
+        } ?? false
     }
 }
 
@@ -211,6 +257,7 @@ public struct ChatSessionView: View {
         .onDisappear {
             finding?.cancel()
             host.send(.sceneGone(scene: scene))
+            sessions.left()
         }
         .onChange(of: phase, initial: true) { _, phase in
             host.send(.sceneActive(scene: scene, active: phase == .active))

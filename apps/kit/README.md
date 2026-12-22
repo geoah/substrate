@@ -149,6 +149,16 @@ ChatSessionView(chat, thread: kept, agent: moss, name: task.name, message: typed
   typing: the app's Info.plist needs `NSMicrophoneUsageDescription` and
   `NSSpeechRecognitionUsageDescription`, and a sandboxed Mac app the
   `com.apple.security.device.audio-input` entitlement.
+- **Live Voice ends with its conversation's last view**, a second after it
+  has gone, so a view made anew keeps it. It also ends when the app calls
+  `phase(.background)`. An app that may record or play audio in the
+  background would otherwise listen on with nothing on the screen that says
+  so or ends it.
+- **`microphoneTaken` is for an app that records on its own**, such as a
+  meeting. An iPhone app has one audio session, so a chat that starts to
+  listen takes the microphone from the recording. Voice typing and Live
+  Voice ask this first: a sentence stops them and is what the composer says
+  ("The microphone is recording your meeting."), nil lets them start.
 - **No notifications, background runs or pushes**: those stay the app's.
 
 It is Chat's whole root underneath, the chat list included: the list is
