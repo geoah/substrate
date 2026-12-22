@@ -131,9 +131,11 @@ struct UnfinishedTurns {
     /// work goes on from, written at `wrote`. The rig's clock stands at
     /// 09:00 on 3 November.
     /// `wait` is what the provider asked for, `job` when a job of the chat
-    /// ended since.
-    private func goesOn(_ status: String, _ cause: String, settled: String, wrote: String, wait: Int = 0, job: String? = nil) -> ChatRig {
-        let thread = thread(status, cause, settled: settled, wait: wait)
+    /// ended since, `paused` until when that run waits at a spend cap.
+    private func goesOn(
+        _ status: String, _ cause: String, settled: String, wrote: String, wait: Int = 0, job: String? = nil, paused: String? = nil
+    ) -> ChatRig {
+        let thread = thread(status, cause, settled: settled, wait: wait, paused: paused)
         let row = #"{"event":"workContinued","reason":"\#(cause)","next":"Do the open steps of the plan.","openSteps":2}"#
         let rows = page(
             [
@@ -148,11 +150,12 @@ struct UnfinishedTurns {
     }
 
     /// That chat's thread, as its row says it settled.
-    private func thread(_ status: String, _ cause: String, settled: String, wait: Int = 0) -> String {
-        ended("t1", "Reading list", status)
+    private func thread(_ status: String, _ cause: String, settled: String, wait: Int = 0, paused: String? = nil) -> String {
+        let held = paused.map { #","paused":{"limitKind":"agent_cap","retryAt":"\#($0)","reason":"spend cap reached"}"# } ?? ""
+        return ended("t1", "Reading list", status)
             .replacingOccurrences(
                 of: #""finishedAt":"2026-10-31T10:00:05Z""#,
-                with: #""finishedAt":"\#(settled)","cause":"\#(cause)","retryAfter":\#(wait)"#)
+                with: #""finishedAt":"\#(settled)","cause":"\#(cause)","retryAfter":\#(wait)\#(held)"#)
     }
 
     /// The chat on screen, and the words of its system turn.
@@ -274,6 +277,47 @@ struct UnfinishedTurns {
         #expect(await rig.strip(key) == nil)
         #expect(await rig.card(key) == nil)
         #expect(rig.server.count("/stop") == 2)
+    }
+
+    @Test func aChatWhoseNextRunWaitsAtASpendCapSaysSoAndCanBeStopped() async throws {
+        for (status, cause) in [("overbudget", "turn_limit"), ("stopped", "shutdown"), ("ok", "")] {
+            let rig = goesOn(
+                status, cause, settled: "2026-11-03T08:59:00Z", wrote: "2026-11-03T08:59:00.000001Z", paused: "2026-11-03T09:20:00Z")
+            let key = try await opened(rig)
+            @Sendable func note() async -> String? { await rig.card(key)?.note?.replacingOccurrences(of: "\u{202F}", with: " ") }
+            let waits =
+                "Helper has reached its daily spend cap. Helper goes on by itself around 9:20 AM, or a few minutes after you raise the cap."
+            #expect(await rig.card(key)?.sentence == "This chat is paused.", "\(status)")
+            #expect(await note() == waits, "\(status)")
+            #expect(await rig.card(key)?.button?.title == "Change the Cap", "\(status)")
+            #expect(await rig.card(key)?.resume == nil, "\(status)")
+            let screen = try #require(await rig.conversation(key))
+            #expect(screen.stops && !screen.streaming && screen.composer.canSend, "\(status)")
+            #expect(await rig.harness.presentation.stoppable == [key], "\(status)")
+            let rows = await rig.harness.presentation.list.sections.flatMap(\.rows)
+            #expect(rows.map(\.unfinished) == [ThreadRow.Unfinished(tone: .warn, words: "Paused")], "\(status)")
+
+            // It is not given up after the minutes that a run gets which is
+            // due, and its words follow the time.
+            try await rig.harness.until(advancing: 60) { _ in await note() != waits }
+            #expect(rig.clock.now >= Timestamp.parse("2026-11-03T09:20:00Z")!, "\(status)")
+            #expect(await rig.card(key)?.sentence == "This chat is paused.", "\(status)")
+            #expect(await note() == "Helper goes on by itself within a few minutes.", "\(status)")
+            #expect(await rig.card(key)?.button == nil, "\(status)")
+        }
+    }
+
+    @Test func aPausedChatIsNotTriedAgainWhenItsProvidersWaitIsOver() {
+        func facts(paused: Bool) -> ThreadFacts {
+            var properties: [String: JSONValue] = [
+                "status": .string("error"), "cause": .string("provider_rate_limited"), "retryAfter": .number(JSONNumber(60)),
+                "finishedAt": .string("2026-11-03T08:59:00Z"),
+            ]
+            if paused { properties["paused"] = .object(["limitKind": .string("repository_cap")]) }
+            return ThreadFacts(ChatThread(record: Record(id: "t1", kind: Kinds.thread, properties: properties)))
+        }
+        #expect(facts(paused: false).retryAt == Timestamp.parse("2026-11-03T09:00:00Z"))
+        #expect(facts(paused: true).retryAt == nil)
     }
 
     /// The next run can start while the stop is on its way: an attach would

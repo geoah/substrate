@@ -1128,9 +1128,10 @@ asked for. The sweep starts none earlier, and none more than an hour later.
 Past that, and where a provider asks for an hour or more, the thread waits
 for its person.
 
-A next run can fail to start, at the spend cap for one, and nothing is
-written then. A client counts on it until five minutes after it was due, and
-shows an unfinished run with **Continue** from then on. Until then it offers
+A next run that meets a spend limit [waits](#a-chat-that-waits-at-a-spend-limit),
+and the thread says so. One that fails to start for another reason writes
+nothing: a client counts on it until five minutes after it was due, and shows
+an unfinished run with **Continue** from then on. Until then it offers
 **Stop**, as it does while a run streams.
 
 Work goes on only where all of this holds:
@@ -1150,6 +1151,41 @@ second crash in a row. A stop, a message the last run never read, the resume bud
 the [spend cap](#the-daily-spend-cap) hold as for any resume. A stop between
 two runs settles the thread again, `stopped`, and no run starts. The person's
 next message or [Continue](#continue) starts the count again.
+
+### A chat that waits at a spend limit
+
+Nobody waits for the answer of a run that starts by itself: work that goes
+on, a decision, a job's end, or a message sent while the last turn ran. Where
+the [spend cap](#the-daily-spend-cap) or the operator's
+[allowance](#providers) refuses such a run, its thread says which limit it
+waits at
+([decision 0349](decisions/0349-a-spend-cap-counts-each-hours-cost-and-a-run-it-refuses-waits-on-its-thread.md),
+agents revision 21):
+
+```json
+{
+  "status": "overbudget",
+  "cause": "turn_limit",
+  "paused": {
+    "limitKind": "agent_cap",
+    "retryAt": "2026-12-22T17:00:00Z",
+    "reason": "spend cap reached: …"
+  }
+}
+```
+
+`limitKind` and `retryAt` are those of a
+[refused message](api.md#spend-limit-errors), and `reason` is its words, for
+the details. `retryAt` holds while nothing else is spent, so say "around". It
+is absent where waiting ends nothing, as at a cap of 0. `status` and `cause`
+are still the last run's.
+
+The server starts the run once the limit lets it, at the next sweep, within
+two minutes, and however long that takes. So a raised cap needs no message.
+The thread's next `status` drops `paused`: a run, a person's message or a
+stop writes it. So does a run that is refused for another reason, such as an
+agent that is gone. Show why the chat waits and when it goes on, and offer
+**Stop**, but no **Continue**: the same limit refuses it.
 
 A run whose work goes on keeps its tools to the end, since nobody waits for
 its closing answer. It ends with a quarter of its time left, two minutes at
@@ -2151,9 +2187,13 @@ kind is internal and a [control kind](auth.md#roles): a glob in an agent's
 or a function's `writes` never reaches it, so an agent that writes `*`
 cannot raise its own cap, and of the shipped roles only `admin` writes it.
 
-Spend is what the threads recorded: the `costUSD` of every root thread whose
-`finishedAt` falls inside the window, times 100, plus what runs still going
-have spent so far. A root thread's cost includes its sub-agents', so a run
+Spend is what the threads recorded, by the clock hour
+([decision 0349](decisions/0349-a-spend-cap-counts-each-hours-cost-and-a-run-it-refuses-waits-on-its-thread.md)).
+A root thread's `hourlyCost` holds what each hour added to its `costUSD`, and
+a cap adds up the hours of every root thread, times 100, plus what runs still
+going have spent so far. An hour counts until the whole of it is a day old,
+so a cent counts for 24 to 25 hours. A continued chat costs a cap what its
+new turns cost. A root thread's cost includes its sub-agents', so a run
 counts against the cap of the agent that started it; a sub-agent's own cap is
 not enforced. A model the provider row has no price for counts 0. Since
 [decision 0181](decisions/0181-a-cached-prompt-token-is-priced-at-its-cache-rate.md)
@@ -2162,14 +2202,15 @@ upgrade keeps the cost it recorded, and the cap moves in a direction that
 depends on the wire. On the `openai` wire the old stamp charged a cache read
 at the full input rate, so a cap sized against it is looser afterwards. On
 the `anthropic` wire the old stamp charged cache reads and writes nothing, so
-a run costs more afterwards and an unchanged cap holds agents sooner. A continued
-chat counts its whole thread once its last turn finishes in the window. A run
+a run costs more afterwards and an unchanged cap holds agents sooner. A
+thread from before `hourlyCost` (llm 24) counts its whole cost when it last
+finished, until its next cost is written. A run
 that ends without its thread settling (a stop, a failed write, a panic, a
 thread deleted under it) keeps what it charged counted for the window, because
 no thread row carries it. That part lives in the server's memory and does not
 survive a restart. A deleted thread stays tombstoned, and garbage collection
-leaves it, until its last settle leaves the window, because its row is what
-the spend counts.
+leaves it, until its last hour of spend leaves the window, because its row is
+what the spend counts.
 
 At a cap, nothing new starts. A trigger of that agent is **held**: the
 dispatcher does not claim the delivery, so the cursor or the schedule's fire
@@ -2178,6 +2219,9 @@ state stays where it is, no run row and no parked failure are written, and
 (`substratectl trigger status` prints it in its `HELD` column). An accepted
 webhook request stays pending. A chat, a direct call, and a hand's wake, run or
 retry are refused with `403` and the same text, before a thread opens. The
+refusal names [which cap, and when a run may start](api.md#spend-limit-errors).
+A chat's run that starts by itself
+[waits on its thread](#a-chat-that-waits-at-a-spend-limit). The
 next dispatcher pass after the window's spend falls under the cap, or after the
 cap is raised, delivers what was held; a hand's entry reads a raised cap at
 once. A function whose body runs an agent meets the refusal as an error inside

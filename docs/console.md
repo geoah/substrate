@@ -1110,6 +1110,16 @@ opens the agent's panel as a sheet.
   and both leave anything you were typing in the box. A chat from before
   runs had causes says what its status alone tells. The chats column marks
   such a chat **Didn't finish**, **Stopped** or **Failed**.
+- **A chat at its spend cap says when it can go on.** A message sent at a
+  [daily cap](agents.md#the-daily-spend-cap) comes back to the box with a
+  note: "Moss has reached its daily spend cap. It can run again from 17:00,
+  or as soon as you raise the cap." Work that was to go on by itself waits:
+  "This chat is paused. Moss has reached its daily spend cap. Moss goes on by
+  itself around 17:00, or a few minutes after you raise the cap." Both have
+  **Change the cap**, which opens the agent's page, or Settings for the cap
+  that all agents share. The chats column marks a waiting chat **Paused**,
+  and **Stop** ends the wait
+  ([waiting at a limit](agents.md#a-chat-that-waits-at-a-spend-limit)).
 - **Long work goes on by itself.** Where the agent's plan has steps left when
   a run ends, a line in the chat says so ("This run reached its limit. Moss
   goes on by itself with 3 steps left.") and the next run streams under it.
