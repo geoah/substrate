@@ -456,10 +456,13 @@ failed or interrupted check requires fresh verification. When a check
 fails, read its output, make a targeted edit and repeat the check.
 Approval cards for publishing use the worker's context-bounded patch, including
 file modes and quoted source lines. The worker recomputes it and refuses
-a mismatch. The broker checks the exact base commit before updating a
-branch or opening a PR. Even a fast-forward requires a fresh checkout,
-tests and approval. GitHub can move between requests. If it does, inspect
-the task branch and PR before proceeding.
+a mismatch. Before it updates a branch or opens a PR, the broker checks that
+the base branch still has the commit the draft was tested on. The branch may
+have moved on since the check, as a busy one does while a request waits for
+its approval. The PR starts at the tested commit. GitHub shows a conflict
+there, and its checks run on the merge with the newer base. A rewritten base
+branch needs a fresh checkout, tests and approval. The task branch can move
+between two requests. If it does, inspect it and the PR before proceeding.
 
 On a worktree with `fetchBeforeOpen`, `workspace_open` needs only `goal`
 and `criteria`, so no status or preflight call has to come first. An
@@ -503,9 +506,10 @@ the skill files. `workspace_status` names the root guide in `guide`, and a
 `workspace_edit` answer lists in `guides` the nested guides that cover the
 edited file, when there are any.
 
-On a worktree with `fetchBeforeOpen`, keep the same task if the base
-advances. Read `workspace_status`, then call `workspace_edit` with only
-`task`, `revision` and `refreshBase` set to the SHA returned by
+A base that only moved on needs nothing. When the PR conflicts with it, or
+the change needs what landed there, keep the same task on a worktree with
+`fetchBeforeOpen`. Read `workspace_status`, then call `workspace_edit` with
+only `task`, `revision` and `refreshBase` set to the SHA returned by
 `workspace_preflight`. Resolve any pending publication first. The worker
 stages a second checkout, carries over edits where upstream is unchanged,
 and skips changes already applied upstream. If staging fails, the original
@@ -777,8 +781,8 @@ the server publishes the verified delta. The guest has no GitHub token.
 A positive `maxExecutions` caps command attempts per draft, including
 interrupted commands. Checks have a separate limit. After a restart, read
 `workspace_status` before retrying. An interrupted command requires a new
-check. If the base moved, preserve the patch and test it on a fresh base
-before seeking approval again. If publication was already dispatched, use
+check. If the base was rewritten, preserve the patch and test it on a fresh
+base before seeking approval again. If publication was already dispatched, use
 `workspace_ci` to reconcile the original pull request first.
 
 With `threadIdle: true`, new drafts expire after `draftHours` of

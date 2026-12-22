@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -56,7 +57,8 @@ func TestWorktreeRecoveryBeforeAndAfterDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := workspaceArgs{Task: cp.Task, Revision: cp.Revision, Review: raw.(map[string]any)["chunk"].(string), Title: "Update notes", Body: "Checked"}
-	if _, err = f.call(scope, "workspace_publish", a); err != nil {
+	first, err := f.call(scope, "workspace_publish", a)
+	if err != nil {
 		t.Fatal(err)
 	}
 	f.restart()
@@ -65,7 +67,13 @@ func TestWorktreeRecoveryBeforeAndAfterDispatch(t *testing.T) {
 	if _, err = f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: "README.md", Content: strPtr("other")}); err == nil {
 		t.Fatal("ambiguous publish unlocked")
 	}
+	// The base may move on meanwhile: the same request goes out again as it was.
 	runTestGit(t, f.remote, "commit", "--allow-empty", "-m", "Advance during publication")
+	if again, err := f.call(scope, "workspace_publish", a); err != nil || !reflect.DeepEqual(again, first) {
+		t.Fatalf("the pending publication became %+v, %v", again, err)
+	}
+	runTestGit(t, f.remote, "reset", "--hard", "HEAD~1")
+	runTestGit(t, f.remote, "commit", "--amend", "--allow-empty", "-m", "Rewritten during publication")
 	if _, err = f.call(scope, "workspace_publish", a); err == nil || !strings.Contains(err.Error(), "workspace_ci") {
 		t.Fatalf("re-issued stale dispatch: %v", err)
 	}
@@ -94,7 +102,8 @@ func TestWorktreeRecoveryBeforeAndAfterDispatch(t *testing.T) {
 	}
 }
 
-func TestWorktreeMovedBaseStopsBeforePublishing(t *testing.T) {
+// A busy base branch moves on between the check, the request and its approval.
+func TestWorktreePublishesATestedDraftWhenItsBaseMovedOn(t *testing.T) {
 	f := newWorktreeFixture(t, true, ".")
 	scope := strings.Repeat("c", 64)
 	cp := f.edit(scope, f.open(scope), "README.md", "pending\n")
@@ -105,8 +114,34 @@ func TestWorktreeMovedBaseStopsBeforePublishing(t *testing.T) {
 		t.Fatal(err)
 	}
 	args.Review = diff.(map[string]any)["chunk"].(string)
-	runTestGit(t, f.remote, "commit", "--allow-empty", "-m", "New base")
-	if _, err = f.call(scope, "workspace_publish", args); err == nil || !strings.Contains(err.Error(), "base changed") {
+	runTestGit(t, f.remote, "commit", "--allow-empty", "-m", "One")
+	runTestGit(t, f.remote, "commit", "--allow-empty", "-m", "Two")
+	raw, err := f.call(scope, "workspace_publish", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delta := raw.(mcp.LargeResult).Value.(map[string]any)["githubDelta"].(agentgithub.Delta)
+	if delta.SHA != f.baseSHA || !delta.Verified || delta.Revision != cp.Revision || delta.BaseUpdate != nil || string(delta.Changed["README.md"].Data) != "pending\n" {
+		t.Fatalf("the draft was submitted as %+v", delta)
+	}
+	if w, err := f.store.load(scope); err != nil || w.PublishIntent == "" || w.PublishAttempts != 1 || w.Revision != cp.Revision {
+		t.Fatalf("wrong checkpoint %+v, %v", w.checkpoint, err)
+	}
+}
+
+func TestWorktreeRewrittenBaseStopsBeforePublishing(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	scope := strings.Repeat("c", 64)
+	cp := f.edit(scope, f.open(scope), "README.md", "pending\n")
+	cp = f.check(scope, cp)
+	args := workspaceArgs{Task: cp.Task, Revision: cp.Revision, Title: "Edit", Body: "Checked"}
+	diff, err := f.call(scope, "workspace_diff", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args.Review = diff.(map[string]any)["chunk"].(string)
+	runTestGit(t, f.remote, "commit", "--amend", "--allow-empty", "-m", "Rewritten")
+	if _, err = f.call(scope, "workspace_publish", args); err == nil || !strings.Contains(err.Error(), "rewritten since testing") {
 		t.Fatalf("accepted old review: %v", err)
 	}
 	f.restart()

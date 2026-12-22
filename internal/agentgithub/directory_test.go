@@ -261,12 +261,14 @@ func TestDeltaAndPublishDirectoryDelta(t *testing.T) {
 	blobEntry := func(name string, f File) entry {
 		return entry{Path: name, Type: "blob", Mode: f.mode(), SHA: hex.EncodeToString(objectID("blob", f.Data)), Size: new(len(f.Data))}
 	}
-	liveBase := advancedBase
+	compared := map[string]any{"status": "diverged", "behind_by": 1}
 	a.after = afterRoot
 	a.fault = func(r *http.Request, key string) (int, any) {
 		switch key {
 		case "GET /git/ref/heads/main":
-			return 200, reference{Ref: "refs/heads/main", Object: object{SHA: liveBase, Type: "commit"}}
+			return 200, reference{Ref: "refs/heads/main", Object: object{SHA: advancedBase, Type: "commit"}}
+		case "GET /compare/" + baseSHA + "..." + advancedBase:
+			return 200, compared
 		case "GET /git/trees/" + rootSHA:
 			return 200, map[string]any{"sha": rootSHA, "tree": []entry{
 				blobEntry("README.md", a.files["README.md"]),
@@ -296,7 +298,7 @@ func TestDeltaAndPublishDirectoryDelta(t *testing.T) {
 			return 201, commit{SHA: headSHA, Tree: object{SHA: afterRootSHA}, Parents: []object{{SHA: baseSHA}}}
 		case "POST /pulls":
 			pr := a.pull("open")
-			pr.Base.SHA = liveBase
+			pr.Base.SHA = advancedBase
 			a.pulls = []pull{pr}
 			return 201, pr
 		}
@@ -310,9 +312,9 @@ func TestDeltaAndPublishDirectoryDelta(t *testing.T) {
 		t.Fatal("accepted wrong OriginalTreeSHA")
 	}
 	if _, err := c.PublishDirectoryDelta(t.Context(), dir, delta, wantReview, "change", "reviewed"); err == nil {
-		t.Fatal("accepted changed base branch")
+		t.Fatal("accepted a rewritten base branch")
 	}
-	liveBase = baseSHA
+	compared = map[string]any{"status": "ahead", "behind_by": 0}
 
 	pr, err := c.PublishDirectoryDelta(t.Context(), dir, delta, wantReview, "change", "reviewed")
 	if err != nil || pr.Number != 23 {
@@ -1140,6 +1142,8 @@ func TestUpdateReviewedBaseAndReconcile(t *testing.T) {
 	live := headSHA
 	parents := []object{{SHA: headSHA}, {SHA: baseSHA}}
 	diverged := true
+	// The base branch moves on again after the draft took it in.
+	newer, rewritten, meanwhile := strings.Repeat("6", 40), true, true
 	a.fault = func(r *http.Request, key string) (int, any) {
 		switch {
 		case key == "GET /pulls":
@@ -1148,7 +1152,11 @@ func TestUpdateReviewedBaseAndReconcile(t *testing.T) {
 			return 200, []pull{p}
 		case key == "GET /git/ref/heads/"+branch:
 			return 200, reference{Ref: "refs/heads/" + branch, Object: object{SHA: live, Type: "commit"}}
-		case key == "GET /compare/"+oldBase+"..."+baseSHA && diverged:
+		case key == "GET /git/ref/heads/main":
+			return 200, reference{Ref: "refs/heads/main", Object: object{SHA: newer, Type: "commit"}}
+		case key == "GET /compare/"+baseSHA+"..."+newer && !rewritten:
+			return 200, map[string]any{"status": "ahead", "behind_by": 0}
+		case key == "GET /compare/"+baseSHA+"..."+newer || key == "GET /compare/"+oldBase+"..."+baseSHA && diverged:
 			return 200, map[string]any{"status": "diverged", "behind_by": 1}
 		case key == "GET /compare/"+oldBase+"..."+headSHA || key == "GET /compare/"+oldBase+"..."+baseSHA:
 			return 200, map[string]any{"status": "ahead", "behind_by": 0}
@@ -1165,6 +1173,7 @@ func TestUpdateReviewedBaseAndReconcile(t *testing.T) {
 			return 201, object{SHA: tree}
 		case key == "POST /git/commits":
 			a.checkBody(r, map[string]any{"tree": tree, "message": "Resolve", "parents": []string{headSHA, baseSHA}})
+			rewritten = meanwhile
 			return 201, commit{SHA: newHead, Tree: object{SHA: tree}, Parents: parents}
 		case key == "PATCH /git/refs/heads/"+branch:
 			a.checkBody(r, map[string]any{"sha": newHead, "force": false})
@@ -1179,6 +1188,10 @@ func TestUpdateReviewedBaseAndReconcile(t *testing.T) {
 	if _, err = c.PublishDirectoryDelta(t.Context(), ".", delta, review, "Title", "Body"); err == nil {
 		t.Fatal("created a new PR from a base update")
 	}
+	if _, err = update(headSHA, review); err == nil || !strings.Contains(err.Error(), "base branch was rewritten") {
+		t.Fatalf("accepted a base branch without the tested commit: %v", err)
+	}
+	rewritten = false
 	if _, err = update(headSHA, review); err == nil {
 		t.Fatal("accepted rewritten base")
 	}
@@ -1192,13 +1205,17 @@ func TestUpdateReviewedBaseAndReconcile(t *testing.T) {
 	if a.counts["POST /git/commits"] != 0 {
 		t.Fatal("wrote before validating history")
 	}
+	if _, err = update(headSHA, review); err == nil || !strings.Contains(err.Error(), "base branch was rewritten") || live != headSHA {
+		t.Fatalf("the base was rewritten while the commit was made: %v", err)
+	}
+	rewritten, meanwhile = false, false
 	for range 2 {
 		got, err := update(headSHA, review)
 		if err != nil || got.Number != 23 || got.Commit != newHead {
 			t.Fatalf("update %+v %v", got, err)
 		}
 	}
-	if a.counts["PATCH /git/refs/heads/"+branch] != 1 || a.counts["POST /git/commits"] != 1 {
+	if a.counts["PATCH /git/refs/heads/"+branch] != 1 || a.counts["POST /git/commits"] != 2 {
 		t.Fatal("duplicate remote write")
 	}
 	if err = c.VerifyPublishedDelta(t.Context(), ".", delta, headSHA, newHead); err != nil {

@@ -170,7 +170,7 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	diffDesc, diffOpts := "Inspect the exact patch and base for a review. Page with nextOffset as offset.", "offset"
 	if cfg := s.config.Worktree; cfg != nil && cfg.FetchBeforeOpen {
 		editRequired, editOptional = current, editOptional+" path refreshBase keepBase"
-		editDesc += " If the base moved, pass task, revision and refreshBase alone with the exact SHA from workspace_preflight. Inspect conflicts via workspace_diff previous=true and workspace_read. Edit each conflicting path or pass path and keepBase=true to accept upstream. Check again and request fresh approval."
+		editDesc += " A base that only moved on needs nothing. On a conflict with it, pass task, revision and refreshBase alone with the exact SHA from workspace_preflight. Inspect conflicts via workspace_diff previous=true and workspace_read. Edit each conflicting path or pass path and keepBase=true to accept upstream. Check again and request fresh approval."
 		diffDesc += " While resolving conflicts, previous=true reads the old patch for comparison only."
 		diffOpts += " previous"
 	}
@@ -194,7 +194,7 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	add("workspace_diff", diffDesc, current, diffOpts, true)
 	if s.config.AllowPullRequests {
 		add("workspace_ci", "Read GitHub check runs (and reviews/comments with includeReviews=true) for this task's published branch and commit. Do not poll it: the answer of workspace_publish says whether the pull request is followed for you until it is merged or closed. Pass watch=true to follow it again, with on=all (the default), reviews, or ci to wait for the checks alone. A base that only moved on needs nothing. A conflict does.", current, "includeReviews watch on timeoutMinutes", true)
-		add("workspace_publish", "Open or update the task pull request from a verified task. The server attaches the exact diff to the approval. Reconcile uncertain publication with identical arguments.", current+" title body", "", false)
+		add("workspace_publish", "Open or update the task pull request from a verified task. Give the title the form that the repository's guide or latest commits have. The server attaches the exact diff to the approval. Reconcile uncertain publication with identical arguments.", current+" title body", "", false)
 		add("workspace_confirm", "Internal: record confirmed pull request commit after broker publication.", current+" pullRequest", "", false)
 	}
 	add("workspace_close", "Discard this task's private workspace, progress and artifacts. The remote pull request remains. Pass idleOnly=true to refuse if a command is running or publication has started.", current, "idleOnly", false)

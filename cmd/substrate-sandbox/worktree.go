@@ -323,6 +323,24 @@ func (s *workspaceStore) liveBase(ctx context.Context) (string, error) {
 	return s.resolveMirrorBaseSHA(ctx)
 }
 
+// baseHolds fetches the base branch and tells whether it still has the commit
+// that a draft was tested on. The branch may have moved on since.
+func (s *workspaceStore) baseHolds(ctx context.Context, sha string) (bool, error) {
+	head, err := s.liveBase(ctx)
+	if err != nil || head == sha {
+		return err == nil, err
+	}
+	err = gitCmd(ctx, nil, "--git-dir="+s.config.Worktree.Mirror, "merge-base", "--is-ancestor", sha, head).Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.New("cannot compare the draft's base with the base branch")
+	}
+	return true, nil
+}
+
 func (s *workspaceStore) worktreePreflight(ctx context.Context) (map[string]any, error) {
 	s.gitMu.Lock()
 	defer s.gitMu.Unlock()

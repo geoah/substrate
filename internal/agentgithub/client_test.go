@@ -390,23 +390,62 @@ func TestRejectsUntrustedConfiguration(t *testing.T) {
 	}
 }
 
-func TestPublishRequiresTestedBase(t *testing.T) {
+// The base branch may move on while a person reads the request. The pull request
+// starts at the tested commit all the same, unless the branch has lost it.
+func TestPublishNeedsTheTestedCommitOnTheBase(t *testing.T) {
 	t.Parallel()
-	for _, when := range []int{1, 2, 3} {
-		c, a := setup(t)
-		reads := 0
-		a.fault = func(_ *http.Request, key string) (int, any) {
-			if key == "GET /git/ref/heads/main" {
-				reads++
-				if reads >= when {
-					return 200, reference{Ref: "refs/heads/main", Object: object{SHA: strings.Repeat("3", 40), Type: "commit"}}
+	live := strings.Repeat("3", 40)
+	for status, behind := range map[string]int{"ahead": 0, "behind": 1, "diverged": 2} {
+		for _, when := range []int{1, 2, 3} {
+			c, a := setup(t)
+			reads := 0
+			a.fault = func(r *http.Request, key string) (int, any) {
+				switch key {
+				case "GET /git/ref/heads/main":
+					if reads++; reads >= when {
+						return 200, reference{Ref: "refs/heads/main", Object: object{SHA: live, Type: "commit"}}
+					}
+				case "GET /compare/" + baseSHA + "..." + live:
+					if r.URL.RawQuery != "per_page=1&page=2" {
+						t.Errorf("the comparison asks for %q and gets every changed file", r.URL.RawQuery)
+					}
+					return 200, map[string]any{"status": status, "behind_by": behind}
+				case "POST /pulls":
+					opened := a.pull("open")
+					opened.Base.SHA = live
+					a.pulls = []pull{opened}
+					return 201, opened
 				}
+				return -1, nil
 			}
-			return -1, nil
+			got, err := c.Publish(t.Context(), taskID, baseSHA, a.files, a.after, "change", "reviewed")
+			if status == "ahead" {
+				if err != nil || got.Number != 23 || got.Commit != headSHA {
+					t.Errorf("the base moved on at read %d: %+v, %v", when, got, err)
+				}
+				continue
+			}
+			if err == nil || !strings.Contains(err.Error(), "base branch was rewritten") || got.Number != 0 || len(a.pulls) != 0 {
+				t.Errorf("the base is %s at read %d: %+v, %v", status, when, got, err)
+			}
 		}
-		got, err := c.Publish(t.Context(), taskID, baseSHA, a.files, a.after, "change", "reviewed")
-		if err == nil || !strings.Contains(err.Error(), "base branch moved") || got.Number != 0 || len(a.pulls) != 0 {
-			t.Fatalf("base changed at read %d: %+v, %v", when, got, err)
+	}
+	// A comparison that fails says nothing about the branch.
+	c, a := setup(t)
+	a.fault = func(_ *http.Request, key string) (int, any) {
+		if key == "GET /git/ref/heads/main" {
+			return 200, reference{Ref: "refs/heads/main", Object: object{SHA: live, Type: "commit"}}
 		}
+		if strings.HasPrefix(key, "GET /compare/") {
+			return 502, nil
+		}
+		return -1, nil
+	}
+	if _, err := c.Publish(t.Context(), taskID, baseSHA, a.files, a.after, "change", "reviewed"); err == nil || !strings.Contains(err.Error(), "cannot compare") || !strings.Contains(err.Error(), "502") {
+		t.Errorf("a failed comparison: %v", err)
+	}
+	// A checkout of files starts at the head of the branch alone.
+	if _, err := c.Fetch(t.Context(), baseSHA, ""); err == nil || !strings.Contains(err.Error(), "base branch moved") {
+		t.Errorf("fetched an older commit: %v", err)
 	}
 }

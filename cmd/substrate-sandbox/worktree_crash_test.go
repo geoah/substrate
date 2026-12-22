@@ -126,9 +126,11 @@ func TestWorktreeProcessCrash(t *testing.T) {
 	if _, err = f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: "README.md", Content: strPtr("other")}); err == nil {
 		t.Fatal("ambiguous publish unlocked")
 	}
+	// The base may move on meanwhile. The same request goes out again as it was.
 	runTestGit(t, f.remote, "commit", "--allow-empty", "-m", "Advance")
-	if _, err = f.call(scope, "workspace_publish", a); err == nil || !strings.Contains(err.Error(), "workspace_ci") {
-		t.Fatalf("stale re-dispatch: %v", err)
+	again, err := f.call(scope, "workspace_publish", a)
+	if err != nil || again.(mcp.LargeResult).Value.(map[string]any)["githubDelta"].(agentgithub.Delta).Revision != cp.Revision {
+		t.Fatalf("the pending publication became %+v, %v", again, err)
 	}
 	receipt, err := f.call(scope, "workspace_ci", a)
 	if err != nil {
@@ -150,7 +152,7 @@ func TestWorktreeProcessCrash(t *testing.T) {
 		t.Fatalf("duplicate publication %v %v", prior, err)
 	}
 	w, err := f.store.load(scope)
-	if err != nil || w.PublishAttempts != 1 || w.Edits != 1 {
+	if err != nil || w.PublishAttempts != 2 || w.Edits != 1 {
 		t.Fatalf("duplicate effect %+v %v", w, err)
 	}
 }

@@ -1239,22 +1239,22 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 		return nil, errors.New("pull request is no longer open. Open a new task to start another pull request")
 	}
 	// A pending intent may already have reached GitHub. Keep it frozen
-	// for reconciliation even when the base has since advanced.
+	// for reconciliation even when the base has since been rewritten.
 	if cfg := s.config.Worktree; cfg != nil && cfg.FetchBeforeOpen {
 		*locked = false
 		s.mu.Unlock()
-		head, headErr := s.liveBase(ctx)
+		held, err := s.baseHolds(ctx, w.SHA)
 		s.mu.Lock()
 		*locked = true
-		if headErr != nil {
-			return nil, headErr
+		if err != nil {
+			return nil, err
 		}
 		if !s.now().Before(w.ExpiresAt) {
 			return nil, errStale
 		}
-		if head != w.SHA {
+		if !held {
 			if w.PublishIntent != "" {
-				return nil, errors.New("base changed during publication. Reconcile the pending pull request with workspace_ci")
+				return nil, errors.New("the base branch was rewritten during publication. Reconcile the pending pull request with workspace_ci")
 			}
 			w.invalidate()
 			w.Phase = "base changed"
@@ -1262,7 +1262,7 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 			if err := s.save(a.Scope, w); err != nil {
 				return nil, err
 			}
-			return nil, errors.New("base changed since testing. Read workspace_status, then use workspace_edit with refreshBase from workspace_preflight, resolve conflicts, retest and request a new review")
+			return nil, errors.New("the base branch was rewritten since testing. Read workspace_status, then use workspace_edit with refreshBase from workspace_preflight, resolve conflicts, retest and request a new review")
 		}
 	}
 	if w.PublishAttempts >= maxPublishAttempts {

@@ -170,7 +170,7 @@ func TestFinishWorkspaceDeltaLargePayloadAndBaseAdvance(t *testing.T) {
 
 	var blobReads atomic.Int32
 	var branchHead string
-	liveBase := advancedSHA
+	liveBase, compared := advancedSHA, map[string]any{"status": "diverged", "behind_by": 1}
 	ds.svc.githubTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		key := r.Method + " " + strings.TrimPrefix(r.URL.Path, "/repos/org/project")
 		if strings.Contains(key, "/blobs/") {
@@ -195,7 +195,7 @@ func TestFinishWorkspaceDeltaLargePayloadAndBaseAdvance(t *testing.T) {
 		case "GET /git/ref/heads/main":
 			return reply(200, map[string]any{"ref": "refs/heads/main", "object": map[string]string{"type": "commit", "sha": liveBase}})
 		case "GET /compare/" + baseSHA + "..." + advancedSHA:
-			return reply(200, map[string]any{"status": "ahead", "behind_by": 0})
+			return reply(200, compared)
 		case "GET /git/ref/heads/substrate/" + taskID:
 			if branchHead == "" {
 				return reply(404, map[string]string{"message": "Not Found"})
@@ -259,11 +259,11 @@ func TestFinishWorkspaceDeltaLargePayloadAndBaseAdvance(t *testing.T) {
 	tool := &resolvedMCPTool{remoteName: "workspace_publish", approval: vocabulary.FunctionApprovalRequired}
 	args := map[string]any{"task": taskID, "revision": 3, "review": review, "title": "Fix app", "body": "Verified", "githubAccount": stamp}
 	out, err := l.finishWorkspace(ctx, nil, server, tool, args, rpc.Result.Content[0].Text)
-	if err == nil || !strings.Contains(err.Error(), "base branch moved") || branchHead != "" {
-		t.Fatalf("published a stale delta: %q, %v", out, err)
+	if err == nil || !strings.Contains(err.Error(), "base branch was rewritten") || branchHead != "" {
+		t.Fatalf("published onto a base branch without the tested commit: %q, %v", out, err)
 	}
-	// A newly tested and approved request must match the live base.
-	liveBase = baseSHA
+	// A base that only moved on needs no other test and no other approval.
+	compared = map[string]any{"status": "ahead", "behind_by": 0}
 	out, err = l.finishWorkspace(ctx, nil, server, tool, args, rpc.Result.Content[0].Text)
 	if err != nil || !strings.Contains(out, `"number":88`) || blobReads.Load() != 0 {
 		t.Fatalf("finishWorkspace delta = %q, err=%v, blobReads=%d", out, err, blobReads.Load())
