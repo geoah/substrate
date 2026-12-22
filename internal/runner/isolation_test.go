@@ -74,7 +74,7 @@ func TestMain(m *testing.M) {
 	if err := os.Setenv(sandbox.EgressAllowVar, allowedLoopback); err != nil {
 		panic(err)
 	}
-	os.Exit(sandboxtest.Run(m, 27))
+	os.Exit(sandboxtest.Run(m, 29))
 }
 
 // allowedLoopback is the one loopback address the connect gate admits in
