@@ -2378,6 +2378,30 @@ ships a price for the model.
 A server older than this feature reads the row as an ordinary key and runs it
 without the ceiling. Delete these rows before you go back to one.
 
+### A ChatGPT subscription
+
+A row with `authType: oauth2` signs in with ChatGPT and runs agents on that
+person's plan. It speaks the `openairesponses` wire and holds no key. **Connect
+ChatGPT** on [Providers](console.md#providers) writes the row and starts the
+sign-in.
+
+- **It works on your own machine alone.** OpenAI sends a sign-in back only to
+  `http://127.0.0.1`, so the sign-in is refused unless
+  `SUBSTRATE_OAUTH_CALLBACK_URL` starts with it.
+- **It serves only the person who signed in.** A run somebody else started,
+  continued or joined is refused. A run nobody started, a schedule's or a
+  trigger's, goes ahead only while that person is the repository's only one.
+- **Work on the subscription never moves to a key**, as on
+  [a plan's credits](#a-claude-plans-credits). When the plan is used up or the
+  sign-in ends, the run stops and says so.
+- **Its tokens are counted apart from cost.** A thread says `billingMode:
+  subscription` and `planTokens`, and its `costUSD` stays 0.
+- **Disconnect** revokes the sign-in at OpenAI where it can and removes the
+  stored tokens.
+
+A server older than this feature refuses these rows. Delete them before you go
+back to one.
+
 ### Models
 
 **The models a row offers are `substrate.reamde.dev/llm/model` records**
@@ -2440,8 +2464,8 @@ apps' tokens, can.
 runs on the first one available before anything is sent: its record and its
 row are live, and the row has a key of its own, or the operator serves the
 row and lists the model. Those are the only reasons an entry is passed
-over, and an entry on a [plan's credits](#a-claude-plans-credits) is never
-passed over. A vendor's answer, a key the vendor refused, an allowance or
+over, and an entry on a plan ([credits](#a-claude-plans-credits) or a
+[subscription](#a-chatgpt-subscription)) is never passed over. A vendor's answer, a key the vendor refused, an allowance or
 spend cap, and a failed read stop the run instead, and when no entry is
 available the refusal names each one and why.
 

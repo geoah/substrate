@@ -1378,12 +1378,6 @@ func anthropicStop(reason string) string {
 	}
 }
 
-// DiscoveredModel is one model an endpoint lists for a key.
-type DiscoveredModel struct {
-	ID          string
-	DisplayName string
-}
-
 // VerifyAnthropicKey calls GET {base}/v1/models through the egress-gated,
 // redirect-refusing client to verify an Anthropic API key (and any claimed
 // plan credits organization behind it) and list offered models.
@@ -1404,6 +1398,9 @@ func VerifyAnthropicKey(ctx context.Context, cfg Config) ([]DiscoveredModel, err
 		return nil, egress.Unprocessed(fmt.Errorf("anthropic: base URL: %w", err))
 	}
 	endpoint := endpointURL.String()
+	if err := checkAllowedHost(endpoint, cfg.AllowedHosts); err != nil {
+		return nil, err
+	}
 	c := newAnthropic(cfg)
 	c.endpoint = endpoint
 	ctx, watch := egress.WatchSends(ctx)

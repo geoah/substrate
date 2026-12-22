@@ -37,7 +37,8 @@ data:
   # Version 30 keeps the write limit a run was started under.
   # Version 31 says what a thread used of a plan's credits, apart from what
   # it cost on a key.
-  version: 31
+  # Version 32 says which threads ran on a subscription and their tokens.
+  version: 32
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -266,10 +267,17 @@ data:
     billingMode:
       type: enum
       values:
+        - value: subscription
+          label: Subscription
         - value: plancredits
           label: Plan credits
       description: the plan this thread runs on and stays on; absent for one
         paid by a key
+    planTokens:
+      type: int
+      min: 0
+      description: the tokens used on a subscription; on the root thread,
+        sub-agents included
     planCreditCostUSD:
       type: float
       min: 0

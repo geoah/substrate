@@ -1,15 +1,17 @@
 package engine
 
-// WHO PAYS FOR A RUN. A provider row's calls are charged to its key, or used
-// from the monthly credits of a plan. A run that starts on a plan is never
-// moved to anything else: not when the credits are spent, not for a title, a
-// summary or an agent it calls. It stops and says so. A row that declares no
-// billingMode is a key row and takes none of these paths.
+// WHO PAYS FOR A RUN. A provider row bills one of three ways, and a run that
+// starts on a plan (a subscription, or a plan's monthly credits) is never
+// moved to anything else: not when the plan is spent, not when its sign-in
+// ends, not for a title, a summary or an agent it calls. It stops and says
+// so. A row that declares neither field is an API key row and takes none of
+// these paths.
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/geoah/substrate/internal/llm"
 	"github.com/geoah/substrate/internal/substrate"
@@ -17,9 +19,22 @@ import (
 )
 
 const (
-	billingModePlanCredits = "plancredits"
-	billingModeMetered     = "apikey"
+	authTypeAPIKey = "apikey"
+	authTypeOAuth2 = "oauth2"
+
+	billingModeSubscription = "subscription"
+	billingModePlanCredits  = "plancredits"
+	billingModeMetered      = "apikey"
 )
+
+func providerAuthType(row *erow) string {
+	if row != nil {
+		if s := propString(row, "authType"); s != "" {
+			return s
+		}
+	}
+	return authTypeAPIKey
+}
 
 func providerBillingMode(row *erow) string {
 	if row != nil {
@@ -27,12 +42,15 @@ func providerBillingMode(row *erow) string {
 			return s
 		}
 	}
+	if providerAuthType(row) == authTypeOAuth2 {
+		return billingModeSubscription
+	}
 	return billingModeMetered
 }
 
 // planBilled reports whether mode is paid by a plan rather than by the call.
 func planBilled(mode string) bool {
-	return mode == billingModePlanCredits
+	return mode == billingModeSubscription || mode == billingModePlanCredits
 }
 
 // planPaid is the plan pc's calls are paid by, or "" for a row paid by its
@@ -116,6 +134,52 @@ type planRefusal struct {
 func (e *planRefusal) Error() string { return e.err.Error() }
 func (e *planRefusal) Unwrap() error { return e.err }
 
+// checkSubscriptionHolder holds a subscription to the person who signed in.
+// Everyone who may write in the repository can name the row, and a plan is
+// one person's: the run is refused when anyone else started it, continued it
+// or joined it. Work nobody started (a trigger's, a schedule's) runs only
+// while that person is the repository's only one, since otherwise it may be
+// somebody else's.
+func (ds *dataset) checkSubscriptionHolder(ctx context.Context, row *erow) error {
+	sess, _ := row.Props["oauthSession"].(map[string]any)
+	holder := propRefID(sess["connectedBy"])
+	refuse := func(why string) error {
+		return &planRefusal{
+			cause: substrate.CauseProviderRejected,
+			err: fmt.Errorf("%w: the subscription on llm/provider %q serves only the person who signed in to it: %s",
+				substrate.ErrForbidden, row.ID, why),
+		}
+	}
+	if holder == "" {
+		return refuse("nobody is named as having done so; sign in again on Providers")
+	}
+	// Those who joined are stored under their own actors (heldto.go); only a
+	// request's own person is named by its identity.
+	persons := slices.Clone(heldPersons(ctx))
+	if p := substrate.OnBehalfOfFrom(ctx); substrate.IsPerson(p) {
+		if stored, _ := ctx.Value(heldBehalfKey{}).(substrate.Actor); stored != p {
+			p = ds.personActorFor(ctx, p)
+		}
+		persons = append(persons, p)
+	}
+	if len(persons) == 0 {
+		actors, err := personActorsOf(ctx, ds.db, ds.info.ID)
+		if err != nil {
+			return err
+		}
+		if len(actors) != 1 || actorID(actors[0].key) != holder {
+			return refuse("this run was started by nobody, in a repository other people use")
+		}
+		return nil
+	}
+	if slices.ContainsFunc(persons, func(p substrate.Actor) bool {
+		return actorID(p) != holder
+	}) {
+		return refuse("somebody else started or joined this run")
+	}
+	return nil
+}
+
 // planRowOf is the plan-billed row a run of ag would run on, or nil: for one
 // on a key, and for one that resolves to nothing, whose own check refuses it.
 func (ds *dataset) planRowOf(ctx context.Context, ag *vocabulary.Agent, threadID string) (*erow, error) {
@@ -133,14 +197,47 @@ func (ds *dataset) planRowOf(ctx context.Context, ag *vocabulary.Agent, threadID
 	return row, nil
 }
 
-// admitProviderBilling holds an llm/provider row's billing fields to the
-// combinations that can keep what they say.
+// newProviderClient opens the client a run's calls go out on.
+func (ds *dataset) newProviderClient(pc *providerConfig) (llm.Client, error) {
+	if pc.authType == authTypeOAuth2 {
+		return &oauthLLMClient{ds: ds, providerID: pc.id, baseCfg: pc.cfg}, nil
+	}
+	return llm.New(pc.wire, pc.cfg)
+}
+
+// admitProviderBilling holds an llm/provider row's sign-in and billing fields
+// to the combinations that can keep what they say.
 func (t *txn) admitProviderBilling(id string, props map[string]any) error {
 	row := &erow{ID: id, Props: props}
 	refuse := func(format string, args ...any) error {
 		return fmt.Errorf("%w: llm/provider row %q "+format, append([]any{substrate.ErrValidation, id}, args...)...)
 	}
 	mode, wire := providerBillingMode(row), propString(row, "wire")
+	if providerAuthType(row) == authTypeOAuth2 {
+		switch {
+		case wire != string(llm.WireOpenAIResponses):
+			return refuse("with authType %s must use wire %s", authTypeOAuth2, llm.WireOpenAIResponses)
+		case mode != billingModeSubscription:
+			return refuse("with authType %s must use billingMode %s", authTypeOAuth2, billingModeSubscription)
+		case propString(row, "apiKey") != "":
+			return refuse("with authType %s must not store an apiKey", authTypeOAuth2)
+		case len(objectRows(props["headers"])) > 0:
+			// A header could carry another key beside the sign-in.
+			return refuse("with authType %s takes no headers", authTypeOAuth2)
+		}
+		if base := propString(row, "baseURL"); base != "" {
+			if err := validateProviderSIWCBaseURL(base, t.ds.siwcAPIHost(), t.ds.siwcAllowHTTP()); err != nil {
+				return refuse("%w", err)
+			}
+		}
+	} else {
+		if mode == billingModeSubscription {
+			return refuse("with billingMode %s must use authType %s", billingModeSubscription, authTypeOAuth2)
+		}
+		if propString(row, "oauthAccessToken") != "" || propString(row, "oauthRefreshToken") != "" {
+			return refuse("is signed in to a subscription: disconnect it before the row uses a key")
+		}
+	}
 	if mode == billingModePlanCredits {
 		extra, _ := props["allowExtraUsage"].(bool)
 		switch {

@@ -228,7 +228,7 @@ func TestNoPlanLeavesAKeyRunAsItWas(t *testing.T) {
 	t.Setenv("SUBSTRATE_EGRESS_ALLOW", "127.0.0.0/8,::1/128")
 	ds := openModelsDataset(t)
 	ctx := context.Background()
-	added := []string{"billingMode", "creditCeilingCents", "creditWindowDays", "allowExtraUsage", "verifiedAt", "planCreditCostUSD"}
+	added := []string{"authType", "billingMode", "creditCeilingCents", "creditWindowDays", "allowExtraUsage", "verifiedAt", "planCreditCostUSD"}
 	absent := func(kind, id string) {
 		t.Helper()
 		rec, err := ds.Get(ctx, kind, id)

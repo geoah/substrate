@@ -349,6 +349,11 @@ func (t *txn) requestHolders(req *erow) (map[string]any, error) {
 	return t.continuedBy(held), nil
 }
 
+// heldBehalfKey carries the person heldBy read from a record. Their actor is
+// already the one the record names, where a request's own `person` still says
+// which person it is by the request's identity.
+type heldBehalfKey struct{}
+
 // heldBy is ctx bound to whose rules hold the work the record kind/id stands
 // for, read from its `heldTo`: the person it acts for, the persons who
 // continued it and the tokens. A record with none was written before this
@@ -381,6 +386,7 @@ func (ds *dataset) heldBy(ctx context.Context, kind, id string) (context.Context
 		}
 		persons = append(persons, key)
 	}
+	ctx = context.WithValue(ctx, heldBehalfKey{}, behalf)
 	return withRunHolders(substrate.WithOnBehalfOf(ctx, behalf), persons, held.tokens...), nil
 }
 

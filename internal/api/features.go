@@ -291,8 +291,9 @@ var featureTable = []feature{
 	}},
 	// The host OAuth facility that connects an account record to its
 	// provider: the start an owner calls and the callback the provider
-	// redirects to.
-	{name: "connect", stability: substrate.StabilityBeta, revision: 2, surfaces: []string{surfaceREST}, routes: []string{
+	// redirects to. Revision 3 adds workspace and planType on the consent of a
+	// ChatGPT sign-in.
+	{name: "connect", stability: substrate.StabilityBeta, revision: 3, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/oauth/start",
 		"POST /api/v1/oauth/consent",
 		"GET /api/v1/oauth/callback",
@@ -381,8 +382,8 @@ var featureTable = []feature{
 	// merged or closed, and a system row tells its thread what changed
 	// (decision 0347).
 	// Revision 21 adds billingMode and planCreditCostUSD on the result, absent
-	// for a run on a key.
-	{name: "agents", stability: substrate.StabilityExperimental, revision: 21, surfaces: []string{surfaceREST}, routes: []string{
+	// for a run on a key. Revision 22 adds planTokens, a subscription's use.
+	{name: "agents", stability: substrate.StabilityExperimental, revision: 22, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
 		"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
@@ -469,8 +470,13 @@ var featureTable = []feature{
 		"GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice",
 		"GET /api/v1/voice/control",
 	}},
-	// What a provider row's key can call, asked of the vendor.
-	{name: "llmProviders", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
+	// What a provider row's key can call, asked of the vendor. Revision 2 adds
+	// the sign-in to a person's ChatGPT subscription, its end, and the models
+	// it may call.
+	{name: "llmProviders", stability: substrate.StabilityExperimental, revision: 2, surfaces: []string{surfaceREST}, routes: []string{
+		"POST /api/v1/llm/providers/{id}/oauth/start",
+		"POST /api/v1/llm/providers/{id}/disconnect",
+		"POST /api/v1/llm/providers/{id}/models/discover",
 		"POST /api/v1/llm/providers/{id}/verify",
 	}},
 }

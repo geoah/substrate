@@ -56,6 +56,7 @@ type options struct {
 	oauthKey              string
 	oauthURL              string
 	oauthHTTP             *http.Client
+	siwcCfg               *oauthflow.SIWCConfig
 	credKey               string
 	dataRoot              string
 	// archive is where each repository's archive is written (WithArchive),
@@ -402,6 +403,15 @@ func WithOAuth(stateKey, callbackURL string, hc *http.Client) Option {
 		o.oauthKey = stateKey
 		o.oauthURL = callbackURL
 		o.oauthHTTP = hc
+	}
+}
+
+// WithSIWCConfig overrides the official OpenAI Sign in with ChatGPT endpoints
+// and host allowlists (tests only).
+func WithSIWCConfig(cfg oauthflow.SIWCConfig) Option {
+	return func(o *options) {
+		c := cfg
+		o.siwcCfg = &c
 	}
 }
 
@@ -1464,6 +1474,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 			StateKey:    []byte(o.oauthKey),
 			CallbackURL: o.oauthURL,
 			HTTP:        o.oauthHTTP,
+			SIWC:        o.siwcCfg,
 		}
 	}
 	if len(s.credKey) == 0 {

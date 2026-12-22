@@ -177,6 +177,7 @@ function ModelMenu({
     providerLabel: string
     billingLabel?: string
     accountLabel?: string
+    unavailableReason?: string
     available?: boolean
   }>
   onPick: (id: string | undefined) => void
@@ -225,7 +226,9 @@ function ModelMenu({
                   {m.providerLabel}
                   {m.accountLabel ? ` · ${m.accountLabel}` : ""}
                   {m.billingLabel ? ` · ${m.billingLabel}` : ""}
-                  {m.available === false ? " · no key" : ""}
+                  {m.available === false
+                    ? ` · ${m.unavailableReason ?? "no key"}`
+                    : ""}
                 </span>
               </span>
             </DropdownMenuRadioItem>
@@ -512,6 +515,7 @@ export function Composer({
     providerLabel: string
     billingLabel?: string
     accountLabel?: string
+    unavailableReason?: string
     available?: boolean
   }>
   onPickModel?: (value: string | undefined) => void

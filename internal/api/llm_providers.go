@@ -11,6 +11,53 @@ import (
 	"github.com/geoah/substrate/internal/substrate"
 )
 
+func (h *handler) postLLMProviderOAuthStart(w http.ResponseWriter, r *http.Request) {
+	ds := DatasetFrom(r.Context())
+	id := chi.URLParam(r, "id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, codeBadRequest, "provider id is required")
+		return
+	}
+	ctx := oauthStartContext(r)
+	out, err := ds.StartLLMProviderOAuth(ctx, ActorFrom(r.Context()), id)
+	if err != nil {
+		writeSubstrateError(w, r, err)
+		return
+	}
+	setOAuthProof(w, ctx, out.AuthorizeURL)
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *handler) postLLMProviderDisconnect(w http.ResponseWriter, r *http.Request) {
+	ds := DatasetFrom(r.Context())
+	id := chi.URLParam(r, "id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, codeBadRequest, "provider id is required")
+		return
+	}
+	out, err := ds.DisconnectLLMProvider(r.Context(), ActorFrom(r.Context()), id)
+	if err != nil {
+		writeSubstrateError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *handler) postLLMProviderDiscoverModels(w http.ResponseWriter, r *http.Request) {
+	ds := DatasetFrom(r.Context())
+	id := chi.URLParam(r, "id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, codeBadRequest, "provider id is required")
+		return
+	}
+	out, err := ds.DiscoverLLMProviderModels(r.Context(), ActorFrom(r.Context()), id)
+	if err != nil {
+		writeSubstrateError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (h *handler) postLLMProviderVerify(w http.ResponseWriter, r *http.Request) {
 	ds := DatasetFrom(r.Context())
 	id := chi.URLParam(r, "id")

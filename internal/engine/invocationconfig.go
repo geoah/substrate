@@ -270,6 +270,11 @@ func isOAuthFacilitySecret(ty *vocabulary.Kind, name string) bool {
 	if name == propTokenRef && ty.Implements(vocabulary.TraitAccountConfigCore) {
 		return true
 	}
+	// A subscription's tokens: they would let a body spend a person's plan
+	// anywhere, for anyone.
+	if ty.Identity == typeProvider && (name == "oauthAccessToken" || name == "oauthRefreshToken") {
+		return true
+	}
 	return false
 }
 

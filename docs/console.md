@@ -1301,6 +1301,10 @@ row already has. The row's card says "Using _Organization_'s plan credits" and
 lists its ceiling. **Verify key** there checks the key and says what
 Substrate counts as used.
 
+**Connect ChatGPT**, beside it, adds a row that runs on a
+[ChatGPT subscription](agents.md#a-chatgpt-subscription). Its card says whose
+account it is and holds **Reconnect**, **Refresh models** and **Disconnect**.
+
 Where the operator pays for any of them, the **AI models** heading carries
 today's allowance: what it has spent of the day's limit, split by what spent
 it (chat, search by meaning, tools, sign-in), and when it resets, in your own

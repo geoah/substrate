@@ -70,7 +70,7 @@ func (h *handler) getOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	state := q.Get("state")
 	proof := oauthProof(r, state)
-	ctx := substrate.WithOAuthBrowser(r.Context(), substrate.OAuthBrowser{Proof: proof})
+	ctx := substrate.WithOAuthBrowser(r.Context(), substrate.OAuthBrowser{Proof: proof, IssuedClientID: q.Get("client_id")})
 	id, err := h.svc.ReviewOAuth(ctx, state, q.Get("code"))
 	if err != nil {
 		corr := requestIDFrom(r.Context())

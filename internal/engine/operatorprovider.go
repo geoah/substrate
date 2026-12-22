@@ -43,8 +43,8 @@ func (ds *dataset) operatorEntryFor(id, storedKey string) *operatordefaults.LLM 
 }
 
 // operatorEntryForRow is the operator's entry that serves row, or nil. A row
-// on a plan's credits has none, keyless too: its work never moves to a key
-// somebody else pays for.
+// on a plan has none, keyless too: its work never moves to a key somebody else
+// pays for.
 func (ds *dataset) operatorEntryForRow(row *erow) *operatordefaults.LLM {
 	if row == nil || planBilled(providerBillingMode(row)) {
 		return nil

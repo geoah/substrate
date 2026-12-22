@@ -24,6 +24,7 @@ import {
   runOutlastsInvocation,
   runDurationMs,
   runPlanCreditCost,
+  runPlanTokens,
   runStartWords,
   runStats,
   runUnpriced,
@@ -66,6 +67,14 @@ describe("agent runs", () => {
     expect(runUnpriced(rec({ totalTokens: 50, costUSD: 0 }))).toBe(true)
     expect(runUnpriced(rec({ totalTokens: 0, costUSD: 0 }))).toBe(false)
     expect(runUnpriced(rec({ totalTokens: 50, costUSD: 0.001 }))).toBe(false)
+    const subRun = rec({
+      billingMode: "subscription",
+      totalTokens: 500,
+      planTokens: 500,
+      costUSD: 0,
+    })
+    expect(runPlanTokens(subRun)).toBe(500)
+    expect(runUnpriced(subRun)).toBe(false)
     // A run on a plan's credits cost no key anything, and is not unpriced.
     const creditRun = rec({
       billingMode: "plancredits",

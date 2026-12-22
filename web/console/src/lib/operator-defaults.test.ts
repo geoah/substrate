@@ -375,3 +375,32 @@ describe("a row on a plan's credits", () => {
     )
   })
 })
+
+describe("a row on a subscription", () => {
+  it("says what pays for it and whether it is connected", () => {
+    const sub = row("chatgpt-personal", {
+      authType: "oauth2",
+      billingMode: "subscription",
+      oauthSession: { status: "disconnected" },
+    })
+    expect(providerBillingMode(sub)).toBe("subscription")
+    expect(billingModeLabel("subscription")).toBe("Subscription")
+    expect(modelKey(sub, undefined)).toMatchObject({
+      state: "setup",
+      status: "Not connected",
+    })
+
+    const revoked = row("chatgpt-work", {
+      authType: "oauth2",
+      oauthSession: { status: "revoked", lastError: "Token revoked" },
+    })
+    expect(modelKey(revoked, undefined)).toMatchObject({
+      state: "attention",
+      message: "Token revoked",
+    })
+
+    expect(modelWhoseKey({ state: "on", source: "own" }, CRANE, sub)).toBe(
+      "Included in ChatGPT subscription"
+    )
+  })
+})

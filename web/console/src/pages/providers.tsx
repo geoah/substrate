@@ -52,6 +52,7 @@ import { SectionHead } from "@/components/identity/section-head"
 import { AllowanceBar } from "@/components/providers/allowance"
 import { AddCustomModelDialog } from "@/components/providers/add-custom-model-dialog"
 import { AddPlanCreditsDialog } from "@/components/providers/add-plan-credits-dialog"
+import { ConnectChatGPTDialog } from "@/components/providers/connect-chatgpt-dialog"
 import { AddModelCard, ModelCard } from "@/components/providers/model-card"
 import { MCPServersSection } from "@/components/providers/mcp-servers"
 import { SectionFilter } from "@/components/providers/section-filter"
@@ -372,6 +373,7 @@ function ModelsGroup({
   const [filter, setFilter] = useState("")
   const [addingCustom, setAddingCustom] = useState(false)
   const [addingCredits, setAddingCredits] = useState(false)
+  const [connectingChatGPT, setConnectingChatGPT] = useState(false)
   const navigate = useNavigate()
   const allowance = keys.read?.operator?.allowance
   const models = useQuery(llmModelsQueryOptions())
@@ -499,12 +501,29 @@ function ModelsGroup({
               type="button"
               variant="outline"
               size="sm"
+              onClick={() => setConnectingChatGPT(true)}
+            >
+              <PlusIcon className="size-3.5" />
+              Connect ChatGPT
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
               onClick={() => setAddingCustom(true)}
             >
               <PlusIcon className="size-3.5" />
               Add custom provider
             </Button>
           </div>
+        }
+      />
+      <ConnectChatGPTDialog
+        open={connectingChatGPT}
+        takenIds={(keys.rows ?? []).map((row) => row.id)}
+        onOpenChange={setConnectingChatGPT}
+        onConnected={(id) =>
+          void navigate({ to: "/providers", search: { model: id } })
         }
       />
       <AddPlanCreditsDialog

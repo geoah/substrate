@@ -282,6 +282,12 @@ type Dataset interface {
 	RefreshMCPServer(ctx context.Context, actor Actor, id string) (*MCPServerRefresh, error)
 	RefreshMCPServers(ctx context.Context) (int, error)
 	StartMCPOAuth(ctx context.Context, actor Actor, id string) (MCPOAuthStart, error)
+	// StartLLMProviderOAuth, DisconnectLLMProvider and
+	// DiscoverLLMProviderModels sign a row in to a person's subscription, end
+	// that, and read the models it may call.
+	StartLLMProviderOAuth(ctx context.Context, actor Actor, id string) (LLMProviderOAuthStart, error)
+	DisconnectLLMProvider(ctx context.Context, actor Actor, id string) (LLMProviderDisconnect, error)
+	DiscoverLLMProviderModels(ctx context.Context, actor Actor, id string) (LLMProviderDiscoverModels, error)
 	// VerifyLLMProvider asks the vendor what a plan-credit row's key can call
 	// and records the answer on the row.
 	VerifyLLMProvider(ctx context.Context, actor Actor, id string, in LLMProviderVerifyInput) (LLMProviderVerify, error)

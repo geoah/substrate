@@ -1704,11 +1704,6 @@ describe("a row on a Claude plan's credits", () => {
     ).toBeTruthy()
     expect(within(card).getByText("US$25.00 per 30 days")).toBeTruthy()
 
-    // Nothing here offers what this server cannot do.
-    expect(document.body.textContent).not.toMatch(
-      /ChatGPT|Connect subscription/
-    )
-
     fireEvent.click(screen.getByRole("button", { name: "Add Claude credits" }))
     const dialog = await screen.findByRole("dialog")
     fireEvent.change(
@@ -1731,5 +1726,42 @@ describe("a row on a Claude plan's credits", () => {
     expect((await within(dialog).findByRole("alert")).textContent).toMatch(
       /already have a provider with the id claude-work/
     )
+  })
+})
+
+describe("a row on a ChatGPT subscription", () => {
+  it("says whose it is, and that signing in needs the server's own machine", async () => {
+    rows = [
+      row("chatgpt-personal", {
+        label: "ChatGPT Personal",
+        wire: "openairesponses",
+        authType: "oauth2",
+        billingMode: "subscription",
+        oauthAccessToken: "<redacted>",
+        oauthSession: {
+          status: "connected",
+          email: "me@example.com",
+          workspaceName: "Personal",
+          planType: "plus",
+        },
+      }),
+    ]
+    answer = { items: [] }
+    renderPage()
+
+    const card = await modelCard("ChatGPT Personal")
+    expect(
+      within(card).getByText("Included in ChatGPT subscription")
+    ).toBeTruthy()
+    expect(within(card).getByText("me@example.com · Personal")).toBeTruthy()
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect ChatGPT" }))
+    const dialog = await screen.findByRole("dialog")
+    expect(within(dialog).getByText(/http:\/\/127\.0\.0\.1/)).toBeTruthy()
+    expect(
+      within(dialog)
+        .getByRole("button", { name: "Sign in with ChatGPT" })
+        .hasAttribute("disabled")
+    ).toBe(true)
   })
 })

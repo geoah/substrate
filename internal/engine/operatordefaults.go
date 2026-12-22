@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/geoah/substrate/internal/oauthflow"
 	"github.com/geoah/substrate/internal/operatordefaults"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
@@ -150,6 +151,42 @@ func (ds *dataset) llmDefault(ctx context.Context, row *erow, failing string) su
 	}
 	if item.Label == "" {
 		item.Label = row.ID
+	}
+	if providerAuthType(row) == authTypeOAuth2 {
+		sess, _ := row.Props["oauthSession"].(map[string]any)
+		status, _ := sess["status"].(string)
+		scopes := anyStrings(sess["scopes"])
+		hasToken := propString(row, "oauthAccessToken") != "" || propString(row, "oauthRefreshToken") != ""
+		lastErr, _ := sess["lastError"].(string)
+		discovered := anyStrings(sess["discoveredModels"])
+		switch {
+		case status == oauthSessionStatusConnected && slices.Contains(scopes, oauthflow.SIWCScopeDirect) && hasToken:
+			item.Source, item.Readiness = substrate.SourceOwn, substrate.ReadinessReady
+			if len(discovered) > 0 {
+				item.Models = discovered
+			}
+		case status == oauthSessionStatusRevoked:
+			item.Source, item.Readiness = substrate.SourceOwn, substrate.ReadinessFailing
+			if lastErr != "" {
+				item.Message = lastErr
+			} else {
+				item.Message = "ChatGPT access was revoked; reconnect on Providers"
+			}
+		case status == oauthSessionStatusError:
+			item.Source, item.Readiness = substrate.SourceOwn, substrate.ReadinessFailing
+			if lastErr != "" {
+				item.Message = lastErr
+			} else {
+				item.Message = "ChatGPT session error; reconnect on Providers"
+			}
+		default:
+			item.Source, item.Readiness = substrate.SourceNone, substrate.ReadinessNotSetUp
+			item.Message = "not connected: sign in with ChatGPT to use this subscription"
+		}
+		if item.Readiness == substrate.ReadinessReady && failing != "" {
+			item.Readiness, item.Message = substrate.ReadinessFailing, failing
+		}
+		return item
 	}
 	storedKey, _ := row.Props["apiKey"].(string)
 	switch entry := ds.operatorEntryForRow(row); {

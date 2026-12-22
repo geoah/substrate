@@ -143,12 +143,11 @@ func (l *agentLoop) titleThread(ctx context.Context, asked, reply string) {
 	prompt.WriteString("\n</conversation>\n\nTitle this conversation.")
 
 	// The call is a spend operation of its own on the thread, counted the
-	// way a turn is (spend.go): a charge from its return, the row's lifetime
-	// once the patch commits, and a lost charge when no patch does. On a
-	// plan's credits it is counted against the row's ceiling instead.
-	onPlan := l.provider.planPaid() != ""
+	// way a turn is (spend.go) for API/operator rows, or kept in planTokens /
+	// planCreditCostUSD for subscription and plancredits rows.
+	bm := l.provider.planPaid()
 	var run *spendRun
-	if !onPlan {
+	if bm == "" {
 		base := 0.0
 		if row, err := l.ds.loadRowDB(ctx, eref{Kind: typeThread, ID: l.threadID}); err == nil && row != nil {
 			base, _ = anyFloat(row.Props["costUSD"])
@@ -185,14 +184,17 @@ func (l *agentLoop) titleThread(ctx context.Context, asked, reply string) {
 	if usage == nil {
 		usage = &llm.Usage{}
 	}
-	cost := l.provider.pricing[model].cost(usage)
+	cost := 0.0
+	if bm != billingModeSubscription {
+		cost = l.provider.pricing[model].cost(usage)
+	}
 	if run != nil {
 		l.ds.spend.charge(run, cost)
 	}
 	if title == "" && usage.PromptTokens+usage.CompletionTokens == 0 {
 		return
 	}
-	lifetime, finished, patched, err := l.writeTitle(ctx, title, onPlan, usage, cost)
+	lifetime, finished, patched, err := l.writeTitle(ctx, title, bm, usage, cost)
 	if err != nil {
 		l.ds.svc.log.Warn("substrate: thread title not written", "thread", l.threadID, "error", err)
 		return
@@ -201,21 +203,17 @@ func (l *agentLoop) titleThread(ctx context.Context, asked, reply string) {
 		if run != nil {
 			l.ds.spend.commit(run, lifetime, finished)
 		}
-		if onPlan {
+		if bm == billingModePlanCredits {
 			l.ds.creditSpend.settle(l.provider.id, cost)
 		}
 	}
 }
 
 // writeTitle patches the generated subject and adds the call's usage onto
-// the thread's tallies, so costUSD stays the thread's whole cost, or
-// planCreditCostUSD its whole credit use where a plan pays. The usage is
-// billed whether or not the subject lands; the subject lands only while
-// the agent still manages it. It reports the costUSD the patch left, whether
-// the row carries the first turn's `finishedAt` (a turn that lost its lease
-// wrote none, so no snapshot holds the row yet), and whether a patch was
-// made at all: a deleted thread takes none.
-func (l *agentLoop) writeTitle(ctx context.Context, title string, onPlan bool, usage *llm.Usage, cost float64) (lifetime float64, finished, patched bool, err error) {
+// the thread's tallies, so costUSD / planTokens / planCreditCostUSD stay the
+// thread's whole accounting. The usage is recorded whether or not the subject
+// lands; the subject lands only while the agent still manages it.
+func (l *agentLoop) writeTitle(ctx context.Context, title, bm string, usage *llm.Usage, cost float64) (lifetime float64, finished, patched bool, err error) {
 	err = l.ds.runRecordTx(ctx, l.actor, exemptConversation, func(t *txn) error {
 		patched, finished = false, false
 		t.causedBy = l.in.causedBy
@@ -245,12 +243,16 @@ func (l *agentLoop) writeTitle(ctx context.Context, title string, onPlan bool, u
 			"cacheReadTokens":  int(num("cacheReadTokens")) + usage.CacheReadTokens,
 			"cacheWriteTokens": int(num("cacheWriteTokens")) + usage.CacheWriteTokens,
 		}
-		lifetime = num("costUSD")
-		if onPlan {
+		switch bm {
+		case billingModeSubscription:
+			props["planTokens"] = int(num("planTokens")) + usage.PromptTokens + usage.CompletionTokens
+			lifetime = num("costUSD")
+		case billingModePlanCredits:
 			props["planCreditCostUSD"] = num("planCreditCostUSD") + cost
-		} else {
-			lifetime += cost
-			props["costUSD"] = lifetime
+			lifetime = num("costUSD")
+		default:
+			props["costUSD"] = num("costUSD") + cost
+			lifetime = num("costUSD") + cost
 		}
 		if title != "" {
 			marks, err := t.marksOf(ref)

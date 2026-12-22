@@ -85,6 +85,10 @@ type Client struct {
 	CallbackURL string
 	HTTP        *http.Client
 	Now         func() time.Time
+	// SIWC optionally overrides OpenAI's official endpoints (tests only).
+	// Production deployments leave this nil so dials stay confined to
+	// auth.openai.com and api.openai.com.
+	SIWC *SIWCConfig
 }
 
 func (c *Client) now() time.Time {

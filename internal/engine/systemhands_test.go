@@ -145,6 +145,8 @@ var systemHands = map[string]string{
 	"mcp.go:patchMCPServerSystem":                                                                         "decides: cached MCP tool discovery state, server metadata, and lastError on llm/mcpserver",
 	"llmverify.go:VerifyLLMProvider":                                                                      "decides: verifiedAt and verificationNote on llm/provider, for a request that may write the row",
 	"llmverify.go:upsertDiscoveredModel":                                                                  "decides: a missing llm/model record of a model the row's key can call, for a request that may write the row",
+	"llm_oauth.go:DisconnectLLMProvider":                                                                  "decides: a signed-in llm/provider row's tokens and session, cleared for a request that may write the row",
+	"llm_oauth.go:updateLLMSession":                                                                       "decides: an llm/provider row's session and the tokens the vendor rotated",
 	"mcp_oauth.go:patchMCPOAuthSystem":                                                                    "decides: MCP server OAuth session metadata, DCR client secret, and tokens on llm/mcpserver",
 	"scheduledactions.go:claimScheduledAction":                                                            "decides: scheduled action CAS claim to running state",
 	"scheduledactions.go:recoverStaleScheduledActions":                                                    "decides: interrupted scheduled actions settled failed on open",

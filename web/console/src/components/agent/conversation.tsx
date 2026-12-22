@@ -889,6 +889,12 @@ export function Conversation({
         const avail = modelAvailable(facts.row, facts.model, sessionRunCtx)
         const provRow = keys.rows?.find((p) => p.id === facts.row)
         const bm = provRow ? providerBillingMode(provRow) : undefined
+        const unavailableReason =
+          avail.refusal?.code === "revoked"
+            ? "revoked"
+            : avail.refusal?.code === "not-connected"
+              ? "not connected"
+              : undefined
         return {
           id: r.id,
           label: facts.label || facts.model,
@@ -896,6 +902,7 @@ export function Conversation({
           billingLabel:
             bm && bm !== "apikey" ? billingModeLabel(bm) : undefined,
           accountLabel: provRow ? providerAccountLabel(provRow) : undefined,
+          unavailableReason,
           available: avail.available,
         }
       })
@@ -2561,6 +2568,7 @@ export function Conversation({
                   ? threadRecord.properties.billingMode
                   : ""
               const threadBillingLabel =
+                threadBilling === "subscription" ||
                 threadBilling === "plancredits"
                   ? billingModeLabel(threadBilling)
                   : ""

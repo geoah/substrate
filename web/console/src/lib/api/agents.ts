@@ -74,17 +74,38 @@ export function providerEndpoint(record: SubstrateRecord): string {
     case "openai":
     case "azure":
       return "missing baseURL"
+    case "openairesponses":
+      return "https://api.openai.com/v1/responses"
     default:
       return "default endpoint"
   }
 }
 
-/** Whether a provider row carries its own key. A secret-typed property reads
- * back redacted, so set / not set is the only question the console can answer.
- * A row runs on its own key, or on the operator's where the server supplies
- * one for that row id (`GET /api/v1/operator/defaults` says which). */
+/** Whether a provider row carries its own key or an active OAuth session.
+ * A secret-typed property reads back redacted, so set / not set is the only
+ * question the console can answer. A row runs on its own credential, or on the
+ * operator's where the server supplies one for that row id. */
 export function providerHasKey(record: SubstrateRecord): boolean {
-  const key = record.properties.apiKey
+  const p = record.properties
+  if (p.authType === "oauth2") {
+    const sess =
+      typeof p.oauthSession === "object" &&
+      p.oauthSession !== null &&
+      !Array.isArray(p.oauthSession)
+        ? (p.oauthSession as Record<string, unknown>)
+        : undefined
+    const status = typeof sess?.status === "string" ? sess.status : ""
+    const hasToken =
+      (typeof p.oauthAccessToken === "string" && p.oauthAccessToken !== "") ||
+      (typeof p.oauthRefreshToken === "string" && p.oauthRefreshToken !== "")
+    return (
+      (status === "connected" && hasToken) ||
+      (status === "error" &&
+        typeof p.oauthRefreshToken === "string" &&
+        p.oauthRefreshToken !== "")
+    )
+  }
+  const key = p.apiKey
   return typeof key === "string" && key !== ""
 }
 
@@ -540,6 +561,7 @@ export interface AgentResult extends AllowanceLimit {
   totalTokens: number
   costUSD: number
   billingMode?: string
+  planTokens?: number
   planCreditCostUSD?: number
   /** The records the final reply links, as its row stores them. */
   mentions?: AgentMention[]

@@ -313,7 +313,10 @@ var wireTypes = map[string]any{
 	"MCPServerInfo":              MCPServerInfo{},
 	"MCPDiscoveredTool":          MCPDiscoveredTool{},
 	"MCPServerRefresh":           MCPServerRefresh{},
+	"LLMProviderOAuthStart":      LLMProviderOAuthStart{},
+	"LLMProviderDisconnect":      LLMProviderDisconnect{},
 	"LLMProviderDiscoveredModel": LLMProviderDiscoveredModel{},
+	"LLMProviderDiscoverModels":  LLMProviderDiscoverModels{},
 	"LLMProviderVerifyInput":     LLMProviderVerifyInput{},
 	"LLMProviderVerify":          LLMProviderVerify{},
 }

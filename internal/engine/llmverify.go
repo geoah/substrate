@@ -122,6 +122,9 @@ func (ds *dataset) upsertDiscoveredModel(ctx context.Context, providerID string,
 	if m.DisplayName != "" {
 		props["label"] = m.DisplayName
 	}
+	if m.ContextWindow > 0 {
+		props["contextWindow"] = m.ContextWindow
+	}
 	for _, shipped := range ds.svc.shippedRecords {
 		if shipped.Kind != typeModel {
 			continue
@@ -132,7 +135,7 @@ func (ds *dataset) upsertDiscoveredModel(ctx context.Context, providerID string,
 					props["label"] = lbl
 				}
 			}
-			if shipped.Properties["contextWindow"] != nil {
+			if props["contextWindow"] == nil && shipped.Properties["contextWindow"] != nil {
 				props["contextWindow"] = shipped.Properties["contextWindow"]
 			}
 			if shipped.Properties["pricing"] != nil {

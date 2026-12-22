@@ -325,6 +325,7 @@ type agentTally struct {
 	cacheRead         int
 	cacheWrite        int
 	cost              float64
+	planTokens        int
 	planCreditCostUSD float64
 	effects           map[string]int
 	// spend is the root run's spend, keyed by the root thread (spend.go):
@@ -385,10 +386,10 @@ func (t *agentTally) usage() (prompt, completion, cacheRead, cacheWrite int, cos
 	return t.prompt, t.completion, t.cacheRead, t.cacheWrite, t.cost
 }
 
-func (t *agentTally) planCredit() float64 {
+func (t *agentTally) planUsage() (planTokens int, planCreditCostUSD float64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.planCreditCostUSD
+	return t.planTokens, t.planCreditCostUSD
 }
 
 // subagentWritesKinds caps the kinds a `subagentWrites` summary lists: the
@@ -445,6 +446,8 @@ type providerConfig struct {
 	// windows are the context windows of models an llm/model record
 	// describes without pricing them (llmmodels.go contextWindow).
 	windows map[string]int
+	// models lists every live llm/model id attached to this provider row.
+	models map[string]bool
 	// titleModel is the model chat threads are titled by; empty means each
 	// thread's own (agenttitle.go).
 	titleModel string
@@ -460,8 +463,9 @@ type providerConfig struct {
 	key keyID
 	// name is the row's vendor as a refusal names it (vendorName).
 	name string
-	// What pays for the calls, and what holds a plan's credits (billing.go,
-	// creditceiling.go).
+	// Who the row signs in as, what pays for the calls, and what holds a
+	// plan's credits (billing.go, creditceiling.go).
+	authType           string
 	billingMode        string
 	creditCeilingCents *int64
 	creditWindowDays   int
@@ -597,6 +601,7 @@ func (ds *dataset) resolveProvider(ctx context.Context, id string) (*providerCon
 	pc := &providerConfig{
 		id: id, pricing: map[string]modelPrice{},
 		key: ownKeyID(ds.info.ID, id, storedKey), name: name,
+		authType:           providerAuthType(row),
 		billingMode:        providerBillingMode(row),
 		creditCeilingCents: ceiling,
 		creditWindowDays:   windowDays,
@@ -604,6 +609,26 @@ func (ds *dataset) resolveProvider(ctx context.Context, id string) (*providerCon
 	wire, _ := row.Props["wire"].(string)
 	pc.wire = llm.Wire(wire)
 	pc.cfg.BaseURL, _ = row.Props["baseURL"].(string)
+	if pc.authType == authTypeOAuth2 {
+		if err := ds.checkSubscriptionHolder(ctx, row); err != nil {
+			return nil, err
+		}
+		if pc.wire != llm.WireOpenAIResponses {
+			return nil, fmt.Errorf("%w: llm/provider row %q with authType oauth2 must use wire %s",
+				substrate.ErrValidation, id, llm.WireOpenAIResponses)
+		}
+		if pc.cfg.BaseURL == "" {
+			pc.cfg.BaseURL = ds.siwcResource()
+		}
+		if err := validateProviderSIWCBaseURL(pc.cfg.BaseURL, ds.siwcAPIHost(), ds.siwcAllowHTTP()); err != nil {
+			return nil, fmt.Errorf("%w: %w", substrate.ErrValidation, err)
+		}
+		pc.cfg.SubscriptionDirect = true
+		pc.cfg.AllowedHosts = []string{ds.siwcAPIHost()}
+		// A signed-in row pays with its session: a key left on it is never
+		// opened and never sent.
+		storedKey = ""
+	}
 	pc.cfg.APIKey, err = ds.openSecretValue(ctx, storedKey)
 	if err != nil {
 		return nil, fmt.Errorf("substrate/engine: open llm/provider %q apiKey: %w", id, err)
@@ -668,7 +693,7 @@ func (ds *dataset) resolveProvider(ctx context.Context, id string) (*providerCon
 		return nil, fmt.Errorf("%w: llm/provider row %q declares no baseURL — the %s wire has no endpoint of its own, so the row names one",
 			substrate.ErrValidation, id, pc.wire)
 	}
-	if policy.RequiresAPIKey && pc.cfg.APIKey == "" {
+	if pc.authType != authTypeOAuth2 && policy.RequiresAPIKey && pc.cfg.APIKey == "" {
 		return nil, substrate.WithReason(fmt.Errorf("%w: llm/provider row %q declares no apiKey: a row carries the key for the endpoint it names, and %s supplies no key for a row of this id",
 			substrate.ErrValidation, id, ds.siteName()), substrate.ReasonProviderKeyMissing)
 	}
@@ -914,6 +939,7 @@ type agentLoop struct {
 	cacheRead         int
 	cacheWrite        int
 	cost              float64
+	planTokens        int
 	planCreditCostUSD float64
 	// readCalls is spent in call order, before a `query` call launches.
 	// readRows is what finished `query` calls read, and readReserved what the
@@ -1064,7 +1090,7 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 	if mode := provider.planPaid(); mode != "" {
 		ctx = withBillingPin(ctx, billingPin{provider: provider.id, model: model, mode: mode})
 	}
-	client, err := llm.New(provider.wire, provider.cfg)
+	client, err := ds.newProviderClient(provider)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: agent %s: %w", substrate.ErrValidation, ag.Identity(), err)
 	}
@@ -1076,7 +1102,9 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 	}
 	// Every call the loop makes on this client (its turns, compaction and
 	// the thread title) tells the refused-key table what the vendor said.
-	client = &keyWatchClient{ds: ds, key: provider.key, inner: client}
+	if provider.authType != authTypeOAuth2 {
+		client = &keyWatchClient{ds: ds, key: provider.key, inner: client}
+	}
 	if provider.operator != nil {
 		// Every admitted call reserves before reaching the provider.
 		client = newOperatorLLMClient(ds, provider, client)
@@ -1585,12 +1613,12 @@ loop:
 	// own spend when it is a sub-agent (the parent keeps rolling).
 	if l.in.parent == "" && l.in.mode != agentModeSubagent {
 		res.PromptTokens, res.CompletionTokens, _, _, res.CostUSD = l.in.tally.usage()
-		res.PlanCreditCostUSD = l.in.tally.planCredit()
+		res.PlanTokens, res.PlanCreditCostUSD = l.in.tally.planUsage()
 		res.EffectsByAction = l.in.tally.effects
 	} else {
 		res.PromptTokens, res.CompletionTokens = l.prompt, l.completion
 		res.CostUSD = l.cost
-		res.PlanCreditCostUSD = l.planCreditCostUSD
+		res.PlanTokens, res.PlanCreditCostUSD = l.planTokens, l.planCreditCostUSD
 	}
 	res.TotalTokens = res.PromptTokens + res.CompletionTokens
 	// The delivery's completion rides the thread's settling transaction.
@@ -1959,9 +1987,14 @@ func (l *agentLoop) charge(usage *llm.Usage) {
 	if usage == nil {
 		return
 	}
+	mode := l.provider.planPaid()
 	turnCost := l.provider.pricing[l.model].forTTL(l.cache().TTL).cost(usage)
-	credit, onPlan := 0.0, l.provider.planPaid() != ""
-	if onPlan {
+	var planTokens int
+	var credit float64
+	switch mode {
+	case billingModeSubscription:
+		planTokens, turnCost = usage.PromptTokens+usage.CompletionTokens, 0
+	case billingModePlanCredits:
 		credit, turnCost = turnCost, 0
 	}
 	l.prompt += usage.PromptTokens
@@ -1969,6 +2002,7 @@ func (l *agentLoop) charge(usage *llm.Usage) {
 	l.cacheRead += usage.CacheReadTokens
 	l.cacheWrite += usage.CacheWriteTokens
 	l.cost += turnCost
+	l.planTokens += planTokens
 	l.planCreditCostUSD += credit
 	l.countUsage(usage, turnCost)
 	t := l.in.tally
@@ -1978,9 +2012,10 @@ func (l *agentLoop) charge(usage *llm.Usage) {
 	t.cacheRead += usage.CacheReadTokens
 	t.cacheWrite += usage.CacheWriteTokens
 	t.cost += turnCost
+	t.planTokens += planTokens
 	t.planCreditCostUSD += credit
 	t.mu.Unlock()
-	if !onPlan {
+	if mode == "" {
 		l.ds.spend.charge(l.in.tally.spend, turnCost)
 	}
 }
@@ -2590,9 +2625,10 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 	// The credits a thread stores are the ones its own calls used: the ceiling
 	// sums every thread of the row, a sub-agent's among them, and the root's
 	// chain may have run on several rows.
-	planCreditCost := l.planCreditCostUSD
+	planTokens, planCreditCost := l.planTokens, l.planCreditCostUSD
 	if l.in.parent == "" && l.in.mode != agentModeSubagent {
 		prompt, completion, cacheRead, cacheWrite, cost = l.in.tally.usage()
+		planTokens, _ = l.in.tally.planUsage()
 	}
 	// What the row carries once this commits, for the root's spend: only a
 	// patch that committed puts the chain's cost on a row (spend.go).
@@ -2657,6 +2693,9 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 			"totalTokens":     base("totalTokens") + prompt + completion,
 			"cacheReadTokens": base("cacheReadTokens") + cacheRead, "cacheWriteTokens": base("cacheWriteTokens") + cacheWrite,
 			"costUSD": baseCost + cost,
+		}
+		if planTokens > 0 || base("planTokens") > 0 {
+			props["planTokens"] = base("planTokens") + planTokens
 		}
 		if planCreditCost > 0 || baseFloat("planCreditCostUSD") > 0 {
 			props["planCreditCostUSD"] = baseFloat("planCreditCostUSD") + planCreditCost

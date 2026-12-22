@@ -63,9 +63,11 @@ type AgentResult struct {
 	// CostUSD is the run's estimated cost in US dollars: the row's prices
 	// applied to the tallies, sub-agents included (decision 0316).
 	CostUSD float64 `json:"costUSD"`
-	// BillingMode is `plancredits` for a run paid by a plan's credits; absent
-	// for a run on a key.
+	// BillingMode is the plan the run was on, `subscription` or
+	// `plancredits`; absent for a run on a key.
 	BillingMode string `json:"billingMode,omitempty"`
+	// PlanTokens are the tokens the run used on a subscription.
+	PlanTokens int `json:"planTokens,omitempty"`
 	// PlanCreditCostUSD is what the run used of a plan's credits, estimated
 	// from the row's prices; costUSD leaves it out.
 	PlanCreditCostUSD float64 `json:"planCreditCostUSD,omitempty"`

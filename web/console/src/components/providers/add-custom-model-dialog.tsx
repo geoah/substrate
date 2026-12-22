@@ -25,11 +25,12 @@ import { putRecord, recordWriteReaches } from "@/lib/api/records"
 import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/api/http"
 import { LLM_PROVIDER_KIND } from "@/lib/operator-defaults"
 
-type WireProtocol = "openai" | "anthropic" | "azure"
+type WireProtocol = "openai" | "openairesponses" | "anthropic" | "azure"
 type LiveWireProtocol = "" | "geminilive" | "sonioxomnio" | "openairealtime"
 
 const WIRE_OPTIONS: readonly { value: WireProtocol; label: string }[] = [
   { value: "openai", label: "OpenAI" },
+  { value: "openairesponses", label: "Responses" },
   { value: "anthropic", label: "Anthropic" },
   { value: "azure", label: "Azure OpenAI" },
 ]
@@ -249,7 +250,9 @@ export function AddCustomModelDialog({
               placeholder={
                 wire === "anthropic"
                   ? "Optional for Anthropic’s default endpoint"
-                  : "https://litellm.example.com/v1"
+                  : wire === "openairesponses"
+                    ? "Optional for OpenAI’s Responses endpoint"
+                    : "https://litellm.example.com/v1"
               }
               spellCheck={false}
               autoCapitalize="none"

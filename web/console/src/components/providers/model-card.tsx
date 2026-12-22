@@ -25,7 +25,13 @@
 import { useEffect, useRef, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { ChevronRightIcon, KeyRoundIcon, ShieldCheckIcon } from "lucide-react"
+import {
+  ChevronRightIcon,
+  KeyRoundIcon,
+  RefreshCwIcon,
+  ShieldCheckIcon,
+  UnplugIcon,
+} from "lucide-react"
 
 import { IdText } from "@/components/identity/id-text"
 import { Pill, type PillTone } from "@/components/identity/pill"
@@ -46,8 +52,14 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { providerInfo } from "@/lib/actor-identity"
 import { scrollIntoPage } from "@/hooks/use-page-scroll"
+import { parseSubstrateOAuthMessage } from "@/lib/api/bundles"
 import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/api/http"
-import { verifyLLMProvider } from "@/lib/api/llm-providers"
+import {
+  disconnectLLMProvider,
+  discoverLLMProviderModels,
+  startLLMProviderOAuth,
+  verifyLLMProvider,
+} from "@/lib/api/llm-providers"
 import { operatorDefaultsQueryOptions } from "@/lib/api/operator"
 import { patchRecord, putRecord, recordWriteReaches } from "@/lib/api/records"
 import type { LLMProviderVerify, SubstrateRecord } from "@/lib/api/types"
@@ -61,11 +73,16 @@ import {
 } from "@/lib/llm-models"
 import { LLM_PROVIDER_SEED } from "@/lib/llm-provider-seed"
 import {
+  CHATGPT_SIGN_IN_NEEDS,
   LLM_PROVIDER_KIND,
   cardState,
+  chatGPTSignInWorksHere,
   modelName,
   modelWhoseKey,
+  providerAccountLabel,
+  providerAuthType,
   providerBillingMode,
+  providerOAuthSession,
   type ModelKey,
   type ModelState,
   type OperatorWords,
@@ -279,11 +296,13 @@ function Offer({
         <dl className={OFFER_FACTS}>
           <dt className="text-muted-foreground">Price per 1M tokens</dt>
           <dd className="min-w-0">
-            {offer.price
-              ? priceWords(offer.price)
-              : providerBillingMode(row) === "plancredits"
-                ? "Not priced: the credit ceiling can’t count it, so it runs only on a row without one"
-                : "Not priced: a spend cap doesn’t count its runs, and an app’s approval doesn’t offer it"}
+            {offer.includedInSubscription
+              ? "Included in subscription"
+              : offer.price
+                ? priceWords(offer.price)
+                : providerBillingMode(row) === "plancredits"
+                  ? "Not priced: the credit ceiling can’t count it, so it runs only on a row without one"
+                  : "Not priced: a spend cap doesn’t count its runs, and an app’s approval doesn’t offer it"}
           </dd>
           <dt className="text-muted-foreground">Context window</dt>
           <dd className="min-w-0">
@@ -403,7 +422,10 @@ export function ModelCard({
 }) {
   const client = useQueryClient()
   const name = modelName(row)
+  const isOAuth = providerAuthType(row) === "oauth2"
   const isPlanCredits = providerBillingMode(row) === "plancredits"
+  const session = isOAuth ? providerOAuthSession(row) : undefined
+  const accountLabel = providerAccountLabel(row)
   const creditCeilingCents =
     typeof row.properties.creditCeilingCents === "number"
       ? row.properties.creditCeilingCents
@@ -423,8 +445,10 @@ export function ModelCard({
 
   const [expanded, setExpanded] = useState(Boolean(focused))
   const [editing, setEditing] = useState(
-    Boolean(focused) && key.state === "setup"
+    Boolean(focused) && key.state === "setup" && !isOAuth
   )
+  const [disconnectOpen, setDisconnectOpen] = useState(false)
+  const [awaitingOAuth, setAwaitingOAuth] = useState(false)
   const [verifyFeedback, setVerifyFeedback] =
     useState<LLMProviderVerify | null>(null)
 
@@ -433,11 +457,97 @@ export function ModelCard({
   const [checked, setChecked] = useState(key.state !== "checking")
   if (!checked && key.state !== "checking") {
     setChecked(true)
-    if (focused && key.state === "setup") {
+    if (focused && key.state === "setup" && !isOAuth) {
       setExpanded(true)
       setEditing(true)
     }
   }
+
+  useEffect(() => {
+    if (!awaitingOAuth) return
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return
+      const msg = parseSubstrateOAuthMessage(event.data)
+      if (!msg?.ok) return
+      if (msg.record && msg.record !== `${LLM_PROVIDER_KIND}/${row.id}`) return
+      setAwaitingOAuth(false)
+      void invalidates(client, row.id)
+      void client.invalidateQueries({ queryKey: ["records"] })
+      toast.add({
+        type: "success",
+        title: `${name} connected`,
+        description: "Available models are being refreshed.",
+      })
+    }
+    window.addEventListener("message", onMessage)
+    return () => window.removeEventListener("message", onMessage)
+  }, [awaitingOAuth, client, name, row.id])
+
+  const startOAuth = useMutation({
+    mutationFn: async (tab: Window | null) => {
+      try {
+        const { authorizeURL } = await startLLMProviderOAuth(row.id)
+        const parsed = new URL(authorizeURL)
+        if (parsed.protocol !== "https:") {
+          throw new Error(
+            "The provider returned an address that is not HTTPS, so the console will not open it."
+          )
+        }
+        if (tab) tab.location.href = authorizeURL
+        return Boolean(tab)
+      } catch (err) {
+        tab?.close()
+        throw err
+      }
+    },
+    onSuccess: (opened) => {
+      if (opened) {
+        setAwaitingOAuth(true)
+        toast.add({
+          type: "success",
+          title: "Finish signing in with ChatGPT",
+          description:
+            "Approve in the opened tab, then confirm the connection.",
+        })
+      } else {
+        toast.add({
+          type: "error",
+          title: "Pop-up blocked",
+          description: "Allow pop-ups for this site and try signing in again.",
+        })
+      }
+    },
+    onError: (err) => {
+      toast.add({
+        type: "error",
+        title: "Couldn’t start ChatGPT sign-in",
+        description: writeError(err),
+      })
+    },
+  })
+
+  const refreshModels = useMutation({
+    mutationFn: () => discoverLLMProviderModels(row.id),
+    onSuccess: async (res) => {
+      await invalidates(client, row.id)
+      await client.invalidateQueries({ queryKey: ["records"] })
+      toast.add({
+        type: "success",
+        title: "Models refreshed",
+        description:
+          res.models.length === 1
+            ? "1 model available."
+            : `${res.models.length} models available.`,
+      })
+    },
+    onError: (err) => {
+      toast.add({
+        type: "error",
+        title: "Couldn’t refresh models",
+        description: writeError(err),
+      })
+    },
+  })
 
   const verify = useMutation({
     mutationFn: () => verifyLLMProvider(row.id, { syncModels: true }),
@@ -455,6 +565,19 @@ export function ModelCard({
     },
   })
 
+  const disconnect = useMutation({
+    mutationFn: () => disconnectLLMProvider(row.id),
+    onSuccess: async (res) => {
+      setDisconnectOpen(false)
+      await invalidates(client, row.id)
+      toast.add({
+        type: "success",
+        title: `${name} disconnected`,
+        description: res.warning || "Local tokens were cleared.",
+      })
+    },
+  })
+
   const state = STATE[cardState(key, searchFailed)]
   const whose = modelWhoseKey(key, words, row)
   const action = keyAction(key)
@@ -463,6 +586,12 @@ export function ModelCard({
       ? "1 model"
       : `${offers.length} models`
     : undefined
+  const oauthActionLabel =
+    session?.status === "connected" ||
+    session?.status === "revoked" ||
+    session?.status === "error"
+      ? "Reconnect"
+      : "Sign in with ChatGPT"
 
   return (
     <CardShell rowId={row.id} focused={focused}>
@@ -489,6 +618,12 @@ export function ModelCard({
           </p>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
             {whose && <span>{whose}</span>}
+            {isOAuth && accountLabel && (
+              <span className="text-muted-foreground">{accountLabel}</span>
+            )}
+            {isOAuth && session?.planType && (
+              <span className="text-muted-foreground">{session.planType}</span>
+            )}
             {key.status && (
               <span className="text-muted-foreground">{key.status}</span>
             )}
@@ -523,7 +658,110 @@ export function ModelCard({
 
       {expanded && (
         <div className="flex flex-col gap-3 border-t bg-muted/15 px-4 py-3 sm:pl-[3.75rem]">
-          {editing ? (
+          {isOAuth ? (
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant={
+                    session?.status === "connected" ? "outline" : "default"
+                  }
+                  size="sm"
+                  disabled={startOAuth.isPending || !chatGPTSignInWorksHere()}
+                  onClick={() => {
+                    const tab = window.open("about:blank", "_blank")
+                    startOAuth.mutate(tab)
+                  }}
+                >
+                  {startOAuth.isPending && <Spinner className="size-3" />}
+                  {awaitingOAuth ? "Waiting for sign-in…" : oauthActionLabel}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={
+                    refreshModels.isPending || session?.status !== "connected"
+                  }
+                  onClick={() => refreshModels.mutate()}
+                >
+                  <RefreshCwIcon className="size-3.5" />
+                  Refresh models
+                </Button>
+                {(session?.status === "connected" ||
+                  session?.status === "revoked" ||
+                  session?.status === "error") && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setDisconnectOpen(true)}
+                  >
+                    <UnplugIcon className="size-3.5" />
+                    Disconnect
+                  </Button>
+                )}
+              </div>
+              {!chatGPTSignInWorksHere() && (
+                <p className="text-[12.5px] text-muted-foreground">
+                  {CHATGPT_SIGN_IN_NEEDS}
+                </p>
+              )}
+              {session && (
+                <dl className={OFFER_FACTS}>
+                  {session.email && (
+                    <>
+                      <dt className="text-muted-foreground">Account</dt>
+                      <dd className="min-w-0">{session.email}</dd>
+                    </>
+                  )}
+                  {session.workspaceName && (
+                    <>
+                      <dt className="text-muted-foreground">Workspace</dt>
+                      <dd className="min-w-0">{session.workspaceName}</dd>
+                    </>
+                  )}
+                  {session.planType && (
+                    <>
+                      <dt className="text-muted-foreground">Plan</dt>
+                      <dd className="min-w-0">{session.planType}</dd>
+                    </>
+                  )}
+                  {session.lastRefreshedAt && (
+                    <>
+                      <dt className="text-muted-foreground">Last refreshed</dt>
+                      <dd className="min-w-0">
+                        {new Date(session.lastRefreshedAt).toLocaleString()}
+                      </dd>
+                    </>
+                  )}
+                  {session.discoveredModels?.length ? (
+                    <>
+                      <dt className="text-muted-foreground">
+                        Discovered models
+                      </dt>
+                      <dd className="min-w-0">
+                        {session.discoveredModels.length}
+                      </dd>
+                    </>
+                  ) : null}
+                </dl>
+              )}
+              <ConfirmDialog
+                open={disconnectOpen}
+                title={`Disconnect ${name}?`}
+                consequence="This revokes the ChatGPT session (best effort) and removes the stored tokens. Existing threads on this account will stop instead of falling back to a paid API key."
+                confirm="Disconnect"
+                destructive
+                pending={disconnect.isPending}
+                error={
+                  disconnect.error ? writeError(disconnect.error) : undefined
+                }
+                onConfirm={() => disconnect.mutate()}
+                onClose={() => {
+                  disconnect.reset()
+                  setDisconnectOpen(false)
+                }}
+              />
+            </div>
+          ) : editing ? (
             <ModelKeyForm
               row={row}
               name={name}

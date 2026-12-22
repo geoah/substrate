@@ -71,7 +71,9 @@ data:
   # end.
   # Version 24 lets `llm/provider` run on a Claude plan's credits up to a
   # ceiling, and `llm/thread` say what it used of them.
-  version: 24
+  # Version 25 lets `llm/provider` sign in to a person's ChatGPT subscription
+  # and speak the OpenAI Responses wire.
+  version: 25
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

@@ -7,6 +7,9 @@ import "context"
 type OAuthBrowser struct {
 	Proof string
 	Pair  bool
+	// IssuedClientID is the client a provider registered during the consent
+	// and named on its callback, empty for every client registered before.
+	IssuedClientID string
 }
 
 type oauthBrowserKey struct{}
@@ -28,6 +31,8 @@ type OAuthConsent struct {
 	Provider    string   `json:"provider"`
 	Destination string   `json:"destination,omitempty"`
 	Email       string   `json:"email,omitempty"`
+	Workspace   string   `json:"workspace,omitempty"`
+	PlanType    string   `json:"planType,omitempty"`
 	Scopes      []string `json:"scopes,omitempty"`
 	Pair        bool     `json:"pair"`
 	URL         string   `json:"url,omitempty"`

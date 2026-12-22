@@ -26,25 +26,101 @@ import { andList } from "@/lib/providers"
 /** The kind every AI model card's row is a record of. */
 export const LLM_PROVIDER_KIND = `${LLM_PACKAGE}/provider`
 
-export type ProviderBillingMode = "plancredits" | "apikey"
+export type ProviderAuthType = "apikey" | "oauth2"
+export type ProviderBillingMode = "subscription" | "plancredits" | "apikey"
 
-/** What pays for a row's calls: a Claude plan's monthly credits, or its key. */
+export interface ProviderOAuthSession {
+  status?: string
+  clientId?: string
+  agentHostId?: string
+  issuer?: string
+  authorizeURL?: string
+  tokenURL?: string
+  revocationURL?: string
+  resource?: string
+  scopes?: string[]
+  subject?: string
+  email?: string
+  workspaceId?: string
+  workspaceName?: string
+  planType?: string
+  expiresAt?: string
+  lastRefreshedAt?: string
+  lastError?: string
+  discoveredAt?: string
+  discoveredModels?: string[]
+}
+
+export function providerAuthType(
+  row: Pick<SubstrateRecord, "properties">
+): ProviderAuthType {
+  return row.properties.authType === "oauth2" ? "oauth2" : "apikey"
+}
+
+/** What pays for a row's calls: a person's ChatGPT subscription, a Claude
+ * plan's monthly credits, or its key. */
 export function providerBillingMode(
   row: Pick<SubstrateRecord, "properties">
 ): ProviderBillingMode {
-  return row.properties.billingMode === "plancredits" ? "plancredits" : "apikey"
+  const mode = row.properties.billingMode
+  if (mode === "subscription" || mode === "plancredits" || mode === "apikey") {
+    return mode
+  }
+  return providerAuthType(row) === "oauth2" ? "subscription" : "apikey"
 }
 
 export function billingModeLabel(mode: string | undefined): string {
-  return mode === "plancredits" ? "Plan credits" : "API key"
+  switch (mode) {
+    case "subscription":
+      return "Subscription"
+    case "plancredits":
+      return "Plan credits"
+    default:
+      return "API key"
+  }
 }
 
-/** The organization a plan-credit row says its credits go to. */
+/** Whether this console is open on the machine its server runs on, under the
+ * one name OpenAI sends a browser back to. Sign in with ChatGPT works nowhere
+ * else, and the server refuses to start it. */
+export function chatGPTSignInWorksHere(
+  hostname = window.location.hostname
+): boolean {
+  return hostname === "127.0.0.1"
+}
+
+export const CHATGPT_SIGN_IN_NEEDS =
+  "Sign in with ChatGPT works only where Substrate runs on your own computer and you open it at http://127.0.0.1. OpenAI does not send the sign-in back to any other address."
+
+export function providerOAuthSession(
+  row: Pick<SubstrateRecord, "properties">
+): ProviderOAuthSession | undefined {
+  const raw = row.properties.oauthSession
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return undefined
+  }
+  return raw
+}
+
+/** Whose plan a row runs on: the account and workspace that signed in, or the
+ * organization a plan-credit row says its credits go to. */
 export function providerAccountLabel(
   row: Pick<SubstrateRecord, "properties">
 ): string {
-  const name = row.properties.organization
-  return typeof name === "string" ? name.trim() : ""
+  const sess = providerOAuthSession(row)
+  const parts: string[] = []
+  if (typeof sess?.email === "string" && sess.email.trim()) {
+    parts.push(sess.email.trim())
+  }
+  if (typeof sess?.workspaceName === "string" && sess.workspaceName.trim()) {
+    parts.push(sess.workspaceName.trim())
+  } else if (
+    typeof row.properties.organization === "string" &&
+    row.properties.organization.trim()
+  ) {
+    parts.push(row.properties.organization.trim())
+  }
+  return parts.join(" · ")
 }
 
 /** How the page names the operator: by its `site.yaml` name, or as "this
@@ -149,13 +225,25 @@ export function modelKey(
   row: SubstrateRecord,
   item: OperatorDefault | undefined
 ): ModelKey {
+  const isOAuth = providerAuthType(row) === "oauth2"
+  const sess = isOAuth ? providerOAuthSession(row) : undefined
   if (!item) {
     const own = providerHasKey(row)
+    if (isOAuth && sess?.status === "revoked") {
+      return {
+        state: "attention",
+        source: "own",
+        operatorOffers: false,
+        message:
+          sess.lastError ||
+          "ChatGPT access was revoked; reconnect to keep using this subscription.",
+      }
+    }
     return {
       state: own ? "on" : "setup",
       source: own ? "own" : "none",
       operatorOffers: false,
-      status: own ? undefined : NEEDS_A_KEY,
+      status: own ? undefined : isOAuth ? "Not connected" : NEEDS_A_KEY,
     }
   }
   const state: ModelState =
@@ -171,8 +259,8 @@ export function modelKey(
   return {
     state,
     source: item.source,
-    operatorOffers: item.operatorOffers,
-    status: keyless ? NEEDS_A_KEY : undefined,
+    operatorOffers: isOAuth ? false : item.operatorOffers,
+    status: keyless ? (isOAuth ? "Not connected" : NEEDS_A_KEY) : undefined,
     message: item.readiness === "ready" || keyless ? undefined : item.message,
     models: item.source === "operator" ? item.models : undefined,
   }
@@ -208,9 +296,13 @@ export function modelWhoseKey(
   row?: Pick<SubstrateRecord, "properties">
 ): string | undefined {
   if (key.state === "setup") return undefined
-  if (row && providerBillingMode(row) === "plancredits") {
-    const whose = providerAccountLabel(row)
-    return whose ? `Using ${whose}’s plan credits` : "Using plan credits"
+  if (row) {
+    const bm = providerBillingMode(row)
+    if (bm === "subscription") return "Included in ChatGPT subscription"
+    if (bm === "plancredits") {
+      const whose = providerAccountLabel(row)
+      return whose ? `Using ${whose}’s plan credits` : "Using plan credits"
+    }
   }
   if (key.source === "operator")
     return key.models?.length

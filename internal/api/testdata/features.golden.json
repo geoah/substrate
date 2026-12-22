@@ -159,7 +159,7 @@
   {
     "name": "connect",
     "stability": "beta",
-    "revision": 2,
+    "revision": 3,
     "routes": [
       "GET /api/v1/oauth/callback",
       "POST /api/v1/oauth/consent",
@@ -238,7 +238,7 @@
   {
     "name": "agents",
     "stability": "experimental",
-    "revision": 21,
+    "revision": 22,
     "routes": [
       "GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
       "POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
@@ -338,8 +338,11 @@
   {
     "name": "llmProviders",
     "stability": "experimental",
-    "revision": 1,
+    "revision": 2,
     "routes": [
+      "POST /api/v1/llm/providers/{id}/disconnect",
+      "POST /api/v1/llm/providers/{id}/models/discover",
+      "POST /api/v1/llm/providers/{id}/oauth/start",
       "POST /api/v1/llm/providers/{id}/verify"
     ]
   },
