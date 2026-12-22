@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/geoah/substrate/internal/agentgithub"
 	"github.com/geoah/substrate/internal/mcp"
@@ -197,5 +199,91 @@ func TestAgentSubstrateCheckoutRefresh(t *testing.T) {
 	env.Props["runtime"] = "docker"
 	if matchesWorker(env, server) {
 		t.Fatal("refreshed connection accepted a Docker environment")
+	}
+}
+
+// An agent names its goal alone. The card the owner approves, and the call
+// that then runs, carry the checkout the environment was reviewed with.
+func TestOpenCarriesTheEnvironmentsCheckout(t *testing.T) {
+	ds, fake, _ := provisionMCPAgent(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	const agent = mcpTestPackage + "/helper"
+	var sent atomic.Value
+	text := map[string]any{"type": "string"}
+	mountTestSandbox(t, ds, mcp.Tool{
+		Name:  "workspace_open",
+		Input: map[string]any{"type": "object", "properties": map[string]any{"goal": text, "repository": text, "base": text, "sourceDirectory": text}},
+		Run: func(_ context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
+			var args map[string]any
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return nil, err
+			}
+			delete(args, "_scope")
+			sent.Store(args)
+			return map[string]any{"task": closeTestRemote, "revision": 1, "phase": "opened", "expiresAt": nowUTC().Add(time.Hour)}, nil
+		},
+	})
+	put := func(kind, id string, p map[string]any) {
+		t.Helper()
+		if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: kind, ID: id, Properties: p}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(vocabulary.KindLLMEnvironment, "demo", map[string]any{
+		"label": "Library", "provider": "demo", "runtime": "docker", "enabled": true, "lifecycle": "ondemand",
+		"repository": "team/library", "base": "main", "directory": "src",
+	})
+	put(vocabulary.KindLLMGrant, "coding", map[string]any{
+		"provider": "demo", "binding": reviewedConnection(t, ds), "agent": agent, "tools": []any{"workspace_open"},
+	})
+	fake.script("mcp",
+		fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_open", `{"goal":"Write tests","base":""}`}}},
+		fakeTurn{content: "Waiting."}, fakeTurn{content: "Opened."})
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, substrate.ChatInput{Message: "Add tests", Environment: "demo"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards := approvalsOf(t, ds, res.Thread)
+	if len(cards) != 1 {
+		t.Fatalf("got %d cards, want 1", len(cards))
+	}
+	want := toolJSON(map[string]any{"goal": "Write tests", "repository": "team/library", "base": "main", "sourceDirectory": "src"})
+	if got := toolJSON(cards[0].Props["arguments"]); got != want {
+		t.Fatalf("card shows %s, want %s", got, want)
+	}
+	if err := decideApproval(t, ds, substrate.ActorPerson, cards[0].ID, approvalApproved); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the approved draft", func() bool { return approvalRow(t, ds, cards[0].ID).States[propApprovalState] == approvalDone })
+	if got := toolJSON(sent.Load()); got != want {
+		t.Fatalf("worker got %s, want %s", got, want)
+	}
+
+	// The agent's own values stay, and a worker is sent only what it takes.
+	l := agentLoop{ds: ds}
+	open := func(takes ...string) *resolvedMCPTool {
+		props := map[string]any{}
+		for _, name := range takes {
+			props[name] = text
+		}
+		return &resolvedMCPTool{serverID: "demo", inputSchema: map[string]any{"properties": props}}
+	}
+	for _, tc := range []struct {
+		name        string
+		tool        *resolvedMCPTool
+		given, want map[string]any
+	}{
+		{"another repository", open("repository", "base"), map[string]any{"repository": "team/other"}, map[string]any{"repository": "team/other", "base": "main"}},
+		{"an older worker", open("goal"), map[string]any{"goal": "Fix"}, map[string]any{"goal": "Fix"}},
+		{"no environment", &resolvedMCPTool{serverID: "gone", inputSchema: open("base").inputSchema}, map[string]any{"goal": "Fix"}, map[string]any{"goal": "Fix"}},
+	} {
+		before := maps.Clone(tc.given)
+		got, err := l.checkoutArgs(ctx, tc.tool, tc.given)
+		if err != nil || toolJSON(got) != toolJSON(tc.want) {
+			t.Fatalf("%s: got %s, %v, want %s", tc.name, toolJSON(got), err, toolJSON(tc.want))
+		}
+		if toolJSON(tc.given) != toolJSON(before) {
+			t.Fatalf("%s: changed the call's own arguments", tc.name)
+		}
 	}
 }

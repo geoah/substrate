@@ -469,6 +469,11 @@ worktree worker answers with the checkpoint fields and, beside them,
 `instructions`, `setup`, `review` and `maxExecutions`. Every other worker
 still requires the pins.
 
+The server fills an omitted `repository`, `base` and `sourceDirectory` from
+the registered environment before an approval card shows the call, so the
+card names the checkout it will open. It refuses a value that differs from
+the environment's.
+
 A worktree worker's answer also holds `guides`, the repository's own
 guidance, read from the draft's base commit and never from the edited
 files. It is the repository's text: it cannot grant permissions or change
