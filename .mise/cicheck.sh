@@ -2,6 +2,12 @@
 #
 # The CI scripts' own tests.
 #
+# .mise/changed.sh is the thirteenth: it says that a change is ready for a
+# pull request, so a step it leaves out is a check that fails there. Each
+# scenario is a change to a throwaway repository and the steps it must call
+# for, with a fake go that says what each package is built from. The runs
+# after them use a fake mise.
+#
 # .mise/reposettings.sh is the twelfth: an admin runs it against the live
 # repository, so a wrong call is a setting nobody sees change. It runs
 # against a fake gh at the end, and the `release` environment must end with
@@ -68,6 +74,7 @@ set -uo pipefail
 
 cd "$(git rev-parse --show-toplevel)" || exit 2
 changescheck="$PWD/.mise/changescheck.sh"
+changedsteps="$PWD/.mise/changed.sh"
 shardselect="$PWD/.mise/shardselect.sh"
 commitscheck="$PWD/.mise/commitscheck.sh"
 decisionscheck="$PWD/.mise/decisionscheck.sh"
@@ -175,6 +182,24 @@ scenario dockerfile true touch_file Dockerfile
 scenario goreleaser true touch_file .goreleaser.yaml
 scenario wire-golden true touch_file web/console/src/lib/api/wire.golden.json
 scenario record-schema true touch_file web/console/src/lib/record-schema.ts
+# Every other file that a Go test names by a path out of its own package. One
+# that read as inert would turn main red after a green pull request.
+while IFS= read -r file; do
+  scenario "read-by-a-test-${file//\//-}" true seed "$file" changed
+done < <("$python" - <<'PY'
+import os, re, subprocess
+files = set(subprocess.run(["git", "ls-files"], capture_output=True, text=True, check=True).stdout.split("\n"))
+named = set()
+for test in files:
+    if not test.endswith("_test.go"):
+        continue
+    for path in re.findall(r'"((?:\.\./)+[^"\n]+)"', open(test, encoding="utf-8").read()):
+        path = os.path.normpath(os.path.join(os.path.dirname(test), path))
+        if path in files and not path.endswith(".go"):
+            named.add(path)
+print("\n".join(sorted(named)))
+PY
+)
 # A rename onto an inert path: git's rename detection would report only the
 # destination, docs/x.md, and the gate would wave a deleted Go file through.
 scenario rename-go-onto-docs true g mv internal/engine/x.go docs/x.md
@@ -294,6 +319,146 @@ g merge --quiet --no-ff --no-edit main >/dev/null
 g update-ref refs/pull/1/merge HEAD
 g checkout --quiet main
 pr_gate pr-head-is-a-merge 2 other true no
+
+# --- the checks that a change needs ----------------------------------------
+
+# Its own repository: the script calls the path gate and the suites by their
+# paths in the tree.
+steps="$tmp/steps"
+git init --quiet --initial-branch=main "$steps"
+sg() { git -C "$steps" -c user.name=ci -c user.email=ci@example.com -c commit.gpgsign=false "$@"; }
+sseed() {
+  mkdir -p "$steps/$(dirname "$1")"
+  printf '%s\n' "${2:-seed}" >"$steps/$1"
+}
+for file in internal/engine/x.go internal/engine/migrations/1.up.sql internal/api/x.go internal/catalog/x.go \
+  internal/testenv/x.go internal/lone/x.go cmd/substrated/x.go kinds/core/k.yaml samples/s.yaml docs/a.md \
+  web/console/p.json apps/kit/web/client/x.ts apps/kit/x.swift .golangci.yml go.mod AGENTS.md; do
+  sseed "$file"
+done
+mkdir -p "$steps/.mise" "$tmp/stepbin"
+cp "$changescheck" "$steps/.mise/changescheck.sh"
+# A suite says its name and what it runs under, and fails if asked to.
+for script in dblock dbshard; do
+  cat >"$steps/.mise/$script.sh" <<'FAKE'
+#!/usr/bin/env bash
+if [ "$#" -gt 0 ]; then exec "$@"; fi
+echo "suite ${PKG} ${SUBSTRATE_REQUIRE_PROVIDER_SUITES}" >>"$FAKE_LOG"
+[ "${FAKE_FAIL:-}" != "$PKG" ]
+FAKE
+done
+chmod +x "$steps"/.mise/*.sh
+sg add -A && sg commit --quiet -m base
+# internal/api and internal/testenv are built from internal/engine.
+cat >"$tmp/stepbin/go" <<'FAKE'
+#!/usr/bin/env bash
+if [ "$1" = test ]; then
+  echo "go test" >>"$FAKE_LOG"
+  exit 0
+fi
+[ -z "${FAKE_LIST_FAILS:-}" ] || exit 1
+for arg in "$@"; do
+  case "$arg" in
+  ./internal/engine/) echo "$PWD/internal/engine" ;;
+  ./internal/api/) printf '%s\n' "$PWD/internal/api" "$PWD/internal/engine" ;;
+  ./internal/testenv/...) printf '%s\n' "$PWD/internal/testenv" "$PWD/internal/engine" ;;
+  ./internal/*/ | ./cmd/*/...) dir="${arg%/...}" && dir="${dir%/}" && echo "$PWD/${dir#./}" ;;
+  esac
+done
+FAKE
+cat >"$tmp/stepbin/mise" <<'FAKE'
+#!/usr/bin/env bash
+echo "$* ${SUBSTRATE_LINT_OFFLINE:-}" >>"$FAKE_LOG"
+if [ "${FAKE_FAIL:-}" = "$2" ]; then
+  echo "    x_test.go:7: the reason"
+  seq 100
+  exit 1
+fi
+FAKE
+chmod +x "$tmp/stepbin/go" "$tmp/stepbin/mise"
+steps_out=""
+steps_status=0
+changed_steps() { # <env...> -- <args...>
+  local vars=()
+  while [ "$1" != -- ]; do
+    vars+=("$1")
+    shift
+  done
+  shift
+  : >"$tmp/steps.log"
+  steps_out="$(cd "$steps" && "${scrub[@]}" -u CHANGED_BASE PATH="$tmp/stepbin:$PATH" TMPDIR="$tmp" FAKE_LOG="$tmp/steps.log" \
+    ${vars[@]+"${vars[@]}"} "$changedsteps" "$@" 2>&1)"
+  steps_status=$?
+}
+# calls_for <file> <steps...>: a change to that file, first in the working
+# tree and then committed.
+calls_for() {
+  local file="$1" how
+  shift
+  for how in uncommitted committed; do
+    if [ "$how" = uncommitted ]; then
+      sg checkout --quiet -b "changed-$RANDOM" main
+      sseed "$file" changed
+    else
+      sg add -A && sg commit --quiet -m changed
+    fi
+    changed_steps -- --list
+    [ "$steps_out" = "ci:changed: $*" ] && [ "$steps_status" -eq 0 ] ||
+      flag "a change to ${file}, ${how}, calls for '${steps_out}' (exit ${steps_status}), expected $*"
+  done
+  sg checkout --quiet main
+}
+calls_for docs/a.md lint
+calls_for AGENTS.md lint
+calls_for docs/new.md lint
+calls_for web/console/p.json lint console console-test
+calls_for apps/kit/web/client/x.ts lint console console-test apps-web go
+calls_for apps/kit/x.swift lint go
+calls_for apps/pnpm-lock.yaml lint apps-web go
+calls_for .golangci.yml lint lint-go
+calls_for internal/lone/x.go lint lint-go go
+calls_for internal/engine/x.go lint lint-go go db-engine db-api db-rest
+calls_for internal/engine/migrations/1.up.sql lint go db-engine db-api db-rest
+calls_for internal/catalog/x.go lint lint-go go db-catalog
+calls_for internal/catalog/testdata/new.yaml lint go db-catalog
+calls_for cmd/substrated/x.go lint lint-go go db-rest
+calls_for samples/s.yaml lint go db-engine db-api db-catalog db-providertest db-rest
+calls_for kinds/core/k.yaml lint console console-test go db-engine db-api db-catalog db-providertest db-rest
+calls_for go.mod lint lint-go go db-engine db-api db-catalog db-providertest db-rest
+
+changed_steps -- --list
+[[ "$steps_out" == "ci:changed: nothing changed since "* ]] && [ "$steps_status" -eq 0 ] || flag "no change: '${steps_out}' (exit ${steps_status})"
+changed_steps -- lint nonsense
+[[ "$steps_out" == *"no step nonsense"* ]] && [ "$steps_status" -eq 2 ] && [ ! -s "$tmp/steps.log" ] ||
+  flag "an unknown step: '${steps_out}' (exit ${steps_status}), expected a refusal before any step"
+changed_steps CHANGED_BASE=definitely-not-a-commit --
+[ "$steps_status" -eq 2 ] || flag "an unresolvable base: exit ${steps_status}, expected 2"
+
+sg checkout --quiet -b steps-run main
+sseed internal/engine/x.go changed
+# A list that cannot be read must not pass for a suite that nothing touched.
+changed_steps FAKE_LIST_FAILS=1 -- --list
+[ "$steps_out" = "ci:changed: lint lint-go go db-engine db-api db-catalog db-providertest db-rest" ] ||
+  flag "go list failed: '${steps_out}', expected every database suite"
+changed_steps --
+[ "$steps_status" -eq 0 ] || flag "steps that pass: exit ${steps_status}: ${steps_out}"
+want="$(printf '%s\n' 'run ci:lint ' 'run ci:lint:go 1' 'run test:short ' 'suite internal/engine 1' 'suite internal/api 1' 'go test')"
+[ "$(cat "$tmp/steps.log")" = "$want" ] || flag "steps that pass ran '$(cat "$tmp/steps.log")', expected '${want}'"
+changed_steps FAKE_FAIL=ci:lint --
+[ "$steps_status" -eq 1 ] || flag "a step that fails: exit ${steps_status}, expected 1"
+[[ "$steps_out" == *"FAILED   lint after"*"x_test.go:7: the reason"*"passed   go in"*"skipped  db-engine"*"failed: lint. "* ]] ||
+  flag "a step that fails printed '${steps_out}'"
+[ "$(cat "$tmp/steps.log")" = "$(printf '%s\n' "$want" | head -3)" ] || flag "after a failure ran '$(cat "$tmp/steps.log")'"
+changed_steps FAKE_FAIL=internal/engine --
+[[ "$steps_out" == *"FAILED   db-engine"*"skipped  db-api"* ]] && [ "$steps_status" -eq 1 ] ||
+  flag "a suite that fails: exit ${steps_status}: ${steps_out}"
+changed_steps -- db-api
+[ "$(cat "$tmp/steps.log")" = "suite internal/api 1" ] || flag "one step by name ran '$(cat "$tmp/steps.log")'"
+# A new linter config is checked against its schema.
+sseed .golangci.yml changed
+changed_steps -- lint-go
+[ "$(cat "$tmp/steps.log")" = "run ci:lint:go " ] || flag "a changed linter config ran '$(cat "$tmp/steps.log")'"
+sg checkout --quiet --force main
 
 # --- the shard partition ------------------------------------------------
 

@@ -14,14 +14,11 @@
 # because the two mistakes are not symmetric: a missed inert pattern costs one
 # needless test run, a missed relevant pattern is a red test that merged
 # green. kinds/ and samples/ are checked first because they are embedded into
-# the binary whole, so a README under them IS an input, and four files that
-# LOOK inert are read by a test across package lines: internal/build reads
-# the Dockerfile and .goreleaser.yaml, internal/substrate the console's
-# wire.golden.json, internal/vocabulary the console's record-schema.ts. The
-# inert list is held against
-#   grep -rn '"\.\./' --include='*_test.go' .
-# which names every path a test reads outside its own package; a new hit there
-# that an inert pattern matches goes on the relevant line first.
+# the binary whole, so a README under them IS an input, and so are the files
+# that LOOK inert and are read by a test across package lines: three docs
+# pages, the Dockerfile, .goreleaser.yaml, and what the console and the server
+# both hold (wire shapes, error codes, units, money). `lint:ci` holds the
+# inert list against every path that a Go test names outside its own package.
 #
 # A push (to main, the only branch the workflow watches) has no base to diff
 # against and is where the coverage profile comes from, so every job runs.
@@ -95,8 +92,10 @@ fi
 inert() {
   case "$1" in
   kinds/* | samples/* | .github/workflows/ci.yml) return 1 ;;
-  Dockerfile | .goreleaser.yaml) return 1 ;;
-  web/console/src/lib/api/wire.golden.json | web/console/src/lib/record-schema.ts) return 1 ;;
+  Dockerfile | .goreleaser.yaml | docs/agents.md | docs/api.md | docs/units.md) return 1 ;;
+  web/console/src/lib/api/*.golden.json | web/console/src/lib/record-schema.ts) return 1 ;;
+  web/console/src/lib/aggregate.rules.json | web/console/src/lib/unit-graph.shipped.json) return 1 ;;
+  web/console/src/lib/money.ts) return 1 ;;
   docs/* | web/console/* | web/identity/* | .github/* | *.md) return 0 ;;
   LICENSE | .gitignore | .gitattributes | .editorconfig | .dockerignore) return 0 ;;
   .yamlfmt | .yamllint | .lychee.toml | .ruff.toml | .golangci.yml) return 0 ;;

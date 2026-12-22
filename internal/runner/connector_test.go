@@ -292,8 +292,8 @@ def main(input, host):
 	}
 	res, err := r.Invoke(context.Background(), spec, testInput(), nil)
 	if err != nil {
-		if strings.Contains(err.Error(), "register") {
-			t.Skipf("uv could not provision the dependency (offline sandbox?): %v", err)
+		if strings.Contains(err.Error(), "Failed to fetch") {
+			t.Skipf("uv could not reach the package index (offline?): %v", err)
 		}
 		t.Fatalf("uv dependency invoke: %v", err)
 	}

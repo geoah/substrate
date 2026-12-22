@@ -19,12 +19,18 @@ suites are where most of the behaviour is actually pinned down.
 | Live | `mise run test:llm` | provider keys, money | ~1 minute |
 | End-to-end | `mise run test:e2e` | Docker; leaves data | ~3 minutes |
 
-`mise run test` is the one to run before pushing. `mise run ci:quick` is the
+`mise run ci:changed` is the one to run before pushing: it runs the required
+checks that your change can fail, and no others. A change to the docs runs
+the linters alone, one to the engine runs the Go checks and every database
+suite, those last and only if the rest passed. It compares the working tree
+with the merge base, so it reads the same before a commit and after;
+`--list` names the steps, and naming steps runs just those. Once each step
+has run on a machine, it needs no network. `mise run ci:quick` is the
 required checks that need no database, Docker or Android toolchain (`lint`,
-`lint go`, `console`, `console test`, `go test`). `mise run ci` is the
-pipeline as CI runs it, including the linters, the console, an image build
-and the provider suite, except the weekly live suite (`ci:llm`), which
-spends money.
+`lint go`, `console`, `console test`, `go test`), whatever changed.
+`mise run ci` is the pipeline as CI runs it, including the linters, the
+console, an image build and the provider suite, except the weekly live suite
+(`ci:llm`), which spends money.
 
 The two provider suites (`internal/providertest` and `internal/providere2e`)
 skip a case when `uv` or `python3` is missing or a dependency resolve fails

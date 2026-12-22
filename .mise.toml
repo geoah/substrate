@@ -377,7 +377,8 @@ depends = [
 description = "golangci-lint over the module, after its config, the module files and the binaries' dependencies"
 # In order, each failing the task:
 # `config verify`: `run` ignores a misspelled settings key, so a typo in
-# .golangci.yml would turn a setting off and still pass.
+# .golangci.yml would turn a setting off and still pass. It fetches the
+# schema, so `ci:changed` leaves it out where the config is unchanged.
 # `go mod tidy -diff` and `go mod verify`: a requirement a removal left behind,
 # or a go.sum edited by hand, fails here rather than on a fresh machine.
 # Offline, tidy needs a module cache that `go mod download all` filled: it
@@ -391,7 +392,7 @@ description = "golangci-lint over the module, after its config, the module files
 # the same list. The darwin pass is `cross`'s: it is a second whole typecheck,
 # and `lint go` is a required check held to a minute.
 run = [
-  "golangci-lint config verify",
+  "test -n \"${SUBSTRATE_LINT_OFFLINE:-}\" || golangci-lint config verify",
   "go mod tidy -diff",
   "go mod verify",
   '''
@@ -1534,6 +1535,13 @@ depends = [
   "ci:apps:web",
   "ci:image",
 ]
+
+[tasks."ci:changed"]
+description = "The required checks that this tree's changes can fail, the database suites last: step names, or --list"
+# One answer to "is this change ready", for an author and for an agent whose
+# sandbox has no network. .mise/changed.sh picks the steps. No workflow runs
+# it.
+run = ".mise/changed.sh"
 
 [tasks."ci:quick"]
 description = "The required checks that need no database or Docker: lint, lint go, console, console test, go test"

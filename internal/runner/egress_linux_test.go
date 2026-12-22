@@ -318,10 +318,17 @@ func TestNetworkBodyStillReachesAllowedAddressesAndItsResolver(t *testing.T) {
 			}()
 		}
 	}()
-	var resolvers []any
+	resolvers := []any{}
 	if raw, err := os.ReadFile("/etc/resolv.conf"); err == nil {
 		for _, line := range strings.Split(string(raw), "\n") {
-			if f := strings.Fields(line); len(f) >= 2 && f[0] == "nameserver" && net.ParseIP(f[1]) != nil {
+			f := strings.Fields(line)
+			if len(f) < 2 || f[0] != "nameserver" || net.ParseIP(f[1]) == nil {
+				continue
+			}
+			// A host without a route to its resolver, such as a container
+			// without a network, cannot connect to it with no gate either.
+			if c, err := net.Dial("udp", net.JoinHostPort(f[1], "53")); err == nil {
+				_ = c.Close()
 				resolvers = append(resolvers, f[1])
 			}
 		}
@@ -417,7 +424,7 @@ def main(input, host):
 		}
 	}
 	if len(resolvers) == 0 {
-		t.Log("/etc/resolv.conf names no nameserver: the resolver half checked nothing")
+		t.Log("/etc/resolv.conf names no nameserver that this host has a route to: the resolver half checked nothing")
 	}
 }
 
