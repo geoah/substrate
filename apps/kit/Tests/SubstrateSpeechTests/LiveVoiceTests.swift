@@ -54,6 +54,16 @@ struct LiveVoiceTests {
             url?.absoluteString == "wss://home.example.com/api/v1/substrate.reamde.dev/core/agent/substrate.reamde.dev%2Fassistant%2Fmoss/voice?ticket=tok-1")
     }
 
+    @Test("A microphone the app records with is left to it: the session says why and connects to nothing")
+    @MainActor
+    func microphoneTaken() async throws {
+        let session = LiveVoiceSession()
+        session.microphoneTaken = { "The microphone is recording your meeting." }
+        await session.start(server: URL(string: "https://home.example.com")!, token: "t", agent: "substrate.reamde.dev/assistant/moss")
+        #expect(session.phase == .error && !session.active)
+        #expect(session.errorMessage == "The microphone is recording your meeting.")
+    }
+
     @Test("Session epoch fence drops stale frames and tracks state transitions")
     @MainActor
     func sessionStateAndEpochFence() throws {

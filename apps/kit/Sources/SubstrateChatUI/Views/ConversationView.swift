@@ -103,7 +103,7 @@ struct ConversationView: View {
 
     @ViewBuilder
     private func transcriptScroll(_ screen: ConversationScreen) -> some View {
-        let voiceActive = liveVoiceActive(for: screen)
+        let voiceActive = host.liveVoiceActive(in: screen)
         let activeVoice = voiceActive ? host.liveVoice : nil
         let voiceSupported = host.chats?.voiceEnabled == true && host.sessions.load() != nil && screen.agent != nil
         TranscriptScroll(
@@ -165,15 +165,6 @@ struct ConversationView: View {
                 .equatable()
             }
         }
-    }
-
-    private func liveVoiceActive(for screen: ConversationScreen) -> Bool {
-        let live = host.liveVoice
-        guard live.active else { return false }
-        if let thread = screen.thread {
-            return live.threadId == thread || live.boundThreadId == thread
-        }
-        return live.boundThreadId == nil && live.agent == screen.agent
     }
 
     private func startLiveVoice(_ screen: ConversationScreen) {
