@@ -1,5 +1,11 @@
 # Mneme
 
+**Deprecated since 2026-12-22.** Mneme goes on outside this repository, from
+a copy of this code. Nothing is added here and nothing more is released. An
+installed copy keeps working, and the code still builds, until the folder is
+removed. The `today` package (`kinds/substrate.reamde.dev/today`) is not part
+of this: it is kept and still changes.
+
 One pane for the day, on iPhone, iPad and Mac: what to work on next first
 and today under it, with the assistant on every item. It was called
 Substrate Today up to 0.142, and its folder, its targets, its bundle id, its
