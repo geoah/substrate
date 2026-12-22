@@ -687,7 +687,8 @@ type service struct {
 	// every repository and a person's own for theirs (keyrefusals.go).
 	keyRefusals keyRefusals
 	// admin is the DSN's own user: the DDL, the role setup, and the index
-	// materialization the bound roles are not allowed to run.
+	// materialization and upkeep (indexflush.go) the bound roles are not
+	// allowed to run.
 	admin *sql.DB
 	// maint is the BYPASSRLS pool (substrate_maint): the control-plane table,
 	// the repository lookup and anything that must read across repositories.
@@ -1277,13 +1278,15 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		_ = admin.Close()
 		return nil, fmt.Errorf("substrate/engine: ping postgres: %w", err)
 	}
-	// The admin pool is for DDL and nothing else, so it is capped like the
-	// maintenance one rather than left at database/sql's unlimited default —
-	// a burst of DDL must not be able to take every connection the cluster
-	// has. It assumes NO role: it exists precisely because the bound roles own
-	// nothing and may not create, so the DSN's own user is the point.
-	// Four for the DDL, plus one the writer lease pins for the life of the
-	// process (writerlease.go): the start runs its migrations on that one.
+	// The admin pool is for what only the tables' owner may do, the DDL and
+	// the upkeep of tables and indexes, and for nothing else, so it is capped
+	// like the maintenance one rather than left at database/sql's unlimited
+	// default: a burst of DDL must not be able to take every connection the
+	// cluster has. It assumes NO role: it exists precisely because the bound
+	// roles own nothing and may not create, so the DSN's own user is the
+	// point. Four for that work, plus one the writer lease pins for the life
+	// of the process (writerlease.go): the start runs its migrations on that
+	// one.
 	admin.SetMaxOpenConns(5)
 	// database/sql keeps two idle connections by default, so a burst past two
 	// would dial, authenticate and close the rest; idle ones go back to the

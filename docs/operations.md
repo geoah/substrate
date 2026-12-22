@@ -2377,12 +2377,13 @@ will then apply to the proxy as a whole.
   prepares logs an error naming the function, and its deliveries park rather
   than the repository failing.
 
-Five loops then run in-process: the trigger dispatcher every 5 seconds, garbage
+Six loops then run in-process: the trigger dispatcher every 5 seconds, garbage
 collection every 5 minutes, OAuth refresh and finalizer processing every
 minute, the resolution sweep (the recovery path for a resume that a restart or
 a lost lease dropped, and for a `running` thread whose run died with its lease
-expired) every 2 minutes, and the embed-queue drain every minute,
-whether or not any repository holds an embedding provider yet. A drain tick
+expired) every 2 minutes, the embed-queue drain every minute,
+whether or not any repository holds an embedding provider yet, and the index
+flush every 10 seconds. A drain tick
 takes batches of 64 queued values from each repository in turn, starting at the
 next repository each tick, until a repository's batch applies nothing or fails
 (a 429 included: the next tick resumes) or 50 seconds have passed, and packs a
@@ -2392,9 +2393,18 @@ also drops expired `idempotency_keys` rows, after 24 hours for
 [API requests](api.md#idempotency-and-retries) and just over two hours for
 [signed webhook receipts](functions.md#webhook-signatures), and collects
 orphaned mapping targets where the deployment asked for it
-([below](#collecting-orphaned-mapping-targets)). Each enumerates
-repositories and opens each one through the same row-level-security-bound pool
-a request uses.
+([below](#collecting-orphaned-mapping-targets)). Each but the index flush
+enumerates repositories and opens each one through the same
+row-level-security-bound pool a request uses.
+
+The index flush moves what Postgres holds
+[pending for the GIN indexes](https://www.postgresql.org/docs/current/gin.html#GIN-FAST-UPDATE)
+of `records` into them. Without it, the write that finds 4 MB of entries
+pending (`gin_pending_list_limit`) moves them all before it goes on, which
+takes seconds on indexes larger than memory, and every other write of its
+repository waits. It runs as the database user the server connects as, which
+owns the tables. If it fails, the log says `index flush failed` once, and
+`index flush works again` when it does.
 
 **A purge erases the record's sealed material.** When the GC sweep purges a
 tombstone, or `DELETE ?purge=true` purges a record, the record's rows in

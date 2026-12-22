@@ -14,6 +14,12 @@ type Service interface {
 	// control-plane repository and no operator dataset.
 	Repositories(ctx context.Context) ([]RepositoryInfo, error)
 
+	// FlushIndexes moves the entries the store holds pending for its shared
+	// indexes into them, and answers how many pages there were. A server
+	// calls it every few seconds, so that a write seldom has to while the
+	// repository's other writes wait for it.
+	FlushIndexes(ctx context.Context) (int64, error)
+
 	// Dataset opens a repository's dataset by its id, the authority.
 	Dataset(ctx context.Context, repository string) (Dataset, error)
 
