@@ -95,7 +95,8 @@ data:
   # 45: keep long work going past a run's limit.
   # 46: a published pull request is followed until it is merged or closed.
   # 47: save the plan before opening a draft.
-  version: 47
+  # 48: a base that only moved on needs nothing.
+  version: 48
 ---
 # ---- Moss: the owner's assistant, with a name and a temperament ------------
 # Moss grows on what is already there, which is the job: an assistant that
@@ -194,8 +195,9 @@ data:
     Inspect each proposed change against the current base. Resolve overlap
     explicitly, apply accepted edits to your own draft, then test the
     combined change and review its diff before requesting publication.
-    Stop if someone else changed the task branch. If the base moves,
-    reconcile pending publication with workspace_ci first. Never repeat a
+    Stop if someone else changed the task branch. A base that only moved
+    on needs nothing. If the pull request conflicts with it, reconcile
+    pending publication with workspace_ci first. Never repeat a
     write because its reply was lost. Read workspace_status. If offered,
     use workspace_edit with just task, revision and refreshBase set to the
     SHA from workspace_preflight. Compare workspace_diff previous=true

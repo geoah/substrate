@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -56,7 +57,8 @@ func TestWorktreeRecoveryBeforeAndAfterDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := workspaceArgs{Task: cp.Task, Revision: cp.Revision, Review: raw.(map[string]any)["chunk"].(string), Title: "Update notes", Body: "Checked"}
-	if _, err = f.call(scope, "workspace_publish", a); err != nil {
+	first, err := f.call(scope, "workspace_publish", a)
+	if err != nil {
 		t.Fatal(err)
 	}
 	f.restart()
@@ -65,7 +67,13 @@ func TestWorktreeRecoveryBeforeAndAfterDispatch(t *testing.T) {
 	if _, err = f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: "README.md", Content: strPtr("other")}); err == nil {
 		t.Fatal("ambiguous publish unlocked")
 	}
+	// The base may move on meanwhile: the same request goes out again as it was.
 	runTestGit(t, f.remote, "commit", "--allow-empty", "-m", "Advance during publication")
+	if again, err := f.call(scope, "workspace_publish", a); err != nil || !reflect.DeepEqual(again, first) {
+		t.Fatalf("the pending publication became %+v, %v", again, err)
+	}
+	runTestGit(t, f.remote, "reset", "--hard", "HEAD~1")
+	runTestGit(t, f.remote, "commit", "--amend", "--allow-empty", "-m", "Rewritten during publication")
 	if _, err = f.call(scope, "workspace_publish", a); err == nil || !strings.Contains(err.Error(), "workspace_ci") {
 		t.Fatalf("re-issued stale dispatch: %v", err)
 	}
@@ -94,7 +102,8 @@ func TestWorktreeRecoveryBeforeAndAfterDispatch(t *testing.T) {
 	}
 }
 
-func TestWorktreeMovedBaseStopsBeforePublishing(t *testing.T) {
+// A busy base branch moves on between the check, the request and its approval.
+func TestWorktreePublishesATestedDraftWhenItsBaseMovedOn(t *testing.T) {
 	f := newWorktreeFixture(t, true, ".")
 	scope := strings.Repeat("c", 64)
 	cp := f.edit(scope, f.open(scope), "README.md", "pending\n")
@@ -105,8 +114,34 @@ func TestWorktreeMovedBaseStopsBeforePublishing(t *testing.T) {
 		t.Fatal(err)
 	}
 	args.Review = diff.(map[string]any)["chunk"].(string)
-	runTestGit(t, f.remote, "commit", "--allow-empty", "-m", "New base")
-	if _, err = f.call(scope, "workspace_publish", args); err == nil || !strings.Contains(err.Error(), "base changed") {
+	runTestGit(t, f.remote, "commit", "--allow-empty", "-m", "One")
+	f.advance("src/app.go", "package src\n")
+	raw, err := f.call(scope, "workspace_publish", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delta := raw.(mcp.LargeResult).Value.(map[string]any)["githubDelta"].(agentgithub.Delta)
+	if delta.SHA != f.baseSHA || !delta.Verified || delta.Revision != cp.Revision || delta.BaseUpdate != nil || string(delta.Changed["README.md"].Data) != "pending\n" {
+		t.Fatalf("the draft was submitted as %+v", delta)
+	}
+	if w, err := f.store.load(scope); err != nil || w.PublishIntent == "" || w.PublishAttempts != 1 || w.Revision != cp.Revision {
+		t.Fatalf("wrong checkpoint %+v, %v", w.checkpoint, err)
+	}
+}
+
+func TestWorktreeRewrittenBaseStopsBeforePublishing(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	scope := strings.Repeat("c", 64)
+	cp := f.edit(scope, f.open(scope), "README.md", "pending\n")
+	cp = f.check(scope, cp)
+	args := workspaceArgs{Task: cp.Task, Revision: cp.Revision, Title: "Edit", Body: "Checked"}
+	diff, err := f.call(scope, "workspace_diff", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args.Review = diff.(map[string]any)["chunk"].(string)
+	runTestGit(t, f.remote, "commit", "--amend", "--allow-empty", "-m", "Rewritten")
+	if _, err = f.call(scope, "workspace_publish", args); err == nil || !strings.Contains(err.Error(), "rewritten since testing") {
 		t.Fatalf("accepted old review: %v", err)
 	}
 	f.restart()
@@ -120,6 +155,66 @@ func TestWorktreeMovedBaseStopsBeforePublishing(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(f.store.worktreePath(scope), "README.md"))
 	if err != nil || string(data) != "pending\n" {
 		t.Fatal("draft lost")
+	}
+	// The draft cannot follow a rewritten branch, but its patch can be saved.
+	head := runTestGit(t, f.remote, "rev-parse", "HEAD")
+	if _, err = f.call(scope, "workspace_edit", workspaceArgs{Task: w.Task, Revision: w.Revision, RefreshBase: head}); err == nil || !strings.Contains(err.Error(), "history diverged") {
+		t.Fatalf("refreshed onto a rewritten branch: %v", err)
+	}
+	if diff, err = f.call(scope, "workspace_diff", workspaceArgs{Task: w.Task, Revision: w.Revision}); err != nil || !strings.Contains(diff.(map[string]any)["chunk"].(string), "pending") {
+		t.Fatalf("the patch is lost: %v, %v", diff, err)
+	}
+	if _, err = f.store.baseSince(t.Context(), strings.Repeat("0", 40)); err == nil || !strings.Contains(err.Error(), "cannot compare") {
+		t.Fatalf("compared a commit that nobody has: %v", err)
+	}
+}
+
+// GitHub refuses a branch that starts with a workflow file no branch has now.
+func TestWorktreeWantsARefreshWhenWorkflowsChangedOnTheBase(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	scope := strings.Repeat("c", 64)
+	ready := func(cp checkpoint) workspaceArgs {
+		t.Helper()
+		cp = f.check(scope, cp)
+		args := workspaceArgs{Task: cp.Task, Revision: cp.Revision}
+		diff, err := f.call(scope, "workspace_diff", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args.Review, args.Title, args.Body = diff.(map[string]any)["chunk"].(string), "Edit", "Checked"
+		return args
+	}
+	args := ready(f.edit(scope, f.open(scope), "README.md", "pending\n"))
+	head := f.advance(".github/workflows/ci.yml", "name: newer\n")
+	if _, err := f.call(scope, "workspace_publish", args); err == nil || !strings.Contains(err.Error(), "workflow files changed") {
+		t.Fatalf("submitted a branch that GitHub refuses: %v", err)
+	}
+	w, err := f.store.load(scope)
+	if err != nil || !w.Verified || w.Revision != args.Revision || w.PublishIntent != "" || w.PublishAttempts != 0 {
+		t.Fatalf("the refusal changed the draft: %+v, %v", w.checkpoint, err)
+	}
+
+	raw, err := f.call(scope, "workspace_edit", workspaceArgs{Task: args.Task, Revision: args.Revision, RefreshBase: head})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args = ready(raw.(checkpoint))
+	if _, err = f.call(scope, "workspace_publish", args); err != nil {
+		t.Fatal(err)
+	}
+	// What was sent already goes out again as it was, and a pull request has
+	// its branch.
+	f.advance(".github/workflows/ci.yml", "name: newest\n")
+	if _, err = f.call(scope, "workspace_publish", args); err != nil {
+		t.Fatalf("the pending publication: %v", err)
+	}
+	pr := &agentgithub.PullRequest{Number: 11, Branch: "substrate/" + args.Task, State: "open", Commit: strings.Repeat("b", 40)}
+	if raw, err = f.call(scope, "workspace_confirm", workspaceArgs{Task: args.Task, Revision: args.Revision, PullRequest: pr}); err != nil {
+		t.Fatal(err)
+	}
+	args = ready(f.edit(scope, raw.(checkpoint), "README.md", "again\n"))
+	if _, err = f.call(scope, "workspace_publish", args); err != nil {
+		t.Fatalf("the update of an open pull request: %v", err)
 	}
 }
 

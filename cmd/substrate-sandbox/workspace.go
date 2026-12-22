@@ -1239,22 +1239,22 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 		return nil, errors.New("pull request is no longer open. Open a new task to start another pull request")
 	}
 	// A pending intent may already have reached GitHub. Keep it frozen
-	// for reconciliation even when the base has since advanced.
+	// for reconciliation even when the base has since been rewritten.
 	if cfg := s.config.Worktree; cfg != nil && cfg.FetchBeforeOpen {
 		*locked = false
 		s.mu.Unlock()
-		head, headErr := s.liveBase(ctx)
+		move, err := s.baseSince(ctx, w.SHA)
 		s.mu.Lock()
 		*locked = true
-		if headErr != nil {
-			return nil, headErr
+		if err != nil {
+			return nil, err
 		}
 		if !s.now().Before(w.ExpiresAt) {
 			return nil, errStale
 		}
-		if head != w.SHA {
+		if move.rewritten {
 			if w.PublishIntent != "" {
-				return nil, errors.New("base changed during publication. Reconcile the pending pull request with workspace_ci")
+				return nil, errors.New("the base branch was rewritten during publication. Reconcile the pending pull request with workspace_ci. If there is none, save the patch with workspace_diff, close the task and apply the patch in a new one")
 			}
 			w.invalidate()
 			w.Phase = "base changed"
@@ -1262,7 +1262,12 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 			if err := s.save(a.Scope, w); err != nil {
 				return nil, err
 			}
-			return nil, errors.New("base changed since testing. Read workspace_status, then use workspace_edit with refreshBase from workspace_preflight, resolve conflicts, retest and request a new review")
+			return nil, errors.New("the base branch was rewritten since testing and no longer has the draft's commit. Save the patch with workspace_diff, close the task, apply the patch in a new one, run the check and request a new review")
+		}
+		// GitHub refuses a branch that starts with a workflow file which no
+		// other branch has any more, unless the account may change workflows.
+		if move.workflows && w.PR == nil && w.PublishIntent == "" {
+			return nil, errors.New("workflow files changed on the base branch since testing, and GitHub can refuse a branch that starts with the older ones. The draft is unchanged. Use workspace_edit with refreshBase from workspace_preflight, run the check and request a new review")
 		}
 	}
 	if w.PublishAttempts >= maxPublishAttempts {
