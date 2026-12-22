@@ -6,7 +6,7 @@
 # automation carrying out the owner's rule, not the assistant.
 #
 # SEVEN QUIET DAYS, NOT SEVEN DAYS OLD (today 7; two weeks from when it was
-# said until then). The days are counted from the latest of three times:
+# said until then). The days are counted from the latest of four times:
 #
 #   - when what it was made from was said: the task's `originAt` (tasks 5),
 #     and the row's `createdAt` only where the task carries none. An agent
@@ -20,6 +20,8 @@
 #     its suggestion.
 #   - the end of the day it is for, where it carries one (`dueDay`): a
 #     suggestion with a date stays until a week after that date.
+#   - when it comes back, where the owner put it off (`notBefore`, today 18):
+#     an app does not show it before then, so nobody could answer it.
 #
 # Only a suggestion old enough by its own words is looked up, at most
 # ADVICE_READ of them a fire, oldest first; the ones past that wait for the
@@ -74,8 +76,9 @@ data:
     One schedule fire reads the tasks still `proposed` and abandons each one
     about which nothing was said for AFTER: counted from when it was said
     (its `originAt`, else when it was created), from the newest message of
-    the thread it was made in (`quietSince` on its advice), and from the end
-    of the day it is for (`dueDay`), whichever is latest. Each is abandoned
+    the thread it was made in (`quietSince` on its advice), from the end of
+    the day it is for (`dueDay`), and from when it comes back where it was
+    put off (`notBefore`), whichever is latest. Each is abandoned
     under the version it read: a task the owner answers while this runs is
     left alone (`on_conflict="yield"` settles the whole fire as a skip, and
     the next day's fire takes what is left). It also deletes this package's
@@ -152,10 +155,12 @@ data:
     def quiet_since(host, task, now):
         """Since when nothing new was said about a suggestion old enough by
         its own words: the latest of when it was said, the newest message
-        of its thread as its advice has it, and the end of the day it is
-        for. A time after `now` that the advice gives is not believed; a day
-        it is for that has not ended is, and keeps it."""
-        times = [said(host, task, now)]
+        of its thread as its advice has it, the end of the day it is for,
+        and when it comes back where it was put off. A time after `now` that
+        the advice gives is not believed; a day it is for that has not ended
+        is, and so is one it was put off to, and either keeps it."""
+        props = task.get("properties") or {}
+        times = [said(host, task, now), host.observed.parse_instant(props.get("notBefore") or "")]
         try:
             advice = host.records.get(ADVICE, task.get("id") or "")
         except Exception:  # noqa: BLE001
@@ -164,7 +169,7 @@ data:
         if last is not None and last <= now:
             times.append(last)
         try:
-            day = datetime.date.fromisoformat(str((task.get("properties") or {}).get("dueDay") or ""))
+            day = datetime.date.fromisoformat(str(props.get("dueDay") or ""))
             times.append(datetime.datetime(day.year, day.month, day.day, tzinfo=datetime.timezone.utc) + datetime.timedelta(days=1))
         except ValueError:
             pass

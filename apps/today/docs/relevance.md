@@ -363,8 +363,9 @@ task was made from, and its newest 60 replies, in time order; for a direct messa
 around it; for a mail the newest 20 of its thread, each with who it was sent and copied to; for a
 meeting a passage that always holds the turns that name the owner); `calendar` (events made strictly
 after the task was said that have its people in them); `similar` (tasks made from the same thread, or
-named alike for the same person); `corrections` (the owner's last ten, each with the name of the task it
-was about); and `incomplete`, which lists in words what of the read is missing or cut ("thread: 40
+named alike for the same person); `corrections` (ten of the owner's newest, each with the name of the
+task it was about; since version 18 every wording comes once before the same words again); and
+`incomplete`, which lists in words what of the read is missing or cut ("thread: 40
 earlier replies not shown", "the origin could not be read"). Since version 8 also `pulls` (the pull
 requests the origin is or names, each with the owner's own reviews since the task was said),
 `ownCorrections` (what the owner said about this very task) and `ownerSays` (their own word on who

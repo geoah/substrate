@@ -239,7 +239,8 @@ other meeting or task than that record names.
   nothing new said about it is abandoned, under the version the function
   read, so one the owner answers meanwhile is left alone. The days run from
   the newest message of its thread where a check read one (`quietSince` on
-  its advice) and from the day it is for, and otherwise from the task's
+  its advice), from the day it is for and from when it comes back where it
+  was put off (`notBefore`), and otherwise from the task's
   `originAt`, and from when the row was written only where it has none: a suggestion carried over from an older store, or written at
   night from the day's messages, is as old as its words. It also deletes
   `preparation` records older than three days. It does nothing until an app

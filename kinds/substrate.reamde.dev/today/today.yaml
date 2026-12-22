@@ -281,7 +281,13 @@ data:
   # agents, and let solo structured Ashby interview bookings qualify for
   # meeting preparation in `prepare.a_meeting`.
   # 17 (2026-12-12): distinguish deployment from review, preview and merge.
-  version: 17
+  # 18 (2026-12-22): `fade` counts a suggestion's seven days from when it comes
+  # back where the owner put it off (`notBefore`); one put off for longer
+  # than a week was abandoned before anyone saw it again. `evidence` hands
+  # the checker every wording of the owner's corrections once before the
+  # same words again, so what they typed is not pushed out by an option
+  # chosen many times in a row.
+  version: 18
 ---
 # ---- the bundle document: the install unit ------------------------------------
 # Thirteen kinds, eight functions and three agents. The triggers (triggers.yaml)
