@@ -60,7 +60,7 @@ starts anew each hour.
 `repository_cap`, and `retryAt`, when enough hours have left the day for a run
 to start. A cap of 0 has no such time. The fields are those of the operator's
 allowance
-([0235](0235-operator-defaults-are-supplied-at-run-time-and-never-enter-a-repository.md)).
+([0235](0235-an-empty-key-on-an-operator-listed-provider-row-runs-on-the-operators-transport-under-a-daily-allowance.md)).
 
 **A run that starts by itself waits.** Where any spend limit refuses it, the
 cap or the allowance, the thread takes `paused` with the refusal's fields and
