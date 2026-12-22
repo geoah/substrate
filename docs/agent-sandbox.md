@@ -381,7 +381,8 @@ credential for the entire configured project.
 
 1. Install a GitHub App only on the selected repository. Give it Contents
    read access. To enable publishing, give it Contents and Pull requests
-   write access. Avoid workflow permissions. Use a separate service to
+   write access, and Checks and Commit statuses read access. Avoid workflow
+   permissions. Use a separate service to
    atomically rotate its short-lived installation token in a private file.
    The worker reads that file for each request. Neither the worker token
    nor the installation token goes into the guest.
@@ -445,8 +446,8 @@ persisting it. A different task cannot replace a live draft.
 | `workspace_check` | Run the configured command and image offline after approval or standing consent. Pass `background: true` for long runs watched automatically via `llm/watch`. Retain the result, and a build artifact by SHA-256 on success. |
 | `workspace_exec` | When `"allowExec": true` (and optional `"allowedExecPrefixes"`), run an offline command against current edits without changing check verification. Supports `background: true` with durable watch wakeup. |
 | `workspace_cancel` | Cancel a running background check or command on the task without discarding draft edits or closing the workspace. |
-| `workspace_ci` | Read GitHub check runs and PR state (plus PR reviews and comments with `includeReviews: true`). Pass `watch: true` with `on` (`ci\|reviews\|all`) and `timeoutMinutes` to wake the thread on CI settlement or new review activity. |
-| `workspace_publish` | Review the base, context-bounded patch, title and body in chat. Approving creates a PR or pushes a follow-up commit to an open task PR. |
+| `workspace_ci` | Read GitHub check runs, commit statuses and PR state, plus the newest reviews and comments with `includeReviews: true`. A published PR is followed without it. Pass `watch: true` with `on` (`ci\|reviews\|all`) and `timeoutMinutes` to follow one again. |
+| `workspace_publish` | Review the base, context-bounded patch, title and body in chat. Approving creates a PR or pushes a follow-up commit to an open task PR, and the conversation is told how the PR goes until it is merged or closed. |
 | `workspace_close` | Approve deletion of the private draft and artifacts. The remote branch and PR remain. |
 
 Use the current task id and revision on every operation that accesses a
@@ -1068,17 +1069,19 @@ and `X-Substrate-Watch-Signature`), while the background dispatcher also polls o
 exponential backoff if callbacks are unreachable. Settlement writes the final task
 history and delivers a `workspaceWatchCompleted` system message so the thread
 resumes automatically without polling `workspace_status`. Stopping a thread
-cancels its active watches and issues `workspace_cancel` to the broker.
+cancels these watches and issues `workspace_cancel` to the broker.
 
-Similarly, `workspace_ci` with `watch: true` (`on: "ci" | "reviews" | "all"`,
-`timeoutMinutes` 5–240) registers a `githubci` watch that coalesces unchanged
-polls and delivers `workspaceWatchEvent` notifications when CI finishes or fails,
-new PR reviews or comments arrive, or the PR merges or closes. An open PR
-whose base changed ends the watch with `base_changed` or, when GitHub has
-confirmed a conflict, `pr_conflict`. The result names the tested and current
-base commits. Checks on the previous head cannot verify a new diff. Review
-the change on the new base, rerun checks and obtain fresh approval. A change
-to the published head outside the workspace still stops reconciliation.
+A published PR is followed until it is merged or closed
+([Following a pull request](agents.md#following-a-pull-request)). The
+conversation is woken when a check fails, when every check has finished, on
+reviews and comments, on a merge conflict and at the end. The watch reads
+GitHub itself, so the draft may expire or close before the PR ends.
+
+A base that only moved on wakes nobody. A conflict does: refresh the draft
+onto the current base, resolve it, rerun the checks and obtain a fresh
+approval. A result names the tested and the current base commits. Checks on
+the previous head cannot verify a new diff. A change to the published head
+outside the workspace still stops reconciliation.
 
 When helpers share a worker, up to four configured checks can run or wait
 for its single execution slot. A canceled waiter never starts a check.

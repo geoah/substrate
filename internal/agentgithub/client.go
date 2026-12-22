@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -117,17 +118,37 @@ func (c *Client) patch(ctx context.Context, route string, in, out any) error {
 }
 
 func (c *Client) requestMethod(ctx context.Context, method string, status int, route string, in, out any) error {
+	_, err := c.send(ctx, method, status, route, in, out)
+	return err
+}
+
+// requestPage reads one page of a list and answers how many there are.
+func (c *Client) requestPage(ctx context.Context, route string, out any) (pages int, err error) {
+	header, err := c.send(ctx, http.MethodGet, http.StatusOK, route, nil, out)
+	if err != nil {
+		return 0, err
+	}
+	// GitHub names the last page on every page before it.
+	if m := lastPageLink.FindStringSubmatch(header.Get("Link")); m != nil {
+		pages, _ = strconv.Atoi(m[1])
+	}
+	return pages, nil
+}
+
+var lastPageLink = regexp.MustCompile(`[?&]page=([0-9]{1,9})[^>]*>; rel="last"`)
+
+func (c *Client) send(ctx context.Context, method string, status int, route string, in, out any) (http.Header, error) {
 	var body io.Reader
 	if in != nil {
 		data, err := json.Marshal(in)
 		if err != nil {
-			return errors.New("cannot encode GitHub request")
+			return nil, errors.New("cannot encode GitHub request")
 		}
 		body = bytes.NewReader(data)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "https://api.github.com/repos/"+c.repository+route, body)
 	if err != nil {
-		return errors.New("invalid GitHub request")
+		return nil, errors.New("invalid GitHub request")
 	}
 	var token string
 	if c.credential != nil {
@@ -136,7 +157,7 @@ func (c *Client) requestMethod(ctx context.Context, method string, status int, r
 		token, err = c.token()
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -147,23 +168,23 @@ func (c *Client) requestMethod(ctx context.Context, method string, status int, r
 	res, err := c.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
-		return errors.New("GitHub request failed")
+		return nil, errors.New("GitHub request failed")
 	}
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusNotFound {
-		return errMissing
+		return nil, errMissing
 	}
 	if res.StatusCode != status {
-		return fmt.Errorf("GitHub %s returned HTTP %d", method, res.StatusCode)
+		return nil, fmt.Errorf("GitHub %s returned HTTP %d", method, res.StatusCode)
 	}
 	const limit = 2 << 20
 	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil || len(raw) > limit || json.Unmarshal(raw, out) != nil {
-		return errors.New("invalid or oversized GitHub response")
+		return nil, errors.New("invalid or oversized GitHub response")
 	}
-	return nil
+	return res.Header, nil
 }
 
 type object struct {

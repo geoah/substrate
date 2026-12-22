@@ -544,12 +544,17 @@ func (ds *dataset) reportApproval(ctx context.Context, row *erow, actor substrat
 // the row in its settle-time re-check, and a resume lost after that is the
 // resolution sweep's.
 func (ds *dataset) deliverSystemRow(thread, row, content string) {
-	if v, ok := ds.runningThreads.Load(thread); ok {
-		if l, _ := v.(*agentLoop); l != nil && l.postJob(jobDelivery{row: row, content: content}) {
-			return
-		}
+	if !ds.postToRun(thread, row, content) {
+		ds.resumeNotifiedThread(thread, "", row)
 	}
-	ds.resumeNotifiedThread(thread, "", row)
+}
+
+// postToRun hands a system row to the loop running on its thread, false when
+// there is none.
+func (ds *dataset) postToRun(thread, row, content string) bool {
+	v, _ := ds.runningThreads.Load(thread)
+	l, _ := v.(*agentLoop)
+	return l != nil && l.postJob(jobDelivery{row: row, content: content})
 }
 
 // loadApproval reads one approval row, nil when it is gone.

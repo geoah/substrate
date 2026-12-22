@@ -486,3 +486,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0343](0343-an-admin-writes-people-and-roles-as-records-and-a-person-may-have-no-sign-in.md) | An admin writes people and roles as records, and a person may have no sign-in | accepted |
 | [0345](0345-an-agent-opens-the-sandbox-a-request-needs.md) | An agent opens the sandbox a request needs | accepted |
 | [0346](0346-long-work-in-a-chat-goes-on-in-a-next-run-while-its-plan-has-open-steps.md) | Long work in a chat goes on in a next run while its plan has open steps | accepted |
+| [0347](0347-a-published-pull-request-is-followed-until-it-is-merged-or-closed.md) | A published pull request is followed until it is merged or closed | accepted |

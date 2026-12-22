@@ -700,14 +700,12 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		}); err != nil {
 			return false, err.Error()
 		}
+		before := watchRow(t, r.ds, watchID)
 		r.fail("holders")
-		changed := r.ds.pollWorkspaceWatch(context.Background(), watchID)
+		r.ds.pollWorkspaceWatch(context.Background(), watchID)
 		r.heal()
-		wrow, err := r.ds.loadRowDB(context.Background(), eref{Kind: vocabulary.KindLLMWatch, ID: watchID})
-		if err != nil || wrow == nil {
-			return false, fmt.Sprint("watch reload: ", err)
-		}
-		return !changed && propString(wrow, "state") == watchStateActive, fmt.Sprintf("changed=%v state=%q", changed, propString(wrow, "state"))
+		after := watchRow(t, r.ds, watchID)
+		return after.Version == before.Version && propString(after, "state") == watchStateActive, fmt.Sprintf("version %d to %d, state %q", before.Version, after.Version, propString(after, "state"))
 	},
 	"approvals.go:runApproval": func(t *testing.T, r *runsRepository) (bool, string) {
 		id := r.approvalIn(t, approvalApproved)

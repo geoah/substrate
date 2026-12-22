@@ -30,6 +30,7 @@ function renderBar(props: {
   thread: string
   environmentId?: string
   watchesEnabled?: boolean
+  manageWorkspace?: boolean
 }) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -140,15 +141,13 @@ describe("WorkspaceStatusBar", () => {
     expect(
       screen.getByRole("link", { name: /PR #42/ }).getAttribute("href")
     ).toBe("https://github.com/acme/widgets/pull/42")
-    expect(screen.getByText("Pull request CI · Watching")).toBeTruthy()
+    expect(screen.getByText("Following the pull request")).toBeTruthy()
     expect(screen.getByText("1/2 checks passing")).toBeTruthy()
     expect(
       screen.getByRole("link", { name: "Sandboxes" }).getAttribute("href")
     ).toBe("/sandboxes")
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Cancel Pull request CI" })
-    )
+    fireEvent.click(screen.getByRole("button", { name: "Stop following" }))
     await waitFor(() =>
       expect(
         fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")
@@ -162,5 +161,47 @@ describe("WorkspaceStatusBar", () => {
       properties: { cancelRequested: true },
       ifVersion: 5,
     })
+  })
+
+  // A draft that follows up on its pull request can be ended while the pull
+  // request is followed. One whose command runs cannot.
+  it.each([
+    ["githubci", "Following the pull request", true],
+    ["sandboxexec", "Workspace command running", false],
+  ])("a %s watch and the end of the sandbox", async (watch, said, offered) => {
+    const record = (kind: string, properties: Record<string, unknown>) => ({
+      id: "r1",
+      kind,
+      version: 1,
+      properties,
+      labels: {},
+      createdAt: "2026-12-16T00:00:00Z",
+      updatedAt: "2026-12-16T00:00:00Z",
+    })
+    fetchMock.mockImplementation(async (input) => {
+      const url = new URL(String(input), "https://example.test")
+      const filter = JSON.parse(url.searchParams.get("filter") ?? "{}")
+      const kind: string = filter.kinds?.[0] ?? ""
+      const records = kind.endsWith("/task")
+        ? [
+            record(kind, {
+              operation: "workspace_open",
+              phase: "verified",
+              revision: 4,
+              expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+              workspace: { ref: "substrate.reamde.dev/llm/workspace/ws1" },
+            }),
+          ]
+        : kind.endsWith("/watch")
+          ? [record(kind, { kind: watch, state: "active", prNumber: 42 })]
+          : []
+      return Response.json({ records, head: 1, included: {} })
+    })
+    renderBar({ thread: "t1", watchesEnabled: true, manageWorkspace: true })
+    expect(await screen.findByText(said)).toBeTruthy()
+    expect(screen.getByText(/^Expires /)).toBeTruthy()
+    expect(Boolean(screen.queryByRole("button", { name: "End sandbox" }))).toBe(
+      offered
+    )
   })
 })

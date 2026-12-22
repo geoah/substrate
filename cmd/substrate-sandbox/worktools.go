@@ -193,7 +193,7 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	add("workspace_cancel", "Cancel a running background check or command on this task without discarding draft edits.", current, "", false)
 	add("workspace_diff", diffDesc, current, diffOpts, true)
 	if s.config.AllowPullRequests {
-		add("workspace_ci", "Read GitHub check runs (and optional reviews/comments with includeReviews=true) for this task's published branch and commit. Pass watch=true to wake the conversation on CI completion or new reviews.", current, "includeReviews watch on timeoutMinutes", true)
+		add("workspace_ci", "Read GitHub check runs (and reviews/comments with includeReviews=true) for this task's published branch and commit. Do not poll it: the answer of workspace_publish says whether the pull request is followed for you until it is merged or closed. Pass watch=true to follow it again, with on=all (the default), reviews, or ci to wait for the checks alone. A base that only moved on needs nothing. A conflict does.", current, "includeReviews watch on timeoutMinutes", true)
 		add("workspace_publish", "Open or update the task pull request from a verified task. The server attaches the exact diff to the approval. Reconcile uncertain publication with identical arguments.", current+" title body", "", false)
 		add("workspace_confirm", "Internal: record confirmed pull request commit after broker publication.", current+" pullRequest", "", false)
 	}
@@ -556,7 +556,11 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		}
 		task, sha, includeReviews := w.Task, w.publishedBase(), a.IncludeReviews
 		unlock()
-		return s.github.ChecksDetailed(ctx, task, sha, includeReviews)
+		checks, err := s.github.ChecksDetailed(ctx, task, sha, includeReviews)
+		if err != nil {
+			return nil, err
+		}
+		return mcp.LargeResult{Value: checks}, nil
 	case "workspace_publish":
 		return s.publishLocked(ctx, a, w, &locked)
 	case "workspace_confirm":

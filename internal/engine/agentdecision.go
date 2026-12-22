@@ -678,8 +678,9 @@ func (ds *dataset) SweepResolutions(ctx context.Context) (int, error) {
 }
 
 // firstResolution is the oldest live system row of the thread written after
-// `after` and not among consumed: the first record of the turn a
-// continuation runs. "" when there is none.
+// `after` and not among consumed that a run may start from, so one that says
+// whom it is held to: the first record of the turn a continuation runs. ""
+// when there is none.
 func (ds *dataset) firstResolution(ctx context.Context, threadID string, after time.Time, consumed []string) (string, error) {
 	b := &builder{}
 	kind := b.arg(typeMessage)
@@ -692,6 +693,7 @@ func (ds *dataset) firstResolution(ctx context.Context, threadID string, after t
 		SELECT e.id FROM records e
 		WHERE e.kind = `+kind+` AND e.deleted_at IS NULL AND `+thread+`
 		  AND e.props->>'role' = `+b.arg(msgRoleSystem)+` AND e.created_at > `+b.arg(after)+`
+		  AND e.props->'`+propHeldTo+`' IS NOT NULL
 		  AND NOT (e.id = ANY(`+b.textArray(consumed)+`))
 		ORDER BY e.created_at, e.id LIMIT 1`,
 		b.args...).Scan(&id)

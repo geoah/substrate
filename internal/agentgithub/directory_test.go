@@ -4,8 +4,13 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
+	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -614,198 +619,265 @@ func TestUpdatePullRequestAndDirectoryDelta(t *testing.T) {
 	}
 }
 
+// ciPull is one pull request as GitHub answers a CI read of it: base.sha stays
+// at the commit the branch was last pushed on, and the lists come in pages.
+type ciPull struct {
+	pull
+	deleted  bool // GitHub deleted the branch
+	parents  []object
+	runs     []map[string]any
+	statuses []commitStatusEntry
+	reviews  []map[string]any
+	lines    []map[string]any
+	comments []map[string]any
+	// between changes the pull request after the list was read.
+	between func(*pull)
+}
+
+// readsPull makes the API answer for p.
+func (a *api) readsPull(p *ciPull) {
+	page := func(q url.Values, list any) any {
+		size, _ := strconv.Atoi(q.Get("per_page"))
+		number, _ := strconv.Atoi(q.Get("page"))
+		number = max(number, 1)
+		all := reflect.ValueOf(list)
+		if pages := (all.Len() + size - 1) / size; number < pages {
+			at := "https://api.github.com/repositories/1/list?per_page=" + q.Get("per_page") + "&page="
+			a.link = fmt.Sprintf(`<%s%d>; rel="next", <%s%d>; rel="last"`, at, number+1, at, pages)
+		}
+		from := min((number-1)*size, all.Len())
+		return all.Slice(from, min(from+size, all.Len())).Interface()
+	}
+	a.fault = func(r *http.Request, key string) (int, any) {
+		q := r.URL.Query()
+		switch key {
+		case "GET /git/ref/heads/" + p.Head.Ref:
+			if p.deleted {
+				return 404, nil
+			}
+			return 200, reference{Ref: "refs/heads/" + p.Head.Ref, Object: object{SHA: p.Head.SHA, Type: "commit"}}
+		case "GET /git/commits/" + p.Head.SHA:
+			return 200, commit{SHA: p.Head.SHA, Tree: object{SHA: strings.Repeat("3", 40)}, Parents: p.parents}
+		case "GET /compare/" + baseSHA + "..." + p.Head.SHA:
+			return 200, map[string]any{"status": "ahead", "behind_by": 0}
+		case "GET /pulls":
+			listed := p.pull
+			listed.Merged, listed.Mergeable, listed.Comments, listed.ReviewComments = false, nil, 0, 0
+			return 200, []pull{listed}
+		case "GET /pulls/" + strconv.Itoa(p.Number):
+			got := p.pull
+			got.Comments, got.ReviewComments = len(p.comments), len(p.lines)
+			if p.between != nil {
+				p.between(&got)
+			}
+			return 200, got
+		case "GET /commits/" + p.Head.SHA + "/check-runs":
+			return 200, map[string]any{"total_count": len(p.runs), "check_runs": page(q, append([]map[string]any{}, p.runs...))}
+		case "GET /commits/" + p.Head.SHA + "/status":
+			return 200, map[string]any{"state": "pending", "total_count": len(p.statuses), "statuses": page(q, append([]commitStatusEntry{}, p.statuses...))}
+		case "GET /pulls/" + strconv.Itoa(p.Number) + "/reviews":
+			return 200, page(q, append([]map[string]any{}, p.reviews...))
+		case "GET /pulls/" + strconv.Itoa(p.Number) + "/comments":
+			lines := slices.Clone(p.lines)
+			if q.Get("sort") == "created" && q.Get("direction") == "desc" {
+				slices.Reverse(lines)
+			}
+			return 200, page(q, append([]map[string]any{}, lines...))
+		case "GET /issues/" + strconv.Itoa(p.Number) + "/comments":
+			return 200, page(q, append([]map[string]any{}, p.comments...))
+		}
+		return -1, nil
+	}
+}
+
+func openCIPull(a *api) *ciPull {
+	p := &ciPull{pull: a.pull("open"), parents: []object{{SHA: baseSHA}}}
+	a.readsPull(p)
+	return p
+}
+
+func passed(name string) map[string]any {
+	return map[string]any{"name": name, "head_sha": headSHA, "status": "completed", "conclusion": "success"}
+}
+
+func written(id int, who, association, body string) map[string]any {
+	return map[string]any{"id": id, "user": map[string]string{"login": who, "type": "User"}, "author_association": association, "body": body}
+}
+
+func readCI(t *testing.T, c *Client, includeReviews bool) map[string]any {
+	t.Helper()
+	raw, err := c.ChecksDetailed(t.Context(), taskID, baseSHA, includeReviews)
+	if err != nil {
+		t.Fatalf("ChecksDetailed: %v", err)
+	}
+	return raw.(map[string]any)
+}
+
 func TestChecksDetailedMultiCommitAndReviews(t *testing.T) {
 	c, a := setup(t)
-	baseSHA := strings.Repeat("1", 40)
-	taskID := "0123456789abcdef0123456789abcdef"
-	branch := "substrate/" + taskID
-	head1 := strings.Repeat("4", 40)
-	head2 := strings.Repeat("5", 40)
-	longSummary := strings.Repeat("s", 1100)
-	longComment := strings.Repeat("c", 1200)
+	p := openCIPull(a)
+	p.parents = []object{{SHA: strings.Repeat("4", 40)}}
+	longSummary, longComment := strings.Repeat("s", 1100), strings.Repeat("c", 1200)
+	run := passed("ci/test")
+	run["id"], run["conclusion"], run["completed_at"] = 444, "failure", "2026-06-02T00:05:00Z"
+	run["output"] = map[string]any{"title": "Failed", "summary": longSummary}
+	p.runs = []map[string]any{run}
+	p.statuses = []commitStatusEntry{{Context: "build", State: "failure", Description: "broken"}}
+	review := written(777, "reviewer", "MEMBER", longComment)
+	review["state"], review["submitted_at"] = "CHANGES_REQUESTED", "2026-06-01T00:00:00Z"
+	p.reviews = []map[string]any{review}
+	line := written(888, "a-bot", "NONE", longComment)
+	line["user"], line["path"], line["line"] = map[string]string{"login": "a-bot", "type": "Bot"}, "src/file", 12
+	line["created_at"], line["updated_at"] = "2026-06-01T00:01:00Z", "2026-06-01T00:02:00Z"
+	p.lines = []map[string]any{line}
+	remark := written(999, "maintainer", "OWNER", longComment)
+	remark["created_at"], remark["updated_at"] = "2026-06-01T00:03:00Z", "2026-06-01T00:04:00Z"
+	p.comments = []map[string]any{remark}
 
-	a.fault = func(_ *http.Request, key string) (int, any) {
-		switch key {
-		case "GET /git/ref/heads/" + branch:
-			return 200, reference{Ref: "refs/heads/" + branch, Object: object{SHA: head2, Type: "commit"}}
-		case "GET /git/commits/" + head2:
-			return 200, commit{SHA: head2, Tree: object{SHA: strings.Repeat("3", 40)}, Parents: []object{{SHA: head1}}}
-		case "GET /compare/" + baseSHA + "..." + head2:
-			return 200, map[string]any{"status": "ahead", "behind_by": 0}
-		case "GET /pulls":
-			p := a.pull("open")
-			p.Head.SHA = head2
-			return 200, []pull{p}
-		case "GET /commits/" + head2 + "/check-runs":
-			return 200, map[string]any{
-				"total_count": 1,
-				"check_runs": []checkRun{{
-					Name: "ci/test", Status: "completed", Conclusion: "failure", SHA: head2,
-					Output: &checkRunOutput{Title: "Failed", Summary: longSummary},
-				}},
-			}
-		case "GET /commits/" + head2 + "/status":
-			return 200, map[string]any{
-				"state":    "failure",
-				"statuses": []commitStatusEntry{{Context: "build", State: "failure", Description: "broken"}},
-			}
-		case "GET /pulls/23/reviews":
-			return 200, []map[string]any{{
-				"user": map[string]string{"login": "reviewer"}, "state": "CHANGES_REQUESTED", "body": longComment, "submitted_at": "2026-12-01T00:00:00Z",
-			}}
-		case "GET /pulls/23/comments":
-			return 200, []map[string]any{{
-				"user": map[string]string{"login": "reviewer"}, "path": "src/file", "line": 12, "body": longComment, "created_at": "2026-12-01T00:01:00Z",
-			}}
-		case "GET /issues/23/comments":
-			return 200, []map[string]any{{
-				"user": map[string]string{"login": "maintainer"}, "body": longComment, "created_at": "2026-12-01T00:02:00Z",
-			}}
-		}
-		return -1, nil
-	}
-
-	raw, err := c.ChecksDetailed(t.Context(), taskID, baseSHA, true)
-	if err != nil {
-		t.Fatalf("ChecksDetailed: %v", err)
-	}
-	res := raw.(map[string]any)
+	res := readCI(t, c, true)
 	runs := res["checks"].([]checkRun)
-	if len(runs) != 1 || runs[0].SHA != "" || len(runs[0].Output.Summary) != 1024 {
-		t.Fatalf("unexpected check runs: %+v", runs)
+	if len(runs) != 1 || runs[0].SHA != "" || runs[0].ID != 444 || runs[0].CompletedAt != "2026-06-02T00:05:00Z" || len(runs[0].Output.Summary) != 1024 {
+		t.Fatalf("check runs: %+v", runs)
 	}
-	reviews := res["reviews"].([]prReview)
-	if len(reviews) != 1 || reviews[0].Author != "reviewer" || reviews[0].State != "CHANGES_REQUESTED" || len(reviews[0].Body) != 1024 {
-		t.Fatalf("unexpected reviews: %+v", reviews)
+	cut := longComment[:1024]
+	if got, want := res["reviews"], ([]prReview{{ID: 777, Author: "reviewer", Association: "MEMBER", State: "CHANGES_REQUESTED", Body: cut, SubmittedAt: "2026-06-01T00:00:00Z"}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("reviews: %+v", got)
 	}
-	inline := res["reviewComments"].([]prComment)
-	if len(inline) != 1 || inline[0].Path != "src/file" || inline[0].Line != 12 || len(inline[0].Body) != 1024 {
-		t.Fatalf("unexpected reviewComments: %+v", inline)
+	if got, want := res["reviewComments"], ([]prComment{{ID: 888, Author: "a-bot", Association: "NONE", Bot: true, Path: "src/file", Line: 12, Body: cut, CreatedAt: "2026-06-01T00:01:00Z", UpdatedAt: "2026-06-01T00:02:00Z"}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("comments on lines: %+v", got)
 	}
-	issue := res["comments"].([]prComment)
-	if len(issue) != 1 || issue[0].Author != "maintainer" || len(issue[0].Body) != 1024 {
-		t.Fatalf("unexpected comments: %+v", issue)
+	if got, want := res["comments"], ([]prComment{{ID: 999, Author: "maintainer", Association: "OWNER", Body: cut, CreatedAt: "2026-06-01T00:03:00Z", UpdatedAt: "2026-06-01T00:04:00Z"}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("comments: %+v", got)
 	}
-	st := res["status"].(map[string]any)
-	if st["state"] != "failure" {
-		t.Fatalf("unexpected commit status: %+v", st)
+	if res["reviewCount"] != 1 || res["commentCount"] != 2 {
+		t.Fatalf("counted %v reviews and %v comments", res["reviewCount"], res["commentCount"])
 	}
 }
 
-func TestChecksDetailedReportsMergedPullWhenBranchDeleted(t *testing.T) {
+// A service that reports a commit status is as much a check as a check run,
+// whoever asks.
+func TestChecksReportCommitStatuses(t *testing.T) {
+	c, a := setup(t)
+	p := openCIPull(a)
+	p.runs = []map[string]any{passed("build")}
+	if got := readCI(t, c, false); got["status"] != nil || got["partial"] != false {
+		t.Fatalf("a commit without statuses: %v", got)
+	}
+	for n := range 120 {
+		p.statuses = append(p.statuses, commitStatusEntry{Context: fmt.Sprintf("service-%d", n), State: "success"})
+	}
+	p.statuses[119].State = "failure"
+	got := readCI(t, c, false)
+	statuses := got["status"].(map[string]any)["statuses"].([]commitStatusEntry)
+	if len(statuses) != 120 || statuses[119] != p.statuses[119] || got["partial"] != false || got["reviews"] != nil {
+		t.Fatalf("read %d statuses: %v", len(statuses), got)
+	}
+
+	// Without an answer nobody can say that no status failed.
+	answers := a.fault
+	for code, reads := range map[int]bool{404: true, 403: false, 500: false} {
+		a.fault = func(r *http.Request, key string) (int, any) {
+			if strings.HasSuffix(key, "/status") {
+				return code, nil
+			}
+			return answers(r, key)
+		}
+		if got, err := c.ChecksDetailed(t.Context(), taskID, baseSHA, false); (err == nil) != reads {
+			t.Errorf("GitHub answered the statuses with %d: %v, %v", code, got, err)
+		}
+	}
+}
+
+func TestChecksReadEveryPage(t *testing.T) {
+	c, a := setup(t)
+	p := openCIPull(a)
+	for n := range 230 {
+		p.runs = append(p.runs, passed(fmt.Sprintf("shard-%d", n)))
+	}
+	got := readCI(t, c, false)
+	if checks := got["checks"].([]checkRun); len(checks) != 230 || checks[229].Name != "shard-229" || got["total"] != 230 || got["partial"] != false {
+		t.Fatalf("read %d of %v checks, partial %v", len(checks), got["total"], got["partial"])
+	}
+	for n := range maxPages*100 - 200 {
+		p.runs = append(p.runs, passed(fmt.Sprintf("more-%d", n)))
+	}
+	if got = readCI(t, c, false); len(got["checks"].([]checkRun)) != maxPages*100 || got["total"] != 1030 || got["partial"] != true {
+		t.Fatalf("beyond the last page: total %v, partial %v", got["total"], got["partial"])
+	}
+}
+
+// GitHub lists the conversation oldest first.
+func TestChecksReadTheNewestReviewsAndComments(t *testing.T) {
+	c, a := setup(t)
+	p := openCIPull(a)
+	readCI(t, c, true)
+	if a.counts["GET /pulls/23/comments"]+a.counts["GET /issues/23/comments"] != 0 {
+		t.Fatal("asked for comments that do not exist")
+	}
+	for n := range 61 {
+		review := written(1000+n, "reviewer", "OWNER", "")
+		if review["state"] = "COMMENTED"; n == 60 {
+			review["state"] = "PENDING"
+		}
+		p.reviews = append(p.reviews, review)
+		p.lines = append(p.lines, written(2000+n, "reviewer", "OWNER", "line"))
+		p.comments = append(p.comments, written(3000+n, "reviewer", "OWNER", "comment"))
+	}
+	got := readCI(t, c, true)
+	reviews, lines, comments := got["reviews"].([]prReview), got["reviewComments"].([]prComment), got["comments"].([]prComment)
+	if len(reviews) != newestReviews || reviews[0].ID != 1030 || reviews[newestReviews-1].ID != 1059 || got["reviewCount"] != 60 {
+		t.Fatalf("%d of %v reviews, first %+v, last %+v", len(reviews), got["reviewCount"], reviews[0], reviews[len(reviews)-1])
+	}
+	if len(lines) != newestLines || lines[0].ID != 2011 || lines[newestLines-1].ID != 2060 {
+		t.Fatalf("%d comments on lines, first %+v, last %+v", len(lines), lines[0], lines[len(lines)-1])
+	}
+	if len(comments) != newestComments || comments[0].ID != 3031 || comments[newestComments-1].ID != 3060 || got["commentCount"] != 122 {
+		t.Fatalf("%d comments, first %+v, last %+v, counted %v", len(comments), comments[0], comments[len(comments)-1], got["commentCount"])
+	}
+	if a.counts["GET /issues/23/comments"] != 2 {
+		t.Fatalf("read %d pages of the conversation", a.counts["GET /issues/23/comments"])
+	}
+
+	// A long history is not read through to reach its end.
+	for total, reads := range map[int]int{1: 1, 30: 1, 31: 2, 60: 2, 61: 3, 1234: 3} {
+		p.reviews = nil
+		for n := range total {
+			review := written(5000+n, "reviewer", "OWNER", "")
+			review["state"] = "APPROVED"
+			p.reviews = append(p.reviews, review)
+		}
+		a.counts["GET /pulls/23/reviews"] = 0
+		got := readCI(t, c, true)
+		reviews := got["reviews"].([]prReview)
+		if len(reviews) != min(total, newestReviews) || reviews[0].ID != int64(5000+max(total-newestReviews, 0)) || reviews[len(reviews)-1].ID != int64(4999+total) ||
+			got["reviewCount"] != total || a.counts["GET /pulls/23/reviews"] != reads {
+			t.Errorf("%d reviews: %d of %v in %d requests, from %d to %d", total, len(reviews), got["reviewCount"], a.counts["GET /pulls/23/reviews"], reviews[0].ID, reviews[len(reviews)-1].ID)
+		}
+	}
+}
+
+func TestChecksReportAPullRequestWhoseBranchIsGone(t *testing.T) {
 	for _, merged := range []bool{true, false} {
 		c, a := setup(t)
-		baseSHA := strings.Repeat("1", 40)
-		taskID := "0f1e2d3c4b5a69780f1e2d3c4b5a6978"
-		branch := "substrate/" + taskID
-		head := strings.Repeat("7", 40)
-
-		a.fault = func(_ *http.Request, key string) (int, any) {
-			switch key {
-			case "GET /git/ref/heads/" + branch:
-				return 404, map[string]string{"message": "Not Found"}
-			case "GET /pulls":
-				p := a.pull("closed")
-				p.Merged = merged
-				p.Base.SHA = baseSHA
-				p.Head.Ref = branch
-				p.Head.SHA = head
-				return 200, []pull{p}
-			}
-			return -1, nil
+		p := openCIPull(a)
+		p.deleted, p.State = true, "closed"
+		if merged {
+			p.MergedAt = "2026-06-13T10:00:00Z"
 		}
-
-		raw, err := c.ChecksDetailed(t.Context(), taskID, baseSHA, true)
-		if err != nil {
-			t.Fatalf("merged=%v: ChecksDetailed: %v", merged, err)
+		p.comments = []map[string]any{written(1, "maintainer", "OWNER", "Thanks, please also update the docs.")}
+		got := readCI(t, c, true)
+		pr := got["pullRequest"].(PullRequest)
+		if pr.State != "closed" || pr.Merged != merged || pr.Number != 23 || pr.Commit != headSHA || got["branchDeleted"] != true || len(got["checks"].([]checkRun)) != 0 {
+			t.Fatalf("merged %t: %v", merged, got)
 		}
-		res := raw.(map[string]any)
-		pr := res["pullRequest"].(PullRequest)
-		if pr.State != "closed" || pr.Merged != merged || pr.Number != 23 {
-			t.Fatalf("merged=%v: unexpected PR: %+v", merged, pr)
+		if comments := got["comments"].([]prComment); len(comments) != 1 {
+			t.Fatalf("merged %t: what was written with it: %v", merged, comments)
 		}
-		if res["branchDeleted"] != true {
-			t.Fatalf("expected branchDeleted: %+v", res)
+		// Without its branch an open pull request is not one to report.
+		p.State = "open"
+		if _, err := c.ChecksDetailed(t.Context(), taskID, baseSHA, true); !errors.Is(err, errMissing) {
+			t.Fatalf("an open pull request without its branch: %v", err)
 		}
-	}
-}
-
-func TestChecksDetailedDecodesWatchMetadata(t *testing.T) {
-	c, a := setup(t)
-	baseSHA := strings.Repeat("1", 40)
-	taskID := "abcdef0123456789abcdef0123456789"
-	branch := "substrate/" + taskID
-	head := strings.Repeat("6", 40)
-
-	a.fault = func(_ *http.Request, key string) (int, any) {
-		switch key {
-		case "GET /git/ref/heads/" + branch:
-			return 200, reference{Ref: "refs/heads/" + branch, Object: object{SHA: head, Type: "commit"}}
-		case "GET /git/commits/" + head:
-			return 200, commit{SHA: head, Tree: object{SHA: strings.Repeat("3", 40)}, Parents: []object{{SHA: baseSHA}}}
-		case "GET /compare/" + baseSHA + "..." + head:
-			return 200, map[string]any{"status": "ahead", "behind_by": 0}
-		case "GET /pulls":
-			p := a.pull("closed")
-			p.Merged = true
-			p.Base.SHA = baseSHA
-			p.Head.Ref = branch
-			p.Head.SHA = head
-			return 200, []pull{p}
-		case "GET /commits/" + head + "/check-runs":
-			return 200, map[string]any{
-				"total_count": 1,
-				"check_runs": []map[string]any{{
-					"id":           444,
-					"name":         "ci/unit",
-					"status":       "completed",
-					"conclusion":   "success",
-					"head_sha":     head,
-					"completed_at": "2026-12-02T00:05:00Z",
-				}},
-			}
-		case "GET /commits/" + head + "/status":
-			return 200, map[string]any{"state": "success", "statuses": []any{}}
-		case "GET /pulls/23/reviews":
-			return 200, []map[string]any{{
-				"id": 777, "user": map[string]string{"login": "reviewer"}, "state": "APPROVED", "body": "LGTM", "submitted_at": "2026-12-02T00:06:00Z",
-			}}
-		case "GET /pulls/23/comments":
-			return 200, []map[string]any{{
-				"id": 888, "user": map[string]string{"login": "reviewer"}, "path": "src/a.go", "line": 4, "body": "nit", "created_at": "2026-12-02T00:01:00Z", "updated_at": "2026-12-02T00:02:00Z",
-			}}
-		case "GET /issues/23/comments":
-			return 200, []map[string]any{{
-				"id": 999, "user": map[string]string{"login": "maintainer"}, "body": "merged!", "created_at": "2026-12-02T00:03:00Z", "updated_at": "2026-12-02T00:04:00Z",
-			}}
-		}
-		return -1, nil
-	}
-
-	raw, err := c.ChecksDetailed(t.Context(), taskID, baseSHA, true)
-	if err != nil {
-		t.Fatalf("ChecksDetailed: %v", err)
-	}
-	res := raw.(map[string]any)
-	pr := res["pullRequest"].(PullRequest)
-	if !pr.Merged || pr.State != "closed" || pr.Number != 23 {
-		t.Fatalf("unexpected PR metadata: %+v", pr)
-	}
-	runs := res["checks"].([]checkRun)
-	if len(runs) != 1 || runs[0].ID != 444 || runs[0].CompletedAt != "2026-12-02T00:05:00Z" {
-		t.Fatalf("unexpected checkRun metadata: %+v", runs)
-	}
-	reviews := res["reviews"].([]prReview)
-	if len(reviews) != 1 || reviews[0].ID != 777 {
-		t.Fatalf("unexpected review metadata: %+v", reviews)
-	}
-	inline := res["reviewComments"].([]prComment)
-	if len(inline) != 1 || inline[0].ID != 888 || inline[0].UpdatedAt != "2026-12-02T00:02:00Z" {
-		t.Fatalf("unexpected inline comment metadata: %+v", inline)
-	}
-	issue := res["comments"].([]prComment)
-	if len(issue) != 1 || issue[0].ID != 999 || issue[0].UpdatedAt != "2026-12-02T00:04:00Z" {
-		t.Fatalf("unexpected issue comment metadata: %+v", issue)
 	}
 }
 
@@ -1006,45 +1078,43 @@ func TestRootDeltaPreservesSymlinksAndSubmodules(t *testing.T) {
 	}
 }
 
-func TestChecksMovedBaseValidatesLivePullBeforeReportingConflict(t *testing.T) {
+// GitHub never moves a pull request's base commit when its base branch moves
+// on, so only mergeability tells of a conflict.
+func TestChecksReportAConflictWithTheBaseOfNow(t *testing.T) {
 	c, a := setup(t)
-	current := strings.Repeat("e", 40)
-	pr := a.pull("open")
-	pr.Base.SHA = current
-	detail := pr
-	a.fault = func(_ *http.Request, key string) (int, any) {
-		switch key {
-		case "GET /git/ref/heads/" + branch:
-			return 200, reference{Ref: "refs/heads/" + branch, Object: object{SHA: headSHA, Type: "commit"}}
-		case "GET /git/commits/" + headSHA:
-			return 200, commit{SHA: headSHA, Tree: object{SHA: strings.Repeat("3", 40)}, Parents: []object{{SHA: baseSHA}}}
-		case "GET /pulls":
-			return 200, []pull{pr}
-		case "GET /pulls/23":
-			return 200, detail
-		case "GET /commits/" + headSHA + "/check-runs":
-			return 200, map[string]any{"total_count": 1, "check_runs": []any{map[string]any{"head_sha": headSHA, "name": "build", "status": "completed", "conclusion": "success"}}}
-		}
-		return -1, nil
-	}
+	p := openCIPull(a)
 	for _, mergeable := range []*bool{nil, new(false), new(true)} {
-		detail.Mergeable = mergeable
-		raw, err := c.Checks(t.Context(), taskID, baseSHA)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := raw.(map[string]any)
+		p.Mergeable = mergeable
+		got := readCI(t, c, false)
 		conflict, known := got["conflict"]
-		if got["baseMoved"] != true || got["testedBase"] != baseSHA || got["currentBase"] != current || known != (mergeable != nil) || known && conflict != !*mergeable {
-			t.Fatalf("bad base warning: %v", got)
+		if known != (mergeable != nil) || known && conflict != !*mergeable {
+			t.Fatalf("mergeable %v: conflict %v", mergeable, conflict)
+		}
+		// Only a conflict asks for work.
+		if _, asks := got["actionRequired"]; asks != (known && conflict == true) {
+			t.Fatalf("mergeable %v asks for work: %t", mergeable, asks)
 		}
 	}
-	for _, mutate := range []func(*pull){func(p *pull) { p.Head.SHA = current }, func(p *pull) { p.Base.SHA = baseSHA }, func(p *pull) { p.Number++ }, func(p *pull) { p.Head.Repo.FullName = "other/project" }} {
-		detail = pr
-		mutate(&detail)
+	p.Mergeable, p.State = new(false), "closed"
+	if got := readCI(t, c, false); got["conflict"] != nil || got["actionRequired"] != nil {
+		t.Fatalf("a closed pull request asks for work: %v", got)
+	}
+	p.State = "open"
+	for name, change := range map[string]func(*pull){
+		"another head":       func(p *pull) { p.Head.SHA = strings.Repeat("e", 40) },
+		"another number":     func(p *pull) { p.Number++ },
+		"another repository": func(p *pull) { p.Head.Repo.FullName = "other/project" },
+		"another base":       func(p *pull) { p.Base.Ref = "release" },
+	} {
+		p.between = change
 		if _, err := c.Checks(t.Context(), taskID, baseSHA); err == nil {
-			t.Fatal("accepted a changed pull request")
+			t.Fatalf("accepted %s", name)
 		}
+	}
+	// Merged between the two reads, it is merged.
+	p.between = func(p *pull) { p.State, p.Merged = "closed", true }
+	if pr := readCI(t, c, false)["pullRequest"].(PullRequest); !pr.Merged || pr.State != "closed" {
+		t.Fatalf("a merge between the reads: %+v", pr)
 	}
 }
 

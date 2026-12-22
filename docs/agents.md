@@ -2708,17 +2708,109 @@ actions within the agent’s existing grants.
 
 ### Durable workspace watches
 
-Starting at `agents` revision 13, background sandbox checks
-(`workspace_check(background: true)`), background sandbox commands
-(`workspace_exec(background: true)`), and PR CI/review monitoring
-(`workspace_ci(watch: true)`) create `llm/watch` records held to the caller's
-holders (`heldTo`). Sandbox completion webhooks arrive at
-`POST /webhooks/sandbox/{repository}/{watch}` signed with HMAC-SHA256 and
-trigger authoritative status reconciliation before delivering a system message to
-the thread. Owners can request cancellation by patching `{cancelRequested: true}`
-onto the `llm/watch` record; stopping a thread via
-`POST /api/v1/substrate.reamde.dev/llm/thread/{id}/stop` also cancels active
-watches on that thread.
+A watch wakes a conversation when something it waits for happens, minutes or
+days after the run that started it. It is an `llm/watch` record, held to its
+caller's holders (`heldTo`), which the server polls across restarts. What it
+finds is written to the thread as a `system` row and resumes it, within the
+same limits as a finished job.
+
+| `kind` | Started by | Ends |
+| --- | --- | --- |
+| `sandboxcheck`, `sandboxexec` | `workspace_check` or `workspace_exec` with `background: true` (agents revision 13) | when the check or command has settled |
+| `githubci` | every `workspace_publish` (agents revision 20), and `workspace_ci` with `watch: true` | when the pull request is merged or closed |
+
+A sandbox's completion webhook arrives at
+`POST /webhooks/sandbox/{repository}/{watch}`, signed with HMAC-SHA256. The
+server then asks the worker itself before it writes the row. A conversation
+waits for 4 checks and commands at most, and a repository for 16.
+
+The person a watch acts for ends it by patching `{cancelRequested: true}` onto
+the record. Stopping the thread, `POST
+/api/v1/substrate.reamde.dev/llm/thread/{id}/stop`, cancels its sandbox work.
+It goes on following its pull requests: a change is then written to the
+thread, starts no run, and is read with the person's next message.
+
+#### Following a pull request
+
+A pull request that an agent publishes is followed for 14 days after its last
+publication, or until it is merged or closed
+([decision 0347](decisions/0347-a-published-pull-request-is-followed-until-it-is-merged-or-closed.md)).
+The answer of `workspace_publish` carries the `watch` and a `note` that tells
+the agent not to poll. `workspace_ci` with `watch: true` starts the watch
+again after it ended. A conversation has one watch for one pull request, held
+to whoever published or asked last. Its `on` chooses the news:
+
+- `all`, the default, tells of the checks, the reviews and the comments.
+- `reviews` leaves the checks out.
+- `ci` tells how the checks end, and ends with them, once two readings in a
+  row agree. It waits 4 hours, where `timeoutMinutes` gives no other time.
+
+Each tells of a conflict, the merge and the closing as well. Asking again
+while the watch runs never makes it tell less or end sooner: another `on`
+makes it `all`.
+
+An agent that opened a pull request with 40 checks is woken by this row when
+two of them fail:
+
+```json
+{
+  "event": "workspaceWatchEvent",
+  "kind": "githubci",
+  "reason": "ci_failed",
+  "prNumber": 12,
+  "prUrl": "https://github.com/example/project/pull/12",
+  "summary": "PR #12 open, 38 of 40 checks passing, 2 failing",
+  "passing": 38,
+  "failing": 2,
+  "pending": 0,
+  "total": 40,
+  "failedChecks": ["lint: 3 issues", "unit tests"],
+  "next": "Every check has finished. Find out why some failed. …"
+}
+```
+
+| `reason` | When |
+| --- | --- |
+| `ci_failed` | a check or a commit status failed while others still run, and again when every one has finished |
+| `ci_passed` | every check has finished and none failed. A check that GitHub adds later is told as well |
+| `review_activity` | an owner, member or collaborator of the repository, or an app, wrote a review or a comment |
+| `pr_conflict` | GitHub reports a conflict with the base branch. A base that only moved on is no news |
+| `pr_merged`, `pr_closed` | the pull request ended, and the watch with it |
+| `poll_failed` | GitHub answered nothing for six hours, and the watch ended |
+| `access_lost` | the watch may no longer act for whoever asked, as when an app's token was revoked, and ended |
+
+One row can carry several of these. `reason` is then the most urgent, and
+`next` says what to do about each. `newReviews` and `newComments` hold what
+was written, ten of each at most. `next` is written for the model, so a client
+shows a sentence of its own.
+
+The watch remembers what the thread was told, and tells nothing twice. What
+was written before it began counts as known. A comment is told once no other
+has followed it since the reading before, so several come together. What
+anybody else writes on a public repository is only counted, in `reviewCount`
+and `commentCount`, and an edit is no news. GitHub says how an author relates
+to the repository. A member of an organization who keeps that private may count
+as anybody else, when the account that reads is not allowed to see the members.
+
+`workspace_ci` answers at most what fits into one tool result. `checks` holds
+those that failed or have not finished, `passedChecks` the names of the
+others, and each list of reviews and comments its newest. `omitted` counts
+what each of them leaves out. The watch still tells of a review or comment
+that the answer had no room for.
+
+A watch whose time runs out reads once more. With nothing new to tell, it
+writes `workspaceWatchExpired` with the same `kind`, `prNumber` and `prUrl`.
+The row of `access_lost` starts no run, since none may act any more for whoever
+asked. The person's next message reads it.
+
+The server reads GitHub itself, with the environment's account and the grant
+that publishing used, checked at each poll. It asks the worker only until the
+worker has confirmed the publication. The draft may then expire, and the
+worker may be away. It reads every 30 seconds to 2 minutes while checks run,
+every 5 minutes after that, and every 15 once nothing has changed for a day.
+A conversation follows 6 pull requests at most and a repository 24. The
+answer says so when a pull request is not followed, also when the policy does
+not allow whoever published it to call `workspace_ci`.
 
 ### A message with its own id
 

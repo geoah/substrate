@@ -287,7 +287,8 @@ type Dataset interface {
 	// CloseAgentWorkspace discards one idle draft at the task version the
 	// owner reviewed, preserving its thread and saved results.
 	CloseAgentWorkspace(ctx context.Context, actor Actor, taskID string, ifVersion int64) error
-	// ProcessWorkspaceWatches runs one pass polling due or canceled workspace watches.
+	// ProcessWorkspaceWatches starts a background poll of each due or canceled
+	// workspace watch, and answers how many it started.
 	ProcessWorkspaceWatches(ctx context.Context) (int, error)
 	// CheckWorkspaceWatch reports whether watchID names an active workspace
 	// watch accepting completion callbacks, without opening its secret.

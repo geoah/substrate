@@ -1,3 +1,4 @@
+import { durationWords } from "@/lib/agent-runs"
 import type { SubstrateRecord } from "@/lib/api/types"
 
 /** Only use these descriptions for a sandbox preset or a call the engine
@@ -62,10 +63,31 @@ export function watchKindLabel(kind: unknown): string {
     case "sandboxexec":
       return "Workspace command"
     case "githubci":
-      return "Pull request CI"
+      return "Pull request"
     default:
-      return "Background watch"
+      return "Background work"
   }
+}
+
+/** A pull request is followed until it is merged or closed, and needs no
+ * sandbox for that. Every other watch waits for work in one. */
+export function followsPull(watch: SubstrateRecord): boolean {
+  return watch.properties.kind === "githubci"
+}
+
+/** What a watch gets no answer from and for how long, once that has gone on
+ * for a few polls. Its summary is from before. */
+export function watchTrouble(
+  watch: SubstrateRecord,
+  now: number
+): string | null {
+  const { failures, failingSince } = watch.properties
+  if (typeof failures !== "number" || failures < 3) return null
+  const since =
+    typeof failingSince === "string" ? Date.parse(failingSince) : Number.NaN
+  if (Number.isNaN(since)) return null
+  const who = followsPull(watch) ? "GitHub" : "the sandbox"
+  return `No answer from ${who} for ${durationWords(Math.max(now - since, 0))}. It tries again by itself.`
 }
 
 export function taskStatus(phase: unknown): [string, WatchStatusTone] {

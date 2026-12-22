@@ -433,13 +433,15 @@ func settledAt(row *erow) (time.Time, bool) {
 // "" where none is due. What a person or a job reported resumes a thread at
 // any time. Work that goes on by itself is due once the wait its provider
 // asked for is over, and for nextRunWindow, and nothing else resumes a chat
-// that something outside its work ended.
+// that something outside its work ended. A row that is held to nobody starts
+// no run (errAskAgain): it waits for the person's next message.
 func (ds *dataset) dueResolution(ctx context.Context, row *erow) (string, error) {
 	settled, ok := settledAt(row)
 	if !ok {
 		return "", nil
 	}
 	rows, err := ds.waitingRows(ctx, row.ID, settled)
+	rows = slices.DeleteFunc(rows, func(r waitingRow) bool { return r.held == nil })
 	if err != nil || len(rows) == 0 {
 		return "", err
 	}

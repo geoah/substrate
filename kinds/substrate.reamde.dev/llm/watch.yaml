@@ -1,6 +1,6 @@
-# Durable background watch on an asynchronous sandbox build/check/exec or a
-# GitHub pull request's CI checks and reviews, written by the engine alone and
-# polled or resumed across server restarts while holders remain valid.
+# Durable background watch on an asynchronous sandbox build/check/exec, or on a
+# GitHub pull request until it is merged or closed. The engine alone writes it
+# and polls it, across server restarts, while its holders remain valid.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/llm/watch
@@ -8,10 +8,12 @@ data:
   authority: substrate.reamde.dev
   package: llm
   description: >-
-    A durable watch over a running background sandbox operation or GitHub
-    pull request CI and reviews, notifying its conversation when it settles
-    or changes state.
-  version: 1
+    A durable watch over a running background sandbox operation, or over a
+    GitHub pull request until it is merged or closed. It tells its conversation
+    what changes and how it ends.
+  # version 2: `failures` and `failingSince` count polls that failed in a row,
+  # and a pull request is followed until it is merged or closed.
+  version: 2
   purpose: internal
   names:
     singular: watch
@@ -77,7 +79,7 @@ data:
         - value: sandboxexec
           label: Sandbox command
         - value: githubci
-          label: GitHub CI
+          label: Pull request
       description: what asynchronous target this watch tracks
     remoteTask:
       type: string
@@ -95,7 +97,8 @@ data:
       description: the target base branch tracked by this watch
     baseSha:
       type: string
-      description: the base commit SHA associated with this watch
+      description: the commit a pull request's publication was made on, set
+        once its worker has confirmed the publication
     headSha:
       type: string
       description: the head commit SHA associated with a GitHub PR watch
@@ -136,7 +139,8 @@ data:
       description: SHA-256 digest of the last normalized status snapshot
     lastChecks:
       type: json
-      description: latest normalized CI check and review counts
+      description: the latest check and review counts, and what the conversation
+        has been told of them
     callbackSecretRef:
       type: secret
       writer: system
@@ -152,6 +156,12 @@ data:
     attempts:
       type: int
       description: number of polls attempted for this watch
+    failures:
+      type: int
+      description: number of polls in a row that got no answer
+    failingSince:
+      type: datetime
+      description: RFC 3339 instant of the first of those polls
     error:
       type: text
       description: failure message when the watch fails or cannot be verified
