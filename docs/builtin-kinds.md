@@ -204,7 +204,7 @@ filters on `status` or drops them itself.
 
 ## substrate.reamde.dev/today (a well-known catalogue)
 
-What a day planner keeps beside the records it reads. Substrate Today reads
+What a day planner keeps beside the records it reads. Mneme (`apps/today`) reads
 tasks, task lists, routines and calendar events from the packages that own
 them, and keeps here what is its own. It requires nothing: a task and a task
 list are the `tasks` package's, which Substrate Tasks publishes through the

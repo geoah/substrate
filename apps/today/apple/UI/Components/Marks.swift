@@ -12,11 +12,11 @@ struct TileView: View {
         Text(tile.initials)
             .font(.system(size: size.letters(sizes), weight: .bold, design: .rounded))
             .tracking(0.2)
-            .foregroundStyle(tile.suggested ? AnyShapeStyle(.ink) : AnyShapeStyle(.onAction))
+            .foregroundStyle(tile.suggested ? AnyShapeStyle(.ink) : AnyShapeStyle(.onInk))
             .frame(width: size.points(sizes), height: size.points(sizes))
             .background {
                 let shape = RoundedRectangle(cornerRadius: size.corner(sizes), style: .continuous)
-                if tile.suggested { shape.strokeBorder(.ink, lineWidth: 1.5) } else { shape.fill(.action) }
+                if tile.suggested { shape.strokeBorder(.ink, lineWidth: 1.5) } else { shape.fill(.ink) }
             }
             .accessibilityHidden(true)
     }

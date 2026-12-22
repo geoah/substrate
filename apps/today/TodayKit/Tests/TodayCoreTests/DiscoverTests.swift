@@ -84,9 +84,9 @@ struct DiscoverTests {
         await startLoad(harness, "11:30")
         let before = try #require(await harness.state.discovery)
         #expect(before.functions == [Self.post, Self.read])
-        await harness.deliver(.discoveryFailed("Substrate Today could not reach the server."))
+        await harness.deliver(.discoveryFailed("Mneme could not reach the server."))
         let after = await harness.state
-        #expect(after.discovery == before && after.discoveryProblem == "Substrate Today could not reach the server.")
+        #expect(after.discovery == before && after.discoveryProblem == "Mneme could not reach the server.")
         // Send is still Send on a task made from a chat message.
         let day = TodayPresenter.day(after, now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar)
         let reply = try #require(day.task("s-pilot").flatMap(DayEngine(day).reply))

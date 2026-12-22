@@ -1,43 +1,51 @@
 import SubstrateUI
 import SwiftUI
 
-/// The design guide's values (proposal 098, `DESIGN-GUIDE.md`), on the
+/// The design guide's values (proposal 098, `docs/design-guide.md`), on the
 /// kit's tokens where the kit has one and as the guide's own where it has
-/// none: the three flag colours, the assistant's hue, the urgent red, and
-/// the six grounds. Nothing else in the app names a colour, a size or a
-/// font. The guide draws light mode alone; the dark values here keep its
-/// rules (words at 4.5:1 on their fill, the three flags apart in lightness
-/// as well as hue).
+/// none: warm paper and ink, one green for what acts and what is chosen,
+/// vermilion for what needs attention, the three flag colours and the six
+/// grounds. Mneme's desktop app draws with the same values. Nothing else in
+/// the app names a colour, a size or a font. Words read at 4.5:1 on their
+/// fill in both appearances, marks at 3:1, and the three flags are apart in
+/// lightness as well as hue (`LookTests`).
 enum TodayLook {
     typealias Colour = DesignTokens.Colour
 
     // MARK: Colour
 
-    /// Text, a project's tile, the mark of a chosen option.
-    static let ink = Colour(light: 0x16181B, dark: 0xF2F3F5)
+    /// Text, a project's tile.
+    static let ink = Colour(light: 0x282521, dark: 0xF3EFE8)
     /// Second lines, kind glyphs, neutral pills, section labels and times:
     /// quiet words that still read at 4.5:1 on a card and on every ground.
-    static let inkSecond = Colour(light: 0x565C66, dark: 0xAEB3BC)
+    static let inkSecond = Colour(light: 0x5E574F, dark: 0xBCB5AA)
     /// Marks alone: chevrons, an empty option's ring. Never words.
-    static let inkQuiet = Colour(light: 0x858B95, dark: 0x7E848E)
-    static let card = Colour(light: 0xFFFFFF, dark: 0x1F2128)
+    static let inkQuiet = Colour(light: 0x7E756B, dark: 0x9A9287)
+    /// Paper: a card, a sheet, a control that scrolls.
+    static let card = Colour(light: 0xFFFDFA, dark: 0x242320)
+    /// Letters on ink: the initials of a project's tile.
+    static let onInk = Colour(light: 0xFFFDFA, dark: 0x201F1D)
     /// Secondary buttons, chips, neutral pills.
-    static let fillQuiet = Colour(light: 0xF3F4F6, dark: 0x2A2D35)
-    /// The primary button, a ticked box, the mark of a chosen option.
-    static let action = Colour(light: 0x1E2024, dark: 0xECEDF0)
-    static let onAction = Colour(light: 0xFFFFFF, dark: 0x15171A)
+    static let fillQuiet = Colour(light: 0xF6F3ED, dark: 0x302E2A)
+    /// What acts and what is chosen: the primary button, a ticked box, the
+    /// mark of a chosen option.
+    static let action = Colour(light: 0x225847, dark: 0xA2D7BC)
+    static let onAction = Colour(light: 0xFFFFFF, dark: 0x0F1F18)
 
     /// The assistant's hue: the outline of its box and of what it suggests.
-    static let moss = Colour(light: 0x2F6B4F, dark: 0x3F8E69)
-    static let mossWords = Colour(light: 0x245A41, dark: 0x8FD0AE)
-    static let mossFill = Colour(light: 0xE2EFE7, dark: 0x1D3329)
+    /// It is the green of what acts, always beside the sparkles, and what it
+    /// only suggests is never filled with it.
+    static let moss = Colour(light: 0x225847, dark: 0xA2D7BC)
+    static let mossWords = Colour(light: 0x225847, dark: 0xB8EBD0)
+    static let mossFill = Colour(light: 0xE1EBE3, dark: 0x244033)
 
-    static let urgent = Colour(light: 0xE4572E, dark: 0xF0714B)
-    static let urgentWords = Colour(light: 0xB23A16, dark: 0xFF9A7A)
-    static let urgentFill = Colour(light: 0xFDE8E0, dark: 0x3B2018)
+    /// What needs attention now.
+    static let urgent = Colour(light: 0xD63E18, dark: 0xFF8259)
+    static let urgentWords = Colour(light: 0xA34420, dark: 0xFFA37A)
+    static let urgentFill = Colour(light: 0xFBE9E1, dark: 0x43261D)
 
-    static let cautionWords = Colour(light: 0x8A5A0A, dark: 0xE9BE6A)
-    static let cautionFill = Colour(light: 0xFBEFD3, dark: 0x3A2E14)
+    static let cautionWords = Colour(light: 0x77521A, dark: 0xF5CF87)
+    static let cautionFill = Colour(light: 0xF8EFDA, dark: 0x3E321B)
 
     /// The three flags. A flag is its stripe's colour and nothing else, so
     /// each reads at 3:1 or more on every surface a stripe is drawn on, in
@@ -56,9 +64,13 @@ enum TodayLook {
     static func softOpacity(dark: Bool) -> Double { dark ? 0.07 : 0.55 }
     /// The strip and the bar at the bottom, where glass is not drawn.
     static func glass(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 34 / 255, green: 36 / 255, blue: 44 / 255).opacity(0.78) : Color.white.opacity(0.74)
+        scheme == .dark ? Color(red: 48 / 255, green: 46 / 255, blue: 42 / 255).opacity(0.78) : Color.white.opacity(0.74)
     }
-    static func line(_ scheme: ColorScheme) -> Color { scheme == .dark ? Color.white.opacity(0.10) : ink.color.opacity(0.09) }
+    /// The line between two rows of a surface, and the edge of a sheet.
+    static let rule = Colour(light: 0xE6E0D7, dark: 0x403C37)
+    static func line(_ scheme: ColorScheme) -> Color { Color(hex: scheme == .dark ? rule.dark : rule.light) }
+    /// The edge of a card or a control that lies on the ground.
+    static let edge = Colour(light: 0xDDD6CC, dark: 0x403C37)
     /// The bed of an option list.
     static func bed(_ scheme: ColorScheme) -> Color { scheme == .dark ? Color.white.opacity(0.07) : ink.color.opacity(0.06) }
 
@@ -218,12 +230,27 @@ struct PaneSizes: Equatable, Sendable {
 
     var text: Fonts { Fonts(sizes: self) }
 
+    /// A heading's font at `points` on an iPhone at the default text size,
+    /// growing as `style` does: Newsreader, or the system's serif where the
+    /// words have letters Newsreader has not (`DisplayFace`).
+    func display(_ words: String, _ points: CGFloat, as style: Font.TextStyle) -> Font {
+        guard DisplayFace.draws(words) else { return font(style, weight: .semibold, design: .serif) }
+        #if os(macOS)
+        return Font.custom(DisplayFace.name, fixedSize: points * scale)
+        #else
+        return Font.custom(DisplayFace.name, size: points, relativeTo: style)
+        #endif
+    }
+
     /// What a run of text is in the pane, each a Dynamic Type style so it
     /// grows with the text size.
     struct Fonts {
         let sizes: PaneSizes
 
-        var pageTitle: Font { sizes.font(.title, weight: .bold) }
+        /// A tab's name, and a page's title.
+        func pageTitle(_ words: String) -> Font { sizes.display(words, 32, as: .title) }
+        /// The title of a sheet: what is open in it.
+        func sheetTitle(_ words: String) -> Font { sizes.display(words, 24, as: .title2) }
         var leadTitle: Font { sizes.font(.title2, weight: .bold) }
         var openTitle: Font { sizes.font(.title3, weight: .semibold) }
         var rowTitle: Font { sizes.font(.callout, weight: .semibold) }
@@ -255,6 +282,8 @@ extension ShapeStyle where Self == Color {
     static var inkSecond: Color { TodayLook.inkSecond.color }
     static var inkQuiet: Color { TodayLook.inkQuiet.color }
     static var card: Color { TodayLook.card.color }
+    static var onInk: Color { TodayLook.onInk.color }
+    static var edge: Color { TodayLook.edge.color }
     static var fillQuiet: Color { TodayLook.fillQuiet.color }
     static var action: Color { TodayLook.action.color }
     static var onAction: Color { TodayLook.onAction.color }

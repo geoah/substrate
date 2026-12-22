@@ -76,8 +76,13 @@ public struct RecordMarkdownText: View {
                 continue
             }
             flushRecord()
-            if let link = run.link, !["http", "https", "mailto"].contains(link.scheme?.lowercased() ?? "") {
-                piece.link = nil
+            if let link = run.link {
+                if ["http", "https", "mailto"].contains(link.scheme?.lowercased() ?? "") {
+                    // An app's accent can be as dark as its words, so a link has a line under it.
+                    piece.underlineStyle = .single
+                } else {
+                    piece.link = nil
+                }
             }
             pending.append(piece)
         }

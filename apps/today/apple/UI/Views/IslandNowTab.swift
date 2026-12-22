@@ -96,7 +96,7 @@ struct IslandNowTab: View {
                 if let updated = brief.updatedAt {
                     Text(updated.formatted(date: .omitted, time: .shortened))
                         .font(sizes.font(.caption2))
-                        .foregroundStyle(.inkQuiet)
+                        .foregroundStyle(.inkSecond)
                 }
                 IslandActionButton(
                     symbol: isRefreshing ? nil : "arrow.clockwise",

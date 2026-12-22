@@ -769,15 +769,18 @@ private enum ColumnTestDefaults {
             return best.map { CGFloat($0.lowerBound) / scale ... CGFloat($0.upperBound) / scale }
         }
 
-        /// The first point down the line at `x`, from `from`, where one row
-        /// of the picture differs from the row above it by more than a
-        /// shadow or a ground's gradient does.
+        /// The first point down the line at `x`, from `from`, where a
+        /// surface begins: a row lighter than the row above it by more than
+        /// a ground's gradient makes it, or of another colour altogether,
+        /// as the urgent card's outline is. A shadow only darkens, and the
+        /// last of it above a card's fine edge by more than a gradient
+        /// does, so a row that is a little darker begins nothing.
         func edge(at x: CGFloat, from: CGFloat) -> CGFloat? {
             let column = Int(x * scale)
             var above = shade(column, Int(from * scale))
             for row in Int(from * scale) + 1 ..< rep.pixelsHigh {
                 let here = shade(column, row)
-                if zip(above, here).contains(where: { abs($0 - $1) > 10.0 / 255 }) { return CGFloat(row) / scale }
+                if zip(here, above).contains(where: { $0 - $1 > 10.0 / 255 || $1 - $0 > 40.0 / 255 }) { return CGFloat(row) / scale }
                 above = here
             }
             return nil

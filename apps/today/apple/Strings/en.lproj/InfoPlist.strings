@@ -1,0 +1,4 @@
+/* The Mac app's file is still SubstrateToday.app, which every installed copy
+   updates in place, and macOS shows a file's own name unless the display name
+   in the property list is the same and a localised one stands for it. */
+"CFBundleDisplayName" = "Mneme";

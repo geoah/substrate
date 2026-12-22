@@ -1,6 +1,6 @@
 {
   "id": "today",
-  "name": "Substrate Today",
+  "name": "Mneme",
   "platforms": [
     "ios",
     "macos"
@@ -21,11 +21,11 @@
   ],
   "icon": "apple/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
   "accent": {
-    "light": "#C77D00",
-    "dark": "#FFC857",
+    "light": "#225847",
+    "dark": "#A2D7BC",
     "text": {
-      "light": "#8F5B00",
-      "dark": "#FFC857"
+      "light": "#225847",
+      "dark": "#A2D7BC"
     }
   },
   "feed": "today"

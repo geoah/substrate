@@ -1,7 +1,10 @@
-# Substrate Today
+# Mneme
 
 One pane for the day, on iPhone, iPad and Mac: what to work on next first
-and today under it, with the assistant on every item. It is built on the kit (`apps/kit`) and drawn from records: every
+and today under it, with the assistant on every item. It was called
+Substrate Today up to 0.142, and its folder, its targets, its bundle id, its
+links (`substrate-today://`) and its feed keep that name, so an installed
+copy updates in place. It is built on the kit (`apps/kit`) and drawn from records: every
 screen is a presentation TodayKit makes, and the SwiftUI views draw it and
 send commands, nothing else
 ([docs/plans/app-kit.md](../../docs/plans/app-kit.md)).

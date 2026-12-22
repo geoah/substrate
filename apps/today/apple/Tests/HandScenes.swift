@@ -1154,6 +1154,6 @@ enum HandScenes {
     static func app(_ pane: PanePresentation) -> TodayPresentation {
         TodayPresentation(
             pane: pane, pages: PageSource(fixed: pages), storage: SettingsPresenter.storage([], budget: nil),
-            about: AboutPresentation.present(appName: "Substrate Today", version: "0.1.0 (1)", channel: nil, offered: nil, privacyPolicy: nil))
+            about: AboutPresentation.present(appName: "Mneme", version: "0.1.0 (1)", channel: nil, offered: nil, privacyPolicy: nil))
     }
 }

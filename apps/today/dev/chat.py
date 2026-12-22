@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in chat workspace for the Today dev server, which has no real one.
 
-Answering a chat ask from Substrate Today goes through the Slack provider:
+Answering a chat ask from Mneme goes through the Slack provider:
 the app calls `readmessages` to see what a thread holds now and `postmessage`
 to send. This serves the part of Slack's Web API that provider speaks, on the
 loopback, over a few invented conversations kept in memory, so the real

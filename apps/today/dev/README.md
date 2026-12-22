@@ -1,4 +1,4 @@
-# Trying Substrate Today against a dev server
+# Trying Mneme against a dev server
 
 The app is drawn from records, so trying it needs a repository that holds a
 day. This folder makes one on this tree's dev server.

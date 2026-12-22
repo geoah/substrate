@@ -317,7 +317,7 @@ struct TaskPageView: View {
                 // Its tick ends its title, at the middle of the title's first line, as it ends its row: empty on an
                 // open task, which it finishes after the countdown every tick has; filled on a finished one, which
                 // it opens again.
-                if let tick = page.tick { EndRoom(font: sizes.text.pageTitle) { PaneButton(tick, small: true) } }
+                if let tick = page.tick { EndRoom(font: sizes.text.pageTitle(page.title)) { PaneButton(tick, small: true) } }
             }
             if let line = page.line { PageText(line, quiet: true) }
         }

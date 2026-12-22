@@ -1155,6 +1155,7 @@ struct IslandDetailPanel: View {
             if let summary = overview.text(expanded: expanded) {
                 IslandCitedMarkdownText(text: summary, citations: overview.work?.citations ?? [])
                     .font(sizes.text.body)
+                    .foregroundStyle(.ink)
                     .lineLimit(expanded ? nil : 3)
             }
             if let context = taskContext {
@@ -1224,7 +1225,7 @@ struct IslandDetailPanel: View {
                         if let proof = sections.proof { QuotationView(proof) }
                         if let quote = sections.quote { QuoteText(quote, whole: true) }
                         if let summary = sections.workSummary {
-                            IslandCitedMarkdownText(text: summary, citations: overview.work?.citations ?? []).font(sizes.text.body)
+                            IslandCitedMarkdownText(text: summary, citations: overview.work?.citations ?? []).font(sizes.text.body).foregroundStyle(.ink)
                         }
                         if let evidence = page.suggestion?.evidence { SuggestedEvidenceView(evidence: evidence) }
                         if !card.provenance.isEmpty {
@@ -1235,7 +1236,7 @@ struct IslandDetailPanel: View {
                 }
                 ForEach(sections.notes) { note in
                     TaskDetailSection(id: "task-note:\(page.id):\(note.id)", title: note.title) {
-                        IslandCitedMarkdownText(text: note.body, citations: overview.work?.citations ?? []).font(sizes.text.body)
+                        IslandCitedMarkdownText(text: note.body, citations: overview.work?.citations ?? []).font(sizes.text.body).foregroundStyle(.ink)
                         if note.copyable {
                             Button("Copy", systemImage: "doc.on.doc") { copyText(note.body) }.buttonStyle(.today(.small))
                         }
@@ -1463,7 +1464,7 @@ struct IslandDetailPanel: View {
                     }
                     Text("\(TodayKinds.approval)/\(id)")
                         .font(sizes.font(.caption).monospaced())
-                        .foregroundStyle(.inkQuiet)
+                        .foregroundStyle(.inkSecond)
                         .textSelection(.enabled)
 
                 case let .patch(_, _, targetPath, _, summary, rationale, _, _, _):
@@ -1477,7 +1478,7 @@ struct IslandDetailPanel: View {
                     }
                     Text(targetPath)
                         .font(sizes.font(.caption).monospaced())
-                        .foregroundStyle(.inkQuiet)
+                        .foregroundStyle(.inkSecond)
                         .textSelection(.enabled)
                 }
             }
@@ -1759,7 +1760,7 @@ struct IslandDetailPanel: View {
                 if !field.description.isEmpty {
                     Text("— \(field.description)")
                         .font(sizes.font(.caption))
-                        .foregroundStyle(.inkQuiet)
+                        .foregroundStyle(.inkSecond)
                         .lineLimit(1)
                 }
             }
@@ -1941,7 +1942,7 @@ struct IslandDetailPanel: View {
 
                 Text(session.path)
                     .font(sizes.font(.caption).monospaced())
-                    .foregroundStyle(.inkQuiet)
+                    .foregroundStyle(.inkSecond)
                     .textSelection(.enabled)
             }
 
@@ -3256,7 +3257,7 @@ struct IslandDetailPanel: View {
                     MarkedBlockView(block: marked)
                 }
                 if let detail = entry.origin?.detail, !detail.isEmpty, detail != item.source {
-                    RecordMarkdownText(detail).font(sizes.text.body)
+                    RecordMarkdownText(detail).font(sizes.text.body).foregroundStyle(.ink)
                 }
                 if let closure = entry.runs.first?.closure {
                     closureCallout(closure)
@@ -3272,7 +3273,7 @@ struct IslandDetailPanel: View {
                 if let path = item.recordPath, !path.isEmpty {
                     Text(path)
                         .font(sizes.font(.caption).monospaced())
-                        .foregroundStyle(.inkQuiet)
+                        .foregroundStyle(.inkSecond)
                         .textSelection(.enabled)
                 }
             }

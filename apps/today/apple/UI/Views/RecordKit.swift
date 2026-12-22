@@ -9,7 +9,7 @@ struct TaskClosureView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label("Moss suggests closing this task", systemImage: "checkmark.circle").font(sizes.text.bodyStrong)
-            if let reason = proposal.reason { RecordMarkdownText(reason).font(sizes.text.body) }
+            if let reason = proposal.reason { RecordMarkdownText(reason).font(sizes.text.body).foregroundStyle(.ink) }
             WrapLayout(spacing: 8) {
                 PaneButton(proposal.accept, small: true)
                 PaneButton(proposal.reject, small: true)

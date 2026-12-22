@@ -1,4 +1,4 @@
-# What Substrate Today reads and writes
+# What Mneme reads and writes
 
 The pane is drawn from records and writes a few of them. This page names every kind and property the app
 depends on, who writes each, and the rules that turn records into what the pane shows. The packages are

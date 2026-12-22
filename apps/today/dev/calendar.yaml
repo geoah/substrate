@@ -2,7 +2,7 @@
 # The invented day needs meetings, and a real calendar comes from a provider
 # that needs an account. This stands in for one: an `event` that binds core's
 # `temporal(range)` and `override`, and a `series` that binds `temporal(range)`
-# and `recurring`, which is all Substrate Today asks of a calendar kind. The
+# and `recurring`, which is all Mneme asks of a calendar kind. The
 # properties carry the Google provider's names and shapes (`summary`,
 # `location`, `hangoutLink`, `attendees` as objects with `value`,
 # `displayName`, `self` and `responseStatus`), so what is drawn here is drawn

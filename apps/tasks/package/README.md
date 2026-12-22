@@ -169,7 +169,7 @@ Notes:
   a moment, and `deferrals` counts how often it was moved later. Nothing on
   the server counts: whoever moves `notBefore` or the due day later adds one
   in the same write. Substrate Tasks reads neither; an app that plans a day
-  does ([what Substrate Today reads and writes](../../today/docs/records.md)).
+  does ([what Mneme reads and writes](../../today/docs/records.md)).
 - **Whose word a priority is (version 4).** `urgent` is the one step an
   assistant, an automation or the API may put on a task without the owner
   asking, so a reader has to know whose word it is, why, and what to put

@@ -688,7 +688,7 @@ struct IslandBar: View {
                             let upper = max(lower, min(range.upperBound, tabs.count - 1))
                             let span = CGFloat(upper - lower + 1)
                             Capsule()
-                                .fill(TodayLook.ink.color.opacity(0.13))
+                                .fill(TodayLook.action.color.opacity(0.14))
                                 .frame(width: buttonWidth * span, height: 48 * scale)
                                 .offset(x: buttonWidth * CGFloat(lower))
                         }
@@ -763,7 +763,7 @@ struct IslandBar: View {
         }
         .buttonStyle(.plain)
         .glassEffect(
-            active ? .regular.tint(TodayLook.ink.color.opacity(0.25)).interactive() : .regular.interactive(),
+            active ? .regular.tint(TodayLook.action.color.opacity(0.25)).interactive() : .regular.interactive(),
             in: Capsule()
         )
         .help("Focus (⌘F)")
@@ -786,7 +786,7 @@ struct IslandBar: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .glassEffect(paletteOpen ? .regular.tint(TodayLook.ink.color.opacity(0.25)).interactive() : .regular.interactive(), in: Capsule())
+        .glassEffect(paletteOpen ? .regular.tint(TodayLook.action.color.opacity(0.25)).interactive() : .regular.interactive(), in: Capsule())
         .help("Search and add (⌘K)")
         .accessibilityLabel("Search, add or ask")
         .accessibilityAddTraits(paletteOpen ? .isSelected : [])
@@ -1061,7 +1061,7 @@ struct IslandSheetFrame<Lead: View, HeaderTrailing: View, HeaderAction: View, To
                 lead()
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(sizes.font(.title3, weight: .bold))
+                        .font(sizes.text.sheetTitle(title))
                         .foregroundStyle(.ink)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)

@@ -1,6 +1,7 @@
 # App icons
 
-Every app built on a substrate has an icon in one shared frame. Each app gets
+Every app built on a substrate has an icon in one shared frame, but
+[Mneme](#mneme-a-mark-of-its-own). Each app gets
 its own glyph and colour. Every icon has the same band along the bottom with
 the substrate mark, three stacked layers, so on a home screen the apps read
 as one family and each one is still easy to find. This page holds the rules
@@ -58,7 +59,6 @@ appearance.
 | Substrate Chat | a speech bubble with a spark | purple | `#f8f5ff`, `#e4dcfd` | `#bba2ff`, `#6a3fe0` |
 | Substrate Workouts | a dumbbell | orange | `#fff8f2`, `#ffdfcc` | `#ffab72`, `#e3471f` |
 | Substrate Tasks | a ticked checklist card | rose | `#fff5f7`, `#ffdbe4` | `#ff9bb2`, `#d92c58` |
-| Substrate Today | a sun rising over three lines | amber | `#fffbf0`, `#ffebbf` | `#ffcf66`, `#c77d00` |
 | The template (`apps:new`) | a lidded box | grey | `#f7f8fa`, `#e1e5ea` | `#aab4c0`, `#5f6b7a` |
 
 A new app takes a hue no other app uses, with a background pale enough that
@@ -67,6 +67,18 @@ the glyph's deep shade reads on it. The template's grey is no hue: an app
 its own entry before it ships. An app's accent, app.json's `accent`, is
 its own choice in the same hue: Tasks' light accent is its deep colour,
 and the template's is too.
+
+### Mneme: a mark of its own
+
+Mneme (`apps/today`) is drawn outside the frame, with the mark its apps
+outside this repository carry too: a single strand that writes an *m* inside
+a turn of rope and ends in a loop, in paper (`#fffdfa`) on a crimson ground
+(`#d01733`, `#b50d28`; dark `#8f0c21`, `#5e0815`). It has no band, no layers
+mark, no frosting and no shadow. `icons.mjs` draws it from the app's `mark`
+(`MARKS.bight`: the strand's path, its width and its middle) in the same
+three appearances and Mac sizes as every other icon, and it is checked at
+29 px like one. An app takes a `mark` only where the product already has one
+elsewhere.
 
 ## Appearances
 

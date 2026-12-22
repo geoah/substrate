@@ -1861,12 +1861,10 @@ private struct IslandPagerPage: View {
     }
 }
 
-/// A line between two of the island's columns: the ground's own, not a card's edge.
+/// A line between two of the island's columns, on the bare ground.
 private struct IslandHairline: View {
-    @Environment(\.colorScheme) private var scheme
-
     var body: some View {
-        Rectangle().fill(TodayLook.line(scheme)).frame(width: 1).frame(maxHeight: .infinity).ignoresSafeArea(.container, edges: .vertical)
+        Rectangle().fill(.edge).frame(width: 1).frame(maxHeight: .infinity).ignoresSafeArea(.container, edges: .vertical)
     }
 }
 

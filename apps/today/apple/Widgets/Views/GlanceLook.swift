@@ -36,16 +36,16 @@ enum GlanceLook {
     // MARK: Colour
 
     /// Titles and times.
-    static let ink = Colour(light: 0x16181B, dark: 0xF2F3F5)
+    static let ink = Colour(light: 0x282521, dark: 0xF3EFE8)
     /// Second lines, counts and what is said quietly: still 4.5:1 on the card.
-    static let inkSecond = Colour(light: 0x565C66, dark: 0xAEB3BC)
+    static let inkSecond = Colour(light: 0x5E574F, dark: 0xBCB5AA)
     /// The widget's own background, the app's card.
-    static let card = Colour(light: 0xFFFFFF, dark: 0x1F2128)
+    static let card = Colour(light: 0xFFFDFA, dark: 0x242320)
     /// The flame of something urgent.
-    static let urgent = Colour(light: 0xE4572E, dark: 0xF0714B)
+    static let urgent = Colour(light: 0xD63E18, dark: 0xFF8259)
     /// Two meetings that wait for a choice: the band behind them and its words.
-    static let cautionWords = Colour(light: 0x8A5A0A, dark: 0xE9BE6A)
-    static let cautionFill = Colour(light: 0xFBEFD3, dark: 0x3A2E14)
+    static let cautionWords = Colour(light: 0x77521A, dark: 0xF5CF87)
+    static let cautionFill = Colour(light: 0xF8EFDA, dark: 0x3E321B)
     static let flagHigh = Colour(light: 0xD63E18, dark: 0xFF8259)
     static let flagMedium = Colour(light: 0xB26B00, dark: 0xCC922D)
     static let flagLow = Colour(light: 0x748399, dark: 0x8D9AA8)

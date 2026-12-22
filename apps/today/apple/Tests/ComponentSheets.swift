@@ -618,7 +618,7 @@ enum ComponentSheets {
             Case(caption: "Meeting") { PageTitle(eyebrow: "14:20 to 14:40, in 2 h 50", icon: .glyph(.meeting), title: "Tomas") }
             Case(caption: "Task: its title ends with its tick, at the middle of the title's first line") {
                 PageTitle(icon: .glyph(.task), title: h.taskPage.title, stripe: h.taskPage.stripe) {
-                    if let tick = h.taskPage.tick { EndRoom(font: PaneSizes().text.pageTitle) { PaneButton(tick, small: true) } }
+                    if let tick = h.taskPage.tick { EndRoom(font: PaneSizes().text.pageTitle(h.taskPage.title)) { PaneButton(tick, small: true) } }
                 }
             }
         }

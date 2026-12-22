@@ -363,7 +363,7 @@ struct GlanceTests {
         #expect(empty.message == "Nothing to draw a day from yet. Add the tasks, routines and today packages to this repository.")
         #expect(empty.now == nil && empty.tasks.items.isEmpty && empty.meetings.items.isEmpty)
         let closed = GlanceTimeline.closed(at: TodayFixtures.at("11:30"))
-        #expect(closed.until == nil && closed.days(from: TodayFixtures.at("23:00")).map(\.message) == ["Open Substrate Today to see your day."])
+        #expect(closed.until == nil && closed.days(from: TodayFixtures.at("23:00")).map(\.message) == ["Open Mneme to see your day."])
         // A day with its tasks done and its meetings over says each in its own widget.
         let late = glance("23:40") { state in
             for (key, record) in state.linked.records where record.kind == TodayKinds.task && record["status"]?.text == "open" {
@@ -429,8 +429,8 @@ struct GlanceTests {
         #expect(until > short.entries[short.entries.count - 1].at && until < TodayFixtures.at("16:00"))
         let days = short.days(from: TodayFixtures.at("14:45"))
         #expect(days[0].at == TodayFixtures.at("14:40") && days[0].now?.id == "meeting:viktor")
-        #expect(days.last?.at == until && days.last?.message == "Open Substrate Today to bring your day up to date.")
-        #expect(short.days(from: until.addingTimeInterval(3600)).map(\.message) == ["Open Substrate Today to bring your day up to date."])
+        #expect(days.last?.at == until && days.last?.message == "Open Mneme to bring your day up to date.")
+        #expect(short.days(from: until.addingTimeInterval(3600)).map(\.message) == ["Open Mneme to bring your day up to date."])
         // Stopped, it ends at once: the day at the instant asked for, and no more.
         let stopped = GlancePresenter.timeline(TodayFixtures.state(at: "14:25"), now: TodayFixtures.at("14:25"), calendar: TodayFixtures.calendar) { true }
         #expect(stopped.entries.count == 1 && stopped.until == TodayFixtures.at("14:30"))
