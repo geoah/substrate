@@ -561,8 +561,9 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	// version 15 adds read-only MCP `toolsFrom` to `preparer`.
 	// version 16 prefers Beam-1.0-501B-A23B in today agents and prepares solo Ashby interview invites.
 	// Version 17 checks deployment and review evidence against the requested change.
-	if version != 17 {
-		t.Errorf("the today package is at version %v, want 17", version)
+	// Version 18 counts a suggestion's quiet days from when it comes back, and hands on every wording of a correction before repeats.
+	if version != 18 {
+		t.Errorf("the today package is at version %v, want 18", version)
 	}
 	property := func(kind, name string) map[string]any {
 		t.Helper()
@@ -1181,6 +1182,11 @@ store = {
         # and one eleven days gone.
         "dated": record(TASK, "dated", "2026-11-01T10:00:00Z", status="proposed", name="for yesterday", dueDay="2026-11-20"),
         "passed": record(TASK, "passed", "2026-11-01T09:30:00Z", status="proposed", name="for a day long gone", dueDay="2026-11-10"),
+        # Put off by the owner: to a day that has not come, to three days ago,
+        # and to nine days ago, which had its week.
+        "putoff": record(TASK, "putoff", "2026-11-01T11:00:00Z", status="proposed", name="comes back next month", notBefore="2026-12-01T00:00:00Z"),
+        "back": record(TASK, "back", "2026-11-01T12:00:00Z", status="proposed", name="came back this week", notBefore="2026-11-18T00:00:00Z"),
+        "unanswered": record(TASK, "unanswered", "2026-11-01T13:00:00Z", status="proposed", name="came back and was left", notBefore="2026-11-12T00:00:00Z"),
     },
     ADVICE: {
         "answered": record(ADVICE, "answered", "2026-11-03T09:00:00Z", task=ref(TASK, "answered"), verdict="show", quietSince="2026-11-18T09:00:00Z"),
@@ -1203,9 +1209,9 @@ store = {
 }
 host = Host(store)
 out = fade.main(fire("2026-11-21T03:10:00Z"), host)
-assert out == {"output": {"abandoned": 7, "deleted": 3}}, out
+assert out == {"output": {"abandoned": 8, "deleted": 3}}, out
 patches = [e for e in host.effects.staged if e[0] == "patch"]
-assert [e[2] for e in patches] == ["carried", "ahead", "old", "passed", "silent", "later", "edge"], patches
+assert [e[2] for e in patches] == ["carried", "ahead", "old", "passed", "unanswered", "silent", "later", "edge"], patches
 for e in patches:
     # Under the version it read, and losing that race is a skip: a task the
     # owner answered meanwhile is never abandoned.
@@ -1226,8 +1232,8 @@ fade.ADVICE_READ = 150
 # Where there is no advice to read, a suggestion's own words and its day are
 # all there is: the one whose thread goes on is taken with the rest.
 host = Host({k: v for k, v in store.items() if k != ADVICE})
-assert fade.main(fire("2026-11-21T03:10:00Z"), host)["output"]["abandoned"] == 8
-assert [e[2] for e in host.effects.staged if e[0] == "patch"] == ["carried", "ahead", "old", "passed", "answered", "silent", "later", "edge"]
+assert fade.main(fire("2026-11-21T03:10:00Z"), host)["output"]["abandoned"] == 9
+assert [e[2] for e in host.effects.staged if e[0] == "patch"] == ["carried", "ahead", "old", "passed", "unanswered", "answered", "silent", "later", "edge"]
 
 # Adding the package alone abandons nothing: the same old suggestions, and no
 # preference record because no app was ever opened here.
@@ -2523,6 +2529,16 @@ assert got["corrections"] == [
     {"text": "Not mine", "reason": "notmine", "at": "2026-11-20", "about": "Something of nobody's and about nothing here"},
     {"text": "Not related", "reason": "notrelated", "at": "2026-11-20"},
     {"text": "Did it already", "reason": "done", "at": "2026-11-20"}], got["corrections"]
+# Every wording has its place before the same words again: thirty options
+# chosen since leave what the owner typed before them where it was.
+sitting = copy.deepcopy(desk)
+for n in range(30):
+    words = ("Not mine", "notmine") if n % 2 else ("Not related", "notrelated")
+    sitting[CORRECTION]["sat%02d" % n] = record(CORRECTION, "sat%02d" % n, "2026-11-20T20:%02d:00Z" % n,
+                                                subject=ref(TASK, "gone"), text=words[0], reason=words[1])
+chosen = [(c["text"], c["at"]) for c in packet_of("p1", sitting)[0]["corrections"]]
+assert len(chosen) == 10 and chosen[-1] == ("Did it already", "2026-11-20"), chosen
+assert [t for t, _ in chosen[:9]] == ["Not mine", "Not related"] * 4 + ["Not mine"], chosen
 assert host.effects.staged == [] and host.lines == [], (host.effects.staged, host.lines)
 assert host.records.gets[0] == (PREPARATION, "c-1"), host.records.gets[:2]
 

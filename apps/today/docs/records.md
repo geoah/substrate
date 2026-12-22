@@ -252,8 +252,9 @@ The package also holds:
 - **Function `fade`**, on a daily schedule: a `tasks/task` still `proposed` seven days after anything new
   was said about it is abandoned. The days run from the latest of when what it came from was said
   ([`originAt`](#when-a-tasks-words-were-said-originat), else when it was created), the newest message of
-  the thread it was made in (`quietSince` on its `today/advice`, which each check writes) and the end of
-  the day it is for (`dueDay`). Until version 7 it was two weeks from when it was said. It is abandoned under the version it read, so a task the owner answers meanwhile is left alone. It also
+  the thread it was made in (`quietSince` on its `today/advice`, which each check writes), the end of
+  the day it is for (`dueDay`) and, since version 18, when it comes back where the owner put it off
+  (`notBefore`). Until version 7 it was two weeks from when it was said. It is abandoned under the version it read, so a task the owner answers meanwhile is left alone. It also
   deletes `today/preparation` records older than three days (two, until `prepare` counted a task's tries over three). An automation carrying out the owner's rule,
   not the assistant. It does nothing until the app has written `today/preference`, so adding the package
   alone abandons nothing.
@@ -468,8 +469,9 @@ What the app draws of a dossier:
    its newest 60 replies, in time order; a direct conversation's newest 40 around the message; a mail
    thread's newest 20, each with who it was sent and copied to; the passage of a meeting, which always
    holds the turns that name the owner); calendar events made strictly after the task was said that
-   have its people in them; similar tasks; the owner's last ten corrections, each with the name of the
-   task it was about; and `incomplete`, what of the read is missing or cut. A message's `text` is its
+   have its people in them; similar tasks; ten of the owner's newest corrections, every wording once
+   before the same words again (version 18), each with the name of the task it was about; and
+   `incomplete`, what of the read is missing or cut. A message's `text` is its
    own words: what a mail quotes of earlier mails, and the lines a chat message quotes, are apart in
    `quoted` (version 8, [below](#a-messages-own-words-and-what-it-quotes)).
 

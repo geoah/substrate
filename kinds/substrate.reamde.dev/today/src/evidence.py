@@ -127,6 +127,7 @@ REVIEWS = 6              # the owner's own reviews of them that are read, the ne
 REVIEW_TEXT = 240        # characters of one review's own words
 OWN = 6                  # the task's own corrections that are read, the newest first
 CORRECTIONS = 10         # the owner's last corrections of a suggestion that are handed on
+CORRECTIONS_READ = 100   # and the newest among which they are chosen
 # The owner's two words on who has a task: the newer of them is the one that stands.
 WORDS = ("waiting", "withme")
 # In a name as the owner types one, the words that are no part of it: a title, or a word that
@@ -1014,16 +1015,24 @@ def similar(host, task, thread_paths, as_of):
 
 
 def corrections(host, cache):
-    """What the owner last said was wrong with a suggestion, each with the name of the task it was
-    about where that task is still there: they are about other suggestions than this one."""
-    out = []
-    for row in _list(host, [CORRECTION], None, limit=2 * CORRECTIONS, order="createdAt:desc"):
+    """What the owner last said was wrong with a suggestion, the newest first, each with the name of
+    the task it was about where that task is still there: they are about other suggestions than this
+    one. The newest of every wording comes before the same words a second time: an owner who goes
+    through a hundred suggestions in one sitting mostly picks an option, and "Not mine" ten times over
+    would push out what they typed themselves."""
+    rows, times = [], {}
+    for row in _list(host, [CORRECTION], None, limit=CORRECTIONS_READ, order="createdAt:desc"):
         p = row.get("properties") or {}
         # Who has a task is the owner's word on that one task, and no mistake to learn from.
         if p.get("reason") in WORDS:
             continue
-        if len(out) == CORRECTIONS:
-            break
+        said = p.get("text")
+        times[said] = times.get(said, 0) + 1
+        rows.append((times[said], len(rows), row))
+    chosen = sorted(rows, key=lambda r: r[:2])[:CORRECTIONS]
+    out = []
+    for _, _, row in sorted(chosen, key=lambda r: r[1]):
+        p = row.get("properties") or {}
         entry = {"text": p.get("text"), "reason": p.get("reason"), "at": (row.get("createdAt") or "")[:10]}
         subject = _ref(p.get("subject")) or ""
         if subject.rpartition("/")[0] == TASK:
