@@ -313,7 +313,9 @@ entry could name only a function.
   window's buckets before the range are not counted); the rows it answers count
   against the row budget. It requires `permissions.reads`, a
   load error otherwise, and every arm is held to that allowlist: a get outside
-  it answers like an absent id, a kind outside it in `filter.kinds` or `kinds`
+  it answers like an absent id, or, where the agent reads a kind of the same
+  name, a tool error naming that one, in the same words for a kind nothing
+  declares; a kind outside it in `filter.kinds` or `kinds`
   is refused by name, an expanded referent outside it is left out, and a list
   that names no kinds lists the allowlist — expanded against the repository's
   current kinds where the allowlist globs. A window read still folds in every

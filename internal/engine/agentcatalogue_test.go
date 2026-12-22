@@ -57,7 +57,7 @@ func catalogueRegistry() []*vocabulary.Kind {
 			catalogueRef{name: "account", to: "trait:substrate.reamde.dev/core/accountconfig"}),
 		catalogueKind("example.com/tasks/syncstate", "internal", "Where the task sync stopped."),
 		catalogueKind("example.com/tasks/project", "", "A group of tasks."),
-		catalogueKind("substrate.reamde.dev/core/token", "internal", "A bearer token."),
+		catalogueKind("substrate.reamde.dev/core/token", "", "A bearer token."),
 	}
 }
 
@@ -115,7 +115,7 @@ func TestKindsCatalogueShortensOnlyReferencesWithinAPackage(t *testing.T) {
 // glob reaches it; an auth kind is never reached by a glob at all.
 func TestKindsCatalogueListsInternalKindsOnlyWhenNamed(t *testing.T) {
 	globbed := kindsCatalogue(catalogueRegistry(), []string{"*"})
-	if strings.Contains(globbed, "syncstate") || strings.Contains(globbed, "core/token") {
+	if strings.Contains(globbed, "syncstate") || strings.Contains(globbed, "\n- token") {
 		t.Fatalf("a glob listed an internal or auth kind:\n%s", globbed)
 	}
 	named := kindsCatalogue(catalogueRegistry(), []string{"example.com/tasks/syncstate", "example.com/people/*"})

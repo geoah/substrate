@@ -176,6 +176,66 @@ func TestSubagentGetsItsOwnKindsList(t *testing.T) {
 	}
 }
 
+// A get that puts a kind under the wrong package is answered with the kinds of
+// that name the agent reads, in the same words whether the one it named is
+// unknown or withheld. Where it reads none, and for a function body, either
+// answers as an absent id does.
+func TestAgentGetNamesTheKindItCanRead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, _ := provisionShop(t)
+	const depot = "catalogue.agent.example/depot"
+	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
+		vocabulary.PackageManifest(depot, 1),
+		vocabulary.KindManifest(depot, map[string]any{"singular": "product"}, map[string]any{
+			"properties":      map[string]any{"name": map[string]any{"type": "string"}},
+			"displayTemplate": "{name}",
+		}),
+	}); err != nil {
+		t.Fatalf("install the depot: %v", err)
+	}
+	product, withheld, unknown := shopPackage+"/product", depot+"/product", "catalogue.agent.example/store/product"
+	agent := queryScope{kinds: []string{product}, rows: 50, requireKinds: true}
+	everything := queryScope{kinds: []string{"*"}, rows: 50, requireKinds: true}
+	notes := queryScope{kinds: []string{shopPackage + "/note"}, rows: 50, requireKinds: true}
+	heldAway := everything
+	heldAway.held = func(kind string) bool { return vocabulary.KindName(kind) != "product" }
+	body := queryScope{kinds: []string{product}, rows: 50}
+	const absent = `{"record":null}`
+	named := func(kind string, readable ...string) string {
+		return toolError(`"` + kind + `" is no kind you can read; of that name you can read ` + strings.Join(readable, ", "))
+	}
+	for _, tc := range []struct {
+		name  string
+		scope queryScope
+		kind  string
+		want  string
+	}{
+		{"withheld", agent, withheld, named(withheld, product)},
+		{"unknown", agent, unknown, named(unknown, product)},
+		{"no authority", agent, "shop/product", named("shop/product", product)},
+		{"every kind readable", everything, unknown, named(unknown, withheld, product)},
+		{"no such name", agent, shopPackage + "/note", absent},
+		{"another name readable", notes, unknown, absent},
+		{"held away from the run", heldAway, unknown, absent},
+		{"a function body, withheld", body, withheld, absent},
+		{"a function body, unknown", body, unknown, absent},
+	} {
+		out, ok, rows := ds.runQueryTool(ctx, tc.scope, map[string]any{"kind": tc.kind, "id": fid("cup")})
+		if out != tc.want || ok != (tc.want == absent) || rows != 1 {
+			t.Errorf("%s: a get of %s answered %q, ok %v, %d rows; want %q", tc.name, tc.kind, out, ok, rows, tc.want)
+		}
+	}
+	for _, scope := range []queryScope{agent, everything, body} {
+		if out, ok, _ := ds.runQueryTool(ctx, scope, map[string]any{"kind": product, "id": fid("cup")}); !ok || !strings.Contains(out, "Tajimi cup") {
+			t.Errorf("a get of a readable kind answered %q, ok %v", out, ok)
+		}
+		if out, ok, _ := ds.runQueryTool(ctx, scope, map[string]any{"kind": product, "id": fid("nosuch")}); !ok || out != absent {
+			t.Errorf("a get of an absent id answered %q, ok %v", out, ok)
+		}
+	}
+}
+
 // The direct call of the query host function is not an agent's tool: a
 // search naming nothing still skips internal kinds (commit 96be6499), naming
 // the kind or the purpose reaches them, and `kind` is not a shorthand for q
