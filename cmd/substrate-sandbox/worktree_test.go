@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1178,6 +1181,128 @@ func TestWorktreeOpenWithoutLiveFetchKeepsPins(t *testing.T) {
 	f.store.config.Worktree.FetchBeforeOpen = false
 	if _, err := f.call(strings.Repeat("a", 64), "workspace_open", workspaceArgs{Goal: "Update app", Criteria: "Tests pass"}); err == nil {
 		t.Fatal("opened without pins from a mirror that is not fetched")
+	}
+}
+
+// Git's helpers would load on after a fetch is stopped, and leave their part of
+// a pack in the mirror.
+func TestWorktreeStoppedFetchLeavesNothing(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	random := make([]byte, 256<<10)
+	if _, err := rand.Read(random); err != nil {
+		t.Fatal(err)
+	}
+	head := f.commit(map[string]string{"random.bin": string(random)})
+	resume, survived := filepath.Join(f.dir, "resume"), filepath.Join(f.dir, "survived")
+	stalls := filepath.Join(f.dir, "stalls")
+	if err := os.WriteFile(stalls, []byte(`#!/bin/sh
+eval "git ${2#git-}" | {
+	dd bs=1 count=100000 2>/dev/null
+	until [ -e "`+resume+`" ]; do sleep 0.1; done
+	: >"`+survived+`"
+}
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, f.mirror, "config", "core.sshCommand", stalls)
+	runTestGit(t, f.mirror, "config", "ssh.variant", "simple")
+	runTestGit(t, f.mirror, "config", "fetch.unpackLimit", "1") // a pack, however few objects come
+	partial := func() []string {
+		names, err := filepath.Glob(filepath.Join(f.mirror, "objects", "pack", "tmp_*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return names
+	}
+
+	f.store.config.Worktree.RemoteURL = "ssh://example.com" + f.remote
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.store.liveBase(ctx)
+		done <- err
+	}()
+	for len(partial()) == 0 {
+		select {
+		case err := <-done:
+			t.Fatalf("the fetch ended before it stalled: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("a stopped fetch succeeded")
+	}
+	if left := partial(); len(left) != 0 {
+		t.Fatalf("a stopped fetch left %v", left)
+	}
+	if err := os.WriteFile(resume, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if _, err := os.Stat(survived); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a process of the stopped fetch went on: %v", err)
+	}
+
+	f.store.config.Worktree.RemoteURL = f.remote
+	if sha, err := f.store.liveBase(t.Context()); err != nil || sha != head {
+		t.Fatalf("the next fetch gave %q instead of %q: %v", sha, head, err)
+	}
+}
+
+// A caller who leaves must not stop Git as it tidies the mirror.
+func TestWorktreeTidiesItsMirrorApartFromTheFetch(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	began, resume := filepath.Join(f.dir, "began"), filepath.Join(f.dir, "resume")
+	hook := filepath.Join(f.mirror, "hooks", "pre-auto-gc")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\n: >\""+began+"\"\nuntil [ -e \""+resume+"\" ]; do sleep 0.1; done\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, f.mirror, "config", "fetch.unpackLimit", "1") // every fetch adds a pack
+	runTestGit(t, f.mirror, "config", "gc.autoDetach", "false")
+	for _, content := range []string{"one", "two"} {
+		f.commit(map[string]string{"packs.txt": content})
+		if _, err := f.store.liveBase(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	runTestGit(t, f.mirror, "config", "gc.autoPackLimit", "1")
+	f.commit(map[string]string{"packs.txt": "three"})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		f.store.gitMu.Lock()
+		defer f.store.gitMu.Unlock()
+		done <- f.store.fetchMirrorLocked(ctx)
+	}()
+	for {
+		if _, err := os.Stat(began); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("nothing was tidied: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	cancel()
+	if err := os.WriteFile(resume, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if packs, err := filepath.Glob(filepath.Join(f.mirror, "objects", "pack", "pack-*.pack")); err != nil || len(packs) != 1 {
+		t.Fatalf("%d packs are left: %v", len(packs), err)
+	}
+	if locks, err := filepath.Glob(filepath.Join(f.mirror, "objects", "*.lock")); err != nil || len(locks) != 0 {
+		t.Fatalf("%v is left: %v", locks, err)
 	}
 }
 

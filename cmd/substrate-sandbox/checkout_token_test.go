@@ -144,24 +144,24 @@ func TestCatalogCheckoutToken(t *testing.T) {
 set -eu
 git=%q
 if [ "$2" != "fetch" ]; then
-  test -z "${GIT_CONFIG_VALUE_0-}"
+  [ -z "${GIT_CONFIG_VALUE_0-}" ] || echo "credential for $2" >> %q
   exec "$git" "$@"
 fi
-test "$#" = 7
-test "$6" = "https://github.com/team/project.git"
+test "$#" = 8
+test "$7" = "https://github.com/team/project.git"
 if [ -z "${GIT_CONFIG_COUNT-}" ]; then
   echo public >> %q
   exit 0
 fi
 test "$GIT_ALLOW_PROTOCOL" = https
-test "$("$git" config --get-urlmatch http.followRedirects "$6")" = false
+test "$("$git" config --get-urlmatch http.followRedirects "$7")" = false
 test -z "$("$git" config --get-urlmatch http.extraHeader https://github.com/other/project.git || true)"
-case "$("$git" config --get-urlmatch http.extraHeader "$6")" in
+case "$("$git" config --get-urlmatch http.extraHeader "$7")" in
   %q) echo first >> %q ;;
   %q) echo second >> %q ;;
   *) exit 1 ;;
 esac
-`, git, log, fetchAuthorization(first), log, fetchAuthorization(second), log)
+`, git, log, log, fetchAuthorization(first), log, fetchAuthorization(second), log)
 	if err = os.WriteFile(filepath.Join(f.dir, "git"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}

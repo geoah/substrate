@@ -612,6 +612,10 @@ an offline build. For a private VM, select the
   `fetchBeforeOpen` is true, `workspace_preflight` refreshes `refs/remotes/origin/<base>`
   before returning the live SHA. Opening a new task fetches again and refuses a
   stale pin. An existing task keeps its original commit until closed or expired.
+  Give the mirror the whole history of the base branch. A fetch may take a
+  minute, and in a shallow mirror it loads the old history again once a branch
+  from before the mirror's first commit merges. The worker logs what Git said
+  about a fetch that failed.
   For HTTPS remotes, an optional `tokenFile` is
   supplied to `git fetch` via ephemeral environment configuration and never
   written to disk or argv.
