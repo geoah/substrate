@@ -265,7 +265,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           experimental: true
           version: 2026.9.2
@@ -284,7 +284,15 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-go-chatbridge-${{ hashFiles('cmd/chatbridge/go.sum') }}-
             ${{ runner.os }}-go-chatbridge-
+      - if: github.event_name == 'push' && steps.cache.outputs.cache-hit !=
+          'true'
+        run: .mise/gocache.sh age ~/.cache/go-build
+        continue-on-error: true
       - run: mise run ci:chatbridge
+      - if: github.event_name == 'push' && steps.cache.outputs.cache-hit !=
+          'true'
+        run: .mise/gocache.sh prune ~/.cache/go-build
+        continue-on-error: true
       - if: github.event_name == 'push' && steps.cache.outputs.cache-hit !=
           'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

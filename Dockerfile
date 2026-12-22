@@ -313,7 +313,7 @@ COPY --from=guest-build /out/guest /usr/local/bin/guest
 ENTRYPOINT ["/usr/local/bin/guest"]
 
 # ---- chatbridge ---------------------------------------------------------
-# The chat bridge (cmd/chatbridge), a third image built from this file:
+# The chat bridge (cmd/chatbridge), an image of its own built from this file:
 # `docker build --target chatbridge .`. It is its own Go module under the
 # AGPL-3.0 (decision 0249), so its build copies that module and nothing of
 # the server's. It links C (SQLite, and libwebp inside the WhatsApp
@@ -322,7 +322,7 @@ ENTRYPOINT ["/usr/local/bin/guest"]
 # compiler under emulation. Same pinned Go and alpine as the other stages.
 # The image carries the module's LICENSE and NOTICE, and its revision label
 # names the commit of this public repository the source is at.
-FROM golang:1.27.3-alpine3.24@sha256:d200d2dd76b03a99b52651fd1325aff7dcd35422c35c01bac56571b0507f3deb AS chatbridge-build
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS chatbridge-build
 ARG VERSION=""
 RUN apk add --no-cache build-base
 WORKDIR /src
