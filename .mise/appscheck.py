@@ -563,9 +563,10 @@ for app in apps:
 # the release reads each platform's ids from them; the scheme the release
 # archives is a target of the app's own apple/targets.yml; and two apps
 # never share a feed folder, where one's releases would replace the other's.
-# `web` is a platform too, for an app that is a web app alone: it is served
-# as a site rather than released through a feed, so it carries no platform
-# block and an app that names no native platform needs no `feed`.
+# `web` is a platform too, for an app that is served as a site rather than
+# released through a feed: it carries no platform block, an app that names
+# no native platform needs no `feed`, and an app that names it has its web/
+# package (a package.json in the pnpm workspace).
 # `accent` is optional here and held below, with the asset catalogs.
 
 FIELDS = {
@@ -623,6 +624,8 @@ for app in apps:
     if not platforms or set(platforms) - set(PLATFORMS):
         flag(f"{rel(path)}: platforms is {platforms}, and each is one of {sorted(PLATFORMS)}")
     named = {PLATFORMS[p] for p in platforms if PLATFORMS.get(p)}
+    if "web" in platforms and not os.path.isfile(os.path.join(APPS, app, "web", "package.json")):
+        flag(f"{rel(path)}: platforms names web, and apps/{app}/web has no package.json")
     for block, fields in PLATFORM_FIELDS.items():
         if block not in named:
             if block in doc:

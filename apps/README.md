@@ -1,11 +1,11 @@
 # The apps
 
-Seven apps: the console in a native shell, Substrate Chat, Substrate Sync,
+Eight apps: the console in a native shell, Substrate Chat, Substrate Sync,
 Substrate Workouts, Substrate Tasks and Substrate Today (each below), all on
-Apple systems and Tasks on Android too, and Substrate Apps, on the web
-alone; and the template `mise run apps:new`
+Apple systems and Tasks on Android too, and Substrate Apps and Substrate
+Healthspan, on the web alone; and the template `mise run apps:new`
 copies, a whole app that nothing releases ([A new app](#a-new-app)). Each is a folder
-here named by its [app.json](#an-apps-appjson), eight in all, beside the kit
+here named by its [app.json](#an-apps-appjson), nine in all, beside the kit
 they share ([kit/](kit/README.md)) and the two build roots, `xcode/` and
 `gradle/`. Tasks is on the web too ([tasks/web](tasks/web/README.md)), on the
 web kit ([kit/web](kit/web/README.md)) in the pnpm workspace rooted here
@@ -1220,6 +1220,25 @@ cd apps && pnpm install
 pnpm --filter @substrate/apps-web dev   # http://127.0.0.1:5181, a local app
 ```
 
+## Substrate Healthspan
+
+A web app on the web kit, with no Apple or Android build: labs with their
+targets and trends, an age score from sleep, training, steps, VO2 max,
+resting heart rate and lean mass, the clinical record, and the sources
+behind them, with an import of lab results from a file. Its approval asks
+for `substrate.reamde.dev/healthspan`, which it publishes, the `health`
+catalogue whose lab results and clinical records it reads and writes, and
+`labconversion`; everything it reads is in the shared
+kinds any provider writes, so it works with whichever wearables and labs
+a repository holds. Its `app.json` names the platform `web`, which a
+release skips: the build is deployed as a static site, and its package goes
+up with the site's closures. [Its README](healthspan/README.md) has the
+screens, its access, and how to serve it anywhere.
+
+```bash
+cd apps && pnpm --filter @substrate/healthspan-web dev   # http://127.0.0.1:5175; ?demo runs on an invented person
+```
+
 ## A new app
 
 `mise run apps:new <id>` makes `apps/<id>/` from `template/`, and every app
@@ -1370,7 +1389,7 @@ app folder without one, or one missing a field below.
 | --- | --- |
 | `id` | the app's folder name, which is also its bundle id's last label and the name `.mise/apps.sh` knows it by |
 | `name` | its display name, the manifest's `appName`, the feeds' and the client document's |
-| `platforms` | where it runs: `ios`, `macos`, `android`, `web`. A release ships a native platform once its UI folder exists (`apple/`, `android/`); `web` is an app served as a site from its `web/` folder, which no feed releases, and an app that names `web` alone carries no `apple`, `android` or `feed` |
+| `platforms` | where it runs: `ios`, `macos`, `android`, `web`. A release ships a native platform once its UI folder exists (`apple/`, `android/`); `web` is an app served as a site from its `web/` package, which no feed releases (`apps:release` of a web-only app says so, and the packages it publishes go up with the site all the same), and an app that names `web` alone carries no `apple`, `android` or `feed` |
 | `apple` | for an app that names `ios` or `macos`, the five fields below |
 | `apple.bundleID` | the app's bundle id |
 | `apple.scheme` | the scheme a release archives, a target of its `apple/targets.yml`; also its artifacts' name (`<scheme>-<version>-iOS.ipa`) |
@@ -1481,6 +1500,8 @@ tasks/android/                      Substrate Tasks on Android: the Gradle modul
 today/apple/                        Substrate Today: Sources/ (the app), UI/ (SubstrateTodayUI: the shell, the design guide's components, the pane and its pages), Widgets/ (its home-screen widgets, and under Views/ what draws them), Tests/ (the views, the components and the widgets drawn)
 today/TodayKit/                     its Swift package: TodayCore (the day's model, the order of the day, its presentations and commands, its root under the link) and TodayGlance (the day as a widget draws it, over Foundation alone), with its tests; portable
 today/docs/                         the records it reads and writes, and the seam between its core and its views
+healthspan/web/                     Substrate Healthspan on the web: the app on the web kit, its screens, the age score, the lab catalogue, the import
+healthspan/package/                 its published healthspan package
 template/                           what `mise run apps:new` copies: a whole app named `template` (app.json, TemplateKit/, apple/, package/), released by nothing
 apps/web/                           Substrate Apps: OpenUI-based apps built and run in the browser over the owner's repository
 ```
