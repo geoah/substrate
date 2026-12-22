@@ -3,10 +3,10 @@ package main
 // NO LOOP OPENS A SET-ASIDE REPOSITORY (decision 0281). The server's start
 // sets a damaged repository aside, and nothing may write it: every loop the
 // server runs (the gc and resolution sweeps, the OAuth maintenance, the
-// trigger dispatcher with its schedules, the embedding drain, the publisher
-// refresh) runs once here over a substrate holding one, and the test fails
-// if any of them asks for it, or if a byte of its archive or a row of its
-// history moved.
+// trigger dispatcher with its schedules, the embedding drain, the index
+// flush, the publisher refresh) runs once here over a substrate holding one,
+// and the test fails if any of them asks for it, or if a byte of its archive
+// or a row of its history moved.
 
 import (
 	"context"
@@ -89,6 +89,7 @@ func TestNoLoopOpensASetAsideRepository(t *testing.T) {
 	newTriggerDispatcher(rec, &passes).dispatch(ctx)
 	passes.Wait()
 	drainEmbeds(ctx, rec)
+	newIndexFlush(rec)(ctx)
 	refreshPublishers(ctx, rec, cat)
 
 	if slices.Contains(rec.opened, aside) {

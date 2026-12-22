@@ -1,7 +1,8 @@
 // substrate: the Substrate substrate service — one Postgres, ONE schema shared by
 // every repository, the versioned REST resource API + the watch
 // streams, and the background loops (GC sweep, embed queue drain, triggers,
-// oauth), each running over every repository the control-plane table holds.
+// oauth), each running over every repository the control-plane table holds,
+// and the flush of the indexes they share.
 package main
 
 import (
@@ -56,6 +57,10 @@ const (
 	// embedBatch jobs a minute, and the tick ends before the next is due.
 	embedTickBudget = 50 * time.Second
 	oauthInterval   = time.Minute
+	// indexFlushInterval is how long entries wait beside the GIN indexes. A
+	// write that finds 4 MB of them moves them itself, and only a large
+	// import writes that much in a few seconds.
+	indexFlushInterval = 10 * time.Second
 	// triggerDispatchPasses caps the repository passes the dispatcher runs at
 	// once. A pass takes a connection per statement or transaction and none
 	// while a function body runs, but each pass has a runner process or a
@@ -406,6 +411,7 @@ func run() error {
 	// row's answer, given fresh on every pass, so a provider written after
 	// boot starts draining without a restart.
 	start("embed queue", embedInterval, func(ctx context.Context) { drainEmbeds(ctx, svc) })
+	start("index flush", indexFlushInterval, newIndexFlush(svc))
 
 	loops.Add(1)
 	go func() {
@@ -582,6 +588,28 @@ func sweepGC(ctx context.Context, svc substrate.Service) {
 		if n > 0 {
 			slog.Info("gc sweep", "repository", ds.Repository().ID, "collected", n)
 		}
+	}
+}
+
+// newIndexFlush is the pass that moves pending index entries
+// (Service.FlushIndexes). It is the one loop that opens no repository, since
+// they share the indexes. A pass that fails costs speed alone and the next is
+// seconds away, so it says when the passes begin to fail and when they work
+// again, not at every tick between.
+func newIndexFlush(svc substrate.Service) func(context.Context) {
+	failing := false
+	return func(ctx context.Context) {
+		_, err := svc.FlushIndexes(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		switch {
+		case err != nil && !failing:
+			slog.Error("index flush failed: until it works again a write may stop to move the pending index entries itself", "error", err)
+		case err == nil && failing:
+			slog.Info("index flush works again")
+		}
+		failing = err != nil
 	}
 }
 
