@@ -2,7 +2,7 @@
 # and iOS; Substrate Chat, the agent chat as a native app on the same three;
 # Substrate Sync, an iPhone and iPad app that pushes Health, Contacts and
 # Calendar into a repository; Substrate Workouts, on iPhone; Substrate
-# Tasks and Substrate Today, on the same three as Chat; and the template
+# Tasks and Mneme (today), on the same three as Chat; and the template
 # `mise run apps:new` copies, built as an app is. xcodegen writes Substrate.xcodeproj from this
 # file and the project is never committed; `mise run apple:project` regenerates it. Each app's
 # targets are its own apple/targets.yml, included below; xcodegen reads the

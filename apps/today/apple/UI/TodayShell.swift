@@ -19,7 +19,7 @@ import WidgetKit
 /// The app's shell: the kit's `AppShell` over `TodayApp`.
 public typealias TodayShell = AppShell<TodayApp>
 
-/// What Substrate Today hands its shell: its manifest (`full`, alone, as
+/// What Mneme hands its shell: its manifest (`full`, alone, as
 /// Substrate Chat asks), where it keeps its session and folders (the kit's
 /// layout: one folder per repository in `Application Support/SubstrateToday`),
 /// its root, how a routine reminder's answer reaches it, and its Settings.

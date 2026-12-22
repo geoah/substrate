@@ -204,7 +204,7 @@ build_tasks() {
 	echo "apple: $DERIVED/Build/Products/Debug-iphonesimulator/SubstrateTasks.app"
 }
 
-# Substrate Today: one target for iPhone, iPad and Mac, built as Tasks is.
+# Mneme (today): one target for iPhone, iPad and Mac, built as Tasks is.
 today() {
 	xcodebuild -project "$PROJECT" -scheme SubstrateToday -derivedDataPath "$DERIVED" -quiet "$@"
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One invented day, written into a dev substrate as real records.
 
-Substrate Today is drawn from records, so trying it needs a repository that
+Mneme is drawn from records, so trying it needs a repository that
 holds a day: projects with flags, tasks, suggested tasks with the assistant's
 advice, medication and routines with some logs, a calendar with overlaps,
 what happened overnight, and a change the assistant suggests. This writes

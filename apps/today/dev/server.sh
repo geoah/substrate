@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# The dev server Substrate Today is tried against: this tree's `mise run
+# The dev server Mneme is tried against: this tree's `mise run
 # dev:*` substrate, with the packages the app reads added and two
 # repositories registered. One holds the invented day (seed.py); the other is
 # empty, for rehearsing a migration into it.

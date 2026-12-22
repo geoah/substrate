@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Today</string>
+	<string>Mneme</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -13,7 +13,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Substrate Today</string>
+	<string>Mneme</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -41,11 +41,11 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Substrate Today connects to the server you choose, which may be on your local network.</string>
+	<string>Mneme connects to the server you choose, which may be on your local network.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Substrate Today listens while you hold the microphone, so you can speak a message to the assistant instead of typing it.</string>
+	<string>Mneme listens while you hold the microphone, so you can speak a message to the assistant instead of typing it.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Substrate Today turns what you say into text on this device, so you can speak a message to the assistant instead of typing it.</string>
+	<string>Mneme turns what you say into text on this device, so you can speak a message to the assistant instead of typing it.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

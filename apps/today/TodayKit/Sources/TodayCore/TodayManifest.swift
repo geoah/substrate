@@ -3,7 +3,7 @@ import SubstrateAPI
 import SubstrateAuth
 import SubstrateCore
 
-/// What Substrate Today asks a substrate for (app.json, which a test
+/// What Mneme asks a substrate for (app.json, which a test
 /// holds this to): `full`, alone, as Substrate Chat does. The pane reads
 /// across every package and talks to the assistant, which reads everything,
 /// so no narrower request reaches it; a `full` request carries no package

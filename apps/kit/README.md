@@ -9,7 +9,7 @@ loop every screen runs, what an app keeps on the device, the bridge
 that carries all of it to Android, and a chat with a substrate's agents,
 its engine and its screens, for every app that shows one. The console's shell (Substrate),
 Substrate Sync, Substrate Chat, Substrate Workouts, Substrate Tasks,
-Substrate Today and the template `mise run apps:new` copies use it; an app's Apple target adds it as
+Mneme and the template `mise run apps:new` copies use it; an app's Apple target adds it as
 a local package (`project.yml`'s `packages:`), and an app's core as a path
 dependency in its `Package.swift`. The design it implements is
 [docs/plans/app-setup.md](../../docs/plans/app-setup.md), and its layout is
@@ -143,7 +143,7 @@ ChatSessionView(chat, thread: kept, agent: moss, name: task.name, message: typed
   follows is the device's own again. A draft typed into a conversation
   that has no thread yet is kept while the app runs, not across a launch.
 - **The words name the app.** `ChatSessions` says the app's name once
-  (`ChatManifest.runs(in:)`), so a failure says "Keep Substrate Today open
+  (`ChatManifest.runs(in:)`), so a failure says "Keep Mneme open
   until it is sent."
 - **The microphone is the app's to declare.** The composer has voice
   typing: the app's Info.plist needs `NSMicrophoneUsageDescription` and

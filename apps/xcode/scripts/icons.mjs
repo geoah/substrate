@@ -1,14 +1,16 @@
 // Draws the Substrate family's app icons: Substrate, Substrate Sync,
-// Substrate Chat, Substrate Workouts, Substrate Tasks, Substrate Today and the template's. Apps built on a
-// substrate elsewhere copy this file and add
+// Substrate Chat, Substrate Workouts, Substrate Tasks and the template's, and
+// Mneme's. Apps built on a substrate elsewhere copy this file and add
 // their own entry to APPS (and a glyph to GLYPHS), so their icons share the
 // frame.
 //
-// Every icon shares one frame: the app's glyph on a pale gradient, and a band
-// across the bottom, a deeper shade of the background, that carries the
-// substrate mark, three stacked layers, in the app's colour. Glyphs are close shades of the
-// app's colour with a light frosting. Each app has three iOS appearances:
-// light, dark and tinted (greyscale, which iOS colours); an app on Android
+// Every icon of the family shares one frame: the app's glyph on a pale
+// gradient, and a band across the bottom, a deeper shade of the background,
+// that carries the substrate mark, three stacked layers, in the app's colour.
+// Glyphs are close shades of the app's colour with a light frosting. Mneme is
+// an app with a mark of its own, one strand on its own colour, and stands
+// outside the frame (`mark`). Each app has three iOS appearances: light, dark
+// and tinted (greyscale, which iOS colours); an app of the family on Android
 // has an adaptive icon made of the same parts (below).
 //
 // PNGs come from headless Chrome: set CHROME to a Chrome or
@@ -33,10 +35,21 @@ export const APPS = {
   chat: { name: 'Substrate Chat', bg: ['#f8f5ff', '#e4dcfd'], hi: '#bba2ff', lo: '#6a3fe0', glyph: 'chat' },
   workouts: { name: 'Substrate Workouts', bg: ['#fff8f2', '#ffdfcc'], hi: '#ffab72', lo: '#e3471f', glyph: 'dumbbell' },
   tasks: { name: 'Substrate Tasks', bg: ['#fff5f7', '#ffdbe4'], hi: '#ff9bb2', lo: '#d92c58', glyph: 'checklist' },
-  today: { name: 'Substrate Today', bg: ['#fffbf0', '#ffebbf'], hi: '#ffcf66', lo: '#c77d00', glyph: 'day' },
+  // Mneme has its own mark and colour: a paper strand on crimson.
+  today: { name: 'Mneme', mark: 'bight', bg: ['#d01733', '#b50d28'], dark: ['#8f0c21', '#5e0815'], ink: '#fffdfa' },
   // What `mise run apps:new` copies: grey, so an app nobody has given its own
   // colour yet looks unfinished rather than like Tasks.
   template: { name: 'Substrate Template', bg: ['#f7f8fa', '#e1e5ea'], hi: '#aab4c0', lo: '#5f6b7a', glyph: 'box' },
+};
+
+// The marks of the apps that have one of their own, each one strand on a
+// 200-unit canvas: its path, its width, and the middle of what it covers.
+const MARKS = {
+  // A handwritten m in a loop that crosses itself below the letter.
+  bight: {
+    d: 'M47 79 C57 58 73 57 66 83 L57 116 C64 88 81 55 92 63 C101 70 90 101 86 116 C97 84 112 56 123 63 C134 71 108 119 131 119 C154 119 171 96 161 66 C152 38 125 21 94 21 C54 21 27 54 27 92 C27 135 62 163 98 163 C131 163 154 121 168 139 C183 160 145 180 127 150 C119 136 94 133 77 140',
+    width: 10.7, across: 159, middle: [99.5, 92.5],
+  },
 };
 
 // Glyphs are drawn around (512, 470), about 560 units across. Each part has a
@@ -79,10 +92,6 @@ const GLYPHS = {
     ['front', rect(510, 330, 202, 60, 30)], ['front', rect(510, 462, 202, 60, 30)], ['front', rect(510, 594, 202, 60, 30)],
     ['front', circle(386, 492, 32)], ['front', circle(386, 624, 32)],
     ['spark', 'M332,364 L370,402 L440,322', 70]],
-  // A sun rising over three lines, each shorter than the one above: the
-  // order of the day, from the top.
-  day: () => [['back', 'M328,452 A184,184 0 0 1 696,452 Z'], ['front', rect(216, 440, 592, 84, 42)],
-    ['mid', rect(280, 566, 464, 72, 36)], ['mid', rect(352, 680, 320, 64, 32)]],
   // A lidded box with a label: any app's things, until it draws its own.
   box: () => [['back', rect(276, 330, 472, 380, 64)], ['mid', rect(240, 240, 544, 130, 52)],
     ['front', rect(420, 450, 184, 64, 32)]],
@@ -125,12 +134,25 @@ function bandMark(id) {
 
 let uid = 0;
 
+// An app's own mark, full bleed: the strand in its ink on its colour, about
+// seven tenths of the icon across. Dark keeps the colour and deepens it, and
+// tinted is a light strand on a dark ground, which iOS colours itself.
+function markSVG(a, mode, id, { size, mask }) {
+  const m = MARKS[a.mark], scale = 720 / m.across;
+  const [bg0, bg1] = mode === 'light' ? a.bg : mode === 'dark' ? a.dark : ['#2b2b2f', '#141416'];
+  const strand = `<path d="${m.d}" transform="translate(512 512) scale(${scale.toFixed(4)}) translate(${-m.middle[0]} ${-m.middle[1]})" fill="none" stroke="${mode === 'tinted' ? '#f2f2f2' : a.ink}" stroke-width="${m.width}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  const defs = `<linearGradient id="${id}bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${bg0}"/><stop offset="1" stop-color="${bg1}"/></linearGradient>${mask ? `<clipPath id="${id}m"><rect width="1024" height="1024" rx="230"/></clipPath>` : ''}`;
+  const body = `<rect width="1024" height="1024" fill="url(#${id}bg)"/>${strand}`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 1024 1024"><defs>${defs}</defs>${mask ? `<g clip-path="url(#${id}m)">${body}</g>` : body}</svg>`;
+}
+
 /**
  * One icon as SVG. mode: light | dark | tinted. Full bleed and square, as
  * Xcode wants it; mask: true rounds it like iOS does (previews and favicons).
  */
 export function iconSVG(app, mode = 'light', { size = 1024, mask = false } = {}) {
   const a = APPS[app], id = 'i' + uid++;
+  if (a.mark) return markSVG(a, mode, id, { size, mask });
   let bg0 = a.bg[0], bg1 = a.bg[1], glow = a.hi;
   // The band is a deeper shade of the background, the mark in the app's colour.
   let band0 = mix(a.bg[1], a.hi, 0.35), band1 = mix(a.bg[1], a.hi, 0.55), ink0 = a.lo, ink1 = mix(a.lo, '#000000', 0.25), edge = 0.7;
@@ -274,6 +296,7 @@ const glyphGroup = (kids) => group({ px: 512, py: 470, s: 0.86, ty: 352 - 470 },
 const FIT = { px: 512, py: 512, s: 0.88 };
 
 function adaptiveLayers(app) {
+  if (APPS[app].mark) throw new Error(`${app} has a mark of its own and no adaptive icon yet`);
   const a = APPS[app], p = { hi: a.hi, lo: a.lo }, sh = glyphShades('light', p), parts = GLYPHS[a.glyph]();
   const band0 = mix(a.bg[1], a.hi, 0.35), band1 = mix(a.bg[1], a.hi, 0.55);
   const background = group({ tx: INSET, ty: INSET }, [

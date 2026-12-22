@@ -7,7 +7,7 @@ import SubstrateRuntime
 import SubstrateScreens
 import TodayGlance
 
-/// Substrate Today's root, kept by the link (`LinkController<TodayApp>`).
+/// Mneme's root, kept by the link (`LinkController<TodayApp>`).
 /// The small kinds the pane reads (lists, tasks, the series kinds, logs,
 /// and the app's own) are the kit's `LinkedRecords`: read once, followed
 /// through the watch, every change written through the outbox. Beside them
@@ -209,7 +209,7 @@ public struct TodayApp: LinkedRecordsApp {
         public init() {}
     }
 
-    public static let appName = "Substrate Today"
+    public static let appName = "Mneme"
     static let kindsFile = SettingsFile<Discovery>(name: "today-kinds.json")
     static let notesFile = SettingsFile<DayNotes>(name: "today-day.json")
     static let windowsFile = SettingsFile<Windows>(name: "today-windows.json")

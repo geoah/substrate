@@ -9,7 +9,7 @@ the owner's own key. This page is the design and what the first cut holds.
 
 Three apps listen and each does it its own way:
 
-- **Substrate Chat** and **Substrate Today** turn the microphone into text
+- **Substrate Chat** and **Mneme** (`apps/today`) turn the microphone into text
   with Apple's on-device model (`SpeechAnalyzer`), through the kit's
   `Dictation` and nothing else. One language per session, and no choice of a
   better model.

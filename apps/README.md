@@ -1,7 +1,7 @@
 # The apps
 
 Seven apps: the console in a native shell, Substrate Chat, Substrate Sync,
-Substrate Workouts, Substrate Tasks and Substrate Today (each below), all on
+Substrate Workouts, Substrate Tasks and Mneme (each below), all on
 Apple systems and Tasks on Android too, and Substrate Apps, on the web
 alone; and the template `mise run apps:new`
 copies, a whole app that nothing releases ([A new app](#a-new-app)). Each is a folder
@@ -1171,9 +1171,9 @@ mise run apple:test:tasks    # TasksKit's tests and the views over its fixtures,
 mise run android:build       # every Android module, the Tasks app's :tasks among them
 ```
 
-## Substrate Today
+## Mneme
 
-A sixth app, built on the kit: `SubstrateToday` (bundle id
+A sixth app, built on the kit, in `today/`: `SubstrateToday` (bundle id
 `dev.reamde.substrate.today`) on iPhone, iPad and Mac from one target, with
 its home-screen widgets on iPhone and iPad
 (`dev.reamde.substrate.today.widgets`), its
@@ -1478,7 +1478,7 @@ tasks/apple/                        Substrate Tasks: Sources/ (the app), UI/ (Su
 tasks/package/                      its published tasks package
 tasks/TasksKit/                     its Swift package: TasksCore (model, codec, the root under the link, the editor, presenters, reminders) and TasksAndroid (its roots over the Android bridge, the SubstrateTasks library), with their tests; portable
 tasks/android/                      Substrate Tasks on Android: the Gradle module :tasks, its Compose UI, its bridge.json and generated Kotlin, fixtures/tasks.json
-today/apple/                        Substrate Today: Sources/ (the app), UI/ (SubstrateTodayUI: the shell, the design guide's components, the pane and its pages), Widgets/ (its home-screen widgets, and under Views/ what draws them), Tests/ (the views, the components and the widgets drawn)
+today/apple/                        Mneme: Sources/ (the app), UI/ (SubstrateTodayUI: the shell, the design guide's components, the pane and its pages), Widgets/ (its home-screen widgets, and under Views/ what draws them), Tests/ (the views, the components and the widgets drawn)
 today/TodayKit/                     its Swift package: TodayCore (the day's model, the order of the day, its presentations and commands, its root under the link) and TodayGlance (the day as a widget draws it, over Foundation alone), with its tests; portable
 today/docs/                         the records it reads and writes, and the seam between its core and its views
 template/                           what `mise run apps:new` copies: a whole app named `template` (app.json, TemplateKit/, apple/, package/), released by nothing

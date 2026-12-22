@@ -1,4 +1,4 @@
-# Substrate Today's screens
+# Mneme's screens
 
 `SubstrateTodayUI` draws what `TodayCore` presents and sends its commands, and decides nothing: every word on
 a screen is already in the presentation ([the seam](../docs/seam.md)). The look is the design guide of
@@ -8,7 +8,7 @@ proposal 098, one pane, and the order is proposal 111's: the day leads with Next
 | ---------------- | ------------------------------------------------------------------------------------------------------- |
 | `Sources/App/`   | the app target: its scenes and the updater                                                              |
 | `UI/TodayShell`  | the kit's `AppShell` over `TodayApp`, asking for `full`, and the two debug hooks                        |
-| `UI/Look/`       | `TodayLook`: the guide's colours, sizes and type, on the kit's tokens where the kit has one             |
+| `UI/Look/`       | `TodayLook`: the guide's colours, sizes and type, on the kit's tokens where the kit has one; `DisplayFace` and `Fonts/`: Newsreader, the face of a title |
 | `UI/Components/` | the guide's seventeen components                                                                        |
 | `UI/Views/`      | the day (`DayScreen`, `PaneView` and its named parts), the columns of a wide window (`Arrangement`, `DayColumns`, `NextColumns`, `PageColumn`), the page of every open task (`OpenTasksPageView`), Settings' form, what the views keep to themselves (`PaneViewState`), the root |
 | `UI/Pages/`      | the other pages: every update (`UpdatesPage`), priorities, all projects, a project, a person, a meeting, a task, the plan, the suggested tasks, what is not with the owner; and what every page is made of (`PageScaffold`, `PageFold`, `PageDoor`, `SearchFieldView`) |

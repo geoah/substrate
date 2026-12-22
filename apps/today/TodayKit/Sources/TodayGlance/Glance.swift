@@ -214,8 +214,8 @@ public struct GlanceDay: Codable, Equatable, Sendable {
 
 /// The fixed words of the widgets.
 public enum GlanceWords {
-    public static let closed = "Open Substrate Today to see your day."
-    public static let outOfDate = "Open Substrate Today to bring your day up to date."
+    public static let closed = "Open Mneme to see your day."
+    public static let outOfDate = "Open Mneme to bring your day up to date."
     /// Before the minutes left to a meeting's start: "in 12 min".
     public static let until = "in"
     /// Said in place of the minutes once none is left.

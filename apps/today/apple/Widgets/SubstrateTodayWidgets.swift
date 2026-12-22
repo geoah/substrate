@@ -2,7 +2,7 @@ import SwiftUI
 import TodayGlance
 import WidgetKit
 
-/// The widget extension: the three home-screen widgets of Substrate Today.
+/// The widget extension: the three home-screen widgets of Mneme.
 /// It reads the day the app wrote ahead and draws it; it reads no record
 /// and reaches no server.
 @main
