@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -850,32 +851,44 @@ func (ds *dataset) blobOrphanSweep(ctx context.Context, store blobbytes.Store) e
 // blobReferenced reports whether any live record references this digest through
 // a blob-ref property (scalar or repeated), across every declared type. It is
 // the in-transaction re-check GC runs under the per-digest lock.
+//
+// That transaction holds the changelog lock too, and a kind that declares a
+// blob-ref may hold every message an agent wrote. So the check seeks
+// records_props_idx through records_containing (migration 0012), as a mapping's
+// probe does (mapping.go probeCandidates): row level security keeps every jsonb
+// predicate on `records` itself off that index. A digest is a JSON string, so
+// containment of `{prop: digest}` or `{prop: [digest]}` is the row's own test.
 func (t *txn) blobReferenced(digest string) (bool, error) {
+	var kinds, needles []string
 	for _, ty := range t.declarations().Kinds() {
 		for _, name := range ty.PropOrder {
 			p := ty.Props[name]
 			if p.Datatype != vocabulary.DatatypeBlobRef {
 				continue
 			}
-			q := `SELECT 1 FROM records
-			       WHERE kind = $2 AND deleted_at IS NULL AND props ->> $1 = $3 LIMIT 1`
+			var held any = digest
 			if p.Repeated {
-				q = `SELECT 1 FROM records
-				     WHERE kind = $2 AND deleted_at IS NULL
-				       AND jsonb_typeof(props -> $1) = 'array'
-				       AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(props -> $1) v WHERE v = $3)
-				     LIMIT 1`
+				held = []string{digest}
 			}
-			var one int
-			err := t.row(q, name, ty.Identity, digest).Scan(&one)
-			if errors.Is(err, sql.ErrNoRows) {
-				continue
-			}
+			needle, err := json.Marshal(map[string]any{name: held})
 			if err != nil {
 				return false, err
 			}
-			return true, nil
+			kinds = append(kinds, ty.Identity)
+			needles = append(needles, string(needle))
 		}
+	}
+	// One statement for every property: a call's plan is made once for the
+	// statement, and costs more than its probe.
+	var referenced bool
+	if err := t.row(`
+		SELECT EXISTS (
+			SELECT 1 FROM unnest($1::text[], $2::text[]) AS ref(kind, needle),
+			       records_containing(ref.kind, ref.needle::jsonb))`, kinds, needles).Scan(&referenced); err != nil {
+		return false, err
+	}
+	if referenced {
+		return true, nil
 	}
 	// A parked webhook delivery names the blobs its multipart parts spooled,
 	// and nothing else does until a retry lands them in a record; the parked
