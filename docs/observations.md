@@ -500,8 +500,8 @@ adding `labs`, or the Apple Health or WHOOP provider, adds `health`.
 
 | Package | Ships |
 | --- | --- |
-| `substrate.reamde.dev/health` | the `sleep` and `workout` kinds; 46 metrics, `health/<name>`: the heart, sleep, activity, body, blood pressure, glucose and fitness metrics wearables, scales and meters report, and what a phone logs: mindful minutes, water, eleven nutrients and basal body temperature; two glucose units; the sleep and workout record views |
-| `substrate.reamde.dev/labs` | requires `health`; the `analyte`, `labreport` and `labresult` kinds; 22 lab metrics, `labs/<name>`, and 17 `analyte` records; the function `convertlab` and its trigger `labs-on-labresult`; three record views |
+| `substrate.reamde.dev/health` | the `sleep` and `workout` kinds; 73 metrics, `health/<name>`: the heart, sleep, activity, body, blood pressure, glucose and fitness metrics wearables, scales and meters report, and what a phone logs: mindful minutes, water, eleven nutrients and basal body temperature; and what a body composition scale and a DXA scan measure; the 137 lab metrics, `labs/<name>`, and 35 `analyte` records, with the lab report and result kinds; two glucose units, a bone density unit and ten units lab reports use; the sleep, workout and lab record views |
+| `substrate.reamde.dev/labs` | requires `health`; its own `analyte`, `labreport` and `labresult` kinds and 17 `analyte` records, over the lab metrics `health` ships; the function `convertlab` and its trigger `labs-on-labresult`; three record views |
 | `substrate.reamde.dev/environment` | no kinds; six climate and energy metrics, `environment/air_temperature`, `environment/relative_humidity`, `environment/illuminance`, `environment/atmospheric_pressure`, `environment/energy` and `environment/power` |
 
 A fourth, `substrate.reamde.dev/clinical`, ships no metrics: it is the

@@ -28,11 +28,29 @@ data:
   # 3: medication and medicationschedule, the schedule bound to the routines
   # package's series trait, which this now requires.
   # 4: Medical records, reports, results and stable lab metric IDs.
-  version: 4
+  # 5: more to measure, and nothing taken away. Fat-free mass, lean mass,
+  # visceral fat rating, waist circumference and waist-to-hip ratio, and the
+  # rest of what a body composition scale, a DXA scan and a GP record
+  # measure, as 27 metrics (73 `health/*`): hip circumference, tissue fat
+  # share, body water and its parts, protein mass, basal metabolic rate,
+  # metabolic age, phase angle, leg muscle score, bone mineral density with
+  # its T and Z scores, the fat centile and four fat distribution ratios,
+  # alcohol units a day and a week, and planned travel, with the unit g/cm2
+  # (body_units.yaml). A body region is the `channel` of the whole-body
+  # metric's value, which the body metrics' descriptions now say.
+  # And 115 lab metrics (137 `labs/*`): renal, lipid, thyroid, hormone,
+  # liver, iron, blood count, electrolyte, urine, coagulation, immune and
+  # antibody markers and the scores a lab or a practice computes (FIB-4,
+  # HOMA-IR, cardiovascular risk, the AKI warning stage); nine of them are
+  # the mass twins of urea, testosterone, vitamin B12, folate, magnesium,
+  # iron, calcium, phosphate and uric acid, with their analytes, and ten
+  # units they are written in (assay_units.yaml).
+  version: 5
 ---
 # ---- the bundle document: the install unit ------------------------------------
-# Tracking and medical records share metrics (metrics.yaml and lab_metrics.yaml) and glucose units
-# (analyte_units.yaml) and the record views (views.yaml) as data. An upgrade
+# Tracking and medical records share metrics (metrics.yaml and lab_metrics.yaml), the glucose units
+# (analyte_units.yaml), the units lab reports use (assay_units.yaml), the bone density unit
+# (body_units.yaml) and the record views (views.yaml) as data. An upgrade
 # replaces a shipped record only where its owner has not edited it.
 kind: substrate.reamde.dev/core/bundle
 metadata:

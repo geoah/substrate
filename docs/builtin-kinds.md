@@ -114,10 +114,11 @@ and adding it adds `routines` first.
 | `medication`         | A medicine, supplement or skincare product you take or use: its name, form, strength and category.                      |
 | `medicationschedule` | A dose on a rule, pointing at a `medication`. It binds `routines/series`, so each dose taken or skipped is a `routines/routinelog`. |
 
-It ships 33 metric records with ids `health/<name>`, such as
+It ships 73 metric records with ids `health/<name>`, such as
 `health/heart_rate` and `health/body_mass`, each with its LOINC,
-HealthKit, Health Connect, Google Fit, WHOOP, Garmin or Withings codes. It
-ships two units of core's `unit` kind, `mmol/L{glucose}` and
+HealthKit, Health Connect, Google Fit, WHOOP, Garmin or Withings codes, and since version 4 the lab metrics, 137
+with ids `labs/<name>` such as `labs/ldl_cholesterol`, and their `analyte`
+records. It ships a bone density unit, ten units lab reports use, and two units of core's `unit` kind, `mmol/L{glucose}` and
 `mg/dL{glucose}`, and the conversion between them, so a meter's glucose in
 either unit reads as one series
 ([glucose in either unit](observations.md#glucose-in-either-unit)), and the
@@ -135,8 +136,8 @@ adds `health` first.
 | `labreport` | One report from a lab, with its status and the original document.                                     |
 | `labresult` | One analyte's result, binding `observed(single)` and `result`, with the lab's range, flag, specimen and status. |
 
-It ships 22 metric records with ids `labs/<name>`, such as
-`labs/ldl_cholesterol`, and 17 `analyte` records: one for each metric of
+The metrics its results point at, `labs/<name>`, are `health`'s. It ships
+17 `analyte` records: one for each metric of
 the eight lab pairs (one analyte in mass and in molar units, and HbA1c as
 NGSP % and IFCC mmol/mol), and one for `health/blood_glucose`.
 Its function `convertlab`, fired by its trigger `labs-on-labresult` on every
