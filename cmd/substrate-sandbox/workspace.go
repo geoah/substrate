@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -35,6 +36,7 @@ type project struct {
 	Profile             *repositoryProfile `json:"-"`
 	binding             string
 	threadIdle          bool
+	draftLifetime       time.Duration
 	allowCheckoutToken  bool
 	Actor               *actorConfig    `json:"agentSubstrate,omitempty"`
 	Worktree            *worktreeConfig `json:"worktree,omitempty"`
@@ -99,10 +101,15 @@ func (s *workspaceStore) setInFlight(scope string, busy bool) {
 
 const (
 	taskLifetime       = 24 * time.Hour
+	minDraftHours      = 24
+	maxDraftHours      = 720
 	maxTasks           = 16
 	maxChecks          = 24
 	maxPublishAttempts = 5
 	maxEdits           = 256
+
+	// cleanupPending is the phase of a draft whose checkout is being removed.
+	cleanupPending = "cleanup pending"
 )
 
 var (
@@ -246,10 +253,22 @@ type workspace struct {
 	retired           *retiredTemplate
 }
 
-// A catalog opt-in may be revoked. It cannot prolong pre-existing drafts,
-// pending publication attempts or the retention of published work.
+// A catalog opt-in may be revoked. It cannot prolong pre-existing drafts
+// or a publication attempt whose outcome is unknown.
 func (s *workspaceStore) threadIdle(w *workspace) bool {
-	return s.config.threadIdle && (w == nil || w.ThreadIdle && w.retired == nil && !w.publicationStarted())
+	return s.config.threadIdle && (w == nil || w.ThreadIdle && w.retired == nil && (!w.publicationStarted() || w.publicationConfirmed()))
+}
+
+func (s *workspaceStore) lifetime() time.Duration {
+	if s.config.draftLifetime > 0 {
+		return s.config.draftLifetime
+	}
+	return taskLifetime
+}
+
+// publicationConfirmed is a recorded pull request with nothing in flight.
+func (w *workspace) publicationConfirmed() bool {
+	return w.PR != nil && w.PublishIntent == "" && w.PublishRevision == 0 && w.PendingDigest == ""
 }
 
 func (w *workspace) publicationStarted() bool {
@@ -265,7 +284,7 @@ func (s *workspaceStore) renewDraft(w *workspace) {
 		return
 	}
 	now := s.now()
-	if next := now.Add(taskLifetime); now.Before(w.ExpiresAt) && next.After(w.ExpiresAt) {
+	if next := now.Add(s.lifetime()); now.Before(w.ExpiresAt) && next.After(w.ExpiresAt) {
 		w.ExpiresAt = next
 	}
 }
@@ -586,18 +605,85 @@ func (s *workspaceStore) reap(ctx context.Context) {
 	}
 }
 
+// makeRoom discards one published draft on a full worker, so long lifetimes
+// cannot keep new work out. Everything in it is on its pull request: nothing
+// was edited or checked since. A closed pull request goes first, then the
+// draft that would expire first.
+func (s *workspaceStore) makeRoom(locked *bool) (bool, error) {
+	if s.config.Worktree == nil {
+		return false, nil
+	}
+	entries, err := fs.ReadDir(s.disk.FS(), ".")
+	if err != nil {
+		return false, err
+	}
+	var scope string
+	var pick *workspace
+	for _, entry := range entries {
+		id, ok := strings.CutSuffix(entry.Name(), ".task")
+		if !ok || !scopePattern.MatchString(id) || s.running(id) || s.inFlight[id] {
+			continue
+		}
+		w, _, err := s.loadUnlockedCheck(id)
+		if err != nil || w == nil || w.retired != nil || w.Phase != "published" || !w.publicationConfirmed() {
+			continue
+		}
+		open, pickOpen := w.PR.State == "open", pick != nil && pick.PR.State == "open"
+		if pick == nil || pickOpen && !open || open == pickOpen && w.ExpiresAt.Before(pick.ExpiresAt) {
+			scope, pick = id, w
+		}
+	}
+	if pick == nil {
+		return false, nil
+	}
+	return true, s.closeDraft(scope, pick, locked)
+}
+
+// closeDraft removes a draft's checkout and then its record. The saved phase
+// keeps a cleanup that fails halfway from being used as a draft again: it can
+// only be inspected or retried.
+func (s *workspaceStore) closeDraft(scope string, w *workspace, locked *bool) error {
+	if w.Phase != cleanupPending {
+		w.Phase = cleanupPending
+		w.invalidate()
+		if err := s.save(scope, w); err != nil {
+			return err
+		}
+	}
+	*locked = false
+	s.mu.Unlock()
+	err := s.reconcileScope(scope)
+	s.mu.Lock()
+	*locked = true
+	if err != nil {
+		return err
+	}
+	_, err = s.discardLocked(scope)
+	return err
+}
+
 func (s *workspaceStore) openLocked(ctx context.Context, a workspaceArgs, w *workspace, locked *bool) (any, error) {
+	// A live worktree can pin the checkout itself, so only the goal is needed.
+	// A value that is given is still held to the configured one.
+	fromGoal := s.config.Worktree != nil && s.config.Worktree.FetchBeforeOpen
+	if fromGoal {
+		a.SourceDirectory = cmp.Or(a.SourceDirectory, s.config.SourceDirectory)
+		a.Repository = cmp.Or(a.Repository, s.config.Repository)
+		a.Base = cmp.Or(a.Base, s.config.Base)
+	}
 	// A delayed approval for a subtree must fail if the worker has
 	// since been pointed at its sibling or at the whole repository.
 	if a.SourceDirectory != s.config.SourceDirectory {
 		return nil, errors.New("sourceDirectory changed or missing. Check workspace_status")
 	}
-	if a.Repository != s.config.Repository || a.Base != s.config.Base || !commitPattern.MatchString(a.SHA) || !bounded(a.Goal, 1024) || !bounded(a.Criteria, 1024) {
+	if a.Repository != s.config.Repository || a.Base != s.config.Base || !commitPattern.MatchString(a.SHA) && (a.SHA != "" || !fromGoal) || !bounded(a.Goal, 1024) || !bounded(a.Criteria, 1024) {
 		return nil, errors.New("supply the configured repository and base, its full lowercase commit SHA, goal and acceptance criteria")
 	}
 	if w != nil {
-		if w.SHA == a.SHA && w.Goal == a.Goal && w.Criteria == a.Criteria {
-			return w.checkpoint, nil
+		if (a.SHA == "" || w.SHA == a.SHA) && w.Goal == a.Goal && w.Criteria == a.Criteria {
+			*locked = false
+			s.mu.Unlock()
+			return s.opened(ctx, w.checkpoint), nil
 		}
 		return nil, errors.New("finish or close the existing task before opening another")
 	}
@@ -606,14 +692,20 @@ func (s *workspaceStore) openLocked(ctx context.Context, a workspaceArgs, w *wor
 		return nil, err
 	}
 	if count >= maxTasks {
-		return nil, errors.New("worker at task capacity")
+		freed, err := s.makeRoom(locked)
+		if err != nil {
+			return nil, err
+		}
+		if !freed || count > maxTasks {
+			return nil, errors.New("worker at task capacity. Close a draft that is no longer needed")
+		}
 	}
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, err
 	}
 	w = &workspace{
-		checkpoint: checkpoint{Task: hex.EncodeToString(id[:]), Revision: 1, SHA: a.SHA, ExpiresAt: s.now().Add(taskLifetime), Goal: a.Goal, Criteria: a.Criteria, Phase: "opened"},
+		checkpoint: checkpoint{Task: hex.EncodeToString(id[:]), Revision: 1, SHA: a.SHA, ExpiresAt: s.now().Add(s.lifetime()), Goal: a.Goal, Criteria: a.Criteria, Phase: "opened"},
 		Project:    s.projectID(),
 		ThreadIdle: s.config.threadIdle,
 	}
@@ -639,14 +731,19 @@ func (s *workspaceStore) openLocked(ctx context.Context, a workspaceArgs, w *wor
 	case s.config.Worktree != nil:
 		*locked = false
 		s.mu.Unlock()
-		treeSHA, openErr := s.worktreeOpen(ctx, a.Scope, a.SHA)
+		sha, treeSHA, openErr := s.worktreeOpen(ctx, a.Scope, a.SHA)
 		s.mu.Lock()
 		*locked = true
 		if openErr != nil {
 			return nil, openErr
 		}
-		w.RootTreeSHA = treeSHA
-		return w.checkpoint, s.save(a.Scope, w)
+		w.SHA, w.RootTreeSHA = sha, treeSHA
+		if err := s.save(a.Scope, w); err != nil {
+			return nil, err
+		}
+		*locked = false
+		s.mu.Unlock()
+		return s.opened(ctx, w.checkpoint), nil
 	default:
 		*locked = false
 		s.mu.Unlock()
@@ -1263,5 +1360,6 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 	current.PublishIntent = ""
 	current.PublishRevision = 0
 	current.Phase = "published"
+	s.renewDraft(current)
 	return pr, s.save(a.Scope, current)
 }

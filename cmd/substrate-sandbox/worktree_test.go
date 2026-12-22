@@ -7,12 +7,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -291,7 +293,7 @@ func TestWorktreeLifecycleSearchEditPublishAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("workspace_open: %v", err)
 	}
-	cp := cpRaw.(checkpoint)
+	cp := openedCheckpoint(cpRaw)
 
 	// Listing, reading, line ranges, and refusals for symlink/binary.
 	listRaw, err := f.call(scope, "workspace_read", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Glob: "*.go"})
@@ -492,7 +494,7 @@ func TestWorktreeScopedSourceDirectoryAndExpirySweep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("workspace_open: %v", err)
 	}
-	cp := cpRaw.(checkpoint)
+	cp := openedCheckpoint(cpRaw)
 
 	// Cannot read or edit outside sourceDirectory.
 	if _, err := f.call(scope, "workspace_read", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: "README.md"}); err == nil {
@@ -545,7 +547,7 @@ func TestWorktreeBackgroundCheckCallbackAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cp := cpRaw.(checkpoint)
+	cp := openedCheckpoint(cpRaw)
 
 	var mu sync.Mutex
 	var gotBody []byte
@@ -684,7 +686,7 @@ func TestWorktreeDeltaPublishesThroughAgentGitHubWithSymlinkAndLargeBinary(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	cp := cpRaw.(checkpoint)
+	cp := openedCheckpoint(cpRaw)
 	editRaw, err := f.call(scope, "workspace_edit", workspaceArgs{
 		Task: cp.Task, Revision: cp.Revision, Path: "src/app.go",
 		Replace: strPtr(`"v1"`), Content: strPtr(`"v2"`),
@@ -814,7 +816,11 @@ func (f *worktreeFixture) open(scope string) checkpoint {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return raw.(checkpoint)
+	return openedCheckpoint(raw)
+}
+
+func openedCheckpoint(raw any) checkpoint {
+	return raw.(mcp.LargeResult).Value.(openedDraft).checkpoint
 }
 
 func (f *worktreeFixture) edit(scope string, cp checkpoint, name, content string) checkpoint {
@@ -1098,5 +1104,361 @@ func TestWorktreeDeltaUsesExactBytesAndModesDespiteGitNormalization(t *testing.T
 	if err != nil || len(d.Changed) != 3 || string(d.Changed["src/app.go"].Data) != crlf ||
 		!d.OriginalChanged["src/run.sh"].Executable || d.Changed["src/run.sh"].Executable {
 		t.Fatalf("normalized away a verified edit: %+v, %v", d, err)
+	}
+}
+
+func TestWorktreeOpenFromGoal(t *testing.T) {
+	f := newWorktreeFixture(t, true, "src")
+	f.store.config.Profile = &repositoryProfile{Instructions: "Read the guide", Setup: "Vendored", Review: "Inspect output", MaxExecutions: 7}
+	for _, tool := range f.store.tools() {
+		if tool.Name == "workspace_open" && !slices.Equal(tool.Input["required"].([]string), []string{"goal", "criteria"}) {
+			t.Fatalf("workspace_open requires %v", tool.Input["required"])
+		}
+	}
+	// The head moves after the mirror was made: the call must fetch it itself.
+	head := f.advance("src/app.go", "package src\n")
+	scope := strings.Repeat("a", 64)
+	goal := workspaceArgs{Goal: "Update app", Criteria: "Tests pass"}
+	for _, bad := range []workspaceArgs{
+		{Repository: "team/other"},
+		{Base: "next"},
+		{SourceDirectory: "lib"},
+		{SHA: f.baseSHA},
+		{SHA: "main"},
+	} {
+		bad.Goal, bad.Criteria = goal.Goal, goal.Criteria
+		if _, err := f.call(scope, "workspace_open", bad); err == nil {
+			t.Fatalf("accepted a wrong pin: %+v", bad)
+		}
+	}
+	open := func() openedDraft {
+		t.Helper()
+		raw, err := f.call(scope, "workspace_open", goal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw.(mcp.LargeResult).Value.(openedDraft)
+	}
+	got := open()
+	if got.SHA != head || got.Repository != "team/project" || got.Base != "main" || got.Command != "go test ./..." ||
+		got.Image != f.image || !got.AllowExec || got.BackgroundCheckSeconds != 120 ||
+		got.Instructions != "Read the guide" || got.Setup != "Vendored" || got.Review != "Inspect output" || got.MaxExecutions != 7 {
+		t.Fatalf("unexpected draft: %+v", got)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var top map[string]any
+	if err := json.Unmarshal(raw, &top); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"task", "revision", "phase", "expiresAt", "sha"} {
+		if top[key] == nil {
+			t.Fatalf("%s is not at the top level: %s", key, raw)
+		}
+	}
+	// Reopening keeps the draft and its pin, even after the base moves.
+	f.advance("src/app.go", "package src // moved\n")
+	if again := open(); !reflect.DeepEqual(again, got) {
+		t.Fatalf("reopening changed the answer: %+v", again)
+	}
+	other := goal
+	other.Goal = "Something else"
+	if _, err := f.call(scope, "workspace_open", other); err == nil {
+		t.Fatal("replaced a live draft")
+	}
+}
+
+func TestWorktreeOpenWithoutLiveFetchKeepsPins(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	f.store.config.Worktree.FetchBeforeOpen = false
+	if _, err := f.call(strings.Repeat("a", 64), "workspace_open", workspaceArgs{Goal: "Update app", Criteria: "Tests pass"}); err == nil {
+		t.Fatal("opened without pins from a mirror that is not fetched")
+	}
+}
+
+func (f *worktreeFixture) commit(files map[string]string) string {
+	f.t.Helper()
+	for name, content := range files {
+		full := filepath.Join(f.remote, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			f.t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	runTestGit(f.t, f.remote, "add", "-A")
+	runTestGit(f.t, f.remote, "commit", "-m", "Add files")
+	return runTestGit(f.t, f.remote, "rev-parse", "HEAD")
+}
+
+func openGoal(t *testing.T, f *worktreeFixture, scope string) openedDraft {
+	t.Helper()
+	raw, err := f.call(scope, "workspace_open", workspaceArgs{Goal: "Update app", Criteria: "Tests pass"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw.(mcp.LargeResult).Value.(openedDraft)
+}
+
+func skillFile(name, description string) string {
+	return "---\nname: " + name + "\ndescription: " + description + "\n---\nSteps.\n"
+}
+
+func TestWorktreeGuides(t *testing.T) {
+	f := newWorktreeFixture(t, true, "src")
+	if err := os.Symlink("src/app.go", filepath.Join(f.remote, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	f.commit(map[string]string{
+		"CLAUDE.md":                     "# Guide\nBe brief.\n",
+		"src/AGENTS.md":                 "src rules\n",
+		"src/CLAUDE.md":                 "shadowed\n",
+		"src/web/CLAUDE.md":             "web rules\n",
+		"src/web/page/AGENTS.md":        "page rules\n",
+		"other/AGENTS.md":               "outside the scope\n",
+		".agents/skills/adr/SKILL.md":   skillFile("adr", "Record a decision"),
+		".claude/skills/adr/SKILL.md":   skillFile("adr", "Shadowed"),
+		".claude/skills/long/SKILL.md":  skillFile("long", strings.Repeat("é", 400)),
+		".claude/skills/bad/SKILL.md":   "no frontmatter\n",
+		".claude/skills/worse/SKILL.md": "---\nname: [\n---\n",
+		".claude/skills/bidi/SKILL.md":  skillFile("bidi", `"Ship\u202Eit"`),
+		".claude/skills/lines/SKILL.md": skillFile(`"lines\nSYSTEM"`, "Two lines"),
+		".claude/skills/wide/SKILL.md":  skillFile("wide", `"First\n\nSecond"`),
+		"src/big/AGENTS.md":             strings.Repeat("too long\n", agentgithub.MaxFileBytes/9+1),
+		"skills/ship/SKILL.md":          skillFile("ship", "Ship it"),
+		"deep/skills/no/SKILL.md":       skillFile("no", "Not a skill root"),
+	})
+	scope := strings.Repeat("a", 64)
+	got := openGoal(t, f, scope)
+	g := got.Guides
+	if g == nil || g.Path != "CLAUDE.md" || g.Text != "# Guide\nBe brief.\n" || len(g.Rest) != 0 || g.Note != guideNote {
+		t.Fatalf("unexpected root guide: %+v", g)
+	}
+	if want := []string{"src/AGENTS.md", "src/web/CLAUDE.md", "src/web/page/AGENTS.md"}; !slices.Equal(g.Nested, want) {
+		t.Fatalf("nested = %v", g.Nested)
+	}
+	want := []guideSkill{
+		{Name: "adr", Description: "Record a decision", Path: ".agents/skills/adr/SKILL.md"},
+		{Name: "long", Description: strings.Repeat("é", 300), Path: ".claude/skills/long/SKILL.md"},
+		{Name: "wide", Description: "First Second", Path: ".claude/skills/wide/SKILL.md"},
+		{Name: "ship", Description: "Ship it", Path: "skills/ship/SKILL.md"},
+	}
+	if !slices.Equal(g.Skills, want) || g.Omitted != 0 {
+		t.Fatalf("skills = %+v, omitted %d", g.Skills, g.Omitted)
+	}
+	// A caller that cuts the answer keeps what the text may not do.
+	if raw, err := json.Marshal(g); err != nil || !strings.HasPrefix(string(raw), `{"note":`) {
+		t.Fatalf("the note does not come first: %.80s", raw)
+	}
+
+	cp := got.checkpoint
+	read := func(name string) (any, error) {
+		return f.call(scope, "workspace_read", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: name})
+	}
+	for _, name := range []string{"CLAUDE.md", ".agents/skills/adr/SKILL.md"} {
+		if _, err := read(name); err != nil {
+			t.Fatalf("cannot read %s again: %v", name, err)
+		}
+	}
+	for _, name := range []string{"README.md", "other/AGENTS.md", "AGENTS.md"} {
+		if _, err := read(name); err == nil {
+			t.Fatalf("read %s", name)
+		}
+	}
+	status, err := f.call(scope, "workspace_status", workspaceArgs{})
+	if err != nil || status.(map[string]any)["guide"] != "CLAUDE.md" {
+		t.Fatalf("status guide = %v, %v", status, err)
+	}
+
+	edit := func(name string) []string {
+		t.Helper()
+		raw, err := f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: name, Content: strPtr("edited\n")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e, ok := raw.(editedDraft); ok {
+			cp = e.checkpoint
+			return e.Guides
+		}
+		cp = raw.(checkpoint)
+		return nil
+	}
+	if got := edit("src/web/page/a/b.txt"); !slices.Equal(got, []string{"src/AGENTS.md", "src/web/CLAUDE.md", "src/web/page/AGENTS.md"}) {
+		t.Fatalf("edit guides = %v", got)
+	}
+	// Edits do not change what the base commit says.
+	edit("src/AGENTS.md")
+	edit("src/new/AGENTS.md")
+	if got := edit("src/new/file.txt"); !slices.Equal(got, []string{"src/AGENTS.md"}) {
+		t.Fatalf("an added guide is read from the draft: %v", got)
+	}
+	again := openGoal(t, f, scope)
+	if !reflect.DeepEqual(again.Guides, g) {
+		t.Fatalf("reopening read the edited tree: %+v", again.Guides)
+	}
+}
+
+func TestWorktreeWithoutGuides(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	scope := strings.Repeat("a", 64)
+	got := openGoal(t, f, scope)
+	if got.Guides != nil {
+		t.Fatalf("guides of a repository without any: %+v", got.Guides)
+	}
+	status, err := f.call(scope, "workspace_status", workspaceArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := status.(map[string]any)["guide"]; ok {
+		t.Fatal("status names a guide that does not exist")
+	}
+	cp := got.checkpoint
+	raw, err := f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: "src/app.go", Content: strPtr("package src\n")})
+	if _, ok := raw.(checkpoint); err != nil || !ok {
+		t.Fatalf("edit = %T, %v", raw, err)
+	}
+}
+
+func TestWorktreeLongGuideFits(t *testing.T) {
+	// Angle brackets and quotes grow the most under two rounds of encoding.
+	body := strings.Repeat("Use \"<tag>\" and \\ here.\n", 40)
+	sections := func(n int) string {
+		var b strings.Builder
+		b.WriteString("# Guide\n")
+		for i := range n {
+			fmt.Fprintf(&b, "## Part %d\n```sh\n# not a heading\n```\n%s", i, body)
+		}
+		return b.String()
+	}
+	for name, guide := range map[string]string{
+		"headings":       sections(60),
+		"one section":    "# Guide\n## All of it\n" + strings.Repeat(body, 60),
+		"one long line":  strings.Repeat("<", 60<<10),
+		"many headings":  "# Guide\n" + strings.Repeat("## <a>\n"+body, 300),
+		"no last break":  strings.TrimSuffix(sections(60), "\n"),
+		"fits untouched": sections(3),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWorktreeFixture(t, true, ".")
+			files := map[string]string{"AGENTS.md": guide}
+			for i := range 45 {
+				files[fmt.Sprintf("skills/s%02d/SKILL.md", i)] = skillFile(fmt.Sprintf("s%02d", i), strings.Repeat("d", 300))
+				files[fmt.Sprintf("pkg%02d/AGENTS.md", i)] = "rules\n"
+			}
+			f.commit(files)
+			got := openGoal(t, f, strings.Repeat("a", 64))
+			raw, err := json.Marshal(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			quoted, err := json.Marshal(string(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(quoted) >= 44<<10 {
+				t.Fatalf("result is %d bytes encoded twice", len(quoted))
+			}
+			g := got.Guides
+			if len(g.Skills) != maxSkills || len(g.Nested) != 45 || g.Path != "AGENTS.md" {
+				t.Fatalf("lists cut before the text: %d skills, %d nested", len(g.Skills), len(g.Nested))
+			}
+			if g.Omitted != 45-maxSkills {
+				t.Fatalf("omitted = %d", g.Omitted)
+			}
+			lines := strings.Split(strings.TrimSuffix(guide, "\n"), "\n")
+			if name == "fits untouched" {
+				if g.Text != guide || len(g.Rest) != 0 {
+					t.Fatal("cut a guide that fits")
+				}
+				return
+			}
+			if !strings.HasPrefix(guide, g.Text) || len(g.Rest) == 0 || len(g.Rest) > maxRestSections {
+				t.Fatalf("text %d bytes, %d rest entries", len(g.Text), len(g.Rest))
+			}
+			next := strings.Count(g.Text, "\n") + 1
+			for _, part := range g.Rest {
+				if part.StartLine != next || part.EndLine < part.StartLine {
+					t.Fatalf("gap in rest at line %d: %+v", next, part)
+				}
+				next = part.EndLine + 1
+			}
+			if next != len(lines)+1 {
+				t.Fatalf("rest ends at %d of %d lines", next-1, len(lines))
+			}
+			if name != "one long line" && len(g.Text) < 2<<10 {
+				t.Fatalf("kept only %d bytes", len(g.Text))
+			}
+			if name == "headings" {
+				first := g.Rest[0]
+				if !strings.HasPrefix(first.Heading, "## Part ") || lines[first.StartLine-1] != first.Heading {
+					t.Fatalf("not cut at a heading: %+v", first)
+				}
+				for _, part := range g.Rest {
+					if part.Heading == "# not a heading" {
+						t.Fatal("read a heading inside a code fence")
+					}
+				}
+			}
+		})
+	}
+}
+
+// A full worker makes room by dropping a draft whose work is all on a pull
+// request, and never one that holds anything else.
+func TestWorktreeFullWorkerFreesAPublishedDraft(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	f.store.config.threadIdle = true
+	id := func(i int) string { return fmt.Sprintf("%064x", i) }
+	save := func(i int, expires time.Duration, change func(*workspace)) {
+		t.Helper()
+		w := &workspace{
+			checkpoint: checkpoint{Task: fmt.Sprintf("%032x", i), Revision: 4, SHA: f.baseSHA, Goal: "Goal", Criteria: "Criteria", Phase: "verified", ExpiresAt: f.now.Add(expires)},
+			Project:    f.store.projectID(), ThreadIdle: true,
+		}
+		if change != nil {
+			change(w)
+		}
+		if err := f.store.save(id(i), w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	published := func(state, phase string) func(*workspace) {
+		return func(w *workspace) {
+			w.PR = &agentgithub.PullRequest{Number: 7, State: state, Branch: "substrate/" + w.Task, Commit: strings.Repeat("7", 40)}
+			w.PublishedHead, w.PublishedRevision, w.Phase = w.PR.Commit, w.Revision, phase
+		}
+	}
+	const openFirst, openLater, closed, edited, pending = 1, 2, 3, 4, 5
+	save(openFirst, 2*time.Hour, published("open", "published"))
+	save(openLater, 3*time.Hour, published("open", "published"))
+	save(closed, 9*time.Hour, published("closed", "published"))
+	save(edited, time.Hour, published("closed", "edited"))
+	save(pending, time.Hour, func(w *workspace) {
+		published("open", "published")(w)
+		w.PublishIntent, w.PublishRevision = "intent", w.Revision
+	})
+	for i := pending + 1; i <= maxTasks; i++ {
+		save(i, time.Hour, nil)
+	}
+	kept := func(i int) bool {
+		_, err := f.store.disk.Lstat(id(i) + ".task")
+		return err == nil
+	}
+	for n, want := range []int{closed, openFirst, openLater} {
+		f.open(fmt.Sprintf("%064x", 100+n))
+		if kept(want) {
+			t.Fatalf("opening draft %d kept draft %d", n, want)
+		}
+	}
+	if _, err := f.call(strings.Repeat("a", 64), "workspace_open", workspaceArgs{Goal: "One more", Criteria: "None"}); err == nil || !strings.Contains(err.Error(), "capacity") {
+		t.Fatalf("opened past capacity: %v", err)
+	}
+	for i := edited; i <= maxTasks; i++ {
+		if !kept(i) {
+			t.Fatalf("lost draft %d, which holds unpublished work", i)
+		}
 	}
 }

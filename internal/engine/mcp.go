@@ -868,11 +868,14 @@ func (l *agentLoop) dispatchMCPTool(ctx context.Context, c *toolRun, offered *re
 		if _, err := l.workerScope(ctx, row); err != nil {
 			return toolError(err.Error()), false
 		}
-		if live.remoteName == "workspace_publish" {
+		switch live.remoteName {
+		case "workspace_open":
+			args, err = l.checkoutArgs(ctx, live, args)
+		case "workspace_publish":
 			args, err = l.preparePublication(ctx, row, args)
-			if err != nil {
-				return toolError(err.Error()), false
-			}
+		}
+		if err != nil {
+			return toolError(err.Error()), false
 		}
 	}
 	// A detached check may outlive the turn. Standing consent covers

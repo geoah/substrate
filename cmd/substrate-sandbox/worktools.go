@@ -10,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/geoah/substrate/internal/agentgithub"
@@ -145,11 +146,23 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	if s.config.Actor == nil {
 		add("workspace_preflight", "Resolve the live GitHub base SHA and check the configured file listing against draft limits. No file contents, draft or build. Use the returned pins for workspace_open.", "", "", true)
 	}
-	openFields := "repository base sha goal criteria"
+	openRequired, openOptional := "repository base sha goal criteria", ""
+	openPins := "Copy the repository, base, exact SHA and any sourceDirectory from this worker. Specify the goal and acceptance criteria. Use workspace_status first."
 	if s.config.SourceDirectory != "" {
-		openFields += " sourceDirectory"
+		openRequired += " sourceDirectory"
 	}
-	add("workspace_open", "Start a private 24-hour draft. Copy the repository, base, exact SHA and any sourceDirectory from this worker. Specify the goal and acceptance criteria. Use workspace_status first.", openFields, "", false)
+	if cfg := s.config.Worktree; cfg != nil && cfg.FetchBeforeOpen {
+		openRequired, openOptional = "goal criteria", "repository base sha"
+		if s.config.SourceDirectory != "" {
+			openOptional += " sourceDirectory"
+		}
+		openPins = "Only goal and criteria are needed: an omitted repository, base, sourceDirectory or sha means the configured one and the current head of the base, and a given value must match. The answer holds the checkpoint, the check command and image, the profile's guidance and the repository's own guides."
+	}
+	lifetime := fmt.Sprintf("kept for %d hours", int(s.lifetime()/time.Hour))
+	if s.config.threadIdle {
+		lifetime += " and renewed by successful work"
+	}
+	add("workspace_open", "Start a private draft, "+lifetime+". "+openPins, openRequired, openOptional, false)
 	add("workspace_read", "Read a UTF-8 file (optionally bounded by startLine..endLine), or list paths when path is omitted (optionally filtered by glob). Supply nextOffset as offset to continue.", current, "path glob startLine endLine offset", true)
 	add("workspace_search", "Search live UTF-8 files in this workspace for a literal single-line query, optionally scoped by path or glob. Page with nextOffset as offset.", current+" query", "path glob offset", true)
 	editRequired, editOptional := current+" path", "content replace delete executable"
@@ -275,7 +288,6 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		s.mu.Lock()
 		locked = true
 	}
-	const cleanupPending = "cleanup pending"
 	if w != nil && w.Phase == cleanupPending && name != "workspace_close" && name != "workspace_status" {
 		return nil, errors.New("workspace cleanup pending. Retry workspace_close")
 	}
@@ -352,6 +364,11 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 				status["publishing"] = false
 			}
 			status["checkpoint"] = w.checkpoint
+			if s.config.Worktree != nil {
+				if guide := s.rootGuideName(ctx, w.SHA); guide != "" {
+					status["guide"] = guide
+				}
+			}
 			status["lastCheck"] = w.LastCheck
 			if w.LastExec != nil {
 				status["lastExec"] = w.LastExec
@@ -483,23 +500,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			return nil, errors.New("only idle, unpublished drafts can be discarded with idleOnly")
 		}
 		if a.IdleOnly || w.Phase == cleanupPending || (s.config.Worktree != nil && !s.running(a.Scope)) {
-			// Persist the exact task and revision while teardown runs outside
-			// the lock. A partial cleanup can only be inspected or retried.
-			if w.Phase != cleanupPending {
-				w.Phase = cleanupPending
-				w.invalidate()
-				if err := s.save(a.Scope, w); err != nil {
-					return nil, err
-				}
-			}
-			unlock()
-			err := s.reconcileScope(a.Scope)
-			s.mu.Lock()
-			locked = true
-			if err != nil {
-				return nil, err
-			}
-			if _, err := s.discardLocked(a.Scope); err != nil {
+			if err := s.closeDraft(a.Scope, w, &locked); err != nil {
 				return nil, err
 			}
 			return map[string]bool{"discarded": true}, nil
@@ -589,6 +590,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			w.PendingDigest = ""
 			w.PublishRevision = 0
 			w.Phase = "published"
+			s.renewDraft(w)
 			return w.checkpoint, s.save(a.Scope, w)
 		}
 		if w.PR != nil && a.PullRequest.Number == w.PR.Number && a.PullRequest.State != w.PR.State {
@@ -625,7 +627,15 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			} else {
 				w.Phase = "conflicts"
 			}
-			return w.checkpoint, s.save(a.Scope, w)
+			if err := s.save(a.Scope, w); err != nil {
+				return nil, err
+			}
+			if a.Path != "" {
+				if guides := s.guidesFor(ctx, w.SHA, a.Path); len(guides) > 0 {
+					return editedDraft{checkpoint: w.checkpoint, Guides: guides}, nil
+				}
+			}
+			return w.checkpoint, nil
 		}
 		if dir := s.config.editableDirectory(); dir != "" && !strings.HasPrefix(a.Path, dir+"/") {
 			return nil, errors.New("edit outside configured directory")

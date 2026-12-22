@@ -45,7 +45,11 @@ func TestWorktreeProcessCrash(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Fatal(self.Kill())
+			if err := self.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			// The signal can land after Kill returns.
+			time.Sleep(time.Minute)
 		}
 		switch os.Getenv("SUBSTRATE_WORKTREE_CRASH_PHASE") {
 		case "dispatch":

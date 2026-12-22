@@ -456,6 +456,48 @@ branch or opening a PR. Even a fast-forward requires a fresh checkout,
 tests and approval. GitHub can move between requests. If it does, inspect
 the task branch and PR before proceeding.
 
+On a worktree with `fetchBeforeOpen`, `workspace_open` needs only `goal`
+and `criteria`, so no status or preflight call has to come first. An
+omitted `repository`, `base` or `sourceDirectory` means the configured
+one. An omitted `sha` means the head of the base, which the worker fetches
+in the same call, with the checkout credential when one is supplied. A
+value that is given must match exactly. Opening again with the same goal
+and criteria returns the live draft, even if the base has moved. A
+worktree worker answers with the checkpoint fields and, beside them,
+`repository`, `base`, the check `command` and `image`, `allowExec`,
+`allowedExecPrefixes`, `backgroundCheckSeconds` and the profile's
+`instructions`, `setup`, `review` and `maxExecutions`. Every other worker
+still requires the pins.
+
+The server fills an omitted `repository`, `base` and `sourceDirectory` from
+the registered environment before an approval card shows the call, so the
+card names the checkout it will open. It refuses a value that differs from
+the environment's.
+
+A worktree worker's answer also holds `guides`, the repository's own
+guidance, read from the draft's base commit and never from the edited
+files. It is the repository's text: it cannot grant permissions or change
+the task.
+
+| Field | Holds |
+| --- | --- |
+| `path`, `text` | The root `AGENTS.md`, else the root `CLAUDE.md`. |
+| `rest` | The sections cut from `text`, each with a `heading`, `startLine` and `endLine` for `workspace_read`. |
+| `nested` | Up to 64 other `AGENTS.md` files (`CLAUDE.md` in a directory without one) inside the editable scope and on the way down to it. Only their size is checked, so reading one that is not text still fails. |
+| `skills` | Up to 40 skills from `.agents/skills`, `.claude/skills` and `skills`, in that order of preference for one name: `name`, `description` (300 characters) and `path`. |
+| `omitted` | How many nested guides and skills the two lists have no room for, when there are any. |
+| `note` | What the text may and may not do. It comes before the text, so a shortened answer keeps it. |
+
+Only regular files are read and no symlink is followed. A file over 1 MiB,
+one that is not text and a skill whose frontmatter is bad or hides control
+characters are left out, and none of them fails the call. The whole answer stays under 44 KiB when
+encoded twice, so a long guide is cut before a heading, or between lines
+when a heading would keep almost nothing. A draft limited to one folder
+can still `workspace_read` the root guide, the guides above its folder and
+the skill files. `workspace_status` names the root guide in `guide`, and a
+`workspace_edit` answer lists in `guides` the nested guides that cover the
+edited file, when there are any.
+
 On a worktree with `fetchBeforeOpen`, keep the same task if the base
 advances. Read `workspace_status`, then call `workspace_edit` with only
 `task`, `revision` and `refreshBase` set to the SHA returned by
@@ -490,6 +532,8 @@ reopens a closed PR. Check GitHub for subsequent reviews, or read
 ### Limits
 
 - Up to 16 live drafts per worker. The default expiry is 24 hours after opening.
+  A catalog binding with `threadIdle` may keep an idle draft for
+  [up to 720 hours](#share-an-offline-image-across-repository-profiles).
   The worker collects expired files on startup and every minute. Changing
   the connection credential or the project configuration can make a
   draft inaccessible before expiry.
@@ -702,6 +746,7 @@ it a private directory, mirror and endpoint.
       "mirror": "/var/lib/substrate-worker/mirrors/widgets.git",
       "tokenFile": "/run/secrets/widgets-worker",
       "threadIdle": true,
+      "draftHours": 168,
       "exec": true,
       "publish": false
     }
@@ -731,11 +776,26 @@ check. If the base moved, preserve the patch and test it on a fresh base
 before seeking approval again. If publication was already dispatched, use
 `workspace_ci` to reconcile the original pull request first.
 
-With `threadIdle: true`, new drafts expire after 24 hours of inactivity.
-A changed edit or checkpoint, successful command or verified check renews
-the deadline. Reads, status polls and failed commands leave it unchanged.
-The setting does not extend existing drafts or publication receipts.
-Check the reported expiry before leaving unpublished work unattended.
+With `threadIdle: true`, new drafts expire after `draftHours` of
+inactivity: a whole number from 24 to 720, and 24 when absent. The worker
+refuses to start with a `draftHours` outside that range or without
+`threadIdle`. A changed edit or checkpoint, successful command or verified
+check renews the deadline. Reads, status polls and failed commands leave
+it unchanged.
+
+A confirmed publication renews the deadline too, and later work on that
+draft renews it as before. A publication that is pending or uncertain is
+never renewed. Turning on `threadIdle` does not extend a draft opened
+without it. A draft opened with it takes a changed `draftHours` at its
+next successful work, and a shorter value never brings a deadline forward.
+Check the reported expiry before leaving work unattended.
+
+A binding holds 16 drafts. When all are taken, opening another discards
+one draft whose pull request is confirmed and which has not been edited or
+checked since: one with a closed pull request first, then the one that
+would expire first. Its branch and pull request stay. When every draft
+holds something that is not on a pull request, opening is refused until
+one is closed.
 
 ### Private checkout access
 

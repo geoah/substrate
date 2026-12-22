@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 
@@ -119,6 +120,30 @@ func matchesWorker(env, server *erow) bool {
 	}
 	return propRefID(env.Props["codeRepository"]) != "" && checkoutRuntimeMatches(desc, env.Props["runtime"]) &&
 		desc["repository"] == env.Props["repository"] && desc["base"] == env.Props["base"] && desc["directory"] == env.Props["directory"]
+}
+
+// checkoutArgs fills in what the environment already says about a new draft's
+// checkout, before a card shows the call, so an agent gives only its goal. A
+// value it does give is left as it is: configureCheckout refuses another
+// checkout. A worker that takes no such argument is sent none.
+func (l *agentLoop) checkoutArgs(ctx context.Context, tool *resolvedMCPTool, args map[string]any) (map[string]any, error) {
+	env, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: tool.serverID})
+	if err != nil || env == nil || env.DeletedAt != nil {
+		return args, err
+	}
+	takes, _ := tool.inputSchema["properties"].(map[string]any)
+	filled := make(map[string]any, len(args)+3)
+	maps.Copy(filled, args)
+	for arg, prop := range map[string]string{"repository": "repository", "base": "base", "sourceDirectory": "directory"} {
+		value := propString(env, prop)
+		if _, known := takes[arg]; !known || value == "" {
+			continue
+		}
+		if given, exists := filled[arg]; !exists || given == "" {
+			filled[arg] = value
+		}
+	}
+	return filled, nil
 }
 
 var refreshCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
