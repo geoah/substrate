@@ -675,35 +675,27 @@ export class VoiceClient {
     messageId?: string
   ): void {
     const list = [...this.snapshot.transcript]
-    const last = list[list.length - 1]
+    // A line stays open until its words are final, which can be after the
+    // other side has started to speak.
+    let at = list.findLastIndex((t) => t.role === role)
+    const open = at >= 0 && !list[at].final ? list[at] : undefined
+    if (open) list.splice(at, 1)
     if (!text) {
-      if (!final && last && last.role === role && !last.final) {
-        list.pop()
-        this.update({ transcript: list })
-      }
+      if (open && !final) this.update({ transcript: list })
       return
     }
-    if (last && last.role === role && !last.final) {
-      list[list.length - 1] = {
-        ...last,
-        text,
-        final,
-        interrupted,
-        spokenMs,
-        ...(messageId && { messageId }),
-      }
-    } else {
-      this.seq += 1
-      list.push({
-        id: `${role}-${this.seq}`,
-        role,
-        text,
-        final,
-        ...(messageId && { messageId }),
-        interrupted,
-        spokenMs,
-      })
-    }
+    // It keeps its place, unless something was finished after it.
+    if (!open || list.slice(at).some((t) => t.final)) at = list.length
+    if (!open) this.seq += 1
+    list.splice(at, 0, {
+      id: open?.id ?? `${role}-${this.seq}`,
+      role,
+      text,
+      final,
+      ...(messageId && { messageId }),
+      interrupted,
+      spokenMs,
+    })
     this.update({ transcript: list.slice(-50) })
   }
 
