@@ -102,6 +102,7 @@ func (l *agentLoop) inheritReview(parent string, load func(string) (*erow, error
 			return fmt.Errorf("%w: parent no longer delegates to this agent", substrate.ErrForbidden)
 		}
 		l.emit = effectiveEmit(l.emit, ag.Emit, true)
+		l.holdToThread(caller)
 		child = ag.Identity()
 		l.in.root = parent
 		l.in.autonomy = propString(caller, "autonomy")

@@ -34,7 +34,8 @@ data:
   # Version 27 distinguishes no sandbox from the default grant set.
   # Version 28 binds a session to its reviewed sandbox destination.
   # Version 29 marks a sandbox the agent opened itself.
-  version: 29
+  # Version 30 keeps the write limit a run was started under.
+  version: 30
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -334,6 +335,19 @@ data:
       fts: false
       description: the allowed first-party provider account record paths scoped
         to this thread
+    # The loop writes this once, as the thread opens, and no other hand may.
+    # Present with no kinds, the run writes nothing.
+    writeLimit:
+      type: object
+      description: what this run may write beside its agent's own permission,
+        when a schedule or a function tool started it; absent when neither
+        did
+      fields:
+        kinds:
+          type: string
+          repeated: true
+          fts: false
+          description: the kinds and patterns the caller could write
     handedOffFrom:
       type: reference
       kind: substrate.reamde.dev/llm/thread

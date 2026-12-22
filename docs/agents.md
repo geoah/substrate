@@ -1287,10 +1287,23 @@ function tool: when a tool's body runs an agent with `host.agents.call`, that
 agent starts under the calling loop's effective emit, as a sub-agent does
 ([0121](decisions/0121-a-function-body-runs-an-agent-under-permissions-agents.md)).
 A function run from a delivery or the call API sets no ceiling on the agents it
-runs. Accepting a proposed
-request is authorized as the transitive write too, so a function or agent that
-drives an accept must have the concrete written kind in its effective emit, or
-the accept refuses. An owner's acceptance stays unbounded.
+runs.
+
+The ceiling outlasts the run. An answer, a decision, a finished job or a
+watched pull request resumes a thread with no caller above it, and so may the
+owner's own message. A sub-agent's thread then takes its ceiling from its
+`parent` threads. A [scheduled follow-up](#tools) and an agent that a function
+tool ran have no parent thread, so their own thread keeps the ceiling in
+`writeLimit`, written once by the loop as the thread opens and changed by no
+other hand. The narrower of the two holds. A thread from before `writeLimit`
+has none and goes on under its agent's own emit. To have such an agent make
+the refused write, start a new conversation with it, or give the write to the
+agent that scheduled or called it and have that run again.
+
+Accepting a proposed request is authorized as the transitive write too, so a
+function or agent that drives an accept must have the concrete written kind in
+its effective emit, or the accept refuses. An owner's acceptance stays
+unbounded.
 
 ## The policy door
 
