@@ -15,6 +15,7 @@ import {
   scalarText,
   shortDate,
   tableDateTime,
+  timeAhead,
 } from "./format"
 import { SHIPPED_UNITS } from "@/lib/unit-graph.test-fixtures"
 
@@ -76,6 +77,18 @@ describe("tableDateTime", () => {
 
   it("passes garbage through untouched", () => {
     expect(tableDateTime("not a date")).toBe("not a date")
+  })
+})
+
+describe("timeAhead", () => {
+  it("names the day only when it is another one", () => {
+    const at = (day: number, h: number, m = 0) =>
+      new Date(2026, 11, day, h, m).getTime()
+    const now = at(31, 22, 30)
+    expect(timeAhead(at(31, 23), now)).toBe("23:00")
+    expect(timeAhead(at(32, 0), now)).toBe("00:00 tomorrow")
+    expect(timeAhead(at(32, 22, 45), now)).toBe("22:45 tomorrow")
+    expect(timeAhead(at(33, 1), now)).toBe("01:00 on Jan 2")
   })
 })
 

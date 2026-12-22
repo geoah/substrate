@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/geoah/substrate/internal/substrate"
 )
@@ -130,7 +131,7 @@ func TestAThreadCountsAReplyThatReportedPartOfItsUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	ds.spend.expire()
-	if spent, _, err := ds.spendOf(ctx, ag); err != nil || math.Abs(spent-want) > 1e-12 {
+	if spent, _, err := ds.spendOf(ctx, ag); err != nil || math.Abs(spent.at(time.Now())-want) > 1e-12 {
 		t.Fatalf("the spend cap reads %v (%v), want %v", spent, err, want)
 	}
 }
@@ -165,7 +166,7 @@ func TestAFailedThreadCountsTheUsageReportedBesideItsFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	ds.spend.expire()
-	if spent, _, err := ds.spendOf(ctx, ag); err != nil || math.Abs(spent-want) > 1e-12 {
+	if spent, _, err := ds.spendOf(ctx, ag); err != nil || math.Abs(spent.at(time.Now())-want) > 1e-12 {
 		t.Fatalf("the spend cap reads %v (%v), want %v", spent, err, want)
 	}
 }
@@ -227,7 +228,7 @@ func TestAThreadCountsEveryBilledAttemptOfARetriedCompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	ds.spend.expire()
-	if spent, _, err := ds.spendOf(ctx, ag); err != nil || math.Abs(spent-want) > 1e-12 {
+	if spent, _, err := ds.spendOf(ctx, ag); err != nil || math.Abs(spent.at(time.Now())-want) > 1e-12 {
 		t.Fatalf("the spend cap reads %v (%v), want %v", spent, err, want)
 	}
 }

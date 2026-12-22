@@ -10,25 +10,16 @@ package engine
 // next pass checks again. A chat, a direct call, a hand's run, wake or
 // retry, and any other root run are refused before the loop opens a thread.
 //
-// Spend is what the threads RECORDED: llm/thread.costUSD over the
-// repository's root threads whose `finishedAt` falls inside the window (a
-// root thread's cost already rolls up its sub-agents'), read once per
-// dispatcher pass as a snapshot per thread. What the snapshot cannot hold
-// yet is kept here, in memory, per root run and keyed by its thread: the
-// charges of a run still going, the cost a settle committed after the
-// snapshot was read, and the charges of a run whose settle never committed,
-// which no row will ever carry and which therefore stay counted for the
-// whole window. Reconciling by thread is what keeps a run from counting
-// twice when the snapshot already holds its settle.
-//
-// A settle that lost its lease to a newer run adds its counters to the row
-// and leaves `finishedAt` to that run, so no snapshot holds what it added
-// until the newer run settles, and a check may come long before: the cost
-// committed and the snapshot not covering it are two facts, and the ledger
-// keeps such a run for the whole window rather than the two minutes a
-// covered commit needs. A thread's row cost only grows, so the most any
-// read says it holds is a floor, and the charges of the runs still going on
-// it are on no row and add to that floor rather than hide under it.
+// Spend is what the threads RECORDED, by the clock hour it was recorded in:
+// the `hourlyCost` of the repository's root threads (a root thread's cost
+// already rolls up its sub-agents'), read once per dispatcher pass as a
+// snapshot (decision 0349). What the snapshot cannot hold yet is kept here,
+// in memory, per root run and keyed by its thread: the charges of a run still
+// going, the cost a settle committed after the snapshot was read, and the
+// charges of a run whose settle never committed, which no row will ever carry
+// and which therefore stay counted for the whole window. A thread's row cost
+// only grows, so a snapshot that read less of it than a settle wrote was read
+// before that settle: this is what keeps a run from counting twice.
 //
 // The documented overshoot: a run admitted under a cap runs to its own end
 // (its maxTurns and deadline still bound it), and a model call already
@@ -38,8 +29,11 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,7 +48,9 @@ const (
 	// package's prefix (decision 0076). Nothing seeds it, so an absent row or
 	// an empty value is no cap.
 	spendSettingID = "substrate.reamde.dev/llm/spendCentsPerDay"
-	// spendWindow is how far back the rolling window reaches.
+	// spendWindow is how far back the rolling window reaches. An hour's spend
+	// counts until the whole hour has left it, so a cent counts for a day and
+	// up to an hour more, never for less.
 	spendWindow = 24 * time.Hour
 	// spendViewMaxAge bounds how old a read of the snapshot and the
 	// repository cap may be for a check made outside a dispatcher pass (a
@@ -64,24 +60,64 @@ const (
 	spendEpsilon = 1e-9
 )
 
-// errSpendHeld marks a run refused at a spend cap. It is ErrGuard to every
-// caller that only knows the sentinels, and its own value to the code that
-// has to tell a hold from any other refusal.
-var errSpendHeld = fmt.Errorf("%w", substrate.ErrGuard)
+// propThreadHourlyCost is what each clock hour added to a root thread's
+// `costUSD`, the hours that left the window dropped (stampHourlyCost).
+const propThreadHourlyCost = "hourlyCost"
 
-// spendSnapshotQuery reads the window's settled spend per root thread. Root
-// threads only (agentDepth 0), because a root thread's costUSD already holds
-// its sub-agents' spend. Tombstoned threads count: the money was spent. The
-// updated_at bound is a prefilter the index serves: a settle writes
-// finishedAt in a patch, so a row whose finishedAt is in the window was
-// updated in it too; the minute of slack covers the transaction's own clock.
+// spendSnapshotQuery reads the root threads that may hold spend of the
+// window. Root threads only (agentDepth 0), because a root thread's cost
+// already holds its sub-agents' spend. Tombstoned threads count: the money
+// was spent. The updated_at bound is a prefilter the index serves: what
+// raised a thread's cost updated its row, and the minute of slack covers the
+// transaction's own clock.
 var spendSnapshotQuery = `
-	SELECT id, ` + referencePathSQL("props", "agent") + `, coalesce((props->>'costUSD')::float8, 0)
+	SELECT id, ` + referencePathSQL("props", "agent") + `, coalesce((props->>'costUSD')::float8, 0),
+	       coalesce(props->>'finishedAt', ''), coalesce(props->'` + propThreadHourlyCost + `', 'null')
 	FROM records
 	WHERE kind = $1
 	  AND coalesce(props->>'agentDepth', '0') = '0'
-	  AND updated_at >= $2::timestamptz - interval '1 minute'
-	  AND (props->>'finishedAt')::timestamptz >= $2::timestamptz`
+	  AND updated_at >= $2::timestamptz - interval '1 minute'`
+
+// hourlySpend is what was spent in each clock hour, in USD, by the hour's
+// number since the epoch.
+type hourlySpend map[int64]float64
+
+func spendHour(at time.Time) int64 { return at.Unix() / 3600 }
+
+// hourLeaves is when an hour's spend stops counting: the end of the hour, a
+// window later.
+func hourLeaves(hour int64) time.Time {
+	return time.Unix((hour+1)*3600, 0).UTC().Add(spendWindow)
+}
+
+func (h hourlySpend) add(other hourlySpend) {
+	for hour, usd := range other {
+		h[hour] += usd
+	}
+}
+
+// at is what the hours still in the window at now add up to.
+func (h hourlySpend) at(now time.Time) float64 {
+	sum := 0.0
+	for hour, usd := range h {
+		if hourLeaves(hour).After(now) {
+			sum += usd
+		}
+	}
+	return sum
+}
+
+// under is the earliest time after now at which enough of the hours have left
+// the window for the spend to be under the cap, as long as nothing else is
+// spent. A cap of 0 has none.
+func (h hourlySpend) under(capCents int, now time.Time) (time.Time, bool) {
+	for _, hour := range slices.Sorted(maps.Keys(h)) {
+		if at := hourLeaves(hour); at.After(now) && !reachedCap(h.at(at), capCents) {
+			return at, true
+		}
+	}
+	return time.Time{}, false
+}
 
 // spendLedger is one repository's spend bookkeeping in this process.
 type spendLedger struct {
@@ -123,7 +159,7 @@ type spendRunState int
 const (
 	// spendRunning: the loop runs and its charges are on no row yet.
 	spendRunning spendRunState = iota
-	// spendCommitted: a settle committed the thread row with `lifetime`.
+	// spendCommitted: a settle committed the run's cost onto the thread row.
 	spendCommitted
 	// spendLost: the run ended and no settle committed its charges (a
 	// failed write, a panic, a canceled context, a deleted thread); no row
@@ -135,18 +171,11 @@ const (
 type spendRun struct {
 	agent  string
 	thread string
-	// base is the thread's costUSD when the run opened it: 0 for a new
-	// thread, the stored total for a continued one.
-	base float64
 	// charge is what the run's chain charged, in USD.
 	charge float64
 	state  spendRunState
-	// lifetime is the costUSD the committed settle wrote.
-	lifetime float64
-	// finished is whether that settle wrote `finishedAt` too, so every
-	// snapshot read after it holds the row; a settle that lost its lease
-	// wrote the counters alone.
-	finished bool
+	// total is the thread's costUSD as the committed settle left it.
+	total float64
 	// at is when the run left spendRunning: its settle's commit, or its end.
 	at time.Time
 }
@@ -175,16 +204,10 @@ type ownerSpendCap struct {
 // spendSums is one snapshot of the window's settled spend, in USD.
 type spendSums struct {
 	readAt time.Time
-	// threads is each root thread's agent identity and cost.
-	threads map[string]spendThread
-	byAgent map[string]float64
-	all     float64
-}
-
-// spendThread is one root thread in a snapshot.
-type spendThread struct {
-	agent string
-	usd   float64
+	// threads is the costUSD of each root thread the snapshot read.
+	threads map[string]float64
+	byAgent map[string]hourlySpend
+	all     hourlySpend
 }
 
 // expire drops both reads, so the next check reads the caps and the
@@ -204,8 +227,8 @@ func (s *spendLedger) expireCap() {
 }
 
 // open starts counting one root run on its thread.
-func (s *spendLedger) open(agent, thread string, base float64) *spendRun {
-	r := &spendRun{agent: agent, thread: thread, base: base}
+func (s *spendLedger) open(agent, thread string) *spendRun {
+	r := &spendRun{agent: agent, thread: thread}
 	s.mu.Lock()
 	s.runs = append(s.runs, r)
 	s.mu.Unlock()
@@ -222,16 +245,15 @@ func (s *spendLedger) charge(r *spendRun, usd float64) {
 	s.mu.Unlock()
 }
 
-// commit records that a settle committed the run's thread row with
-// lifetime as its costUSD, and finished when it wrote `finishedAt` too. The settle calls it the moment its transaction
-// commits, before anything else the loop does on its way out, so a check in
-// between reads the thread's whole cost and not the run's charge alone.
-func (s *spendLedger) commit(r *spendRun, lifetime float64, finished bool) {
+// commit records that a settle put the run's charges on its thread row, whose
+// costUSD is total since. The settle calls it the moment its transaction
+// commits, before anything else the loop does on its way out.
+func (s *spendLedger) commit(r *spendRun, total float64) {
 	if r == nil {
 		return
 	}
 	s.mu.Lock()
-	r.state, r.lifetime, r.finished, r.at = spendCommitted, lifetime, finished, s.clock()
+	r.state, r.total, r.at = spendCommitted, total, s.clock()
 	s.mu.Unlock()
 }
 
@@ -252,85 +274,44 @@ func (s *spendLedger) finish(r *spendRun) {
 	s.prune(s.clock())
 }
 
-// prune drops what no check needs any longer, each run by its own stamp: a
-// finished commit older than twice the snapshot's age limit, because every
-// snapshot in use was read after it committed; a commit that wrote the
-// counters alone and a lost run once they leave the window, because no
-// snapshot need ever hold them. Every spend read prunes, not only a run's end, so an idle
-// repository's cap is not held by an entry nothing ends. Caller holds mu.
+// prune drops what no check needs any longer: a commit older than twice the
+// snapshot's age limit, because every snapshot in use was read after it, and a
+// lost run once it leaves the window. Every spend read prunes, not only a
+// run's end, so an idle repository's cap is not held by an entry nothing ends.
+// Caller holds mu.
 func (s *spendLedger) prune(now time.Time) {
-	keep := s.runs[:0]
-	for _, r := range s.runs {
-		switch {
-		case r.state == spendCommitted && r.finished && now.Sub(r.at) >= 2*spendViewMaxAge:
-		case r.state == spendCommitted && now.Sub(r.at) >= spendWindow:
-		case r.state == spendLost && (now.Sub(r.at) >= spendWindow || r.charge <= 0):
-		default:
-			keep = append(keep, r)
+	s.runs = slices.DeleteFunc(s.runs, func(r *spendRun) bool {
+		switch r.state {
+		case spendCommitted:
+			return now.Sub(r.at) >= 2*spendViewMaxAge
+		case spendLost:
+			return r.charge <= 0 || !hourLeaves(spendHour(r.at)).After(now)
 		}
-	}
-	clear(s.runs[len(keep):])
-	s.runs = keep
+		return false
+	})
 }
 
 // unsettled is what the snapshot does not hold, per agent identity and in
-// all, reconciled by thread. Per thread it wants the most any read says the
-// row holds (the snapshot, a committed run's lifetime, a running run's
-// base) plus the charges of every run still going on it, which no row holds
-// yet. A running run's base counts only where the thread's earlier cost is
-// inside the window (the snapshot holds the thread, or a run committed it),
-// because a continuation of a thread that finished before the window brings
-// only its new spend into it until it settles. What the snapshot already
-// holds for the thread is not added again. A lost run adds its charge
-// whatever the snapshot says, because no row carries it. Caller holds mu.
-func (s *spendLedger) unsettled(sums *spendSums, now time.Time) (map[string]float64, float64) {
-	type want struct {
-		agent     string
-		committed float64
-		has       bool
-		running   []*spendRun
-	}
-	byThread := map[string]*want{}
-	byAgent := map[string]float64{}
-	all := 0.0
+// all: the charges of every run still going, of every run whose settle came
+// after the snapshot was read, and of every lost run. Caller holds mu.
+func (s *spendLedger) unsettled(sums *spendSums, now time.Time) (map[string]hourlySpend, hourlySpend) {
+	byAgent, all := map[string]hourlySpend{}, hourlySpend{}
 	for _, r := range s.runs {
-		switch {
-		case r.state == spendLost:
-			if now.Sub(r.at) < spendWindow {
-				byAgent[r.agent] += r.charge
-				all += r.charge
+		at := r.at
+		switch r.state {
+		case spendRunning:
+			at = now
+		case spendCommitted:
+			if have, read := sums.threads[r.thread]; read && have >= r.total-spendEpsilon {
+				continue
 			}
-			continue
-		case r.state == spendCommitted && now.Sub(r.at) >= spendWindow:
-			// Its settle has left the window, and so has what it cost.
-			continue
 		}
-		w := byThread[r.thread]
-		if w == nil {
-			w = &want{agent: r.agent}
-			byThread[r.thread] = w
+		one := hourlySpend{spendHour(at): r.charge}
+		all.add(one)
+		if byAgent[r.agent] == nil {
+			byAgent[r.agent] = hourlySpend{}
 		}
-		if r.state == spendCommitted {
-			w.committed = max(w.committed, r.lifetime)
-			w.has = true
-		} else {
-			w.running = append(w.running, r)
-		}
-	}
-	for id, w := range byThread {
-		have, held := sums.threads[id]
-		floor, going := max(w.committed, have.usd), 0.0
-		for _, r := range w.running {
-			if held || w.has {
-				floor = max(floor, r.base)
-			}
-			going += r.charge
-		}
-		target := floor + going
-		if d := target - have.usd; d > spendEpsilon {
-			byAgent[w.agent] += d
-			all += d
-		}
+		byAgent[r.agent].add(one)
 	}
 	return byAgent, all
 }
@@ -460,7 +441,7 @@ func (ds *dataset) spendSettled(ctx context.Context) (*spendSums, error) {
 	if r := fresh(); r != nil {
 		return r, nil
 	}
-	sums, err := ds.querySpendSums(ctx, s.clock().UTC().Add(-spendWindow))
+	sums, err := ds.querySpendSums(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -470,39 +451,109 @@ func (ds *dataset) spendSettled(ctx context.Context) (*spendSums, error) {
 	return sums, nil
 }
 
-// querySpendSums snapshots the root threads that finished at or after
-// since: each one's agent identity and cost, and the sums per agent and in
-// all.
-func (ds *dataset) querySpendSums(ctx context.Context, since time.Time) (*spendSums, error) {
+// querySpendSums snapshots the window: each root thread's cost, and what each
+// hour cost per agent and in all.
+func (ds *dataset) querySpendSums(ctx context.Context) (*spendSums, error) {
 	readAt := ds.spend.clock()
-	rows, err := ds.db.QueryContext(ctx, spendSnapshotQuery, typeThread, since)
+	// The window's first hour began up to an hour before the window does.
+	rows, err := ds.db.QueryContext(ctx, spendSnapshotQuery, typeThread, readAt.UTC().Add(-spendWindow-time.Hour))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	out := &spendSums{readAt: readAt, threads: map[string]spendThread{}, byAgent: map[string]float64{}}
+	out := &spendSums{readAt: readAt, threads: map[string]float64{}, byAgent: map[string]hourlySpend{}, all: hourlySpend{}}
 	for rows.Next() {
-		var id string
+		var id, finished string
 		var agent sql.NullString
 		var usd float64
-		if err := rows.Scan(&id, &agent, &usd); err != nil {
+		var stored []byte
+		if err := rows.Scan(&id, &agent, &usd, &finished, &stored); err != nil {
 			return nil, err
 		}
+		hours, err := storedHours(stored, usd, finished)
+		if err != nil {
+			return nil, fmt.Errorf("thread %s: %w", id, err)
+		}
+		out.threads[id] = usd
+		out.all.add(hours)
 		ident := strings.TrimPrefix(agent.String, kindAgent+"/")
-		out.threads[id] = spendThread{agent: ident, usd: usd}
-		out.byAgent[ident] += usd
-		out.all += usd
+		if out.byAgent[ident] == nil {
+			out.byAgent[ident] = hourlySpend{}
+		}
+		out.byAgent[ident].add(hours)
 	}
 	return out, rows.Err()
 }
 
+// storedHours reads a thread's `hourlyCost`. A thread that has spent nothing
+// since the property was declared has none, and counts its whole cost when it
+// last finished.
+func storedHours(stored []byte, usd float64, finished string) (hourlySpend, error) {
+	var entries []struct {
+		Hour    time.Time `json:"hour"`
+		CostUSD float64   `json:"costUSD"`
+	}
+	if err := json.Unmarshal(stored, &entries); err != nil {
+		return nil, err
+	}
+	hours := hourlySpend{}
+	for _, e := range entries {
+		hours[spendHour(e.Hour)] += e.CostUSD
+	}
+	if entries == nil {
+		if at, err := time.Parse(time.RFC3339Nano, finished); err == nil && usd > 0 {
+			hours[spendHour(at)] = usd
+		}
+	}
+	return hours, nil
+}
+
+// stampHourlyCost keeps a root thread's `hourlyCost` in every write that
+// raises its `costUSD`, whichever of a run's settle, its title, a job's end
+// or a voice turn makes it.
+func (t *txn) stampHourlyCost(sp *applySpec, row, before *erow, accepted []string) ([]string, error) {
+	if sp.ty.Identity != typeThread || t.movingRecords || sp.ty.Props[propThreadHourlyCost] == nil {
+		return accepted, nil
+	}
+	if depth, _ := anyFloat(row.Props["agentDepth"]); depth != 0 {
+		return accepted, nil
+	}
+	usd, _ := anyFloat(row.Props["costUSD"])
+	was, hours := 0.0, hourlySpend{}
+	if before != nil {
+		was, _ = anyFloat(before.Props["costUSD"])
+		stored, err := json.Marshal(before.Props[propThreadHourlyCost])
+		if err != nil {
+			return nil, err
+		}
+		if hours, err = storedHours(stored, was, propString(before, "finishedAt")); err != nil {
+			return nil, err
+		}
+	}
+	if usd <= was {
+		return accepted, nil
+	}
+	now := t.ds.spend.clock()
+	hours[spendHour(now)] += usd - was
+	entries := []any{}
+	for _, hour := range slices.Sorted(maps.Keys(hours)) {
+		if hourLeaves(hour).After(now) {
+			entries = append(entries, map[string]any{
+				"hour": time.Unix(hour*3600, 0).UTC().Format(time.RFC3339), "costUSD": hours[hour],
+			})
+		}
+	}
+	row.Props[propThreadHourlyCost] = entries
+	return append(accepted, propThreadHourlyCost), nil
+}
+
 // spendOf is what ag's root runs and the repository's root runs have spent
-// in the window, in USD: the snapshot, reconciled with what it does not hold
-// yet (spendLedger.unsettled).
-func (ds *dataset) spendOf(ctx context.Context, ag *vocabulary.Agent) (agentUSD, allUSD float64, err error) {
+// in each hour of the window: the snapshot, and what it does not hold yet
+// (spendLedger.unsettled).
+func (ds *dataset) spendOf(ctx context.Context, ag *vocabulary.Agent) (agent, all hourlySpend, err error) {
 	sums, err := ds.spendSettled(ctx)
 	if err != nil {
-		return 0, 0, err
+		return nil, nil, err
 	}
 	ident := ag.Identity()
 	s := &ds.spend
@@ -511,48 +562,77 @@ func (ds *dataset) spendOf(ctx context.Context, ag *vocabulary.Agent) (agentUSD,
 	s.prune(now)
 	byAgent, all := s.unsettled(sums, now)
 	s.mu.Unlock()
-	return sums.byAgent[ident] + byAgent[ident], sums.all + all, nil
+	agent = hourlySpend{}
+	agent.add(sums.byAgent[ident])
+	agent.add(byAgent[ident])
+	all.add(sums.all)
+	return agent, all, nil
 }
 
 // The owner's rolling caps take precedence over an operator allowance.
 func (ds *dataset) spendHold(ctx context.Context, ag *vocabulary.Agent, threadID string) (spendHold, error) {
-	text, err := ds.personSpendHold(ctx, ag)
-	if err != nil || text != "" {
-		return spendHold{text: text}, err
+	hold, err := ds.personSpendHold(ctx, ag)
+	if err != nil || hold.text != "" {
+		return hold, err
 	}
 	return ds.allowanceHold(ctx, ag, threadID)
 }
 
 // personSpendHold says why a root run of ag is held at the person's own caps,
-// or "" when it may run: the agent's cap first (agentSpendCap), then the
-// repository's, compared in cents against the spend, so a zero cap holds
-// every run.
-func (ds *dataset) personSpendHold(ctx context.Context, ag *vocabulary.Agent) (string, error) {
+// or an empty hold when it may run: at the agent's cap (agentSpendCap) or the
+// repository's, whichever lets a run start last. They are compared in cents
+// against the spend, so a zero cap holds every run.
+func (ds *dataset) personSpendHold(ctx context.Context, ag *vocabulary.Agent) (spendHold, error) {
 	caps, err := ds.spendCapsNow(ctx)
 	if err != nil {
-		return "", err
+		return spendHold{}, err
 	}
 	if caps.bad != "" {
-		return fmt.Sprintf("spend cap unreadable: setting %s holds %q, which is not a whole number of cents, so every agent run is held until it is",
-			spendSettingID, caps.bad), nil
+		return spendHold{
+			text: fmt.Sprintf("spend cap unreadable: setting %s holds %q, which is not a whole number of cents, so every agent run is held until it is",
+				spendSettingID, caps.bad),
+			limit: substrate.AllowanceLimit{LimitKind: substrate.LimitRepositoryCap},
+		}, nil
 	}
 	agentCap, where := agentSpendCap(ag, caps)
 	if agentCap == nil && caps.cents == nil {
-		return "", nil
+		return spendHold{}, nil
 	}
-	agentUSD, allUSD, err := ds.spendOf(ctx, ag)
+	agent, all, err := ds.spendOf(ctx, ag)
 	if err != nil {
-		return "", err
+		return spendHold{}, err
 	}
-	if agentCap != nil && reachedCap(agentUSD, *agentCap) {
-		return fmt.Sprintf("spend cap reached: agent %s spent %d of its %d cents in the last 24 hours (%s)",
-			ag.Identity(), spentCents(agentUSD), *agentCap, where), nil
+	var hold spendHold
+	now := ds.spend.clock()
+	if agentCap != nil {
+		hold = capHold(substrate.LimitAgentCap, agent, *agentCap, now, func(spent int64) string {
+			return fmt.Sprintf("spend cap reached: agent %s spent %d of its %d cents in the last 24 hours (%s)", ag.Identity(), spent, *agentCap, where)
+		})
 	}
-	if caps.cents != nil && reachedCap(allUSD, *caps.cents) {
-		return fmt.Sprintf("spend cap reached: the repository spent %d of its %d cents in the last 24 hours (setting %s)",
-			spentCents(allUSD), *caps.cents, spendSettingID), nil
+	if caps.cents != nil {
+		repository := capHold(substrate.LimitRepositoryCap, all, *caps.cents, now, func(spent int64) string {
+			return fmt.Sprintf("spend cap reached: the repository spent %d of its %d cents in the last 24 hours (setting %s)", spent, *caps.cents, spendSettingID)
+		})
+		if repository.outlasts(hold) {
+			hold = repository
+		}
 	}
-	return "", nil
+	return hold, nil
+}
+
+// capHold is the hold of a cap the spend has reached, or an empty one under
+// it: what says the spend in cents, and the hold adds when it ends.
+func capHold(kind string, spent hourlySpend, capCents int, now time.Time, says func(spent int64) string) spendHold {
+	usd := spent.at(now)
+	if !reachedCap(usd, capCents) {
+		return spendHold{}
+	}
+	hold := spendHold{text: says(spentCents(usd)), limit: substrate.AllowanceLimit{LimitKind: kind}}
+	if at, ends := spent.under(capCents, now); ends {
+		hold.limit.RetryAt = at.Format(time.RFC3339)
+		hold.text += "; a run may start again at " + hold.limit.RetryAt
+	}
+	return hold
 }
 
 // agentSpendCap is the cap a root run of ag is held to, and where it is
@@ -580,12 +660,6 @@ func reachedCap(usd float64, capCents int) bool {
 // (0.07 * 100 is 7.000000000000001).
 func spentCents(usd float64) int64 {
 	return int64(math.Ceil(usd*100 - spendEpsilon))
-}
-
-// spendRefusal is the error a refused root run answers: ErrGuard, carrying
-// the hold's text.
-func spendRefusal(text string) error {
-	return substrate.WithReason(fmt.Errorf("%w: %s", errSpendHeld, text), substrate.ReasonSpendCap)
 }
 
 // refuseAtSpendCap checks a root run of ag that no dispatcher walk admitted:

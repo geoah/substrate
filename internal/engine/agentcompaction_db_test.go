@@ -522,7 +522,7 @@ func TestARetriedCompletionsSummedPromptDoesNotCompactTheThread(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	ds.continueThread(ctx, res.Thread, resolution)
+	ds.continueThreadFrom(ctx, deferredResume{thread: res.Thread, resolution: resolution}, nil)
 	mu.Lock()
 	defer mu.Unlock()
 	if streams != 2 || oneShots != 2 {

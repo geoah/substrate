@@ -590,7 +590,7 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		r.fail("holders")
 		defer r.heal()
 		r.fake.script("scribe", fakeTurn{content: "resumed."})
-		r.ds.continueThread(context.Background(), thread, row)
+		r.ds.continueThreadFrom(context.Background(), deferredResume{thread: thread, resolution: row}, nil)
 		return len(r.fake.requestsOf("scribe")) == before, "the thread resumed"
 	},
 	"heldto.go:storedHolders": func(t *testing.T, r *runsRepository) (bool, string) {

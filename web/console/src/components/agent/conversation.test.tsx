@@ -25,7 +25,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { VoiceClientOptions } from "@substrate/client"
 
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
+  Link: ({ to, children }: { to?: string; children: ReactNode }) => (
+    <a data-to={to}>{children}</a>
+  ),
 }))
 
 vi.mock("@substrate/client", async (importOriginal) => {
@@ -537,6 +539,42 @@ describe("Conversation", () => {
     ).toBeTruthy()
     expect(calls).toHaveLength(1)
   })
+
+  it.each([
+    ["agent_cap", "Helper has reached its daily spend cap.", "/agents/$id"],
+    [
+      "repository_cap",
+      "Your agents have reached the daily spend cap.",
+      "/settings",
+    ],
+  ])(
+    "says when a message refused at %s can be sent, and where the cap is",
+    (limitKind, title, page) => {
+      mount("", { initialDraft: "keep this question" })
+      fireEvent.click(screen.getByRole("button", { name: "Send" }))
+      act(() =>
+        calls[0].onError?.(
+          envelopeError(403, {
+            error: {
+              code: "guard",
+              reason: "spend_cap",
+              message: "raw refusal",
+              limitKind,
+              retryAt: "2099-12-19T00:00:00Z",
+            },
+          })
+        )
+      )
+      const note = screen.getByRole("alert")
+      expect(note.textContent).toContain(title)
+      expect(note.textContent).toMatch(/can run again from .* on Dec 19, or/)
+      expect(note.textContent).not.toMatch(/raw refusal|your own key/)
+      expect(screen.getByText("Change the cap").dataset.to).toBe(page)
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(
+        "keep this question"
+      )
+    }
+  )
 
   it("uses the voice provider for a paused live session and leaves typed text alone", async () => {
     vi.stubGlobal(
@@ -2266,6 +2304,60 @@ describe("work that goes on by itself", () => {
     expect(
       screen.queryByText("The next run starts within a few minutes.")
     ).toBeNull()
+  })
+
+  it("says that a chat waits at a spend cap, until when, and stops it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(new Date("2026-10-17T10:01:00Z"))
+    stubRows(rows())
+    const thread = settledThread("t-65", {
+      status: "overbudget",
+      cause: "turn_limit",
+      paused: {
+        limitKind: "agent_cap",
+        retryAt: "2026-10-17T11:00:00Z",
+        reason: "raw words",
+      },
+    })
+    mount("t-65", { threadRecord: thread })
+    const note = (await screen.findByText("This chat is paused."))
+      .parentElement!
+    expect(note.textContent).toContain(
+      "Helper has reached its daily spend cap. Helper goes on by itself around 14:00, or a few minutes after you raise the cap."
+    )
+    expect(screen.getByText("Change the cap").dataset.to).toBe("/agents/$id")
+    // It neither starts now nor needs to be continued.
+    expect(screen.queryByText("Starting the next run…")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull()
+    expect(screen.queryByText(/ran out of room|raw words/)).toBeNull()
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy()
+    // An open page says so once the time has come.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
+    })
+    expect(note.textContent).toContain(
+      "Helper goes on by itself within a few minutes."
+    )
+    fireEvent.click(screen.getAllByRole("button", { name: "Stop" })[0])
+    expect(stops).toEqual(["t-65"])
+  })
+
+  it("says that a chat is paused before what its last run left open", async () => {
+    // A message sent while the last run worked, and the run it would start.
+    stubRows([
+      message("m2", 2, "user", "and this?"),
+      message("m1", 1, "assistant", "an answer"),
+      message("m0", 0, "user", "question"),
+    ])
+    mount("t-66", {
+      threadRecord: settledThread("t-66", {
+        status: "ok",
+        paused: { limitKind: "repository_cap", reason: "raw words" },
+      }),
+    })
+    expect(await screen.findByText("This chat is paused.")).toBeTruthy()
+    expect(screen.queryByText(/hasn’t answered your last message/)).toBeNull()
+    expect(screen.getByText("Change the cap").dataset.to).toBe("/settings")
   })
 
   it("shows no failure for a run that says its work goes on", async () => {

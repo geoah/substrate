@@ -882,9 +882,6 @@ type agentLoop struct {
 	pressure   toolPressure
 	// leaseAt is the lease this run last wrote on the thread row.
 	leaseAt time.Time
-	// openCost is the thread's costUSD when this run opened it: 0 for a new
-	// thread, the stored total for a continued one.
-	openCost float64
 	// spend is the root run's spend (spend.go), set on the root loop alone:
 	// a settle of this loop that commits the thread row tells it so at once.
 	spend *spendRun
@@ -1137,7 +1134,7 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 		// when the loop returns by any other path, a panic included, they
 		// stay counted for the window, because no row will carry them
 		// (spend.go). run finishes it.
-		l.spend = ds.spend.open(ag.Identity(), l.threadID, l.openCost)
+		l.spend = ds.spend.open(ag.Identity(), l.threadID)
 		l.in.tally.spend = l.spend
 	}
 	l.event(substrate.AgentEvent{Kind: substrate.AgentEventThread, Thread: l.threadID})
@@ -2327,7 +2324,6 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 		}
 		l.threadID = l.in.threadID
 		l.leaseAt = l.leaseUntil()
-		l.openCost, _ = anyFloat(row.Props["costUSD"])
 		l.pinnedStored = row.Props[propThreadPinned]
 		t.claiming = true
 		props := map[string]any{"status": threadRunning, "leaseUntil": l.leaseAt.Format(time.RFC3339Nano)}
@@ -2555,7 +2551,7 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 	// What the row carries once this commits, for the root's spend: only a
 	// patch that committed puts the chain's cost on a row (spend.go).
 	var patched, goingOn bool
-	var lifetime float64
+	var total float64
 	var cause turnFailure
 	err = l.ds.runRecordTx(ctx, l.actor, exemptConversation, func(t *txn) error {
 		patched, held, goingOn = false, false, false
@@ -2657,7 +2653,7 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 			if _, err := t.patch(eref{Kind: typeThread, ID: l.threadID}, substrate.PatchInput{Properties: props}); err != nil {
 				return err
 			}
-			patched, lifetime = true, baseCost+cost
+			patched, total = true, baseCost+cost
 			// What a push says of the settle (pushsignals.go), read from
 			// the row the patch left. Work that goes on has ended nothing.
 			if held && (!goingOn || len(l.raisedItems()) > 0) {
@@ -2674,9 +2670,7 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 	if err == nil && patched {
 		// At once, before the resolution re-check and the done event, so no
 		// check reads a committed thread as a run still going.
-		// A settle that lost its lease wrote no `finishedAt`, so no snapshot
-		// holds its cost until the run that claimed the thread settles.
-		l.ds.spend.commit(l.spend, lifetime, held)
+		l.ds.spend.commit(l.spend, total)
 	}
 	if err == nil {
 		l.settledStatus, l.settledReason, l.settledCause, l.goingOn = status, reason, cause, goingOn

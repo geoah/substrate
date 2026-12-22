@@ -1465,6 +1465,12 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 	if accepted, err = t.stampLastMessage(sp, row, accepted); err != nil {
 		return nil, err
 	}
+	// What the write adds to a thread's cost, by the hour (spend.go), and the
+	// end of a pause (agentpause.go).
+	if accepted, err = t.stampHourlyCost(sp, row, before, accepted); err != nil {
+		return nil, err
+	}
+	accepted = t.stampPause(sp, row, accepted)
 
 	title, err := t.deriveTitle(sp.ty, row)
 	if err != nil {

@@ -161,7 +161,15 @@ func spendRunsOf(t *testing.T, ds *dataset, trigger string) int {
 	return n
 }
 
-// heldAt is the hold an agent of spendPackage reads at its own cap.
+// withoutEnd is a hold's words without the time it ends at, which the clock
+// of the test decides.
+func withoutEnd(said string) string {
+	said, _, _ = strings.Cut(said, "; a run may start again at ")
+	return said
+}
+
+// heldAt is the hold an agent of spendPackage reads at its own cap, without
+// the time it ends at.
 func heldAt(agent string, spent, capCents int) string {
 	return fmt.Sprintf("spend cap reached: agent %s/%s spent %d of its %d cents in the last 24 hours (budgets.spendCentsPerDay)",
 		spendPackage, agent, spent, capCents)
@@ -204,7 +212,7 @@ func TestAnOwnersAgentBudgetReplacesTheDeclaredCap(t *testing.T) {
 	held := func(agent, want string) {
 		t.Helper()
 		_, err := ds.CallAgent(ctx, spendPackage+"/"+agent, "go")
-		if !errors.Is(err, errSpendHeld) || !strings.HasSuffix(err.Error(), want) {
+		if !errors.Is(err, substrate.ErrSpendCap) || !strings.HasSuffix(withoutEnd(err.Error()), want) {
 			t.Fatalf("%s: %v, want held with %q", agent, err, want)
 		}
 	}
@@ -239,7 +247,7 @@ func TestAnAgentHasOneBudgetOverride(t *testing.T) {
 	if err != nil {
 		t.Fatalf("an override that sets no limit: %v", err)
 	}
-	if _, err := ds.CallAgent(ctx, spendPackage+"/zero", "go"); !errors.Is(err, errSpendHeld) || !strings.HasSuffix(err.Error(), heldAt("zero", 0, 0)) {
+	if _, err := ds.CallAgent(ctx, spendPackage+"/zero", "go"); !errors.Is(err, substrate.ErrSpendCap) || !strings.HasSuffix(withoutEnd(err.Error()), heldAt("zero", 0, 0)) {
 		t.Fatalf("a declared zero under an override that sets no cap: %v", err)
 	}
 
@@ -249,7 +257,7 @@ func TestAnAgentHasOneBudgetOverride(t *testing.T) {
 	}
 	mustPatchInternal(t, ds, vocabulary.KindLLMAgentOverride, bare.ID, map[string]any{"spendCentsPerDay": 0})
 	_, err = ds.CallAgent(ctx, spendPackage+"/zero", "go")
-	if want := heldAtOwnersCap("zero", bare.ID, 0, 0); !errors.Is(err, errSpendHeld) || !strings.HasSuffix(err.Error(), want) {
+	if want := heldAtOwnersCap("zero", bare.ID, 0, 0); !errors.Is(err, substrate.ErrSpendCap) || !strings.HasSuffix(withoutEnd(err.Error()), want) {
 		t.Fatalf("after the override changed in place: %v, want %q", err, want)
 	}
 
@@ -333,7 +341,7 @@ func TestAnOwnersBudgetNamesALocalAgentByEitherSpelling(t *testing.T) {
 	want := fmt.Sprintf("spend cap reached: agent ~/budgeted/penny spent 0 of its 0 cents in the last 24 hours (%s %s)",
 		vocabulary.KindLLMAgentOverride, rec.ID)
 	_, err = ds.CallAgent(ctx, "~/budgeted/penny", "go")
-	if !errors.Is(err, errSpendHeld) || !strings.HasSuffix(err.Error(), want) {
+	if !errors.Is(err, substrate.ErrSpendCap) || !strings.HasSuffix(withoutEnd(err.Error()), want) {
 		t.Fatalf("a local agent under an override written with the full name: %v, want %q", err, want)
 	}
 	_, err = ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
@@ -379,7 +387,7 @@ func TestASpendCapHoldsAnAgentTriggerUntilTheCapIsRaised(t *testing.T) {
 		t.Fatalf("model calls: %d, want 2", n)
 	}
 	st := spendStatusOf(t, ds, trigger)
-	if want := heldAt("capped", 200, 150); st.Held != want {
+	if want := heldAt("capped", 200, 150); withoutEnd(st.Held) != want {
 		t.Fatalf("held %q, want %q", st.Held, want)
 	}
 	if st.Parked != 0 || st.InFlight != 0 {
@@ -421,7 +429,7 @@ func TestAZeroSpendCapHoldsEveryRun(t *testing.T) {
 	want := heldAt("zero", 0, 0)
 	refused := func(what string, err error) {
 		t.Helper()
-		if !errors.Is(err, errSpendHeld) || !errors.Is(err, substrate.ErrGuard) || !strings.HasSuffix(err.Error(), want) {
+		if !errors.Is(err, substrate.ErrSpendCap) || !errors.Is(err, substrate.ErrGuard) || !strings.HasSuffix(withoutEnd(err.Error()), want) {
 			t.Fatalf("%s at a zero cap: %v", what, err)
 		}
 	}
@@ -470,7 +478,7 @@ func TestARepositorySpendCapHoldsEveryAgent(t *testing.T) {
 	want := "spend cap reached: the repository spent 100 of its 50 cents in the last 24 hours (setting substrate.reamde.dev/llm/spendCentsPerDay)"
 	for _, agent := range []string{"open", "capped"} {
 		_, err := ds.CallAgent(ctx, spendPackage+"/"+agent, "go")
-		if !errors.Is(err, errSpendHeld) || !strings.HasSuffix(err.Error(), want) || substrate.ReasonOf(err) != substrate.ReasonSpendCap {
+		if !errors.Is(err, substrate.ErrSpendCap) || !strings.HasSuffix(withoutEnd(err.Error()), want) {
 			t.Fatalf("%s at the repository cap: %v", agent, err)
 		}
 	}
@@ -487,7 +495,7 @@ func TestARepositorySpendCapHoldsEveryAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := ds.CallAgent(ctx, spendPackage+"/open", "go")
-	if !errors.Is(err, errSpendHeld) || !strings.Contains(err.Error(), `spend cap unreadable: setting substrate.reamde.dev/llm/spendCentsPerDay holds "lots"`) {
+	if !errors.Is(err, substrate.ErrSpendCap) || !strings.Contains(err.Error(), `spend cap unreadable: setting substrate.reamde.dev/llm/spendCentsPerDay holds "lots"`) {
 		t.Fatalf("a call under an unreadable repository cap: %v", err)
 	}
 }
@@ -572,13 +580,13 @@ func TestASpendCapCountsARunStillInFlight(t *testing.T) {
 	}
 	wg.Wait()
 	for i, err := range errs {
-		if !errors.Is(err, errSpendHeld) || !strings.HasSuffix(err.Error(), want) {
+		if !errors.Is(err, substrate.ErrSpendCap) || !strings.HasSuffix(withoutEnd(err.Error()), want) {
 			t.Errorf("admission %d while the first run is in flight: %v", i, err)
 		}
 	}
 	putSpendWidget(t, ds, fid("w1"))
 	spendPass(t, ds)
-	if st := spendStatusOf(t, ds, trigger); st.Held != want {
+	if st := spendStatusOf(t, ds, trigger); withoutEnd(st.Held) != want {
 		t.Fatalf("held %q while the first run is in flight, want %q", st.Held, want)
 	}
 
@@ -589,7 +597,7 @@ func TestASpendCapCountsARunStillInFlight(t *testing.T) {
 	// A pass reads the settled sum again: the thread row's 300 cents, counted
 	// once.
 	spendPass(t, ds)
-	if st := spendStatusOf(t, ds, trigger); st.Held != heldAt("capped", 300, 150) {
+	if st := spendStatusOf(t, ds, trigger); withoutEnd(st.Held) != heldAt("capped", 300, 150) {
 		t.Fatalf("held %q after the first run settled", st.Held)
 	}
 	if n := threadCountOf(t, ds, spendPackage+"/capped"); n != 1 {
@@ -623,28 +631,27 @@ func TestAnUnpricedModelSpendsNothingAgainstACap(t *testing.T) {
 	}
 }
 
-// The settled sum is over root threads whose finishedAt is inside the window:
-// a run that started before the window and finished in it counts, one that
-// finished before it does not, a running thread has settled nothing, and a
-// sub-agent's thread is already on its root's.
-func TestSpendSumsRootThreadsByWhenTheyFinished(t *testing.T) {
+// The snapshot is over root threads by the hours that cost something. One
+// from before the hours were kept counts its whole cost when it last finished:
+// one that finished before the window counts nothing, a running one nothing
+// yet, and a sub-agent's thread is already on its root's.
+func TestSpendSumsRootThreadsByTheHour(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	ds, _ := openSpendDataset(t)
 	now := nowUTC()
 	ago := func(d time.Duration) string { return now.Add(-d).Format(time.RFC3339Nano) }
+	hour := func(d time.Duration, usd float64) map[string]any {
+		return map[string]any{"hour": now.Add(-d).Truncate(time.Hour).Format(time.RFC3339), "costUSD": usd}
+	}
 	put := func(id, agent string, props map[string]any) {
 		t.Helper()
 		props["agent"] = spendPackage + "/" + agent
 		props["provider"], props["model"] = "pricedllm", agent
-		if _, ok := props["mode"]; !ok {
-			props["mode"] = "call"
-		}
-		if _, ok := props["agentDepth"]; !ok {
-			props["agentDepth"] = 0
-		}
-		if _, ok := props["status"]; !ok {
-			props["status"] = threadOK
+		for name, value := range map[string]any{"mode": "call", "agentDepth": 0, "status": threadOK} {
+			if _, ok := props[name]; !ok {
+				props[name] = value
+			}
 		}
 		// The loop owns the parent link that keeps a child's spend on its root.
 		if err := ds.runRecordTx(ctx, substrate.ActorPerson, exemptConversation, func(tx *txn) error {
@@ -654,32 +661,98 @@ func TestSpendSumsRootThreadsByWhenTheyFinished(t *testing.T) {
 			t.Fatalf("put thread %s: %v", id, err)
 		}
 	}
-	put("t-long", "open", map[string]any{"startedAt": ago(48 * time.Hour), "finishedAt": ago(time.Hour), "costUSD": 2.0})
+	// before drops the hours the put stamped, as on a thread that has spent
+	// nothing since they are kept.
+	before := func(id string) {
+		t.Helper()
+		if err := ds.inTx(ctx, substrate.ActorSystem, true, func(tx *txn) error {
+			_, err := tx.patch(eref{Kind: typeThread, ID: id}, substrate.PatchInput{Properties: map[string]any{propThreadHourlyCost: nil}})
+			return err
+		}); err != nil {
+			t.Fatalf("drop the hours of thread %s: %v", id, err)
+		}
+	}
+	hours := func(id string, stored ...any) {
+		t.Helper()
+		if err := ds.inTx(ctx, substrate.ActorSystem, true, func(tx *txn) error {
+			_, err := tx.patch(eref{Kind: typeThread, ID: id}, substrate.PatchInput{Properties: map[string]any{propThreadHourlyCost: stored}})
+			return err
+		}); err != nil {
+			t.Fatalf("write the hours of thread %s: %v", id, err)
+		}
+	}
+	put("t-long", "open", map[string]any{"startedAt": ago(48 * time.Hour), "finishedAt": ago(time.Hour), "costUSD": 9.0})
+	hours("t-long", hour(30*time.Hour, 6), hour(3*time.Hour, 1), hour(time.Hour, 2))
+	put("t-before", "open", map[string]any{"startedAt": ago(48 * time.Hour), "finishedAt": ago(2 * time.Hour), "costUSD": 4.0})
+	before("t-before")
 	put("t-old", "open", map[string]any{"startedAt": ago(30 * time.Hour), "finishedAt": ago(26 * time.Hour), "costUSD": 5.0})
+	before("t-old")
 	put("t-running", "open", map[string]any{"startedAt": ago(time.Hour), "costUSD": 7.0, "status": threadRunning})
+	before("t-running")
 	put("t-child", "capped", map[string]any{
 		"startedAt": ago(time.Hour), "finishedAt": ago(time.Hour), "costUSD": 3.0,
 		"agentDepth": 1, "mode": agentModeSubagent, "parent": "t-long",
 	})
 	put("t-capped", "capped", map[string]any{"startedAt": ago(2 * time.Hour), "finishedAt": ago(time.Hour), "costUSD": 0.5})
 
-	sums, err := ds.querySpendSums(ctx, now.Add(-spendWindow))
+	sums, err := ds.querySpendSums(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	near := func(got, want float64) bool { return math.Abs(got-want) < 1e-9 }
-	if got := sums.byAgent[spendPackage+"/open"]; !near(got, 2.0) {
-		t.Errorf("open spent %v, want 2: only the thread that finished in the window", got)
+	near := func(got hourlySpend, want float64) bool { return math.Abs(got.at(now)-want) < 1e-9 }
+	if got := sums.byAgent[spendPackage+"/open"]; !near(got, 7) {
+		t.Errorf("open spent %v, want the 3 of t-long's last hours and the 4 of t-before", got)
 	}
 	if got := sums.byAgent[spendPackage+"/capped"]; !near(got, 0.5) {
 		t.Errorf("capped spent %v, want 0.5: its root thread and not the sub-agent's", got)
 	}
-	if !near(sums.all, 2.5) {
-		t.Errorf("the repository spent %v, want 2.5", sums.all)
+	if !near(sums.all, 7.5) {
+		t.Errorf("the repository spent %v, want 7.5", sums.all)
 	}
-	// The snapshot is per thread, so the ledger can tell a run it holds.
-	if len(sums.threads) != 2 || sums.threads["t-long"].agent != spendPackage+"/open" || !near(sums.threads["t-capped"].usd, 0.5) {
-		t.Errorf("snapshot threads %+v, want t-long and t-capped", sums.threads)
+	// The snapshot keeps each thread's cost, so the ledger can tell which of
+	// the runs it holds the snapshot was read before.
+	if sums.threads["t-long"] != 9 || sums.threads["t-capped"] != 0.5 {
+		t.Errorf("snapshot threads %+v, want t-long at 9 and t-capped at 0.5", sums.threads)
+	}
+}
+
+// Every write that raises a root thread's cost says which hour it spent in,
+// and the hours that left the window go.
+func TestAThreadKeepsWhatEachHourCost(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, fake := openSpendDataset(t)
+	// A minute into an hour a day and an hour ago, so the last turn is one of
+	// the hour the test runs in.
+	begin := nowUTC().Truncate(time.Hour).Add(-25 * time.Hour)
+	clock := &TestClock{}
+	clock.Advance(time.Until(begin.Add(time.Minute)))
+	ds.spend.now = clock.Now
+	open := spendPackage + "/open"
+	fake.script("open", fakeTurn{content: "one"}, fakeTurn{content: "two", promptTokens: 20}, fakeTurn{content: "three"}, fakeTurn{content: "four"})
+	thread := ""
+	say := func(want ...any) {
+		t.Helper()
+		res, err := ds.ChatAgent(ctx, substrate.ActorPerson, open, substrate.ChatInput{Thread: thread, Message: "go"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		thread = res.Thread
+		if got := threadProps(t, ds, thread)[propThreadHourlyCost]; !jsonEqual(got, want) {
+			t.Fatalf("hourly cost %v, want %v", got, want)
+		}
+	}
+	hour := func(after int, usd float64) map[string]any {
+		return map[string]any{"hour": begin.Add(time.Duration(after) * time.Hour).Format(time.RFC3339), "costUSD": usd}
+	}
+	say(hour(0, 1))
+	say(hour(0, 3))
+	clock.Advance(3 * time.Hour)
+	say(hour(0, 3), hour(3, 1))
+	clock.Advance(22 * time.Hour)
+	say(hour(3, 1), hour(25, 1))
+	if got := spentOf(t, ds, "open", true); got != 200 {
+		t.Fatalf("spent %d cents, want the 200 of the two hours inside the window", got)
 	}
 }
 
@@ -694,11 +767,11 @@ func spentOf(t *testing.T, ds *dataset, agent string, fresh bool) int64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	usd, _, err := ds.spendOf(context.Background(), ag)
+	spent, _, err := ds.spendOf(context.Background(), ag)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return spentCents(usd)
+	return spentCents(spent.at(ds.spend.clock()))
 }
 
 // panicOnSecond panics on its second completion: a loop that dies after one
@@ -823,52 +896,54 @@ func TestASpendCapCountsARunOnceBetweenItsCommitAndItsEnd(t *testing.T) {
 	}
 }
 
-// A continued chat whose thread last finished before the window counts its
-// whole thread once its turn settles, as the snapshot will: an admission
-// right after the settle, on a snapshot read before it, sees the thread's
-// lifetime cost and not only the new turn's.
-func TestASpendCapCountsAContinuedChatsWholeThreadAtOnce(t *testing.T) {
+// A continued chat counts what its new turn spends, never what the chat cost
+// before the window: an admission right after the settle reads the same on the
+// snapshot read before it and on a fresh one.
+func TestASpendCapCountsOnlyTheNewTurnOfAnOldChat(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	ds, fake := openSpendDataset(t)
 	capped := spendPackage + "/capped"
-	fake.script("capped", fakeTurn{content: "long ago"}, fakeTurn{content: "today"})
+	fake.script("capped", fakeTurn{content: "long ago", promptTokens: 60}, fakeTurn{content: "today"}, fakeTurn{content: "and once more"})
+	clock := &TestClock{}
+	clock.Advance(-30 * time.Hour)
+	ds.spend.now = clock.Now
 	first, err := ds.ChatAgent(ctx, substrate.ActorPerson, capped, substrate.ChatInput{Message: "hi"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The first turn finished 30 hours ago and cost 5 USD; this process has
-	// long forgotten it.
-	if _, err := ds.Patch(ctx, substrate.ActorPerson, typeThread, first.Thread, substrate.PatchInput{Properties: map[string]any{
-		"finishedAt": nowUTC().Add(-30 * time.Hour).Format(time.RFC3339Nano), "costUSD": 5.0,
-	}}); err != nil {
-		t.Fatal(err)
+	if got := spentOf(t, ds, "capped", true); got != 600 {
+		t.Fatalf("after the first turn: %d cents, want 600", got)
 	}
-	ds.spend.mu.Lock()
-	ds.spend.runs = nil
-	ds.spend.mu.Unlock()
+	clock.Advance(30 * time.Hour)
 	if got := spentOf(t, ds, "capped", true); got != 0 {
 		t.Fatalf("before the continuation: %d cents, want 0", got)
 	}
 
 	// Between the continuation's settle and its loop's return, a check on the
-	// snapshot read before it already sees the whole thread.
+	// snapshot read before it already sees the turn.
 	var between int64 = -1
 	ds.spend.finishing = func(*spendRun) { between = spentOf(t, ds, "capped", false) }
 	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, capped, substrate.ChatInput{Thread: first.Thread, Message: "again"}, nil); err != nil {
 		t.Fatalf("the continuation, admitted at 0 of 150: %v", err)
 	}
 	ds.spend.finishing = nil
-	if between != 600 {
-		t.Fatalf("between the settle and the loop's return, on the cached snapshot: %d cents, want 600", between)
+	if between != 100 {
+		t.Fatalf("between the settle and the loop's return, on the cached snapshot: %d cents, want 100", between)
 	}
-	want := heldAt("capped", 600, 150)
+	if got := spentOf(t, ds, "capped", true); got != 100 {
+		t.Fatalf("on a fresh snapshot: %d cents, want 100", got)
+	}
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, capped, substrate.ChatInput{Thread: first.Thread, Message: "again"}, nil); err != nil {
+		t.Fatalf("a turn admitted at 100 of 150: %v", err)
+	}
+	want := heldAt("capped", 200, 150)
 	_, err = ds.ChatAgent(ctx, substrate.ActorPerson, capped, substrate.ChatInput{Thread: first.Thread, Message: "and again"}, nil)
-	if !errors.Is(err, errSpendHeld) || !strings.HasSuffix(err.Error(), want) {
+	if !errors.Is(err, substrate.ErrSpendCap) || !strings.HasSuffix(withoutEnd(err.Error()), want) {
 		t.Fatalf("an admission right after the settle: %v, want %q", err, want)
 	}
-	if got := spentOf(t, ds, "capped", true); got != 600 {
-		t.Fatalf("on a fresh snapshot: %d cents, want 600", got)
+	if usd := anyFloat2(threadProps(t, ds, first.Thread)["costUSD"]); usd != 8 {
+		t.Fatalf("the thread's own cost is %v, want its three turns' 8", usd)
 	}
 }
 
@@ -922,7 +997,7 @@ func TestASpendCapForgetsSpendThatLeftTheWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := ds.CallAgent(ctx, open, "go")
-	if !errors.Is(err, errSpendHeld) || !strings.Contains(err.Error(), "the repository spent 300 of its 50 cents") {
+	if !errors.Is(err, substrate.ErrSpendCap) || !strings.Contains(err.Error(), "the repository spent 300 of its 50 cents") {
 		t.Fatalf("a call at the cap: %v", err)
 	}
 
@@ -937,12 +1012,12 @@ func TestASpendCapForgetsSpendThatLeftTheWindow(t *testing.T) {
 	}
 }
 
-// GC keeps a tombstoned thread whose settle is inside the window: the row is
-// the durable copy of what it cost. A continuation whose thread is deleted
-// mid-run and collected keeps both the thread's earlier settled cost and the
-// run's own lost charges counted, after the ledger's copy of the settle has
-// aged out. A thread that settled before the window is collected as before.
-func TestGCKeepsAThreadThatSettledInsideTheSpendWindow(t *testing.T) {
+// GC keeps a tombstoned thread that spent inside the window: the row is the
+// durable copy of what it cost. A continuation whose thread is deleted mid-run
+// and collected keeps both the thread's earlier settled cost and the run's own
+// lost charges counted, after the ledger's copy of the settle has aged out. A
+// thread that spent only before the window is collected as before.
+func TestGCKeepsAThreadThatSpentInsideTheSpendWindow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	ds, fake := openSpendDataset(t)
@@ -973,17 +1048,14 @@ func TestGCKeepsAThreadThatSettledInsideTheSpendWindow(t *testing.T) {
 		t.Fatalf("the turn on a deleted thread: %v", err)
 	}
 
-	// An old thread, settled 30 hours ago and deleted, is collectable.
+	// An old thread, whose one turn ran 30 hours ago, is collectable.
+	clock.Advance(-30 * time.Hour)
 	fake.script("open", fakeTurn{content: "old"})
 	old, err := ds.ChatAgent(ctx, substrate.ActorPerson, open, substrate.ChatInput{Message: "hi"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ds.Patch(ctx, substrate.ActorPerson, typeThread, old.Thread, substrate.PatchInput{Properties: map[string]any{
-		"finishedAt": nowUTC().Add(-30 * time.Hour).Format(time.RFC3339Nano),
-	}}); err != nil {
-		t.Fatal(err)
-	}
+	clock.Advance(30 * time.Hour)
 	if _, err := ds.Delete(ctx, substrate.ActorPerson, typeThread, old.Thread, substrate.DeleteInput{}); err != nil {
 		t.Fatal(err)
 	}
@@ -995,10 +1067,10 @@ func TestGCKeepsAThreadThatSettledInsideTheSpendWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: first.Thread}); err != nil || row == nil || row.DeletedAt == nil {
-		t.Fatalf("the thread that settled in the window: %+v %v, want its tombstone kept", row, err)
+		t.Fatalf("the thread that spent in the window: %+v %v, want its tombstone kept", row, err)
 	}
 	if row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: old.Thread}); err != nil || row != nil {
-		t.Fatalf("the thread that settled before the window: %+v %v, want it collected", row, err)
+		t.Fatalf("the thread that spent before the window: %+v %v, want it collected", row, err)
 	}
 	// 100 cents on the kept row, 200 lost by the continuation; the old
 	// thread's 100 left the window with it.
@@ -1036,11 +1108,11 @@ func lostLeasePair(t *testing.T) (ds *dataset, fake *fakeLLM, ca context.Context
 	return ds, fake, ca, a, cb, b
 }
 
-// A run that lost its lease puts its cost on a row no snapshot holds until
-// the run that claimed the thread settles, so the ledger keeps counting it
-// past the two minutes a finished settle needs (#1051 review: the spend fell
-// to nothing and a cap it had reached let runs through).
-func TestASpendCapCountsALostLeaseSettleUntilTheThreadFinishes(t *testing.T) {
+// A run that lost its lease puts its cost on the row of a thread another run
+// holds, and the snapshot reads it there once the ledger has let go of it
+// (#1051 review: the spend fell to nothing and a cap it had reached let runs
+// through).
+func TestASpendCapCountsALostLeaseSettleWhileAnotherRunHoldsTheThread(t *testing.T) {
 	t.Parallel()
 	ds, fake, ca, a, cb, b := lostLeasePair(t)
 	fake.script("open", fakeTurn{content: "late", promptTokens: 20}, fakeTurn{content: "newer"})

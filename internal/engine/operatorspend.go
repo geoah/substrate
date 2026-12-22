@@ -88,13 +88,27 @@ type spendHold struct {
 }
 
 func (h spendHold) refusal() error {
-	if h.text == "" {
+	switch h.limit.LimitKind {
+	case "":
 		return nil
-	}
-	if h.limit.LimitKind == "" {
-		return spendRefusal(h.text)
+	case substrate.LimitAgentCap, substrate.LimitRepositoryCap:
+		return &substrate.SpendCapError{AllowanceLimit: h.limit, Message: h.text}
 	}
 	return &substrate.AllowanceError{AllowanceLimit: h.limit, Message: h.text}
+}
+
+// outlasts reports whether h holds a run for longer than other does. A hold
+// that names no time ends only when somebody ends it.
+func (h spendHold) outlasts(other spendHold) bool {
+	switch {
+	case h.text == "":
+		return false
+	case other.text == "":
+		return true
+	case other.limit.RetryAt == "":
+		return false
+	}
+	return h.limit.RetryAt == "" || h.limit.RetryAt > other.limit.RetryAt
 }
 
 func dailyHold(kind, text string, reset time.Time) spendHold {

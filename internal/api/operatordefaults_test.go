@@ -53,6 +53,35 @@ func TestAllowanceRefusalCarriesTheQuotaReason(t *testing.T) {
 	}
 }
 
+// A refusal at one of the person's own spend caps carries which cap and when
+// it lets a run start again, in the same fields, on every transport. Its
+// words stay the server's own: they are the person's figures.
+func TestSpendCapRefusalAcrossTransports(t *testing.T) {
+	for _, tc := range []substrate.AllowanceLimit{
+		{LimitKind: substrate.LimitAgentCap, RetryAt: "2027-01-01T10:00:00Z"},
+		{LimitKind: substrate.LimitAgentCap},
+		{LimitKind: substrate.LimitRepositoryCap, RetryAt: "2027-01-01T10:00:00Z"},
+	} {
+		err := fmt.Errorf("agent x: %w", &substrate.SpendCapError{AllowanceLimit: tc, Message: "spend cap reached"})
+		message := err.Error()
+		status, p := problemFor(err)
+		ev := errorEvent(err)
+		voice := voiceStartError(err)
+		if status != http.StatusForbidden || p.Code != codeGuard || p.Reason != substrate.ReasonSpendCap || p.Message != message || p.AllowanceLimit != tc {
+			t.Fatalf("HTTP refusal = %d %+v", status, p)
+		}
+		if ev.Kind != substrate.AgentEventError || ev.Code != codeGuard || ev.Cause != "" || ev.AllowanceLimit != tc || ev.Error != message {
+			t.Fatalf("stream refusal = %+v", ev)
+		}
+		if !voice.Fatal || voice.Reason != p.Reason || voice.Code != p.Code || voice.Message != message || voice.AllowanceLimit != tc {
+			t.Fatalf("voice refusal = %+v", voice)
+		}
+	}
+	if _, p := problemFor(fmt.Errorf("agent x: %w", substrate.ErrSpendCap)); p.Reason != substrate.ReasonSpendCap || p.AllowanceLimit != (substrate.AllowanceLimit{}) {
+		t.Fatalf("a cap refusal without its limit = %+v", p)
+	}
+}
+
 func TestAllowanceRefusalAcrossTransports(t *testing.T) {
 	for _, tc := range []substrate.AllowanceLimit{
 		{LimitKind: substrate.LimitSharedTokens, RetryAt: "2027-01-01T00:00:00Z"},

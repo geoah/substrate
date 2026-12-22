@@ -434,7 +434,7 @@ func (h *handler) wsVoiceControl(w http.ResponseWriter, r *http.Request) {
 }
 
 // Voice has already upgraded to a socket when it reserves the session.
-// Keep the existing fatal frame and carry the same quota fields as HTTP.
+// Keep the existing fatal frame and carry the same limit fields as HTTP.
 type voiceStartFailure struct {
 	Type    string `json:"type"`
 	Fatal   bool   `json:"fatal"`
@@ -446,7 +446,7 @@ type voiceStartFailure struct {
 
 func voiceStartError(err error) voiceStartFailure {
 	out := voiceStartFailure{Type: "error", Fatal: true, Message: err.Error()}
-	if _, p := problemFor(err); p.Reason == substrate.ReasonQuota {
+	if _, p := problemFor(err); atSpendLimit(p) {
 		out.Code, out.Reason, out.Message = p.Code, p.Reason, p.Message
 		out.AllowanceLimit = p.AllowanceLimit
 	}

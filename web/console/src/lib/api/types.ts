@@ -10,6 +10,7 @@
 import {
   allowanceFields,
   allowanceMessage,
+  isSpendCap,
   type AllowanceLimit,
 } from "@/lib/allowance"
 
@@ -50,7 +51,8 @@ export type ErrorCode = ServerErrorCode | ClientErrorCode
  * a model call carried, and the message names the vendor and the card to add
  * a working key on. `quota` rides a `guard` (403): the operator's allowance
  * cannot cover the call. `limitKind` distinguishes a daily limit from a
- * busy or paused service. `stale_revision` rides a `validation` (422): the
+ * busy or paused service, and names the cap a `spend_cap` refusal met.
+ * `stale_revision` rides a `validation` (422): the
  * write's `revision` is below the stored one, so a newer write landed first
  * and this one never will. `in_doubt` rides an `internal` (500) or an
  * `unavailable` (503): the write may have landed, because the server lost the
@@ -165,7 +167,10 @@ export class ApiError extends Error {
     repositories?: RepositoryChoice[],
     limit: AllowanceLimit = {}
   ) {
-    super(reason === "quota" ? allowanceMessage(limit) : message)
+    // An older server's `spend_cap` names no cap, and its words stand.
+    const limited =
+      reason === "quota" || (reason === "spend_cap" && isSpendCap(limit))
+    super(limited ? allowanceMessage(limit) : message)
     this.name = "ApiError"
     this.code = code
     this.status = status
@@ -174,7 +179,7 @@ export class ApiError extends Error {
     this.retryAfter = retryAfter
     this.reason = reason
     this.repositories = repositories
-    if (reason === "quota") Object.assign(this, allowanceFields(limit))
+    if (limited) Object.assign(this, allowanceFields(limit))
   }
 }
 
@@ -1882,9 +1887,9 @@ export interface TriggerStatus extends AllowanceLimit {
    * and when it parked; both absent while `parked` is 0. */
   lastParkedError?: string
   lastParkedAt?: string
-  /** Why the dispatcher holds deliveries. An owner's spend cap has only
-   * this text. An operator allowance can also name its `limitKind`. Nothing
-   * is claimed or parked while held. */
+  /** Why the dispatcher holds deliveries: at the owner's spend cap or the
+   * operator's allowance, which `limitKind` names. An older server names
+   * only the allowance. Nothing is claimed or parked while held. */
   held?: string
   /** Names a trigger the dispatcher cannot run: an unparseable row or a
    * callable that no longer resolves. */

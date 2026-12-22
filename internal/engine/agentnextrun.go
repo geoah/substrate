@@ -436,8 +436,9 @@ func settledAt(row *erow) (time.Time, bool) {
 // "" where none is due. What a person or a job reported resumes a thread at
 // any time. Work that goes on by itself is due once the wait its provider
 // asked for is over, and for nextRunWindow, and nothing else resumes a chat
-// that something outside its work ended. A row that is held to nobody starts
-// no run (errAskAgain): it waits for the person's next message.
+// that something outside its work ended. What a limit held back is due
+// whenever the limit lets it (dueRun). A row that is held to nobody starts no
+// run (errAskAgain): it waits for the person's next message.
 func (ds *dataset) dueResolution(ctx context.Context, row *erow) (string, error) {
 	settled, ok := settledAt(row)
 	if !ok {
@@ -447,6 +448,9 @@ func (ds *dataset) dueResolution(ctx context.Context, row *erow) (string, error)
 	rows = slices.DeleteFunc(rows, func(r waitingRow) bool { return r.held == nil })
 	if err != nil || len(rows) == 0 {
 		return "", err
+	}
+	if row.Props[propThreadPaused] != nil {
+		return rows[0].id, nil
 	}
 	startsWork := func(r waitingRow) bool { return r.startsWork }
 	status := propString(row, "status")
@@ -464,11 +468,14 @@ func (ds *dataset) dueResolution(ctx context.Context, row *erow) (string, error)
 
 // awaitsNextRun reports whether the thread's work goes on in a run that has
 // not settled: the row that starts it was written as the thread settled, and
-// the thread has not settled since.
+// the thread has not settled since. A paused thread awaits one too.
 func (ds *dataset) awaitsNextRun(ctx context.Context, threadID string) (bool, error) {
 	row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: threadID})
 	if err != nil || row == nil || row.DeletedAt != nil {
 		return false, err
+	}
+	if row.Props[propThreadPaused] != nil {
+		return true, nil
 	}
 	settled, ok := settledAt(row)
 	if !ok {

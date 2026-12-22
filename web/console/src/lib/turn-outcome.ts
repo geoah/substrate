@@ -10,7 +10,11 @@
  * from before causes, fall back to what the `status` alone says. */
 
 import { providerName } from "@/lib/agent-chat"
-import { allowanceWords, type AllowanceLimit } from "@/lib/allowance"
+import {
+  allowanceWords,
+  pausedWords,
+  type AllowanceLimit,
+} from "@/lib/allowance"
 import type { TurnCause } from "@/lib/api/agents"
 import type { NextRunNotice } from "@/lib/api/transcript"
 
@@ -22,8 +26,8 @@ export interface TurnOutcome {
   title: string
   /** One note under it, when there is something to add. */
   detail?: string
-  /** The one thing to do next. */
-  action: TurnAction
+  /** The one thing to do next, where there is one. */
+  action?: TurnAction
   /** The server's own words (the thread's `reason`), for Details. */
   said?: string
 }
@@ -36,6 +40,8 @@ export type TurnAction =
   | { kind: "provider"; label: string; provider?: string }
   /** Open the agent's page, where its model and its limits are. */
   | { kind: "agent"; label: string }
+  /** Open the settings, where the cap over every agent is. */
+  | { kind: "settings"; label: string }
   /** Start a new chat with the same agent. */
   | { kind: "new-chat"; label: string }
 
@@ -72,6 +78,19 @@ function card(run: SettledRun, label: string): TurnAction {
   return run.provider
     ? { kind: "provider", label, provider: run.provider }
     : TRY_AGAIN
+}
+
+/** What lets a run start at a limit sooner: a higher cap, or a key of the
+ * person's own in place of the operator's. */
+function limitAction({
+  limitKind,
+  provider,
+}: AllowanceLimit & { provider?: string }): TurnAction {
+  if (limitKind === "agent_cap")
+    return { kind: "agent", label: "Change the cap" }
+  if (limitKind === "repository_cap")
+    return { kind: "settings", label: "Change the cap" }
+  return { kind: "provider", label: "Add your own key", provider }
 }
 
 /** The seconds of the provider's wait still to go at `now`, or undefined
@@ -170,19 +189,13 @@ const BY_CAUSE: Record<TurnCause, Entry> = {
     title: "The model reached its limit before it could reply.",
     action: CONTINUE,
   }),
-  allowance_spent: ({ run, now }) => {
-    const { title, detail, retry } = allowanceWords(run, now)
+  allowance_spent: ({ run, now, name }) => {
+    const { title, detail, retry } = allowanceWords(run, now, name)
     return {
       tone: "warn",
       title,
       detail,
-      action: retry
-        ? TRY_AGAIN
-        : {
-            kind: "provider",
-            label: "Add your own key",
-            provider: run.provider,
-          },
+      action: retry ? TRY_AGAIN : limitAction(run),
     }
   },
   interrupted: ({ name }) => ({
@@ -367,11 +380,27 @@ export function nextRunWords(notice: NextRunNotice, name: string): string {
  * one sent while the turn ran, which the stop, the failure or the limit
  * came before. Going on with the thread reads it, so the note names the
  * button that does. */
-export function unreadMessageNote(action: TurnAction): string {
+export function unreadMessageNote(action?: TurnAction): string {
   const unread = "It hasn’t read your last message."
-  return action.kind === "continue"
+  return action?.kind === "continue"
     ? `${unread} ${action.label}, and it will.`
     : unread
+}
+
+/** How a chat reads whose next run waits at a spend limit. It is no failure:
+ * the server starts the run once the limit lets it. */
+export function pausedOutcome(
+  limit: AllowanceLimit & { provider?: string },
+  name: string,
+  now: number = Date.now()
+): TurnOutcome {
+  return {
+    tone: "warn",
+    title: "This chat is paused.",
+    detail: pausedWords(limit, now, name),
+    // A busy service passes before anything else would help.
+    ...(limit.limitKind !== "concurrent" && { action: limitAction(limit) }),
+  }
 }
 
 function isCause(cause: string | undefined): cause is TurnCause {

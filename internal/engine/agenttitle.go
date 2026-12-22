@@ -143,13 +143,9 @@ func (l *agentLoop) titleThread(ctx context.Context, asked, reply string) {
 	prompt.WriteString("\n</conversation>\n\nTitle this conversation.")
 
 	// The call is a spend operation of its own on the thread, counted the
-	// way a turn is (spend.go): a charge from its return, the row's lifetime
+	// way a turn is (spend.go): a charge from its return, the row's own
 	// once the patch commits, and a lost charge when no patch does.
-	base := 0.0
-	if row, err := l.ds.loadRowDB(ctx, eref{Kind: typeThread, ID: l.threadID}); err == nil && row != nil {
-		base, _ = anyFloat(row.Props["costUSD"])
-	}
-	run := l.ds.spend.open(l.ag.Identity(), l.threadID, base)
+	run := l.ds.spend.open(l.ag.Identity(), l.threadID)
 	defer l.ds.spend.finish(run)
 
 	cctx, cancel := context.WithTimeout(ctx, titleAllowance)
@@ -185,26 +181,24 @@ func (l *agentLoop) titleThread(ctx context.Context, asked, reply string) {
 	if title == "" && usage.PromptTokens+usage.CompletionTokens == 0 {
 		return
 	}
-	lifetime, finished, patched, err := l.writeTitle(ctx, title, usage, cost)
+	total, patched, err := l.writeTitle(ctx, title, usage, cost)
 	if err != nil {
 		l.ds.svc.log.Warn("substrate: thread title not written", "thread", l.threadID, "error", err)
 		return
 	}
 	if patched {
-		l.ds.spend.commit(run, lifetime, finished)
+		l.ds.spend.commit(run, total)
 	}
 }
 
 // writeTitle patches the generated subject and adds the call's usage onto
 // the thread's tallies, so costUSD stays the thread's whole cost. The usage
 // is billed whether or not the subject lands; the subject lands only while
-// the agent still manages it. It reports the costUSD the patch wrote, whether
-// the row carries the first turn's `finishedAt` (a turn that lost its lease
-// wrote none, so no snapshot holds the row yet), and whether a patch was
-// made at all: a deleted thread takes none.
-func (l *agentLoop) writeTitle(ctx context.Context, title string, usage *llm.Usage, cost float64) (lifetime float64, finished, patched bool, err error) {
+// the agent still manages it. It reports the costUSD the patch wrote, and
+// whether a patch was made at all: a deleted thread takes none.
+func (l *agentLoop) writeTitle(ctx context.Context, title string, usage *llm.Usage, cost float64) (total float64, patched bool, err error) {
 	err = l.ds.runRecordTx(ctx, l.actor, exemptConversation, func(t *txn) error {
-		patched, finished = false, false
+		patched = false
 		t.causedBy = l.in.causedBy
 		// The order every put takes (claimThread says why).
 		if err := t.lockRegistryDepShared(); err != nil {
@@ -245,9 +239,8 @@ func (l *agentLoop) writeTitle(ctx context.Context, title string, usage *llm.Usa
 		if _, err := t.patch(ref, substrate.PatchInput{Properties: props}); err != nil {
 			return err
 		}
-		patched, lifetime = true, num("costUSD")+cost
-		finished = row.Props["finishedAt"] != nil
+		patched, total = true, num("costUSD")+cost
 		return nil
 	})
-	return lifetime, finished, patched && err == nil, err
+	return total, patched && err == nil, err
 }

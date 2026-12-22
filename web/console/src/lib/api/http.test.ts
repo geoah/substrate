@@ -191,11 +191,28 @@ describe("envelopeError", () => {
     })
     expect(malformed.limitKind).toBeUndefined()
     expect(malformed.retryAt).toBeUndefined()
-    expect(
-      envelopeError(403, {
-        error: { ...error, reason: "spend_cap", limitKind: "concurrent" },
-      }).message
-    ).toBe(error.message)
+    for (const limitKind of [undefined, "concurrent"]) {
+      const older = envelopeError(403, {
+        error: { ...error, reason: "spend_cap", limitKind },
+      })
+      expect(older.message).toBe(error.message)
+      expect(older.limitKind).toBeUndefined()
+    }
+    const capped = envelopeError(403, {
+      error: {
+        ...error,
+        reason: "spend_cap",
+        limitKind: "agent_cap",
+        retryAt: "2099-12-19T00:00:00Z",
+      },
+    })
+    expect(capped).toMatchObject({
+      limitKind: "agent_cap",
+      retryAt: "2099-12-19T00:00:00Z",
+      message: expect.stringMatching(
+        /^The agent has reached its daily spend cap\. It can run again from .* on Dec 19,/
+      ),
+    })
   })
 
   it("maps every fallback status", () => {

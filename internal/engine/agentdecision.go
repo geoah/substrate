@@ -462,79 +462,91 @@ func (ds *dataset) systemRowsInLastHour(ctx context.Context, threadID string) (i
 	return n, err
 }
 
-// continueThread runs one continuation of a settled thread: no user message,
-// the stored rows are the whole context. Fire-and-forget by design — a
-// refusal (mid-turn lease, disabled bundle) is logged, and the settle-time
-// re-check or the sweep is the retry. The continuation is held to whom the
-// resolution row (resolution) that starts the turn names in its `heldTo`,
-// and to those the other rows it is the first to read name (heldToWaiting).
+// continueThreadFrom runs one continuation of a settled thread: no user
+// message, the stored rows are the whole context. Fire-and-forget by design —
+// a refusal (mid-turn lease, disabled bundle) is logged, and the settle-time
+// re-check or the sweep is the retry; a limit that refuses it pauses the
+// thread (agentpause.go). opened, when set, is called once the turn holds the
+// thread.
+func (ds *dataset) continueThreadFrom(ctx context.Context, r deferredResume, opened func()) {
+	row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: r.thread})
+	if err != nil || row == nil || row.DeletedAt != nil {
+		return
+	}
+	err = ds.continueThread(ctx, row, r, opened)
+	switch {
+	case err == nil, errors.Is(err, errResumeStopped), errors.Is(err, errResumeWaits), errors.Is(err, errNothingUnanswered):
+		return
+	case r.sent && errors.Is(err, substrate.ErrThreadBusy):
+		// Another turn took the thread first, and replays the message.
+		return
+	case ctx.Err() != nil:
+		// A canceled context is the shutdown taking the turn down, not a
+		// continuation that failed on its own; the sweep is the retry.
+		return
+	}
+	ds.svc.log.Warn("substrate: resume: the continuation failed", "thread", r.thread, "agent", referenceID(row.Props["agent"]), "error", err)
+	if row.Props[propThreadPaused] == nil || !refusal(err) {
+		return
+	}
+	// No limit holds this run, and the next sweep would be refused as well.
+	if err := ds.endPause(ctx, r.thread); err != nil {
+		ds.svc.log.Warn("substrate: resume: the thread still says that a limit holds it", "thread", r.thread, "error", err)
+	}
+}
+
+// continueThread is the continuation r names of the thread as row reads. It is
+// held to whom the resolution row that starts the turn names in its `heldTo`,
+// or the message for one sent while the last turn ran (r.sent, agentqueue.go),
+// and to those the other rows it is the first to read name.
 //
 // A chat thread's continuation runs as a detached chat turn does (decision
 // 0317, resumeChatTurn): it streams into a hub, so an attach shows it and a
 // stop stops it, and it holds one of its person's chat-turn slots.
-func (ds *dataset) continueThread(ctx context.Context, threadID, resolution string) {
-	ds.continueThreadFrom(ctx, deferredResume{thread: threadID, resolution: resolution}, nil)
-}
-
-// continueThreadFrom is continueThread for the turn r names: one a
-// resolution row starts, or one a message sent while the last turn ran
-// starts (r.sent, agentqueue.go), which is held to that message's sender.
-// opened, when set, is called once the turn holds the thread.
-func (ds *dataset) continueThreadFrom(ctx context.Context, r deferredResume, opened func()) {
-	threadID := r.thread
+func (ds *dataset) continueThread(ctx context.Context, row *erow, r deferredResume, opened func()) error {
 	ctx, err := ds.heldBy(ctx, typeMessage, r.resolution)
 	if err != nil {
-		ds.svc.log.Warn("substrate: resume: whom the turn acts for was not read", "thread", threadID, "error", err)
-		return
-	}
-	row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: threadID})
-	if err != nil || row == nil || row.DeletedAt != nil {
-		return
+		return fmt.Errorf("whom the turn acts for: %w", err)
 	}
 	// The turn reads every message and every report that waits, so it is held
 	// to each one's holders, from before its first read (its pinned context)
 	// on.
-	var startsFrom []string
-	if r.sent {
-		ctx, startsFrom, err = ds.heldToUnanswered(ctx, threadID)
-	} else {
+	ctx, unanswered, err := ds.heldToUnanswered(ctx, row.ID)
+	if err == nil && !r.sent {
 		ctx, err = ds.heldToWaiting(ctx, row, r.resolution)
 	}
 	if err != nil {
-		ds.svc.log.Warn("substrate: resume: whom the waiting rows act for was not read", "thread", threadID, "error", err)
-		return
+		return fmt.Errorf("whom the waiting rows act for: %w", err)
 	}
-	agentID := referenceID(row.Props["agent"])
-	ag, err := ds.registry().ResolveAgent(agentID)
+	ag, err := ds.registry().ResolveAgent(referenceID(row.Props["agent"]))
 	if err != nil {
-		ds.svc.log.Warn("substrate: resume: agent does not resolve", "thread", threadID, "agent", agentID, "error", err)
-		return
+		return err
 	}
 	ctx, release, err := ds.admitCallable(ctx, ag.Package, ag.Identity())
 	if err != nil {
-		ds.svc.log.Warn("substrate: resume: agent is not admissible", "thread", threadID, "agent", agentID, "error", err)
-		return
+		return err
 	}
 	defer release()
-	mode, _ := row.Props["mode"].(string)
-	in := agentInvocation{mode: mode, threadID: threadID, resume: true, unanswered: r.sent, startsFrom: startsFrom}
+	ds.spend.expireCap()
+	hold, err := ds.spendHold(ctx, ag, row.ID)
+	if err != nil {
+		return fmt.Errorf("whether a limit holds the turn: %w", err)
+	}
+	if hold.text != "" {
+		// Nobody waits for this run's answer, so the thread says what holds it.
+		return ds.pauseThread(ctx, row.ID, hold)
+	}
+	ctx = withSpendAdmitted(ctx, ag)
+	mode := propString(row, "mode")
+	in := agentInvocation{mode: mode, threadID: row.ID, resume: true, unanswered: r.sent}
+	if r.sent {
+		in.startsFrom = unanswered
+	}
 	if mode == agentModeChat {
-		err = ds.resumeChatTurn(ctx, ag, in, r, opened)
-	} else {
-		_, err = ds.runAgent(ctx, ag, in)
+		return ds.resumeChatTurn(ctx, ag, in, r, opened)
 	}
-	if errors.Is(err, errResumeStopped) || errors.Is(err, errResumeWaits) || errors.Is(err, errNothingUnanswered) {
-		return
-	}
-	if r.sent && errors.Is(err, substrate.ErrThreadBusy) {
-		// Another turn took the thread first, and replays the message.
-		return
-	}
-	if err != nil && ctx.Err() == nil {
-		// A canceled context is the shutdown taking the turn down, not a
-		// continuation that failed on its own; the sweep is the retry.
-		ds.svc.log.Warn("substrate: resume: the continuation failed", "thread", threadID, "agent", agentID, "error", err)
-	}
+	_, err = ds.runAgent(ctx, ag, in)
+	return err
 }
 
 // errResumeWaits ends a chat thread's continuation that found its person's
@@ -593,13 +605,18 @@ func (ds *dataset) resumeChatTurn(ctx context.Context, ag *vocabulary.Agent, in 
 // running waits again.
 func (ds *dataset) resumeWaiting(waited []deferredResume) {
 	for _, w := range waited {
-		if w.sent {
-			// A person's message starts it: no resume bound applies.
-			ds.startQueuedTurn(w.thread, w.resolution)
-			continue
-		}
-		ds.resumeNotifiedThread(w.thread, "", w.resolution)
+		ds.resumeDeferred(w)
 	}
+}
+
+// resumeDeferred starts one run the engine put off. The channel it answers
+// closes once the run holds the thread, or will not for now.
+func (ds *dataset) resumeDeferred(r deferredResume) <-chan struct{} {
+	if r.sent {
+		// A person's message starts it: no resume bound applies.
+		return ds.startQueuedTurn(r.thread, r.resolution)
+	}
+	return ds.resumeNotifiedThread(r.thread, "", r.resolution)
 }
 
 // turnPerson is the person whose chat-turn slots a turn on ctx counts
@@ -624,7 +641,8 @@ func (ds *dataset) turnPerson(ctx context.Context) string {
 
 // SweepResolutions resumes settled threads whose newest resolution row
 // postdates their settlement — the resumes a restart or a lost lease
-// dropped. Both facts are already records, so the sweep is one query
+// dropped — and those a limit paused, once it lets them run (dueRun). All of
+// it is already on records, so the sweep is one query
 // (unconsumedResolutions); it runs on its own background cadence
 // (cmd/substrated resumeInterval). N unconsumed resolutions on one thread
 // coalesce into the one continuation, which replays them all.
@@ -650,23 +668,23 @@ func (ds *dataset) SweepResolutions(ctx context.Context) (int, error) {
 			ds.svc.log.Warn("substrate: resume: thread does not resolve", "thread", id, "error", err)
 			continue
 		}
-		first, err := ds.dueResolution(ctx, row)
+		due, ok, err := ds.dueRun(ctx, row)
 		if err != nil {
-			ds.svc.log.Warn("substrate: resume: the thread's resolutions were not read", "thread", id, "error", err)
+			ds.svc.log.Warn("substrate: resume: whether a run of the thread is due was not read", "thread", id, "error", err)
 			continue
 		}
-		if first == "" || !ds.admitResume(ctx, id, "") {
+		if !ok || !due.sent && !ds.admitResume(ctx, id, "") {
 			continue
 		}
 		resumed++
 		if propString(row, "mode") != agentModeChat {
-			ds.continueThread(ctx, id, first)
+			ds.continueThreadFrom(ctx, due, nil)
 			continue
 		}
 		// A chat's turn may be long work, and its person's slots bound how
 		// many run: the sweep goes on once this one holds its thread.
 		select {
-		case <-ds.resumeNotifiedThread(id, "", first):
+		case <-ds.resumeDeferred(due):
 		case <-time.After(queuedTurnOpenWait):
 		}
 	}
@@ -727,25 +745,26 @@ func (ds *dataset) firstResolution(ctx context.Context, threadID string, after t
 // read once, grouped by thread, and each thread is looked up by primary key.
 //
 // A chat thread that something outside its work ended is among them for the
-// longest wait a provider may ask for and nextRunWindow after it, and
-// dueResolution says which are due.
+// longest wait a provider may ask for and nextRunWindow after it, and so is
+// every paused thread, whose next run may start from a message instead of a
+// system row. dueRun says which are due.
 func (ds *dataset) unconsumedResolutions(ctx context.Context) ([]string, error) {
 	pending, err := refsPending(ctx, ds.db, []string{typeMessage}, msgRelThread)
 	if err != nil {
 		return nil, err
 	}
 	// $3 to $6 are bound where the query is chosen, the rest below.
-	resumable := `(t.props->>'status' IN ($3, $4) OR (
+	resumable := `(t.props->>'status' IN ($3, $4) OR t.props ? '` + propThreadPaused + `' OR (
 		    t.props->>'status' IN ($7, $8) AND t.props->>'cause' = ANY($9::text[])
 		    AND t.props->>'mode' = $10 AND (t.props->>'finishedAt')::timestamptz > $11))`
 	query, args := `
 		WITH settled AS MATERIALIZED (
-		  SELECT t.id, (t.props->>'finishedAt')::timestamptz AS finished_at
+		  SELECT t.id, (t.props->>'finishedAt')::timestamptz AS finished_at, t.props ? '`+propThreadPaused+`' AS paused
 		  FROM records t
 		  WHERE t.kind = $1 AND t.deleted_at IS NULL AND `+resumable+`
 		)
 		SELECT s.id FROM settled s
-		WHERE EXISTS (
+		WHERE s.paused OR EXISTS (
 		  SELECT 1 FROM refs r
 		  WHERE r.dst_kind = $1 AND r.dst = s.id AND r.src_kind = $2
 		    AND r.property = $6 AND r.path = '' AND r.ord = 0

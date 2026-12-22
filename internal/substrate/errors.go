@@ -109,6 +109,10 @@ var (
 	// `guard`, and the payload's reason is ReasonQuota so a client tells it
 	// from every other guard.
 	ErrAllowance = fmt.Errorf("%w: daily allowance", ErrGuard)
+	// ErrSpendCap refuses an agent's run at a daily spend cap its person set
+	// (decision 0149). It wraps ErrGuard too, and the payload's reason is
+	// ReasonSpendCap.
+	ErrSpendCap = fmt.Errorf("%w: daily spend cap", ErrGuard)
 	// ErrKeyRefused refuses a model call because the vendor refused the key
 	// it carried (a 401, or a 403 whose error names the key): the
 	// operator's key or the owner's own on an llm/provider row. The caller's
@@ -180,7 +184,8 @@ var (
 const ReasonObservedRederiving = "observed_rederiving"
 
 // AllowanceLimit is safe to return across repository boundaries. RetryAt is
-// the UTC reset of a daily budget, never an estimate for a busy service.
+// the UTC reset of a daily budget, or when enough of a rolling one has passed,
+// never an estimate for a busy service.
 type AllowanceLimit struct {
 	LimitKind string `json:"limitKind,omitempty"`
 	RetryAt   string `json:"retryAt,omitempty"`
@@ -193,6 +198,9 @@ const (
 	LimitSharedTokens    = "shared_tokens"
 	LimitConcurrent      = "concurrent"
 	LimitPaused          = "paused"
+	// The person's own daily spend caps, on ReasonSpendCap.
+	LimitAgentCap      = "agent_cap"
+	LimitRepositoryCap = "repository_cap"
 )
 
 // AllowanceError preserves the refusal through wrapped and joined errors.
@@ -204,6 +212,16 @@ type AllowanceError struct {
 
 func (e *AllowanceError) Error() string { return ErrGuard.Error() + ": " + e.Message }
 func (e *AllowanceError) Unwrap() error { return ErrAllowance }
+
+// SpendCapError refuses an agent's run at one of the person's own daily
+// spend caps, and says which one and when it lets a run start again.
+type SpendCapError struct {
+	AllowanceLimit
+	Message string
+}
+
+func (e *SpendCapError) Error() string { return ErrGuard.Error() + ": " + e.Message }
+func (e *SpendCapError) Unwrap() error { return ErrSpendCap }
 
 // ReasonQuota is the ErrorPayload reason of ErrAllowance.
 const ReasonQuota = "quota"

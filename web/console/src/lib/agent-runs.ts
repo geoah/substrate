@@ -6,7 +6,11 @@
  * agent, in words. */
 
 import { threadStartedAt } from "@/lib/agent-chat"
-import { allowanceFields, allowanceMessage } from "@/lib/allowance"
+import {
+  allowanceFields,
+  allowanceMessage,
+  type AllowanceLimit,
+} from "@/lib/allowance"
 import { displayPlural, lowerFirst } from "@/lib/kind-names"
 import { nextRunNoticeOf } from "@/lib/api/transcript"
 import { readReference, type SubstrateRecord } from "@/lib/api/types"
@@ -95,10 +99,25 @@ export function unfinishedTurn(
   return turnOutcome(settledRun(thread), name, now)
 }
 
+/** The spend limit a settled chat's next run waits at, the thread's `paused`,
+ * with the provider the chat runs on; undefined where no limit holds it. The
+ * server drops it when it starts the run (decision 0349). */
+export function pausedLimit(
+  thread: SubstrateRecord
+): (AllowanceLimit & { provider?: string }) | undefined {
+  const { paused, provider } = thread.properties
+  if (!paused || runStatus(thread) === "running") return undefined
+  return {
+    ...allowanceFields(bag(paused)),
+    ...(typeof provider === "string" && { provider }),
+  }
+}
+
 /** How long past the moment a next run is due a chat still counts on it. The
  * server looks for work to start every two minutes, and a restart takes a
- * few. A run that has not started by then may never (a spend cap refused
- * it), so the chat offers to continue, which the server takes either way. */
+ * few. A run that has not started by then may never, so the chat offers to
+ * continue, which the server takes either way. One that a spend limit holds
+ * says so itself (`pausedLimit`). */
 const NEXT_RUN_GRACE_MS = 5 * 60_000
 
 /** A run that a chat's work goes on in and that has not started. */
@@ -613,15 +632,32 @@ export interface CapSpend {
   running: number
 }
 
+/** What a run cost in each clock hour, as [the hour's start, US dollars]:
+ * the thread's `hourlyCost`, or for one that spent nothing since the server
+ * keeps it, its whole cost when it last finished (`engine/spend.go`
+ * storedHours). */
+function hourlyCost(thread: SubstrateRecord): [number, number][] {
+  const { hourlyCost: hours, finishedAt } = thread.properties
+  if (Array.isArray(hours)) {
+    return hours.map((entry) => {
+      const { hour, costUSD } = bag(entry)
+      return [Date.parse(String(hour)), num(costUSD) ?? 0]
+    })
+  }
+  const at = typeof finishedAt === "string" ? Date.parse(finishedAt) : NaN
+  return [[Math.floor(at / HOUR) * HOUR, runCost(thread) ?? 0]]
+}
+
 /** What counts against the agent's cap, counted the way the server counts
- * it (`engine/spend.go`): the recorded cost of every run nobody asked for
- * whose `finishedAt` falls in the last 24 hours. A run another agent asked
- * for counts against the asking agent's cap, inside that agent's run. */
+ * it (`engine/spend.go`): what every run nobody asked for spent in each hour,
+ * until the whole hour is over 24 hours old. A run another agent asked for
+ * counts against the asking agent's cap, inside that agent's run. */
 export function capWindowSpend(
   threads: SubstrateRecord[],
   { now = Date.now(), truncated = false } = {}
 ): CapSpend {
-  const from = now - DAY
+  // An hour counts whose end is still in the window.
+  const from = now - DAY - HOUR
   let reached = Infinity
   let usd = 0
   let running = 0
@@ -630,9 +666,8 @@ export function capWindowSpend(
     if (Number.isFinite(active)) reached = Math.min(reached, active)
     if (askedByAgent(thread)) continue
     if (runStatus(thread) === "running") running++
-    const end = thread.properties.finishedAt
-    if (typeof end === "string" && Date.parse(end) >= from) {
-      usd += runCost(thread) ?? 0
+    for (const [hour, spent] of hourlyCost(thread)) {
+      if (hour > from) usd += spent
     }
   }
   return { usd, complete: !truncated || reached < from, running }

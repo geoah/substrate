@@ -379,6 +379,8 @@ describe("ThreadList", () => {
       if (reason) r.thread.properties.reason = reason
       return r
     }
+    const paused = ended(5, "At the cap", "overbudget", "max turns reached (8)")
+    paused.thread.properties.paused = { limitKind: "agent_cap", reason: "cap" }
     renderList({
       rows: [
         ended(
@@ -391,6 +393,7 @@ describe("ThreadList", () => {
         ended(2, "Out of turns", "overbudget", "max turns reached (8)"),
         ended(3, "Broke", "error", "llm: overloaded"),
         ended(4, "Fine", "ok"),
+        paused,
       ],
     })
     const chats = await screen.findByRole("navigation", { name: "Chats" })
@@ -400,6 +403,8 @@ describe("ThreadList", () => {
     expect(text(/Stopped by me/)).toContain("Stopped")
     expect(text(/Out of turns/)).toContain("Didn’t finish")
     expect(text(/Broke/)).toContain("Failed")
+    expect(text(/At the cap/)).toContain("Paused")
+    expect(text(/At the cap/)).not.toContain("Didn’t finish")
     const fine = text(/Fine/)
     for (const words of ["Didn’t finish", "Stopped", "Failed", "Working"]) {
       expect(fine).not.toContain(words)
