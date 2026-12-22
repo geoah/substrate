@@ -156,7 +156,7 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		if s.config.SourceDirectory != "" {
 			openOptional += " sourceDirectory"
 		}
-		openPins = "Only goal and criteria are needed: an omitted repository, base, sourceDirectory or sha means the configured one and the current head of the base, and a given value must match. The answer holds the checkpoint, the check command and image and the profile's guidance."
+		openPins = "Only goal and criteria are needed: an omitted repository, base, sourceDirectory or sha means the configured one and the current head of the base, and a given value must match. The answer holds the checkpoint, the check command and image, the profile's guidance and the repository's own guides."
 	}
 	lifetime := fmt.Sprintf("kept for %d hours", int(s.lifetime()/time.Hour))
 	if s.config.threadIdle {
@@ -365,6 +365,11 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 				status["publishing"] = false
 			}
 			status["checkpoint"] = w.checkpoint
+			if s.config.Worktree != nil {
+				if guide, _ := s.rootGuide(ctx, w.SHA); guide != "" {
+					status["guide"] = guide
+				}
+			}
 			status["lastCheck"] = w.LastCheck
 			if w.LastExec != nil {
 				status["lastExec"] = w.LastExec
@@ -639,7 +644,15 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			} else {
 				w.Phase = "conflicts"
 			}
-			return w.checkpoint, s.save(a.Scope, w)
+			if err := s.save(a.Scope, w); err != nil {
+				return nil, err
+			}
+			if a.Path != "" {
+				if guides := s.guidesFor(ctx, w.SHA, a.Path); len(guides) > 0 {
+					return editedDraft{checkpoint: w.checkpoint, Guides: guides}, nil
+				}
+			}
+			return w.checkpoint, nil
 		}
 		if dir := s.config.editableDirectory(); dir != "" && !strings.HasPrefix(a.Path, dir+"/") {
 			return nil, errors.New("edit outside configured directory")

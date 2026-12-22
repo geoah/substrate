@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1174,5 +1175,221 @@ func TestWorktreeOpenWithoutLiveFetchKeepsPins(t *testing.T) {
 	f.store.config.Worktree.FetchBeforeOpen = false
 	if _, err := f.call(strings.Repeat("a", 64), "workspace_open", workspaceArgs{Goal: "Update app", Criteria: "Tests pass"}); err == nil {
 		t.Fatal("opened without pins from a mirror that is not fetched")
+	}
+}
+
+func (f *worktreeFixture) commit(files map[string]string) string {
+	f.t.Helper()
+	for name, content := range files {
+		full := filepath.Join(f.remote, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			f.t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	runTestGit(f.t, f.remote, "add", "-A")
+	runTestGit(f.t, f.remote, "commit", "-m", "Add files")
+	return runTestGit(f.t, f.remote, "rev-parse", "HEAD")
+}
+
+func openGoal(t *testing.T, f *worktreeFixture, scope string) openedDraft {
+	t.Helper()
+	raw, err := f.call(scope, "workspace_open", workspaceArgs{Goal: "Update app", Criteria: "Tests pass"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw.(mcp.LargeResult).Value.(openedDraft)
+}
+
+func skillFile(name, description string) string {
+	return "---\nname: " + name + "\ndescription: " + description + "\n---\nSteps.\n"
+}
+
+func TestWorktreeGuides(t *testing.T) {
+	f := newWorktreeFixture(t, true, "src")
+	if err := os.Symlink("src/app.go", filepath.Join(f.remote, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	f.commit(map[string]string{
+		"CLAUDE.md":                     "# Guide\nBe brief.\n",
+		"src/AGENTS.md":                 "src rules\n",
+		"src/CLAUDE.md":                 "shadowed\n",
+		"src/web/CLAUDE.md":             "web rules\n",
+		"src/web/page/AGENTS.md":        "page rules\n",
+		"other/AGENTS.md":               "outside the scope\n",
+		".agents/skills/adr/SKILL.md":   skillFile("adr", "Record a decision"),
+		".claude/skills/adr/SKILL.md":   skillFile("adr", "Shadowed"),
+		".claude/skills/long/SKILL.md":  skillFile("long", strings.Repeat("é", 400)),
+		".claude/skills/bad/SKILL.md":   "no frontmatter\n",
+		".claude/skills/worse/SKILL.md": "---\nname: [\n---\n",
+		"skills/ship/SKILL.md":          skillFile("ship", "Ship it"),
+		"deep/skills/no/SKILL.md":       skillFile("no", "Not a skill root"),
+	})
+	scope := strings.Repeat("a", 64)
+	got := openGoal(t, f, scope)
+	g := got.Guides
+	if g == nil || g.Path != "CLAUDE.md" || g.Text != "# Guide\nBe brief.\n" || len(g.Rest) != 0 || g.Note != guideNote {
+		t.Fatalf("unexpected root guide: %+v", g)
+	}
+	if want := []string{"src/AGENTS.md", "src/web/CLAUDE.md", "src/web/page/AGENTS.md"}; !slices.Equal(g.Nested, want) {
+		t.Fatalf("nested = %v", g.Nested)
+	}
+	want := []guideSkill{
+		{Name: "adr", Description: "Record a decision", Path: ".agents/skills/adr/SKILL.md"},
+		{Name: "long", Description: strings.Repeat("é", 300), Path: ".claude/skills/long/SKILL.md"},
+		{Name: "ship", Description: "Ship it", Path: "skills/ship/SKILL.md"},
+	}
+	if !slices.Equal(g.Skills, want) {
+		t.Fatalf("skills = %+v", g.Skills)
+	}
+
+	cp := got.checkpoint
+	read := func(name string) (any, error) {
+		return f.call(scope, "workspace_read", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: name})
+	}
+	for _, name := range []string{"CLAUDE.md", ".agents/skills/adr/SKILL.md"} {
+		if _, err := read(name); err != nil {
+			t.Fatalf("cannot read %s again: %v", name, err)
+		}
+	}
+	for _, name := range []string{"README.md", "other/AGENTS.md", "AGENTS.md"} {
+		if _, err := read(name); err == nil {
+			t.Fatalf("read %s", name)
+		}
+	}
+	status, err := f.call(scope, "workspace_status", workspaceArgs{})
+	if err != nil || status.(map[string]any)["guide"] != "CLAUDE.md" {
+		t.Fatalf("status guide = %v, %v", status, err)
+	}
+
+	edit := func(name string) []string {
+		t.Helper()
+		raw, err := f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: name, Content: strPtr("edited\n")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e, ok := raw.(editedDraft); ok {
+			cp = e.checkpoint
+			return e.Guides
+		}
+		cp = raw.(checkpoint)
+		return nil
+	}
+	if got := edit("src/web/page/a/b.txt"); !slices.Equal(got, []string{"src/AGENTS.md", "src/web/CLAUDE.md", "src/web/page/AGENTS.md"}) {
+		t.Fatalf("edit guides = %v", got)
+	}
+	// Edits do not change what the base commit says.
+	edit("src/AGENTS.md")
+	edit("src/new/AGENTS.md")
+	if got := edit("src/new/file.txt"); !slices.Equal(got, []string{"src/AGENTS.md"}) {
+		t.Fatalf("an added guide is read from the draft: %v", got)
+	}
+	again := openGoal(t, f, scope)
+	if !reflect.DeepEqual(again.Guides, g) {
+		t.Fatalf("reopening read the edited tree: %+v", again.Guides)
+	}
+}
+
+func TestWorktreeWithoutGuides(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	scope := strings.Repeat("a", 64)
+	got := openGoal(t, f, scope)
+	if got.Guides != nil {
+		t.Fatalf("guides of a repository without any: %+v", got.Guides)
+	}
+	status, err := f.call(scope, "workspace_status", workspaceArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := status.(map[string]any)["guide"]; ok {
+		t.Fatal("status names a guide that does not exist")
+	}
+	cp := got.checkpoint
+	raw, err := f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: "src/app.go", Content: strPtr("package src\n")})
+	if _, ok := raw.(checkpoint); err != nil || !ok {
+		t.Fatalf("edit = %T, %v", raw, err)
+	}
+}
+
+func TestWorktreeLongGuideFits(t *testing.T) {
+	// Angle brackets and quotes grow the most under two rounds of encoding.
+	body := strings.Repeat("Use \"<tag>\" and \\ here.\n", 40)
+	sections := func(n int) string {
+		var b strings.Builder
+		b.WriteString("# Guide\n")
+		for i := range n {
+			fmt.Fprintf(&b, "## Part %d\n```sh\n# not a heading\n```\n%s", i, body)
+		}
+		return b.String()
+	}
+	for name, guide := range map[string]string{
+		"headings":       sections(60),
+		"one section":    "# Guide\n## All of it\n" + strings.Repeat(body, 60),
+		"one long line":  strings.Repeat("<", 60<<10),
+		"many headings":  "# Guide\n" + strings.Repeat("## <a>\n"+body, 300),
+		"no last break":  strings.TrimSuffix(sections(60), "\n"),
+		"fits untouched": sections(3),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWorktreeFixture(t, true, ".")
+			files := map[string]string{"AGENTS.md": guide}
+			for i := range 45 {
+				files[fmt.Sprintf("skills/s%02d/SKILL.md", i)] = skillFile(fmt.Sprintf("s%02d", i), strings.Repeat("d", 300))
+				files[fmt.Sprintf("pkg%02d/AGENTS.md", i)] = "rules\n"
+			}
+			f.commit(files)
+			got := openGoal(t, f, strings.Repeat("a", 64))
+			raw, err := json.Marshal(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			quoted, err := json.Marshal(string(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(quoted) >= 44<<10 {
+				t.Fatalf("result is %d bytes encoded twice", len(quoted))
+			}
+			g := got.Guides
+			if len(g.Skills) != maxSkills || len(g.Nested) != 45 || g.Path != "AGENTS.md" {
+				t.Fatalf("lists cut before the text: %d skills, %d nested", len(g.Skills), len(g.Nested))
+			}
+			lines := strings.Split(strings.TrimSuffix(guide, "\n"), "\n")
+			if name == "fits untouched" {
+				if g.Text != guide || len(g.Rest) != 0 {
+					t.Fatal("cut a guide that fits")
+				}
+				return
+			}
+			if !strings.HasPrefix(guide, g.Text) || len(g.Rest) == 0 || len(g.Rest) > maxRestSections {
+				t.Fatalf("text %d bytes, %d rest entries", len(g.Text), len(g.Rest))
+			}
+			next := strings.Count(g.Text, "\n") + 1
+			for _, part := range g.Rest {
+				if part.StartLine != next || part.EndLine < part.StartLine {
+					t.Fatalf("gap in rest at line %d: %+v", next, part)
+				}
+				next = part.EndLine + 1
+			}
+			if next != len(lines)+1 {
+				t.Fatalf("rest ends at %d of %d lines", next-1, len(lines))
+			}
+			if name != "one long line" && len(g.Text) < 2<<10 {
+				t.Fatalf("kept only %d bytes", len(g.Text))
+			}
+			if name == "headings" {
+				first := g.Rest[0]
+				if !strings.HasPrefix(first.Heading, "## Part ") || lines[first.StartLine-1] != first.Heading {
+					t.Fatalf("not cut at a heading: %+v", first)
+				}
+				for _, part := range g.Rest {
+					if part.Heading == "# not a heading" {
+						t.Fatal("read a heading inside a code fence")
+					}
+				}
+			}
+		})
 	}
 }

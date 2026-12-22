@@ -569,7 +569,7 @@ func (s *workspaceStore) worktreeRead(ctx context.Context, scope string, a works
 	if !agentgithub.ValidPath(a.Path) {
 		return nil, errors.New("unsafe workspace path")
 	}
-	if dir := s.config.editableDirectory(); dir != "" && !strings.HasPrefix(a.Path, dir+"/") {
+	if dir := s.config.editableDirectory(); dir != "" && !strings.HasPrefix(a.Path, dir+"/") && !s.guideOutsideScope(a.Path) {
 		return nil, errors.New("path outside configured directory")
 	}
 	data, _, err := readRegularNoSymlink(wtDir, a.Path)
