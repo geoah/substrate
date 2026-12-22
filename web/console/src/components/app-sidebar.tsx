@@ -4,7 +4,12 @@
 
 import { useMemo, useState, type ReactNode } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Link, useParams, useRouterState } from "@tanstack/react-router"
+import {
+  Link,
+  useParams,
+  useRouterState,
+  type LinkProps,
+} from "@tanstack/react-router"
 import {
   ActivityIcon,
   ArrowDownIcon,
@@ -160,15 +165,40 @@ function SandboxesRow() {
     return (
       <NavRow to="/sandboxes" icon={BoxIcon} label="Sandboxes" stage="alpha" />
     )
-  return <SandboxNav />
+  return (
+    <NavGroup
+      root="/sandboxes"
+      icon={BoxIcon}
+      label="Sandboxes"
+      stage="alpha"
+      items={SANDBOX_NAV_ITEMS}
+    />
+  )
 }
 
-function SandboxNav() {
+/** A place with pages of its own. The whole row folds and unfolds them, and
+ * arriving inside unfolds them. Only one row is ever lit: the page's own, or
+ * this one while its pages are folded away. */
+function NavGroup({
+  root,
+  icon: Icon,
+  label,
+  stage,
+  items,
+}: {
+  root: "/sandboxes" | "/settings"
+  icon: LucideIcon
+  label: string
+  stage?: Stage
+  items: readonly { to: LinkProps["to"] & string; label: string }[]
+}) {
   const path = useRouterState({ select: (s) => s.location.pathname })
   const close = useCloseOnPhone()
-  const inside = path === "/sandboxes" || path.startsWith("/sandboxes/")
-  const active =
-    sandboxSections.find((item) => path.startsWith(item.to + "/"))?.to ?? path
+  const inside = path === root || path.startsWith(`${root}/`)
+  // The page at the root holds no other page, so it matches exactly.
+  const active = items.find(
+    ({ to }) => path === to || (to !== root && path.startsWith(`${to}/`))
+  )?.to
   const [expanded, setExpanded] = useState(inside)
   const [previous, setPrevious] = useState(inside)
   if (previous !== inside) {
@@ -180,34 +210,32 @@ function SandboxNav() {
       <button
         type="button"
         aria-expanded={expanded}
-        className={cn(
-          ROW,
-          "w-full cursor-pointer",
-          !expanded && inside && ACTIVE
-        )}
+        aria-description={stage && stageNote(stage)}
+        className={cn(ROW, "cursor-pointer", !expanded && inside && ACTIVE)}
         onClick={() => setExpanded((v) => !v)}
       >
-        <BoxIcon className="size-4 shrink-0" strokeWidth={1.8} />
-        <span className="min-w-0 truncate">Sandboxes</span>
-        <StageTag stage="alpha" />
+        <Icon className="size-4 shrink-0" strokeWidth={1.8} />
+        <span className="min-w-0 truncate">{label}</span>
+        {stage && <StageTag stage={stage} />}
         <ChevronDownIcon
+          aria-hidden
           className={cn(
-            "ml-auto size-3.5 text-faint transition-transform",
+            "ml-auto size-3.5 shrink-0 text-faint transition-transform duration-150",
             !expanded && "-rotate-90"
           )}
         />
       </button>
       {expanded && (
-        <div role="group" aria-label="Sandboxes" className="flex flex-col">
-          {[
-            ...sandboxSections,
-            { to: "/sandboxes", label: "Activity" } as const,
-          ].map((item) => (
+        <div role="group" aria-label={label} className="flex flex-col">
+          {items.map((item) => (
             <Link
               key={item.to}
               to={item.to}
               onClick={close}
-              activeOptions={{ exact: item.to === "/sandboxes" }}
+              // The router marks a link current by itself, and by prefix
+              // unless told otherwise.
+              activeOptions={{ exact: item.to === root }}
+              aria-current={active === item.to ? "page" : undefined}
               className={cn(
                 ROW,
                 "h-[28px] pl-8 text-[13px]",
@@ -222,6 +250,11 @@ function SandboxNav() {
     </div>
   )
 }
+
+const SANDBOX_NAV_ITEMS = [
+  ...sandboxSections,
+  { to: "/sandboxes", label: "Activity" },
+] as const
 
 /** Observations, a place only where something records measurements: a kind
  * binding core's `observed` trait. */
@@ -638,81 +671,6 @@ export interface SidebarPeek {
   hide: () => void
 }
 
-/** Expandable Settings item in the Manage footer: clicking Settings opens
- * General (`/settings`) and auto-expands the five Settings sub-pages; the
- * chevron folds or reveals them explicitly. */
-function SettingsNav() {
-  const pathname = useRouterState({ select: (s) => s.location.pathname })
-  const close = useCloseOnPhone()
-  const inSettings =
-    pathname === "/settings" || pathname.startsWith("/settings/")
-  const [trackedInSettings, setTrackedInSettings] = useState(inSettings)
-  const [open, setOpen] = useState(inSettings)
-  if (trackedInSettings !== inSettings) {
-    setTrackedInSettings(inSettings)
-    if (inSettings) setOpen(true)
-  }
-  const headerActive = pathname === "/settings" || (!open && inSettings)
-  return (
-    <div data-slot="settings-nav" className="flex flex-col">
-      <div className="flex items-center gap-0.5">
-        <Link
-          to="/settings"
-          onClick={close}
-          aria-current={headerActive ? "page" : undefined}
-          className={cn(ROW, "flex-1", headerActive && ACTIVE)}
-        >
-          <SlidersHorizontalIcon
-            className="size-4 shrink-0"
-            strokeWidth={1.8}
-          />
-          <span className="min-w-0 truncate">Settings</span>
-        </Link>
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-label="Toggle settings sections"
-          title={open ? "Hide settings sections" : "Show settings sections"}
-          onClick={() => setOpen((v) => !v)}
-          className="grid size-[30px] shrink-0 cursor-pointer place-items-center rounded-md text-faint outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-        >
-          <ChevronDownIcon
-            aria-hidden
-            className={cn(
-              "size-3.5 transition-transform duration-150",
-              !open && "-rotate-90"
-            )}
-          />
-        </button>
-      </div>
-      {open && (
-        <div className="flex flex-col">
-          {SETTINGS_NAV_ITEMS.map((item) => {
-            const active = item.exact
-              ? pathname === item.to
-              : pathname === item.to || pathname.startsWith(`${item.to}/`)
-            return (
-              <Link
-                key={item.to}
-                to={item.to}
-                onClick={close}
-                aria-current={active ? "page" : undefined}
-                className={cn(
-                  ROW,
-                  "h-[28px] pl-8 text-[13px]",
-                  active && ACTIVE
-                )}
-              >
-                <span className="min-w-0 truncate">{item.label}</span>
-              </Link>
-            )
-          })}
-        </div>
-      )}
-    </div>
-  )
-}
-
 export function AppSidebar({
   onSearch,
   peek,
@@ -782,7 +740,12 @@ export function AppSidebar({
           <SandboxesRow />
           <NavRow to="/tools" icon={WrenchIcon} label="Tools" />
           <NavRow to="/history" icon={HistoryIcon} label="History" />
-          <SettingsNav />
+          <NavGroup
+            root="/settings"
+            icon={SlidersHorizontalIcon}
+            label="Settings"
+            items={SETTINGS_NAV_ITEMS}
+          />
         </nav>
       </SidebarFooter>
     </Sidebar>

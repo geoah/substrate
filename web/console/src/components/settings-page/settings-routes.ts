@@ -11,11 +11,10 @@ export type SettingsPath =
 export interface SettingsNavItem {
   to: SettingsPath
   label: string
-  exact?: boolean
 }
 
 export const SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
-  { to: "/settings", label: "General", exact: true },
+  { to: "/settings", label: "General" },
   { to: "/settings/sessions", label: "Sessions" },
   { to: "/settings/apps", label: "Apps" },
   { to: "/settings/assistants", label: "AI assistants" },
