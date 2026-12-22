@@ -378,6 +378,7 @@ func (t *txn) fold(op foldOp) (foldResult, error) {
 	if err != nil || !res.changed {
 		return res, err
 	}
+	t.countMove(op)
 	if op.Ref == kindToken {
 		t.tokensMoved = true
 	}
@@ -707,6 +708,7 @@ func (t *txn) settleTakenOut() error {
 			if _, err := t.applyUnmark(ref, name); err != nil {
 				return err
 			}
+			t.moves++
 		}
 	}
 	return nil

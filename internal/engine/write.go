@@ -1615,10 +1615,11 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 	}
 
 	// A source record's write is recompute's trigger: the record it points
-	// at recomputes from the whole set. It runs on every such
-	// write, changed or not, so the subject converges even when this write
-	// was a no-op re-sync — and because recompute itself flows through this
-	// path, an unchanged recompute writes nothing.
+	// at recomputes from the whole set. Every such write asks for it,
+	// changed or not, so the subject converges even when this write was a
+	// no-op re-sync; recompute passes on one it already settled in this
+	// transaction. Because recompute itself flows through this path, an
+	// unchanged recompute writes nothing.
 	if !t.recomputing {
 		for _, m := range srcMappings {
 			if err := t.recomputeSubjectOf(sp.ref(), m); err != nil {
