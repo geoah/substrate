@@ -24,7 +24,6 @@ import (
 const (
 	watchKindSandboxCheck = "sandboxcheck"
 	watchKindSandboxExec  = "sandboxexec"
-	watchKindGitHubCI     = "githubci"
 
 	watchStateActive    = "active"
 	watchStateCompleted = "completed"
@@ -32,16 +31,20 @@ const (
 	watchStateCanceled  = "canceled"
 	watchStateExpired   = "expired"
 
-	watchModeCI      = "ci"
-	watchModeReviews = "reviews"
-	watchModeAll     = "all"
+	maxSandboxWatchesPerThread = 4
+	maxSandboxWatchesPerRepo   = 16
+	// A worker that restarts is back within minutes, so a watch gives up only
+	// after this many polls in a row failed over at least this long.
+	sandboxPollFailures = 3
+	sandboxPollPatience = 5 * time.Minute
 
-	maxWatchesPerThread    = 4
-	maxWatchesPerRepo      = 16
-	watchPassBudget        = 2 * time.Minute
+	// watchPollBudget is how long a worker or GitHub has to answer a poll.
+	watchPollBudget        = 45 * time.Second
 	sandboxWatchDefaultTTL = 17 * time.Minute
 	watchCallbackSkew      = 5 * time.Minute
 	watchOutputPreviewMax  = 2048
+
+	sandboxUnknown = "Read workspace_status for what became of it."
 )
 
 type pendingWatchCallback struct {
@@ -62,12 +65,11 @@ func (e *pendingWatchEntry) cleanup() {
 	}
 }
 
-// ProcessWorkspaceWatches polls due or canceled active workspace watches and
-// delivers completion or status-change events to their threads.
+// ProcessWorkspaceWatches starts a poll of every active workspace watch that
+// is due, expired or canceled, and answers how many it started. The polls run
+// behind the pass, because a repository's triggers wait for it and a worker or
+// GitHub may take long to answer.
 func (ds *dataset) ProcessWorkspaceWatches(ctx context.Context) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, watchPassBudget)
-	defer cancel()
-
 	rows, err := ds.liveRowsOf(ctx, vocabulary.KindLLMWatch)
 	if err != nil {
 		return 0, err
@@ -99,16 +101,45 @@ func (ds *dataset) ProcessWorkspaceWatches(ctx context.Context) (int, error) {
 		return due[i].ID < due[j].ID
 	})
 
-	processed := 0
-	for _, row := range due {
-		if ctx.Err() != nil {
-			return processed, ctx.Err()
+	pulls := 0
+	ds.runningWatches.Range(func(_, kind any) bool {
+		if kind == watchKindGitHubCI {
+			pulls++
 		}
-		if ds.pollWorkspaceWatch(ctx, row.ID) {
-			processed++
+		return true
+	})
+	started := 0
+	for _, row := range due {
+		kind := propString(row, "kind")
+		if kind == watchKindGitHubCI && pulls >= maxPullPolls {
+			continue // The next pass starts it.
+		}
+		if ds.startWatchPoll(row.ID, kind) {
+			started++
+			if kind == watchKindGitHubCI {
+				pulls++
+			}
 		}
 	}
-	return processed, nil
+	return started, nil
+}
+
+// startWatchPoll polls a watch in the background, unless a poll of it runs.
+func (ds *dataset) startWatchPoll(watchID, kind string) bool {
+	if _, running := ds.runningWatches.LoadOrStore(watchID, kind); running {
+		return false
+	}
+	if ds.spawn("workspace watch poll", func(bg context.Context) {
+		defer ds.runningWatches.Delete(watchID)
+		// What a poll that ran out of time found is still saved.
+		ctx, cancel := context.WithTimeout(bg, 2*watchPollBudget)
+		defer cancel()
+		ds.pollWorkspaceWatch(ctx, watchID)
+	}) {
+		return true
+	}
+	ds.runningWatches.Delete(watchID)
+	return false
 }
 
 // CheckWorkspaceWatch reports whether watchID names an active workspace watch
@@ -185,7 +216,7 @@ func (ds *dataset) TriggerWorkspaceWatch(ctx context.Context, watchID, timestamp
 	if !validWatchHMAC(secret, timestamp, body, gotSig) {
 		return fmt.Errorf("%w: invalid watch callback signature", substrate.ErrAuth)
 	}
-	ds.pollWorkspaceWatchAsync(watchID)
+	ds.startWatchPoll(watchID, propString(row, "kind"))
 	return nil
 }
 
@@ -194,17 +225,6 @@ func validWatchHMAC(secret, timestamp string, body, gotSig []byte) bool {
 	_, _ = mac.Write([]byte(strings.TrimSpace(timestamp) + "\n"))
 	_, _ = mac.Write(body)
 	return hmac.Equal(mac.Sum(nil), gotSig)
-}
-
-func (ds *dataset) pollWorkspaceWatchAsync(watchID string) {
-	if watchID == "" {
-		return
-	}
-	ds.spawn("workspace watch poll", func(bg context.Context) {
-		ctx, cancel := context.WithTimeout(bg, 45*time.Second)
-		defer cancel()
-		ds.pollWorkspaceWatch(ctx, watchID)
-	})
 }
 
 func (t *txn) guardWorkspaceWatch(sp *applySpec) error {
@@ -226,11 +246,14 @@ func (t *txn) guardWorkspaceWatch(sp *applySpec) error {
 	if row.Props["cancelRequested"] == true {
 		return nil
 	}
-	ds, id := t.ds, sp.id
-	t.afterCommit = append(t.afterCommit, func() { ds.pollWorkspaceWatchAsync(id) })
+	ds, id, kind := t.ds, sp.id, propString(row, "kind")
+	t.afterCommit = append(t.afterCommit, func() { ds.startWatchPoll(id, kind) })
 	return nil
 }
 
+// cancelThreadWatches cancels the sandbox work a stopped thread waits for. A
+// pull request goes on being followed: it needs nothing from the thread until
+// it changes, and a stopped thread reads that at its person's next message.
 func (ds *dataset) cancelThreadWatches(ctx context.Context, threadID string) {
 	if threadID == "" {
 		return
@@ -239,21 +262,21 @@ func (ds *dataset) cancelThreadWatches(ctx context.Context, threadID string) {
 	if err != nil {
 		return
 	}
-	var toCancel []string
+	var toCancel []*erow
 	for _, row := range rows {
-		if propString(row, "state") != watchStateActive {
+		if propString(row, "state") != watchStateActive || propString(row, "kind") == watchKindGitHubCI {
 			continue
 		}
 		if propRefID(row.Props["thread"]) == threadID || propRefID(row.Props["rootThread"]) == threadID {
-			toCancel = append(toCancel, row.ID)
+			toCancel = append(toCancel, row)
 		}
 	}
 	if len(toCancel) == 0 {
 		return
 	}
 	_ = ds.runRecordTx(ctx, substrate.ActorSystem, exemptConversation, func(t *txn) error {
-		for _, id := range toCancel {
-			_, err := t.patch(eref{Kind: vocabulary.KindLLMWatch, ID: id}, substrate.PatchInput{
+		for _, row := range toCancel {
+			_, err := t.patch(eref{Kind: vocabulary.KindLLMWatch, ID: row.ID}, substrate.PatchInput{
 				Properties: map[string]any{"cancelRequested": true},
 			})
 			if err != nil {
@@ -262,8 +285,8 @@ func (ds *dataset) cancelThreadWatches(ctx context.Context, threadID string) {
 		}
 		return nil
 	})
-	for _, id := range toCancel {
-		ds.pollWorkspaceWatchAsync(id)
+	for _, row := range toCancel {
+		ds.startWatchPoll(row.ID, propString(row, "kind"))
 	}
 }
 
@@ -330,7 +353,7 @@ func (l *agentLoop) registerWorkspaceWatches(ctx context.Context, srvRow *erow, 
 				received := pendingCB.cb.received.Load()
 				pendingCB.cleanup()
 				if received {
-					l.ds.pollWorkspaceWatchAsync(watchID)
+					l.ds.startWatchPoll(watchID, watchKind)
 				}
 			}
 		} else if note != "" {
@@ -338,13 +361,17 @@ func (l *agentLoop) registerWorkspaceWatches(ctx context.Context, srvRow *erow, 
 		}
 		return encodeWorkspaceResult(resMap, rootMap, wrappedAnswer)
 	case "workspace_ci":
-		if args["watch"] != true {
-			return rawContent
+		s := readPullSnapshot(resMap)
+		if s.number > 0 {
+			s.shorten(resMap, l.mcpResultCap(tool.maxResultBytes))
 		}
-		watchID, mode, note, err := l.registerGitHubCIWatch(ctx, srvRow, tool, args, resMap)
+		if args["watch"] != true {
+			return encodeWorkspaceResult(resMap, rootMap, wrappedAnswer)
+		}
+		watchID, mode, note, err := l.followPull(ctx, srvRow, tool, args, s)
 		if err != nil {
-			l.ds.svc.log.Warn("substrate: could not register GitHub CI watch", "error", err)
-			return rawContent
+			l.ds.svc.log.Warn("substrate: could not follow a pull request", "error", err)
+			note = "This pull request could not be followed. Ask again with watch: true."
 		}
 		if watchID != "" {
 			resMap["watch"] = watchID
@@ -353,6 +380,20 @@ func (l *agentLoop) registerWorkspaceWatches(ctx context.Context, srvRow *erow, 
 		if note != "" {
 			resMap["note"] = note
 		}
+		return encodeWorkspaceResult(resMap, rootMap, wrappedAnswer)
+	case "workspace_publish":
+		watchID, note, err := l.followPublished(ctx, srvRow, tool, args, resMap)
+		if err != nil {
+			l.ds.svc.log.Warn("substrate: could not follow a published pull request", "error", err)
+			note = "This pull request is published but could not be followed. Call workspace_ci with watch: true to follow it."
+		}
+		if note == "" {
+			return rawContent
+		}
+		if watchID != "" {
+			resMap["watch"] = watchID
+		}
+		resMap["note"] = note
 		return encodeWorkspaceResult(resMap, rootMap, wrappedAnswer)
 	default:
 		return rawContent
@@ -365,20 +406,32 @@ func (l *agentLoop) registerSandboxWatch(ctx context.Context, srvRow *erow, tool
 		return "", "", err
 	}
 	var existing *erow
+	var replaced []*erow
 	threadActive, repoActive := 0, 0
 	for _, r := range rows {
-		if propString(r, "state") != watchStateActive {
+		if propString(r, "state") != watchStateActive || propString(r, "kind") == watchKindGitHubCI {
 			continue
 		}
-		repoActive++
-		if propRefID(r.Props["thread"]) == l.threadID {
-			threadActive++
-			if propString(r, "kind") == watchKind && propString(r, "remoteTask") == remoteTask && intFrom(r.Props["revision"]) == rev {
+		ours := propRefID(r.Props["thread"]) == l.threadID
+		if ours && propString(r, "remoteTask") == remoteTask {
+			if propString(r, "kind") == watchKind && intFrom(r.Props["revision"]) == rev {
 				existing = r
+			} else {
+				// A draft runs one check or command at a time, so an earlier
+				// one is over and the agent has moved on from it.
+				replaced = append(replaced, r)
+				continue
 			}
 		}
+		repoActive++
+		if ours {
+			threadActive++
+		}
 	}
-	if existing == nil && (threadActive >= maxWatchesPerThread || repoActive >= maxWatchesPerRepo) {
+	for _, r := range replaced {
+		l.ds.settleWatch(ctx, r, watchStateCanceled, "Replaced by a newer run", "", nil)
+	}
+	if existing == nil && (threadActive >= maxSandboxWatchesPerThread || repoActive >= maxSandboxWatchesPerRepo) {
 		return "", "Active background watch limit reached; check status manually.", nil
 	}
 
@@ -394,66 +447,24 @@ func (l *agentLoop) registerSandboxWatch(ctx context.Context, srvRow *erow, tool
 		}
 	}
 
+	taskKey := remoteTask
+	if watchKind == watchKindSandboxExec {
+		taskKey = fmt.Sprintf("%s/exec/%d", remoteTask, rev)
+	}
+	props := l.watchProps(ctx, srvRow, tool, watchKind, remoteTask, taskKey, rev)
 	now := nowUTC()
 	expiresAt := now.Add(sandboxWatchDefaultTTL)
-	taskID := ""
-	var taskRow *erow
-	if tool.registered {
-		if scope, serr := l.workerScope(ctx, srvRow); serr == nil {
-			wid := fmt.Sprintf("%x", sha256.Sum256([]byte("workspace/"+scope)))
-			taskKey := remoteTask
-			if watchKind == watchKindSandboxExec {
-				taskKey = fmt.Sprintf("%s/exec/%d", remoteTask, rev)
-			}
-			tid := fmt.Sprintf("%x", sha256.Sum256([]byte(wid+"/"+taskKey)))
-			if tr, lerr := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMTask, ID: tid}); lerr == nil && tr != nil && tr.DeletedAt == nil {
-				taskID = tid
-				taskRow = tr
+	if id, _ := props["task"].(string); id != "" {
+		if task, lerr := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMTask, ID: id}); lerr == nil && task != nil {
+			if until, ok := parseWatchTime(task.Props["expiresAt"]); ok && until.After(now) && until.Before(expiresAt) {
+				expiresAt = until
 			}
 		}
 	}
-	if taskRow != nil {
-		if tExp, ok := parseWatchTime(taskRow.Props["expiresAt"]); ok && tExp.After(now) && tExp.Before(expiresAt) {
-			expiresAt = tExp
-		}
-	}
-
-	props := map[string]any{
-		"thread":      l.threadID,
-		"rootThread":  l.rootThread(),
-		"agent":       l.ag.Identity(),
-		"server":      srvRow.ID,
-		"kind":        watchKind,
-		"remoteTask":  remoteTask,
-		"revision":    rev,
-		"state":       watchStateActive,
-		"lastSummary": "Running in background",
-		"nextCheckAt": now.Add(5 * time.Second).Format(time.RFC3339Nano),
-		"expiresAt":   expiresAt.Format(time.RFC3339Nano),
-		"attempts":    0,
-	}
-	if taskID != "" {
-		props["task"] = taskID
-	}
-	if tool.registered {
-		if envRow, lerr := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: srvRow.ID}); lerr == nil && envRow != nil && envRow.DeletedAt == nil {
-			props["environment"] = envRow.ID
-			if repo := propString(envRow, "repository"); repo != "" {
-				props["repository"] = repo
-			}
-			if base := propString(envRow, "base"); base != "" {
-				props["base"] = base
-			}
-		}
-	}
-	if g := l.githubGrant(ctx, srvRow); g != nil {
-		if props["repository"] == nil && g.Project != "" {
-			props["repository"] = g.Project
-		}
-		if props["base"] == nil && g.Base != "" {
-			props["base"] = g.Base
-		}
-	}
+	props["lastSummary"] = "Running in background"
+	props["nextCheckAt"] = watchTime(now.Add(5 * time.Second))
+	props["expiresAt"] = watchTime(expiresAt)
+	props["failures"], props["failingSince"], props["error"] = nil, nil, nil
 	if existing == nil && pendingCB != nil && pendingCB.cb != nil && pendingCB.cb.secret != "" {
 		props["callbackSecretRef"] = pendingCB.cb.secret
 	}
@@ -464,114 +475,33 @@ func (l *agentLoop) registerSandboxWatch(ctx context.Context, srvRow *erow, tool
 	return watchID, "Background watcher active; the thread will be notified automatically when this completes. Do not poll workspace_status in a loop.", nil
 }
 
-func (l *agentLoop) registerGitHubCIWatch(ctx context.Context, srvRow *erow, tool *resolvedMCPTool, args, resMap map[string]any) (string, string, string, error) {
-	mode, _ := args["on"].(string)
-	switch mode {
-	case watchModeCI, watchModeReviews, watchModeAll:
-	default:
-		mode = watchModeAll
-	}
-	includeReviews := mode != watchModeCI
-	if inc, ok := args["includeReviews"].(bool); ok {
-		includeReviews = inc
-	}
-	timeoutMin := intFrom(args["timeoutMinutes"])
-	if timeoutMin <= 0 {
-		timeoutMin = 60
-	}
-	if timeoutMin < 5 {
-		timeoutMin = 5
-	} else if timeoutMin > 240 {
-		timeoutMin = 240
-	}
-
-	snap := analyzeGitHubCISnapshot(resMap, includeReviews)
-	remoteTask, _ := args["task"].(string)
-	if remoteTask == "" {
-		remoteTask, _ = strings.CutPrefix(snap.branch, "substrate/")
-	}
-	if remoteTask == "" || snap.prNumber <= 0 {
-		return "", mode, "", nil
-	}
-	rev := intFrom(args["revision"])
-	if rev < 1 {
-		rev = 1
-	}
-
-	if snap.baseMoved {
-		return "", mode, snap.summary + ". No background watch started.", nil
-	}
-	if snap.prState != "open" || snap.prMerged || (mode == watchModeCI && snap.total > 0 && snap.pending == 0) {
-		return "", mode, "CI or pull request is already settled; no background watch started.", nil
-	}
-
-	rows, err := l.ds.liveRowsOf(ctx, vocabulary.KindLLMWatch)
-	if err != nil {
-		return "", mode, "", err
-	}
-	var existing *erow
-	threadActive, repoActive := 0, 0
-	for _, r := range rows {
-		if propString(r, "state") != watchStateActive {
-			continue
-		}
-		repoActive++
-		if propRefID(r.Props["thread"]) == l.threadID {
-			threadActive++
-			if propString(r, "kind") == watchKindGitHubCI && propString(r, "remoteTask") == remoteTask && intFrom(r.Props["prNumber"]) == snap.prNumber {
-				existing = r
-			}
-		}
-	}
-	if existing == nil && (threadActive >= maxWatchesPerThread || repoActive >= maxWatchesPerRepo) {
-		return "", mode, "Active background watch limit reached; check workspace_ci manually.", nil
-	}
-	watchID := ""
-	if existing != nil {
-		watchID = existing.ID
-	} else {
-		watchID, err = newID()
-		if err != nil {
-			return "", mode, "", err
-		}
-	}
-
-	now := nowUTC()
+// watchProps is what every watch records: whom it tells, and the worker,
+// draft and repository it is bound to. taskKey names the draft's saved task.
+func (l *agentLoop) watchProps(ctx context.Context, srvRow *erow, tool *resolvedMCPTool, kind, remoteTask, taskKey string, revision int) map[string]any {
 	props := map[string]any{
-		"thread":          l.threadID,
-		"rootThread":      l.rootThread(),
-		"agent":           l.ag.Identity(),
-		"server":          srvRow.ID,
-		"kind":            watchKindGitHubCI,
-		"remoteTask":      remoteTask,
-		"revision":        rev,
-		"prNumber":        snap.prNumber,
-		"prUrl":           snap.prURL,
-		"headSha":         snap.headSHA,
-		"includeReviews":  includeReviews,
-		"watchMode":       mode,
-		"state":           watchStateActive,
-		"lastSummary":     snap.summary,
-		"lastFingerprint": snap.fingerprint,
-		"lastChecks":      snap.checksMap(),
-		"nextCheckAt":     now.Add(30 * time.Second).Format(time.RFC3339Nano),
-		"expiresAt":       now.Add(time.Duration(timeoutMin) * time.Minute).Format(time.RFC3339Nano),
-		"attempts":        0,
+		"thread":     l.threadID,
+		"rootThread": l.rootThread(),
+		"agent":      l.ag.Identity(),
+		"server":     srvRow.ID,
+		"kind":       kind,
+		"remoteTask": remoteTask,
+		"revision":   revision,
+		"state":      watchStateActive,
+		"attempts":   0,
 	}
 	if tool.registered {
-		if scope, serr := l.workerScope(ctx, srvRow); serr == nil {
-			wid := fmt.Sprintf("%x", sha256.Sum256([]byte("workspace/"+scope)))
-			tid := fmt.Sprintf("%x", sha256.Sum256([]byte(wid+"/"+remoteTask)))
-			if tr, lerr := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMTask, ID: tid}); lerr == nil && tr != nil && tr.DeletedAt == nil {
-				props["task"] = tid
+		if scope, err := l.workerScope(ctx, srvRow); err == nil {
+			id := workerTaskID(workerWorkspaceID(scope), taskKey)
+			if task, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMTask, ID: id}); err == nil && task != nil && task.DeletedAt == nil {
+				props["task"] = id
 			}
 		}
-		if envRow, lerr := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: srvRow.ID}); lerr == nil && envRow != nil && envRow.DeletedAt == nil {
-			props["environment"] = envRow.ID
-			if repo := propString(envRow, "repository"); repo != "" {
+		if env, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: srvRow.ID}); err == nil && env != nil && env.DeletedAt == nil {
+			props["environment"] = env.ID
+			if repo := propString(env, "repository"); repo != "" {
 				props["repository"] = repo
 			}
-			if base := propString(envRow, "base"); base != "" {
+			if base := propString(env, "base"); base != "" {
 				props["base"] = base
 			}
 		}
@@ -584,11 +514,7 @@ func (l *agentLoop) registerGitHubCIWatch(ctx context.Context, srvRow *erow, too
 			props["base"] = g.Base
 		}
 	}
-
-	if err := l.ds.persistWorkspaceWatch(ctx, watchID, existing != nil, props); err != nil {
-		return "", mode, "", err
-	}
-	return watchID, mode, "GitHub CI/review watch active; this conversation will be notified automatically when status or reviews change.", nil
+	return props
 }
 
 func (ds *dataset) persistWorkspaceWatch(ctx context.Context, watchID string, update bool, props map[string]any) error {
@@ -602,61 +528,53 @@ func (ds *dataset) persistWorkspaceWatch(ctx context.Context, watchID string, up
 	})
 }
 
-func (ds *dataset) pollWorkspaceWatch(ctx context.Context, watchID string) bool {
-	if _, loaded := ds.runningWatches.LoadOrStore(watchID, struct{}{}); loaded {
-		return false
-	}
-	defer ds.runningWatches.Delete(watchID)
-
+func (ds *dataset) pollWorkspaceWatch(ctx context.Context, watchID string) {
 	row, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMWatch, ID: watchID})
 	if err != nil || row == nil || row.DeletedAt != nil || propString(row, "state") != watchStateActive {
-		return false
+		return
+	}
+	threadID, rootThread := propRefID(row.Props["thread"]), propRefID(row.Props["rootThread"])
+	thread, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: threadID})
+	if err != nil {
+		ds.svc.log.Warn("substrate: a workspace watch poll could not read its thread", "watch", row.ID, "error", err)
+		return
+	}
+	if thread == nil || thread.DeletedAt != nil {
+		ds.settleWatch(ctx, row, watchStateCanceled, "Its conversation was deleted", "", nil)
+		return
+	}
+
+	asking, cancel := context.WithTimeout(ctx, watchPollBudget)
+	defer cancel()
+	wctx, err := ds.heldBy(asking, vocabulary.KindLLMWatch, row.ID)
+	if err == nil {
+		_, err = ds.runReads(wctx)
+	}
+	switch {
+	case err == nil:
+	case errors.Is(err, errAskAgain), errors.Is(err, substrate.ErrForbidden), errors.Is(err, substrate.ErrNotPermitted), errors.Is(err, substrate.ErrAuth):
+		ds.loseWatch(ctx, row)
+		return
+	default:
+		ds.svc.log.Warn("substrate: a workspace watch poll could not read whose rules hold it", "watch", row.ID, "error", err)
+		return
 	}
 
 	kind := propString(row, "kind")
-	threadID := propRefID(row.Props["thread"])
-	rootThread := propRefID(row.Props["rootThread"])
-	remoteTask := propString(row, "remoteTask")
-	rev := intFrom(row.Props["revision"])
-	serverID := propRefID(row.Props["server"])
-
-	wctx, err := ds.heldBy(ctx, vocabulary.KindLLMWatch, row.ID)
-	if err != nil {
-		if errors.Is(err, errAskAgain) || errors.Is(err, substrate.ErrForbidden) || errors.Is(err, substrate.ErrNotPermitted) || errors.Is(err, substrate.ErrAuth) {
-			ds.settleWorkspaceWatch(ctx, row, watchStateFailed, "", "", "watch permissions or holders are no longer valid", nil, false)
-			return true
-		}
-		ds.svc.log.Warn("substrate: a workspace watch poll could not read its holders", "watch", row.ID, "error", err)
-		return false
-	}
-	if _, err := ds.runReads(wctx); err != nil {
-		if errors.Is(err, substrate.ErrForbidden) || errors.Is(err, substrate.ErrNotPermitted) || errors.Is(err, substrate.ErrAuth) {
-			ds.settleWorkspaceWatch(ctx, row, watchStateFailed, "", "", "watch permissions or holders are no longer valid", nil, false)
-			return true
-		}
-		ds.svc.log.Warn("substrate: a workspace watch poll could not read its rules", "watch", row.ID, "error", err)
-		return false
-	}
-
-	if row.Props["cancelRequested"] != true {
-		if exp, ok := parseWatchTime(row.Props["expiresAt"]); ok && !nowUTC().Before(exp) {
-			ev := map[string]any{
-				"event":    "workspaceWatchExpired",
-				"watch":    row.ID,
-				"kind":     kind,
-				"task":     remoteTask,
-				"revision": rev,
-				"summary":  propString(row, "lastSummary"),
-			}
-			ds.settleWorkspaceWatch(ctx, row, watchStateExpired, propString(row, "lastSummary"), "", "", ev, true)
-			return true
-		}
+	expires, bounded := parseWatchTime(row.Props["expiresAt"])
+	expired := bounded && !nowUTC().Before(expires)
+	if expired && row.Props["cancelRequested"] != true && kind != watchKindGitHubCI {
+		summary := propString(row, "lastSummary")
+		ev := watchEvent(row, "workspaceWatchExpired")
+		ev["summary"], ev["next"] = summary, "It has not reported back in time. "+sandboxUnknown
+		ds.settleWatch(ctx, row, watchStateExpired, summary, "", ev)
+		return
 	}
 
 	ag, err := ds.registry().ResolveAgent(propRefID(row.Props["agent"]))
 	if err != nil {
-		ds.settleWorkspaceWatch(ctx, row, watchStateFailed, "", "", "agent is no longer available", nil, false)
-		return true
+		ds.settleWatch(ctx, row, watchStateFailed, "", "agent is no longer available", nil)
+		return
 	}
 
 	envID := propRefID(row.Props["environment"])
@@ -683,86 +601,66 @@ func (ds *dataset) pollWorkspaceWatch(ctx context.Context, watchID string) bool 
 		},
 	}
 
-	if row.Props["cancelRequested"] == true {
-		return ds.handleWatchCancel(wctx, ctx, l, row, serverID, kind, remoteTask, rev)
-	}
-
-	switch kind {
-	case watchKindSandboxCheck, watchKindSandboxExec:
-		return ds.pollSandboxWatch(wctx, ctx, l, row, serverID, kind, remoteTask, rev)
-	case watchKindGitHubCI:
-		return ds.pollGitHubCIWatch(wctx, ctx, l, row, serverID, remoteTask, rev)
+	switch {
+	case row.Props["cancelRequested"] == true:
+		ds.cancelWatch(wctx, ctx, l, row)
+	case kind == watchKindSandboxCheck, kind == watchKindSandboxExec:
+		ds.pollSandboxWatch(wctx, ctx, l, row)
+	case kind == watchKindGitHubCI:
+		ds.pollPullWatch(wctx, ctx, l, row, expired)
 	default:
-		ds.settleWorkspaceWatch(ctx, row, watchStateFailed, "", "", "unknown watch kind", nil, false)
-		return true
+		ds.settleWatch(ctx, row, watchStateFailed, "", "unknown watch kind", nil)
 	}
 }
 
-func (ds *dataset) handleWatchCancel(wctx, sysCtx context.Context, l *agentLoop, row *erow, serverID, kind, remoteTask string, rev int) bool {
-	if kind == watchKindSandboxCheck || kind == watchKindSandboxExec {
-		if srvRow, cancelTool, err := l.liveMCPTool(wctx, serverID, "workspace_cancel"); err == nil {
-			_, _, _ = l.invokeRawMCPTool(wctx, srvRow, cancelTool, map[string]any{"task": remoteTask, "revision": rev})
-		}
-		if srvRow, statusTool, err := l.liveMCPTool(wctx, serverID, "workspace_status"); err == nil {
-			if rawStatus, _, ok := l.invokeRawMCPTool(wctx, srvRow, statusTool, map[string]any{}); ok && statusTool.registered {
-				_ = l.recordWorkspace(wctx, srvRow, "workspace_status", nil, rawStatus)
-			}
+func (ds *dataset) cancelWatch(wctx, sysCtx context.Context, l *agentLoop, row *erow) {
+	// Nobody waits for a pull request that is no longer to be followed.
+	if propString(row, "kind") == watchKindGitHubCI {
+		ds.settleWatch(sysCtx, row, watchStateCanceled, "Canceled", "", nil)
+		return
+	}
+	serverID, remoteTask := propRefID(row.Props["server"]), propString(row, "remoteTask")
+	if srvRow, cancelTool, err := l.liveMCPTool(wctx, serverID, "workspace_cancel"); err == nil {
+		_, _, _ = l.invokeRawMCPTool(wctx, srvRow, cancelTool, map[string]any{"task": remoteTask, "revision": intFrom(row.Props["revision"])})
+	}
+	if srvRow, statusTool, err := l.liveMCPTool(wctx, serverID, "workspace_status"); err == nil {
+		if rawStatus, _, ok := l.invokeRawMCPTool(wctx, srvRow, statusTool, map[string]any{}); ok && statusTool.registered {
+			_ = l.recordWorkspace(wctx, srvRow, "workspace_status", nil, rawStatus)
 		}
 	}
-	ev := map[string]any{
-		"event":    "workspaceWatchCanceled",
-		"watch":    row.ID,
-		"kind":     kind,
-		"task":     remoteTask,
-		"revision": rev,
-	}
-	ds.settleWorkspaceWatch(sysCtx, row, watchStateCanceled, "Canceled", "", "", ev, true)
-	return true
+	ds.settleWatch(sysCtx, row, watchStateCanceled, "Canceled", "", watchEvent(row, "workspaceWatchCanceled"))
 }
 
-func (ds *dataset) pollSandboxWatch(wctx, sysCtx context.Context, l *agentLoop, row *erow, serverID, kind, remoteTask string, rev int) bool {
-	srvRow, statusTool, err := l.liveMCPTool(wctx, serverID, "workspace_status")
+func (ds *dataset) pollSandboxWatch(wctx, sysCtx context.Context, l *agentLoop, row *erow) {
+	kind, remoteTask := propString(row, "kind"), propString(row, "remoteTask")
+	srvRow, statusTool, err := l.liveMCPTool(wctx, propRefID(row.Props["server"]), "workspace_status")
 	if err != nil {
-		ev := map[string]any{
-			"event": "workspaceWatchCompleted", "watch": row.ID, "kind": kind, "task": remoteTask, "revision": rev,
-			"state": watchStateFailed, "error": err.Error(),
-		}
-		ds.settleWorkspaceWatch(sysCtx, row, watchStateFailed, "Worker access lost", "", err.Error(), ev, true)
-		return true
+		ds.sandboxUnread(sysCtx, row, "Worker access lost", err.Error())
+		return
 	}
 	rawStatus, errOut, ok := l.invokeRawMCPTool(wctx, srvRow, statusTool, map[string]any{})
-	attempts := intFrom(row.Props["attempts"]) + 1
 	if !ok {
-		if attempts < 3 {
-			nextAt := nowUTC().Add(sandboxBackoff(attempts))
-			_ = ds.updateWatchPollState(sysCtx, row, attempts, nextAt, "Retrying workspace status", "", nil, "")
-			return true
-		}
-		ev := map[string]any{
-			"event": "workspaceWatchCompleted", "watch": row.ID, "kind": kind, "task": remoteTask, "revision": rev,
-			"state": watchStateFailed, "error": clampWatchUTF8(errOut, 512),
-		}
-		ds.settleWorkspaceWatch(sysCtx, row, watchStateFailed, "Status poll failed", "", clampWatchUTF8(errOut, 512), ev, true)
-		return true
+		ds.sandboxUnread(sysCtx, row, "Status poll failed", errOut)
+		return
 	}
+	attempts := intFrom(row.Props["attempts"]) + 1
 	statusMap, _, _ := decodeWorkspaceResult(rawStatus)
 	cp, _ := statusMap["checkpoint"].(map[string]any)
 	cpTask, _ := cp["task"].(string)
 	checkRunning, _ := statusMap["checkRunning"].(bool)
 	if checkRunning && (cpTask == "" || cpTask == remoteTask) {
-		nextAt := nowUTC().Add(sandboxBackoff(attempts))
-		summary := fmt.Sprintf("Running in background (poll %d)", attempts)
-		_ = ds.updateWatchPollState(sysCtx, row, attempts, nextAt, summary, "", nil, "")
-		return true
+		ds.writeWatch(sysCtx, row, map[string]any{
+			"attempts": attempts, "failures": nil, "failingSince": nil, "error": nil,
+			"nextCheckAt": watchTime(nowUTC().Add(sandboxBackoff(attempts))),
+			"lastSummary": fmt.Sprintf("Running in background (poll %d)", attempts),
+		}, nil)
+		return
 	}
+	// Only the same agent in the same conversation can open another draft
+	// here, so it knows that this one is over.
 	if cpTask != "" && cpTask != remoteTask {
-		msg := "workspace switched to another task"
-		ev := map[string]any{
-			"event": "workspaceWatchCompleted", "watch": row.ID, "kind": kind, "task": remoteTask, "revision": rev,
-			"state": watchStateFailed, "error": msg,
-		}
-		ds.settleWorkspaceWatch(sysCtx, row, watchStateFailed, msg, "", msg, ev, true)
-		return true
+		ds.settleWatch(sysCtx, row, watchStateCanceled, "Its draft was replaced by another", "", nil)
+		return
 	}
 
 	if statusTool.registered {
@@ -804,448 +702,129 @@ func (ds *dataset) pollSandboxWatch(wctx, sysCtx context.Context, l *agentLoop, 
 		watchState = watchStateFailed
 		summary = fmt.Sprintf("Interrupted (%s)", phase)
 	}
-	ev := map[string]any{
-		"event":     "workspaceWatchCompleted",
-		"watch":     row.ID,
-		"kind":      kind,
-		"task":      remoteTask,
-		"revision":  rev,
-		"state":     watchState,
-		"phase":     phase,
-		"output":    preview,
-		"truncated": truncated,
-	}
+	ev := watchEvent(row, "workspaceWatchCompleted")
+	ev["state"], ev["phase"], ev["output"], ev["truncated"] = watchState, phase, preview, truncated
 	if hasExit {
 		ev["exitCode"] = exitCode
 	}
 	if kind == watchKindSandboxCheck {
 		ev["verified"] = cp["verified"] == true
 	}
-	ds.settleWorkspaceWatch(sysCtx, row, watchState, summary, "", "", ev, true)
-	return true
+	ds.settleWatch(sysCtx, row, watchState, summary, "", ev)
 }
 
-func (ds *dataset) pollGitHubCIWatch(wctx, sysCtx context.Context, l *agentLoop, row *erow, serverID, remoteTask string, rev int) bool {
-	includeReviews := row.Props["includeReviews"] == true
-	watchMode := propString(row, "watchMode")
-	if watchMode == "" {
-		watchMode = watchModeAll
+// sandboxUnread keeps a watch whose worker gave no answer, and tells its
+// conversation once that has gone on for longer than a restart takes.
+func (ds *dataset) sandboxUnread(ctx context.Context, row *erow, summary, failure string) {
+	if ctx.Err() != nil {
+		return // The server is stopping. The next one polls again.
 	}
-	srvRow, ciTool, err := l.liveMCPTool(wctx, serverID, "workspace_ci")
-	if err != nil {
-		ev := map[string]any{
-			"event": "workspaceWatchEvent", "watch": row.ID, "kind": watchKindGitHubCI,
-			"task": remoteTask, "revision": rev, "reason": "access_lost", "error": err.Error(),
-		}
-		ds.settleWorkspaceWatch(sysCtx, row, watchStateFailed, "Worker or GitHub access lost", "", err.Error(), ev, true)
-		return true
+	now := nowUTC()
+	props, giveUp := watchFailure(row, now, sandboxPollFailures, sandboxPollPatience)
+	msg := clampWatchUTF8(toolErrorText(failure), 512)
+	props["attempts"], props["error"] = intFrom(row.Props["attempts"])+1, msg
+	if !giveUp {
+		props["nextCheckAt"] = watchTime(now.Add(watchRetryDelay(intFrom(props["failures"]), 5*time.Second, time.Minute)))
+		ds.writeWatch(ctx, row, props, nil)
+		return
 	}
-	rawCI, errOut, ok := l.invokeRawMCPTool(wctx, srvRow, ciTool, map[string]any{
-		"task": remoteTask, "revision": rev, "includeReviews": includeReviews,
-	})
-	attempts := intFrom(row.Props["attempts"]) + 1
-	if !ok {
-		if attempts < 4 {
-			nextAt := nowUTC().Add(githubBackoff(attempts))
-			_ = ds.updateWatchPollState(sysCtx, row, attempts, nextAt, propString(row, "lastSummary"), "", nil, "")
-			return true
-		}
-		ev := map[string]any{
-			"event": "workspaceWatchEvent", "watch": row.ID, "kind": watchKindGitHubCI,
-			"task": remoteTask, "revision": rev, "reason": "poll_failed", "error": clampWatchUTF8(errOut, 512),
-		}
-		ds.settleWorkspaceWatch(sysCtx, row, watchStateFailed, "GitHub CI poll failed", "", clampWatchUTF8(errOut, 512), ev, true)
-		return true
-	}
+	ev := watchEvent(row, "workspaceWatchCompleted")
+	ev["state"], ev["error"] = watchStateFailed, msg
+	props["state"], props["finishedAt"], props["lastSummary"] = watchStateFailed, watchTime(now), summary
+	ds.writeWatch(ctx, row, props, ev)
+}
 
-	ciMap, _, _ := decodeWorkspaceResult(rawCI)
-	snap := analyzeGitHubCISnapshot(ciMap, includeReviews)
-	prevChecks, _ := row.Props["lastChecks"].(map[string]any)
-	prevFP := propString(row, "lastFingerprint")
-	shouldWake, terminal, reason := shouldWakeGitHubWatch(watchMode, prevChecks, prevFP, snap)
-	nextAt := nowUTC().Add(githubBackoff(attempts))
+// watchFailure counts a poll that got no answer. Only failures in a row count
+// and only over a while, so an answer in between starts the count again.
+func watchFailure(row *erow, now time.Time, least int, over time.Duration) (props map[string]any, giveUp bool) {
+	n := intFrom(row.Props["failures"]) + 1
+	since, ok := parseWatchTime(row.Props["failingSince"])
+	if n == 1 || !ok {
+		since = now
+	}
+	return map[string]any{"failures": n, "failingSince": watchTime(since)}, n >= least && now.Sub(since) >= over
+}
 
-	if !shouldWake {
-		if terminal {
-			ds.settleWorkspaceWatch(sysCtx, row, watchStateCompleted, snap.summary, snap.fingerprint, "", nil, false)
-			return true
+// watchRetryDelay doubles the wait after each failure in a row, up to most.
+func watchRetryDelay(failures int, first, most time.Duration) time.Duration {
+	for range failures - 1 {
+		if first >= most {
+			break
 		}
-		_ = ds.updateWatchPollState(sysCtx, row, attempts, nextAt, snap.summary, snap.fingerprint, snap.checksMap(), snap.headSHA)
-		return true
+		first *= 2
 	}
+	return min(first, most)
+}
 
-	ev := map[string]any{
-		"event":        "workspaceWatchEvent",
-		"watch":        row.ID,
-		"kind":         watchKindGitHubCI,
-		"reason":       reason,
-		"task":         remoteTask,
-		"revision":     rev,
-		"repository":   propString(row, "repository"),
-		"prNumber":     snap.prNumber,
-		"prUrl":        snap.prURL,
-		"prState":      snap.prState,
-		"merged":       snap.prMerged,
-		"headSha":      snap.headSHA,
-		"summary":      snap.summary,
-		"passing":      snap.passing,
-		"failing":      snap.failing,
-		"pending":      snap.pending,
-		"total":        snap.total,
-		"reviewCount":  snap.reviewCount,
-		"commentCount": snap.commentCount,
+func watchEvent(row *erow, event string) map[string]any {
+	return map[string]any{
+		"event":    event,
+		"watch":    row.ID,
+		"kind":     propString(row, "kind"),
+		"task":     propString(row, "remoteTask"),
+		"revision": intFrom(row.Props["revision"]),
 	}
-	if snap.baseMoved {
-		ev["testedBase"] = snap.testedBase
-		ev["currentBase"] = snap.currentBase
-		if snap.conflict {
-			ev["conflict"] = true
-		}
-	}
-	if len(snap.failedChecks) > 0 {
-		ev["failedChecks"] = snap.failedChecks
-	}
-	if len(snap.reviewNotes) > 0 {
-		ev["recentReviews"] = snap.reviewNotes
-	}
-	if len(snap.commentNotes) > 0 {
-		ev["recentComments"] = snap.commentNotes
-	}
+}
 
-	if terminal {
-		ds.settleWorkspaceWatchWithChecks(sysCtx, row, watchStateCompleted, snap.summary, snap.fingerprint, snap.checksMap(), snap.headSHA, "", ev)
-		return true
+// loseWatch ends a watch that may no longer act for whoever asked for it, as
+// when an app's token was revoked. No run may start for them, so the row that
+// tells of it is held to nobody and waits for the person's next message.
+func (ds *dataset) loseWatch(ctx context.Context, row *erow) {
+	const lost = "whoever asked for this watch no longer has the access it needs"
+	ev := watchEvent(row, "workspaceWatchCompleted")
+	ev["state"], ev["next"] = watchStateFailed, sandboxUnknown
+	if propString(row, "kind") == watchKindGitHubCI {
+		ev = pullGone(row, "workspaceWatchEvent", propString(row, "lastSummary"))
+		ev["reason"] = pullAccessLost
 	}
+	ev["error"] = lost
+	ds.saveWatch(ctx, row, map[string]any{"state": watchStateFailed, "finishedAt": watchTime(nowUTC()), "error": lost}, ev, nil)
+}
 
-	var sysRowID string
+func (ds *dataset) settleWatch(ctx context.Context, row *erow, state, summary, failure string, ev map[string]any) {
+	props := map[string]any{"state": state, "finishedAt": watchTime(nowUTC())}
+	if summary != "" {
+		props["lastSummary"] = summary
+	}
+	if failure != "" {
+		props["error"] = failure
+	}
+	ds.writeWatch(ctx, row, props, ev)
+}
+
+// writeWatch saves what a poll of a watch found and, with an event, tells its
+// conversation in the same transaction.
+func (ds *dataset) writeWatch(ctx context.Context, row *erow, props, ev map[string]any) {
+	ds.saveWatch(ctx, row, props, ev, heldOf(row.Props[propHeldTo]))
+}
+
+// saveWatch is writeWatch with the holders of the row that tells of it. With
+// none, a run that is going on reads the row and no other starts from it.
+func (ds *dataset) saveWatch(ctx context.Context, row *erow, props, ev, held map[string]any) {
 	threadID := propRefID(row.Props["thread"])
-	if err := ds.runRecordTx(sysCtx, substrate.ActorSystem, exemptConversation, func(t *txn) error {
-		patchProps := map[string]any{
-			"attempts":        attempts,
-			"nextCheckAt":     nextAt.Format(time.RFC3339Nano),
-			"lastSummary":     snap.summary,
-			"lastFingerprint": snap.fingerprint,
-			"lastChecks":      snap.checksMap(),
-		}
-		if snap.headSHA != "" {
-			patchProps["headSha"] = snap.headSHA
-		}
-		if _, err := t.patch(eref{Kind: vocabulary.KindLLMWatch, ID: row.ID}, substrate.PatchInput{Properties: patchProps, IfVersion: &row.Version}); err != nil {
-			return err
-		}
-		id, perr := t.putThreadSystemRowID(threadID, ev, nil, heldOf(row.Props[propHeldTo]))
-		sysRowID = id
-		return perr
-	}); err == nil && sysRowID != "" {
-		ds.deliverSystemRow(threadID, sysRowID, toolJSON(ev))
-	}
-	return true
-}
-
-func (ds *dataset) updateWatchPollState(ctx context.Context, row *erow, attempts int, nextAt time.Time, summary, fp string, checks map[string]any, headSHA string) error {
-	return ds.runRecordTx(ctx, substrate.ActorSystem, exemptConversation, func(t *txn) error {
-		props := map[string]any{
-			"attempts":    attempts,
-			"nextCheckAt": nextAt.Format(time.RFC3339Nano),
-		}
-		if summary != "" {
-			props["lastSummary"] = summary
-		}
-		if fp != "" {
-			props["lastFingerprint"] = fp
-		}
-		if checks != nil {
-			props["lastChecks"] = checks
-		}
-		if headSHA != "" {
-			props["headSha"] = headSHA
-		}
-		_, err := t.patch(eref{Kind: vocabulary.KindLLMWatch, ID: row.ID}, substrate.PatchInput{Properties: props, IfVersion: &row.Version})
-		return err
-	})
-}
-
-func (ds *dataset) settleWorkspaceWatch(ctx context.Context, row *erow, state, summary, fp, errMsg string, ev map[string]any, notify bool) {
-	ds.settleWorkspaceWatchWithChecks(ctx, row, state, summary, fp, nil, "", errMsg, func() map[string]any {
-		if !notify {
-			return nil
-		}
-		return ev
-	}())
-}
-
-func (ds *dataset) settleWorkspaceWatchWithChecks(ctx context.Context, row *erow, state, summary, fp string, checks map[string]any, headSHA, errMsg string, ev map[string]any) {
-	threadID := propRefID(row.Props["thread"])
-	var sysRowID string
+	var told string
 	err := ds.runRecordTx(ctx, substrate.ActorSystem, exemptConversation, func(t *txn) error {
-		props := map[string]any{
-			"state":      state,
-			"finishedAt": nowUTC().Format(time.RFC3339Nano),
-		}
-		if summary != "" {
-			props["lastSummary"] = summary
-		}
-		if fp != "" {
-			props["lastFingerprint"] = fp
-		}
-		if checks != nil {
-			props["lastChecks"] = checks
-		}
-		if headSHA != "" {
-			props["headSha"] = headSHA
-		}
-		if errMsg != "" {
-			props["error"] = errMsg
-		}
 		if _, err := t.patch(eref{Kind: vocabulary.KindLLMWatch, ID: row.ID}, substrate.PatchInput{Properties: props, IfVersion: &row.Version}); err != nil {
 			return err
 		}
-		if ev != nil {
-			id, perr := t.putThreadSystemRowID(threadID, ev, nil, heldOf(row.Props[propHeldTo]))
-			if perr != nil {
-				return perr
-			}
-			sysRowID = id
+		if ev == nil {
+			return nil
 		}
-		return nil
+		id, err := t.putThreadSystemRowID(threadID, ev, nil, held)
+		told = id
+		return err
 	})
-	if errors.Is(err, substrate.ErrConflict) {
-		// A newer poll, cancellation or re-registration superseded this callback.
-		return
+	switch {
+	case errors.Is(err, substrate.ErrConflict):
+		// A newer poll, cancellation or registration superseded this one.
+	case err != nil:
+		ds.svc.log.Warn("substrate: a workspace watch was not saved", "watch", row.ID, "error", err)
+	case told == "":
+	case held == nil:
+		ds.postToRun(threadID, told, toolJSON(ev))
+	default:
+		ds.deliverSystemRow(threadID, told, toolJSON(ev))
 	}
-	if err != nil {
-		ds.svc.log.Warn("substrate: settle workspace watch failed", "watch", row.ID, "error", err)
-		return
-	}
-	if ev != nil && sysRowID != "" {
-		ds.deliverSystemRow(threadID, sysRowID, toolJSON(ev))
-	}
-}
-
-type githubCISnapshot struct {
-	prNumber      int
-	prURL         string
-	prState       string
-	prMerged      bool
-	branch        string
-	headSHA       string
-	baseMoved     bool
-	testedBase    string
-	currentBase   string
-	conflict      bool
-	passing       int
-	failing       int
-	pending       int
-	total         int
-	reviewCount   int
-	commentCount  int
-	ciDigest      string
-	reviewsDigest string
-	fingerprint   string
-	summary       string
-	failedChecks  []string
-	reviewNotes   []string
-	commentNotes  []string
-}
-
-func (s githubCISnapshot) checksMap() map[string]any {
-	return map[string]any{
-		"passing":       s.passing,
-		"failing":       s.failing,
-		"pending":       s.pending,
-		"total":         s.total,
-		"prState":       s.prState,
-		"merged":        s.prMerged,
-		"headSha":       s.headSHA,
-		"reviewCount":   s.reviewCount,
-		"commentCount":  s.commentCount,
-		"ciDigest":      s.ciDigest,
-		"reviewsDigest": s.reviewsDigest,
-	}
-}
-
-func analyzeGitHubCISnapshot(ci map[string]any, includeReviews bool) githubCISnapshot {
-	var snap githubCISnapshot
-	pr, _ := ci["pullRequest"].(map[string]any)
-	snap.prNumber = intFrom(pr["number"])
-	snap.prURL, _ = pr["url"].(string)
-	snap.prState, _ = pr["state"].(string)
-	snap.prMerged = pr["merged"] == true
-	snap.branch, _ = pr["branch"].(string)
-	snap.headSHA, _ = pr["commit"].(string)
-	snap.baseMoved = ci["baseMoved"] == true
-	snap.conflict = ci["conflict"] == true
-	snap.testedBase, _ = ci["testedBase"].(string)
-	snap.currentBase, _ = ci["currentBase"].(string)
-
-	var ciItems []string
-	checks, _ := ci["checks"].([]any)
-	for _, cv := range checks {
-		c, _ := cv.(map[string]any)
-		name, _ := c["name"].(string)
-		status, _ := c["status"].(string)
-		concl, _ := c["conclusion"].(string)
-		ciItems = append(ciItems, fmt.Sprintf("check:%s:%s:%s", name, status, concl))
-		switch {
-		case status != "completed":
-			snap.pending++
-		case concl == "failure" || concl == "timed_out" || concl == "cancel"+"led" || concl == "canceled" || concl == "action_required" || concl == "stale" || concl == "startup_failure":
-			snap.failing++
-			label := name
-			if out, _ := c["output"].(map[string]any); out != nil {
-				if title, _ := out["title"].(string); title != "" {
-					label += ": " + clampWatchUTF8(title, 120)
-				}
-			}
-			snap.failedChecks = append(snap.failedChecks, label)
-		default:
-			snap.passing++
-		}
-	}
-	if statusObj, _ := ci["status"].(map[string]any); statusObj != nil {
-		statuses, _ := statusObj["statuses"].([]any)
-		for _, sv := range statuses {
-			st, _ := sv.(map[string]any)
-			cName, _ := st["context"].(string)
-			cState, _ := st["state"].(string)
-			ciItems = append(ciItems, fmt.Sprintf("status:%s:%s", cName, cState))
-			switch cState {
-			case "pending":
-				snap.pending++
-			case "failure", "error":
-				snap.failing++
-				snap.failedChecks = append(snap.failedChecks, cName+": "+cState)
-			case "success":
-				snap.passing++
-			}
-		}
-	}
-	// Never announce a green PR based on the first page of checks.
-	if missing := intFrom(ci["total"]) - len(checks); missing > 0 {
-		snap.pending += missing
-	} else if ci["partial"] == true {
-		snap.pending++
-	}
-	snap.total = snap.passing + snap.failing + snap.pending
-	if snap.baseMoved {
-		ciItems = append(ciItems, "base:"+snap.currentBase+":"+strconv.FormatBool(snap.conflict))
-	}
-	sort.Strings(ciItems)
-	ciSum := sha256.Sum256([]byte(snap.prState + "|" + strconv.FormatBool(snap.prMerged) + "|" + snap.headSHA + "|" + strings.Join(ciItems, "\n")))
-	snap.ciDigest = hex.EncodeToString(ciSum[:])
-
-	var reviewItems []string
-	if includeReviews {
-		reviews, _ := ci["reviews"].([]any)
-		snap.reviewCount = len(reviews)
-		for _, rv := range reviews {
-			r, _ := rv.(map[string]any)
-			author, _ := r["author"].(string)
-			state, _ := r["state"].(string)
-			body, _ := r["body"].(string)
-			subAt, _ := r["submittedAt"].(string)
-			reviewItems = append(reviewItems, fmt.Sprintf("rev:%d:%s:%s:%s:%s", intFrom(r["id"]), author, state, subAt, body))
-			snap.reviewNotes = append(snap.reviewNotes, fmt.Sprintf("%s (%s): %s", author, state, clampWatchUTF8(body, 160)))
-		}
-		reviewComments, _ := ci["reviewComments"].([]any)
-		issueComments, _ := ci["comments"].([]any)
-		snap.commentCount = len(reviewComments) + len(issueComments)
-		for _, rcv := range reviewComments {
-			rc, _ := rcv.(map[string]any)
-			author, _ := rc["author"].(string)
-			path, _ := rc["path"].(string)
-			line := intFrom(rc["line"])
-			body, _ := rc["body"].(string)
-			upd, _ := rc["updatedAt"].(string)
-			if upd == "" {
-				upd, _ = rc["createdAt"].(string)
-			}
-			reviewItems = append(reviewItems, fmt.Sprintf("rc:%d:%s:%s:%d:%s:%s", intFrom(rc["id"]), author, path, line, upd, body))
-			snap.commentNotes = append(snap.commentNotes, fmt.Sprintf("%s on %s:%d: %s", author, path, line, clampWatchUTF8(body, 160)))
-		}
-		for _, icv := range issueComments {
-			ic, _ := icv.(map[string]any)
-			author, _ := ic["author"].(string)
-			body, _ := ic["body"].(string)
-			upd, _ := ic["updatedAt"].(string)
-			if upd == "" {
-				upd, _ = ic["createdAt"].(string)
-			}
-			reviewItems = append(reviewItems, fmt.Sprintf("ic:%d:%s:%s:%s", intFrom(ic["id"]), author, upd, body))
-			snap.commentNotes = append(snap.commentNotes, fmt.Sprintf("%s: %s", author, clampWatchUTF8(body, 160)))
-		}
-	}
-	sort.Strings(reviewItems)
-	revSum := sha256.Sum256([]byte(strings.Join(reviewItems, "\n")))
-	snap.reviewsDigest = hex.EncodeToString(revSum[:])
-	if len(snap.reviewNotes) > 5 {
-		snap.reviewNotes = snap.reviewNotes[len(snap.reviewNotes)-5:]
-	}
-	if len(snap.commentNotes) > 5 {
-		snap.commentNotes = snap.commentNotes[len(snap.commentNotes)-5:]
-	}
-
-	fpSum := sha256.Sum256([]byte(snap.ciDigest + "|" + snap.reviewsDigest))
-	snap.fingerprint = hex.EncodeToString(fpSum[:])
-	snap.summary = fmt.Sprintf("PR #%d %s · %d/%d checks passing", snap.prNumber, snap.prState, snap.passing, snap.total)
-	if snap.prMerged {
-		snap.summary = fmt.Sprintf("PR #%d merged · %d/%d checks passing", snap.prNumber, snap.passing, snap.total)
-	}
-	if snap.failing > 0 {
-		snap.summary += fmt.Sprintf(" · %d failing", snap.failing)
-	}
-	if snap.pending > 0 {
-		snap.summary += fmt.Sprintf(" · %d pending", snap.pending)
-	}
-	if snap.baseMoved {
-		snap.summary += " · base changed"
-		if snap.conflict {
-			snap.summary += " · merge conflict"
-		}
-		snap.summary += " · retest and get fresh approval before publishing"
-	}
-	if snap.reviewCount+snap.commentCount > 0 {
-		snap.summary += fmt.Sprintf(" · %d reviews/%d comments", snap.reviewCount, snap.commentCount)
-	}
-	return snap
-}
-
-func shouldWakeGitHubWatch(mode string, prev map[string]any, prevFP string, cur githubCISnapshot) (wake, terminal bool, reason string) {
-	if cur.prState != "open" || cur.prMerged {
-		if cur.prMerged {
-			return true, true, "pr_merged"
-		}
-		return true, true, "pr_closed"
-	}
-	if cur.baseMoved {
-		if cur.conflict {
-			return true, true, "pr_conflict"
-		}
-		return true, true, "base_changed"
-	}
-	if mode == watchModeCI && cur.total > 0 && cur.pending == 0 {
-		terminal = true
-	}
-	if prevFP == cur.fingerprint {
-		return false, terminal, ""
-	}
-	prevFailing := intFrom(prev["failing"])
-	prevPending := intFrom(prev["pending"])
-	prevTotal := intFrom(prev["total"])
-	prevCIDigest, _ := prev["ciDigest"].(string)
-	prevRevDigest, _ := prev["reviewsDigest"].(string)
-
-	ciChanged := cur.ciDigest != prevCIDigest
-	if cur.failing > 0 && (cur.failing > prevFailing || ciChanged) && mode != watchModeReviews {
-		return true, terminal, "ci_failed"
-	}
-	if cur.total > 0 && cur.pending == 0 && cur.failing == 0 && (prevPending > 0 || prevTotal == 0 || prevFailing > 0 || ciChanged) && mode != watchModeReviews {
-		return true, terminal, "ci_passed"
-	}
-	if mode != watchModeCI && (cur.reviewsDigest != prevRevDigest || cur.reviewCount > intFrom(prev["reviewCount"]) || cur.commentCount > intFrom(prev["commentCount"])) {
-		return true, terminal, "review_activity"
-	}
-	return false, terminal, ""
 }
 
 func decodeWorkspaceResult(raw string) (body, root map[string]any, wrapped bool) {
@@ -1265,6 +844,8 @@ func encodeWorkspaceResult(body, root map[string]any, wrapped bool) string {
 	}
 	return toolJSON(body)
 }
+
+func watchTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
 func parseWatchTime(v any) (time.Time, bool) {
 	s, _ := v.(string)
@@ -1286,17 +867,6 @@ func sandboxBackoff(attempts int) time.Duration {
 		return 10 * time.Second
 	default:
 		return 15 * time.Second
-	}
-}
-
-func githubBackoff(attempts int) time.Duration {
-	switch {
-	case attempts <= 4:
-		return 30 * time.Second
-	case attempts <= 12:
-		return 60 * time.Second
-	default:
-		return 120 * time.Second
 	}
 }
 

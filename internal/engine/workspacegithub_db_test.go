@@ -6,6 +6,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -388,13 +389,17 @@ func TestWithWorkspaceGitHubRootAndFinishUpdateDeltaConfirm(t *testing.T) {
 			b, _ := json.Marshal(v)
 			return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(b)), Request: r}, nil
 		}
+		pull := map[string]any{
+			"number": 88, "state": "open",
+			"base": map[string]any{"ref": "main", "sha": baseSHA, "repo": map[string]string{"full_name": "org/project"}},
+			"head": map[string]any{"ref": "substrate/" + taskID, "sha": branchHead, "repo": map[string]string{"full_name": "org/project"}},
+		}
 		switch key {
 		case "GET /pulls":
-			return reply(200, []map[string]any{{
-				"number": 88, "state": "open",
-				"base": map[string]any{"ref": "main", "sha": baseSHA, "repo": map[string]string{"full_name": "org/project"}},
-				"head": map[string]any{"ref": "substrate/" + taskID, "sha": branchHead, "repo": map[string]string{"full_name": "org/project"}},
-			}})
+			return reply(200, []map[string]any{pull})
+		case "GET /pulls/88":
+			pull["comments"], pull["review_comments"] = 1, 1
+			return reply(200, pull)
 		case "GET /git/ref/heads/main":
 			return reply(200, map[string]any{"ref": "refs/heads/main", "object": map[string]string{"type": "commit", "sha": baseSHA}})
 		case "GET /compare/" + baseSHA + "..." + head1, "GET /compare/" + baseSHA + "..." + head2:
@@ -437,9 +442,13 @@ func TestWithWorkspaceGitHubRootAndFinishUpdateDeltaConfirm(t *testing.T) {
 	})
 
 	var confirmedCommits []string
+	refuses := false
 	worker := mcp.NewToolServer("worker", "1", []mcp.Tool{{
 		Name: "workspace_confirm", Input: map[string]any{"type": "object"},
 		Run: func(_ context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
+			if refuses {
+				return nil, errors.New("busy")
+			}
 			var in struct {
 				Task        string                  `json:"task"`
 				Revision    int                     `json:"revision"`
@@ -478,6 +487,11 @@ func TestWithWorkspaceGitHubRootAndFinishUpdateDeltaConfirm(t *testing.T) {
 	if !strings.Contains(pubOut, `"expiresAt":"2031-06-13T11:00:00Z"`) {
 		t.Fatalf("publication lost the draft's new deadline: %s", pubOut)
 	}
+	// Once the worker has confirmed, a watch may read GitHub without it.
+	const confirmed = `"publishedBase":"` + baseSHA + `"`
+	if !strings.Contains(pubOut, confirmed) {
+		t.Fatalf("a confirmed publication does not name its base: %s", pubOut)
+	}
 
 	ciTool := &resolvedMCPTool{remoteName: "workspace_ci"}
 	ciArgs := map[string]any{"_scope": "scope", "task": taskID, "revision": 4}
@@ -485,6 +499,20 @@ func TestWithWorkspaceGitHubRootAndFinishUpdateDeltaConfirm(t *testing.T) {
 	if err != nil || !strings.Contains(ciOut, `"LGTM"`) || reviewFetch.Load() != 1 || commentFetch.Load() != 1 || issueFetch.Load() != 1 || statusFetch.Load() != 1 {
 		t.Fatalf("finishWorkspace ci includeReviews = %q, err=%v", ciOut, err)
 	}
+	pending := toolJSON(map[string]any{"task": taskID, "sha": baseSHA, "githubDelta": delta, "expectedHead": head1})
+	published := toolJSON(map[string]any{"task": taskID, "sha": baseSHA, "expectedHead": head2})
+	for _, c := range []struct {
+		answer  string
+		refuses bool
+		want    bool
+	}{{pending, false, true}, {pending, true, false}, {published, true, true}} {
+		refuses = c.refuses
+		got, err := l.finishWorkspace(ctx, mcpClient, server, ciTool, ciArgs, c.answer)
+		if err != nil || strings.Contains(got, confirmed) != c.want {
+			t.Fatalf("refuses %t: base named = %t, want %t: %s, %v", c.refuses, !c.want, c.want, got, err)
+		}
+	}
+	refuses, confirmedCommits = false, confirmedCommits[:2]
 	// A conflicting tree on a valid task branch cannot reconcile the
 	// interrupted submission. It must leave the worker frozen.
 	delta.Changed["app.txt"] = agentgithub.File{Data: []byte("different content")}

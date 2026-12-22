@@ -7,8 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,11 +72,47 @@ func signWatchBody(secret string, ts int64, body []byte) (string, string) {
 
 func makeWatchDue(t *testing.T, ds *dataset, watchID string) {
 	t.Helper()
-	row := watchRow(t, ds, watchID)
-	attempts := intFrom(row.Props["attempts"])
-	if err := ds.updateWatchPollState(t.Context(), row, attempts, time.Now().UTC().Add(-time.Minute), "", "", nil, ""); err != nil {
+	if err := ds.persistWorkspaceWatch(t.Context(), watchID, true, map[string]any{"nextCheckAt": watchTime(time.Now().Add(-time.Minute))}); err != nil {
 		t.Fatalf("makeWatchDue(%s): %v", watchID, err)
 	}
+}
+
+// pollWatches runs one pass, which has this many polls to start, and waits for
+// them.
+func pollWatches(t *testing.T, ds *dataset, want int) {
+	t.Helper()
+	if n, err := ds.ProcessWorkspaceWatches(t.Context()); err != nil || n != want {
+		t.Fatalf("the pass started %d polls, %v, want %d", n, err, want)
+	}
+	waitFor(t, "the watch polls", func() bool {
+		idle := true
+		ds.runningWatches.Range(func(_, _ any) bool {
+			idle = false
+			return false
+		})
+		return idle
+	})
+}
+
+// pollWatch polls one watch now.
+func pollWatch(t *testing.T, ds *dataset, watchID string) *erow {
+	t.Helper()
+	makeWatchDue(t, ds, watchID)
+	pollWatches(t, ds, 1)
+	return watchRow(t, ds, watchID)
+}
+
+// watchEventsOf is what the watches told a conversation, oldest first.
+func watchEventsOf(t *testing.T, ds *dataset, threadID string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, m := range systemMessagesOf(t, ds, threadID) {
+		content, _ := m["content"].(string)
+		if ev, _, _ := decodeWorkspaceResult(content); ev["watch"] != nil {
+			out = append(out, ev)
+		}
+	}
+	return out
 }
 
 func TestWorkspaceWatchSandboxBackgroundAndCallback(t *testing.T) {
@@ -280,6 +314,9 @@ func TestWorkspaceWatchGitHubCICoalescingAndReviews(t *testing.T) {
 				if _, hasWatch := a["watch"]; hasWatch {
 					t.Error("engine leaked watch param onto wire workspace_ci")
 				}
+				if a["includeReviews"] != true {
+					t.Error("a watch on everything left out the reviews")
+				}
 				mu.Lock()
 				defer mu.Unlock()
 				ciPolls++
@@ -331,10 +368,7 @@ func TestWorkspaceWatchGitHubCICoalescingAndReviews(t *testing.T) {
 	initialSysCount := len(systemMessagesOf(t, ds, res.Thread))
 
 	// Poll 1: unchanged status -> must coalesce with ZERO new wakeups.
-	makeWatchDue(t, ds, w.ID)
-	if n, err := ds.ProcessWorkspaceWatches(ctx); err != nil || n != 1 {
-		t.Fatalf("ProcessWorkspaceWatches coalesced poll = (%d, %v)", n, err)
-	}
+	pollWatch(t, ds, w.ID)
 	if got := len(systemMessagesOf(t, ds, res.Thread)); got != initialSysCount {
 		t.Fatalf("unchanged poll created %d spurious system messages", got-initialSysCount)
 	}
@@ -342,16 +376,14 @@ func TestWorkspaceWatchGitHubCICoalescingAndReviews(t *testing.T) {
 		t.Fatal("watch settled prematurely on unchanged poll")
 	}
 
-	// Poll 2: new review comment while CI still running -> wakes thread with review_activity and stays active.
+	// Polls 2 and 3: a new comment while CI still runs, and nothing after it -> wakes thread with review_activity and stays active.
 	mu.Lock()
 	comments = []any{
 		map[string]any{"id": 55, "author": "alice", "body": "Please add a unit test.", "updatedAt": "2026-12-16T00:10:00Z"},
 	}
 	mu.Unlock()
-	makeWatchDue(t, ds, w.ID)
-	if n, err := ds.ProcessWorkspaceWatches(ctx); err != nil || n != 1 {
-		t.Fatalf("ProcessWorkspaceWatches review poll = (%d, %v)", n, err)
-	}
+	pollWatch(t, ds, w.ID)
+	pollWatch(t, ds, w.ID)
 	waitFor(t, "review activity wakeup", func() bool {
 		for _, m := range systemMessagesOf(t, ds, res.Thread) {
 			if c, _ := m["content"].(string); strings.Contains(c, `"reason":"review_activity"`) {
@@ -365,17 +397,14 @@ func TestWorkspaceWatchGitHubCICoalescingAndReviews(t *testing.T) {
 	}
 
 	stale := watchRow(t, ds, w.ID)
-	// Poll 3: CI passes & PR merges -> settles watch completed with reason pr_merged.
+	// Poll 4: CI passes & PR merges -> settles watch completed with reason pr_merged.
 	mu.Lock()
 	checkStatus = "completed"
 	concl = "success"
 	prState = "closed"
 	prMerged = true
 	mu.Unlock()
-	makeWatchDue(t, ds, w.ID)
-	if n, err := ds.ProcessWorkspaceWatches(ctx); err != nil || n != 1 {
-		t.Fatalf("ProcessWorkspaceWatches merge poll = (%d, %v)", n, err)
-	}
+	pollWatch(t, ds, w.ID)
 	waitFor(t, "pr merged settles watch", func() bool {
 		return propString(watchRow(t, ds, w.ID), "state") == watchStateCompleted
 	})
@@ -388,7 +417,7 @@ func TestWorkspaceWatchGitHubCICoalescingAndReviews(t *testing.T) {
 		return false
 	})
 	before := len(systemMessagesOf(t, ds, res.Thread))
-	ds.settleWorkspaceWatch(ctx, stale, watchStateFailed, "", "", "stale callback", map[string]any{"event": "workspaceWatchFailed"}, true)
+	ds.settleWatch(ctx, stale, watchStateFailed, "", "stale callback", map[string]any{"event": "workspaceWatchFailed"})
 	if propString(watchRow(t, ds, w.ID), "state") != watchStateCompleted || len(systemMessagesOf(t, ds, res.Thread)) != before {
 		t.Fatal("a stale callback replaced the completed watch or woke the thread twice")
 	}
@@ -510,7 +539,7 @@ func TestWorkspaceWatchCancelRevocationAndRestart(t *testing.T) {
 		return propString(watchRow(t, ds, w2ID), "state") == watchStateCanceled
 	})
 
-	// Revoked holder token settles active watch failed without calling sandbox or waking the thread.
+	// Revoked holder token settles active watch failed without calling sandbox or starting a run.
 	tokInfo, _, err := ds.MintToken(t.Context(), substrate.MintTokenInput{
 		Label:      "App Runner",
 		ClientID:   "https://app.example/client.json",
@@ -552,25 +581,21 @@ func TestWorkspaceWatchCancelRevocationAndRestart(t *testing.T) {
 	if _, err := ds.Delete(ctx, substrate.ActorPerson, kindToken, tokInfo.ID, substrate.DeleteInput{}); err != nil {
 		t.Fatalf("delete token: %v", err)
 	}
-	makeWatchDue(t, ds, w3ID)
-	pollsBefore := sandboxPolls.Load()
+	pollsBefore, callsBefore := sandboxPolls.Load(), len(fake.requestsOf("mcp"))
 	sysBefore := len(systemMessagesOf(t, ds, res3.Thread))
 
-	if n, err := ds.ProcessWorkspaceWatches(ctx); err != nil || n == 0 {
-		t.Fatalf("ProcessWorkspaceWatches after revocation = (%d, %v)", n, err)
-	}
-	w3 := watchRow(t, ds, w3ID)
+	w3 := pollWatch(t, ds, w3ID)
 	if propString(w3, "state") != watchStateFailed {
 		t.Fatalf("expected failed after holder token revocation, got %q", propString(w3, "state"))
 	}
 	if sandboxPolls.Load() != pollsBefore {
 		t.Fatal("sandbox status was polled even though holder token was revoked")
 	}
-	if gotSys := len(systemMessagesOf(t, ds, res3.Thread)); gotSys != sysBefore {
-		t.Fatalf("revoked watch emitted unexpected wakeup messages: %d -> %d", sysBefore, gotSys)
+	// The person reads what became of it with their next message.
+	if _, held := reportRow(t, ds, res3.Thread, "workspaceWatchCompleted"); held != nil || len(systemMessagesOf(t, ds, res3.Thread)) != sysBefore+1 {
+		t.Fatalf("the notice is held to %v, %d rows after %d", held, len(systemMessagesOf(t, ds, res3.Thread)), sysBefore)
 	}
-	if !slices.Contains([]string{watchStateFailed}, propString(w3, "state")) {
-		t.Fatal("unexpected state")
+	if n, err := ds.SweepResolutions(ctx); err != nil || n != 0 || len(fake.requestsOf("mcp")) != callsBefore {
+		t.Fatalf("a revoked watch started a run: the sweep resumed %d, %v, %d calls after %d", n, err, len(fake.requestsOf("mcp")), callsBefore)
 	}
-	_ = fmt.Sprintf("verified %s", w3ID)
 }

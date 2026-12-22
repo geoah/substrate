@@ -49,11 +49,13 @@ import {
 import { tableDateTime, shortDateTime } from "@/lib/format"
 import { mcpServerDetails, type MCPServerDetails } from "@/lib/mcp-providers"
 import {
+  followsPull,
   liveWorkspace,
   sandboxAction,
   taskStatus,
   watchKindLabel,
   watchStatus,
+  watchTrouble,
 } from "@/lib/sandbox"
 import { refId } from "@/lib/tools"
 import { extractPullRequestLink, safeHttpsUrl } from "@/lib/workspace-diff"
@@ -420,6 +422,7 @@ function ActiveWatches({
   const client = useQueryClient()
   const [cancelingId, setCancelingId] = useState<string | null>(null)
   const [cancelError, setCancelError] = useState<string | null>(null)
+  const now = useNow(30000)
   const query = useQuery(activeWatchesQueryOptions(enabled))
 
   if (!enabled) return null
@@ -447,11 +450,11 @@ function ActiveWatches({
       <SectionHead
         id="sandbox-watches"
         title="Active watches"
-        hint="Background sandbox work and pull request checks"
+        hint="Work in the background of a sandbox, and pull requests followed until they are merged or closed"
       />
       {cancelError && (
         <Callout tone="bad" size="compact" className="mb-3">
-          Couldn’t cancel watch: {cancelError}
+          Couldn’t stop it: {cancelError}
         </Callout>
       )}
       <ul className={list}>
@@ -469,7 +472,10 @@ function ActiveWatches({
             p.prNumber > 0
               ? p.prNumber
               : null
-          const summary = typeof p.lastSummary === "string" ? p.lastSummary : ""
+          const summary =
+            watchTrouble(watch, now) ??
+            (typeof p.lastSummary === "string" ? p.lastSummary : "")
+          const stop = followsPull(watch) ? "Stop following" : "Cancel"
           const thread = refId(p.rootThread) ?? refId(p.thread)
           const busy = cancelingId === watch.id || cancelRequested
           return (
@@ -509,7 +515,7 @@ function ActiveWatches({
                   onClick={() => void cancelWatch(watch)}
                 >
                   {cancelingId === watch.id && <Spinner className="size-3" />}
-                  {cancelRequested ? "Canceling…" : "Cancel"}
+                  {cancelRequested ? "Stopping…" : stop}
                 </Button>
                 <ChatLink thread={thread} />
               </div>

@@ -363,6 +363,21 @@ it("expands an inline approval card on Review & decide and manages active watche
               },
               updatedAt: "2026-12-13T13:45:00Z",
             },
+            {
+              id: "w2",
+              version: 2,
+              properties: {
+                kind: "sandboxcheck",
+                state: "active",
+                agent,
+                server,
+                rootThread: thread,
+                lastSummary: "Running in background",
+                failures: 4,
+                failingSince: new Date(Date.now() - 180_000).toISOString(),
+              },
+              updatedAt: "2026-12-13T13:45:00Z",
+            },
           ],
           head: 1,
         })
@@ -391,7 +406,7 @@ it("expands an inline approval card on Review & decide and manages active watche
   const watchesRegion = within(
     screen.getByRole("region", { name: "Active watches" })
   )
-  expect(watchesRegion.getByText("Pull request CI")).toBeTruthy()
+  expect(watchesRegion.getByText("Pull request")).toBeTruthy()
   expect(watchesRegion.getByText("Waiting on build")).toBeTruthy()
   expect(
     watchesRegion
@@ -401,7 +416,15 @@ it("expands an inline approval card on Review & decide and manages active watche
   expect(
     watchesRegion.getByRole("link", { name: /PR #42/ }).getAttribute("href")
   ).toBe("https://github.com/acme/widgets/pull/42")
-  fireEvent.click(watchesRegion.getByRole("button", { name: "Cancel" }))
+  // A summary from before the sandbox stopped answering would mislead.
+  expect(watchesRegion.queryByText("Running in background")).toBeNull()
+  expect(
+    watchesRegion.getByText(
+      "No answer from the sandbox for 3 min. It tries again by itself."
+    )
+  ).toBeTruthy()
+  expect(watchesRegion.getByRole("button", { name: "Cancel" })).toBeTruthy()
+  fireEvent.click(watchesRegion.getByRole("button", { name: "Stop following" }))
   await vi.waitFor(() =>
     expect(calls.some((c) => c.method === "PATCH")).toBe(true)
   )

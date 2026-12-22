@@ -270,6 +270,36 @@ describe("the transcript", () => {
     expect(screen.queryByText(/Do the open steps/)).toBeNull()
   })
 
+  it("tells news of a pull request as a sentence that links it", () => {
+    render(
+      <Transcript
+        agentId="substrate.reamde.dev/assistant/moss"
+        turns={[
+          turn({
+            key: "s5",
+            role: "system",
+            content: JSON.stringify({
+              event: "workspaceWatchEvent",
+              kind: "githubci",
+              reason: "pr_merged",
+              prNumber: 12,
+              prUrl: "https://github.com/org/project/pull/12",
+              next: "Finish the plan.",
+            }),
+          }),
+        ]}
+      />
+    )
+    const link = screen.getByRole("link", { name: /PR #12/ })
+    expect(link.getAttribute("href")).toBe(
+      "https://github.com/org/project/pull/12"
+    )
+    expect(link.closest("[data-slot=watch]")?.textContent).toMatch(
+      /^PR #12.* was merged$/
+    )
+    expect(screen.queryByText(/Finish the plan|workspaceWatchEvent/)).toBeNull()
+  })
+
   it("says a decision in words", () => {
     render(
       <Transcript

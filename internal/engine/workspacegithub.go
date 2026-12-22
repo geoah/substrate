@@ -208,6 +208,7 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, mcpClient *mcp.Client, 
 					// A CI read may repair a lost publish receipt only for
 					// the worker's frozen patch. Legacy CI responses remain
 					// readable but cannot unlock a pending publication.
+					confirmed := false
 					if d := response.Delta; d != nil {
 						if d.Task != response.Task || d.SHA != response.SHA || d.Revision != intFrom(args["revision"]) || d.BaseUpdate != nil && d.BaseUpdate.Number != pr.Number {
 							return "", errors.New("publication receipt does not match the requested revision")
@@ -215,12 +216,17 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, mcpClient *mcp.Client, 
 						if e := client.VerifyPublishedDelta(ctx, g.Directory, *d, response.ExpectedHead, pr.Commit); e != nil {
 							return "", e
 						}
-						confirmWorkspace(ctx, mcpClient, args, pr)
+						_, confirmed = confirmWorkspace(ctx, mcpClient, args, pr)
 					} else if response.ExpectedHead != "" {
 						if response.ExpectedHead != pr.Commit {
 							return "", errors.New("pull request head changed outside the workspace")
 						}
 						confirmWorkspace(ctx, mcpClient, args, pr)
+						confirmed = true
+					}
+					// What a watch reads GitHub with from here on.
+					if confirmed {
+						m["publishedBase"] = response.SHA
 					}
 				}
 			}
@@ -237,8 +243,10 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, mcpClient *mcp.Client, 
 		review, _ := args["review"].(string)
 		title, _ := args["title"].(string)
 		body, _ := args["body"].(string)
+		var base string
 		if response.Delta != nil {
 			delta := *response.Delta
+			base = delta.SHA
 			if delta.Task != args["task"] || delta.Revision != intFrom(args["revision"]) {
 				return "", errors.New("proposal does not match approved task")
 			}
@@ -249,6 +257,7 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, mcpClient *mcp.Client, 
 			}
 		} else {
 			patch := *response.Proposal
+			base = patch.SHA
 			if patch.Task != args["task"] || patch.Revision != intFrom(args["revision"]) {
 				return "", errors.New("proposal does not match approved task")
 			}
@@ -257,11 +266,17 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, mcpClient *mcp.Client, 
 		if err == nil {
 			if pr, ok := result.(agentgithub.PullRequest); ok {
 				// A confirmed publication renews the draft. The answer
-				// carries the new deadline into the task's record.
+				// carries the new deadline into the task's record, and the
+				// base a watch reads GitHub with.
+				until, confirmed := confirmWorkspace(ctx, mcpClient, args, pr)
+				if !confirmed {
+					base = ""
+				}
 				result = struct {
 					agentgithub.PullRequest
-					ExpiresAt string `json:"expiresAt,omitempty"`
-				}{pr, confirmWorkspace(ctx, mcpClient, args, pr)}
+					ExpiresAt     string `json:"expiresAt,omitempty"`
+					PublishedBase string `json:"publishedBase,omitempty"`
+				}{pr, until, base}
 			}
 		}
 	}
@@ -271,11 +286,12 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, mcpClient *mcp.Client, 
 	return toolJSON(result), nil
 }
 
-// confirmWorkspace tells the worker its publication landed, and answers when
-// the draft now expires, or "" when the worker does not say.
-func confirmWorkspace(ctx context.Context, mcpClient *mcp.Client, args map[string]any, pr agentgithub.PullRequest) string {
+// confirmWorkspace tells the worker its publication landed. It answers when
+// the draft now expires, or "" when the worker does not say, and whether the
+// worker took the confirmation.
+func confirmWorkspace(ctx context.Context, mcpClient *mcp.Client, args map[string]any, pr agentgithub.PullRequest) (expiresAt string, ok bool) {
 	if mcpClient == nil || pr.Number <= 0 || pr.Commit == "" {
-		return ""
+		return "", false
 	}
 	confirmCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -285,9 +301,12 @@ func confirmWorkspace(ctx context.Context, mcpClient *mcp.Client, args map[strin
 		"revision":    intFrom(args["revision"]),
 		"pullRequest": pr,
 	})
-	var draft struct{ ExpiresAt time.Time }
-	if err != nil || res.IsError || json.Unmarshal([]byte(res.Content), &draft) != nil || draft.ExpiresAt.IsZero() {
-		return ""
+	if err != nil || res.IsError {
+		return "", false
 	}
-	return draft.ExpiresAt.UTC().Format(time.RFC3339Nano)
+	var draft struct{ ExpiresAt time.Time }
+	if json.Unmarshal([]byte(res.Content), &draft) != nil || draft.ExpiresAt.IsZero() {
+		return "", true
+	}
+	return draft.ExpiresAt.UTC().Format(time.RFC3339Nano), true
 }

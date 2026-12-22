@@ -153,6 +153,13 @@ func TestWorkspaceCloseOwnerOnlyAndConfirmed(t *testing.T) {
 	if err := closeDraft(); !errors.Is(err, substrate.ErrConflict) || d.calls.Load() != 1 {
 		t.Fatalf("unconfirmed close: %v", err)
 	}
+	// A pull request the conversation follows needs no sandbox.
+	if err := d.persistWorkspaceWatch(ctx, "followedpull", false, map[string]any{
+		"thread": d.thread, "rootThread": d.thread, "agent": mcpTestPackage + "/helper", "kind": watchKindGitHubCI,
+		"remoteTask": strings.Repeat("c", 32), "revision": 1, "state": watchStateActive, "expiresAt": nowUTC().Add(time.Hour).Format(time.RFC3339),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	d.confirmed.Store(true)
 	if err := closeDraft(); err != nil {
 		t.Fatal(err)

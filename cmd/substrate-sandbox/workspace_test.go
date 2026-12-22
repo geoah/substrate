@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/geoah/substrate/internal/agentgithub"
+	"github.com/geoah/substrate/internal/mcp"
 )
 
 type workspaceSource struct {
@@ -474,7 +475,8 @@ func TestWorkspaceDeleteLastFileDockerCIAndReadsDuringCheck(t *testing.T) {
 	a.Review = f.call("diff", a).(map[string]any)["chunk"].(string)
 	_, _ = f.store.call(t.Context(), "workspace_publish", a) // simulated lost response on first attempt
 	f.call("publish", a)
-	ci := f.call("ci", a).(map[string]any)
+	// Whole at any size: the server reads the pull request out of it.
+	ci := f.call("ci", a).(mcp.LargeResult).Value.(map[string]any)
 	if pr, ok := ci["pullRequest"].(agentgithub.PullRequest); !ok || pr.Number != 12 {
 		t.Fatalf("docker workspace_ci = %+v", ci)
 	}
@@ -684,7 +686,7 @@ func TestWorkspaceReadRangeSearchExecAndDockerPRIteration(t *testing.T) {
 		t.Fatalf("commit 2 = %+v calls=%d expectedHead=%s", pr2, iterGit.updateCalls, iterGit.gotExpectedHead)
 	}
 
-	ci := f.call("ci", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, IncludeReviews: true}).(map[string]any)
+	ci := f.call("ci", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, IncludeReviews: true}).(mcp.LargeResult).Value.(map[string]any)
 	if !iterGit.gotIncludeRev || len(ci["reviews"].([]any)) != 1 {
 		t.Fatalf("ci includeReviews mismatch: gotIncludeRev=%v ci=%+v", iterGit.gotIncludeRev, ci)
 	}

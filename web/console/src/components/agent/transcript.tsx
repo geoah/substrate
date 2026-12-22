@@ -16,10 +16,12 @@ import {
   ChevronRightIcon,
   FastForwardIcon,
   FoldVerticalIcon,
+  GitPullRequestIcon,
   WrenchIcon,
   XCircleIcon,
 } from "lucide-react"
 
+import { ExternalLink } from "@/components/external-link"
 import { AgentMark } from "@/components/agent/agent-mark"
 import { ChangesList } from "@/components/agent/changes"
 import { MessageText } from "@/components/agent/message-text"
@@ -58,6 +60,7 @@ import { splitRecordPath } from "@/lib/record-path"
 import { toolResult } from "@/lib/tool-views"
 import { toolName } from "@/lib/tools"
 import { nextRunWords } from "@/lib/turn-outcome"
+import { watchNoticeOf, type WatchNotice } from "@/lib/watch-notice"
 import { cn } from "@/lib/utils"
 import { ReplySources } from "@/components/agent/reply-sources"
 
@@ -67,6 +70,46 @@ function jobName(ended: JobNotice, agent?: SubstrateRecord): string {
   const resolved = resolveTool(agent, ended.name, ended.callable)
   if (resolved.subagent) return agentName(resolved.subagent)
   return toolName(resolved.function ?? ended.name) || "A tool"
+}
+
+/** News of a pull request the conversation follows, or of work in its
+ * sandbox's background, as one quiet line. */
+function WatchTurn({ notice }: { notice: WatchNotice }) {
+  const { tone, before, after, pull } = notice
+  const Icon =
+    tone === "ok"
+      ? CheckCircle2Icon
+      : tone === "bad"
+        ? XCircleIcon
+        : GitPullRequestIcon
+  const name = pull && `PR #${pull.number}`
+  return (
+    <div
+      data-slot="watch"
+      className="flex items-start justify-center gap-1.5 text-[12.5px] text-muted-foreground"
+    >
+      <Icon
+        className={cn(
+          "mt-0.5 size-3.5 shrink-0",
+          tone === "ok" ? "text-ok" : "text-faint"
+        )}
+      />
+      <span>
+        {before}
+        {pull?.url ? (
+          <ExternalLink
+            href={pull.url}
+            className="font-medium text-primary-text hover:underline"
+          >
+            {name}
+          </ExternalLink>
+        ) : (
+          name
+        )}
+        {after}
+      </span>
+    </div>
+  )
 }
 
 /** The substrate's own turn: a decision, an answer or a background job's end
@@ -95,6 +138,8 @@ function SystemTurn({
         </span>
       </div>
     )
+  const watch = watchNoticeOf(turn)
+  if (watch) return <WatchTurn notice={watch} />
   const notice = decisionNoticeOf(turn)
   const interaction = interactionNoticeOf(turn)
   const ended = jobNoticeOf(turn)

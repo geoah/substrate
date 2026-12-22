@@ -662,22 +662,28 @@ type checkRun struct {
 	SHA         string          `json:"head_sha,omitempty"`
 }
 
+// What a pull request's reviews and comments say of their authors: how GitHub
+// relates each to the repository (author_association), and whether it is an app.
 type prReview struct {
 	ID          int64  `json:"id,omitempty"`
 	Author      string `json:"author,omitempty"`
+	Association string `json:"association,omitempty"`
+	Bot         bool   `json:"bot,omitempty"`
 	State       string `json:"state"`
 	Body        string `json:"body,omitempty"`
 	SubmittedAt string `json:"submittedAt,omitempty"`
 }
 
 type prComment struct {
-	ID        int64  `json:"id,omitempty"`
-	Author    string `json:"author,omitempty"`
-	Path      string `json:"path,omitempty"`
-	Line      int    `json:"line,omitempty"`
-	Body      string `json:"body"`
-	CreatedAt string `json:"createdAt,omitempty"`
-	UpdatedAt string `json:"updatedAt,omitempty"`
+	ID          int64  `json:"id,omitempty"`
+	Author      string `json:"author,omitempty"`
+	Association string `json:"association,omitempty"`
+	Bot         bool   `json:"bot,omitempty"`
+	Path        string `json:"path,omitempty"`
+	Line        int    `json:"line,omitempty"`
+	Body        string `json:"body"`
+	CreatedAt   string `json:"createdAt,omitempty"`
+	UpdatedAt   string `json:"updatedAt,omitempty"`
 }
 
 type commitStatusEntry struct {
@@ -702,202 +708,280 @@ func (c *Client) Checks(ctx context.Context, task, base string) (any, error) {
 	return c.ChecksDetailed(ctx, task, base, false)
 }
 
-// ChecksDetailed reads the PR state, check runs (with bounded summaries),
-// and optionally PR reviews, review comments, issue comments, and statuses.
+// maxPages bounds how much of one list a CI read pages through, and the
+// newest* how many reviews and comments it answers with.
+const (
+	maxPages       = 10
+	newestReviews  = 30
+	newestLines    = 50
+	newestComments = 30
+)
+
+// ChecksDetailed reads a task's pull request with the check runs and commit
+// statuses of its head, and with includeReviews its newest reviews and
+// comments. An open pull request that conflicts with its base says so.
 func (c *Client) ChecksDetailed(ctx context.Context, task, base string, includeReviews bool) (any, error) {
 	if !taskName.MatchString(task) || !commitID.MatchString(base) {
 		return nil, errors.New("invalid task or base")
 	}
 	branch := "substrate/" + task
 	head, err := c.branch(ctx, branch)
-	if errors.Is(err, errMissing) {
-		// GitHub deletes the branch on merge. The pull request is still the
-		// truth, so report a merged or closed one instead of failing.
-		rawPR, prErr := c.lookupTaskPull(ctx, branch)
-		if prErr != nil {
-			return nil, prErr
-		}
-		if rawPR.Number != 0 && rawPR.State == "closed" {
-			pr, resErr := c.result(publication{branch: branch}, rawPR)
-			if resErr != nil {
-				return nil, resErr
-			}
-			return map[string]any{"pullRequest": pr, "checks": []checkRun{}, "total": 0, "partial": false, "branchDeleted": true}, nil
-		}
-	}
-	if err != nil {
+	// GitHub deletes the branch on merge. The pull request is still the
+	// truth, so a merged or closed one is read without it.
+	gone := errors.Is(err, errMissing)
+	if err != nil && !gone {
 		return nil, err
 	}
-	got, err := c.getCommit(ctx, head)
-	if err != nil {
-		return nil, err
-	}
-	if len(got.Parents) == 0 {
-		return nil, errors.New("unexpected task branch history")
-	}
-	if len(got.Parents) != 1 || got.Parents[0].SHA != base {
-		if err := c.requireAncestor(ctx, base, head); err != nil {
-			return nil, errors.New("unexpected task branch history")
-		}
-	}
-	rawPR, err := c.lookupTaskPull(ctx, branch)
-	if err != nil {
-		return nil, err
-	}
-	if rawPR.Number == 0 || rawPR.Head.SHA != head {
-		return nil, errors.New("no matching published pull request")
-	}
-	pr, err := c.result(publication{branch: branch}, rawPR)
-	if err != nil {
-		return nil, err
-	}
-	// A check run belongs to the PR head, even when the base has moved
-	// underneath it. The list endpoint omits mergeability. Only spend the
-	// extra request for an open PR whose tested base no longer matches.
-	baseMoved := pr.State == "open" && !pr.Merged && rawPR.Base.SHA != base
-	if baseMoved {
-		var detail pull
-		if err := c.request(ctx, "/pulls/"+strconv.Itoa(pr.Number), nil, &detail); err != nil {
+	if !gone {
+		got, err := c.getCommit(ctx, head)
+		if err != nil {
 			return nil, err
 		}
-		gotPR, err := c.result(publication{branch: branch}, detail)
-		if err != nil || gotPR != pr || !commitID.MatchString(detail.Base.SHA) || detail.Base.SHA != rawPR.Base.SHA {
-			return nil, errors.New("pull request changed during CI read, check again")
+		if len(got.Parents) == 0 {
+			return nil, errors.New("unexpected task branch history")
 		}
-		rawPR = detail
+		if len(got.Parents) != 1 || got.Parents[0].SHA != base {
+			if err := c.requireAncestor(ctx, base, head); err != nil {
+				return nil, errors.New("unexpected task branch history")
+			}
+		}
 	}
-	var runs struct {
-		Total int `json:"total_count"`
-		Runs  []struct {
-			ID          int64           `json:"id"`
-			Name        string          `json:"name"`
-			Status      string          `json:"status"`
-			Conclusion  string          `json:"conclusion"`
-			HTMLURL     string          `json:"html_url"`
-			CompletedAt string          `json:"completed_at"`
-			Output      *checkRunOutput `json:"output"`
-			SHA         string          `json:"head_sha"`
-		} `json:"check_runs"`
+	listed, err := c.lookupTaskPull(ctx, branch)
+	switch {
+	case err != nil:
+		return nil, err
+	case gone && (listed.Number == 0 || listed.State != "closed"):
+		return nil, errMissing
+	case gone:
+		head = listed.Head.SHA
+	case listed.Number == 0 || listed.Head.SHA != head:
+		return nil, errors.New("no matching published pull request")
 	}
-	if err := c.request(ctx, "/commits/"+head+"/check-runs?per_page=100", nil, &runs); err != nil {
+	// The list has no mergeability and no comment counts. Its base commit is
+	// the one the branch was last pushed on, so it never tells that the base
+	// branch moved on.
+	var detail pull
+	if err := c.request(ctx, "/pulls/"+strconv.Itoa(listed.Number), nil, &detail); err != nil {
 		return nil, err
 	}
-	if runs.Runs == nil || runs.Total < len(runs.Runs) {
-		return nil, errors.New("invalid check response")
+	pr, err := c.result(publication{branch: branch}, detail)
+	if err != nil {
+		return nil, err
 	}
-	checks := make([]checkRun, 0, len(runs.Runs))
-	for _, r := range runs.Runs {
-		if r.SHA != head || r.Name == "" || r.Status == "" {
-			return nil, errors.New("invalid check run")
-		}
-		var outCopy *checkRunOutput
-		if r.Output != nil {
-			out := *r.Output
-			out.Title = clampUTF8(out.Title, 256)
-			out.Summary = clampUTF8(out.Summary, 1024)
-			outCopy = &out
-		}
-		checks = append(checks, checkRun{
-			ID: r.ID, Name: r.Name, Status: r.Status, Conclusion: r.Conclusion,
-			HTMLURL: r.HTMLURL, CompletedAt: r.CompletedAt, Output: outCopy,
-		})
+	if pr.Number != listed.Number || pr.Commit != head {
+		return nil, errors.New("pull request changed during CI read, check again")
 	}
-	out := map[string]any{"pullRequest": pr, "checks": checks, "total": runs.Total, "partial": len(checks) < runs.Total}
-	if baseMoved {
-		out["baseMoved"] = true
-		out["testedBase"] = base
-		out["currentBase"] = rawPR.Base.SHA
-		out["actionRequired"] = "Review against the current base, rerun checks and get fresh approval before publishing."
-		// null means GitHub has not computed the merge yet.
-		if rawPR.Mergeable != nil {
-			out["conflict"] = !*rawPR.Mergeable
+
+	out := map[string]any{"pullRequest": pr, "checks": []checkRun{}, "total": 0, "partial": false}
+	if gone {
+		out["branchDeleted"] = true
+	} else {
+		checks, total, err := c.checkRuns(ctx, head)
+		if err != nil {
+			return nil, err
+		}
+		statuses, partial, err := c.commitStatuses(ctx, head)
+		if err != nil {
+			return nil, err
+		}
+		out["checks"], out["total"], out["partial"] = checks, total, partial || len(checks) < total
+		if statuses != nil {
+			out["status"] = statuses
 		}
 	}
-	if !includeReviews {
-		return out, nil
+	// GitHub works out in the background whether an open pull request still
+	// merges, and answers null until it has.
+	if pr.State == "open" && detail.Mergeable != nil {
+		out["conflict"] = !*detail.Mergeable
+		if !*detail.Mergeable {
+			out["actionRequired"] = "Refresh the draft onto the current base, resolve the conflict, run its checks and publish the update."
+		}
 	}
-	var combinedStatus struct {
-		State    string `json:"state"`
-		Statuses []struct {
-			Context     string `json:"context"`
-			State       string `json:"state"`
-			Description string `json:"description"`
-		} `json:"statuses"`
+	if includeReviews {
+		if err := c.readTalk(ctx, detail, out); err != nil {
+			return nil, err
+		}
 	}
-	if err := c.request(ctx, "/commits/"+head+"/status?per_page=30", nil, &combinedStatus); err == nil {
-		var statuses []commitStatusEntry
-		for _, s := range combinedStatus.Statuses {
+	return out, nil
+}
+
+func (c *Client) checkRuns(ctx context.Context, head string) (checks []checkRun, total int, err error) {
+	const size = 100
+	checks = []checkRun{}
+	for page := 1; page <= maxPages; page++ {
+		var got struct {
+			Total int `json:"total_count"`
+			Runs  []struct {
+				ID          int64           `json:"id"`
+				Name        string          `json:"name"`
+				Status      string          `json:"status"`
+				Conclusion  string          `json:"conclusion"`
+				HTMLURL     string          `json:"html_url"`
+				CompletedAt string          `json:"completed_at"`
+				Output      *checkRunOutput `json:"output"`
+				SHA         string          `json:"head_sha"`
+			} `json:"check_runs"`
+		}
+		if err := c.request(ctx, fmt.Sprintf("/commits/%s/check-runs?per_page=%d&page=%d", head, size, page), nil, &got); err != nil {
+			return nil, 0, err
+		}
+		if got.Runs == nil || got.Total < len(checks)+len(got.Runs) {
+			return nil, 0, errors.New("invalid check response")
+		}
+		for _, r := range got.Runs {
+			if r.SHA != head || r.Name == "" || r.Status == "" {
+				return nil, 0, errors.New("invalid check run")
+			}
+			if r.Output != nil {
+				r.Output.Title = clampUTF8(r.Output.Title, 256)
+				r.Output.Summary = clampUTF8(r.Output.Summary, 1024)
+			}
+			checks = append(checks, checkRun{
+				ID: r.ID, Name: r.Name, Status: r.Status, Conclusion: r.Conclusion,
+				HTMLURL: r.HTMLURL, CompletedAt: r.CompletedAt, Output: r.Output,
+			})
+		}
+		total = got.Total
+		if len(got.Runs) < size || len(checks) == total {
+			break
+		}
+	}
+	return checks, total, nil
+}
+
+// commitStatuses reads what services report on a commit beside its check
+// runs, nil when there are none. partial says that there are more.
+func (c *Client) commitStatuses(ctx context.Context, head string) (status map[string]any, partial bool, err error) {
+	const size = 100
+	var state string
+	var statuses []commitStatusEntry
+	for page := 1; ; page++ {
+		if page > maxPages {
+			partial = true
+			break
+		}
+		var got struct {
+			State    string              `json:"state"`
+			Statuses []commitStatusEntry `json:"statuses"`
+		}
+		err := c.request(ctx, fmt.Sprintf("/commits/%s/status?per_page=%d&page=%d", head, size, page), nil, &got)
+		if errors.Is(err, errMissing) {
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, fmt.Errorf("read the commit statuses: %w", err)
+		}
+		state = got.State
+		for _, s := range got.Statuses {
 			if s.Context != "" {
 				statuses = append(statuses, commitStatusEntry{
 					Context: clampUTF8(s.Context, 256), State: clampUTF8(s.State, 64), Description: clampUTF8(s.Description, 256),
 				})
 			}
 		}
-		out["status"] = map[string]any{"state": combinedStatus.State, "statuses": statuses}
-	} else if !errors.Is(err, errMissing) {
-		return nil, err
+		if len(got.Statuses) < size {
+			break
+		}
 	}
-	var rawReviews []struct {
+	if len(statuses) == 0 {
+		return nil, false, nil
+	}
+	return map[string]any{"state": state, "statuses": statuses}, partial, nil
+}
+
+// readTalk adds the pull request's newest reviews and comments to out, each
+// list oldest first, and how many there are.
+func (c *Client) readTalk(ctx context.Context, pr pull, out map[string]any) error {
+	type written struct {
 		ID   int64 `json:"id"`
 		User struct {
 			Login string `json:"login"`
+			Type  string `json:"type"`
 		} `json:"user"`
+		Association string `json:"author_association"`
 		State       string `json:"state"`
+		Path        string `json:"path"`
+		Line        int    `json:"line"`
 		Body        string `json:"body"`
 		SubmittedAt string `json:"submitted_at"`
+		CreatedAt   string `json:"created_at"`
+		UpdatedAt   string `json:"updated_at"`
 	}
-	if err := c.request(ctx, "/pulls/"+strconv.Itoa(pr.Number)+"/reviews?per_page=30", nil, &rawReviews); err != nil {
-		return nil, err
+	comment := func(w written) prComment {
+		return prComment{
+			ID: w.ID, Author: clampUTF8(w.User.Login, 128), Association: clampUTF8(w.Association, 64), Bot: w.User.Type == "Bot",
+			Path: clampUTF8(w.Path, MaxPathBytes), Line: w.Line, Body: clampUTF8(w.Body, 1024),
+			CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
+		}
 	}
-	reviews := make([]prReview, 0, len(rawReviews))
-	for _, r := range rawReviews {
+
+	// GitHub lists these oldest first and gives no count of them, so the first
+	// page tells which is the last, and that one and the one before it hold
+	// the newest.
+	page := func(n int) (got []written, pages int, err error) {
+		pages, err = c.requestPage(ctx, fmt.Sprintf("/pulls/%d/reviews?per_page=%d&page=%d", pr.Number, newestReviews, n), &got)
+		return got, pages, err
+	}
+	first, pages, err := page(1)
+	if err != nil {
+		return err
+	}
+	newest, count := first, len(first)
+	if pages > 1 {
+		if newest, _, err = page(pages); err != nil {
+			return err
+		}
+		count = (pages-1)*newestReviews + len(newest)
+		before := first
+		if pages > 2 {
+			if before, _, err = page(pages - 1); err != nil {
+				return err
+			}
+		}
+		newest = slices.Concat(before, newest)
+	}
+	reviews := []prReview{}
+	for _, r := range newest {
+		// GitHub shows a review that is not submitted yet to its author, who
+		// may be the account that reads here.
+		if r.State == "PENDING" {
+			count--
+			continue
+		}
 		reviews = append(reviews, prReview{
-			ID: r.ID, Author: clampUTF8(r.User.Login, 128), State: clampUTF8(r.State, 64),
-			Body: clampUTF8(r.Body, 1024), SubmittedAt: r.SubmittedAt,
+			ID: r.ID, Author: clampUTF8(r.User.Login, 128), Association: clampUTF8(r.Association, 64), Bot: r.User.Type == "Bot",
+			State: clampUTF8(r.State, 64), Body: clampUTF8(r.Body, 1024), SubmittedAt: r.SubmittedAt,
 		})
 	}
-	out["reviews"] = reviews
-	var rawReviewComments []struct {
-		ID   int64 `json:"id"`
-		User struct {
-			Login string `json:"login"`
-		} `json:"user"`
-		Path      string `json:"path"`
-		Line      int    `json:"line"`
-		Body      string `json:"body"`
-		CreatedAt string `json:"created_at"`
-		UpdatedAt string `json:"updated_at"`
+	out["reviewCount"], out["reviews"] = count, reviews[max(len(reviews)-newestReviews, 0):]
+
+	lines := []prComment{}
+	if pr.ReviewComments > 0 {
+		var got []written
+		if err := c.request(ctx, fmt.Sprintf("/pulls/%d/comments?sort=created&direction=desc&per_page=%d", pr.Number, newestLines), nil, &got); err != nil {
+			return err
+		}
+		for _, w := range slices.Backward(got) {
+			lines = append(lines, comment(w))
+		}
 	}
-	if err := c.request(ctx, "/pulls/"+strconv.Itoa(pr.Number)+"/comments?per_page=50", nil, &rawReviewComments); err != nil {
-		return nil, err
+	out["reviewComments"] = lines
+
+	// GitHub lists these oldest first and sorts them no other way, so the
+	// newest are on the last page and the one before it.
+	comments := []prComment{}
+	for page := (pr.Comments + newestComments - 1) / newestComments; page > 0 && len(comments) < newestComments; page-- {
+		var got []written
+		if err := c.request(ctx, fmt.Sprintf("/issues/%d/comments?per_page=%d&page=%d", pr.Number, newestComments, page), nil, &got); err != nil {
+			return err
+		}
+		older := make([]prComment, 0, len(got)+len(comments))
+		for _, w := range got {
+			older = append(older, comment(w))
+		}
+		comments = append(older, comments...)
 	}
-	reviewComments := make([]prComment, 0, len(rawReviewComments))
-	for _, rc := range rawReviewComments {
-		reviewComments = append(reviewComments, prComment{
-			ID: rc.ID, Author: clampUTF8(rc.User.Login, 128), Path: clampUTF8(rc.Path, MaxPathBytes),
-			Line: rc.Line, Body: clampUTF8(rc.Body, 1024), CreatedAt: rc.CreatedAt, UpdatedAt: rc.UpdatedAt,
-		})
-	}
-	out["reviewComments"] = reviewComments
-	var rawIssueComments []struct {
-		ID   int64 `json:"id"`
-		User struct {
-			Login string `json:"login"`
-		} `json:"user"`
-		Body      string `json:"body"`
-		CreatedAt string `json:"created_at"`
-		UpdatedAt string `json:"updated_at"`
-	}
-	if err := c.request(ctx, "/issues/"+strconv.Itoa(pr.Number)+"/comments?per_page=30", nil, &rawIssueComments); err != nil {
-		return nil, err
-	}
-	comments := make([]prComment, 0, len(rawIssueComments))
-	for _, ic := range rawIssueComments {
-		comments = append(comments, prComment{
-			ID: ic.ID, Author: clampUTF8(ic.User.Login, 128), Body: clampUTF8(ic.Body, 1024),
-			CreatedAt: ic.CreatedAt, UpdatedAt: ic.UpdatedAt,
-		})
-	}
-	out["comments"] = comments
-	return out, nil
+	out["comments"] = comments[max(len(comments)-newestComments, 0):]
+	out["commentCount"] = pr.Comments + pr.ReviewComments
+	return nil
 }

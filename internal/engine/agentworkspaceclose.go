@@ -142,8 +142,10 @@ func (d workspaceClose) discard(ctx context.Context, ds *dataset) error {
 			msgRelThread:      {Eq: vocabulary.RecordPath(typeThread, d.root)},
 			propApprovalState: {In: []any{approvalPending, approvalApproved, approvalRunning}},
 		}},
+		// A pull request is followed without its sandbox.
 		{Kinds: []string{vocabulary.KindLLMWatch}, Properties: map[string]substrate.Cond{
 			"rootThread": {Eq: vocabulary.RecordPath(typeThread, d.root)}, "state": {Eq: watchStateActive},
+			"kind": {In: []any{watchKindSandboxCheck, watchKindSandboxExec}},
 		}},
 	} {
 		page, err := ds.List(ctx, substrate.Query{Filter: filter, First: 1})

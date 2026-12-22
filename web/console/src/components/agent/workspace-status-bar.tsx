@@ -17,10 +17,11 @@ import {
 } from "@/lib/api/agents"
 import { readReference, type SubstrateRecord } from "@/lib/api/types"
 import {
+  followsPull,
   liveWorkspace,
   taskStatus,
   watchKindLabel,
-  watchStatus,
+  watchTrouble,
 } from "@/lib/sandbox"
 import { githubCloneUrl } from "@/lib/sandbox-catalog"
 import { refId } from "@/lib/tools"
@@ -153,25 +154,32 @@ export function WorkspaceStatusBar({
             </ExternalLink>
           )}
           {draft && (
-            <WorkspaceLease draft={draft} canEnd={activeWatches.length === 0} />
+            <WorkspaceLease
+              draft={draft}
+              canEnd={activeWatches.every(followsPull)}
+            />
           )}
           {activeWatches.map((w) => {
             const p = w.properties
             const cancelRequested = p.cancelRequested === true
-            const [wLabel, wTone] = watchStatus(p.state, cancelRequested)
+            const follows = followsPull(w)
             const summary =
-              typeof p.lastSummary === "string" ? p.lastSummary : ""
+              watchTrouble(w, now) ??
+              (typeof p.lastSummary === "string" ? p.lastSummary : "")
             const busy = cancelingId === w.id || cancelRequested
+            const stop = follows ? "Stop following" : "Cancel"
             return (
               <span
                 key={w.id}
                 className="inline-flex min-w-0 flex-wrap items-center gap-1.5"
               >
                 <Pill
-                  tone={wTone}
-                  live={p.state === "active" && !cancelRequested}
+                  tone={cancelRequested ? "warn" : "accent"}
+                  live={!cancelRequested}
                 >
-                  {watchKindLabel(p.kind)} · {wLabel}
+                  {follows
+                    ? "Following the pull request"
+                    : `${watchKindLabel(p.kind)} running`}
                 </Pill>
                 {summary && (
                   <span className="max-w-xs truncate text-muted-foreground">
@@ -183,11 +191,13 @@ export function WorkspaceStatusBar({
                   variant="ghost"
                   className="h-6 px-2 text-xs"
                   disabled={busy}
-                  aria-label={`Cancel ${watchKindLabel(p.kind)}`}
+                  aria-label={
+                    follows ? stop : `${stop} ${watchKindLabel(p.kind)}`
+                  }
                   onClick={() => void cancelWatch(w)}
                 >
                   {cancelingId === w.id && <Spinner className="size-3" />}
-                  {cancelRequested ? "Canceling…" : "Cancel"}
+                  {cancelRequested ? "Stopping…" : stop}
                 </Button>
               </span>
             )
@@ -207,7 +217,7 @@ export function WorkspaceStatusBar({
       </div>
       {cancelError && (
         <Callout tone="bad" size="compact" className="mt-1.5">
-          Couldn’t cancel watch: {cancelError}
+          Couldn’t stop it: {cancelError}
         </Callout>
       )}
     </div>

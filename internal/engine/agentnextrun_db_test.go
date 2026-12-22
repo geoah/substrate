@@ -818,6 +818,34 @@ func TestTheSweepStartsOnlyWhatIsDue(t *testing.T) {
 			{name: "by the server's restart", status: threadStopped, cause: substrate.CauseShutdown, ago: time.Minute},
 		})
 	})
+	t.Run("a word held to nobody", func(t *testing.T) {
+		t.Parallel()
+		ds, fake := openPlannerDataset(t, map[string]any{"maxTurns": 3})
+		fake.script("cbuyer", fakeTurn{content: "It runs."})
+		res, err := ds.ChatAgent(ctx, substrate.ActorPerson, planner, substrate.ChatInput{Message: "Run it"}, nil)
+		if err != nil || res.Status != threadOK {
+			t.Fatalf("the run = %+v, %v", res, err)
+		}
+		noSlot(ds)
+		if err := ds.runRecordTx(ctx, substrate.ActorSystem, exemptConversation, func(tx *txn) error {
+			_, err := tx.putThreadSystemRowID(res.Thread, map[string]any{"event": "workspaceWatchEvent"}, nil, nil)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		check(t, ds, fake, res.Thread, []settle{{name: "alone", status: threadOK, ago: time.Minute}})
+		// One that comes after it starts its own run.
+		tellThread(t, ds, res.Thread)
+		check(t, ds, fake, res.Thread, []settle{{name: "before a job's end", status: threadOK, ago: time.Minute, due: true}})
+		since := nowUTC().Add(-time.Hour)
+		rows, err := ds.waitingRows(ctx, res.Thread, since)
+		if err != nil || len(rows) != 2 {
+			t.Fatalf("the rows = %+v, %v", rows, err)
+		}
+		if first, err := ds.firstResolution(ctx, res.Thread, since, nil); err != nil || first != rows[1].id {
+			t.Fatalf("a run starts from %q, %v, want %q", first, err, rows[1].id)
+		}
+	})
 }
 
 // A provider that asks for an hour or more has the work wait for its person,

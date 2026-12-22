@@ -30,13 +30,16 @@ type pullBranch struct {
 }
 
 type pull struct {
-	Number    int
-	State     string
-	Merged    bool
-	MergedAt  string `json:"merged_at"`
-	Mergeable *bool  `json:"mergeable"`
-	Base      pullBranch
-	Head      pullBranch
+	Number   int
+	State    string
+	Merged   bool
+	MergedAt string `json:"merged_at"`
+	Base     pullBranch
+	Head     pullBranch
+	// Only the read of one pull request has these.
+	Mergeable      *bool `json:"mergeable"`
+	Comments       int   `json:"comments"`
+	ReviewComments int   `json:"review_comments"`
 }
 
 type publication struct {

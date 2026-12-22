@@ -102,7 +102,7 @@ enum TurnPresenter {
             if let next = nextRunNotice(turn) {
                 return TurnPresentation(id: turn.id, body: .system(nextRunWords(next, name: agent.map(\.name) ?? "The assistant")))
             }
-            return TurnPresentation(id: turn.id, body: .system(turn.content))
+            return TurnPresentation(id: turn.id, body: .system(watchWords(turn) ?? turn.content))
         }
     }
 

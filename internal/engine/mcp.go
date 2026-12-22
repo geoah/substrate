@@ -804,7 +804,14 @@ func evaluateMCPToolPolicy(pol map[string]any, rt mcp.RemoteTool, ceiling []stri
 	return true, effect, approval
 }
 
+// liveMCPTool resolves a connected server's tool as the agent may use it now.
 func (l *agentLoop) liveMCPTool(ctx context.Context, serverID, name string) (*erow, *resolvedMCPTool, error) {
+	return l.mcpTool(ctx, serverID, name, true)
+}
+
+// mcpTool is liveMCPTool, also for a server that does not answer at the
+// moment unless connected is set.
+func (l *agentLoop) mcpTool(ctx context.Context, serverID, name string, connected bool) (*erow, *resolvedMCPTool, error) {
 	row, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: serverID})
 	if err != nil {
 		return nil, nil, err
@@ -817,7 +824,7 @@ func (l *agentLoop) liveMCPTool(ctx context.Context, serverID, name string) (*er
 	}
 	if status := propString(row, "status"); status == mcpStatusPending {
 		return nil, nil, errors.New("MCP target or policy changed. Reconnect and refresh tools")
-	} else if status != mcpStatusConnected {
+	} else if status != mcpStatusConnected && (connected || status != mcpStatusError) {
 		return nil, nil, fmt.Errorf("mcp server %s is %s", serverID, status)
 	}
 	rt, ok := findDiscoveredMCPTool(row, name)
@@ -929,6 +936,11 @@ func (l *agentLoop) invokeRawMCPTool(ctx context.Context, row *erow, tool *resol
 			delete(wireArgs, "watch")
 			delete(wireArgs, "on")
 			delete(wireArgs, "timeoutMinutes")
+			// What the conversation reads as it asks for a watch is what it
+			// is never told of, so the reviews have to be in it.
+			if args["watch"] == true && args["on"] != watchModeCI {
+				wireArgs["includeReviews"] = true
+			}
 		}
 	}
 	res, err := client.CallTool(cctx, tool.remoteName, wireArgs)

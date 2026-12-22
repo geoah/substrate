@@ -172,13 +172,7 @@ func (t *txn) stampHeldTo(sp *applySpec, row, before *erow, create bool, accepte
 		}
 		row.Props[propHeldTo] = maps.Clone(t.report.held)
 	case create || claim:
-		h := holdersOf(t.ctx, t.actor)
-		// A person's key names the first person; the request's identity says
-		// which person of the repository it is (people.go).
-		if substrate.IsPerson(h.onBehalfOf) {
-			h.onBehalfOf = t.ds.personActorFor(t.ctx, h.onBehalfOf)
-		}
-		row.Props[propHeldTo] = h.value()
+		row.Props[propHeldTo] = t.ds.heldToNow(t.ctx, t.actor)
 	case kind == vocabulary.KindLLMInteraction || kind == vocabulary.KindLLMApproval:
 		switch substrate.ActorTypeOf(t.actor) {
 		case substrate.ActorTypePerson, substrate.ActorTypeApp:
@@ -197,6 +191,17 @@ func (t *txn) stampHeldTo(sp *applySpec, row, before *erow, create bool, accepte
 		accepted = append(accepted, propHeldTo)
 	}
 	return accepted
+}
+
+// heldToNow is the `heldTo` of a record that the work in ctx creates for hand.
+func (ds *dataset) heldToNow(ctx context.Context, hand substrate.Actor) map[string]any {
+	h := holdersOf(ctx, hand)
+	// A person's key names the first person; the request's identity says
+	// which person of the repository it is (people.go).
+	if substrate.IsPerson(h.onBehalfOf) {
+		h.onBehalfOf = ds.personActorFor(ctx, h.onBehalfOf)
+	}
+	return h.value()
 }
 
 // continuedBy is held with the hand of this transaction added as one who

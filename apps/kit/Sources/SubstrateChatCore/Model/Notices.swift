@@ -120,6 +120,55 @@ func nextRunNotice(_ turn: Turn) -> NextRunNotice? {
     return NextRunNotice(reason: env["reason"]?.text ?? "", openSteps: env["openSteps"]?.int ?? 0)
 }
 
+/// The line for news of something the chat waits for: a pull request it
+/// follows to its merge, or a check or command that ran in its sandbox's
+/// background (internal/engine/agentpullwatch.go and agentwatches.go, the
+/// console's web/console/src/lib/watch-notice.ts). The turn's `next` is the
+/// server's words to the model and is never drawn.
+func watchWords(_ turn: Turn) -> String? {
+    guard let env = envelope(turn, role: .system), let event = env["event"]?.string else { return nil }
+    switch event {
+    case "workspaceWatchEvent", "workspaceWatchCompleted", "workspaceWatchCanceled", "workspaceWatchExpired":
+        return env["kind"]?.string == "githubci" ? pullWords(env, expired: event == "workspaceWatchExpired") : sandboxWords(env, event: event)
+    default: return nil
+    }
+}
+
+private func pullWords(_ env: [String: JSONValue], expired: Bool) -> String {
+    let number = env["prNumber"]?.int ?? 0
+    let pull = number > 0 ? "PR #\(number)" : "the pull request"
+    if expired { return "Stopped following \(pull)" }
+    let total = env["total"]?.int ?? 0
+    switch env["reason"]?.string {
+    case "ci_passed": return total == 1 ? "The check passed on \(pull)" : "All \(total) checks passed on \(pull)"
+    case "ci_failed":
+        let running = (env["pending"]?.int ?? 0) > 0 ? " while others still run" : ""
+        return "\(env["failing"]?.int ?? 0) of \(total) \(total == 1 ? "check" : "checks") failed on \(pull)\(running)"
+    case "review_activity": return "New review activity on \(pull)"
+    case "pr_conflict": return "\(pull.capitalizedFirst) conflicts with its base branch"
+    case "pr_merged": return "\(pull.capitalizedFirst) was merged"
+    case "pr_closed": return "\(pull.capitalizedFirst) was closed without being merged"
+    case "poll_failed", "access_lost": return "Stopped following \(pull), which could not be read"
+    // Written before a pull request was followed past a move of its base.
+    case "base_changed": return "The base branch moved on under \(pull)"
+    default: return "News on \(pull)"
+    }
+}
+
+private func sandboxWords(_ env: [String: JSONValue], event: String) -> String {
+    let command = env["kind"]?.string == "sandboxexec"
+    let what = command ? "The background command" : "The background check"
+    switch event {
+    case "workspaceWatchCanceled": return "\(what) was canceled"
+    case "workspaceWatchExpired": return "\(what) did not report back in time"
+    default: break
+    }
+    if env["error"]?.text != nil { return "\(what) was lost: the sandbox did not answer" }
+    guard let code = env["exitCode"]?.int else { return "\(what) was interrupted" }
+    if code != 0 { return "\(what) failed with exit code \(code)" }
+    return command ? "\(what) finished" : "\(what) passed"
+}
+
 func deliveryNotice(_ turn: Turn) -> DeliveryNotice? {
     guard let env = envelope(turn, role: .user), let change = env["change"]?.object,
         let record = env["record"]?.object,

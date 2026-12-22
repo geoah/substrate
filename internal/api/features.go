@@ -375,7 +375,10 @@ var featureTable = []feature{
 	// Revision 19: a run of planned work that ended before the work did goes on
 	// by itself, and its result or its error event says so, `continues`
 	// (decision 0346).
-	{name: "agents", stability: substrate.StabilityExperimental, revision: 19, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 20: a pull request an agent publishes is followed until it is
+	// merged or closed, and a system row tells its thread what changed
+	// (decision 0347).
+	{name: "agents", stability: substrate.StabilityExperimental, revision: 20, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
 		"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",

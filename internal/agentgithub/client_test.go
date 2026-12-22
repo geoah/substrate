@@ -83,6 +83,7 @@ type api struct {
 	remoteHead string
 	pulls      []pull
 	fault      func(*http.Request, string) (int, any)
+	link       string // the next answer's Link header
 }
 
 func setup(t *testing.T) (*Client, *api) {
@@ -130,6 +131,10 @@ func (a *api) RoundTrip(r *http.Request) (*http.Response, error) {
 	if code == http.StatusFound {
 		res.Header.Set("Location", "https://another.example/test")
 	}
+	if a.link != "" {
+		res.Header.Set("Link", a.link)
+		a.link = ""
+	}
 	return res, nil
 }
 
@@ -159,6 +164,10 @@ func (a *api) respond(r *http.Request, key string) (int, any) {
 			a.t.Errorf("wrong lookup query %v", r.URL.Query())
 		}
 		return 200, a.pulls
+	case "GET /pulls/23":
+		return 200, a.pulls[0]
+	case "GET /commits/" + headSHA + "/status":
+		return 200, map[string]any{"statuses": []any{}}
 	case "GET /git/ref/heads/" + branch:
 		if a.remoteHead == "" {
 			return 404, nil
