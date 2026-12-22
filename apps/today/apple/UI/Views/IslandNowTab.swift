@@ -476,7 +476,14 @@ struct IslandNowTab: View {
     }
 
     @ViewBuilder private func needsYouAccessory(_ item: IslandNeedsYouItem) -> some View {
-        if let secondary = item.secondaryAction {
+        if item.kind == .suggestedTask {
+            // As its row in Tasks ends: the way to dismiss it, then a task's tick. Nothing accepts it first.
+            if let dismiss = item.secondaryAction {
+                IslandRowActionButton(button: dismiss, symbol: Symbol.thumbsDown.systemName, role: .secondary)
+            }
+            if let done = item.primaryAction { IslandRowTick(button: done) }
+        } else if let secondary = item.secondaryAction {
+            // A request is a decision: yes or no.
             let dismissSymbol = item.isSuggested ? Symbol.thumbsDown.systemName : Symbol.dismiss.systemName
             let acceptSymbol = item.isSuggested ? Symbol.thumbsUp.systemName : Symbol.tick.systemName
             IslandRowActionButton(button: secondary, symbol: dismissSymbol, role: .secondary)

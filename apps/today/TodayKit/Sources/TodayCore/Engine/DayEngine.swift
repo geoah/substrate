@@ -399,17 +399,24 @@ public struct DayEngine: Sendable {
     /// answered in words is with the assistant, and is not asked again.
     var proposed: [TaskItem] { day.tasks.filter { $0.isProposed && correction(of: $0) == nil } }
 
+    /// Whether the owner put a task off to a time that has not come.
+    func putOff(_ task: TaskItem) -> Bool { (task.notBefore ?? .distantPast) > now }
+
+    /// The ones that are asked about now: a suggestion the owner put off
+    /// is not asked about before it is back.
+    var asked: [TaskItem] { proposed.filter { !putOff($0) } }
+
     /// Whether the assistant would drop a suggestion: its check found it a
     /// task already, done, or not the owner's (`Advice.drops`).
     func drops(_ task: TaskItem) -> Bool { advice(task)?.drops ?? false }
 
     /// The suggestions to answer: the ones waiting that the assistant
     /// would not drop.
-    var toAnswer: [TaskItem] { proposed.filter { !drops($0) } }
+    var toAnswer: [TaskItem] { asked.filter { !drops($0) } }
 
     /// The ones waiting that the assistant would drop: one closed group at
     /// the end of their page, each with every option still there.
-    var wouldDrop: [TaskItem] { proposed.filter(drops) }
+    var wouldDrop: [TaskItem] { asked.filter(drops) }
 
     // MARK: Urgent
 

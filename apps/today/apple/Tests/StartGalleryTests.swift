@@ -86,7 +86,7 @@ extension GalleryTests {
     /// the assistant's mark where a task's glyph stands, and its tick on the
     /// tick's column. The tick while it
     /// counts and once it has; a choice of its menu waiting in the tick's
-    /// place, as "Won't do" does; the row opened in place to its five
+    /// place, as "Won't do" does; the row opened in place to its
     /// answers; and the same task as a row of what is done, once its tick
     /// is written. At each size, at the narrowest phone, and beside the
     /// page column. The menu itself is the system's and is drawn by no
@@ -94,8 +94,8 @@ extension GalleryTests {
     @Test func aSuggestedTasksRowIsATasksRowWithTheAssistantsMark() async throws {
         let morning = TodayFixtures.present(TodayFixtures.state(at: "08:20"), at: "08:20")
         let row = try #require(morning.pane.next.rows.first { $0.id == "heard:t-stefan" })
-        // Its menu: its first step, then the five things done with a suggested task.
-        #expect(row.row.glyph == .moss && row.row.stepEntry == row.row.menu.first && row.row.menu.count == 6)
+        // Its menu: its first step, then the four things done with a suggested task.
+        #expect(row.row.glyph == .moss && row.row.stepEntry == row.row.menu.first && row.row.menu.count == 5)
         try await everySize("start-suggested-row", height: 1500, wide: 300) { DayScreen(app: morning, showsDone: false) }
         try await gallery.write("start-suggested-row-narrow", DayScreen(app: morning, showsDone: false), size: CGSize(width: 320, height: 1600))
         try await gallery.write(
@@ -112,7 +112,7 @@ extension GalleryTests {
                     size: CGSize(width: 393, height: 1500))
             }
         }
-        // Tapped, it opens in place to what was said and all five answers, over its own Save.
+        // Tapped, it opens in place to what was said and its answers.
         try await gallery.both("start-suggested-row-open", size: CGSize(width: 393, height: 2300)) {
             DayScreen(app: morning, opened: ["row:heard:t-stefan"], showsDone: false)
         }

@@ -11,7 +11,7 @@ extension TodayCommand {
     public var finishing: String? {
         switch self {
         case let .done(id): "task:" + id
-        case let .row(id, answer): answer == .keep ? nil : "task:" + id
+        case let .row(id, _): "task:" + id
         case let .log(row, _): row
         case let .logOccurrence(id, _): id
         case let .notRelated(meeting, link): "link:\(meeting):\(link)"
@@ -19,25 +19,11 @@ extension TodayCommand {
         }
     }
 
-    /// The thing whose finish a command takes back, named as `finishing`
-    /// names it. "Keep as a task" does: the owner wants the task, so
-    /// whatever waits to close it (Won't do, Bad suggestion, Not mine, the
-    /// tick) is taken back first, and is never written over what was just
-    /// kept. Nil for every other command. A `Finishing` reads it as a
-    /// command is begun, so every screen that holds one gets it.
-    public var takesBack: String? {
-        switch self {
-        case let .row(id, .keep): "task:" + id
-        default: nil
-        }
-    }
-
-    /// Key tracked optimistically while an immediate, non-countdown accept/decide
-    /// action is in flight (`row(.keep)`, `decideRequest`, `decideApproval`,
+    /// Key tracked optimistically while an immediate, non-countdown decide
+    /// action is in flight (`decideRequest`, `decideApproval`,
     /// `decideTaskClosure`), so controls show confirmation and prevent double taps.
     public var immediateKey: String? {
         switch self {
-        case let .row(id, .keep): "suggested:" + id
         case let .decideRequest(id, _, _): "request:" + id
         case let .decideApproval(id, _): "approval:" + id
         case let .decideTaskClosure(_, request, _, _): "request:" + request
@@ -85,11 +71,9 @@ public struct Finishing: Equatable, Sendable {
 
     /// A finish begins: false for a command that finishes nothing, which
     /// is then sent at once. A second way of finishing the same thing
-    /// takes the place of the first. A command that keeps a thing
-    /// (`TodayCommand.takesBack`) takes back what waited to close it.
+    /// takes the place of the first.
     @discardableResult
     public mutating func begin(_ command: TodayCommand, at now: Date) -> Bool {
-        if let kept = command.takesBack { cancel(kept) }
         guard let key = command.finishing else { return false }
         pending.removeAll { $0.key == key }
         pending.append(Pending(key: key, command: command, began: now))

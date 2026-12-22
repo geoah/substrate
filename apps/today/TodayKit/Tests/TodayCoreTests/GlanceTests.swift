@@ -339,10 +339,11 @@ struct GlanceTests {
         let counts = try #require(before.standing?.split(separator: " ").compactMap { Int($0) })
         #expect(counts.count == 2 && after.standing == "\(counts[0] + 1) of \(counts[1] + 1) tasks done" && after.left == before.left)
 
-        // "Keep as a task", then its tick: counted as done likewise, since it became a task first.
+        // Kept as a task on the suggested tasks' page, then its tick: counted as done likewise, since it became a task first.
         let kept = root(app(), at: "08:20")
         await load(kept, "08:20")
-        await kept.send(.row(task: "p-ticket", .keep))
+        await kept.send(.suggest("p-ticket", .task))
+        await kept.send(.saveSuggested(["p-ticket"], words: [:]))
         #expect(await stands(kept).standing == before.standing)
         await kept.send(.done("p-ticket"))
         #expect(await stands(kept).standing == after.standing)

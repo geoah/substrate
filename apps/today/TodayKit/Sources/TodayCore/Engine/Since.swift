@@ -454,7 +454,7 @@ extension DayEngine {
                 projectID: projectID,
                 originKind: row.originKind,
                 suggestedTask: row,
-                primaryAction: buttons.keep,
+                primaryAction: buttons.done,
                 secondaryAction: buttons.dismiss
             )
         }

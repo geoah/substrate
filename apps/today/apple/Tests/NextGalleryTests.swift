@@ -154,7 +154,7 @@ extension GalleryTests {
         try await gallery.both("next-hand-quiet") { DayScreen(app: h.app(h.quiet)) }
         try await gallery.both("next-hand-tasks", size: CGSize(width: 393, height: 1900)) { DayScreen(app: h.app(h.full), path: [.openTasks]) }
         // The sheet of its parts, each alone under a caption, in a picture as tall as what the sheet holds.
-        let sheet = CGSize(width: 393, height: 3200)
+        let sheet = CGSize(width: 393, height: 3400)
         let holds = NSHostingView(rootView: NextSheet().fixedSize(horizontal: false, vertical: true).frame(width: sheet.width)).fittingSize.height
         #expect(holds > 2000 && holds <= sheet.height, "the sheet holds \(holds) points, its picture \(sheet.height)")
         try await gallery.both("guide-next", size: sheet) { NextSheet() }

@@ -23,9 +23,10 @@ extension DayEngine {
 
     /// The tasks the page of every open task lists: the open ones, and the
     /// suggested ones that wait for an answer, which the owner works
-    /// through as tasks. What the assistant would drop is not among them:
-    /// it is on the suggested tasks' page, in its last group.
-    var listedTasks: [TaskItem] { openTasks + toAnswer }
+    /// through as tasks, with the ones they put off, as it lists an open
+    /// task that was. What the assistant would drop is not among them: it
+    /// is on the suggested tasks' page, in its last group.
+    var listedTasks: [TaskItem] { openTasks + proposed.filter { !drops($0) } }
 
     /// A filter's choices as its list offers them: one that holds nothing
     /// is not listed ("Closed projects, 0"), since choosing it would show
@@ -177,7 +178,8 @@ extension DayEngine {
                 short: "\(childRows.count)")
         let nesting = Nesting(under: under, disclosure: disclosure)
         return OpenTasksPage.Row(
-            id: task.id, title: task.name, line: task.isProposed ? askedLine(task).line : openLine(task, with: facts, standing: standing),
+            id: task.id, title: task.name,
+            line: task.isProposed ? comesBack(task) ?? askedLine(task).line : openLine(task, with: facts, standing: standing),
             context: stepContext(task), pill: task.urgent ? .urgent : nil, stripe: stripe(task), tick: tick, suggested: task.isProposed,
             closure: closureProposal(for: task),
             menu: rowMenu(task), originKind: enriched.originKind, details: task.details, links: day.links(for: task.origin),

@@ -569,7 +569,7 @@ extension DayEngine {
             return cards[task.id]?.badge == "Ready" ? 3 : 4
         }
         let candidates = proposals.filter { task in
-            guard !seenTaskIDs.contains(task.id), (task.notBefore ?? .distantPast) <= now else { return false }
+            guard !seenTaskIDs.contains(task.id) else { return false }
             if let card = cards[task.id], ["Waiting", "Resolved", "Check source"].contains(card.badge ?? "") { return false }
             let at = task.originAt ?? task.createdAt
             return rank(task) <= 2 || task.flag != nil || at >= cutoff
@@ -647,7 +647,7 @@ extension DayEngine {
                 projectName: project,
                 project: projectChip,
                 target: .route(.task(task.id)),
-                primaryAction: buttons.keep,
+                primaryAction: buttons.done,
                 secondaryAction: buttons.dismiss,
                 originURL: originURL
             )

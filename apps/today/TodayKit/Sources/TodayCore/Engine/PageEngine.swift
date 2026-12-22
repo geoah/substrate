@@ -627,8 +627,8 @@ extension DayEngine: PageMaking {
         {
             suggestion?.origin = ""
         }
-        // A step is added where the repository's tasks can hold one, to a task still open.
-        if task.isOpen, day.discovery.steps, day.discovery.holds(TodayKinds.task) { card.addStep = StepField(task: task.id) }
+        // A step is added where the repository's tasks can hold one, to a task still open or suggested.
+        if task.isOpen || task.isProposed, told == nil, day.discovery.steps, day.discovery.holds(TodayKinds.task) { card.addStep = StepField(task: task.id) }
         return TaskPage(
             // An open task's day is said as its date here, as on its project's page; the day's rows name the day.
             // A finished task's mark is its filled tick, which opens it again: the glyph that leads its title stays a

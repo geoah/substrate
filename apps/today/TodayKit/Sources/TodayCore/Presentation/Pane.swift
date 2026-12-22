@@ -326,7 +326,7 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
     /// and what it does, in the order drawn. First the row's first step,
     /// where it has one, in the step's own words ("Answer Lena", "Start a
     /// session", "Open in Slack": `stepEntry`). Then a task's Done and
-    /// Won't do; a suggested task's Keep as a task, Done, Won't do, Bad
+    /// Won't do; a suggested task's Done, Won't do, Bad
     /// suggestion, and Not mine where the repository keeps that word. A
     /// session's row offers its step alone. Empty on every other row that
     /// is no task's: a routine's, the plan's, the wrap's.

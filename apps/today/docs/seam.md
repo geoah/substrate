@@ -45,18 +45,15 @@ own against the kit.
 - **Ticks under "To raise"** on a meeting.
 - **The choice between tied meetings**, open or closed: the key `overlap:<MeetingTie.id>`.
 - **What was finished a moment ago.** A command that finishes something (`TodayCommand.finishing` is not
-  nil: `done`, what a row's menu closes a task with (`row(task:_:)`, every answer but Keep), `log(row:done:)`,
+  nil: `done`, what a row's menu closes a task with (`row(task:_:)`), `log(row:done:)`,
   `logOccurrence(_:done:)`, and `notRelated(meeting:link:)`, which is taken
   back the same way and cannot be once it is written) is not sent on the tap. The view keeps it in a
   `Finishing`: for `Finishing.countdown` (3 seconds) the control that was pressed is a countdown and the way
   back, for `Finishing.settle` (2 more) the thing is drawn finished where it stands and a tap on its tick
   still takes it back, then the command is sent. Leaving the foreground, or the screen going away, sends
   everything that waits at once. `Finishing` is a value with no clock: the view says what time it is. A
-  command that takes a finish back (`reopen`, `unlog`, `unlogRow`) is sent at once. So is "Keep as a task"
-  (`row(task:.keep)`), which closes nothing; and since the menu still offers it while another of its
-  choices waits, it takes back whatever waits to close its task first (`TodayCommand.takesBack`, read by
-  `Finishing.begin`), or that choice would be written five seconds later over the task the owner just
-  kept. Every command a view sends goes through the one `Finishing` the screen keeps
+  command that takes a finish back (`reopen`, `unlog`, `unlogRow`) is sent at once. Every command a view
+  sends goes through the one `Finishing` the screen keeps
   (`PaneViewState.send`, which `PaneActions.send` calls), so no view sends past it.
   After a command is sent the view goes on drawing the thing finished until the presentation no longer
   holds it as something that can be finished, and while it leaves its place, so it is never seen open again
@@ -237,7 +234,7 @@ every project again, as the day counts them, unless a project's page asked for t
 | `Row`, `RowBody`                                             | A row of the day, closed (a line of two: its title, cut at two lines of its own, and one `line`, a fragment with no full stop, as every line under a title is: `Words.fragment`) or open (its body); `Row.Trailing` is what ends the closed line's first line. `lineInCard` says the row's card says `line` again once it is opened (who asked and when over the quoted ask, in the brief drawn in full, or the card's own line of who waits): a view draws the opened head without the line, so a reason is said once. A row of Next also says its `project` before its reason (a `ProjectChip`: the tile and the project's own name; nil on no project, and only there), the two as one paragraph under its title ([the grid](#the-grid-a-closed-line-stands-on)). Its first `step` is no button on the closed row: a tap opens the row, where the step is taken, and `menu` offers it first. A session's row has the body `.session(SessionRow)`, and says what runs it and where (`place`, "Claude Code on studio") where a task's project stands, with no tile. A routine's row of Today has `time`, when it is due ("07:30"), which its closed line draws before its title, in the column the meetings' times stand in; `lineWithTime` is what it says under its name where no time is drawn before it (opened, and in a widget): its `line`, or "At 07:30" where it has none. `.waits` ends nothing: the row's records are not read yet, its line says "Reading…", and it opens nothing. `.tick(button)` ends a task's, a suggested task's and a routine's: open it finishes the thing (a suggested task's answers it "Done"), filled (role `primary`, on a row whose `state` is `.done`) it takes that back. A suggested task's row is a task's with the assistant's mark for its glyph (`Glyph.moss`), which a screen reader is told as `Row.suggestedTask`. `menu` is what a long press on the row offers, closed and opened, its first step first ([below](#a-tasks-row-its-tick-and-its-menu)); `stepEntry` is that entry. The view draws a tick as a box, never a ring, which is an option's mark: empty while the thing is open, with a small ring in it where the button's `part` says some of it is logged (a routine with two of its five items logged: 0.4), its outline draining around the undo arrow while the finish counts down, and filled with the tick once it is finished. `.page(route)` ends with an arrow right, and a tap on the line opens the page; `.opens` ends with the arrow of what opens in place, down while closed and up while open. A closed row draws no chips and no steps: its project, its people and its steps are in its card |
 | `RoutineCard`                                                | A routine row, open: its items each with a tick, All taken or All done, Skip beside it, a line if stale |
 | `YesterdayCard`                                              | What was not logged yesterday: each routine with the lines it left, a tick on each, and its option list |
-| `SuggestedItem`                                              | One suggested task wherever it is drawn: `save` set when drawn alone, `other` while "Bad suggestion" is the pick, `told` once the owner answered it in words. Drawn alone, in the day or on its own page, it has where it starts too: `reply` (with no other answers: the suggestion's own options are those) and `session`, the brief. As a row of the suggested tasks' page it is a suggested task's row as Next has it: its `project` while the page lists every project, `asked` as its reason (who asked and when, "Lena, Tue 17 Nov 18:55"), its `tick`, which answers it "Done", and its `menu`; one the owner answered in words has neither. Under them it says `advised` (what the assistant would do, "Moss: keep as a task", nil where it was not checked) or `chosen` ("Your answer: Won't do", which a closed row says in place of `advised`). From the assistant's check: `proof`, the sentence that makes it the owner's, drawn as a quotation where `quote` does not hold it; `waiting`, who waits and since when; `evidence`, what an advice to drop it rests on (the task it repeats as a line, or links to the record that settles it) under its label; `doubt`, "Moss is not sure: …", where the check could not tell whose it is or whether it was done, and then no option is selected or marked Suggested |
+| `SuggestedItem`                                              | One suggested task wherever it is drawn: `save` set when drawn alone, `other` while "Bad suggestion" is the pick, `told` once the owner answered it in words. Drawn alone, in the day or on its own page, it has where it starts too: `reply` (with no other answers: the suggestion's own options are those) and `session`, the brief. As a row of the suggested tasks' page it is a suggested task's row as Next has it: its `project` while the page lists every project, `asked` as its reason (who asked and when, "Lena, Tue 17 Nov 18:55"), its `tick`, which answers it "Done", and its `menu`; one the owner answered in words has neither. Under them it says `advised` (what the assistant would do, "Moss: keep as a task", nil where it was not checked) or `chosen` ("Your answer: Won't do", which a closed row says in place of `advised`). Its options are Done, Won't do, Not mine and "Bad suggestion", with "Keep as a task" before them on the suggested tasks' page alone, and none starts selected. From the assistant's check: `proof`, the sentence that makes it the owner's, drawn as a quotation where `quote` does not hold it; `waiting`, who waits and since when; `evidence`, what an advice to drop it rests on (the task it repeats as a line, or links to the record that settles it) under its label; `doubt`, "Moss is not sure: …", where the check could not tell whose it is or whether it was done, and then no option is selected or marked Suggested |
 | `PageRowCard`                                                | What a row that opens a page holds: one line and one button ("Open the plan")                           |
 | `OverlapCard`, `MeetingTie`                                  | An overlap's options; and what ties the lines of the meetings that share time, two or a chain of more ([below](#meetings-that-share-time)) |
 | `MeetingRow`, `MeetingCard`                                  | A meeting as a line, whose `line` is its purpose or nothing and whose `step` is Join while it is on or about to start, and in full: what its dossier holds, in order ([below](#what-belongs-on-a-meeting)) |
@@ -797,6 +794,14 @@ long press and mark as bad suggestion/done/won't do or something".
   `proposed` writes what that answer writes on the suggested tasks' page
   ([records](records.md#a-tasks-row-what-its-tick-and-its-menu-write)). It waits in the view's `Finishing`
   as every tick does, and the same control takes it back.
+- **Nothing accepts it first.** No row, menu or opened row offers "Keep as a task". What changes a suggested
+  task makes it the owner's in the same write: `setFlag`, `setProject`, `addStep`, and `setWhen` with "today"
+  (`TodayWrites.edit`). Its page has the doors every task has (`TaskCard.doors`: flag, project, when) and
+  the step field. Any other `setWhen` puts it off and leaves it suggested: it is not asked about until then
+  (`DayEngine.asked`, which Next, "Needs you", the suggested tasks' page and every count read), and the page
+  of every open task lists it with "Comes back Fri 20 Nov". In "Needs you" and in the Tasks tab its row ends
+  with the thumbs-down, which is "Won't do", and its tick (`OpenTasksPage.Row.suggestedButtons`); a request
+  for a change of a task keeps both thumbs, since it is a decision.
 - **A row has no button for its first step: its menu offers it first.** The owner, 3 December, of Next's
   rows: under the task's name the project's name "takes up way too much space". The step's button and
   the project's name were what cost every row a line, and Answer and Investigate with Moss only opened the row,
@@ -830,14 +835,13 @@ long press and mark as bad suggestion/done/won't do or something".
 | Entry          | On                               | Command                 | What it does                                                         |
 | -------------- | -------------------------------- | ----------------------- | -------------------------------------------------------------------- |
 | The first step | a row of Next that has one       | the step's own, if any  | First in the menu, in the step's own words. Open: `start(.open(task:))` and the place's address. Answer, Investigate with Moss: nothing is sent, and the view opens the row to the reply or the brief |
-| Keep as a task | a suggested task                 | `row(task:_:)`, `keep`  | At once: an open task, as the same answer of its opened list makes one. It fades no more |
 | Done           | an open task, a suggested task   | `done(_:)`              | The tick's own command                                               |
 | Won't do       | an open task, a suggested task   | `row(task:_:)`, `wontDo` | An open task is dropped, as the plan's "Won't do" drops one; a suggested task is dismissed |
 | Bad suggestion | a suggested task                 | `row(task:_:)`, `bad`   | Dismissed, and the owner's correction is kept, so the assistant suggests better. Nothing is sent to the assistant. Offered where the repository keeps corrections. The opened list's "Bad suggestion" saved with nothing typed writes the same |
 | Not mine       | a suggested task                 | `row(task:_:)`, `notMine` | Dismissed, with the correction that says it was never the owner's. Offered where a correction can say why |
 
 - **What closes the row waits as a tick does.** `TodayCommand.finishing` answers the task's own key
-  (`task:<id>`) for `done` and for every `row` answer but `keep`. So the row is drawn finished where it
+  (`task:<id>`) for `done` and for every `row` answer. So the row is drawn finished where it
   stands, nothing asks to be confirmed, and one control takes back whichever was chosen: while a choice
   of the menu waits, the tick's place holds that choice under its own word (`PaneViewState.ticking`), its
   outline draining around the undo arrow; once the three seconds have run, a choice that is no Done shows
@@ -849,7 +853,7 @@ long press and mark as bad suggestion/done/won't do or something".
   words drawn are the entry's alone.
 - **The page of every open task lists the suggested tasks that wait.** `DayEngine.listedTasks` is the open
   tasks and the suggested ones to answer (`toAnswer`: a verdict to keep it, `unsure`, or no check yet),
-  and the page's groups, its count, its filter's counts and the door on Next's head ("All tasks, 86") are all
+  with the ones the owner put off, and the page's groups, its count, its filter's counts and the door on Next's head ("All tasks, 86") are all
   of that list. In a group the open tasks come first. A suggested task's row there
   (`OpenTasksPage.Row.suggested`) is led by the assistant's mark, says who asked or who waits as its row
   of the suggested tasks' page does (`askedLine`), and has the tick and the menu above. `OpenTasksFilter`
@@ -1456,9 +1460,9 @@ engine gains without a turn fails there.
 | `planPick`, `planFlag`, `planOverlap`, `planSend`, `planLeft`, `planReset`, `planSave`      | The plan page: a draft until `planSave`                                                |
 | `decideOverlap(_:option:)`                                                                  | An overlap outside the plan; takes effect at once                                      |
 | `notRelated(meeting:link:)`                                                                 | "Not related" on a link of a meeting's dossier: the owner's correction, after the view's wait |
-| `setFlag(task:_:)`, `settleFlags`, `setWhen(task:option:)`, `setProject(task:project:)`     | A task's doors; each takes effect at once                                              |
+| `setFlag(task:_:)`, `settleFlags`, `setWhen(task:option:)`, `setProject(task:project:)`     | A task's doors; each takes effect at once. On a suggested task each but a day still to come makes it the owner's, open |
 | `done(_:)`, `reopen(_:)`, `moveTo(task:option:)`                                            | A task's action, which closes its open steps with it and opens none of them again; where an unfinished thing goes. `done` on a suggested task is its answer "Already done" |
-| `row(task:_:)`                                                                              | A choice of a task's row's menu (`RowAnswer`): Keep as a task, at once; Won't do, Bad suggestion and Not mine, each after the view's wait, as a finish ([above](#a-tasks-row-its-tick-and-its-menu)) |
+| `row(task:_:)`                                                                              | A choice of a task's row's menu (`RowAnswer`): Won't do, Bad suggestion and Not mine, each after the view's wait, as a finish ([above](#a-tasks-row-its-tick-and-its-menu)) |
 | `addStep(task:name:)`                                                                       | "Add a step" on a task's page: a task under it, in its list                            |
 | `urgent(task:_:)`                                                                           | Take it now, leave it here, not urgent                                                 |
 | `setPriority(project:_:)`, `togglePriority(project:)`, `removePriority(project:)`           | The priorities page, and a project's own page                                          |

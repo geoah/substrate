@@ -275,14 +275,14 @@ extension DayEngine {
 
     /// Whether a thing may be in Next at all, whatever its rule: an open
     /// task that is the owner's to act on now, or a suggestion still to
-    /// answer that the assistant would keep.
+    /// answer that the assistant would keep and the owner did not put off.
     func nextCandidate(_ task: TaskItem) -> Bool {
-        if task.isProposed { return correction(of: task) == nil && !drops(task) }
+        if task.isProposed { return correction(of: task) == nil && !drops(task) && !putOff(task) }
         // What cannot wait interrupts above Next, or waits in Updates: it is listed once, there. What
         // looks done is offered as done under Next, not as something to work on.
         guard task.isOpen, !task.urgent, !looksDone(task), !heldElsewhere(task) else { return false }
         // Hidden until its time, later today or on another day, it is not for now.
-        return (task.notBefore ?? .distantPast) <= now
+        return !putOff(task)
     }
 
     // MARK: The order

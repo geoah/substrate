@@ -123,9 +123,9 @@ struct RowsTests {
         #expect(!page.items.isEmpty)
         for item in page.items where item.told == nil {
             let task = try #require(engine.day.task(item.id))
-            // Its tick answers it "Done", told with its task, and its menu is the five its row of Next has.
+            // Its tick answers it "Done", told with its task, and its menu is the four its row of Next has.
             #expect(item.tick?.command == .done(item.id) && item.tick?.said == "Done: \(task.name)")
-            #expect(item.menu.map(\.title) == ["Keep as a task", "Done", "Won't do", "Bad suggestion", "Not mine"])
+            #expect(item.menu.map(\.title) == ["Done", "Won't do", "Bad suggestion", "Not mine"])
             // While the page lists every project, the row says which it is on.
             #expect(item.project?.id == engine.day.list(task.list)?.id)
         }

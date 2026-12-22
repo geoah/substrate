@@ -271,7 +271,7 @@ extension DayEngine {
     var suggestedPage: SuggestedPage {
         // Every suggestion the page can draw: the ones to answer, and the ones answered in words while their exchange is here.
         let told = day.tasks.filter { $0.isProposed && correction(of: $0) != nil && toldItem($0) != nil }
-        let all = proposed + told
+        let all = asked + told
         let door = suggestedFilterDoor(all)
         let chosen = door.options.selected.flatMap { $0.id == "all" ? nil : $0.id }
         let listed = all.filter { chosen == nil || suggestedKey($0) == chosen }.sorted(by: suggestedOrder)

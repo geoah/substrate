@@ -352,12 +352,6 @@ struct IslandRowActionButton: View {
             } else {
                 plainButton.disabled(true)
             }
-        } else if let button, case let .row(id, answer) = button.command, answer != .keep,
-            let state, state.isWritten("suggested:\(id)")
-        {
-            plainButton.disabled(true)
-        } else if let button, let takesBack = button.command?.takesBack, let state, state.isWritten(takesBack) {
-            plainButton.disabled(true)
         } else {
             plainButton
         }

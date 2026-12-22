@@ -170,15 +170,16 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
             badges = try values.decodeIfPresent([InlineBadge].self, forKey: .badges) ?? []
         }
 
-        /// Standard accept/dismiss button presentations for a suggested (`proposed`) task row.
-        public static func suggestedButtons(taskID: String, title: String) -> (dismiss: ButtonPresentation, keep: ButtonPresentation) {
+        /// What a suggested (`proposed`) task's row ends with: the way to
+        /// dismiss it, and the tick every task has. It is not accepted
+        /// first: a suggestion can be done as it stands.
+        public static func suggestedButtons(taskID: String, title: String) -> (dismiss: ButtonPresentation, done: ButtonPresentation) {
             (
                 dismiss: ButtonPresentation(
                     "Won't do", iconOnly: true, role: .quiet, command: .row(task: taskID, .wontDo),
                     said: DayEngine.said("Won't do", of: title)),
-                keep: ButtonPresentation(
-                    "Keep as a task", glyph: .done, iconOnly: true, role: .primary, command: .row(task: taskID, .keep),
-                    said: DayEngine.said("Keep as a task", of: title))
+                done: ButtonPresentation(
+                    "Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(taskID), said: DayEngine.said("Done", of: title))
             )
         }
     }

@@ -62,53 +62,27 @@ import TodayCore
         #expect(state.phase("meds") == nil && state.waiting("meds") == nil)
     }
 
-    /// "Keep as a task" is still offered in a row's menu while another
-    /// choice of that menu waits to close the row. Chosen, it is written
-    /// at once: the choice that waited is taken back first, or it would be
-    /// written five seconds later over an open task and drop the task the
-    /// owner had just kept. The commands go the way a view sends them: a
-    /// menu's entry through the screen's actions, into what the screen
-    /// keeps.
-    @Test func keepAsATaskTakesBackTheChoiceThatWaitedToCloseItsRow() throws {
+    /// A priority chosen on a suggestion is written at once, as on any
+    /// task, and leaves what waits to close it as it is: it is still drawn
+    /// as its countdown, and one tap still takes it back.
+    @Test func whatIsChosenOnATaskGoesAtOnceAndLeavesWhatWaitsToCloseIt() throws {
         let morning = TodayFixtures.present(TodayFixtures.state(at: "08:20"), at: "08:20")
         let row = try #require(morning.pane.next.rows.first { $0.id == "heard:t-stefan" }).row
-        let keep = try #require(row.menu.first { $0.title == "Keep as a task" })
+        let entry = try #require(row.menu.first { $0.title == "Won't do" })
         let began = Date(timeIntervalSince1970: 1_800_000_000)
-        for closing in ["Won't do", "Bad suggestion", "Not mine", "Done"] {
-            let entry = try #require(row.menu.first { $0.title == closing })
-            let waits = try #require(entry.command)
-            let state = PaneViewState(showsDone: false)
-            let sent = Sent()
-            // The day's screen hands its views these: every command goes through what the screen keeps.
-            let actions = PaneActions(send: { command in state.send(command) { sent.commands.append($0) } })
-            state.frozen = began
-            actions.perform(entry)
-            #expect(sent.commands.isEmpty && state.waiting("task:t-stefan") == waits && state.phase("task:t-stefan") == .counting, "\(closing) waits")
-            // A second later, from the same menu.
-            state.frozen = began.addingTimeInterval(1)
-            actions.perform(keep)
-            #expect(sent.commands == [.row(task: "t-stefan", .keep)], "Keep is sent at once, after \(closing)")
-            #expect(state.waiting("task:t-stefan") == nil && state.phase("task:t-stefan") == nil)
-            // The wait's time comes, and the screen is left: nothing that waited is sent after it.
-            state.frozen = began.addingTimeInterval(Finishing.countdown + Finishing.settle + 1)
-            state.tick()
-            state.flush()
-            #expect(sent.commands == [.row(task: "t-stefan", .keep)] && state.sent == 0, "\(closing) is never written")
-        }
-        // In the two seconds the row is drawn crossed out, it is taken back as well.
         let state = PaneViewState(showsDone: false)
         let sent = Sent()
+        // The day's screen hands its views these: every command goes through what the screen keeps.
+        let actions = PaneActions(send: { command in state.send(command) { sent.commands.append($0) } })
         state.frozen = began
-        state.send(.row(task: "t-stefan", .wontDo)) { sent.commands.append($0) }
-        state.frozen = began.addingTimeInterval(4)
-        #expect(state.phase("task:t-stefan") == .settled)
-        state.send(.row(task: "t-stefan", .keep)) { sent.commands.append($0) }
+        actions.perform(entry)
+        state.frozen = began.addingTimeInterval(1)
+        actions.send(.setFlag(task: "t-stefan", .high))
+        #expect(sent.commands == [.setFlag(task: "t-stefan", .high)])
+        #expect(state.waiting("task:t-stefan") == .row(task: "t-stefan", .wontDo) && state.phase("task:t-stefan") == .counting)
+        state.takeBack("task:t-stefan")
         state.flush()
-        #expect(sent.commands == [.row(task: "t-stefan", .keep)])
-        // With nothing waiting it is sent as it is, and another task's finish waits on.
-        state.send(.done("b")) { sent.commands.append($0) }
-        state.send(.row(task: "c", .keep)) { sent.commands.append($0) }
-        #expect(sent.commands == [.row(task: "t-stefan", .keep), .row(task: "c", .keep)] && state.waiting("task:b") == .done("b"))
+        #expect(sent.commands == [.setFlag(task: "t-stefan", .high)] && state.sent == 0)
     }
 
     /// A choice of a row's menu that closes the row waits where the row's
@@ -252,20 +226,12 @@ import TodayCore
         let state = PaneViewState(showsDone: false)
         let sent = Sent()
 
-        // Thumbs-up on suggested task sets `suggested:` written key and suppresses duplicate clicks.
-        let keep = TodayCommand.row(task: "s1", .keep)
-        state.finish(keep) { sent.commands.append($0) }
-        state.finish(keep) { sent.commands.append($0) }
-        #expect(sent.commands == [keep])
-        #expect(state.isWritten("suggested:s1") && state.waiting("suggested:s1") == keep)
-        #expect(!state.isWritten("task:s1"))
-
         // Patch approval sets `request:` key and blocks sibling accept/reject while in flight.
         let accept = TodayCommand.decideRequest(id: "r1", version: 2, accept: true)
         let reject = TodayCommand.decideRequest(id: "r1", version: 2, accept: false)
         state.finish(accept) { sent.commands.append($0) }
         state.finish(reject) { sent.commands.append($0) }
-        #expect(sent.commands == [keep, accept])
+        #expect(sent.commands == [accept])
         #expect(state.isWritten("request:r1") && state.waiting("request:r1") == accept)
 
         // Tool approval sets `approval:` key cleanly.
@@ -274,36 +240,11 @@ import TodayCore
         #expect(state.isWritten("approval:a1") && state.waiting("approval:a1") == approve)
 
         // Once items disappear from stillOpen, immediate optimistic keys clear.
-        state.followed(open: ["suggested:s1"])
-        #expect(state.isWritten("suggested:s1"))
+        state.followed(open: ["request:r1"])
+        #expect(state.isWritten("request:r1"))
         state.followed(open: [])
         try await Task.sleep(for: .milliseconds(900))
-        #expect(!state.isWritten("suggested:s1") && !state.isWritten("request:r1") && !state.isWritten("approval:a1"))
-    }
-
-    @Test func keepTakesBackCountdownAndIsIgnoredAfterDismissWasDelivered() {
-        let began = Date(timeIntervalSince1970: 1_800_000_000)
-        let state = PaneViewState(showsDone: false)
-        let sent = Sent()
-        state.frozen = began
-
-        state.send(.row(task: "t1", .wontDo)) { sent.commands.append($0) }
-        #expect(state.phase("task:t1") == .counting)
-
-        // Thumbs-up during countdown cancels the dismissal and marks suggested:t1 in flight.
-        state.send(.row(task: "t1", .keep)) { sent.commands.append($0) }
-        #expect(sent.commands == [.row(task: "t1", .keep)])
-        #expect(!state.isWritten("task:t1") && state.isWritten("suggested:t1"))
-
-        // If thumbs-down was already delivered (e.g. via flush), thumbs-up is ignored.
-        let state2 = PaneViewState(showsDone: false)
-        let sent2 = Sent()
-        state2.send(.row(task: "t2", .wontDo)) { sent2.commands.append($0) }
-        state2.flush()
-        #expect(sent2.commands == [.row(task: "t2", .wontDo)] && state2.isWritten("task:t2"))
-        state2.send(.row(task: "t2", .keep)) { sent2.commands.append($0) }
-        #expect(sent2.commands == [.row(task: "t2", .wontDo)])
-        #expect(!state2.isWritten("suggested:t2"))
+        #expect(!state.isWritten("request:r1") && !state.isWritten("approval:a1"))
     }
 }
 #endif

@@ -765,9 +765,9 @@ struct ChiefOfStaffUITests {
         let buttons = OpenTasksPage.Row.suggestedButtons(taskID: "p-euai", title: "Review AI Act conformity draft")
         #expect(buttons.dismiss.command == .row(task: "p-euai", .wontDo))
         #expect(buttons.dismiss.command?.finishing == "task:p-euai")
-        #expect(buttons.keep.command == .row(task: "p-euai", .keep))
-        #expect(buttons.keep.command?.finishing == nil)
-        #expect(buttons.keep.command?.takesBack == "task:p-euai")
+        // Beside it a task's tick, which waits under the same key: nothing accepts the suggestion first.
+        #expect(buttons.done.command == .done("p-euai") && buttons.done.said == "Done: Review AI Act conformity draft")
+        #expect(buttons.done.command?.finishing == "task:p-euai" && buttons.done.role == .secondary)
 
         var finishing = Finishing()
         let start = Date(timeIntervalSince1970: 1_800_000_000)
@@ -775,7 +775,7 @@ struct ChiefOfStaffUITests {
         #expect(startedFirst)
         #expect(finishing.due(at: start.addingTimeInterval(Finishing.countdown + 0.5)).isEmpty)
 
-        // Undoing before expiry prevents delivery; beginning keep also cancels it.
+        // Undoing before expiry prevents delivery.
         finishing.cancel("task:p-euai")
         #expect(finishing.due(at: start.addingTimeInterval(Finishing.countdown + Finishing.settle + 5)).isEmpty)
 
