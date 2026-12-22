@@ -30,15 +30,14 @@ what the Health Auto Export app on the phone sends to a webhook. WHOOP and
 Apple Health each also ship an adapter that turns their mirror rows into
 [observations](observations.md#the-adapters), and require the `health`
 catalogue it writes, which adding either adds first. Synci does the same with
-the `banking` catalogue. Three also
-ship one write each, a function
-nothing fires on its own: Slack's `postmessage`, Beeper's `sendmessage` and
-GitHub's `submitreview`. A write sends one request with the credential the
-sync spends and writes no record; what it sent reaches the mirror only when
-the sync's own discovery reads it back, which it does not always do (see each
-write below and
+the `banking` catalogue. Three also ship writes, functions nothing fires on its
+own: Slack's `postmessage`, GitHub's `submitreview`, and Beeper's seven, which
+send, edit, delete, react and mark read. A write sends one request with the
+credential the sync spends and writes no record; what it changed reaches the
+mirror only when the sync's own discovery reads it back, which it does not
+always do (see each write below and
 [0125](decisions/0125-a-provider-write-is-a-callable-that-writes-no-record.md)).
-Do not treat the mirror as confirmation that a send happened.
+Do not treat the mirror as confirmation that a write happened.
 
 **Four samples**: LLM, notes, the reading list and Pebble.
 Garmin and Google Fit providers, with their health adapters, are planned and
@@ -92,8 +91,9 @@ thing, and the Records column counts them.
 | GitHub        | Published | OAuth          | 15    | 2         | 3       | 0      |
 | Linear        | Published | API key        | 13    | 1         | 3       | 0      |
 | WHOOP         | Published | OAuth          | 7     | 3         | 10      | 0      |
+| Synci         | Published | Pasted keys    | 6     | 4         | 5       | 0      |
 | Notion        | Published | Internal token | 8     | 1         | 3       | 0      |
-| Beeper        | Published | Pasted token   | 9     | 2         | 3       | 0      |
+| Beeper        | Published | Pasted token   | 9     | 8         | 3       | 0      |
 | Slack         | Published | User token     | 9     | 2         | 3       | 0      |
 | Apple         | Published | Owner token    | 10    | 0         | 0       | 0      |
 | Apple Health  | Published | Webhook key    | 10    | 2         | 2       | 0      |
@@ -1396,7 +1396,7 @@ people, the chats and the messages in them. It authenticates with a token
 pasted onto a `config` record and declares no `oauth2` block, because Beeper
 Desktop serves its own OAuth flow on loopback and the host facility has no
 browser to send anywhere. The sync uses GET and downloads no media.
-`sendmessage` is the one write.
+Seven functions write to Beeper, each only when it is called.
 
 - **Kinds (9)**: `config`, `account`, and the mirrors `bridge` (one network
   this Beeper can run), `chataccount` (one login on one bridged network),
@@ -1408,13 +1408,14 @@ The optional [socket bridge](../cmd/beeper-socket/README.md) refreshes
 individual chats through a keyed webhook on `messagessync`. It runs alongside
 the history walk and uses the same chat, message and sender records.
 
-- **Functions (2)**: the history walk in `messagessync` makes at most one
+- **Functions (8)**: the history walk in `messagessync` makes at most one
   Beeper HTTP call per invocation and pages through eight phases:
   `info`, `accounts`, `bridges`, `labels`, `contacts`, `chats`, `whole` (the
   authoritative `GET /v1/chats/{id}` read, with `maxParticipantCount=-1`, which
-  is the only one that returns every participant) and `messages`.
-  `sendmessage` sends one text message to a chat, optionally as a reply; see
-  [writing to Beeper](#writing-to-beeper).
+  is the only one that returns every participant) and `messages`. The seven
+  writes, `sendmessage`, `editmessage`, `deletemessage`, `addreaction`,
+  `removereaction`, `markread` and `markunread`, each act once when called;
+  see [writing to Beeper](#writing-to-beeper).
 - **Triggers (3)**: `beeper-messages-on-connect` fires when an account carries
   `enabledMessages` and no `lastSyncedAt`; `beeper-messages-scheduled` fires
   every 15 minutes and walks the enabled account when it is due;
@@ -1430,13 +1431,13 @@ the history walk and uses the same chat, message and sender records.
 
 Setting it up takes two records and no scopes. Paste the token Beeper Desktop
 hands out onto a `config` record: it is a secret, redacted on read-back and
-injected into this bundle's two functions. Beeper Desktop mints one token for
-everything it serves, and `sendmessage` is the only function that calls a
-write route with it. The
+injected into every function this bundle ships. Beeper Desktop mints one token
+for everything it serves, and the seven writes are the only functions that
+call a write route with it. The
 config's `apiBase` is the Beeper Desktop origin, `http://localhost:23373` by
-default; the function's `permissions.network` lists `localhost` and
-`127.0.0.1`, and the body refuses any origin that is not private (loopback, an
-RFC 1918 address, or the CGNAT range a tailnet hands out), so an edit of
+default; each function's `permissions.network` lists `localhost` and
+`127.0.0.1`, and every body refuses any origin that is not private (loopback,
+an RFC 1918 address, or the CGNAT range a tailnet hands out), so an edit of
 `apiBase` cannot send the token to a public host.
 
 Then create an `account`. `enabledMessages` is the toggle that runs the walk,
@@ -1530,35 +1531,94 @@ off the account onto `chatsync`.
 
 ### Writing to Beeper
 
-`sendmessage` sends one text message to a chat as the owner, on whatever
-network the chat is bridged to. It takes `chat` (the Matrix room id, a
-mirrored chat's `chatId`), `text`, and an optional `replyTo`, the `messageId`
-of the message it answers. It calls `POST /v1/chats/{chatID}/messages` with
-the config's token and the same private-origin rule the sync holds, and
-answers the `chat` and the `pendingMessageId` Beeper Desktop assigns until
-the network confirms the send. A Beeper refusal of the send fails the call
-with Beeper's status and message. Redirects are refused rather than followed.
+Seven functions act in Beeper as the owner, on whatever network a chat is
+bridged to. Each takes Beeper's own ids, which the mirror carries: `chat` is a
+mirrored chat's `chatId` (a Matrix room id), `message` the `messageId` of a
+mirrored message in that chat, and `reactionKey` is spelled the way the
+message's `reactions[].reactionKey` spells it: the emoji itself, or the
+network's own key. Beeper does not turn a name into an emoji, so a reaction of
+`thumbsup` can arrive as that text.
 
-It then reads the message back by that id
-(`GET /v1/chats/{chatID}/messages/{messageID}`) for up to about 20 seconds and
-answers a `status` from its `sendStatus`:
+| Function | Takes | Calls | Answers |
+| --- | --- | --- | --- |
+| `sendmessage` | `chat`, `text`, and `replyTo`, the `messageId` it answers, for a reply | `POST /v1/chats/{chatID}/messages`, then the read-back below | `chat`, `pendingMessageId`, `status`, `messageId`, `detail` |
+| `editmessage` | `chat`, `message`, `text` | `PUT /v1/chats/{chatID}/messages/{messageID}` | `chat`, `message` |
+| `deletemessage` | `chat`, `message`, `forEveryone` | `DELETE /v1/chats/{chatID}/messages/{messageID}?forEveryone=` | `chat`, `message`, `forEveryone` |
+| `addreaction` | `chat`, `message`, `reactionKey` | `POST /v1/chats/{chatID}/messages/{messageID}/reactions` | `chat`, `message`, `reactionKey`, `transactionId` |
+| `removereaction` | `chat`, `message`, `reactionKey` | `DELETE /v1/chats/{chatID}/messages/{messageID}/reactions/{reactionKey}` | `chat`, `message`, `reactionKey` |
+| `markread` | `chat`, and the `message` to stop at, for part of it | `POST /v1/chats/{chatID}/read` | `chat` |
+| `markunread` | `chat`, and the `message` to start from, for part of it | `POST /v1/chats/{chatID}/unread` | `chat` |
 
-| `status`    | Beeper's `sendStatus`                                        |
-| ----------- | ------------------------------------------------------------ |
-| `delivered` | `SUCCESS` with someone in `deliveredToUsers`                 |
-| `sent`      | `SUCCESS` with no delivery reported                          |
-| `pending`   | `PENDING`, no `sendStatus`, or the read-back did not answer  |
-| `failed`    | `FAIL_RETRIABLE` or `FAIL_PERMANENT`, the reason in `detail` |
+`editmessage` replaces a message's whole text, and Beeper refuses one with
+attachments. `deletemessage` always says which delete it asks for and never
+leaves it to Beeper's default: `forEveryone: true` deletes the message for
+everyone in the chat where the network allows it, `false` for the owner
+alone. Neither can be undone, so `deletemessage` declares its effect
+`irreversible` and the other six `external`. `markread` sends a read receipt
+where the network has them, so the other people in the chat see it read.
 
-A sent message is read for a few more seconds in case a delivery is reported;
-many networks report none. `messageId` is there once the message is sent or
+A function that names a message, a reply included, looks it up first
+(`GET /v1/chats/{chatID}/messages/{messageID}`), and for one Beeper does not
+have it sends nothing. Beeper itself would send the reply as a plain message,
+mark the whole chat unread, or never answer the removal of a reaction.
+`removereaction` also sends nothing when the message carries no such reaction,
+and `addreaction` nothing for a deleted message. The lookup takes
+`sendmessage`'s `pendingMessageId` too, and the function then acts on the
+message's own id.
+
+Beeper answers an edit with the message as it was before it, and a mark with
+the chat as it was, so `editmessage` returns no text and the two marks return
+no unread state.
+
+`sendmessage` answers the `pendingMessageId` Beeper Desktop assigns to a send.
+After the send it reads the message back under that id for up to about 20
+seconds and answers a `status`:
+
+| `status`    | What Beeper says of the message                                                        |
+| ----------- | -------------------------------------------------------------------------------------- |
+| `delivered` | `sendStatus` `SUCCESS` with someone in `deliveredToUsers`                              |
+| `sent`      | `SUCCESS` with no delivery reported, or an id of the message's own and no `sendStatus` |
+| `pending`   | `PENDING`, the pending id still, or no answer to the read-back                         |
+| `failed`    | `FAIL_RETRIABLE` or `FAIL_PERMANENT`, the reason in `detail`                           |
+
+Some networks report no `sendStatus` at all, Beeper's own among them. A sent
+message is read for a few more seconds in case a delivery is reported; many
+networks report none. `messageId` is there once the message is sent or
 delivered and Beeper has given it an id of its own. A `pending` message may
 still arrive, so it is not to be sent again. A `FAIL_RETRIABLE` is read again
 until the wait ends, in case Beeper gets it through. Nothing that happens after
-Beeper accepts the send fails the call. A send whose answer was lost or
-unreadable does fail it, and says the message may have gone out. It writes no
-record: the message reaches the `message` mirror when the sync next reads its
-chat.
+Beeper accepts the send fails the call.
+
+Every request carries the config's token under the private-origin rule the
+sync holds: a public `apiBase` is refused before a request is built, and a
+redirect is refused rather than followed. A refusal fails the call with a
+sentence saying what to do, and Beeper's status and message on the line after
+it. A write whose answer was lost or unreadable fails too, and says it may
+have gone through.
+
+Every write but a plain `sendmessage` needs Beeper Desktop 4.2.808 (May 2026)
+or later, which added the lookup, the delete and the two marks and moved the
+key `removereaction` sends into the path.
+
+None writes a record, so the mirror is no confirmation of a write. The next
+sync lists every chat again, so a mark reaches the chat's `unreadCount` and
+`isMarkedUnread`, and a sent message arrives with the chat's newer messages.
+An edit, a delete or a reaction changes a message the mirror already holds,
+and the scheduled walk reads such a message again only while it is the
+chat's newest, through the list's `preview`, since it pages forward from its
+cursor. With the optional [socket bridge](../cmd/beeper-socket/README.md)
+running, a message Beeper reports changed is read again whatever its age.
+
+All seven declare `approval: required`, so an agent's call of one waits for
+the owner ([approvals](agents.md#approvals)). `sendmessage` is the one offered
+to agents, as `beeper_send_message`; an agent reaches the other six only by
+naming them among its tools.
+
+```bash
+curl -X POST "$SUBSTRATE_SERVER/api/v1/substrate.reamde.dev/core/function/providers.substrate.reamde.dev%2Fbeeper%2Fmarkread/call" \
+  -H "Authorization: Bearer $SUBSTRATE_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"input": {"chat": "!roomid:beeper.local"}}'
+```
 
 ## Slack
 

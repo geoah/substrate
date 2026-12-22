@@ -51,6 +51,14 @@ WHAT IT ASSERTS, and why each one is worth a run:
                   surfaced, a public apiBase refused unsent, and an agent
                   calling it as a tool (#712); the message read back as
                   delivered, and a refused read-back answering `pending`
+   15. writes     `editmessage`, `deletemessage`, `addreaction`,
+                  `removereaction`, `markread` and `markunread`, the same
+                  way: the lookup of the message each names, the request it
+                  sends (the reaction key in the path, `forEveryone` always in
+                  the query), its output, no record written, Beeper's refusal
+                  surfaced, nothing sent for a message or a reaction that is
+                  not there or to a public apiBase, and each of them held for
+                  the owner's approval when an agent calls it
 
 Run against `raw/beeper` (MODE=seed) two families of check relax, and only
 two; both are commented "SEED:" at the site and described in
@@ -327,7 +335,7 @@ def expected():
             messages[(pv.get("chatID") or c["id"], pv["id"])] = pv
     for name, doc in each("GET_v1_chats_*_messages*.json"):
         if "items" not in doc:
-            continue  # `sendmessage`'s read-back of one message, not a page
+            continue  # one message, read back or looked up by a write: not a page
         after = "direction-after" in name
         if after:
             forward_pages += 1
@@ -1115,6 +1123,9 @@ def main() -> int:
     section("14. sendmessage sends through the pasted token")
     sendmessage()
 
+    section("15. the writes past sending: edit, delete, react, mark read")
+    writes_past_sending()
+
     # ------------------------------------------------------------- the report
     print("")
     if not problems:
@@ -1217,7 +1228,7 @@ SEND_FN = P + "/sendmessage"
 
 
 def sendmessage():
-    """#644. The bundle's one write: a callable, fired by nobody but its
+    """#644. The bundle's first write: a callable, fired by nobody but its
     caller, that spends the config's token on `POST /v1/chats/{id}/messages`
     and writes no record. The recording names the chat; the message replied
     to is one the sync mirrored in it."""
@@ -1232,12 +1243,17 @@ def sendmessage():
         return
     chats = {props(r).get("chatId"): rid(r) for r in records(CHAT)}
     ok(chat in chats, "the recording's chat %s is not mirrored" % chat)
-    mine = [props(m).get("messageId") for m in records(MESSAGE)
-            if ref_id(props(m).get("chat")) == chats.get(chat)
-            and props(m).get("messageId")]
+    # The message a reply answers is looked up first, so it is one whose lookup
+    # is recorded.
+    looked_up = {doc.get("id") for _, doc in each("GET_v1_chats_*_messages_*.json")
+                 if "items" not in doc and doc.get("chatID") == chat}
+    mine = sorted(props(m).get("messageId") for m in records(MESSAGE)
+                  if ref_id(props(m).get("chat")) == chats.get(chat)
+                  and props(m).get("messageId") in looked_up)
     if not ok(mine, "no mirrored message in %s to reply to" % chat):
         return
     route = "/v1/chats/%s/messages" % chat
+    asked = "%s/%s" % (route, mine[0])
     w = Writes(SERVER, TOKEN, MOCK)
     w.reset()
 
@@ -1257,6 +1273,8 @@ def sendmessage():
     read = "%s/%s" % (route, pending)
     ok(len(w.requests("GET", read)) == 1,
        "%d read-backs of a delivered message, want 1" % len(w.requests("GET", read)))
+    ok(len(w.requests("GET", asked)) == 1,
+       "%d lookups of the message replied to, want 1" % len(w.requests("GET", asked)))
     ok((reply or {}).get("effects") == 0,
        "sendmessage wrote %r records; it writes none" % (reply or {}).get("effects"))
     sent = w.requests("POST", route)
@@ -1271,6 +1289,17 @@ def sendmessage():
     sent = w.requests("POST", route)
     ok(st == 200 and len(sent) == 2 and body_json(sent[-1]) == {"text": text},
        "a plain message answered %s and sent %r" % (st, sent[-1:] or None))
+
+    # Beeper sends a reply to a message it does not have as a plain one, so the
+    # function sends nothing.
+    w.faults([{"match": "GET /v1/chats/*/messages/*", "status": [404],
+               "body": {"message": "Message not found", "code": "NOT_FOUND"}}])
+    st, reply = w.call(SEND_FN, {"chat": chat, "text": text, "replyTo": mine[0]})
+    ok(st >= 400 and "nothing was sent" in error_text(reply)
+       and len(w.requests("POST", route)) == 2,
+       "a reply to a message Beeper does not have answered %s: %s"
+       % (st, error_text(reply)[:300]))
+    w.faults([])
 
     w.faults([{"match": "POST /v1/chats/*/messages", "status": [404],
                "body": {"message": "Chat not found", "code": "NOT_FOUND"}}])
@@ -1337,6 +1366,212 @@ def sendmessage():
        "the agent's call carried no Beeper token (%r)"
        % (sent[0].get("auth") if sent else None))
     note("sendmessage: %d sends reached the mock" % len(w.requests("POST", route)))
+
+
+EDIT_FN, DELETE_FN = P + "/editmessage", P + "/deletemessage"
+REACT_FN, UNREACT_FN = P + "/addreaction", P + "/removereaction"
+READ_FN, UNREAD_FN = P + "/markread", P + "/markunread"
+FUNCTION = "/api/v1/substrate.reamde.dev/core/function/"
+
+
+def writes_past_sending():
+    """The six Beeper writes past sending (docs/bundles-catalog.md, "Writing
+    to Beeper"). Each is a callable that spends the config's token on one
+    route and writes no record (decision record 0125). Every id is read off a
+    recording: the edit's message is one the owner sent, the reaction's one
+    sent to the owner, both in the chat the read recordings answer for and
+    both mirrored by the sync."""
+    if not MOCK or SEED:
+        seed_note("the writes are driven against the mock only")
+        return
+    from writecall import Writes, body_json, error_text
+
+    def first(pattern):
+        return next((doc for _, doc in each(pattern)), None) or {}
+
+    edited = first("PUT_v1_chats_*_messages_*.json")
+    reacted = first("POST_v1_chats_*_messages_*_reactions.json")
+    read, unread = first("POST_v1_chats_*_read.json"), first("POST_v1_chats_*_unread.json")
+    chat, own, theirs = read.get("id"), edited.get("id"), reacted.get("messageID")
+    key = reacted.get("reactionKey")
+    if not ok(chat and own and theirs and key and unread.get("id") == chat
+              and edited.get("chatID") == chat and reacted.get("chatID") == chat,
+              "the write recordings name no one chat holding a message of each "
+              "kind and a reaction"):
+        return
+    chats = {props(r).get("chatId"): r for r in records(CHAT)}
+    held = {props(m).get("messageId"): m for m in records(MESSAGE)
+            if ref_id(props(m).get("chat")) == rid(chats.get(chat) or {})}
+    ok(chat in chats and own in held and theirs in held,
+       "the recordings' chat %s and messages %s, %s are not all mirrored"
+       % (chat, own, theirs))
+    ok(props(held.get(own) or {}).get("isSender") is True,
+       "the message to edit and delete, %s, is not the owner's" % own)
+
+    def mirror():
+        """The versions of every mirror row the writes name, and how many
+        messages there are: a write that wrote a record moves one of them."""
+        rows = [r for r in records(CHAT) if props(r).get("chatId") == chat]
+        rows += [m for m in records(MESSAGE) if props(m).get("messageId") in (own, theirs)]
+        return len(records(MESSAGE)), sorted((rid(r), version(r)) for r in rows)
+
+    before_mirror = mirror()
+    w = Writes(SERVER, TOKEN, MOCK)
+    w.reset()
+    base = "/v1/chats/" + chat
+
+    def one(fn, args, method, route, sent_body, want, query=""):
+        """One call: its output, no record written, one lookup of the message
+        it names, and the one write it made, with the token, the body and the
+        query Beeper documents."""
+        name = fn.rsplit("/", 1)[-1]
+        n, looked = len(w.requests(method, route)), len(w.requests("GET"))
+        st, reply = w.call(fn, args)
+        ok(st == 200, "%s answered %s: %s" % (name, st, error_text(reply)[:300]))
+        out = ((reply or {}).get("output") or {}) if st == 200 else {}
+        ok(out == want, "%s's output is %r, want %r" % (name, out, want))
+        ok((reply or {}).get("effects") == 0,
+           "%s wrote %r records; it writes none" % (name, (reply or {}).get("effects")))
+        lookups = [(urllib.parse.unquote(str(r.get("path"))), r.get("match"))
+                   for r in w.requests("GET")[looked:]]
+        ok(lookups == ([("%s/messages/%s" % (base, args["message"]), "exact")]
+                       if args.get("message") else []),
+           "%s looked up %r" % (name, lookups))
+        sent = w.requests(method, route)[n:]
+        if not ok(len(sent) == 1, "%d %s %s requests reached Beeper for %s, want 1"
+                  % (len(sent), method, route, name)):
+            return {}
+        ok(str(sent[0].get("auth") or "").startswith("Bearer bdapi-"),
+           "%s's token did not ride the Authorization header (%r)"
+           % (name, sent[0].get("auth")))
+        ok(body_json(sent[0]) == sent_body,
+           "%s sent the body %r, want %r" % (name, sent[0].get("body"), sent_body))
+        ok((sent[0].get("query") or "") == query,
+           "%s sent the query %r, want %r" % (name, sent[0].get("query"), query))
+        return sent[0]
+
+    # Beeper answers an edit with the message as it was before it, and a mark
+    # with the chat as it was: neither may come back as what Beeper now holds.
+    text = "The draft was split out, and the review moves to Friday."
+    ok(edited.get("text") not in (None, text) and read.get("isMarkedUnread") is True
+       and unread.get("isMarkedUnread") is False,
+       "the edit and mark recordings do not answer the state before the write")
+    one(EDIT_FN, {"chat": chat, "message": own, "text": text}, "PUT",
+        "%s/messages/%s" % (base, own), {"text": text},
+        {"chat": chat, "message": own})
+    for everyone in (True, False):
+        flag = "true" if everyone else "false"
+        one(DELETE_FN, {"chat": chat, "message": own, "forEveryone": everyone}, "DELETE",
+            "%s/messages/%s" % (base, own), None,
+            {"chat": chat, "message": own, "forEveryone": everyone},
+            query="forEveryone=" + flag)
+    one(REACT_FN, {"chat": chat, "message": theirs, "reactionKey": key}, "POST",
+        "%s/messages/%s/reactions" % (base, theirs), {"reactionKey": key},
+        {"chat": chat, "message": theirs, "reactionKey": key,
+         "transactionId": reacted.get("transactionID")})
+    # Beeper Desktop 4.2.808 moved the key from a `reactionKey` query into the
+    # path. An emoji has no spelling in a recording's name, so the path form's
+    # name ends at `reactions`: only that form matches it exactly, and the
+    # query form reaches it as a fallback.
+    gone = one(UNREACT_FN, {"chat": chat, "message": theirs, "reactionKey": key},
+               "DELETE", "%s/messages/%s/reactions/%s" % (base, theirs, key), None,
+               {"chat": chat, "message": theirs, "reactionKey": key})
+    ok(gone.get("match") == "exact",
+       "removereaction was answered by a %r match, not the path form's own "
+       "recording" % gone.get("match"))
+    for fn, verb in ((READ_FN, "/read"), (UNREAD_FN, "/unread")):
+        one(fn, {"chat": chat}, "POST", base + verb, {}, {"chat": chat})
+        one(fn, {"chat": chat, "message": theirs}, "POST", base + verb,
+            {"messageID": theirs}, {"chat": chat})
+
+    # Each one a fair call, for the refusals below.
+    calls = [
+        (EDIT_FN, {"chat": chat, "message": own, "text": text},
+         "PUT /v1/chats/*/messages/*", 400, "Messages with attachments cannot be edited"),
+        (DELETE_FN, {"chat": chat, "message": own, "forEveryone": True},
+         "DELETE /v1/chats/*/messages/*", 404, "Message not found"),
+        (REACT_FN, {"chat": chat, "message": theirs, "reactionKey": key},
+         "POST /v1/chats/*/messages/*/reactions", 404, "Message not found"),
+        (UNREACT_FN, {"chat": chat, "message": theirs, "reactionKey": key},
+         "DELETE /v1/chats/*/messages/*/reactions/*", 404, "Reaction not found"),
+        (READ_FN, {"chat": chat}, "POST /v1/chats/*/read", 404, "Chat not found"),
+        (UNREAD_FN, {"chat": chat}, "POST /v1/chats/*/unread", 404, "Chat not found"),
+    ]
+    for fn, args, match, status, words in calls:
+        name = fn.rsplit("/", 1)[-1]
+        w.faults([{"match": match, "status": [status],
+                   "body": {"message": words, "code": "REFUSED"}}])
+        st, reply = w.call(fn, args)
+        ok(st >= 400 and words in error_text(reply) and ("HTTP %d" % status) in error_text(reply),
+           "Beeper's refusal of %s did not reach the caller: %s %s"
+           % (name, st, error_text(reply)[:300]))
+        w.faults([])
+
+    # A message Beeper does not have, and a reaction the message does not
+    # carry, stop at the lookup.
+    def writes_sent():
+        return sum(len(w.requests(m)) for m in ("POST", "PUT", "DELETE"))
+
+    sent_before = writes_sent()
+    for fn, args in [(c[0], c[1]) for c in calls[:4]] + [
+            (READ_FN, {"chat": chat, "message": theirs}),
+            (UNREAD_FN, {"chat": chat, "message": theirs})]:
+        # Armed for each call: a fault answers once per status it lists.
+        w.faults([{"match": "GET /v1/chats/*/messages/*", "status": [404],
+                   "body": {"message": "Message not found", "code": "NOT_FOUND"}}])
+        st, reply = w.call(fn, args)
+        ok(st >= 400 and "has no such message" in error_text(reply),
+           "%s of a message Beeper does not have answered %s: %s"
+           % (fn.rsplit("/", 1)[-1], st, error_text(reply)[:300]))
+        w.faults([])
+    st, reply = w.call(UNREACT_FN, {"chat": chat, "message": theirs, "reactionKey": "none"})
+    ok(st >= 400 and "has no none reaction" in error_text(reply),
+       "removing a reaction that is not there answered %s: %s"
+       % (st, error_text(reply)[:300]))
+    ok(writes_sent() == sent_before, "a write that names what is not there reached Beeper")
+
+    # Which delete it is never falls to Beeper's default, and a blank id is
+    # refused before a request is built.
+    sent_before = len(w.requests())
+    st, _ = w.call(DELETE_FN, {"chat": chat, "message": own})
+    ok(400 <= st < 500, "a delete that says nothing of forEveryone answered %s, want a 4xx" % st)
+    st, _ = w.call(REACT_FN, {"chat": chat, "message": " ", "reactionKey": key})
+    ok(st >= 400, "a reaction to a blank message id answered %s" % st)
+    ok(len(w.requests()) == sent_before, "a refused call still reached Beeper")
+
+    # The origin pin: a public apiBase refuses every write before any
+    # request. The value it had is put back, not cleared: a scenario-only run
+    # reaches the mock through it.
+    cfg = "/api/v1/%s/default" % os.environ.get("CONFIG_KIND", P + "/config")
+    had = props(api("GET", cfg)[1] or {}).get("apiBase")
+    st, _ = api("PATCH", cfg, {"properties": {"apiBase": "https://beeper.example.com"}})
+    if ok(st < 400, "could not point apiBase at a public host: %s" % st):
+        try:
+            for fn, args, _match, _status, _words in calls:
+                st, reply = w.call(fn, args)
+                ok(st >= 400 and "isn't a private address" in error_text(reply),
+                   "%s with a public apiBase did not refuse: %s %s"
+                   % (fn.rsplit("/", 1)[-1], st, error_text(reply)[:200]))
+            ok(len(w.requests()) == sent_before,
+               "a write refused for its apiBase still reached the mock")
+        finally:
+            api("PATCH", cfg, {"properties": {"apiBase": had}})
+
+    ok(mirror() == before_mirror,
+       "the writes moved the mirror: %r, then %r" % (before_mirror, mirror()))
+
+    # Each waits for the owner when an agent calls it (decision record 0254),
+    # and sendmessage alone is offered to agents.
+    for fn in (SEND_FN, EDIT_FN, DELETE_FN, REACT_FN, UNREACT_FN, READ_FN, UNREAD_FN):
+        st, row = api("GET", FUNCTION + urllib.parse.quote(fn, safe=""))
+        p = props(row or {})
+        want = "irreversible" if fn == DELETE_FN else "external"
+        ok(st == 200 and ("offer" in p) == (fn == SEND_FN)
+           and p.get("approval") == "required" and p.get("effect") == want,
+           "%s reads back %s with offer %r, approval %r and effect %r, want "
+           "approval required, effect %s and an offer on sendmessage alone"
+           % (fn, st, p.get("offer"), p.get("approval"), p.get("effect"), want))
+    note("the writes: %d requests reached the mock" % len(w.requests()))
 
 
 if __name__ == "__main__":

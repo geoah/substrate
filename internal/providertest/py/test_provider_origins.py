@@ -107,12 +107,12 @@ GOOGLE_API = _load_module("google_api")
 WHOOP_MIRROR = _load_module("whoop_mirror")
 FIRECRAWL_API = _load_module("firecrawl_api")
 SYNCI_API = _load_module("synci_api")
+BEEPER_API = _load_module("beeper_api")
 
 BODIES = {
     name: _load_body(name)
     for name in (
         "messagessync",
-        "sendmessage",
         "synccontacts",
         "syncgmail",
         "synccalendar",
@@ -228,8 +228,8 @@ class ProviderOriginPinningTest(unittest.TestCase):
     def test_all_urllib_openers_refuse_non_http_schemes(self):
         self.assert_opener_refuses_non_http(FIRECRAWL_API._OPENER)
         self.assert_opener_refuses_non_http(SYNCI_API._OPENER)
+        self.assert_opener_refuses_non_http(BEEPER_API._OPENER)
         for name in (
-            "sendmessage",
             "submitreview",
             "githubfetchurl",
             "linearfetchurl",
@@ -239,15 +239,15 @@ class ProviderOriginPinningTest(unittest.TestCase):
             with self.subTest(body=name):
                 self.assert_opener_refuses_non_http(BODIES[name]["_build_opener"]())
 
-    def test_beeper_private_in_both_sync_and_sendmessage(self):
+    def test_beeper_private_in_both_the_sync_and_the_writes(self):
         def fake_gai(_host, _port, *_a, **_k):
             return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("100.64.0.42", 0))]
 
         def bad_gai(_host, _port, *_a, **_k):
             return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("198.51.100.1", 0))]
 
-        for name in ("messagessync", "sendmessage"):
-            priv = BODIES[name]["_private"]
+        for name, priv in (("messagessync", BODIES["messagessync"]["_private"]),
+                           ("beeper_api", BEEPER_API.private)):
             with self.subTest(body=name):
                 self.assertTrue(priv("http://localhost:23373"))
                 self.assertTrue(priv("http://100.100.100.100:23373"))

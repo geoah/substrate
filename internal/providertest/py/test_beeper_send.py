@@ -1,22 +1,27 @@
 """The beeper sendmessage body: one POST, then what became of the message.
 
-bodyunit_test.go writes the `messagessync` and `sendmessage` function bodies of
+bodyunit_test.go writes the `beeper_api.py` module and the `messagessync` and
+`sendmessage` function bodies of
 kinds/providers.substrate.reamde.dev/beeper/bundle.yaml into the directory
-named by SUBSTRATE_BODIES_DIR and runs this file with `-I`. The send body's top
-level is exec'd into its own namespace, so a case calls the shipped `main`.
+named by SUBSTRATE_BODIES_DIR and runs this file with `-I`. The module is
+imported under its own name, as the runner puts it on a body's path, and the
+send body's top level is exec'd into its own namespace, so a case calls the
+shipped `main`.
 
-The opener the body builds is replaced by one that answers as Beeper Desktop
-would, and its clock by one that only `sleep` and a slow read move.
+The module's opener is replaced by one that answers as Beeper Desktop would,
+and the body's clock by one that only `sleep` and a slow read move.
 """
 
 import ast
 import http.client
+import importlib.util
 import io
 import json
 import os
+import sys
 import unittest
 import urllib.error
-import urllib.request
+from unittest.mock import patch
 
 BASE = "http://127.0.0.1:9"
 CHAT = "!room:beeper.local"
@@ -31,6 +36,18 @@ def _source(name):
     path = os.path.join(os.environ["SUBSTRATE_BODIES_DIR"], name + ".py")
     with open(path, encoding="utf-8") as f:
         return f.read()
+
+
+def _module():
+    spec = importlib.util.spec_from_file_location(
+        "beeper_api", os.path.join(os.environ["SUBSTRATE_BODIES_DIR"], "beeper_api.py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["beeper_api"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+api = _module()
 
 
 def _load():
@@ -103,12 +120,12 @@ class SendReportsWhatBecameOfTheMessage(unittest.TestCase):
         clock = Clock()
         desktop = self.desktop = Desktop(clock, reads or [message()], slow, post)
         body["time"] = clock
-        body["_build_opener"] = lambda: desktop
-        out = body["main"]({
-            "args": {"chat": CHAT, "text": "On my way."},
-            "config": {"inputs": {"connector": {"properties": {
-                "accessToken": "unit-token", "apiBase": BASE}}}},
-        }, None)["output"]
+        with patch.object(api, "_OPENER", desktop):
+            out = body["main"]({
+                "args": {"chat": CHAT, "text": "On my way."},
+                "config": {"inputs": {"connector": {"properties": {
+                    "accessToken": "unit-token", "apiBase": BASE}}}},
+            }, None)["output"]
         methods = [r.get_method() for r in desktop.requests]
         self.assertEqual(methods.count("POST"), 1, methods)
         self.assertEqual(desktop.timeouts[0], ("POST", 20))
@@ -154,6 +171,24 @@ class SendReportsWhatBecameOfTheMessage(unittest.TestCase):
         self.assertEqual(out["status"], "sent")
         self.assertNotIn("messageId", out)
 
+    def test_a_network_that_reports_no_status_is_sent_by_the_messages_own_id(self):
+        out = self.send(message(mid="$final"))
+        self.assertEqual(out["status"], "sent")
+        self.assertEqual(out["messageId"], "$final")
+        self.assertNotIn("detail", out)
+        self.assertLess(self.elapsed, 8)
+
+    def test_a_status_that_comes_after_the_id_is_the_one_reported(self):
+        out = self.send(message(mid="$final"),
+                        message("FAIL_PERMANENT", "$final", reason="blocked"))
+        self.assertEqual((out["status"], out["detail"]), ("failed", "blocked"))
+        # A bridge still sending gets the whole window, not the few seconds a
+        # sent message waits for a delivery.
+        out = self.send(message(mid="$final"), *[message("PENDING", "$final")] * 6,
+                        message("SUCCESS", "$final"))
+        self.assertEqual(out["status"], "sent")
+        self.assertGreater(self.elapsed, 15)
+
     def test_a_late_success_keeps_the_whole_window_bound(self):
         out = self.send(*[message("PENDING")] * 7, message("SUCCESS", "$final"))
         self.assertEqual(out["status"], "sent")
@@ -183,23 +218,21 @@ class SendReportsWhatBecameOfTheMessage(unittest.TestCase):
         self.assertNotIn("detail", out)
 
     def test_an_unreadable_answer_to_the_send_says_it_may_have_gone_out(self):
-        for post in (b"not json", b"\xff\xfe", b"[1]", b"{}",
-                     ConnectionResetError(), http.client.IncompleteRead(b"{")):
+        lost = "Check the chat before you try to send the message again"
+        unqueued = "Check the chat before sending it again"
+        for post, words in ((b"not json", lost), (b"\xff\xfe", lost),
+                            (ConnectionResetError(), lost),
+                            (http.client.IncompleteRead(b"{"), lost),
+                            (b"[1]", unqueued), (b"{}", unqueued)):
             with self.subTest(post=post):
-                with self.assertRaises(RuntimeError) as raised:
+                with self.assertRaisesRegex(RuntimeError, words):
                     self.send(post=post)
-                self.assertIn("Check the chat before sending it again",
-                              str(raised.exception))
                 self.assertEqual(len(self.desktop.requests), 1)
 
-    def test_the_opener_follows_no_redirect(self):
-        body = _load()
-        opener = body["_build_opener"]()
-        self.assertTrue(any(isinstance(h, body["_NoRedirect"])
-                            for h in opener.handlers))
-
     def test_still_pending_at_the_end_of_the_wait(self):
-        for read in (message("PENDING"), message(), message("SOMETHING_NEW")):
+        # A bridged message has its own id while the bridge is still sending it.
+        for read in (message("PENDING"), message("PENDING", "$final"), message(),
+                     message("SOMETHING_NEW"), message("SOMETHING_NEW", "$final")):
             with self.subTest(read=read):
                 self.assert_pending(self.send(read))
                 self.assertGreater(self.reads, 4)
@@ -234,7 +267,7 @@ class SendReportsWhatBecameOfTheMessage(unittest.TestCase):
     def test_reads_that_hang_stay_inside_the_functions_timeout(self):
         self.assert_pending(self.send(slow=30))
         # The POST's own 20 seconds come on top of the read-back.
-        self.assertLess(self.elapsed + _load()["HTTP_TIMEOUT"], FUNCTION_SECONDS)
+        self.assertLess(self.elapsed + api.HTTP_TIMEOUT, FUNCTION_SECONDS)
 
     def test_the_status_table_is_the_syncs(self):
         tables = []
