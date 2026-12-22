@@ -27,6 +27,13 @@ type personRate struct {
 	buckets map[string]*bucket
 }
 
+// bucket is one person's credit: the units left, and when that count was last
+// brought up to date.
+type bucket struct {
+	units float64
+	seen  time.Time
+}
+
 func newPersonRate(rate float64, burst int, now func() time.Time) *personRate {
 	if burst < 1 {
 		burst = int(math.Ceil(rate))

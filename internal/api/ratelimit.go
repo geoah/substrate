@@ -1,9 +1,9 @@
 package api
 
 import (
+	"hash/maphash"
 	"math"
 	"net/http"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -75,73 +75,64 @@ func allowanceFor(key string) float64 {
 	return authAllowance
 }
 
-// maxLimiterEntries bounds the limiter map. Keys embed client-controlled
-// input, so entries that can no longer refuse anything are swept and, when
-// everything is still live, the oldest half is dropped.
+// maxLimiterEntries bounds the sandbox watch limiter's map (webhooks.go).
 const maxLimiterEntries = 4096
 
-// rateLimiter is a token bucket per key: authAllowance units of capacity,
-// refilled at authAllowance units per interval.
+// The rate limiter's table: a key has one cell in every row, at places a
+// seeded hash of the key picks. 1 MiB in all, whoever calls.
+const (
+	limiterRows  = 4
+	limiterWidth = 1 << 15
+)
+
+// rateLimiter is a token bucket per key: a key holds allowanceFor(key) units
+// and refills that many per interval.
+//
+// Its keys embed what an unauthenticated caller typed, so it keeps none of
+// them. A bucket is one instant, when it is full again, and a full bucket
+// needs no remembering. The instant is written to the key's cell in every
+// row and read back as the EARLIEST of them, and a cell only ever moves
+// later. So two properties hold whatever the keys are:
+//   - a key that spent its pace waits for it: another key can push a shared
+//     cell later, never earlier, and there is nothing to evict;
+//   - a key nobody spent is refused only when other keys spent all of its
+//     cells, which takes tens of thousands of them inside one interval. The
+//     seed is the process's own, so nobody can aim at a key's cells.
 type rateLimiter struct {
 	interval time.Duration
 	now      func() time.Time
+	start    time.Time
+	seed     maphash.Seed
 
-	mu      sync.Mutex
-	buckets map[string]*bucket
-}
-
-// bucket is one key's credit: the units left, and when that count was last
-// brought up to date.
-type bucket struct {
-	units float64
-	seen  time.Time
+	mu sync.Mutex
+	// full is when each cell's bucket is full again, since start.
+	full [limiterRows][limiterWidth]time.Duration
+	// held is what calls still running have reserved, by key. It has an
+	// entry only while one of them runs.
+	held map[string]time.Duration
 }
 
 func newRateLimiter(interval time.Duration, now func() time.Time) *rateLimiter {
-	return &rateLimiter{interval: interval, now: now, buckets: map[string]*bucket{}}
+	return &rateLimiter{
+		interval: interval, now: now, start: now(), seed: maphash.MakeSeed(),
+		held: map[string]time.Duration{},
+	}
 }
 
 // allow charges cost units to EVERY key as one unit of work: either every key
 // could pay (and every one is charged) or none is. The second return is how
-// long the caller must wait when refused.
+// long the caller must wait when refused. A refusal writes nothing.
 func (l *rateLimiter) allow(cost int, keys ...string) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	now := l.now()
-	l.trimLocked(now)
-	var wait time.Duration
-	for _, key := range keys {
-		// A new bucket starts full. Only allocate it after the other
-		// keys admit this request, so a paced client rotating names
-		// cannot evict everyone else's buckets.
-		if l.buckets[key] == nil && float64(cost) <= allowanceFor(key) {
-			continue
-		}
-		b := l.bucketLocked(key, now)
-		if short := float64(cost) - b.units; short > 1e-9 {
-			// Time for the missing units to accrue, at this key's refill rate.
-			if w := time.Duration(short / allowanceFor(key) * float64(l.interval)); w > wait {
-				wait = w
-			}
-		}
-	}
-	if wait > 0 {
+	now := l.now().Sub(l.start)
+	if wait := l.waitLocked(now, cost, keys...); wait > 0 {
 		return false, wait
 	}
 	for _, key := range keys {
-		l.bucketLocked(key, now).units -= float64(cost)
+		l.chargeLocked(now, cost, key)
 	}
 	return true, 0
-}
-
-// refund returns a reserved lookup after the service has answered. A
-// bucket evicted while the lookup ran is already full on its next use.
-func (l *rateLimiter) refund(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if b := l.buckets[key]; b != nil {
-		b.units = math.Min(allowanceFor(key), b.units+costRequest)
-	}
 }
 
 // spare reports whether every key could pay cost now, charging none: a door
@@ -150,59 +141,76 @@ func (l *rateLimiter) refund(key string) {
 func (l *rateLimiter) spare(cost int, keys ...string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	now := l.now()
-	l.trimLocked(now)
-	for _, key := range keys {
-		if float64(cost)-l.bucketLocked(key, now).units > 1e-9 {
-			return false
-		}
+	return l.waitLocked(l.now().Sub(l.start), cost, keys...) == 0
+}
+
+// reserve holds cost units of key while the caller finds out whether to
+// charge them, so calls that run at once cannot together pass the pace. A
+// caller told true calls release exactly once.
+func (l *rateLimiter) reserve(cost int, key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.waitLocked(l.now().Sub(l.start), cost, key) > 0 {
+		return false
 	}
+	l.held[key] += l.refill(cost, key)
 	return true
 }
 
-// bucketLocked is one key's bucket, brought up to date: an unseen key starts
-// full, and an existing one accrues what the elapsed time bought (never past
-// the ceiling).
-func (l *rateLimiter) bucketLocked(key string, now time.Time) *bucket {
-	ceiling := allowanceFor(key)
-	b, ok := l.buckets[key]
-	if !ok {
-		b = &bucket{units: ceiling, seen: now}
-		l.buckets[key] = b
-		return b
+// release ends a reservation, charging it to the key or giving it back.
+func (l *rateLimiter) release(cost int, key string, charge bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.held[key] -= l.refill(cost, key); l.held[key] <= 0 {
+		delete(l.held, key)
 	}
-	if elapsed := now.Sub(b.seen); elapsed > 0 {
-		b.units = math.Min(ceiling,
-			b.units+ceiling*elapsed.Seconds()/l.interval.Seconds())
-		b.seen = now
+	if charge {
+		l.chargeLocked(l.now().Sub(l.start), cost, key)
 	}
-	return b
 }
 
-// trimLocked keeps the map bounded: first entries that can no longer refuse
-// anything (a full interval since the last charge is a full bucket, the
-// ceiling being exactly one interval's refill), then — if the map is still at
-// the cap — the oldest half.
-func (l *rateLimiter) trimLocked(now time.Time) {
-	if len(l.buckets) < maxLimiterEntries {
-		return
+// refill is how long key takes to earn cost units.
+func (l *rateLimiter) refill(cost int, key string) time.Duration {
+	return time.Duration(float64(cost) / allowanceFor(key) * float64(l.interval))
+}
+
+// waitLocked is how long until every key can pay cost, zero for now.
+func (l *rateLimiter) waitLocked(now time.Duration, cost int, keys ...string) time.Duration {
+	var wait time.Duration
+	for _, key := range keys {
+		empty := now + l.interval
+		wait = max(wait, l.fullLocked(now, key)+l.held[key]+l.refill(cost, key)-empty)
 	}
-	for k, b := range l.buckets {
-		if now.Sub(b.seen) >= l.interval {
-			delete(l.buckets, k)
-		}
+	return wait
+}
+
+// fullLocked is when key's bucket is full again, now for one that is.
+func (l *rateLimiter) fullLocked(now time.Duration, key string) time.Duration {
+	at := l.cells(key)
+	first := l.full[0][at[0]]
+	for row := 1; row < limiterRows; row++ {
+		first = min(first, l.full[row][at[row]])
 	}
-	if len(l.buckets) < maxLimiterEntries {
-		return
+	return max(first, now)
+}
+
+// chargeLocked takes cost units from key. A cell another key moved later
+// than this one needs stays where it is.
+func (l *rateLimiter) chargeLocked(now time.Duration, cost int, key string) {
+	full := min(l.fullLocked(now, key)+l.refill(cost, key), now+l.interval)
+	for row, at := range l.cells(key) {
+		l.full[row][at] = max(l.full[row][at], full)
 	}
-	keys := make([]string, 0, len(l.buckets))
-	for k := range l.buckets {
-		keys = append(keys, k)
+}
+
+// cells is the key's place in each row, from 16 bits of one hash each.
+func (l *rateLimiter) cells(key string) [limiterRows]int {
+	sum := maphash.String(l.seed, key)
+	var at [limiterRows]int
+	for row := range at {
+		at[row] = int(sum >> (16 * row) & (limiterWidth - 1))
 	}
-	sort.Slice(keys, func(i, j int) bool { return l.buckets[keys[i]].seen.Before(l.buckets[keys[j]].seen) })
-	for _, k := range keys[:len(keys)/2] {
-		delete(l.buckets, k)
-	}
+	return at
 }
 
 func retryAfterSeconds(d time.Duration) int {
@@ -225,7 +233,7 @@ func peerIP(r *http.Request) string {
 
 // limiterRepository keys a bucket by repository name. Only a name a
 // repository could actually own gets its own bucket; every other spelling
-// shares one, so unknown names buy neither map growth nor extra attempts.
+// shares one, so they buy no extra attempts.
 func limiterRepository(name string) string {
 	if vocabulary.ValidRepositoryAuthority(name) {
 		return name

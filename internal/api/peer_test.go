@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"testing"
@@ -86,5 +87,37 @@ func TestAWebhookPaceBehindATrustedProxyIsEachClients(t *testing.T) {
 			})
 			wantStatus(t, rec, tc.want)
 		})
+	}
+}
+
+// An address that spent its pace of dead webhook tokens is looked up no more,
+// however many other addresses present one of their own meanwhile, and an app
+// delivering from an address nobody has seen still gets its token read.
+func TestAWebhookTokenFloodNeitherFreesASpentAddressNorRefusesANewOne(t *testing.T) {
+	t.Parallel()
+	svc := &peerHookSvc{stubService: &stubService{}, app: substrate.TokenSecretPrefix + "the-apps-own-token"}
+	now := time.Unix(1_000_000, 0)
+	h := New(Config{
+		Service: svc, AuthInterval: time.Minute, Now: func() time.Time { return now },
+		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")},
+	})
+	deliver := func(client, token string) int {
+		return postHook(h, "/webhooks/"+stubRepository+"/"+peerHook, []byte(`{"n":1}`), map[string]string{
+			"Content-Type": "application/json", "Authorization": "Bearer " + token, "X-Forwarded-For": client,
+		}).Code
+	}
+	const spent = "203.0.113.66"
+	dead := substrate.TokenSecretPrefix + "0123456789abcdef"
+	for range 2 {
+		deliver(spent, dead)
+	}
+	for i := range 6000 {
+		deliver(fmt.Sprintf("198.18.%d.%d", i/250, i%250), dead)
+	}
+	if got := deliver(spent, svc.app); got != http.StatusNotFound {
+		t.Errorf("the spent address had its token read after the flood: %d", got)
+	}
+	if got := deliver("198.51.100.7", svc.app); got != http.StatusAccepted {
+		t.Errorf("a first delivery during the flood answered %d, want 202", got)
 	}
 }
